@@ -87,7 +87,7 @@ import {
   activationRoleIsBody,
   activationRoleIsElement,
 } from "../state.js";
-import { EvaluationTag, ctxPositionLe, ctxRerunsOutputs, evalContext, type Ctx } from "../hooks.js";
+import { EvaluationTag, TakeOrder, ctxPositionLe, ctxRerunsOutputs, evalContext, type Ctx } from "../hooks.js";
 import { park, unpark } from "../state/summarized.js";
 import { committedParked, freshParked, leastParked } from "../state/tree.js";
 import { linkCatches, positions, reaches } from "./flow/reach.js";
@@ -182,16 +182,40 @@ function ownFlows(ctx: Ctx, element: Element, context: EvalContext): Result<read
 }
 
 /**
- * The order a split's tokens are queued in. `Step.settle` takes the newest token first under
- * `BranchSchedule.declarationDepthFirst`, so the flows are queued reversed and the first-declared branch runs first, each
- * to its next wait, join or end, as CIB reverses its outgoing executions for a LIFO queue (CIB-OP-0016).
+ * Lean's `lastFirst`: whether a leave of `takes` flows takes them last first (`Ctx.takeOrder`): an `Undecided` order is
+ * refused once it has two or more takes to order, and decides nothing for one.
  */
-function queued(ctx: Ctx, flows: readonly FlowId[]): readonly FlowId[] {
+function lastFirst(order: TakeOrder, takes: number): Result<boolean> {
+  switch (order) {
+    case TakeOrder.Declared:
+      return committed(false);
+    case TakeOrder.LastFirst:
+      return committed(true);
+    case TakeOrder.Undecided:
+      // dynamic-only(mechanism CIB-EXT-0027): which resumption a leave descends from is known only in the run
+      return takes <= 1 ? committed(false) : failed(FailureTag.Unsupported, "take-order-undecided");
+  }
+  return assertNever(order);
+}
+
+/** Lean's `taking`: `items` in the order a leave takes them, reversed when it takes its flows last first. */
+function taking<T>(last: boolean, items: readonly T[]): readonly T[] {
+  return last ? [...items].reverse() : items;
+}
+
+/**
+ * The order a split's tokens are queued in. `Step.settle` takes the newest token first under
+ * `BranchSchedule.declarationDepthFirst`, so flows taken in declaration order are queued reversed and the first-declared
+ * branch runs first, each to its next wait, join or end, as CIB reverses its outgoing executions for a LIFO queue
+ * (CIB-OP-0016); flows taken last first are queued as declared, so the last-declared branch runs first, as CIB's takes
+ * at a command's top each run their branch before the next take (CIB-EXT-0027).
+ */
+function queued(ctx: Ctx, last: boolean, flows: readonly FlowId[]): readonly FlowId[] {
   switch (ctx.program.options.branchSchedule) {
     case BranchSchedule.OrderInvariant:
       return flows;
     case BranchSchedule.DeclarationDepthFirst:
-      return [...flows].reverse();
+      return taking(!last, flows);
   }
   return assertNever(ctx.program.options.branchSchedule);
 }
@@ -260,12 +284,17 @@ function leavesByJobs(ctx: Ctx, occurrence: Occurrence): boolean {
  * has no outgoing flow, one `JobPhaseTag.Finish` job, CIB's deferred `ACTIVITY_END`; otherwise a flow into an element that
  * stands its `asyncBefore` as a job leaves that job in place of the arrival (`JobPhaseTag.Before`), and every other flow a
  * token. A job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for.
+ * The jobs open, and the tokens queue, in the order the leave takes its flows (`Ctx.takeOrder`, `lastFirst`), as CIB
+ * creates a take's job when its take runs (CIB-EXT-0027).
  */
 function leaveBy(ctx: Ctx, occurrence: Occurrence, flows: readonly FlowId[], state: State): Outcome {
+  const resolved = lastFirst(ctx.takeOrder(state, occurrence.id), flows.length);
+  if (!resolved.ok) return failedWith(resolved.failure);
+  const last = resolved.value;
   if (leavesByJobs(ctx, occurrence)) {
-    const phases: JobPhase[] = flows.length === 0 && programOutgoing(ctx.program, occurrence.element)?.length === 0
+    const phases: readonly JobPhase[] = flows.length === 0 && programOutgoing(ctx.program, occurrence.element)?.length === 0
       ? [{ tag: JobPhaseTag.Finish }]
-      : flows.map((flow) => ({ tag: JobPhaseTag.After, flow }));
+      : taking(last, flows.map((flow): JobPhase => ({ tag: JobPhaseTag.After, flow })));
     return openJobs(ctx, occurrence.scope, state, phases.map((phase) => [occurrence.element, phase] as const));
   }
   const before = (flow: FlowId): ElementId | null => {
@@ -278,9 +307,9 @@ function leaveBy(ctx: Ctx, occurrence: Occurrence, flows: readonly FlowId[], sta
     const target = before(flow);
     if (target !== null) jobs.push([target, { tag: JobPhaseTag.Before, incoming: flow }]);
   }
-  const opened = openJobs(ctx, occurrence.scope, state, jobs);
+  const opened = openJobs(ctx, occurrence.scope, state, taking(last, jobs));
   if (!opened.ok) return opened;
-  return committed(emit(opened.value, queued(ctx, flows.filter((flow) => before(flow) === null)), occurrence.scope));
+  return committed(emit(opened.value, queued(ctx, last, flows.filter((flow) => before(flow) === null)), occurrence.scope));
 }
 
 /**

@@ -191,10 +191,13 @@ stands without a flow at the firing, after the payload write and the gateway's c
 no flow arrives at (`implicitStart`), which no job stands for (`Laws.State.EventsMarkedByJobs`), an Event its scope would
 begin refused before (`scope.implicitStart`) and one beside a start Event never begun; an `asyncAfter` with no
 outgoing flow on an Event CIB keeps as a scope (`eventHoldsScope`, `noOutflowScope`); and an `asyncAfter` with more than
-one outgoing flow on such an Event (`scopeOutflows`), whose jobs CIB creates in the reverse of the flows' order, where
-the kernel numbers them in the flows' order (single-scenario probes against CIB Seven `2.2.0`, 2026-12-11, not
-retained: a Message catch and a User Task with a boundary, each with two flows, numbered the second flow's job first,
-while a Task and an Event-Based Gateway's target, neither a scope, numbered the first flow's first).
+one outgoing flow on such an Event (`scopeOutflows`). CIB numbers a leave's jobs last flow first where the leave runs
+at its command's top, outside any loop, and in the flows' order otherwise (CIB-EXT-0027); the kernel follows it
+(`Ctx.takeOrder`, `Feature.Flow.leaveBy`), as the witnesses of `scenarios/open-rows/after-flow-order` confirm for
+Activities, but the refusal stays: no retained witness observes an Event's jobs there, and its scope premise is not
+CIB's criterion (single-scenario probes against CIB Seven `2.2.0`, 2026-12-11, not retained: a Message catch and a User
+Task with a boundary, each with two flows resumed from outside, numbered the second flow's job first, while a Task and
+an Event-Based Gateway's target, each left inside the chain, numbered the first flow's first).
 
 A boundary's marks are its host's positions (`boundaryPosition`), read first. A Gateway's marks each stand a job on the
 Gateway's own job counter (R-36): its `asyncBefore` one per arrival, which runs the Gateway, a join's arrival included,
@@ -607,6 +610,19 @@ def service (options : ProfileOptions) (work : ServiceWork) : Option String :=
     else if !work.fields.isEmpty then some "work.field"
     else if work.protocol.isEmpty || work.operation.isEmpty then some "work.service.unboundImplementation" else none)
 
+/-- Under `declarationDepthFirst`, an external task whose completion could take two or more flows: CIB completes one from
+outside any loop (`ExternalTaskEntity.java:390`), so its leave takes its flows last first, and so does the leave of a
+scope its completion ends (CIB-EXT-0027); the kernel delivers every effect result as a delegate's, whose work CIB runs
+inside the command that reached it, and takes them in declaration order. Refused are two or more outgoing flows, and
+none, whose completion may end its scope, unless an `asyncAfter` marks it, which `job.asynchronous.noOutflowScope` then
+refuses, as an external task holds a scope. A single flow orders nothing. A forward-compatible restriction until an effect result carries its resumption's class; under `orderInvariant`
+no order is claimed. -/
+def externalOutflows (options : ProfileOptions) (envelope : Envelope) (work : ServiceWork) : Option String :=
+  if options.branchSchedule == .declarationDepthFirst && work.declared.any (·.family == .externalTask) &&
+      (envelope.outgoing.length > 1 || (envelope.outgoing.isEmpty && !envelope.asyncAfter)) then
+    some "work.service.externalOutflows"
+  else none
+
 /-- A looping Call's input Data Associations: the reader reads the loop's item association as the Call's own input from
 the `inputDataItem`, while each instance holds the item under the Data Input that association feeds (BPMN 2.0.2
 Table 10.29, §10.3.6), and it reads the collection's association as a second input, so the called instance would not
@@ -627,7 +643,7 @@ def activity (program : Program) (header : Header) (payload : ActivityPayload) (
     | .manual => none
     | .user task => userTask program.options reading task
     | .receive work => receive program.options work payload.envelope
-    | .service work => service program.options work
+    | .service work => service program.options work <|> externalOutflows program.options payload.envelope work
     | .send _ => some "work.send"
     | .script work => script program.options work
     | .rule work => ruleAcrossDeployments program header <|> Decision.task program work payload.envelope

@@ -134,7 +134,7 @@ theorem running_relative {aux : State → Program → State → Prop} (contract 
     obtain ⟨settled, present, running, rest⟩ := rest
     obtain ⟨clocked, stepped, settling, made⟩ := rest
     obtain rfl := Option.some.inj present
-    have entered : inv (inputCtx hooks program input).program
+    have entered : inv (inputCtx hooks program (some before) input).program
         { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } := by
       rw [inputCtx_program]
       exact holds
@@ -142,7 +142,7 @@ theorem running_relative {aux : State → Program → State → Prop} (contract 
     have between := advanceClock_between (reset_between committed) clocked
     have keys : ∀ occurrence ∈ start.occurrences, occurrence.id.scope = occurrence.scope := by
       rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact committed.keyed
-    have seeded := rested_seeded (before := before) framing.offers (inputCtx_program (hooks := hooks) (input := input))
+    have seeded := rested_seeded (before := before) framing.offers (inputCtx_program (hooks := hooks) (before := some before) (input := input))
       (tagged_of_covers (framing.formed _ _ (based _ _ holds)).parkedIndexed) committed.keyed running rested clocked
     rw [settleFrom_settle contract phases facts pipeline framing based started between (reset_unqueued committed clocked)
       seeded (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept transitioned)
@@ -192,21 +192,21 @@ theorem start_body (facts : StateFacts) {program : Program} {payload : StartInpu
           (.ofRoot .seed)) = .ok start ∧
       ∃ (element : Option ElementId) (body : State → Outcome),
       (∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
-        keep (inputCtx hooks program (.start payload)).program { start with issuing := .ofRoot .input, issueNext := 0 } →
+        keep (inputCtx hooks program none (.start payload)).program { start with issuing := .ofRoot .input, issueNext := 0 } →
         ∀ next, body { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next →
-          keep (inputCtx hooks program (.start payload)).program next) ∧
-      microStep hooks (inputCtx hooks program (.start payload)) (.ofRoot .input) (.input .start) element State.root body
+          keep (inputCtx hooks program none (.start payload)).program next) ∧
+      microStep hooks (inputCtx hooks program none (.start payload)) (.ofRoot .input) (.input .start) element State.root body
         start = .ok moved ∧
-      settleFrom hooks (inputCtx hooks program (.start payload))
-        (closureBound (inputCtx hooks program (.start payload))) (closureWorkBound (inputCtx hooks program (.start payload)))
-        (.ofRoot .input) start moved = .ok settled ∧ orderJournal (inputCtx hooks program (.start payload)).program.options.branchSchedule start (.ok settled) = .ok after := by
+      settleFrom hooks (inputCtx hooks program none (.start payload))
+        (closureBound (inputCtx hooks program none (.start payload))) (closureWorkBound (inputCtx hooks program none (.start payload)))
+        (.ofRoot .input) start moved = .ok settled ∧ orderJournal (inputCtx hooks program none (.start payload)).program.options.branchSchedule start (.ok settled) = .ok after := by
   obtain ⟨element, start, moved, rest⟩ := ran.ran
   obtain ⟨settled, clocked, stepped, rest⟩ := rest
   obtain ⟨settling, made, fired, rest⟩ := rest
   obtain ⟨admittedFired, picked⟩ := rest
   rw [admittedStartsFired_eq] at admittedFired
-  have firedRoot : hooks.startsFired (inputCtx hooks program (.start payload)) payload = .ok fired := by
-    cases admitting : admitValues (inputCtx hooks program (.start payload)).program.options.bounds
+  have firedRoot : hooks.startsFired (inputCtx hooks program none (.start payload)) payload = .ok fired := by
+    cases admitting : admitValues (inputCtx hooks program none (.start payload)).program.options.bounds
         (payload.variables.map (·.2)) <;>
       simp_all [SeqRight.seqRight, Except.bind]
   refine ⟨start, moved, settled, clocked, some element, _, fun _ keeps keepPhases kept _ begun => ?_, stepped, settling, made⟩
@@ -239,7 +239,7 @@ theorem start_relative {aux : State → Program → State → Prop} (contract : 
   · obtain ⟨start, moved, settled, rest⟩ := start_body facts ran
     obtain ⟨clocked, _, _, rest⟩ := rest
     obtain ⟨byBody, stepped, settling, made⟩ := rest
-    have queuedHolds : inv (inputCtx hooks program (.start payload)).program
+    have queuedHolds : inv (inputCtx hooks program none (.start payload)).program
         (((State.initial payload.instanceId (startVariables program payload) payload.businessKey).signal
           (.armScope State.root)).queueBatch (.ofRoot .seed)) := by
       rw [inputCtx_program]

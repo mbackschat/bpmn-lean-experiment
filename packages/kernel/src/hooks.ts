@@ -160,6 +160,20 @@ export enum ScopeRole {
   CompensationHandler = "compensationHandler",
 }
 
+/**
+ * Lean's `TakeOrder`: the order a leave takes its flows in (CIB-EXT-0027, CIB-OP-0016): `Declared`, as CIB takes them
+ * while a process start, an element entry or a flow take of the innermost command runs beneath the take; `LastFirst`, as
+ * CIB takes them when none does, because command code resumed a wait and its leave runs at the command's top
+ * (`PvmAtomicOperationTransitionDestroyScope.java:128-134`, `CommandInvocationContext.java:93-136`); `Undecided` where
+ * the kernel cannot tell the two apart, which `feature/flow.ts` refuses for a leave of two or more takes. `Ctx.takeOrder`
+ * answers it; only `feature/flow.ts` reads it.
+ */
+export enum TakeOrder {
+  Declared = "declared",
+  LastFirst = "lastFirst",
+  Undecided = "undecided",
+}
+
 /** The channel a Message trigger waits on: its Message's and Operation's identifiers, never its name (PC-MESSAGE-01). */
 export function messageTriggerChannel(trigger: MessageTrigger): MessageChannel {
   return { messageId: trigger.messageRef, interfaceRef: trigger.interfaceRef, operationRef: trigger.operationRef };
@@ -465,6 +479,13 @@ export interface Ctx {
    * `orderInvariant` (`unitCtx`). A read checks each place against the parked map.
    */
   readonly parkedRuns: ParkedIndex;
+  /**
+   * `step.ts`: the order in which the occurrence named leaves, read in the state its leave runs from (`TakeOrder`), which
+   * only `feature/flow.ts` reads. Fixed for the input's closure by `step` from the input and the state the input found
+   * (`withTakeOrder` in `step/context.ts`); `Declared` by default, for a start, an effect result and a cancellation, which
+   * CIB runs inside a loop, and as a population evaluation or a publication takes no flow.
+   */
+  readonly takeOrder: (state: State, occurrence: OccurrenceId) => TakeOrder;
 }
 
 /** Lean's default `Ctx.issueRank`: no place in a run order, `[0, 0]`. */

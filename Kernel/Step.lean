@@ -597,15 +597,18 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
         unit initial (← microStep hooks ctx unit
         (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
         initial))
-  | .command data => onRunning hooks ctx input before (command hooks ctx data)
-  | .deliver data => onRunning hooks ctx input before fun state => do
-    let (item, fired) ← hooks.delivered ctx data state
-    fireItem hooks ctx item fired state
+  | .command data =>
+    let ctx := withTakeOrder ctx before (commandResumed? ctx · data)
+    onRunning hooks ctx input before (command hooks ctx data)
+  | .deliver data =>
+    let ctx := withTakeOrder ctx before (deliveredResumed? hooks ctx data)
+    onRunning hooks ctx input before fun state => do
+      let (item, fired) ← hooks.delivered ctx data state
+      fireItem hooks ctx item fired state
   | .timerFire data =>
-    -- A Timer whose incident is open names no deadline; its lookup reaches `trigger`, which refuses it as exhausted.
+    let ctx := withTakeOrder ctx before fun state => (timerItem? ctx state data.occurrence).bind (firedResumed? ctx state)
     let fired := onRunning hooks ctx input before fun state =>
-      match (item? ctx state data.occurrence (·.deadlineMs) <|> item? ctx state data.occurrence (·.job)) <|>
-          item? ctx state data.occurrence (·.timer) with
+      match timerItem? ctx state data.occurrence with
       | none => .error (.rejected "unknown-timer")
       | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
     jobRun ctx.program.options.continuationFailure fired fun _ => onRunning hooks ctx input before (jobFailure hooks ctx data)

@@ -198,13 +198,30 @@ def arriveGateway (ctx : Ctx) (header : Header) (payload : GatewayPayload) (occu
   -- Admission admits only a non-instantiating gateway (`gateway.eventBased.instantiate`).
   | .eventBased _ => .ok (state.signal (.armGateway occurrence.id header.id scope))
 
+/-- Whether a leave of `takes` flows takes them last first (`Ctx.takeOrder`): an `undecided` order is refused once it
+has two or more takes to order, and decides nothing for one. -/
+def lastFirst (order : TakeOrder) (takes : Nat) : Except Failure Bool :=
+  match order with
+  | .declared => .ok false
+  | .lastFirst => .ok true
+  | .undecided =>
+    if takes ≤ 1 then .ok false
+    -- dynamic-only(mechanism CIB-EXT-0027): which resumption a leave descends from is known only in the run
+    else .error (.unsupported "take-order-undecided")
+
+/-- `items` in the order a leave takes them: reversed when it takes its flows last first. -/
+def taking {α : Type} (last : Bool) (items : List α) : List α :=
+  if last then items.reverse else items
+
 /-- The order a split's tokens are queued in. `Step.settle` takes the newest token first under
-`BranchSchedule.declarationDepthFirst`, so the flows are queued reversed and the first-declared branch runs first, each to
-its next wait, join or end, as CIB reverses its outgoing executions for a LIFO queue (CIB-OP-0016). -/
-def queued (ctx : Ctx) (flows : List FlowId) : List FlowId :=
+`BranchSchedule.declarationDepthFirst`, so flows taken in declaration order are queued reversed and the first-declared
+branch runs first, each to its next wait, join or end, as CIB reverses its outgoing executions for a LIFO queue
+(CIB-OP-0016); flows taken last first are queued as declared, so the last-declared branch runs first, as CIB's takes at
+a command's top each run their branch before the next take (CIB-EXT-0027). -/
+def queued (ctx : Ctx) (last : Bool) (flows : List FlowId) : List FlowId :=
   match ctx.program.options.branchSchedule with
   | .orderInvariant => flows
-  | .declarationDepthFirst => flows.reverse
+  | .declarationDepthFirst => taking (!last) flows
 
 /-- Whether `occurrence`, leaving by no flow, ends its instance by a rerun CIB rolls back (`Ctx.rerunsOutputs`): its
 element has no outgoing flow, as CIB's `end(true)` requires (`BpmnActivityBehavior.java:118-126`). -/
@@ -240,18 +257,21 @@ def leavesByJobs (ctx : Ctx) (occurrence : Occurrence) : Bool :=
 jobs (`leavesByJobs`) leaves a job per flow instead (`JobPhase.after`), or, where its element or boundary has no
 outgoing flow, one `JobPhase.finish` job, CIB's deferred `ACTIVITY_END`; otherwise a flow into an element that stands
 its `asyncBefore` as a job leaves that job in place of the arrival (`JobPhase.before`), and every other flow a token. A
-job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for. -/
+job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for. The jobs
+open, and the tokens queue, in the order the leave takes its flows (`Ctx.takeOrder`, `lastFirst`), as CIB creates a
+take's job when its take runs (CIB-EXT-0027). -/
 def leaveBy (ctx : Ctx) (occurrence : Occurrence) (flows : List FlowId) (state : State) : Outcome := do
+  let last ← lastFirst (ctx.takeOrder state occurrence.id) flows.length
   if leavesByJobs ctx occurrence then
     let phases := if flows.isEmpty && (ctx.program.outgoing? occurrence.element).any (·.isEmpty) then [JobPhase.finish]
-      else flows.map .after
+      else taking last (flows.map .after)
     (phases.map (occurrence.element, ·)).foldlM (openJob ctx occurrence.scope) state
   else
     let before (flow : FlowId) : Option ElementId :=
       (ctx.program.target? flow).filter fun target => (ctx.program.element? target).any (·.jobBefore)
-    let state ← (flows.filterMap fun flow => (before flow).map (·, JobPhase.before flow)).foldlM (openJob ctx occurrence.scope)
-      state
-    .ok (state.emit (queued ctx (flows.filter fun flow => (before flow).isNone)) occurrence.scope)
+    let state ← (taking last (flows.filterMap fun flow => (before flow).map (·, JobPhase.before flow))).foldlM
+      (openJob ctx occurrence.scope) state
+    .ok (state.emit (queued ctx last (flows.filter fun flow => (before flow).isNone)) occurrence.scope)
 
 /-- `Hooks.outflow`: the only place flow tokens are added. An element's own selection is `ownFlows`, read after the
 completion's writes. An element with no outgoing flow ends its path, which rolls the command back where it ends its

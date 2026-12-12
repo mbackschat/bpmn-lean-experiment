@@ -615,9 +615,11 @@ final class CibSevenOpenWaitProjector {
    * Service Task's when it names an implementation (`:1644-1653`, `:3175-3184`); an Event-Based Gateway target's
    * `asyncBefore`, whose job CIB stands without a flow at the firing; an `asyncBefore` no flow arrives at; and an
    * `asyncAfter` on an Event CIB parses as a scope (a catch no Event-Based Gateway arms, `:1531`; a Compensation throw
-   * or End, `:1642`, `:3200`; an Event with `camunda:inputOutput`, `:4814`) with no outgoing flow, or with several,
-   * whose jobs CIB creates in the reverse of the flows' order (`job.asynchronous.scopeOutflows`). An `asyncAfter` with
-   * no outgoing flow elsewhere stands the `finish` job (`activity-end`).
+   * or End, `:1642`, `:3200`; an Event with `camunda:inputOutput`, `:4814`) with no outgoing flow, or with several
+   * (`job.asynchronous.scopeOutflows`): the kernel numbers the jobs of a leave resumed from outside the command last flow
+   * first, as CIB does (CIB-EXT-0027, `Feature.Flow.leaveBy`), but no witness observes the refused forms, and the scope
+   * premise is not CIB's criterion. An `asyncAfter` with no outgoing flow elsewhere stands the `finish` job
+   * (`activity-end`).
    */
   private static Continuation eventContinuation(BpmnModelInstance model, BaseElement event, String configuration) {
     var definitions = event instanceof CatchEvent caught

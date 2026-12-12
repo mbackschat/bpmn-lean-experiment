@@ -88,7 +88,6 @@ const scopedNoOutflow: Array<[string, string, (program: Json) => Json, (program:
     activity("CC", "manual", { incoming: [], outgoing: [] }, "C")]],
   ["a boundary Event's host", (marked: boolean) => [unflowed(userWork(), { boundaries: [boundary("CB", duration("PT1S"))] })(marked)]],
   ["a User Task with camunda:inputOutput parameters", (marked: boolean) => [unflowed(userWork(), { inputs: [mapping("x", literalValue({ kind: "string", value: "1" }))] })(marked)]],
-  ["an external task", (marked: boolean) => [unflowed(externalWork())(marked)]],
   ["a Receive Task with a messageRef", (marked: boolean) => [unflowed(receiveWork({ messageRef: "M", name: text("M") }))(marked)]],
   ["a Multi-Instance body", (marked: boolean) => [unflowed(userWork(), { multiInstance: loop() })(marked)]],
 ] as Array<[string, (marked: boolean) => Json[]]>).map(([what, elements]) => [
@@ -117,10 +116,22 @@ const hubRows: Array<[string, string, (program: Json) => Json, (program: Json) =
     implicitChild({ asyncBefore: true }), implicitChild({})],
   ...scopedNoOutflow,
 ];
-const everyScheduleRows: Row[] = hubRows.flatMap(([code, description, mutate, control]) => [
-  { code, description: `${description} under orderInvariant`, mutate, control },
-  { code, description: `${description} under declarationDepthFirst`, mutate: depthFirst(mutate), control: depthFirst(control) },
-]);
+const everyScheduleRows: Row[] = [
+  ...hubRows.flatMap(([code, description, mutate, control]) => [
+    { code, description: `${description} under orderInvariant`, mutate, control },
+    { code, description: `${description} under declarationDepthFirst`, mutate: depthFirst(mutate), control: depthFirst(control) },
+  ]),
+  // Under `declarationDepthFirst` the unmarked control is refused too (`work.service.externalOutflows`), so the marked
+  // external task stands beside one with a single flow there.
+  {
+    code: "job.asynchronous.noOutflowScope", description: "an external task with no outgoing flow marked asyncAfter under orderInvariant",
+    mutate: childOf(unflowed(externalWork())(true)), control: childOf(unflowed(externalWork())(false)),
+  },
+  {
+    code: "job.asynchronous.noOutflowScope", description: "an external task with no outgoing flow marked asyncAfter under declarationDepthFirst",
+    mutate: depthFirst(childOf(unflowed(externalWork())(true))), control: depthFirst(withTask(externalWork(), { asyncAfter: true })),
+  },
+];
 
 test("a looping Task whose body is marked asyncBefore is admitted under both schedules: its body's job stands where a flow arrives", () => {
   assert.equal(refusalOf(loopingTask({ asyncBefore: true })(base())), null);
@@ -227,6 +238,16 @@ const service = (fields: Json): Json => {
  */
 const declaring = (family: string, text: string, extra: Json = {}): Json =>
   ({ family, text, topic: family === "externalTask" ? { literal: { value: text } } : null, errorDefinitions: [], ...extra });
+
+/** The external Service Task `T`, whose envelope `env` overrides, leaving by `f2` and by a second flow `fx` to an End `X`. */
+const externalForked = (env: Json) => (program: Json): Json =>
+  withFlows(append(withTask(service({ declared: declaring("externalTask", "invoices") }), { outgoing: ["f2", "fx"], ...env })(program),
+    end("X")), flow("fx", "T", "X"));
+
+/** The embedded Sub-Process `T` whose external Service Task `C`, its envelope `env`, leaves by no flow. */
+const externalUnflowed = (env: Json) => (program: Json): Json =>
+  append(task(scope("T", "embedded"))(program),
+    activity("C", service({ declared: declaring("externalTask", "invoices") }), { incoming: [], outgoing: [], ...env }, "T"));
 
 const rows: readonly Row[] = [
   {
@@ -714,6 +735,24 @@ const rows: readonly Row[] = [
     description: "an external Service Task with one camunda:property, against one with none",
     mutate: withTask(service({ declared: declaring("externalTask", "invoices"), properties: [{ name: null, value: null }] })),
     control: withTask(service({ declared: declaring("externalTask", "invoices") })),
+  },
+  // CIB completes an external task outside any loop, so its leave and a scope it ends take their flows last first
+  // (CIB-EXT-0027); the kernel takes them in order, which no order is claimed for under `orderInvariant`.
+  {
+    code: "work.service.externalOutflows",
+    description: "an external Service Task with two outgoing flows, against the same task under the standards reading",
+    mutate: depthFirst(externalForked({})), control: externalForked({}),
+  },
+  {
+    code: "work.service.externalOutflows",
+    description: "an external Service Task with two outgoing flows marked asyncAfter, against one with a single flow",
+    mutate: depthFirst(externalForked({ asyncAfter: true })),
+    control: depthFirst(withTask(service({ declared: declaring("externalTask", "invoices") }), { asyncAfter: true })),
+  },
+  {
+    code: "work.service.externalOutflows",
+    description: "an external Service Task leaving by no flow, against the same task under the standards reading",
+    mutate: depthFirst(externalUnflowed({})), control: externalUnflowed({}),
   },
   {
     code: "work.field",

@@ -198,8 +198,8 @@ theorem onRunning_ok {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Optio
 theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {input : Input} {after : State}
     (ran : step hooks program before input = .ok after) :
     (∃ payload, input = .start payload ∧ before = none ∧ StartRan hooks program payload after) ∨
-      ∃ running transition, RunsTransition hooks (inputCtx hooks program input) transition ∧
-        onRunning hooks (inputCtx hooks program input) running before transition = .ok after := by
+      ∃ running transition, RunsTransition hooks (inputCtx hooks program before input) transition ∧
+        onRunning hooks (inputCtx hooks program before input) running before transition = .ok after := by
   rw [step_eq] at ran
   split at ran
   · rename_i payload
@@ -220,16 +220,17 @@ theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {inp
     exact ⟨item, fired, .inr ⟨_, picked⟩, fire⟩
   · rename_i data
     dsimp only at ran
-    have fires : RunsTransition hooks (inputCtx hooks program (.timerFire data)) fun state =>
-        match (item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.deadlineMs) <|>
-            item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.job)) <|> item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.timer) with
+    have fires : RunsTransition hooks (inputCtx hooks program before (.timerFire data)) fun state =>
+        match timerItem? (inputCtx hooks program before (.timerFire data)) state data.occurrence with
         | none => .error (.rejected "unknown-timer")
-        | some item => fireItem hooks (inputCtx hooks program (.timerFire data)) item (.timer data.logicalTimeMs) state :=
+        | some item => fireItem hooks (inputCtx hooks program before (.timerFire data)) item (.timer data.logicalTimeMs) state :=
       .inr (.inr (.inr fun state after transition => by
         dsimp only at transition
         split at transition
         · simp at transition
-        · exact ⟨_, _, .inl (item?_orElse3_mem ‹_›), transition⟩))
+        · rename_i found
+          rw [timerItem?_eq] at found
+          exact ⟨_, _, .inl (item?_orElse3_mem found), transition⟩))
     rcases jobRun_ok ran with ran | ran
     · exact .inr ⟨_, _, fires, ran⟩
     · exact .inr ⟨_, _, .inr (.inr (.inl ⟨_, rfl⟩)), ran⟩
@@ -291,20 +292,20 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
       itemList s.openItems = itemList state.openItems → s.scopeMap = state.scopeMap → s.instanceId = state.instanceId →
       occurrenceOf? ctx s ref = none ∧ ∀ {α : Type} (detail : WaitView → Option α), itemDetail? ctx s ref detail = none) :
     ∃ code, step hooks program (some state) input = .error (.rejected code) := by
-  have lookups : ∀ s, Agrees state s → occurrenceOf? (inputCtx hooks program input) s ref = none ∧
-      ∀ {α : Type} (detail : WaitView → Option α), itemDetail? (inputCtx hooks program input) s ref detail = none :=
+  have lookups : ∀ s, Agrees state s → occurrenceOf? (inputCtx hooks program (some state) input) s ref = none ∧
+      ∀ {α : Type} (detail : WaitView → Option α), itemDetail? (inputCtx hooks program (some state) input) s ref detail = none :=
     fun s ⟨o, i, sc, id⟩ => unknown _ s inputCtx_program o i sc id
   have itemNone : ∀ s, Agrees state s → ∀ {α : Type} (detail : WaitView → Option α),
-      item? (inputCtx hooks program input) s ref detail = none := fun s agrees _ detail =>
+      item? (inputCtx hooks program (some state) input) s ref detail = none := fun s agrees _ detail =>
     Laws.Hooks.item?_none ((lookups s agrees).2 detail)
   rcases addressed with ⟨data, rfl, subject⟩ | ⟨data, rfl, rfl⟩ | ⟨data, rfl, rfl⟩
   · rw [step_eq]
     refine onRunning_rejects fun s agrees => ?_
     rw [command_eq]
     have items : ∀ {α : Type} (detail : WaitView → Option α),
-        item? (inputCtx hooks program (.command data)) s ref detail = none := itemNone s agrees
+        item? (inputCtx hooks program (some state) (.command data)) s ref detail = none := itemNone s agrees
     have details : ∀ {α : Type} (detail : WaitView → Option α),
-        itemDetail? (inputCtx hooks program (.command data)) s ref detail = none := (lookups s agrees).2
+        itemDetail? (inputCtx hooks program (some state) (.command data)) s ref detail = none := (lookups s agrees).2
     have occurrences := (lookups s agrees).1
     simp only [inputCtx] at items details occurrences
     cases data.action with
@@ -323,17 +324,16 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
     | suspend => simp [subject, items]
     | activate => simp [subject, items]
   · rw [step_eq]
-    have fired : ∃ code, onRunning hooks (inputCtx hooks program (.timerFire data)) (.timerFire data) (some state)
-        (fun now => match (item? (inputCtx hooks program (.timerFire data)) now data.occurrence (·.deadlineMs) <|>
-            item? (inputCtx hooks program (.timerFire data)) now data.occurrence (·.job)) <|> item? (inputCtx hooks program (.timerFire data)) now data.occurrence (·.timer) with
+    have fired : ∃ code, onRunning hooks (inputCtx hooks program (some state) (.timerFire data)) (.timerFire data) (some state)
+        (fun now => match timerItem? (inputCtx hooks program (some state) (.timerFire data)) now data.occurrence with
           | none => .error (.rejected "unknown-timer")
-          | some item => fireItem hooks (inputCtx hooks program (.timerFire data)) item (.timer data.logicalTimeMs) now) =
+          | some item => fireItem hooks (inputCtx hooks program (some state) (.timerFire data)) item (.timer data.logicalTimeMs) now) =
         .error (.rejected code) := by
       apply onRunning_rejects
       intro s agrees
       have items : ∀ {α : Type} (detail : WaitView → Option α),
-          item? (inputCtx hooks program (.timerFire data)) s data.occurrence detail = none := itemNone s agrees
-      simp [items]
+          item? (inputCtx hooks program (some state) (.timerFire data)) s data.occurrence detail = none := itemNone s agrees
+      simp [timerItem?_eq, items]
     exact rejected_jobRun fired
   · rw [step_eq]
     apply rejected_effectContinuation
@@ -341,7 +341,7 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
     apply onRunning_rejects
     intro s agrees
     have items : ∀ {α : Type} (detail : WaitView → Option α),
-        item? (inputCtx hooks program (.effectResult data)) s data.occurrence detail = none := itemNone s agrees
+        item? (inputCtx hooks program (some state) (.effectResult data)) s data.occurrence detail = none := itemNone s agrees
     simp only [inputCtx] at items
     simp [deliverEffectResult_eq, addressed, items]
 
@@ -367,7 +367,7 @@ theorem step_refusesValues {hooks : Hooks} {program : Program} {before : Option 
     | some state =>
       refine onRunning_rejects fun s _ => ⟨"value-outside-domain", ?_⟩
       rw [command_eq]
-      simp [action, issuerContext_program, refused, SeqRight.seqRight, Except.bind]
+      simp [action, withTakeOrder_program, issuerContext_program, refused, SeqRight.seqRight, Except.bind]
 
 theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state after : State}
     (ran : command hooks ctx data state = .ok after) : Commands hooks ctx state after := by

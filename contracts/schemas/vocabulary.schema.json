@@ -919,6 +919,7 @@
         "work.send",
         "work.service.blankImplementation",
         "work.service.externalErrorDefinition",
+        "work.service.externalOutflows",
         "work.service.externalProperties",
         "work.service.implementationTooLong",
         "work.service.resultVariable",

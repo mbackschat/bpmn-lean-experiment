@@ -179,21 +179,21 @@ state of a run, `Step.onRunning`'s transition (`Laws.Step.step_ok`) on `before` 
 clock advanced (`Laws.Step.onRunning_ok`). -/
 def Opens (hooks : Hooks) (program : Program) (input : Input) (start : State) : Prop :=
   (∃ payload after fired element initial, input = .start payload ∧ Step.step hooks program none input = .ok after ∧
-    hooks.startsFired (Laws.Step.inputCtx hooks program input) payload = .ok fired ∧
+    hooks.startsFired (Laws.Step.inputCtx hooks program none input) payload = .ok fired ∧
     chooseStart payload.startEvent fired = .ok element ∧
     Step.advanceClock payload.atMs
       (((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
         (.ofRoot .seed)) = .ok initial ∧
-    Step.microStep hooks (Laws.Step.inputCtx hooks program input) (.ofRoot .input) (.input .start) (some element)
-      State.root (Step.begin hooks (Laws.Step.inputCtx hooks program input)
+    Step.microStep hooks (Laws.Step.inputCtx hooks program none input) (.ofRoot .input) (.input .start) (some element)
+      State.root (Step.begin hooks (Laws.Step.inputCtx hooks program none input)
         { element, scope := State.root, trigger := payload.trigger }) initial = .ok start) ∨
   ∃ before after running transition clocked, Committed hooks program before ∧
     Step.step hooks program (some before) input = .ok after ∧
-    Laws.Step.RunsTransition hooks (Laws.Step.inputCtx hooks program input) transition ∧
-    Step.onRunning hooks (Laws.Step.inputCtx hooks program input) running (some before) transition = .ok after ∧
+    Laws.Step.RunsTransition hooks (Laws.Step.inputCtx hooks program (some before) input) transition ∧
+    Step.onRunning hooks (Laws.Step.inputCtx hooks program (some before) input) running (some before) transition = .ok after ∧
     Step.advanceClock (Step.inputHead running).2.1 { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } =
       .ok clocked ∧
-    Step.microStep hooks (Laws.Step.inputCtx hooks program input) (.ofRoot .input) (.input (Step.inputHead running).1)
+    Step.microStep hooks (Laws.Step.inputCtx hooks program (some before) input) (.ofRoot .input) (.input (Step.inputHead running).1)
       none State.root transition clocked = .ok start
 
 /-- `start` is where the closure of `input` begins once `input` is attempted, whether or not it then commits: `Opens`
@@ -203,19 +203,19 @@ the schedule `Step.settle` takes, so it is vacuous for an input that fails there
 (probe P01, 2026-11-20). -/
 def OpensAttempt (hooks : Hooks) (program : Program) (input : Input) (start : State) : Prop :=
   (∃ payload fired element initial, input = .start payload ∧
-    hooks.startsFired (Laws.Step.inputCtx hooks program input) payload = .ok fired ∧
+    hooks.startsFired (Laws.Step.inputCtx hooks program none input) payload = .ok fired ∧
     chooseStart payload.startEvent fired = .ok element ∧
     Step.advanceClock payload.atMs
       (((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
         (.ofRoot .seed)) = .ok initial ∧
-    Step.microStep hooks (Laws.Step.inputCtx hooks program input) (.ofRoot .input) (.input .start) (some element)
-      State.root (Step.begin hooks (Laws.Step.inputCtx hooks program input)
+    Step.microStep hooks (Laws.Step.inputCtx hooks program none input) (.ofRoot .input) (.input .start) (some element)
+      State.root (Step.begin hooks (Laws.Step.inputCtx hooks program none input)
         { element, scope := State.root, trigger := payload.trigger }) initial = .ok start) ∨
   ∃ before running transition clocked, Committed hooks program before ∧ before.status = .running ∧
-    Laws.Step.RunsTransition hooks (Laws.Step.inputCtx hooks program input) transition ∧
+    Laws.Step.RunsTransition hooks (Laws.Step.inputCtx hooks program (some before) input) transition ∧
     Step.advanceClock (Step.inputHead running).2.1 { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } =
       .ok clocked ∧
-    Step.microStep hooks (Laws.Step.inputCtx hooks program input) (.ofRoot .input) (.input (Step.inputHead running).1)
+    Step.microStep hooks (Laws.Step.inputCtx hooks program (some before) input) (.ofRoot .input) (.input (Step.inputHead running).1)
       none State.root transition clocked = .ok start
 
 /-- Every input `Opens` speaks of is attempted: drop its commit equalities, and read the running status off
@@ -243,15 +243,16 @@ The runs start at a state a run reaches, not at any `Laws.State.WellFormed` stat
 other ending the instance first, with no renaming relating the two journals (P6 design, witness W1). The order-invariance
 argument rests on the queue having come from a run, so the start is reachable (root decision D1, 2026-11-15): the state
 an attempted input's transition micro-step leaves on a committed state of a run, or the start's begin (`OpensAttempt`),
-under the run log that records the input's micro-step, and the closure context `Step.step` gives that input. Schedules
+under the run log that records the input's micro-step, and the closure context `Step.step` gives that input, which
+under `orderInvariant` reads no before-state (`Laws.Step.inputCtx_orderInvariant`), so `none` names it here. Schedules
 are runs of the closure relation (probe P18), so no bijection of unit keys renames one schedule's queues into another's;
 the results are compared once committed (`Step.orderJournal`). -/
 def CommitsAgree (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (start left right : State)
     (outcome outcome' : Except Failure (State × Step.RunLog)),
     program.options.branchSchedule = .orderInvariant → Laws.Flow.Apart program → OpensAttempt hooks program input start →
-    Runs hooks (Laws.Step.inputCtx hooks program input) (Step.RunLog.record {} (.ofRoot .input)) start outcome →
-    Runs hooks (Laws.Step.inputCtx hooks program input) (Step.RunLog.record {} (.ofRoot .input)) start outcome' →
+    Runs hooks (Laws.Step.inputCtx hooks program none input) (Step.RunLog.record {} (.ofRoot .input)) start outcome →
+    Runs hooks (Laws.Step.inputCtx hooks program none input) (Step.RunLog.record {} (.ofRoot .input)) start outcome' →
     Step.orderJournal program.options.branchSchedule start outcome = .ok left → Step.orderJournal program.options.branchSchedule start outcome' = .ok right →
     ∃ ids keys, ScopesRenamed start ids ∧ Activations start keys ∧ Alike ids keys left right
 
@@ -276,8 +277,8 @@ def FailureSideAgrees (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (start : State) (committed : State × Step.RunLog)
     (outcome : Except Failure (State × Step.RunLog)),
     program.options.branchSchedule = .orderInvariant → Laws.Flow.Apart program → OpensAttempt hooks program input start →
-    Runs hooks (Laws.Step.inputCtx hooks program input) (Step.RunLog.record {} (.ofRoot .input)) start (.ok committed) →
-    Runs hooks (Laws.Step.inputCtx hooks program input) (Step.RunLog.record {} (.ofRoot .input)) start outcome →
+    Runs hooks (Laws.Step.inputCtx hooks program none input) (Step.RunLog.record {} (.ofRoot .input)) start (.ok committed) →
+    Runs hooks (Laws.Step.inputCtx hooks program none input) (Step.RunLog.record {} (.ofRoot .input)) start outcome →
     ∃ other, outcome = .ok other
 
 /-- The bridge from `Step.settle` to the closure relation (probe P18's `settle_runs` and `settle_fails`): under
@@ -288,12 +289,12 @@ batch still holds signals. Statement only: open (#163). -/
 def SettleRuns (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (start : State) (fuel work : Nat),
     program.options.branchSchedule = .orderInvariant → OpensAttempt hooks program input start →
-    (∀ committed, Step.settle hooks (Laws.Step.inputCtx hooks program input) fuel work
+    (∀ committed, Step.settle hooks (Laws.Step.inputCtx hooks program none input) fuel work
         (Step.RunLog.record {} (.ofRoot .input)) start = .ok committed →
-      Runs hooks (Laws.Step.inputCtx hooks program input) (Step.RunLog.record {} (.ofRoot .input)) start (.ok committed)) ∧
-    ∀ failure, Step.settle hooks (Laws.Step.inputCtx hooks program input) fuel work
+      Runs hooks (Laws.Step.inputCtx hooks program none input) (Step.RunLog.record {} (.ofRoot .input)) start (.ok committed)) ∧
+    ∀ failure, Step.settle hooks (Laws.Step.inputCtx hooks program none input) fuel work
         (Step.RunLog.record {} (.ofRoot .input)) start = .error failure → failure ≠ .unsupported "closure-bound" →
-      Runs hooks (Laws.Step.inputCtx hooks program input) (Step.RunLog.record {} (.ofRoot .input)) start (.error failure)
+      Runs hooks (Laws.Step.inputCtx hooks program none input) (Step.RunLog.record {} (.ofRoot .input)) start (.error failure)
 
 /-- P6: under `orderInvariant` and the order-invariance premise, the schedules of the closure of every attempted input
 agree: those that commit commit results alike (`CommitsAgree`), and if one commits every one commits
@@ -308,15 +309,15 @@ theorem endBesideEntry {hooks : Hooks} (agree : SchedulesAgree hooks) (bridge : 
     (program : Program) (input : Input) (start state left right : State) (log : Step.RunLog)
     (committed : State × Step.RunLog) (outcome : Except Failure (State × Step.RunLog)) (fuel work : Nat)
     (toEnd toEntry : FlowId) (scope : ScopeOccurrenceId) (split : UnitKey)
-    (_pair : ∃ draining, Reaches hooks (Laws.Step.inputCtx hooks program input) none (Step.RunLog.record {} (.ofRoot .input))
+    (_pair : ∃ draining, Reaches hooks (Laws.Step.inputCtx hooks program none input) none (Step.RunLog.record {} (.ofRoot .input))
         start draining log state ∧
       state.queuedTokens[split.tokenUnit 0]? = some (.flow toEnd scope) ∧
       state.queuedTokens[split.tokenUnit 1]? = some (.flow toEntry scope))
     (invariant : program.options.branchSchedule = .orderInvariant) (separate : Laws.Flow.Apart program)
     (opens : Opens hooks program input start)
-    (settled : Step.settle hooks (Laws.Step.inputCtx hooks program input) fuel work
+    (settled : Step.settle hooks (Laws.Step.inputCtx hooks program none input) fuel work
       (Step.RunLog.record {} (.ofRoot .input)) start = .ok committed)
-    (other : Runs hooks (Laws.Step.inputCtx hooks program input) (Step.RunLog.record {} (.ofRoot .input)) start outcome)
+    (other : Runs hooks (Laws.Step.inputCtx hooks program none input) (Step.RunLog.record {} (.ofRoot .input)) start outcome)
     (journalled : Step.orderJournal program.options.branchSchedule start (.ok committed) = .ok left)
     (journalled' : Step.orderJournal program.options.branchSchedule start outcome = .ok right) :
     ∃ ids keys, ScopesRenamed start ids ∧ Activations start keys ∧ Alike ids keys left right :=

@@ -201,6 +201,17 @@ structure Catch where
   rank : Nat
   writes : List (String × Value) := []
 
+/-- The order a leave takes its flows in (CIB-EXT-0027, CIB-OP-0016): `declared`, as CIB takes them while a process
+start, an element entry or a flow take of the innermost command runs beneath the take; `lastFirst`, as CIB takes them
+when none does, because command code resumed a wait and its leave runs at the command's top
+(`PvmAtomicOperationTransitionDestroyScope.java:128-134`, `CommandInvocationContext.java:93-136`); `undecided` where the
+kernel cannot tell the two apart, which `Feature.Flow` refuses for a leave of two or more takes. `Ctx.takeOrder` answers
+it; only `Feature.Flow` reads it. -/
+inductive TakeOrder where
+  | declared
+  | lastFirst
+  | undecided
+
 /-- What every hook may read: the program, the evaluator the profile selects, and the cross-owner queries. A
 feature that needs to inspect a guarded type it does not own asks that type's owner through one of these queries,
 which `Step` fills from the `Hooks` field of the same name. -/
@@ -240,6 +251,11 @@ structure Ctx where
   its issuing unit's run position (`Step.runsOf`, DC14), which only `Feature.Flow` and `Step.reoffer?` read; empty under
   `orderInvariant` (`unitCtx`). A read checks each place against the parked map. -/
   parkedRuns : ParkedIndex := ∅
+  /-- `Step`: the order in which the occurrence named leaves, read in the state its leave runs from (`TakeOrder`), which
+  only `Feature.Flow` reads. Fixed for the input's closure by `Step.step` from the input and the state the input found
+  (`Step.withTakeOrder`); `declared` by default, for a start, an effect result and a cancellation, which CIB runs inside a
+  loop, and as a population evaluation or a publication takes no flow. -/
+  takeOrder : State → OccurrenceId → TakeOrder := fun _ _ => .declared
 
 /-- The issuer an effect or a thrown Signal's intent records (`EffectDetail.issuer`, `BroadcastIntent.issuer`): the
 running input's, or `none` when `behind` says its own unit runs past a transaction boundary (an `asyncBefore` on the

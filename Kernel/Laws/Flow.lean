@@ -230,10 +230,17 @@ theorem ownFlows_lists {ctx : Ctx} {element : Element} {context : EvalContext} {
   · exact .inr fallback
   · exact .inl listed
 
-theorem mem_queued {ctx : Ctx} {flows : List FlowId} {flow : FlowId} :
-    flow ∈ Feature.Flow.queued ctx flows ↔ flow ∈ flows := by
-  unfold Feature.Flow.queued
+theorem mem_taking {α : Type} {last : Bool} {items : List α} {item : α} :
+    item ∈ Feature.Flow.taking last items ↔ item ∈ items := by
+  unfold Feature.Flow.taking
   split <;> simp
+
+theorem mem_queued {ctx : Ctx} {last : Bool} {flows : List FlowId} {flow : FlowId} :
+    flow ∈ Feature.Flow.queued ctx last flows ↔ flow ∈ flows := by
+  unfold Feature.Flow.queued
+  split
+  · exact Iff.rfl
+  · exact mem_taking
 
 /-- Opening a job keeps the scope occurrences and the instance entries. -/
 theorem openSubscription_scopes (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
@@ -284,7 +291,10 @@ theorem leaveBy_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.
     (continues : LeavesFrom src ctx.program state occurrence (.flows flows))
     (ran : Feature.Flow.leaveBy ctx occurrence flows state = .ok after) : inv after := by
   unfold Feature.Flow.leaveBy at ran
-  dsimp only at ran
+  simp only [bind, Except.bind] at ran
+  split at ran
+  · cases ran
+  rename_i last _
   split at ran
   · refine (openJobs_keeps (src := src) occurrence.scope _ ?_ state after holds stands ran).1
     intro job inside
@@ -294,23 +304,22 @@ theorem leaveBy_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.
       obtain rfl := List.mem_singleton.mp chosen
       exact fun state dueMs holds stands declared anchorable =>
         ops.openFinish state _ _ dueMs holds stands declared anchorable (Bool.and_eq_true_iff.mp finishes).2
-    · obtain ⟨flow, _, rfl⟩ := List.mem_map.mp chosen
+    · obtain ⟨flow, _, rfl⟩ := List.mem_map.mp (mem_taking.mp chosen)
       exact fun state dueMs holds stands declared anchorable =>
         ops.openAfter state _ _ flow dueMs holds stands declared anchorable
-  · simp only [bind, Except.bind] at ran
-    split at ran
+  · split at ran
     · cases ran
     rename_i opened jobs
     cases ran
-    have opens : ∀ job ∈ flows.filterMap (fun flow => ((ctx.program.target? flow).filter fun target =>
-        (ctx.program.element? target).any (·.jobBefore)).map (·, JobPhase.before flow)), ∀ state dueMs, inv state →
-        (∃ entry ∈ state.scopes, entry.id = occurrence.scope) →
+    have opens : ∀ job ∈ Feature.Flow.taking last (flows.filterMap (fun flow => ((ctx.program.target? flow).filter
+        fun target => (ctx.program.element? target).any (·.jobBefore)).map (·, JobPhase.before flow))), ∀ state dueMs,
+        inv state → (∃ entry ∈ state.scopes, entry.id = occurrence.scope) →
         (∃ child ∈ state.childrenOf ctx.program occurrence.scope, ∃ host,
           ctx.program.element? child.header.id = some host ∧ host.declares job.1 = true) →
         Laws.IL.JobAnchorable ctx.program job.1 →
         inv (state.openSubscription (.job { phase := job.2, dueMs }) job.1 occurrence.scope .job).1 := by
       intro job inside
-      obtain ⟨flow, _, made⟩ := List.mem_filterMap.mp inside
+      obtain ⟨flow, _, made⟩ := List.mem_filterMap.mp (mem_taking.mp inside)
       obtain ⟨target, filtered, rfl⟩ := Option.map_eq_some_iff.mp made
       exact fun state dueMs holds stands declared anchorable =>
         ops.openBefore state _ _ flow dueMs holds stands declared anchorable (Option.filter_eq_some_iff.mp filtered).1

@@ -392,8 +392,9 @@ function boundaryPosition(site: EventSite, boundary: Boundary): string | null {
  * Event no flow arrives at (`implicitStart`), which no job stands for (`Laws.State.EventsMarkedByJobs`), an Event its
  * scope would begin refused before (`scope.implicitStart`) and one beside a start Event never begun; an `asyncAfter`
  * with no outgoing flow on an Event CIB keeps as a scope (`eventHoldsScope`, `noOutflowScope`); and an `asyncAfter`
- * with more than one outgoing flow on such an Event (`scopeOutflows`), whose jobs CIB creates in the reverse of the
- * flows' order, where the kernel numbers them in the flows' order (probes of 2026-12-11, cited at Lean's).
+ * with more than one outgoing flow on such an Event (`scopeOutflows`), which stays refused though the kernel numbers a
+ * leave's jobs last flow first at its command's top, as CIB does (CIB-EXT-0027): no retained witness observes an
+ * Event's jobs there, and its scope premise is not CIB's criterion (probes of 2026-12-11, cited at Lean's).
  */
 function eventPosition(site: EventSite, element: Element, payload: EventPayload): string | null {
   const before = payload.envelope.asyncBefore;
@@ -879,6 +880,23 @@ function service(options: ProfileOptions, work: ServiceWork): string | null {
 }
 
 /**
+ * Lean's `externalOutflows`: under `declarationDepthFirst`, an external task whose completion could take two or more
+ * flows: CIB completes one from outside any loop (`ExternalTaskEntity.java:390`), so its leave takes its flows last
+ * first, and so does the leave of a scope its completion ends (CIB-EXT-0027); the kernel delivers every effect result as
+ * a delegate's, whose work CIB runs inside the command that reached it, and takes them in declaration order. Refused are
+ * two or more outgoing flows, and none, whose completion may end its scope, unless an `asyncAfter` marks it, which
+ * `job.asynchronous.noOutflowScope` then refuses, as an external task holds a scope. A single flow orders nothing. A
+ * forward-compatible restriction until an effect result carries its resumption's
+ * class; under `orderInvariant` no order is claimed.
+ */
+function externalOutflows(options: ProfileOptions, envelope: Envelope, work: ServiceWork): string | null {
+  return options.branchSchedule === BranchSchedule.DeclarationDepthFirst && work.declared?.family === ImplementationFamily.ExternalTask &&
+    (envelope.outgoing.length > 1 || (envelope.outgoing.length === 0 && !envelope.asyncAfter))
+    ? "work.service.externalOutflows"
+    : null;
+}
+
+/**
  * A looping Call's input Data Associations: the reader reads the loop's item association as the Call's own input from
  * the `inputDataItem`, while each instance holds the item under the Data Input that association feeds (BPMN 2.0.2
  * Table 10.29, §10.3.6), and it reads the collection's association as a second input, so the called instance would not
@@ -902,7 +920,7 @@ function work(program: Program, header: Header, payload: ActivityPayload, readin
     case WorkTag.Receive:
       return receive(program.options, assigned.payload, payload.envelope);
     case WorkTag.Service:
-      return service(program.options, assigned.payload);
+      return service(program.options, assigned.payload) ?? externalOutflows(program.options, payload.envelope, assigned.payload);
     case WorkTag.Send:
       return "work.send";
     case WorkTag.Script:

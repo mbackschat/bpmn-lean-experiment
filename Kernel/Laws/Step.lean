@@ -514,14 +514,18 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
             (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) unit initial (← microStep hooks ctx unit
             (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
             initial))
-      | .command data => onRunning hooks ctx input before (command hooks ctx data)
-      | .deliver data => onRunning hooks ctx input before fun state => do
-        let (item, fired) ← hooks.delivered ctx data state
-        fireItem hooks ctx item fired state
+      | .command data =>
+        let ctx := withTakeOrder ctx before (commandResumed? ctx · data)
+        onRunning hooks ctx input before (command hooks ctx data)
+      | .deliver data =>
+        let ctx := withTakeOrder ctx before (deliveredResumed? hooks ctx data)
+        onRunning hooks ctx input before fun state => do
+          let (item, fired) ← hooks.delivered ctx data state
+          fireItem hooks ctx item fired state
       | .timerFire data =>
+        let ctx := withTakeOrder ctx before fun state => (timerItem? ctx state data.occurrence).bind (firedResumed? ctx state)
         let fired := onRunning hooks ctx input before fun state =>
-          match (item? ctx state data.occurrence (·.deadlineMs) <|> item? ctx state data.occurrence (·.job)) <|>
-              item? ctx state data.occurrence (·.timer) with
+          match timerItem? ctx state data.occurrence with
           | none => .error (.rejected "unknown-timer")
           | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
         jobRun ctx.program.options.continuationFailure fired fun _ => onRunning hooks ctx input before (jobFailure hooks ctx data)
@@ -530,6 +534,13 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
           onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)
       | .cancelInstance _ => .error (.unsupported "cancel-instance") := by
   unfold step; rfl
+
+/-- `Step.timerItem?` restated: a Timer or job firing's item is its deadline's, its job's, or its Timer's. -/
+theorem timerItem?_eq {ctx : Ctx} {state : State} {occurrence : OccurrenceRef} :
+    timerItem? ctx state occurrence =
+      ((item? ctx state occurrence (·.deadlineMs) <|> item? ctx state occurrence (·.job)) <|>
+        item? ctx state occurrence (·.timer)) := by
+  unfold timerItem?; rfl
 
 /-- `Step.admittedStartsFired` restated: a start's submitted values are admitted before its starts are fired. -/
 theorem admittedStartsFired_eq {hooks : Hooks} {ctx : Ctx} {input : StartInput} :
@@ -1117,9 +1128,29 @@ passes through the closure; and an occurrence that a dispatch hands to an Activi
 of an element the program declares no start Event, which `Laws.State.Typed` reads, and is no body of an element with a
 Multi-Instance envelope, which with `Laws.State.BodyRoles` makes it one of the element role. -/
 
-theorem inputCtx_program {hooks : Hooks} {program : Program} {input : Input} :
-    (inputCtx hooks program input).program = program := by
-  cases input <;> simp only [inputCtx, issuerContext, context]
+/-- `Step.withTakeOrder` changes nothing of the context but its take order. -/
+theorem withTakeOrder_cases (ctx : Ctx) (before : Option State) (resumed : State → Option Occurrence) :
+    ∃ order, withTakeOrder ctx before resumed = { ctx with takeOrder := order } := by
+  unfold withTakeOrder
+  split
+  · exact ⟨ctx.takeOrder, rfl⟩
+  · exact ⟨ctx.takeOrder, rfl⟩
+  · exact ⟨_, rfl⟩
+
+theorem withTakeOrder_program (ctx : Ctx) (before : Option State) (resumed : State → Option Occurrence) :
+    (withTakeOrder ctx before resumed).program = ctx.program := by
+  obtain ⟨_, same⟩ := withTakeOrder_cases ctx before resumed
+  rw [same]
+
+/-- Under `orderInvariant` the closure context reads no before-state: `Step.withTakeOrder` keeps the issuer context. -/
+theorem inputCtx_orderInvariant {hooks : Hooks} {program : Program} {before : Option State} {input : Input}
+    (invariant : program.options.branchSchedule = .orderInvariant) :
+    inputCtx hooks program before input = inputCtx hooks program none input := by
+  cases input <;> simp only [inputCtx, withTakeOrder, issuerContext, context, invariant]
+
+theorem inputCtx_program {hooks : Hooks} {program : Program} {before : Option State} {input : Input} :
+    (inputCtx hooks program before input).program = program := by
+  cases input <;> simp only [inputCtx, withTakeOrder_program, issuerContext, context]
 
 theorem context_program (hooks : Hooks) (program : Program) : (context hooks program).program = program := by
   simp only [context]
@@ -1130,11 +1161,17 @@ theorem issuerContext_program (hooks : Hooks) (program : Program) (issuer : Opti
 
 /-- The context `Step.step` gives every hook answers how a catch trigger catches, an Event Sub-Process's start and what
 a scope occurrence is as the hooks record and `Step.scopeRole` do. -/
-theorem inputCtx_queries (hooks : Hooks) (program : Program) (input : Input) :
-    (inputCtx hooks program input).catches = hooks.catches ∧
-      (inputCtx hooks program input).eventStart = hooks.eventStart ∧
-      (inputCtx hooks program input).scopeRole = scopeRole := by
-  cases input <;> simp only [inputCtx, issuerContext, context, and_self]
+theorem inputCtx_queries (hooks : Hooks) (program : Program) (before : Option State) (input : Input) :
+    (inputCtx hooks program before input).catches = hooks.catches ∧
+      (inputCtx hooks program before input).eventStart = hooks.eventStart ∧
+      (inputCtx hooks program before input).scopeRole = scopeRole := by
+  have kept : ∀ (ctx : Ctx) resumed, (withTakeOrder ctx before resumed).catches = ctx.catches ∧
+      (withTakeOrder ctx before resumed).eventStart = ctx.eventStart ∧
+      (withTakeOrder ctx before resumed).scopeRole = ctx.scopeRole := fun ctx resumed => by
+    obtain ⟨_, same⟩ := withTakeOrder_cases ctx before resumed
+    rw [same]
+    exact ⟨rfl, rfl, rfl⟩
+  cases input <;> simp only [inputCtx, kept, issuerContext, context, and_self]
 
 /-- A committed dispatch ran a start Event's or a Multi-Instance body's hook, or the hook of its element (`Arrives`),
 which is no start Event and declares no Multi-Instance envelope if the occurrence is numbered as a body. -/

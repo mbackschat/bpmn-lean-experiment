@@ -42,7 +42,7 @@ import {
   activationRoleIsBody,
 } from "./state.js";
 import {
-  admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, itemOf, removeOccurrence, takeToken, type Ctx, type Hooks,
+  admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, removeOccurrence, takeToken, type Ctx, type Hooks,
   type ScopeEntry,
 } from "./hooks.js";
 import { boundIdentities, continuationBody, journalDraft, orderJournal } from "./step/commit.js";
@@ -56,7 +56,7 @@ import { perform, requireScope, type SignalRun } from "./step/stale.js";
 import { offerQueueMarkReported, offerQueuePending, reofferIndexed } from "./step/offer-queue.js";
 import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded } from "./step/idle.js";
 import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
-import { issuerContext } from "./step/context.js";
+import { commandResumed, deliveredResumed, firedResumed, issuerContext, timerItem, withTakeOrder } from "./step/context.js";
 import { queueReleases, releaseHeld } from "./step/release.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
@@ -594,25 +594,28 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
         (state) => begin(hooks, ctx, beginRequest({ element: start.value, scope: root, trigger: payload.trigger }), state), fresh.value));
       return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound(ctx), fresh.value, started.value, unit, choice)) : started;
     }
-    case InputTag.Command:
-      return onRunning(hooks, ctx, input.tag, true, input.payload.atMs, before, (state) => command(hooks, ctx, input.payload, state), choice);
-    case InputTag.Deliver:
-      return onRunning(hooks, ctx, input.tag, true, input.payload.atMs, before, (state) => {
-        const target = hooks.delivered(ctx, input.payload, state);
-        return target.ok ? fireItem(hooks, ctx, target.value[0], target.value[1], state) : target;
+    case InputTag.Command: {
+      const resumed = withTakeOrder(ctx, before, (state) => commandResumed(ctx, state, input.payload));
+      return onRunning(hooks, resumed, input.tag, true, input.payload.atMs, before, (state) => command(hooks, resumed, input.payload, state), choice);
+    }
+    case InputTag.Deliver: {
+      const resumed = withTakeOrder(ctx, before, (state) => deliveredResumed(hooks, ctx, input.payload, state));
+      return onRunning(hooks, resumed, input.tag, true, input.payload.atMs, before, (state) => {
+        const target = hooks.delivered(resumed, input.payload, state);
+        return target.ok ? fireItem(hooks, resumed, target.value[0], target.value[1], state) : target;
       }, choice);
+    }
     case InputTag.TimerFire: {
       const data = input.payload;
-      const fired = onRunning(hooks, ctx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => {
-        // A Timer whose incident is open names no deadline; its lookup reaches `trigger`, which refuses it as exhausted.
-        const item = itemOf(ctx, state, data.occurrence, (view) => view.deadlineMs) ??
-          itemOf(ctx, state, data.occurrence, (view) => view.job) ?? itemOf(ctx, state, data.occurrence, (view) => view.timer);
+      const resumed = withTakeOrder(ctx, before, (state) => firedResumed(ctx, state, timerItem(ctx, state, data.occurrence)));
+      const fired = onRunning(hooks, resumed, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => {
+        const item = timerItem(resumed, state, data.occurrence);
         return item === null
           ? failed(FailureTag.Rejected, "unknown-timer")
-          : fireItem(hooks, ctx, item, { tag: FiredTag.Timer, logicalTimeMs: data.logicalTimeMs }, state);
+          : fireItem(hooks, resumed, item, { tag: FiredTag.Timer, logicalTimeMs: data.logicalTimeMs }, state);
       }, choice);
-      return jobRun(ctx.program.options.continuationFailure, fired, () =>
-        onRunning(hooks, ctx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, ctx, data, state), choice));
+      return jobRun(resumed.program.options.continuationFailure, fired, () =>
+        onRunning(hooks, resumed, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, resumed, data, state), choice));
     }
     case InputTag.EffectResult: {
       return effectContinuation(ctx, input.payload, (data) =>
