@@ -56,8 +56,12 @@ theorem unmarked_of_deferredPosition {site : EventSite} {element : Element} (pas
     (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧
     (envelope.asyncAfter && !element.jobAfter) = false := by
   simp only [deferredPosition, enveloped] at passed
-  repeat' split at passed
-  all_goals first | (simp at passed; done) | (cases looped : envelope.multiInstance <;> simp_all)
+  split at passed
+  · simp at passed
+  -- One conjunct per refused arm: `repeat' split at passed` simplified the whole chain again for each arm, 7.6 s at 17
+  -- arms against 0.15 s here (2026-12-12, profiled).
+  · simp only [apply_ite (· = none), reduceCtorEq, ite_false_left, ite_true_left] at passed
+    cases looped : envelope.multiInstance <;> simp_all
 
 /-- An element other than a compensation handler that passed `deferredPosition`, under either reading of the in-place
 positions, carries no mark no job stands for but an effect host's `asyncBefore`, its own or its loop's, in the terms
@@ -70,8 +74,10 @@ theorem effectHostMarked_of_deferredPosition {inPlace : Bool} {site : EventSite}
     ((envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = true → element.effectHost = true) ∧
     (envelope.asyncAfter && !element.jobAfter) = false := by
   simp only [deferredPosition, enveloped] at passed
-  repeat' split at passed
-  all_goals first | (simp at passed; done) | (cases looped : envelope.multiInstance <;> simp_all)
+  split at passed
+  · simp at passed
+  · simp only [apply_ite (· = none), reduceCtorEq, ite_false_left, ite_true_left] at passed
+    cases looped : envelope.multiInstance <;> simp_all
 
 /-- An intermediate or End Event that passed `deferredPosition`, under either reading of the in-place positions, carries
 no mark no job stands for, in the terms `marks` reads (`Laws.State.EventsMarkedByJobs`): its `asyncBefore` has an
@@ -88,7 +94,7 @@ theorem eventMarked_of_deferredPosition {inPlace : Bool} {site : EventSite} {ele
   obtain ⟨unenveloped, before, after, implicit⟩ := marks
   simp only [deferredPosition, unenveloped, evented] at passed
   rw [before, after]
-  repeat' split at passed
-  all_goals first | (simp at passed; done) | simp_all
+  simp only [apply_ite (· = none), reduceCtorEq, ite_false_left, ite_true_left] at passed
+  simp_all
 
 end Kernel.Laws.Admission.Work
