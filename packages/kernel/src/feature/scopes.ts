@@ -2,8 +2,8 @@
  * Scopes: Sub-Processes, Transactions and Event Sub-Processes, transcribed from `Kernel/Feature/Scopes.lean`.
  *
  * Owns matching on `ScopeKind`. Entering a Scope evaluates its input mappings against the variables visible from the
- * parent occurrence and makes them the new occurrence's local variables, arms the Scope's boundaries and Event
- * Sub-Process starts, and begins its start Event inside the occurrence. A re-entered Scope is a fresh occurrence with a
+ * parent occurrence and makes them the new occurrence's local variables; its begin then opens the Scope's boundaries and
+ * Event Sub-Process starts (R-69), and its behaviour begins its start Event inside the occurrence. A re-entered Scope is a fresh occurrence with a
  * fresh activation and freshly evaluated locals.
  *
  * An idle Scope evaluates its output mappings against the variables visible inside the occurrence and completes through
@@ -35,6 +35,7 @@ import {
   completeSignal,
   enterScope,
   failed,
+  failedWith,
   leaveOutgoing,
   signal,
   visible,
@@ -42,6 +43,7 @@ import {
   type Outcome,
   type Result,
   type ScopeOccurrence,
+  type ScopeOccurrenceId,
   type State,
   SemanticCause,
   semanticFailure, ownVariables,
@@ -98,49 +100,64 @@ function implicitStart(ctx: Ctx, scope: ElementId): Result<readonly ElementId[]>
   return committed(begun);
 }
 
+/**
+ * Enter the Scope's occurrence with its input mappings as locals, answering the scope occurrence it entered, or, where a
+ * Data Association's source is unavailable, do what `unavailable` says. Its boundaries and Event Sub-Process starts are
+ * opened by its begin after the entry (R-69, `step/begin.ts#beginScope`), its start Event begun by `behaveSubProcess`
+ * after them.
+ */
 function enter(
-  ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence, entry: ScopeEntry, unavailable: () => Outcome, state: State,
-): Outcome {
+  ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence,
+  unavailable: () => Result<readonly [State, ScopeOccurrenceId | null]>, state: State,
+): Result<readonly [State, ScopeOccurrenceId | null]> {
   const locals = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, occurrence.scope), payload.envelope.inputs);
-  if (!locals.ok) return locals;
+  if (!locals.ok) return failedWith(locals.failure);
   if (locals.value === null) return unavailable();
-  const [entered, scope] = enterScope(state, header.id, occurrence.scope, locals.value, occurrence.id);
-  const armed = payload.envelope.boundaries.length === 0 || payload.envelope.multiInstance !== null
-    ? entered
-    : signal(entered, { tag: SignalTag.Arm, host: occurrence.id, element: header.id, scope: occurrence.scope });
-  const scoped = signal(armed, { tag: SignalTag.ArmScope, scope });
+  return committed(enterScope(state, header.id, occurrence.scope, locals.value, occurrence.id));
+}
+
+/**
+ * `Hooks.behaveSubProcess`: begin the entered Scope's start Event inside the scope occurrence `scope` it entered, the
+ * reservation `entry.inner` for a triggered Event Sub-Process, or the children a Scope without a start Event begins.
+ */
+export function behaveSubProcess(
+  ctx: Ctx, header: Header, payload: ScopePayload, entry: ScopeEntry, scope: ScopeOccurrenceId, state: State,
+): Outcome {
   const start = innerStart(ctx, header.id, payload);
   if (start !== null) {
-    return committed(signal(scoped, { tag: SignalTag.Begin, request: beginRequest({ element: start, scope, reserved: entry.inner }) }));
+    return committed(signal(state, { tag: SignalTag.Begin, request: beginRequest({ element: start, scope, reserved: entry.inner }) }));
   }
   const begun = implicitStart(ctx, header.id);
   if (!begun.ok) return begun;
   if (begun.value.length === 0) return semanticFailure(SemanticCause.Invariant, "scope-without-start-event");
   return committed(begun.value.reduce(
-    (current, element) => signal(current, { tag: SignalTag.Begin, request: beginRequest({ element, scope }) }), scoped));
+    (current, element) => signal(current, { tag: SignalTag.Begin, request: beginRequest({ element, scope }) }), state));
 }
 
 /**
- * A Scope's occurrence began. An interrupting Event Sub-Process first withdraws the boundaries of the Sub-Process whose
- * scope occurrence it interrupts (`withdrawHost`, CIB-INT-0044), then clears that occurrence, its other Event
- * Sub-Process starts included (BPMN 2.0.2 §13.5.4), keeping its own occurrence and its start Event's reservation. A
- * triggered start's firing withdrew both already (`feature/subscriptions.ts#fireEventStart`); a start a raised Error or
- * Escalation begins (`feature/propagation.ts`) withdraws them here. Whether it interrupts is `Ctx.eventStart`'s reading,
- * never the IL's declared flag, which a Compensation start does not apply (`feature/subscriptions.ts#startInterrupts`).
+ * `Hooks.enterSubProcess`: a Scope's occurrence began. An interrupting Event Sub-Process first withdraws the boundaries
+ * of the Sub-Process whose scope occurrence it interrupts (`withdrawHost`, CIB-INT-0044), then clears that occurrence,
+ * its other Event Sub-Process starts included (BPMN 2.0.2 §13.5.4), keeping its own occurrence and its start Event's
+ * reservation. A triggered start's firing withdrew both already (`feature/subscriptions.ts#fireEventStart`); a start a
+ * raised Error or Escalation begins (`feature/propagation.ts`) withdraws them here. Whether it interrupts is
+ * `Ctx.eventStart`'s reading, never the IL's declared flag, which a Compensation start does not apply
+ * (`feature/subscriptions.ts#startInterrupts`).
  */
-export function arriveScope(ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence, entry: ScopeEntry, state: State): Outcome {
+export function enterSubProcess(
+  ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence, entry: ScopeEntry, state: State,
+): Result<readonly [State, ScopeOccurrenceId | null]> {
   const kind = payload.kind;
   switch (kind.tag) {
     case ScopeKindTag.Embedded:
     case ScopeKindTag.Transaction:
-      return enter(ctx, header, payload, occurrence, entry, () => committed(hold(state, occurrence)), state);
+      return enter(ctx, header, payload, occurrence, () => committed([hold(state, occurrence), null]), state);
     case ScopeKindTag.EventSubProcess: {
       if (occurrence.incoming !== null) return semanticFailure(SemanticCause.Invariant, "flow-into-event-subprocess");
       const read = ctx.eventStart(payload);
       if (read === null) return semanticFailure(SemanticCause.Invariant, "event-subprocess-without-start-reading");
       const keep = entry.inner === null ? [occurrence.id] : [occurrence.id, entry.inner];
       const cleared = read[1] ? clearInside(withdrawHost(state, occurrence.scope), ctxPositionLe(ctx, state), occurrence.scope, keep) : state;
-      return enter(ctx, header, payload, occurrence, entry,
+      return enter(ctx, header, payload, occurrence,
         // dynamic-only(mechanism PLAN:A5b): whether a source is set is the run's data; an Event Sub-Process cannot wait in Ready
         () => failed(FailureTag.Unsupported, "event-subprocess-input-unavailable"), cleared);
     }

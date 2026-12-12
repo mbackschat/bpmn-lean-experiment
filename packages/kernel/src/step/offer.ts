@@ -10,7 +10,7 @@ import {
   BranchSchedule, assertNever, elementGateway, mergeSort, programElement, programTarget, type ElementId,
 } from "../il/types.js";
 import {
-  SemanticCause, committed, compareUnitKey, issuerFor, occurrenceIdParts, occurrenceOf,
+  SemanticCause, committed, compareUnitKey, failedWith, issuerFor, occurrenceIdParts, occurrenceOf,
   offerUnit, orderedGetD, parkedLeastBy, semanticFailure, type Issue, type OccurrenceId, type Parked, type Result,
   type ScopeOccurrenceId, type State, type UnitKey,
 } from "../state.js";
@@ -63,9 +63,10 @@ export function offerParked(hooks: Hooks, ctx: Ctx, state: State, waiting: Parke
   const unit = offerUnit(state.issued, occurrence.id, offerRound(state, occurrence.id));
   if (unit === null) return semanticFailure(SemanticCause.Invariant, "offer-unit-unkeyed");
   const offered = hooks.arriveGateway(ctx, gateway[0], gateway[1], occurrence, { ...state, issuing: issuerFor(state, unit), issueNext: 0 });
-  if (!offered.ok) return offered;
-  return committed(offered.value.batchSignals.length === 0 ? null
-    : { gateway: gateway[0].id, scope: waiting.scope, occurrence: occurrence.id, unit, state: offered.value });
+  if (!offered.ok) return failedWith(offered.failure);
+  const [arrived] = offered.value;
+  return committed(arrived.batchSignals.length === 0 ? null
+    : { gateway: gateway[0].id, scope: waiting.scope, occurrence: occurrence.id, unit, state: arrived });
 }
 
 /** Lean's `parkedPosition`: the order position of the parked arrival `waiting`, its key's issue for one whose occurrence is gone. */

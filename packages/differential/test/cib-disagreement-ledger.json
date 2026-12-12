@@ -178,48 +178,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/begin-entry/mi-count-fails-behind-conditional.cibseven-evidence.json",
-    "firstDifference": "trace[1].outcome",
-    "owners": [
-      "CIB-INT-0098"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/begin-entry/mi-zero-conditional-interrupting.cibseven-evidence.json",
-    "firstDifference": "trace[2].openWaits[0].detail.name",
-    "owners": [
-      "CIB-INT-0098"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/begin-entry/mi-zero-conditional-noninterrupting.cibseven-evidence.json",
-    "firstDifference": "trace[2].openWaits.length",
-    "owners": [
-      "CIB-INT-0098"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/begin-entry/mi-zero-malformed-timer.cibseven-evidence.json",
-    "firstDifference": "trace[1].outcome",
-    "owners": [
-      "CIB-INT-0098"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/begin-entry/mi-zero-reentered-timer.cibseven-evidence.json",
-    "firstDifference": "trace[4].openWaits[1].id.activation",
-    "owners": [
-      "CIB-INT-0098"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/begin-entry/mi-zero-sequential-subprocess-conditional.cibseven-evidence.json",
-    "firstDifference": "trace[2].openWaits[0].detail.name",
-    "owners": [
-      "CIB-INT-0098"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/boundary-before-jobs/boundary-before-cycle.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -969,13 +927,6 @@
   },
   {
     "evidence": "scenarios/open-rows/cycle-compositions/automatic-loop-beyond-bound.cibseven-evidence.json",
-    "firstDifference": "trace[1].outcome",
-    "owners": [
-      "CIB-LIM-0016"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/cycle-compositions/automatic-loop-tail-beyond-closure-bound.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [
       "CIB-LIM-0016"
@@ -2477,20 +2428,6 @@
     "firstDifference": "trace[6].openWaits.length",
     "owners": [
       "CIB-DEV-0001"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/plain-task-boundaries/plain-task-conditional-boundary.cibseven-evidence.json",
-    "firstDifference": "trace[2].openWaits[0].detail.name",
-    "owners": [
-      "CIB-INT-0098"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/plain-task-boundaries/plain-task-malformed-timer.cibseven-evidence.json",
-    "firstDifference": "trace[1].outcome",
-    "owners": [
-      "CIB-INT-0098"
     ]
   },
   {

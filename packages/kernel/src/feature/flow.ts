@@ -10,8 +10,8 @@
  * - Inclusive (§13.4.3): a join fires once at least one incoming flow holds a token and no token still upstream in the
  *   same scope occurrence can reach an incoming flow that holds none; it consumes one token from each filled flow. A
  *   split takes every true candidate, else the default.
- * - Event-Based (§13.4.4): the gateway's occurrence stays open and `Hooks.armGateway` opens the arms; the arm that
- *   fires completes it.
+ * - Event-Based (§13.4.4): the gateway's occurrence stays open and its begin opens the arms
+ *   (`step/begin.ts#beginGateway`); the arm that fires completes it.
  *
  * Each token that reaches a join is its own occurrence, parked in `state.slots.parked` until the join fires; then every
  * consumed occurrence completes, one with the outgoing flows and the others with none, since a join ends one activity
@@ -499,27 +499,38 @@ function join(
   return committed(signalComplete(ended, firing, leaveFlows(selected.value)));
 }
 
-export function arriveGateway(ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence, state: State): Outcome {
+/** An arrival that opens nothing: the Gateway's arrival `arrived` with `false` for its begin (Lean's `(·, false) <$>`). */
+function unarmed(arrived: Outcome): Result<readonly [State, boolean]> {
+  return arrived.ok ? committed([arrived.value, false]) : failedWith(arrived.failure);
+}
+
+/**
+ * `Hooks.arriveGateway`: an Exclusive Gateway's choice, a Parallel or Inclusive join, or an Event-Based Gateway, which
+ * waits on its arms and asks its begin to open them (`true`).
+ */
+export function arriveGateway(
+  ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence, state: State,
+): Result<readonly [State, boolean]> {
   const scope = occurrence.scope;
   const kind = payload.kind;
   switch (kind.tag) {
     case GatewayKindTag.Exclusive:
-      return exclusive(ctx, kind.candidates, kind.default, occurrence, state);
+      return unarmed(exclusive(ctx, kind.candidates, kind.default, occurrence, state));
     case GatewayKindTag.Parallel:
-      return join(ctx, occurrence, payload.incoming, state,
+      return unarmed(join(ctx, occurrence, payload.incoming, state,
         (parked) => filled(parked, payload.incoming, scope).length === payload.incoming.length,
-        () => committed(payload.outgoing));
+        () => committed(payload.outgoing)));
     case GatewayKindTag.Inclusive:
-      return join(ctx, occurrence, payload.incoming, state,
+      return unarmed(join(ctx, occurrence, payload.incoming, state,
         (parked) => {
           const full = filled(parked, payload.incoming, scope);
           const empty = payload.incoming.filter((flow) => !full.includes(flow));
           return !reaches(ctx, header.id, empty, positions(ctx, parked, header.id, scope));
         },
-        (current) => inclusiveFlows(ctx, kind.candidates, kind.default, payload.outgoing, scope, current));
+        (current) => inclusiveFlows(ctx, kind.candidates, kind.default, payload.outgoing, scope, current)));
     case GatewayKindTag.EventBased:
       // Admission admits only a non-instantiating gateway (`gateway.eventBased.instantiate`).
-      return committed(signal(state, { tag: SignalTag.ArmGateway, occurrence: occurrence.id, gateway: header.id, scope }));
+      return committed([state, true]);
   }
   return assertNever(kind);
 }

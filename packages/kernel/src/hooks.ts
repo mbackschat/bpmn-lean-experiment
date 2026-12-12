@@ -987,16 +987,45 @@ function refuse(code: string): Outcome {
 export interface Hooks {
   /** Subscriptions: a start Event's occurrence began, fired by the trigger. */
   readonly arriveStart: (ctx: Ctx, header: Header, payload: StartPayload, trigger: StartTrigger, occurrence: Occurrence, state: State) => Outcome;
-  /** Work: an Activity's occurrence began. */
-  readonly arriveActivity: (ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence, state: State) => Outcome;
-  /** MultiInstance: the body occurrence of an element with Multi-Instance loop characteristics began. */
-  readonly arriveMultiInstance: (
-    ctx: Ctx, header: Header, envelope: Envelope, loop: MultiInstance, occurrence: Occurrence, state: State) => Outcome;
-  /** Scopes. */
-  readonly arriveScope: (
-    ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence, entry: ScopeEntry, state: State) => Outcome;
-  /** Flow. */
-  readonly arriveGateway: (ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence, state: State) => Outcome;
+  /**
+   * Work: an Activity occurrence's entry, the first stage of its begin (R-69, `step/begin.ts#beginActivity`): its inputs
+   * evaluated and its local scope entered, or the occurrence held (`null`).
+   */
+  readonly enterActivity: (
+    ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence, state: State) => Result<readonly [State, readonly Binding[] | null]>;
+  /**
+   * Work: an entered Activity's behaviour, its begin's last stage, given its inputs, the state its begin started from and
+   * the state its earlier stages left.
+   */
+  readonly behaveActivity: (
+    ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence, inputs: readonly Binding[], arrived: State, state: State) => Outcome;
+  /**
+   * MultiInstance: a body occurrence's entry (R-69): the body scope occurrence it enters, its counters unset, or the body
+   * held (`null`).
+   */
+  readonly enterBody: (
+    ctx: Ctx, header: Header, envelope: Envelope, loop: MultiInstance, occurrence: Occurrence, state: State) => Result<readonly [State, ScopeOccurrenceId | null]>;
+  /**
+   * MultiInstance: an entered body's behaviour in the scope occurrence its entry entered: its count read, then the body
+   * completed at once or its counters set and its instances begun or staged.
+   */
+  readonly behaveBody: (
+    ctx: Ctx, header: Header, envelope: Envelope, loop: MultiInstance, occurrence: Occurrence, scope: ScopeOccurrenceId, state: State) => Outcome;
+  /**
+   * Scopes: a Scope occurrence's entry (R-69): an interrupting Event Sub-Process's clearing and the scope occurrence it
+   * enters with its inputs, or the occurrence held (`null`).
+   */
+  readonly enterSubProcess: (
+    ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence, entry: ScopeEntry, state: State) => Result<readonly [State, ScopeOccurrenceId | null]>;
+  /** Scopes: an entered Scope's behaviour, its start Event begun inside the scope occurrence it entered. */
+  readonly behaveSubProcess: (
+    ctx: Ctx, header: Header, payload: ScopePayload, entry: ScopeEntry, scope: ScopeOccurrenceId, state: State) => Outcome;
+  /**
+   * Flow: a Gateway occurrence's arrival, and whether its begin opens the Gateway's arms (an Event-Based Gateway's,
+   * R-69's stage 2, `step/begin.ts#beginGateway`); a join's offer ignores the answer.
+   */
+  readonly arriveGateway: (
+    ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence, state: State) => Result<readonly [State, boolean]>;
   /** Subscriptions. */
   readonly arriveCatch: (
     ctx: Ctx, header: Header, payload: EventPayload, subscription: Subscription, occurrence: Occurrence, state: State) => Outcome;
@@ -1033,12 +1062,13 @@ export interface Hooks {
     ctx: Ctx, header: Header, payload: ActivityPayload, item: OpenItem, fired: Fired, state: State) => Outcome;
   /** Subscriptions: any other message or timer subscription fired. */
   readonly trigger: (ctx: Ctx, item: OpenItem, fired: Fired, state: State) => Outcome;
-  /** Subscriptions: `Signal.arm`. */
-  readonly arm: (ctx: Ctx, host: OccurrenceId, element: ElementId, scope: ScopeOccurrenceId, state: State) => Outcome;
-  /** Subscriptions: `Signal.armScope`. */
-  readonly armScope: (ctx: Ctx, scope: ScopeOccurrenceId, state: State) => Outcome;
-  /** Subscriptions: `Signal.armGateway`. */
-  readonly armGateway: (ctx: Ctx, occurrence: OccurrenceId, gateway: ElementId, scope: ScopeOccurrenceId, state: State) => Outcome;
+  /**
+   * Subscriptions: open, inside a begin (R-69 stages 2 and 4b), the begun occurrence's boundaries when asked and the Event
+   * Sub-Process starts of the scope occurrence its entry opened, evaluating their Conditionals once, and answer whether a
+   * firing that evaluation queued interrupts the begun occurrence, whose behaviour then does not run.
+   */
+  readonly armBegun: (
+    ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, state: State) => Result<readonly [State, boolean]>;
   /** Propagation: `Signal.raise`. */
   readonly raise: (ctx: Ctx, raised: Raised, origin: Origin, state: State) => Outcome;
   /** Compensation: `Signal.compensate`. */
@@ -1122,10 +1152,13 @@ export interface Hooks {
 
 export const defaultHooks: Hooks = {
   arriveStart: () => refuse("start"),
-  arriveActivity: () => refuse("activity"),
-  arriveMultiInstance: () => refuse("multiInstance"),
-  arriveScope: () => refuse("scope"),
-  arriveGateway: () => refuse("gateway"),
+  enterActivity: () => semanticFailure(SemanticCause.Invariant, "activity"),
+  behaveActivity: () => refuse("activity"),
+  enterBody: () => semanticFailure(SemanticCause.Invariant, "multiInstance"),
+  behaveBody: () => refuse("multiInstance"),
+  enterSubProcess: () => semanticFailure(SemanticCause.Invariant, "scope"),
+  behaveSubProcess: () => refuse("scope"),
+  arriveGateway: () => semanticFailure(SemanticCause.Invariant, "gateway"),
   arriveCatch: () => refuse("catchEvent"),
   arriveThrow: () => refuse("throwEvent"),
   arriveLink: () => refuse("linkEvent"),
@@ -1139,9 +1172,7 @@ export const defaultHooks: Hooks = {
   setJobRetries: () => refuse("setJobRetries"),
   triggerActivity: () => refuse("triggerActivity"),
   trigger: () => refuse("trigger"),
-  arm: () => refuse("arm"),
-  armScope: () => refuse("armScope"),
-  armGateway: () => refuse("armGateway"),
+  armBegun: () => semanticFailure(SemanticCause.Invariant, "armBegun"),
   raise: () => refuse("raise"),
   compensate: () => refuse("compensate"),
   compensationReady: () => refuse("compensationReady"),

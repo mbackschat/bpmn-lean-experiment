@@ -55,29 +55,11 @@ import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded }
 import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
 import { commandResumed, deliveredResumed, effectResumed, firedResumed, issuerContext, timerItem, withTakeOrder } from "./step/context.js";
 import { queueReleases, releaseHeld } from "./step/release.js";
-import { beginActs, bodyLoop, dispatch, roleOf } from "./step/begin.js";
+import { begin, beginActs, bodyLoop } from "./step/begin.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
 export function signalName(next: Signal): string {
   return next.tag;
-}
-
-/** Lean's `Step.writeStart`: an Event Sub-Process start's values, written outward from the scope occurrence it entered. */
-function writeStart(hooks: Hooks, ctx: Ctx, occurrence: OccurrenceId, writes: readonly Binding[], state: State): Outcome {
-  if (writes.length === 0) return committed(state);
-  const scope = localScope(state, occurrence);
-  return scope === null ? semanticFailure(SemanticCause.Invariant, "start-writes-without-scope") : hooks.writeOutputs(ctx, scope, writes, WriteRule.Outward, state);
-}
-
-/** Begin the occurrence `request` names, hand it to its feature (`requireScope`) and write its start's values (`writeStart`). */
-function begin(hooks: Hooks, ctx: Ctx, request: BeginRequest, state: State): Outcome {
-  const sourceType = programSourceType(ctx.program, request.element);
-  if (sourceType === null) return semanticFailure(SemanticCause.Invariant, "begin-without-element");
-  const missing = requireScope(state, request.scope);
-  if (missing !== null) return missing;
-  const [begun, occurrence] = beginOccurrence(state, request, roleOf(ctx.program, request), sourceType);
-  const entered = dispatch(hooks, ctx, occurrence, { inner: request.inner }, request.trigger, begun);
-  return deferred(ctx.program, begun, entered.ok ? writeStart(hooks, ctx, occurrence.id, request.writes, entered.value) : entered);
 }
 
 /**
@@ -171,12 +153,6 @@ const other = (
 /** `Kernel.Step.signalWork`: what a queued signal does and the targets it names (`step/stale.ts`). */
 function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
   switch (next.tag) {
-    case SignalTag.Arm:
-      return other((state) => hooks.arm(ctx, next.host, next.element, next.scope, state), [next.scope], [next.host]);
-    case SignalTag.ArmScope:
-      return other((state) => hooks.armScope(ctx, next.scope, state), [next.scope]);
-    case SignalTag.ArmGateway:
-      return other((state) => hooks.armGateway(ctx, next.occurrence, next.gateway, next.scope, state), [next.scope], [next.occurrence]);
     case SignalTag.Raise:
       return other((state) => hooks.raise(ctx, next.event, next.origin, state));
     case SignalTag.Begin:
@@ -512,7 +488,7 @@ export function admittedStartsFired(hooks: Hooks, ctx: Ctx, input: StartInput): 
 
 /**
  * One input, run on `before` in the kernel's own closure order. `null` is the state before the instance starts; only a
- * start applies to it. The root's Event Sub-Process starts are armed before the start Event's tokens move. Every hook of
+ * start applies to it. The start Event's begin opens the root's Event Sub-Process starts first (`step/begin.ts#beginStart`). Every hook of
  * the input's closure reads its ranking of competing Conditional items and evaluates as its issuer.
  */
 export function step(hooks: Hooks, program: Program, before: State | null, input: Input): Outcome {
@@ -531,7 +507,7 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
       const fired = admittedStartsFired(hooks, ctx, payload);
       const start = fired.ok ? chooseStart(payload.startEvent, fired.value) : failedWith<ElementId>(fired.failure);
       if (!start.ok) return start;
-      const seeded = queueBatch(enqueue(initial(payload.instanceId, startVariables(program, payload), payload.businessKey), { tag: SignalTag.ArmScope, scope: root }),
+      const seeded = queueBatch(initial(payload.instanceId, startVariables(program, payload), payload.businessKey),
         unitRoot({ tag: UnitRootTag.Seed }));
       const fresh = advanceClock(payload.atMs, seeded);
       if (!fresh.ok) return fresh;

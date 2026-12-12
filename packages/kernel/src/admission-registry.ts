@@ -85,7 +85,7 @@ function associated(program: Program, id: ElementId): boolean {
 
 /**
  * Refusals an Activity owes because of how it begins. A compensation handler begins as a token would
- * (`feature/work.ts#arriveActivity`), so it may have inputs and do any admitted work.
+ * (`feature/work.ts#behaveActivity`), so it may have inputs and do any admitted work.
  */
 function activityOrigin(program: Program, header: Header, payload: ActivityPayload): string | null {
   // CIB skips a compensation handler's loop marks (`BpmnParse.java:2416`), which `state/journal.ts` `marks` would read.

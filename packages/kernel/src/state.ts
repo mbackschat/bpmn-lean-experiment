@@ -157,12 +157,6 @@ export type Fired =
  * mechanism enqueues a signal, and `Step` hands it to the owning hook before any token moves.
  */
 export enum SignalTag {
-  /** Arm the boundaries of `element`, attached to the occurrence `host`, in `scope`. */
-  Arm = "arm",
-  /** Arm the Event Sub-Process starts of the scope occurrence `scope` (the process root included). */
-  ArmScope = "armScope",
-  /** Arm the arms of the Event-Based Gateway occurrence `occurrence`, of `gateway`, reached in `scope`. */
-  ArmGateway = "armGateway",
   Raise = "raise",
   /** Begin a flow-node occurrence without a token. */
   Begin = "begin",
@@ -191,9 +185,6 @@ export enum SignalTag {
 }
 
 export type Signal =
-  | { readonly tag: SignalTag.Arm; readonly host: OccurrenceId; readonly element: ElementId; readonly scope: ScopeOccurrenceId }
-  | { readonly tag: SignalTag.ArmScope; readonly scope: ScopeOccurrenceId }
-  | { readonly tag: SignalTag.ArmGateway; readonly occurrence: OccurrenceId; readonly gateway: ElementId; readonly scope: ScopeOccurrenceId }
   | { readonly tag: SignalTag.Raise; readonly event: Raised; readonly origin: Origin }
   | { readonly tag: SignalTag.Begin; readonly request: BeginRequest }
   | {
@@ -873,6 +864,19 @@ export function enterScope(
     },
     id,
   ];
+}
+
+/**
+ * Bind `locals` in `scope`'s own variables, the later of two bindings of one name winning, and log no write: a feature's
+ * own locals that its behaviour sets and no Conditional or release reads as a write, as a Multi-Instance body's counters
+ * (`MultiInstanceActivityBehavior:196-198`).
+ */
+export function bindLocals(state: State, scope: ScopeOccurrenceId, locals: readonly Binding[]): State {
+  return {
+    ...state,
+    variables: orderedInsert(state.variables, scope,
+      locals.reduce((set, [name, value]) => insertVariable(set, name, value), ownVariableSet(state, scope)), compareScopeOccurrenceId),
+  };
 }
 
 /**

@@ -152,7 +152,7 @@ enum WithdrawalTag {
    */
   Inside = "inside",
 }
-type Withdrawal =
+export type Withdrawal =
   | Readonly<{ tag: WithdrawalTag.Host; occurrence: OccurrenceId }>
   | Readonly<{ tag: WithdrawalTag.Arms; gateway: OccurrenceId }>
   | Readonly<{ tag: WithdrawalTag.Inside; scope: ScopeOccurrenceId }>;
@@ -170,12 +170,24 @@ function withdrawFrom(withdraw: Withdrawal, state: State): State {
   return assertNever(withdraw);
 }
 
+/** `Withdrawal.removes`: whether the withdrawal removes the occurrence `id` itself: an interrupting boundary of it. */
+export function withdrawalRemoves(id: OccurrenceId, withdraw: Withdrawal): boolean {
+  switch (withdraw.tag) {
+    case WithdrawalTag.Host:
+      return withdraw.occurrence === id;
+    case WithdrawalTag.Arms:
+    case WithdrawalTag.Inside:
+      return false;
+  }
+  return assertNever(withdraw);
+}
+
 /**
  * `Withdrawal.region`: the scope occurrences a withdrawal's interruption removes once its queued cancellation or begin
  * runs: those the host occurrence owns and everything inside them, or the scope occurrence an Event Sub-Process start
  * interrupts and everything inside it, its own tokens included; disarming removes none.
  */
-function region(state: State, withdraw: Withdrawal): readonly ScopeOccurrenceId[] {
+export function region(state: State, withdraw: Withdrawal): readonly ScopeOccurrenceId[] {
   switch (withdraw.tag) {
     case WithdrawalTag.Host:
       return ownedBy(state, withdraw.occurrence).flatMap((scope) => inside(state, scope.id));
@@ -191,7 +203,7 @@ function region(state: State, withdraw: Withdrawal): readonly ScopeOccurrenceId[
  * What firing `item` withdraws, read off its site; `null` for an item whose firing withdraws nothing else: a
  * non-interrupting boundary or start, a catch Event's own wait, a job or an instance's job.
  */
-function withdrawal(ctx: Ctx, item: OpenItem): Withdrawal | null {
+export function withdrawal(ctx: Ctx, item: OpenItem): Withdrawal | null {
   const site = item.site;
   switch (site.tag) {
     case ItemSiteTag.Boundary: {

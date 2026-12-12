@@ -78,6 +78,8 @@ import {
   runActiveIndex, runFill, runBeginAt, waitingFor,
   requested,
   openInstanceJob,
+  bindLocals,
+  failedWith,
 } from "../state.js";
 import {
   EvaluationTag, collectionItems, ctxPositionLe, evalContext, hold, leaveScope, type Ctx,
@@ -464,32 +466,45 @@ function entryRead(ctx: Ctx, loop: MultiInstance, state: State, scope: ScopeOccu
 }
 
 /**
- * `Hooks.arriveMultiInstance`: read the count or collection on entry, then begin the instances. An unavailable read
- * holds the occurrence whether or not a token began it, as `Work.arriveActivity` holds an unavailable InputSet (§10.4.2).
+ * `Hooks.enterBody`: enter the body's scope occurrence, its counters unset, for `behaveBody`, which reads the count or
+ * collection once the begin opened the body's boundaries and evaluated their Conditionals (R-69: CIB resolves the count
+ * in the behaviour, `MultiInstanceActivityBehavior#execute`, which `PvmAtomicOperationActivityExecute.java:39-47` runs
+ * after the first evaluation). Where an unavailable read holds the occurrence, as `Work.enterActivity` holds an
+ * unavailable InputSet (§10.4.2), the entry reads it first, whether or not a token began it, so a held body opens
+ * nothing; under `rollback` a failing read waits for the behaviour, which an interrupting Conditional suppresses.
  */
-export function arriveMultiInstance(
-  ctx: Ctx,
-  header: Header,
-  envelope: Envelope,
-  loop: MultiInstance,
-  occurrence: Occurrence,
+export function enterBody(
+  ctx: Ctx, header: Header, _envelope: Envelope, loop: MultiInstance, occurrence: Occurrence, state: State,
+): Result<readonly [State, ScopeOccurrenceId | null]> {
+  if (ctx.program.options.multiInstanceInputFailure !== MultiInstanceInputFailure.Rollback) {
+    const read = entryRead(ctx, loop, state, occurrence.scope);
+    if (!read.ok) return failedWith(read.failure);
+    if (read.value === null) return committed([hold(state, occurrence), null]);
+  }
+  return committed(enterScope(state, header.id, occurrence.scope, [], occurrence.id));
+}
+
+/**
+ * `Hooks.behaveBody`: read the count or collection, then complete an empty body at once, which withdraws what its
+ * begin opened, or set the body's counters in the scope occurrence `scope` its entry entered and begin, or stage, its
+ * instances. A read that finds the input unavailable here is an invariant failure: the entry found it available, and
+ * nothing between them writes.
+ */
+export function behaveBody(
+  ctx: Ctx, header: Header, _envelope: Envelope, loop: MultiInstance, occurrence: Occurrence, scope: ScopeOccurrenceId,
   state: State,
 ): Outcome {
   const read = entryRead(ctx, loop, state, occurrence.scope);
   if (!read.ok) return read;
-  if (read.value === null) return committed(hold(state, occurrence));
+  if (read.value === null) return semanticFailure(SemanticCause.Invariant, "multiInstance-read-unavailable");
   const [strings, items, count] = read.value;
   if (count === 0) {
     return committed(signal(state, completeSignal(occurrence.id, leaveOutgoing, written(ctx, loop, strings, []), WriteRule.Outward)));
   }
-  const [entered, scope] = enterScope(state, header.id, occurrence.scope, counterLocals(ctx, bodyCounts(loop, count, 0)), occurrence.id);
-  const armed = envelope.boundaries.length === 0
-    ? entered
-    : signal(entered, { tag: SignalTag.Arm, host: occurrence.id, element: header.id, scope: occurrence.scope });
   const run: MultiInstanceRun = {
     scope, element: header.id, occurrence: occurrence.id, members: items, strings, iterations: waitingFor(count), begun: 0, completed: 0, active: null,
   };
-  return committed(generate(ctx, loop, items, run, armed));
+  return committed(generate(ctx, loop, items, run, bindLocals(state, scope, counterLocals(ctx, bodyCounts(loop, count, 0)))));
 }
 
 /**

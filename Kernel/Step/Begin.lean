@@ -98,6 +98,10 @@ def beginScope (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePay
   match ← hooks.enterSubProcess ctx header payload occurrence entry state with
   | (held, none) => .ok held
   | (entered, some scope) =>
+    -- R-69's stage 4a withholds the entry's own writes from `Step.conclude`'s offer with a draft marker set here,
+    -- after the entry and before `writeStart`, deferred to R-18, whose start listeners are its first writer: an entry
+    -- logs no write today, and the start values stay offered, as CIB offers them
+    -- (`message-esp-interrupting/region-abort-delivers-note`).
     afterEntry hooks ctx occurrence (opensBoundaries payload.envelope) (some scope)
       (hooks.behaveSubProcess ctx header payload entry scope) (← writeStart hooks ctx occurrence.id writes entered)
 

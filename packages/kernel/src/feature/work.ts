@@ -120,11 +120,9 @@ export function scriptSnapshot(program: Program, state: State, scope: ScopeOccur
   return variableList(visible(state, program, scope).reduce<Variables>((kept, [name, value]) => insertVariableIfNew(kept, name, value), null));
 }
 
-/** Open `kind` for the Activity and arm its boundaries on the occurrence. */
-function openWork(kind: OpenKind, header: Header, payload: ActivityPayload, occurrence: Occurrence, state: State): State {
-  const opened = openItem(state, kind, occurrence);
-  if (payload.envelope.boundaries.length === 0 || payload.envelope.multiInstance !== null) return opened;
-  return signal(opened, { tag: SignalTag.Arm, host: occurrence.id, element: header.id, scope: occurrence.scope });
+/** Open the item an Activity of a waiting kind waits on (Lean's `Laws.Work.Waits`). */
+function openWork(kind: OpenKind, occurrence: Occurrence, state: State): State {
+  return openItem(state, kind, occurrence);
 }
 
 /**
@@ -460,14 +458,23 @@ function asyncBefore(ctx: Ctx, state: State, occurrence: Occurrence): boolean {
  * admission). A `camunda:inputParameter`, whose unresolved expression is no unavailable Data Input, rolls the command
  * back instead of holding (`ctxEvaluateMappings`).
  */
-export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence,
-  state: State): Outcome {
-  const handler = ctx.scopeRole(state, occurrence.scope) === ScopeRole.CompensationHandler;
+export function enterActivity(
+  ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence, state: State,
+): Result<readonly [State, readonly Binding[] | null]> {
   const evaluated = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, occurrence.scope), payload.envelope.inputs);
   if (!evaluated.ok) return failedWith(evaluated.failure);
-  if (evaluated.value === null) return committed(hold(state, occurrence));
-  const inputs = evaluated.value;
-  const entered = enterLocal(header, inputs, occurrence, state);
+  if (evaluated.value === null) return committed([hold(state, occurrence), null]);
+  return committed([enterLocal(header, evaluated.value, occurrence, state), evaluated.value]);
+}
+
+/**
+ * `Hooks.behaveActivity`: what an Activity whose entry `enterActivity` made does, run on the state `entered` its begin's
+ * earlier stages left, from the state `arrived` its begin started from, with the inputs `inputs`; its begin opened its
+ * boundaries.
+ */
+export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence,
+  inputs: readonly Binding[], arrived: State, entered: State): Outcome {
+  const handler = ctx.scopeRole(arrived, occurrence.scope) === ScopeRole.CompensationHandler;
   // An instance of a Multi-Instance body, the only occurrence of a looping Activity this hook sees, follows the token
   // its body began on; admission refuses a looping compensation handler (`compensation.handlerMultiInstance`).
   const begunByToken = occurrence.incoming !== null || payload.envelope.multiInstance !== null || handler;
@@ -487,13 +494,13 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
     case WorkTag.User: {
       const detail = userTaskDetail(ctx, evalContext(entered, ctx.program, ownScope(entered, occurrence.id, occurrence.scope)), work.payload, inputs);
       if (!detail.ok) return failedWith(detail.failure);
-      return committed(openWork({ tag: OpenKindTag.UserTask, detail: detail.value }, header, payload, occurrence, entered));
+      return committed(openWork({ tag: OpenKindTag.UserTask, detail: detail.value }, occurrence, entered));
     }
     case WorkTag.Receive: {
       if (!begunByToken) return failed(FailureTag.Unsupported, "scope-implicit-start");
       const channel = messageTriggerChannel(work.payload.message);
       const detail = { channel, payload: work.payload.dataOutputs.length > 0, criteria: [], name: null };
-      return committed(openWork({ tag: OpenKindTag.Message, detail }, header, payload, occurrence, entered));
+      return committed(openWork({ tag: OpenKindTag.Message, detail }, occurrence, entered));
     }
     // An effect host crosses its `asyncBefore` here (CIB-EXT-0001): CIB stands that mark as an `async-before` job, run as
     // the effect, so the crossing numbers that job on the element's job counter before the effect opens
@@ -506,7 +513,7 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
         detail: {
           protocol: work.payload.protocol, operation: work.payload.operation, arguments: inputs, failures: 0, send: null, issuer: issuer.value, retries: null, dueMs: null,
         },
-      }, header, payload, occurrence, stateCrossJob(ctx.program, entered, occurrence)));
+      }, occurrence, stateCrossJob(ctx.program, entered, occurrence)));
     }
     // Admission refuses it (`work.send`).
     case WorkTag.Send:
@@ -520,13 +527,13 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
           protocol: scriptProtocol, operation: "javascript", arguments: scriptSnapshot(ctx.program, entered, occurrence.scope), failures: 0,
           send: null, issuer: issuer.value, retries: null, dueMs: null,
         },
-      }, header, payload, occurrence, stateCrossJob(ctx.program, entered, occurrence)));
+      }, occurrence, stateCrossJob(ctx.program, entered, occurrence)));
     }
     case WorkTag.Rule:
       return evaluateDecision(hooks, ctx, payload, work.payload, occurrence, entered);
     case WorkTag.Call:
       if (!begunByToken) return failed(FailureTag.Unsupported, "scope-implicit-start");
-      return Call.invoke(ctx, header, payload, work.payload, occurrence, state, entered);
+      return Call.invoke(ctx, header, work.payload, occurrence, arrived, entered);
   }
   return assertNever(work);
 }

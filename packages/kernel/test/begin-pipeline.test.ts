@@ -1,0 +1,129 @@
+/**
+ * R-69's begin pipeline through the population path: a begin opens what its entry created (an Activity's boundaries, an
+ * Event-Based Gateway's arms, the Event Sub-Process starts of the scope occurrence it entered or, for an instance's
+ * start, of the instance's root), evaluates their Conditionals once, and runs the behaviour only while no firing of that
+ * evaluation interrupts the occurrence (CIB-INT-0098: `PvmAtomicOperationActivityExecute.java:39-61`). The cases are
+ * the classes CIB-INT-0098's retained answers separate (`scenarios/open-rows/begin-entry/`,
+ * `scenarios/open-rows/plain-task-boundaries/`), stated here on minimal models.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  activity, boundary, catchEvent, duration, end, eventBased, flow, gateway, juel, loop, start, userWork, variable,
+} from "./admission-refusal-support.ts";
+import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
+import { model, populator, type Json } from "./population-support.ts";
+
+const populate = populator("begin-pipeline");
+const conditional = { evaluator: "juel", conditionalRetrigger: "eachWrite", abnormalScopeEnd: "completesNormally", submission: "installsVariables" };
+
+/** `${name}`, offered only writes of `name`. */
+const holds = (name: string): Json => ({
+  condition: { payload: { condition: juel({ identifier: { name } }), variableName: name, variableEvents: [] } },
+});
+const bool = (value: boolean): Json => ({ kind: "boolean", value });
+const int = (value: number): Json => ({ kind: "integer", value });
+/** A start of `I` with `variables`, given in name order as the codec requires. */
+const startStimulus = (variables: readonly (readonly [string, Json])[]): Json =>
+  ({ kind: "start", commandId: "start", instanceId: "I", variables: variables.map(([name, value]) => ({ name, value })) });
+const started = (variables: readonly (readonly [string, Json])[]): Json => ({
+  kind: "instance", definitionRef: "d1", instanceId: "I",
+  stimulus: startStimulus(variables),
+});
+const completed = (element: string, activation: number, values: readonly (readonly [string, Json])[] = []): Json => ({
+  kind: "instance", definitionRef: "d1", instanceId: "I",
+  stimulus: {
+    kind: "command", commandId: `complete-${element}-${String(activation)}`, occurrence: { processInstanceId: "I", elementId: element, activation },
+    action: { kind: "completeUserTask", values: values.map(([name, value]) => ({ name, value })) },
+  },
+});
+/** The open waits of the one instance, as element and activation. */
+const waits = (result: Json): Array<[unknown, unknown]> => {
+  const [state] = result.processStates as Json[];
+  assert.ok(state !== undefined, JSON.stringify(result));
+  return (state.openWaits as Json[]).map((wait) => [(wait.id as Json).elementId, (wait.id as Json).activation]);
+};
+const withVariables = (program: Json, variables: readonly string[]): Json => ({ ...program, variables });
+
+/** The interrupting Conditional boundary `Hit` (`${hit}`) to the User Task `Early`, beside `T`'s normal flow to `After`. */
+const hitRoute = (host: string): [Json[], Json[]] => [
+  [activity("Early", userWork()), end("EEarly")],
+  [flow("hit", "Hit", "Early"), flow("ee", "Early", "EEarly")],
+];
+const hitBoundary = boundary("Hit", holds("hit"), { outgoing: ["hit"] });
+
+const plainTask = (env: Json, options: Json = {}): Json => {
+  const [elements, flows] = hitRoute("T");
+  return withVariables(model("Plain", [start("S"), activity("T", "none", env), activity("After", userWork()), end("E"), ...elements],
+    [flow("s", "S", "T"), flow("t", "T", "After"), flow("a", "After", "E"), ...flows], { ...conditional, ...options }), ["hit"]);
+};
+
+test("a plain Task whose interrupting Conditional boundary holds as it begins skips its behaviour and takes the boundary", () => {
+  const result = populate([plainTask({ boundaries: [hitBoundary] })], [started([["hit", bool(true)]])]);
+  assert.deepEqual(waits(result), [["Early", 1]]);
+});
+
+test("a malformed Timer on a plain Task rolls back the begin that opens it", () => {
+  const broken = boundary("Late", duration("soon"), { outgoing: ["late"] });
+  const program = withVariables(model("Plain", [start("S"), activity("T", "none", { boundaries: [broken] }), activity("After", userWork()),
+    end("E"), activity("Slow", userWork()), end("ESlow")],
+  [flow("s", "S", "T"), flow("t", "T", "After"), flow("a", "After", "E"), flow("late", "Late", "Slow"), flow("sl", "Slow", "ESlow")],
+  { ...conditional, malformedTimer: "rollsBackArming" }), []);
+  const decoded = decodeProgram(program);
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const input = stimulusFromJson(startStimulus([]));
+  assert.ok(input.ok, input.ok ? "" : input.refusal);
+  assert.deepEqual(step(decoded.value, null, input.value[1]), { ok: false, failure: { tag: "rolledBack", code: "timer-duration" } });
+});
+
+/** `Each` loops `${n}` times over a User Task, with `Hit` and, when `timed`, the interrupting Timer boundary `Expire`. */
+const looped = (options: Json = {}, timed = false): Json => {
+  const [elements, flows] = hitRoute("Each");
+  const expire = boundary("Expire", duration("PT1H"), { outgoing: ["expire"] });
+  const each = activity("Each", userWork(), {
+    multiInstance: loop({ count: { cardinality: { count: variable("n") } }, inputDataItem: null, outputDataItem: null }),
+    boundaries: timed ? [hitBoundary, expire] : [hitBoundary],
+  });
+  return withVariables(model("Looped", [start("S"), each, activity("After", userWork()), end("E"), activity("Late", userWork()), end("ELate"),
+    ...elements],
+  [flow("s", "S", "Each"), flow("t", "Each", "After"), flow("a", "After", timed ? "Each" : "E"), flow("expire", "Expire", "Late"),
+    flow("l", "Late", "ELate"), ...flows],
+  {
+    ...conditional, multiInstanceBinding: "loopReferences", multiInstanceCounters: "cibLocals", multiInstanceInputFailure: "rollback",
+    multiInstanceCount: "javaInt", branchSchedule: "declarationDepthFirst", ...options,
+  }), ["n", "hit"]);
+};
+
+test("a zero-instance body whose interrupting Conditional boundary holds as it begins takes the boundary, not its outgoing flow", () => {
+  const result = populate([looped()], [started([["hit", bool(true)], ["n", int(0)]])]);
+  assert.deepEqual(waits(result), [["Early", 1]]);
+});
+
+test("a body's count is read in its behaviour, so a Conditional that interrupts first commits though the count is missing", () => {
+  const result = populate([looped()], [started([["hit", bool(true)]])]);
+  assert.deepEqual(waits(result), [["Early", 1]]);
+});
+
+test("a body entered with zero instances opens its boundaries, so the next entry's Timer is the second activation", () => {
+  const result = populate([looped({}, true)], [started([["hit", bool(false)], ["n", int(0)]]), completed("After", 1, [["n", int(1)]])]);
+  assert.deepEqual(waits(result).filter(([element]) => element === "Expire"), [["Expire", 2]]);
+});
+
+test("every begin opens its own subscriptions, so no closure journals an arming signal", () => {
+  const timed = boundary("Late", duration("PT1H"), { outgoing: ["late"] });
+  const program = withVariables(model("Forked", [start("S"), gateway("P", "parallel", { outgoing: ["p1", "p2"] }), gateway("G", eventBased()),
+    catchEvent("C1", holds("a")), catchEvent("C2", holds("b")), end("E1"), end("E2"), activity("W", userWork(), { boundaries: [timed] }),
+    end("EW"), activity("Slow", userWork()), end("ES"), end("E")],
+  [flow("s", "S", "P"), flow("p1", "P", "G"), flow("p2", "P", "W"), flow("g1", "G", "C1"), flow("g2", "G", "C2"), flow("c1", "C1", "E1"),
+    flow("c2", "C2", "E2"), flow("w", "W", "EW"), flow("late", "Late", "Slow"), flow("sl", "Slow", "ES")], conditional), ["a", "b"]);
+  const decoded = decodeProgram(program);
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const input = stimulusFromJson(startStimulus([]));
+  assert.ok(input.ok, input.ok ? "" : input.refusal);
+  const outcome = step(decoded.value, null, input.value[1]);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(valuesOf(outcome.value.openItems).map((item) => item.element).sort(), ["C1", "C2", "Late", "W"]);
+  const signals = outcome.value.journal.flatMap((transition) => transition.cause.tag === "signal" ? [transition.cause.name] : []);
+  assert.deepEqual(signals.filter((name) => name.startsWith("arm")), []);
+});

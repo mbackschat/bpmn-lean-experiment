@@ -26,9 +26,9 @@ Status of the amendments in the working tree after the W0.1 audit fixes, measure
 | F1 | closed | Reservation: `Occurrence.begun`, `State.reserve`; a repeating subscription reserves afresh per firing (`completeFiring`). The table cites `Occurrence.begun` instead of the `ItemOwner` first proposed. |
 | F2 | closed | `Leave.raised` writes, then skips retention and continuation (`Step.complete`); the raise is a separate signal. |
 | F3 | closed | `Signal.write` and `Signal.remove` write without ending an occurrence; the variable commands use them. |
-| F4 | closed | Work, Scopes and Call arm no boundaries when the envelope is Multi-Instance; `arriveMultiInstance` arms them at the body, and `Ctx.scopeRole` answers `multiInstanceInstance` for an instance scope and a scope its occurrence owns. |
+| F4 | closed | Work, Scopes and Call arm no boundaries when the envelope is Multi-Instance; the body's begin opens them (`Step.beginBody`), and `Ctx.scopeRole` answers `multiInstanceInstance` for an instance scope and a scope its occurrence owns. |
 | F5 | closed | `hooks.completed` precedes `removeOccurrence`, and a completed Sub-Process's retained records move into `Compensable.children`. |
-| F6 | closed | An Activity with inputs owns a scope occurrence (`Work.arriveActivity`); idle completion skips it (`Step.activityLocal`) and `removeOccurrence` disposes it. |
+| F6 | closed | An Activity with inputs owns a scope occurrence (`Work.enterActivity`); idle completion skips it (`Step.activityLocal`) and `removeOccurrence` disposes it. |
 | F7 | closed | `Step.complete` and `Signal.fire` drop a signal whose occurrence or item is gone. |
 | F8 | closed | `clearInside (keep)`. |
 | F9 | closed | `Occurrence.incoming`, `BeginRequest.reserved`, boundaries begun through `completeFiring`. |
@@ -725,7 +725,7 @@ The evaluator needs no change. An expression outside Simple Boolean is refused a
 | `Work.completionOutputs` | a submission is exactly the OutputSet | §10.4.1, §13.3.2, with a project restriction on superfluous values | `O.submission` |
 | `Ctx.evaluateMappingsWith` | a mapping list evaluates in document order; the first rollback or `unsupported` ends it; a repeated target keeps its last write (PC-DATA-05, PC-DATA-06) | CIB (`BpmnParseUtil.java:89-110`, `IoMapping.java:38-48`); witnesses [mapping-order](../../scenarios/open-rows/mapping-order/README.md) | `Mapping.dialect` |
 | `Ctx.outputReads` in `Work.completionOutputs`, `Scopes.completeScope`, `Propagation.interruptedOutputs` | a later output reads an earlier one's write unless an own local shadows it, and a value the frame installed outward behind it (PC-DATA-06, PC-DATA-04) | CIB-EXT-0031 (`OutputParameter.java:44-52`, `ExecutionEntity.java:521-525`); witnesses [mapping-order](../../scenarios/open-rows/mapping-order/README.md) | `O.outputContext` |
-| `Work.arriveActivity`, `MultiInstance.arriveMultiInstance` | an unavailable InputSet holds the token | §10.4.2, §13.3.2 for Data Associations; for `camunda:inputParameter`, CIB-EXT-0024 (inferred) | `Mapping.dialect`; publishing and release land with their rows |
+| `Work.enterActivity`, `MultiInstance.enterBody` | an unavailable InputSet holds the token | §10.4.2, §13.3.2 for Data Associations; for `camunda:inputParameter`, CIB-EXT-0024 (inferred) | `Mapping.dialect`; publishing and release land with their rows |
 | `Work.effectResult` | a business failure writes outputs, then raises | CIB-EXT-0004, -0009, -0016; BPMN writes none (§13.3.2) | `O.errorPathOutputs` |
 | `Work.effectResult` | a technical failure opens an incident | CIB-EXT-0013, CIB-CFG-0008 | `O.technicalFailure` |
 | `Work.cancelIncidentProcess` | cancel ends the root as cancelled | CIB-EXT-0014, CIB-OP-0009 | `O.incidentProcessCancellation` |

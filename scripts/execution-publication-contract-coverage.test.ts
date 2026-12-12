@@ -39,7 +39,7 @@ function publicationPage() {
       throughRevision: 3,
       transitions: [
         { revision: 1, role: { kind: "input", input: "start" }, element: "StartEvent_1", sourceType: "startEvent" },
-        { revision: 2, role: { kind: "signal", signal: "armScope" }, element: null, sourceType: null },
+        { revision: 2, role: { kind: "signal", signal: "release" }, element: null, sourceType: null },
         { revision: 3, role: { kind: "arrive", flow: "Flow_1" }, element: "Task_1", sourceType: "userTask" },
       ],
     }],

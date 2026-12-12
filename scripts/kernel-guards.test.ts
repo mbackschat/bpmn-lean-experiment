@@ -817,6 +817,13 @@ export function cancelOccurrence(state, id) { return removeOccurrence(state, id)
   }, /cancelOccurrence called outside its writer/u);
 });
 
+test("guard 17 admits a pipeline hook call in the begin pipeline, as the Lean rule admits Kernel.Step.Begin, and no other module", () => {
+  const call = "export function writeStart(hooks, ctx, scope, writes, state) { return hooks.writeOutputs(ctx, scope, writes, 0, state); }\n";
+  assert.deepEqual(effectWriterFindings(fixture({ "packages/kernel/src/step/begin.ts": call })).filter((line) => line.includes("pipeline hook")), []);
+  seeded(effectWriterFindings, { "packages/kernel/src/step/offer.ts": call },
+    /G17 packages\/kernel\/src\/step\/offer\.ts:1: pipeline hook writeOutputs called outside Step's one pipeline/u);
+});
+
 const hookFiles = (leanRegistry: string, tsRegistry: string): Readonly<Record<string, string>> => ({
   "Kernel/Hooks.lean": `module
 public import Kernel.State

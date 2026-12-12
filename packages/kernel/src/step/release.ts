@@ -13,6 +13,7 @@ import {
   activationRoleIsElement,
 } from "../state.js";
 import { ctxPositionLe, heldWithin, inSubtree, takeHeld, type Ctx, type Hooks } from "../hooks.js";
+import { beginActivity, beginScope } from "./begin.js";
 import { deferred } from "./jobs.js";
 
 /** Lean's `Step.triggers`: whether a write of `name` may change the availability of a held occurrence of `element`. */
@@ -53,17 +54,18 @@ function recordActivation(state: State, occurrence: Occurrence): State {
 }
 
 /**
- * Lean's `Step.rearrive`: the arrival a released occurrence runs again, an Activity's or a Scope's, the only elements whose
- * arrival holds. No Event Sub-Process is ever held, since its arrival refuses an unavailable input.
+ * Lean's `Step.rearrive`: the begin pipeline a released occurrence runs again (`beginActivity`, `beginScope`), an
+ * Activity's or a Scope's, the only elements whose entry holds, so the subscriptions its entry creates are opened only
+ * once it is released. No Event Sub-Process is ever held, since its arrival refuses an unavailable input.
  */
 function rearrive(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, state: State): Outcome {
   const element = programElement(ctx.program, occurrence.element);
   const activity = element === null ? null : elementActivity(element);
-  if (activity !== null) return hooks.arriveActivity(ctx, activity[0], activity[1], occurrence, state);
+  if (activity !== null) return beginActivity(hooks, ctx, activity[0], activity[1], occurrence, state);
   const scope = element === null ? null : elementScope(element);
   if (scope === null) return semanticFailure(SemanticCause.Invariant, "held-occurrence-unarrivable");
   if (ctx.eventStart(scope[1]) !== null) return semanticFailure(SemanticCause.Invariant, "held-event-subprocess");
-  return hooks.arriveScope(ctx, scope[0], scope[1], occurrence, { inner: null }, state);
+  return beginScope(hooks, ctx, scope[0], scope[1], occurrence, { inner: null }, [], state);
 }
 
 /**

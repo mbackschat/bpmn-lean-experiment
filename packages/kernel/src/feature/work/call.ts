@@ -81,8 +81,8 @@ function calledProcess(ctx: Ctx, header: Header, work: CallWork): Result<CalledP
 }
 
 /**
- * Start the called instance: enter its root, arm the Call's boundaries and the called process's Event Sub-Process
- * starts (`Signal.armScope`, as `Scopes.enter` arms a Sub-Process), and begin its none start. A called instance's
+ * Start the called instance: enter its root and begin its none start, whose begin opens the called process's Event
+ * Sub-Process starts (`step/begin.ts#beginStart`); the Call's begin opened its boundaries. A called instance's
  * identifier embeds its caller's and the Call's activation (`calledInstanceId`), so a deep enough chain of Calls
  * outgrows `Bounds.instanceIdentityBytes` (OD14) and is refused before anything is evaluated, by the identifier its
  * activation's provisional number gives (`ctxNameText`, measured by `ctxNameFits`): exact under `declarationDepthFirst`;
@@ -91,7 +91,7 @@ function calledProcess(ctx: Ctx, header: Header, work: CallWork): Result<CalledP
  * `arrived` its arrival began from, before anything changes: the called instance is created at its release (§13.3.4).
  */
 export function invoke(
-  ctx: Ctx, header: Header, payload: ActivityPayload, work: CallWork, occurrence: Occurrence, arrived: State, state: State,
+  ctx: Ctx, header: Header, work: CallWork, occurrence: Occurrence, arrived: State, state: State,
 ): Outcome {
   const called = calledBy(instanceOf(state, occurrence.scope), programPublicId(ctx.program, occurrence.element), occurrence.activation);
   if (!ctxNameFits(ctx, state, called, ctx.program.options.bounds.instanceIdentityBytes)) {
@@ -109,11 +109,7 @@ export function invoke(
   const start = children.map(elementStart).find((entry) => entry !== null && entry[1].subscription === null) ?? null;
   if (start === null) return semanticFailure(SemanticCause.Invariant, "called-process-without-none-start");
   const [entered, root] = enterCalled(state, ctx.program, occurrence, inputs.value, process.value.definition, businessKey.value);
-  const hosted = payload.envelope.boundaries.length === 0 || payload.envelope.multiInstance !== null
-    ? entered
-    : signal(entered, { tag: SignalTag.Arm, host: occurrence.id, element: header.id, scope: occurrence.scope });
-  const armed = signal(hosted, { tag: SignalTag.ArmScope, scope: root });
-  return committed(signal(armed, { tag: SignalTag.Begin, request: beginRequest({ element: start[0].id, scope: root }) }));
+  return committed(signal(entered, { tag: SignalTag.Begin, request: beginRequest({ element: start[0].id, scope: root }) }));
 }
 
 /** The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`. */

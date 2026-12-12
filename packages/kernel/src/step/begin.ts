@@ -1,18 +1,28 @@
 /**
- * Where a begin goes, transcribed from `Kernel/Step/Begin.lean`: the counter a begin request's occurrence numbers
- * on (`roleOf`), the feature it is handed to, or for a Multi-Instance body the Multi-Instance hook (`dispatch`), and
- * the occurrence a queued begin acts on (`beginActs`). Every begin, queued or deferred, reaches its feature through
- * `dispatch` (R-69).
+ * The begin pipeline, transcribed from `Kernel/Step/Begin.lean`: what a begin makes of its occurrence, in R-69's stage
+ * order. The counter it numbers on (`roleOf`), the feature it is handed to, or for a Multi-Instance body the
+ * Multi-Instance feature (`dispatch`), and, for the families whose entry creates subscriptions, the stages of the
+ * begin's own micro-step: the entry (`Hooks.enterActivity`, `Hooks.enterSubProcess`, `Hooks.enterBody`), an Event
+ * Sub-Process start's values (`writeStart`), the opening of every subscription the entry created with its first
+ * Conditional evaluation (`Hooks.armBegun`), the start listeners (empty until R-18), and the behaviour, which runs only
+ * while no firing the opening queued interrupts the occurrence (`afterEntry`). Every begin, queued, deferred or a held
+ * occurrence's release (`step/release.ts#rearrive`), runs through it, and so does a staged instance's release (R-01),
+ * whose staging opened nothing. The one module besides `step.ts` that calls a pipeline hook (`Hooks.writeOutputs`,
+ * guard 17).
  */
 import {
-  ElementTag, EventRoleTag, assertNever, elementEnvelope, elementHeader, programElement, type Element, type Envelope,
-  type MultiInstance, type Program,
+  ElementTag, EventRoleTag, assertNever, elementEnvelope, elementHeader, programElement, programSourceType,
+  type ActivityPayload, type Element, type Envelope, type GatewayPayload, type Header, type MultiInstance, type Program,
+  type ScopePayload, type StartPayload,
 } from "../il/types.js";
 import {
-  ActivationRole, SemanticCause, activationRoleIsBody, continuationBody, semanticFailure, type BeginRequest, type Occurrence, type OccurrenceId, type Outcome,
-  type StartTrigger, type State,
+  ActivationRole, SemanticCause, WriteRule, activationRoleIsBody, beginOccurrence, committed, continuationBody, failedWith,
+  localScope, root, scopeOf, semanticFailure, type BeginRequest, type Binding, type Occurrence, type OccurrenceId,
+  type Outcome, type ScopeOccurrenceId, type StartTrigger, type State,
 } from "../state.js";
 import type { Ctx, Hooks, ScopeEntry } from "../hooks.js";
+import { deferred } from "./jobs.js";
+import { requireScope } from "./stale.js";
 
 /** The loop characteristics of a body occurrence, read from any element's envelope. */
 export function bodyLoop(element: Element, occurrence: Occurrence): readonly [Envelope, MultiInstance] | null {
@@ -21,44 +31,182 @@ export function bodyLoop(element: Element, occurrence: Occurrence): readonly [En
   return envelope === null || envelope.multiInstance === null ? null : [envelope, envelope.multiInstance];
 }
 
-function toElement(hooks: Hooks, ctx: Ctx, element: Element, occurrence: Occurrence, entry: ScopeEntry, trigger: StartTrigger, state: State): Outcome {
+/**
+ * An Event Sub-Process start's values (`BeginRequest.writes`), written outward from the scope occurrence its begun
+ * occurrence `occurrence` entered, never from the parent, so a name the Event Sub-Process declares an item for lands in
+ * that item (BPMN 2.0.2 §10.4.2), any other at its nearest owner, as CIB's `setVariables` on the parent's execution does
+ * (CIB-EXT-0025). They are written in the begin's own micro-step, after an interrupting start's clearing and the entry,
+ * before the subscriptions the entry created are opened (R-69, D5: CIB sets the payload before it creates the scope,
+ * `PvmExecutionImpl.java:856-874`). The entered scope occurrence exists because admission refuses a looping Event
+ * Sub-Process (`scope.multiInstance`) under every profile (CIB-LIM-0174); `start-writes-without-scope` is therefore
+ * unreachable.
+ */
+export function writeStart(hooks: Hooks, ctx: Ctx, occurrence: OccurrenceId, writes: readonly Binding[], state: State): Outcome {
+  if (writes.length === 0) return committed(state);
+  const scope = localScope(state, occurrence);
+  return scope === null ? semanticFailure(SemanticCause.Invariant, "start-writes-without-scope") : hooks.writeOutputs(ctx, scope, writes, WriteRule.Outward, state);
+}
+
+/**
+ * Stages 2 to 5 of a begin whose entry proceeded: open the begun occurrence's boundaries when `boundaries` asks and the
+ * Event Sub-Process starts of the scope occurrence `opened` its entry entered, evaluating their Conditionals once
+ * (`Hooks.armBegun`); the start listeners (R-18's stage 3, empty); then the behaviour `behave`, unless a firing the
+ * opening queued interrupts the occurrence (`PvmAtomicOperationActivityExecute.java:42-61`). With nothing to open the
+ * behaviour runs on the entered state.
+ */
+export function afterEntry(
+  hooks: Hooks, ctx: Ctx, occurrence: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null,
+  behave: (state: State) => Outcome, state: State,
+): Outcome {
+  if (!boundaries && opened === null) return behave(state);
+  const armed = hooks.armBegun(ctx, occurrence, boundaries, opened, state);
+  if (!armed.ok) return failedWith(armed.failure);
+  const [after, interrupted] = armed.value;
+  return interrupted ? committed(after) : behave(after);
+}
+
+/**
+ * Whether a begin opens the boundaries of an occurrence whose element carries `envelope`: any it declares, but on a
+ * Multi-Instance instance, whose boundaries are its body's.
+ */
+export function opensBoundaries(envelope: Envelope): boolean {
+  return envelope.boundaries.length > 0 && envelope.multiInstance === null;
+}
+
+/**
+ * Whether a start Event begun in the standing scope occurrence `scope` starts its instance: one begun in the root or a
+ * called root, whose Event Sub-Process starts CIB's `PvmAtomicOperationProcessStart` opens and evaluates
+ * (`dispatchEvent(null)`) before it runs the start Event, and runs it only while no firing affected the instance (lines
+ * 62-77). Only an instance's start begins a start Event there: an Event Sub-Process's or a Sub-Process's lies in the
+ * scope occurrence its begin entered.
+ */
+export function startsInstance(state: State, scope: ScopeOccurrenceId): boolean {
+  const entry = scopeOf(state, scope);
+  return entry !== null && (entry.id === root || entry.calledInstance !== null);
+}
+
+/**
+ * The begin of a start Event's occurrence: for an instance's start, `afterEntry` over the root's Event Sub-Process starts
+ * with the start Event's arrival as its behaviour; any other start Event arrives at once.
+ */
+export function beginStart(
+  hooks: Hooks, ctx: Ctx, header: Header, payload: StartPayload, trigger: StartTrigger, occurrence: Occurrence, state: State,
+): Outcome {
+  return afterEntry(hooks, ctx, occurrence, false, startsInstance(state, occurrence.scope) ? occurrence.scope : null,
+    (current) => hooks.arriveStart(ctx, header, payload, trigger, occurrence, current), state);
+}
+
+/**
+ * The begin of a Gateway occurrence: its arrival, then, for an Event-Based Gateway, `afterEntry` over its arms with no
+ * behaviour left (CIB creates the arms' subscriptions as the gateway's activity starts and evaluates their Conditionals
+ * in `PvmAtomicOperationActivityExecute`; `EventBasedGatewayActivityBehavior.execute` does nothing).
+ */
+export function beginGateway(hooks: Hooks, ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence, state: State): Outcome {
+  const arrived = hooks.arriveGateway(ctx, header, payload, occurrence, state);
+  if (!arrived.ok) return failedWith(arrived.failure);
+  const [after, arms] = arrived.value;
+  return afterEntry(hooks, ctx, occurrence, arms, null, committed, after);
+}
+
+/**
+ * The begin of an Activity occurrence of any work kind: its entry, then, unless held, `afterEntry` over its boundaries
+ * with its behaviour (CIB's `PvmAtomicOperationActivityExecute` runs for every activity behaviour).
+ */
+export function beginActivity(hooks: Hooks, ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence, state: State): Outcome {
+  const entry = hooks.enterActivity(ctx, header, payload, occurrence, state);
+  if (!entry.ok) return failedWith(entry.failure);
+  const [entered, inputs] = entry.value;
+  if (inputs === null) return committed(entered);
+  return afterEntry(hooks, ctx, occurrence, opensBoundaries(payload.envelope), null,
+    (current) => hooks.behaveActivity(ctx, header, payload, occurrence, inputs, state, current), entered);
+}
+
+/**
+ * The begin of a Scope occurrence: its entry, an Event Sub-Process start's values (`writeStart`), then `afterEntry` over
+ * its boundaries and the starts of the scope occurrence it entered, with its behaviour.
+ */
+export function beginScope(
+  hooks: Hooks, ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence, entry: ScopeEntry,
+  writes: readonly Binding[], state: State,
+): Outcome {
+  const entered = hooks.enterSubProcess(ctx, header, payload, occurrence, entry, state);
+  if (!entered.ok) return failedWith(entered.failure);
+  const [after, scope] = entered.value;
+  if (scope === null) return committed(after);
+  // R-69's stage 4a withholds the entry's own writes from `step.ts#conclude`'s offer with a draft marker set here,
+  // after the entry and before `writeStart`, deferred to R-18, whose start listeners are its first writer: an entry
+  // logs no write today, and the start values stay offered, as CIB offers them
+  // (`message-esp-interrupting/region-abort-delivers-note`).
+  const written = writeStart(hooks, ctx, occurrence.id, writes, after);
+  if (!written.ok) return written;
+  return afterEntry(hooks, ctx, occurrence, opensBoundaries(payload.envelope), scope,
+    (current) => hooks.behaveSubProcess(ctx, header, payload, entry, scope, current), written.value);
+}
+
+/**
+ * The begin of a Multi-Instance body: its entry, then `afterEntry` over its boundaries, with its count read and its
+ * instances' begins as its behaviour. Its body scope occurrence has no Event Sub-Process starts of its own: each
+ * instance's are opened by the instance's begin.
+ */
+export function beginBody(
+  hooks: Hooks, ctx: Ctx, header: Header, envelope: Envelope, loop: MultiInstance, occurrence: Occurrence, state: State,
+): Outcome {
+  const entered = hooks.enterBody(ctx, header, envelope, loop, occurrence, state);
+  if (!entered.ok) return failedWith(entered.failure);
+  const [after, scope] = entered.value;
+  if (scope === null) return committed(after);
+  return afterEntry(hooks, ctx, occurrence, envelope.boundaries.length > 0, null,
+    (current) => hooks.behaveBody(ctx, header, envelope, loop, occurrence, scope, current), after);
+}
+
+function toElement(
+  hooks: Hooks, ctx: Ctx, element: Element, occurrence: Occurrence, entry: ScopeEntry, trigger: StartTrigger,
+  writes: readonly Binding[], written: (arrived: () => Outcome) => Outcome, state: State,
+): Outcome {
   switch (element.tag) {
     case ElementTag.Activity:
-      return hooks.arriveActivity(ctx, element.header, element.payload, occurrence, state);
+      return written(() => beginActivity(hooks, ctx, element.header, element.payload, occurrence, state));
     case ElementTag.Scope:
-      return hooks.arriveScope(ctx, element.header, element.payload, occurrence, entry, state);
+      return beginScope(hooks, ctx, element.header, element.payload, occurrence, entry, writes, state);
     case ElementTag.Gateway:
-      return hooks.arriveGateway(ctx, element.header, element.payload, occurrence, state);
+      return written(() => beginGateway(hooks, ctx, element.header, element.payload, occurrence, state));
     case ElementTag.Start:
       if (occurrence.incoming !== null) return semanticFailure(SemanticCause.Invariant, "flow-into-start-event");
-      return hooks.arriveStart(ctx, element.header, element.payload, trigger, occurrence, state);
+      return written(() => beginStart(hooks, ctx, element.header, element.payload, trigger, occurrence, state));
     case ElementTag.Event: {
       const { header, payload } = element;
-      switch (payload.role.tag) {
+      const role = payload.role;
+      switch (role.tag) {
         case EventRoleTag.Catch:
-          return hooks.arriveCatch(ctx, header, payload, payload.role.subscription, occurrence, state);
+          return written(() => hooks.arriveCatch(ctx, header, payload, role.subscription, occurrence, state));
         case EventRoleTag.Throw:
-          return hooks.arriveThrow(ctx, header, payload, payload.role.record, occurrence, state);
+          return written(() => hooks.arriveThrow(ctx, header, payload, role.record, occurrence, state));
         case EventRoleTag.LinkCatch:
         case EventRoleTag.LinkThrow:
-          return hooks.arriveLink(ctx, header, payload, occurrence, state);
+          return written(() => hooks.arriveLink(ctx, header, payload, occurrence, state));
       }
-      return assertNever(payload.role);
+      return assertNever(role);
     }
   }
   return assertNever(element);
 }
 
 /**
- * Dispatch a begun occurrence to its element's feature. The body of a Multi-Instance element goes to the
- * Multi-Instance hook; each of its instances runs as an ordinary occurrence of the element.
+ * Dispatch a begun occurrence to its element's feature, through the begin pipeline for an Activity, a Scope and a
+ * Multi-Instance body; each instance of a body runs as an ordinary occurrence of the element. A begin of any other family
+ * carries no start values: only an Event Sub-Process's begin does (`feature/subscriptions.ts#fireEventStart`), so one
+ * elsewhere is the invariant failure `writeStart` would raise.
  */
-export function dispatch(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, entry: ScopeEntry, trigger: StartTrigger, state: State): Outcome {
+export function dispatch(
+  hooks: Hooks, ctx: Ctx, occurrence: Occurrence, entry: ScopeEntry, trigger: StartTrigger, writes: readonly Binding[], state: State,
+): Outcome {
+  const written = (arrived: () => Outcome): Outcome =>
+    writes.length === 0 ? arrived() : semanticFailure(SemanticCause.Invariant, "start-writes-without-scope");
   const element = programElement(ctx.program, occurrence.element);
   if (element === null) return semanticFailure(SemanticCause.Invariant, "begin-without-element");
   const loop = bodyLoop(element, occurrence);
-  if (loop !== null) return hooks.arriveMultiInstance(ctx, elementHeader(element), loop[0], loop[1], occurrence, state);
-  return toElement(hooks, ctx, element, occurrence, entry, trigger, state);
+  if (loop !== null) return written(() => beginBody(hooks, ctx, elementHeader(element), loop[0], loop[1], occurrence, state));
+  return toElement(hooks, ctx, element, occurrence, entry, trigger, writes, written, state);
 }
 
 /** The counter an occurrence numbers under: a Multi-Instance Activity's body apart from its instances. */
@@ -76,4 +224,14 @@ export function roleOf(program: Program, request: BeginRequest): ActivationRole 
  */
 export function beginActs(request: BeginRequest): readonly OccurrenceId[] {
   return continuationBody(request.continuation) !== null && request.reserved !== null ? [request.reserved] : [];
+}
+
+/** Begin the occurrence `request` names and run its begin pipeline (`dispatch`). */
+export function begin(hooks: Hooks, ctx: Ctx, request: BeginRequest, state: State): Outcome {
+  const sourceType = programSourceType(ctx.program, request.element);
+  if (sourceType === null) return semanticFailure(SemanticCause.Invariant, "begin-without-element");
+  const missing = requireScope(state, request.scope);
+  if (missing !== null) return missing;
+  const [begun, occurrence] = beginOccurrence(state, request, roleOf(ctx.program, request), sourceType);
+  return deferred(ctx.program, begun, dispatch(hooks, ctx, occurrence, { inner: request.inner }, request.trigger, request.writes, begun));
 }

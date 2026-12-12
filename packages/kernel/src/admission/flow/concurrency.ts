@@ -812,8 +812,8 @@ function contested(reading: Reading, program: Program, left: Visit, right: Visit
 /**
  * What the arming on entering `element` evaluates, and what that entry begins beside it. The arming's Conditional
  * resumptions: the element's Conditional boundaries and the Conditional Event Sub-Process starts of the level its entry
- * opens, a Scope's children or a Call's called processes' (`feature/subscriptions.ts` `armScope`, which evaluates both as
- * one), or for a start Event of the root process the root's own starts (`step.ts` `step`'s `armScope`). What the entry
+ * opens, a Scope's children or a Call's called processes' (`feature/subscriptions.ts` `armBegun`, which evaluates both as
+ * one), or for a start Event of the root process the root's own starts (`step/begin.ts` `beginStart`). What the entry
  * begins: a Scope's entered children, a Call's called none starts, the start Event itself.
  */
 function armedOn(program: Program, element: Element): readonly [Visit[], readonly Element[]] {
@@ -831,7 +831,7 @@ function armedOn(program: Program, element: Element): readonly [Visit[], readonl
 
 /**
  * Under `BranchSchedule.OrderInvariant`, the Conditional items one arming finds true may not conflict with the work the
- * entry that armed them begins (`armedOn`), nor with each other: `feature/subscriptions.ts` `subscribeAll` queues their
+ * entry that armed them begins (`armedOn`), nor with each other: `feature/subscriptions.ts` `subscribeFired` queues their
  * firings after the entry's `begin` signals, each contest at its first member's place in evaluation order, so the
  * firings' tokens and the entry's join one queue in an order no input states (BPMN 2.0.2 §13.4.4 gives simultaneous
  * triggers no order; issue #81; P1 census, G2). A firing whose first visit removes every element the entry begins

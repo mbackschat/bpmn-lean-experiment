@@ -42,6 +42,7 @@ import {
   type Boundary,
   type ElementId,
   type EventPayload,
+  type GatewayPayload,
   type Header,
   type ConditionTrigger,
   type ProfileOptions,
@@ -118,7 +119,9 @@ import {
   messageTriggerChannel, ctxPositionLe, disarm, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
   ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, nameWithinBound, successor,
 } from "../hooks.js";
-import { armed, conditionOf, evaluateItem, fireAll, predicateHolds, resolveContests } from "./subscriptions/conditions.js";
+import {
+  armed, conditionOf, evaluateItem, fireAll, predicateHolds, region, resolveContests, withdrawal, withdrawalRemoves,
+} from "./subscriptions/conditions.js";
 import { payloadBindings, signalDelivered, signalVariables } from "./subscriptions/delivery.js";
 
 export { competes, offerWrites } from "./subscriptions/conditions.js";
@@ -402,58 +405,21 @@ function subscribe(
 }
 
 /**
- * Subscribe each of one arming's subscriptions in order, then fire what its contests resolve to (`resolveContests`),
- * `prior` the items the same evaluation already found true.
- */
-function subscribeAll<T>(
-  ctx: Ctx, state: State, prior: readonly OpenItem[], entries: readonly T[],
-  each: (state: State, entry: T) => Result<readonly [State, OpenItem | null]>,
-): Outcome {
-  let current = state;
-  const fired: OpenItem[] = [...prior];
-  for (const entry of entries) {
-    const next = each(current, entry);
-    if (!next.ok) return failedWith(next.failure);
-    [current] = next.value;
-    if (next.value[1] !== null) fired.push(next.value[1]);
-  }
-  const firings = resolveContests(ctx, current, [], fired);
-  return firings.ok ? committed(fireAll(null, firings.value, current)) : failedWith(firings.failure);
-}
-
-/**
- * The scope occurrence the occurrence `host` opened whose Event Sub-Process starts a `Signal.armScope` of the same
- * activation arms, transcribed from `Kernel.Feature.Subscriptions.enabledWith`: a Sub-Process's own scope or a Call's
- * called root, whose arming evaluates the host's boundaries with those starts as one evaluation.
+ * The scope occurrence the occurrence `host` opened whose Event Sub-Process starts the same begin opens (`armBegun`),
+ * transcribed from `Kernel.Feature.Subscriptions.enabledWith`: a Sub-Process's own scope, whose opening evaluates the
+ * host's boundaries with those starts as one evaluation. A Call's called root is none: its start Event's begin opens its
+ * starts (`step/begin.ts#beginStart`).
  */
 function enabledWith(ctx: Ctx, state: State, host: OccurrenceId): ScopeOccurrenceId | null {
   const opened = ownedBy(state, host).find((entry) => {
     const declared = entry.element === null ? null : programElement(ctx.program, entry.element);
-    return calledRoot(state, entry.id) || (declared !== null && elementScope(declared) !== null);
+    return declared !== null && elementScope(declared) !== null;
   });
   return opened === undefined ? null : opened.id;
 }
 
 /**
- * `Signal.arm`: open the boundaries of `element`, attached to `host`, in the host's scope `scope`. A host whose
- * boundaries are enabled with the starts of a scope it opened leaves their Conditional evaluation to that scope's
- * arming (`enabledWith`).
- */
-export function arm(ctx: Ctx, host: OccurrenceId, element: ElementId, scope: ScopeOccurrenceId, state: State): Outcome {
-  const found = programElement(ctx.program, element);
-  const envelope = found === null ? null : elementEnvelope(found);
-  if (envelope === null) return semanticFailure(SemanticCause.Invariant, "arm-without-envelope");
-  const evaluate = envelope.multiInstance !== null || enabledWith(ctx, state, host) === null;
-  return subscribeAll(ctx, state, [], envelope.boundaries, (current, boundary) => {
-    const arming = {
-      values: evalContext(current, ctx.program, ownScope(current, host, scope)), names: evalContext(current, ctx.program, scope), repeats: !boundary.interrupting,
-    };
-    return subscribe(ctx, arming, current, boundary.subscription, boundary.id, scope, { tag: ItemSiteTag.Boundary, host }, evaluate);
-  });
-}
-
-/**
- * The Conditional boundaries of the occurrence that opened `scope`, evaluated at `scope`'s arming when they are enabled
+ * The Conditional boundaries of the occurrence that opened `scope`, evaluated at `scope`'s opening when they are enabled
  * with its Event Sub-Process starts (`enabledWith`); the ones that hold come back in declaration order. The host's items
  * are read off the attachment index (`attachedItems`, DC21) and only they are ordered (`inOpenOrder`), never every open
  * item.
@@ -474,26 +440,6 @@ function enabledBoundaries(ctx: Ctx, scope: ScopeOccurrenceId, state: State): Re
   return committed([current, fired]);
 }
 
-/**
- * `Signal.armGateway`: open one subscription per arm, the catch Events the gateway's outgoing flows reach, attached to
- * the gateway's occurrence. A Receive Task arm would need the work feature's wait and is refused
- * (`gateway.eventBased.receiveArm` at admission).
- */
-export function armGateway(ctx: Ctx, occurrence: OccurrenceId, gateway: ElementId, scope: ScopeOccurrenceId, state: State): Outcome {
-  const found = programElement(ctx.program, gateway);
-  const payload = found === null ? null : elementGateway(found);
-  if (payload === null) return semanticFailure(SemanticCause.Invariant, "arm-gateway-without-gateway");
-  return subscribeAll(ctx, state, [], payload[1].outgoing, (current, flow) => {
-    const target = programTarget(ctx.program, flow);
-    const element = target === null ? null : programElement(ctx.program, target);
-    const event = element === null ? null : elementEvent(element);
-    const subscription = event === null ? null : eventPayloadCatch(event[1]);
-    if (event === null || subscription === null) return failed(FailureTag.Unsupported, "gateway-event-based-receive-arm");
-    const values = evalContext(current, ctx.program, scope);
-    return subscribe(ctx, { values, names: values, repeats: false }, current, subscription, event[0].id, scope, { tag: ItemSiteTag.Arm, gateway: occurrence });
-  });
-}
-
 /** The start Event of an Event Sub-Process. */
 function startEvent(ctx: Ctx, eventSubProcess: ElementId): ElementId | null {
   for (const child of programChildren(ctx.program, eventSubProcess)) {
@@ -504,26 +450,119 @@ function startEvent(ctx: Ctx, eventSubProcess: ElementId): ElementId | null {
 }
 
 /**
- * `Signal.armScope`: open the start subscriptions of the Event Sub-Processes declared in the scope occurrence
- * (`childrenOf`: a called root's are its called process's) as passive items on their start Events. A start that opens no item needs no start Event: a Compensation Event
- * Sub-Process's trigger is carried by its `ScopeKind`.
+ * Subscribe each of one arming's subscriptions in order, then fire what its contests resolve to (`resolveContests`),
+ * `prior` the items the same evaluation already found true; answers the firings.
  */
-export function armScope(ctx: Ctx, scope: ScopeOccurrenceId, state: State): Outcome {
-  const boundaries = enabledBoundaries(ctx, scope, state);
+function subscribeFired<T>(
+  ctx: Ctx, state: State, prior: readonly OpenItem[], entries: readonly T[],
+  each: (state: State, entry: T) => Result<readonly [State, OpenItem | null]>,
+): Result<readonly [State, readonly OpenItem[]]> {
+  let current = state;
+  const fired: OpenItem[] = [...prior];
+  for (const entry of entries) {
+    const next = each(current, entry);
+    if (!next.ok) return failedWith(next.failure);
+    [current] = next.value;
+    if (next.value[1] !== null) fired.push(next.value[1]);
+  }
+  const firings = resolveContests(ctx, current, [], fired);
+  return firings.ok ? committed([fireAll(null, firings.value, current), firings.value]) : failedWith(firings.failure);
+}
+
+/**
+ * Whether firing `item` interrupts the begun occurrence `host`: an interrupting boundary of it, or a withdrawal whose
+ * region holds its scope occurrence or the scope occurrence `opened` its entry entered (`PvmExecutionImpl.java:2108`:
+ * the behaviour runs only while the execution is still on the same activity instance).
+ */
+function interrupts(ctx: Ctx, state: State, host: Occurrence, opened: ScopeOccurrenceId | null, item: OpenItem): boolean {
+  const withdraw = withdrawal(ctx, item);
+  if (withdraw === null) return false;
+  const removed = region(state, withdraw);
+  return withdrawalRemoves(host.id, withdraw) || removed.includes(host.scope) || (opened !== null && removed.includes(opened));
+}
+
+/**
+ * The opening of an Event-Based Gateway's arms inside the begin of its occurrence `host`: one subscription per arm, the
+ * catch Events the gateway's outgoing flows reach, attached to the occurrence in its scope occurrence; answers the
+ * firings. A Receive Task arm would need the work feature's wait and is refused (`gateway.eventBased.receiveArm` at
+ * admission).
+ */
+function gatewayArms(ctx: Ctx, host: Occurrence, payload: GatewayPayload, state: State): Result<readonly [State, readonly OpenItem[]]> {
+  return subscribeFired(ctx, state, [], payload.outgoing, (current, flow) => {
+    const target = programTarget(ctx.program, flow);
+    const element = target === null ? null : programElement(ctx.program, target);
+    const event = element === null ? null : elementEvent(element);
+    const subscription = event === null ? null : eventPayloadCatch(event[1]);
+    if (event === null || subscription === null) return failed(FailureTag.Unsupported, "gateway-event-based-receive-arm");
+    const values = evalContext(current, ctx.program, host.scope);
+    return subscribe(ctx, { values, names: values, repeats: false }, current, subscription, event[0].id, host.scope,
+      { tag: ItemSiteTag.Arm, gateway: host.id });
+  });
+}
+
+/**
+ * The opening, inside its begin when `boundaries` asks, of what a begun occurrence's element attaches to it: an
+ * Activity's boundaries, or an Event-Based Gateway's arms (`gatewayArms`, asked for by `flow.ts#arriveGateway`); answers
+ * the firings.
+ */
+function armHost(ctx: Ctx, host: Occurrence, boundaries: boolean, state: State): Result<readonly [State, readonly OpenItem[]]> {
+  if (!boundaries) return committed([state, []]);
+  const found = programElement(ctx.program, host.element);
+  const envelope = found === null ? null : elementEnvelope(found);
+  if (envelope === null) {
+    const gateway = found === null ? null : elementGateway(found);
+    return gateway === null ? semanticFailure(SemanticCause.Invariant, "arm-without-envelope") : gatewayArms(ctx, host, gateway[1], state);
+  }
+  const evaluate = envelope.multiInstance !== null || enabledWith(ctx, state, host.id) === null;
+  return subscribeFired(ctx, state, [], envelope.boundaries, (current, boundary) => {
+    const arming = {
+      values: evalContext(current, ctx.program, ownScope(current, host.id, host.scope)),
+      names: evalContext(current, ctx.program, host.scope), repeats: !boundary.interrupting,
+    };
+    return subscribe(ctx, arming, current, boundary.subscription, boundary.id, host.scope, { tag: ItemSiteTag.Boundary, host: host.id }, evaluate);
+  });
+}
+
+/**
+ * The opening of the Event Sub-Process starts of the scope occurrence `opened` a begun occurrence's entry entered
+ * (`childrenOf`: a called root's are its called process's) as passive items on their start Events, after the Conditional
+ * boundaries enabled with them (`enabledBoundaries`); answers the firings. A start that opens no item needs no start
+ * Event: a Compensation Event Sub-Process's trigger is carried by its `ScopeKind`.
+ */
+function armOpened(ctx: Ctx, opened: ScopeOccurrenceId | null, state: State): Result<readonly [State, readonly OpenItem[]]> {
+  if (opened === null) return committed([state, []]);
+  const boundaries = enabledBoundaries(ctx, opened, state);
   if (!boundaries.ok) return failedWith(boundaries.failure);
   const [enabled, prior] = boundaries.value;
-  return subscribeAll(ctx, enabled, prior, childrenOf(enabled, ctx.program, scope), (current, child): Result<readonly [State, OpenItem | null]> => {
+  return subscribeFired(ctx, enabled, prior, childrenOf(enabled, ctx.program, opened), (current, child): Result<readonly [State, OpenItem | null]> => {
     const declared = elementScope(child);
     const start = declared === null ? null : ctx.eventStart(declared[1]);
     if (declared === null || start === null) return committed([current, null]);
     const subscription = start[0];
-    const arming = { values: evalContext(current, ctx.program, scope), names: enclosingContext(ctx.program, current, scope), repeats: !start[1] };
+    const arming = { values: evalContext(current, ctx.program, opened), names: enclosingContext(ctx.program, current, opened), repeats: !start[1] };
     const kind = waitKind(ctx, arming, subscription);
     if (!kind.ok) return failedWith(kind.failure);
     const startId = startEvent(ctx, declared[0].id);
-    if (startId !== null) return subscribe(ctx, arming, current, subscription, startId, scope, { tag: ItemSiteTag.Start });
+    if (startId !== null) return subscribe(ctx, arming, current, subscription, startId, opened, { tag: ItemSiteTag.Start });
     return kind.value === null ? committed([current, null]) : semanticFailure(SemanticCause.Invariant, "event-subprocess-without-start");
   });
+}
+
+/**
+ * `Hooks.armBegun`: open, inside the begin of `host` (R-69's stage 2), its boundaries when `boundaries` asks (`armHost`),
+ * then the Event Sub-Process starts of the scope occurrence `opened` its entry entered (`armOpened`), each evaluating its
+ * Conditionals once (stage 4b) and queueing its firings; the answer is whether one of them interrupts `host`
+ * (`interrupts`), whose behaviour then does not run (`PvmAtomicOperationActivityExecute.java:42-61`).
+ */
+export function armBegun(
+  ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, state: State,
+): Result<readonly [State, boolean]> {
+  const hosted = armHost(ctx, host, boundaries, state);
+  if (!hosted.ok) return failedWith(hosted.failure);
+  const scoped = armOpened(ctx, opened, hosted.value[0]);
+  if (!scoped.ok) return failedWith(scoped.failure);
+  const [after, scopeFired] = scoped.value;
+  return committed([after, [...hosted.value[1], ...scopeFired].some((item) => interrupts(ctx, after, host, opened, item))]);
 }
 
 // Root start triggers

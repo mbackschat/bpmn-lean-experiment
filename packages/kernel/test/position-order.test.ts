@@ -50,7 +50,7 @@ test("under orderInvariant the open waits of one closure publish in the breadth 
   assert.ok(input.ok, input.ok ? "" : input.refusal);
   const started = step(program, null, input.value[1]);
   assert.ok(started.ok, JSON.stringify(started));
-  assert.deepEqual(hostView(program, started.value).openWaits.map((wait) => wait.id.element), ["W", "C1", "C2"]);
+  assert.deepEqual(hostView(program, started.value).openWaits.map((wait) => wait.id.element), ["C1", "C2", "W"]);
   assert.deepEqual(valuesOf(started.value.openItems).map((item) => item.position).sort((left, right) => Number(left) - Number(right)),
     [6, 8, 10]);
   assert.equal(started.value.nextOrder, 11);
