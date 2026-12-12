@@ -4,7 +4,8 @@
  * start, of the instance's root), evaluates their Conditionals once, and runs the behaviour only while no firing of that
  * evaluation interrupts the occurrence (CIB-INT-0098: `PvmAtomicOperationActivityExecute.java:39-61`). The cases are
  * the classes CIB-INT-0098's retained answers separate (`scenarios/open-rows/begin-entry/`,
- * `scenarios/open-rows/plain-task-boundaries/`), stated here on minimal models.
+ * `scenarios/open-rows/plain-task-boundaries/`), stated here on minimal models; where the journal is the answer, the start
+ * runs through `step`.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -46,6 +47,21 @@ const waits = (result: Json): Array<[unknown, unknown]> => {
   return (state.openWaits as Json[]).map((wait) => [(wait.id as Json).elementId, (wait.id as Json).activation]);
 };
 const withVariables = (program: Json, variables: readonly string[]): Json => ({ ...program, variables });
+/** How each occurrence the start of `program` with `variables` journals ended, by element, and the elements it started. */
+const startJournal = (program: Json, variables: readonly (readonly [string, Json])[]) => {
+  const decoded = decodeProgram(program);
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const input = stimulusFromJson(startStimulus(variables));
+  assert.ok(input.ok, input.ok ? "" : input.refusal);
+  const outcome = step(decoded.value, null, input.value[1]);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  const journal = outcome.value.journal;
+  return {
+    started: journal.flatMap((transition) => transition.started.map((entry) => entry.occurrence.element)),
+    ended: new Map(journal.flatMap((transition) => transition.ended.map(([occurrence, terminal]) => [occurrence.element, terminal] as const))),
+  };
+};
+
 /** The interrupting Conditional boundary `Hit` (`${hit}`) to the User Task `Early`, beside `T`'s normal flow to `After`. */
 const hitRoute = (host: string): [Json[], Json[]] => [
   [activity("Early", userWork()), end("EEarly")],
@@ -70,11 +86,18 @@ test("a malformed Timer on a plain Task rolls back the begin that opens it", () 
     end("E"), activity("Slow", userWork()), end("ESlow")],
   [flow("s", "S", "T"), flow("t", "T", "After"), flow("a", "After", "E"), flow("late", "Late", "Slow"), flow("sl", "Slow", "ESlow")],
   { ...conditional, malformedTimer: "rollsBackArming" }), []);
-  const decoded = decodeProgram(program);
-  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-  const input = stimulusFromJson(startStimulus([]));
-  assert.ok(input.ok, input.ok ? "" : input.refusal);
-  assert.deepEqual(step(decoded.value, null, input.value[1]), { ok: false, failure: { tag: "rolledBack", code: "timer-duration" } });
+  const result = populate([program], [started([])]);
+  assert.deepEqual(result.inputFailures, [{ commandId: "start", outcome: "rolledBack", code: "timer-duration" }]);
+});
+
+test("a root whose interrupting Conditional Event Sub-Process start holds at instance start never reaches its start Event", () => {
+  const program = withVariables(model("Rooted", [start("S"), activity("T", userWork()), end("E"),
+    scope("H", eventSubProcess(holds("hit"), true)), start("HS", holds("hit"), [], "H"), activity("HU", userWork(), {}, "H"), end("HE", "none", "H")],
+  [flow("s", "S", "T"), flow("t", "T", "E"), flow("h1", "HS", "HU"), flow("h2", "HU", "HE")], conditional), ["hit"]);
+  assert.deepEqual(waits(populate([program], [started([["hit", bool(true)]])])), [["HU", 1]]);
+  const { started: opened, ended } = startJournal(program, [["hit", bool(true)]]);
+  assert.equal(ended.get("S"), "cancelled");
+  assert.ok(!opened.includes("T"), opened.join());
 });
 
 /** `Each` loops `${n}` times over a User Task, with `Hit` and, when `timed`, the interrupting Timer boundary `Expire`. */
@@ -160,11 +183,12 @@ for (const interrupting of [true, false]) {
 /**
  * The Call `C` passes `hit` to `Called`, whose interrupting Conditional Event Sub-Process `H` (start `HS` on `${hit}`)
  * would end `CU`; `C`'s Conditional boundary `Hit` on the same variable, interrupting or not, leads to `Early`. No
- * ranking is given, so a contest between `Hit` and `HS` would be refused `conditions-simultaneous`.
+ * ranking is given, so a contest between `Hit` and `HS` would be refused `conditions-simultaneous`. Without `interrupting`,
+ * `C` has no boundary.
  */
-const callingHandler = (interrupting: boolean): Json => {
+const callingHandler = (interrupting: boolean | null): Json => {
   const call = activity("C", callWork({ inputs: [mapping("hit", variable("hit"))] }),
-    { boundaries: [boundary("Hit", holds("hit"), { outgoing: ["hit"], interrupting })] });
+    { boundaries: interrupting === null ? [] : [boundary("Hit", holds("hit"), { outgoing: ["hit"], interrupting })] });
   const shaped = wired(withOptions({
     ...base(),
     elements: [start("S"), call, end("E"), activity("Early", userWork()), end("EE"), start("CS"), activity("CU", userWork()), end("CE"),
@@ -186,6 +210,15 @@ test("a Call's non-interrupting Conditional boundary fires at the begin, and its
   const result = populate([callingHandler(false)], [started([["hit", bool(true)]])]);
   assert.deepEqual(result.inputFailures, undefined);
   assert.deepEqual(waits(result).map(([element]) => element).sort(), ["Early", "HU", "Hit"]);
+});
+
+test("a called root whose interrupting Conditional Event Sub-Process start holds at its start never reaches its start Event", () => {
+  const result = populate([callingHandler(null)], [started([["hit", bool(true)]])]);
+  assert.deepEqual(result.inputFailures, undefined);
+  assert.deepEqual(waits(result).map(([element]) => element).sort(), ["HU"]);
+  const { started: opened, ended } = startJournal(callingHandler(null), [["hit", bool(true)]]);
+  assert.equal(ended.get("CS"), "cancelled");
+  assert.ok(!opened.includes("CU"), opened.join());
 });
 
 /** `Each` loops over `items` under the standards profile, with the interrupting Conditional boundary `Hit` (`hit` is `yes`). */
