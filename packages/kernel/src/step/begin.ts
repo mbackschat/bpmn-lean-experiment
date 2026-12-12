@@ -3,12 +3,13 @@
  * order. The counter it numbers on (`roleOf`), the feature it is handed to, or for a Multi-Instance body the
  * Multi-Instance feature (`dispatch`), and, for the families whose entry creates subscriptions, the stages of the
  * begin's own micro-step: the entry (`Hooks.enterActivity`, `Hooks.enterSubProcess`, `Hooks.enterBody`), an Event
- * Sub-Process start's values (`writeStart`), the opening of every subscription the entry created with its first
- * Conditional evaluation (`Hooks.armBegun`), the start listeners (empty until R-18), and the behaviour, which runs only
- * while no firing the opening queued interrupts the occurrence (`afterEntry`). Every begin, queued, deferred or a held
- * occurrence's release (`step/release.ts#rearrive`), runs through it, and so does a staged instance's release (R-01),
- * whose staging opened nothing. The one module besides `step.ts` that calls a pipeline hook (`Hooks.writeOutputs`,
- * guard 17).
+ * Sub-Process start's values (`writeStart`), the offer of the writes made so far to the items already open
+ * (`offerBegun`), the opening of every subscription the entry created with its first Conditional evaluation
+ * (`Hooks.armBegun`), and the behaviour, which runs only while no firing of that evaluation interrupts the occurrence
+ * (`afterEntry`). The start listeners' stage is empty: the kernel admits no listener. Every begin, queued, deferred or a
+ * held occurrence's release (`step/release.ts#rearrive`), runs through it, and so does a staged instance's release
+ * (R-01), whose staging opened nothing. The one module besides `step.ts` that calls pipeline hooks (`Hooks.writeOutputs`,
+ * `Hooks.written`, guard 17).
  */
 import {
   ElementTag, EventRoleTag, assertNever, elementEnvelope, elementHeader, programElement, programSourceType,
@@ -48,18 +49,37 @@ export function writeStart(hooks: Hooks, ctx: Ctx, occurrence: OccurrenceId, wri
 }
 
 /**
- * Stages 2 to 5 of a begin whose entry proceeded: open the begun occurrence's boundaries when `boundaries` asks and the
- * Event Sub-Process starts of the scope occurrence `opened` its entry entered, evaluating their Conditionals once
- * (`Hooks.armBegun`); the start listeners (R-18's stage 3, empty); then the behaviour `behave`, unless a firing the
- * opening queued interrupts the occurrence (`PvmAtomicOperationActivityExecute.java:42-61`). With nothing to open the
- * behaviour runs on the entered state.
+ * Lean's `offerBegun`, R-69's stage 4a: offer the micro-step's writes no stage offered yet, an Event Sub-Process's start
+ * values among them (`writeStart`), to the open Conditional items (`Hooks.written`), and mark them offered
+ * (`Draft.offered`), so `step.ts#conclude` does not offer them again. It runs before the begin opens its own items, which
+ * see those writes at their first evaluation instead (`Hooks.armBegun`): a write is offered only to the items open when
+ * it was made. CIB dispatches the variable events it delayed to the Conditionals outside the begun scope, skipped as
+ * starting, before it evaluates the begun scope's own (`PvmExecutionImpl.java:2215-2223`). The releases those writes make
+ * stay `conclude`'s (`queueReleases`), which reads every write.
+ */
+export function offerBegun(hooks: Hooks, ctx: Ctx, state: State): Outcome {
+  const offered = hooks.written(ctx, state.writes.slice(state.draft.offered), state);
+  if (!offered.ok) return offered;
+  return committed({ ...offered.value, draft: { ...offered.value.draft, offered: state.writes.length } });
+}
+
+/**
+ * Stages 2 to 5 of a begin whose entry proceeded: offer the writes made so far to the items already open (stage 4a,
+ * `offerBegun`); open the begun occurrence's boundaries when `boundaries` asks and the Event Sub-Process starts of the
+ * scope occurrence `opened` its entry entered, evaluating their Conditionals once (stages 2 and 4b, `Hooks.armBegun`);
+ * then the behaviour `behave`, unless a firing of that evaluation interrupts the occurrence
+ * (`PvmAtomicOperationActivityExecute.java:42-61`). A stage-4a firing is queued, and its removal behind it, so it
+ * suppresses no behaviour. With nothing to open the behaviour runs on the entered state, and `step.ts#conclude` offers
+ * the writes.
  */
 export function afterEntry(
   hooks: Hooks, ctx: Ctx, occurrence: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null,
   behave: (state: State) => Outcome, state: State,
 ): Outcome {
   if (!boundaries && opened === null) return behave(state);
-  const armed = hooks.armBegun(ctx, occurrence, boundaries, opened, state);
+  const offered = offerBegun(hooks, ctx, state);
+  if (!offered.ok) return offered;
+  const armed = hooks.armBegun(ctx, occurrence, boundaries, opened, offered.value);
   if (!armed.ok) return failedWith(armed.failure);
   const [after, interrupted] = armed.value;
   return interrupted ? committed(after) : behave(after);
@@ -133,10 +153,6 @@ export function beginScope(
   if (!entered.ok) return failedWith(entered.failure);
   const [after, scope] = entered.value;
   if (scope === null) return committed(after);
-  // R-69's stage 4a withholds the entry's own writes from `step.ts#conclude`'s offer with a draft marker set here,
-  // after the entry and before `writeStart`, deferred to R-18, whose start listeners are its first writer: an entry
-  // logs no write today, and the start values stay offered, as CIB offers them
-  // (`message-esp-interrupting/region-abort-delivers-note`).
   const written = writeStart(hooks, ctx, occurrence.id, writes, after);
   if (!written.ok) return written;
   return afterEntry(hooks, ctx, occurrence, opensBoundaries(payload.envelope), scope,

@@ -309,6 +309,7 @@ theorem ReadiedQueued.queueBatch {s : State} (held : ReadiedQueued s) (unit : Un
 readied join's readiness work stands, the issuer taking work off the queue running as its root. -/
 theorem bodyPhases_queued (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step.BodyPhases ReadiedQueuedInv where
   clock _ _ atMs holds := ⟨phases.clock _ _ atMs holds.1, holds.2.same⟩
+  offered _ _ count holds := ⟨phases.offered _ _ count holds.1, holds.2.same⟩
   dequeue _ _ signals holds fewer := ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.dequeue fewer⟩
   unqueue _ _ unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, holds.2.unqueue issuer⟩
   untoken _ _ unit issuer holds :=

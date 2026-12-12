@@ -102,6 +102,10 @@ structure Draft where
   ready : List OccurrenceKey := []
   activated : List OccurrenceKey := []
   instances : List InstanceFact := []
+  /-- How many of the micro-step's writes (`State.writes`, the first ones) a begin already offered to the open
+  Conditional items before it opened its own (`Step.offerBegun`), so `Step.conclude` offers only the rest: a write is
+  offered only to the items open when it was made. -/
+  offered : Nat := 0
 
 /-- The reference index's shape (`State.refs`): an occurrence's identity under its public key, which no two
 occurrences share (`Laws.State.Distinct.keys`). -/

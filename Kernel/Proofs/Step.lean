@@ -135,6 +135,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
   have mem : ∀ {state : State} {scope : ScopeOccurrenceId}, Laws.Step.ScopeStands state scope →
       scope ∈ Laws.State.scopeIds state := fun ⟨entry, inside, named⟩ => List.mem_map.mpr ⟨entry, inside, named⟩
   { clock := fun _ _ atMs formed => Laws.State.clock_wellFormed formed atMs
+    offered := fun _ _ count formed => Laws.State.offered_wellFormed formed count
     dequeue := fun _ _ _ formed fewer => Laws.State.dequeue_wellFormed formed fewer.sublist
     unqueue := fun _ _ unit _ formed => Laws.State.unqueue_wellFormed formed unit
     untoken := fun _ _ unit _ formed => Laws.State.untoken_wellFormed formed unit

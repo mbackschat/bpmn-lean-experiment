@@ -20,22 +20,32 @@ namespace Kernel.Laws.Step
 open Kernel
 open Kernel.Step
 
-/-- What a committed `afterEntry` ran: the behaviour on the entered state, with nothing to open, or the opening and
-then, unless a firing it queued interrupts the occurrence, the behaviour on the opened state. -/
+/-- What a committed `offerBegun` ran: `Hooks.written` on the writes no stage offered, then the marker. -/
+theorem offerBegun_ok {hooks : Hooks} {ctx : Ctx} {state after : State} (ran : offerBegun hooks ctx state = .ok after) :
+    ∃ offered, hooks.written ctx (state.writes.drop state.draft.offered) state = .ok offered ∧
+      after = { offered with draft := { offered.draft with offered := state.writes.length } } := by
+  unfold offerBegun at ran
+  obtain ⟨offered, offering, ran⟩ := bind_ok ran
+  exact ⟨offered, offering, (Except.ok.inj ran).symm⟩
+
+/-- What a committed `afterEntry` ran: the behaviour on the entered state, with nothing to open, or the offer of the
+writes made so far, the opening and then, unless a firing of the opening interrupts the occurrence, the behaviour on the
+opened state. -/
 theorem afterEntry_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {boundaries : Bool}
     {opened : Option ScopeOccurrenceId} {behave : State → Outcome} {state after : State}
     (ran : afterEntry hooks ctx occurrence boundaries opened behave state = .ok after) :
-    behave state = .ok after ∨ ∃ armed interrupted,
-      hooks.armBegun ctx occurrence boundaries opened state = .ok (armed, interrupted) ∧
+    behave state = .ok after ∨ ∃ offered armed interrupted, offerBegun hooks ctx state = .ok offered ∧
+      hooks.armBegun ctx occurrence boundaries opened offered = .ok (armed, interrupted) ∧
         (after = armed ∨ behave armed = .ok after) := by
   unfold afterEntry at ran
   split at ran
   · exact .inl ran
-  · obtain ⟨⟨armed, interrupted⟩, arming, ran⟩ := bind_ok ran
+  · obtain ⟨offered, offering, ran⟩ := bind_ok ran
+    obtain ⟨⟨armed, interrupted⟩, arming, ran⟩ := bind_ok ran
     dsimp only at ran
     split at ran
-    · exact .inr ⟨armed, interrupted, arming, .inl (Except.ok.inj ran).symm⟩
-    · exact .inr ⟨armed, interrupted, arming, .inr ran⟩
+    · exact .inr ⟨offered, armed, interrupted, offering, arming, .inl (Except.ok.inj ran).symm⟩
+    · exact .inr ⟨offered, armed, interrupted, offering, arming, .inr ran⟩
 
 /-- With nothing to open, `afterEntry` is its behaviour. -/
 theorem afterEntry_idle (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (behave : State → Outcome) (state : State) :

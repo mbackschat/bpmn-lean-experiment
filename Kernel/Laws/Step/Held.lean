@@ -112,6 +112,7 @@ theorem HeldHooks.enterBody_size {hooks : Hooks} (obligations : HeldHooks hooks)
 operation keeps the form by its `Laws.State` law. -/
 theorem bodyPhases_held (phases : BodyPhases WellFormed) : BodyPhases HeldInv where
   clock _ _ atMs holds := ⟨phases.clock _ _ atMs holds.1, holds.2.same rfl rfl⟩
+  offered _ _ count holds := ⟨phases.offered _ _ count holds.1, holds.2.same rfl rfl⟩
   dequeue _ _ signals holds fewer := ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.same rfl rfl⟩
   unqueue _ _ unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, holds.2.same rfl rfl⟩
   untoken _ _ unit issuer holds :=

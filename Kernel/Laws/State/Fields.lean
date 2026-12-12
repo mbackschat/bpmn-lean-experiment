@@ -168,6 +168,7 @@ def journalRows : List Field := [
   ordered ``Kernel.Draft.ready "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.activated "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.instances "the running unit's facts in the order it produces them",
+  content ``Kernel.Draft.offered,
   -- `StartedFact`
   content ``Kernel.StartedFact.occurrence,
   content ``Kernel.StartedFact.parent,

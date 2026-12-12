@@ -221,6 +221,7 @@ theorem ReadyRoots.queueBatch {s : State} (roots : ReadyRoots s) (unit : UnitKey
 readiness work and the keyed queue, or fewer of them. -/
 theorem bodyPhases_rooted (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step.BodyPhases RootedInv where
   clock _ _ atMs holds := ⟨phases.clock _ _ atMs holds.1, holds.2.same⟩
+  offered _ _ count holds := ⟨phases.offered _ _ count holds.1, holds.2.same⟩
   dequeue _ _ signals holds fewer :=
     ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.same (signals := (Fewer.of_sublist fewer.sublist).append_left _)⟩
   unqueue _ _ unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, holds.2.shrink (fun _ => id)
@@ -517,6 +518,7 @@ theorem FinishesOnce.cancelOccurrence (le : Issue → Issue → Bool) {program :
 batch, adding only signals that complete nothing, and the Multi-Instance records or fewer. -/
 theorem bodyPhases_finished (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step.BodyPhases FinishedInv where
   clock _ _ atMs holds := ⟨phases.clock _ _ atMs holds.1, holds.2.same⟩
+  offered _ _ count holds := ⟨phases.offered _ _ count holds.1, holds.2.same⟩
   dequeue _ _ signals holds fewer :=
     ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.shrink fewer.sublist fun _ _ found => found⟩
   unqueue _ _ unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, holds.2.same⟩

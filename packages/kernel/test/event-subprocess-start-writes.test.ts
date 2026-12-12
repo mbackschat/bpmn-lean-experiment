@@ -12,7 +12,7 @@ import { admit, decodeProgram, step, stimulusFromJson, valuesOf, variablesOf } f
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, end, eventSubProcess, flow, literalValue, mapping, message, qName, replace, scope, signal, start, subscription, text,
+  activity, append, base, end, eventSubProcess, flow, juel, literalValue, mapping, message, qName, replace, scope, signal, start, subscription, text,
   throwing, userWork, variable, withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -133,4 +133,19 @@ test("a handler that an interrupting sibling removes before its first wait refus
     branchSchedule: "declarationDepthFirst",
   });
   assert.deepEqual(run(program, [begin, complete("T")]), { ok: false, failure: { tag: "unsupported", code: "interrupted-before-wait" } });
+});
+
+test("a delivered variable fires a nested non-interrupting Conditional start reading it once under `eachWrite`", () => {
+  // `H`, non-interrupting on the Message `M`, waits in `HU`; inside it `N`, non-interrupting on `${note}`, waits in `NU`.
+  // `H`'s begin writes `note` and offers it to the items already open before it opens `NS`, whose first evaluation sees
+  // it: the guard is that no later offer of that write fires `NS` a second time.
+  const nested = { condition: { payload: { condition: juel({ identifier: { name: "note" } }), variableName: "note", variableEvents: [] } } };
+  const shaped = append(replace(base(), "T", activity("T", userWork())),
+    scope("H", eventSubProcess(reply, false)), start("HS", reply, [], "H"), activity("HU", userWork(), {}, "H"), end("HE", "none", "H"),
+    scope("N", eventSubProcess(nested, false), {}, {}, "H"), start("NS", nested, [], "N"), activity("NU", userWork(), {}, "N"),
+    end("NE", "none", "N"));
+  const program = admitted(withFlows(shaped, flow("h1", "HS", "HU"), flow("h2", "HU", "HE"), flow("n1", "NS", "NU"), flow("n2", "NU", "NE")),
+    { ...delivering, evaluator: "juel", conditionalRetrigger: "eachWrite", branchSchedule: "declarationDepthFirst" });
+  const state = committed(run(program, [begin, deliver({ variables: [{ name: "note", value: { kind: "boolean", value: true } }] })]));
+  assert.deepEqual(valuesOf(state.occurrences).filter((occurrence) => occurrence.element === "NU").length, 1);
 });

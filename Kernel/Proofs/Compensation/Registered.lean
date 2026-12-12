@@ -1097,7 +1097,7 @@ theorem conclude_readyRoot_fresh {hooks : Hooks} (readiness : ReadinessHooks hoo
     (roots : RootedInv ctx.program (Step.journalDraft unit cause element owner state))
     (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
       (Step.journalDraft unit cause element owner state) = .ok notified)
-    (wrote : hooks.written ctx state.writes notified = .ok written)
+    (wrote : hooks.written ctx (state.writes.drop state.draft.offered) notified = .ok written)
     (keyed : written.batchSignals.mapM (fun signal => Step.groupKey? ctx written (Step.signalWork hooks ctx signal)) = .ok groups)
     {index : Nat} {key : UnitKey} (found : groups[index]?.join = some key)
     {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat}
@@ -1124,7 +1124,7 @@ theorem conclude_groupsFresh {hooks : Hooks} (readiness : ReadinessHooks hooks) 
     (once : FinishedInv ctx.program (Step.journalDraft unit cause element owner state))
     (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
       (Step.journalDraft unit cause element owner state) = .ok notified)
-    (wrote : hooks.written ctx state.writes notified = .ok written)
+    (wrote : hooks.written ctx (state.writes.drop state.draft.offered) notified = .ok written)
     (keyed : written.batchSignals.mapM (fun signal => Step.groupKey? ctx written (Step.signalWork hooks ctx signal)) = .ok groups) :
     Step.groupsFresh written groups = true := by
   have keep := fun {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks inv)

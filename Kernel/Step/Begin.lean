@@ -10,12 +10,13 @@ public import Kernel.Step.Stale
 What a begin makes of its occurrence, in R-69's stage order: the counter it numbers on (`roleOf`), the feature it is
 handed to, or for a Multi-Instance body the Multi-Instance feature (`dispatch`), and, for the families whose entry
 creates subscriptions, the stages of the begin's own micro-step: the entry (`Hooks.enterActivity`, `Hooks.enterSubProcess`,
-`Hooks.enterBody`), an Event Sub-Process start's values (`writeStart`), the opening of every subscription the entry
-created with its first Conditional evaluation (`Hooks.armBegun`), the start listeners (empty until R-18), and the
-behaviour, which runs only while no firing the opening queued interrupts the occurrence (`afterEntry`). Every begin,
-queued, deferred or a held occurrence's release (`Step.rearrive`), runs through it, and so does a staged instance's
-release (R-01), whose staging opened nothing. Split from `Kernel.Step` along that contract (guard 10); the one module
-besides `Kernel.Step` that calls a pipeline hook (`Hooks.writeOutputs`, guard 17).
+`Hooks.enterBody`), an Event Sub-Process start's values (`writeStart`), the offer of the writes made so far to the items
+already open (`offerBegun`), the opening of every subscription the entry created with its first Conditional evaluation
+(`Hooks.armBegun`), and the behaviour, which runs only while no firing of that evaluation interrupts the occurrence
+(`afterEntry`). The start listeners' stage is empty: the kernel admits no listener. Every begin, queued, deferred or a
+held occurrence's release (`Step.rearrive`), runs through it, and so does a staged instance's release (R-01), whose
+staging opened nothing. Split from `Kernel.Step` along that contract (guard 10); the one module besides `Kernel.Step`
+that calls pipeline hooks (`Hooks.writeOutputs`, `Hooks.written`, guard 17).
 -/
 
 public section
@@ -42,15 +43,27 @@ def writeStart (hooks : Hooks) (ctx : Ctx) (occurrence : OccurrenceId) (writes :
     | some scope => hooks.writeOutputs ctx scope writes .outward state
     | none => .error (.semanticFailure .invariant "start-writes-without-scope")
 
-/-- Stages 2 to 5 of a begin whose entry proceeded: open the begun occurrence's boundaries when `boundaries` asks and
-the Event Sub-Process starts of the scope occurrence `opened` its entry entered, evaluating their Conditionals once
-(`Hooks.armBegun`); the start listeners (R-18's stage 3, empty); then the behaviour `behave`, unless a firing the opening
-queued interrupts the occurrence (`PvmAtomicOperationActivityExecute.java:42-61`). With nothing to open the behaviour
-runs on the entered state. -/
+/-- R-69's stage 4a: offer the micro-step's writes no stage offered yet, an Event Sub-Process's start values among them
+(`writeStart`), to the open Conditional items (`Hooks.written`), and mark them offered (`Draft.offered`), so
+`Step.conclude` does not offer them again. It runs before the begin opens its own items, which see those writes at their
+first evaluation instead (`Hooks.armBegun`): a write is offered only to the items open when it was made. CIB dispatches
+the variable events it delayed to the Conditionals outside the begun scope, skipped as starting, before it evaluates the
+begun scope's own (`PvmExecutionImpl.java:2215-2223`). The releases those writes make stay `conclude`'s (`queueReleases`),
+which reads every write. -/
+def offerBegun (hooks : Hooks) (ctx : Ctx) (state : State) : Outcome := do
+  let offered ← hooks.written ctx (state.writes.drop state.draft.offered) state
+  .ok { offered with draft := { offered.draft with offered := state.writes.length } }
+
+/-- Stages 2 to 5 of a begin whose entry proceeded: offer the writes made so far to the items already open (stage 4a,
+`offerBegun`); open the begun occurrence's boundaries when `boundaries` asks and the Event Sub-Process starts of the scope
+occurrence `opened` its entry entered, evaluating their Conditionals once (stages 2 and 4b, `Hooks.armBegun`); then the
+behaviour `behave`, unless a firing of that evaluation interrupts the occurrence
+(`PvmAtomicOperationActivityExecute.java:42-61`). A stage-4a firing is queued, and its removal behind it, so it suppresses
+no behaviour. With nothing to open the behaviour runs on the entered state, and `Step.conclude` offers the writes. -/
 def afterEntry (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (boundaries : Bool)
     (opened : Option ScopeOccurrenceId) (behave : State → Outcome) (state : State) : Outcome := do
   if !boundaries && opened.isNone then behave state else
-  let (armed, interrupted) ← hooks.armBegun ctx occurrence boundaries opened state
+  let (armed, interrupted) ← hooks.armBegun ctx occurrence boundaries opened (← offerBegun hooks ctx state)
   if interrupted then .ok armed else behave armed
 
 /-- Whether a begin opens the boundaries of an occurrence whose element carries `envelope`: any it declares, but on a
@@ -98,10 +111,6 @@ def beginScope (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePay
   match ← hooks.enterSubProcess ctx header payload occurrence entry state with
   | (held, none) => .ok held
   | (entered, some scope) =>
-    -- R-69's stage 4a withholds the entry's own writes from `Step.conclude`'s offer with a draft marker set here,
-    -- after the entry and before `writeStart`, deferred to R-18, whose start listeners are its first writer: an entry
-    -- logs no write today, and the start values stay offered, as CIB offers them
-    -- (`message-esp-interrupting/region-abort-delivers-note`).
     afterEntry hooks ctx occurrence (opensBoundaries payload.envelope) (some scope)
       (hooks.behaveSubProcess ctx header payload entry scope) (← writeStart hooks ctx occurrence.id writes entered)
 

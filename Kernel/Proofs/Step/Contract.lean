@@ -764,6 +764,10 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   written _ _ _ _ holds ran := by
     rw [Laws.Registry.hooks_written] at ran
     exact Laws.Subscriptions.offerWrites_keeps (ops.subscriptions _) holds ran
+  writtenFrame _ _ _ _ ran := by
+    rw [Laws.Registry.hooks_written] at ran
+    have frame := Laws.Subscriptions.offerWrites_armFrame ran
+    exact ⟨frame.begin, frame.issued⟩
   delivered := registered_delivered
   select _ _ _ _ _ picked := by
     rw [Laws.Registry.hooks_select] at picked

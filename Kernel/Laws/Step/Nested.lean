@@ -77,6 +77,7 @@ theorem popped_placed {program : Program} {state : State} {element : ElementId} 
 reservation put work where its origin placed it, and every other phase removes or moves work only. -/
 theorem bodyPhases_nested (phases : BodyPhases WellFormed) : BodyPhases NestedInv where
   clock _ _ atMs holds := ⟨phases.clock _ _ atMs holds.1, holds.2.same rfl rfl rfl rfl⟩
+  offered _ _ count holds := ⟨phases.offered _ _ count holds.1, holds.2.same rfl rfl rfl rfl⟩
   dequeue _ _ signals holds fewer := ⟨phases.dequeue _ _ signals holds.1 fewer,
     holds.2.shrink (.of_lists (fun _ inside => inside) (fun _ inside => inside) (fun _ inside => inside)
       fun _ inside => (List.mem_append.mp inside).elim (List.mem_append_left _)

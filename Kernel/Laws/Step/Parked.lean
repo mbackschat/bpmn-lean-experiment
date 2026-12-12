@@ -84,6 +84,7 @@ theorem completion_unparked {program : Program} {state : State} {id : Occurrence
 operation keeps the pair by its `Laws.State` law. -/
 theorem bodyPhases_parked (phases : BodyPhases WellFormed) : BodyPhases ParkedInv where
   clock _ _ atMs holds := ⟨phases.clock _ _ atMs holds.1, holds.2.same rfl rfl fun _ inside => inside⟩
+  offered _ _ count holds := ⟨phases.offered _ _ count holds.1, holds.2.same rfl rfl fun _ inside => inside⟩
   dequeue _ _ signals holds fewer := ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.same rfl rfl (allSignals_batch fewer.sublist)⟩
   unqueue _ _ unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, holds.2.same rfl rfl allSignals_unqueue⟩
   untoken _ s unit issuer holds :=

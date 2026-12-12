@@ -96,15 +96,16 @@ theorem hold_activated (state : State) (occurrence : Occurrence) :
     (state.hold occurrence).draft.activated = state.draft.activated := by
   rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
 
-/-- What a conclusion makes of the writes `writes` from the state `notified`: `Hooks.written` offers them, then the
-releases they may make are queued behind its firings (`Step.queueReleases`). -/
-abbrev Offers (hooks : Hooks) (ctx : Ctx) (writes : List WriteEvent) (notified written : State) : Prop :=
-  ∃ offered, hooks.written ctx writes notified = .ok offered ∧ written = queueReleases ctx writes offered
+/-- What a conclusion makes of the writes `writes` from the state `notified`: `Hooks.written` offers `fresh`, the ones no
+begin offered first (`Step.offerBegun`), then the releases all of them may make are queued behind its firings
+(`Step.queueReleases`). -/
+abbrev Offers (hooks : Hooks) (ctx : Ctx) (fresh writes : List WriteEvent) (notified written : State) : Prop :=
+  ∃ offered, hooks.written ctx fresh notified = .ok offered ∧ written = queueReleases ctx writes offered
 
 /-- What a conclusion makes of its writes keeps a property `Hooks.written` and each queued release keep. -/
-theorem Offers.keeps {P : State → Prop} {hooks : Hooks} {ctx : Ctx} {writes : List WriteEvent}
-    {notified written : State} (offers : Offers hooks ctx writes notified written)
-    (offered : ∀ after, hooks.written ctx writes notified = .ok after → P after)
+theorem Offers.keeps {P : State → Prop} {hooks : Hooks} {ctx : Ctx} {fresh writes : List WriteEvent}
+    {notified written : State} (offers : Offers hooks ctx fresh writes notified written)
+    (offered : ∀ after, hooks.written ctx fresh notified = .ok after → P after)
     (queued : ∀ t occurrence, P t → P (t.signal (.release occurrence))) : P written := by
   obtain ⟨_, wrote, rfl⟩ := offers
   exact queueReleases_induction P queued ctx writes _ (offered _ wrote)

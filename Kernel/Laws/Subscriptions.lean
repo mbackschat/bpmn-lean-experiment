@@ -1289,6 +1289,33 @@ theorem armBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOp
   have second := armOpened_frame ops issuer opens first.1 ⟨scopeEntry, first.2.1 ▸ inside, named⟩ scoping
   exact ⟨second.1, first.2.2.trans second.2⟩
 
+/-- Queuing firings keeps an arming's frame. -/
+theorem fireAll_armFrame {before state : State} (frame : ArmFrame before state) (write : Option WriteEvent)
+    (items : List OpenItem) : ArmFrame before (Feature.Subscriptions.fireAll write items state) := by
+  unfold Feature.Subscriptions.fireAll
+  induction items generalizing state with
+  | nil => exact frame
+  | cons item rest next => exact next (frame.fire _ _)
+
+/-- `Hooks.written` keeps an arming's frame: it evaluates open items in place and queues their firings. -/
+theorem offerWrites_armFrame {ctx : Ctx} {writes : List WriteEvent} {state after : State}
+    (ran : Feature.Subscriptions.offerWrites ctx writes state = .ok after) : ArmFrame state after := by
+  unfold Feature.Subscriptions.offerWrites at ran
+  obtain ⟨⟨offered, _⟩, folded, ran⟩ := ok_bind ran
+  cases ran
+  refine foldlM_holds (holds := fun pair => ArmFrame state pair.1) _ ?_ _ _ (.refl _) folded
+  intro ⟨current, earlier⟩ write next _ kept stepped
+  obtain ⟨⟨evaluated, fired⟩, inner, stepped⟩ := ok_bind stepped
+  obtain ⟨firings, resolved, stepped⟩ := ok_bind stepped
+  cases stepped
+  have evaluatedFrame := foldlM_holds (holds := fun pair => ArmFrame state pair.1) _ ?step _ _ kept inner
+  · exact fireAll_armFrame evaluatedFrame _ _
+  case step =>
+    intro ⟨current, fired⟩ ⟨item, trigger⟩ next _ kept stepped
+    obtain ⟨⟨evaluated, fires⟩, evaluation, stepped⟩ := ok_bind stepped
+    cases stepped
+    exact kept.trans (evaluateItem_armFrame evaluation)
+
 /-- `Hooks.written` told of no writes changes nothing: what the T57 join and scope-entry diamonds ask of their hooks
 (`Proofs.Step.registered_unwritten`). -/
 theorem offerWrites_nil (ctx : Ctx) (state : State) : Feature.Subscriptions.offerWrites ctx [] state = .ok state := by

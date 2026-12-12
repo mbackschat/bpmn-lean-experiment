@@ -286,6 +286,7 @@ theorem ReadinessFits.begin {program : Program} {s : State} (fits : ReadinessFit
 operation keeps the queued readiness work fitting, shortening the queue and the runs. -/
 theorem bodyPhases_readied (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step.BodyPhases ReadiedInv where
   clock _ _ atMs holds := ⟨phases.clock _ _ atMs holds.1, holds.2.same⟩
+  offered _ _ count holds := ⟨phases.offered _ _ count holds.1, holds.2.same⟩
   dequeue _ _ signals holds fewer :=
     ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.same (signals := (Fewer.of_sublist fewer.sublist).append_left _)⟩
   unqueue _ _ unit issuer holds :=

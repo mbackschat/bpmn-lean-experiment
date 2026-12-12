@@ -742,6 +742,8 @@ theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog)
     Laws.Step.BodyPhases (Sided T log unit) .settle where
   clock _ s atMs holds := ⟨((beginsKept_phases T log unit).clock _ s atMs ⟨holds.1, holds.2.1⟩).1,
     ((beginsKept_phases T log unit).clock _ s atMs ⟨holds.1, holds.2.1⟩).2, framedNumbered_unmoved holds.2.2⟩
+  offered _ s count holds := ⟨((beginsKept_phases T log unit).offered _ s count ⟨holds.1, holds.2.1⟩).1,
+    ((beginsKept_phases T log unit).offered _ s count ⟨holds.1, holds.2.1⟩).2, framedNumbered_unmoved holds.2.2⟩
   issuer _ _ holds := holds.1.issuer
   dequeue _ s signals holds fewer :=
     have left := (beginsKept_phases T log unit).dequeue _ s signals ⟨holds.1, holds.2.1⟩ fewer

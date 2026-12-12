@@ -241,9 +241,15 @@ export interface Draft {
   readonly activated: readonly OccurrenceKey[];
   /** Absent when empty, since the host encodes committed state whole; read through `instanceFacts`. */
   readonly instances?: readonly InstanceFact[];
+  /**
+   * How many of the micro-step's writes (`State.writes`, the first ones) a begin already offered to the open Conditional
+   * items before it opened its own (`step/begin.ts#offerBegun`), so `step.ts#conclude` offers only the rest: a write is
+   * offered only to the items open when it was made.
+   */
+  readonly offered: number;
 }
 
-export const emptyDraft: Draft = { started: [], ended: [], cancelled: [], ready: [], activated: [] };
+export const emptyDraft: Draft = { started: [], ended: [], cancelled: [], ready: [], activated: [], offered: 0 };
 
 export interface State {
   readonly instanceId: string;

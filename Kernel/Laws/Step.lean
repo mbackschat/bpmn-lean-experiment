@@ -603,7 +603,7 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
             { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready,
               activated := state.draft.activated, instances := state.draft.instances },
           offerRounds := state.offerCounted unit, draft := {}, writes := [] } = .ok notified ∧
-      Offers hooks ctx state.writes notified written ∧
+      Offers hooks ctx (state.writes.drop state.draft.offered) state.writes notified written ∧
       (GroupsRoots written grouped ∧ GroupsQueued written grouped) ∧
       after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude at ran
@@ -630,7 +630,7 @@ theorem conclude_collision {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause :
     {owner : ScopeOccurrenceId} {state notified offered : State} {groups : List (Option UnitKey)}
     (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
       (journalDraft unit cause element owner state) = .ok notified)
-    (wrote : hooks.written ctx state.writes notified = .ok offered)
+    (wrote : hooks.written ctx (state.writes.drop state.draft.offered) notified = .ok offered)
     (keyed : (queueReleases ctx state.writes offered).batchSignals.mapM
       (fun signal => groupKey? ctx (queueReleases ctx state.writes offered) (signalWork hooks ctx signal)) = .ok groups)
     (stale : groupsFresh (queueReleases ctx state.writes offered) groups = false) :
@@ -676,7 +676,7 @@ theorem conclude_quiet {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cau
           offerRounds := state.offerCounted unit, draft := {}, writes := [] } : State).queueBatch unit with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude
   have quiet : ∀ t, hooks.written ctx [] t = .ok t := unwritten ▸ quiet
-  simp only [journalDraft_eq, clean, List.foldlM_nil, pure, Except.pure, bind, Except.bind, unwritten, quiet,
+  simp only [journalDraft_eq, clean, List.foldlM_nil, pure, Except.pure, bind, Except.bind, unwritten, List.drop_nil, quiet,
     queueReleases_nil, unsignalled, List.mapM_nil, List.getElem?_nil, Option.join_none, groupsFresh_nil,
     Bool.not_true, Bool.false_eq_true, ite_false]
 

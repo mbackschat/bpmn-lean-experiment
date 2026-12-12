@@ -596,6 +596,17 @@ theorem beginnable_grow {before after : State} {scope : ScopeOccurrenceId} {id :
     · exact absurd (named ▸ below) fresh
 
 
+/-- Two frames in a row are one, when the first issues no identity away: an occurrence the second keeps fresh of the
+first's issues stood before both. -/
+theorem BeginFrame.trans {a b c : State} (first : BeginFrame a b) (issued : Laws.State.OccurrenceGrows a b)
+    (second : BeginFrame b c) : BeginFrame a c :=
+  ⟨second.scopes.trans first.scopes, fun _ inside => second.occurrences _ (first.occurrences _ inside),
+    fun occurrence inside old => first.fresh _ (second.fresh _ inside (issued _ old)) old, second.slots.trans first.slots,
+    first.grows.trans second.grows, fun id settled => second.settled id (first.settled id settled),
+    fun scope id ready free =>
+      have ⟨ready, free⟩ := first.claimable scope id ready free
+      second.claimable scope id ready free⟩
+
 theorem BeginFrame.scopeStands {before after : State} (frame : BeginFrame before after) {scope : ScopeOccurrenceId}
     (stands : ScopeStands before scope) : ScopeStands after scope := by
   obtain ⟨entry, inside, named⟩ := stands
@@ -811,6 +822,10 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
     hooks.cancelled ctx occurrence state = .ok after → inv ctx.program after
   written : ∀ ctx writes state after, inv ctx.program state → hooks.written ctx writes state = .ok after →
     inv ctx.program after
+  /-- `Hooks.written` keeps a begin's frame and every issued identity, as a begin's stage 4a runs it before the begin's
+  opening (`Step.offerBegun`). -/
+  writtenFrame : ∀ ctx writes state after, hooks.written ctx writes state = .ok after →
+    BeginFrame state after ∧ Laws.State.OccurrenceGrows state after
   delivered : ∀ ctx data state item fired, hooks.delivered ctx data state = .ok (item, fired) → item ∈ itemList state.openItems
   /-- `Hooks.select`, a query, keeps a completion's leave or picks flows the occurrence's element lists. -/
   select : ∀ ctx occurrence leave state chosen, hooks.select ctx occurrence leave state = .ok chosen →
@@ -845,6 +860,9 @@ only as a unit and from the input's start only (`Kernel.Laws.Step.Ends`), and so
 end (`Phases`): an invariant that reads the order of the journal's facts cannot hold both before and after it. -/
 structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) : Prop where
   clock : ∀ program state atMs, inv program state → inv program { state with logicalTimeMs := atMs }
+  /-- A begin's stage 4a marks the micro-step's writes it offered (`Step.offerBegun`). -/
+  offered : ∀ program state count, inv program state →
+    inv program { state with draft := { state.draft with offered := count } }
   /-- Signals leave the running batch: a micro-step's sole completion that `Step.absorb` runs. -/
   dequeue : ∀ program state signals, inv program state → Unqueues state signals →
     inv program { state with batchSignals := signals }

@@ -168,7 +168,7 @@ def conclude (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (eleme
     (owner : ScopeOccurrenceId) (state : State) : Outcome := do
   let journalled := journalDraft unit cause element owner state
   let journalled ← state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) journalled
-  let offered ← hooks.written ctx state.writes journalled
+  let offered ← hooks.written ctx (state.writes.drop state.draft.offered) journalled
   let written := queueReleases ctx state.writes offered
   let groups ← written.batchSignals.mapM fun signal => groupKey? ctx written (signalWork hooks ctx signal)
   if !groupsFresh written groups then .error (.semanticFailure .invariant "group-key-collision") else

@@ -224,7 +224,7 @@ function conclude(hooks: Hooks, ctx: Ctx, unit: UnitKey, cause: Cause, element: 
     if (!notified.ok) return notified;
     current = notified.value;
   }
-  const offered = hooks.written(ctx, state.writes, current);
+  const offered = hooks.written(ctx, state.writes.slice(state.draft.offered), current);
   if (!offered.ok) return offered;
   const written = queueReleases(ctx, state.writes, offered.value);
   const groups: (UnitKey | null)[] = [];
