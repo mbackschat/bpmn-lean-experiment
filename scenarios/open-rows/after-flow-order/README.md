@@ -32,6 +32,11 @@ Each model's element *Split* leaves by `Flow_A` to the User Task *TaskA*, declar
 | [user-task-gateway-split-shared](user-task-gateway-split-shared.scenario.json) | The same with *Split* leaving by one flow to the Parallel Gateway *Fork*, which splits to *WriteA* and *WriteB*. Model: [user-task-gateway-split-shared](user-task-gateway-split-shared.bpmn). |
 | [receive-task-split-shared](receive-task-split-shared.scenario.json) | The same split from an unmarked Receive Task *Split* resumed by its Message. Model: [receive-task-split-shared](receive-task-split-shared.bpmn). |
 | [timer-catch-split-shared](timer-catch-split-shared.scenario.json) | The same split from an unmarked Timer intermediate catch *Split* fired by its job at 10 s. Model: [timer-catch-split-shared](timer-catch-split-shared.bpmn). |
+| [effect-host-after](effect-host-after.scenario.json) | A Service Task *Split* with a delegate, `asyncBefore` and `asyncAfter`, whose effect succeeds; the schedule answers the effect and then runs *Split*'s two after jobs under the activations that follow the effect's. Model: [effect-host-after](effect-host-after.bpmn). |
+| [finish-cascade](finish-cascade.scenario.json) | A Sub-Process *Split* with `asyncAfter` whose inner Task *Inner*, with `asyncAfter` and no outgoing flow, leaves a finish job; *Inner*'s job runs, then *Split*'s two after jobs. Model: [finish-cascade](finish-cascade.bpmn). |
+| [message-catch-split-shared](message-catch-split-shared.scenario.json) | The split-shared model from an unmarked Message intermediate catch *Split* resumed by its Message. Model: [message-catch-split-shared](message-catch-split-shared.bpmn). |
+| [signal-catch-split-shared](signal-catch-split-shared.scenario.json) | The same from an unmarked Signal intermediate catch *Split* resumed by a delivered Signal. Model: [signal-catch-split-shared](signal-catch-split-shared.bpmn). |
+| [signal-thrown-split-shared](signal-thrown-split-shared.scenario.json) | The same Signal catch on one branch of a Parallel fork, resumed by the Signal throw *Throw* that the completion of the User Task *Hold* on the other branch reaches in the same command. Model: [signal-thrown-split-shared](signal-thrown-split-shared.bpmn). |
 
 ## Notes for target runners
 
