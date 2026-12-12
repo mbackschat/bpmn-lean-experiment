@@ -635,4 +635,60 @@ theorem publicNamed_nodup (program : Program) (id : ElementId) : (program.public
   unfold Program.publicNamed
   exact eraseDups_nodup _
 
+/-! ## Staged instances (R-01)
+
+Which looping elements stand each instance's `asyncBefore` as a job of its own (`Element.instanceStanding`), against
+an effect host, whose effect's wait stands for that job (CIB-EXT-0001), and which elements stage their instances
+(`Program.stagesInstances`). -/
+
+/-- A looping Activity's instances stand their own jobs exactly where its work does (`Work.standsAsJob`). -/
+theorem instanceStanding_activity (header : Header) (payload : ActivityPayload) :
+    (Element.activity header payload).instanceStanding =
+      (payload.envelope.multiInstance.isSome && payload.work.standsAsJob) := by
+  cases works : payload.work.standsAsJob <;>
+    simp [Element.instanceStanding, Element.bodyStanding, Element.effectHost, Element.activity?, Element.scope?, works]
+
+/-- A looping Sub-Process's instances stand their own jobs unless it is an Event Sub-Process. -/
+theorem instanceStanding_scope (header : Header) (payload : ScopePayload) :
+    (Element.scope header payload).instanceStanding =
+      (payload.kind.start?.isNone && payload.envelope.multiInstance.isSome) := by
+  simp [Element.instanceStanding, Element.bodyStanding, Element.effectHost, Element.activity?, Element.scope?]
+
+/-- No element both stands its instances' jobs and hosts an effect whose wait stands for them (CIB-EXT-0001). -/
+theorem instanceStanding_effectHost (element : Element) : (element.instanceStanding && element.effectHost) = false := by
+  cases host : element.effectHost <;> simp [Element.instanceStanding, host]
+
+/-- Every looping Activity and every looping Sub-Process other than an Event Sub-Process (`Element.bodyStanding`)
+either stands its instances' jobs or hosts an effect whose wait stands for them. -/
+theorem instanceStanding_or_effectHost {element : Element} (body : element.bodyStanding = true) :
+    element.instanceStanding = true ∨ element.effectHost = true := by
+  cases host : element.effectHost <;> simp [Element.instanceStanding, body, host]
+
+/-- An effect host stands no instance's job of its own. -/
+theorem instanceStanding_of_effectHost {element : Element} (host : element.effectHost = true) :
+    element.instanceStanding = false := by
+  simp [Element.instanceStanding, host]
+
+/-- An element that stages its instances is found, stands its instances' jobs and loops under `asyncBefore`. -/
+theorem stagesInstances_some {program : Program} {id : ElementId} (staged : program.stagesInstances id = true) :
+    ∃ element, program.element? id = some element ∧ element.instanceStanding = true ∧
+      ((element.envelope?.bind (·.multiInstance)).any (·.asyncBefore)) = true := by
+  unfold Program.stagesInstances at staged
+  cases found : program.element? id with
+  | none => simp [found] at staged
+  | some element => simp only [found, Option.any_some, Bool.and_eq_true] at staged; exact ⟨element, rfl, staged⟩
+
+/-- An element that stages its instances loops under `asyncBefore`, in the terms its loop's readers use. -/
+theorem looping_of_stagesInstances {program : Program} {id : ElementId} (staged : program.stagesInstances id = true) :
+    (((program.element? id).bind (·.envelope?)).bind (·.multiInstance)).any (·.asyncBefore) = true := by
+  obtain ⟨element, found, -, looping⟩ := stagesInstances_some staged
+  simpa [found] using looping
+
+/-- Whether an element stages its instances, read off its loop: under its loop's `asyncBefore` exactly where its
+instances stand their own jobs. -/
+theorem stagesInstances_of_loop {program : Program} {id : ElementId} {element : Element} {loop : MultiInstance}
+    (found : program.element? id = some element) (looped : (element.envelope?.bind (·.multiInstance)) = some loop) :
+    program.stagesInstances id = (element.instanceStanding && loop.asyncBefore) := by
+  simp [Program.stagesInstances, found, looped]
+
 end Kernel.Laws.IL

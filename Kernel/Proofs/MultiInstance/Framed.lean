@@ -293,8 +293,8 @@ theorem clearInside_carries {program other : Program} {s : State} {scope : Scope
 /-- A reservation keeps the lane's slot invariant but its numbering: it adds an occurrence and moves no scope occurrence
 or run. -/
 theorem reserve_runsFramed {program : Program} (s : State) (element : ElementId) (scope : ScopeOccurrenceId)
-    (kept : RunsFramed program s) (role : ActivationRole := .element) : RunsFramed program (s.reserve element scope role).1 :=
-  have reserves := Laws.State.reserve_reserves s element scope role
+    (kept : RunsFramed program s) (role : ActivationRole := .element) (continuation : Continuation := .flow) : RunsFramed program (s.reserve element scope role continuation).1 :=
+  have reserves := Laws.State.reserve_reserves s element scope role continuation
   kept.carry (.grow (fun _ inside => .inl (reserves.scopes ▸ inside)) (fun _ inside => reserves.scopes ▸ inside)
     (congrArg (·.multiInstances) reserves.slots) (congrArg (·.compensation.runs) reserves.slots)
     fun _ present => reserves.mem_of present)
@@ -354,7 +354,7 @@ theorem runsFramed_frameAlongside (program : Program) : StoresAlongside program 
 
 /-- Subscriptions' reservations and queued occurrences keep the lane's slot invariant but its numbering. -/
 theorem runsFramed_occursAlongside (program : Program) : OccursAlongside program (RunsFramed program) where
-  reserve s element scope role _ _ _ _ kept := reserve_runsFramed s element scope kept role
+  reserve s element scope role continuation _ _ _ _ kept := reserve_runsFramed s element scope kept role continuation
   occur s _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.carry (.equal rfl rfl rfl rfl)

@@ -59,23 +59,31 @@ theorem fits_conditional {kind : OpenKind} {fired : Fired} (conditional : kind.v
 theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.State.WellFormed program) where
   fire _ _ _ formed fireable :=
     have ⟨_, member, same, conditional⟩ := fireable
-    same ▸ queue_wellFormed formed (fireSound_of_open formed member conditional)
+    same ▸ queue_wellFormed formed ⟨fireSound_of_open formed member conditional, fun _ => nofun⟩
   rekindJob _ item detail formed member phased :=
     Laws.State.rekindItem_wellFormed formed item.id (.job detail) (fun _ _ _ _ => Laws.State.job_awaits detail)
       (fun other inside same => by
         rw [formed.distinct.items.eq_of_id inside member same]
         obtain ⟨was, held, kept⟩ := phased
-        obtain ⟨anchorable, before, finish⟩ := (formed.sited item member).1.job held
-        refine ⟨Laws.State.job_sited detail anchorable (fun incoming phase => before incoming (kept.trans phase))
-          (fun phase => finish (kept.trans phase)), fun job found => ?_⟩
+        obtain ⟨anchorable, before, finish, staged⟩ := (formed.sited item member).1.job held
+        have sited : Laws.State.Sited program (.job detail) item.element := by
+          by_cases phase : detail.phase = .staged
+          · exact Laws.State.staged_sited detail phase (staged (kept.trans phase)).1 (staged (kept.trans phase)).2
+          · exact Laws.State.job_sited detail (anchorable fun same => phase (kept.symm.trans same))
+              (fun incoming same => before incoming (kept.trans same)) (fun same => finish (kept.trans same))
+              fun same => absurd same phase
+        refine ⟨sited, fun job found => ?_⟩
         rw [Laws.State.job_view] at found
         cases found
         exact ⟨was, held, kept⟩)
       (fun timer => by simp at timer)
       (fun other inside same => by
         rw [formed.distinct.items.eq_of_id inside member same]
-        obtain ⟨was, held, _⟩ := phased
-        exact Laws.State.SiteFits.rekindJob (formed.sited item member).2.2.2 (by rw [held]; rfl) detail)
+        obtain ⟨was, held, kept⟩ := phased
+        refine Laws.State.SiteFits.rekindJob (formed.sited item member).2.2.2 (by rw [held]; rfl) detail fun job same => ?_
+        rw [same, Laws.State.job_view] at held
+        cases held
+        exact kept.symm)
       fun other inside same _ fits => by
         rw [formed.distinct.items.eq_of_id inside member same] at fits
         obtain ⟨was, held, _⟩ := phased
@@ -184,9 +192,9 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     have reserves := Laws.State.reserve_reserves state element scope site.role
     rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
     exact ⟨reserves.scopes, fun occurrence member => reserves.mem_of member, by rw [Laws.State.reserve_slots (role := _)]⟩
-  closeComplete _ _ leave writes formed member _ :=
+  closeComplete _ _ leave writes formed member unstaged _ :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
-    fired_complete closed fired leave writes .outward
+    fired_complete closed fired unstaged leave writes .outward
   gatewayComplete state item gateway leave writes formed member attached _ := by
     obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     obtain ⟨host, present, named, ⟨begun, _⟩⟩ := formed.owned.attachments item member gateway attached
@@ -196,18 +204,19 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
       rw [Laws.State.closeItem_eq]; exact present
     refine fired_complete (named ▸ complete_wellFormed disarmed kept begun _ _ _)
       ((Laws.State.disarm_fired fired gateway).signal (fun _ same => by simp at same) (fun _ _ _ same => ?_)
-        (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same) leave writes .outward
+        (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same)
+      (fun staged => by rw [Laws.State.openItem_attachedTo_def, staged, Laws.State.host?_staged] at attached; cases attached) leave writes .outward
     obtain ⟨rfl, -⟩ := Signal.complete.inj same
     have := formed.attachedReserved item member (by rw [attached]; rfl) host present named
     rw [begun] at this
     cases this
-  interruptComplete _ _ host leave writes formed member _ := by
+  interruptComplete _ _ host leave writes formed member unstaged _ := by
     obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawOccurrence_fired closed fired host
     obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawHeldOf_fired withdrawn kept host
     exact fired_complete (queue_wellFormed (signal := .cancel host) withdrawn trivial) (kept.signal (fun _ same => by simp at same)
-      (fun _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same) leave
-      writes .outward
+      (fun _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same) unstaged
+      leave writes .outward
   reopenComplete _ item detail leave writes formed member timed role reservable repeatable _ := by
     obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     have sited := Laws.State.timer_sited detail reservable fun _ => repeatable
@@ -215,7 +224,12 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
       (fired_hangs formed member) (Laws.State.triggers_await.1 detail) sited.1 sited.2
       (fun job => absurd job (Laws.State.role_element_ne_job role)) (fun _ => role)
       (Laws.State.SiteFits.rekindTimer (formed.sited item member).2.2.2 timed detail)
-    exact fired_complete reopened kept leave writes .outward
+    refine fired_complete reopened kept (fun staged => ?_) leave writes .outward
+    have fits := (formed.sited item member).2.2.2
+    rw [staged] at fits
+    obtain ⟨job, kind, _⟩ := fits
+    rw [kind, Laws.State.job_untimed] at timed
+    cases timed
   occur _ _ _ _ _ formed _ _ _ _ := queue_wellFormed formed trivial
   insideBegin state item element writes formed member start _ := by
     obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
@@ -239,9 +253,10 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
       (Laws.State.SiteFits.rekindTimer (formed.sited item member).2.2.2 timed detail)
     exact fired_begin reopened kept start element writes
   bareBegin _ item _ _ formed member _ := bareBegin_wellFormed formed rfl (formed.owned.itemScopes item member) .flow
-  jobBegin _ item _ formed member _ :=
+  jobRelease _ _ _ formed member site present named first := released_wellFormed formed member site present named first
+  jobBegin _ item _ formed member phased :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
-    bareBegin_wellFormed (fired_complete closed fired (.flows []) [] .outward) rfl
+    bareBegin_wellFormed (fired_complete closed fired (Laws.State.before_unstaged formed member phased) (.flows []) [] .outward) rfl
       (by rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact formed.owned.itemScopes item member) .flow
 
 /-- Only a Timer's view names a deadline (`Laws.State.undated`), so an item a deadline names is a subscription's.

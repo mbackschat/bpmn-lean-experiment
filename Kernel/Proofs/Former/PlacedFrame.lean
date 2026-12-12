@@ -120,10 +120,10 @@ theorem popped_placed (refs : ReferencesPlaced program) {element : ElementId} {s
 /-- A reservation of an element placed where it reserves, in a standing scope occurrence, keeps the lane: its record
 takes the identity issued next. -/
 theorem PlacedLane.reserved (formed : WellFormed program s) (lane : PlacedLane program s) {element : ElementId}
-    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (placed : PlacedIn program s element scope) (role : ActivationRole := .element) :
-    PlacedLane program (s.reserve element scope role).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope role
-  have instances : (s.reserve element scope role).1.slots.instances = s.slots.instances := by rw [reserves.slots]
+    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (placed : PlacedIn program s element scope) (role : ActivationRole := .element) (continuation : Continuation := .flow) :
+    PlacedLane program (s.reserve element scope role continuation).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role continuation
+  have instances : (s.reserve element scope role continuation).1.slots.instances = s.slots.instances := by rw [reserves.slots]
   refine lane.within formed reserves.scopeMap instances reserves.scopeOrdinals (reserves.table formed.issuer)
     (fun o member => ?_) (fun _ member => .inl (reserves.signals ▸ member)) (fun _ member => .inl (reserves.tokens ▸ member))
     (fun _ member => .inl (reserves.slots ▸ member)) (fun _ member => .inl (reserves.slots ▸ member))
@@ -134,7 +134,7 @@ theorem PlacedLane.reserved (formed : WellFormed program s) (lane : PlacedLane p
   refine .inr ⟨?_, by rw [reserves.placed]; exact stands, fun _ _ named => ?_, .inr (.inr (reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands)))⟩
   · rw [reserves.kind, reserves.placed]
     exact placed.same reserves.scopeMap fun _ _ found => instances ▸ found
-  · rw [Laws.State.reserve_incoming s element scope role] at named
+  · rw [Laws.State.reserve_incoming s element scope role continuation] at named
     cases named
 
 /-- A clearing keeps the instance entries rooted outside the scope occurrence it clears, and only entries it held. -/
@@ -344,7 +344,7 @@ theorem beginOrigin_placed (refs : ReferencesPlaced program) (formed : WellForme
     (origin : Laws.Step.BeginOrigin .free (fun program' t => WellFormed program' t ∧ Placing program t) program s
       request) :
     BeginPlaced program s request := by
-  rcases origin with ⟨-, fresh, source⟩ | ⟨queue, held, dequeued⟩
+  rcases origin with ⟨-, fresh, source⟩ | ⟨queue, held, dequeued, -⟩
   · have unreserved : ∀ o ∈ s.occurrences, request.reserved = some o.id → PlacedIn program s o.element request.scope :=
       fun _ _ named => by rw [fresh] at named; cases named
     rcases source with ⟨queue, flow, held, rest⟩ | ⟨root, unnamed, found⟩
@@ -481,9 +481,9 @@ theorem placedAlongside (program : Program) : Alongside program (Placing program
     exact (held refs).queue rfl rfl rfl (.refl _) within rfl rfl listKept
   setVariable s target name value _ held refs := (held refs).sameBut (Laws.State.setVariable_same s target name value)
   removeVariable s target name _ held refs := (held refs).sameBut (Laws.State.removeVariable_same s target name)
-  instanceBegin _ _ formed anchored held refs :=
+  instanceBegin _ _ formed _ anchored held refs :=
     (held refs).signalled (.ofBegin (beginAnchored_placed refs formed (held refs) anchored))
-  defer _ _ formed anchored held refs := (held refs).deferred refs formed anchored
+  defer _ _ formed _ anchored held refs := (held refs).deferred refs formed anchored
   leaveInstance le _ run scope formed member active present held refs := (held refs).left formed present
     (notRoot_of_parent formed present fun entry inside named =>
       ⟨_, (formed.settled.placed run member scope active).2 entry inside named⟩)
@@ -497,8 +497,8 @@ theorem placedStores (program : Program) : StoresAlongside program (Placing prog
 /-- The features' reservations, queued triggers and a Call's entry of its called root keep the placement lane under
 its premise. -/
 theorem placedOccursAlongside (program : Program) : OccursAlongside program (Placing program) where
-  reserve _ _ _ role formed stands _ anchored held refs := (held refs).reserved formed (stands_present stands)
-    (anchored_placed refs formed (held refs) (anchored.mono (placing_held refs)) (stands_present stands)) role
+  reserve _ _ _ role continuation formed stands _ anchored held refs := (held refs).reserved formed (stands_present stands)
+    (anchored_placed refs formed (held refs) (anchored.mono (placing_held refs)) (stands_present stands)) role continuation
   occur _ _ _ _ _ _ formed _ anchored held refs :=
     (held refs).signalled (.ofOccur (occurAnchored_placed refs formed (held refs) anchored))
   compensate s _ _ _ _ _ _ _ _ cleared anchored held refs := by

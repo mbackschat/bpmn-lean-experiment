@@ -1141,6 +1141,10 @@ theorem dispatchBegin_ok {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {s
   obtain ⟨_, _, ran⟩ := perform_ok (dispatchSignal_eq ▸ ran)
   exact beginWork_run ▸ ran
 
+theorem release_acts {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {body id : OccurrenceId}
+    (on : request.continuation = .multiInstance body) (named : request.reserved = some id) :
+    id ∈ (signalWork hooks ctx (.begin request)).acts := by simp [signalWork, beginActs, on, named]
+
 /-! ## The program of a step and the elements a dispatch reaches
 
 The context `Step.step` builds runs the step's program, so an invariant relative to the program (`Laws.State.WellFormed`)

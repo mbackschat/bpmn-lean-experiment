@@ -486,7 +486,8 @@ theorem orderJournal_rested {hooks : Hooks} (stable : OfferStable hooks) {progra
   have ran := orderJournal_spec formed counted batches made
   have formedT := compact_wellFormed formed counted batches keys ran
   have kept := compact_kept ran
-  refine ⟨by rw [kept.batchSignals]; exact batches.1, fun running ctx' same' slot inside unseeded => ?_⟩
+  refine ⟨by rw [kept.batchSignals]; exact batches.1, by rw [kept.batchTokens]; exact batches.2.1,
+    fun running ctx' same' slot inside unseeded => ?_⟩
   have facts := ordered_facts log formed counted batches
   have quietBefore : allSignals (ordered log settled) = [] ∧ allQueuedTokens (ordered log settled) = [] :=
     ⟨facts.quietSignals, facts.quietTokens⟩

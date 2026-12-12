@@ -79,6 +79,22 @@ theorem effectHostMarked_of_deferredPosition {inPlace : Bool} {site : EventSite}
   · simp only [apply_ite (· = none), reduceCtorEq, ite_false_left, ite_true_left] at passed
     cases looped : envelope.multiInstance <;> simp_all
 
+/-- An element that passed `deferredPosition`, under either reading of the in-place positions, with its loop marked
+`asyncBefore` hosts an effect, whose wait stands for each instance's job (CIB-EXT-0001): the arm refuses the loop's
+`asyncBefore` everywhere else (`job.asynchronous.multiInstanceInstance`), a compensation handler's included. -/
+theorem effectHost_of_deferredPosition_looping {inPlace : Bool} {site : EventSite} {element : Element}
+    (passed : deferredPosition inPlace site element = none)
+    (looping : (element.envelope?.bind (·.multiInstance)).any (·.asyncBefore) = true) : element.effectHost = true := by
+  cases enveloped : element.envelope? with
+  | none => simp [enveloped] at looping
+  | some envelope =>
+    simp only [deferredPosition, enveloped] at passed
+    simp only [enveloped, Option.bind_some] at looping
+    split at passed
+    · simp at passed
+    · simp only [apply_ite (· = none), reduceCtorEq, ite_false_left, ite_true_left] at passed
+      simp_all
+
 /-- An intermediate or End Event that passed `deferredPosition`, under either reading of the in-place positions, carries
 no mark no job stands for, in the terms `marks` reads (`Laws.State.EventsMarkedByJobs`): its `asyncBefore` has an
 incoming flow, its job standing in place of the arrival, and its `asyncAfter` its jobs (`Element.jobAfter`). The

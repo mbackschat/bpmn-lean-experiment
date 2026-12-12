@@ -688,11 +688,13 @@ error: KernelMirrorSeed.Kind.waiting: no alternative of KernelMirrorSeed.unmatch
   deferred_of_admit recordedIssuer_of_admit
 
 -- The laws under `Laws.AdmissionRegistry` that no proof takes as a premise: each holds of every admitted program, or
--- for the raw-flag bridge KD7's scan requires (`interrupts_iff_startInterrupts`) of every element, and is stated for
--- itself.
+-- for the raw-flag bridge KD7's scan requires (`interrupts_iff_startInterrupts`) of every element, or for the refusal
+-- of an instance's own mark (R-01, `not_instanceStanding_of_deferredPosition`) of every element `deferredPosition`
+-- passes, and is stated for itself.
 #premises Kernel Kernel.Laws.AdmissionRegistry KernelCompositions
   ancestors_settled_of_admit checkedWalk_sound_admitted checkedWalk_exposed_sound_admitted
-  effectHostMarked_of_admit interrupts_iff_startInterrupts orderFree_of_admit reaches_settled_of_admit
+  effectHostMarked_of_admit interrupts_iff_startInterrupts not_instanceStanding_of_deferredPosition orderFree_of_admit
+  reaches_settled_of_admit
 
 -- DC18's waiting-Task clause is read under `Laws.Work.Waits` (`Kernel.Laws.Step.WaitingTask`), below the cone of
 -- `Feature.Work`, whose arrival opens the item a Task waits on (`openWork`).

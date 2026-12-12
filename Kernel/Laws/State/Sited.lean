@@ -35,9 +35,11 @@ def Sited (program : Program) (kind : OpenKind) (element : ElementId) : Prop :=
     (kind.view.signal.isSome = true ∨ kind.view.timer.isSome = true → Laws.IL.Reservable program element) ∧
     (kind.view.effect.isSome = true ∨ kind.view.incident.isSome = true → activity ∨ ((program.element? element).bind (·.event?)).isSome = true) ∧
     (∀ timer, kind.view.timer = some timer → timer.recurrence.isSome = true → Repeatable program element) ∧
-    ∀ job, kind.view.job = some job → Laws.IL.JobAnchorable program element ∧
+    ∀ job, kind.view.job = some job → (job.phase ≠ .staged → Laws.IL.JobAnchorable program element) ∧
       (∀ incoming, job.phase = .before incoming → program.target? incoming = some element) ∧
-      (job.phase = .finish → (program.outgoing? element).any (·.isEmpty) = true)
+      (job.phase = .finish → (program.outgoing? element).any (·.isEmpty) = true) ∧
+      (job.phase = .staged → program.stagesInstances element = true ∧
+        ((program.element? element).bind (·.start?)).isSome = false)
 
 /-- The element a subscription's site names declares that site's subscription, read as `Feature.Subscriptions.trigger`
 reads it: a boundary's is a boundary (`Program.boundary?`), an Event-Based Gateway arm's or a catch Event's own wait's
@@ -48,7 +50,7 @@ def Declares (program : Program) : ItemSite → ElementId → Prop
   | .boundary _, element => (program.boundary? element).isSome = true
   | .arm _, element | .wait, element => (((program.element? element).bind (·.event?)).bind (·.2.catch?)).isSome = true
   | .start, element => ∃ start ∈ program.elements, start.header.id = element ∧ (start.start?.bind (·.1.parent)).isSome = true
-  | .job, _ => False
+  | .job, _ | .staged, _ => False
 
 /-- A kind whose firing a subscription's input names (`Step.fireItem`): a Message's or a Signal's delivery, a Timer's
 fire, a Conditional's firing. A job's fire names a job, which only a job's site holds (`SiteFits`). -/
@@ -103,7 +105,8 @@ what it reads (hub class H8): a job's site holds a job and no other site one, so
 back to it (`Step.fireItem`), or at a catch Event. No host is read, so renaming one keeps it. -/
 def SiteFits (program : Program) (site : ItemSite) (kind : OpenKind) (element : ElementId) : Prop :=
   match site with
-  | .job => ∃ job, kind = .job job
+  | .job => ∃ job, kind = .job job ∧ job.phase ≠ .staged
+  | .staged => ∃ job, kind = .job job ∧ job.phase = .staged
   | .wait => kind.view.job = none ∧ (Subscribed kind →
     ((program.element? element).bind (·.activity?)).isSome = true ∨ Declares program .wait element)
   | .boundary host => kind.view.job = none ∧ Declares program (.boundary host) element
@@ -116,7 +119,52 @@ def ItemsSited (program : Program) (s : State) : Prop :=
   ∀ item ∈ itemList s.openItems, Sited program item.kind item.element ∧ (∀ job, item.kind.view.job = some job →
     ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → occurrence.begun = false ∧
       (∀ incoming, job.phase = .before incoming → occurrence.role = .job) ∧
-      (∀ flow, job.phase = .after flow → occurrence.role = .job) ∧ (job.phase = .finish → occurrence.role = .job)) ∧
+      (∀ flow, job.phase = .after flow → occurrence.role = .job) ∧ (job.phase = .finish → occurrence.role = .job) ∧
+      (job.phase = .staged → occurrence.role = .element ∧ ∃ body, occurrence.continuation = .multiInstance body)) ∧
     (item.kind.view.timer.isSome = true → item.site.role = .element) ∧ SiteFits program item.site item.kind item.element
+
+/-- An input's first work (R-01): its unit has queued nothing, journalled nothing and run no other unit, as `Step.step`
+hands a `timerFire` input's item to `Step.fireItem` from the reset state. A job's run, which only such an input makes
+(`Laws.State.QueueSound.fires`), is the input's first start. -/
+def InputStart (s : State) : Prop :=
+  s.batchSignals = [] ∧ s.queuedSignals.isEmpty = true ∧ s.queuedTokens.isEmpty = true ∧ s.transitions.isEmpty = true ∧
+    s.draft.started = [] ∧ s.issued = ∅
+
+/-- A staged instance's reservation (R-01): unbegun, continuing into a Multi-Instance body. Keyed on the reservation's
+continuation, which only `State.openInstanceJob` sets on a reservation, so no other opener's field reaches it. -/
+def StagedInstance (occurrence : Occurrence) : Prop :=
+  occurrence.begun = false ∧ ∃ body, occurrence.continuation = .multiInstance body
+
+/-- The item on a staged reservation is its one instance job (R-01): every other opener opens on a begun occurrence
+(`State.openItem`) or on a fresh reservation continuing by its flows (`State.openSubscription`), and a rekind keeps an
+item's site; so a firing, a completion or a begin that names another item's anchor names no staged reservation. No item
+hangs on one, since a host is begun (`Owned.attachments`). -/
+def StagedItems (s : State) : Prop :=
+  ∀ occurrence ∈ s.occurrences, StagedInstance occurrence → ∀ item ∈ itemList s.openItems,
+    item.id.occurrence = occurrence.id →
+      item.site = .staged ∧ ∀ other ∈ itemList s.openItems, other.id.occurrence = occurrence.id → other = item
+
+/-- Held items stay single through a change that adds no item and no staged reservation. -/
+theorem StagedItems.transport {s t : State} (held : StagedItems s)
+    (kept : ∀ occurrence ∈ t.occurrences, StagedInstance occurrence → occurrence ∈ s.occurrences)
+    (items : ∀ item ∈ itemList t.openItems, item ∈ itemList s.openItems) : StagedItems t := by
+  intro occurrence member holds item inside anchored
+  obtain ⟨site, single⟩ := held occurrence (kept occurrence member holds) holds item (items item inside) anchored
+  exact ⟨site, fun other present same => single other (items other present) same⟩
+
+/-- Staged items stay single through a change of item kinds that keeps every item's identity and site. -/
+theorem StagedItems.rekind {s t : State} (staged : StagedItems s) (same : t.occurrences = s.occurrences)
+    {change : OpenItem → OpenItem} (kept : ∀ item, (change item).id = item.id ∧ (change item).site = item.site)
+    (back : ∀ item ∈ itemList t.openItems, ∃ old ∈ itemList s.openItems, change old = item) : StagedItems t := by
+  intro occurrence member holds item inside named
+  obtain ⟨old, oldIn, rfl⟩ := back item inside
+  obtain ⟨site, single⟩ := staged occurrence (same ▸ member) holds old oldIn (by rw [← (kept old).1]; exact named)
+  refine ⟨(kept old).2.trans site, fun other otherIn at_ => ?_⟩
+  obtain ⟨older, olderIn, rfl⟩ := back other otherIn
+  rw [single older olderIn (by rw [← (kept older).1]; exact at_)]
+
+theorem StagedItems.shrink {s t : State} (held : StagedItems s) (kept : ∀ occurrence ∈ t.occurrences, occurrence ∈ s.occurrences)
+    (items : ∀ item ∈ itemList t.openItems, item ∈ itemList s.openItems) : StagedItems t :=
+  held.transport (fun occurrence member _ => kept occurrence member) items
 
 end Kernel.Laws.State

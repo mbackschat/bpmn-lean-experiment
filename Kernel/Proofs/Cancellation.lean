@@ -359,10 +359,10 @@ theorem scopesKept_alongside (before : State) (program : Program) : Alongside pr
   removeVariable s target name _ kept :=
     have same := Laws.State.removeVariable_same s target name
     kept.same same.scopes same.scopeOrdinals (.of_eq same.issued)
-  instanceBegin s _ _ _ kept := by
+  instanceBegin s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept
-  defer s _ _ _ kept := by
+  defer s _ _ _ _ kept := by
     rw [Laws.State.deferBegins_eq]
     exact kept
   leaveInstance le s _ scope formed _ _ _ kept :=
@@ -439,7 +439,7 @@ micro-steps (`Laws.Step.Between`, DC12). -/
 def MicroStepsKeepEnds (hooks : Hooks) : Prop :=
   (∀ (ctx : Ctx) (unit : UnitKey) (cause : Cause) (transition : State → Outcome) (b state after : State),
     Laws.Step.RunsTransition hooks ctx transition → Laws.Step.EndsInv b none ctx.program state →
-    Laws.Step.Between state → Step.microStep hooks ctx unit cause none State.root transition state = .ok after →
+    Laws.Step.Between state → Laws.State.InputStart state → Step.microStep hooks ctx unit cause none State.root transition state = .ok after →
     (Laws.Step.EndsInv b none ctx.program after ∧ Laws.Step.Between after) ∧ after.draft.ended = []) ∧
   ∀ (ctx : Ctx) (log : Step.RunLog) (unit : UnitKey) (b state after : State), Laws.Step.EndsInv b none ctx.program state →
     Laws.Step.Between state → Laws.Step.ClosureStep hooks ctx log unit state after →
@@ -450,7 +450,7 @@ every closure micro-step. -/
 def MicroStepsKeep (hooks : Hooks) (inv : Program → State → Prop) : Prop :=
   (∀ (ctx : Ctx) (unit : UnitKey) (cause : Cause) (transition : State → Outcome) (state after : State),
     Laws.Step.RunsTransition hooks ctx transition → inv ctx.program state → Laws.Step.Between state →
-    Step.microStep hooks ctx unit cause none State.root transition state = .ok after →
+    Laws.State.InputStart state → Step.microStep hooks ctx unit cause none State.root transition state = .ok after →
     inv ctx.program after ∧ Laws.Step.Between after) ∧
   ∀ (ctx : Ctx) (log : Step.RunLog) (unit : UnitKey) (state after : State), inv ctx.program state →
     Laws.Step.Between state → Laws.Step.ClosureStep hooks ctx log unit state after →
@@ -467,9 +467,9 @@ theorem microStepsKeep_alongside {hooks : Hooks} {rel : Program → State → Pr
     (pipeline : Laws.Step.PipelineKeeps hooks fun program s => WellFormed program s ∧ rel program s)
     (framing : Laws.Step.Framing hooks WellFormed) :
     MicroStepsKeep hooks fun program s => WellFormed program s ∧ rel program s :=
-  ⟨fun _ _ _ _ _ _ runs holds between ran => Laws.Step.microStep_carries contract
+  ⟨fun _ _ _ _ _ _ runs holds between first ran => Laws.Step.microStep_carries contract
       (closurePhases_alongside phases side reissue) pipeline framing (fun _ _ holds => holds.1) holds between
-      (fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept transitioned) ran,
+      (fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept first transitioned) ran,
     fun _ _ _ _ _ holds between step => Laws.Step.closureStep_carries contract (closurePhases_alongside phases side reissue)
       facts pipeline framing (fun _ _ holds => holds.1) holds between step⟩
 
@@ -520,11 +520,12 @@ theorem removedEndOnce {hooks : Hooks} {aux : State → Program → State → Pr
     rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact Laws.State.instanceOf_congr rfl rfl
   have startMember : occurrence ∈ start.occurrences := by
     rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact member
+  have first := Laws.Step.reset_inputStart committed rested clocked
   obtain ⟨movedHolds, movedDraft⟩ :=
     kept.1 _ _ _ _ start start moved runs ⟨startFormed, Laws.Step.EndsKept.start startFormed startEmpty⟩
-      (Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked) stepped
+      (Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked) first stepped
   rw [settles _ _ _ _ _ _ _ _ runs startFormed (Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked)
-    (Laws.Step.reset_unqueued committed clocked)
+    first (Laws.Step.reset_unqueued committed clocked)
     (Laws.Step.rested_seeded stable Laws.Step.inputCtx_program (Laws.Step.tagged_of_covers formed.parkedIndexed)
       committed.keyed running rested clocked) stepped] at settling
   obtain ⟨⟨⟨settledFormed, settledKept⟩, _⟩, settledDraft⟩ := Laws.Step.settle_induction
@@ -538,7 +539,7 @@ theorem removedEndOnce {hooks : Hooks} {aux : State → Program → State → Pr
     rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact committed.keyed
   have done := Laws.Step.input_carries (relative.contract start) (relative.phases start) facts (relative.pipeline start)
     framing (auxBased start) runs (entry _ _ startFormed keys)
-    (Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked) stepped settling
+    (Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked) first stepped settling
   have unbatched := Laws.Step.settle_unbatched framing.queueUnbatched
     (Laws.Step.microStep_unbatched framing.queueUnbatched stepped) settling
   have compacted := Laws.Step.orderJournal_spec settledFormed (counts _ _ _ done.1) unbatched made

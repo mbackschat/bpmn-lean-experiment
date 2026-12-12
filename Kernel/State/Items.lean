@@ -74,23 +74,26 @@ inductive ItemSite where
   | start
   /-- An asynchronous continuation's job, on its element's job counter (`Feature.Flow.openJob`). -/
   | job
+  /-- A Multi-Instance instance's job (R-01), on the instance's own reservation on its element's counter
+  (`State.openInstanceJob`): its run begins that reservation. -/
+  | staged
 
 /-- The occurrence an item hangs on and goes with: a boundary's host, an arm's gateway. -/
 def ItemSite.host? : ItemSite → Option OccurrenceId
   | .boundary host => some host
   | .arm gateway => some gateway
-  | .wait | .start | .job => none
+  | .wait | .start | .job | .staged => none
 
 /-- Whether the item keeps its scope occurrence alive: an Event Sub-Process start's does not. -/
 def ItemSite.passive : ItemSite → Bool
   | .start => true
-  | .wait | .boundary _ | .arm _ | .job => false
+  | .wait | .boundary _ | .arm _ | .job | .staged => false
 
 /-- The counter a subscription's reservation numbers on (`State.openSubscription`): a job's on its element's job
 counter, any other on the element's own. -/
 def ItemSite.role : ItemSite → ActivationRole
   | .job => .job
-  | .wait | .boundary _ | .arm _ | .start => .element
+  | .wait | .boundary _ | .arm _ | .start | .staged => .element
 
 /-- The site with its host renamed by `f` (`State.Rename`). -/
 def ItemSite.mapHost (f : OccurrenceId → OccurrenceId) : ItemSite → ItemSite
@@ -99,6 +102,7 @@ def ItemSite.mapHost (f : OccurrenceId → OccurrenceId) : ItemSite → ItemSite
   | .wait => .wait
   | .start => .start
   | .job => .job
+  | .staged => .staged
 
 /-- One open interaction. `id.occurrence` is the occurrence it waits for, or a subscription's reservation; the public
 identity is the occurrence's activation of `element`. `site` says why it stands there (`ItemSite`). -/

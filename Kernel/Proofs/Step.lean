@@ -144,6 +144,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     recordActivation := fun _ _ occurrence formed => recordActivation_wellFormed formed occurrence
     ownsListed := fun _ _ _ formed listed => Laws.State.ownedBy_nil formed.owners listed
     armIssued := fun _ _ host element scope formed queued => formed.queue.arm host element scope queued
+    fireUntimed := fun _ _ key fired formed queued => (formed.queue.fires key fired queued).2
     armScopeIssued := fun _ _ scope formed queued => formed.queue.armScope scope queued
     armGatewayIssued := fun _ _ occurrence gateway scope formed => formed.queue.armGateway occurrence gateway scope
     endRecorded := fun _ _ status failure formed queued => formed.queue.ends status failure queued
@@ -151,12 +152,12 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     admittedToken := fun _ _ _ _ formed taken => by
       obtain ⟨_, found, rfl⟩ := taken.found
       exact Laws.State.admitted_token formed found
-    completeQueued := fun _ _ _ _ _ _ formed completed => Laws.State.complete_unnamed formed completed
+    completeQueued := fun _ _ _ _ _ _ formed completed => Laws.State.complete_completable formed completed
     resumable := fun _ _ _ _ _ _ _ _ formed found => Laws.State.resumable_signal formed found
     raisable := fun _ _ _ _ _ formed found => Laws.State.raisable_signal formed found
     housed := fun _ _ _ formed member => Laws.State.housed_wellFormed formed member
     issued := fun _ _ _ formed member => formed.issued.occurrences _ member
-    keyed := fun _ _ formed => formed.distinct.items
+    keyed := fun _ _ formed => formed.distinct.items, issuer := fun _ _ formed => formed.issuer
     bodied := fun _ _ occurrence formed member => (formed.bodyRoles occurrence member).1
     newest := fun _ s request role sourceType formed => by
       rw [(Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).started]; simp
@@ -177,12 +178,11 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
       rw [Laws.Step.endInstance_eq]
       exact Laws.State.endInstance_wellFormed formed recorded
     begin := fun _ _ request role sourceType formed stands admitted roled bodied assigned _ =>
-      ⟨Laws.State.begin_wellFormed formed request role sourceType (mem stands) admitted.2.1 (fun e => .inl (roled e)) bodied (assigned ▸ Laws.Step.roleOf_notJob) admitted.2.2.2,
+      ⟨Laws.State.begin_wellFormed formed request role sourceType (mem stands) admitted.2.1 (fun e => .inl (roled e)) bodied (assigned ▸ Laws.Step.roleOf_notJob) admitted.2.2.2.1,
         Laws.State.begin_entry formed request role sourceType (mem stands) admitted.1 admitted.2.1
-          admitted.2.2.1⟩
+          admitted.2.2.1 admitted.2.2.2.2⟩
     reserve := fun _ _ element scope formed stands _ _ => Laws.State.reserve_wellFormed formed element scope (mem stands)
-    cancel := fun _ le _ id formed _ => Laws.State.cancel_wellFormed formed id
-    issuer := fun _ _ formed => formed.issuer }
+    cancel := fun _ le _ id formed _ => Laws.State.cancel_wellFormed formed id }
 
 /-- The phases `Step` runs itself keep `Laws.State.WellFormed` (`Laws.Step.Phases`): the body's (`bodyPhases`),
 journalling the draft, moving the batches under the unit key, emptying the reach reports, then ordering the journal. -/
@@ -199,7 +199,7 @@ theorem phases : Laws.Step.Phases Laws.State.WellFormed :=
 /-- The completion pipeline's own phases keep `Laws.State.WellFormed` (`Laws.Step.PipelinePhases`). -/
 theorem pipelinePhases : Laws.Step.PipelinePhases Laws.State.WellFormed where
   startReserved _ _ _ sourceType formed member unnamed :=
-    Laws.State.startReserved_closeOwnItems_wellFormed formed sourceType member unnamed
+    Laws.State.startReserved_closeOwnItems_wellFormed formed sourceType member unnamed.1
   removeOccurrence _ _ _ _ formed member free :=
     ⟨(Laws.State.removeOccurrence_wellFormed formed member free).1,
       List.mem_map.mp (Laws.State.removeOccurrence_wellFormed formed member free).2⟩
@@ -249,7 +249,8 @@ theorem work_unfired {kind : OpenKind} (work : kind.view.effect.isSome = true �
 /-- Work's operations record (`Laws.Work.WorkOps`) of `WellFormed`. -/
 theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) where
   write _ scope writes rule formed := queueWrite_wellFormed formed scope writes rule
-  complete _ _ leave writes rule formed member unstarted _ := waited_wellFormed formed member unstarted leave writes rule
+  complete _ _ leave writes rule formed member kind unstarted _ :=
+    waited_wellFormed formed member unstarted (Laws.State.kind_unstaged formed member kind) leave writes rule
   completeOwner _ _ _ leave writes rule formed member owned link _ :=
     complete_wellFormed formed owned (owner_begun formed member owned link) leave writes rule
   raise _ _ _ code message patch formed member effect found :=
@@ -341,20 +342,21 @@ theorem flowOps : Laws.Flow.FlowOps program (Laws.State.WellFormed program) wher
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
       (site := .job) (fun _ none => by simp at none) (Laws.State.job_awaits _)
-      (Laws.State.job_sited _ anchorable (fun _ same => by cases same; exact ends) fun same => by cases same)
-      (fun _ _ => Laws.State.role_job) (fun _ => anchorable.unstarted) (fits := ⟨_, rfl⟩)
+      (Laws.State.job_sited _ anchorable (fun _ same => by cases same; exact ends) (fun same => by cases same)
+        fun same => by cases same)
+      (fun _ _ => Laws.State.role_job) (fun _ => anchorable.unstarted) (fits := ⟨_, rfl, nofun⟩)
   openAfter _ element _ _ dueMs formed stands _ anchorable := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
       (site := .job) (fun _ none => by simp at none) (Laws.State.job_awaits _)
-      (Laws.State.job_sited _ anchorable (fun _ same => by cases same) fun same => by cases same)
-      (fun _ _ => Laws.State.role_job) (fun _ => anchorable.unstarted) (fits := ⟨_, rfl⟩)
+      (Laws.State.job_sited _ anchorable (fun _ same => by cases same) (fun same => by cases same) fun same => by cases same)
+      (fun _ _ => Laws.State.role_job) (fun _ => anchorable.unstarted) (fits := ⟨_, rfl, nofun⟩)
   openFinish _ element _ dueMs formed stands _ anchorable outflowless := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
       (site := .job) (fun _ none => by simp at none) (Laws.State.job_awaits _)
-      (Laws.State.job_sited _ anchorable (fun _ same => by cases same) fun _ => outflowless)
-      (fun _ _ => Laws.State.role_job) (fun _ => anchorable.unstarted) (fits := ⟨_, rfl⟩)
+      (Laws.State.job_sited _ anchorable (fun _ same => by cases same) (fun _ => outflowless) fun same => by cases same)
+      (fun _ _ => Laws.State.role_job) (fun _ => anchorable.unstarted) (fits := ⟨_, rfl, nofun⟩)
 
 /-- The gateway an arrival runs is the arriving occurrence's element (`Laws.Flow.GatewayOf`): its own, or the one a join
 wait's flow leads to, which a parked occurrence's record arrived at (`Laws.State.WellFormed.parkedRecord`). -/
@@ -477,18 +479,22 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
   keyed _ formed := formed.distinct.scopesKeyed
   contexts _ formed run member context inside := ((formed.settled.runsPlaced run member).2 context inside).1
   hold _ _ formed member := hold_wellFormed formed member
+  stage _ element _ body dueMs formed stands _ settled looping _ :=
+    ⟨Laws.State.openInstanceJob_wellFormed formed dueMs element stands settled.1 looping (Laws.Step.looping_unstarted looping),
+      fun _ held => Laws.State.openInstanceJob_settled formed dueMs element stands body held,
+      (Laws.State.openInstanceJob_frame _ dueMs element _ body).2.2 formed.issuer⟩
   enter _ element parent locals owner formed stands owned _ :=
     ⟨Laws.State.enterScope_wellFormed formed element stands locals owned,
       fun _ settled => settled.enter formed.historic formed.issuer element stands locals owner, Laws.State.enterScope_fresh formed.historic formed.issuer element stands
         locals owner⟩
   arm _ _ _ formed member begun named :=
     ⟨queueArm_wellFormed formed member begun named, fun _ settled => settled.signal fun _ same => by simp at same⟩
-  begin _ _ formed bare stands continued _ := ⟨bareBegin_wellFormed formed bare stands (by
+  begin _ _ formed bare stands continued _ _ := ⟨bareBegin_wellFormed formed bare stands (by
       obtain ⟨_, same, body⟩ := continued
       rw [same]; exact .multiInstance body.1), fun _ settled => settled.begin bare⟩
   defer _ _ formed bare _ := ⟨Laws.State.deferBegins_wellFormed formed
       (fun request member => ⟨(bare request member).1, (bare request member).2.1⟩) fun request member => by
-        obtain ⟨_, same, body⟩ := (bare request member).2.2
+        obtain ⟨_, same, body⟩ := (bare request member).2.2.1
         rw [same]; exact .multiInstance body.1,
     fun _ settled => settled.defer fun request member => (bare request member).1⟩
   record le state run index scope output results formed member slot stands _ := by
@@ -552,7 +558,8 @@ theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program
   arm _ _ _ formed member begun named := queueArm_wellFormed formed member begun named
   armScope _ _ formed stands := armScope_wellFormed formed (List.mem_map.mp stands)
   begin _ request formed stands inner flow _ nodup admitted _ :=
-    Laws.State.signal_named_wellFormed formed stands nodup admitted (by simp [Laws.State.InnerPlaced, inner])
+    Laws.State.signal_named_wellFormed formed stands nodup (fun id named => ⟨(admitted id named).1.1, (admitted id named).2⟩)
+      (by simp [Laws.State.InnerPlaced, inner]) (fun id named => (admitted id named).1.fits request)
       ⟨by rw [flow]; exact .flow, fun _ => by rw [flow]; exact .flow⟩
       (Laws.State.signal_queueSound formed (fun _ _ _ same => by simp at same) (fun _ same => by simp at same)
         (fun _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ _ _ same => by simp at same)
@@ -604,7 +611,8 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
   raise _ event _ formed member begun raises := raiseFrom_wellFormed formed member begun event (fun _ same => by cases same) []
     fun _ => let ⟨_, begunFrom, _⟩ := raises; begunFrom_role begunFrom
-  fire _ _ _ _ formed member signalled := queue_wellFormed formed (fireSound_of_open formed member ⟨signalled, _, _, rfl⟩)
+  fire _ _ _ _ formed member signalled :=
+    queue_wellFormed formed ⟨fireSound_of_open formed member ⟨signalled, _, _, rfl⟩, fun _ => nofun⟩
   batchIntents _ _ formed := formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply Laws.State.instanceOf_congr <;> rfl, recorded := id, items := .refl _,
@@ -1104,7 +1112,9 @@ theorem formed_contract : Laws.Step.HookContract Registry.hooks Former.Formed :=
     (Proofs.Cancellation.featureOps_frame registeredOps_wellFormed.toFeatureOps
       (fun program => (Former.callsFormed_alongside program).toFrameAlongside) Former.callsFormed_occursAlongside)
     (multiInstanceKeeps_of fun program => Proofs.Cancellation.multiInstanceOps_alongside
-      (Former.callsFormed_alongside program) (registeredOps_wellFormed.multiInstance program))
+      (Former.callsFormed_alongside program)
+      ((Former.callsFormed_alongside program).stages (Former.callsFormed_occursAlongside program))
+      (registeredOps_wellFormed.multiInstance program))
     (Proofs.Cancellation.compensationKeeps_frame registeredOps_wellFormed Former.callsFormed_stores
       Former.callsFormed_occursAlongside)
     Proofs.State.stateFacts
@@ -1142,7 +1152,8 @@ theorem placed_contract : Laws.Step.HookContract Registry.hooks Former.PlacedFor
     (Proofs.Cancellation.featureOps_frame registeredOps_wellFormed.toFeatureOps
       (fun program => (Former.placedAlongside program).toFrameAlongside) Former.placedOccursAlongside)
     (multiInstanceKeeps_of fun program => Proofs.Cancellation.multiInstanceOps_alongside
-      (Former.placedAlongside program) (registeredOps_wellFormed.multiInstance program))
+      (Former.placedAlongside program) ((Former.placedAlongside program).stages (Former.placedOccursAlongside program))
+      (registeredOps_wellFormed.multiInstance program))
     (Proofs.Cancellation.compensationKeeps_frame registeredOps_wellFormed Former.placedStores
       Former.placedOccursAlongside)
     Proofs.State.stateFacts

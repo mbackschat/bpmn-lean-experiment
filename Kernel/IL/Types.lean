@@ -778,6 +778,14 @@ def Element.bodyStanding (element : Element) : Bool :=
   (element.activity?.any fun (_, payload) => payload.envelope.multiInstance.isSome) ||
     element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.multiInstance.isSome
 
+/-- Whether each instance of the element's Multi-Instance loop stands its `asyncBefore` as a job of its own (R-01),
+`Element.jobStanding`'s looping twin: a looping Activity whose work stands as a job (`Work.standsAsJob`) or a looping
+Sub-Process other than an Event Sub-Process, that is a body that stands its jobs (`Element.bodyStanding`) other than an
+effect host's. A looping effect host's instance stands no job of its own: its effect's wait stands for the instance's
+job (CIB-EXT-0001, PLAN:J design D), so the kernel crosses that mark inside the input. -/
+def Element.instanceStanding (element : Element) : Bool :=
+  element.bodyStanding && !element.effectHost
+
 /-- Whether an arrival at the element waits for its `asyncBefore` job (`Element.jobStanding`, or its body's,
 `Element.bodyStanding`), and whether its completion leaves by its `asyncAfter` jobs, one per flow it leaves by or, with
 no outgoing flow, one `finish` job: any Activity's or Sub-Process's other than an Event Sub-Process's, an effect's
@@ -816,6 +824,13 @@ namespace Program
 
 def element? (program : Program) (id : ElementId) : Option Element :=
   program.elements.find? (fun element => element.header.id == id)
+
+/-- Whether the element `id` stages its Multi-Instance instances behind their own `asyncBefore` jobs (R-01): its loop is
+marked `asyncBefore` and each instance stands that mark as a job of its own (`Element.instanceStanding`), never an
+effect host's, whose effect's wait stands for the job (CIB-EXT-0001). -/
+def stagesInstances (program : Program) (id : ElementId) : Bool :=
+  (program.element? id).any fun element =>
+    element.instanceStanding && (element.envelope?.bind (·.multiInstance)).any (·.asyncBefore)
 
 def flow? (program : Program) (id : FlowId) : Option Flow :=
   program.flows.find? (·.id == id)

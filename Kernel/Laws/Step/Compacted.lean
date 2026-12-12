@@ -769,11 +769,35 @@ theorem compact_sited {program : Program} (ran : compactSpec schedule start log 
   refine ⟨by simpa [renamedItem] using placed, fun job found occurrence present same => ?_,
     fun timer => by simpa [renamedItem, Laws.State.mapHost_role] using timed (by simpa [renamedItem] using timer),
     by simpa [renamedItem, Laws.State.SiteFits.mapHost] using fits⟩
-  obtain ⟨original, originalIn, mapped⟩ := compact_occurrence_of ran present
-  rw [renamedItem_occurrence, mapped.id] at same
-  rw [mapped.begun, mapped.role]
-  exact anchored job (by simpa [renamedItem] using found) original originalIn
+  obtain ⟨original, originalIn, rfl⟩ := compact_occurrenceRecord_of ran present
+  rw [renamedItem_occurrence] at same
+  obtain ⟨unbegun, before, after, ⟨finish, held⟩⟩ := anchored job (by simpa [renamedItem] using found) original originalIn
     (renamed_apart counted issued owned rooted keys (item_issued issued owned inside) originalIn same.symm).symm
+  refine ⟨unbegun, before, after, finish, fun phase => ⟨(held phase).1, ?_⟩⟩
+  obtain ⟨body, continues⟩ := (held phase).2
+  exact ⟨renameId (commitRenaming schedule start log s) body, by simp [continues]⟩
+
+/-- **`StagedItems` across the commit** (`stagedItems`): renaming keeps an occurrence's begun flag and the body its
+continuation names, and renames no two items' anchors alike. -/
+theorem compact_stagedItems (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
+    (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s)
+    (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope) (staged : StagedItems s) :
+    StagedItems t := by
+  intro occurrence present holds item member named
+  obtain ⟨original, originalIn, rfl⟩ := compact_occurrenceRecord_of ran present
+  obtain ⟨old, inside, rfl⟩ := compact_item ran member
+  have holdsOld : StagedInstance original := by
+    obtain ⟨unbegun, body, continues⟩ := holds
+    obtain ⟨earlier, was, -⟩ := Continuation.rekey_eq_multiInstance continues
+    exact ⟨unbegun, earlier, was⟩
+  rw [renamedItem_occurrence] at named
+  have anchored := renamed_apart counted issued owned rooted keys (item_issued issued owned inside) originalIn named
+  obtain ⟨site, single⟩ := staged original originalIn holdsOld old inside anchored
+  refine ⟨by simp [site], fun other otherIn same => ?_⟩
+  obtain ⟨older, olderIn, rfl⟩ := compact_item ran otherIn
+  rw [renamedItem_occurrence] at same
+  rw [single older olderIn
+    (renamed_apart counted issued owned rooted keys (item_issued issued owned olderIn) originalIn same)]
 
 /-- **`ItemRoles` across the commit** (`itemRoles`). -/
 theorem compact_itemRoles' (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)

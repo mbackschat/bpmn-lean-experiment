@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.Step.Compacted
+import Kernel.Laws.State.Claim
 
 /-! # Laws of the step function: the commit's touched keys cover the state it renames (DC12, DC21)
 
@@ -851,35 +852,6 @@ theorem orderJournal_spec {program : Program} {start state : State} {after : Sta
   orderJournal_of (ordered_covers formed counted batches) made
 
 /-! ## The committed state -/
-
-/-- A key issued under an empty issue table holds only committed segments: each fresh one would be tabled. -/
-theorem scope_committed {s : State} (empty : s.issued = ∅) {x : ScopeOccurrenceId} (issued : ScopeIssued s x) :
-    ∀ segment ∈ x.segments, segment.ordinal.isFresh = false := by
-  obtain ⟨H, history, held⟩ := issued
-  rw [← ScopeOccurrenceId.ofSegments_eta x] at held
-  generalize x.segments = segments at held ⊢
-  induction segments with
-  | nil => intro _ member; cases member
-  | cons segment rest step =>
-    intro found member
-    rcases List.mem_cons.mp member with rfl | inside
-    · cases ho : found.ordinal with
-      | committed n => exact isFresh_committed n
-      | fresh unit index =>
-        have tabled := history.tabled found rest unit index held ho
-        rw [empty] at tabled; simp at tabled
-    · exact step (history.closed segment rest held) found inside
-
-/-- A continuation issued under an empty issue table holds no fresh issue. -/
-theorem continuation_committed {s : State} (empty : s.issued = ∅) :
-    ∀ {continuation : Continuation}, ContinuationIssued s continuation → ContinuationSettled continuation :=
-  fun issued => ⟨fun body same => by
-    obtain ⟨scope, ordinal⟩ := issued.body body same
-    refine ⟨?_, scope_committed empty scope⟩
-    cases ho : body.ordinal with
-    | committed n => exact isFresh_committed n
-    | fresh unit index => have tabled := ordinal.2.2 unit index ho; rw [empty] at tabled; simp at tabled,
-    fun run same => scope_committed empty (issued.run run same)⟩
 
 /-- **The touched keys cover the state a commit leaves**: the ordered state as it is when the closure issued nothing,
 and otherwise a state whose issue table is empty, so every key it issued holds committed segments and ordinals, and every

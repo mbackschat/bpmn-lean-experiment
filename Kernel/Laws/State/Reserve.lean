@@ -21,7 +21,7 @@ open Kernel
 flows, under a key never issued before and issued after, numbered as an element activation, above every count its counter had when the
 counters are keyed, joins the occurrences. Nothing else changes. -/
 structure Reserves (before after : State) (element : ElementId) (scope : ScopeOccurrenceId) (reserved : Occurrence)
-    (counter : ActivationRole := .element) : Prop where
+    (counter : ActivationRole := .element) (continuation : Continuation := .flow) : Prop where
   /-- The reservation is inserted under its own key unless one stands there; under a fresh key the list view gains it up
   to order (`Reserves.occurrences`). -/
   occurrenceMap : after.occurrenceMap = before.occurrenceMap.insertIfNew reserved.id reserved
@@ -56,7 +56,7 @@ structure Reserves (before after : State) (element : ElementId) (scope : ScopeOc
   slots : after.slots = before.slots
   busyCount : after.busyCount = before.busyCount
   idled : after.idled = before.idled
-  continued : reserved.continuation = .flow
+  continued : reserved.continuation = continuation
   /-- The reservation's key is a fresh issue, which the commit renames. -/
   freshKey : reserved.id.ordinal.isFresh = true
   /-- A reservation is keyed in the scope occurrence it is made in (DC26). -/
@@ -70,6 +70,8 @@ structure Reserves (before after : State) (element : ElementId) (scope : ScopeOc
     before.issued[issue]? = some (.activation slot) ∨ NameTabled after slot.processInstance
   issuer : IssuerFresh before → IssuerFresh after
   queued : after.queuedTokens = before.queuedTokens := by rfl
+  queuedSignals : after.queuedSignals = before.queuedSignals := by rfl
+  batchSignals : after.batchSignals = before.batchSignals := by rfl
   index : after.tokensIn = before.tokensIn := by rfl
   ownersIndex : after.owners = before.owners := by rfl
   attachedIndex : after.attached = before.attached := by rfl
@@ -82,17 +84,17 @@ structure Reserves (before after : State) (element : ElementId) (scope : ScopeOc
   positioned : ∀ unit index, reserved.position = .fresh unit index →
     ∃ slot, after.issued[Issue.fresh unit index]? = some (.occurrence slot)
 
-theorem Reserves.scopes {before after : State} {element : ElementId} {scope : ScopeOccurrenceId} {reserved : Occurrence} {counter : ActivationRole} (reserves : Reserves before after element scope reserved counter) : after.scopes = before.scopes := by
+theorem Reserves.scopes {before after : State} {element : ElementId} {scope : ScopeOccurrenceId} {reserved : Occurrence} {counter : ActivationRole} {continuation : Continuation} (reserves : Reserves before after element scope reserved counter continuation) : after.scopes = before.scopes := by
   rw [scopes_eq, scopes_eq, reserves.scopeMap]
 
 theorem Reserves.occurrencesKeyed {before after : State} {element : ElementId} {scope : ScopeOccurrenceId}
-    {reserved : Occurrence} {counter : ActivationRole} (reserves : Reserves before after element scope reserved counter)
+    {reserved : Occurrence} {counter : ActivationRole} {continuation : Continuation} (reserves : Reserves before after element scope reserved counter continuation)
     (keyed : OccurrencesKeyed before.occurrenceMap) : OccurrencesKeyed after.occurrenceMap := by
   rw [reserves.occurrenceMap]; exact Keyed.keyedOn_insertIfNew keyed rfl
 
 /-- An occurrence after a reservation is an old one or the reservation. -/
 theorem Reserves.mem_occurrences {before after : State} {element : ElementId} {scope : ScopeOccurrenceId}
-    {reserved : Occurrence} {counter : ActivationRole} (reserves : Reserves before after element scope reserved counter) {o : Occurrence}
+    {reserved : Occurrence} {counter : ActivationRole} {continuation : Continuation} (reserves : Reserves before after element scope reserved counter continuation) {o : Occurrence}
     (member : o ∈ after.occurrences) : o ∈ before.occurrences ∨ o = reserved := by
   rw [occurrences_eq, reserves.occurrenceMap, occurrenceList_eq] at member
   rw [occurrences_eq, occurrenceList_eq]
@@ -100,7 +102,7 @@ theorem Reserves.mem_occurrences {before after : State} {element : ElementId} {s
 
 /-- An old occurrence stays when a reservation is made. -/
 theorem Reserves.mem_of {before after : State} {element : ElementId} {scope : ScopeOccurrenceId}
-    {reserved : Occurrence} {counter : ActivationRole} (reserves : Reserves before after element scope reserved counter) {o : Occurrence}
+    {reserved : Occurrence} {counter : ActivationRole} {continuation : Continuation} (reserves : Reserves before after element scope reserved counter continuation) {o : Occurrence}
     (member : o ∈ before.occurrences) : o ∈ after.occurrences := by
   rw [occurrences_eq, occurrenceList_eq] at member
   rw [occurrences_eq, reserves.occurrenceMap, occurrenceList_eq]
@@ -108,7 +110,7 @@ theorem Reserves.mem_of {before after : State} {element : ElementId} {scope : Sc
 
 /-- Under a key no occurrence carries, a reservation is inserted. -/
 theorem Reserves.inserted {before after : State} {element : ElementId} {scope : ScopeOccurrenceId}
-    {reserved : Occurrence} {counter : ActivationRole} (reserves : Reserves before after element scope reserved counter)
+    {reserved : Occurrence} {counter : ActivationRole} {continuation : Continuation} (reserves : Reserves before after element scope reserved counter continuation)
     (keyed : OccurrencesKeyed before.occurrenceMap) (fresh : ∀ o ∈ before.occurrences, o.id ≠ reserved.id) :
     after.occurrenceMap = before.occurrenceMap.insert reserved.id reserved := by
   rw [reserves.occurrenceMap]
@@ -119,21 +121,21 @@ theorem Reserves.inserted {before after : State} {element : ElementId} {scope : 
     exact absurd (keyed _ other found) (fresh other (mem_occurrenceList.mpr ⟨_, found⟩))
 
 theorem Reserves.reserved_mem {before after : State} {element : ElementId} {scope : ScopeOccurrenceId}
-    {reserved : Occurrence} {counter : ActivationRole} (reserves : Reserves before after element scope reserved counter)
+    {reserved : Occurrence} {counter : ActivationRole} {continuation : Continuation} (reserves : Reserves before after element scope reserved counter continuation)
     (keyed : OccurrencesKeyed before.occurrenceMap) (fresh : ∀ o ∈ before.occurrences, o.id ≠ reserved.id) :
     reserved ∈ after.occurrences := by
   rw [occurrences_eq, reserves.inserted keyed fresh]; exact mem_occurrenceList_insert_self
 
 /-- A reservation in a state with no occurrence stands. -/
 theorem Reserves.reserved_mem_of_empty {before after : State} {element : ElementId} {scope : ScopeOccurrenceId}
-    {reserved : Occurrence} {counter : ActivationRole} (reserves : Reserves before after element scope reserved counter) (empty : before.occurrenceMap = ∅) :
+    {reserved : Occurrence} {counter : ActivationRole} {continuation : Continuation} (reserves : Reserves before after element scope reserved counter continuation) (empty : before.occurrenceMap = ∅) :
     reserved ∈ after.occurrences :=
   reserves.reserved_mem (by rw [empty]; exact occurrencesKeyed_empty) fun o inside => by
     rw [occurrences_eq, empty, occurrenceList_empty] at inside; cases inside
 
 /-- A reservation under a key no occurrence carries adds it to the occurrences, up to order. -/
 theorem Reserves.occurrences {before after : State} {element : ElementId} {scope : ScopeOccurrenceId}
-    {reserved : Occurrence} {counter : ActivationRole} (reserves : Reserves before after element scope reserved counter)
+    {reserved : Occurrence} {counter : ActivationRole} {continuation : Continuation} (reserves : Reserves before after element scope reserved counter continuation)
     (keyed : OccurrencesKeyed before.occurrenceMap) (fresh : ∀ o ∈ before.occurrences, o.id ≠ reserved.id) :
     after.occurrences.Perm (before.occurrences ++ [reserved]) := by
   rw [occurrences_eq, occurrences_eq, reserves.inserted keyed fresh, occurrenceList_eq, occurrenceList_eq]
@@ -144,7 +146,7 @@ theorem Reserves.occurrences {before after : State} {element : ElementId} {scope
 /-- **Multiplicity of a reservation** (K0.14): a reservation in a scope occurrence that stands adds one occurrence and
 displaces none: its key was never issued (`Reserves.fresh`), and every standing occurrence's was. -/
 theorem Reserves.size {before after : State} {element : ElementId} {scope : ScopeOccurrenceId} {reserved : Occurrence}
-    (formed : WellFormed program before) {counter : ActivationRole} (reserves : Reserves before after element scope reserved counter)
+    (formed : WellFormed program before) {counter : ActivationRole} {continuation : Continuation} (reserves : Reserves before after element scope reserved counter continuation)
     (stands : scope ∈ scopeIds before) : after.occurrenceMap.size = before.occurrenceMap.size + 1 := by
   have fresh := reserves.fresh formed.issuer (reserves.placed ▸ stands)
   have counted := (reserves.occurrences formed.distinct.occurrencesKeyed fun occurrence member same =>
@@ -154,14 +156,15 @@ theorem Reserves.size {before after : State} {element : ElementId} {scope : Scop
 
 /-- The item list stays: the item map does (`itemMap`). -/
 theorem Reserves.items {before after : State} {element : ElementId} {scope : ScopeOccurrenceId} {reserved : Occurrence}
-    {counter : ActivationRole} (frame : Reserves before after element scope reserved counter) : itemList after.openItems = itemList before.openItems :=
+    {counter : ActivationRole} {continuation : Continuation} (frame : Reserves before after element scope reserved counter continuation) : itemList after.openItems = itemList before.openItems :=
   items_congr frame.itemMap.1
 
 /-- A reservation in a scope occurrence that stands keeps a state well-formed, and nothing queued names it: it is
 issued above every identity a queued begin names. -/
 theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope : ScopeOccurrenceId}
-    {reserved : Occurrence} {counter : ActivationRole} (formed : WellFormed program before)
-    (reserves : Reserves before after element scope reserved counter)
+    {reserved : Occurrence} {counter : ActivationRole} {continuation : Continuation} (formed : WellFormed program before)
+    (reserves : Reserves before after element scope reserved counter continuation)
+    (continues : ContinuationIssued before continuation)
     (stands : scope ∈ scopeIds before) (busy : BusyCounted after) (reach : ReachCounted after)
     (refs : KeysApart (key before) after.occurrenceMap → RefsBy (key before) after.refs after.occurrenceMap)
     (roled : ((program.element? element).bind (·.event?)).isSome = true → counter = .element ∨ counter = .job)
@@ -194,7 +197,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
     exact activated.fresh formed.issuer counted
   refine ⟨?_, fun request queued named => ?_⟩
   rotate_left
-  · exact fresh ((formed.claimed.named request (queuedBefore request queued)).2 _ named).1
+  · exact fresh ((formed.claimed.named request (queuedBefore request queued)).2 _ named).1.1
   have distinctAfter : Distinct after := by
     refine ⟨reserves.occurrencesKeyed formed.distinct.occurrencesKeyed, reserves.itemMap.1 ▸ formed.distinct.items,
       reserves.scopeMap ▸ formed.distinct.scopesKeyed, ?_⟩
@@ -209,7 +212,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems⟩
   case queues => exact formed.queues.ofKept reserves.queues reserves.outboxes reserves.transitions
   case covered =>
     have table := reserves.table formed.issuer
@@ -233,7 +236,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
       · rw [reserves.freshKey] at committed; cases committed
       · exact formed.covered.occurrences found held committed
     · rcases members found inside with rfl | held
-      · rw [reserves.continued]; exact .flow
+      · rw [reserves.continued]; exact continues.grow grows occurrenceGrows
       · exact (formed.covered.continuations found held).grow grows occurrenceGrows
     · rcases members found inside with rfl | held
       · exact ⟨_, isFresh ▸ activated.tabled⟩
@@ -331,8 +334,8 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
           occurrenceGrows,
       fun raised origin queued => (queue.cancels raised origin (reserves.signals ▸ queued)).keep grows (fun _ counted => activated.counted formed.issuer counted)
         fun x _ stands => ⟨by simpa only [scopeIds, reserves.scopes] using stands, reserves.instances x⟩,
-      fun id fired queued => (queue.fires id fired (reserves.signals ▸ queued)).keep (reserves.table formed.issuer)
-        fun _ member _ => .inl (items_same member reserves.itemMap.1)⟩
+      fun id fired queued => (queue.fires id fired (reserves.signals ▸ queued)).imp_left fun sound =>
+        sound.keep (reserves.table formed.issuer) fun _ member _ => .inl (items_same member reserves.itemMap.1)⟩
     · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (reserves.signals ▸ queued)
       refine ⟨occurrenceGrows _ hostBelow, grows.issued scopeBelow, fun found member named => ?_⟩
       rcases members found member with rfl | old
@@ -344,7 +347,11 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
       rcases members found member with rfl | old
       · exact absurd (named ▸ occurrenceBelow) fresh
       · exact facts found old named
-    · exact occurrenceGrows _ (queue.completes id leave writes rule (reserves.signals ▸ queued))
+    · obtain ⟨named, unstaged⟩ := queue.completes id leave writes rule (reserves.signals ▸ queued)
+      refine ⟨occurrenceGrows _ named, fun found member same => ?_⟩
+      rcases members found member with rfl | old
+      · exact absurd (same ▸ named) fresh
+      · exact unstaged found old same
   case counted => exact fun fact started => activated.counted formed.issuer (formed.counted fact (startsAfter ▸ started))
   case occurrencesCounted =>
     exact fun occurrence member => by
@@ -375,8 +382,12 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
       named := fun request queued => by
         obtain ⟨nodup, beginnable⟩ := formed.claimed.named request (queuedBefore request queued)
         refine ⟨nodup, fun id named => ?_⟩
-        obtain ⟨below, facts⟩ := beginnable id named
-        refine ⟨occurrenceGrows _ below, fun occurrence member same => ?_⟩
+        obtain ⟨⟨below, facts⟩, fits⟩ := beginnable id named
+        refine ⟨⟨occurrenceGrows _ below, fun occurrence member same => ?_⟩, fun occurrence member same staged => ?_⟩
+        rotate_left
+        · rcases members occurrence member with rfl | old
+          · exact absurd (same ▸ below) fresh
+          · exact fits occurrence old same staged
         rcases members occurrence member with rfl | old
         · exact absurd (same ▸ below) fresh
         · obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence old same
@@ -392,7 +403,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
       innerPlaced := fun request queued id named found member same => by
         rcases members found member with rfl | old
         · exact absurd (same ▸ ((formed.claimed.named request (queuedBefore request queued)).2 id
-            (List.mem_append_right _ named : id ∈ names request)).1) fresh
+            (List.mem_append_right _ named : id ∈ names request)).1.1) fresh
         · exact formed.claimed.innerPlaced request (queuedBefore request queued) id named found old same }
   case settled =>
     exact formed.settled.transport (.same reserves.slots) occurrenceGrows grows
@@ -413,6 +424,12 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
     rcases members found inside with rfl | old
     · exact absurd (named ▸ formed.waited item (reserves.items ▸ member)) fresh
     · exact old
+  case stagedItems =>
+    intro found inside holds item member named
+    rcases members found inside with rfl | old
+    · exact absurd (named ▸ formed.waited item (reserves.items ▸ member)) fresh
+    · obtain ⟨site, single⟩ := formed.stagedItems found old holds item (reserves.items ▸ member) named
+      exact ⟨site, fun other present same => single other (reserves.items ▸ present) same⟩
   case worked =>
     exact formed.worked.transport (fun _ member => reserves.items ▸ member) formed.waited fun found inside _ => by
       rcases members found inside with rfl | old
@@ -591,7 +608,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems⟩
   case queues => exact formed.queues.ofKept starts_.queues starts_.outboxes starts_.transitions
   case covered =>
     have standing : standingKeys after = standingKeys before := by rw [standingKeys, standingKeys, starts_.scopes]
@@ -734,13 +751,18 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
     have queue := formed.queue
     refine ⟨fun host element scope queued => ?_, fun scope queued => ?_, fun found gateway scope queued => ?_,
       fun status failure queued => queue.ends status failure (starts_.signals ▸ queued),
-      fun id leave writes rule queued => issued _ (queue.completes id leave writes rule (starts_.signals ▸ queued)), fun scope activity trigger leave resume queued =>
+      fun id leave writes rule queued =>
+        let ⟨named, unstaged⟩ := queue.completes id leave writes rule (starts_.signals ▸ queued)
+        ⟨issued _ named, fun found inside same holds => by
+          rcases members found inside with rfl | ⟨old, _⟩
+          · simp [StagedInstance] at holds
+          · exact unstaged found old same holds⟩, fun scope activity trigger leave resume queued =>
         (queue.compensates scope activity trigger leave resume (starts_.signals ▸ queued)).keep grows (fun _ counted => counted.congr starts_.activations (fun _ _ held => starts_.issued ▸ held))
           issued,
       fun raised origin queued => (queue.cancels raised origin (starts_.signals ▸ queued)).keep grows (fun _ counted => counted.congr starts_.activations (fun _ _ held => starts_.issued ▸ held))
         fun x _ stands => ⟨by simpa only [scopeIds, starts_.scopes] using stands, starts_.instances x⟩,
-      fun id fired queued => (queue.fires id fired (starts_.signals ▸ queued)).keep (fun _ _ held => starts_.issued ▸ held)
-        fun _ member _ => .inl (items_same member starts_.itemMap.1)⟩
+      fun id fired queued => (queue.fires id fired (starts_.signals ▸ queued)).imp_left fun sound =>
+        sound.keep (fun _ _ held => starts_.issued ▸ held) fun _ member _ => .inl (items_same member starts_.itemMap.1)⟩
     · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (starts_.signals ▸ queued)
       refine ⟨issued _ hostBelow, grows.issued scopeBelow, fun found inside named => ?_⟩
       rcases members found inside with rfl | ⟨old, _⟩
@@ -783,8 +805,12 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
       named := fun request queued => by
         obtain ⟨nodup, beginnable⟩ := formed.claimed.named request (queuedBefore request queued)
         refine ⟨nodup, fun id named => ?_⟩
-        obtain ⟨below, facts⟩ := beginnable id named
-        refine ⟨issued _ below, fun found inside same => ?_⟩
+        obtain ⟨⟨below, facts⟩, fits⟩ := beginnable id named
+        refine ⟨⟨issued _ below, fun found inside same => ?_⟩, fun found inside same staged => ?_⟩
+        rotate_left
+        · rcases members found inside with rfl | ⟨old, _⟩
+          · exact absurd (same ▸ named) (unnamed request (queuedBefore request queued))
+          · exact fits found old same staged
         rcases members found inside with rfl | ⟨old, _⟩
         · exact absurd (same ▸ named) (unnamed request (queuedBefore request queued))
         · obtain ⟨oldUnbegun, free, instance_, unjob⟩ := facts found old same
@@ -808,6 +834,11 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
         · simp only [Bool.true_eq_false] at unbegun
         · exact .inl old)
       queuedBefore (fun _ member => starts_.signals ▸ member) (fun _ member => .inl (starts_.scopes ▸ member))
+  case stagedItems =>
+    refine formed.stagedItems.transport (fun found present holds => ?_) fun _ member => starts_.items ▸ member
+    rcases members found present with rfl | ⟨old, _⟩
+    · simp [StagedInstance] at holds
+    · exact old
   case sited =>
     refine formed.sited.transport (fun _ member => starts_.items ▸ member) fun item inside found present named => ?_
     rcases members found present with rfl | ⟨old, _⟩

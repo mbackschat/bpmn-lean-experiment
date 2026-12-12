@@ -33,8 +33,8 @@ theorem Keyed.same {s t : State} (same : t.occurrences = s.occurrences) (held : 
 
 /-- A reservation is keyed in the scope occurrence it is made in. -/
 theorem keyed_reserve {s : State} (held : Keyed s) (element : ElementId) (scope : ScopeOccurrenceId)
-    (role : ActivationRole := .element) : Keyed (s.reserve element scope role).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope role
+    (role : ActivationRole := .element) (continuation : Continuation := .flow) : Keyed (s.reserve element scope role continuation).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role continuation
   intro occurrence member
   rcases reserves.mem_occurrences member with old | made
   · exact held occurrence old
@@ -78,13 +78,13 @@ theorem keyed_stores : StoresAlongside program Keyed :=
 
 theorem keyed_alongside : Alongside program Keyed :=
   { keyed_frame program with
-    instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held
-    defer := fun _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held
+    instanceBegin := fun _ _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held
+    defer := fun _ _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held
     leaveInstance := fun le s _ scope _ _ _ _ held => held.sublist (Laws.State.leaveScope_occurrences s scope)
     runs := fun _ _ _ _ _ held => held }
 
 theorem keyed_occurs : OccursAlongside program Keyed where
-  reserve _ element scope role _ _ _ _ held := keyed_reserve held element scope role
+  reserve _ element scope role continuation _ _ _ _ held := keyed_reserve held element scope role continuation
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held

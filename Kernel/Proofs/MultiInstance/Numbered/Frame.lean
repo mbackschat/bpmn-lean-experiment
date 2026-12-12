@@ -182,11 +182,20 @@ theorem precedes_append {α : Type} {l : List α} {last first second : α}
       at reversed
     exact .inr (List.cons.inj reversed).1
 
-/-- Queuing the begin of a request that begins no instance keeps `Numbered` when a reservation it names lies in a
-scope occurrence some occurrence owns, which no active instance's is (`InstancesUnowned`). -/
+/-- Whether queuing `request` keeps `Numbered` without numbering it: it begins no instance and any reservation it names
+lies in a scope occurrence some occurrence owns, which no active instance's is (`InstancesUnowned`), or it releases an
+instance staged behind its job (R-01), which the numbering counted when the slot was opened, so no field about fresh
+instance begins reads it. -/
+inductive Unnumbered (s : State) (request : BeginRequest) : Prop where
+  | other (continues : ∀ body, request.continuation ≠ .multiInstance body)
+      (owned : ∀ id, request.reserved = some id → ∃ entry ∈ s.scopes, entry.id = request.scope ∧ entry.occurrence.isSome)
+  | release (id : OccurrenceId) (named : request.reserved = some id)
+      (staged : ∀ o ∈ s.occurrences, o.id = id → Laws.State.StagedInstance o ∧ o.scope = request.scope ∧
+        request.continuation = o.continuation)
+
+/-- Queuing a begin that the numbering does not number (`Unnumbered`) keeps `Numbered`. -/
 theorem NumberedBy.signalBegin {below : Issue → Issue → Prop} {program : Program} {s : State} {request : BeginRequest} (owns : SlotsOwned s)
-    (other : ∀ body, request.continuation ≠ .multiInstance body)
-    (owned : ∀ id, request.reserved = some id → ∃ entry ∈ s.scopes, entry.id = request.scope ∧ entry.occurrence.isSome)
+    (unnumbered : Unnumbered s request)
     (held : NumberedBy below program s) : NumberedBy below program (s.signal (.begin request)) := by
   obtain ⟨each, queued⟩ := held
   rw [Laws.State.signal_eq]
@@ -197,22 +206,44 @@ theorem NumberedBy.signalBegin {below : Issue → Issue → Prop} {program : Pro
       · exact .inl (.inl old)
       · exact .inr (Laws.Step.begin_inj (List.mem_singleton.mp new))
     · exact .inl (.inr token)
-  have instanceIn : ∀ next, Laws.State.Queued { s with batchSignals := s.batchSignals ++ [.begin request] } next → ∀ body,
-      next.continuation = .multiInstance body → Laws.State.Queued s next := fun next named body on =>
-    (queuedIn next named).resolve_right fun same => other body (same ▸ on)
+  have fresh : ∀ body, request.continuation = .multiInstance body → request.reserved = none → False :=
+    fun body on unreserved => by
+      cases unnumbered with
+      | other continues _ => exact continues body on
+      | release _ named _ => rw [unreserved] at named; cases named
+  have notFor : ∀ run index, ¬ QueuedFor run index request := fun _ _ for_ => fresh _ for_.1 for_.2.2
+  have instanceIn : ∀ next, Laws.State.Queued { s with batchSignals := s.batchSignals ++ [.begin request] } next →
+      ∀ body, next.continuation = .multiInstance body → next.reserved = none → Laws.State.Queued s next :=
+    fun next named body on unreserved => (queuedIn next named).resolve_right fun same => fresh body (same ▸ on) (same ▸ unreserved)
   refine ⟨each, { queued with
-    targets := fun next inQueue body on stands => queued.targets next (instanceIn next inQueue body on) body on stands
+    targets := fun next inQueue unreserved body on stands =>
+      queued.targets next (instanceIn next inQueue body on unreserved) unreserved body on stands
+    released := fun next inQueue id named body on o inside xid => ?_
     reserved := fun next inQueue run member active id named o inside xid xelement xrole => ?_
     occurs := fun element pending => queued.occurs element ?_
     ordered := fun run member => ?_
     above := fun run member next index queued' scope inQueue for_ slot begun =>
-      queued.above run member next index queued' scope (instanceIn next inQueue _ for_.1) for_ slot begun }⟩
+      queued.above run member next index queued' scope (instanceIn next inQueue _ for_.1 for_.2.2) for_ slot begun }⟩
+  · rcases queuedIn next inQueue with old | rfl
+    · exact queued.released next old id named body on o inside xid
+    · cases unnumbered with
+      | other continues _ => exact (continues body on).elim
+      | release id' named' staged =>
+        rw [named'] at named
+        cases named
+        exact (staged o inside xid).2
   · rcases queuedIn next inQueue with old | rfl
     · exact queued.reserved next old run member active id named o inside xid xelement xrole
-    · obtain ⟨entry, entryIn, entryNamed, some⟩ := owned id named
-      have none := owns.unowned run member next.scope active entry entryIn entryNamed
-      rw [none] at some
-      exact Bool.false_ne_true some
+    · cases unnumbered with
+      | other _ owned =>
+        obtain ⟨entry, entryIn, entryNamed, some⟩ := owned id named
+        have none := owns.unowned run member next.scope active entry entryIn entryNamed
+        rw [none] at some
+        exact (Bool.false_ne_true some).elim
+      | release id' named' staged =>
+        rw [named'] at named
+        cases named
+        exact fun _ => ⟨(staged o inside xid).1, (staged o inside xid).2.2⟩
   · rcases pending with occur | compensate | resumed
     · obtain ⟨scope, rest⟩ := occur
       obtain ⟨leave, writes, rule, member⟩ := rest
@@ -230,16 +261,16 @@ theorem NumberedBy.signalBegin {below : Issue → Issue → Prop} {program : Pro
       signals := fun first second first' second' precedes one two => by
         rcases precedes_append precedes with old | new
         · exact ordered.signals first second first' second' old one two
-        · exact absurd (Laws.Step.begin_inj new ▸ two.1) (other _)
+        · exact absurd (Laws.Step.begin_inj new ▸ two) (notFor _ _)
       queues := fun first second first' second' signal token one two => by
         rcases List.mem_append.mp signal with old | new
         · exact ordered.queues first second first' second' old token one two
-        · exact absurd (Laws.Step.begin_inj (List.mem_singleton.mp new) ▸ one.1) (other _)
+        · exact absurd (Laws.Step.begin_inj (List.mem_singleton.mp new) ▸ one) (notFor _ _)
       apart := fun first second first' second' batch one => by
         rcases batch with signal | token
         · rcases List.mem_append.mp signal with old | new
           · exact ordered.apart first second first' second' (.inl old) one
-          · exact absurd (Laws.Step.begin_inj (List.mem_singleton.mp new) ▸ one.1) (other _)
+          · exact absurd (Laws.Step.begin_inj (List.mem_singleton.mp new) ▸ one) (notFor _ _)
         · exact ordered.apart first second first' second' (.inr token) one }
 
 /-- Storing compensation runs keeps `Numbered` when each reservation they resume is pending already or of an element
@@ -306,6 +337,7 @@ theorem NumberedBy.queueBatch {below : Issue → Issue → Prop} {program : Prog
   let keyOf (index : Nat) : UnitKey := (grouped index).getD (unit.signalUnit index)
   refine ⟨each, { queued with
     targets := fun request inQueue => queued.targets request (queuedIn request inQueue)
+    released := fun request inQueue => queued.released request (queuedIn request inQueue)
     reserved := fun request inQueue => queued.reserved request (queuedIn request inQueue)
     occurs := fun element pending => queued.occurs element (pending_of_sublist (fun _ inside => signalsIn inside)
       (fun _ member => member) pending)

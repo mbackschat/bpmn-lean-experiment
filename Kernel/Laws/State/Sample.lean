@@ -133,6 +133,9 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
       rcases member with rfl | rfl <;> rfl
     exact ⟨same ▸ sited item member, fun job found => (by rw [same, unjobbed] at found; cases found),
       fun _ => by rw [waits, role_wait], by rw [waits]; exact ⟨same ▸ unjobbed, fun subscribed => fits item member (same ▸ subscribed)⟩⟩
+  stagedItems := fun occurrence member holds => by
+    simp only [sample, occurrences_eq, mem_sampleOccurrences] at member
+    rcases member with rfl | rfl | rfl <;> exact (not_stagedInstance_flow (by rfl) holds).elim
   issuer := ⟨fun _ _ held => by simp [sample] at held, fun _ _ held => by simp [sample] at held,
     fun _ _ _ held => by simp [sample] at held⟩
   holders := fun _ _ => by simp [sample]

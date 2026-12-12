@@ -216,7 +216,7 @@ theorem unnamed_of_unissued {s : State} (formed : WellFormed program s) {id : Oc
   intro request queued named
   apply unissued
   have member : id ∈ names request := by simp [names, named]
-  exact ((formed.claimed.named request queued).2 id member).1
+  exact ((formed.claimed.named request queued).2 id member).1.1
 
 /-! ## Occurrences put -/
 

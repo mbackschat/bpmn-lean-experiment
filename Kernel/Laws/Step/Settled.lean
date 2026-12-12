@@ -146,7 +146,7 @@ token, reports every idle scope occurrence and refuses every join slot outside i
 hooks takes as a premise where it reads the closure through `Step.settle`. -/
 abbrev SettlesFrom (hooks : Hooks) (inv : Program → State → Prop) : Prop :=
   ∀ (ctx : Ctx) (unit : UnitKey) (cause : Cause) (transition : State → Outcome) (start moved : State) (fuel work : Nat),
-    RunsTransition hooks ctx transition → inv ctx.program start → Between start →
+    RunsTransition hooks ctx transition → inv ctx.program start → Between start → Laws.State.InputStart start →
     start.queuedTokens = ∅ ∧ start.transitions = ∅ ∧ Laws.State.IdleTracked start → Seeded hooks ctx start →
     microStep hooks ctx unit cause none State.root transition start = .ok moved →
     settleFrom hooks ctx fuel work unit start moved = settle hooks ctx fuel work (RunLog.record {} unit) moved
@@ -154,15 +154,16 @@ abbrev SettlesFrom (hooks : Hooks) (inv : Program → State → Prop) : Prop :=
 theorem settlesFrom_of (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
     (based : ∀ program s, inv program s → base program s) : SettlesFrom hooks inv :=
-  fun _ _ _ _ _ _ _ _ runs holds between unqueued seeded stepped =>
+  fun _ _ _ _ _ _ _ _ runs holds between first unqueued seeded stepped =>
     settleFrom_settle contract phases facts pipeline framing based holds between unqueued seeded
-      (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept transitioned) stepped
+      (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept first transitioned) stepped
 
-/-- What a committed state keeps for the next closure's offer queue: no running batch, and, while the instance runs,
+/-- What a committed state keeps for the next closure's offer queue: no running batch of signals or tokens, and, while
+the instance runs,
 every join slot outside its offer seed refused under every context of `program` (`State.offerSeed`), as its closure's
 last read refused it and the commit moved nothing that read reads at a scope occurrence outside the seed. -/
 @[expose] def Rested (hooks : Hooks) (program : Program) (s : State) : Prop :=
-  s.batchSignals = [] ∧ (s.status = .running → ∀ ctx : Ctx, ctx.program = program → ∀ slot ∈ joinSlots s,
+  s.batchSignals = [] ∧ s.batchTokens = [] ∧ (s.status = .running → ∀ ctx : Ctx, ctx.program = program → ∀ slot ∈ joinSlots s,
     slot.scope ∉ s.offerSeed → slotTry hooks (settleCtx ctx {} s) s slot = .ok none)
 
 /-- A state an input may start from: well-formed under the program it runs, committed and rested, which every committed
@@ -232,7 +233,16 @@ theorem rested_seeded {hooks : Hooks} (stable : OfferStable hooks) {program : Pr
       fun _ _ => by rw [slots],
       fun _ _ _ _ _ _ => by rw [Laws.Hooks.positionLe_eq, Laws.Hooks.positionLe_eq]⟩ rested.1 (batch.trans rested.1) keys
     (fun _ o _ _ found => ⟨o, by simp only [Laws.State.occurrence?_def] at found ⊢; rw [records]; exact found, rfl, rfl⟩)
-    ⟨by rw [reach], by rw [slots]⟩ (rested.2 running ctx same slot ((joins slot).mp inside) unseeded)
+    ⟨by rw [reach], by rw [slots]⟩ (rested.2.2 running ctx same slot ((joins slot).mp inside) unseeded)
+
+/-- A running input starts its first work from the reset state (`Laws.State.InputStart`): a committed state queues
+nothing, a rested one batches nothing, and the reset clears the transitions and the draft. -/
+theorem reset_inputStart {program : Program} {before start : State} {at? : Option Nat} (committed : Laws.State.Committed before)
+    (rested : Rested hooks program before)
+    (clocked : advanceClock at? { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } = .ok start) :
+    Laws.State.InputStart start := by
+  rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;>
+    exact ⟨rested.1, by simp [committed.unsignalled], by simp [committed.unqueued], by simp, rfl, committed.issued⟩
 
 /-- `Step.step` on a running instance settles in a state that keeps `inv` of the program it runs, whose journal and
 intents ordered by the run log (`Step.orderJournal`) are the committed state's, for hooks that keep their contract,
@@ -258,12 +268,13 @@ theorem running_settles (contract : HookContract hooks inv) (phases : ClosurePha
       exact holds
     have started := advanceClock_keeps phases.toBodyPhases entered clocked
     have between := advanceClock_between (reset_between committed) clocked
+    have first := reset_inputStart committed rested clocked
     have seeded := rested_seeded (before := before) framing.offers (inputCtx_program (hooks := hooks) (before := some before) (input := input))
       (tagged_of_covers (framing.formed _ _ (based _ _ holds)).parkedIndexed) committed.keyed running rested clocked
     rw [settleFrom_settle contract phases facts pipeline framing based started between (reset_unqueued committed clocked)
-      seeded (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept transitioned) stepped]
+      seeded (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept first transitioned) stepped]
       at settling
-    have done := input_carries contract phases facts pipeline framing based runs started between stepped settling
+    have done := input_carries contract phases facts pipeline framing based runs started between first stepped settling
     rw [inputCtx_program] at done made
     exact ⟨start, settled, done, made⟩
 

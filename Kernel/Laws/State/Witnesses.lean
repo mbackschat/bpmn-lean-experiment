@@ -107,7 +107,7 @@ theorem unissued_arming (kind : OpenKind) : ¬ WellFormed program { sample kind 
 /-- So does a completion of an identity never issued: a reservation made later would be completed. -/
 theorem unissued_completion (kind : OpenKind) :
     ¬ WellFormed program { sample kind with batchSignals := [.complete ghostKey .outgoing [] .outward] } := fun formed => by
-  have := (formed.queue.completes ghostKey .outgoing [] .outward (by simp)).2.2.1 _ rfl (by simp [sample] <;> simp [rootScope])
+  have := (formed.queue.completes ghostKey .outgoing [] .outward (by simp)).1.2.2.1 _ rfl (by simp [sample] <;> simp [rootScope])
   simp [occurrenceCount, sample, sampleCounters, Std.ExtTreeMap.getD_insert] at this
 
 /-- An arming of the Sub-Process occurrence `subKey`'s boundaries in its own scope occurrence `Sub#0` breaks `QueueSound`: its host
@@ -174,7 +174,7 @@ theorem rebegin_rejected (kind : OpenKind) :
   fun claimed => by
     obtain ⟨_, beginnable⟩ := claimed.named { element := ⟨"Outer"⟩, scope := processRoot, reserved := some outerKey }
       (.inl (by simp))
-    have := (beginnable outerKey (by simp [names, Option.toList])).2 outerTask (by simp [sample]) rfl
+    have := (beginnable outerKey (by simp [names, Option.toList])).1.2 outerTask (by simp [sample]) rfl
     simp [outerTask] at this
 
 /-- Two queued begins naming the reservation `timerKey` break `ReservationsClaimed`. -/

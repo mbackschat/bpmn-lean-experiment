@@ -27,6 +27,22 @@ open Kernel
 def Claimable (s : State) (scope : ScopeOccurrenceId) (inner : Option OccurrenceId) : Prop :=
   ∀ id ∈ inner.toList, Beginnable s scope id ∧ Unclaimed s id
 
+/-- Any begin may name a reservation that is no staged instance. -/
+theorem Beginnable.fits {s : State} {scope : ScopeOccurrenceId} {id : OccurrenceId} (beginnable : Beginnable s scope id)
+    (request : BeginRequest) : NamedFits s request id :=
+  fun occurrence member same staged => absurd staged (beginnable.2 occurrence member same)
+
+/-- A continuation issued under an empty issue table holds no fresh issue. -/
+theorem continuation_committed {s : State} (empty : s.issued = ∅) :
+    ∀ {continuation : Continuation}, ContinuationIssued s continuation → ContinuationSettled continuation :=
+  fun issued => ⟨fun body same => by
+    obtain ⟨scope, ordinal⟩ := issued.body body same
+    refine ⟨?_, scope_committed empty scope⟩
+    cases ho : body.ordinal with
+    | committed n => exact isFresh_committed n
+    | fresh unit index => have tabled := ordinal.2.2 unit index ho; rw [empty] at tabled; simp at tabled,
+    fun run same => scope_committed empty (issued.run run same)⟩
+
 /-- The first of a pair in a list with one entry appended stood before it. -/
 theorem head_of_append {α : Type} {a b c : α} {l : List α} (pair : [a, b].Sublist (l ++ [c])) : a ∈ l := by
   obtain ⟨first, second, split, rest⟩ := List.sublist_append_iff.mp pair
@@ -76,7 +92,8 @@ claims, its Event Sub-Process start reservation placed there, keeps the claims s
 completion, `Kernel.Proofs.Step` tells. -/
 theorem signal_claimed_named {s : State} {request : BeginRequest} (formed : WellFormed program s)
     (stands : request.scope ∈ scopeIds s) (nodup : (names request).Nodup)
-    (admitted : ∀ id ∈ names request, Beginnable s request.scope id ∧ Unclaimed s id) (placed : InnerPlaced s request)
+    (admitted : ∀ id ∈ names request, Startable s request.scope id ∧ Unclaimed s id) (placed : InnerPlaced s request)
+    (fits : ∀ id ∈ names request, NamedFits s request id)
     (notComplete : ∀ id leave writes rule, Signal.begin request ≠ .complete id leave writes rule) :
     ReservationsClaimed (s.signal (.begin request)) := by
   rw [signal_eq]
@@ -97,9 +114,11 @@ theorem signal_claimed_named {s : State} {request : BeginRequest} (formed : Well
     fun other queuedOther id inside => ?_⟩
   · rcases queued other queuedOther with old | rfl
     · exact (formed.claimed.named other old).imp id fun beginnable id inside =>
-        (beginnable id inside).congr (.refl _) rfl (Laws.State.items_congr rfl) rfl fun _ => by apply instanceOf_congr <;> rfl
+        ⟨(beginnable id inside).1.congr (.refl _) rfl (Laws.State.items_congr rfl) rfl fun _ => by apply instanceOf_congr <;> rfl,
+          (beginnable id inside).2⟩
     · exact ⟨nodup, fun id inside =>
-        (admitted id inside).1.congr (.refl _) rfl (Laws.State.items_congr rfl) rfl fun _ => by apply instanceOf_congr <;> rfl⟩
+        ⟨(admitted id inside).1.congr (.refl _) rfl (Laws.State.items_congr rfl) rfl fun _ => by apply instanceOf_congr <;> rfl,
+          fits id inside⟩⟩
   · by_cases same : second = request
     · subst same
       exact apart first (.inl (head_of_append (allSignals_append s _ ▸ pair))) id inside
@@ -169,14 +188,15 @@ theorem signal_settled_named {s : State} {request : BeginRequest} (formed : Well
 /-- Queuing such a begin keeps a state well-formed. -/
 theorem signal_named_wellFormed {s : State} {request : BeginRequest} (formed : WellFormed program s)
     (stands : request.scope ∈ scopeIds s) (nodup : (names request).Nodup)
-    (admitted : ∀ id ∈ names request, Beginnable s request.scope id ∧ Unclaimed s id) (placed : InnerPlaced s request)
+    (admitted : ∀ id ∈ names request, Startable s request.scope id ∧ Unclaimed s id) (placed : InnerPlaced s request)
+    (fits : ∀ id ∈ names request, NamedFits s request id)
     (continued : BeginCovered s request) (queue : QueueSound (s.signal (.begin request)))
     (notComplete : ∀ id leave writes rule, Signal.begin request ≠ .complete id leave writes rule)
     (notCompensate : ∀ scope activity trigger leave resume,
       Signal.begin request ≠ .compensate scope activity trigger leave resume)
     (notRaise : ∀ raised origin, Signal.begin request ≠ .raise raised origin) :
     WellFormed program (s.signal (.begin request)) :=
-  signal_wellFormed formed queue (signal_claimed_named formed stands nodup admitted placed notComplete)
+  signal_wellFormed formed queue (signal_claimed_named formed stands nodup admitted placed fits notComplete)
     (signal_settled_named formed (fun id named => (admitted id named).2) notCompensate notRaise)
     (fun id leave writes rule same => absurd same (notComplete id leave writes rule))
     (fun raised origin same => absurd same (notRaise raised origin)) fun _ same => by cases same; exact continued
@@ -266,14 +286,15 @@ theorem clearInside_inner {s : State} (formed : WellFormed program s) {occurrenc
       · have := formed.attachedReserved item inside (by simp [hangs]) occurrence member own.symm
         simp [begun] at this
       · obtain ⟨waited, waitedIn, waitedId, _⟩ := formed.owned.itemOccurrences item inside
-        obtain ⟨_, facts⟩ := (ready _ innerId).1
+        obtain ⟨⟨_, facts⟩, _⟩ := (ready _ innerId).1
         exact ((facts waited waitedIn waitedId).2.1 item inside).1 rfl
   have formedAfter := cleared.wellFormed formed present kept attached busy holders retainedIn tokensIn owners attachedIndex elementsIndex
     resumes reach called refs triggers
   refine ⟨formedAfter, (cleared.occurrences occurrence).mpr ⟨member, .inr (List.mem_cons_self ..)⟩,
     fun id innerId => ?_⟩
-  obtain ⟨⟨below, facts⟩, ⟨unnamed, uncompleted, unslotted⟩, _⟩ := ready id innerId
-  refine ⟨⟨cleared.occurrenceGrows _ below, fun found inside same => ?_⟩, fun request queued => ?_,
+  obtain ⟨⟨⟨below, facts⟩, unstaged⟩, ⟨unnamed, uncompleted, unslotted⟩, _⟩ := ready id innerId
+  refine ⟨⟨⟨cleared.occurrenceGrows _ below, fun found inside same => ?_⟩,
+    fun found inside same => unstaged found ((cleared.occurrences found).mp inside).1 same⟩, fun request queued => ?_,
     fun leave writes rule completed => ?_, fun completes => unslotted ?_⟩
   · obtain ⟨unbegun, free, instance_, unjob⟩ := facts found ((cleared.occurrences found).mp inside).1 same
     refine ⟨unbegun, fun item held => free item ((cleared.items item).mp held).1, fun stands => ?_, unjob⟩
@@ -335,8 +356,8 @@ theorem enterScope_inner {s : State} (formed : WellFormed program s) (element : 
     exact List.mem_map.mpr ⟨found, grown found inside, named⟩
   have child := instanceOf_child formedAfter entryMember (by rw [← entryIs]) (by rw [← entryIs, ← keyIs]; exact Kernel.Laws.State.ScopeOccurrenceId.parent?_child _ _ _) presentAfter
   refine ⟨formedAfter, occurrences, List.mem_map.mpr ⟨_, entryMember, entryId⟩, fun id innerId => ?_⟩
-  obtain ⟨⟨below, facts⟩, unnamed, uncompleted, unslotted⟩ := claimable id innerId
-  refine ⟨⟨issued _ below, fun found inside same => ?_⟩, ?_⟩
+  obtain ⟨⟨⟨below, facts⟩, unstaged⟩, unnamed, uncompleted, unslotted⟩ := claimable id innerId
+  refine ⟨⟨⟨issued _ below, fun found inside same => ?_⟩, fun found inside same => unstaged found (occurrences ▸ inside) same⟩, ?_⟩
   · obtain ⟨unbegun, free, instance_, unjob⟩ := facts found (occurrences ▸ inside) same
     refine ⟨unbegun, items ▸ free, fun _ => ?_, unjob⟩
     rw [← entryId, child, kept _ present, kept _ (formed.owned.occurrenceScopes found (occurrences ▸ inside))]

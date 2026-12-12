@@ -33,6 +33,18 @@ theorem Within.up {s : State} {inner outer : ScopeOccurrenceId} (within : Within
   | refl => exact .inl rfl
   | parent child parent _ member link above => exact .inr ⟨child, member, rfl, parent, link, above⟩
 
+/-- A reservation on the counter `role` that `OccursAlongside.reserve` admits: a subscription's on its element's own
+(`Reservable`), a job's anchor on its element's job counter (`Laws.IL.JobAnchorable`), each continuing by its flows; or a
+Multi-Instance instance staged behind its `asyncBefore` job on its looping element's own counter, continuing into an
+issued body, in a scope occurrence whose slot has not opened yet (R-01, `State.openInstanceJob`). -/
+abbrev ReservationAdmitted (program : Program) (s : State) (element : ElementId) (scope : ScopeOccurrenceId)
+    (role : ActivationRole) (continuation : Continuation) : Prop :=
+  role = .element ∧ continuation = .flow ∧ Reservable program element ∨
+  role = .job ∧ continuation = .flow ∧ Laws.IL.JobAnchorable program element ∨
+  role = .element ∧ (∃ body, continuation = .multiInstance body ∧ Laws.State.OccurrenceIssued s body) ∧
+    program.stagesInstances element = true ∧
+    ∀ run ∈ s.slots.multiInstances, Iteration.active scope ∉ run.instances
+
 /-- What the features' records supply, for a property `rel` carried beside `WellFormed` under `program`, where they
 make or queue a reservation or a trigger, or read the program: a subscription reserves a `Reservable` element; a queued
 `Signal.occur` or compensation resume names a boundary or one pending in a state that kept `rel`; a caught Cancel's
@@ -43,11 +55,13 @@ kept `WellFormed` and `rel` (`Laws.State.BegunFrom`, `Laws.State.RaisesFrom`); a
 Activity the program declares, that owns no called root yet (`Laws.Work.WorkOps.enterCalled`). -/
 structure OccursAlongside (program : Program) (rel : State → Prop) : Prop where
   /-- A reservation on the counter `role`: a subscription's on its element's own (`Reservable`), a job's anchor on its
-  element's job counter (`Laws.IL.JobAnchorable`). -/
-  reserve : ∀ s element scope role, WellFormed program s → Laws.Step.ScopeStands s scope →
-    (role = .element ∧ Reservable program element ∨ role = .job ∧ Laws.IL.JobAnchorable program element) →
+  element's job counter (`Laws.IL.JobAnchorable`), each continuing by its flows; or a Multi-Instance instance staged behind
+  its `asyncBefore` job on its looping element's own counter, continuing into its body, in a scope occurrence whose slot
+  has not opened yet (R-01, `State.openInstanceJob`). -/
+  reserve : ∀ s element scope role continuation, WellFormed program s → Laws.Step.ScopeStands s scope →
+    ReservationAdmitted program s element scope role continuation →
     Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope → rel s →
-    rel (s.reserve element scope role).1
+    rel (s.reserve element scope role continuation).1
   occur : ∀ s element scope leave writes rule, WellFormed program s →
     (BoundaryOf program element ∨ PendingIn rel element) →
     Laws.Flow.OccurAnchored (fun t => WellFormed program t ∧ rel t) program s element scope leave → rel s →
@@ -197,19 +211,73 @@ theorem removeOccurrence_leavesOwned {s t : State} {id : OccurrenceId} (distinct
   obtain rfl := Laws.State.nodup_map_eq distinct (fewer.subset inside) original same
   exact .inl ⟨held, inside, rfl, id, by simpa using owned⟩
 
+/-- A staged instance's release (R-01): the begin of a staged reservation (`Laws.State.StagedInstance`) where it stands, continuing
+as it says, queued as its input's first work, so the closure holds no other start of its element. Its one producer is
+an instance job's run (`Feature.Subscriptions.fireInstance`). -/
+def Released (s : State) (request : BeginRequest) : Prop :=
+  Laws.State.InputStart s ∧ ∃ held ∈ s.occurrences, request.reserved = some held.id ∧ Laws.State.StagedInstance held ∧
+    held.role = .element ∧ request.scope = held.scope ∧ request.element = held.element ∧
+    request.continuation = held.continuation ∧ ∀ item ∈ itemList s.openItems, item.id.occurrence ≠ held.id
+
+/-- A reservation `OccursAlongside.reserve` admits continues into an issued body, if into any. -/
+theorem reserve_continues {program : Program} {s : State} {element : ElementId} {scope : ScopeOccurrenceId}
+    {role : ActivationRole} {continuation : Continuation}
+    (on : ReservationAdmitted program s element scope role continuation) :
+    ∀ body, continuation = .multiInstance body → Laws.State.OccurrenceIssued s body := by
+  intro body same
+  rcases on with ⟨_, flows, _⟩ | ⟨_, flows, _⟩ | ⟨_, ⟨named, into, issued⟩, _⟩
+  · exact absurd (flows ▸ same) (Laws.Step.flow_ne_multiInstance body)
+  · exact absurd (flows ▸ same) (Laws.Step.flow_ne_multiInstance body)
+  · rw [into] at same
+    cases same
+    exact issued
+
 /-- A begin queued by a feature other than Multi-Instance: it begins no instance, and the reservation it names, if any,
 is begun in a scope occurrence that some occurrence owns, such as the one a Scope's entry opens (`Scopes.enter`), never
 an instance's. -/
 def BeginFits (s : State) (request : BeginRequest) : Prop :=
-  (∀ body, request.continuation ≠ .multiInstance body) ∧
-    ∀ id, request.reserved = some id → ∃ entry ∈ s.scopes, entry.id = request.scope ∧ entry.occurrence.isSome
+  ((∀ body, request.continuation ≠ .multiInstance body) ∧
+    ∀ id, request.reserved = some id → ∃ entry ∈ s.scopes, entry.id = request.scope ∧ entry.occurrence.isSome) ∨
+    Released s request
+
+/-- The begin a staged instance's job queues once it closes its item (`Laws.Subscriptions.SubscriptionsOps.jobRelease`)
+fits as a release, and the reservation it names lies in its scope occurrence. -/
+theorem BeginFits.released {program : Program} {s : State} (formed : WellFormed program s) {item : OpenItem}
+    (member : item ∈ itemList s.openItems) (site : item.site = .staged) {held : Occurrence}
+    (present : held ∈ s.occurrences) (named : held.id = item.id.occurrence) (first : Laws.State.InputStart s) :
+    BeginFits (s.closeItem item.id)
+        { element := item.element, scope := item.scope, continuation := held.continuation, reserved := some held.id } ∧
+      ∀ o ∈ (s.closeItem item.id).occurrences, some held.id = some o.id → o.scope = item.scope := by
+  have fits := (formed.sited item member).2.2.2
+  rw [site] at fits
+  obtain ⟨job, kind, phase⟩ := fits
+  obtain ⟨unbegun, -, -, ⟨-, staged⟩⟩ := (formed.sited item member).2.1 job (by rw [kind, Laws.State.job_view]) held present
+    named
+  obtain ⟨role, body, continues⟩ := staged phase
+  have stagedHeld : Laws.State.StagedInstance held := ⟨unbegun, body, continues⟩
+  obtain ⟨waited, waitedIn, facts⟩ := formed.owned.itemOccurrences item member
+  have atHeld : ∀ found ∈ s.occurrences, found.id = held.id → found = held := fun found inside same =>
+    Laws.State.nodup_map_eq formed.distinct.occurrences inside present same
+  have same := atHeld waited waitedIn (facts.1.trans named.symm)
+  subst same
+  have occurrences : (s.closeItem item.id).occurrences = s.occurrences := by rw [Laws.State.closeItem_eq]
+  refine ⟨.inr ⟨?_, waited, occurrences ▸ present, rfl, stagedHeld, role, facts.2.2.symm, facts.2.1.symm, rfl,
+    fun other inside hung => ?_⟩, fun o inside id => ?_⟩
+  · unfold Laws.State.InputStart at first ⊢
+    rw [Laws.State.closeItem_eq]
+    exact first
+  · rw [Laws.State.closeItem_eq] at inside
+    obtain ⟨old, differ⟩ := (Laws.State.mem_itemList_erase formed.distinct.items).mp inside
+    exact differ ((formed.stagedItems waited present stagedHeld item member named.symm).2 other old hung ▸ rfl)
+  · rw [atHeld o (occurrences ▸ inside) (Option.some.inj id).symm]
+    exact facts.2.2
 
 /-- A begin that continues by its flows fits when the reservation it names, if any, is begun in an owned scope
 occurrence. -/
 theorem BeginFits.flows {s : State} {request : BeginRequest} (flows : request.continuation = .flow)
     (owned : ∀ id, request.reserved = some id → ∃ entry ∈ s.scopes, entry.id = request.scope ∧ entry.occurrence.isSome) :
     BeginFits s request :=
-  ⟨fun body same => Laws.Step.flow_ne_multiInstance body (flows ▸ same), owned⟩
+  .inl ⟨fun body same => Laws.Step.flow_ne_multiInstance body (flows ▸ same), owned⟩
 
 /-- A fresh begin that continues by its flows fits. -/
 theorem BeginFits.fresh {s : State} {request : BeginRequest} (flows : request.continuation = .flow)
@@ -219,7 +287,7 @@ theorem BeginFits.fresh {s : State} {request : BeginRequest} (flows : request.co
 /-- A compensation handler's fresh begin fits. -/
 theorem BeginFits.handler {s : State} {request : BeginRequest} {run : ScopeOccurrenceId}
     (handles : request.continuation = .compensation run) (fresh : request.reserved = none) : BeginFits s request :=
-  ⟨fun body same => Laws.Step.compensation_ne_multiInstance run body (handles ▸ same),
+  .inl ⟨fun body same => Laws.Step.compensation_ne_multiInstance run body (handles ▸ same),
     fun _ named => by rw [fresh] at named; cases named⟩
 
 /-- Where a completion of the occurrence `id` by `leave` queued in `s` comes from: flows offered where the occurrence
@@ -322,9 +390,11 @@ read no queued begin and no runs. -/
 structure Alongside (program : Program) (rel : State → Prop) (srel : State → Prop := rel) : Prop
     extends FrameAlongside program rel srel where
   instanceBegin : ∀ s request, WellFormed program s →
+    program.stagesInstances request.element = false →
     Laws.Flow.BeginAnchored (fun t => WellFormed program t ∧ rel t) program s request → rel s →
     rel (s.signal (.begin request))
   defer : ∀ s requests, WellFormed program s →
+    (∀ request ∈ requests, program.stagesInstances request.element = false) →
     (∀ request ∈ requests, Laws.Flow.BeginAnchored (fun t => WellFormed program t ∧ rel t) program s request) → rel s →
     rel (s.deferBegins requests)
   /-- The Multi-Instance runs replaced by runs whose elements are anchored at their scope occurrences, with their marks
@@ -524,7 +594,7 @@ theorem FrameAlongside.openSubscription {program : Program} (side : FrameAlongsi
     (anchored : Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope) :
     rel (s.openSubscription kind element scope site).1 := by
   refine side.frame (s.reserve element scope).1 _ ?_
-    (occurs.reserve s element scope .element formed stands (.inl ⟨rfl, reservable⟩) anchored kept)
+    (occurs.reserve s element scope .element .flow formed stands (.inl ⟨rfl, rfl, reservable⟩) anchored kept)
   rw [Laws.State.openSubscription_eq, subscribed, Laws.State.putItem_eq]
   have fresh := Laws.State.reserve_reserves s element scope |>.issuer formed.issuer
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
@@ -538,11 +608,41 @@ theorem FrameAlongside.openJob {program : Program} {srel : State → Prop} (side
     (anchored : Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope) :
     rel (s.openSubscription kind element scope .job).1 := by
   refine side.frame (s.reserve element scope .job).1 _ ?_
-    (occurs.reserve s element scope .job formed stands (.inr ⟨rfl, anchorable⟩) anchored kept)
+    (occurs.reserve s element scope .job .flow formed stands (.inr (.inl ⟨rfl, rfl, anchorable⟩)) anchored kept)
   rw [Laws.State.openSubscription_eq s kind element scope .job, Laws.State.role_job, Laws.State.putItem_eq]
   have fresh := Laws.State.reserve_reserves s element scope .job |>.issuer formed.issuer
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
     (reachStep := .shift _ _ rfl rfl (by simp only [Laws.State.reachReported_def]))
+
+/-- What a relation beside `WellFormed` needs to be kept by a Multi-Instance instance staged behind its job (R-01) in a
+scope occurrence that stands and whose slot has not opened yet, continuing into an issued body, of an element that
+stages its instances (`Program.stagesInstances`). -/
+def StagesAlongside (program : Program) (rel : State → Prop) : Prop :=
+  ∀ s dueMs element scope body, WellFormed program s → Laws.State.OccurrenceIssued s body → Laws.Step.ScopeStands s scope →
+    (∀ run ∈ s.slots.multiInstances, Iteration.active scope ∉ run.instances) →
+    program.stagesInstances element = true →
+    Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope → rel s →
+    rel (s.openInstanceJob dueMs element scope body).1
+
+/-- A staged instance (R-01) is a reservation of its looping element, continuing into its body, an issue and an
+added item: past the reservation, the frame. -/
+theorem FrameAlongside.openInstanceJob {program : Program} {srel : State → Prop} (side : FrameAlongside program rel srel)
+    {s : State} (formed : WellFormed program s) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+    (body : OccurrenceId) (reserved : rel (s.reserve element scope .element (.multiInstance body)).1) :
+    rel (s.openInstanceJob dueMs element scope body).1 := by
+  refine side.frame (s.reserve element scope .element (.multiInstance body)).1 _ ?_ reserved
+  rw [Laws.State.openInstanceJob_eq, Laws.State.putItem_eq]
+  have fresh := Laws.State.reserve_reserves s element scope .element (.multiInstance body) |>.issuer formed.issuer
+  exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
+    (reachStep := .shift _ _ rfl rfl (by simp only [Laws.State.reachReported_def]))
+
+/-- A relation the frame and the reservations keep is kept by a staged instance. -/
+theorem FrameAlongside.stages {program : Program} {srel : State → Prop} (side : FrameAlongside program rel srel)
+    (occurs : OccursAlongside program rel) : StagesAlongside program rel :=
+  fun s dueMs element scope body formed issued stands unslotted looping anchored kept =>
+    side.openInstanceJob formed dueMs element scope body
+      (occurs.reserve s element scope .element (.multiInstance body) formed stands
+        (.inr (.inr ⟨rfl, ⟨body, rfl, issued⟩, looping, unslotted⟩)) anchored kept)
 
 /-- Closing an item moves nothing `rel` reads. -/
 theorem FrameAlongside.closeItem {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)

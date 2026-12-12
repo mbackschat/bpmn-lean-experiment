@@ -119,11 +119,12 @@ theorem storesAlongside_both (a : StoresAlongside program A) (b : StoresAlongsid
 /-- `Alongside` of two properties together. -/
 theorem alongside_both (a : Alongside program A) (b : Alongside program B) : Alongside program fun s => A s ∧ B s :=
   { frameAlongside_both a.toFrameAlongside b.toFrameAlongside with
-    instanceBegin := fun s request formed anchored held =>
-      ⟨a.instanceBegin s request formed (anchored.mono left) held.1, b.instanceBegin s request formed (anchored.mono right) held.2⟩
-    defer := fun s requests formed anchored held =>
-      ⟨a.defer s requests formed (fun request member => (anchored request member).mono left) held.1,
-        b.defer s requests formed (fun request member => (anchored request member).mono right) held.2⟩
+    instanceBegin := fun s request formed unheld anchored held =>
+      ⟨a.instanceBegin s request formed unheld (anchored.mono left) held.1,
+        b.instanceBegin s request formed unheld (anchored.mono right) held.2⟩
+    defer := fun s requests formed unheld anchored held =>
+      ⟨a.defer s requests formed unheld (fun request member => (anchored request member).mono left) held.1,
+        b.defer s requests formed unheld (fun request member => (anchored request member).mono right) held.2⟩
     leaveInstance := fun le s run scope formed member active stands held =>
       ⟨a.leaveInstance le s run scope formed member active stands held.1,
         b.leaveInstance le s run scope formed member active stands held.2⟩
@@ -134,9 +135,9 @@ theorem alongside_both (a : Alongside program A) (b : Alongside program B) : Alo
 /-- `OccursAlongside` of two properties together. -/
 theorem occursAlongside_both (a : OccursAlongside program A) (b : OccursAlongside program B) :
     OccursAlongside program fun s => A s ∧ B s where
-  reserve s element scope role formed stands on anchored held :=
-    ⟨a.reserve s element scope role formed stands on (anchored.mono left) held.1,
-      b.reserve s element scope role formed stands on (anchored.mono right) held.2⟩
+  reserve s element scope role continuation formed stands on anchored held :=
+    ⟨a.reserve s element scope role continuation formed stands on (anchored.mono left) held.1,
+      b.reserve s element scope role continuation formed stands on (anchored.mono right) held.2⟩
   occur s element scope leave writes rule formed origin anchored held :=
     ⟨a.occur s element scope leave writes rule formed (origin.imp_right (pendingIn_mono fun _ both => both.1))
         (anchored.mono left) held.1,

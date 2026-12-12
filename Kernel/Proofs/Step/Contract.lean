@@ -164,8 +164,8 @@ structure MultiInstanceKeeps (inv : Program → State → Prop) : Prop where
 theorem multiInstanceKeeps_of
     (ops : ∀ program, Laws.MultiInstance.MultiInstanceOps program (inv program) Laws.State.Settled) :
     MultiInstanceKeeps inv where
-  arrive _ _ _ _ _ _ _ holds member begun _ named _ _ _ ran :=
-    Proofs.MultiInstance.arriveMultiInstance_keeps (ops _) holds member begun named ran
+  arrive _ _ _ _ _ _ _ holds member begun _ named looping _ _ ran :=
+    Proofs.MultiInstance.arriveMultiInstance_keeps (ops _) holds member begun named looping ran
   completeBody _ _ _ _ _ _ _ holds _ ran := MultiInstance.completeBody_keeps (ops _) holds ran
   instanceCompleted _ _ _ _ _ _ holds stands ran := Proofs.MultiInstance.instanceCompleted_keeps (ops _) holds stands ran
 
@@ -627,9 +627,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   completeBody _ _ _ _ _ _ _ holds member ran := by
     rw [Laws.Registry.hooks_completeBody] at ran
     exact multiInstance.completeBody _ _ _ _ _ _ _ holds member ran
-  completeUserTask _ _ _ _ _ _ _ holds member activity ran := by
+  completeUserTask _ _ _ _ _ _ _ holds member task activity ran := by
     rw [Laws.Registry.hooks_completeUserTask] at ran
-    exact Laws.Work.completeUserTask_keeps (ops.work _) holds member activity ran
+    exact Laws.Work.completeUserTask_keeps (ops.work _) holds member task activity ran
   effectResult _ _ _ _ _ holds member effect ran := by
     rw [Laws.Registry.hooks_effectResult] at ran
     exact Laws.Work.effectResult_keeps (ops.work _) holds member effect ran
@@ -645,9 +645,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   triggerActivity _ _ _ _ _ _ _ holds member activity ran := by
     rw [Laws.Registry.hooks_triggerActivity] at ran
     exact Laws.Work.triggerActivity_keeps (ops.work _) holds member activity ran
-  trigger _ _ _ _ _ holds member ran := by
+  trigger _ _ _ _ _ holds member first ran := by
     rw [Laws.Registry.hooks_trigger] at ran
-    exact Laws.Subscriptions.trigger_keeps (ops.subscriptions _) holds member ran
+    exact Laws.Subscriptions.trigger_keeps (ops.subscriptions _) holds member first ran
   arm _ _ _ _ _ _ holds stands placed hosted popped ran := by
     rw [Laws.Registry.hooks_arm] at ran
     exact Laws.Subscriptions.arm_keeps (ops.subscriptions _) (ops.issuer _) (ops.opens _) holds (hosted_of stands placed hosted) popped ran

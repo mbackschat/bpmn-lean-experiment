@@ -227,6 +227,16 @@ theorem occurrence_of_fresh {state : State} {work : SignalWork} {id : Occurrence
     simp [refused] at fresh
   | some occurrence => exact ⟨occurrence, rfl⟩
 
+theorem occurrence_of_present {state : State} {work : SignalWork} {id : OccurrenceId}
+    (present : gone state work = none) (named : id ∈ work.acts) : ∃ occurrence, state.occurrence? id = some occurrence := by
+  cases found : state.occurrence? id with
+  | some occurrence => exact ⟨occurrence, rfl⟩
+  | none =>
+    have actsGone : work.acts.any (fun id => (state.occurrence? id).isNone) = true :=
+      List.any_eq_true.mpr ⟨id, named, by simp [found]⟩
+    unfold gone at present
+    split at present <;> simp_all
+
 theorem scope_of_present {state : State} {work : SignalWork} {scope : ScopeOccurrenceId}
     (present : gone state work = none) (named : scope ∈ work.requires) : ScopeStands state scope := by
   cases standing : state.stands scope with

@@ -148,7 +148,7 @@ def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
   | .armGateway occurrence gateway scope =>
     { scopes := [scope], occurrences := [occurrence], run := hooks.armGateway ctx occurrence gateway scope }
   | .raise event origin => { run := hooks.raise ctx event origin }
-  | .begin request => { scopes := [request.scope], run := begin hooks ctx request }
+  | .begin request => { scopes := [request.scope], acts := beginActs request, run := begin hooks ctx request }
   | .complete occurrence leave writes rule =>
     { completion := true, acts := [occurrence], run := complete hooks ctx occurrence leave writes rule }
   | .write scope writes rule => { requires := [scope], run := hooks.writeOutputs ctx scope writes rule }

@@ -771,8 +771,7 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
       compact_keysDistinct ran counted formed rfl rfl issued owned rooted distinct (ordered_activations formed.activations)
         orderedCounted⟩
   exact {
-    issued := issuedAfter
-    distinct := distinctAfter
+    issued := issuedAfter, distinct := distinctAfter
     startedOnce := compact_startedOnce ran once
     activations := compact_activations ran (ordered_activations formed.activations) issued
     reservations := compact_reservations ran none
@@ -795,6 +794,7 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     bodyRoles := compact_bodyRoles ran formed.bodyRoles
     itemRoles := compact_itemRoles' ran counted issued owned rooted keys formed.itemRoles
     sited := compact_sited ran counted issued owned rooted keys formed.sited
+    stagedItems := compact_stagedItems ran counted issued owned rooted keys formed.stagedItems
     issuer := compact_issuerFresh ran
     busy := compact_busy ran covers (unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl)
     tokensIn := compact_tokensIn ran fun _ _ => by simp

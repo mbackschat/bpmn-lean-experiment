@@ -102,11 +102,12 @@ def queueInstances (ctx : Ctx) (mode : MultiInstanceMode) (requests : List Begin
   | .orderInvariant => signalled
   | .declarationDepthFirst => if mode == .parallel then state.deferBegins requests else signalled
 
-/-- Begin the instances `opening` names, each in a scope occurrence holding its input data item and, under
-`cibLocals`, its `loopCounter`. -/
-def beginInstances (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run : MultiInstanceRun) (state : State) :
-    State :=
-  let (state, begun, requests) := (opening loop.mode run).foldl
+/-- Enter the instances `opening` names, each in a scope occurrence holding its input data item and, under
+`cibLocals`, its `loopCounter`: the state, the run with each entered slot active, and each instance's begin request,
+newest first. -/
+def enterInstances (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run : MultiInstanceRun) (state : State) :
+    State × MultiInstanceRun × List BeginRequest :=
+  (opening loop.mode run).foldl
     (fun (state, begun, requests) index =>
       let locals := counterLocals ctx (instanceCounts index) ++ match itemName ctx loop, items[index]? with
         | some name, some value => [(name, value)]
@@ -115,7 +116,28 @@ def beginInstances (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run
       let request : BeginRequest := { element := run.element, scope, continuation := .multiInstance run.occurrence }
       (state, begun.beginAt index scope, request :: requests))
     (state, run, [])
+
+/-- Begin the instances `opening` names, entered as `enterInstances` enters them. -/
+def beginInstances (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run : MultiInstanceRun) (state : State) :
+    State :=
+  let (state, begun, requests) := enterInstances ctx loop items run state
   setRun (queueInstances ctx loop.mode requests.reverse state) begun
+
+/-- Stage each request's instance behind its `asyncBefore` job (R-01, C2), in the order given: a reservation of the
+element in the request's scope occurrence, continuing into the request's body, with its job (`State.openInstanceJob`). -/
+def stageRequests (body : OccurrenceId) (requests : List BeginRequest) (state : State) : State :=
+  requests.foldl (fun state request => (state.openInstanceJob state.logicalTimeMs request.element request.scope body).1) state
+
+/-- The instances' begins or, where the element stages them (`Program.stagesInstances`: its loop's `asyncBefore`, each
+instance standing it as a job of its own), their stagings (R-01): the instances `opening` names are entered as
+`beginInstances` enters them, and each is then staged in item order instead of begun, so nothing begins until a job
+runs. An effect host's instances begin, as its effect's wait stands for each instance's job (CIB-EXT-0001). The
+element is the run's, read from the program here, so no caller decides it apart from its loop. -/
+def generate (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run : MultiInstanceRun) (state : State) : State :=
+  if ctx.program.stagesInstances run.element then
+    let (state, begun, requests) := enterInstances ctx loop items run state
+    setRun (stageRequests run.occurrence requests.reverse state) begun
+  else beginInstances ctx loop items run state
 
 /-- Whether an input collection is a String List (`MultiInstanceRun.strings`). -/
 def stringsOf : Value → Bool
@@ -231,7 +253,7 @@ def arriveMultiInstance (ctx : Ctx) (header : Header) (envelope : Envelope) (loo
     let run : MultiInstanceRun :=
       { scope, element := header.id, occurrence := occurrence.id, members := items, strings,
         iterations := Iteration.waitingFor count }
-    .ok (beginInstances ctx loop items run state)
+    .ok (generate ctx loop items run state)
 
 /-- An instance's output, kept as a String when the input collection is a String List, whose output collection holds
 Strings only. A loop without an output data item takes the empty OutputSet; what its completion writes are the
@@ -395,6 +417,6 @@ def instanceCompleted (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence
   if stop || exhausted then .ok (finish ctx loop run counted)
   else
     let items ← nextItems ctx loop run (index + 1) occurrence.scope results state
-    .ok (beginInstances ctx loop items run counted)
+    .ok (generate ctx loop items run counted)
 
 end Kernel.Feature.MultiInstance

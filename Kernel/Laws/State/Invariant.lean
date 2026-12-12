@@ -477,11 +477,16 @@ structure QueueSound (s : State) : Prop where
     OccurrenceIssued s occurrence ∧ ScopeIssued s scope ∧
       ∀ found ∈ s.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope ∧ found.element = gateway
   ends : ∀ status failure, Signal.endInstance status failure ∈ allSignals s → (failure.isSome = true ↔ status = .failed)
-  completes : ∀ id leave writes rule, Signal.complete id leave writes rule ∈ allSignals s → OccurrenceIssued s id
+  /-- A queued completion names an issued occurrence, never a staged instance's reservation (R-01, A6), which only its
+  job's run begins: each producer names a begun occurrence or the anchor of an item it fires, never an instance job's. -/
+  completes : ∀ id leave writes rule, Signal.complete id leave writes rule ∈ allSignals s → OccurrenceIssued s id ∧
+    ∀ occurrence ∈ s.occurrences, occurrence.id = id → ¬ StagedInstance occurrence
   compensates : ∀ scope activity trigger leave resume, Signal.compensate scope activity trigger leave resume ∈ allSignals s →
     CompensationQueued s trigger leave resume
   cancels : ∀ raised origin, Signal.raise raised origin ∈ allSignals s → CancelCounted s raised origin
-  fires : ∀ id fired, Signal.fire id fired ∈ allSignals s → FireSound s id fired
+  /-- A queued firing is no Timer's fire (R-01): its producers queue a Conditional's or a broadcast Signal's firing, so a
+  job fires only as its `timerFire` input's first work (`Laws.State.InputStart`). -/
+  fires : ∀ id fired, Signal.fire id fired ∈ allSignals s → FireSound s id fired ∧ ∀ at_, fired ≠ .timer at_
 
 /-- Every start fact of the input in progress counts an activation its counter has issued, so a fresh activation never
 repeats one (`StartedOnce`, R8). -/
@@ -795,11 +800,28 @@ structure RenameCovered (s : State) : Prop where
 /-- The reservation `id` may begin in the scope occurrence `scope`: it was issued, and while it stands it is unbegun, no
 item waits for it or hangs on it, it lies in `scope`'s process instance, so its key is the one its begin journals
 (`State.beginOccurrence` places a reservation in the request's scope occurrence), and it is no job's anchor, which only
-its job's run completes (`Feature.Subscriptions.fireJob`; PROPOSAL AD8: the clause `Step.begin` relies on). -/
-def Beginnable (s : State) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Prop :=
+its job's run completes (`Feature.Subscriptions.fireJob`; PROPOSAL AD8: the clause `Step.begin` relies on). It is what
+any begin may name, a staged instance's release (R-01) included (`NamedFits`). -/
+def Startable (s : State) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Prop :=
   OccurrenceIssued s id ∧ ∀ occurrence ∈ s.occurrences, occurrence.id = id → occurrence.begun = false ∧
     (∀ item ∈ itemList s.openItems, item.id.occurrence ≠ id ∧ item.attachedTo ≠ some id) ∧
     (scope ∈ scopeIds s → s.instanceOf scope = s.instanceOf occurrence.scope) ∧ occurrence.role ≠ .job
+
+/-- A reservation a begin continuing by its flows may name (`Startable`): no staged instance (R-01), which its job
+claims until its release, the one begin that names it (`NamedFits`). -/
+def Beginnable (s : State) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Prop :=
+  Startable s scope id ∧ ∀ occurrence ∈ s.occurrences, occurrence.id = id → ¬ StagedInstance occurrence
+
+/-- The completion pipeline may start `occurrence` where it stands (`State.startReserved`): no queued begin names it, and
+it is no staged instance (R-01), which only its job's release starts (`QueueSound.completes`). -/
+def Completable (s : State) (occurrence : Occurrence) : Prop :=
+  (∀ request, Queued s request → occurrence.id ∉ names request) ∧ ¬ StagedInstance occurrence
+
+/-- A begin names a staged instance (R-01) only as its release: as the reservation it begins, of its element, continuing
+as it. -/
+def NamedFits (s : State) (request : BeginRequest) (id : OccurrenceId) : Prop :=
+  ∀ occurrence ∈ s.occurrences, occurrence.id = id → StagedInstance occurrence →
+    request.reserved = some id ∧ request.element = occurrence.element ∧ request.continuation = occurrence.continuation
 
 /-- A feature slot, a queued compensation or a queued raise will complete the occurrence `id`: a join parks it, a
 Multi-Instance body runs on it, a compensation run resumes it once it ends, or it is the Activity a raise leaves once
@@ -861,7 +883,8 @@ structure ReservationsClaimed (s : State) : Prop where
   attached : ∀ item ∈ itemList s.openItems, item.attachedTo.isSome = true →
     (∃ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence ∧ occurrence.begun = false) → ∀ other ∈ itemList s.openItems,
       other.id.occurrence = item.id.occurrence → other = item
-  named : ∀ request, Queued s request → (names request).Nodup ∧ ∀ id ∈ names request, Beginnable s request.scope id
+  named : ∀ request, Queued s request → (names request).Nodup ∧ ∀ id ∈ names request,
+    Startable s request.scope id ∧ NamedFits s request id
   signalsApart : ∀ first second, Precedes (allSignals s) (.begin first) (.begin second) →
     ∀ id ∈ names first, id ∉ names second
   tokensApart : ∀ first second, Precedes (allQueuedTokens s) (.begin first) (.begin second) →
@@ -1105,6 +1128,7 @@ structure WellFormed (program : Program) (s : State) : Prop where
   queues : QueuesKeyed s
   covered : RenameCovered s
   sited : ItemsSited program s
+  stagedItems : StagedItems s
 
 /-- **DC23's `record`**: a parked arrival's occurrence record, while one stands, arrived by the arrival's flow, in the
 arrival's scope occurrence (`Owned.occurrenceKeys`), at the element the flow leads to (`ParkedTargets`,

@@ -282,8 +282,8 @@ theorem Formed.enter {precedes : Compensable → Compensable → Prop} {program 
 /-- A reservation keeps `Formed`: it changes only the occurrences, the counter of its key and the issue counter. -/
 theorem Formed.reserve {precedes : Compensable → Compensable → Prop} {program : Program} {s : State}
     (formed : Formed precedes s) (well : WellFormed program s) (element : ElementId) (scope : ScopeOccurrenceId)
-    (role : ActivationRole := .element) : Formed precedes (s.reserve element scope role).1 := by
-  have made := Laws.State.reserve_reserves s element scope role
+    (role : ActivationRole := .element) (continuation : Continuation := .flow) : Formed precedes (s.reserve element scope role continuation).1 := by
+  have made := Laws.State.reserve_reserves s element scope role continuation
   refine formed.shrink (fun x present _ => ⟨by rwa [scopeIds, made.scopes] at present, made.instances x⟩)
     (.of_same (congrArg (List.map ScopeOccurrence.id) made.scopes) made.scopeOrdinals (made.table well.issuer))
     (fun _ held => (made.activated well.activations).counted well.issuer held) (by rw [made.slots]; exact Laws.State.Keyed.Sub.refl _)
@@ -471,8 +471,8 @@ an instance's scope occurrence is left as any that stands, and the Multi-Instanc
 theorem formed_alongside (precedes : Compensable → Compensable → Prop) (program : Program) :
     Alongside program (Formed precedes) where
   toFrameAlongside := formed_frameAlongside precedes program
-  instanceBegin _ _ _ _ kept := kept.signal _
-  defer s requests _ _ kept := by
+  instanceBegin _ _ _ _ _ kept := kept.signal _
+  defer s requests _ _ _ kept := by
     rw [Laws.State.deferBegins_eq]
     exact kept.same rfl rfl rfl rfl (.refl _)
   leaveInstance le _ _ _ well _ _ present kept := kept.leaveScope le well present
@@ -821,7 +821,7 @@ where a throw queues its compensation or raises: its trigger is fresh (`thrower_
 the thrower's, was issued. -/
 theorem formed_occursAlongside (program : Program) (precedes : Compensable → Compensable → Prop) :
     OccursAlongside program (Formed precedes) where
-  reserve s element scope role well _ _ _ kept := kept.reserve well element scope role
+  reserve s element scope role continuation well _ _ _ kept := kept.reserve well element scope role continuation
   occur _ _ _ _ _ _ _ _ _ kept := kept.signal _
   compensate s scope activity trigger leave element at_ resumed _ source _ kept :=
     formed_compensate program precedes s scope activity trigger leave element at_ resumed source kept

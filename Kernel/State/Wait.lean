@@ -150,6 +150,10 @@ inductive JobPhase where
   | before (incoming : FlowId)
   | after (flow : FlowId)
   | finish
+  /-- A Multi-Instance instance's `asyncBefore` job (R-01): it stands on the instance's own reservation on its element's
+  counter, staged at the instance's generation in item order (`State.openInstanceJob`), and its run begins that
+  reservation; it resumes by no flow. -/
+  | staged
   deriving DecidableEq
 
 /-- The flow a job's token is committed to: an `after` job's `flow`, which its element's completion chose; none for a
@@ -158,12 +162,19 @@ def JobPhase.continuesOn : JobPhase → Option FlowId
   | .before _ => none
   | .after flow => some flow
   | .finish => none
+  | .staged => none
 
 /-- The side a job stands on, by the name publication gives it (`Run.jobFields`). -/
 def JobPhase.side : JobPhase → String
   | .before _ => "before"
   | .after _ => "after"
   | .finish => "finish"
+  | .staged => "instance"
+
+/-- Whether the job is a Multi-Instance instance's (R-01): the type's one reader outside its owners, so the state's laws
+tell a staged job from the others without matching (guard 1). It compares rather than matches, so the type keeps its
+match sites (guard 18). -/
+def JobPhase.isStaged (phase : JobPhase) : Bool := phase == .staged
 
 /-- The phase with each flow it names replaced by `f`'s, as publication names a flow as its author wrote it
 (`Host.publicJob`). -/
@@ -171,6 +182,7 @@ def JobPhase.mapFlows (f : FlowId → FlowId) : JobPhase → JobPhase
   | .before incoming => .before (f incoming)
   | .after flow => .after (f flow)
   | .finish => .finish
+  | .staged => .staged
 
 /-- The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8):
 an open item on its element's job counter (`ActivationRole.job`) standing at `phase`, due at `dueMs`, with `retries`

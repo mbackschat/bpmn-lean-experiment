@@ -78,9 +78,10 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
     rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
     exact ⟨reserves.scopes, fun o inside => reserves.mem_of inside,
       by rw [Laws.State.reserve_slots (role := _)]⟩
-  closeComplete s _ _ _ same _ _ := by rw [signal_journal, closeItem_journal]; exact same
+  closeComplete s _ _ _ same _ _ _ := by rw [signal_journal, closeItem_journal]; exact same
+  jobRelease s _ _ same _ _ _ _ _ := by rw [signal_journal, closeItem_journal]; exact same
   gatewayComplete s _ _ _ _ same _ _ _ := by rw [signal_journal, signal_journal, disarm_journal, closeItem_journal]; exact same
-  interruptComplete s _ _ _ _ same _ _ := by
+  interruptComplete s _ _ _ _ same _ _ _ := by
     rw [signal_journal, signal_journal, withdrawHeldOf_journal, withdrawOccurrence_journal, closeItem_journal]
     exact same
   reopenComplete s _ _ _ _ same _ _ _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same

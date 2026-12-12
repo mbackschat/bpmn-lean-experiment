@@ -984,6 +984,11 @@ theorem compact_issuersNamed {start : State} {log : RunLog} {s t : State} (ran :
     exact apart rfl
 
 
+/-- A continuation names a body exactly when it continues into one. -/
+theorem _root_.Kernel.Continuation.body?_isSome {continuation : Continuation} :
+    continuation.body?.isSome = true ↔ ∃ body, continuation = .multiInstance body := by
+  cases continuation <;> simp
+
 /-- `Continuation.rekey`'s equations, for the commit's clause laws over occurrences' continuations. -/
 @[simp] theorem _root_.Kernel.Continuation.rekey_flow (occurrence : OccurrenceId → OccurrenceId)
     (scope : ScopeOccurrenceId → ScopeOccurrenceId) : Continuation.flow.rekey occurrence scope = .flow := by

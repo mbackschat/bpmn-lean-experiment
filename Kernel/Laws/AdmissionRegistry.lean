@@ -563,4 +563,13 @@ theorem interrupts_iff_startInterrupts {element : Element} :
   simp only [Laws.Flow.Interrupts, Laws.Admission.Subscriptions.startInterrupts_iff,
     Laws.Admission.Scopes.eventSubProcess?_eq_some]
 
+/-- Staging stays unreachable while admission refuses an instance's own mark: an element that passed `deferredPosition`,
+under either reading of the in-place positions, with its loop marked `asyncBefore` stands no instance's job of its own
+(`Element.instanceStanding`), so `Program.stagesInstances` holds for none of the elements it passes; the refusal's
+later switch reads the same predicate. -/
+theorem not_instanceStanding_of_deferredPosition {inPlace : Bool} {site : Admission.Work.EventSite} {element : Element}
+    (passed : Admission.Work.deferredPosition inPlace site element = none)
+    (looping : (element.envelope?.bind (·.multiInstance)).any (·.asyncBefore) = true) : element.instanceStanding = false :=
+  Laws.IL.instanceStanding_of_effectHost (Laws.Admission.Work.effectHost_of_deferredPosition_looping passed looping)
+
 end Kernel.Laws.AdmissionRegistry

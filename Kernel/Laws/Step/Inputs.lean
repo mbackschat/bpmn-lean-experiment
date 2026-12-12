@@ -390,7 +390,7 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       | some item =>
         simp only [found] at ran
         split at ran
-        · exact .completeUserTask (Laws.Hooks.item?_mem found) ‹_› ran
+        · exact .completeUserTask (Laws.Hooks.item?_mem found) (Laws.Hooks.item?_view found) ‹_› ran
         · simp at ran
     | retryIncident generation retries dueMs =>
       simp only [subject, action] at ran

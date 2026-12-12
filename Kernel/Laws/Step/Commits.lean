@@ -142,19 +142,20 @@ theorem running_relative {aux : State → Program → State → Prop} (contract 
     have between := advanceClock_between (reset_between committed) clocked
     have keys : ∀ occurrence ∈ start.occurrences, occurrence.id.scope = occurrence.scope := by
       rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact committed.keyed
+    have first := reset_inputStart committed rested clocked
     have seeded := rested_seeded (before := before) framing.offers (inputCtx_program (hooks := hooks) (before := some before) (input := input))
       (tagged_of_covers (framing.formed _ _ (based _ _ holds)).parkedIndexed) committed.keyed running rested clocked
     rw [settleFrom_settle contract phases facts pipeline framing based started between (reset_unqueued committed clocked)
-      seeded (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept transitioned)
+      seeded (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept first transitioned)
       stepped] at settling
     have tracked := first_tracked contract phases facts pipeline framing based started between
       (reset_unqueued committed clocked).2.2
-      (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept transitioned) stepped settling
-    have held := input_carries contract phases facts pipeline framing based runs started between stepped settling
+      (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept first transitioned) stepped settling
+    have held := input_carries contract phases facts pipeline framing based runs started between first stepped settling
     have done := input_carries (relative.contract start) (relative.phases start) facts (relative.pipeline start) framing
-      (auxBased start) runs (entry _ _ started keys) between stepped settling
+      (auxBased start) runs (entry _ _ started keys) between first stepped settling
     have quiet := settle_quiet settling (first_journalled contract phases facts pipeline framing based started between
-      (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept transitioned) stepped settling)
+      (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept first transitioned) stepped settling)
     rw [inputCtx_program] at held done made
     exact ⟨start, settled, ⟨held.1, done.1, settle_unbatched queued (microStep_unbatched queued stepped) settling, tracked,
       held.2.seeded, _, inputCtx_program, quiet⟩, made⟩

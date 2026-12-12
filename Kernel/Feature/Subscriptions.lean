@@ -410,6 +410,17 @@ def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : E
       else afterFiring state item
     .ok (state.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values, inner }))
 
+/-- A Multi-Instance instance's job ran (R-01): its item closes and the instance's staged reservation, which the job
+stands on, begins in the instance's scope occurrence, continuing into its body as the reservation says. The run is its
+input's first work (`Laws.State.InputStart`), so it is the input's only start of the element (`BeginsInOrder`). -/
+def fireInstance (item : OpenItem) (state : State) : Outcome :=
+  match state.occurrence? item.id.occurrence with
+  | some held =>
+    let request : BeginRequest :=
+      { element := item.element, scope := item.scope, continuation := held.continuation, reserved := some held.id }
+    .ok ((state.closeItem item.id).signal (.begin request))
+  | none => .error (.semanticFailure .invariant "job-instance-without-anchor")
+
 /-- An asynchronous continuation's job ran (PLAN:J design D): its item closes and its anchor, an unbegun reservation on the
 element's job counter, completes, whose facts the published journal drops (`Host.publicJournal`). An `after` job's
 anchor leaves by the flow the job stands for, so the completion's outflow moves a fresh token on it, which passes the
@@ -435,6 +446,8 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
     if outgoing.any (·.isEmpty) then
       .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward))
     else .error (.semanticFailure .invariant "job-finish-with-outflow")
+  -- An instance's job stands at the `staged` site, which `trigger` hands to `fireInstance` (`Laws.State.SiteFits`).
+  | .staged => .error (.semanticFailure .invariant "job-instance-at-job-site")
 
 /-- `Hooks.setJobRetries`: the job or Timer item keeps waiting with `retries` left, CIB's `JobEntity#setRetries`
 (`JobEntity.java:312-330`), due at `dueMs` when a retry cycle moved it (`failedRun`; a Timer's deadline is its job's due
@@ -494,6 +507,10 @@ def trigger (hooks : SubscriptionsHooks) (ctx : Ctx) (item : OpenItem) (fired : 
   | .job =>
     match item.kind.view.job with
     | some job => if jobDue fired job.dueMs state then fireJob ctx item job state else .error (.rejected "job-not-due")
+    | none => .error (.semanticFailure .invariant "trigger-without-subscription")
+  | .staged =>
+    match item.kind.view.job with
+    | some job => if jobDue fired job.dueMs state then fireInstance item state else .error (.rejected "job-not-due")
     | none => .error (.semanticFailure .invariant "trigger-without-subscription")
   | .boundary host =>
     match ctx.program.boundary? item.element with

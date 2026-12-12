@@ -74,6 +74,7 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
   roles := formed.roles, bodyRoles := formed.bodyRoles
   itemRoles := by unfold ItemRoles; rw [sameItems]; exact formed.itemRoles
   sited := formed.sited.shrink (fun _ member => items_same member rfl) fun _ member => member
+  stagedItems := formed.stagedItems.shrink (fun _ member => member) fun _ member => items_same member rfl
   raises := formed.raises.transport (fun _ _ queued => queued) grows issuedGrows fun _ member _ => member
   busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders, retainedIn := formed.retainedIn
   resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
@@ -91,13 +92,14 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
       obtain ⟨occurrence', scope', begun⟩ := formed.queue.armGateway occurrence gateway scope queued
       exact ⟨issuedGrows _ occurrence', grows.issued scope', begun⟩
     ends := formed.queue.ends
-    completes := fun id leave writes rule queued => issuedGrows _ (formed.queue.completes id leave writes rule queued)
+    completes := fun id leave writes rule queued =>
+      (formed.queue.completes id leave writes rule queued).imp_left (issuedGrows _)
     compensates := fun scope activity trigger leave resume queued =>
       (formed.queue.compensates scope activity trigger leave resume queued).keep grows counts issuedGrows
     cancels := fun raised origin queued => (formed.queue.cancels raised origin queued).keep grows counts
       fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩
-    fires := fun id fired queued => (formed.queue.fires id fired queued).keep table fun _ member _ =>
-      .inl (items_same member rfl) }
+    fires := fun id fired queued => (formed.queue.fires id fired queued).imp_left fun sound => sound.keep table
+      fun _ member _ => .inl (items_same member rfl) }
   case covered =>
     exact formed.covered.within (.same rfl) rfl (fun _ member => member) (fun _ member => items_same member rfl) table
       grows issuedGrows (fun _ queued => queued) counts

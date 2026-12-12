@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Hooks
+public import Kernel.Step.Commit
 
 /-! # Step: where a begin goes
 
@@ -49,5 +50,11 @@ def dispatch (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : Scop
 def roleOf (program : Program) (request : BeginRequest) : ActivationRole :=
   let loops := (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome
   if request.continuation.body?.isSome then .element else if loops then .multiInstanceBody else .element
+
+/-- The occurrence a begin acts on (`SignalWork.acts`): a staged instance's release (R-01) begins its reservation where it
+stands, as a completion completes its occurrence, so it runs only while that reservation stands (`gone`); any other begin
+acts on none, beginning a reservation it names where it finds it, or a fresh occurrence (`State.beginOccurrence`). -/
+def beginActs (request : BeginRequest) : List OccurrenceId :=
+  if request.continuation.body?.isSome then request.reserved.toList else []
 
 end Kernel.Step

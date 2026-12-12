@@ -287,6 +287,24 @@ def OrdinalIssued (s : State) (x : OccurrenceId) : Prop :=
 /-- The occurrence key `x` was issued in `s`. -/
 def OccurrenceIssued (s : State) (x : OccurrenceId) : Prop := ScopeIssued s x.scope ∧ OrdinalIssued s x
 
+/-- A key issued under an empty issue table holds only committed segments: each fresh one would be tabled. -/
+theorem scope_committed {s : State} (empty : s.issued = ∅) {x : ScopeOccurrenceId} (issued : ScopeIssued s x) :
+    ∀ segment ∈ x.segments, segment.ordinal.isFresh = false := by
+  obtain ⟨H, history, held⟩ := issued
+  rw [← ScopeOccurrenceId.ofSegments_eta x] at held
+  generalize x.segments = segments at held ⊢
+  induction segments with
+  | nil => intro _ member; cases member
+  | cons segment rest step =>
+    intro found member
+    rcases List.mem_cons.mp member with rfl | inside
+    · cases ho : found.ordinal with
+      | committed n => exact isFresh_committed n
+      | fresh unit index =>
+        have tabled := history.tabled found rest unit index held ho
+        rw [empty] at tabled; simp at tabled
+    · exact step (history.closed segment rest held) found inside
+
 /-- `t` issued no fewer occurrence keys than `s`. -/
 def OccurrenceGrows (s t : State) : Prop := ∀ x, OccurrenceIssued s x → OccurrenceIssued t x
 

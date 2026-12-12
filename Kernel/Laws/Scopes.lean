@@ -375,9 +375,10 @@ theorem disarm_ready {state : State} {scope : ScopeOccurrenceId} {inner : Option
     ∀ id ∈ inner.toList, Laws.State.Beginnable (state.disarm host) scope id ∧ Laws.State.Unclaimed (state.disarm host) id ∧
       ∀ found ∈ (state.disarm host).occurrences, found.id = id → found.scope = scope := by
   intro id inner_
-  obtain ⟨⟨issued, facts⟩, unclaimed, lies⟩ := ready id inner_
+  obtain ⟨⟨⟨issued, facts⟩, unstaged⟩, unclaimed, lies⟩ := ready id inner_
   have sub := Laws.State.disarm_occurrences state host
-  refine ⟨⟨?_, fun o member same => ?_⟩, ?_, fun found member same => lies found (sub.subset member) same⟩
+  refine ⟨⟨⟨?_, fun o member same => ?_⟩, fun o member same => unstaged o (sub.subset member) same⟩, ?_,
+    fun found member same => lies found (sub.subset member) same⟩
   · rw [Laws.State.disarm_def]; exact issued
   · obtain ⟨unbegun, free, inst, unjob⟩ := facts o (sub.subset member) same
     refine ⟨unbegun, fun item inside => free item (Laws.State.disarm_items state host inside), fun present => ?_, unjob⟩

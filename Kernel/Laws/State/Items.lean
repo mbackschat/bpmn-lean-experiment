@@ -356,16 +356,19 @@ theorem openItem_passive_def (item : OpenItem) : item.passive = item.site.passiv
 @[simp] theorem host?_arm (gateway : OccurrenceId) : (ItemSite.arm gateway).host? = some gateway := by unfold ItemSite.host?; rfl
 @[simp] theorem host?_start : ItemSite.start.host? = none := by unfold ItemSite.host?; rfl
 @[simp] theorem host?_job : ItemSite.job.host? = none := by unfold ItemSite.host?; rfl
+@[simp] theorem host?_staged : ItemSite.staged.host? = none := by unfold ItemSite.host?; rfl
 @[simp] theorem passive_wait : ItemSite.wait.passive = false := by unfold ItemSite.passive; rfl
 @[simp] theorem passive_boundary (host : OccurrenceId) : (ItemSite.boundary host).passive = false := by unfold ItemSite.passive; rfl
 @[simp] theorem passive_arm (gateway : OccurrenceId) : (ItemSite.arm gateway).passive = false := by unfold ItemSite.passive; rfl
 @[simp] theorem passive_start : ItemSite.start.passive = true := by unfold ItemSite.passive; rfl
 @[simp] theorem passive_job : ItemSite.job.passive = false := by unfold ItemSite.passive; rfl
+@[simp] theorem passive_staged : ItemSite.staged.passive = false := by unfold ItemSite.passive; rfl
 @[simp] theorem role_wait : ItemSite.wait.role = .element := by unfold ItemSite.role; rfl
 @[simp] theorem role_boundary (host : OccurrenceId) : (ItemSite.boundary host).role = .element := by unfold ItemSite.role; rfl
 @[simp] theorem role_arm (gateway : OccurrenceId) : (ItemSite.arm gateway).role = .element := by unfold ItemSite.role; rfl
 @[simp] theorem role_start : ItemSite.start.role = .element := by unfold ItemSite.role; rfl
 @[simp] theorem role_job : ItemSite.job.role = .job := by unfold ItemSite.role; rfl
+@[simp] theorem role_staged : ItemSite.staged.role = .element := by unfold ItemSite.role; rfl
 
 @[simp] theorem mapHost_wait (f : OccurrenceId → OccurrenceId) : ItemSite.wait.mapHost f = .wait := by unfold ItemSite.mapHost; rfl
 @[simp] theorem mapHost_boundary (f : OccurrenceId → OccurrenceId) (host : OccurrenceId) :
@@ -374,6 +377,8 @@ theorem openItem_passive_def (item : OpenItem) : item.passive = item.site.passiv
     (ItemSite.arm gateway).mapHost f = .arm (f gateway) := by unfold ItemSite.mapHost; rfl
 @[simp] theorem mapHost_start (f : OccurrenceId → OccurrenceId) : ItemSite.start.mapHost f = .start := by unfold ItemSite.mapHost; rfl
 @[simp] theorem mapHost_job (f : OccurrenceId → OccurrenceId) : ItemSite.job.mapHost f = .job := by unfold ItemSite.mapHost; rfl
+@[simp] theorem mapHost_staged (f : OccurrenceId → OccurrenceId) : ItemSite.staged.mapHost f = .staged := by
+  unfold ItemSite.mapHost; rfl
 
 theorem role_cases (site : ItemSite) : site.role = .element ∨ site.role = .job := by
   cases site <;> simp

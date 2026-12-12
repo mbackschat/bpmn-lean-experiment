@@ -172,6 +172,7 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
   write : ∀ state scope writes rule, inv state → inv (state.signal (.write scope writes rule))
   /-- The completion of the occurrence an open item of an element the program declares no start Event waits for. -/
   complete : ∀ state item leave writes rule, inv state → item ∈ itemList state.openItems →
+    (item.kind.view.userTask.isSome = true ∨ item.kind.view.channel.isSome = true ∨ item.kind.view.effect.isSome = true) →
     (program.element? item.element).bind (·.start?) = none → (∀ selected, leave = .flows selected → selected = []) →
     inv (state.signal (.complete item.id.occurrence leave writes rule))
   /-- The completion of the occurrence that owns a scope occurrence. -/
@@ -276,16 +277,17 @@ theorem rekindItem_only {inv : State → Prop} (ops : WorkOps program inv) {stat
 
 /-- A completion of the item's occurrence after a write. -/
 theorem installed_keeps {inv : State → Prop} (ops : WorkOps program inv) {state : State} {item : OpenItem}
-    (holds : inv state) (member : item ∈ itemList state.openItems) (unstarted : (program.element? item.element).bind (·.start?) = none)
-    (scope : ScopeOccurrenceId) (values writes : List (String × Value)) (rule : WriteRule) (leave : Leave)
+    (holds : inv state) (member : item ∈ itemList state.openItems)
+    (kind : item.kind.view.userTask.isSome = true ∨ item.kind.view.channel.isSome = true ∨ item.kind.view.effect.isSome = true)
+    (unstarted : (program.element? item.element).bind (·.start?) = none) (scope : ScopeOccurrenceId) (values writes : List (String × Value)) (rule : WriteRule) (leave : Leave)
     (completion : WriteRule) (unnamed : ∀ selected, leave = .flows selected → selected = []) :
     inv ((state.signal (.write scope values rule)).signal (.complete item.id.occurrence leave writes completion)) :=
-  ops.complete _ _ _ _ _ (ops.write _ _ _ _ holds) (Laws.State.items_same member (ops.queued _ _).symm) unstarted unnamed
+  ops.complete _ _ _ _ _ (ops.write _ _ _ _ holds) (Laws.State.items_same member (ops.queued _ _).symm) kind unstarted unnamed
 
 /-- `Hooks.completeUserTask` keeps `inv` for an open item. -/
 theorem completeUserTask_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {header : Header}
     {payload : ActivityPayload} {item : OpenItem} {values : List (String × Value)} {state after : State}
-    (holds : inv state) (member : item ∈ itemList state.openItems)
+    (holds : inv state) (member : item ∈ itemList state.openItems) (task : item.kind.view.userTask.isSome = true)
     (activity : (program.element? item.element).bind (·.activity?) = some (header, payload))
     (ran : Feature.Work.completeUserTask ctx header payload item values state = .ok after) : inv after := by
   have unstarted := ops.activity _ _ _ activity
@@ -294,8 +296,8 @@ theorem completeUserTask_keeps {inv : State → Prop} (ops : WorkOps program inv
   repeat' split at ran
   all_goals cases ran
   all_goals first
-    | exact installed_keeps ops holds member unstarted _ _ _ _ _ _ fun _ same => by cases same
-    | exact ops.complete _ _ _ _ _ holds member unstarted fun _ same => by cases same
+    | exact installed_keeps ops holds member (.inl task) unstarted _ _ _ _ _ _ fun _ same => by cases same
+    | exact ops.complete _ _ _ _ _ holds member (.inl task) unstarted fun _ same => by cases same
 
 /-- `Hooks.effectResult` keeps `inv` for an open item. -/
 theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}
@@ -308,8 +310,8 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv) {c
   repeat' split at ran
   all_goals cases ran
   all_goals first
-    | exact installed_keeps ops holds member unstarted _ _ _ _ _ _ fun _ same => by cases same
-    | exact ops.complete _ _ _ _ _ holds member unstarted fun _ same => by cases same
+    | exact installed_keeps ops holds member (.inr (.inr effect)) unstarted _ _ _ _ _ _ fun _ same => by cases same
+    | exact ops.complete _ _ _ _ _ holds member (.inr (.inr effect)) unstarted fun _ same => by cases same
     | exact ops.raise _ _ _ _ _ _ holds member effect (by assumption)
     | exact ops.rekindEffect _ _ _ holds (rekindItem_only ops holds member (.inl effect))
     | exact ops.rekindIncident _ _ _ holds (rekindItem_only ops holds member (.inl effect))
@@ -361,7 +363,8 @@ theorem triggerActivity_keeps {inv : State → Prop} (ops : WorkOps program inv)
   simp only [bind, Except.bind] at ran
   repeat' split at ran
   all_goals cases ran
-  all_goals exact ops.complete _ _ _ _ _ holds member (ops.activity _ _ _ activity) fun _ same => by cases same
+  all_goals exact (ops.complete _ _ _ _ _ holds member (.inr (.inl (by simp_all))) (ops.activity _ _ _ activity)
+    fun _ same => by cases same)
 
 /-- `Hooks.completeCall` keeps `inv`: a called instance's end completes the Call that owns its root. -/
 theorem completeCall_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {header : Header}

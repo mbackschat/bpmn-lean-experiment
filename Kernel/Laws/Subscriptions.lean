@@ -149,7 +149,7 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
   /-- A fired item closed, then what it waited on completed, by flows its element lists; an Event-Based Gateway's arm
   disarms and completes its Gateway first, an interrupting boundary withdraws and cancels its host first, a cycle Timer
   reopens first. -/
-  closeComplete : ∀ state item leave writes, inv state → item ∈ itemList state.openItems →
+  closeComplete : ∀ state item leave writes, inv state → item ∈ itemList state.openItems → item.site ≠ .staged →
     (∀ selected, leave = .flows selected → ∀ flow ∈ selected, Laws.Flow.Lists program item.element flow) →
     inv ((state.closeItem item.id).signal (.complete item.id.occurrence leave writes .outward))
   gatewayComplete : ∀ state item gateway leave writes, inv state → item ∈ itemList state.openItems →
@@ -157,7 +157,7 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
     (∀ selected, leave = .flows selected → ∀ flow ∈ selected, Laws.Flow.Lists program item.element flow) →
     inv ((((state.closeItem item.id).disarm gateway).signal
       (.complete gateway (.flows []) [] .outward)).signal (.complete item.id.occurrence leave writes .outward))
-  interruptComplete : ∀ state item host leave writes, inv state → item ∈ itemList state.openItems →
+  interruptComplete : ∀ state item host leave writes, inv state → item ∈ itemList state.openItems → item.site ≠ .staged →
     (∀ selected, leave = .flows selected → ∀ flow ∈ selected, Laws.Flow.Lists program item.element flow) →
     inv (((((state.closeItem item.id).withdrawOccurrence host).withdrawHeldOf host).signal (.cancel host)).signal
       (.complete item.id.occurrence leave writes .outward))
@@ -189,6 +189,11 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
   bareBegin : ∀ state item element writes, inv state → item ∈ itemList state.openItems →
     Laws.Flow.Linked program item.element element →
     inv (state.signal (.begin { element, scope := item.scope, writes }))
+  /-- An instance's job closed and its staged reservation begun where it stands (R-01), as the input's first work. -/
+  jobRelease : ∀ state item (held : Occurrence), inv state → item ∈ itemList state.openItems → item.site = .staged →
+    held ∈ state.occurrences → held.id = item.id.occurrence → Laws.State.InputStart state →
+    inv ((state.closeItem item.id).signal (.begin
+      { element := item.element, scope := item.scope, continuation := held.continuation, reserved := some held.id }))
   /-- An asynchronous continuation's `before` job ran (`Feature.Subscriptions.fireJob`): its item closed, its anchor
   completed by no flow, and its element begun afresh in the item's scope occurrence, arriving by the job's flow. -/
   jobBegin : ∀ state item incoming, inv state → item ∈ itemList state.openItems →
@@ -1081,6 +1086,7 @@ private theorem outgoing?_lists {program : Program} {id : ElementId} {flow : Flo
 theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
     {hooks : Feature.Subscriptions.SubscriptionsHooks} {item : OpenItem} {fired : Fired} {state after : State}
     (holds : inv state) (member : item ∈ itemList state.openItems)
+    (first : ∀ at_, fired = .timer at_ → Laws.State.InputStart state)
     (ran : Feature.Subscriptions.trigger hooks ctx item fired state = .ok after) : inv after := by
   unfold Feature.Subscriptions.trigger at ran
   split at ran
@@ -1099,7 +1105,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
         split at ran
         · rename_i listed
           cases ran
-          refine ops.closeComplete _ _ _ _ holds member fun _ same chosen inside => ?_
+          refine ops.closeComplete _ _ _ _ holds member (by simp [‹item.site = _›]) fun _ same chosen inside => ?_
           cases same
           rcases List.mem_singleton.mp inside with rfl
           exact outgoing?_lists listed
@@ -1112,8 +1118,24 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
         · cases ran
       · split at ran
         · cases ran
-          exact ops.closeComplete _ _ _ _ holds member fun _ same _ inside => by cases same; cases inside
+          exact ops.closeComplete _ _ _ _ holds member (by simp [‹item.site = _›]) fun _ same _ inside => by
+            cases same; cases inside
         · cases ran
+      · cases ran
+    · cases ran
+  · split at ran
+    · split at ran
+      · unfold Feature.Subscriptions.fireInstance at ran
+        split at ran
+        · rename_i held found
+          cases ran
+          obtain ⟨present, named⟩ := Laws.State.occurrence?_some found
+          refine ops.jobRelease _ _ _ holds member ‹_› present named ?_
+          cases fired with
+          | timer at_ => exact first at_ rfl
+          | _ => simp_all [Feature.Subscriptions.jobDue]
+        · cases ran
+      · cases ran
     · cases ran
   · rename_i host _
     split at ran
@@ -1128,13 +1150,15 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
         · cases ran
           rw [Laws.Hooks.fire_eq]
           split
-          · exact ops.interruptComplete _ _ _ _ _ holds member fun _ same => by cases same; exact fun _ inside => boundary_lists ‹_› inside
+          · exact ops.interruptComplete _ _ _ _ _ holds member (by simp [‹item.site = _›]) fun _ same => by
+              cases same; exact fun _ inside => boundary_lists ‹_› inside
           · contradiction
       · rcases afterFiring_cases state item with same | same | ⟨detail, timed, same⟩ <;> rw [same] at ran <;> cases ran <;>
           rw [Laws.Hooks.fire_eq] <;> split <;> first | contradiction | skip
         · exact ops.occur _ _ _ _ _ holds member (named ▸ bounded) named fun _ same => by
             cases same; exact fun _ inside => boundary_lists ‹_› inside
-        · exact ops.closeComplete _ _ _ _ holds member fun _ same => by cases same; exact fun _ inside => boundary_lists ‹_› inside
+        · exact ops.closeComplete _ _ _ _ holds member (by simp [‹item.site = _›]) fun _ same => by
+            cases same; exact fun _ inside => boundary_lists ‹_› inside
         · exact ops.reopenComplete _ _ _ _ _ holds member timed (by simp [‹item.site = _›]) (.inl bounded) (.inl bounded) fun _ same => by cases same; exact fun _ inside => boundary_lists ‹_› inside
     · cases ran
   · rename_i gateway sited
@@ -1151,7 +1175,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
       obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
       cases admitFiring_state admission
       cases ran
-      exact ops.closeComplete _ _ _ _ holds member fun _ same => by cases same
+      exact ops.closeComplete _ _ _ _ holds member (by simp [‹item.site = _›]) fun _ same => by cases same
     · cases ran
   · split at ran
     · obtain ⟨⟨header, payload⟩, typed, parent⟩ := Option.bind_eq_some_iff.mp ‹_›
@@ -1211,7 +1235,28 @@ theorem fireJob_finish {ctx : Ctx} {state : State} {item : OpenItem} {job : JobD
       .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)) := by
   unfold Feature.Subscriptions.fireJob
   rw [phase]
-  simp [((formed.sited item member).1.job found).2.2 phase]
+  simp [((formed.sited item member).1.job found).2.2.1 phase]
+
+/-- A job's site holds no instance's job (`Laws.State.SiteFits`), so `fireJob` never meets the `held` phase there:
+`job-instance-at-job-site` is unreachable from a well-formed state (R-01). -/
+theorem fireJob_unstaged {program : Program} {state : State} {item : OpenItem} {job : JobDetail}
+    (formed : Laws.State.WellFormed program state) (member : item ∈ itemList state.openItems) (site : item.site = .job)
+    (found : item.kind.view.job = some job) : job.phase ≠ .staged := by
+  have fits := (formed.sited item member).2.2.2
+  rw [site] at fits
+  obtain ⟨other, same, unstaged⟩ := fits
+  rw [same, Laws.State.job_view] at found
+  cases found
+  exact unstaged
+
+/-- An open item's anchor stands (`Laws.State.Owned.itemOccurrences`), so an instance's job finds its held
+reservation: `job-instance-without-anchor` is unreachable from a well-formed state (R-01). -/
+theorem fireInstance_anchored {program : Program} {state : State} {item : OpenItem}
+    (formed : Laws.State.WellFormed program state) (member : item ∈ itemList state.openItems) :
+    (state.occurrence? item.id.occurrence).isSome = true := by
+  obtain ⟨occurrence, present, named, -⟩ := formed.owned.itemOccurrences item member
+  rw [Laws.State.occurrence?_find formed.distinct.occurrencesKeyed]
+  exact List.find?_isSome.mpr ⟨occurrence, present, by simp [named]⟩
 
 /-- A cycle Timer stands where a Timer may repeat (`Laws.State.Repeatable`): a boundary, or a start Event that
 `Program.element?` finds under identifiers the program keeps distinct (`Laws.MultiInstance.IdsUnique.headers`, the model
@@ -1264,7 +1309,7 @@ theorem trigger_job {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ct
       else .error (.rejected "job-not-due") := by
   have fits := (formed.sited item member).2.2.2
   rw [site] at fits
-  obtain ⟨job, same⟩ := fits
+  obtain ⟨job, same, -⟩ := fits
   have found : item.kind.view.job = some job := by rw [same]; exact Laws.State.job_view job
   refine ⟨job, found, ?_⟩
   unfold Feature.Subscriptions.trigger
@@ -1378,7 +1423,7 @@ theorem popped_fire_subscribed {program : Program} {key : ItemKey} {fired : Fire
   obtain ⟨heads, rfl⟩ := taken
   have member : item ∈ itemList queue.openItems := Laws.State.mem_itemList.mpr ⟨key, found⟩
   have fits := (formed.sited item member).2.2.2
-  refine ⟨fits, ((formed.queue.fires key fired (Laws.State.mem_allSignals_of heads)).2 item member
+  refine ⟨fits, ((formed.queue.fires key fired (Laws.State.mem_allSignals_of heads)).1.2 item member
     (formed.distinct.items key item found)).subscribed ?_⟩
   rw [site] at fits
   exact fits.1
@@ -1413,7 +1458,7 @@ theorem popped_fire_fits {program : Program} {key : ItemKey} {fired : Fired} {st
     (found : state.openItems[key]? = some item) : Laws.State.FiredFits fired item.kind := by
   obtain ⟨queue, unit, formed, taken⟩ := popped
   obtain ⟨heads, rfl⟩ := taken
-  exact (formed.queue.fires key fired (Laws.State.mem_allSignals_of heads)).2 item
+  exact (formed.queue.fires key fired (Laws.State.mem_allSignals_of heads)).1.2 item
     (Laws.State.mem_itemList.mpr ⟨key, found⟩) (formed.distinct.items key item found)
 
 /-- A delivery's item waits for what it delivers: a Message's channel, or a Signal's address, by a Signal trigger. -/
@@ -1435,7 +1480,7 @@ theorem job_fired {ctx : Ctx} {state : State} {item : OpenItem} {fired : Fired}
     (site : item.site = .job) (fits : Laws.State.FiredFits fired item.kind) : ∃ at_, fired = .timer at_ := by
   have placed := (formed.sited item member).2.2.2
   rw [site] at placed
-  obtain ⟨job, jobbed⟩ := placed
+  obtain ⟨job, jobbed, -⟩ := placed
   rw [jobbed] at fits
   exact Laws.State.job_fired fits
 
