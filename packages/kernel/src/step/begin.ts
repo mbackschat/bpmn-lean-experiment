@@ -9,7 +9,7 @@ import {
   type MultiInstance, type Program,
 } from "../il/types.js";
 import {
-  ActivationRole, SemanticCause, activationRoleIsBody, continuationBody, semanticFailure, type BeginRequest, type Occurrence, type Outcome,
+  ActivationRole, SemanticCause, activationRoleIsBody, continuationBody, semanticFailure, type BeginRequest, type Occurrence, type OccurrenceId, type Outcome,
   type StartTrigger, type State,
 } from "../state.js";
 import type { Ctx, Hooks, ScopeEntry } from "../hooks.js";
@@ -68,4 +68,12 @@ export function roleOf(program: Program, request: BeginRequest): ActivationRole 
   return continuationBody(request.continuation) === null && loops ? ActivationRole.MultiInstanceBody : ActivationRole.Element;
 }
 
-
+/**
+ * Lean's `Step.beginActs`: the occurrence a begin acts on (`SignalRun.acts`). A staged instance's release (R-01) begins
+ * its reservation where it stands, as a completion completes its occurrence, so it runs only while that reservation
+ * stands (`gone` in `step/stale.ts`); any other begin acts on none, beginning a reservation it names where it finds it, or
+ * a fresh occurrence (`beginOccurrence`).
+ */
+export function beginActs(request: BeginRequest): readonly OccurrenceId[] {
+  return continuationBody(request.continuation) !== null && request.reserved !== null ? [request.reserved] : [];
+}

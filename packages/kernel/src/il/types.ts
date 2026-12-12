@@ -980,6 +980,15 @@ export function elementBodyStanding(element: Element): boolean {
 }
 
 /**
+ * Lean's `Element.instanceStanding`: whether each instance of the element's Multi-Instance loop stands its `asyncBefore`
+ * as a job of its own (R-01), `elementJobStanding`'s looping twin: a body that stands its jobs (`elementBodyStanding`)
+ * other than an effect host's, whose effect's wait stands for the instance's job (CIB-EXT-0001, PLAN:J design D).
+ */
+export function elementInstanceStanding(element: Element): boolean {
+  return elementBodyStanding(element) && !elementEffectHost(element);
+}
+
+/**
  * Lean's `Element.jobBefore`: whether an arrival at the element waits for its `asyncBefore` job, or its body's; an
  * intermediate or End Event's and a Gateway's included, on the element's own job counter
  * (`PvmAtomicOperationTransitionCreateScope.java:28-31`).
@@ -1105,6 +1114,15 @@ function elementIndex(program: Program): ReadonlyMap<ElementId, Element> {
 /** Lean's `Program.element?`: the first element whose identifier is `id`. */
 export function programElement(program: Program, id: ElementId): Element | null {
   return elementIndex(program).get(id) ?? null;
+}
+
+/**
+ * Lean's `Program.stagesInstances`: whether the element `id` stages its Multi-Instance instances behind their own
+ * `asyncBefore` jobs (R-01): its loop is marked `asyncBefore` and each instance stands that mark as a job of its own.
+ */
+export function programStagesInstances(program: Program, id: ElementId): boolean {
+  const element = programElement(program, id);
+  return element !== null && elementInstanceStanding(element) && (elementEnvelope(element)?.multiInstance?.asyncBefore ?? false);
 }
 
 export function programFlow(program: Program, id: FlowId): Flow | null {

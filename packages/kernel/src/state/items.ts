@@ -43,7 +43,7 @@ export function sameItemKey(left: ItemKey, right: ItemKey): boolean {
 }
 
 /** Lean's `ItemSite` constructors. */
-export enum ItemSiteTag { Wait = "wait", Boundary = "boundary", Arm = "arm", Start = "start", Job = "job" }
+export enum ItemSiteTag { Wait = "wait", Boundary = "boundary", Arm = "arm", Start = "start", Job = "job", Staged = "staged" }
 
 /**
  * Lean's `ItemSite`: why an open item stands where it does, chosen by the one opener that makes it (hub classes H5 and H19).
@@ -55,14 +55,16 @@ export type ItemSite =
   | { readonly tag: ItemSiteTag.Boundary; readonly host: OccurrenceId }
   | { readonly tag: ItemSiteTag.Arm; readonly gateway: OccurrenceId }
   | { readonly tag: ItemSiteTag.Start }
-  | { readonly tag: ItemSiteTag.Job };
+  | { readonly tag: ItemSiteTag.Job }
+  /** A Multi-Instance instance's job (R-01), on the instance's own reservation on its element's counter (`openInstanceJob`): its run begins that reservation. */
+  | { readonly tag: ItemSiteTag.Staged };
 
 /** Lean's `ItemSite.host?`: the occurrence an item hangs on and goes with, a boundary's host or an arm's gateway. */
 export function siteHost(site: ItemSite): OccurrenceId | null {
   switch (site.tag) {
     case ItemSiteTag.Boundary: return site.host;
     case ItemSiteTag.Arm: return site.gateway;
-    case ItemSiteTag.Wait: case ItemSiteTag.Start: case ItemSiteTag.Job: return null;
+    case ItemSiteTag.Wait: case ItemSiteTag.Start: case ItemSiteTag.Job: case ItemSiteTag.Staged: return null;
   }
   return assertNever(site);
 }
@@ -71,7 +73,7 @@ export function siteHost(site: ItemSite): OccurrenceId | null {
 export function sitePassive(site: ItemSite): boolean {
   switch (site.tag) {
     case ItemSiteTag.Start: return true;
-    case ItemSiteTag.Wait: case ItemSiteTag.Boundary: case ItemSiteTag.Arm: case ItemSiteTag.Job: return false;
+    case ItemSiteTag.Wait: case ItemSiteTag.Boundary: case ItemSiteTag.Arm: case ItemSiteTag.Job: case ItemSiteTag.Staged: return false;
   }
   return assertNever(site);
 }
@@ -80,7 +82,8 @@ export function sitePassive(site: ItemSite): boolean {
 export function siteRole(site: ItemSite): ActivationRole {
   switch (site.tag) {
     case ItemSiteTag.Job: return ActivationRole.Job;
-    case ItemSiteTag.Wait: case ItemSiteTag.Boundary: case ItemSiteTag.Arm: case ItemSiteTag.Start: return ActivationRole.Element;
+    case ItemSiteTag.Wait: case ItemSiteTag.Boundary: case ItemSiteTag.Arm: case ItemSiteTag.Start: case ItemSiteTag.Staged:
+      return ActivationRole.Element;
   }
   return assertNever(site);
 }
@@ -90,7 +93,7 @@ export function siteMapHost(site: ItemSite, rename: (id: OccurrenceId) => Occurr
   switch (site.tag) {
     case ItemSiteTag.Boundary: return { tag: ItemSiteTag.Boundary, host: rename(site.host) };
     case ItemSiteTag.Arm: return { tag: ItemSiteTag.Arm, gateway: rename(site.gateway) };
-    case ItemSiteTag.Wait: case ItemSiteTag.Start: case ItemSiteTag.Job: return site;
+    case ItemSiteTag.Wait: case ItemSiteTag.Start: case ItemSiteTag.Job: case ItemSiteTag.Staged: return site;
   }
   return assertNever(site);
 }

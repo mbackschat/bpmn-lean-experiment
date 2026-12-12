@@ -37,6 +37,7 @@ import {
   multiInstanceCounterNames,
   parseJavaInt,
   programElement,
+  programStagesInstances,
   withinJavaInt,
   workCall,
   type Envelope,
@@ -76,6 +77,7 @@ import {
   semanticFailure, type OccurrenceId, ownVariables, insertRun, lookupRun, iterationList, orderedSize, orderedInsert, compareOccurrenceId,
   runActiveIndex, runFill, runBeginAt, waitingFor,
   requested,
+  openInstanceJob,
 } from "../state.js";
 import {
   EvaluationTag, collectionItems, ctxPositionLe, evalContext, hold, leaveScope, type Ctx,
@@ -227,10 +229,13 @@ function queueInstances(ctx: Ctx, mode: MultiInstanceMode, requests: readonly Be
 }
 
 /**
- * Begin the instances `opening` names, each in a scope occurrence holding its input data item and, under `cibLocals`,
- * its `loopCounter`.
+ * Lean's `enterInstances`: enter the instances `opening` names, each in a scope occurrence holding its input data item
+ * and, under `cibLocals`, its `loopCounter`: the state, the run with each entered slot active, and each instance's begin
+ * request, in item order.
  */
-function beginInstances(ctx: Ctx, loop: MultiInstance, items: readonly Value[], run: MultiInstanceRun, state: State): State {
+function enterInstances(
+  ctx: Ctx, loop: MultiInstance, items: readonly Value[], run: MultiInstanceRun, state: State,
+): readonly [State, MultiInstanceRun, readonly BeginRequest[]] {
   let current = state;
   let begun = run;
   const name = itemName(ctx, loop);
@@ -243,7 +248,34 @@ function beginInstances(ctx: Ctx, loop: MultiInstance, items: readonly Value[], 
     requests.push(beginRequest({ element: run.element, scope, continuation: { tag: ContinuationTag.MultiInstance, body: run.occurrence } }));
     begun = runBeginAt(begun, index, scope);
   }
-  return setRun(queueInstances(ctx, loop.mode, requests, current), begun);
+  return [current, begun, requests];
+}
+
+/** Begin the instances `opening` names, entered as `enterInstances` enters them. */
+function beginInstances(ctx: Ctx, loop: MultiInstance, items: readonly Value[], run: MultiInstanceRun, state: State): State {
+  const [entered, begun, requests] = enterInstances(ctx, loop, items, run, state);
+  return setRun(queueInstances(ctx, loop.mode, requests, entered), begun);
+}
+
+/**
+ * Lean's `stageRequests`: stage each request's instance behind its `asyncBefore` job (R-01, C2), in the order given: a
+ * reservation of the element in the request's scope occurrence, continuing into the body `body`, with its job
+ * (`openInstanceJob`).
+ */
+function stageRequests(body: OccurrenceId, requests: readonly BeginRequest[], state: State): State {
+  return requests.reduce((current, request) => openInstanceJob(current, current.logicalTimeMs, request.element, request.scope, body)[0], state);
+}
+
+/**
+ * Lean's `generate`: the instances' begins or, where the element stages them (`programStagesInstances`: its loop's
+ * `asyncBefore`, each instance standing it as a job of its own), their stagings (R-01): the instances `opening` names are
+ * entered as `beginInstances` enters them, and each is then staged in item order instead of begun, so nothing begins
+ * until a job runs. An effect host's instances begin, as its effect's wait stands for each instance's job (CIB-EXT-0001).
+ */
+function generate(ctx: Ctx, loop: MultiInstance, items: readonly Value[], run: MultiInstanceRun, state: State): State {
+  if (!programStagesInstances(ctx.program, run.element)) return beginInstances(ctx, loop, items, run, state);
+  const [entered, begun, requests] = enterInstances(ctx, loop, items, run, state);
+  return setRun(stageRequests(run.occurrence, requests, entered), begun);
 }
 
 /** Lean's `stringsOf`: whether an input collection is a String List (`MultiInstanceRun.strings`). */
@@ -457,7 +489,7 @@ export function arriveMultiInstance(
   const run: MultiInstanceRun = {
     scope, element: header.id, occurrence: occurrence.id, members: items, strings, iterations: waitingFor(count), begun: 0, completed: 0, active: null,
   };
-  return committed(beginInstances(ctx, loop, items, run, armed));
+  return committed(generate(ctx, loop, items, run, armed));
 }
 
 /**
@@ -695,5 +727,5 @@ export function instanceCompleted(ctx: Ctx, body: OccurrenceId, occurrence: Occu
   if (stop.value || exhausted) return committed(finish(ctx, loop, run, counted));
   const items = nextItems(ctx, loop, run, index + 1, occurrence.scope, results, state);
   if (!items.ok) return items;
-  return committed(beginInstances(ctx, loop, items.value, run, counted));
+  return committed(generate(ctx, loop, items.value, run, counted));
 }

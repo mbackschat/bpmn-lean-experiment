@@ -16,7 +16,7 @@ import {
   VariableEvent, assertNever, definitionRefEquals, programChildren, programItemScope, programProcessChildren,
   type Element, type ElementId, type FlowId, type Program,
 } from "./il/types.js";
-import { type Binding, type OpenKind } from "./state/wait.js";
+import { type Binding, JobPhaseTag, type OpenKind, OpenKindTag } from "./state/wait.js";
 export {
   type Binding, type ConditionalWaitDetail, type EffectDetail, type IncidentDetail, InputTag, type Issuer, type MessageChannel,
   messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, optionalChannelEquals,
@@ -88,7 +88,7 @@ export { heldReach, parkedReach, runReach, suspendedReach } from "./state/slots.
 import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareOccurrenceKey, type IssuingUnit, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
 import {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, inOpenOrder, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
-  type ItemSite, siteRole, waitSite,
+  type ItemSite, ItemSiteTag, siteRole, waitSite,
 } from "./state/items.js";
 export {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, inOpenOrder, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
@@ -630,6 +630,7 @@ export function activate(state: State, processInstance: InstanceName, element: E
  */
 export function reserve(
   state: State, element: ElementId, scope: ScopeOccurrenceId, role: ActivationRole = ActivationRole.Element,
+  continuation: Continuation = flowContinuation,
 ): readonly [State, Occurrence] {
   const [keyed, id, ordinal] = issueOccurrence(state, scope, element);
   const [issued, activation] = activate(keyed, instanceOf(state, scope), element, role);
@@ -640,7 +641,7 @@ export function reserve(
     activation,
     role,
     position: ordinal,
-    continuation: flowContinuation,
+    continuation,
     incoming: null,
     begun: false,
   };
@@ -813,6 +814,23 @@ export function openSubscription(
   const [positioned, position] = issuePosition(reserved);
   const [issued, id] = issueItem(positioned, occurrence.id, ItemRole.Subscription);
   const item: OpenItem = { id, position, kind, element, scope, site };
+  return [putItem(issued, item), item];
+}
+
+/**
+ * Lean's `State.openInstanceJob`: a Multi-Instance instance staged at its generation behind its `asyncBefore` job (R-01):
+ * a fresh reservation of `element` on its own counter in the instance's scope occurrence, continuing into the body
+ * `body`, and its job at the `Staged` site, the one opener that pairs that phase, site, counter and continuation (hub
+ * class H5). Its run begins the reservation (`fireInstance` in `feature/subscriptions.ts`).
+ */
+export function openInstanceJob(
+  state: State, dueMs: number, element: ElementId, scope: ScopeOccurrenceId, body: OccurrenceId,
+): readonly [State, OpenItem] {
+  const [reserved, held] = reserve(state, element, scope, ActivationRole.Element, { tag: ContinuationTag.MultiInstance, body });
+  const [positioned, position] = issuePosition(reserved);
+  const [issued, id] = issueItem(positioned, held.id, ItemRole.Subscription);
+  const detail = { phase: { tag: JobPhaseTag.Staged } as const, dueMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
+  const item: OpenItem = { id, position, kind: { tag: OpenKindTag.Job, detail }, element, scope, site: { tag: ItemSiteTag.Staged } };
   return [putItem(issued, item), item];
 }
 

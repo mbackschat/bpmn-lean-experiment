@@ -759,6 +759,18 @@ function retriesExhausted(view: WaitView): boolean {
 }
 
 /**
+ * Lean's `fireInstance`: a Multi-Instance instance's job ran (R-01): its item closes and the instance's staged reservation,
+ * which the job stands on, begins in the instance's scope occurrence, continuing into its body as the reservation says.
+ * The run is its input's first work, so it is the input's only start of the element.
+ */
+function fireInstance(item: OpenItem, state: State): Outcome {
+  const held = occurrenceOf(state, item.id.occurrence);
+  if (held === null) return semanticFailure(SemanticCause.Invariant, "job-instance-without-anchor");
+  const request = beginRequest({ element: item.element, scope: item.scope, continuation: held.continuation, reserved: held.id });
+  return committed(signal(closeItem(state, item.id), { tag: SignalTag.Begin, request }));
+}
+
+/**
  * Lean's `fireJob`: an asynchronous continuation's job ran (PLAN:J design D): its item closes and its anchor, a reservation
  * on the element's job counter, completes, whose facts the published journal drops (`publicJournal`). An `After` job's
  * anchor leaves by the flow the job stands for, so the completion's outflow moves a fresh token on it, which passes the
@@ -785,6 +797,9 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
       return outgoing !== null && outgoing.length === 0
         ? committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward)))
         : semanticFailure(SemanticCause.Invariant, "job-finish-with-outflow");
+    // An instance's job stands at the `Staged` site, which `trigger` hands to `fireInstance` (`Laws.State.SiteFits`).
+    case JobPhaseTag.Staged:
+      return semanticFailure(SemanticCause.Invariant, "job-instance-at-job-site");
   }
   return assertNever(phase);
 }
@@ -857,7 +872,8 @@ function jobDue(fired: Fired, dueMs: number, state: State): boolean {
 
 /**
  * `Hooks.trigger`: the item's element is a boundary, a catch Event or an Event Sub-Process start Event, or the item is an
- * asynchronous continuation's job (`fireJob`), which fires only when due (`jobDue`).
+ * asynchronous continuation's job (`fireJob`) or a Multi-Instance instance's (`fireInstance`), which fires only when due
+ * (`jobDue`).
  */
 export function trigger(hooks: SubscriptionsHooks, ctx: Ctx, item: OpenItem, fired: Fired, state: State): Outcome {
   const view = openKindView(item.kind);
@@ -871,6 +887,11 @@ export function trigger(hooks: SubscriptionsHooks, ctx: Ctx, item: OpenItem, fir
       const job = view.job;
       if (job === null) return semanticFailure(SemanticCause.Invariant, "trigger-without-subscription");
       return jobDue(fired, job.dueMs, state) ? fireJob(ctx, item, job, state) : failed(FailureTag.Rejected, "job-not-due");
+    }
+    case ItemSiteTag.Staged: {
+      const job = view.job;
+      if (job === null) return semanticFailure(SemanticCause.Invariant, "trigger-without-subscription");
+      return jobDue(fired, job.dueMs, state) ? fireInstance(item, state) : failed(FailureTag.Rejected, "job-not-due");
     }
     case ItemSiteTag.Boundary: {
       const boundary = programBoundary(ctx.program, item.element);

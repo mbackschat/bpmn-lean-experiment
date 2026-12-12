@@ -189,19 +189,23 @@ export function suspensionOf(record: { readonly suspension?: StoredSuspension })
 }
 
 /** Which side of its element a job stands on (Lean's `JobPhase`). */
-export enum JobPhaseTag { Before = "before", After = "after", Finish = "finish" }
+export enum JobPhaseTag { Before = "before", After = "after", Finish = "finish", Staged = "staged" }
 
 /**
  * Lean's `JobPhase`: `Before` stands in place of an arrival by `incoming`, which its job input makes afresh; `After` stands
  * once the element's occurrence completed, and its job input moves a fresh token on `flow`, one job per flow the
  * completion left by (CIB-EXT-0027); `Finish` stands once the occurrence of an element with no outgoing flow completed,
  * and its job input ends the path there, as CIB's `asyncAfter` defers `ACTIVITY_END`
- * (`PvmAtomicOperationActivityEnd.java:41-43`). Identifying data only: none carries a request or a continuation.
+ * (`PvmAtomicOperationActivityEnd.java:41-43`); `Staged` is a Multi-Instance instance's `asyncBefore` job (R-01), on the
+ * instance's own reservation on its element's counter, staged at the instance's generation in item order
+ * (`openInstanceJob`), whose run begins that reservation and resumes by no flow. Identifying data only: none carries a
+ * request or a continuation.
  */
 export type JobPhase =
   | { readonly tag: JobPhaseTag.Before; readonly incoming: FlowId }
   | { readonly tag: JobPhaseTag.After; readonly flow: FlowId }
-  | { readonly tag: JobPhaseTag.Finish };
+  | { readonly tag: JobPhaseTag.Finish }
+  | { readonly tag: JobPhaseTag.Staged };
 
 /**
  * Lean's `JobPhase.continuesOn`: the flow a job's token is committed to: an `After` job's `flow`, which its element's
@@ -212,6 +216,7 @@ export function jobPhaseContinuesOn(phase: JobPhase): FlowId | null {
     case JobPhaseTag.Before: return null;
     case JobPhaseTag.After: return phase.flow;
     case JobPhaseTag.Finish: return null;
+    case JobPhaseTag.Staged: return null;
   }
   return assertNever(phase);
 }
@@ -222,6 +227,7 @@ export function jobPhaseSide(phase: JobPhase): string {
     case JobPhaseTag.Before: return "before";
     case JobPhaseTag.After: return "after";
     case JobPhaseTag.Finish: return "finish";
+    case JobPhaseTag.Staged: return "instance";
   }
   return assertNever(phase);
 }
@@ -235,6 +241,7 @@ export function jobPhaseMapFlows(f: (flow: FlowId) => FlowId, phase: JobPhase): 
     case JobPhaseTag.Before: return { tag: JobPhaseTag.Before, incoming: f(phase.incoming) };
     case JobPhaseTag.After: return { tag: JobPhaseTag.After, flow: f(phase.flow) };
     case JobPhaseTag.Finish: return phase;
+    case JobPhaseTag.Staged: return phase;
   }
   return assertNever(phase);
 }

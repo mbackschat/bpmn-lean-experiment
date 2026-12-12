@@ -55,7 +55,7 @@ import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded }
 import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
 import { commandResumed, deliveredResumed, effectResumed, firedResumed, issuerContext, timerItem, withTakeOrder } from "./step/context.js";
 import { queueReleases, releaseHeld } from "./step/release.js";
-import { bodyLoop, dispatch, roleOf } from "./step/begin.js";
+import { beginActs, bodyLoop, dispatch, roleOf } from "./step/begin.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
 export function signalName(next: Signal): string {
@@ -180,7 +180,7 @@ function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
     case SignalTag.Raise:
       return other((state) => hooks.raise(ctx, next.event, next.origin, state));
     case SignalTag.Begin:
-      return other((state) => begin(hooks, ctx, next.request, state), [next.request.scope]);
+      return other((state) => begin(hooks, ctx, next.request, state), [next.request.scope], [], [], beginActs(next.request));
     case SignalTag.Complete:
       return {
         completion: true, run: (state) => complete(hooks, ctx, next.occurrence, next.leave, next.writes, next.rule, state), scopes: [],

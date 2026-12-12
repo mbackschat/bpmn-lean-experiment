@@ -189,7 +189,7 @@ function region(state: State, withdraw: Withdrawal): readonly ScopeOccurrenceId[
 
 /**
  * What firing `item` withdraws, read off its site; `null` for an item whose firing withdraws nothing else: a
- * non-interrupting boundary or start, a catch Event's own wait or a job.
+ * non-interrupting boundary or start, a catch Event's own wait, a job or an instance's job.
  */
 function withdrawal(ctx: Ctx, item: OpenItem): Withdrawal | null {
   const site = item.site;
@@ -207,7 +207,7 @@ function withdrawal(ctx: Ctx, item: OpenItem): Withdrawal | null {
       const interrupting = scope === null ? null : ctx.eventStart(scope[1])?.[1] ?? null;
       return interrupting === true ? { tag: WithdrawalTag.Inside, scope: item.scope } : null;
     }
-    case ItemSiteTag.Wait: case ItemSiteTag.Job: return null;
+    case ItemSiteTag.Wait: case ItemSiteTag.Job: case ItemSiteTag.Staged: return null;
   }
   return assertNever(site);
 }
