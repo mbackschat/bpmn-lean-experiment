@@ -48,14 +48,19 @@ import {
   jobPhaseContinuesOn,
   jobPhaseSide,
   openIncident,
+  type Binding,
   type Input,
   type InstanceFailure,
+  type Issuer,
+  type MessageChannel,
   type OccurrenceKey,
   type BroadcastIntent,
   type OccurrenceRef,
   type Outcome,
   type Result,
   committed,
+  type SignalAddress,
+  type StartInput,
   type State,
   type Transition,
   type UserTaskDetail,
@@ -83,7 +88,10 @@ import { ResolvedTag, cron, periodMs, type Resolved } from "./il/timer.js";
 import { runStimuli as runInstances } from "./population.js";
 import { onTimeRefusal, timerOccurrences } from "./population/timers.js";
 import { compactRegistryWith, deploymentSummary, emptyCompactRegistry, registerSummary, type CompactRegistry } from "./population/deploy.js";
-import { signalStartReceivers } from "./population/signals.js";
+import { conditionalStartVerdict, type ConditionalStartVerdict } from "./population/conditions.js";
+import type { Publication, Receiver } from "./population/contract.js";
+import { messageReceivers } from "./population/messages.js";
+import { reachOccurrence, signalStartReceivers, type OccurrenceReach } from "./population/signals.js";
 import { EvaluationTag } from "./hooks.js";
 import { hooks } from "./registry.js";
 import { admit, admitAll, admitLocated, checkSequence, publishedNames, publishedReferences, type AdmissionRefusal } from "./admission-registry.js";
@@ -334,6 +342,49 @@ export function runStep(program: Program, state: State | null, input: Input, fir
 export function runStepScheduled(program: Program, state: State | null, input: Input, firing: TimerFiring | null, choice: Schedule): Outcome {
   const refusal = firing === null ? null : onTimeRefusal(program, firing.startEvent, firing.dueMs);
   return refusal === null ? stepUnder(hooks, program, state, input, choice) : { ok: false, failure: { tag: FailureTag.Rejected, code: refusal } };
+}
+
+/**
+ * `messageReceivers` under the registered hooks: a host scans an instance for a publication's receivers through the run
+ * layer, which alone supplies the hooks record.
+ */
+export function runMessageReceivers(
+  program: Program,
+  state: State,
+  publication: Publication,
+): Result<readonly (readonly [OccurrenceRef, MessageChannel])[]> {
+  return messageReceivers(hooks, program, state, publication);
+}
+
+/** `reachOccurrence` under the registered hooks: a host reaches one broadcast receiver through the run layer. */
+export function runReachOccurrence(
+  program: Program,
+  state: State,
+  address: SignalAddress,
+  variables: readonly Binding[],
+  issuer: Issuer | null,
+  target: OccurrenceRef,
+  atMs: number,
+): OccurrenceReach {
+  return reachOccurrence(hooks, program, state, address, variables, issuer, target, atMs);
+}
+
+/** `signalStartReceivers` under the registered hooks: the root Signal starts a broadcast fires, for a host's fan-out. */
+export function runSignalStartReceivers(
+  deploymentId: number,
+  program: Program,
+  address: SignalAddress,
+  variables: readonly Binding[],
+): readonly Receiver[] {
+  return signalStartReceivers(hooks, deploymentId, program, address, variables);
+}
+
+/**
+ * `conditionalStartVerdict` under the registered hooks: a host decides a Conditional root start before starting the
+ * instance with the same input.
+ */
+export function runConditionalStartVerdict(program: Program, input: StartInput): ConditionalStartVerdict {
+  return conditionalStartVerdict(hooks, program, input);
 }
 
 /** A scenario stimulus: its command identifier, its input and the Timer firing it states. */

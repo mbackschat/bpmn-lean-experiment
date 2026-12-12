@@ -26,7 +26,6 @@ import {
   StartTriggerTag,
   cascadeBound,
   channelToJson,
-  conditionalStartVerdict,
   criteriaRefusal,
   definitionCapabilities,
   deploymentSummary,
@@ -40,19 +39,16 @@ import {
   fanOutPass,
   fanOutRecord,
   fanOutSnapshot,
-  hooks,
   hostView,
   inOrder,
   jobPriorityOverrideCode,
   linearizeReceivers,
-  messageReceivers,
   messageStartCandidates,
   populationCommandFromJson,
   publicationFormRefusal,
   nameWithinBound,
   publishedNames,
   publishedReferences,
-  reachOccurrence,
   refusesSignalVariables,
   compactRegistryCurrent,
   compactRegistryCount,
@@ -61,10 +57,13 @@ import {
   registerSummary,
   resolutionJson,
   rootStarts,
+  runConditionalStartVerdict,
+  runMessageReceivers,
+  runReachOccurrence,
+  runSignalStartReceivers,
   runStep,
   signalAddressToJson,
   signalReceiversOf,
-  signalStartReceivers,
   startCriteriaRefusal,
   startedInstanceId,
   timerInstanceId,
@@ -524,7 +523,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   signalReceivers: (program, state, address, emitter) =>
     signalReceiversOf(program, state, decode<SignalAddress>(address), emitter).map(toWire),
   messageReceivers: (program, state, publication) => {
-    const scanned = messageReceivers(hooks, program, state, decode<Publication>(publication));
+    const scanned = runMessageReceivers(program, state, decode<Publication>(publication));
     return scanned.ok
       ? { kind: "receivers", receivers: scanned.value.map(([ref, channel]) => [toWire(ref), toWire(channel)] as const) }
       : { kind: "refused", refusal: refusalParts(scanned.failure) };
@@ -533,7 +532,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     const sent = decode<Delivery>(delivery);
     if ("signal" in sent) {
       // Unauthenticated, since the port carries no actor (PD1, H3), as every host-made delivery and start below.
-      const reached = reachOccurrence(hooks, program, state, sent.signal.address, sent.signal.variables, null, sent.signal.target, atMs);
+      const reached = runReachOccurrence(program, state, sent.signal.address, sent.signal.variables, null, sent.signal.target, atMs);
       return reached.skipped ? { kind: "skipped" } : populationStep(reached.outcome);
     }
     const { target, channel, publication } = sent.message;
@@ -555,7 +554,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     };
     // A Conditional start's predicate is asked over the exact input it then starts with (CIB-EXT-0044).
     if (input.trigger.tag === StartTriggerTag.Condition) {
-      const verdict = conditionalStartVerdict(hooks, program, input);
+      const verdict = runConditionalStartVerdict(program, input);
       if (!verdict.ok) return { kind: "failed", failure: toWire(hostRecorded(verdict.failure)) };
       if (!verdict.value) return { kind: "passed" };
     }
@@ -567,7 +566,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   instanceIdOf: (state) => state.instanceId,
   failureCode: (failure) => decode<RecordedFailure>(failure).code,
   signalStartReceivers: (program, deploymentId, address, variables) =>
-    signalStartReceivers(hooks, deploymentId, program, decode<SignalAddress>(address), decode<readonly Binding[]>(variables)).map(toWire),
+    runSignalStartReceivers(deploymentId, program, decode<SignalAddress>(address), decode<readonly Binding[]>(variables)).map(toWire),
   emissionAddress: (emission) => toWire(decode<Emission>(emission).address),
   emissionVariables: (emission) => toWire(decode<Emission>(emission).variables),
   messageStartCandidates: (program, message) => {

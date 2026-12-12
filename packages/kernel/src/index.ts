@@ -8,8 +8,12 @@ export {
   observationJson,
   runFixture,
   runHostView,
+  runConditionalStartVerdict,
+  runMessageReceivers,
   runPopulation,
+  runReachOccurrence,
   runScenario,
+  runSignalStartReceivers,
   runStep,
   unsupportedDeploymentResult,
 } from "./run.js";

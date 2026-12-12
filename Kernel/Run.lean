@@ -215,6 +215,29 @@ def runStep (program : Program) (state : Option State) (input : Input) (firing :
   | some code => .error (.rejected code)
   | none => Step.step Registry.hooks program state input
 
+/-- `Population.messageReceivers` under the registered hooks: a host scans an instance for a publication's receivers
+through the run layer, which alone supplies the hooks record. -/
+def runMessageReceivers (program : Program) (state : State) (publication : Population.Publication) :
+    Except Failure (List (OccurrenceRef × MessageChannel)) :=
+  Population.messageReceivers Registry.hooks program state publication
+
+/-- `Population.reachOccurrence` under the registered hooks: a host reaches one broadcast receiver through the run
+layer. -/
+def runReachOccurrence (program : Program) (state : State) (address : SignalAddress) (variables : List (String × Value))
+    (issuer : Option Issuer) (target : OccurrenceRef) (atMs : Nat) : Population.OccurrenceReach :=
+  Population.reachOccurrence Registry.hooks program state address variables issuer target atMs
+
+/-- `Population.signalStartReceivers` under the registered hooks: the root Signal starts a broadcast fires, for a host's
+fan-out. -/
+def runSignalStartReceivers (deploymentId : Nat) (program : Program) (address : SignalAddress)
+    (variables : List (String × Value)) : List Population.Receiver :=
+  Population.signalStartReceivers Registry.hooks deploymentId program address variables
+
+/-- `Population.conditionalStartVerdict` under the registered hooks: a host decides a Conditional root start before
+starting the instance with the same input. -/
+def runConditionalStartVerdict (program : Program) (input : StartInput) : Except Failure Bool :=
+  Population.conditionalStartVerdict Registry.hooks program input
+
 /-- A scenario stimulus: its command identifier, its input and the Timer firing it states. -/
 abbrev RunStimulus := String × Input × Option Codec.TimerFiring
 
