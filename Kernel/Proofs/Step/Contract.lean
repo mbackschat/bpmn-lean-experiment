@@ -637,9 +637,9 @@ theorem writeOutputs_frame {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : Lis
 
 /-- `HookContract.writeFrame` of the registered hooks: writing a Scope's start values keeps the begin's frame. -/
 theorem registered_writeFrame :
-    ∀ ctx scope writes rule state after, inv ctx.program state → Laws.Step.ScopeStands state scope →
+    ∀ ctx scope writes rule state after,
       Registry.hooks.writeOutputs ctx scope writes rule state = .ok after → Laws.Step.BeginFrame state after := by
-  intro ctx scope writes rule state after _ _ ran
+  intro ctx scope writes rule state after ran
   rw [Laws.Registry.hooks_writeOutputs] at ran
   exact writeOutputs_frame ran
 

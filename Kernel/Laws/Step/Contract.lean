@@ -801,7 +801,7 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
     hooks.writeOutputs ctx scope writes rule state = .ok after → inv ctx.program after ∧ PipelineFrame state after
   /-- A write keeps a begin's frame: an Event Sub-Process start's values are written between its entry and its
   behaviour (`Step.writeStart`, R-69's D5). -/
-  writeFrame : ∀ ctx scope writes rule state after, inv ctx.program state → ScopeStands state scope →
+  writeFrame : ∀ ctx scope writes rule state after,
     hooks.writeOutputs ctx scope writes rule state = .ok after → BeginFrame state after
   removeVariables : ∀ ctx scope names state after, inv ctx.program state → ScopeStands state scope →
     hooks.removeVariables ctx scope names state = .ok after → inv ctx.program after

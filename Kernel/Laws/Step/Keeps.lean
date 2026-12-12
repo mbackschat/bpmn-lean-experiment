@@ -228,7 +228,7 @@ theorem beginScope_keeps (contract : HookContract hooks inv) (facts : StateFacts
     rcases writeStart_ok write with ⟨_, rfl⟩ | ⟨_, local_, owned, wrote⟩
     · exact ⟨enteredHolds, BeginFrame.refl _⟩
     · exact ⟨(contract.writeOutputs _ _ _ _ _ _ enteredHolds (facts.localScope _ _ _ owned) wrote).1,
-        contract.writeFrame _ _ _ _ _ _ enteredHolds (facts.localScope _ _ _ owned) wrote⟩
+        contract.writeFrame _ _ _ _ _ _ wrote⟩
   obtain ⟨writtenHolds, writtenFrame⟩ := wrote
   refine afterEntry_keeps contract writtenHolds (writtenFrame.occurrences _ stands) begun
     (writtenFrame.scopeStands standing) (fun _ same => by cases same; exact (writtenFrame.entered isEntered).stands)
