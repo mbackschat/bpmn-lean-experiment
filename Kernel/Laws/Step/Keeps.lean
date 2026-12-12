@@ -175,7 +175,7 @@ theorem beginActivity_keeps (contract : HookContract hooks inv) {ctx : Ctx} {hea
     (ran : beginActivity hooks ctx header payload occurrence state = .ok after) : inv ctx.program after := by
   obtain ⟨entered, result, entry, stages⟩ := beginActivity_ok ran
   obtain ⟨enteredHolds, proceeds⟩ := contract.enterActivity _ _ _ _ _ _ _ holds member begun named entry
-  rcases stages with ⟨_, rfl⟩ | ⟨inputs, pipelined, rfl, staged⟩
+  rcases stages with ⟨_, rfl⟩ | ⟨inputs, rfl, staged⟩
   · exact enteredHolds
   obtain ⟨stands, standing, roots⟩ := proceeds rfl
   have calledFree : ∀ root ∈ entered.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id :=

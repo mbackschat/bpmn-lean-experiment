@@ -42,15 +42,15 @@ theorem beginActivity_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload 
     {occurrence : Occurrence} {state after : State}
     (ran : beginActivity hooks ctx header payload occurrence state = .ok after) :
     ∃ entered result, hooks.enterActivity ctx header payload occurrence state = .ok (entered, result) ∧
-      ((result = none ∧ after = entered) ∨ ∃ inputs pipelined, result = some (inputs, pipelined) ∧
-        afterEntry hooks ctx occurrence (pipelined && opensBoundaries payload.envelope) none
+      ((result = none ∧ after = entered) ∨ ∃ inputs, result = some inputs ∧
+        afterEntry hooks ctx occurrence (opensBoundaries payload.envelope) none
           (hooks.behaveActivity ctx header payload occurrence inputs state) entered = .ok after) := by
   unfold beginActivity at ran
   obtain ⟨⟨entered, result⟩, entry, ran⟩ := bind_ok ran
   refine ⟨entered, result, entry, ?_⟩
-  rcases result with _ | ⟨inputs, pipelined⟩
+  rcases result with _ | inputs
   · cases ran; exact .inl ⟨rfl, rfl⟩
-  · exact .inr ⟨inputs, pipelined, rfl, ran⟩
+  · exact .inr ⟨inputs, rfl, ran⟩
 
 /-- What a committed `beginScope` ran: the entry, and unless it held, the start values and `afterEntry` with the
 behaviour. -/

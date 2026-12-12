@@ -32,8 +32,8 @@ def calledProcess (ctx : Ctx) (header : Header) (work : CallWork) : Except Failu
       | [process] => .ok process
       | _ => .error (.semanticFailure .invariant "call-without-called-process")
 
-/-- Start the called instance: enter its root, arm the Call's boundaries and the called process's Event Sub-Process
-starts (`Signal.armScope`, as `Scopes.enter` arms a Sub-Process), and begin its none start. A called instance's
+/-- Start the called instance: enter its root, arm the called process's Event Sub-Process starts (`Signal.armScope`),
+and begin its none start; the Call's begin opened its boundaries. A called instance's
 identifier embeds its caller's and the Call's activation (`State.calledInstanceId`), so a deep enough chain of Calls
 outgrows `Bounds.instanceIdentityBytes` (OD14) and is refused before anything is evaluated, by the identifier its
 activation's provisional number gives (`Ctx.nameText`, measured by `Ctx.nameFits`): exact under
@@ -57,9 +57,6 @@ def invoke (ctx : Ctx) (header : Header) (payload : ActivityPayload) (work : Cal
   | none => .error (.semanticFailure .invariant "called-process-without-none-start")
   | some start =>
     let (state, root) := state.enterCalled ctx.program occurrence inputs process.definition businessKey
-    let state :=
-      if payload.envelope.boundaries.isEmpty || payload.envelope.multiInstance.isSome then state
-      else state.signal (.arm occurrence.id header.id occurrence.scope)
     .ok ((state.signal (.armScope root)).signal (.begin { element := start.id, scope := root }))
 
 /-- The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`. -/

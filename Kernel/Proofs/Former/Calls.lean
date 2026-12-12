@@ -53,8 +53,9 @@ def PublicIdsApart (program : Program) : Prop :=
 /-- PC-SCOPE-04 (`CVM-IN-01`): a Call's invocation installs a called root whose variable set is exactly the value copies
 of its input list (`copiedMappings`, its `variables="all"` entries being refused at admission) evaluated against what
 the Call's scope occurrence sees. Stated of a Call's begin, its entry `Hooks.enterActivity` and its behaviour
-`Hooks.behaveActivity` on the state the entry left, which `Step` runs when the Call's occurrence begins and which opens
-nothing between them for a Call (`Feature.Work.pipelined`); the failed-source half is `FailedSourcesRead`.
+`Hooks.behaveActivity` on the state the entry left, which `Step` runs when the Call's occurrence begins; a Call with
+boundaries runs their arming `Hooks.armBegun` between them (R-69), within `Laws.Subscriptions.ArmFrame`. The
+failed-source half is `FailedSourcesRead`.
 
 P0 stated it for some mappings, which any list of literal mappings rebuilding the installed frame witnesses, so it is
 bound to the Call's own inputs; and it reads the before-state's context, which the occurrence's local scope occurrence,
@@ -64,9 +65,9 @@ next identifier to issue would enter its local scope occurrence as that very sco
 would read the Activity's own locals (2026-11-15, rule 10). -/
 def CallInstallsSnapshot (hooks : Hooks) : Prop :=
   ∀ (ctx : Ctx) (header : Header) (payload : ActivityPayload) (work : CallWork) (occurrence : Occurrence)
-    (inputs : List (String × Value)) (armed : Bool) (state entered after : State) (root : ScopeOccurrence),
+    (inputs : List (String × Value)) (state entered after : State) (root : ScopeOccurrence),
     WellFormed ctx.program state → occurrence ∈ state.occurrences → payload.work.call? = some work →
-    hooks.enterActivity ctx header payload occurrence state = .ok (entered, some (inputs, armed)) →
+    hooks.enterActivity ctx header payload occurrence state = .ok (entered, some inputs) →
     hooks.behaveActivity ctx header payload occurrence inputs state entered = .ok after →
     root ∈ after.scopes → root.calledInstance.isSome → root.occurrence = some occurrence.id → root ∉ state.scopes →
     ∃ installed, ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs) =
@@ -437,7 +438,7 @@ private theorem enterLocal_facts {program : Program} {header : Header} {inputs :
 theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks}
     (enter : hooks.enterActivity = Feature.Work.enterActivity)
     (behave : hooks.behaveActivity = Feature.Work.behaveActivity workHooks) : CallInstallsSnapshot hooks := by
-  intro ctx header payload work occurrence _ _ state _ after root formed member called entry ran inside isCalled _ fresh
+  intro ctx header payload work occurrence _ state _ after root formed member called entry ran inside isCalled _ fresh
   rw [enter] at entry
   rw [behave] at ran
   rcases Laws.Work.beginCall_eq called entry ran with ⟨held, rfl⟩ | ⟨inputs, entered, installed, invoked⟩
@@ -445,11 +446,12 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
     exact absurd inside fresh
   obtain ⟨definition, start, key, invoked⟩ := invoked
   obtain ⟨rfl, rest⟩ := invoked
-  obtain ⟨evaluated, armed, armedIs, rfl⟩ := rest
+  obtain ⟨evaluated, rfl⟩ := rest
   obtain ⟨context, rootsKept, unissued⟩ := enterLocal_facts (header := header) (inputs := inputs) formed member
   refine ⟨installed, context ▸ evaluated, ?_⟩
   obtain ⟨made, rfl⟩ := Laws.Hooks.evaluateMappings_some evaluated
-  have scopes : armed.scopeMap = (Feature.Work.enterLocal header inputs occurrence state).scopeMap.insert
+  have scopes : (Feature.Work.enterLocal header inputs occurrence state |>.enterCalled ctx.program occurrence
+      (lastWrites made) definition key).1.scopeMap = (Feature.Work.enterLocal header inputs occurrence state).scopeMap.insert
       (occurrence.scope.child occurrence.element
         (.fresh (Feature.Work.enterLocal header inputs occurrence state).issuing
           (Feature.Work.enterLocal header inputs occurrence state).issueNext))
@@ -462,12 +464,13 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
          occurrence := some occurrence.id
          calledInstance := some (((Feature.Work.enterLocal header inputs occurrence state).instanceOf occurrence.scope).calledBy
            (ctx.program.publicId occurrence.element) occurrence.activation) } ∧
-      armed.variables = (Feature.Work.enterLocal header inputs occurrence state).variables.insert
+      (Feature.Work.enterLocal header inputs occurrence state |>.enterCalled ctx.program occurrence
+        (lastWrites made) definition key).1.variables = (Feature.Work.enterLocal header inputs occurrence state).variables.insert
         (occurrence.scope.child occurrence.element
           (.fresh (Feature.Work.enterLocal header inputs occurrence state).issuing
             (Feature.Work.enterLocal header inputs occurrence state).issueNext))
         (Variables.ofBindings (lastWrites made)) := by
-    rcases armedIs with rfl | rfl <;> rw [Laws.State.enterCalled_eq _ _ _ _ _] <;> simp [Laws.State.signal_eq]
+    rw [Laws.State.enterCalled_eq _ _ _ _ _]; simp
   simp only [Laws.State.signal_eq] at inside ⊢
   rw [Laws.State.scopes_eq, scopes.1] at inside
   rcases Laws.State.mem_scopeList_insert_cases inside with old | new

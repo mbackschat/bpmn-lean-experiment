@@ -58,14 +58,14 @@ Multi-Instance instance, whose boundaries are its body's. -/
 def opensBoundaries (envelope : Envelope) : Bool :=
   !envelope.boundaries.isEmpty && envelope.multiInstance.isNone
 
-/-- The begin of an Activity occurrence: its entry, then, unless held, `afterEntry` with its behaviour; a work kind
-whose boundaries its begin does not open yet (`Work.pipelined`) queues their arming from its behaviour. -/
+/-- The begin of an Activity occurrence of any work kind: its entry, then, unless held, `afterEntry` over its boundaries
+with its behaviour (CIB's `PvmAtomicOperationActivityExecute` runs for every activity behaviour). -/
 def beginActivity (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ActivityPayload) (occurrence : Occurrence)
     (state : State) : Outcome := do
   match ← hooks.enterActivity ctx header payload occurrence state with
   | (held, none) => .ok held
-  | (entered, some (inputs, pipelined)) =>
-    afterEntry hooks ctx occurrence (pipelined && opensBoundaries payload.envelope) none
+  | (entered, some inputs) =>
+    afterEntry hooks ctx occurrence (opensBoundaries payload.envelope) none
       (hooks.behaveActivity ctx header payload occurrence inputs state) entered
 
 /-- The begin of a Scope occurrence: its entry, an Event Sub-Process start's values (`writeStart`), then `afterEntry`

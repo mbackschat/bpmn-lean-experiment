@@ -45,20 +45,6 @@ which names a script reads, so it commits them all when the effect opens. -/
 def scriptSnapshot (program : Program) (state : State) (scope : ScopeOccurrenceId) : List (String × Value) :=
   ((state.visible program scope).foldl (fun (kept : Variables) entry => kept.insertIfNew entry.1 entry.2) ∅).toList
 
-/-- Open `kind` for the Activity and, unless its begin opened them already (`armed`), queue the arming of its boundaries
-on the occurrence. -/
-def openWork (armed : Bool) (kind : OpenKind) (header : Header) (payload : ActivityPayload) (occurrence : Occurrence)
-    (state : State) : State :=
-  let state := state.openItem kind occurrence
-  if armed || payload.envelope.boundaries.isEmpty || payload.envelope.multiInstance.isSome then state
-  else state.signal (.arm occurrence.id header.id occurrence.scope)
-
-/-- Whether an Activity doing `work` has its boundaries opened by its begin before its behaviour (R-69's begin
-pipeline): this round's one Activity family, a User Task; every other kind still queues `Signal.arm` behind its begin. -/
-def pipelined : Work → Bool
-  | .user _ => true
-  | .none | .manual | .receive _ | .service _ | .send _ | .script _ | .rule _ | .call _ => false
-
 /-- The outputs a completion writes, from the values it submits. The submission must be exactly the Activity's
 OutputSet ([BPMN 2.0.2 §10.4.1](../../docs/reference/bpmn-2.0.2/README.md)): every output mapping evaluates against
 the submitted values alone, no name is submitted twice, and no submitted value is superfluous (dropping it leaves
@@ -248,17 +234,20 @@ occurrence no token began may do a task without work, a User Task or a Service T
 admission). A `camunda:inputParameter`, whose unresolved expression is no unavailable Data Input, rolls the command back
 instead of holding (`Ctx.evaluateMappings`). -/
 def enterActivity (ctx : Ctx) (header : Header) (payload : ActivityPayload) (occurrence : Occurrence) (state : State) :
-    Except Failure (State × Option (List (String × Value) × Bool)) := do
+    Except Failure (State × Option (List (String × Value))) := do
   let some inputs ← ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) payload.envelope.inputs
     | .ok (state.hold occurrence, none)
-  .ok (enterLocal header inputs occurrence state, some (inputs, pipelined payload.work))
+  .ok (enterLocal header inputs occurrence state, some inputs)
+
+/-- Open the item an Activity of a waiting kind waits on (`Laws.Work.Waits`). -/
+def openWork (kind : OpenKind) (occurrence : Occurrence) (state : State) : State :=
+  state.openItem kind occurrence
 
 /-- `Hooks.behaveActivity`: what an Activity whose entry `enterActivity` made does, run on the state `state` its begin's
-earlier stages left, from the state `arrived` its begin started from, with the inputs `inputs`; the boundaries of a
-`pipelined` kind were opened by the begin. -/
+earlier stages left, from the state `arrived` its begin started from, with the inputs `inputs`; its begin opened its
+boundaries. -/
 def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : ActivityPayload)
     (occurrence : Occurrence) (inputs : List (String × Value)) (arrived state : State) : Outcome := do
-  let armed := pipelined payload.work
   let handler := ctx.scopeRole arrived occurrence.scope == .compensationHandler
   -- An instance of a Multi-Instance body, the only occurrence of a looping Activity this hook sees, follows the token
   -- its body began on; admission refuses a looping compensation handler (`compensation.handlerMultiInstance`).
@@ -274,18 +263,17 @@ def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
   | .manual => .ok (complete state)
   | .user task => do
     let detail ← userTaskDetail ctx (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope)) task inputs
-    .ok (openWork armed (.userTask detail) header payload occurrence state)
+    .ok (openWork (.userTask detail) occurrence state)
   | .receive work => do
     if !begunByToken then .error (.unsupported "scope-implicit-start") else
-    .ok (openWork armed (.message { channel := work.message.channel, payload := !work.dataOutputs.isEmpty }) header payload
-      occurrence state)
+    .ok (openWork (.message { channel := work.message.channel, payload := !work.dataOutputs.isEmpty }) occurrence state)
   -- An effect host crosses its `asyncBefore` here (CIB-EXT-0001): CIB stands that mark as an `async-before` job, run as
   -- the effect, so the crossing numbers that job on the element's job counter before the effect opens
   -- (`State.crossJob`, CIB-OP-0008).
   | .service work => do
     let issuer ← ctx.recordedIssuer state (asyncBefore ctx state occurrence)
-    .ok (openWork armed (.effect { protocol := work.protocol, operation := work.operation, arguments := inputs, issuer })
-      header payload occurrence (state.crossJob ctx.program occurrence))
+    .ok (openWork (.effect { protocol := work.protocol, operation := work.operation, arguments := inputs, issuer }) occurrence
+      (state.crossJob ctx.program occurrence))
   -- Admission refuses it (`work.send`).
   | .send _ => .error (.unsupported "work-send")
   | .script _ => do
@@ -293,7 +281,7 @@ def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
     let detail : EffectDetail :=
       { protocol := scriptProtocol, operation := "javascript", arguments := scriptSnapshot ctx.program state occurrence.scope
         issuer }
-    .ok (openWork armed (.effect detail) header payload occurrence (state.crossJob ctx.program occurrence))
+    .ok (openWork (.effect detail) occurrence (state.crossJob ctx.program occurrence))
   | .rule work => evaluateDecision hooks ctx payload work occurrence state
   | .call work =>
     if !begunByToken then .error (.unsupported "scope-implicit-start")

@@ -581,10 +581,9 @@ structure Hooks where
   arriveStart : Ctx → Header → StartPayload → StartTrigger → Occurrence → State → Outcome :=
     fun _ _ _ _ _ => refuse "start"
   /-- Work: an Activity occurrence's entry, the first stage of its begin (R-69, `Step.beginActivity`): its inputs
-  evaluated and its local scope entered, or the occurrence held (`none`); with the inputs, whether the begin opens its
-  boundaries. -/
+  evaluated and its local scope entered, or the occurrence held (`none`). -/
   enterActivity : Ctx → Header → ActivityPayload → Occurrence → State →
-      Except Failure (State × Option (List (String × Value) × Bool)) :=
+      Except Failure (State × Option (List (String × Value))) :=
     fun _ _ _ _ _ => .error (.semanticFailure .invariant "activity")
   /-- Work: an entered Activity's behaviour, its begin's last stage, given its inputs, the state its begin started from
   and the state its earlier stages left. -/

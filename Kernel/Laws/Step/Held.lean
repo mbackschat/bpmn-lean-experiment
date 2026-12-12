@@ -81,7 +81,7 @@ theorem arrival_size {before after : HeldMap} {occurrence : Occurrence} (unheld 
 begin hands one over (`begin_unheld`), the entry either holds nothing or adds exactly its occurrence's entry. -/
 theorem HeldHooks.enterActivity_size {hooks : Hooks} (obligations : HeldHooks hooks) {ctx : Ctx} {header : Header}
     {payload : ActivityPayload} {occurrence : Occurrence} {state after : State}
-    {result : Option (List (String × Value) × Bool)} (holds : HeldInv ctx.program state)
+    {result : Option (List (String × Value))} (holds : HeldInv ctx.program state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (unheld : state.slots.heldMap[occurrence.id]? = none)
     (ran : hooks.enterActivity ctx header payload occurrence state = .ok (after, result)) :
