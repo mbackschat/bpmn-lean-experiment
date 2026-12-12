@@ -242,7 +242,7 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
     placed := ⟨?rooted, ?entered, ?occurrences⟩
     rootsIssued := ?rootsIssued, rootDefinition := ?rootDefinition, scopes := ?scopes
     incoming := ?incoming, parked := ?parked, resumes := ?resumes, tokens := ?tokens, begins := ?begins
-    occurs := ?occurs, arms := ?arms, gateways := ?gateways, completes := ?completes, compensates := ?compensates
+    occurs := ?occurs, completes := ?completes, compensates := ?compensates
     records := ?records, pending := ?pending, calledApart := ?calledApart, rootBare := ?rootBare, runs := ?runs
     raises := ?raises, issued := ?issued, waits := ?waits
     rootsStanding := orderJournal_rootsStanding formed counted batches held.rootsStanding made }
@@ -309,8 +309,6 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
     obtain ⟨placed, flows⟩ := held.occurs element' scope' leave' at'
     have scopeIssued := held.issued scope' (.inl ⟨element', leave', at'⟩)
     exact ⟨fun inside => place (placed (present scopeIssued inside)) (present scopeIssued inside), flows⟩
-  case arms => intro _ _ _ signal; rw [quiet.1] at signal; cases signal
-  case gateways => intro _ _ _ signal; rw [quiet.1] at signal; cases signal
   case completes => intro _ _ _ _ signal; rw [quiet.1] at signal; cases signal
   case compensates => intro _ _ resumed; rw [resumes] at resumed; cases resumed
   case raises => intro _ _ signal; rw [quiet.1] at signal; cases signal

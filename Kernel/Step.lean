@@ -45,9 +45,6 @@ namespace Kernel.Step
 
 /-- The name a transition records for a signal. -/
 def signalName : Signal → String
-  | .arm _ _ _ => "arm"
-  | .armScope _ => "armScope"
-  | .armGateway _ _ _ => "armGateway"
   | .raise _ _ => "raise"
   | .begin _ => "begin"
   | .complete _ _ _ _ => "complete"
@@ -119,10 +116,6 @@ def endInstance (le : Issue → Issue → Bool) (status : InstanceStatus) (failu
 
 /-- What a queued signal does and the targets it names (`Kernel.Step.Stale`). -/
 def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
-  | .arm host element scope => { scopes := [scope], occurrences := [host], run := hooks.arm ctx host element scope }
-  | .armScope scope => { scopes := [scope], run := hooks.armScope ctx scope }
-  | .armGateway occurrence gateway scope =>
-    { scopes := [scope], occurrences := [occurrence], run := hooks.armGateway ctx occurrence gateway scope }
   | .raise event origin => { run := hooks.raise ctx event origin }
   | .begin request => { scopes := [request.scope], acts := beginActs request, run := begin hooks ctx request }
   | .complete occurrence leave writes rule =>

@@ -1030,11 +1030,6 @@ theorem dispatchSignal_ok {hooks : Hooks} {ctx : Ctx} {signal : Signal} {state a
     (ran : dispatchSignal hooks ctx signal state = .ok after) : Performed hooks ctx signal state after := by
   obtain ⟨fresh, present, ran⟩ := perform_ok (dispatchSignal_eq ▸ ran)
   cases signal with
-  | arm host element scope =>
-    exact .onArm (occurrence_of_fresh fresh (by simp [signalWork])) (scope_of_fresh fresh (by simp [signalWork])) ran
-  | armScope scope => exact .onArmScope (scope_of_fresh fresh (by simp [signalWork])) ran
-  | armGateway occurrence gateway scope =>
-    exact .onArmGateway (occurrence_of_fresh fresh (by simp [signalWork])) (scope_of_fresh fresh (by simp [signalWork])) ran
   | raise event origin => exact .onRaise ran
   | begin request => exact .onBegin ran
   | release id => exact .onRelease ran

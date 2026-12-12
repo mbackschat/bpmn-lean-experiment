@@ -42,9 +42,6 @@ structure SignalPlaced (program : Program) (s : State) (signal : Signal) : Prop 
     OccurPlaced program s element scope leave
   compensate : ∀ scope activity trigger leave resume, signal = .compensate scope activity trigger leave resume →
     ResumePlaced program s resume
-  arm : ∀ host element scope, signal = .arm host element scope → scope ∈ scopeIds s → PlacedIn program s element scope
-  armGateway : ∀ occurrence gateway scope, signal = .armGateway occurrence gateway scope → scope ∈ scopeIds s →
-    PlacedIn program s gateway scope
   complete : ∀ id selected writes rule, signal = .complete id (.flows selected) writes rule →
     ∀ occurrence ∈ s.occurrences, occurrence.id = id → ∀ flow ∈ selected, ∀ target,
       program.target? flow = some target → PlacedIn program s target occurrence.scope
@@ -220,7 +217,6 @@ theorem PlacedLane.carry (formed : WellFormed program s) (lane : PlacedLane prog
   refine ⟨⟨⟨standing.rooted, standing.entered, fun o member => ?_⟩, standing.rootsIssued,
     standing.rootDefinition, standing.scopes, fun o member => ?_, fun waiting member => ?_, fun run member => ?_⟩,
     fun flow scope target member ends => ?_, fun request queued stands => ?_, fun element scope leave pending => ?_,
-    fun host element scope queued stands => ?_, fun occurrence gateway scope queued stands => ?_,
     fun id selected writes rule queued => ?_, fun _ _ resumed => compensates_carry lane signals resumed,
     fun record member stands => ?_, fun run member stands record inside => ?_, standing.calledApart, standing.rootBare,
     fun run member stands => ?_, fun raised origin queued stands => ?_, fun x work => ?_,
@@ -254,13 +250,6 @@ theorem PlacedLane.carry (formed : WellFormed program s) (lane : PlacedLane prog
     · obtain ⟨placed, listed⟩ := lane.occurs element scope leave old
       exact ⟨fun stands => guarded (lane.issued scope (.inl ⟨element, leave, old⟩)) stands placed, listed⟩
     · exact placed.1
-  · rcases signals _ queued with old | placed
-    · exact guarded (formed.queue.arm host element scope old).2.1 stands (lane.arms host element scope old)
-    · exact placed.arm host element scope rfl stands
-  · rcases signals _ queued with old | placed
-    · exact guarded (formed.queue.armGateway occurrence gateway scope old).2.1 stands
-        (lane.gateways occurrence gateway scope old)
-    · exact placed.armGateway occurrence gateway scope rfl stands
   · rcases signals _ queued with old | placed
     · intro o member named flow inside target ends
       obtain ⟨twin, kept, same, scope⟩ := keyed (formed.queue.completes id _ writes rule old).1
@@ -538,39 +527,19 @@ theorem PlacedLane.grown (formed : WellFormed program s) (lane : PlacedLane prog
 
 /-! ## Builders and operations that read no `WellFormed` -/
 
-/-- A queued arming placed where it arms. -/
-theorem SignalPlaced.ofArm {host : OccurrenceId} {element : ElementId} {scope : ScopeOccurrenceId}
-    (placed : scope ∈ scopeIds s → PlacedIn program s element scope) : SignalPlaced program s (.arm host element scope) :=
-  ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ same => by obtain ⟨-, rfl, rfl⟩ := Signal.arm.inj same; exact placed,
-    fun _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ same => Signal.noConfusion same⟩
-
-/-- A queued gateway arming placed where it arms. -/
-theorem SignalPlaced.ofArmGateway {occurrence : OccurrenceId} {gateway : ElementId} {scope : ScopeOccurrenceId}
-    (placed : scope ∈ scopeIds s → PlacedIn program s gateway scope) :
-    SignalPlaced program s (.armGateway occurrence gateway scope) :=
-  ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ same => by obtain ⟨-, rfl, rfl⟩ := Signal.armGateway.inj same; exact placed,
-    fun _ _ _ _ same => Signal.noConfusion same, fun _ _ same => Signal.noConfusion same⟩
-
 /-- A queued raise placed where it was raised, from an issued scope occurrence. -/
 theorem SignalPlaced.ofRaise {raised : Raised} {origin : Origin}
     (placed : (origin.scope ∈ scopeIds s → PlacedIn program s origin.element origin.scope) ∧
       Laws.State.ScopeIssued s origin.scope) : SignalPlaced program s (.raise raised origin) :=
   ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
+    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
     fun _ _ same => by obtain ⟨-, rfl⟩ := Signal.raise.inj same; exact placed⟩
 
 /-- A queued begin placed where it begins. -/
 theorem SignalPlaced.ofBegin {request : BeginRequest}
     (placed : request.scope ∈ scopeIds s → BeginPlaced program s request) : SignalPlaced program s (.begin request) :=
   ⟨fun _ same => by cases Signal.begin.inj same; exact placed, fun _ _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
+    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
     fun _ _ same => Signal.noConfusion same⟩
 
 /-- A queued reservation placed where it reserves. -/
@@ -579,8 +548,7 @@ theorem SignalPlaced.ofOccur {element : ElementId} {scope : ScopeOccurrenceId} {
     SignalPlaced program s (.occur element scope leave writes rule) :=
   ⟨fun _ same => Signal.noConfusion same,
     fun _ _ _ _ _ same => by obtain ⟨rfl, rfl, rfl, -⟩ := Signal.occur.inj same; exact placed,
-    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
+    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
     fun _ _ same => Signal.noConfusion same⟩
 
 /-- A queued compensation whose resume is placed. -/
@@ -592,7 +560,6 @@ theorem SignalPlaced.ofCompensate {scope : ScopeOccurrenceId} {activity : Option
       obtain ⟨-, -, -, rest⟩ := Signal.compensate.inj same
       obtain ⟨-, rfl⟩ := rest
       exact placed,
-    fun _ _ _ same => Signal.noConfusion same, fun _ _ _ same => Signal.noConfusion same,
     fun _ _ _ _ same => Signal.noConfusion same, fun _ _ same => Signal.noConfusion same⟩
 
 /-- A queued completion whose named flows end where every occurrence of its number lies. -/
@@ -601,9 +568,7 @@ theorem SignalPlaced.ofComplete {id : OccurrenceId} {leave : Leave} {writes : Li
       ∀ flow ∈ selected, ∀ target, program.target? flow = some target → PlacedIn program s target occurrence.scope) :
     SignalPlaced program s (.complete id leave writes rule) :=
   ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ same => Signal.noConfusion same,
-    fun _ selected _ _ same => by obtain ⟨rfl, rfl, -, -⟩ := Signal.complete.inj same; exact placed selected rfl,
+    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ selected _ _ same => by obtain ⟨rfl, rfl, -, -⟩ := Signal.complete.inj same; exact placed selected rfl,
     fun _ _ same => Signal.noConfusion same⟩
 
 /-- The lane carries to a state with `s`'s scope occurrences, instance entries, work stack and slots that issued no
@@ -633,8 +598,8 @@ theorem PlacedLane.queue (lane : PlacedLane program s) (scopeMap : t.scopeMap = 
     fun waiting member o inside named target ends => place (lane.parked waiting (slots ▸ member) o (occurrences o inside)
       named target ends), fun run member => lane.resumes run (slots ▸ member)⟩,
     fun flow scope target member ends => place (lane.tokens flow scope target (tokens ▸ member) ends),
-    fun request queued stands => ?_, fun element scope leave pending => ?_, fun host element scope queued stands => ?_,
-    fun occurrence gateway scope queued stands => ?_, fun id selected writes rule queued => ?_,
+    fun request queued stands => ?_, fun element scope leave pending => ?_,
+    fun id selected writes rule queued => ?_,
     fun _ _ resumed => compensates_carry lane signals resumed,
     fun record member stands element named => place (lane.records record (slots ▸ member) (ids ▸ stands) element named),
     fun run member stands record inside element named => place (lane.pending run (slots ▸ member) (ids ▸ stands) record
@@ -652,12 +617,6 @@ theorem PlacedLane.queue (lane : PlacedLane program s) (scopeMap : t.scopeMap = 
     · obtain ⟨placed, listed⟩ := lane.occurs element scope leave old
       exact ⟨fun stands => place (placed (ids ▸ stands)), listed⟩
     · exact new.1
-  · rcases signals _ queued with old | new
-    · exact place (lane.arms host element scope old (ids ▸ stands))
-    · exact new.arm host element scope rfl stands
-  · rcases signals _ queued with old | new
-    · exact place (lane.gateways occurrence gateway scope old (ids ▸ stands))
-    · exact new.armGateway occurrence gateway scope rfl stands
   · rcases signals _ queued with old | new
     · exact fun o member named flow inside target ends =>
         place (lane.completes id selected writes rule old o (occurrences o member) named flow inside target ends)
@@ -693,8 +652,7 @@ theorem SignalPlaced.same {signal : Signal} (placed : SignalPlaced program s sig
   have occur : ∀ {element x leave}, OccurPlaced program s element x leave → OccurPlaced program t element x leave :=
     fun ⟨⟨placed, listed⟩, below⟩ => ⟨⟨fun stands => place (placed (ids ▸ stands)), listed⟩, issued below⟩
   refine ⟨fun request same stands => ?_, fun _ _ _ _ _ same => occur (placed.occur _ _ _ _ _ same),
-    fun _ _ _ _ _ same => ?_, fun _ _ _ same stands => place (placed.arm _ _ _ same (ids ▸ stands)),
-    fun _ _ _ same stands => place (placed.armGateway _ _ _ same (ids ▸ stands)),
+    fun _ _ _ _ _ same => ?_,
     fun _ _ _ _ same o member named flow inside target ends => place (placed.complete _ _ _ _ same o
       (occurrences ▸ member) named flow inside target ends), fun _ _ same => ?_⟩
   · have begun := placed.begin request same (ids ▸ stands)

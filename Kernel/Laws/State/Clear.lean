@@ -234,9 +234,7 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
     exact cleared.reaches formed (reach entry old) outside
   · simpa only [FailureRecorded, cleared.failure, cleared.status] using formed.failure
   · have queue := formed.queue
-    refine ⟨fun host element scope queued => ?_,
-      fun scope queued => cleared.scopeGrows.issued (queue.armScope scope (cleared.signals ▸ queued)),
-      fun occurrence gateway scope queued => ?_, by simpa only [cleared.signals] using queue.ends,
+    refine ⟨by simpa only [cleared.signals] using queue.ends,
       fun id leave writes rule queued =>
         let ⟨named, unstaged⟩ := queue.completes id leave writes rule (cleared.signals ▸ queued)
         ⟨cleared.occurrenceGrows _ named, fun occurrence member => unstaged occurrence (cleared.occurrencesSublist.subset member)⟩, fun scope activity trigger leave resume queued =>
@@ -248,12 +246,6 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
             cleared.instances x stands⟩,
       fun id fired queued => (queue.fires id fired (cleared.signals ▸ queued)).imp_left fun sound => sound.keep (fun _ _ held => cleared.issued ▸ held)
         fun _ member _ => .inl ((cleared.items _).mp member).1⟩
-    · obtain ⟨host_, scope_, facts⟩ := queue.arm host element scope (cleared.signals ▸ queued)
-      exact ⟨cleared.occurrenceGrows _ host_, cleared.scopeGrows.issued scope_,
-        fun found member => facts found (cleared.occurrencesSublist.subset member)⟩
-    · obtain ⟨occurrence_, scope_, facts⟩ := queue.armGateway occurrence gateway scope (cleared.signals ▸ queued)
-      exact ⟨cleared.occurrenceGrows _ occurrence_, cleared.scopeGrows.issued scope_,
-        fun found member => facts found (cleared.occurrencesSublist.subset member)⟩
   · intro fact started
     exact (formed.counted fact (show fact ∈ starts before from sameStarts ▸ started)).congr cleared.activations (fun _ _ held => cleared.issued ▸ held)
   · intro occurrence member
@@ -426,9 +418,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   case failure => simpa only [FailureRecorded, prunes.failure, prunes.status] using formed.failure
   case queue =>
     have queue := formed.queue
-    refine ⟨fun host element scope queued => ?_,
-      fun scope queued => grows.issued (queue.armScope scope (prunes.signals ▸ queued)),
-      fun occurrence gateway scope queued => ?_, by simpa only [prunes.signals] using queue.ends,
+    refine ⟨by simpa only [prunes.signals] using queue.ends,
       fun id leave writes rule queued =>
         let ⟨named, unstaged⟩ := queue.completes id leave writes rule (prunes.signals ▸ queued)
         ⟨prunes.occurrenceGrows _ named, fun occurrence member => unstaged occurrence (kept member)⟩, fun scope activity trigger leave resume queued =>
@@ -438,10 +428,6 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
         fun x _ stands => ⟨by simpa only [scopeIds, prunes.scopes] using stands, prunes.instances x⟩,
       fun id fired queued => (queue.fires id fired (prunes.signals ▸ queued)).imp_left fun sound => sound.keep (fun _ _ held => prunes.issued ▸ held)
         fun _ member _ => .inl (prunes.items.subset member)⟩
-    · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (prunes.signals ▸ queued)
-      exact ⟨prunes.occurrenceGrows _ hostBelow, grows.issued scopeBelow, fun found member => facts found (kept member)⟩
-    · obtain ⟨below, scopeBelow, facts⟩ := queue.armGateway occurrence gateway scope (prunes.signals ▸ queued)
-      exact ⟨prunes.occurrenceGrows _ below, grows.issued scopeBelow, fun found member => facts found (kept member)⟩
   case counted =>
     exact fun fact started => (formed.counted fact (sameStarts ▸ started)).congr prunes.activations (fun _ _ held => prunes.issued ▸ held)
   case occurrencesCounted =>
@@ -661,9 +647,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   case failure => simpa only [FailureRecorded, left.failure, left.status] using formed.failure
   case queue =>
     have queue := formed.queue
-    refine ⟨fun host element scope queued => ?_,
-      fun scope queued => grows.issued (queue.armScope scope (left.signals ▸ queued)),
-      fun occurrence gateway scope queued => ?_, by simpa only [left.signals] using queue.ends,
+    refine ⟨by simpa only [left.signals] using queue.ends,
       fun id leave writes rule queued =>
         let ⟨named, unstaged⟩ := queue.completes id leave writes rule (left.signals ▸ queued)
         ⟨left.occurrenceGrows _ named, fun occurrence member => unstaged occurrence (kept member)⟩, fun scope activity trigger leave resume queued =>
@@ -675,10 +659,6 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
             left.instances x stands⟩,
       fun id fired queued => (queue.fires id fired (left.signals ▸ queued)).imp_left fun sound => sound.keep (fun _ _ held => left.issued ▸ held)
         fun _ member _ => .inl ((left.items _).mp member).1⟩
-    · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (left.signals ▸ queued)
-      exact ⟨left.occurrenceGrows _ hostBelow, grows.issued scopeBelow, fun found member => facts found (kept member)⟩
-    · obtain ⟨below, scopeBelow, facts⟩ := queue.armGateway occurrence gateway scope (left.signals ▸ queued)
-      exact ⟨left.occurrenceGrows _ below, grows.issued scopeBelow, fun found member => facts found (kept member)⟩
   case counted =>
     exact fun fact started => (formed.counted fact (sameStarts ▸ started)).congr left.activations (fun _ _ held => left.issued ▸ held)
   case occurrencesCounted =>

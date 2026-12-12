@@ -84,13 +84,6 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
   queues := formed.queues
   covered := ?covered }
   case queue => exact {
-    arm := fun host element scope queued => by
-      obtain ⟨host', scope', begun⟩ := formed.queue.arm host element scope queued
-      exact ⟨issuedGrows _ host', grows.issued scope', begun⟩
-    armScope := fun scope queued => grows.issued (formed.queue.armScope scope queued)
-    armGateway := fun occurrence gateway scope queued => by
-      obtain ⟨occurrence', scope', begun⟩ := formed.queue.armGateway occurrence gateway scope queued
-      exact ⟨issuedGrows _ occurrence', grows.issued scope', begun⟩
     ends := formed.queue.ends
     completes := fun id leave writes rule queued =>
       (formed.queue.completes id leave writes rule queued).imp_left (issuedGrows _)

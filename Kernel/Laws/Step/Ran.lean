@@ -197,18 +197,6 @@ inductive Arrives (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry :
 /-- What a committed queued signal ran (`Step.signalWork`), with what `Step.stale` and `Step.gone` let it find standing:
 an issued scope occurrence or occurrence it names, and the scope occurrence it acts from. -/
 inductive Performed (hooks : Hooks) (ctx : Ctx) : Signal → State → State → Prop where
-  | onArm {host : OccurrenceId} {element : ElementId} {scope : ScopeOccurrenceId} {state after : State} :
-      (Laws.State.OccurrenceIssued state host → ∃ occurrence, state.occurrence? host = some occurrence) →
-      (Laws.State.ScopeIssued state scope → ScopeStands state scope) →
-      hooks.arm ctx host element scope state = .ok after → Performed hooks ctx (.arm host element scope) state after
-  | onArmScope {scope : ScopeOccurrenceId} {state after : State} :
-      (Laws.State.ScopeIssued state scope → ScopeStands state scope) →
-      hooks.armScope ctx scope state = .ok after → Performed hooks ctx (.armScope scope) state after
-  | onArmGateway {occurrence : OccurrenceId} {gateway : ElementId} {scope : ScopeOccurrenceId} {state after : State} :
-      (Laws.State.OccurrenceIssued state occurrence → ∃ found, state.occurrence? occurrence = some found) →
-      (Laws.State.ScopeIssued state scope → ScopeStands state scope) →
-      hooks.armGateway ctx occurrence gateway scope state = .ok after →
-      Performed hooks ctx (.armGateway occurrence gateway scope) state after
   | onRaise {event : Raised} {origin : Origin} {state after : State} :
       hooks.raise ctx event origin state = .ok after → Performed hooks ctx (.raise event origin) state after
   | onBegin {request : BeginRequest} {state after : State} :

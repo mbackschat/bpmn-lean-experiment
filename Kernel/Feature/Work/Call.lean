@@ -41,7 +41,7 @@ activation's provisional number gives (`Ctx.nameText`, measured by `Ctx.nameFits
 Data Association whose source is unavailable makes the Call's InputSet unavailable (BPMN 2.0.2 §10.4.2), so the Call is
 held as the state `arrived` its arrival began from, before anything changes: the called instance is created at its
 release (§13.3.4). -/
-def invoke (ctx : Ctx) (header : Header) (payload : ActivityPayload) (work : CallWork) (occurrence : Occurrence)
+def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurrence)
     (arrived state : State) : Outcome := do
   let called := (state.instanceOf occurrence.scope).calledBy (ctx.program.publicId occurrence.element) occurrence.activation
   if !ctx.nameFits state called ctx.program.options.bounds.instanceIdentityBytes then

@@ -697,8 +697,8 @@ inductive WritePair (program : Program) (writer : Element) : Account → Account
       CrossRegion program visit other join →
       WritePair program writer ((pathTo join (· = visit)).account program) ((pathTo join (· = other)).account program)
 
-/-- The Conditional resumptions the arming on entering `element` evaluates together
-(`Kernel.Feature.Subscriptions.subscribeAll`): its Conditional boundaries and the Conditional Event Sub-Process starts of
+/-- The Conditional resumptions the begin of `element` evaluates together
+(`Kernel.Feature.Subscriptions.armBegun`): its Conditional boundaries and the Conditional Event Sub-Process starts of
 the level its entry opens, or for a root start Event the root's own. -/
 inductive Armed (program : Program) (element : Element) : Visit → Prop where
   | boundary {envelope : Envelope} {boundary : Boundary} : element.envelope? = some envelope →

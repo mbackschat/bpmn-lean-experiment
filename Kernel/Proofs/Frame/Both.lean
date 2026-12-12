@@ -79,10 +79,6 @@ theorem frameAlongside_both (a : FrameAlongside program A) (b : FrameAlongside p
     ⟨a.complete s id leave writes rule (source.mono fun _ both => both.1) held.1,
       b.complete s id leave writes rule (source.mono fun _ both => both.2) held.2⟩
   park s waiting formed found held := ⟨a.park s waiting formed found held.1, b.park s waiting formed found held.2⟩
-  arm s host element scope formed found held :=
-    ⟨a.arm s host element scope formed found held.1, b.arm s host element scope formed found held.2⟩
-  armGateway s o header payload formed member gateway held :=
-    ⟨a.armGateway s o header payload formed member gateway held.1, b.armGateway s o header payload formed member gateway held.2⟩
   raise s raised origin formed uncancel found held :=
     ⟨a.raise s raised origin formed uncancel found held.1, b.raise s raised origin formed uncancel found held.2⟩
   signalBegin s request formed fits anchored held :=

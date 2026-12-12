@@ -330,8 +330,6 @@ theorem scopesKept_alongside (before : State) (program : Program) : Alongside pr
   emit s _ _ _ _ _ kept := by rw [Laws.State.emit_eq]; exact kept
   complete s _ _ _ _ _ kept := by rw [Laws.State.signal_eq]; exact kept
   park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept
-  arm s _ _ _ _ _ kept := by rw [Laws.State.signal_eq]; exact kept
-  armGateway s _ _ _ _ _ _ kept := by rw [Laws.State.signal_eq]; exact kept
   raise s _ _ _ _ _ kept := by rw [Laws.State.signal_eq]; exact kept
   signalBegin s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]

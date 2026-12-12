@@ -804,9 +804,9 @@ theorem subscribe_covers {inv : State → Prop} (ops : SubscriptionsOps program 
   have next := subscribe_keeps ops kept.1 hostOf subscribed kept.2.1 reservable declared repeating anchored ran
   ⟨next.1, next.2.1, next.2.2.1.trans kept.2.2.1, next.2.2.2.trans kept.2.2.2⟩
 
-/-- `subscribeAll` keeps `inv` when each subscription keeps it and what the arming keeps beside it. -/
-theorem subscribeAll_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {α : Type} {ctx : Ctx}
-    {state after : State} {prior : List OpenItem} {entries : List α}
+/-- `subscribeFired` keeps `inv` when each subscription keeps it and what the arming keeps beside it. -/
+theorem subscribeFired_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {α : Type} {ctx : Ctx}
+    {state after : State} {prior : List OpenItem} {entries : List α} {answered : List OpenItem}
     {each : State → α → Except Failure (State × Option OpenItem)} (stable : State → Prop)
     (holds : inv state ∧ stable state)
     (found : ∀ item ∈ prior, item.kind.view.conditional.isSome = true ∧ Stored state item)
@@ -815,8 +815,8 @@ theorem subscribeAll_keeps {inv : State → Prop} (ops : SubscriptionsOps progra
     (stores : ∀ current entry next fired, entry ∈ entries → inv current ∧ stable current →
       each current entry = .ok (next, fired) → (∀ item, Stored current item → Stored next item) ∧
         ∀ item, fired = some item → item.kind.view.conditional.isSome = true ∧ Stored next item)
-    (ran : Feature.Subscriptions.subscribeAll ctx state prior entries each = .ok after) : inv after := by
-  unfold Feature.Subscriptions.subscribeAll at ran
+    (ran : Feature.Subscriptions.subscribeFired ctx state prior entries each = .ok (after, answered)) : inv after := by
+  unfold Feature.Subscriptions.subscribeFired at ran
   obtain ⟨⟨subscribed, fired⟩, folded, ran⟩ := ok_bind ran
   obtain ⟨firings, resolved, ran⟩ := ok_bind ran
   cases ran
@@ -837,75 +837,7 @@ theorem subscribeAll_keeps {inv : State → Prop} (ops : SubscriptionsOps progra
   obtain ⟨source, member, same⟩ := resolveContests_keys resolved item inside
   exact (kept.2 source member).2.fireable (kept.2 source member).1 same
 
-/-- `Hooks.arm` keeps `inv` for a host begun in a scope occurrence that stands, its arming taken off a queue that kept
-`inv`, which anchors the boundaries it opens. -/
-theorem arm_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {host : OccurrenceId}
-    {element : ElementId} {scope : ScopeOccurrenceId} {state after : State}
-    (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (opens : OpensKeep inv) (holds : inv state) (hosted : Hosted scope (some host) state) (popped : Laws.State.Popped inv (.arm host element scope) state)
-    (ran : Feature.Subscriptions.arm ctx host element scope state = .ok after) : inv after := by
-  obtain ⟨queue, _, queued, rest₁⟩ := popped
-  obtain ⟨heads, shape⟩ := rest₁
-  unfold Feature.Subscriptions.arm at ran
-  split at ran
-  · cases ran
-  · rename_i envelope found
-    obtain ⟨located, locatedIs, has⟩ := Option.bind_eq_some_iff.mp found
-    refine subscribeAll_keeps ops (fun current => (Hosted scope (some host) current ∧ current.scopes = queue.scopes ∧
-        current.slots.instances = queue.slots.instances) ∧ Laws.State.ScopeGrows queue current)
-      ⟨holds, ⟨hosted, by rw [shape], by rw [shape]⟩, by rw [shape]; exact .of_same rfl rfl (.of_eq rfl)⟩
-      (fun _ inside => by cases inside)
-      (fun current boundary _ _ inside kept subscribing =>
-        have next := subscribe_covers ops (by simp) (by simp) ⟨kept.1, kept.2.1⟩
-          (.inl (Laws.IL.boundaryOf_envelope found inside))
-          (show Laws.State.Declares ctx.program (.boundary host) boundary.id from
-            Laws.IL.boundary?_isSome (Laws.IL.element?_mem locatedIs) has inside)
-          (fun _ => .inl (Laws.IL.boundaryOf_envelope found inside))
-          (Laws.Flow.Anchored.held queued kept.2.2 (fun _ held => kept.2.1.2.1 ▸ held)
-            (fun _ _ held => kept.2.1.2.2 ▸ held)
-            (.inr (.inr (.inr (.inl ⟨located, envelope, locatedIs, has, boundary, inside, rfl⟩))))
-            (.inr (.inl ⟨host, Laws.State.mem_allSignals_of heads⟩))) subscribing
-        ⟨next.1, next.2, kept.2.2.trans (subscribe_grows (issuer _ kept.1) subscribing)⟩)
-      (fun _ _ _ _ _ kept subscribing => subscribe_stored opens kept.1 kept.2.1.1.1 subscribing) ran
-
-/-- `Hooks.armGateway` keeps `inv` for a gateway occurrence begun in a scope occurrence that stands, its arming taken
-off a queue that kept `inv`, which anchors the catch Events its flows reach. -/
-theorem armGateway_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {occurrence : OccurrenceId}
-    {gateway : ElementId} {scope : ScopeOccurrenceId} {state after : State}
-    (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (opens : OpensKeep inv) (holds : inv state)
-    (hosted : Hosted scope (some occurrence) state) (popped : Laws.State.Popped inv (.armGateway occurrence gateway scope) state)
-    (ran : Feature.Subscriptions.armGateway ctx occurrence gateway scope state = .ok after) : inv after := by
-  obtain ⟨queue, _, queued, rest₁⟩ := popped
-  obtain ⟨heads, shape⟩ := rest₁
-  unfold Feature.Subscriptions.armGateway at ran
-  split at ran
-  · cases ran
-  · rename_i header payload found
-    obtain ⟨located, locatedIs, typed⟩ := Option.bind_eq_some_iff.mp found
-    refine subscribeAll_keeps ops (fun current => (Hosted scope (some occurrence) current ∧
-        current.scopes = queue.scopes ∧ current.slots.instances = queue.slots.instances) ∧
-        Laws.State.ScopeGrows queue current)
-      ⟨holds, ⟨hosted, by rw [shape], by rw [shape]⟩, by rw [shape]; exact .of_same rfl rfl (.of_eq rfl)⟩
-      (fun _ inside => by cases inside)
-      (fun _ flow _ _ inside kept subscribing => ?_) (fun _ _ _ _ _ kept subscribing => ?_) ran
-    rotate_left
-    · dsimp only at subscribing
-      split at subscribing
-      · exact subscribe_stored opens kept.1 kept.2.1.1.1 subscribing
-      · cases subscribing
-    dsimp only at subscribing
-    split at subscribing
-    · rename_i element subscription arm
-      refine (fun next => ⟨next.1, next.2, kept.2.2.trans (subscribe_grows (issuer _ kept.1) subscribing)⟩)
-        (subscribe_covers ops (by simp) (by simp) ⟨kept.1, kept.2.1⟩ (gatewayArm_reservable arm)
-          (gatewayArm_declared arm) (fun repeated => by simp at repeated) ?_ subscribing)
-      exact Laws.Flow.Anchored.held queued kept.2.2 (fun _ held => kept.2.1.2.1 ▸ held)
-          (fun _ _ held => kept.2.1.2.2 ▸ held)
-          (.inr (.inr (.inr (.inr (.inl ⟨flow, .inl ⟨located, locatedIs, .inr (.inr ⟨_, payload, typed, .inl inside⟩)⟩,
-            gatewayArm_target arm⟩)))))
-          (.inr (.inr (.inl ⟨occurrence, Laws.State.mem_allSignals_of heads⟩)))
-    · cases subscribing
-
-/-- The Conditional boundaries evaluated at a scope's arming keep `inv` and the scope occurrences and occurrences. -/
+/-- The Conditional boundaries evaluated at a scope's opening keep `inv` and the scope occurrences and occurrences. -/
 theorem enabledBoundaries_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx}
     {scope : ScopeOccurrenceId} {state after : State} {fired : List OpenItem} (holds : inv state)
     (ran : Feature.Subscriptions.enabledBoundaries ctx scope state = .ok (after, fired)) :
@@ -949,9 +881,9 @@ theorem enabledBoundaries_keeps {inv : State → Prop} (ops : SubscriptionsOps p
   · cases ran
     exact ⟨holds, rfl, rfl, fun _ inside => by cases inside⟩
 
-/-- `subscribeAll` keeps `inv` and what the arming keeps beside it, when queuing a signal keeps that too. -/
-theorem subscribeAll_frame {inv : State → Prop} (ops : SubscriptionsOps program inv) {α : Type} {ctx : Ctx}
-    {state after : State} {prior : List OpenItem} {entries : List α}
+/-- `subscribeFired` keeps `inv` and what the arming keeps beside it, when queuing a signal keeps that too. -/
+theorem subscribeFired_frame {inv : State → Prop} (ops : SubscriptionsOps program inv) {α : Type} {ctx : Ctx}
+    {state after : State} {prior : List OpenItem} {entries : List α} {answered : List OpenItem}
     {each : State → α → Except Failure (State × Option OpenItem)} (stable : State → Prop)
     (holds : inv state ∧ stable state)
     (found : ∀ item ∈ prior, item.kind.view.conditional.isSome = true ∧ Stored state item)
@@ -961,9 +893,10 @@ theorem subscribeAll_frame {inv : State → Prop} (ops : SubscriptionsOps progra
       each current entry = .ok (next, fired) → (∀ item, Stored current item → Stored next item) ∧
         ∀ item, fired = some item → item.kind.view.conditional.isSome = true ∧ Stored next item)
     (signalled : ∀ current key write, stable current → stable (current.signal (.fire key (.condition write))))
-    (ran : Feature.Subscriptions.subscribeAll ctx state prior entries each = .ok after) : inv after ∧ stable after := by
-  refine ⟨subscribeAll_keeps ops stable holds found step stores ran, ?_⟩
-  unfold Feature.Subscriptions.subscribeAll at ran
+    (ran : Feature.Subscriptions.subscribeFired ctx state prior entries each = .ok (after, answered)) :
+    inv after ∧ stable after := by
+  refine ⟨subscribeFired_keeps ops stable holds found step stores ran, ?_⟩
+  unfold Feature.Subscriptions.subscribeFired at ran
   obtain ⟨⟨subscribed, fired⟩, folded, ran⟩ := ok_bind ran
   obtain ⟨firings, _, ran⟩ := ok_bind ran
   cases ran
@@ -973,7 +906,7 @@ theorem subscribeAll_frame {inv : State → Prop} (ops : SubscriptionsOps progra
       cases stepped
       exact step _ _ _ _ inside kept subscribing) _ _ holds folded
   unfold Feature.Subscriptions.fireAll
-  exact foldl_inv (P := stable) firings (fun current item _ held => signalled current _ _ held) _ kept.2
+  exact foldl_inv (P := stable) _ (fun current item _ held => signalled current _ _ held) _ kept.2
 
 /-! ## The frame of an arming inside a begin -/
 
@@ -1155,7 +1088,7 @@ theorem subscribe_armFrame {ctx : Ctx} {arming : Feature.Subscriptions.Arming} {
     · cases ran
       exact opened
 
-/-- The Conditional boundaries evaluated at a scope's arming keep its frame. -/
+/-- The Conditional boundaries evaluated at a scope's opening keep its frame. -/
 theorem enabledBoundaries_armFrame {ctx : Ctx} {scope : ScopeOccurrenceId} {state after : State}
     {fired : List OpenItem} (ran : Feature.Subscriptions.enabledBoundaries ctx scope state = .ok (after, fired)) :
     ArmFrame state after := by
@@ -1176,16 +1109,18 @@ theorem enabledBoundaries_armFrame {ctx : Ctx} {scope : ScopeOccurrenceId} {stat
   · cases ran
     exact .refl _
 
-/-- `Hooks.armScope` keeps `inv` and an arming's frame for a scope occurrence that stands. -/
-theorem armScope_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {scope : ScopeOccurrenceId}
-    {state after : State} (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (opens : OpensKeep inv) (holds : inv state)
-    (stands : ∃ entry ∈ state.scopes, entry.id = scope)
-    (ran : Feature.Subscriptions.armScope ctx scope state = .ok after) : inv after ∧ ArmFrame state after := by
-  unfold Feature.Subscriptions.armScope at ran
+/-- The opening of a scope occurrence's Event Sub-Process starts inside a begin keeps `inv` and an arming's frame for a
+scope occurrence that stands, which anchors them. -/
+theorem armOpened_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {scope : ScopeOccurrenceId}
+    {state after : State} {fired : List OpenItem} (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (opens : OpensKeep inv)
+    (holds : inv state) (stands : ∃ entry ∈ state.scopes, entry.id = scope)
+    (ran : Feature.Subscriptions.armOpened ctx (some scope) state = .ok (after, fired)) :
+    inv after ∧ ArmFrame state after := by
+  unfold Feature.Subscriptions.armOpened at ran
   obtain ⟨⟨evaluated, boundaries⟩, evaluation, ran⟩ := ok_bind ran
   obtain ⟨kept, scopes, _, found⟩ := enabledBoundaries_keeps ops holds evaluation
   have framed := enabledBoundaries_armFrame evaluation
-  have result := subscribeAll_frame ops (fun current => (Hosted scope none current ∧ current.scopes = evaluated.scopes ∧
+  have result := subscribeFired_frame ops (fun current => (Hosted scope none current ∧ current.scopes = evaluated.scopes ∧
       current.slots.instances = evaluated.slots.instances) ∧ Laws.State.ScopeGrows evaluated current ∧
       ArmFrame state current)
     ⟨kept, ⟨⟨scopes ▸ stands, nofun⟩, rfl, rfl⟩, .refl _, framed⟩ found
@@ -1233,27 +1168,6 @@ theorem armScope_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOp
       exact held
     · cases subscribing
 
-/-- `Hooks.armScope` keeps `inv` for a scope occurrence that stands. -/
-theorem armScope_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {scope : ScopeOccurrenceId}
-    {state after : State} (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (opens : OpensKeep inv) (holds : inv state)
-    (stands : ∃ entry ∈ state.scopes, entry.id = scope)
-    (ran : Feature.Subscriptions.armScope ctx scope state = .ok after) : inv after :=
-  (armScope_frame ops issuer opens holds stands ran).1
-
-/-- What `subscribeFired` leaves is what `subscribeAll` leaves: it answers the firings beside. -/
-theorem subscribeFired_ok {α : Type} {ctx : Ctx} {state after : State} {prior : List OpenItem} {entries : List α}
-    {each : State → α → Except Failure (State × Option OpenItem)} {firings : List OpenItem}
-    (ran : Feature.Subscriptions.subscribeFired ctx state prior entries each = .ok (after, firings)) :
-    Feature.Subscriptions.subscribeAll ctx state prior entries each = .ok after := by
-  unfold Feature.Subscriptions.subscribeFired at ran
-  unfold Feature.Subscriptions.subscribeAll
-  obtain ⟨⟨folded, fired⟩, folding, ran⟩ := ok_bind ran
-  dsimp only at ran
-  obtain ⟨resolved, resolving, ran⟩ := ok_bind ran
-  cases ran
-  rw [folding]
-  simp only [bind, Except.bind, resolving, pure, Except.pure]
-
 /-- An Event-Based Gateway's arms opened inside its occurrence's begin keep `inv` and an arming's frame, the occurrence
 begun and standing in a scope occurrence that stands, which anchors the catch Events its flows reach. -/
 theorem gatewayArms_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {host : Occurrence}
@@ -1267,7 +1181,7 @@ theorem gatewayArms_frame {inv : State → Prop} {ctx : Ctx} (ops : Subscription
   obtain ⟨located, locatedIs, typed⟩ := Option.bind_eq_some_iff.mp found
   have hosted : Hosted host.scope (some host.id) state :=
     ⟨stands, fun id same => by cases same; exact ⟨host, member, rfl, begun, rfl⟩⟩
-  have framed := subscribeAll_frame ops (fun current => (Hosted host.scope (some host.id) current ∧
+  have framed := subscribeFired_frame ops (fun current => (Hosted host.scope (some host.id) current ∧
       current.scopes = state.scopes ∧ current.slots.instances = state.slots.instances) ∧
       Laws.State.ScopeGrows state current ∧ ArmFrame state current)
     ⟨holds, ⟨hosted, rfl, rfl⟩, .of_same rfl rfl (.of_eq rfl), .refl _⟩
@@ -1302,12 +1216,12 @@ theorem gatewayArms_frame {inv : State → Prop} {ctx : Ctx} (ops : Subscription
       have fired := kept.2.2.fire key (.condition write)
       rw [Laws.State.signal_eq] at fired ⊢
       exact ⟨kept.1, kept.2.1, fired⟩)
-    (subscribeFired_ok ran)
+    ran
   exact ⟨framed.1, framed.2.1.2.1, framed.2.2.2⟩
 
 /-- `Hooks.armBegun` keeps `inv` and an arming's frame for a begun host that stands in a scope occurrence that stands, and a scope occurrence
-its entry entered that stands: the host anchors the boundaries it opens, as a queued arming does for `arm_keeps`, and the
-entered scope occurrence anchors its Event Sub-Process starts, as for `armScope_keeps`. -/
+its entry entered that stands: the host anchors the boundaries or arms it opens, and the entered scope occurrence anchors
+its Event Sub-Process starts (`armOpened_frame`). -/
 theorem armBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {host : Occurrence}
     {boundaries : Bool} {opened : Option ScopeOccurrenceId} {state after : State} {interrupted : Bool}
     (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (opens : OpensKeep inv) (holds : inv state)
@@ -1331,7 +1245,7 @@ theorem armBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOp
     obtain ⟨located, locatedIs, has⟩ := Option.bind_eq_some_iff.mp found
     have hosted : Hosted host.scope (some host.id) state :=
       ⟨stands, fun id same => by cases same; exact ⟨host, member, rfl, begun, rfl⟩⟩
-    have framed := subscribeAll_frame ops (fun current => (Hosted host.scope (some host.id) current ∧
+    have framed := subscribeFired_frame ops (fun current => (Hosted host.scope (some host.id) current ∧
         current.scopes = state.scopes ∧ current.slots.instances = state.slots.instances) ∧
         Laws.State.ScopeGrows state current ∧ ArmFrame state current)
       ⟨holds, ⟨hosted, rfl, rfl⟩, .of_same rfl rfl (.of_eq rfl), .refl _⟩
@@ -1360,7 +1274,7 @@ theorem armBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOp
         have fired := kept.2.2.fire key (.condition write)
         rw [Laws.State.signal_eq] at fired ⊢
         exact ⟨kept.1, kept.2.1, fired⟩)
-      (subscribeFired_ok boundaried)
+      boundaried
     exact ⟨framed.1, framed.2.1.2.1, framed.2.2.2⟩
   dsimp only at ran
   obtain ⟨⟨opening, scopeFired⟩, scoping, ran⟩ := ok_bind ran
@@ -1371,13 +1285,8 @@ theorem armBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOp
     cases scoping
     exact ⟨first.1, first.2.2⟩
   | some scope =>
-  unfold Feature.Subscriptions.armOpened at scoping
   obtain ⟨scopeEntry, inside, named⟩ := entered scope rfl
-  have second := armScope_frame ops issuer opens first.1 ⟨scopeEntry, first.2.1 ▸ inside, named⟩ (by
-    unfold Feature.Subscriptions.armScope
-    obtain ⟨⟨evaluated, enabled⟩, evaluation, rest⟩ := ok_bind scoping
-    simp only [evaluation, bind, Except.bind]
-    exact subscribeFired_ok rest)
+  have second := armOpened_frame ops issuer opens first.1 ⟨scopeEntry, first.2.1 ▸ inside, named⟩ scoping
   exact ⟨second.1, first.2.2.trans second.2⟩
 
 /-- `Hooks.written` told of no writes changes nothing: what the T57 join and scope-entry diamonds ask of their hooks

@@ -63,7 +63,7 @@ of the `begin` signals and of the deferred begins, each in queue order. -/
 def beginsOf (signals : List Signal) : List BeginRequest :=
   signals.filterMap fun
     | .begin request => some request
-    | .arm _ _ _ | .armScope _ | .armGateway _ _ _ | .raise _ _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _
+    | .raise _ _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _
     | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _
     | .compensationFailed _ _ _ _ | .compensationReady _ _ _ | .release _ => none
 
@@ -222,7 +222,7 @@ def occursOf (signals : List Signal) : List ElementId :=
     | .occur element _ _ _ _ => some element
     | .compensate _ _ _ _ (some (.occur element _ _)) => some element
     | .compensate _ _ _ _ (some (.complete _ _)) | .compensate _ _ _ _ (some (.group _)) | .compensate _ _ _ _ none
-    | .arm _ _ _ | .armScope _ | .armGateway _ _ _ | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
+    | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
     | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ _ | .release _ => none
 
 /-- A release reserves no element, so a proof outside the Signal owners reads this instead of unfolding `occursOf`. -/
@@ -267,13 +267,12 @@ theorem occurPending_of {s t : State}
   · exact (mem_occursOf.mp (occurs _ (mem_occursOf.mpr (.inr resumed)))).elim .inl (.inr ∘ .inl)
   · exact .inr (.inr ⟨run, runs run member, rest⟩)
 
-/-- A queued signal that places work: an arming, which reserves its element's boundaries or its gateway's arms in its
-scope occurrence, a `Signal.occur`, which reserves its element there, a raise, whose catch reads its origin there, and
+/-- A queued signal that places work: a `Signal.occur`, which reserves its element in its scope occurrence, a raise, whose catch reads its origin there, and
 a completion by named flows, whose tokens it queues there. An invariant over where queued work lies reads them. -/
 def placing : Signal → Bool
-  | .arm _ _ _ | .armGateway _ _ _ | .occur _ _ _ _ _ | .raise _ _ => true
+  | .occur _ _ _ _ _ | .raise _ _ => true
   | .complete _ (.flows selected) _ _ => !selected.isEmpty
-  | .complete _ .outgoing _ _ | .complete _ .raised _ _ | .armScope _ | .begin _ | .write _ _ _
+  | .complete _ .outgoing _ _ | .complete _ .raised _ _ | .begin _ | .write _ _ _
   | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ _ | .release _ => false
 
 /-- A completion by no named flow places nothing. -/
@@ -761,21 +760,6 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
   gives and no queued firing reaches (`Laws.State.QueueSound.fires`). -/
   trigger : ∀ ctx item fired state after, inv ctx.program state → item ∈ itemList state.openItems →
     (∀ at_, fired = .timer at_ → Laws.State.InputStart state) → hooks.trigger ctx item fired state = .ok after → inv ctx.program after
-  /-- An arming is taken off a queue that kept `inv`. -/
-  arm : ∀ ctx host element scope state after, inv ctx.program state → OccurrenceStands state host →
-    ScopeStands state scope →
-    (∀ occurrence ∈ state.occurrences, occurrence.id = host →
-      occurrence.begun = true ∧ occurrence.scope = scope ∧ occurrence.element = element) →
-    Laws.State.Popped (inv ctx.program) (.arm host element scope) state →
-    hooks.arm ctx host element scope state = .ok after → inv ctx.program after
-  armScope : ∀ ctx scope state after, inv ctx.program state → ScopeStands state scope →
-    hooks.armScope ctx scope state = .ok after → inv ctx.program after
-  /-- An Event-Based Gateway's arming is taken off a queue that kept `inv`. -/
-  armGateway : ∀ ctx occurrence gateway scope state after, inv ctx.program state → OccurrenceStands state occurrence →
-    ScopeStands state scope →
-    (∀ found ∈ state.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope ∧ found.element = gateway) →
-    Laws.State.Popped (inv ctx.program) (.armGateway occurrence gateway scope) state →
-    hooks.armGateway ctx occurrence gateway scope state = .ok after → inv ctx.program after
   /-- A raise finds what its origin names and a settled host, as the closure takes it off a queue that kept `inv`. -/
   raise : ∀ ctx event origin state after, inv ctx.program state → Laws.State.Raisable ctx.program state origin →
     (∀ host, origin.host = some host → Laws.State.Settled state host) →
@@ -888,16 +872,6 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
   /-- An occurrence the owner index lists as owning nothing owns no scope occurrence: what a release reads of
   `State.ownedBy` (`Step.releaseHeld`). -/
   ownsListed : ∀ program state id, inv program state → state.ownedBy id = [] → ∀ scope ∈ state.scopes, scope.occurrence ≠ some id
-  armIssued : ∀ program state host element scope, inv program state → Signal.arm host element scope ∈ Laws.State.allSignals state →
-    Laws.State.OccurrenceIssued state host ∧ Laws.State.ScopeIssued state scope ∧
-      ∀ occurrence ∈ state.occurrences, occurrence.id = host →
-        occurrence.begun = true ∧ occurrence.scope = scope ∧ occurrence.element = element
-  armScopeIssued : ∀ program state scope, inv program state → Signal.armScope scope ∈ Laws.State.allSignals state →
-    Laws.State.ScopeIssued state scope
-  armGatewayIssued : ∀ program state occurrence gateway scope, inv program state →
-    Signal.armGateway occurrence gateway scope ∈ Laws.State.allSignals state →
-    Laws.State.OccurrenceIssued state occurrence ∧ Laws.State.ScopeIssued state scope ∧
-      ∀ found ∈ state.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope ∧ found.element = gateway
   endRecorded : ∀ program state status failure, inv program state → Signal.endInstance status failure ∈ Laws.State.allSignals state →
     (failure.isSome = true ↔ status = .failed)
   /-- A queued signal or token, a begin, may begin once it leaves the queue, whichever the closure takes. -/

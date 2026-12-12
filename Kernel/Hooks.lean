@@ -645,17 +645,11 @@ structure Hooks where
   /-- Subscriptions: any other message or timer subscription fired (catch Events, boundaries, Event Sub-Process
   starts, Event-Based Gateway arms). -/
   trigger : Ctx → OpenItem → Fired → State → Outcome := fun _ _ _ => refuse "trigger"
-  /-- Subscriptions: `Signal.arm`. -/
-  arm : Ctx → OccurrenceId → ElementId → ScopeOccurrenceId → State → Outcome := fun _ _ _ _ => refuse "arm"
-  /-- Subscriptions: `Signal.armScope`. -/
-  armScope : Ctx → ScopeOccurrenceId → State → Outcome := fun _ _ => refuse "armScope"
   /-- Subscriptions: open, inside a begin (R-69 stages 2 and 4b), the begun occurrence's boundaries when asked and the
   Event Sub-Process starts of the scope occurrence its entry opened, evaluating their Conditionals once, and answer
   whether a firing that evaluation queued interrupts the begun occurrence, whose behaviour then does not run. -/
   armBegun : Ctx → Occurrence → Bool → Option ScopeOccurrenceId → State → Except Failure (State × Bool) :=
     fun _ _ _ _ _ => .error (.semanticFailure .invariant "armBegun")
-  /-- Subscriptions: `Signal.armGateway`. -/
-  armGateway : Ctx → OccurrenceId → ElementId → ScopeOccurrenceId → State → Outcome := fun _ _ _ _ => refuse "armGateway"
   /-- Propagation: `Signal.raise`. -/
   raise : Ctx → Raised → Origin → State → Outcome := fun _ _ _ => refuse "raise"
   /-- Compensation: `Signal.compensate`. -/

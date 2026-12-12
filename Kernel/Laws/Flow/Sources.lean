@@ -128,16 +128,13 @@ def AnchoredBy (program : Program) (state : State) (anchor : ElementId) (scope :
 
 /-- Where work queued for `element` in the scope occurrence `scope` of `state` comes from: one reference (`Linked`) from
 an anchor that `state` places there (`AnchoredBy`), or that a state `held` that kept `inv`, issued no more than `state`
-and whose scope occurrences and instance entries include `state`'s, placed there, queued an arming for there, or queued
-a raise from there. A held state issued no more, so what it bounds `state` bounds, and a scope occurrence `state` enters
+and whose scope occurrences and instance entries include `state`'s, placed there or queued a raise from there. A held state issued no more, so what it bounds `state` bounds, and a scope occurrence `state` enters
 later is none it named (`Proofs.Former.unissued_enter_rejected`). -/
 def Anchored (inv : State → Prop) (program : Program) (state : State) (element : ElementId)
     (scope : ScopeOccurrenceId) : Prop :=
   ∃ anchor, Linked program anchor element ∧ (AnchoredBy program state anchor scope ∨
     ∃ held, inv held ∧ Laws.State.ScopeGrows held state ∧ (∀ entry ∈ state.scopes, entry ∈ held.scopes) ∧
       (Laws.State.Keyed.Sub state.slots.instances held.slots.instances) ∧ (AnchoredBy program held anchor scope ∨
-        (∃ host, Signal.arm host anchor scope ∈ Laws.State.allSignals held) ∨
-        (∃ occurrence, Signal.armGateway occurrence anchor scope ∈ Laws.State.allSignals held) ∨
         ∃ raised origin, Signal.raise raised origin ∈ Laws.State.allSignals held ∧ origin.element = anchor ∧ origin.scope = scope))
 
 /-- An anchor read under `inv` is one read under anything `inv` implies. -/
@@ -153,12 +150,11 @@ theorem Anchored.occurrence {inv : State → Prop} {program : Program} {state : 
   ⟨occurrence.element, .inl rfl, .inl (.inl ⟨occurrence, member, rfl, rfl⟩)⟩
 
 /-- Work linked to an anchor that a state `held` that kept `inv`, issued no more and with `state`'s scope occurrences
-and instance entries, places or queued an arming for, is anchored in `state`. -/
+and instance entries, places or queued a raise from, is anchored in `state`. -/
 theorem Anchored.held {inv : State → Prop} {program : Program} {held state : State} {anchor element : ElementId}
     {scope : ScopeOccurrenceId} (holds : inv held) (issued : Laws.State.ScopeGrows held state) (scopes : ∀ entry ∈ state.scopes, entry ∈ held.scopes)
     (instances : Laws.State.Keyed.Sub state.slots.instances held.slots.instances) (linked : Linked program anchor element)
-    (source : AnchoredBy program held anchor scope ∨ (∃ host, Signal.arm host anchor scope ∈ Laws.State.allSignals held) ∨
-      (∃ occurrence, Signal.armGateway occurrence anchor scope ∈ Laws.State.allSignals held) ∨
+    (source : AnchoredBy program held anchor scope ∨
       ∃ raised origin, Signal.raise raised origin ∈ Laws.State.allSignals held ∧ origin.element = anchor ∧ origin.scope = scope) :
     Anchored inv program state element scope :=
   ⟨anchor, linked, .inr ⟨held, holds, issued, scopes, instances, source⟩⟩

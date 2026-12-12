@@ -285,7 +285,7 @@ def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
   | .rule work => evaluateDecision hooks ctx payload work occurrence state
   | .call work =>
     if !begunByToken then .error (.unsupported "scope-implicit-start")
-    else Call.invoke ctx header payload work occurrence arrived state
+    else Call.invoke ctx header work occurrence arrived state
 
 /-- One Multi-Instance instance submits exactly its output data item, written locally to the instance. -/
 def instanceOutput (loop : MultiInstance) (values : List (String × Value)) : Except Failure Unit :=

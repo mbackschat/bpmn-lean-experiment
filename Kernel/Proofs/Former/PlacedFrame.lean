@@ -457,12 +457,6 @@ theorem placedAlongside (program : Program) : Alongside program (Placing program
   complete _ _ _ _ _ source held refs :=
     (held refs).signalled (.ofComplete (completesFrom_placed refs (held refs) source))
   park _ _ formed found held refs := (held refs).parkedAt formed found
-  arm _ _ _ _ _ found held refs := (held refs).signalled (.ofArm fun _ => by
-    obtain ⟨o, member, rest⟩ := found
-    obtain ⟨-, rfl, rfl⟩ := rest
-    exact occurrence_placed (held refs) member)
-  armGateway _ _ _ _ _ member gateway held refs :=
-    (held refs).signalled (.ofArmGateway fun _ => gatewayOf_placed (held refs) member gateway)
   raise _ _ _ formed _ found held refs := (held refs).signalled (.ofRaise (by
     obtain ⟨o, member, element, scope⟩ := found
     rw [← element, ← scope]
@@ -598,7 +592,7 @@ theorem placedLane_initial (program : Program) (instanceId : String) (variables 
   have lane : PlacedLane program (State.initial instanceId variables businessKey) := by
     rw [Laws.State.initial_eq]
     refine ⟨⟨⟨⟨_, Std.ExtTreeMap.getElem?_insert_self⟩, ?_, ?_⟩, ?_, fun root data found => ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_,
-      ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun root member => by
+      ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun root member => by
         simp at member; subst member; simp [Laws.State.scopeIds, Laws.State.scopes_eq]⟩ <;>
       simp [OccurAt, CalledApart, Laws.State.Queued, Laws.State.allSignals, Laws.State.allQueuedTokens,
         Laws.Step.mem_resumesOf, Laws.State.root_eq, Laws.State.scopes_eq, Laws.State.occurrences_eq,

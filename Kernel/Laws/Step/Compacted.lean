@@ -289,9 +289,6 @@ theorem quiet_queued {u : State} (quiet : allSignals u = [] ∧ allQueuedTokens 
 
 /-- **`QueueSound` across the commit** (`queue`): the committed state queues nothing. -/
 theorem quiet_queueSound {u : State} (quiet : allSignals u = []) : QueueSound u where
-  arm _ _ _ queued := by rw [quiet] at queued; cases queued
-  armScope _ queued := by rw [quiet] at queued; cases queued
-  armGateway _ _ _ queued := by rw [quiet] at queued; cases queued
   ends _ _ queued := by rw [quiet] at queued; cases queued
   completes _ _ _ _ queued := by rw [quiet] at queued; cases queued
   compensates _ _ _ _ _ queued := by rw [quiet] at queued; cases queued

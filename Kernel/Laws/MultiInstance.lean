@@ -329,9 +329,6 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
   /-- Locals bound in a scope occurrence that stands, logging no write. -/
   bind : ∀ state scope locals, inv state → scope ∈ Laws.State.scopeIds state →
     inv (state.bindLocals scope locals) ∧ ∀ id, settled state id → settled (state.bindLocals scope locals) id
-  arm : ∀ state occurrence element, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
-    element = occurrence.element → inv (state.signal (.arm occurrence.id element occurrence.scope)) ∧
-      ∀ id, settled state id → settled (state.signal (.arm occurrence.id element occurrence.scope)) id
   begin : ∀ state request, inv state → Laws.State.names request = [] → request.scope ∈ Laws.State.scopeIds state →
     (∃ body, request.continuation = .multiInstance body ∧ settled state body) →
     (program.stagesInstances request.element = false) → Laws.Flow.BeginAnchored inv program state request →

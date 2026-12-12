@@ -328,25 +328,13 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   case failure => simpa only [FailureRecorded, reserves.failure, reserves.status] using formed.failure
   case queue =>
     have queue := formed.queue
-    refine ⟨fun host element scope queued => ?_, fun scope queued => ?_, fun occurrence gateway scope queued => ?_,
-      fun status failure queued => queue.ends status failure (reserves.signals ▸ queued), fun id leave writes rule queued => ?_, fun scope activity trigger leave resume queued =>
+    refine ⟨fun status failure queued => queue.ends status failure (reserves.signals ▸ queued), fun id leave writes rule queued => ?_, fun scope activity trigger leave resume queued =>
         (queue.compensates scope activity trigger leave resume (reserves.signals ▸ queued)).keep grows (fun _ counted => activated.counted formed.issuer counted)
           occurrenceGrows,
       fun raised origin queued => (queue.cancels raised origin (reserves.signals ▸ queued)).keep grows (fun _ counted => activated.counted formed.issuer counted)
         fun x _ stands => ⟨by simpa only [scopeIds, reserves.scopes] using stands, reserves.instances x⟩,
       fun id fired queued => (queue.fires id fired (reserves.signals ▸ queued)).imp_left fun sound =>
         sound.keep (reserves.table formed.issuer) fun _ member _ => .inl (items_same member reserves.itemMap.1)⟩
-    · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (reserves.signals ▸ queued)
-      refine ⟨occurrenceGrows _ hostBelow, grows.issued scopeBelow, fun found member named => ?_⟩
-      rcases members found member with rfl | old
-      · exact absurd (named ▸ hostBelow) fresh
-      · exact facts found old named
-    · exact grows.issued (queue.armScope scope (reserves.signals ▸ queued))
-    · obtain ⟨occurrenceBelow, scopeBelow, facts⟩ := queue.armGateway occurrence gateway scope (reserves.signals ▸ queued)
-      refine ⟨occurrenceGrows _ occurrenceBelow, grows.issued scopeBelow, fun found member named => ?_⟩
-      rcases members found member with rfl | old
-      · exact absurd (named ▸ occurrenceBelow) fresh
-      · exact facts found old named
     · obtain ⟨named, unstaged⟩ := queue.completes id leave writes rule (reserves.signals ▸ queued)
       refine ⟨occurrenceGrows _ named, fun found member same => ?_⟩
       rcases members found member with rfl | old
@@ -749,8 +737,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
   case failure => simpa only [FailureRecorded, starts_.failure, starts_.status] using formed.failure
   case queue =>
     have queue := formed.queue
-    refine ⟨fun host element scope queued => ?_, fun scope queued => ?_, fun found gateway scope queued => ?_,
-      fun status failure queued => queue.ends status failure (starts_.signals ▸ queued),
+    refine ⟨fun status failure queued => queue.ends status failure (starts_.signals ▸ queued),
       fun id leave writes rule queued =>
         let ⟨named, unstaged⟩ := queue.completes id leave writes rule (starts_.signals ▸ queued)
         ⟨issued _ named, fun found inside same holds => by
@@ -763,17 +750,6 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
         fun x _ stands => ⟨by simpa only [scopeIds, starts_.scopes] using stands, starts_.instances x⟩,
       fun id fired queued => (queue.fires id fired (starts_.signals ▸ queued)).imp_left fun sound =>
         sound.keep (fun _ _ held => starts_.issued ▸ held) fun _ member _ => .inl (items_same member starts_.itemMap.1)⟩
-    · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (starts_.signals ▸ queued)
-      refine ⟨issued _ hostBelow, grows.issued scopeBelow, fun found inside named => ?_⟩
-      rcases members found inside with rfl | ⟨old, _⟩
-      · simp only [(facts occurrence member named).1, Bool.true_eq_false] at unbegun
-      · exact facts found old named
-    · exact grows.issued (queue.armScope scope (starts_.signals ▸ queued))
-    · obtain ⟨foundBelow, scopeBelow, facts⟩ := queue.armGateway found gateway scope (starts_.signals ▸ queued)
-      refine ⟨issued _ foundBelow, grows.issued scopeBelow, fun other inside named => ?_⟩
-      rcases members other inside with rfl | ⟨old, _⟩
-      · simp only [(facts occurrence member named).1, Bool.true_eq_false] at unbegun
-      · exact facts other old named
   case counted =>
     exact fun fact started => by
       rw [startsAfter] at started

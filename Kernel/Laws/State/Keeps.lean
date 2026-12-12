@@ -248,7 +248,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
       (change x).scope = x.scope ∧ (change x).attachedTo = x.attachedTo := fun x => by rw [kept x]; simp [openItem_attachedTo_def]
   refine ⟨?issued, ?distinct, formed.startedOnce, formed.activations.congr rfl, ?reservations,
     ?owned, ?rooted, formed.failure,
-    ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes,
+    ⟨formed.queue.ends, formed.queue.completes,
       formed.queue.compensates,
       fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩,
       fun id fired queued => ⟨⟨(formed.queue.fires id fired queued).1.1, fun item member named => by
@@ -495,13 +495,6 @@ theorem signal_settled {s : State} {signal : Signal} (formed : WellFormed progra
 stands, is begun in the named scope occurrence, and, should it be an instance end, it records a failure exactly when it
 fails. Which signal it is, `Kernel.Proofs.Step` tells, since only `Signal`'s owners may tell its constructors apart. -/
 theorem signal_queueSound {s : State} {signal : Signal} (formed : WellFormed program s)
-    (arm : ∀ host element scope, signal = .arm host element scope → OccurrenceIssued s host ∧ ScopeIssued s scope ∧
-      ∀ occurrence ∈ s.occurrences, occurrence.id = host →
-        occurrence.begun = true ∧ occurrence.scope = scope ∧ occurrence.element = element)
-    (armScope : ∀ scope, signal = .armScope scope → ScopeIssued s scope)
-    (armGateway : ∀ occurrence gateway scope, signal = .armGateway occurrence gateway scope →
-      OccurrenceIssued s occurrence ∧ ScopeIssued s scope ∧
-        ∀ found ∈ s.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope ∧ found.element = gateway)
     (ends : ∀ status failure, signal = .endInstance status failure → (failure.isSome = true ↔ status = .failed))
     (completes : ∀ id leave writes rule, signal = .complete id leave writes rule → OccurrenceIssued s id ∧
       ∀ occurrence ∈ s.occurrences, occurrence.id = id → ¬ StagedInstance occurrence)
@@ -512,18 +505,6 @@ theorem signal_queueSound {s : State} {signal : Signal} (formed : WellFormed pro
     QueueSound (s.signal signal) := by
   rw [signal_eq]
   exact {
-  arm host element scope queued := by
-    rcases List.mem_append.mp (allSignals_append s _ ▸ queued) with old | new
-    · exact formed.queue.arm host element scope old
-    · exact arm host element scope (List.mem_singleton.mp new).symm
-  armScope scope queued := by
-    rcases List.mem_append.mp (allSignals_append s _ ▸ queued) with old | new
-    · exact formed.queue.armScope scope old
-    · exact armScope scope (List.mem_singleton.mp new).symm
-  armGateway occurrence gateway scope queued := by
-    rcases List.mem_append.mp (allSignals_append s _ ▸ queued) with old | new
-    · exact formed.queue.armGateway occurrence gateway scope old
-    · exact armGateway occurrence gateway scope (List.mem_singleton.mp new).symm
   ends status failure queued := by
     rcases List.mem_append.mp (allSignals_append s _ ▸ queued) with old | new
     · exact formed.queue.ends status failure old
@@ -659,7 +640,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
   refine ⟨?issued, ?distinct, formed.startedOnce, formed.activations.congr rfl,
     by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations, ?owned, ?rooted,
     formed.failure,
-    ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes,
+    ⟨formed.queue.ends, formed.queue.completes,
       formed.queue.compensates,
       fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩,
       fun id fired queued => (formed.queue.fires id fired queued).imp_left fun sound =>
@@ -1068,7 +1049,7 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
   rooted := ⟨formed.rooted.1, formed.rooted.2.1, fun scope member =>
     Within.congr (s := s) (t := SlotsOnly.onto s t) rfl (formed.rooted.2.2 scope member)⟩
   failure := formed.failure
-  queue := ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes,
+  queue := ⟨formed.queue.ends, formed.queue.completes,
       formed.queue.compensates,
       fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩,
       fun id fired queued => (formed.queue.fires id fired queued).imp_left fun sound =>
@@ -1148,7 +1129,7 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
     ⟨formed.rooted.1, formed.rooted.2.1, fun x member => Within.congr (s := s)
       (by rfl) (formed.rooted.2.2 x member)⟩,
     formed.failure,
-    ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes,
+    ⟨formed.queue.ends, formed.queue.completes,
       formed.queue.compensates,
       fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩,
       fun id fired queued => (formed.queue.fires id fired queued).imp_left fun sound =>

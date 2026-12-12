@@ -963,13 +963,6 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
     (fun _ queued => queued.shrink narrows.signals.subset narrows.tokens.subset)
     (fun _ member => narrows.signals.subset member) (fun _ member => .inl (narrows.scopes ▸ member))
   have queue : QueueSound after := {
-    arm := fun host element scope queued => by
-      obtain ⟨host', scope', begun⟩ := formed.queue.arm host element scope (narrows.signals.subset queued)
-      exact ⟨issued _ host', grows.issued scope', narrows.occurrences ▸ begun⟩
-    armScope := fun scope queued => grows.issued (formed.queue.armScope scope (narrows.signals.subset queued))
-    armGateway := fun occurrence gateway scope queued => by
-      obtain ⟨occurrence', scope', begun⟩ := formed.queue.armGateway occurrence gateway scope (narrows.signals.subset queued)
-      exact ⟨issued _ occurrence', grows.issued scope', narrows.occurrences ▸ begun⟩
     ends := fun status failure queued => formed.queue.ends status failure (narrows.signals.subset queued)
     completes := fun id leave writes rule queued =>
       let ⟨named, unstaged⟩ := formed.queue.completes id leave writes rule (narrows.signals.subset queued)

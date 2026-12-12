@@ -82,10 +82,6 @@ structure PlacedLane (program : Program) (s : State) : Prop extends PlacedCore p
   begins : ∀ request, Queued s request → request.scope ∈ scopeIds s → BeginPlaced program s request
   occurs : ∀ element scope leave, OccurAt s element scope leave → (scope ∈ scopeIds s → PlacedIn program s element scope) ∧
     ∀ selected, leave = .flows selected → ∀ flow ∈ selected, Laws.Flow.Lists program element flow
-  arms : ∀ host element scope, Signal.arm host element scope ∈ (Laws.State.allSignals s) → scope ∈ scopeIds s →
-    PlacedIn program s element scope
-  gateways : ∀ occurrence gateway scope, Signal.armGateway occurrence gateway scope ∈ (Laws.State.allSignals s) → scope ∈ scopeIds s →
-    PlacedIn program s gateway scope
   /-- A queued completion's named flows end where an occurrence of its number lies. -/
   completes : ∀ id selected writes rule, Signal.complete id (.flows selected) writes rule ∈ (Laws.State.allSignals s) →
     ∀ occurrence ∈ s.occurrences, occurrence.id = id → ∀ flow ∈ selected, ∀ target, program.target? flow = some target →
@@ -129,7 +125,7 @@ theorem PlacedLane.frame {program : Program} {s t : State} (moved : Proofs.Frame
   have signal : ∀ signal ∈ (Laws.State.allSignals t), Laws.Step.placing signal = true → signal ∈ (Laws.State.allSignals s) := moved.placings
   have resumed : ∀ resume, resume ∈ Laws.Step.resumesOf (Laws.State.allSignals t) → resume ∈ Laws.Step.resumesOf (Laws.State.allSignals s) :=
     fun _ inside => moved.resumes ▸ inside
-  refine ⟨⟨⟨?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨⟨⟨?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     fun waiting member occurrence inside named =>
       held.waits waiting (moved.parked waiting member) occurrence (moved.occurrences ▸ inside) named,
     fun root member => by simpa [scopeIds, moved.scopes] using held.rootsStanding root (moved.instances ▸ member)⟩
@@ -168,10 +164,6 @@ theorem PlacedLane.frame {program : Program} {s t : State} (moved : Proofs.Frame
       · exact .inr (.inr ⟨run, moved.compensation ▸ member, resumes⟩)
     obtain ⟨placed, listed⟩ := held.occurs element scope leave old
     exact ⟨fun stands => place (placed (present stands)), listed⟩
-  · intro host element scope queued stands
-    exact place (held.arms host element scope (signal _ queued rfl) (present stands))
-  · intro occurrence gateway scope queued stands
-    exact place (held.gateways occurrence gateway scope (signal _ queued rfl) (present stands))
   · intro id selected writes rule queued occurrence member named flow inside target ends
     have nonempty : selected ≠ [] := fun empty => by rw [empty] at inside; cases inside
     exact place (held.completes id selected writes rule (signal _ queued (Laws.Step.placing_named nonempty)) occurrence
@@ -452,20 +444,6 @@ theorem unlisted_occur_rejected (flow : FlowId) :
         batchSignals := [.occur ⟨"A"⟩ State.root (.flows [flow]) [] .outward] } := fun lane =>
   empty_lists program _ flow
     ((lane.occurs _ _ _ (.inl ⟨_, _, List.mem_singleton_self _⟩)).2 _ rfl flow (List.mem_singleton_self _))
-
-/-- A queued arming of the root process inside a called instance breaks `PlacedLane.arms`. -/
-theorem misplaced_arm_rejected :
-    ¬ PlacedLane { program with elements := [] } { placedState definition with batchSignals := [.arm (aIn calledKey) ⟨"A"⟩ calledKey] } :=
-  fun lane => placed_misplaced (definition := definition)
-    (lane.arms _ _ _ (List.mem_singleton_self _) (placed_present definition)) (placed_calledRoot (definition := definition) rfl)
-    (by simp [placedState])
-
-/-- A queued gateway arming of the root process inside a called instance breaks `PlacedLane.gateways`. -/
-theorem misplaced_gateway_rejected :
-    ¬ PlacedLane { program with elements := [] } { placedState definition with batchSignals := [.armGateway ⟨calledKey, ⟨"G"⟩, 0⟩ ⟨"G"⟩ calledKey] } :=
-  fun lane => placed_misplaced (definition := definition)
-    (lane.gateways _ _ _ (List.mem_singleton_self _) (placed_present definition)) (placed_calledRoot (definition := definition) rfl)
-    (by simp [placedState])
 
 /-- A queued completion of an occurrence in the called root by a flow ending at an element of the root process breaks
 `PlacedLane.completes`. -/

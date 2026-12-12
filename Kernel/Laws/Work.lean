@@ -246,8 +246,6 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
   /-- The job a begun occurrence's crossed `asyncBefore` numbers on its element's job counter (`State.crossJob`). -/
   crossJob : ∀ state (occurrence : Occurrence), inv state → occurrence ∈ state.occurrences →
     inv (state.crossJob program occurrence)
-  arm : ∀ state occurrence element, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
-    element = occurrence.element → inv (state.signal (.arm occurrence.id element occurrence.scope))
   /-- A begun Call's called root, entered below its scope occurrence under the instance's program, for a Call of an
   Activity the program declares, numbered under its element's counter, that owns no called root yet, as `Step.begin`
   has just begun it. -/
@@ -258,8 +256,6 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
       (state.enterCalled program call variables definition businessKey).1.occurrences = state.occurrences ∧
       ∃ entry ∈ (state.enterCalled program call variables definition businessKey).1.scopes,
         entry.id = (state.enterCalled program call variables definition businessKey).2
-  armScope : ∀ state scope, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
-    inv (state.signal (.armScope scope))
   /-- A begin that names no reservation, of a top-level element of the process the called root it begins in runs. -/
   begin : ∀ state element scope, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
     Laws.Flow.CalledAnchor program state element scope →
@@ -488,13 +484,12 @@ theorem findSome?_start {children : List Element} {start : Header}
 /-- A Call's invocation keeps `inv`: it holds the occurrence as it arrived, or enters the called root, arms its
 boundaries or not, then queues the root's Event Sub-Process arming and its none start's begin. -/
 theorem invoke_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.program inv) {header : Header}
-    {payload : ActivityPayload} {work : CallWork} {occurrence : Occurrence} {arrived state after : State}
+    {work : CallWork} {occurrence : Occurrence} {arrived state after : State}
     (arrivedHolds : inv arrived) (arrivedMember : occurrence ∈ arrived.occurrences) (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (role : occurrence.role = .element)
     (isActivity : ((ctx.program.element? occurrence.element).bind (·.activity?)).isSome)
     (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
-    (named : header.id = occurrence.element)
-    (ran : Feature.Work.Call.invoke ctx header payload work occurrence arrived state = .ok after) : inv after := by
+    (ran : Feature.Work.Call.invoke ctx header work occurrence arrived state = .ok after) : inv after := by
   unfold Feature.Work.Call.invoke at ran
   simp only [bind, Except.bind] at ran
   repeat' split at ran
@@ -530,7 +525,6 @@ theorem behaveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHo
     (begun : occurrence.begun = true)
     (unstarted : (ctx.program.element? occurrence.element).bind (·.start?) = none) (role : occurrence.role = .element)
     (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
-    (named : header.id = occurrence.element)
     (activity : (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload))
     (ran : Feature.Work.behaveActivity hooks ctx header payload occurrence inputs arrived state = .ok after) :
     inv after := by
@@ -545,7 +539,7 @@ theorem behaveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHo
     | (cases ran; exact (ops.openMessage _ _ _ holds member begun unstarted role isActivity).1)
     | (cases ran; exact crossedEffect_keeps ops holds member begun unstarted role isActivity _)
     | exact evaluateDecision_keeps ops holds member begun ran
-    | exact invoke_keeps ops arrivedHolds arrivedMember holds member begun role (by rw [activity]; rfl) unowned named ran
+    | exact invoke_keeps ops arrivedHolds arrivedMember holds member begun role (by rw [activity]; rfl) unowned ran
 
 /-! ## A Receive Task's delivery
 

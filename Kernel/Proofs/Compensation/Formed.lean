@@ -389,8 +389,6 @@ theorem formed_frameAlongside (precedes : Compensable → Compensable → Prop) 
     exact kept.same rfl rfl rfl rfl (.refl _)
   complete _ _ _ _ _ _ kept := kept.signal _
   park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.same rfl rfl rfl rfl (.refl _)
-  arm _ _ _ _ _ _ kept := kept.signal _
-  armGateway _ _ _ _ _ _ _ kept := kept.signal _
   raise _ _ _ _ cancel _ kept := kept.signal _ (by rw [Laws.Step.triggersOf_raise, cancel]; rfl)
   signalBegin _ _ _ _ _ kept := kept.signal _
   enterScope s element parent locals owner well stands _ kept := by

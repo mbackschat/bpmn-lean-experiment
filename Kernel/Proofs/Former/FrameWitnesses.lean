@@ -241,7 +241,7 @@ theorem rootOnly_lane {s : State} (scopes : s.scopes = [{ id := State.root, elem
       rcases getElem?_insert_cases found with ⟨rfl, rfl⟩ | old
       · simp [Laws.State.root_eq]
       · simp at old, ?_, by simp [occurrences], by simp [parked],
-    by simp [compensation]⟩, by simp [tokens], ?_, ?_, ?_, ?_, ?_, ?_, by simp [compensation, Laws.State.Keyed.mem_values_iff], by simp [compensation],
+    by simp [compensation]⟩, by simp [tokens], ?_, ?_, ?_, ?_, by simp [compensation, Laws.State.Keyed.mem_values_iff], by simp [compensation],
     ?_, ?_, fun run member stands => absurd (only _ stands) (runs run member).1, ?_, ?_, by simp [parked],
     fun root member => by
       rw [instances] at member
@@ -269,14 +269,6 @@ theorem rootOnly_lane {s : State} (scopes : s.scopes = [{ id := State.root, elem
       change [_] = [] at resumes
       cases resumes
     · simp [compensation] at member
-  · intro host element scope queued; obtain ⟨_, _, same, _⟩ := signals _ queued
-    have reserves := (occur_apart same).2
-    change [] = _ at reserves
-    cases reserves
-  · intro occurrence gateway scope queued; obtain ⟨_, _, same, _⟩ := signals _ queued
-    have reserves := (occur_apart same).2
-    change [] = _ at reserves
-    cases reserves
   · intro _ _ _ _ _ occurrence member; simp [occurrences] at member
   · intro id leave queued
     obtain ⟨_, compensates⟩ := Laws.Step.mem_resumesOf.mp queued

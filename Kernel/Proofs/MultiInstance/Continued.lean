@@ -191,8 +191,6 @@ theorem continued_stores (program : Program) : StoresAlongside program Continued
   emit _ _ flows _ _ _ kept := kept.emit flows _
   complete _ _ _ _ _ _ kept := kept.signal _
   park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.same (fun _ issued => issued) rfl rfl rfl
-  arm _ _ _ _ _ _ kept := kept.signal _
-  armGateway _ _ _ _ _ _ _ kept := kept.signal _
   raise _ _ _ _ _ _ kept := kept.signal _
   signalBegin s request _ fits _ kept := kept.signalBegin request fun body on => by
     rcases fits with ⟨other, _⟩ | ⟨_, held, present, rest⟩
@@ -251,12 +249,6 @@ theorem grown_alongside (s0 : State) (program : Program) : Alongside program (Oc
     rw [Laws.State.signal_eq]
     exact kept
   park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept
-  arm s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
-  armGateway s _ _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
   raise s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept

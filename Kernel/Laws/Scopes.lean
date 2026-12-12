@@ -167,11 +167,6 @@ structure ScopesOps (program : Program) (inv : State → Prop) : Prop where
         Laws.State.Beginnable (state.enterScope element occurrence.scope locals (some occurrence.id)).1
           (state.enterScope element occurrence.scope locals (some occurrence.id)).2 id ∧
         Laws.State.Unclaimed (state.enterScope element occurrence.scope locals (some occurrence.id)).1 id
-  /-- The arming of a begun occurrence's boundaries. -/
-  arm : ∀ state occurrence element, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
-    element = occurrence.element → inv (state.signal (.arm occurrence.id element occurrence.scope))
-  /-- The arming of the Event Sub-Process starts of a scope occurrence that stands. -/
-  armScope : ∀ state scope, inv state → scope ∈ Laws.State.scopeIds state → inv (state.signal (.armScope scope))
   /-- A begin that continues by its flows, in a scope occurrence that stands and some occurrence owns if it names a
   reservation, naming distinct reservations beginnable there that nothing claims, and no Event Sub-Process start's,
   from where `Laws.Flow.BeginAnchored` says. -/
@@ -181,18 +176,6 @@ structure ScopesOps (program : Program) (inv : State → Prop) : Prop where
     (Laws.State.names request).Nodup →
     (∀ id ∈ Laws.State.names request, Laws.State.Beginnable state request.scope id ∧ Laws.State.Unclaimed state id) →
     Laws.Flow.BeginAnchored inv program state request → inv (state.signal (.begin request))
-  /-- An arming keeps the scope occurrences and leaves reservations claimable. -/
-  armed : ∀ state host element hostScope scope (inner : Option OccurrenceId),
-    (∀ id ∈ inner.toList, Laws.State.Beginnable state scope id ∧ Laws.State.Unclaimed state id) →
-    (state.signal (.arm host element hostScope)).scopes = state.scopes ∧ ∀ id ∈ inner.toList,
-      Laws.State.Beginnable (state.signal (.arm host element hostScope)) scope id ∧
-      Laws.State.Unclaimed (state.signal (.arm host element hostScope)) id
-  /-- An arming of Event Sub-Process starts keeps the scope occurrences and leaves reservations claimable. -/
-  scopeArmed : ∀ state armed scope (inner : Option OccurrenceId),
-    (∀ id ∈ inner.toList, Laws.State.Beginnable state scope id ∧ Laws.State.Unclaimed state id) →
-    (state.signal (.armScope armed)).scopes = state.scopes ∧ ∀ id ∈ inner.toList,
-      Laws.State.Beginnable (state.signal (.armScope armed)) scope id ∧
-      Laws.State.Unclaimed (state.signal (.armScope armed)) id
   /-- A queued signal keeps the scope occurrences. -/
   signalScopes : ∀ (state : State) signal, (state.signal signal).scopes = state.scopes
 

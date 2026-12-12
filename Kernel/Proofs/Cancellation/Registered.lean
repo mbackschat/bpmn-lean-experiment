@@ -95,13 +95,10 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
       split
       · exact side.activate holds.2 holds.1.issuer _ _ _
       · exact holds.2⟩
-  arm s occurrence element holds member begun named := ⟨ops.arm s occurrence element holds.1 member begun named,
-    side.arm s _ _ _ holds.1 ⟨occurrence, member, rfl, named.symm, rfl⟩ holds.2⟩
   enterCalled s call variables definition businessKey holds member begun role activity unowned :=
     have entered := ops.enterCalled s call variables definition businessKey holds.1 member begun role activity unowned
     ⟨⟨entered.1, occurs.enterCalled s call variables definition businessKey holds.1 member begun role activity unowned holds.2⟩,
       entered.2⟩
-  armScope s scope holds stands := ⟨ops.armScope s scope holds.1 stands, side.signal holds.2 _⟩
   begin s element scope holds stands called :=
     ⟨ops.begin s element scope holds.1 stands called, side.signalBegin _ _ holds.1 (.fresh rfl rfl)
       ⟨⟨element, .inl rfl, .inl (.inr (.inr (.inr (.inl called))))⟩, fun _ _ none => (by cases none),
@@ -229,9 +226,6 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
   enter s element parent locals owner holds stands owned anchored :=
     have entered := ops.enter s element parent locals owner holds.1 stands owned (anchored.mono fun _ => And.left)
     ⟨⟨entered.1, side.enterScope s element parent locals owner holds.1 stands anchored holds.2⟩, entered.2⟩
-  arm s occurrence element holds member begun named :=
-    have armed := ops.arm s occurrence element holds.1 member begun named
-    ⟨⟨armed.1, side.arm s _ _ _ holds.1 ⟨occurrence, member, rfl, named.symm, rfl⟩ holds.2⟩, armed.2⟩
   bind s scope locals holds stands :=
     have bound := ops.bind s scope locals holds.1 stands
     ⟨⟨bound.1, by rw [Laws.State.bindLocals_eq]; exact side.frame s _ .same holds.2⟩, bound.2⟩
@@ -283,14 +277,9 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
     ⟨⟨entered.1, side.enterScope s _ _ _ _ holds.1 (holds.1.owned.occurrenceScopes _ member)
       (named ▸ Laws.Flow.Anchored.occurrence member) holds.2⟩,
       entered.2⟩
-  arm s occurrence element holds member begun named := ⟨ops.arm s occurrence element holds.1 member begun named,
-    side.arm s _ _ _ holds.1 ⟨occurrence, member, rfl, named.symm, rfl⟩ holds.2⟩
-  armScope s scope holds stands := ⟨ops.armScope s scope holds.1 stands, side.signal holds.2 _⟩
   begin s request holds stands inner flows owned nodup admitted anchored :=
     ⟨ops.begin s request holds.1 stands inner flows owned nodup admitted (anchored.mono fun _ => And.left),
       side.signalBegin _ _ holds.1 (.flows flows owned) anchored holds.2⟩
-  armed := ops.armed
-  scopeArmed := ops.scopeArmed
   signalScopes := ops.signalScopes
 
 /-- A clearing keeps no scope occurrence and no instance entry it did not have. -/
@@ -828,12 +817,6 @@ theorem endsKept_alongside (b : State) (x : Option (OccurrenceId × OccurrenceKe
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
-  arm s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
-  armGateway s _ _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   raise s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)

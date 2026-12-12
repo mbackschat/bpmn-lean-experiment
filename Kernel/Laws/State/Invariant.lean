@@ -361,7 +361,7 @@ def ReservationsUnstarted (s : State) : Prop :=
 a present scope occurrence; each open item waits for a present occurrence of its own element in its own scope
 occurrence, which makes the item's public identity that occurrence's (`State.openItem` and `State.openSubscription`
 give the item its occurrence's scope); a subscription hangs on a present begun occurrence and lies in its scope
-occurrence, as every arming opens it in its host's scope; a scope occurrence's owning occurrence is present and begun,
+occurrence, as every begin opens it in its host's scope; a scope occurrence's owning occurrence is present and begun,
 since only a begun occurrence enters a scope; every occurrence and parked arrival is keyed in a present scope occurrence. -/
 structure Owned (s : State) : Prop where
   occurrenceScopes : ∀ occurrence ∈ s.occurrences, occurrence.scope ∈ scopeIds s
@@ -457,11 +457,7 @@ theorem CancelCounted.keep {s t : State} {raised : Raised} {origin : Origin} (co
     obtain ⟨was, same⟩ := kept _ issued stands
     unfold throwerKey; rw [same]; exact counts _ (standing was)⟩
 
-/-- Every arming queued names an occurrence and a scope occurrence that were issued, so one that `Step.stale` lets run
-finds them standing, and its host, while it stands, is begun, runs in the named scope occurrence and is of the named
-element, as every arming is queued for its host's own element in its host's scope (`Scopes.enter`, `Work`,
-`Call.invoke`, `MultiInstance`, `Flow`'s Event-Based Gateway);
-every queued instance end records a failure exactly when it fails (`FailureRecorded`). The other queued work checks
+/-- Every queued instance end records a failure exactly when it fails (`FailureRecorded`). The other queued work checks
 what it names itself (`Step.requireScope`, `Step.gone`) or does nothing to what is gone; a queued completion names an
 issued identity, so a reservation made later is never one it completes (`Typed`), and a queued compensation resumes
 where an issued scope occurrence holds it under a counted trigger (`CompensationQueued`), and a queued Cancel raise
@@ -469,13 +465,6 @@ names a counted thrower (`CancelCounted`), what the run a catch starts keeps (`R
 names a key no opener reissues, open only for an item that waits for it (`FireSound`). Queued work naming a scope
 occurrence an interruption removed (`Kernel/Step/Stale.lean`) keeps this clause: what it names was issued. -/
 structure QueueSound (s : State) : Prop where
-  arm : ∀ host element scope, Signal.arm host element scope ∈ allSignals s → OccurrenceIssued s host ∧ ScopeIssued s scope ∧
-    ∀ occurrence ∈ s.occurrences, occurrence.id = host →
-      occurrence.begun = true ∧ occurrence.scope = scope ∧ occurrence.element = element
-  armScope : ∀ scope, Signal.armScope scope ∈ allSignals s → ScopeIssued s scope
-  armGateway : ∀ occurrence gateway scope, Signal.armGateway occurrence gateway scope ∈ allSignals s →
-    OccurrenceIssued s occurrence ∧ ScopeIssued s scope ∧
-      ∀ found ∈ s.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope ∧ found.element = gateway
   ends : ∀ status failure, Signal.endInstance status failure ∈ allSignals s → (failure.isSome = true ↔ status = .failed)
   /-- A queued completion names an issued occurrence, never a staged instance's reservation (R-01, A6), which only its
   job's run begins: each producer names a begun occurrence or the anchor of an item it fires, never an instance job's. -/

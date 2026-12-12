@@ -65,11 +65,11 @@ match it, and every other module reads it through `host?`, `passive` and `role`.
 inductive ItemSite where
   /-- What a begun occurrence waits on (`State.openItem`). -/
   | wait
-  /-- A boundary's subscription on its host occurrence (`Feature.Subscriptions.arm`). -/
+  /-- A boundary's subscription on its host occurrence (`Feature.Subscriptions.armHost`). -/
   | boundary (host : OccurrenceId)
-  /-- An Event-Based Gateway arm's subscription on the gateway's occurrence (`Feature.Subscriptions.armGateway`). -/
+  /-- An Event-Based Gateway arm's subscription on the gateway's occurrence (`Feature.Subscriptions.gatewayArms`). -/
   | arm (gateway : OccurrenceId)
-  /-- An Event Sub-Process start's subscription in the scope occurrence it may interrupt (`Feature.Subscriptions.armScope`):
+  /-- An Event Sub-Process start's subscription in the scope occurrence it may interrupt (`Feature.Subscriptions.armOpened`):
   it keeps no scope occurrence alive and is removed when its scope completes. -/
   | start
   /-- An asynchronous continuation's job, on its element's job counter (`Feature.Flow.openJob`). -/

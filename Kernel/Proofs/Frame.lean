@@ -43,12 +43,8 @@ theorem bodyPhases_alongside {rel : Program → State → Prop} (phases : Laws.S
   takeHeld _ _ id holds := ⟨phases.takeHeld _ _ id holds.1, (side _).toFrameAlongside.takeHeld holds.2 id⟩
   recordActivation _ _ occurrence holds :=
     ⟨phases.recordActivation _ _ occurrence holds.1, (side _).toFrameAlongside.recordActivation holds.2 occurrence⟩
-  armIssued _ _ host element scope holds := phases.armIssued _ _ host element scope holds.1
   fireUntimed _ _ key fired holds := phases.fireUntimed _ _ key fired holds.1
-  armScopeIssued _ _ scope holds := phases.armScopeIssued _ _ scope holds.1
   ownsListed _ _ id holds := phases.ownsListed _ _ id holds.1
-  armGatewayIssued _ _ occurrence gateway scope holds :=
-    phases.armGatewayIssued _ _ occurrence gateway scope holds.1
   endRecorded _ _ status failure holds := phases.endRecorded _ _ status failure holds.1
   admittedSignal _ _ unit request holds := phases.admittedSignal _ _ unit request holds.1
   admittedToken _ _ request popped holds := phases.admittedToken _ _ request popped holds.1
@@ -129,8 +125,6 @@ theorem countersFrom_frame : FrameAlongside program (Laws.State.CountersFrom sta
   emit _ _ _ _ _ _ held := by rw [Laws.State.emit_eq]; exact held.same rfl rfl rfl
   complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
   park _ _ _ _ held := by rw [Laws.State.park_eq]; exact held.same rfl rfl rfl
-  arm _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
-  armGateway _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
   raise _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
   signalBegin _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
   enterScope _ _ _ _ _ _ _ _ held := by rw [Laws.State.enterScope_eq]; exact held.same rfl rfl rfl
@@ -239,8 +233,6 @@ theorem issuerOf_frame : FrameAlongside program (IssuerOf b) where
   emit _ _ _ _ _ _ held := by rw [Laws.State.emit_eq]; exact held
   complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   park _ _ _ _ held := by rw [Laws.State.park_eq]; exact held
-  arm _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
-  armGateway _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   raise _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   signalBegin _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   enterScope _ _ _ _ _ _ _ _ held := by rw [Laws.State.enterScope_eq]; exact held
@@ -327,8 +319,6 @@ theorem queuedFrom_frame : FrameAlongside program (QueuedFrom b) where
   emit _ _ _ _ _ _ held := by rw [Laws.State.emit_eq]; exact held
   complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   park _ _ _ _ held := by rw [Laws.State.park_eq]; exact held
-  arm _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
-  armGateway _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   raise _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   signalBegin _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   enterScope _ _ _ _ _ _ _ _ held := by rw [Laws.State.enterScope_eq]; exact held
@@ -476,8 +466,6 @@ theorem idleReported_frame : FrameAlongside program (IdleReported b) where
   park _ _ _ _ held := by
     rw [Laws.State.park_eq]
     exact held.kept rfl rfl (.unmark rfl rfl fun _ inside => inside)
-  arm _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
-  armGateway _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   raise _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   signalBegin _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   enterScope s element parent locals owner _ _ _ held := by
@@ -733,8 +721,6 @@ theorem reported_frame : FrameAlongside program (Reported b) where
   complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
   park s waiting _ _ held := held.kept (by rw [Laws.State.park_eq]) (park_parkedStep s waiting)
     (by rw [Laws.State.park_eq]; exact .shift _ _ rfl rfl rfl)
-  arm _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
-  armGateway _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
   raise _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
   signalBegin _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
   enterScope s element parent locals owner _ _ _ held := by

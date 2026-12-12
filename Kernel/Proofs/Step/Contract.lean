@@ -81,17 +81,6 @@ theorem disarm_frame {state : State} (ready : Laws.State.RangeKeyed state) (inde
     fun item member => by simpa using (Laws.State.mem_itemList_filter_val.mp (member)).2⟩
   exact Laws.State.mem_occurrenceList_filter_val.mpr ⟨member, by simp [begun]⟩
 
-/-- The host facts an arming's premises give, as Subscriptions states them. -/
-theorem hosted_of {state : State} {host : OccurrenceId} {scope : ScopeOccurrenceId} {element : ElementId}
-    (stands : Laws.Step.OccurrenceStands state host) (placed : Laws.Step.ScopeStands state scope)
-    (hosted : ∀ occurrence ∈ state.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope ∧
-      occurrence.element = element) :
-    Laws.Subscriptions.Hosted scope (some host) state := by
-  obtain ⟨occurrence, member, named⟩ := stands
-  refine ⟨placed, fun id same => ?_⟩
-  cases same
-  exact ⟨occurrence, member, named, (hosted occurrence member named).1, (hosted occurrence member named).2.1⟩
-
 /-- A completion's retained record keeps the completion pipeline's frame. -/
 theorem retained_frame {state after : State} (scopes : after.scopes = state.scopes)
     (occurrences : after.occurrences = state.occurrences) (items : after.openItems = state.openItems)
@@ -598,7 +587,7 @@ theorem raise_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagat
         ((show Laws.State.ScopeGrows queue state by rw [shape]; exact .of_same rfl rfl (.of_eq rfl)).trans steady.grows)
         (fun _ member => by rw [steady.scopes, scopes] at member; exact member)
         (fun _ _ found => by rw [instances, entries] at found; exact found) linked
-        (.inr (.inr (.inr ⟨raised, origin, Laws.State.mem_allSignals_of heads, rfl, rfl⟩)))) listed).1
+        (.inr ⟨raised, origin, Laws.State.mem_allSignals_of heads, rfl, rfl⟩)) listed).1
   · exact Laws.Propagation.searchScopes_keeps ops search popped _ _ _ _ _ holds settled thrown (.refl _) (.inl rfl)
       searched
 
@@ -655,11 +644,11 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     rw [Laws.Registry.hooks_enterActivity] at ran
     obtain ⟨kept, proceeds⟩ := Laws.Work.enterActivity_keeps (ops.work _) holds member begun named ran
     exact ⟨kept, fun some_ => ⟨(proceeds some_).1, (ops.work _).housed _ _ kept (proceeds some_).1, (proceeds some_).2⟩⟩
-  behaveActivity _ _ _ _ _ _ _ _ arrivedHolds arrivedMember holds member begun unstarted role unowned named activity
+  behaveActivity _ _ _ _ _ _ _ _ arrivedHolds arrivedMember holds member begun unstarted role unowned _ activity
       ran := by
     rw [Laws.Registry.hooks_behaveActivity] at ran
     exact Laws.Work.behaveActivity_keeps (ops.work _) arrivedHolds arrivedMember holds member begun unstarted role unowned
-      named activity ran
+      activity ran
   enterBody _ _ _ _ occurrence _ _ _ holds member begun body named looped newest unrun ran := by
     rw [Laws.Registry.hooks_enterBody] at ran
     have kept := multiInstance.enter _ _ _ _ _ _ _ _ holds member begun body named looped newest unrun ran
@@ -729,15 +718,6 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   trigger _ _ _ _ _ holds member first ran := by
     rw [Laws.Registry.hooks_trigger] at ran
     exact Laws.Subscriptions.trigger_keeps (ops.subscriptions _) holds member first ran
-  arm _ _ _ _ _ _ holds stands placed hosted popped ran := by
-    rw [Laws.Registry.hooks_arm] at ran
-    exact Laws.Subscriptions.arm_keeps (ops.subscriptions _) (ops.issuer _) (ops.opens _) holds (hosted_of stands placed hosted) popped ran
-  armScope _ _ _ _ holds placed ran := by
-    rw [Laws.Registry.hooks_armScope] at ran
-    exact Laws.Subscriptions.armScope_keeps (ops.subscriptions _) (ops.issuer _) (ops.opens _) holds placed ran
-  armGateway _ _ _ _ _ _ holds stands placed hosted popped ran := by
-    rw [Laws.Registry.hooks_armGateway] at ran
-    exact Laws.Subscriptions.armGateway_keeps (ops.subscriptions _) (ops.issuer _) (ops.opens _) holds (hosted_of stands placed hosted) popped ran
   raise ctx _ _ _ _ holds raisable settled popped ran := by
     rw [Laws.Registry.hooks_raise] at ran
     exact raise_keeps (ops.propagation _) (registeredSearch ops compensation facts ctx (by simp only)

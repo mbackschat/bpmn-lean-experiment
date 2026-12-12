@@ -228,20 +228,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       · exact (formed.rooted.2.2 found old).grow grows
       · exact .parent _ parent _ ((memAfter _).mpr (.inr rfl)) entryParent
           (parentWithin.grow grows)⟩
-  have queue : QueueSound after := ⟨fun host element scope member => by
-      rw [hSignals] at member
-      obtain ⟨hostBelow, scopeBelow, placed⟩ := formed.queue.arm host element scope member
-      rw [hOcc]
-      exact ⟨occurrenceGrows _ hostBelow, enters.scopeGrows.issued scopeBelow, placed⟩,
-    fun scope member => by
-      rw [hSignals] at member
-      exact enters.scopeGrows.issued (formed.queue.armScope scope member),
-    fun occurrence gateway scope member => by
-      rw [hSignals] at member
-      obtain ⟨hostBelow, scopeBelow, placed⟩ := formed.queue.armGateway occurrence gateway scope member
-      rw [hOcc]
-      exact ⟨occurrenceGrows _ hostBelow, enters.scopeGrows.issued scopeBelow, placed⟩,
-    fun status failure member => by
+  have queue : QueueSound after := ⟨fun status failure member => by
       rw [hSignals] at member
       exact formed.queue.ends status failure member,
     fun id leave writes rule member => by
@@ -756,7 +743,7 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   rooted := ⟨formed.rooted.1, formed.rooted.2.1, fun scope member =>
     Within.congr (s := s) (by rfl) (formed.rooted.2.2 scope member)⟩
   failure := formed.failure
-  queue := ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes, formed.queue.compensates,
+  queue := ⟨formed.queue.ends, formed.queue.completes, formed.queue.compensates,
     fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩,
     fun id fired queued => (formed.queue.fires id fired queued).imp_left fun sound =>
       sound.keep (fun _ _ held => held) fun _ member _ => .inl (items_same member rfl)⟩

@@ -561,18 +561,18 @@ theorem initial_unqueued {payload : StartInput} {variables : List (String × Val
         (.ofRoot .seed)) = .ok initial) :
     initial.queuedTokens = ∅ ∧ initial.transitions = ∅ ∧ Laws.State.IdleTracked initial := by
   rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;>
-    refine ⟨by simp only [State.initial_eq, State.signal_eq, List.nil_append, State.queueBatch_grouped_eq,
-        List.zipIdx_nil, List.foldl_nil, Option.getD_none, List.zipIdx_cons, Nat.zero_add, List.foldl_cons,
+    refine ⟨by simp only [State.initial_eq, State.queueBatch_grouped_eq,
+        List.zipIdx_nil, List.foldl_nil, Option.getD_none,
         List.isEmpty_nil, ↓reduceIte, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg, Option.map_none,
         List.filterMap_nil, State.busyUnmark_nil, State.idleReport_nil, Option.toList_none, List.flatMap_nil,
         State.reachUnmark_nil, List.map_nil],
-      by simp only [State.initial_eq, State.signal_eq, List.nil_append, State.queueBatch_grouped_eq, List.zipIdx_nil,
-          List.foldl_nil, Option.getD_none, List.zipIdx_cons, Nat.zero_add, List.foldl_cons, List.isEmpty_nil,
+      by simp only [State.initial_eq, State.queueBatch_grouped_eq, List.zipIdx_nil,
+          List.foldl_nil, Option.getD_none, List.isEmpty_nil,
           ↓reduceIte, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg, Option.map_none,
           List.filterMap_nil, State.busyUnmark_nil, State.idleReport_nil, Option.toList_none, List.flatMap_nil,
           State.reachUnmark_nil, List.map_nil],
       fun entry member root _ => ?_⟩ <;>
-    simp only [Laws.State.queueBatch_grouped_eq, Laws.State.signal_eq, Laws.State.initial_eq, Laws.State.scopes_eq,
+    simp only [Laws.State.queueBatch_grouped_eq, Laws.State.initial_eq, Laws.State.scopes_eq,
       Laws.State.mem_scopeList_single] at member <;>
     exact absurd (by rw [member]) root
 

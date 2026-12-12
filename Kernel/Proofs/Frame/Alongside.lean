@@ -334,15 +334,6 @@ structure FrameAlongside (program : Program) (rel : State → Prop) (srel : Stat
   park : ∀ s waiting, WellFormed program s → (∃ occurrence ∈ s.occurrences,
     occurrence.id = waiting.occurrence ∧ occurrence.begun = true ∧ occurrence.scope = waiting.occurrence.scope ∧
       occurrence.incoming = some waiting.flow) → rel s → rel (s.park waiting)
-  /-- The arming of an occurrence's boundaries, of its element in its scope occurrence. -/
-  arm : ∀ s host element scope, WellFormed program s → (∃ occurrence ∈ s.occurrences,
-    occurrence.id = host ∧ occurrence.element = element ∧ occurrence.scope = scope) → rel s →
-    rel (s.signal (.arm host element scope))
-  /-- The arming of the arms of the Event-Based Gateway an occurrence arrived at (`Laws.Flow.GatewayOf`), in its scope
-  occurrence. -/
-  armGateway : ∀ s occurrence header payload, WellFormed program s → occurrence ∈ s.occurrences →
-    Laws.Flow.GatewayOf program s occurrence header payload → rel s →
-    rel (s.signal (.armGateway occurrence.id header.id occurrence.scope))
   /-- A raise other than a Cancel at the element and scope occurrence of an occurrence there, as an effect's business
   Error is raised from the occurrence its item waits for (`Laws.Work.WorkOps.raise`). -/
   raise : ∀ s raised origin, WellFormed program s → raised.isCancel = false →

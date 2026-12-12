@@ -386,15 +386,9 @@ theorem numbering_frameAlongside {below : Issue → Issue → Prop} (program : P
   park s waiting formed waits kept := ⟨(runsFramed_frameAlongside program).park s waiting formed waits kept.1,
     fun apart => by
       rw [Laws.State.park_eq]; exact (kept.2 apart).unmoved rfl rfl rfl rfl rfl rfl rfl fun _ pending => .inl pending⟩
-  arm s host element scope formed hosted kept :=
-    ⟨(runsFramed_frameAlongside program).arm s host element scope formed hosted kept.1,
-      fun apart => (kept.2 apart).signalOther Laws.Step.arm_apart⟩
   raise s raised origin formed cancel hosted kept :=
     ⟨(runsFramed_frameAlongside program).raise s raised origin formed cancel hosted kept.1,
       fun apart => (kept.2 apart).signalOther ⟨fun _ => nofun, fun _ _ _ _ _ => nofun, fun _ _ _ _ _ => nofun⟩⟩
-  armGateway s occurrence header payload formed member gateway kept :=
-    ⟨(runsFramed_frameAlongside program).armGateway s occurrence header payload formed member gateway kept.1,
-      fun apart => (kept.2 apart).signalOther Laws.Step.armGateway_apart⟩
   signalBegin s request formed fits anchored kept := ⟨(runsFramed_frameAlongside program).signalBegin s
     request formed fits (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
     fun apart => (kept.2 apart).signalBegin kept.1.owns (fits.elim (fun other => .other other.1 other.2) fun released => by
@@ -777,11 +771,8 @@ theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog)
   recordActivation _ s occurrence holds :=
     have left := (beginsKept_phases T log unit).recordActivation _ s occurrence ⟨holds.1, holds.2.1⟩
     ⟨left.1, left.2, (framedNumbered_frameAlongside _).recordActivation holds.2.2 occurrence⟩
-  armIssued _ _ host element scope holds := Proofs.Step.phases.armIssued _ _ host element scope holds.1
   fireUntimed _ _ key fired holds := Proofs.Step.phases.fireUntimed _ _ key fired holds.1
-  armScopeIssued _ _ scope holds := Proofs.Step.phases.armScopeIssued _ _ scope holds.1
   ownsListed _ _ id holds := Proofs.Step.phases.ownsListed _ _ id holds.1
-  armGatewayIssued _ _ host gateway scope holds := Proofs.Step.phases.armGatewayIssued _ _ host gateway scope holds.1
   endRecorded _ _ status failure holds := Proofs.Step.phases.endRecorded _ _ status failure holds.1
   admittedSignal _ _ request rest holds := Proofs.Step.phases.admittedSignal _ _ request rest holds.1
   admittedToken _ _ request rest holds := Proofs.Step.phases.admittedToken _ _ request rest holds.1

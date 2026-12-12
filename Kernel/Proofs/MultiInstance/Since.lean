@@ -202,12 +202,6 @@ theorem unstarted_alongside (b : State) (program : Program) : Alongside program 
     rw [Laws.State.signal_eq]
     exact kept.move (.same rfl rfl rfl (.refl _) rfl)
   park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.move (.same rfl rfl rfl (.refl _) rfl)
-  arm s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.move (.same rfl rfl rfl (.refl _) rfl)
-  armGateway s _ _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.move (.same rfl rfl rfl (.refl _) rfl)
   raise s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.move (.same rfl rfl rfl (.refl _) rfl)
@@ -255,12 +249,6 @@ theorem snapshots_frameAlongside (b : State) (program : Program) : StoresAlongsi
     rw [Laws.State.signal_eq]
     exact kept.same rfl
   park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.same rfl
-  arm s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.same rfl
-  armGateway s _ _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.same rfl
   raise s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.same rfl
@@ -297,13 +285,8 @@ theorem since_frameAlongside (b : State) (program : Program) :
         two.complete s id leave writes rule (source.mono fun _ held => held.2) kept.2⟩
     park := fun s waiting formed waits kept =>
       ⟨one.park s waiting formed waits kept.1, two.park s waiting formed waits kept.2⟩
-    arm := fun s host element scope formed hosted kept =>
-      ⟨one.arm s host element scope formed hosted kept.1, two.arm s host element scope formed hosted kept.2⟩
     raise := fun s raised origin formed cancel hosted kept =>
       ⟨one.raise s raised origin formed cancel hosted kept.1, two.raise s raised origin formed cancel hosted kept.2⟩
-    armGateway := fun s occurrence header payload formed member gateway kept =>
-      ⟨one.armGateway s occurrence header payload formed member gateway kept.1,
-        two.armGateway s occurrence header payload formed member gateway kept.2⟩
     signalBegin := fun s request formed fits anchored kept =>
       ⟨one.signalBegin s request formed fits (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
         two.signalBegin s request formed fits (anchored.mono fun _ held => ⟨held.1, held.2.2⟩) kept.2⟩

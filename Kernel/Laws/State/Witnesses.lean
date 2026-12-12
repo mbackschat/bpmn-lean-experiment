@@ -99,36 +99,12 @@ theorem misplaced_owner_rejected (kind : OpenKind) :
       (by simp [subProcess, innerTask, outerTask, processRoot, subScope]) (by simp [childScope, subProcess])
     simp [childScope, subScope] at this
 
-/-- An arming of a scope occurrence never issued breaks `QueueSound`, and so `WellFormed`: queued work may name a scope
-occurrence that is gone, never one that was never issued. -/
-theorem unissued_arming (kind : OpenKind) : ¬ WellFormed program { sample kind with batchSignals := [.armScope (.ofSegments [{ element := ⟨"Sub"⟩, ordinal := 9 }])] } := fun formed => by
-  exact sample_unissued (kind := kind) (formed.queue.armScope _ (by simp)) rfl rfl
-
-/-- So does a completion of an identity never issued: a reservation made later would be completed. -/
+/-- A completion of an identity never issued breaks `QueueSound`, and so `WellFormed`: queued work may name an identity
+that is gone, never one that was never issued, or a reservation made later would be completed. -/
 theorem unissued_completion (kind : OpenKind) :
     ¬ WellFormed program { sample kind with batchSignals := [.complete ghostKey .outgoing [] .outward] } := fun formed => by
   have := (formed.queue.completes ghostKey .outgoing [] .outward (by simp)).1.2.2.1 _ rfl (by simp [sample] <;> simp [rootScope])
   simp [occurrenceCount, sample, sampleCounters, Std.ExtTreeMap.getD_insert] at this
-
-/-- An arming of the Sub-Process occurrence `subKey`'s boundaries in its own scope occurrence `Sub#0` breaks `QueueSound`: its host
-runs in the root, and an arming opens its items in its host's scope occurrence. -/
-theorem misplaced_arming_rejected (kind : OpenKind) :
-    ¬ QueueSound { sample kind with batchSignals := [.arm subKey ⟨"Sub"⟩ subScope] } := fun queue => by
-  have := ((queue.arm subKey ⟨"Sub"⟩ subScope (by simp)).2.2 subProcess (by simp [sample]) rfl).2.1
-  simp [subProcess, processRoot, subScope] at this
-
-/-- An arming of the Sub-Process occurrence `subKey` in its own scope occurrence for another element's boundaries breaks
-`QueueSound`: an arming opens the boundaries of its host's element. -/
-theorem foreign_arming_rejected (kind : OpenKind) :
-    ¬ QueueSound { sample kind with batchSignals := [.arm subKey ⟨"Task"⟩ processRoot] } := fun queue => by
-  have := ((queue.arm subKey ⟨"Task"⟩ processRoot (by simp)).2.2 subProcess (by simp [sample]) rfl).2.2
-  simp [subProcess] at this
-
-/-- An Event-Based Gateway arming whose gateway occurrence is the unbegun reservation `timerKey` breaks `QueueSound`. -/
-theorem reserved_gateway_rejected (kind : OpenKind) :
-    ¬ QueueSound { armedState kind with batchSignals := [.armGateway timerKey ⟨"Timer"⟩ processRoot] } := fun queue => by
-  have := ((queue.armGateway timerKey ⟨"Timer"⟩ processRoot (by simp)).2.2 reservation (by simp [armedState]) rfl).1
-  simp [reservation] at this
 
 /-- A queued failing instance end without a failure breaks `QueueSound`: it would leave `FailureRecorded` broken. -/
 theorem unrecorded_failure_rejected (kind : OpenKind) :

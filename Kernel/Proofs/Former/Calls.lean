@@ -724,8 +724,6 @@ theorem callsFormed_alongside (program : Program) : Alongside program (CallsForm
     (by rw [Laws.State.emit_eq]; exact fun _ member => member) (by rw [Laws.State.emit_eq])
   complete _ id leave writes rule _ held := held.signal (.complete id leave writes rule)
   park _ _ _ _ held := by rw [Laws.State.park_eq]; exact held.same rfl (fun _ member => member) rfl
-  arm _ host element scope _ _ held := held.signal (.arm host element scope)
-  armGateway _ occurrence header _ _ _ _ held := held.signal (.armGateway occurrence.id header.id occurrence.scope)
   raise _ raised origin _ _ _ held := held.signal (.raise raised origin)
   signalBegin _ request _ _ _ held := held.signal (.begin request)
   enterScope _ element parent locals owner formed _ _ held := held.entered formed element parent locals owner

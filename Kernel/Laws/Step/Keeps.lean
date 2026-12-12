@@ -179,14 +179,13 @@ theorem beginStart_keeps (contract : HookContract hooks inv) {ctx : Ctx} {header
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (ran : beginStart hooks ctx header payload trigger occurrence state = .ok after) : inv ctx.program after := by
   rw [beginStart_eq] at ran
-  by_cases starts : startsInstance state occurrence.scope = true
-  · rw [if_pos starts] at ran
+  split at ran
+  · rename_i starts
     have stands := startsInstance_stands starts
     exact afterEntry_keeps contract holds member begun stands (fun _ same => by cases same; exact stands)
       (fun _ _ armedHolds frame arrived =>
         contract.arriveStart _ _ _ _ _ _ _ armedHolds (frame.occurrences _ member) begun arrived) ran
-  · rw [if_neg starts] at ran
-    rw [afterEntry_idle] at ran
+  · rw [afterEntry_idle] at ran
     exact contract.arriveStart _ _ _ _ _ _ _ holds member begun ran
 
 /-- An Activity's begin keeps `inv` for an occurrence `Step.begin` has just begun, owning no scope occurrence yet. -/
@@ -394,15 +393,6 @@ theorem signal_keeps (contract : HookContract hooks inv) (phases : BodyPhases in
     obtain ⟨member, same⟩ := facts.found _ _ _ found
     exact ⟨_, member, same⟩
   cases dispatchSignal_ok ran with
-  | onArm host scope ran =>
-    obtain ⟨hostIssued, scopeIssued, hosted⟩ := phases.armIssued _ _ _ _ _ holds head
-    exact contract.arm _ _ _ _ _ _ popped (stands _ (host hostIssued)) (scope scopeIssued) hosted
-      ⟨queue, unit, holds, found, rfl⟩ ran
-  | onArmScope scope ran => exact contract.armScope _ _ _ _ popped (scope (phases.armScopeIssued _ queue _ holds head)) ran
-  | onArmGateway occurrence scope ran =>
-    obtain ⟨occurrenceIssued, scopeIssued, hosted⟩ := phases.armGatewayIssued _ _ _ _ _ holds head
-    exact contract.armGateway _ _ _ _ _ _ popped (stands _ (occurrence occurrenceIssued)) (scope scopeIssued) hosted
-      ⟨queue, unit, holds, found, rfl⟩ ran
   | onRaise ran =>
     obtain ⟨raisable, settled⟩ := phases.raisable _ _ _ _ _ holds found
     exact contract.raise _ _ _ _ _ popped raisable settled ⟨queue, unit, holds, found, rfl⟩ ran

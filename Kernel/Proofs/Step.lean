@@ -95,7 +95,7 @@ theorem exclusiveArrival : ExclusiveArrival := by
   rw [Laws.Step.dispatch_gateway (isGateway ▸ element)] at dispatched
   obtain ⟨arrived, arms, arriving, staged⟩ := Laws.Step.beginGateway_ok dispatched
   rw [Laws.Registry.hooks_arriveGateway] at arriving
-  obtain rfl := Laws.Flow.arriveGateway_exclusive_unarmed kind arriving
+  cases Laws.Flow.arriveGateway_exclusive_unarmed kind arriving
   rw [Laws.Step.afterEntry_idle] at staged
   cases staged
   obtain ⟨taken, evaluated, signalled, takes⟩ := Laws.Flow.arriveGateway_exclusive kind arriving
@@ -144,10 +144,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     takeHeld := fun _ _ id formed => Laws.State.takeHeld_wellFormed formed id
     recordActivation := fun _ _ occurrence formed => recordActivation_wellFormed formed occurrence
     ownsListed := fun _ _ _ formed listed => Laws.State.ownedBy_nil formed.owners listed
-    armIssued := fun _ _ host element scope formed queued => formed.queue.arm host element scope queued
     fireUntimed := fun _ _ key fired formed queued => (formed.queue.fires key fired queued).2
-    armScopeIssued := fun _ _ scope formed queued => formed.queue.armScope scope queued
-    armGatewayIssued := fun _ _ occurrence gateway scope formed => formed.queue.armGateway occurrence gateway scope
     endRecorded := fun _ _ status failure formed queued => formed.queue.ends status failure queued
     admittedSignal := fun _ _ _ _ formed found => Laws.State.admitted_signal formed found
     admittedToken := fun _ _ _ _ formed taken => by
@@ -323,12 +320,10 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
       exact Laws.State.issue_wellFormed formed _ fun _ same => by
         cases same; exact Laws.State.instanceOf_tabled formed.issued _
     · exact formed
-  arm _ _ _ formed member begun named := queueArm_wellFormed formed member begun named
   enterCalled _ _ variables definition businessKey formed member begun _ _ _ := by
     refine ⟨Laws.State.enterCalled_wellFormed formed program member begun variables definition businessKey, ?_, ?_⟩ <;>
       rw [Laws.State.enterCalled_eq _ _ _ _ _]
     exact ⟨_, Laws.State.mem_scopeList_insert_self, rfl⟩
-  armScope _ _ formed stands := armScope_wellFormed formed stands
   begin _ _ _ formed stands _ := by
     obtain ⟨entry, inside, named⟩ := stands
     exact bareBegin_wellFormed formed (by simp [Laws.State.names]) (List.mem_map.mpr ⟨entry, inside, named⟩) .flow
@@ -485,8 +480,6 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
         locals owner⟩
   bind _ _ _ formed stands := ⟨Laws.State.bindLocals_wellFormed formed stands, fun _ settled => by
     rw [Laws.State.bindLocals_eq]; exact settled⟩
-  arm _ _ _ formed member begun named :=
-    ⟨queueArm_wellFormed formed member begun named, fun _ settled => settled.signal fun _ same => by simp at same⟩
   begin _ _ formed bare stands continued _ _ := ⟨bareBegin_wellFormed formed bare stands (by
       obtain ⟨_, same, body⟩ := continued
       rw [same]; exact .multiInstance body.1), fun _ settled => settled.begin bare⟩
@@ -553,22 +546,14 @@ theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program
   clear le _ _ _ formed member begun ready := Laws.State.clearInside_inner formed member begun ready
   enter _ element locals _ _ formed member begun _ claimable :=
     Laws.State.enterScope_inner formed element locals member begun claimable
-  arm _ _ _ formed member begun named := queueArm_wellFormed formed member begun named
-  armScope _ _ formed stands := armScope_wellFormed formed (List.mem_map.mp stands)
   begin _ request formed stands inner flow _ nodup admitted _ :=
     Laws.State.signal_named_wellFormed formed stands nodup (fun id named => ⟨(admitted id named).1.1, (admitted id named).2⟩)
       (by simp [Laws.State.InnerPlaced, inner]) (fun id named => (admitted id named).1.fits request)
       ⟨by rw [flow]; exact .flow, fun _ => by rw [flow]; exact .flow⟩
-      (Laws.State.signal_queueSound formed (fun _ _ _ same => by simp at same) (fun _ same => by simp at same)
-        (fun _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ _ _ same => by simp at same)
+      (Laws.State.signal_queueSound formed
+        (fun _ _ same => by simp at same) (fun _ _ _ _ same => by simp at same)
         (fun _ _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ same => by simp at same))
       (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same
-  armed _ _ _ _ _ _ ready := ⟨by rw [Laws.State.signal_eq], Laws.State.Claimable.signal ready
-    (fun _ same => by simp at same) (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ _ same => by simp at same)
-    fun _ _ same => by simp at same⟩
-  scopeArmed _ _ _ _ ready := ⟨by rw [Laws.State.signal_eq], Laws.State.Claimable.signal ready
-    (fun _ same => by simp at same) (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ _ same => by simp at same)
-    fun _ _ same => by simp at same⟩
   signalScopes _ _ := by rw [Laws.State.signal_eq]
 
 /-- An occurrence a throw began is numbered under its element's own counter. -/

@@ -19,19 +19,12 @@ variable {program : Program}
 
 open Kernel
 
-/-- What queuing `signal` asks of a well-formed state `s`: an arming names issued identities and a host begun in the
-scope occurrence it names, a begin names no reservation and a scope occurrence that stands (one that names a reservation
+/-- What queuing `signal` asks of a well-formed state `s`: a begin names no reservation and a scope occurrence that stands (one that names a reservation
 goes through `Laws.State.signal_named_wellFormed`) and continues as issued, a completion completes an issued occurrence, no reservation a
 queued begin names and none a start Event's item of `program` waits on, an instance end records a failure exactly when
 it fails, a compensation may end as it asks, a raise names an origin it finds (`Laws.State.Raisable`) and a settled
 host, and a firing names a key whose open item waits for it (`Laws.State.FireSound`). -/
 def Queueable (program : Program) (s : State) : Signal → Prop
-  | .arm host element scope => Laws.State.OccurrenceIssued s host ∧ Laws.State.ScopeIssued s scope ∧
-    ∀ occurrence ∈ s.occurrences, occurrence.id = host →
-      occurrence.begun = true ∧ occurrence.scope = scope ∧ occurrence.element = element
-  | .armScope scope => Laws.State.ScopeIssued s scope
-  | .armGateway occurrence gateway scope => Laws.State.OccurrenceIssued s occurrence ∧ Laws.State.ScopeIssued s scope ∧
-    ∀ found ∈ s.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope ∧ found.element = gateway
   | .begin request => Laws.State.names request = [] ∧ request.scope ∈ Laws.State.scopeIds s ∧
     Laws.State.ContinuationIssued s request.continuation
   | .complete id _ _ _ => (∀ request, Laws.State.Queued s request → id ∉ Laws.State.names request) ∧
@@ -73,8 +66,7 @@ theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program
     (ready : Queueable program state signal) : Laws.State.WellFormed program (state.signal signal) := by
   cases signal
   case begin request =>
-    exact Laws.State.signal_wellFormed formed (Laws.State.signal_queueSound formed (fun _ _ _ same => by simp at same)
-        (fun _ same => by simp at same) (fun _ _ _ same => by simp at same) (fun _ _ same => by simp at same)
+    exact Laws.State.signal_wellFormed formed (Laws.State.signal_queueSound formed (fun _ _ same => by simp at same)
         (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same)
         (fun _ _ same => by simp at same))
       (Laws.State.signal_claimed_begin formed ready.1 ready.2.1 fun _ _ _ _ same => by simp at same)
@@ -87,8 +79,8 @@ theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program
         simp only [Laws.State.names, List.append_eq_nil_iff, Option.toList_eq_nil_iff] at unnamed
         simp [unnamed.1] at reserved
   all_goals
-    refine Laws.State.signal_wellFormed formed (Laws.State.signal_queueSound formed (fun _ _ _ same => ?_)
-        (fun _ same => ?_) (fun _ _ _ same => ?_) (fun _ _ same => ?_) (fun _ _ _ _ same => ?_) (fun _ _ _ _ _ same => ?_)
+    refine Laws.State.signal_wellFormed formed (Laws.State.signal_queueSound formed (fun _ _ same => ?_)
+        (fun _ _ _ _ same => ?_) (fun _ _ _ _ _ same => ?_)
         (fun _ _ same => ?_) (fun _ _ same => ?_))
       (Laws.State.signal_claimed formed (fun _ same => by simp at same) fun _ _ _ _ same => ?_)
       (Laws.State.signal_settled formed (fun _ same => by simp at same) (fun _ _ _ _ _ same => ?_)
@@ -151,24 +143,6 @@ theorem waited_wellFormed {state : State} (formed : Laws.State.WellFormed progra
     fun other inside start same => by
       rw [← (formed.typed other inside start).2.1 item member same.symm, unstarted] at start
       cases start⟩
-
-/-- A begun occurrence's arming, queued in its own scope occurrence, keeps `WellFormed`. -/
-theorem queueArm_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}
-    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) {element : ElementId}
-    (armed : element = occurrence.element) :
-    Laws.State.WellFormed program (state.signal (.arm occurrence.id element occurrence.scope)) :=
-  have scopeBelow : Laws.State.ScopeIssued state occurrence.scope := by
-    obtain ⟨entry, inside, named⟩ := List.mem_map.mp (formed.owned.occurrenceScopes occurrence member)
-    exact named ▸ formed.issued.scopes entry inside
-  queue_wellFormed formed ⟨formed.issued.occurrences occurrence member, scopeBelow, fun found inside named => by
-    rw [Laws.State.nodup_map_eq formed.distinct.occurrences inside member named]
-    exact ⟨begun, rfl, armed.symm⟩⟩
-
-/-- The arming of a standing scope occurrence's Event Sub-Processes, queued, keeps `WellFormed`. -/
-theorem armScope_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {scope : ScopeOccurrenceId}
-    (stands : ∃ entry ∈ state.scopes, entry.id = scope) : Laws.State.WellFormed program (state.signal (.armScope scope)) :=
-  have ⟨entry, inside, named⟩ := stands
-  queue_wellFormed formed (named ▸ formed.issued.scopes entry inside)
 
 /-- A begin naming no reservation, queued in a scope occurrence that stands, keeps `WellFormed`. -/
 theorem bareBegin_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {request : BeginRequest}
@@ -287,8 +261,8 @@ theorem fired_begin {state : State} (formed : Laws.State.WellFormed program stat
       simp only [Laws.State.names, Option.toList, List.nil_append, List.mem_singleton] at named
       subst named
       exact beginnable.fits _) ⟨.flow, fun _ => .flow⟩
-    (Laws.State.signal_queueSound formed (fun _ _ _ same => by simp at same) (fun _ same => by simp at same)
-      (fun _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ _ _ same => by simp at same)
+    (Laws.State.signal_queueSound formed
+      (fun _ _ same => by simp at same) (fun _ _ _ _ same => by simp at same)
       (fun _ _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ same => by simp at same))
     (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same
 
@@ -334,8 +308,8 @@ theorem released_wellFormed {state : State} (formed : Laws.State.WellFormed prog
       exact ⟨rfl, heldElement.symm, rfl⟩)
     ⟨closedFormed.covered.continuations held (occurrences ▸ present), fun _ =>
       Laws.State.continuation_committed first.2.2.2.2.2 (formed.covered.continuations held present)⟩
-    (Laws.State.signal_queueSound closedFormed (fun _ _ _ same => by simp at same) (fun _ same => by simp at same)
-      (fun _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ _ _ same => by simp at same)
+    (Laws.State.signal_queueSound closedFormed
+      (fun _ _ same => by simp at same) (fun _ _ _ _ same => by simp at same)
       (fun _ _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ same => by simp at same))
     (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same
   simp only [Laws.State.names, Option.toList, List.mem_singleton, List.append_nil] at inside

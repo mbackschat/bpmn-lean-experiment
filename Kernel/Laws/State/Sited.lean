@@ -44,7 +44,7 @@ def Sited (program : Program) (kind : OpenKind) (element : ElementId) : Prop :=
 /-- The element a subscription's site names declares that site's subscription, read as `Feature.Subscriptions.trigger`
 reads it: a boundary's is a boundary (`Program.boundary?`), an Event-Based Gateway arm's or a catch Event's own wait's
 a catch Event, an Event Sub-Process start's a start Event whose header names a parent. A start is placed among the
-program's elements, since `Feature.Subscriptions.armScope` finds it among its Event Sub-Process's children, not
+program's elements, since `Feature.Subscriptions.armOpened` finds it among its Event Sub-Process's children, not
 through `Program.element?`. A job's site is no subscription's. -/
 def Declares (program : Program) : ItemSite → ElementId → Prop
   | .boundary _, element => (program.boundary? element).isSome = true

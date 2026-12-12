@@ -93,11 +93,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
     fun _ _ _ held => by simp only [initial_eq, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg,
         reduceCtorEq] at held⟩
   queue := ⟨by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,
-      occurrences_eq, occurrenceList_empty, false_implies, implies_true, and_true], by simp only [allSignals,
-          initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, false_implies, implies_true], by simp only [allSignals,
-              initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, occurrences_eq,
-              occurrenceList_empty, false_implies, implies_true, and_true], by simp only [allSignals, initial_eq,
-                  Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, false_implies, implies_true],
+        false_implies, implies_true],
     by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,
         false_implies, implies_true],
     by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,

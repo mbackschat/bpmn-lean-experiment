@@ -56,12 +56,6 @@ inductive Fired where
 /-- Guarded type: `Kernel.Step` owns matching on it. The cross-feature protocol: a feature that needs another
 feature's mechanism enqueues a signal, and `Step` hands it to the owning hook before any token moves. -/
 inductive Signal where
-  /-- Arm the boundaries of `element`, attached to the occurrence `host`, in `scope`. -/
-  | arm (host : OccurrenceId) (element : ElementId) (scope : ScopeOccurrenceId)
-  /-- Arm the Event Sub-Process starts of the scope occurrence `scope` (the process root included). -/
-  | armScope (scope : ScopeOccurrenceId)
-  /-- Arm the arms of the Event-Based Gateway occurrence `occurrence`, of `gateway`, reached in `scope`. -/
-  | armGateway (occurrence : OccurrenceId) (gateway : ElementId) (scope : ScopeOccurrenceId)
   | raise (event : Raised) (origin : Origin)
   /-- Begin a flow-node occurrence without a token. -/
   | begin (request : BeginRequest)

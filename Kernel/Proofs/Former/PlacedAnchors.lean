@@ -274,10 +274,8 @@ theorem anchored_placed {program : Program} {s : State} (refs : ReferencesPlaced
     obtain ⟨entry, member, named⟩ := List.mem_map.mp stands
     exact List.mem_map.mpr ⟨entry, scopes entry member, named⟩
   have placed : PlacedIn program held anchor scope := by
-    rcases there with by_ | ⟨host, armed⟩ | ⟨occurrence, armed⟩ | ⟨raised, origin, queued, rest⟩
+    rcases there with by_ | ⟨raised, origin, queued, rest⟩
     · exact anchoredBy_placed refs holds.1 holds.2 by_ present
-    · exact holds.2.arms host anchor scope armed present
-    · exact holds.2.gateways occurrence anchor scope armed present
     · obtain ⟨rfl, rfl⟩ := rest
       exact holds.2.raises raised origin queued present
   exact placed.transport instances (instanceRoot_wider formed stands holds.1.distinct.scopesKeyed scopes).symm
