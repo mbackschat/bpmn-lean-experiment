@@ -10,8 +10,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, base, boundary, callWork, catchEvent, definitionRef, duration, end, eventBased, flow, gateway, juel, loop, mapping, start,
-  userWork, variable, wired, withOptions,
+  activity, base, boundary, callWork, catchEvent, definitionRef, duration, end, eventBased, eventSubProcess, flow, gateway, juel, loop, mapping,
+  scope, start, userWork, variable, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import { model, populator, type Json } from "./population-support.ts";
@@ -156,6 +156,37 @@ for (const interrupting of [true, false]) {
     assert.deepEqual(waits(released).map(([element]) => element).sort(), interrupting ? ["Early"] : ["CU", "Early", "Hit"]);
   });
 }
+
+/**
+ * The Call `C` passes `hit` to `Called`, whose interrupting Conditional Event Sub-Process `H` (start `HS` on `${hit}`)
+ * would end `CU`; `C`'s Conditional boundary `Hit` on the same variable, interrupting or not, leads to `Early`. No
+ * ranking is given, so a contest between `Hit` and `HS` would be refused `conditions-simultaneous`.
+ */
+const callingHandler = (interrupting: boolean): Json => {
+  const call = activity("C", callWork({ inputs: [mapping("hit", variable("hit"))] }),
+    { boundaries: [boundary("Hit", holds("hit"), { outgoing: ["hit"], interrupting })] });
+  const shaped = wired(withOptions({
+    ...base(),
+    elements: [start("S"), call, end("E"), activity("Early", userWork()), end("EE"), start("CS"), activity("CU", userWork()), end("CE"),
+      scope("H", eventSubProcess(holds("hit"), true)), start("HS", holds("hit"), [], "H"), activity("HU", userWork(), {}, "H"), end("HE", "none", "H")],
+    flows: [flow("s", "S", "C"), flow("c", "C", "E"), flow("hit", "Hit", "Early"), flow("ee", "Early", "EE"), flow("cs", "CS", "CU"),
+      flow("cu", "CU", "CE"), flow("h1", "HS", "HU"), flow("h2", "HU", "HE")],
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE", "H"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+  }, conditional));
+  return withVariables({ ...shaped, identity: { ...(shaped.identity as Json), processId: "Calling", sourceSha256: "Calling-sha" } }, ["hit"]);
+};
+
+test("a Call's Conditional boundary and its called root's Conditional start are no contest: an interrupting boundary wins at the begin", () => {
+  const result = populate([callingHandler(true)], [started([["hit", bool(true)]])]);
+  assert.deepEqual(result.inputFailures, undefined);
+  assert.deepEqual(waits(result), [["Early", 1]]);
+});
+
+test("a Call's non-interrupting Conditional boundary fires at the begin, and its called root's interrupting start at the called start", () => {
+  const result = populate([callingHandler(false)], [started([["hit", bool(true)]])]);
+  assert.deepEqual(result.inputFailures, undefined);
+  assert.deepEqual(waits(result).map(([element]) => element).sort(), ["Early", "HU", "Hit"]);
+});
 
 /** `Each` loops over `items` under the standards profile, with the interrupting Conditional boundary `Hit` (`hit` is `yes`). */
 const standardLoop = (): Json => {
