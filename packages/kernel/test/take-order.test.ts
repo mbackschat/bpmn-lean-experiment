@@ -10,16 +10,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import * as kernel from "@bpmn-lean/kernel";
-import type { Input, Outcome } from "@bpmn-lean/kernel";
+import type { Outcome } from "@bpmn-lean/kernel";
 
-import { decodeProgram, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
+import { valuesOf, variablesOf } from "./lean-paired.ts";
 import {
   activity, base, boundary, catchEvent, duration, end, eventBased, flow, gateway, mapping, scope, serviceWork, signal, start, userWork, wired,
   withOptions, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { committedState, complete, driveFrom, instance } from "./compensation-support.ts";
+import { begin, model, occurrence, populator, resolutions, send } from "./population-support.ts";
+
+const populate = populator("take-order");
 
 const cib = {
   unhandledError: "endsThrowingPath", rootOutputsRerun: "rollsBack", branchSchedule: "declarationDepthFirst",
@@ -96,20 +98,14 @@ test("a targeted Signal delivery to a begun catch takes its flows last first", (
   assert.equal(outcomeOf(driveFrom(signalCatch(), [], deliverSignal("X"))), lastFirst);
 });
 
-/** The input `raw` decodes to, its Signal delivery turned into a broadcast's receiver, as `population/signals.ts` reaches one. */
-function broadcast(raw: Json): Input {
-  const decoded = stimulusFromJson({ commandId: "d", ...raw });
-  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-  const input = decoded.value[1] as Extract<Input, { tag: kernel.InputTag.Deliver }>;
-  return { ...input, payload: { ...input.payload, trigger: { ...input.payload.trigger, reach: kernel.SignalReach.Broadcast } } } as Input;
-}
-
 test("a broadcast Signal delivery to the same catch leaves its split undecided", () => {
-  const json = signalCatch();
-  const decoded = decodeProgram(json);
-  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-  const waiting = committedState(driveFrom(json, []));
-  assert.deepEqual(kernel.runStep(decoded.value, waiting, broadcast(deliverSignal("X")), null), undecided);
+  const tail = writers("X");
+  const receiver = model("Receiver", [start("S"), catchEvent("X", signal()), ...tail.elements], [flow("f1", "S", "X"), ...tail.flows], cib);
+  const result = populate([receiver], [begin("d1", "W1"), send("b1")]);
+  assert.deepEqual(resolutions(result), [{
+    kind: "fanOut",
+    entries: [{ kind: "failed", target: { kind: "occurrence", occurrence: occurrence("W1", "X") }, outcome: "unsupported", code: "take-order-undecided" }],
+  }]);
 });
 
 // 4.
