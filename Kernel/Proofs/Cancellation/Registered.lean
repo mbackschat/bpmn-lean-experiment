@@ -302,7 +302,7 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
   raise s raised occurrence holds member begun raises :=
     ⟨ops.raise s raised occurrence holds.1 member begun (raises.imp fun _ => And.left),
       occurs.raise s raised occurrence holds.1 raises holds.2⟩
-  fire s item fired holds := ⟨ops.fire s item fired holds.1, side.signal holds.2 _⟩
+  fire s item fired holds member signalled := ⟨ops.fire s item fired holds.1 member signalled, side.signal holds.2 _⟩
   batchIntents s batchIntents holds :=
     ⟨ops.batchIntents s batchIntents holds.1, side.frame s _ .same holds.2⟩
   compensate s occurrence scope activity trigger leave holds member begun begunFrom unnamed named :=
@@ -318,6 +318,7 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
     ⟨ops.openEffect s detail occurrence holds.1 member begun unstarted role event,
       side.openItem holds.2 holds.1.issuer (.effect detail) occurrence⟩
   signalOccurrences := ops.signalOccurrences
+  signalItems := ops.signalItems
   signalFrame := ops.signalFrame
   begin s element scope holds stands anchored :=
     ⟨ops.begin s element scope holds.1 stands (anchored.mono fun _ => And.left), side.signalBegin _ _ holds.1
@@ -503,7 +504,7 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     (occurs : OccursAlongside program rel)
     (ops : Laws.Subscriptions.SubscriptionsOps program (WellFormed program)) :
     Laws.Subscriptions.SubscriptionsOps program fun s => WellFormed program s ∧ rel s where
-  fire s item fired holds := ⟨ops.fire s item fired holds.1, side.signal holds.2 _⟩
+  fire s item fired holds fireable := ⟨ops.fire s item fired holds.1 fireable, side.signal holds.2 _⟩
   rekindJob s item detail holds member phased :=
     ⟨ops.rekindJob s item detail holds.1 member phased, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
   rekindTimer s item detail holds member kept :=
@@ -683,6 +684,7 @@ theorem featureOps_frame {rel : Program → State → Prop} (ops : Proofs.Step.F
     Proofs.Step.FeatureOps fun program s => WellFormed program s ∧ rel program s where
   operations := operations_alongside side ops.operations
   issuer program s holds := ops.issuer program s holds.1
+  opens program s kind element scope site holds := ops.opens program s kind element scope site holds.1
   indexed program s holds := ops.indexed program s holds.1
   work _ := workOps_alongside (side _) (occurs _) (ops.work _)
   flow _ := flowOps_alongside (side _) (occurs _) (ops.flow _)

@@ -207,6 +207,24 @@ theorem pipelinePhases : Laws.Step.PipelinePhases Laws.State.WellFormed where
 The operations record each feature states for its lemmas, filled here from `Laws.State`, and the frame facts the
 registered hooks' contract reads beside them. -/
 
+/-- An item that waits on an effect or an incident is no subscription's: a subscription's kind and a job await a trigger
+(`Laws.State.AwaitsTrigger`), and a User Task's is none. `OpenKind`'s cases are told apart here, its dispatch owner. -/
+theorem work_unsubscribed {kind : OpenKind} (work : kind.view.effect.isSome = true ∨ kind.view.incident.isSome = true) :
+    ¬ Laws.State.Subscribed kind := by
+  have awaits {kind : OpenKind} (awaiting : Laws.State.AwaitsTrigger kind)
+      (work : kind.view.effect.isSome = true ∨ kind.view.incident.isSome = true) : False := by
+    rw [awaiting.1, awaiting.2] at work
+    simp at work
+  cases kind with
+  | userTask detail => exact Laws.State.userTask_unsubscribed detail
+  | message detail => exact (awaits (Laws.State.triggers_await.2.1 detail) work).elim
+  | signal detail => exact (awaits (Laws.State.triggers_await.2.2.1 detail) work).elim
+  | conditional detail => exact (awaits (Laws.State.triggers_await.2.2.2 detail) work).elim
+  | timer detail => exact (awaits (Laws.State.triggers_await.1 detail) work).elim
+  | effect detail => exact Laws.State.effect_unsubscribed detail
+  | incident detail => exact Laws.State.incident_unsubscribed detail
+  | job detail => exact (awaits (Laws.State.job_awaits detail) work).elim
+
 /-- Work's operations record (`Laws.Work.WorkOps`) of `WellFormed`. -/
 theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) where
   write _ scope writes rule formed := queueWrite_wellFormed formed scope writes rule
@@ -221,13 +239,15 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
     (fun item member same =>
       have sited := Laws.State.effect_sited detail ((formed.sited item member).1.work (only item member same))
       ⟨sited.1, fun _ found => by rw [sited.2] at found; cases found⟩) (fun timer => by simp at timer)
-    fun item member same => Laws.State.SiteFits.rekindEffect (formed.sited item member).2.2.2 (only item member same) detail
+    (fun item member same => Laws.State.SiteFits.rekindEffect (formed.sited item member).2.2.2 (only item member same) detail)
+    fun item member same _ subscribed => absurd subscribed (work_unsubscribed (only item member same))
   rekindIncident _ id detail formed only := Laws.State.rekindItem_wellFormed formed id (.incident detail)
     (fun item member same waits => by rcases only item member same with work | work <;> simp [waits.1, waits.2] at work)
     (fun item member same =>
       have sited := Laws.State.incident_sited detail ((formed.sited item member).1.work (only item member same))
       ⟨sited.1, fun _ found => by rw [sited.2] at found; cases found⟩) (fun timer => by simp at timer)
-    fun item member same => Laws.State.SiteFits.rekindIncident (formed.sited item member).2.2.2 (only item member same) detail
+    (fun item member same => Laws.State.SiteFits.rekindIncident (formed.sited item member).2.2.2 (only item member same) detail)
+    fun item member same _ subscribed => absurd subscribed (work_unsubscribed (only item member same))
   workKind _ item formed member waits := by
     cases start : (program.element? item.element).bind (·.start?) with
     | none => rfl
@@ -500,7 +520,7 @@ theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program
       ⟨by rw [flow]; exact .flow, fun _ => by rw [flow]; exact .flow⟩
       (Laws.State.signal_queueSound formed (fun _ _ _ same => by simp at same) (fun _ same => by simp at same)
         (fun _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ _ _ same => by simp at same)
-        (fun _ _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same))
+        (fun _ _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ same => by simp at same))
       (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same
   armed _ _ _ _ _ _ ready := ⟨by rw [Laws.State.signal_eq], Laws.State.Claimable.signal ready
     (fun _ same => by simp at same) (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ _ same => by simp at same)
@@ -548,7 +568,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
   raise _ event _ formed member begun raises := raiseFrom_wellFormed formed member begun event (fun _ same => by cases same) []
     fun _ => let ⟨_, begunFrom, _⟩ := raises; begunFrom_role begunFrom
-  fire _ _ _ formed := queue_wellFormed formed trivial
+  fire _ _ _ formed member signalled := queue_wellFormed formed (fireSound_of_open formed member (.inr (.inl signalled)))
   batchIntents _ _ formed := formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply Laws.State.instanceOf_congr <;> rfl, recorded := id, items := .refl _,
@@ -571,6 +591,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
     Laws.State.openItem_wellFormed formed (.effect detail) member begun unstarted role sited.1 sited.2
       fun subscribed => absurd subscribed (Laws.State.effect_unsubscribed detail)
   signalOccurrences _ _ := by rw [Laws.State.signal_eq]
+  signalItems _ _ := by rw [Laws.State.signal_eq]
   signalFrame _ _ := by rw [Laws.State.signal_eq]; exact ⟨rfl, rfl⟩
   begin _ _ _ formed stands _ := by
     obtain ⟨entry, inside, named⟩ := stands
@@ -690,6 +711,9 @@ proved (`registered_contract`), and the state-invariant lane's statements follow
 theorem registeredOps_wellFormed : RegisteredOps Laws.State.WellFormed where
   operations := Proofs.State.operations
   issuer _ _ formed := formed.issuer
+  opens _ _ kind element _ site formed stands _ member :=
+    have ⟨entry, inside, named⟩ := stands
+    Laws.State.openSubscription_mem formed member kind element (List.mem_map.mpr ⟨entry, inside, named⟩) site
   indexed _ _ formed := ⟨formed.rangeKeyed, formed.attached⟩
   work _ := workOps
   flow _ := flowOps

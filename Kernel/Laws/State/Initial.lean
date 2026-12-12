@@ -103,6 +103,8 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
     by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,
         false_implies, implies_true],
     by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,
+        false_implies, implies_true],
+    by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,
         false_implies, implies_true]⟩
   counted := by simp only [StartsCounted, starts, initial_eq, Keyed.toList_empty, List.map_nil, List.flatMap_nil,
       List.append_nil, List.not_mem_nil, false_implies, implies_true]

@@ -123,6 +123,8 @@ structure FeatureOps (inv : Program → State → Prop) : Prop where
   operations : Laws.Step.Operations inv
   /-- The issuer is fresh (DC12): a subscription's reservation takes the next issue, which the table does not hold. -/
   issuer : ∀ program s, inv program s → Laws.State.IssuerFresh s
+  /-- A subscription keeps the open items open, which a firing it arms names (`Laws.Subscriptions.Fireable`). -/
+  opens : ∀ program, Laws.Subscriptions.OpensKeep (inv program)
   /-- The open items are range-keyed and indexed by the occurrence they are attached to (`State.disarm`). -/
   indexed : ∀ program s, inv program s → Laws.State.RangeKeyed s ∧ Laws.State.AttachedIndexed s
   work : ∀ program, Laws.Work.WorkOps program (inv program)
@@ -647,13 +649,13 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     exact Laws.Subscriptions.trigger_keeps (ops.subscriptions _) holds member ran
   arm _ _ _ _ _ _ holds stands placed hosted popped ran := by
     rw [Laws.Registry.hooks_arm] at ran
-    exact Laws.Subscriptions.arm_keeps (ops.subscriptions _) (ops.issuer _) holds (hosted_of stands placed hosted) popped ran
+    exact Laws.Subscriptions.arm_keeps (ops.subscriptions _) (ops.issuer _) (ops.opens _) holds (hosted_of stands placed hosted) popped ran
   armScope _ _ _ _ holds placed ran := by
     rw [Laws.Registry.hooks_armScope] at ran
-    exact Laws.Subscriptions.armScope_keeps (ops.subscriptions _) (ops.issuer _) holds placed ran
+    exact Laws.Subscriptions.armScope_keeps (ops.subscriptions _) (ops.issuer _) (ops.opens _) holds placed ran
   armGateway _ _ _ _ _ _ holds stands placed hosted popped ran := by
     rw [Laws.Registry.hooks_armGateway] at ran
-    exact Laws.Subscriptions.armGateway_keeps (ops.subscriptions _) (ops.issuer _) holds (hosted_of stands placed hosted) popped ran
+    exact Laws.Subscriptions.armGateway_keeps (ops.subscriptions _) (ops.issuer _) (ops.opens _) holds (hosted_of stands placed hosted) popped ran
   raise ctx _ _ _ _ holds raisable settled popped ran := by
     rw [Laws.Registry.hooks_raise] at ran
     exact raise_keeps (ops.propagation _) (registeredSearch ops compensation facts ctx (by simp only)
@@ -728,5 +730,22 @@ theorem registered_offerStable : Laws.Step.OfferStable Registry.hooks :=
   fun _ _ _ _ _ _ _ _ _ program incoming' agree parkedS parkedT ran same => by
     rw [Laws.Registry.hooks_arriveGateway] at ran ⊢
     exact Laws.Flow.arriveGateway_refused_congr program incoming' agree parkedS parkedT ran same
+
+/-- A queued firing the closure takes off a well-formed queue (`Laws.State.Popped`, as `Laws.Step.signal_keeps` does) that
+finds its item at a wait off no Activity runs Subscriptions' `trigger`, which finds the item's catch Event: the `.wait`
+arm's `trigger-without-subscription` is unreachable on the `Signal.fire` path. -/
+theorem dispatchFire_wait {ctx : Ctx} {key : ItemKey} {fired : Fired} {state : State} {item : OpenItem}
+    (popped : Laws.State.Popped (Laws.State.WellFormed ctx.program) (.fire key fired) state)
+    (found : state.openItems[key]? = some item) (site : item.site = .wait)
+    (unactive : (ctx.program.element? item.element).bind (·.activity?) = none) :
+    ∃ subscription, ((ctx.program.element? item.element).bind (·.event?)).bind (·.2.catch?) = some subscription ∧
+      Step.dispatchSignal Registry.hooks ctx (.fire key fired) state =
+        if Feature.Subscriptions.retriesExhausted item.kind.view then .error (.rejected "job-retries-exhausted")
+        else Feature.Subscriptions.fireCatch Registry.subscriptionsHooks ctx subscription none item fired state := by
+  have ⟨fits, subscribed⟩ := Laws.Subscriptions.popped_fire_subscribed popped found site
+  have unjobbed := fits
+  rw [site] at unjobbed
+  rw [Laws.Step.dispatchSignal_fire found, Laws.Step.fireItem_trigger unjobbed.1 unactive, Laws.Registry.hooks_trigger]
+  exact Laws.Subscriptions.trigger_waitFits fits site subscribed unactive
 
 end Kernel.Proofs.Step

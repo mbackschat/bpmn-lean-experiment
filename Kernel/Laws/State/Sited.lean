@@ -56,6 +56,24 @@ def Subscribed (kind : OpenKind) : Prop :=
   kind.view.channel.isSome = true ∨ kind.view.signal.isSome = true ∨ kind.view.timer.isSome = true ∨
     kind.view.conditional.isSome = true
 
+/-- What a queued `Signal.fire` of the key `id` keeps of `s` (`QueueSound.fires`, hub class H8): a fresh key's issue
+stays tabled, so an opener's fresh key is never `id` (`State.issue`), and an open item under `id` at a wait is of a
+subscription's kind (`Subscribed`), so `SiteFits` finds the catch Event `Feature.Subscriptions.trigger` reads for it
+off an Activity (`Step.fireItem`). A rekind keeps an item's site and element, and no rekind changes whether a kind is a
+subscription's. -/
+def FireSound (s : State) (id : ItemKey) : Prop :=
+  (∀ unit index, id.ordinal = .fresh unit index → s.issued[Issue.fresh unit index]? = some (.item id.occurrence)) ∧
+    ∀ item ∈ itemList s.openItems, item.id = id → item.site = .wait → Subscribed item.kind
+
+/-- A queued firing stays sound through a change that keeps the issue table and whose open items under its key at a
+wait were open before or are of a subscription's kind. -/
+theorem FireSound.keep {s t : State} {id : ItemKey} (sound : FireSound s id)
+    (table : ∀ (issue : Issue) (slot : ClaimSlot), s.issued[issue]? = some slot → t.issued[issue]? = some slot)
+    (items : ∀ item ∈ itemList t.openItems, item.id = id → item.site = .wait →
+      item ∈ itemList s.openItems ∨ Subscribed item.kind) : FireSound t id :=
+  ⟨fun unit index fresh => table _ _ (sound.1 unit index fresh), fun item member named waits =>
+    (items item member named waits).elim (fun old => sound.2 item old named waits) fun subscribed => subscribed⟩
+
 /-- Where an item of `kind` at `site` stands at `element`, so that every arm of `Feature.Subscriptions.trigger` finds
 what it reads (hub class H8): a job's site holds a job, a boundary's, an arm's and a start's declare their subscription
 (`Declares`), and a wait holds no job and, when a subscription's input fires it (`Subscribed`), stands at an Activity,

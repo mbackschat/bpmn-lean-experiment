@@ -969,7 +969,9 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
         issued
     cancels := fun raised origin queued =>
       (formed.queue.cancels raised origin (narrows.signals.subset queued)).keep grows counts fun x _ stands =>
-        ⟨by rw [scopeIds, ← narrows.scopes]; exact stands, narrows.instances x⟩ }
+        ⟨by rw [scopeIds, ← narrows.scopes]; exact stands, narrows.instances x⟩
+    fires := fun id fired queued => (formed.queue.fires id fired (narrows.signals.subset queued)).keep
+      (fun _ _ held => narrows.issued ▸ held) fun _ member _ _ => .inl (items member) }
   have rooted : Rooted after := by
     obtain ⟨present, parentless, reach⟩ := formed.rooted
     refine ⟨by simpa only [scopeIds, narrows.scopes, List.mem_map] using present, by simpa only [narrows.scopes, ScopeOccurrence.parent_eq] using parentless, ?_⟩

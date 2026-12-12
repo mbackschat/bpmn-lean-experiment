@@ -230,7 +230,8 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
     (timed : ∀ item ∈ itemList s.openItems, (change item).kind.view.timer.isSome = true → item.kind.view.timer.isSome = true)
     (fits : ∀ item ∈ itemList s.openItems, SiteFits program item.site (change item).kind item.element)
     (busy : BusyCounted { s with openItems := s.openItems.map fun _ item => change item, reachIn := index, reporting := reported })
-    (reach : ReachCounted { s with openItems := s.openItems.map fun _ item => change item, reachIn := index, reporting := reported }) :
+    (reach : ReachCounted { s with openItems := s.openItems.map fun _ item => change item, reachIn := index, reporting := reported })
+    (subscribed : ∀ item ∈ itemList s.openItems, item.site = .wait → Subscribed item.kind → Subscribed (change item).kind) :
     WellFormed program { s with openItems := s.openItems.map fun _ item => change item, reachIn := index, reporting := reported } := by
   have keys : key { s with openItems := s.openItems.map fun _ item => change item, reachIn := index, reporting := reported } = key s :=
     funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
@@ -247,7 +248,12 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
     ?owned, ?rooted, formed.failure,
     ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes,
       formed.queue.compensates,
-      fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩⟩, formed.counted,
+      fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩,
+      fun id fired queued => ⟨(formed.queue.fires id fired queued).1, fun item member named waits => by
+        obtain ⟨old, inside, rfl⟩ := back item member
+        have site : old.site = .wait := by rw [kept old] at waits; exact waits
+        have key : old.id = id := by rw [kept old] at named; exact named
+        exact subscribed old inside site ((formed.queue.fires id fired queued).2 old inside key site)⟩⟩, formed.counted,
     ?occurrencesCounted, formed.ownedBelow, ?claimed,
     formed.settled.transport (.same rfl) (.refl _) (.refl _) (fun _ member _ => .inl member) (fun _ queued => queued)
       (fun _ member => member) (fun _ member => .inl member), ?attachedReserved, ?typed, ?worked, formed.roles,
@@ -354,7 +360,8 @@ theorem rekindItem_wellFormed {s : State} (formed : WellFormed program s) (id : 
     (sited : ∀ item ∈ itemList s.openItems, item.id = id → Sited program kind item.element ∧
       ∀ job, kind.view.job = some job → ∃ was, item.kind.view.job = some was ∧ was.phase = job.phase)
     (timed : kind.view.timer.isSome = true → ∀ item ∈ itemList s.openItems, item.id = id → item.kind.view.timer.isSome = true)
-    (fits : ∀ item ∈ itemList s.openItems, item.id = id → SiteFits program item.site kind item.element) :
+    (fits : ∀ item ∈ itemList s.openItems, item.id = id → SiteFits program item.site kind item.element)
+    (subscribed : ∀ item ∈ itemList s.openItems, item.id = id → item.site = .wait → Subscribed item.kind → Subscribed kind) :
     WellFormed program (s.rekindItem id kind) := by
   have busy := rekindItem_busy formed.busy formed.distinct.items id kind
   have reach := rekindItem_reach formed.reach formed.distinct.items id kind
@@ -371,6 +378,10 @@ theorem rekindItem_wellFormed {s : State} (formed : WellFormed program s) (id : 
       split
       · exact fits item member (beq_iff_eq.mp ‹_›)
       · exact (formed.sited item member).2.2.2) busy reach
+    (fun item member waits was => by
+      split
+      · exact subscribed item member (beq_iff_eq.mp ‹_›) waits was
+      · exact was)
   split
   · exact sited item member (beq_iff_eq.mp ‹_›)
   · exact ⟨(formed.sited item member).1, fun job found => ⟨job, found, rfl⟩⟩
@@ -489,7 +500,8 @@ theorem signal_queueSound {s : State} {signal : Signal} (formed : WellFormed pro
     (completes : ∀ id leave writes rule, signal = .complete id leave writes rule → OccurrenceIssued s id)
     (compensates : ∀ scope activity trigger leave resume, signal = .compensate scope activity trigger leave resume →
       CompensationQueued s trigger leave resume)
-    (cancels : ∀ raised origin, signal = .raise raised origin → CancelCounted s raised origin) :
+    (cancels : ∀ raised origin, signal = .raise raised origin → CancelCounted s raised origin)
+    (fires : ∀ id fired, signal = .fire id fired → FireSound s id) :
     QueueSound (s.signal signal) := by
   rw [signal_eq]
   exact {
@@ -520,7 +532,13 @@ theorem signal_queueSound {s : State} {signal : Signal} (formed : WellFormed pro
   cancels raised origin queued := by
     rcases List.mem_append.mp (allSignals_append s _ ▸ queued) with old | new
     · exact (formed.queue.cancels raised origin old).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩
-    · exact (cancels raised origin (List.mem_singleton.mp new).symm).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩ }
+    · exact (cancels raised origin (List.mem_singleton.mp new).symm).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩
+  fires id fired queued := by
+    have sound : FireSound s id := by
+      rcases List.mem_append.mp (allSignals_append s _ ▸ queued) with old | new
+      · exact formed.queue.fires id fired old
+      · exact fires id fired (List.mem_singleton.mp new).symm
+    exact sound.keep (fun _ _ held => held) fun _ member _ _ => .inl (items_same member rfl) }
 
 /-- Queuing a signal that is no begin, and if a completion, then of an occurrence no queued begin names, keeps the
 claims single. Which signal it is, `Kernel.Proofs.Step` tells. -/
@@ -602,7 +620,8 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
       (item.kind.view.timer.isSome = true → item.site.role = .element) ∧ SiteFits program item.site item.kind item.element)
     (positioned : ∀ unit index, item.position = .fresh unit index → s.issued[Issue.fresh unit index]? = some .position)
     (committed : item.id.ordinal.isFresh = false → item.position.isFresh = false ∧
-      ∀ host, item.attachedTo = some host → host.ordinal.isFresh = false) :
+      ∀ host, item.attachedTo = some host → host.ordinal.isFresh = false)
+    (unfired : ∀ fired, Signal.fire item.id fired ∉ allSignals s) :
     WellFormed program (s.putItem item) := by
   have members : ∀ found ∈ itemList (s.putItem item).openItems,
       found ∈ itemList s.openItems ∨ found = item := fun found inside => by
@@ -632,7 +651,11 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     formed.failure,
     ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes,
       formed.queue.compensates,
-      fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩⟩, formed.counted,
+      fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩,
+      fun id fired queued => (formed.queue.fires id fired queued).keep (fun _ _ held => held) fun found inside named _ => by
+        rcases members found inside with old | rfl
+        · exact .inl old
+        · exact absurd (named ▸ queued) (unfired fired)⟩, formed.counted,
     by unfold OccurrencesCounted; rw [keys]; exact formed.occurrencesCounted, formed.ownedBelow, ?claimed,
     formed.settled.transport (.same rfl) (.refl _) (.refl _) (fun _ member _ => .inl member) (fun _ queued => queued)
       (fun _ member => member) (fun _ member => .inl member), ?attachedReserved, ?typed, ?worked, formed.roles,
@@ -742,6 +765,14 @@ theorem nextItem_issued {s : State} (formed : WellFormed program s) (occurrence 
   · obtain ⟨rfl, rfl⟩ := Issue.fresh.inj named.symm
     simp
 
+/-- No queued firing names the running unit's next issue: a queued firing's fresh key is tabled (`FireSound`), and the
+issuer's next issue is not. -/
+theorem nextItem_unfired {s : State} (formed : WellFormed program s) (occurrence : OccurrenceId) (role : ItemRole)
+    (fired : Fired) : Signal.fire ⟨occurrence, role, .fresh s.issuing s.issueNext⟩ fired ∉ allSignals s := fun queued => by
+  have tabled := (formed.queue.fires _ fired queued).1 s.issuing s.issueNext rfl
+  rw [formed.issuer.next] at tabled
+  simp at tabled
+
 /-- **Multiplicity of an opened item** (K0.14): an item opened under the running unit's next issue adds one open item,
 whose key no open item holds (`nextItem_issued`). -/
 theorem openItem_size {s : State} (formed : WellFormed program s) (kind : OpenKind) (occurrence : Occurrence) :
@@ -790,7 +821,8 @@ theorem openItem_wellFormed {s : State} (formed : WellFormed program s) (kind : 
       obtain ⟨rfl, rfl⟩ := Issue.fresh.inj same.symm
       rw [Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getElem?_insert_self]
       simp)
-    (committed := fun committed => absurd committed (by simp only [isFresh_fresh, Bool.true_eq_false, not_false_eq_true])) counted next.1 next.2
+    (committed := fun committed => absurd committed (by simp only [isFresh_fresh, Bool.true_eq_false, not_false_eq_true]))
+    (unfired := nextItem_unfired positioned occurrence.id .wait) counted next.1 next.2
     ⟨occurrence, member, rfl, rfl, rfl⟩ (fun _ hung => by simp at hung)
     (fun _ _ _ found present same => by rw [nodup_map_eq formed.distinct.occurrences present member same]; exact begun)
     (begun_unnamed formed member begun) (fun attached => by simp at attached)
@@ -839,7 +871,8 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
       obtain ⟨rfl, rfl⟩ := Issue.fresh.inj same.symm
       rw [Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getElem?_insert_self]
       simp)
-    (committed := fun committed => absurd committed (by simp only [isFresh_fresh, Bool.true_eq_false, not_false_eq_true])) counted next.1 next.2
+    (committed := fun committed => absurd committed (by simp only [isFresh_fresh, Bool.true_eq_false, not_false_eq_true]))
+    (unfired := nextItem_unfired positioned reservation.id .subscription) counted next.1 next.2
     ⟨reservation, reserves.reserved_mem formed.distinct.occurrencesKeyed
       (fun other inside same => fresh (same ▸ formed.issued.occurrences other inside)), rfl, reserves.kind, reserves.placed⟩ (fun id hung => ?_)
     (fun other inside same => absurd same (above other (items_same inside rfl))) unnamed (fun _ => unbegun)
@@ -923,7 +956,9 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
   failure := formed.failure
   queue := ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes,
       formed.queue.compensates,
-      fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩⟩
+      fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩,
+      fun id fired queued => (formed.queue.fires id fired queued).keep (fun _ _ held => held) fun _ member _ _ =>
+        .inl (items_same member rfl)⟩
   counted := formed.counted
   occurrencesCounted := by unfold OccurrencesCounted; rw [keys]; exact formed.occurrencesCounted
   ownedBelow := formed.ownedBelow
@@ -1000,7 +1035,9 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
     formed.failure,
     ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes,
       formed.queue.compensates,
-      fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩⟩, formed.counted,
+      fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩,
+      fun id fired queued => (formed.queue.fires id fired queued).keep (fun _ _ held => held) fun _ member _ _ =>
+        .inl (items_same member rfl)⟩, formed.counted,
     by unfold OccurrencesCounted; rw [keys]; exact formed.occurrencesCounted, formed.ownedBelow,
     ⟨(fun item member attached reserved other inside same => formed.claimed.attached item
       (items_same member rfl) attached reserved other (items_same inside rfl) same), fun request queued => (formed.claimed.named request (queuedOld request queued)).imp id

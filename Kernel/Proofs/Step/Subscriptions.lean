@@ -27,7 +27,9 @@ theorem fired_hangs {state : State} (formed : Laws.State.WellFormed program stat
 
 /-- The subscription hooks' operations record (`Laws.Subscriptions.SubscriptionsOps`) of `WellFormed`. -/
 theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.State.WellFormed program) where
-  fire _ _ _ formed := queue_wellFormed formed trivial
+  fire _ _ _ formed fireable :=
+    have ⟨_, member, same, conditional⟩ := fireable
+    same ▸ queue_wellFormed formed (fireSound_of_open formed member (.inr (.inr (.inr conditional))))
   rekindJob _ item detail formed member phased :=
     Laws.State.rekindItem_wellFormed formed item.id (.job detail) (fun _ _ _ _ => Laws.State.job_awaits detail)
       (fun other inside same => by
@@ -40,10 +42,17 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
         cases found
         exact ⟨was, held, kept⟩)
       (fun timer => by simp at timer)
-      fun other inside same => by
+      (fun other inside same => by
         rw [formed.distinct.items.eq_of_id inside member same]
         obtain ⟨was, held, _⟩ := phased
-        exact Laws.State.SiteFits.rekindJob (formed.sited item member).2.2.2 (by rw [held]; rfl) detail
+        exact Laws.State.SiteFits.rekindJob (formed.sited item member).2.2.2 (by rw [held]; rfl) detail)
+      fun other inside same waits _ => by
+        rw [formed.distinct.items.eq_of_id inside member same] at waits
+        have fits := (formed.sited item member).2.2.2
+        rw [waits] at fits
+        obtain ⟨was, held, _⟩ := phased
+        rw [fits.1] at held
+        cases held
   rekindTimer _ item detail formed member kept :=
     Laws.State.rekindItem_wellFormed formed item.id (.timer detail) (fun _ _ _ _ => Laws.State.triggers_await.1 detail)
       (fun other inside same => by
@@ -56,19 +65,21 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
         rw [formed.distinct.items.eq_of_id inside member same]
         obtain ⟨was, held, _⟩ := kept
         rw [held]; rfl)
-      fun other inside same => by
+      (fun other inside same => by
         rw [formed.distinct.items.eq_of_id inside member same]
         obtain ⟨was, held, _⟩ := kept
-        exact Laws.State.SiteFits.rekindTimer (formed.sited item member).2.2.2 (by rw [held]; rfl) detail
+        exact Laws.State.SiteFits.rekindTimer (formed.sited item member).2.2.2 (by rw [held]; rfl) detail)
+      fun _ _ _ _ _ => Laws.State.timer_subscribed detail
   rekindConditional _ id detail formed stored :=
     have ⟨item, member, same, conditional⟩ := stored
     Laws.State.rekindItem_wellFormed formed id (.conditional detail) (fun _ _ _ _ => Laws.State.triggers_await.2.2.2 detail)
       (fun item _ _ =>
         have sited := Laws.State.conditional_sited (program := program) item.element detail
         ⟨sited.1, fun _ found => by rw [sited.2] at found; cases found⟩) (fun timer => by simp at timer)
-      fun other inside named => by
+      (fun other inside named => by
         rw [formed.distinct.items.eq_of_id inside member (named.trans same.symm)]
-        exact Laws.State.SiteFits.rekindConditional (formed.sited item member).2.2.2 conditional detail
+        exact Laws.State.SiteFits.rekindConditional (formed.sited item member).2.2.2 conditional detail)
+      fun _ _ _ _ _ => Laws.State.conditional_subscribed detail
   disarm _ host formed := Laws.State.disarm_wellFormed formed host
   openTimer _ detail _ formed member begun unstarted role reservable caught repeating :=
     have sited := Laws.State.timer_sited detail reservable repeating
@@ -127,9 +138,10 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
         rw [opened.distinct.items.eq_of_id present inside same]
         exact ⟨kept.1, fun _ found => by rw [kept.2] at found; cases found⟩)
       (fun _ other present same => by rw [opened.distinct.items.eq_of_id present inside same]; exact timed)
-      fun other present same => by
+      (fun other present same => by
         rw [opened.distinct.items.eq_of_id present inside same]
-        exact Laws.State.SiteFits.rekindTimer (formed.sited item member).2.2.2 timed failed
+        exact Laws.State.SiteFits.rekindTimer (formed.sited item member).2.2.2 timed failed)
+      fun _ _ _ _ _ => Laws.State.timer_subscribed failed
   subscribed state kind element scope site _ := by
     have reserves := Laws.State.reserve_reserves state element scope site.role
     rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
@@ -193,5 +205,47 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     bareBegin_wellFormed (fired_complete closed fired (.flows []) [] .outward) rfl
       (by rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact formed.owned.itemScopes item member) .flow
+
+/-- Only a Timer's view names a deadline (`Laws.State.undated`), so an item a deadline names is a subscription's.
+`OpenKind`'s cases are told apart here, its dispatch owner. -/
+theorem dated_subscribed {kind : OpenKind} (dated : kind.view.deadlineMs.isSome = true) : Laws.State.Subscribed kind := by
+  cases kind with
+  | timer detail => exact Laws.State.timer_subscribed detail
+  | userTask detail => rw [Laws.State.undated.1 detail] at dated; cases dated
+  | message detail => rw [Laws.State.undated.2.1 detail] at dated; cases dated
+  | signal detail => rw [Laws.State.undated.2.2.1 detail] at dated; cases dated
+  | conditional detail => rw [Laws.State.undated.2.2.2.1 detail] at dated; cases dated
+  | effect detail => rw [Laws.State.undated.2.2.2.2.1 detail] at dated; cases dated
+  | incident detail => rw [Laws.State.undated.2.2.2.2.2.1 detail] at dated; cases dated
+  | job detail => rw [Laws.State.undated.2.2.2.2.2.2 detail] at dated; cases dated
+
+/-- The item a Timer input fires (`Step.step`'s `.timerFire`) at a wait is open and of a subscription's kind: one its
+deadline or Timer names is a Timer, and a job stands at no wait (`Laws.State.SiteFits`). With `fireItem_wait` and
+`trigger_wait` (`Kernel.Laws.Subscriptions.Sites`), the `.wait` arm finds its catch Event on the Timer input's path. -/
+theorem timerFire_subscribed {ctx : Ctx} {state : State} {occurrence : OccurrenceRef} {item : OpenItem}
+    (formed : Laws.State.WellFormed ctx.program state)
+    (found : ((item? ctx state occurrence (·.deadlineMs) <|> item? ctx state occurrence (·.job)) <|>
+      item? ctx state occurrence (·.timer)) = some item) (site : item.site = .wait) :
+    item ∈ itemList state.openItems ∧ Laws.State.Subscribed item.kind := by
+  cases dated : item? ctx state occurrence (·.deadlineMs) with
+  | some dated' =>
+    rw [dated] at found
+    cases found
+    exact ⟨Laws.Hooks.item?_mem dated, dated_subscribed (Laws.Hooks.item?_view dated)⟩
+  | none =>
+    rw [dated] at found
+    cases jobbed : item? ctx state occurrence (·.job) with
+    | some jobbed' =>
+      rw [jobbed] at found
+      cases found
+      have member := Laws.Hooks.item?_mem jobbed
+      have fits := (formed.sited _ member).2.2.2
+      rw [site] at fits
+      have job := Laws.Hooks.item?_view jobbed
+      simp only [fits.1] at job
+      cases job
+    | none =>
+      rw [jobbed] at found
+      exact ⟨Laws.Hooks.item?_mem found, .inr (.inr (.inl (Laws.Hooks.item?_view found)))⟩
 
 end Kernel.Proofs.Step

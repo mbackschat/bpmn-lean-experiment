@@ -188,6 +188,25 @@ theorem effect_unsubscribed (detail : EffectDetail) : ¬ Subscribed (.effect det
 theorem incident_unsubscribed (detail : IncidentDetail) : ¬ Subscribed (.incident detail) := by
   simp [Subscribed, OpenKind.view]
 
+theorem userTask_unsubscribed (detail : UserTaskDetail) : ¬ Subscribed (.userTask detail) := by
+  simp [Subscribed, OpenKind.view]
+
+theorem timer_subscribed (detail : TimerDetail) : Subscribed (.timer detail) :=
+  .inr (.inr (.inl (by rw [timer_view]; rfl)))
+
+theorem conditional_subscribed (detail : ConditionalWaitDetail) : Subscribed (.conditional detail) := by
+  simp [Subscribed, OpenKind.view]
+
+/-- Only a Timer's view names a deadline. -/
+theorem undated : (∀ detail, (OpenKind.userTask detail).view.deadlineMs = none) ∧
+    (∀ detail, (OpenKind.message detail).view.deadlineMs = none) ∧
+    (∀ detail, (OpenKind.signal detail).view.deadlineMs = none) ∧
+    (∀ detail, (OpenKind.conditional detail).view.deadlineMs = none) ∧
+    (∀ detail, (OpenKind.effect detail).view.deadlineMs = none) ∧
+    (∀ detail, (OpenKind.incident detail).view.deadlineMs = none) ∧ ∀ detail, (OpenKind.job detail).view.deadlineMs = none :=
+  ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun detail => by
+    cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_]⟩
+
 /-- A job rekinded where a job stood still fits: a wait holds none. -/
 theorem SiteFits.rekindJob {site : ItemSite} {old : OpenKind} {element : ElementId}
     (fits : SiteFits program site old element) (was : old.view.job.isSome = true) (detail : JobDetail) :

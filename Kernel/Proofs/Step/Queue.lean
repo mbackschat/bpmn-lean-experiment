@@ -23,8 +23,8 @@ open Kernel
 scope occurrence it names, a begin names no reservation and a scope occurrence that stands (one that names a reservation
 goes through `Laws.State.signal_named_wellFormed`) and continues as issued, a completion completes an issued occurrence, no reservation a
 queued begin names and none a start Event's item of `program` waits on, an instance end records a failure exactly when
-it fails, a compensation may end as it asks, and a raise names an origin it finds (`Laws.State.Raisable`) and a
-settled host. -/
+it fails, a compensation may end as it asks, a raise names an origin it finds (`Laws.State.Raisable`) and a settled
+host, and a firing names a key whose open item at a wait is a subscription's (`Laws.State.FireSound`). -/
 def Queueable (program : Program) (s : State) : Signal → Prop
   | .arm host _ scope => Laws.State.OccurrenceIssued s host ∧ Laws.State.ScopeIssued s scope ∧
     ∀ occurrence ∈ s.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope
@@ -44,7 +44,7 @@ def Queueable (program : Program) (s : State) : Signal → Prop
   | .remove _ _ => True
   | .occur _ _ _ _ _ => True
   | .cancel _ => True
-  | .fire _ _ => True
+  | .fire id _ => Laws.State.FireSound s id
   | .compensationFailed _ _ _ _ => True
   | .compensationReady _ _ _ => True
   | .release _ => True
@@ -57,6 +57,15 @@ theorem resumeIssued_of {s : State} {scope : ScopeOccurrenceId} {resume : Option
     | none => simp [resumed] at held
     | some next => rw [resumed] at held; exact (ready next resumed).2.2 waiting held
 
+/-- An open item of a subscription's kind may be fired: its fresh key stays tabled (`ItemIssued`), and keys are distinct,
+so the only open item under its key is itself. -/
+theorem fireSound_of_open {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
+    (member : item ∈ itemList state.openItems) (subscribed : Laws.State.Subscribed item.kind) :
+    Laws.State.FireSound state item.id :=
+  ⟨(formed.issued.items item member).2.2, fun other inside same _ => by
+    rw [formed.distinct.items.eq_of_id inside member same]
+    exact subscribed⟩
+
 /-- Queuing a signal a well-formed state is ready for keeps it well-formed. -/
 theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {signal : Signal}
     (ready : Queueable program state signal) : Laws.State.WellFormed program (state.signal signal) := by
@@ -64,7 +73,8 @@ theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program
   case begin request =>
     exact Laws.State.signal_wellFormed formed (Laws.State.signal_queueSound formed (fun _ _ _ same => by simp at same)
         (fun _ same => by simp at same) (fun _ _ _ same => by simp at same) (fun _ _ same => by simp at same)
-        (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same))
+        (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same)
+        (fun _ _ same => by simp at same))
       (Laws.State.signal_claimed_begin formed ready.1 ready.2.1 fun _ _ _ _ same => by simp at same)
       (Laws.State.signal_settled_begin formed ready.1 (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by
         simp at same)
@@ -77,7 +87,7 @@ theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program
   all_goals
     refine Laws.State.signal_wellFormed formed (Laws.State.signal_queueSound formed (fun _ _ _ same => ?_)
         (fun _ same => ?_) (fun _ _ _ same => ?_) (fun _ _ same => ?_) (fun _ _ _ _ same => ?_) (fun _ _ _ _ _ same => ?_)
-        (fun _ _ same => ?_))
+        (fun _ _ same => ?_) (fun _ _ same => ?_))
       (Laws.State.signal_claimed formed (fun _ same => by simp at same) fun _ _ _ _ same => ?_)
       (Laws.State.signal_settled formed (fun _ same => by simp at same) (fun _ _ _ _ _ same => ?_)
         fun _ _ _ same named => ?_)
@@ -268,7 +278,7 @@ theorem fired_begin {state : State} (formed : Laws.State.WellFormed program stat
       exact placed found inside (same.trans named)) ⟨.flow, fun _ => .flow⟩
     (Laws.State.signal_queueSound formed (fun _ _ _ same => by simp at same) (fun _ same => by simp at same)
       (fun _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ _ _ same => by simp at same)
-      (fun _ _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same))
+      (fun _ _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ same => by simp at same))
     (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same
 
 end Kernel.Proofs.Step

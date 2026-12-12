@@ -57,7 +57,7 @@ private theorem openSubscription_journal (s : State) (kind : OpenKind)
 withdraw and rekind items and disarm hosts, and a subscription reserves its occurrence, which journals nothing. -/
 theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap UnitKey Transition compare → Prop) :
     Laws.Subscriptions.SubscriptionsOps program fun s => keeps (journalOf s) where
-  fire s _ _ same := by rw [signal_journal]; exact same
+  fire s _ _ same _ := by rw [signal_journal]; exact same
   rekindJob _ _ _ same _ _ := by rw [Laws.State.rekindItem_eq]; exact same
   rekindTimer _ _ _ same _ _ := by rw [Laws.State.rekindItem_eq]; exact same
   rekindConditional _ _ _ same _ := by rw [Laws.State.rekindItem_eq]; exact same

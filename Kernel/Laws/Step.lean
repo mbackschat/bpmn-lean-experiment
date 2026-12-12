@@ -906,6 +906,21 @@ theorem fireItem_ok {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired
   · exact .inr ran
   split at ran <;> first | exact .inl ⟨_, _, ‹_›, ran⟩ | exact .inr ran
 
+/-- A fired item that holds no job and stands off an Activity goes to `Hooks.trigger`. -/
+theorem fireItem_trigger {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired} {state : State}
+    (unjobbed : item.kind.view.job = none) (unactive : (ctx.program.element? item.element).bind (·.activity?) = none) :
+    fireItem hooks ctx item fired state = hooks.trigger ctx item fired state := by
+  unfold fireItem
+  simp [unjobbed, unactive]
+
+/-- A queued firing fires the item open under its key: it names no target `stale` or `gone` reads. -/
+theorem dispatchSignal_fire {hooks : Hooks} {ctx : Ctx} {key : ItemKey} {fired : Fired} {state : State} {item : OpenItem}
+    (found : state.openItems[key]? = some item) :
+    dispatchSignal hooks ctx (.fire key fired) state = fireItem hooks ctx item fired state := by
+  unfold dispatchSignal signalWork
+  rw [perform_run (by rw [stale_eq]; rfl) (by rw [gone_eq]; rfl)]
+  simp [found]
+
 /-- What `completeIdleScope` ran, which `completeIdleScope_ok` and `completeIdleScope_called` state. -/
 private theorem completeIdleScope_owner {hooks : Hooks} {ctx : Ctx} {scope : ScopeOccurrence} {state after : State}
     (ran : completeIdleScope hooks ctx scope state = .ok after) :

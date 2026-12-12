@@ -102,6 +102,10 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
     repeat' split at ran
     all_goals try cases ran
     obtain ⟨fired, same⟩ := fireAll_keeps ops _ (Feature.Propagation.ownReceivers ctx state _) state holds
+      fun item inside => by
+        unfold Feature.Propagation.ownReceivers at inside
+        obtain ⟨member, signalled⟩ := List.mem_filter.mp (List.mem_mergeSort.mp inside)
+        exact ⟨member, Option.isSome_of_any signalled⟩
     exact ops.complete _ _ _ _ _ (ops.batchIntents _ _ fired) (same ▸ member) begun (throwLeave_unnamed payload)
   | compensation record =>
     dsimp only at ran

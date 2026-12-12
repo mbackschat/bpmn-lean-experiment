@@ -296,6 +296,7 @@ theorem quiet_queueSound {u : State} (quiet : allSignals u = []) : QueueSound u 
   completes _ _ _ _ queued := by rw [quiet] at queued; cases queued
   compensates _ _ _ _ _ queued := by rw [quiet] at queued; cases queued
   cancels _ _ queued := by rw [quiet] at queued; cases queued
+  fires _ _ queued := by rw [quiet] at queued; cases queued
 
 /-- **`RaisesSound` across the commit** (`raises`). -/
 theorem quiet_raisesSound {program : Program} {u : State} (quiet : allSignals u = []) : RaisesSound program u :=

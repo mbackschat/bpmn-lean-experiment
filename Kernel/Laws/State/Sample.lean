@@ -93,7 +93,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
       · exact sub_within⟩
   failure := by simp [FailureRecorded, sample]
   queue := ⟨by simp [sample], by simp [sample], by simp [sample], by simp [sample], by simp [sample], by simp [sample],
-    by simp [sample]⟩
+    by simp [sample], by simp [sample]⟩
   counted := by simp [StartsCounted, starts, sample]
   occurrencesCounted := by
     obtain ⟨root, sub⟩ := sample_instance kind

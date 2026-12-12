@@ -126,6 +126,11 @@ theorem perform_stale {work : SignalWork} {state : State} (refused : stale state
     work.perform state = .error (.unsupported "interrupted-before-wait") := by
   simp [SignalWork.perform, refused]
 
+/-- Work that is neither stale nor names a target that is gone runs. -/
+theorem perform_run {work : SignalWork} {state : State} (fresh : stale state work = false) (present : gone state work = none) :
+    work.perform state = work.run state := by
+  simp [SignalWork.perform, fresh, present]
+
 /-- Work naming a key below a removed scope occurrence that its standing parent counted fails the input as stale
 (`scopeIssued_below_removed`). -/
 theorem stale_below_removed {work : SignalWork} {state : State} {outer rest : List ScopeSegment} {segment : ScopeSegment}
