@@ -66,7 +66,13 @@ def owners : List (Name × List Name) := [
   (`Kernel.JobPhase, [`Kernel.Feature.Subscriptions, `Kernel.Laws.Subscriptions, `Kernel.Proofs.Step]),
   (`Kernel.Token, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Laws.State, `Kernel.Proofs.Step]),
   (`Kernel.ItemSite, [`Kernel.State, `Kernel.Feature.Subscriptions, `Kernel.Laws.State, `Kernel.Laws.Subscriptions,
-    `Kernel.Proofs.Step])]
+    `Kernel.Proofs.Step]),
+  (`Kernel.TakeOrder, [`Kernel.Feature.Flow]),
+  (`Kernel.BranchSchedule, [`Kernel.Step, `Kernel.Feature.Flow, `Kernel.Feature.Compensation, `Kernel.Feature.MultiInstance,
+    `Kernel.Feature.Propagation.Throws, `Kernel.Admission.Flow.Concurrency, `Kernel.Admission.Flow.Order,
+    `Kernel.Admission.MultiInstance, `Kernel.Admission.Work, `Kernel.Admission.Profile, `Kernel.Laws.Step,
+    `Kernel.Laws.Flow, `Kernel.Laws.Compensation, `Kernel.Laws.MultiInstance, `Kernel.Laws.Propagation,
+    `Kernel.Proofs.MultiInstance.NumberedCompacts])]
 
 def guarded (type : Name) : Bool := owners.any (·.1 == type)
 
