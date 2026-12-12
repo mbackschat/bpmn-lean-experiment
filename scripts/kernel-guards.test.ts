@@ -1202,7 +1202,7 @@ test("the run-order table guard (DC28) needs every non-default option value clas
     return { ...copies, [file]: (copies[file] ?? "").replace(from, to) };
   };
   seeded(orderClassFindings, edit(options, "  | eachWrite\n", "  | eachWrite\n  | eachRead\n"),
-    /ProfileOptions\.conditionalRetrigger value eachRead is not classified by run-order dependence/u);
+    /Kernel\/IL\/Types\/Options\.lean:\d+: ProfileOptions\.conditionalRetrigger value eachRead is not classified by run-order dependence/u);
   seeded(orderClassFindings, edit(lean, "  ⟨(·.signalPayload == .variables), none⟩,\n", ""),
     /signalPayload value variables is not classified[\s\S]*entry 43 is signalPayload\.variables order-free, Lean's is signalDelivery/u);
   seeded(orderClassFindings, edit(lean, "(·.scopeStart == .required)", "(·.scopeStart == .implicit)"),

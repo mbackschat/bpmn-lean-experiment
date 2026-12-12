@@ -20,6 +20,7 @@ import {
   isLeanExecutable,
   leanDeclarations,
   optionRecord,
+  optionsFile,
   TokenKind,
   typeScriptEnums,
   type KernelTree,
@@ -667,7 +668,7 @@ export function orderClassFindings(tree: KernelTree): string[] {
   for (const field of record) {
     for (const value of field.values) {
       if (value !== field.default && !seen.has(`${field.name}.${value}`)) {
-        findings.push(finding(12, lean, field.line, `ProfileOptions.${field.name} value ${value} is not classified by run-order dependence in orderClasses`));
+        findings.push(finding(12, { file: optionsFile }, field.line, `ProfileOptions.${field.name} value ${value} is not classified by run-order dependence in orderClasses`));
       }
     }
   }
