@@ -258,6 +258,69 @@ def armScope (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) : Outcome :
       | none, none => .ok (state, none)
       | none, some _ => .error (.semanticFailure .invariant "event-subprocess-without-start")
 
+/-- Subscribe each of one arming's subscriptions in order and queue what its contests resolve to, as `subscribeAll`
+does, also answering the firings. -/
+def subscribeFired {α : Type} (ctx : Ctx) (state : State) (prior : List OpenItem) (entries : List α)
+    (each : State → α → Except Failure (State × Option OpenItem)) : Except Failure (State × List OpenItem) := do
+  let (state, fired) ← entries.foldlM (fun (state, fired) entry => do
+    let (state, item) ← each state entry
+    pure (state, fired ++ item.toList)) (state, prior)
+  let firings ← resolveContests ctx state [] fired
+  pure (fireAll none firings state, firings)
+
+/-- Whether firing `item` interrupts the begun occurrence `host`: an interrupting boundary of it, or a withdrawal whose
+region holds its scope occurrence or the scope occurrence `opened` its entry entered (`PvmExecutionImpl.java:2108`: the
+behaviour runs only while the execution is still on the same activity instance). -/
+def interrupts (ctx : Ctx) (state : State) (host : Occurrence) (opened : Option ScopeOccurrenceId) (item : OpenItem) :
+    Bool :=
+  (withdrawal ctx item).any fun withdraw =>
+    withdraw.removes host.id || (withdraw.region state).contains host.scope || opened.any (withdraw.region state).contains
+
+/-- The opening of a begun occurrence's boundaries inside its begin when `boundaries` asks, as `arm` does; answers the
+firings. -/
+def armHost (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (state : State) :
+    Except Failure (State × List OpenItem) :=
+  if !boundaries then pure (state, []) else
+    match (ctx.program.element? host.element).bind (·.envelope?) with
+    | none => .error (.semanticFailure .invariant "arm-without-envelope")
+    | some envelope =>
+      let evaluate := envelope.multiInstance.isSome || (enabledWith ctx state host.id).isNone
+      subscribeFired ctx state [] envelope.boundaries fun state boundary =>
+        let arming : Arming :=
+          { values := state.evalContext ctx.program (state.ownScope host.id host.scope),
+            names := state.evalContext ctx.program host.scope, repeats := !boundary.interrupting }
+        subscribe ctx arming state boundary.subscription boundary.id host.scope (.boundary host.id) evaluate
+
+/-- The opening of the Event Sub-Process starts of the scope occurrence `opened` a begun occurrence's entry entered, as
+`armScope` does; answers the firings. -/
+def armOpened (ctx : Ctx) (opened : Option ScopeOccurrenceId) (state : State) :
+    Except Failure (State × List OpenItem) :=
+  match opened with
+  | none => pure (state, [])
+  | some scope => do
+    let (state, enabled) ← enabledBoundaries ctx scope state
+    subscribeFired ctx state enabled (state.childrenOf ctx.program scope) fun state child =>
+      match child.scope?.bind fun (header, payload) => (ctx.eventStart payload).map (header.id, ·) with
+      | none => .ok (state, none)
+      | some (eventSubProcess, subscription, interrupting) => do
+        let arming : Arming :=
+          { values := state.evalContext ctx.program scope, names := enclosingContext ctx.program state scope
+            repeats := !interrupting }
+        match startEvent? ctx eventSubProcess, ← waitKind ctx arming subscription with
+        | some start, _ => subscribe ctx arming state subscription start scope .start
+        | none, none => .ok (state, none)
+        | none, some _ => .error (.semanticFailure .invariant "event-subprocess-without-start")
+
+/-- `Hooks.armBegun`: open, inside the begin of `host` (R-69's stage 2), its boundaries when `boundaries` asks
+(`armHost`), then the Event Sub-Process starts of the scope occurrence `opened` its entry entered (`armOpened`), each
+evaluating its Conditionals once (stage 4b) and queueing its firings; the answer is whether one of them interrupts
+`host` (`interrupts`), whose behaviour then does not run (`PvmAtomicOperationActivityExecute.java:42-61`). -/
+def armBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : Option ScopeOccurrenceId) (state : State) :
+    Except Failure (State × Bool) := do
+  let (state, hostFired) ← armHost ctx host boundaries state
+  let (state, scopeFired) ← armOpened ctx opened state
+  pure (state, (hostFired ++ scopeFired).any (interrupts ctx state host opened))
+
 /-! ## Root start triggers -/
 
 /-- The address a root Signal start subscribes to: its Signal's QName under `SignalNames.identifier` (BPMN 2.0.2

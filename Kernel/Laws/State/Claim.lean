@@ -6,7 +6,7 @@ public import Kernel.Laws.State.Enter
 
 That queuing a begin which names reservations keeps `WellFormed` when it begins in a scope occurrence that stands, and
 names distinct reservations, each beginnable there and claimed by nothing, its Event Sub-Process start reservation
-lying there; and what an Event Sub-Process's entry does to its start Event's reservation (`Feature.Scopes.arriveScope`):
+lying there; and what an Event Sub-Process's entry does to its start Event's reservation (`Feature.Scopes.enterSubProcess`):
 an interrupting one's clearing of its parent keeps it, entering the Event Sub-Process's own scope occurrence leaves it
 beginnable there, and queuing an arming leaves it unclaimed. It reads no body. Which signal is queued, only
 `Signal`'s owners may tell, so the lemmas take what they need of it as premises. Nothing executable imports this

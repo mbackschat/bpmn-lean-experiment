@@ -81,9 +81,7 @@ theorem exclusiveArrival : ExclusiveArrival := by
   subst same
   obtain ⟨standing, _⟩ | ⟨_, begun_⟩ := arrival
   · simp [element, Laws.IL.jobBefore_gateway, immediate] at standing
-  obtain ⟨sourceType, begun, occurrence, ⟨entered, ⟨_, made, ⟨dispatched, written⟩⟩⟩⟩ := Laws.Step.begin_ok begun_
-  obtain ⟨_, unwritten⟩ := (Laws.Step.writeStart_ok written).resolve_right fun ⟨nonempty, _⟩ => nonempty (by simp)
-  subst unwritten
+  obtain ⟨sourceType, begun, occurrence, ⟨_, made, dispatched⟩⟩ := Laws.Step.begin_ok begun_
   have fresh := Laws.State.beginOccurrence_fresh (state := { state with issuing := unit, issueNext := 0 })
     (sourceType := sourceType)
     (role := Step.roleOf ctx.program { element := reached, scope, incoming := some flow })
@@ -955,18 +953,12 @@ which this module fills for `Laws.State.WellFormed`. -/
 
 /-- Under `cibLocals` the registered hooks enter each instance holding its `loopCounter`. -/
 theorem registered_countersEntered : MultiInstance.CountersEntered Registry.hooks := by
-  refine ⟨fun ctx _ _ loop _ state _ formed member begun named cib apart ran => ?_,
+  refine ⟨fun ctx _ _ loop _ _ _ _ _ _ begun cib apart entry formed member frame ran => ?_,
     fun ctx _ _ _ state _ formed stands cib apart ran => ?_⟩
-  · rw [Laws.Registry.hooks_arriveMultiInstance] at ran
-    rcases MultiInstance.arriveMultiInstance_counted multiInstanceOps formed member begun
-      (enterBody_wellFormed formed member begun _)
-      (fun _ kept present => ⟨queueArm_wellFormed kept present begun named, fun _ settled => settled.signal fun _ same => by
-        simp at same⟩) cib
-      (Laws.MultiInstance.itemName_ne apart.1 apart.2.1 apart.2.2) ran with ⟨held, same⟩ | counted
-    · subst same
-      exact MultiInstance.nothingCounted fun other inside scope active =>
-        (multiInstanceOps.placed _ other formed (by rwa [Laws.Hooks.hold_eq, Laws.State.putHeld_eq] at inside) scope active).1
-    · exact counted
+  · rw [Laws.Registry.hooks_behaveBody] at ran
+    rw [Laws.Registry.hooks_enterBody] at entry
+    exact MultiInstance.behaveBody_counted multiInstanceOps entry formed member begun frame.scopes
+      (congrArg (·.multiInstances) frame.slots) cib (Laws.MultiInstance.itemName_ne apart.1 apart.2.1 apart.2.2) ran
   · rw [Laws.Registry.hooks_instanceCompleted] at ran
     exact MultiInstance.instanceCompleted_counted multiInstanceOps formed stands cib
       (fun _ _ looped => Laws.MultiInstance.itemName_ne (apart _ _ looped).1 (apart _ _ looped).2.1
@@ -1103,7 +1095,7 @@ theorem registered_returnContinuesCaller : Former.ReturnContinuesCaller Registry
 
 /-- A Call installs its evaluated inputs as its called root's variables under the registered hooks. -/
 theorem registered_callInstallsSnapshot : Former.CallInstallsSnapshot Registry.hooks :=
-  Former.callInstallsSnapshot Laws.Registry.hooks_arriveActivity
+  Former.callInstallsSnapshot Laws.Registry.hooks_enterActivity Laws.Registry.hooks_behaveActivity
 
 /-- The registered hooks keep `WellFormed` and the lane invariant of called instances (`Former.Formed`): the feature
 records follow from `WellFormed`'s and the lane's frames. -/

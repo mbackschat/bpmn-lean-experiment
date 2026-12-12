@@ -311,7 +311,8 @@ type HookLanguage = "lean" | "typeScript";
 /**
  * What each query answers when its feature is absent (OD2 (1), docs/REWRITE-2-PROPOSAL.md, "Hook defaults"), as the
  * token text after the default's `=>`. `select`, `correlates` and `delivered` answer an invariant error instead, because
- * a registry without them is a wiring defect, so the registry must fill them (`fails`). `construct` answers `unsupported`
+ * a registry without them is a wiring defect, so the registry must fill them (`fails`); so do the begin pipeline's
+ * stages that answer more than an `Outcome` (`enterActivity`, `enterBody`, `enterSubProcess`, `armBegun`, R-69). `construct` answers `unsupported`
  * (`mapping.structuredParameter`): a registry may build no structured value, and the reference registry builds them.
  */
 const invariantError: Readonly<Record<HookLanguage, RegExp>> = {
@@ -328,6 +329,10 @@ const absentAnswers: Readonly<Record<string, Readonly<Record<HookLanguage, RegEx
   select: invariantError,
   correlates: invariantError,
   delivered: invariantError,
+  enterActivity: invariantError,
+  enterBody: invariantError,
+  enterSubProcess: invariantError,
+  armBegun: invariantError,
 };
 
 type HookDefault = Readonly<{ name: string; line: number; tokens: readonly Token[] }>;

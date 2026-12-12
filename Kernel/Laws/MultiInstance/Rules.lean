@@ -81,7 +81,7 @@ structure Owned (s : State) (run : MultiInstanceRun) : Prop where
   ownScopes : ∀ (first second : Nat) (scope : ScopeOccurrenceId), run.instances[first]? = some (.active scope) →
     run.instances[second]? = some (.active scope) → first = second
 
-/-- The body's scope occurrence belongs to the body occurrence, which entered it (`MultiInstance.arriveMultiInstance`),
+/-- The body's scope occurrence belongs to the body occurrence, which entered it (`MultiInstance.enterBody`),
 so removing the body occurrence removes the scope occurrence and every instance below it (§13.3.7). -/
 def BodyOwns (s : State) (run : MultiInstanceRun) : Prop :=
   ∀ entry ∈ s.scopes, entry.id = run.scope → entry.occurrence = some run.occurrence

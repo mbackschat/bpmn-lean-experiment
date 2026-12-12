@@ -58,8 +58,16 @@ theorem hooks_raise : Registry.hooks.raise = Feature.Propagation.raise
       handlerRecord := Feature.Compensation.runningRecord } := by
   simp only [Registry.hooks, Registry.propagationHooks]
 
-/-- Scopes arrives at every Scope. -/
-theorem hooks_arriveScope : Registry.hooks.arriveScope = Feature.Scopes.arriveScope := by
+/-- Scopes enters every Scope. -/
+theorem hooks_enterSubProcess : Registry.hooks.enterSubProcess = Feature.Scopes.enterSubProcess := by
+  simp only [Registry.hooks]
+
+/-- Scopes begins every entered Scope's start. -/
+theorem hooks_behaveSubProcess : Registry.hooks.behaveSubProcess = Feature.Scopes.behaveSubProcess := by
+  simp only [Registry.hooks]
+
+/-- Subscriptions opens what every begun occurrence's entry created. -/
+theorem hooks_armBegun : Registry.hooks.armBegun = Feature.Subscriptions.armBegun := by
   simp only [Registry.hooks]
 
 /-- Scopes completes every idle Scope. -/
@@ -163,12 +171,20 @@ theorem hooks_completeCall : Registry.hooks.completeCall = Feature.Work.complete
 theorem hooks_completeBody : Registry.hooks.completeBody = Feature.MultiInstance.completeBody := by
   simp only [Registry.hooks]
 
-/-- Work takes every Activity that arrives, with the registry's decision runner. -/
-theorem hooks_arriveActivity : Registry.hooks.arriveActivity = Feature.Work.arriveActivity Registry.workHooks := by
+/-- Work enters every Activity that begins. -/
+theorem hooks_enterActivity : Registry.hooks.enterActivity = Feature.Work.enterActivity := by
   simp only [Registry.hooks]
 
-/-- Multi-Instance enters every body that arrives. -/
-theorem hooks_arriveMultiInstance : Registry.hooks.arriveMultiInstance = Feature.MultiInstance.arriveMultiInstance := by
+/-- Work runs every entered Activity's behaviour, with the registry's decision runner. -/
+theorem hooks_behaveActivity : Registry.hooks.behaveActivity = Feature.Work.behaveActivity Registry.workHooks := by
+  simp only [Registry.hooks]
+
+/-- Multi-Instance enters every body that begins. -/
+theorem hooks_enterBody : Registry.hooks.enterBody = Feature.MultiInstance.enterBody := by
+  simp only [Registry.hooks]
+
+/-- Multi-Instance begins every entered body's instances. -/
+theorem hooks_behaveBody : Registry.hooks.behaveBody = Feature.MultiInstance.behaveBody := by
   simp only [Registry.hooks]
 
 /-- Multi-Instance records every instance's completion. -/

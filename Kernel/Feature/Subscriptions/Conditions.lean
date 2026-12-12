@@ -80,6 +80,11 @@ def Withdrawal.withdrawFrom : Withdrawal → State → State
   | .arms gateway, state => state.disarm gateway
   | .inside scope, state => (state.withdrawHost scope).withdrawInside scope
 
+/-- Whether the withdrawal removes the occurrence `id` itself: an interrupting boundary of it. -/
+def Withdrawal.removes (id : OccurrenceId) : Withdrawal → Bool
+  | .host occurrence => occurrence == id
+  | .arms _ | .inside _ => false
+
 /-- Whether the withdrawal is an Event-Based Gateway arm's. -/
 def Withdrawal.disarms : Withdrawal → Bool
   | .arms _ => true

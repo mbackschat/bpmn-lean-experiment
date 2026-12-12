@@ -150,7 +150,7 @@ def heldLoopReads (program : Program) (element : Element) : NameSet :=
 
 /-- The names a held occurrence of `element`'s InputSet availability reads when it is evaluated again at its release
 (`Kernel.Step.Release`), exactly those whose value can turn an unavailable read available: the sources of its Data
-Input Associations, its envelope's (`Feature.Work.arriveActivity`, `Feature.Scopes.enter`) and a Call's copies
+Input Associations, its envelope's (`Feature.Work.enterActivity`, `Feature.Scopes.enter`) and a Call's copies
 (`Feature.Work.Call.invoke`), and for a Multi-Instance body under `hold` its count or collection (`heldLoopReads`). No
 input parameter, whose failure rolls back rather than holds, no work's own reads (a Script Task's snapshot, a decision's
 inputs) and no completion condition is among them, though `beginReads` counts them for the walk. -/

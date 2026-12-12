@@ -42,7 +42,7 @@ change to either statement that breaks the fit fails this file.
     `Laws.Flow.ChainEnds`, which the admission cone discharges.
 - `#mirrors` ties a classification a proof reads below a cone to the owner's dispatch it mirrors: `Laws.Work.Waits`,
   under which DC18's waiting-Task clause is read, is `true` on exactly the `Work` constructors whose alternative in
-  `Feature.Work.arriveActivity` applies `openWork`. It reads the elaborated matchers, so a new constructor or a changed
+  `Feature.Work.behaveActivity` applies `openWork`. It reads the elaborated matchers, so a new constructor or a changed
   alternative fails here; a classifier or dispatch that names no constructor fails too, and a seeded block shows each
   finding raised.
 
@@ -373,17 +373,19 @@ theorem registered_beginOrder {program : Program} (admitted : AdmissionRegistry.
 
 The counters' item premise under `MultiInstanceCounters.cibLocals`, of every loop of an admitted program. -/
 
-/-- `Proofs.Step.registered_countersEntered`'s arrival, for a loop of an admitted program, under `cibLocals`. -/
+/-- `Proofs.Step.registered_countersEntered`'s body behaviour, for a loop of an admitted program, under `cibLocals`. -/
 theorem registered_countersEnteredOnArrival {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
     {header : Header} {envelope : Envelope} {loop : MultiInstance} {element : ElementId} {occurrence : Occurrence}
-    {state after : State} (looped : Laws.MultiInstance.LoopOf ctx.program element loop)
+    {run : MultiInstanceRun} {begun entered state after : State} (looped : Laws.MultiInstance.LoopOf ctx.program element loop)
+    (isBegun : occurrence.begun = true) (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
+    (entry : Registry.hooks.enterBody ctx header envelope loop occurrence begun = .ok (entered, some run))
     (formed : Laws.State.WellFormed ctx.program state) (member : occurrence ∈ state.occurrences)
-    (begun : occurrence.begun = true) (named : header.id = occurrence.element)
-    (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
-    (ran : Registry.hooks.arriveMultiInstance ctx header envelope loop occurrence state = .ok after) :
+    (frame : Laws.Step.BeginFrame entered state)
+    (ran : Registry.hooks.behaveBody ctx header envelope loop run state = .ok after) :
     Laws.MultiInstance.SlotsCounted state after :=
-  Proofs.Step.registered_countersEntered.1 ctx header envelope loop occurrence state after formed member begun named cib
-    (Laws.AdmissionRegistry.itemApart_of_admit admitted Laws.Step.envelope?_some cib element loop looped) ran
+  Proofs.Step.registered_countersEntered.1 ctx header envelope loop occurrence run begun entered state after isBegun cib
+    (Laws.AdmissionRegistry.itemApart_of_admit admitted Laws.Step.envelope?_some cib element loop looped) entry formed
+    member frame ran
 
 /-- `Proofs.Step.registered_countersEntered`'s instance completion on an admitted program under `cibLocals`. -/
 theorem registered_countersEnteredOnCompletion {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
@@ -697,4 +699,4 @@ error: KernelMirrorSeed.Kind.waiting: no alternative of KernelMirrorSeed.unmatch
 
 -- DC18's waiting-Task clause is read under `Laws.Work.Waits` (`Kernel.Laws.Step.WaitingTask`), below the cone of
 -- `Feature.Work`, whose arrival opens the item a Task waits on (`openWork`).
-#mirrors Kernel.Laws.Work.Waits Kernel.Feature.Work.arriveActivity Kernel.Feature.Work.openWork Kernel.Work
+#mirrors Kernel.Laws.Work.Waits Kernel.Feature.Work.behaveActivity Kernel.Feature.Work.openWork Kernel.Work

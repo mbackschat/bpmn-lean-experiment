@@ -30,7 +30,7 @@ open Kernel.Proofs.Frame (OccursAlongside FrameAlongside StoresAlongside Unmoved
 /-! ## What an input keeps of its start's bodies
 
 Only an arrival sets a body's slot record afresh, and it arrives on the occurrence whose start the input's draft
-journalled last (`Laws.Step.HookContract.arriveMultiInstance`), so an input carries, from its start `b`, that no
+journalled last (`Laws.Step.HookContract.behaveBody`), so an input carries, from its start `b`, that no
 occurrence keyed by a body of `b` has a start in the draft (`Unstarted`): such an occurrence was begun at `b`, and a
 begin starts an unbegun reservation or a fresh occurrence, under a key no begun one has. Beside it the input carries
 what it keeps of the bodies of `b` (`Snapshots`): every other operation keeps a body's record, removes it or records an

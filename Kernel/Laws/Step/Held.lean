@@ -8,8 +8,8 @@ public import Kernel.Laws.State.Held
 `Laws.State.HeldBegun` beside `WellFormed` (`HeldInv`) across `Step`'s own phases (`phases_held`), the completion
 pipeline (`pipelinePhases_held`, so `complete_keeps`) and so a whole closure (`settle_held`), from what the hooks must
 keep (`HeldHooks`); `Proofs.Step.reaches_held` lifts it to every state the closure relation reaches, whichever enabled
-unit runs. Under it every begin hands its arrival hook an occurrence no held entry names (`begin_unheld`), the absence
-fact under which an arrival that holds its occurrence adds exactly one held entry (`HeldHooks.arrival_size`,
+unit runs. Under it every begin hands its entry hook an occurrence no held entry names (`begin_unheld`), the absence
+fact under which an entry that holds its occurrence adds exactly one held entry (`HeldHooks.arrival_size`,
 `Laws.Hooks.hold_size`). The commit's renaming keeps the form, since it renames no two issued occurrences alike
 (`compact_heldBegun`). Nothing executable imports this module; it reads no hook body.
 -/
@@ -36,27 +36,33 @@ theorem begin_unheld {program : Program} {state : State} {request : BeginRequest
     fun occurrence member named => ((admitted.2.1 id (by simp [names, reserved])).1.2 occurrence member named).1
 
 /-- **What the hooks must keep and do of held entries**, one obligation per `Hooks` field (KD7): the hook contract of
-`HeldInv`, and of the three arrival hooks that hold, `Hooks.arriveActivity` (an unavailable InputSet, BPMN 2.0.2
-§10.4.2, a Call's included), `Hooks.arriveScope` (a Sub-Process's) and `Hooks.arriveMultiInstance` (an unavailable count
-or collection), that the only held entry they create is their own occurrence's in its scope occurrence, and that they
-drop none. A release that holds again needs no obligation: `Step.releaseHeld` then returns the state it started from.
-Apart from `HookContract`, so the registered hooks' contract of `WellFormed` stands unchanged; the registered hooks
-discharge it with the feature bodies (K5b). -/
+`HeldInv`, and of the hooks of a begin that hold, the entries `Hooks.enterActivity` (an unavailable InputSet, BPMN 2.0.2
+§10.4.2), `Hooks.enterSubProcess` (a Sub-Process's) and `Hooks.enterBody` (an unavailable count or collection), and a Call's
+behaviour `Hooks.behaveActivity` (its called root's unavailable InputSet, which holds from the begun state `arrived`),
+that the only held entry they create is their own occurrence's in its scope occurrence, and that they drop none. A
+release that holds again needs no obligation: `Step.releaseHeld` then returns the state it started from. Apart from
+`HookContract`, so the registered hooks' contract of `WellFormed` stands unchanged; the registered hooks discharge it
+with the feature bodies (K5b). -/
 structure HeldHooks (hooks : Hooks) : Prop where
   contract : HookContract hooks HeldInv
-  arriveActivity : ∀ ctx header payload occurrence state after, HeldInv ctx.program state →
+  enterActivity : ∀ ctx header payload occurrence state after result, HeldInv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true →
-    hooks.arriveActivity ctx header payload occurrence state = .ok after →
+    hooks.enterActivity ctx header payload occurrence state = .ok (after, result) →
     after.slots.heldMap = state.slots.heldMap ∨
       after.slots.heldMap = state.slots.heldMap.insert occurrence.id occurrence.scope
-  arriveScope : ∀ ctx header payload occurrence entry state after, HeldInv ctx.program state →
+  behaveActivity : ∀ ctx header payload occurrence inputs arrived state after, HeldInv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true →
-    hooks.arriveScope ctx header payload occurrence entry state = .ok after →
+    hooks.behaveActivity ctx header payload occurrence inputs arrived state = .ok after →
+    after.slots.heldMap = state.slots.heldMap ∨
+      after.slots.heldMap = arrived.slots.heldMap.insert occurrence.id occurrence.scope
+  enterSubProcess : ∀ ctx header payload occurrence entry state after result, HeldInv ctx.program state →
+    occurrence ∈ state.occurrences → occurrence.begun = true →
+    hooks.enterSubProcess ctx header payload occurrence entry state = .ok (after, result) →
     after.slots.heldMap = state.slots.heldMap ∨
       after.slots.heldMap = state.slots.heldMap.insert occurrence.id occurrence.scope
-  arriveMultiInstance : ∀ ctx header envelope loop occurrence state after, HeldInv ctx.program state →
+  enterBody : ∀ ctx header envelope loop occurrence state after result, HeldInv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true →
-    hooks.arriveMultiInstance ctx header envelope loop occurrence state = .ok after →
+    hooks.enterBody ctx header envelope loop occurrence state = .ok (after, result) →
     after.slots.heldMap = state.slots.heldMap ∨
       after.slots.heldMap = state.slots.heldMap.insert occurrence.id occurrence.scope
 
@@ -71,39 +77,40 @@ theorem arrival_size {before after : HeldMap} {occurrence : Occurrence} (unheld 
     rw [Std.ExtTreeMap.size_insert, Std.ExtTreeMap.contains_eq_isSome_getElem?, unheld]
     simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
 
-/-- **The held-record creation law at an Activity's arrival** (K5a): from an occurrence no held entry names, as every
-begin hands one over (`begin_unheld`), the arrival either holds nothing or adds exactly its occurrence's entry. -/
-theorem HeldHooks.arriveActivity_size {hooks : Hooks} (obligations : HeldHooks hooks) {ctx : Ctx} {header : Header}
-    {payload : ActivityPayload} {occurrence : Occurrence} {state after : State} (holds : HeldInv ctx.program state)
+/-- **The held-record creation law at an Activity's entry** (K5a): from an occurrence no held entry names, as every
+begin hands one over (`begin_unheld`), the entry either holds nothing or adds exactly its occurrence's entry. -/
+theorem HeldHooks.enterActivity_size {hooks : Hooks} (obligations : HeldHooks hooks) {ctx : Ctx} {header : Header}
+    {payload : ActivityPayload} {occurrence : Occurrence} {state after : State}
+    {result : Option (List (String × Value) × Bool)} (holds : HeldInv ctx.program state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (unheld : state.slots.heldMap[occurrence.id]? = none)
-    (ran : hooks.arriveActivity ctx header payload occurrence state = .ok after) :
+    (ran : hooks.enterActivity ctx header payload occurrence state = .ok (after, result)) :
     after.slots.heldMap.size = state.slots.heldMap.size ∨
       (after.slots.heldMap[occurrence.id]? = some occurrence.scope ∧
         after.slots.heldMap.size = state.slots.heldMap.size + 1) :=
-  arrival_size unheld (obligations.arriveActivity _ _ _ _ _ _ holds member begun ran)
+  arrival_size unheld (obligations.enterActivity _ _ _ _ _ _ _ holds member begun ran)
 
-/-- **The held-record creation law at a Scope's arrival**, as at an Activity's. -/
-theorem HeldHooks.arriveScope_size {hooks : Hooks} (obligations : HeldHooks hooks) {ctx : Ctx} {header : Header}
+/-- **The held-record creation law at a Scope's entry**, as at an Activity's. -/
+theorem HeldHooks.enterSubProcess_size {hooks : Hooks} (obligations : HeldHooks hooks) {ctx : Ctx} {header : Header}
     {payload : ScopePayload} {occurrence : Occurrence} {entry : ScopeEntry} {state after : State}
-    (holds : HeldInv ctx.program state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (unheld : state.slots.heldMap[occurrence.id]? = none)
-    (ran : hooks.arriveScope ctx header payload occurrence entry state = .ok after) :
+    {result : Option ScopeOccurrenceId} (holds : HeldInv ctx.program state) (member : occurrence ∈ state.occurrences)
+    (begun : occurrence.begun = true) (unheld : state.slots.heldMap[occurrence.id]? = none)
+    (ran : hooks.enterSubProcess ctx header payload occurrence entry state = .ok (after, result)) :
     after.slots.heldMap.size = state.slots.heldMap.size ∨
       (after.slots.heldMap[occurrence.id]? = some occurrence.scope ∧
         after.slots.heldMap.size = state.slots.heldMap.size + 1) :=
-  arrival_size unheld (obligations.arriveScope _ _ _ _ _ _ _ holds member begun ran)
+  arrival_size unheld (obligations.enterSubProcess _ _ _ _ _ _ _ _ holds member begun ran)
 
-/-- **The held-record creation law at a Multi-Instance body's arrival** (K5a), as at an Activity's. -/
-theorem HeldHooks.arriveMultiInstance_size {hooks : Hooks} (obligations : HeldHooks hooks) {ctx : Ctx}
+/-- **The held-record creation law at a Multi-Instance body's entry** (K5a), as at an Activity's. -/
+theorem HeldHooks.enterBody_size {hooks : Hooks} (obligations : HeldHooks hooks) {ctx : Ctx}
     {header : Header} {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence} {state after : State}
-    (holds : HeldInv ctx.program state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (unheld : state.slots.heldMap[occurrence.id]? = none)
-    (ran : hooks.arriveMultiInstance ctx header envelope loop occurrence state = .ok after) :
+    {result : Option MultiInstanceRun} (holds : HeldInv ctx.program state) (member : occurrence ∈ state.occurrences)
+    (begun : occurrence.begun = true) (unheld : state.slots.heldMap[occurrence.id]? = none)
+    (ran : hooks.enterBody ctx header envelope loop occurrence state = .ok (after, result)) :
     after.slots.heldMap.size = state.slots.heldMap.size ∨
       (after.slots.heldMap[occurrence.id]? = some occurrence.scope ∧
         after.slots.heldMap.size = state.slots.heldMap.size + 1) :=
-  arrival_size unheld (obligations.arriveMultiInstance _ _ _ _ _ _ _ holds member begun ran)
+  arrival_size unheld (obligations.enterBody _ _ _ _ _ _ _ _ holds member begun ran)
 
 /-! ## `Step`'s own phases -/
 

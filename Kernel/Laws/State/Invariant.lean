@@ -898,7 +898,7 @@ structure ReservationsClaimed (s : State) : Prop where
   scopesIssued : ∀ request, Queued s request → ScopeIssued s request.scope
   /-- A queued begin's Event Sub-Process start reservation lies in the scope occurrence it begins in, as the firing
   that queues the begin reads both off the item that held it (`Subscriptions.fireEventStart`), so the interrupting
-  entry's clearing of that scope occurrence keeps it housed (`Scopes.arriveScope`). -/
+  entry's clearing of that scope occurrence keeps it housed (`Scopes.enterSubProcess`). -/
   innerPlaced : ∀ request, Queued s request → InnerPlaced s request
 
 /-! ## What the slots complete -/
@@ -1020,7 +1020,7 @@ def RaisesSound (program : Program) (s : State) : Prop :=
 /-- An occurrence numbered as a Multi-Instance body is of an element the program declares a Multi-Instance envelope:
 `Step.roleOf` numbers a body only for such an element, a reservation numbers under the element's own counter
 (`State.reserve`), and an occurrence keeps its role. So `Step.dispatch` hands every body to
-`Hooks.arriveMultiInstance` (`Step.bodyLoop?`), and every other hook an occurrence numbered under its element's
+`Hooks.enterBody` (`Step.bodyLoop?`), and every other hook an occurrence numbered under its element's
 counter. An occurrence on its element's job counter, a job's anchor, is of no start Event (`Program.jobAnchorable`), so
 the start Event's reservation a begin names is no job's anchor (`Beginnable`). -/
 def BodyRoles (program : Program) (s : State) : Prop :=

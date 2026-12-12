@@ -580,14 +580,31 @@ structure Hooks where
   /-- Starts: a start Event's occurrence began, fired by the trigger. -/
   arriveStart : Ctx → Header → StartPayload → StartTrigger → Occurrence → State → Outcome :=
     fun _ _ _ _ _ => refuse "start"
-  /-- Work: an Activity's occurrence began. -/
-  arriveActivity : Ctx → Header → ActivityPayload → Occurrence → State → Outcome :=
-    fun _ _ _ _ => refuse "activity"
-  /-- MultiInstance: the body occurrence of an element with Multi-Instance loop characteristics began. -/
-  arriveMultiInstance : Ctx → Header → Envelope → MultiInstance → Occurrence → State → Outcome :=
+  /-- Work: an Activity occurrence's entry, the first stage of its begin (R-69, `Step.beginActivity`): its inputs
+  evaluated and its local scope entered, or the occurrence held (`none`); with the inputs, whether the begin opens its
+  boundaries. -/
+  enterActivity : Ctx → Header → ActivityPayload → Occurrence → State →
+      Except Failure (State × Option (List (String × Value) × Bool)) :=
+    fun _ _ _ _ _ => .error (.semanticFailure .invariant "activity")
+  /-- Work: an entered Activity's behaviour, its begin's last stage, given its inputs, the state its begin started from
+  and the state its earlier stages left. -/
+  behaveActivity : Ctx → Header → ActivityPayload → Occurrence → List (String × Value) → State → State → Outcome :=
+    fun _ _ _ _ _ _ => refuse "activity"
+  /-- MultiInstance: a body occurrence's entry (R-69): its count read and its body scope entered, the run it starts, or
+  the body held or completed at once (`none`). -/
+  enterBody : Ctx → Header → Envelope → MultiInstance → Occurrence → State →
+      Except Failure (State × Option MultiInstanceRun) :=
+    fun _ _ _ _ _ _ => .error (.semanticFailure .invariant "multiInstance")
+  /-- MultiInstance: an entered body's behaviour, its instances begun or staged. -/
+  behaveBody : Ctx → Header → Envelope → MultiInstance → MultiInstanceRun → State → Outcome :=
     fun _ _ _ _ _ => refuse "multiInstance"
-  /-- Scopes. -/
-  arriveScope : Ctx → Header → ScopePayload → Occurrence → ScopeEntry → State → Outcome :=
+  /-- Scopes: a Scope occurrence's entry (R-69): an interrupting Event Sub-Process's clearing and the scope occurrence it
+  enters with its inputs, or the occurrence held (`none`). -/
+  enterSubProcess : Ctx → Header → ScopePayload → Occurrence → ScopeEntry → State →
+      Except Failure (State × Option ScopeOccurrenceId) :=
+    fun _ _ _ _ _ _ => .error (.semanticFailure .invariant "scope")
+  /-- Scopes: an entered Scope's behaviour, its start Event begun inside the scope occurrence it entered. -/
+  behaveSubProcess : Ctx → Header → ScopePayload → ScopeEntry → ScopeOccurrenceId → State → Outcome :=
     fun _ _ _ _ _ => refuse "scope"
   /-- Flow. -/
   arriveGateway : Ctx → Header → GatewayPayload → Occurrence → State → Outcome := fun _ _ _ _ => refuse "gateway"
@@ -630,6 +647,11 @@ structure Hooks where
   arm : Ctx → OccurrenceId → ElementId → ScopeOccurrenceId → State → Outcome := fun _ _ _ _ => refuse "arm"
   /-- Subscriptions: `Signal.armScope`. -/
   armScope : Ctx → ScopeOccurrenceId → State → Outcome := fun _ _ => refuse "armScope"
+  /-- Subscriptions: open, inside a begin (R-69 stages 2 and 4b), the begun occurrence's boundaries when asked and the
+  Event Sub-Process starts of the scope occurrence its entry opened, evaluating their Conditionals once, and answer
+  whether a firing that evaluation queued interrupts the begun occurrence, whose behaviour then does not run. -/
+  armBegun : Ctx → Occurrence → Bool → Option ScopeOccurrenceId → State → Except Failure (State × Bool) :=
+    fun _ _ _ _ _ => .error (.semanticFailure .invariant "armBegun")
   /-- Subscriptions: `Signal.armGateway`. -/
   armGateway : Ctx → OccurrenceId → ElementId → ScopeOccurrenceId → State → Outcome := fun _ _ _ _ => refuse "armGateway"
   /-- Propagation: `Signal.raise`. -/

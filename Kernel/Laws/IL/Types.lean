@@ -163,7 +163,7 @@ theorem calledProcessFor_mem {program : Program} {resolution : CalledElementReso
 theorem activity?_start (header : Header) (payload : StartPayload) : (Element.start header payload).activity? = none := by
   simp only [Element.activity?]
 
-/-- An Activity is its own Activity, as `Step.dispatch` hands it to `Hooks.arriveActivity`. -/
+/-- An Activity is its own Activity, as `Step.dispatch` hands it to `Hooks.enterActivity`. -/
 theorem activity?_activity (header : Header) (payload : ActivityPayload) :
     (Element.activity header payload).activity? = some (header, payload) := by
   simp only [Element.activity?]

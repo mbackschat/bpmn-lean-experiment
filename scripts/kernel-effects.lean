@@ -87,8 +87,8 @@ def callRules : List CallRule :=
     ⟨`Kernel.Ctx.nameText, [`Kernel.Feature.Propagation.Throws], prospective⟩,
     ⟨`Kernel.Ctx.nameFits, [`Kernel.Feature.Work.Call], prospective⟩ ]
 
-/-- The completion pipeline's hooks, idle completion and the lifecycle notifications, which only `Kernel.Step` calls
-(guard 17). Each must have a caller there, so a renamed hook fails rather than leaving its rule empty. -/
+/-- The completion pipeline's hooks, idle completion and the lifecycle notifications, which only `Kernel.Step` and its
+begin pipeline `Kernel.Step.Begin` call (guard 17). Each must have a caller there, so a renamed hook fails rather than leaving its rule empty. -/
 def pipelineHooks : List Name :=
   [`Kernel.Hooks.leave, `Kernel.Hooks.writeOutputs, `Kernel.Hooks.completed, `Kernel.Hooks.outflow,
    `Kernel.Hooks.instanceCompleted, `Kernel.Hooks.handlerCompleted, `Kernel.Hooks.handlerEnded,
@@ -455,7 +455,7 @@ def scan (config : Config) : MetaM Report := do
           findings := findings.push s!"G17 {module} {declaration}: calls {rule.primitive} ({rule.label})"
     for hook in pipelineHooks do
       if uses.constants.contains hook then
-        if module == `Kernel.Step then sawHookCaller := sawHookCaller.insert hook
+        if module == `Kernel.Step || module == `Kernel.Step.Begin then sawHookCaller := sawHookCaller.insert hook
         else if config.moduleOf hook != some module then
           findings := findings.push s!"G17 {module} {declaration}: calls pipeline hook {hook} outside Step"
     for field in uses.writtenFields do

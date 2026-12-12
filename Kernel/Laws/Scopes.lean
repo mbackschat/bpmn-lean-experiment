@@ -244,7 +244,7 @@ occurrence it was entered in, and calls no instance. -/
 theorem enterScope_owned (state : State) (element : ElementId) (parent : ScopeOccurrenceId)
     (locals : List (String × Value)) (id : OccurrenceId) :
     ∃ entry ∈ (state.enterScope element parent locals (some id)).1.scopes,
-      entry.id = (state.enterScope element parent locals (some id)).2 ∧ entry.occurrence.isSome ∧
+      entry.id = (state.enterScope element parent locals (some id)).2 ∧ entry.occurrence = some id ∧
         entry.element = some element ∧ entry.parent = some parent ∧ entry.calledInstance = none := by
   rw [Laws.State.enterScope_eq]
   exact ⟨_, Laws.State.mem_scopeList.mpr ⟨_, Std.ExtTreeMap.getElem?_insert_self⟩, rfl, rfl, rfl,
@@ -296,78 +296,6 @@ theorem implicitStart_children {ctx : Ctx} {scope : ElementId} {begun : List Ele
       simpa using inside
     · cases stepped
 
-/-- Entering a Scope keeps `inv`: the entry, the arming of its boundaries and Event Sub-Process starts, and the begin of
-its start Event, an Event Sub-Process's triggered start with the reservation its firing held, which lies where the Scope
-is entered, or its implicit start. -/
-theorem enter_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ctx.program inv) {header : Header}
-    {payload : ScopePayload} {occurrence : Occurrence} {entry : ScopeEntry} {state after : State} (holds : inv state)
-    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
-    (claimable : ∀ id ∈ entry.inner.toList, Laws.State.Beginnable state occurrence.scope id ∧
-      Laws.State.Unclaimed state id)
-    (lies : ∀ found ∈ state.occurrences, found.id ∈ entry.inner.toList → found.scope = occurrence.scope)
-    {unavailable : Outcome} (unavailableKeeps : ∀ after, unavailable = .ok after → inv after)
-    (ran : Feature.Scopes.enter ctx header payload occurrence entry unavailable state = .ok after) : inv after := by
-  unfold Feature.Scopes.enter at ran
-  simp only [bind, Except.bind] at ran
-  split at ran
-  · cases ran
-  split at ran
-  rotate_right
-  · exact unavailableKeeps _ ran
-  rename_i locals _
-  obtain ⟨entered, occurrences, stands, ready⟩ :=
-    ops.enter state header.id locals occurrence entry.inner holds member begun named claimable
-  have owned := enterScope_owned state header.id occurrence.scope locals occurrence.id
-  generalize state.enterScope header.id occurrence.scope locals (some occurrence.id) = pair
-    at entered occurrences stands ready owned ran
-  obtain ⟨entered_, scope⟩ := pair
-  dsimp only at entered occurrences stands ready owned ran
-  have armed : ∃ armed : State, inv armed ∧ armed.scopes = entered_.scopes ∧ armed.occurrences = entered_.occurrences ∧
-      (∀ id ∈ entry.inner.toList, Laws.State.Beginnable armed scope id ∧ Laws.State.Unclaimed armed id) ∧
-      (if payload.envelope.boundaries.isEmpty || payload.envelope.multiInstance.isSome then entered_
-        else entered_.signal (.arm occurrence.id header.id occurrence.scope)) = armed := by
-    split
-    · exact ⟨entered_, entered, rfl, rfl, ready, rfl⟩
-    · obtain ⟨sameScopes, stillReady⟩ := ops.armed _ _ _ _ _ _ ready
-      exact ⟨_, ops.arm _ _ _ entered (occurrences ▸ member) begun named, sameScopes,
-        by rw [Laws.State.signal_eq], stillReady, rfl⟩
-  obtain ⟨armed, armedHolds, armedScopes, rest⟩ := armed
-  obtain ⟨armedOccurrences, armedReady, armedIs⟩ := rest
-  rw [armedIs] at ran
-  have armedStands : scope ∈ Laws.State.scopeIds armed := by
-    simpa [Laws.State.scopeIds, armedScopes] using stands
-  obtain ⟨scopedScopes, scopedReady⟩ := ops.scopeArmed armed scope scope entry.inner armedReady
-  have starts_ := ops.armScope armed scope armedHolds armedStands
-  have scopedStands : scope ∈ Laws.State.scopeIds (armed.signal (.armScope scope)) := by
-    simpa [Laws.State.scopeIds, scopedScopes] using armedStands
-  obtain ⟨opened, inside, same, rest⟩ := owned
-  obtain ⟨isOwned, element_, parent, uncalled⟩ := rest
-  have scopedMember : opened ∈ (armed.signal (.armScope scope)).scopes := by
-    rw [scopedScopes, armedScopes]
-    exact inside
-  split at ran
-  · rename_i start chosen
-    cases ran
-    have names : ∀ element, Laws.State.names { element, scope, reserved := entry.inner } = entry.inner.toList := by
-      simp [Laws.State.names]
-    refine ops.begin _ _ starts_ scopedStands rfl rfl (fun _ _ => ⟨opened, scopedMember, same, isOwned⟩) ?_ ?_
-      (entered_anchored scopedMember same element_ uncalled (innerStart?_child chosen) (fun found found_ held => ?_) rfl)
-    · rw [names]
-      cases entry.inner <;> simp
-    · rw [names]
-      exact scopedReady
-    · rw [Laws.State.signal_eq, armedOccurrences, occurrences] at found_
-      rw [lies found found_ (by simp [show entry.inner = some found.id from held])]
-      exact parent
-  · split at ran
-    · cases ran
-    · rename_i begun_ started
-      split at ran
-      · cases ran
-      · cases ran
-        exact implicitBegins_keeps ops _ _ starts_ ⟨opened, scopedMember, same, element_, uncalled⟩
-          (implicitStart_children started)
-
 /-- Disarming keeps an Event Sub-Process start's reservation claimable where it lies. -/
 theorem disarm_ready {state : State} {scope : ScopeOccurrenceId} {inner : Option OccurrenceId} (host : OccurrenceId)
     (ready : ∀ id ∈ inner.toList, Laws.State.Beginnable state scope id ∧ Laws.State.Unclaimed state id ∧
@@ -404,23 +332,76 @@ theorem withdrawHost_keeps {inv : State → Prop} {program : Program} (ops : Sco
   · exact ⟨ops.disarm _ _ holds, Laws.State.disarm_keeps_begun state host member begun, disarm_ready host ready,
       Laws.State.disarm_occurrences state host⟩
 
-/-- `Hooks.arriveScope` keeps `inv`: an interrupting Event Sub-Process first withdraws the boundaries of the Sub-Process it
-interrupts and clears its parent occurrence, keeping its own occurrence and its start Event's reservation, which lies
-there; then the Scope is entered. -/
-theorem arriveScope_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ctx.program inv) {header : Header}
-    {payload : ScopePayload} {occurrence : Occurrence} {entry : ScopeEntry} {state after : State} (holds : inv state)
+/-- What the entry of a Scope's occurrence leaves when it proceeds: the occurrence stands, and the scope occurrence it
+entered stands, owned by it, of its element, directly below its scope occurrence and no called root, with its start
+Event's reservation beginnable there, unclaimed and lying where the occurrence began. -/
+def Entered (state : State) (occurrence : Occurrence) (inner : Option OccurrenceId) (scope : ScopeOccurrenceId) : Prop :=
+  occurrence ∈ state.occurrences ∧
+    (∃ entry ∈ state.scopes, entry.id = scope ∧ entry.occurrence = some occurrence.id ∧
+      entry.element = some occurrence.element ∧ entry.parent = some occurrence.scope ∧ entry.calledInstance = none) ∧
+    ∀ id ∈ inner.toList, Laws.State.Beginnable state scope id ∧ Laws.State.Unclaimed state id ∧
+      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope
+
+/-- Entering a Scope keeps `inv`; one that proceeds leaves it `Entered`. -/
+theorem enter_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ctx.program inv) {header : Header}
+    {payload : ScopePayload} {occurrence : Occurrence} {inner : Option OccurrenceId} {state after : State}
+    {result : Option ScopeOccurrenceId} (holds : inv state)
+    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
+    (claimable : ∀ id ∈ inner.toList, Laws.State.Beginnable state occurrence.scope id ∧
+      Laws.State.Unclaimed state id)
+    (lies : ∀ found ∈ state.occurrences, found.id ∈ inner.toList → found.scope = occurrence.scope)
+    {unavailable : Except Failure (State × Option ScopeOccurrenceId)}
+    (unavailableKeeps : ∀ after result, unavailable = .ok (after, result) → inv after ∧ result = none)
+    (ran : Feature.Scopes.enter ctx header payload occurrence unavailable state = .ok (after, result)) :
+    inv after ∧ ∀ scope, result = some scope → Entered after occurrence inner scope := by
+  unfold Feature.Scopes.enter at ran
+  simp only [bind, Except.bind] at ran
+  split at ran
+  · cases ran
+  split at ran
+  rotate_right
+  · obtain ⟨kept, none_⟩ := unavailableKeeps _ _ ran
+    exact ⟨kept, fun _ some_ => by rw [none_] at some_; cases some_⟩
+  rename_i locals _
+  obtain ⟨entered, occurrences, _, ready⟩ :=
+    ops.enter state header.id locals occurrence inner holds member begun named claimable
+  have owned := enterScope_owned state header.id occurrence.scope locals occurrence.id
+  generalize state.enterScope header.id occurrence.scope locals (some occurrence.id) = pair
+    at entered occurrences ready owned ran
+  obtain ⟨entered_, scope⟩ := pair
+  dsimp only at entered occurrences ready owned ran
+  cases ran
+  refine ⟨entered, fun _ same => ?_⟩
+  cases same
+  obtain ⟨opened, inside, same, ⟨isOwned, element_, parent, uncalled⟩⟩ := owned
+  refine ⟨occurrences ▸ member, ⟨opened, inside, same, isOwned, named ▸ element_, parent, uncalled⟩,
+    fun id reserved => ?_⟩
+  exact ⟨(ready id reserved).1, (ready id reserved).2, fun found present held =>
+      lies found (occurrences ▸ present) (held ▸ reserved)⟩
+
+/-- `Hooks.enterSubProcess` keeps `inv`: an interrupting Event Sub-Process first withdraws the boundaries of the Sub-Process
+it interrupts and clears its parent occurrence, keeping its own occurrence and its start Event's reservation, which lies
+there; then the Scope is entered, and one that proceeds is left `Entered`. -/
+theorem enterSubProcess_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ctx.program inv) {header : Header}
+    {payload : ScopePayload} {occurrence : Occurrence} {entry : ScopeEntry} {state after : State}
+    {result : Option ScopeOccurrenceId} (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
     (ready : ∀ id ∈ entry.inner.toList, Laws.State.Beginnable state occurrence.scope id ∧
       Laws.State.Unclaimed state id ∧ ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope)
-    (ran : Feature.Scopes.arriveScope ctx header payload occurrence entry state = .ok after) : inv after := by
+    (ran : Feature.Scopes.enterSubProcess ctx header payload occurrence entry state = .ok (after, result)) :
+    inv after ∧ ∀ scope, result = some scope → Entered after occurrence entry.inner scope := by
   have claimable : ∀ id ∈ entry.inner.toList, Laws.State.Beginnable state occurrence.scope id ∧
       Laws.State.Unclaimed state id := fun id inner => ⟨(ready id inner).1, (ready id inner).2.1⟩
   have lies : ∀ found ∈ state.occurrences, found.id ∈ entry.inner.toList → found.scope = occurrence.scope :=
     fun found inside reserved => (ready found.id reserved).2.2 found inside rfl
-  unfold Feature.Scopes.arriveScope at ran
+  have held : ∀ (after : State) (result : Option ScopeOccurrenceId),
+      (Except.ok (state.hold occurrence, none) : Except Failure (State × Option ScopeOccurrenceId)) = .ok (after, result) →
+      inv after ∧ result = none := fun _ _ same => by
+    cases same; exact ⟨ops.hold _ _ holds member, rfl⟩
+  unfold Feature.Scopes.enterSubProcess at ran
   split at ran
-  · exact enter_keeps ops holds member begun named claimable lies (fun _ held => by cases held; exact ops.hold _ _ holds member) ran
-  · exact enter_keeps ops holds member begun named claimable lies (fun _ held => by cases held; exact ops.hold _ _ holds member) ran
+  · exact enter_keeps ops holds member begun named claimable lies held ran
+  · exact enter_keeps ops holds member begun named claimable lies held ran
   · split at ran
     · cases ran
     · split at ran
@@ -428,16 +409,54 @@ theorem arriveScope_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ct
       · rename_i interrupting _
         dsimp only at ran
         cases interrupting
-        · exact enter_keeps ops holds member begun named claimable lies (fun _ refused => by cases refused) ran
+        · exact enter_keeps ops holds member begun named claimable lies (fun _ _ refused => by cases refused) ran
         · obtain ⟨wHolds, wMember, wReady, wSub⟩ := withdrawHost_keeps (scope := occurrence.scope) ops holds member begun ready
           obtain ⟨cleared, stays, clearedReady⟩ :=
             ops.clear ctx.positionLe _ occurrence entry.inner wHolds wMember begun wReady
           refine enter_keeps ops cleared stays begun named clearedReady (fun found inside reserved => ?_)
-            (fun _ refused => by cases refused) ran
+            (fun _ _ refused => by cases refused) ran
           obtain ⟨_, shape⟩ := Laws.State.clearInside_eq (le := ctx.positionLe) (state.withdrawHost occurrence.scope)
             occurrence.scope (occurrence.id :: entry.inner.toList)
           rw [shape] at inside
           exact lies found (wSub.subset ((Laws.State.occurrenceList_filter_sublist _ _).subset inside)) reserved
+
+/-- `Hooks.behaveSubProcess` keeps `inv`: the begin of the entered Scope's start Event in the scope occurrence it entered, an
+Event Sub-Process's triggered start with the reservation its firing held, which lies where the Scope's occurrence began,
+or its implicit start. -/
+theorem behaveSubProcess_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ctx.program inv) {header : Header}
+    {payload : ScopePayload} {occurrence : Occurrence} {entry : ScopeEntry} {scope : ScopeOccurrenceId}
+    {state after : State} (holds : inv state) (named : header.id = occurrence.element)
+    (entered : ∃ opened ∈ state.scopes, opened.id = scope ∧ opened.occurrence = some occurrence.id ∧
+      opened.element = some occurrence.element ∧ opened.parent = some occurrence.scope ∧ opened.calledInstance = none)
+    (ready : ∀ id ∈ entry.inner.toList, Laws.State.Beginnable state scope id ∧ Laws.State.Unclaimed state id ∧
+      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope)
+    (ran : Feature.Scopes.behaveSubProcess ctx header payload entry scope state = .ok after) : inv after := by
+  obtain ⟨opened, member, same, ⟨isOwned, element_, parent, uncalled⟩⟩ := entered
+  have stands : scope ∈ Laws.State.scopeIds state := List.mem_map.mpr ⟨opened, member, same⟩
+  rw [← named] at element_
+  unfold Feature.Scopes.behaveSubProcess at ran
+  simp only [bind, Except.bind] at ran
+  split at ran
+  · rename_i start chosen
+    cases ran
+    have names : ∀ element, Laws.State.names { element, scope, reserved := entry.inner } = entry.inner.toList := by
+      simp [Laws.State.names]
+    refine ops.begin _ _ holds stands rfl rfl (fun _ _ => ⟨opened, member, same, by rw [isOwned]; rfl⟩) ?_ ?_
+      (entered_anchored member same element_ uncalled (innerStart?_child chosen) (fun found found_ held => ?_) rfl)
+    · rw [names]
+      cases entry.inner <;> simp
+    · rw [names]
+      exact fun id inside => ⟨(ready id inside).1, (ready id inside).2.1⟩
+    · rw [(ready found.id (by simp [show entry.inner = some found.id from held])).2.2 found found_ rfl]
+      exact parent
+  · split at ran
+    · cases ran
+    · rename_i begun_ started
+      split at ran
+      · cases ran
+      · cases ran
+        exact implicitBegins_keeps ops _ _ holds ⟨opened, member, same, element_, uncalled⟩
+          (implicitStart_children started)
 
 /-! ## Cancellation
 
@@ -544,23 +563,24 @@ theorem withdrawHost_withdraws {program : Program} {s : State} (formed : Laws.St
         have := ((owner host).mp held).2
         simp_all
 
-/-- An Event Sub-Process's arrival at its occurrence, which stands in a well-formed state, enters its Scope on a state
+/-- An Event Sub-Process's entry of its occurrence, which stands in a well-formed state, enters its Scope on a state
 that its start's interruption, as `Ctx.eventStart` reads it (`interrupting`), made from the arrival's: interrupting, the
 withdrawal of the interrupted Sub-Process's boundaries and the clearing of the parent scope occurrence keeping the
 handler's occurrence and its start Event's reservation (`InterruptingStart`); otherwise the arrival's state. Disarming
 keeps the state well-formed (`disarmed`), which `Kernel.Laws.State.RemovalKeeps` proves. -/
-theorem arriveScope_interrupts {ctx : Ctx} {header : Header} {payload : ScopePayload} {occurrence : Occurrence}
-    {entry : ScopeEntry} {state after : State} {start read : Subscription} {declared interrupting : Bool}
+theorem enterSubProcess_interrupts {ctx : Ctx} {header : Header} {payload : ScopePayload} {occurrence : Occurrence}
+    {entry : ScopeEntry} {state after : State} {result : Option ScopeOccurrenceId} {start read : Subscription}
+    {declared interrupting : Bool}
     (formed : Laws.State.WellFormed ctx.program state)
     (disarmed : ∀ host, Laws.State.WellFormed ctx.program (state.disarm host)) (member : occurrence ∈ state.occurrences)
     (kind : payload.kind = .eventSubProcess start declared)
     (started : ctx.eventStart payload = some (read, interrupting))
-    (ran : Feature.Scopes.arriveScope ctx header payload occurrence entry state = .ok after) :
+    (ran : Feature.Scopes.enterSubProcess ctx header payload occurrence entry state = .ok (after, result)) :
     ∃ cleared, InterruptingStart interrupting occurrence.scope (occurrence.id :: entry.inner.toList) state cleared ∧
       (interrupting = false → cleared = state) ∧
-      Feature.Scopes.enter ctx header payload occurrence entry (.error (.unsupported "event-subprocess-input-unavailable"))
-        cleared = .ok after := by
-  unfold Feature.Scopes.arriveScope at ran
+      Feature.Scopes.enter ctx header payload occurrence (.error (.unsupported "event-subprocess-input-unavailable"))
+        cleared = .ok (after, result) := by
+  unfold Feature.Scopes.enterSubProcess at ran
   rw [kind] at ran
   dsimp only at ran
   split at ran
@@ -579,13 +599,14 @@ theorem arriveScope_interrupts {ctx : Ctx} {header : Header} {payload : ScopePay
 /-- An Event Sub-Process whose start interrupts nothing as `Ctx.eventStart` reads it, a Compensation start whatever
 its declared `isInterrupting` (`Feature.Subscriptions.startInterrupts`), enters its Scope on the arrival's state: its
 arrival leaves everything in its parent scope occurrence as it was. -/
-theorem arriveScope_uninterrupted {ctx : Ctx} {header : Header} {payload : ScopePayload} {occurrence : Occurrence}
-    {entry : ScopeEntry} {state after : State} {start read : Subscription} {declared : Bool}
-    (kind : payload.kind = .eventSubProcess start declared) (started : ctx.eventStart payload = some (read, false))
-    (ran : Feature.Scopes.arriveScope ctx header payload occurrence entry state = .ok after) :
-    Feature.Scopes.enter ctx header payload occurrence entry (.error (.unsupported "event-subprocess-input-unavailable"))
-      state = .ok after := by
-  unfold Feature.Scopes.arriveScope at ran
+theorem enterSubProcess_uninterrupted {ctx : Ctx} {header : Header} {payload : ScopePayload} {occurrence : Occurrence}
+    {entry : ScopeEntry} {state after : State} {result : Option ScopeOccurrenceId} {start read : Subscription}
+    {declared : Bool} (kind : payload.kind = .eventSubProcess start declared)
+    (started : ctx.eventStart payload = some (read, false))
+    (ran : Feature.Scopes.enterSubProcess ctx header payload occurrence entry state = .ok (after, result)) :
+    Feature.Scopes.enter ctx header payload occurrence (.error (.unsupported "event-subprocess-input-unavailable"))
+      state = .ok (after, result) := by
+  unfold Feature.Scopes.enterSubProcess at ran
   rw [kind] at ran
   dsimp only at ran
   split at ran

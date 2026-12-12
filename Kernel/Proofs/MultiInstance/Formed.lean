@@ -63,6 +63,19 @@ theorem RunPlaced.transport {s t : State} {run : MultiInstanceRun} (placed : Run
     fun scope active other held => placed.unheld scope active other (runs ▸ held),
     fun scope active entry inside named => placed.uncalled scope active entry (scopes ▸ inside) named⟩
 
+/-- `RunPlaced` of a run with no active instance reads only the scope occurrences and that its body stands: a state with
+the same scope occurrences, no fewer occurrences and the same compensation runs keeps it. -/
+theorem RunPlaced.grow {s t : State} {run : MultiInstanceRun} (placed : RunPlaced s run)
+    (scopes : t.scopes = s.scopes) (occurrences : ∀ o ∈ s.occurrences, o ∈ t.occurrences)
+    (runs : t.slots.compensation.runs = s.slots.compensation.runs) : RunPlaced t run := by
+  obtain ⟨body, inside, rest⟩ := placed.owned.body
+  refine ⟨⟨⟨body, occurrences _ inside, rest⟩, by rw [scopes]; exact placed.owned.bodyScope,
+    fun index scope slot => scopes ▸ placed.owned.instanceScopes index scope slot, placed.owned.ownScopes⟩,
+    fun entry inside named => placed.bodyOwns entry (scopes ▸ inside) named,
+    fun scope active entry inside named => placed.unowned scope active entry (scopes ▸ inside) named,
+    fun scope active other held => placed.unheld scope active other (runs ▸ held),
+    fun scope active entry inside named => placed.uncalled scope active entry (scopes ▸ inside) named⟩
+
 /-- Setting a body's slot record that keeps what `RunFramed` asks of it, in a state with one record per body
 occurrence whose records of other occurrences keep it, keeps the invariant. -/
 theorem setRun_framed {program : Program} {s : State} {next : MultiInstanceRun} (keyed : RunsKeyed s)
@@ -411,41 +424,45 @@ theorem generate_snapshots (mi : ∀ program, Laws.MultiInstance.MultiInstanceOp
   · rw [opened.count]
     exact generated fun earlier member same => apart earlier member (same.trans opened.occurrence.symm)
 
-/-- `Hooks.arriveMultiInstance` keeps `Snapshots`: it holds the occurrence, completes it, or sets the record of a body
-it enters, every slot waiting, of which there is at least one, keyed by the occurrence whose start the draft journalled
-last, which no body of `b` is keyed by. -/
-theorem arriveMultiInstance_snapshots (mi : ∀ program, Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled)
-    {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
-    {occurrence : Occurrence} {b state after : State} (formed : WellFormed ctx.program state) (unstarted : Unstarted b state)
-    (kept : Snapshots b state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (named : header.id = occurrence.element) (newest : state.draft.started.getLast?.map (·.occurrence) = some (key state occurrence))
-    (ran : Feature.MultiInstance.arriveMultiInstance ctx header envelope loop occurrence state = .ok after) :
+/-- `Hooks.enterBody` keeps `Snapshots`: it holds the occurrence, completes it, or enters the body's scope occurrence,
+setting no record. -/
+theorem enterBody_snapshots {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
+    {occurrence : Occurrence} {b state after : State} {result : Option MultiInstanceRun} (kept : Snapshots b state)
+    (ran : Feature.MultiInstance.enterBody ctx header envelope loop occurrence state = .ok (after, result)) :
     Snapshots b after := by
-  have fresh : ∀ earlier ∈ b.slots.multiInstances, earlier.occurrence ≠ occurrence.id := fun earlier inside same => by
-    obtain ⟨fact, last, named⟩ := Option.map_eq_some_iff.mp newest
-    exact unstarted.unstarted earlier inside occurrence member same.symm
-      (named ▸ List.mem_map_of_mem (List.mem_of_getLast? last))
-  rcases Laws.MultiInstance.arriveMultiInstance_spec ran with rfl | ⟨writes, rfl⟩ | ⟨locals, unarmed, entered⟩
+  rcases Laws.MultiInstance.enterBody_spec ran with ⟨rfl, _⟩ | ⟨writes, rfl, _⟩ | ⟨_, _, _, ⟨_, _, rfl, _⟩⟩
   · rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
     exact kept.same rfl
   · rw [Laws.State.signal_eq]
     exact kept.same rfl
-  · obtain ⟨strings, count, items, ⟨positive, rfl⟩⟩ := entered
-    have enteredKept : Snapshots b (if unarmed then (state.enterScope header.id occurrence.scope locals (some occurrence.id)).1
-        else (state.enterScope header.id occurrence.scope locals (some occurrence.id)).1.signal
-          (.arm occurrence.id header.id occurrence.scope)) := by
-      cases unarmed <;> simp only [Bool.false_eq_true, ↓reduceIte, Laws.State.signal_eq, Laws.State.enterScope_eq] <;>
-        exact kept.same rfl
-    have waiting : ∀ slot ∈ List.replicate count Iteration.waiting, slot = .waiting := fun _ inside =>
-      List.eq_of_mem_replicate inside
-    refine generate_snapshots mi (Laws.State.waiting_coherent waiting rfl rfl rfl rfl)
-      ((enterBody_entering (mi ctx.program) formed member begun header.id
-      (enterBody_enters (mi ctx.program) formed member begun named)
-      (fun current kept present =>
-        (mi ctx.program).arm current occurrence _ kept present begun named)
-      locals unarmed items strings _ waiting).1.view Laws.State.instances_mk_slotsOf)
-      enteredKept (fun earlier inside same => absurd same (fresh earlier inside)) fun _ => ?_
-    simpa using positive
+  · rw [Laws.State.enterScope_eq]
+    exact kept.same rfl
+
+/-- `Hooks.behaveBody` keeps `Snapshots`: it sets the record of the body its entry entered, every slot waiting, of
+which there is at least one, keyed by the occurrence whose start the draft journalled last when it was begun, which no
+body of `b` is keyed by. -/
+theorem behaveBody_snapshots (mi : ∀ program, Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled)
+    {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence}
+    {run : MultiInstanceRun} {b begunState entered state after : State} (formed : WellFormed ctx.program state)
+    (kept : Snapshots b state) (unstarted : Unstarted b begunState) (begunMember : occurrence ∈ begunState.occurrences)
+    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    (newest : begunState.draft.started.getLast?.map (·.occurrence) = some (key begunState occurrence))
+    (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some run))
+    (frame : Laws.Step.BeginFrame entered state)
+    (ran : Feature.MultiInstance.behaveBody ctx header envelope loop run state = .ok after) :
+    Snapshots b after := by
+  have fresh : ∀ earlier ∈ b.slots.multiInstances, earlier.occurrence ≠ occurrence.id := fun earlier inside same => by
+    obtain ⟨fact, last, named⟩ := Option.map_eq_some_iff.mp newest
+    exact unstarted.unstarted earlier inside occurrence begunMember same.symm
+      (named ▸ List.mem_map_of_mem (List.mem_of_getLast? last))
+  rw [Laws.MultiInstance.behaveBody_eq] at ran
+  cases ran
+  obtain ⟨_, _, _, ⟨_, positive, _, ⟨rfl, entering, coherent, ⟨_, _⟩⟩⟩⟩ :=
+    Proofs.MultiInstance.behaveBody_entering (mi ctx.program) entry formed member begun frame.scopes
+      (congrArg (·.multiInstances) frame.slots)
+  refine generate_snapshots mi coherent entering kept (fun earlier inside same => absurd same (fresh earlier inside))
+    fun _ => ?_
+  simpa using positive
 
 /-- `Hooks.completeBody` keeps `Snapshots`: it queues the body's completion. -/
 theorem completeBody_snapshots {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
@@ -576,45 +593,38 @@ theorem generate_continuedFrame
         cases same
         exact .inr (fromRequests _ madeIn body on)
 
-/-- `Hooks.arriveMultiInstance` keeps `Continued` where it issues no fewer keys: it holds the occurrence, completes it,
-or enters its body and its instances. -/
-theorem arriveMultiInstance_continued
-    (mi : ∀ program, Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled)
-    {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence}
-    {state after : State} (formed : WellFormed ctx.program state) (kept : Continued state)
-    (grows : OccurrenceGrows state after) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (named : header.id = occurrence.element)
-    (ran : Feature.MultiInstance.arriveMultiInstance ctx header envelope loop occurrence state = .ok after) :
+/-- `Hooks.enterBody` keeps `Continued` where it issues no fewer keys: it holds the occurrence, completes it, or
+enters its body's scope occurrence. -/
+theorem enterBody_continued {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
+    {occurrence : Occurrence} {state after : State} {result : Option MultiInstanceRun} (kept : Continued state)
+    (grows : OccurrenceGrows state after)
+    (ran : Feature.MultiInstance.enterBody ctx header envelope loop occurrence state = .ok (after, result)) :
     Continued after := by
-  rcases Laws.MultiInstance.arriveMultiInstance_spec ran with rfl | ⟨writes, rfl⟩ | ⟨locals, unarmed, entered⟩
+  rcases Laws.MultiInstance.enterBody_spec ran with ⟨rfl, _⟩ | ⟨writes, rfl, _⟩ | ⟨_, _, _, ⟨_, _, rfl, _⟩⟩
   · rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
     exact kept.same (fun _ issued => issued) rfl rfl rfl
   · exact kept.signal _
-  obtain ⟨strings, count, items, ⟨_, rfl⟩⟩ := entered
-  have waiting : ∀ slot ∈ List.replicate count Iteration.waiting, slot = .waiting := fun _ inside =>
-    List.eq_of_mem_replicate inside
-  obtain ⟨frame, staged⟩ := generate_continuedFrame mi (loop := loop) (items := items)
-    (Laws.State.waiting_coherent waiting rfl rfl rfl rfl) ((enterBody_entering (mi ctx.program)
-    formed member begun header.id (enterBody_enters (mi ctx.program) formed member begun named)
-    (fun current kept present => (mi ctx.program).arm current occurrence _ kept present begun named)
-    locals unarmed items strings (List.replicate count .waiting) waiting).1.view Laws.State.instances_mk_slotsOf)
-  refine kept.hooked grows ⟨fun o inside => ?_, fun request inside body on => ?_⟩
-  · rcases staged o inside with held | on
-    · left
-      cases unarmed <;> simpa [Laws.State.signal_eq, Laws.State.enterScope_eq] using held
-    · exact .inr fun body same => by
-        rw [on] at same
-        cases same
-        exact formed.issued.occurrences occurrence member
-  · refine (frame.queued request inside body on).imp_left fun old => ?_
-    cases unarmed
-    · simp only [Bool.false_eq_true, ↓reduceIte] at old
-      have entered := queued_signal old
-      rw [Laws.State.enterScope_eq] at entered
-      exact entered
-    · simp only [↓reduceIte] at old
-      rw [Laws.State.enterScope_eq] at old
-      exact old
+  · exact kept.same grows (by rw [Laws.State.enterScope_eq]) (by rw [Laws.State.enterScope_eq]; rfl)
+      (by rw [Laws.State.enterScope_eq]; rfl)
+
+/-- `Hooks.behaveBody` keeps `Continued` where it issues no fewer keys: it enters the instances of the body its entry
+entered. -/
+theorem behaveBody_continued
+    (mi : ∀ program, Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled)
+    {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence}
+    {run : MultiInstanceRun} {begunState entered state after : State} (formed : WellFormed ctx.program state)
+    (kept : Continued state) (grows : OccurrenceGrows state after) (member : occurrence ∈ state.occurrences)
+    (begun : occurrence.begun = true)
+    (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some run))
+    (frame : Laws.Step.BeginFrame entered state)
+    (ran : Feature.MultiInstance.behaveBody ctx header envelope loop run state = .ok after) :
+    Continued after := by
+  rw [Laws.MultiInstance.behaveBody_eq] at ran
+  cases ran
+  obtain ⟨_, _, _, ⟨_, _, _, ⟨rfl, entering, coherent, ⟨_, _⟩⟩⟩⟩ :=
+    Proofs.MultiInstance.behaveBody_entering (mi ctx.program) entry formed member begun frame.scopes
+      (congrArg (·.multiInstances) frame.slots)
+  exact kept.hooked grows (generate_continuedFrame mi (loop := loop) coherent entering).1
 
 /-- `Hooks.completeBody` keeps `Continued`: it queues the body's completion. -/
 theorem completeBody_continued {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}

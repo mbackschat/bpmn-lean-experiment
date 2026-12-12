@@ -237,23 +237,28 @@ def entryRead (ctx : Ctx) (loop : MultiInstance) (state : State) (scope : ScopeO
   -- Admission refuses it (`multiInstance.withoutCount`).
   | .absent => .error (.unsupported "multiInstance.withoutCount")
 
-/-- `Hooks.arriveMultiInstance`: read the count or collection on entry, then begin the instances. An unavailable read
-holds the occurrence whether or not a token began it, as `Work.arriveActivity` holds an unavailable InputSet (§10.4.2). -/
-def arriveMultiInstance (ctx : Ctx) (header : Header) (envelope : Envelope) (loop : MultiInstance)
-    (occurrence : Occurrence) (state : State) : Outcome := do
+/-- `Hooks.enterBody`: read the count or collection on entry and enter the body's scope occurrence, answering the run
+whose instances `behaveBody` begins once its begin opened the body's boundaries (R-69). An unavailable read holds the
+occurrence whether or not a token began it, as `Work.enterActivity` holds an unavailable InputSet (§10.4.2); an empty
+one completes the body at once, opening none. -/
+def enterBody (ctx : Ctx) (header : Header) (_ : Envelope) (loop : MultiInstance) (occurrence : Occurrence)
+    (state : State) : Except Failure (State × Option MultiInstanceRun) := do
   match ← entryRead ctx loop state occurrence.scope with
-  | none => .ok (state.hold occurrence)
+  | none => .ok (state.hold occurrence, none)
   | some (strings, _, 0) =>
-    .ok (state.signal (.complete occurrence.id .outgoing (written ctx loop strings []) .outward))
+    .ok (state.signal (.complete occurrence.id .outgoing (written ctx loop strings []) .outward), none)
   | some (strings, items, count) =>
     let (state, scope) :=
       state.enterScope header.id occurrence.scope (counterLocals ctx (bodyCounts loop count 0)) (some occurrence.id)
-    let state := if envelope.boundaries.isEmpty then state
-      else state.signal (.arm occurrence.id header.id occurrence.scope)
     let run : MultiInstanceRun :=
       { scope, element := header.id, occurrence := occurrence.id, members := items, strings,
         iterations := Iteration.waitingFor count }
-    .ok (generate ctx loop items run state)
+    .ok (state, some run)
+
+/-- `Hooks.behaveBody`: begin, or stage, the instances of the run `enterBody` started. -/
+def behaveBody (ctx : Ctx) (_ : Header) (_ : Envelope) (loop : MultiInstance) (run : MultiInstanceRun) (state : State) :
+    Outcome :=
+  .ok (generate ctx loop run.members run state)
 
 /-- An instance's output, kept as a String when the input collection is a String List, whose output collection holds
 Strings only. A loop without an output data item takes the empty OutputSet; what its completion writes are the

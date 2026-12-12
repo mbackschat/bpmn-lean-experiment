@@ -469,12 +469,158 @@ structure PipelineFrame (before after : State) : Prop where
   items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems
   instances : Laws.State.Keyed.Sub after.slots.instances before.slots.instances
 
+/-- The scope occurrence `scope` a Scope occurrence `occurrence` entered (`Feature.Scopes.enter`): it stands, owned by
+the occurrence, of the occurrence's element, directly below the occurrence's scope occurrence and no called root. -/
+def ScopeEntered (state : State) (occurrence : Occurrence) (scope : ScopeOccurrenceId) : Prop :=
+  ∃ entry ∈ state.scopes, entry.id = scope ∧ entry.occurrence = some occurrence.id ∧
+    entry.element = some occurrence.element ∧ entry.parent = some occurrence.scope ∧ entry.calledInstance = none
+
+/-- What a begin's stages between its entry and its behaviour keep (R-69, `Step.afterEntry`), as `PipelineFrame` is the
+completion pipeline's: the scope occurrences, every occurrence, adding only ones never issued before, the feature slots,
+the issued scope keys, every settled occurrence, and every reservation beginnable and unclaimed. Stated over the state alone, so the
+feature that opens the subscriptions proves it without reading what the entry or the behaviour is. -/
+structure BeginFrame (before after : State) : Prop where
+  scopes : after.scopes = before.scopes
+  occurrences : ∀ occurrence ∈ before.occurrences, occurrence ∈ after.occurrences
+  fresh : ∀ occurrence ∈ after.occurrences, Laws.State.OccurrenceIssued before occurrence.id → occurrence ∈ before.occurrences
+  slots : after.slots = before.slots
+  grows : Laws.State.ScopeGrows before after
+  settled : ∀ id, Laws.State.Settled before id → Laws.State.Settled after id
+  claimable : ∀ scope id, Laws.State.Beginnable before scope id → Laws.State.Unclaimed before id →
+    Laws.State.Beginnable after scope id ∧ Laws.State.Unclaimed after id
+
+theorem BeginFrame.refl (state : State) : BeginFrame state state :=
+  ⟨rfl, fun _ inside => inside, fun _ inside _ => inside, rfl, fun _ history => ⟨_, history, fun _ x => x⟩,
+    fun _ settled => settled, fun _ _ ready free => ⟨ready, free⟩⟩
+
+/-- A change that keeps the scope occurrences, the occurrences, the open items, the queues, the counters, the feature
+slots and the issue table, as a change of the variable sets alone does, keeps the begin's frame. -/
+theorem BeginFrame.of_eqs {before after : State} (scopeMap : after.scopeMap = before.scopeMap)
+    (scopeOrdinals : after.scopeOrdinals = before.scopeOrdinals) (occurrenceMap : after.occurrenceMap = before.occurrenceMap)
+    (items : after.openItems = before.openItems) (tokens : Laws.State.allQueuedTokens after = Laws.State.allQueuedTokens before)
+    (counters : after.occurrenceOrdinals = before.occurrenceOrdinals)
+    (signals : Laws.State.allSignals after = Laws.State.allSignals before)
+    (instances : ∀ scope, after.instanceOf scope = before.instanceOf scope) (slots : after.slots = before.slots)
+    (issued : after.issued = before.issued) : BeginFrame before after := by
+  have scopes : after.scopes = before.scopes := Laws.State.scopes_congr scopeMap
+  have occurrences : after.occurrences = before.occurrences := Laws.State.occurrences_congr occurrenceMap
+  have keys : Laws.State.standingKeys after = Laws.State.standingKeys before := by
+    simp only [Laws.State.standingKeys, scopes]
+  have grown : Laws.State.OccurrenceGrows before after := .of_same keys scopeOrdinals counters (.of_eq issued)
+  have queued : ∀ request, Laws.State.Queued after request → Laws.State.Queued before request := fun request held => by
+    unfold Laws.State.Queued at held ⊢
+    rw [signals, tokens] at held
+    exact held
+  refine ⟨scopes, fun _ inside => occurrences ▸ inside, fun _ inside _ => occurrences ▸ inside, slots,
+    .of_same keys scopeOrdinals (.of_eq issued),
+    fun _ settled => settled.transport grown (fun _ inside _ => .inl (occurrences ▸ inside)) queued,
+    fun _ _ ready free => ⟨ready.congr grown occurrences (by rw [items]) scopes instances, ?_⟩⟩
+  obtain ⟨unqueued, uncompleted, unslotted⟩ := free
+  exact ⟨fun request held => unqueued request (queued request held),
+    fun leave writes rule inside => uncompleted leave writes rule (signals ▸ inside),
+    fun slotted => unslotted (Laws.State.SlotCompletes.shrink slots (fun _ inside => signals ▸ inside) slotted)⟩
+
+/-- What a change that queues nothing but firings, and keeps the tokens, leaves queued was queued before it. Here,
+in `Signal`'s dispatch owner, because telling a begin from a firing reads `Signal`'s constructors (guard 1). -/
+theorem queued_unfired {before after : State}
+    (signals : ∀ signal ∈ Laws.State.allSignals after, signal ∈ Laws.State.allSignals before ∨
+      ∃ key fired, signal = .fire key fired)
+    (tokens : Laws.State.allQueuedTokens after = Laws.State.allQueuedTokens before) {request : BeginRequest}
+    (queued : Laws.State.Queued after request) : Laws.State.Queued before request := by
+  rcases queued with signal | token
+  · rcases signals _ signal with old | ⟨_, _, same⟩
+    · exact .inl old
+    · cases same
+  · exact .inr (tokens ▸ token)
+
+/-- Nothing claims after a change that keeps the slots and the tokens and queues nothing but firings what nothing
+claimed before it. -/
+theorem unclaimed_unfired {before after : State} (slots : after.slots = before.slots)
+    (signals : ∀ signal ∈ Laws.State.allSignals after, signal ∈ Laws.State.allSignals before ∨
+      ∃ key fired, signal = .fire key fired)
+    (tokens : Laws.State.allQueuedTokens after = Laws.State.allQueuedTokens before) {id : OccurrenceId}
+    (free : Laws.State.Unclaimed before id) : Laws.State.Unclaimed after id := by
+  have kept : ∀ signal ∈ Laws.State.allSignals after, (∀ key fired, signal ≠ .fire key fired) →
+      signal ∈ Laws.State.allSignals before :=
+    fun signal inside other => (signals signal inside).elim (fun old => old) fun ⟨key, fired, same⟩ =>
+      absurd same (other key fired)
+  obtain ⟨unqueued, uncompleted, unslotted⟩ := free
+  refine ⟨fun request held => unqueued request (queued_unfired signals tokens held),
+    fun leave writes rule inside => uncompleted leave writes rule (kept _ inside fun _ _ same => by cases same),
+    fun slotted => unslotted ?_⟩
+  rw [Laws.State.SlotCompletes] at slotted
+  rw [Laws.State.SlotCompletes, ← slots]
+  rcases slotted with parked | bodies | runs | ⟨scope, activity, trigger, rest⟩ | ⟨raised, origin, member, host⟩
+  · exact .inl parked
+  · exact .inr (.inl bodies)
+  · exact .inr (.inr (.inl runs))
+  · obtain ⟨leave, resume, member⟩ := rest
+    exact .inr (.inr (.inr (.inl ⟨scope, activity, trigger, leave, resume,
+      kept _ member (fun _ _ same => by cases same)⟩)))
+  · exact .inr (.inr (.inr (.inr ⟨raised, origin, kept _ member (fun _ _ same => by cases same), host⟩)))
+
+/-- A reservation stays beginnable through a change that adds only unbegun occurrences never issued before, and items
+on such occurrences or hung on begun ones, keeping the scope occurrences' process instances. -/
+theorem beginnable_grow {before after : State} {scope : ScopeOccurrenceId} {id : OccurrenceId}
+    (beginnable : Laws.State.Beginnable before scope id) (issued : Laws.State.OccurrenceGrows before after)
+    (occurrences : ∀ occurrence ∈ after.occurrences, occurrence ∈ before.occurrences ∨
+      (¬ Laws.State.OccurrenceIssued before occurrence.id ∧ occurrence.begun = false))
+    (items : ∀ item ∈ itemList after.openItems,
+      (∃ old ∈ itemList before.openItems, old.id = item.id ∧ old.attachedTo = item.attachedTo) ∨
+        (¬ Laws.State.OccurrenceIssued before item.id.occurrence ∧ ∀ host, item.attachedTo = some host →
+          ∃ occurrence ∈ before.occurrences, occurrence.id = host ∧ occurrence.begun = true))
+    (scopes : after.scopes = before.scopes) (instances : ∀ x, after.instanceOf x = before.instanceOf x) :
+    Laws.State.Beginnable after scope id := by
+  obtain ⟨⟨below, facts⟩, unstaged⟩ := beginnable
+  refine ⟨⟨issued _ below, fun occurrence member named => ?_⟩, fun occurrence member named => ?_⟩
+  · rcases occurrences occurrence member with old | ⟨fresh, _⟩
+    · obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence old named
+      refine ⟨unbegun, fun item present => ?_, fun standing => ?_, unjob⟩
+      · rcases items item present with ⟨older, kept, same, hung⟩ | ⟨fresh, hosts⟩
+        · rw [← same, ← hung]
+          exact free older kept
+        · refine ⟨fun reserved => fresh (reserved ▸ below), fun attached => ?_⟩
+          obtain ⟨host, present, hostNamed, begun⟩ := hosts id attached
+          have := (facts host present hostNamed).1
+          rw [begun] at this
+          cases this
+      · rw [instances, instances]
+        exact instance_ (by simpa only [Laws.State.scopeIds, List.mem_map, scopes] using standing)
+    · exact absurd (named ▸ below) fresh
+  · rcases occurrences occurrence member with old | ⟨fresh, _⟩
+    · exact unstaged occurrence old named
+    · exact absurd (named ▸ below) fresh
+
+
+theorem BeginFrame.scopeStands {before after : State} (frame : BeginFrame before after) {scope : ScopeOccurrenceId}
+    (stands : ScopeStands before scope) : ScopeStands after scope := by
+  obtain ⟨entry, inside, named⟩ := stands
+  exact ⟨entry, frame.scopes ▸ inside, named⟩
+
+theorem BeginFrame.entered {before after : State} (frame : BeginFrame before after) {occurrence : Occurrence}
+    {scope : ScopeOccurrenceId} (entered : ScopeEntered before occurrence scope) : ScopeEntered after occurrence scope := by
+  obtain ⟨entry, inside, rest⟩ := entered
+  exact ⟨entry, frame.scopes ▸ inside, rest⟩
+
+/-- A frame keeps a start reservation beginnable and unclaimed where it lies: an occurrence of its identity after the
+frame stood before it, since the reservation was issued. -/
+theorem BeginFrame.ready {before after : State} (frame : BeginFrame before after) {scope placed : ScopeOccurrenceId}
+    {inner : Option OccurrenceId}
+    (ready : ∀ id ∈ inner.toList, Laws.State.Beginnable before scope id ∧ Laws.State.Unclaimed before id ∧
+      ∀ found ∈ before.occurrences, found.id = id → found.scope = placed) :
+    ∀ id ∈ inner.toList, Laws.State.Beginnable after scope id ∧ Laws.State.Unclaimed after id ∧
+      ∀ found ∈ after.occurrences, found.id = id → found.scope = placed := fun id inside => by
+  obtain ⟨beginnable, free, lies⟩ := ready id inside
+  obtain ⟨kept, unclaimed⟩ := frame.claimable scope id beginnable free
+  exact ⟨kept, unclaimed, fun found present same =>
+    lies found (frame.fresh found present (by rw [same]; exact beginnable.1.1)) same⟩
+
 /-- What each hook must keep of `inv`, given what `Step` establishes before it calls the hook: the occurrence it hands
 over stands (a begun occurrence, an idle scope occurrence's owner, a parked join's latest occurrence, the completing
 occurrence), and an arrival's is begun, as `Step.begin` hands it over and as a parked join's offer finds it, and an
 activity's, catch's or throw's is of an element the program declares no start Event of (`Step.dispatch` sends those to
 `Hooks.arriveStart`) and numbered under its element's counter (it sends a Multi-Instance body to
-`Hooks.arriveMultiInstance`, with the header naming the body's element and the loop its envelope carries), a throw's
+`Hooks.enterBody`, with the header naming the body's element and the loop its envelope carries), a throw's
 header naming its element (`Program.element?` finds it by that name); the item it hands over is open; the scope occurrence and occurrence a queued signal names stand (`Step.stale`, `Step.gone`), an arming's
 host is begun in the scope occurrence the arming names, a compensation may end as it asks (`Laws.State.Resumable`)
 and the reservation it resumes by was pending in a state that kept `inv` (`PendingIn`),
@@ -494,27 +640,73 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
     occurrence ∈ state.occurrences →
     occurrence.begun = true → hooks.arriveStart ctx header payload trigger occurrence state = .ok after →
     inv ctx.program after
-  /-- An Activity's occurrence owns no scope occurrence yet, since `Step.begin` has just begun it (`Phases.unowned`), and
-  is of the Activity handed over, which `Step.dispatch` found as its element. -/
-  arriveActivity : ∀ ctx header payload occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
+  /-- An Activity's entry, the first stage of `Step.beginActivity`, gets an occurrence `Step.begin` has just begun; one
+  that proceeds keeps the occurrence where it stands and adds no called root. -/
+  enterActivity : ∀ ctx header payload occurrence state after result, inv ctx.program state →
+    occurrence ∈ state.occurrences → occurrence.begun = true → header.id = occurrence.element →
+    hooks.enterActivity ctx header payload occurrence state = .ok (after, result) →
+    inv ctx.program after ∧ (result.isSome → occurrence ∈ after.occurrences ∧ ScopeStands after occurrence.scope ∧
+      ∀ root ∈ after.scopes, root.calledInstance.isSome → root ∈ state.scopes)
+  /-- An entered Activity's behaviour, the last stage, run on a state `state` that kept `inv`, from the begun state
+  `arrived` that kept it, the occurrence standing in both, of the Activity handed over, of the element role and owning
+  no called root. -/
+  behaveActivity : ∀ ctx header payload occurrence inputs arrived state after, inv ctx.program arrived →
+    occurrence ∈ arrived.occurrences → inv ctx.program state → occurrence ∈ state.occurrences →
     occurrence.begun = true → (ctx.program.element? occurrence.element).bind (·.start?) = none →
-    occurrence.role = .element → (∀ scope ∈ state.scopes, scope.occurrence ≠ some occurrence.id) →
+    occurrence.role = .element → (∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id) →
     header.id = occurrence.element → (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload) →
-    hooks.arriveActivity ctx header payload occurrence state = .ok after → inv ctx.program after
-  /-- A body occurrence arrives with the loop its element's envelope carries (`Step.bodyLoop?`), its start the newest the
-  draft holds and no running body keyed by it, since `Step.begin` has just begun it (`Phases.newest`, `Phases.unrun`). -/
-  arriveMultiInstance : ∀ ctx header envelope loop occurrence state after, inv ctx.program state →
+    hooks.behaveActivity ctx header payload occurrence inputs arrived state = .ok after → inv ctx.program after
+  /-- A body's entry gets the loop its element's envelope carries (`Step.bodyLoop?`), its start the newest the draft
+  holds and no running body keyed by it, since `Step.begin` has just begun it (`Phases.newest`, `Phases.unrun`); one that
+  proceeds keeps the body where it stands. -/
+  enterBody : ∀ ctx header envelope loop occurrence state after result, inv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true → occurrence.role = .multiInstanceBody →
     header.id = occurrence.element →
     ((ctx.program.element? header.id).bind (·.envelope?)).bind (·.multiInstance) = some loop →
     state.draft.started.getLast?.map (·.occurrence) = some (Laws.State.key state occurrence) →
     (∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id) →
-    hooks.arriveMultiInstance ctx header envelope loop occurrence state = .ok after → inv ctx.program after
-  arriveScope : ∀ ctx header payload occurrence entry state after, inv ctx.program state →
+    hooks.enterBody ctx header envelope loop occurrence state = .ok (after, result) →
+    inv ctx.program after ∧ (∀ run, result = some run → occurrence ∈ after.occurrences ∧
+      ScopeStands after occurrence.scope)
+  /-- A body's behaviour gets the run its entry answered from the begun state `begun`, which kept `inv`, held the body,
+  and whose draft's newest start was the body's with no running body keyed by it (`Phases.newest`, `Phases.unrun`), and
+  the state `entered` that entry left, kept since by the begin's stages (`BeginFrame`). -/
+  behaveBody : ∀ ctx header envelope loop occurrence run begun entered state after, inv ctx.program state →
+    occurrence ∈ state.occurrences → occurrence.begun = true → occurrence.role = .multiInstanceBody →
+    header.id = occurrence.element →
+    ((ctx.program.element? header.id).bind (·.envelope?)).bind (·.multiInstance) = some loop →
+    inv ctx.program begun → occurrence ∈ begun.occurrences →
+    begun.draft.started.getLast?.map (·.occurrence) = some (Laws.State.key begun occurrence) →
+    (∀ run ∈ begun.slots.multiInstances, run.occurrence ≠ occurrence.id) →
+    hooks.enterBody ctx header envelope loop occurrence begun = .ok (entered, some run) → BeginFrame entered state →
+    hooks.behaveBody ctx header envelope loop run state = .ok after → inv ctx.program after
+  /-- A Scope's entry gets an Event Sub-Process's start Event reservation (`ScopeEntry.inner`) beginnable in, and lying
+  in, the scope occurrence its occurrence began in, which nothing claims; one that proceeds keeps the occurrence, and
+  the scope occurrence it entered stands, owned by the occurrence, of the Scope's element, below the occurrence's scope
+  occurrence and no called root, the reservation beginnable in it and still unclaimed. -/
+  enterSubProcess : ∀ ctx header payload occurrence entry state after result, inv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true → header.id = occurrence.element →
     (∀ id ∈ entry.inner.toList, Laws.State.Beginnable state occurrence.scope id ∧ Laws.State.Unclaimed state id ∧
       ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope) →
-    hooks.arriveScope ctx header payload occurrence entry state = .ok after → inv ctx.program after
+    hooks.enterSubProcess ctx header payload occurrence entry state = .ok (after, result) →
+    inv ctx.program after ∧ ∀ scope, result = some scope → occurrence ∈ after.occurrences ∧
+      ScopeStands after occurrence.scope ∧ ScopeEntered after occurrence scope ∧
+      ∀ id ∈ entry.inner.toList, Laws.State.Beginnable after scope id ∧ Laws.State.Unclaimed after id ∧
+        ∀ found ∈ after.occurrences, found.id = id → found.scope = occurrence.scope
+  /-- A Scope's behaviour gets the scope occurrence its entry entered (`ScopeEntered`) and the start reservation still
+  beginnable in it and unclaimed, as the begin's stages since kept them (`BeginFrame`). -/
+  behaveSubProcess : ∀ ctx header payload occurrence entry scope state after, inv ctx.program state →
+    header.id = occurrence.element → ScopeEntered state occurrence scope →
+    (∀ id ∈ entry.inner.toList, Laws.State.Beginnable state scope id ∧ Laws.State.Unclaimed state id ∧
+      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope) →
+    hooks.behaveSubProcess ctx header payload entry scope state = .ok after → inv ctx.program after
+  /-- The opening of what a begun occurrence's entry created, inside its begin (R-69): anchored by the begun host and
+  the scope occurrence it entered, both standing, never by a queued arming; it keeps the begin's frame (`BeginFrame`). -/
+  armBegun : ∀ ctx (host : Occurrence) boundaries opened state after interrupted, inv ctx.program state →
+    host ∈ state.occurrences → host.begun = true → ScopeStands state host.scope →
+    (∀ scope, opened = some scope → ScopeEntered state host scope) →
+    hooks.armBegun ctx host boundaries opened state = .ok (after, interrupted) →
+    inv ctx.program after ∧ BeginFrame state after
   arriveGateway : ∀ ctx header payload occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
     occurrence.begun = true → Laws.Flow.GatewayOf ctx.program state occurrence header payload →
     hooks.arriveGateway ctx header payload occurrence state = .ok after → inv ctx.program after
@@ -602,6 +794,10 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
     inv ctx.program after ∧ PipelineFrame state after ∧ ∀ item ∈ itemList after.openItems, item.attachedTo ≠ some occurrence.id
   writeOutputs : ∀ ctx scope writes rule state after, inv ctx.program state → ScopeStands state scope →
     hooks.writeOutputs ctx scope writes rule state = .ok after → inv ctx.program after ∧ PipelineFrame state after
+  /-- A write keeps a begin's frame: an Event Sub-Process start's values are written between its entry and its
+  behaviour (`Step.writeStart`, R-69's D5). -/
+  writeFrame : ∀ ctx scope writes rule state after, inv ctx.program state → ScopeStands state scope →
+    hooks.writeOutputs ctx scope writes rule state = .ok after → BeginFrame state after
   removeVariables : ∀ ctx scope names state after, inv ctx.program state → ScopeStands state scope →
     hooks.removeVariables ctx scope names state = .ok after → inv ctx.program after
   completed : ∀ ctx occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →

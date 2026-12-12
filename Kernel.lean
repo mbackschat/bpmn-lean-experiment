@@ -192,6 +192,7 @@ public import Kernel.Laws.State.Witnesses
 public import Kernel.Laws.Step
 public import Kernel.Laws.Step.Activations
 public import Kernel.Laws.Step.Assign
+public import Kernel.Laws.Step.Begin
 public import Kernel.Laws.Step.Bodied
 public import Kernel.Laws.Step.Commit
 public import Kernel.Laws.Step.Commit.Derived

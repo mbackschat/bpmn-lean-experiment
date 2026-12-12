@@ -10,8 +10,8 @@ public import Kernel.Laws.Step.Jobs
 public import Kernel.Laws.Step.Stale
 public import Kernel.Laws.Step.Offer
 public import Kernel.Laws.Step.Finish
+public import Kernel.Laws.Step.Begin
 import all Kernel.Step
-import all Kernel.Step.Begin
 import all Kernel.Step.Context
 
 /-! # Laws of the step function
@@ -25,7 +25,7 @@ made of, phase by phase; and which hook or state operation each committed body r
 ([module table](../../docs/kernel/ARCHITECTURE-SPEC.md#modules-and-build-shape)), and it holds only these body
 equations; it names no feature, no registry and no law of a feature, so a feature edit never rebuilds it. The bodies of
 `Kernel.Step.Commit`, `Kernel.Step.Jobs`, `Kernel.Step.Stale` and `Kernel.Step.Offer` are their own `Laws` modules'
-(`Kernel.Laws.Step.Commit`, `Kernel.Laws.Step.Jobs`, `Kernel.Laws.Step.Stale`, `Kernel.Laws.Step.Offer`, `Kernel.Laws.Step.Finish`), whose facts this module composes and re-exports; the bodies of `Kernel.Step.Inputs` (the clock, the issuer, the occurrence lookup, a command and an effect result) are `Kernel.Laws.Step.Inputs`'. Nothing executable imports this module.
+(`Kernel.Laws.Step.Commit`, `Kernel.Laws.Step.Jobs`, `Kernel.Laws.Step.Stale`, `Kernel.Laws.Step.Offer`, `Kernel.Laws.Step.Finish`, and the begin pipeline's `Kernel.Laws.Step.Begin`), whose facts this module composes and re-exports; the bodies of `Kernel.Step.Inputs` (the clock, the issuer, the occurrence lookup, a command and an effect result) are `Kernel.Laws.Step.Inputs`'. Nothing executable imports this module.
 
 What the registered hooks do is `Kernel.Laws.Registry`'s and each feature's `Laws` module's; an input body is restated
 whole here (`step_eq` and its siblings) and `Kernel.Laws.Step.Inputs` derives from it what a committed or rejected input
@@ -433,67 +433,6 @@ theorem arrive_ok {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccu
     exact ⟨target, found, .inl ⟨standing, requireScope_stands required, ran⟩⟩
   · rename_i unstanding
     exact ⟨target, found, .inr ⟨Bool.not_eq_true _ ▸ unstanding, ran⟩⟩
-
-/-- A committed begin issued the occurrence `State.beginOccurrence` makes, numbered under `Step.roleOf`, dispatched it
-to its element's hook and wrote its start's values (`writeStart_ok`). -/
-theorem begin_ok {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state next : State}
-    (ran : begin hooks ctx request state = .ok next) :
-    ∃ sourceType begun occurrence entered, ctx.program.sourceType? request.element = some sourceType ∧
-      state.beginOccurrence request (roleOf ctx.program request) sourceType = (begun, occurrence) ∧
-      dispatch hooks ctx occurrence { inner := request.inner } request.trigger begun = .ok entered ∧
-      writeStart hooks ctx occurrence.id request.writes entered = .ok next := by
-  unfold begin at ran
-  split at ran
-  · rename_i sourceType known
-    obtain ⟨_, _, ran⟩ := bind_ok ran
-    dsimp only at ran
-    obtain ⟨entered, dispatched, written⟩ := bind_ok (deferred_ok ran)
-    exact ⟨sourceType, _, _, entered, known, by simp, dispatched, written⟩
-  · simp at ran
-
-/-- A begin writes no start values, or writes them outward from the scope occurrence its occurrence owns. -/
-theorem writeStart_ok {hooks : Hooks} {ctx : Ctx} {occurrence : OccurrenceId} {writes : List (String × Value)} {state after : State}
-    (ran : writeStart hooks ctx occurrence writes state = .ok after) : (writes = [] ∧ after = state) ∨ writes ≠ [] ∧
-      ∃ scope, state.localScope? occurrence = some scope ∧ hooks.writeOutputs ctx scope writes .outward state = .ok after := by
-  unfold writeStart at ran
-  split at ran
-  · exact .inl ⟨List.isEmpty_iff.mp ‹_›, (Except.ok.inj ran).symm⟩
-  · split at ran
-    · exact .inr ⟨fun empty => by simp_all, _, ‹_›, ran⟩
-    · simp at ran
-
-/-- An Event's occurrence numbers under its element's counter: an Event has no envelope, so no Multi-Instance body. -/
-theorem roleOf_event {program : Program} {request : BeginRequest}
-    (event : ((program.element? request.element).bind (·.event?)).isSome = true) : roleOf program request = .element := by
-  unfold roleOf
-  cases found : program.element? request.element with
-  | none => simp [found] at event
-  | some element => cases element <;> split <;> simp_all [Laws.IL.envelope?_event, Laws.IL.event?_activity,
-      Laws.IL.event?_scope, Laws.IL.event?_gateway, Laws.IL.event?_start]
-
-/-- A begin never numbers on a job counter. -/
-theorem roleOf_notJob {program : Program} {request : BeginRequest} : roleOf program request ≠ .job := by
-  unfold roleOf
-  dsimp only
-  split
-  · simp
-  · split <;> simp
-
-/-- A body numbers apart exactly for an element with a Multi-Instance envelope begun as no instance. -/
-theorem roleOf_body {program : Program} {request : BeginRequest} : roleOf program request = .multiInstanceBody ↔
-    (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true ∧
-      ∀ body, request.continuation ≠ .multiInstance body := by
-  unfold roleOf
-  dsimp only
-  generalize (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = loops
-  cases request.continuation <;> cases loops <;> simp
-
-/-- An occurrence of a Gateway goes to `Hooks.arriveGateway`: a Gateway has no envelope, so no loop wraps it. -/
-theorem dispatch_gateway {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {entry : ScopeEntry}
-    {trigger : StartTrigger} {state : State} {header : Header} {payload : GatewayPayload}
-    (element : ctx.program.element? occurrence.element = some (.gateway header payload)) :
-    dispatch hooks ctx occurrence entry trigger state = hooks.arriveGateway ctx header payload occurrence state := by
-  simp [dispatch, element, bodyLoop?, Laws.IL.envelope?_gateway]
 
 /-! ## Decomposition
 
@@ -917,15 +856,6 @@ theorem signalWork_targets (hooks hooks' : Hooks) (ctx ctx' : Ctx) (signal : Sig
 Which hook or state operation each committed body of `Kernel.Step` ran, and what `Step` had established when it ran it:
 the facts `Kernel.Laws.Step.Keeps` composes into the preservation of an invariant without opening a body. -/
 
-/-- A committed begin began in a scope occurrence that stands (`Step.requireScope`). -/
-theorem begin_scope {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state next : State}
-    (ran : begin hooks ctx request state = .ok next) : ScopeStands state request.scope := by
-  unfold begin at ran
-  split at ran
-  · obtain ⟨_, required, _⟩ := bind_ok ran
-    exact requireScope_stands required
-  · simp at ran
-
 /-- A fired item goes back to its Activity's hook, or to `Hooks.trigger`. -/
 theorem fireItem_ok {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired} {state after : State}
     (ran : fireItem hooks ctx item fired state = .ok after) :
@@ -1143,7 +1073,7 @@ theorem dispatchBegin_ok {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {s
 
 theorem release_acts {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {body id : OccurrenceId}
     (on : request.continuation = .multiInstance body) (named : request.reserved = some id) :
-    id ∈ (signalWork hooks ctx (.begin request)).acts := by simp [signalWork, beginActs, on, named]
+    id ∈ (signalWork hooks ctx (.begin request)).acts := by simp [signalWork, beginActs_eq, on, named]
 
 /-! ## The program of a step and the elements a dispatch reaches
 
@@ -1197,62 +1127,6 @@ theorem inputCtx_queries (hooks : Hooks) (program : Program) (before : Option St
     rw [same]
     exact ⟨rfl, rfl, rfl⟩
   cases input <;> simp only [inputCtx, kept, issuerContext, context, and_self]
-
-/-- A committed dispatch ran a start Event's or a Multi-Instance body's hook, or the hook of its element (`Arrives`),
-which is no start Event and declares no Multi-Instance envelope if the occurrence is numbered as a body. -/
-theorem dispatch_unstarted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {entry : ScopeEntry}
-    {trigger : StartTrigger} {state after : State} (ran : dispatch hooks ctx occurrence entry trigger state = .ok after) :
-    (∃ header payload, hooks.arriveStart ctx header payload trigger occurrence state = .ok after) ∨
-      BodyArrives hooks ctx occurrence state after ∨
-      ((ctx.program.element? occurrence.element).bind (·.start?) = none ∧ (occurrence.role = .multiInstanceBody →
-        ((ctx.program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance) = none) ∧
-        Arrives hooks ctx occurrence entry trigger state after) := by
-  unfold dispatch at ran
-  dsimp only at ran
-  cases known : ctx.program.element? occurrence.element with
-  | none => simp [known] at ran
-  | some element =>
-    simp only [known] at ran
-    cases loop : bodyLoop? element occurrence with
-    | some pair =>
-      simp only [loop] at ran; unfold bodyLoop? at loop; split at loop
-      · obtain ⟨_, found, picked⟩ := Option.bind_eq_some_iff.mp loop
-        obtain ⟨_, carried, rfl⟩ := Option.map_eq_some_iff.mp picked
-        have named := Laws.IL.element?_header known
-        exact .inr (.inl ⟨_, _, _, beq_iff_eq.mp ‹_›, named, by simp [named, known, found, carried], ran⟩)
-      · cases loop
-    | none =>
-      simp only [loop] at ran
-      have single : occurrence.role = .multiInstanceBody →
-          ((some element).bind (·.envelope?)).bind (·.multiInstance) = none := fun body => by
-        simpa [bodyLoop?, body] using loop
-      cases element with
-      | start header payload =>
-        dsimp only at ran
-        split at ran
-        · simp at ran
-        · exact .inl ⟨_, _, ran⟩
-      | activity header payload =>
-        exact .inr (.inr ⟨by simp [Laws.IL.start?_activity], single, .atActivity (Laws.IL.header_activity header payload ▸
-          Laws.IL.element?_header known) (by rw [known]; exact Laws.IL.activity?_activity header payload) ran⟩)
-      | scope header payload => exact .inr (.inr ⟨by simp [Laws.IL.start?_scope], single,
-          .atScope (Laws.IL.header_scope header payload ▸ Laws.IL.element?_header known) ran⟩)
-      | gateway header payload => exact .inr (.inr ⟨by simp [Laws.IL.start?_gateway], single,
-          .atGateway (by rw [known]; exact Laws.IL.gateway?_gateway header payload) ran⟩)
-      | event header payload =>
-        refine .inr (.inr ⟨by simp [Laws.IL.start?_event], single, ?_⟩)
-        dsimp only at ran
-        cases role : payload.role with
-        | «catch» subscription =>
-          simp only [role] at ran
-          exact .atCatch (.inr ⟨_, Laws.IL.element?_mem known, Laws.IL.element?_header known,
-            Laws.IL.envelope?_event header payload, .inl (by simp [Laws.IL.event?_event, Laws.IL.catch?_catch role])⟩)
-            (by simp [known, Laws.IL.event?_event, Laws.IL.catch?_catch role]) ran
-        | «throw» thrown =>
-          simp only [role] at ran
-          exact .atThrow (Laws.IL.element?_event known) (by rw [known, Option.bind_some, Laws.IL.event?_event]; rfl) ran
-        | linkCatch name => simp only [role] at ran; exact .atLink ⟨_, known, Laws.IL.header_event _ _⟩ ran
-        | linkThrow name => simp only [role] at ran; exact .atLink ⟨_, known, Laws.IL.header_event _ _⟩ ran
 
 /-- `Step` calls a scope occurrence a compensation handler's context (`Step.scopeRole`) exactly when the running-context
 index finds a run holding it (`Compensations.held`, read as the runs' content by `held_any`). -/

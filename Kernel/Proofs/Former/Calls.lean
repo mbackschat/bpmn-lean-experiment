@@ -52,20 +52,22 @@ def PublicIdsApart (program : Program) : Prop :=
 
 /-- PC-SCOPE-04 (`CVM-IN-01`): a Call's invocation installs a called root whose variable set is exactly the value copies
 of its input list (`copiedMappings`, its `variables="all"` entries being refused at admission) evaluated against what
-the Call's scope occurrence sees. Stated of `Hooks.arriveActivity`,
-which `Step` calls when the Call's occurrence begins; the failed-source half is `FailedSourcesRead`.
+the Call's scope occurrence sees. Stated of a Call's begin, its entry `Hooks.enterActivity` and its behaviour
+`Hooks.behaveActivity` on the state the entry left, which `Step` runs when the Call's occurrence begins and which opens
+nothing between them for a Call (`Feature.Work.pipelined`); the failed-source half is `FailedSourcesRead`.
 
 P0 stated it for some mappings, which any list of literal mappings rebuilding the installed frame witnesses, so it is
 bound to the Call's own inputs; and it reads the before-state's context, which the occurrence's local scope occurrence,
 entered before the Call evaluates its inputs, leaves unchanged only in a well-formed state and for an occurrence of the
-state, as `Step` hands the hook (`Laws.Step.HookContract.arriveActivity`): an occurrence whose scope occurrence is the
+state, as `Step` hands the hook (`Laws.Step.HookContract.enterActivity`): an occurrence whose scope occurrence is the
 next identifier to issue would enter its local scope occurrence as that very scope occurrence, and its Call's inputs
 would read the Activity's own locals (2026-11-15, rule 10). -/
 def CallInstallsSnapshot (hooks : Hooks) : Prop :=
   ∀ (ctx : Ctx) (header : Header) (payload : ActivityPayload) (work : CallWork) (occurrence : Occurrence)
-    (state after : State) (root : ScopeOccurrence),
+    (inputs : List (String × Value)) (armed : Bool) (state entered after : State) (root : ScopeOccurrence),
     WellFormed ctx.program state → occurrence ∈ state.occurrences → payload.work.call? = some work →
-    hooks.arriveActivity ctx header payload occurrence state = .ok after →
+    hooks.enterActivity ctx header payload occurrence state = .ok (entered, some (inputs, armed)) →
+    hooks.behaveActivity ctx header payload occurrence inputs state entered = .ok after →
     root ∈ after.scopes → root.calledInstance.isSome → root.occurrence = some occurrence.id → root ∉ state.scopes →
     ∃ installed, ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs) =
         .ok (some installed) ∧
@@ -103,7 +105,7 @@ def Roled (s : State) : Prop :=
     call.role = .element
 
 /-- An occurrence that owns a called root is of an Activity the program declares: only a Call invokes, and `Step.dispatch`
-hands a Call's arrival its element as an Activity (`Laws.Step.HookContract.arriveActivity`). With `PublicIdsApart`, an
+hands a Call's entry its element as an Activity (`Laws.Step.HookContract.enterActivity`). With `PublicIdsApart`, an
 owner's authored identifier is then its element's own (root decision C-8, 2026-11-15). -/
 def ActivityOwners (program : Program) (s : State) : Prop :=
   ∀ root ∈ s.scopes, root.calledInstance.isSome → ∀ call ∈ s.occurrences, root.occurrence = some call.id →
@@ -389,8 +391,8 @@ def CalledIdentityUnique (hooks : Hooks) : Prop :=
 
 /-! ## A Call's own hooks
 
-Generic in the hooks: a statement of `Hooks.arriveActivity` or `Hooks.completeCall` holds of every hooks record whose
-hook is Work's (`Laws.Work.arriveActivity_call`, `Laws.Work.completeCall_queues`); `Kernel.Proofs.Step` instantiates it
+Generic in the hooks: a statement of `Hooks.enterActivity` and `Hooks.behaveActivity` or of `Hooks.completeCall` holds of
+every hooks record whose hooks are Work's (`Laws.Work.beginCall_eq`, `Laws.Work.completeCall_queues`); `Kernel.Proofs.Step` instantiates it
 at `Registry.hooks`. -/
 
 open Kernel.Laws.State (scopeIds)
@@ -433,10 +435,12 @@ private theorem enterLocal_facts {program : Program} {header : Header} {inputs :
         exact absurd same.2 (by omega)
 
 theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks}
-    (arrive : hooks.arriveActivity = Feature.Work.arriveActivity workHooks) : CallInstallsSnapshot hooks := by
-  intro ctx header payload work occurrence state after root formed member called ran inside isCalled _ fresh
-  rw [arrive] at ran
-  rcases Laws.Work.arriveActivity_call called ran with ⟨held, rfl⟩ | ⟨inputs, entered, installed, invoked⟩
+    (enter : hooks.enterActivity = Feature.Work.enterActivity)
+    (behave : hooks.behaveActivity = Feature.Work.behaveActivity workHooks) : CallInstallsSnapshot hooks := by
+  intro ctx header payload work occurrence _ _ state _ after root formed member called entry ran inside isCalled _ fresh
+  rw [enter] at entry
+  rw [behave] at ran
+  rcases Laws.Work.beginCall_eq called entry ran with ⟨held, rfl⟩ | ⟨inputs, entered, installed, invoked⟩
   · rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq] at inside
     exact absurd inside fresh
   obtain ⟨definition, start, key, invoked⟩ := invoked

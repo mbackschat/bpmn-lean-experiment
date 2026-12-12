@@ -148,10 +148,94 @@ theorem fireItem_keeps (contract : HookContract hooks inv) {ctx : Ctx} {item : O
   · exact contract.triggerActivity _ _ _ _ _ _ _ holds open_ activity ran
   · exact contract.trigger _ _ _ _ _ holds open_ first ran
 
+/-- The stages after a begin's entry keep `inv`: the opening keeps the begin's frame (`HookContract.armBegun`), and a
+behaviour that keeps `inv` from any state the frame reaches from the entered one keeps it after. -/
+theorem afterEntry_keeps (contract : HookContract hooks inv) {ctx : Ctx} {occurrence : Occurrence} {boundaries : Bool}
+    {opened : Option ScopeOccurrenceId} {behave : State → Outcome} {state after : State} (holds : inv ctx.program state)
+    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    (standing : ScopeStands state occurrence.scope)
+    (entered : ∀ scope, opened = some scope → ScopeEntered state occurrence scope)
+    (behaves : ∀ armed after, inv ctx.program armed → BeginFrame state armed → behave armed = .ok after →
+      inv ctx.program after)
+    (ran : afterEntry hooks ctx occurrence boundaries opened behave state = .ok after) : inv ctx.program after := by
+  rcases afterEntry_ok ran with behaved | ⟨armed, interrupted, arming, rest⟩
+  · exact behaves _ _ holds (BeginFrame.refl state) behaved
+  obtain ⟨armedHolds, frame⟩ := contract.armBegun _ _ _ _ _ _ _ holds member begun standing entered arming
+  rcases rest with rfl | behaved
+  · exact armedHolds
+  · exact behaves _ _ armedHolds frame behaved
+
+/-- An Activity's begin keeps `inv` for an occurrence `Step.begin` has just begun, owning no scope occurrence yet. -/
+theorem beginActivity_keeps (contract : HookContract hooks inv) {ctx : Ctx} {header : Header}
+    {payload : ActivityPayload} {occurrence : Occurrence} {state after : State} (holds : inv ctx.program state)
+    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    (unstarted : (ctx.program.element? occurrence.element).bind (·.start?) = none) (role : occurrence.role = .element)
+    (unowned : ∀ scope ∈ state.scopes, scope.occurrence ≠ some occurrence.id) (named : header.id = occurrence.element)
+    (activity : (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload))
+    (ran : beginActivity hooks ctx header payload occurrence state = .ok after) : inv ctx.program after := by
+  obtain ⟨entered, result, entry, stages⟩ := beginActivity_ok ran
+  obtain ⟨enteredHolds, proceeds⟩ := contract.enterActivity _ _ _ _ _ _ _ holds member begun named entry
+  rcases stages with ⟨_, rfl⟩ | ⟨inputs, pipelined, rfl, staged⟩
+  · exact enteredHolds
+  obtain ⟨stands, standing, roots⟩ := proceeds rfl
+  have calledFree : ∀ root ∈ entered.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id :=
+    fun root inside called => unowned root (roots root inside called)
+  refine afterEntry_keeps contract enteredHolds stands begun standing (fun _ none_ => by cases none_)
+    (fun armed _ armedHolds frame behaved => ?_) staged
+  exact contract.behaveActivity _ _ _ _ _ _ _ _ holds member armedHolds (frame.occurrences _ stands) begun unstarted role
+    (fun root inside called => calledFree root (frame.scopes ▸ inside) called) named activity behaved
+
+/-- A Scope's begin keeps `inv` for an occurrence `Step.begin` has just begun, its start Event's reservation beginnable
+in, and lying in, the scope occurrence it began in, and unclaimed: the entry places it in the entered scope occurrence,
+and the start values and the opening keep it there (`BeginFrame.ready`). -/
+theorem beginScope_keeps (contract : HookContract hooks inv) (facts : StateFacts) {ctx : Ctx} {header : Header} {payload : ScopePayload}
+    {occurrence : Occurrence} {entry : ScopeEntry} {writes : List (String × Value)} {state after : State}
+    (holds : inv ctx.program state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    (named : header.id = occurrence.element)
+    (inner : ∀ id ∈ entry.inner.toList, Laws.State.Beginnable state occurrence.scope id ∧ Laws.State.Unclaimed state id ∧
+      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope)
+    (ran : beginScope hooks ctx header payload occurrence entry writes state = .ok after) : inv ctx.program after := by
+  obtain ⟨entered, result, entry_, stages⟩ := beginScope_ok ran
+  obtain ⟨enteredHolds, proceeds⟩ := contract.enterSubProcess _ _ _ _ _ _ _ _ holds member begun named inner entry_
+  rcases stages with ⟨_, rfl⟩ | ⟨scope, written, rfl, ⟨write, staged⟩⟩
+  · exact enteredHolds
+  obtain ⟨stands, standing, isEntered, ready⟩ := proceeds scope rfl
+  have wrote : inv ctx.program written ∧ BeginFrame entered written := by
+    rcases writeStart_ok write with ⟨_, rfl⟩ | ⟨_, local_, owned, wrote⟩
+    · exact ⟨enteredHolds, BeginFrame.refl _⟩
+    · exact ⟨(contract.writeOutputs _ _ _ _ _ _ enteredHolds (facts.localScope _ _ _ owned) wrote).1,
+        contract.writeFrame _ _ _ _ _ _ enteredHolds (facts.localScope _ _ _ owned) wrote⟩
+  obtain ⟨writtenHolds, writtenFrame⟩ := wrote
+  refine afterEntry_keeps contract writtenHolds (writtenFrame.occurrences _ stands) begun
+    (writtenFrame.scopeStands standing) (fun _ same => by cases same; exact writtenFrame.entered isEntered)
+    (fun armed _ armedHolds frame behaved => ?_) staged
+  exact contract.behaveSubProcess _ _ _ _ _ _ _ _ armedHolds named (frame.entered (writtenFrame.entered isEntered))
+    (frame.ready (writtenFrame.ready ready)) behaved
+
+/-- A Multi-Instance body's begin keeps `inv` for a body occurrence `Step.begin` has just begun, its start the draft's
+newest and no running body keyed by it, which its behaviour reads of the begun state. -/
+theorem beginBody_keeps (contract : HookContract hooks inv) {ctx : Ctx} {header : Header} {envelope : Envelope}
+    {loop : MultiInstance} {occurrence : Occurrence} {state after : State} (holds : inv ctx.program state)
+    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    (body : occurrence.role = .multiInstanceBody) (named : header.id = occurrence.element)
+    (looped : ((ctx.program.element? header.id).bind (·.envelope?)).bind (·.multiInstance) = some loop)
+    (newest : state.draft.started.getLast?.map (·.occurrence) = some (Laws.State.key state occurrence))
+    (unrun : ∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id)
+    (ran : beginBody hooks ctx header envelope loop occurrence state = .ok after) : inv ctx.program after := by
+  obtain ⟨entered, result, entry, stages⟩ := beginBody_ok ran
+  obtain ⟨enteredHolds, proceeds⟩ :=
+    contract.enterBody _ _ _ _ _ _ _ _ holds member begun body named looped newest unrun entry
+  rcases stages with ⟨_, rfl⟩ | ⟨run, rfl, staged⟩
+  · exact enteredHolds
+  obtain ⟨stands, standing⟩ := proceeds run rfl
+  exact afterEntry_keeps contract enteredHolds stands begun standing (fun _ none_ => by cases none_)
+    (fun armed _ armedHolds frame behaved => contract.behaveBody _ _ _ _ _ _ _ _ _ _ armedHolds
+      (frame.occurrences _ stands) begun body named looped holds member newest unrun entry frame behaved) staged
+
 /-- A begun occurrence's dispatch to its element's hook keeps `inv`; one numbered as a body is of an element with a
-Multi-Instance envelope, so any hook but `Hooks.arriveMultiInstance` gets one of the element role, a throw's hook
+Multi-Instance envelope, so any hook but `Hooks.enterBody` gets one of the element role, a throw's hook
 gets one begun from a state that kept `inv`, and an Activity's one that owns no scope occurrence yet. -/
-theorem dispatch_keeps (contract : HookContract hooks inv) {ctx : Ctx} {occurrence : Occurrence} {entry : ScopeEntry}
+theorem dispatch_keeps (contract : HookContract hooks inv) (facts : StateFacts) {ctx : Ctx} {occurrence : Occurrence} {entry : ScopeEntry}
     {trigger : StartTrigger} {state after : State} (holds : inv ctx.program state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true) (inner : ∀ id ∈ entry.inner.toList,
       Laws.State.Beginnable state occurrence.scope id ∧ Laws.State.Unclaimed state id ∧
@@ -162,12 +246,12 @@ theorem dispatch_keeps (contract : HookContract hooks inv) {ctx : Ctx} {occurren
     (unrun : ∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id)
     (unowned : ∀ scope ∈ state.scopes, scope.occurrence ≠ some occurrence.id)
     (begunFrom : occurrence.role = .element → Laws.State.BegunFrom (inv ctx.program) state occurrence)
-    (unjob : occurrence.role ≠ .job)
-    (ran : dispatch hooks ctx occurrence entry trigger state = .ok after) : inv ctx.program after := by
+    (unjob : occurrence.role ≠ .job) {writes : List (String × Value)}
+    (ran : dispatch hooks ctx occurrence entry trigger writes state = .ok after) : inv ctx.program after := by
   rcases dispatch_unstarted ran with ⟨_, _, ran⟩ | ⟨_, _, _, body⟩ | ⟨unstarted, single, arrives⟩
   · exact contract.arriveStart _ _ _ _ _ _ _ holds member begun ran
   · obtain ⟨body, named, looped, ran⟩ := body
-    exact contract.arriveMultiInstance _ _ _ _ _ _ _ holds member begun body named looped newest unrun ran
+    exact beginBody_keeps contract holds member begun body named looped newest unrun ran
   have role : occurrence.role = .element := by
     cases body : occurrence.role
     · rfl
@@ -176,8 +260,8 @@ theorem dispatch_keeps (contract : HookContract hooks inv) {ctx : Ctx} {occurren
   cases arrives with
   | atStart ran => exact contract.arriveStart _ _ _ _ _ _ _ holds member begun ran
   | atActivity named activity ran =>
-    exact contract.arriveActivity _ _ _ _ _ _ holds member begun unstarted role unowned named activity ran
-  | atScope named ran => exact contract.arriveScope _ _ _ _ _ _ _ holds member begun named inner ran
+    exact beginActivity_keeps contract holds member begun unstarted role unowned named activity ran
+  | atScope named ran => exact beginScope_keeps contract facts holds member begun named inner ran
   | atGateway named ran =>
     obtain ⟨element, found, gateway⟩ := Option.bind_eq_some_iff.mp named
     exact contract.arriveGateway _ _ _ _ _ _ holds member begun ⟨element, gateway, .inl found⟩ ran
@@ -193,7 +277,7 @@ theorem begin_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv
     {request : BeginRequest} {state after : State} (holds : inv ctx.program state) (admitted : Admitted state request)
     (origin : BeginOrigin pick inv ctx.program state request) (ran : begin hooks ctx request state = .ok after) :
     inv ctx.program after := by
-  obtain ⟨sourceType, begun, occurrence, ⟨entered, ⟨_, made, ⟨dispatched, written⟩⟩⟩⟩ := begin_ok ran
+  obtain ⟨sourceType, begun, occurrence, ⟨_, made, dispatched⟩⟩ := begin_ok ran
   -- No begin names a job's anchor (`Laws.State.Beginnable`), and a fresh one numbers under `roleOf`, never a job's.
   have unjob : occurrence.role ≠ .job := by
     have named : (state.beginOccurrence request (roleOf ctx.program request) sourceType).2 = occurrence := by rw [made]
@@ -216,12 +300,9 @@ theorem begin_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv
   have throws : occurrence.role = .element → Laws.State.BeginsThrow state request occurrence := fun role =>
     ⟨List.mem_map.mpr ⟨entry, standing, named⟩,
       fun id reserved => (admitted.2.1 id (by simp [Laws.State.names, reserved])).1, role⟩
-  have enteredHolds := dispatch_keeps contract begunHolds.1 begunMember.1 begunMember.2 begunHolds.2
+  exact dispatch_keeps contract facts begunHolds.1 begunMember.1 begunMember.2 begunHolds.2
     (phases.bodied _ _ _ begunHolds.1 begunMember.1) newest unrun unowned
     (fun role => ⟨state, request, _, sourceType, holds, throws role, made⟩) unjob dispatched
-  rcases writeStart_ok written with ⟨_, same⟩ | ⟨_, _, owned, ran⟩
-  · exact same ▸ enteredHolds
-  · exact (contract.writeOutputs _ _ _ _ _ _ enteredHolds (facts.localScope _ _ _ owned) ran).1
 
 /-- A release keeps `inv`: it changes nothing, or takes its occurrence's held entry off, runs its Activity's or Scope's
 arrival again for the occurrence, which stands begun, of the element role and owning no scope occurrence, and records
@@ -242,9 +323,9 @@ theorem releaseHeld_keeps (contract : HookContract hooks inv) (phases : BodyPhas
     rw [steady.scopes, named]; exact unowned
   refine phases.recordActivation _ _ _ ?_
   rcases rearrive_ok arrived with ⟨header, payload, activity, ran⟩ | ⟨header, payload, inScope, ran⟩
-  · exact contract.arriveActivity _ _ _ _ _ _ taken stands begun (activity_named activity).2 role owns
+  · exact beginActivity_keeps contract taken stands begun (activity_named activity).2 role owns
       (activity_named activity).1 activity ran
-  · exact contract.arriveScope _ _ _ _ _ _ _ taken stands begun (scope_named inScope) (fun _ inner => by cases inner) ran
+  · exact beginScope_keeps contract facts taken stands begun (scope_named inScope) (fun _ inner => by cases inner) ran
 
 /-- A request an arrival or a start makes names no reservation. -/
 theorem admitted_fresh {state : State} {element : ElementId} {scope : ScopeOccurrenceId} {incoming : Option FlowId}

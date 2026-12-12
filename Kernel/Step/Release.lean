@@ -2,6 +2,7 @@ module
 
 public import Kernel.IL.Reads
 public import Kernel.Step.Jobs
+public import Kernel.Step.Begin
 
 /-! # Step: releasing held occurrences
 
@@ -9,8 +10,8 @@ A held occurrence waits in BPMN's Ready state until its InputSet is available
 ([BPMN 2.0.2 §10.4.2](../../docs/reference/bpmn-2.0.2/README.md): implementations "wait for the sources of data
 associations to become available and then re-evaluate the InputSets"). A micro-step that writes a variable, a deletion
 included, queues one `Signal.release` per held occurrence the write may make available, behind the Conditional firings
-the same writes queued (`queueReleases`); the signal's unit runs the occurrence's arrival again (`releaseHeld`), so the
-InputSet is read when the occurrence is released, its boundaries are armed then, and the arrival's failure is the
+the same writes queued (`queueReleases`); the signal's unit runs the occurrence's begin pipeline again (`releaseHeld`), so
+the InputSet is read when the occurrence is released, its boundaries are armed then, and the arrival's failure is the
 writing input's. `Kernel.Step` applies them; none matches a guarded type.
 -/
 
@@ -28,7 +29,7 @@ def triggers (program : Program) (element : ElementId) (name : String) : Bool :=
 /-- The held occurrences the writes `writes` may release, each once, in position order (`Ctx.positionLe`, DC25): those
 held at or below a write's scope occurrence with no called instance's root between (`State.inSubtree`), whose element
 reads the written name (`triggers`). A held Multi-Instance body is never released: its arrival's contract reads the
-body's start as the draft's newest (`Laws.Step.HookContract.arriveMultiInstance`), which a release cannot give
+body's start as the draft's newest (`Laws.Step.HookContract.enterBody`), which a release cannot give
 (PLAN:A5b). -/
 def releases (ctx : Ctx) (writes : List WriteEvent) (state : State) : List Occurrence :=
   let held := (writes.flatMap fun write =>
@@ -46,16 +47,17 @@ the list. -/
 def recordActivation (state : State) (occurrence : Occurrence) : State :=
   { state with draft := { state.draft with activated := state.draft.activated ++ [state.keyOf occurrence] } }
 
-/-- The arrival a released occurrence runs again: an Activity's or a Scope's, the only elements whose arrival holds
-(`Feature.Work.arriveActivity`, `Feature.Scopes.arriveScope`). No Event Sub-Process is ever held, since its arrival
-refuses an unavailable input (`Feature.Scopes.arriveScope`), so its arrival needs no start entry. -/
+/-- The begin pipeline a released occurrence runs again (`Step.beginActivity`, `Step.beginScope`): an Activity's or a
+Scope's, the only elements whose entry holds (`Feature.Work.enterActivity`, `Feature.Scopes.enterSubProcess`), so the
+subscriptions its entry creates are opened only once it is released. No Event Sub-Process is ever held, since its arrival
+refuses an unavailable input (`Feature.Scopes.enterSubProcess`), so its arrival needs no start entry. -/
 def rearrive (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
   match (ctx.program.element? occurrence.element).bind (·.activity?),
       (ctx.program.element? occurrence.element).bind (·.scope?) with
-  | some (header, payload), _ => hooks.arriveActivity ctx header payload occurrence state
+  | some (header, payload), _ => beginActivity hooks ctx header payload occurrence state
   | none, some (header, payload) =>
     if (ctx.eventStart payload).isSome then .error (.semanticFailure .invariant "held-event-subprocess")
-    else hooks.arriveScope ctx header payload occurrence {} state
+    else beginScope hooks ctx header payload occurrence {} [] state
   | none, none => .error (.semanticFailure .invariant "held-occurrence-unarrivable")
 
 /-- The unit of `Signal.release`. An occurrence no longer held, withdrawn by an interruption or released already, changes

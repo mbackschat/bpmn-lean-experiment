@@ -1037,58 +1037,52 @@ theorem numbered_completeBody {below : Issue → Issue → Prop} {ctx : Ctx} {he
   rw [same]
   exact held.signalOther Laws.Step.complete_apart
 
-/-- `Hooks.arriveMultiInstance` keeps `Numbered`: it holds the occurrence, completes it, or enters the body's scope
-occurrence, arms its boundaries or not, and begins the instances of a body no running body is keyed by, every slot
-waiting. -/
-theorem numbered_arrive {below : Issue → Issue → Prop} {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
-    {occurrence : Occurrence} {state after : State}
-    (ops : Laws.MultiInstance.MultiInstanceOps ctx.program (WellFormed ctx.program) Laws.State.Settled)
+/-- `Hooks.enterBody` keeps `Numbered`: it holds the occurrence, completes it, or enters the body's scope occurrence. -/
+theorem numbered_enterBody {below : Issue → Issue → Prop} {ctx : Ctx} {header : Header} {envelope : Envelope}
+    {loop : MultiInstance} {occurrence : Occurrence} {state after : State} {result : Option MultiInstanceRun}
     (formed : WellFormed ctx.program state) (owns : SlotsOwned state) (held : NumberedBy below ctx.program state)
-    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
-    (looped : LoopOf ctx.program header.id loop) (ownsEntered : ∀ locals (unarmed : Bool), SlotsOwned (if unarmed then
-      (state.enterScope header.id occurrence.scope locals (some occurrence.id)).1
-      else (state.enterScope header.id occurrence.scope locals (some occurrence.id)).1.signal
-        (.arm occurrence.id header.id occurrence.scope)))
-    (unrun : ∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id)
-    (fresh : ∀ unit i j, i < j → below (.fresh unit i) (.fresh unit j))
-    (ran : Feature.MultiInstance.arriveMultiInstance ctx header envelope loop occurrence state = .ok after) :
+    (member : occurrence ∈ state.occurrences)
+    (ran : Feature.MultiInstance.enterBody ctx header envelope loop occurrence state = .ok (after, result)) :
     NumberedBy below ctx.program after := by
-  rcases Laws.MultiInstance.arriveMultiInstance_spec ran with rfl | ⟨writes, rfl⟩ | ⟨locals, unarmed, entered⟩
+  rcases Laws.MultiInstance.enterBody_spec ran with ⟨rfl, _⟩ | ⟨writes, rfl, _⟩ | ⟨locals, _, _, ⟨_, _, rfl, _⟩⟩
   · exact held.hold occurrence
   · exact held.signalOther Laws.Step.complete_apart
-  · obtain ⟨strings, count, items, ⟨_, rfl⟩⟩ := entered
-    have waiting : ∀ slot ∈ List.replicate count Iteration.waiting, slot = .waiting := fun _ inside =>
-      List.eq_of_mem_replicate inside
-    obtain ⟨entering, slots, _⟩ := enterBody_entering ops formed member begun header.id
-      (enterBody_enters ops formed member begun named)
-      (fun current kept present => ops.arm current occurrence _ kept present begun named) locals unarmed items strings _ waiting
-    have enteredHeld : NumberedBy below ctx.program (if unarmed then
-        (state.enterScope header.id occurrence.scope locals (some occurrence.id)).1
-        else (state.enterScope header.id occurrence.scope locals (some occurrence.id)).1.signal
-          (.arm occurrence.id header.id occurrence.scope)) := by
-      have base := held.enterScope formed owns header.id occurrence.scope locals
-        (some occurrence.id) (formed.owned.occurrenceScopes occurrence member)
-      cases unarmed <;> simp only [Bool.false_eq_true, ↓reduceIte]
-      · exact base.signalOther Laws.Step.arm_apart
-      · exact base
-    have idle : ∀ scope, Iteration.active scope ∉ List.replicate count Iteration.waiting := fun _ active => by
-      cases List.eq_of_mem_replicate active
-    cases staged : ctx.program.stagesInstances header.id
-    · rw [Laws.MultiInstance.generate_begins _ _ _ _ _ staged]
-      obtain ⟨queued, instances, begunWith⟩ := Laws.MultiInstance.beginInstances_spec ops
-        (Laws.State.waiting_coherent waiting rfl rfl rfl rfl) (entering.view Laws.State.instances_mk_slotsOf) staged
-      obtain ⟨begunCount, running, made, begunAt⟩ := begunWith
-      rw [made]
-      exact NumberedBy.beginInstances entering.1 (ownsEntered locals unarmed) enteredHeld begunAt
-        (.inr ⟨fun run inside => unrun run (slots ▸ inside), by simpa only [Laws.State.instances_mk_slotsOf] using idle⟩)
-        (fun _ => by simpa only [Laws.State.instances_mk_slotsOf] using idle) looped
-    · obtain ⟨current, requests, rest⟩ := Laws.MultiInstance.stageInstances_staged ops
-        (Laws.State.waiting_coherent waiting rfl rfl rfl rfl) (entering.view Laws.State.instances_mk_slotsOf) staged
-      obtain ⟨instances, begunCount, running, rest⟩ := rest
-      rw [rest.1]
-      exact NumberedBy.stageInstances entering.1 (ownsEntered locals unarmed) enteredHeld rest.2
-        (.inr ⟨fun run inside => unrun run (slots ▸ inside), by simpa only [Laws.State.instances_mk_slotsOf] using idle⟩)
-        (fun _ => by simpa only [Laws.State.instances_mk_slotsOf] using idle) looped fresh
+  · exact held.enterScope formed owns header.id occurrence.scope locals (some occurrence.id)
+      (formed.owned.occurrenceScopes occurrence member)
+
+/-- `Hooks.behaveBody` keeps `Numbered`: it begins the instances of the body its entry entered, which no running body
+was keyed by when it was begun, every slot waiting. -/
+theorem numbered_behaveBody {below : Issue → Issue → Prop} {ctx : Ctx} {header : Header} {envelope : Envelope}
+    {loop : MultiInstance} {occurrence : Occurrence} {run : MultiInstanceRun} {begunState entered state after : State}
+    (ops : Laws.MultiInstance.MultiInstanceOps ctx.program (WellFormed ctx.program) Laws.State.Settled)
+    (formed : WellFormed ctx.program state) (owns : SlotsOwned state) (held : NumberedBy below ctx.program state)
+    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (looped : LoopOf ctx.program header.id loop)
+    (unrun : ∀ run ∈ begunState.slots.multiInstances, run.occurrence ≠ occurrence.id)
+    (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some run))
+    (frame : Laws.Step.BeginFrame entered state) (fresh : ∀ unit i j, i < j → below (.fresh unit i) (.fresh unit j))
+    (ran : Feature.MultiInstance.behaveBody ctx header envelope loop run state = .ok after) :
+    NumberedBy below ctx.program after := by
+  rw [Laws.MultiInstance.behaveBody_eq] at ran
+  cases ran
+  obtain ⟨_, _, count, ⟨_, _, _, ⟨rfl, entering, coherent, ⟨waiting, runs⟩⟩⟩⟩ :=
+    Proofs.MultiInstance.behaveBody_entering ops entry formed member begun frame.scopes
+      (congrArg (·.multiInstances) frame.slots)
+  have idle : ∀ scope, Iteration.active scope ∉ List.replicate count Iteration.waiting := fun _ active => by
+    cases List.eq_of_mem_replicate active
+  cases staged : ctx.program.stagesInstances header.id
+  · rw [Laws.MultiInstance.generate_begins _ _ _ _ _ staged]
+    obtain ⟨queued, instances, begunWith⟩ := Laws.MultiInstance.beginInstances_spec ops coherent entering staged
+    obtain ⟨begunCount, running, made, begunAt⟩ := begunWith
+    rw [made]
+    exact NumberedBy.beginInstances formed owns held begunAt
+      (.inr ⟨fun run inside => unrun run (runs ▸ inside), by simpa only [Laws.State.instances_mk_slotsOf] using idle⟩)
+      (fun _ => by simpa only [Laws.State.instances_mk_slotsOf] using idle) looped
+  · obtain ⟨current, requests, rest⟩ := Laws.MultiInstance.stageInstances_staged ops coherent entering staged
+    obtain ⟨instances, begunCount, running, rest⟩ := rest
+    rw [rest.1]
+    exact NumberedBy.stageInstances formed owns held rest.2
+      (.inr ⟨fun run inside => unrun run (runs ▸ inside), by simpa only [Laws.State.instances_mk_slotsOf] using idle⟩)
+      (fun _ => by simpa only [Laws.State.instances_mk_slotsOf] using idle) looped fresh
 
 /-- `Hooks.instanceCompleted` keeps `Numbered` for an instance in a scope occurrence that stands: it records the
 instance's slot, leaving its scope occurrence, which takes nothing else of the numbering, writes the body's counters or

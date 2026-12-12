@@ -25,7 +25,7 @@ def associated (program : Program) (id : ElementId) : Bool :=
   program.elements.any fun element => ((element.envelope?.map (·.compensationHandlers)).getD []).contains id
 
 /-- Refusals an Activity owes because of how it begins. A compensation handler begins as a token would
-(`Kernel.Feature.Work.arriveActivity`), so it may have inputs and do any admitted work. -/
+(`Kernel.Feature.Work.behaveActivity`), so it may have inputs and do any admitted work. -/
 def activityOrigin (program : Program) (header : Header) (payload : ActivityPayload) : Option String :=
   -- CIB skips a compensation handler's loop marks (`BpmnParse.java:2416`), which `marks` (`Kernel.State.Crossing`) would read.
   if payload.envelope.forCompensation && payload.envelope.multiInstance.isSome then some "compensation.handlerMultiInstance"

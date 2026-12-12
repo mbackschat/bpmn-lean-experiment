@@ -16,7 +16,7 @@ queue are `release` signals appended to its batch (`queueReleases_eq`), none wit
 changed nothing, or ran its occurrence's Activity or Scope arrival again from the state without its held entry, for a
 begun occurrence of the element role that owns no scope occurrence, and recorded its activation (`releaseHeld_ok`). A write
 triggers the release of a held occurrence exactly when it writes a name the InputSet's availability reads: a Data
-Association source among its input mappings and a Call's copies (`Feature.Work.arriveActivity`,
+Association source among its input mappings and a Call's copies (`Feature.Work.enterActivity`,
 `Feature.Work.Call.invoke`, `Feature.Scopes.enter`), or a held body's count or collection (`triggers_iff`);
 `recordActivation` is the one writer of `Draft.activated` (`recordActivation_activated`), which holding leaves alone
 (`hold_activated`).
@@ -144,13 +144,14 @@ theorem scope_named {program : Program} {id : ElementId} {header : Header} {payl
     | event h p => simp [Laws.IL.scope?_event] at found
     | gateway h p => simp [Laws.IL.scope?_gateway] at found
 
-/-- A released occurrence's arrival is its Activity's or its Scope's, on the element it names. -/
+/-- A released occurrence's begin pipeline is its Activity's or its Scope's, on the element it names, with no start
+values. -/
 theorem rearrive_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {state after : State}
     (ran : rearrive hooks ctx occurrence state = .ok after) :
     (∃ header payload, (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload) ∧
-      hooks.arriveActivity ctx header payload occurrence state = .ok after) ∨
+      beginActivity hooks ctx header payload occurrence state = .ok after) ∨
     (∃ header payload, (ctx.program.element? occurrence.element).bind (·.scope?) = some (header, payload) ∧
-      hooks.arriveScope ctx header payload occurrence {} state = .ok after) := by
+      beginScope hooks ctx header payload occurrence {} [] state = .ok after) := by
   unfold rearrive at ran
   split at ran
   · exact .inl ⟨_, _, ‹_›, ran⟩

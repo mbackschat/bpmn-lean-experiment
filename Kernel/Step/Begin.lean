@@ -2,13 +2,20 @@ module
 
 public import Kernel.Hooks
 public import Kernel.Step.Commit
+public import Kernel.Step.Jobs
+public import Kernel.Step.Stale
 
-/-! # Step: where a begin goes
+/-! # Step: the begin pipeline
 
-What a begin request makes of its occurrence before `Kernel.Step.begin` begins it: the counter it numbers on
-(`roleOf`), the feature it is handed to, or for a Multi-Instance body the Multi-Instance hook (`dispatch`), and the
-occurrence a queued begin acts on (`beginActs`). Every begin, queued or deferred, reaches its feature through
-`dispatch` (R-69). Split from `Kernel.Step` along that contract (guard 10).
+What a begin makes of its occurrence, in R-69's stage order: the counter it numbers on (`roleOf`), the feature it is
+handed to, or for a Multi-Instance body the Multi-Instance feature (`dispatch`), and, for the families whose entry
+creates subscriptions, the stages of the begin's own micro-step: the entry (`Hooks.enterActivity`, `Hooks.enterSubProcess`,
+`Hooks.enterBody`), an Event Sub-Process start's values (`writeStart`), the opening of every subscription the entry
+created with its first Conditional evaluation (`Hooks.armBegun`), the start listeners (empty until R-18), and the
+behaviour, which runs only while no firing the opening queued interrupts the occurrence (`afterEntry`). Every begin,
+queued, deferred or a held occurrence's release (`Step.rearrive`), runs through it, and so does a staged instance's
+release (R-01), whose staging opened nothing. Split from `Kernel.Step` along that contract (guard 10); the one module
+besides `Kernel.Step` that calls a pipeline hook (`Hooks.writeOutputs`, guard 17).
 -/
 
 public section
@@ -21,29 +28,94 @@ def bodyLoop? (element : Element) (occurrence : Occurrence) : Option (Envelope �
     element.envelope?.bind fun envelope => envelope.multiInstance.map (envelope, ·)
   else none
 
-/-- Dispatch a begun occurrence to its element's feature. The body of a Multi-Instance element goes to the
-Multi-Instance hook; each of its instances runs as an ordinary occurrence of the element. -/
+/-- An Event Sub-Process start's values (`BeginRequest.writes`), written outward from the scope occurrence its begun
+occurrence `occurrence` entered, never from the parent, so a name the Event Sub-Process declares an item for lands in
+that item (BPMN 2.0.2 §10.4.2), any other at its nearest owner, as CIB's `setVariables` on the parent's execution does
+(CIB-EXT-0025). They are written in the begin's own micro-step, after an interrupting start's clearing and the entry,
+before the subscriptions the entry created are opened (R-69, D5: CIB sets the payload before it creates the scope,
+`PvmExecutionImpl.java:856-874`). The entered scope occurrence exists because admission refuses a looping Event
+Sub-Process (`scope.multiInstance`) under every profile (CIB-LIM-0174), whose begin would enter a Multi-Instance body
+instead; `start-writes-without-scope` is therefore unreachable. -/
+def writeStart (hooks : Hooks) (ctx : Ctx) (occurrence : OccurrenceId) (writes : List (String × Value)) (state : State) : Outcome :=
+  if writes.isEmpty then .ok state
+  else match state.localScope? occurrence with
+    | some scope => hooks.writeOutputs ctx scope writes .outward state
+    | none => .error (.semanticFailure .invariant "start-writes-without-scope")
+
+/-- Stages 2 to 5 of a begin whose entry proceeded: open the begun occurrence's boundaries when `boundaries` asks and
+the Event Sub-Process starts of the scope occurrence `opened` its entry entered, evaluating their Conditionals once
+(`Hooks.armBegun`); the start listeners (R-18's stage 3, empty); then the behaviour `behave`, unless a firing the opening
+queued interrupts the occurrence (`PvmAtomicOperationActivityExecute.java:42-61`). With nothing to open the behaviour
+runs on the entered state. -/
+def afterEntry (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (boundaries : Bool)
+    (opened : Option ScopeOccurrenceId) (behave : State → Outcome) (state : State) : Outcome := do
+  if !boundaries && opened.isNone then behave state else
+  let (armed, interrupted) ← hooks.armBegun ctx occurrence boundaries opened state
+  if interrupted then .ok armed else behave armed
+
+/-- Whether a begin opens the boundaries of an occurrence whose element carries `envelope`: any it declares, but on a
+Multi-Instance instance, whose boundaries are its body's. -/
+def opensBoundaries (envelope : Envelope) : Bool :=
+  !envelope.boundaries.isEmpty && envelope.multiInstance.isNone
+
+/-- The begin of an Activity occurrence: its entry, then, unless held, `afterEntry` with its behaviour; a work kind
+whose boundaries its begin does not open yet (`Work.pipelined`) queues their arming from its behaviour. -/
+def beginActivity (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ActivityPayload) (occurrence : Occurrence)
+    (state : State) : Outcome := do
+  match ← hooks.enterActivity ctx header payload occurrence state with
+  | (held, none) => .ok held
+  | (entered, some (inputs, pipelined)) =>
+    afterEntry hooks ctx occurrence (pipelined && opensBoundaries payload.envelope) none
+      (hooks.behaveActivity ctx header payload occurrence inputs state) entered
+
+/-- The begin of a Scope occurrence: its entry, an Event Sub-Process start's values (`writeStart`), then `afterEntry`
+over its boundaries and the starts of the scope occurrence it entered, with its behaviour. -/
+def beginScope (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : Occurrence)
+    (entry : ScopeEntry) (writes : List (String × Value)) (state : State) : Outcome := do
+  match ← hooks.enterSubProcess ctx header payload occurrence entry state with
+  | (held, none) => .ok held
+  | (entered, some scope) =>
+    afterEntry hooks ctx occurrence (opensBoundaries payload.envelope) (some scope)
+      (hooks.behaveSubProcess ctx header payload entry scope) (← writeStart hooks ctx occurrence.id writes entered)
+
+/-- The begin of a Multi-Instance body: its entry, then `afterEntry` over its boundaries, with its instances' begins as
+its behaviour. Its body scope occurrence has no Event Sub-Process starts of its own: each instance's are opened by the
+instance's begin. -/
+def beginBody (hooks : Hooks) (ctx : Ctx) (header : Header) (envelope : Envelope) (loop : MultiInstance)
+    (occurrence : Occurrence) (state : State) : Outcome := do
+  match ← hooks.enterBody ctx header envelope loop occurrence state with
+  | (done, none) => .ok done
+  | (entered, some run) =>
+    afterEntry hooks ctx occurrence (!envelope.boundaries.isEmpty) none (hooks.behaveBody ctx header envelope loop run)
+      entered
+
+/-- Dispatch a begun occurrence to its element's feature, through the begin pipeline for an Activity, a Scope and a
+Multi-Instance body; each instance of a body runs as an ordinary occurrence of the element. A begin of any other
+family carries no start values: only an Event Sub-Process's begin does (`Feature.Subscriptions.fireEventStart`), so
+one elsewhere is the invariant failure `writeStart` would raise. -/
 def dispatch (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : ScopeEntry) (trigger : StartTrigger)
-    (state : State) : Outcome :=
+    (writes : List (String × Value)) (state : State) : Outcome :=
+  let written (arrived : Outcome) : Outcome :=
+    if writes.isEmpty then arrived else .error (.semanticFailure .invariant "start-writes-without-scope")
   let toElement (element : Element) : Outcome :=
     match element with
-    | .activity header payload => hooks.arriveActivity ctx header payload occurrence state
-    | .scope header payload => hooks.arriveScope ctx header payload occurrence entry state
-    | .gateway header payload => hooks.arriveGateway ctx header payload occurrence state
+    | .activity header payload => written (beginActivity hooks ctx header payload occurrence state)
+    | .scope header payload => beginScope hooks ctx header payload occurrence entry writes state
+    | .gateway header payload => written (hooks.arriveGateway ctx header payload occurrence state)
     | .start header payload =>
       if occurrence.incoming.isSome then .error (.semanticFailure .invariant "flow-into-start-event")
-      else hooks.arriveStart ctx header payload trigger occurrence state
+      else written (hooks.arriveStart ctx header payload trigger occurrence state)
     | .event header payload =>
       match payload.role with
-      | .catch subscription => hooks.arriveCatch ctx header payload subscription occurrence state
-      | .throw thrown => hooks.arriveThrow ctx header payload thrown occurrence state
-      | .linkCatch _ => hooks.arriveLink ctx header payload occurrence state
-      | .linkThrow _ => hooks.arriveLink ctx header payload occurrence state
+      | .catch subscription => written (hooks.arriveCatch ctx header payload subscription occurrence state)
+      | .throw thrown => written (hooks.arriveThrow ctx header payload thrown occurrence state)
+      | .linkCatch _ => written (hooks.arriveLink ctx header payload occurrence state)
+      | .linkThrow _ => written (hooks.arriveLink ctx header payload occurrence state)
   match ctx.program.element? occurrence.element with
   | none => .error (.semanticFailure .invariant "begin-without-element")
   | some element =>
     match bodyLoop? element occurrence with
-    | some (envelope, loop) => hooks.arriveMultiInstance ctx element.header envelope loop occurrence state
+    | some (envelope, loop) => written (beginBody hooks ctx element.header envelope loop occurrence state)
     | none => toElement element
 
 /-- The counter an occurrence numbers under: a Multi-Instance Activity's body apart from its instances. -/
@@ -56,5 +128,12 @@ stands, as a completion completes its occurrence, so it runs only while that res
 acts on none, beginning a reservation it names where it finds it, or a fresh occurrence (`State.beginOccurrence`). -/
 def beginActs (request : BeginRequest) : List OccurrenceId :=
   if request.continuation.body?.isSome then request.reserved.toList else []
+
+/-- Begin the occurrence `request` names and run its begin pipeline (`dispatch`). -/
+def begin (hooks : Hooks) (ctx : Ctx) (request : BeginRequest) (state : State) : Outcome := do
+  let some sourceType := ctx.program.sourceType? request.element | .error (.semanticFailure .invariant "begin-without-element")
+  requireScope state request.scope
+  let (state, occurrence) := state.beginOccurrence request (roleOf ctx.program request) sourceType
+  deferred ctx.program state (dispatch hooks ctx occurrence { inner := request.inner } request.trigger request.writes state)
 
 end Kernel.Step
