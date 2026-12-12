@@ -171,6 +171,20 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/after-flow-order/finish-cascade.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits[0].detail.flow",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/after-flow-order/message-catch-split-shared.cibseven-evidence.json",
+    "firstDifference": "trace[4].variables[0].value.value",
+    "owners": [
+      "CIB-OP-0016"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/after-flow-order/multi-instance-user-task.cibseven-evidence.json",
     "firstDifference": "trace[6].openWaits[0].detail.flow",
     "owners": [
@@ -186,6 +200,13 @@
   },
   {
     "evidence": "scenarios/open-rows/after-flow-order/receive-task-split-shared.cibseven-evidence.json",
+    "firstDifference": "trace[4].variables[0].value.value",
+    "owners": [
+      "CIB-OP-0016"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/after-flow-order/signal-catch-split-shared.cibseven-evidence.json",
     "firstDifference": "trace[4].variables[0].value.value",
     "owners": [
       "CIB-OP-0016"
