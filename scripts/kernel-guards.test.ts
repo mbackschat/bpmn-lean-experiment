@@ -918,6 +918,11 @@ test("the hook-defaults guard (KD7) holds a begin stage to an invariant-error de
     /hooks\.ts:\d+: stage enterNovel does not default to an invariant error/u);
   assert.match(findings([hookField, tsDefault, tsFilled]),
     /Kernel\/Registry\.lean: the registry leaves enterNovel to its failing default, which would run in production/u);
+  // The class follows the result type: a hook named like a transition (`arriveGateway`) that answers a value keeps no refusal default.
+  const [arriveField, ...arriveRest] = stage("arriveNovel");
+  assert.ok(arriveField !== undefined);
+  assert.match(findings([[arriveField[0], arriveField[1], arriveField[2].replace('.error (.semanticFailure .invariant "arriveNovel")', 'refuse "arriveNovel"')], ...arriveRest]),
+    /Kernel\/Hooks\.lean:\d+: stage arriveNovel does not default to an invariant error/u);
 });
 
 test("the unit-key guard (KD7) holds a node to its two builders and each comparator to its cached reads, and fails on an empty tree", () => {
