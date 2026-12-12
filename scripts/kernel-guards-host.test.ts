@@ -17,7 +17,7 @@ test("the host clause reads every consumer package and the platform", () => {
   }
 });
 
-test("the host clause fails a kernel internal, a hooks-taking function, a deep path and a subpath, and admits the surface", () => {
+test("the host clause fails a kernel internal, a function taking the hooks record in any position, a deep path and a subpath, and admits the surface", () => {
   const root = mkdtempSync(path.join(tmpdir(), "host-surface-"));
   const write = (file: string, text: string): void => {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
@@ -40,7 +40,7 @@ test("the host clause fails a kernel internal, a hooks-taking function, a deep p
     write("packages/kernel/src/host.ts", 'export function hostView(program: Program): View { return null; }\nexport { recorded as recordedFailure } from "./state.js";\n');
     write("packages/kernel/src/il/types.ts", "export function elementHeader(element: Element): Header { return element; }\n");
     write("packages/kernel/src/population/messages.ts", [
-      "export function messageReceivers(hooks: Hooks, program: Program): R { return null; }",
+      "export function messageReceivers(\n  program: Program,\n  rules: Readonly<Hooks>,\n): R { return null; }",
       "export function publicationFormRefusal(publication: Publication): R { return null; }",
       "",
     ].join("\n"));

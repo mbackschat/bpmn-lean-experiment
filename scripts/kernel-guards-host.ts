@@ -140,8 +140,11 @@ export function hostSurfaceFindings(root = projectRoot, files: readonly string[]
   const sources = kernelSources(root);
   const enums = new Set([...sources.values()].flatMap((text) =>
     [...text.matchAll(/^export (?:const )?enum (\w+)|^export const (\w+) = \{[^;]*?\} as const;/gmsu)].map((match) => match[1] ?? match[2] ?? "")));
+  // A parameter typed `Hooks` in any position and under any name, so a reordered or renamed parameter cannot hide one.
   const takesHooks = new Set([...sources.values()].flatMap((text) =>
-    [...text.matchAll(/^export function (\w+)(?:<[^>]*>)?\(\s*hooks: Hooks\b/gmu)].map((match) => match[1] ?? "")));
+    [...text.matchAll(/^export function (\w+)(?:<[^>]*>)?\(([^)]*)\)/gmu)]
+      .filter((match) => /:\s*(?:Readonly<)?Hooks\b/u.test(match[2] ?? ""))
+      .map((match) => match[1] ?? "")));
   const findings: string[] = [];
   for (const file of files) {
     const relative = path.relative(root, file).split(path.sep).join("/");
