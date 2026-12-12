@@ -182,7 +182,7 @@ def Opens (hooks : Hooks) (program : Program) (input : Input) (start : State) : 
     hooks.startsFired (Laws.Step.inputCtx hooks program none input) payload = .ok fired ∧
     chooseStart payload.startEvent fired = .ok element ∧
     Step.advanceClock payload.atMs
-      (((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
+      ((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).queueBatch
         (.ofRoot .seed)) = .ok initial ∧
     Step.microStep hooks (Laws.Step.inputCtx hooks program none input) (.ofRoot .input) (.input .start) (some element)
       State.root (Step.begin hooks (Laws.Step.inputCtx hooks program none input)
@@ -206,7 +206,7 @@ def OpensAttempt (hooks : Hooks) (program : Program) (input : Input) (start : St
     hooks.startsFired (Laws.Step.inputCtx hooks program none input) payload = .ok fired ∧
     chooseStart payload.startEvent fired = .ok element ∧
     Step.advanceClock payload.atMs
-      (((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
+      ((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).queueBatch
         (.ofRoot .seed)) = .ok initial ∧
     Step.microStep hooks (Laws.Step.inputCtx hooks program none input) (.ofRoot .input) (.input .start) (some element)
       State.root (Step.begin hooks (Laws.Step.inputCtx hooks program none input)

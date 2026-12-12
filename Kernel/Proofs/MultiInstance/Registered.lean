@@ -245,13 +245,12 @@ theorem framed_reset {program : Program} {s : State} (holds : Framed program s) 
 /-- A start's fresh instance runs no body. -/
 theorem framed_initial (program : Program) (instanceId : String) (variables : List (String × Value))
     (businessKey : Option String) :
-    Framed program ((State.initial instanceId variables businessKey).signal (.armScope State.root)) := by
+    Framed program (State.initial instanceId variables businessKey) := by
   have none := Laws.State.initial_bodies instanceId variables businessKey
   refine ⟨Proofs.Step.initial_wellFormed program instanceId variables businessKey, ⟨?_, fun run member => ?_⟩⟩
-  · rw [RunsKeyed, Laws.State.signal_eq]
+  · rw [RunsKeyed]
     simp [none]
-  · rw [Laws.State.signal_eq] at member
-    simp [none] at member
+  · simp [none] at member
 
 /-- A committed input on a running instance keeps `Framed` under the registered hooks. -/
 theorem framed_stepKeeps {program : Program} {input : Input}
@@ -712,10 +711,10 @@ theorem composed_reset {below : Issue → Issue → Prop} {program : Program} {s
 /-- A start's fresh instance keeps `Composed`. -/
 theorem composed_initial {below : Issue → Issue → Prop} (program : Program) (instanceId : String) (variables : List (String × Value))
     (businessKey : Option String) :
-    Composed below program ((State.initial instanceId variables businessKey).signal (.armScope State.root)) :=
+    Composed below program (State.initial instanceId variables businessKey) :=
   have framed := framed_initial program instanceId variables businessKey
-  ⟨framed.1, ⟨framed.2, fun _ => (numbered_initial program instanceId variables businessKey).signalPending rfl
-    fun _ inside => by cases inside⟩, (continued_initial instanceId variables businessKey).signal _⟩
+  ⟨framed.1, ⟨framed.2, fun _ => numbered_initial program instanceId variables businessKey⟩,
+    continued_initial instanceId variables businessKey⟩
 
 /-! ## The numbering in run order along the closure
 

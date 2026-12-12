@@ -814,8 +814,8 @@ theorem formed_phases (phases : Laws.Step.Phases WellFormed) : Laws.Step.Phases 
 /-- A start's fresh instance calls no instance. -/
 theorem callsFormed_initial (program : Program) (instanceId : String) (variables : List (String × Value))
     (businessKey : Option String) :
-    CallsFormed program ((State.initial instanceId variables businessKey).signal (.armScope State.root)) := by
-  rw [Laws.State.signal_eq, Laws.State.initial_eq]
+    CallsFormed program (State.initial instanceId variables businessKey) := by
+  rw [Laws.State.initial_eq]
   refine ⟨fun root member called => ?_, fun root member called => ?_, fun root member called => ?_,
     fun first member _ _ called => ?_⟩ <;>
     simp only [Laws.State.scopes_eq, Laws.State.mem_scopeList_single] at member <;> subst member <;> cases called

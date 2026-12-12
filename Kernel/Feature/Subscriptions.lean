@@ -176,14 +176,16 @@ def subscribeAll {α : Type} (ctx : Ctx) (state : State) (prior : List OpenItem)
     pure (state, fired ++ item.toList)) (state, prior)
   pure (fireAll none (← resolveContests ctx state [] fired) state)
 
-/-- The scope occurrence the occurrence `host` opened whose Event Sub-Process starts a `Signal.armScope` of the same
-activation arms: a Sub-Process's own scope (`Scopes.enter`) or a Call's called root (`Call.invoke`). The host's
-boundaries and those starts are enabled together (BPMN 2.0.2 §13.5.3, §13.5.4), so `armScope` evaluates them as one
-evaluation, and their contests join (SUBSCRIPTIONS-SPEC "Conditions", CIB-LIM-0053). A Multi-Instance body opens no
-such scope: its instances' scopes are armed when the instances begin, in later micro-steps. -/
+/-- The scope occurrence the occurrence `host` opened whose Event Sub-Process starts the same arming opens: a
+Sub-Process's own scope (`Scopes.enter`). The host's boundaries and those starts are enabled together (BPMN 2.0.2
+§13.5.3, §13.5.4), so the arming evaluates them as one evaluation, and their contests join (SUBSCRIPTIONS-SPEC
+"Conditions", CIB-LIM-0053). A Call's called root is no such scope: its starts are opened by its start Event's begin
+(`Step.beginStart`), inside the Call's behaviour, after the Call's begin evaluated its boundaries, as CIB starts the
+called instance from `CallActivityBehavior.execute`. A Multi-Instance body opens no such scope: its instances' scopes are
+armed when the instances begin, in later micro-steps. -/
 def enabledWith (ctx : Ctx) (state : State) (host : OccurrenceId) : Option ScopeOccurrenceId :=
   ((state.ownedBy host).find? fun opened =>
-    state.calledRoot opened.id || ((opened.element.bind ctx.program.element?).bind (·.scope?)).isSome).map (·.id)
+    ((opened.element.bind ctx.program.element?).bind (·.scope?)).isSome).map (·.id)
 
 /-- `Signal.arm`: open the boundaries of `element`, attached to `host`, in the host's scope `scope`. A host whose
 boundaries are enabled with the starts of a scope it opened leaves their Conditional evaluation to that scope's

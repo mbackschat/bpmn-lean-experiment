@@ -475,6 +475,11 @@ def ScopeEntered (state : State) (occurrence : Occurrence) (scope : ScopeOccurre
   ∃ entry ∈ state.scopes, entry.id = scope ∧ entry.occurrence = some occurrence.id ∧
     entry.element = some occurrence.element ∧ entry.parent = some occurrence.scope ∧ entry.calledInstance = none
 
+theorem ScopeEntered.stands {state : State} {occurrence : Occurrence} {scope : ScopeOccurrenceId}
+    (entered : ScopeEntered state occurrence scope) : ScopeStands state scope :=
+  have ⟨entry, inside, named, _⟩ := entered
+  ⟨entry, inside, named⟩
+
 /-- What a begin's stages between its entry and its behaviour keep (R-69, `Step.afterEntry`), as `PipelineFrame` is the
 completion pipeline's: the scope occurrences, every occurrence, adding only ones never issued before, the feature slots,
 the issued scope keys, every settled occurrence, and every reservation beginnable and unclaimed. Stated over the state alone, so the
@@ -704,7 +709,7 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
   the scope occurrence it entered, both standing, never by a queued arming; it keeps the begin's frame (`BeginFrame`). -/
   armBegun : ∀ ctx (host : Occurrence) boundaries opened state after interrupted, inv ctx.program state →
     host ∈ state.occurrences → host.begun = true → ScopeStands state host.scope →
-    (∀ scope, opened = some scope → ScopeEntered state host scope) →
+    (∀ scope, opened = some scope → ScopeStands state scope) →
     hooks.armBegun ctx host boundaries opened state = .ok (after, interrupted) →
     inv ctx.program after ∧ BeginFrame state after
   arriveGateway : ∀ ctx header payload occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →

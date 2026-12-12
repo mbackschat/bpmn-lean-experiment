@@ -101,13 +101,11 @@ theorem exclusiveArrival : ExclusiveArrival := by
 
 /-! ## The phases `Step` runs itself -/
 
-/-- A start's fresh instance, with its root's Event Sub-Process starts queued for arming (`Laws.Step.step_keeps`'s
-`initial`). -/
+/-- A start's fresh instance (`Laws.Step.step_keeps`'s `initial`). -/
 theorem initial_wellFormed (program : Program) (instanceId : String) (variables : List (String × Value))
     (businessKey : Option String) :
-    Laws.State.WellFormed program ((State.initial instanceId variables businessKey).signal (.armScope State.root)) :=
-  queue_wellFormed (Laws.State.initial_wellFormed instanceId variables businessKey)
-    (Laws.State.initial_rootIssued instanceId variables businessKey)
+    Laws.State.WellFormed program (State.initial instanceId variables businessKey) :=
+  Laws.State.initial_wellFormed instanceId variables businessKey
 
 /-- A draft's activations are read by no clause. -/
 theorem draftActivated_wellFormed {state : State} (formed : Laws.State.WellFormed program state)

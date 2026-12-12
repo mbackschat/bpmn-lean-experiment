@@ -137,20 +137,18 @@ abbrev KeysAux (start : State) (program : Program) (s : State) : Prop :=
   WellFormed program s ∧ Laws.State.CountersFrom start s ∧
     ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope
 
-/-- A start's fresh instance with its root's Event Sub-Process starts queued for arming holds no issue, no transition
-and no occurrence, as every fresh instance (`Laws.State.initial_committed`). -/
+/-- A start's fresh instance holds no issue, no transition and no occurrence, as every fresh instance (`Laws.State.initial_committed`). -/
 theorem initial_between (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     Laws.Step.Between
-      (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch (.ofRoot .seed)) ∧
-      ∀ occurrence ∈ (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch
+      ((State.initial instanceId variables businessKey).queueBatch (.ofRoot .seed)) ∧
+      ∀ occurrence ∈ ((State.initial instanceId variables businessKey).queueBatch
         (.ofRoot .seed)).occurrences, occurrence.id.scope = occurrence.scope := by
   have committed := Laws.State.initial_committed instanceId variables businessKey
-  rw [Laws.State.queueBatch_grouped_eq, Laws.State.signal_eq]
+  rw [Laws.State.queueBatch_grouped_eq]
   exact ⟨⟨fun _ => by simp [committed.issued], by simp [committed.closed], committed.seeded⟩, committed.keyed⟩
 
 /-- `Step.step` keeps `inv`, an invariant beside `WellFormed`, for hooks that keep their contract, from a committed
-before-state that keeps it, or, for a start, when a fresh instance with its root's Event Sub-Process starts queued for
-arming keeps it, and commits: the walk of `Laws.Step.step_keeps`, with the closure's start relative to `KeysAux`. -/
+before-state that keeps it, or, for a start, when a fresh instance keeps it, and commits: the walk of `Laws.Step.step_keeps`, with the closure's start relative to `KeysAux`. -/
 theorem step_keeps {hooks : Hooks} {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks inv)
     (phases : Laws.Step.Phases inv) (pipeline : Laws.Step.PipelineKeeps hooks inv)
     (framing : Laws.Step.Framing hooks WellFormed) (counters : Laws.Step.StartKeeps hooks KeysAux)
@@ -159,7 +157,7 @@ theorem step_keeps {hooks : Hooks} {inv : Program → State → Prop} (contract 
       inv program { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder })
     {program : Program}
     (initial : ∀ instanceId variables businessKey,
-      inv program ((State.initial instanceId variables businessKey).signal (.armScope State.root)))
+      inv program (State.initial instanceId variables businessKey))
     {before : Option State} {input : Input} {after : State}
     (held : ∀ state, before = some state →
       inv program state ∧ Laws.State.Committed state ∧ Laws.Step.Rested hooks program state)
@@ -199,13 +197,12 @@ theorem stepKeepsWellFormed {hooks : Hooks} (contract : Laws.Step.HookContract h
       rest.committed rest.rested (Laws.State.reset_wellFormed rest.formed rest.committed) ran
     ⟨formed, committed, rested⟩
 
-/-- A committed start makes a well-formed state, from the same obligations and a well-formed fresh instance with its
-root's Event Sub-Process starts queued for arming. -/
+/-- A committed start makes a well-formed state, from the same obligations and a well-formed fresh instance. -/
 theorem startIsWellFormed {hooks : Hooks} (contract : Laws.Step.HookContract hooks WellFormed)
     (phases : Laws.Step.Phases WellFormed) (pipeline : Laws.Step.PipelinePhases WellFormed)
     (framing : Laws.Step.Framing hooks WellFormed) (counters : Laws.Step.StartKeeps hooks KeysAux)
     (initial : ∀ program instanceId variables businessKey,
-      WellFormed program ((State.initial instanceId variables businessKey).signal (.armScope State.root))) :
+      WellFormed program (State.initial instanceId variables businessKey)) :
     StartIsWellFormed hooks :=
   fun program _ _ ran =>
     let ⟨formed, committed, rested⟩ := step_keeps contract phases (Laws.Step.complete_keeps contract phases.toBodyPhases

@@ -428,30 +428,27 @@ theorem evaluateDecision_keeps {inv : State → Prop} (ops : WorkOps program inv
     | exact ops.completeBegun _ _ _ _ _ holds member begun fun _ same => by cases same
     | exact ops.completeBegun _ _ _ _ _ (ops.write _ _ _ _ holds) (by rw [(ops.kept _ _).1]; exact member) begun fun _ same => by cases same
 
-/-- A begun Call entering its called root, then arming its root's Event Sub-Processes and its none start keeps `inv`. -/
+/-- A begun Call entering its called root and beginning its none start keeps `inv`. -/
 theorem called_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurrence : Occurrence} {state : State}
     (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (role : occurrence.role = .element) (isActivity : ((program.element? occurrence.element).bind (·.activity?)).isSome)
     (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
     (variables : List (String × Value)) (businessKey : Option String) (process : CalledProcess) (listed : process ∈ program.processes)
     (start : ElementId) (top : ∃ child ∈ program.processChildren process, child.header.id = start) :
-    inv (((state.enterCalled program occurrence variables process.definition businessKey).1.signal
-      (.armScope (state.enterCalled program occurrence variables process.definition businessKey).2)).signal
+    inv ((state.enterCalled program occurrence variables process.definition businessKey).1.signal
         (.begin { element := start, scope := (state.enterCalled program occurrence variables process.definition businessKey).2 })) := by
   obtain ⟨entered, same, root⟩ :=
     ops.enterCalled state occurrence variables process.definition businessKey holds member begun role isActivity unowned
   have anchored : Laws.Flow.CalledAnchor program
-      ((state.enterCalled program occurrence variables process.definition businessKey).1.signal
-        (.armScope (state.enterCalled program occurrence variables process.definition businessKey).2)) start
+      (state.enterCalled program occurrence variables process.definition businessKey).1 start
       (state.enterCalled program occurrence variables process.definition businessKey).2 := by
     obtain ⟨⟨entry, inside, named, called⟩, recorded⟩ :=
       Laws.State.enterCalled_root state program occurrence variables process.definition businessKey
     obtain ⟨child, child_inside, child_named⟩ := top
-    rw [Laws.State.signal_eq]
     exact ⟨⟨entry, inside, named, called⟩, _, recorded, process, listed, rfl, child, child_inside, child_named⟩
   have stands : ∃ entry ∈ (state.enterCalled program occurrence variables process.definition businessKey).1.scopes,
       entry.id = (state.enterCalled program occurrence variables process.definition businessKey).2 := root
-  exact ops.begin _ _ _ (ops.armScope _ _ entered stands) (by rw [(ops.kept _ _).2]; exact stands) anchored
+  exact ops.begin _ _ _ entered stands anchored
 
 /-- The process a Call resolves is one the program declares. -/
 theorem calledProcess_mem {ctx : Ctx} {header : Header} {work : CallWork} {process : CalledProcess}
@@ -632,7 +629,7 @@ theorem behaveActivity_call {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header
       ∃ installed definition start key,
         ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs) =
           .ok (some installed) ∧
-          after = ((state.enterCalled ctx.program occurrence installed definition key).1.signal (.armScope (state.enterCalled ctx.program occurrence installed definition key).2)).signal
+          after = (state.enterCalled ctx.program occurrence installed definition key).1.signal
             (.begin { element := start, scope := (state.enterCalled ctx.program occurrence installed definition key).2 })
     := by
   unfold Feature.Work.behaveActivity at ran
@@ -660,7 +657,7 @@ theorem beginCall_eq {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Head
       ∃ inputs entered installed definition start key, entered = Feature.Work.enterLocal header inputs occurrence state ∧
         ctx.evaluateMappings (entered.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs) =
           .ok (some installed) ∧
-          after = ((entered.enterCalled ctx.program occurrence installed definition key).1.signal (.armScope (entered.enterCalled ctx.program occurrence installed definition key).2)).signal
+          after = (entered.enterCalled ctx.program occurrence installed definition key).1.signal
             (.begin { element := start, scope := (entered.enterCalled ctx.program occurrence installed definition key).2 }) := by
   rcases enterActivity_eq entry with ⟨_, absent⟩ | ⟨_, _, rfl⟩
   · cases absent

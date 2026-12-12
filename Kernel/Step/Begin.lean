@@ -58,6 +58,21 @@ Multi-Instance instance, whose boundaries are its body's. -/
 def opensBoundaries (envelope : Envelope) : Bool :=
   !envelope.boundaries.isEmpty && envelope.multiInstance.isNone
 
+/-- Whether a start Event begun in the standing scope occurrence `scope` starts its instance: one begun in the root
+or a called root, whose Event Sub-Process starts CIB's `PvmAtomicOperationProcessStart` opens and evaluates
+(`dispatchEvent(null)`) before it runs the start Event, and runs it only while no firing affected the instance (lines
+62-77). Only an instance's start begins a start Event there: an Event Sub-Process's or a Sub-Process's lies in the
+scope occurrence its begin entered. -/
+def startsInstance (state : State) (scope : ScopeOccurrenceId) : Bool :=
+  (state.scopeOf? scope).any fun entry => entry.id == State.root || entry.calledInstance.isSome
+
+/-- The begin of a start Event's occurrence: for an instance's start, `afterEntry` over the root's Event Sub-Process
+starts with the start Event's arrival as its behaviour; any other start Event arrives at once. -/
+def beginStart (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPayload) (trigger : StartTrigger)
+    (occurrence : Occurrence) (state : State) : Outcome :=
+  afterEntry hooks ctx occurrence false (if startsInstance state occurrence.scope then some occurrence.scope else none)
+    (hooks.arriveStart ctx header payload trigger occurrence) state
+
 /-- The begin of an Activity occurrence of any work kind: its entry, then, unless held, `afterEntry` over its boundaries
 with its behaviour (CIB's `PvmAtomicOperationActivityExecute` runs for every activity behaviour). -/
 def beginActivity (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ActivityPayload) (occurrence : Occurrence)
@@ -104,7 +119,7 @@ def dispatch (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : Scop
     | .gateway header payload => written (hooks.arriveGateway ctx header payload occurrence state)
     | .start header payload =>
       if occurrence.incoming.isSome then .error (.semanticFailure .invariant "flow-into-start-event")
-      else written (hooks.arriveStart ctx header payload trigger occurrence state)
+      else written (beginStart hooks ctx header payload trigger occurrence state)
     | .event header payload =>
       match payload.role with
       | .catch subscription => written (hooks.arriveCatch ctx header payload subscription occurrence state)

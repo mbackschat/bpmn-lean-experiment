@@ -861,8 +861,7 @@ theorem registeredFormed_reset {program : Program} {s : State} (holds : Register
 /-- A start's fresh instance holds no record, run or trigger. -/
 theorem formed_initial (precedes : Compensable → Compensable → Prop) (instanceId : String)
     (variables : List (String × Value)) (businessKey : Option String) :
-    Formed precedes ((State.initial instanceId variables businessKey).signal (.armScope State.root)) := by
-  refine Formed.signal ?_ _
+    Formed precedes (State.initial instanceId variables businessKey) := by
   rw [Laws.State.initial_eq]
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩ <;>
     simp [ClaimsApart, RetainedPresent, RunsUnfinished, CompletionsApart, RecordsKeyed, RunningChildren, Laws.State.Keyed.KeyedOn,

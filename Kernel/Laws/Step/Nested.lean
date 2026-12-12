@@ -176,12 +176,11 @@ theorem settle_nested {hooks : Hooks} (contract : HookContract hooks NestedInv) 
     (complete_keeps contract (bodyPhases_nested bodyPhases) (pipelinePhases_nested pipeline) facts) framing
     (fun _ _ held => held.1) fuel work log state after holds between ran
 
-/-- A start's fresh instance, its root armed, follows the IL nesting. -/
+/-- A start's fresh instance follows the IL nesting. -/
 theorem armed_nests (program : Program) (instanceId : String) (variables : List (String × Value))
     (businessKey : Option String) :
-    Nests program ((State.initial instanceId variables businessKey).signal (.armScope State.root)) :=
-  signal_nests (initial_nests instanceId variables businessKey) (fun _ same => by cases same)
-    (fun _ _ _ _ _ same => by cases same)
+    Nests program (State.initial instanceId variables businessKey) :=
+  initial_nests instanceId variables businessKey
 
 /-! ## The commit -/
 

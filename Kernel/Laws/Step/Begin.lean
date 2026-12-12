@@ -37,6 +37,26 @@ theorem afterEntry_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {bou
     · exact .inr ⟨armed, interrupted, arming, .inl (Except.ok.inj ran).symm⟩
     · exact .inr ⟨armed, interrupted, arming, .inr ran⟩
 
+/-- With nothing to open, `afterEntry` is its behaviour. -/
+theorem afterEntry_idle (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (behave : State → Outcome) (state : State) :
+    afterEntry hooks ctx occurrence false none behave state = behave state := by
+  unfold afterEntry; rfl
+
+/-- A start Event that starts its instance (`startsInstance`) begins in a scope occurrence the state finds. -/
+theorem startsInstance_found {state : State} {scope : ScopeOccurrenceId} (starts : startsInstance state scope = true) :
+    ∃ entry, state.scopeOf? scope = some entry := by
+  unfold startsInstance at starts
+  cases found : state.scopeOf? scope with
+  | none => rw [found] at starts; cases starts
+  | some entry => exact ⟨entry, rfl⟩
+
+theorem beginStart_eq (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPayload) (trigger : StartTrigger)
+    (occurrence : Occurrence) (state : State) :
+    beginStart hooks ctx header payload trigger occurrence state =
+      afterEntry hooks ctx occurrence false (if startsInstance state occurrence.scope then some occurrence.scope else none)
+        (hooks.arriveStart ctx header payload trigger occurrence) state := by
+  unfold beginStart; rfl
+
 /-- What a committed `beginActivity` ran: the entry, and unless it held, `afterEntry` with the behaviour. -/
 theorem beginActivity_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
     {occurrence : Occurrence} {state after : State}
@@ -161,7 +181,7 @@ numbered as a body. -/
 theorem dispatch_unstarted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {entry : ScopeEntry}
     {trigger : StartTrigger} {writes : List (String × Value)} {state after : State}
     (ran : dispatch hooks ctx occurrence entry trigger writes state = .ok after) :
-    (∃ header payload, hooks.arriveStart ctx header payload trigger occurrence state = .ok after) ∨
+    (∃ header payload, beginStart hooks ctx header payload trigger occurrence state = .ok after) ∨
       BodyArrives hooks ctx occurrence state after ∨
       ((ctx.program.element? occurrence.element).bind (·.start?) = none ∧ (occurrence.role = .multiInstanceBody →
         ((ctx.program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance) = none) ∧

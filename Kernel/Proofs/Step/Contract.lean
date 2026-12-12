@@ -608,11 +608,11 @@ theorem registered_armBegun {inv : Program → State → Prop} (ops : FeatureOps
     {boundaries : Bool} {opened : Option ScopeOccurrenceId} {state after : State} {interrupted : Bool}
     (holds : inv ctx.program state) (member : host ∈ state.occurrences) (begun : host.begun = true)
     (stands : Laws.Step.ScopeStands state host.scope)
-    (entered : ∀ scope, opened = some scope → Laws.Step.ScopeEntered state host scope)
+    (entered : ∀ scope, opened = some scope → Laws.Step.ScopeStands state scope)
     (ran : Feature.Subscriptions.armBegun ctx host boundaries opened state = .ok (after, interrupted)) :
     inv ctx.program after ∧ Laws.Step.BeginFrame state after := by
   have armed := Laws.Subscriptions.armBegun_frame (ops.subscriptions _) (ops.issuer _) (ops.opens _) holds member begun
-    stands (fun scope opens => have ⟨entry, inside, named, _⟩ := entered scope opens; ⟨entry, inside, named⟩) ran
+    stands entered ran
   exact ⟨armed.1, armed.2.begin⟩
 
 /-- Writing a Scope's start values changes the variable sets alone, so it keeps the begin's frame. -/

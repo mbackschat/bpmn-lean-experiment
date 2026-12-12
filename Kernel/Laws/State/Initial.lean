@@ -47,7 +47,7 @@ theorem initial_committed (instanceId : String) (variables : List (String × Val
     simp only [initial_eq, scopes_eq, mem_scopeList_single] at member
     exact absurd (by rw [member]) root, by simp only [initial_eq], by simp only [initial_eq]⟩
 
-/-- A start's fresh instance; `Kernel.Proofs.Step` queues its root's arming (`signal_queueSound`). -/
+/-- A start's fresh instance. -/
 theorem initial_wellFormed (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     WellFormed program (State.initial instanceId variables businessKey) where
   issued := ⟨by simp only [initial_eq, occurrences_eq, occurrenceList_empty, List.not_mem_nil, false_implies,

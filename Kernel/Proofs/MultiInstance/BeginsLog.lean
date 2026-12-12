@@ -250,7 +250,7 @@ theorem beginsKept_reset {program : Program} {s : State} (unbegun : IdsUnique pr
 theorem beginsKept_initial (program : Program) (instanceId : String) (variables : List (String × Value))
     (businessKey : Option String) :
     BeginsKept program ∅ {} (State.initial instanceId variables businessKey).issuing
-      ((State.initial instanceId variables businessKey).signal (.armScope State.root)) := by
+      (State.initial instanceId variables businessKey) := by
   obtain ⟨occurrences, signals, _, runs⟩ := Laws.State.initial_empty instanceId variables businessKey
   have empty : BeginsKept program ∅ {} (State.initial instanceId variables businessKey).issuing
       (State.initial instanceId variables businessKey) := fun _ =>
@@ -267,7 +267,7 @@ theorem beginsKept_initial (program : Program) (instanceId : String) (variables 
       fun _ _ _ => by simp [MadeInOrder, Laws.State.initial_eq],
       fun _ _ _ _ _ _ inside => by simp [Laws.State.initial_eq] at inside⟩, rfl,
       ⟨fun inside => by simp at inside, fun _ inside => by simp at inside⟩⟩
-  exact empty.signal _ fun _ _ inside => absurd inside List.not_mem_nil
+  exact empty
 
 /-- What the reservations of looping elements need of a committed input: after one from a well-formed committed state
 none is made or still to be made, and after a committed start none is made, under a program whose identifiers are
@@ -569,14 +569,14 @@ closure began from and no running batch, which `orderJournal` commits, when a fr
 Event Sub-Process starts queued for arming keeps `carried` under the empty log. -/
 theorem logged_start
     (initial : ∀ program instanceId variables businessKey,
-      WellFormed program ((State.initial instanceId variables businessKey).signal (.armScope State.root)))
+      WellFormed program (State.initial instanceId variables businessKey))
     (fresh : ∀ instanceId variables businessKey,
-      Laws.Step.Between (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch
+      Laws.Step.Between ((State.initial instanceId variables businessKey).queueBatch
         (.ofRoot .seed)) ∧
-      ∀ occurrence ∈ (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch
+      ∀ occurrence ∈ ((State.initial instanceId variables businessKey).queueBatch
         (.ofRoot .seed)).occurrences, occurrence.id.scope = occurrence.scope)
     (heldInitial : ∀ program instanceId variables businessKey, carried {} program
-      (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch (.ofRoot .seed)))
+      ((State.initial instanceId variables businessKey).queueBatch (.ofRoot .seed)))
     {program : Program} {input : Input} {after : State} (ran : Step.step hooks program none input = .ok after) :
     ∃ (start : State) (settled : State × RunLog),
       (Logged program settled.2 settled.1 ∧ carried settled.2 program settled.1) ∧ aux start program settled.1 ∧
@@ -588,12 +588,10 @@ theorem logged_start
     obtain ⟨clocked, _, _, rest⟩ := rest
     obtain ⟨byBody, stepped, settling, made⟩ := rest
     have seeded : WellFormed (Laws.Step.inputCtx hooks program none (.start payload)).program
-          (((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).signal
-            (.armScope State.root)).queueBatch (.ofRoot .seed)) ∧
+          ((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).queueBatch (.ofRoot .seed)) ∧
         BeginsKept (Laws.Step.inputCtx hooks program none (.start payload)).program ∅ {}
           (State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).issuing
-          (((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).signal
-            (.armScope State.root)).queueBatch (.ofRoot .seed)) := by
+          ((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).queueBatch (.ofRoot .seed)) := by
       rw [Laws.Step.inputCtx_program]
       exact ⟨formed.queueBatch _ _ _ _ (Laws.Step.groupsRoots_none _) (Laws.Step.groupsQueued_armed _ _ _) (Laws.State.Journalled.seed _) (initial _ _ _ _),
         (beginsKept_initial _ _ _ _).queueBatch _⟩
@@ -631,11 +629,11 @@ include contract phases pipeline wellFormed formed formedPipeline framing facts 
 every unbegun occurrence's element and flag (`orderJournal_unbegunUnlooped`). -/
 theorem unbegunKept_of
     (initial : ∀ program instanceId variables businessKey,
-      WellFormed program ((State.initial instanceId variables businessKey).signal (.armScope State.root)))
+      WellFormed program (State.initial instanceId variables businessKey))
     (fresh : ∀ instanceId variables businessKey,
-      Laws.Step.Between (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch
+      Laws.Step.Between ((State.initial instanceId variables businessKey).queueBatch
         (.ofRoot .seed)) ∧
-      ∀ occurrence ∈ (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch
+      ∀ occurrence ∈ ((State.initial instanceId variables businessKey).queueBatch
         (.ofRoot .seed)).occurrences, occurrence.id.scope = occurrence.scope)
     (counted : ∀ start program s, aux start program s → Laws.State.CountersFrom start s) :
     UnbegunKept hooks where

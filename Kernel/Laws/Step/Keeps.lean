@@ -154,7 +154,7 @@ theorem afterEntry_keeps (contract : HookContract hooks inv) {ctx : Ctx} {occurr
     {opened : Option ScopeOccurrenceId} {behave : State → Outcome} {state after : State} (holds : inv ctx.program state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (standing : ScopeStands state occurrence.scope)
-    (entered : ∀ scope, opened = some scope → ScopeEntered state occurrence scope)
+    (entered : ∀ scope, opened = some scope → ScopeStands state scope)
     (behaves : ∀ armed after, inv ctx.program armed → BeginFrame state armed → behave armed = .ok after →
       inv ctx.program after)
     (ran : afterEntry hooks ctx occurrence boundaries opened behave state = .ok after) : inv ctx.program after := by
@@ -164,6 +164,30 @@ theorem afterEntry_keeps (contract : HookContract hooks inv) {ctx : Ctx} {occurr
   rcases rest with rfl | behaved
   · exact armedHolds
   · exact behaves _ _ armedHolds frame behaved
+
+/-- A start Event that starts its instance (`startsInstance`) begins in a scope occurrence that stands. -/
+theorem startsInstance_stands {state : State} {scope : ScopeOccurrenceId} (starts : startsInstance state scope = true) :
+    ScopeStands state scope := by
+  obtain ⟨entry, found⟩ := startsInstance_found starts
+  obtain ⟨inside, named⟩ := Laws.State.scopeOf?_some found
+  exact ⟨entry, inside, named⟩
+
+/-- A start Event's begin keeps `inv`: an instance's start opens its root's Event Sub-Process starts in the scope
+occurrence it began in, which stands (`startsInstance_stands`), before the start Event's arrival. -/
+theorem beginStart_keeps (contract : HookContract hooks inv) {ctx : Ctx} {header : Header} {payload : StartPayload}
+    {trigger : StartTrigger} {occurrence : Occurrence} {state after : State} (holds : inv ctx.program state)
+    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    (ran : beginStart hooks ctx header payload trigger occurrence state = .ok after) : inv ctx.program after := by
+  rw [beginStart_eq] at ran
+  by_cases starts : startsInstance state occurrence.scope = true
+  · rw [if_pos starts] at ran
+    have stands := startsInstance_stands starts
+    exact afterEntry_keeps contract holds member begun stands (fun _ same => by cases same; exact stands)
+      (fun _ _ armedHolds frame arrived =>
+        contract.arriveStart _ _ _ _ _ _ _ armedHolds (frame.occurrences _ member) begun arrived) ran
+  · rw [if_neg starts] at ran
+    rw [afterEntry_idle] at ran
+    exact contract.arriveStart _ _ _ _ _ _ _ holds member begun ran
 
 /-- An Activity's begin keeps `inv` for an occurrence `Step.begin` has just begun, owning no scope occurrence yet. -/
 theorem beginActivity_keeps (contract : HookContract hooks inv) {ctx : Ctx} {header : Header}
@@ -207,7 +231,7 @@ theorem beginScope_keeps (contract : HookContract hooks inv) (facts : StateFacts
         contract.writeFrame _ _ _ _ _ _ enteredHolds (facts.localScope _ _ _ owned) wrote⟩
   obtain ⟨writtenHolds, writtenFrame⟩ := wrote
   refine afterEntry_keeps contract writtenHolds (writtenFrame.occurrences _ stands) begun
-    (writtenFrame.scopeStands standing) (fun _ same => by cases same; exact writtenFrame.entered isEntered)
+    (writtenFrame.scopeStands standing) (fun _ same => by cases same; exact (writtenFrame.entered isEntered).stands)
     (fun armed _ armedHolds frame behaved => ?_) staged
   exact contract.behaveSubProcess _ _ _ _ _ _ _ _ armedHolds named (frame.entered (writtenFrame.entered isEntered))
     (frame.ready (writtenFrame.ready ready)) behaved
@@ -249,7 +273,7 @@ theorem dispatch_keeps (contract : HookContract hooks inv) (facts : StateFacts) 
     (unjob : occurrence.role ≠ .job) {writes : List (String × Value)}
     (ran : dispatch hooks ctx occurrence entry trigger writes state = .ok after) : inv ctx.program after := by
   rcases dispatch_unstarted ran with ⟨_, _, ran⟩ | ⟨_, _, _, body⟩ | ⟨unstarted, single, arrives⟩
-  · exact contract.arriveStart _ _ _ _ _ _ _ holds member begun ran
+  · exact beginStart_keeps contract holds member begun ran
   · obtain ⟨body, named, looped, ran⟩ := body
     exact beginBody_keeps contract holds member begun body named looped newest unrun ran
   have role : occurrence.role = .element := by

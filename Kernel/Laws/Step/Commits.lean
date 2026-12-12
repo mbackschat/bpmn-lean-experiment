@@ -76,12 +76,12 @@ theorem compact_tracked {start : State} {log : RunLog} {s t : State} (ran : comp
   rw [same]
   exact kept.of_same rfl rfl rfl
 
-/-- A fresh instance queuing its root's arming holds no readiness to group: what the start's batch gives
+/-- A fresh instance holds no readiness to group: what the start's batch gives
 `State.queueBatch`. -/
 theorem groupsQueued_armed (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
-    GroupsQueued ((State.initial instanceId variables businessKey).signal (.armScope State.root)) fun _ => none :=
+    GroupsQueued (State.initial instanceId variables businessKey) fun _ => none :=
   groupsQueued_none fun index _ _ _ => by
-    rw [Laws.State.signal_eq, Laws.State.initial_eq]
+    rw [Laws.State.initial_eq]
     rcases index with _ | _ <;> simp
 
 /-- A commit leaves a committed state: no transition (`orderJournal_closed`, DC4), an empty issue table (DC12), from
@@ -185,11 +185,11 @@ theorem running_keeps {aux : State → Program → State → Prop} (contract : H
         unbatched (keyed _ _ _ related unbatched) quiet made⟩
 
 /-- A start's first micro-step begins its chosen start event in the process root (`StartRan`), a body every hook
-contract and body phases keep, from the fresh instance with its root's Event Sub-Process starts queued for arming. -/
+contract and body phases keep, from the fresh instance. -/
 theorem start_body (facts : StateFacts) {program : Program} {payload : StartInput} {after : State}
     (ran : StartRan hooks program payload after) :
     ∃ (start moved : State) (settled : State × RunLog), advanceClock payload.atMs
-        (((State.initial payload.instanceId (startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
+        ((State.initial payload.instanceId (startVariables program payload) payload.businessKey).queueBatch
           (.ofRoot .seed)) = .ok start ∧
       ∃ (element : Option ElementId) (body : State → Outcome),
       (∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
@@ -216,7 +216,7 @@ theorem start_body (facts : StateFacts) {program : Program} {payload : StartInpu
 
 /-- A start settles with no running batch in a state that keeps `inv` and `aux start` of the state `start` its closure
 began from, which the commit orders against, when every state that keeps `inv` keeps `aux` relative to itself, from the
-fresh instance with its root's Event Sub-Process starts queued for arming, when it keeps `inv`, is `Between`
+fresh instance, when it keeps `inv`, is `Between`
 micro-steps and holds every occurrence under its own scope occurrence's key. -/
 theorem start_relative {aux : State → Program → State → Prop} (contract : HookContract hooks inv)
     (phases : ClosurePhases inv) (pipeline : PipelineKeeps hooks inv) (relative : StartKeeps hooks aux)
@@ -226,10 +226,10 @@ theorem start_relative {aux : State → Program → State → Prop} (contract : 
       aux s program s)
     (queued : ∀ (state : State) unit grouped, Unbatched (state.queueBatch unit grouped)) {program : Program}
     (initial : ∀ instanceId variables businessKey,
-      inv program (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch (.ofRoot .seed)))
+      inv program ((State.initial instanceId variables businessKey).queueBatch (.ofRoot .seed)))
     (fresh : ∀ instanceId variables businessKey,
-      Between (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch (.ofRoot .seed)) ∧
-        ∀ occurrence ∈ (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch
+      Between ((State.initial instanceId variables businessKey).queueBatch (.ofRoot .seed)) ∧
+        ∀ occurrence ∈ ((State.initial instanceId variables businessKey).queueBatch
           (.ofRoot .seed)).occurrences, occurrence.id.scope = occurrence.scope)
     {input : Input} {after : State} (ran : step hooks program none input = .ok after) :
     ∃ (start : State) (settled : State × RunLog), (inv program settled.1 ∧ aux start program settled.1 ∧
@@ -241,8 +241,7 @@ theorem start_relative {aux : State → Program → State → Prop} (contract : 
     obtain ⟨clocked, _, _, rest⟩ := rest
     obtain ⟨byBody, stepped, settling, made⟩ := rest
     have queuedHolds : inv (inputCtx hooks program none (.start payload)).program
-        (((State.initial payload.instanceId (startVariables program payload) payload.businessKey).signal
-          (.armScope State.root)).queueBatch (.ofRoot .seed)) := by
+        ((State.initial payload.instanceId (startVariables program payload) payload.businessKey).queueBatch (.ofRoot .seed)) := by
       rw [inputCtx_program]
       exact initial _ _ _
     have started := advanceClock_keeps phases.toBodyPhases queuedHolds clocked
@@ -285,10 +284,10 @@ theorem step_keeps {aux : State → Program → State → Prop} (contract : Hook
       inv program { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder })
     {program : Program}
     (initial : ∀ instanceId variables businessKey,
-      inv program ((State.initial instanceId variables businessKey).signal (.armScope State.root)))
+      inv program (State.initial instanceId variables businessKey))
     (fresh : ∀ instanceId variables businessKey,
-      Between (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch (.ofRoot .seed)) ∧
-        ∀ occurrence ∈ (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch
+      Between ((State.initial instanceId variables businessKey).queueBatch (.ofRoot .seed)) ∧
+        ∀ occurrence ∈ ((State.initial instanceId variables businessKey).queueBatch
           (.ofRoot .seed)).occurrences, occurrence.id.scope = occurrence.scope)
     {before : Option State} {input : Input} {after : State}
     (held : ∀ state, before = some state → inv program state ∧ Laws.State.Committed state ∧ Rested hooks program state)

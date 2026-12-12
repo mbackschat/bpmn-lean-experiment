@@ -591,10 +591,10 @@ theorem placed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
       exact (holds.2 refs).queue rfl rfl rfl (.refl _) (fun _ inside => inside) rfl rfl listKept⟩
 
 /-- A start's fresh instance holds the placement lane: it holds the process root alone, rooted at an entry of the root
-process, and queues only the root's arming. -/
+process, and queues nothing. -/
 theorem placedLane_initial (program : Program) (instanceId : String) (variables : List (String × Value))
     (businessKey : Option String) :
-    PlacedLane program ((State.initial instanceId variables businessKey).signal (.armScope State.root)) := by
+    PlacedLane program (State.initial instanceId variables businessKey) := by
   have lane : PlacedLane program (State.initial instanceId variables businessKey) := by
     rw [Laws.State.initial_eq]
     refine ⟨⟨⟨⟨_, Std.ExtTreeMap.getElem?_insert_self⟩, ?_, ?_⟩, ?_, fun root data found => ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_,
@@ -609,10 +609,7 @@ theorem placedLane_initial (program : Program) (instanceId : String) (variables 
     · rcases getElem?_insert_cases found with ⟨rfl, rfl⟩ | old
       · simp [Laws.State.root_eq]
       · simp at old
-  exact lane.signalled ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ same => Signal.noConfusion same⟩
+  exact lane
 
 /-- A committed start keeps the placement lane of a program whose references stay in one process. -/
 def PlacedAtStart (hooks : Hooks) : Prop :=

@@ -523,8 +523,8 @@ through it. -/
 def admittedStartsFired (hooks : Hooks) (ctx : Ctx) (input : StartInput) : Except Failure (List ElementId) :=
   admitValues ctx.program.options.bounds (input.variables.map (·.2)) *> hooks.startsFired ctx input
 
-/-- One input. `none` is the state before the instance starts; only a start applies to it. The root's Event
-Sub-Process starts are armed before the start Event's tokens move. Every hook of the input's closure reads its
+/-- One input. `none` is the state before the instance starts; only a start applies to it. The start Event's begin
+opens the root's Event Sub-Process starts first (`Step.beginStart`). Every hook of the input's closure reads its
 ranking of competing Conditional items and evaluates as its issuer. -/
 def step (hooks : Hooks) (program : Program) (before : Option State) (input : Input) : Outcome :=
   let ctx := { issuerContext hooks program (inputHead input).2.2.2 (inputAnswers input) with
@@ -536,7 +536,7 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
     | none => do
       let start ← chooseStart payload.startEvent (← admittedStartsFired hooks ctx payload)
       let initial ← advanceClock payload.atMs
-        (((State.initial payload.instanceId (startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
+        ((State.initial payload.instanceId (startVariables program payload) payload.businessKey).queueBatch
           (.ofRoot .seed))
       admitHead hooks ctx .start
       let unit := UnitKey.ofRoot .input

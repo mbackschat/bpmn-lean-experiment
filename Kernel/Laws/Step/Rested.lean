@@ -449,12 +449,12 @@ theorem settle_quiet {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {log : RunLog
 /-- A start's first closure begins seeded: the fresh instance parks nothing, so it has no join slot to refuse. -/
 theorem initial_seeded {hooks : Hooks} {ctx : Ctx} {payload : StartInput} {variables : List (String × Value)} {initial : State}
     (clocked : advanceClock payload.atMs
-      (((State.initial payload.instanceId variables payload.businessKey).signal (.armScope State.root)).queueBatch
+      ((State.initial payload.instanceId variables payload.businessKey).queueBatch
         (.ofRoot .seed)) = .ok initial) :
     Seeded hooks ctx initial := by
   have fresh : initial.slots.parkedIndex = ∅ ∧ initial.batchSignals = [] ∧ initial.transitions = ∅ := by
     rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;>
-      simp [Laws.State.queueBatch_grouped_eq, Laws.State.signal_eq, Laws.State.initial_eq]
+      simp [Laws.State.queueBatch_grouped_eq, Laws.State.initial_eq]
   refine ⟨fresh.2.2, fresh.2.1, ⟨fun slot inside _ _ => ?_, fun slot p dirty => by simp at dirty⟩⟩
   have tagged : Tagged initial.slots.parkedIndex := by
     rw [fresh.1]

@@ -1888,10 +1888,10 @@ theorem startInterrupts_compensation {start : Subscription} {declared : Bool}
   rw [compensates]
 
 /-- `Feature.Subscriptions.enabledWith` is the first scope occurrence the host owns, in scope key order, that is a
-called root or a Scope element's, wherever the owner index indexes the scope occurrences (`Laws.State.ownedBy_find?`). -/
+Scope element's, wherever the owner index indexes the scope occurrences (`Laws.State.ownedBy_find?`). -/
 theorem enabledWith_eq {ctx : Ctx} {state : State} (indexed : Laws.State.OwnersIndexed state) (host : OccurrenceId) :
     Feature.Subscriptions.enabledWith ctx state host = (state.scopes.find? fun opened => opened.occurrence == some host &&
-      (state.calledRoot opened.id || ((opened.element.bind ctx.program.element?).bind (·.scope?)).isSome)).map (·.id) := by
+      ((opened.element.bind ctx.program.element?).bind (·.scope?)).isSome).map (·.id) := by
   rw [Feature.Subscriptions.enabledWith, Laws.State.ownedBy_find? indexed]
 
 /-- A host's withdrawal region is everything inside the scope occurrences the host owns, in scope key order, wherever
