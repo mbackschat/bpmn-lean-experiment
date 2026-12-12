@@ -245,7 +245,7 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
           ⟨let ⟨entry, inside, named⟩ := List.mem_map.mp stands; List.mem_map.mpr ⟨entry, cleared.scopesSubset inside, named⟩,
             cleared.instances x stands⟩,
       fun id fired queued => (queue.fires id fired (cleared.signals ▸ queued)).keep (fun _ _ held => cleared.issued ▸ held)
-        fun _ member _ _ => .inl ((cleared.items _).mp member).1⟩
+        fun _ member _ => .inl ((cleared.items _).mp member).1⟩
     · obtain ⟨host_, scope_, facts⟩ := queue.arm host element scope (cleared.signals ▸ queued)
       exact ⟨cleared.occurrenceGrows _ host_, cleared.scopeGrows.issued scope_,
         fun found member => facts found (cleared.occurrencesSublist.subset member)⟩
@@ -431,7 +431,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
       fun raised origin queued => (queue.cancels raised origin (prunes.signals ▸ queued)).keep grows counts
         fun x _ stands => ⟨by simpa only [scopeIds, prunes.scopes] using stands, prunes.instances x⟩,
       fun id fired queued => (queue.fires id fired (prunes.signals ▸ queued)).keep (fun _ _ held => prunes.issued ▸ held)
-        fun _ member _ _ => .inl (prunes.items.subset member)⟩
+        fun _ member _ => .inl (prunes.items.subset member)⟩
     · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (prunes.signals ▸ queued)
       exact ⟨prunes.occurrenceGrows _ hostBelow, grows.issued scopeBelow, fun found member => facts found (kept member)⟩
     · obtain ⟨below, scopeBelow, facts⟩ := queue.armGateway occurrence gateway scope (prunes.signals ▸ queued)
@@ -665,7 +665,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
           ⟨let ⟨entry, inside, named⟩ := List.mem_map.mp stands; List.mem_map.mpr ⟨entry, left.scopesSubset inside, named⟩,
             left.instances x stands⟩,
       fun id fired queued => (queue.fires id fired (left.signals ▸ queued)).keep (fun _ _ held => left.issued ▸ held)
-        fun _ member _ _ => .inl ((left.items _).mp member).1⟩
+        fun _ member _ => .inl ((left.items _).mp member).1⟩
     · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (left.signals ▸ queued)
       exact ⟨left.occurrenceGrows _ hostBelow, grows.issued scopeBelow, fun found member => facts found (kept member)⟩
     · obtain ⟨below, scopeBelow, facts⟩ := queue.armGateway occurrence gateway scope (left.signals ▸ queued)

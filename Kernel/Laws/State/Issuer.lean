@@ -96,7 +96,7 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
       (formed.queue.compensates scope activity trigger leave resume queued).keep grows counts issuedGrows
     cancels := fun raised origin queued => (formed.queue.cancels raised origin queued).keep grows counts
       fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩
-    fires := fun id fired queued => (formed.queue.fires id fired queued).keep table fun _ member _ _ =>
+    fires := fun id fired queued => (formed.queue.fires id fired queued).keep table fun _ member _ =>
       .inl (items_same member rfl) }
   case covered =>
     exact formed.covered.within (.same rfl) rfl (fun _ member => member) (fun _ member => items_same member rfl) table

@@ -466,7 +466,7 @@ what it names itself (`Step.requireScope`, `Step.gone`) or does nothing to what 
 issued identity, so a reservation made later is never one it completes (`Typed`), and a queued compensation resumes
 where an issued scope occurrence holds it under a counted trigger (`CompensationQueued`), and a queued Cancel raise
 names a counted thrower (`CancelCounted`), what the run a catch starts keeps (`RenameCovered`), and a queued firing
-names a key no opener reissues, open at a wait only for a subscription's kind (`FireSound`). Queued work naming a scope
+names a key no opener reissues, open only for an item that waits for it (`FireSound`). Queued work naming a scope
 occurrence an interruption removed (`Kernel/Step/Stale.lean`) keeps this clause: what it names was issued. -/
 structure QueueSound (s : State) : Prop where
   arm : ∀ host element scope, Signal.arm host element scope ∈ allSignals s → OccurrenceIssued s host ∧ ScopeIssued s scope ∧
@@ -481,7 +481,7 @@ structure QueueSound (s : State) : Prop where
   compensates : ∀ scope activity trigger leave resume, Signal.compensate scope activity trigger leave resume ∈ allSignals s →
     CompensationQueued s trigger leave resume
   cancels : ∀ raised origin, Signal.raise raised origin ∈ allSignals s → CancelCounted s raised origin
-  fires : ∀ id fired, Signal.fire id fired ∈ allSignals s → FireSound s id
+  fires : ∀ id fired, Signal.fire id fired ∈ allSignals s → FireSound s id fired
 
 /-- Every start fact of the input in progress counts an activation its counter has issued, so a fresh activation never
 repeats one (`StartedOnce`, R8). -/

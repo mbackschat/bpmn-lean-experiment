@@ -566,6 +566,37 @@ theorem arriveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHo
         (enterLocal_keeps ops holds member begun named).2.1 begun role (by rw [activity]; rfl)
         (fun root inside _ => unowned root ((enterLocal_keeps ops holds member begun named).2.2 root inside ‹_›)) named ran
 
+/-! ## A Receive Task's delivery
+
+A delivery `Step.fireItem` hands an Activity's item fits it (`Laws.State.FiredFits`, `Laws.Subscriptions.delivered_fits`),
+so `triggerActivity` finds its channel: `activity-message-without-message` is unreachable from a well-formed state; the
+code keeps the check. -/
+
+/-- A Message's delivery on an Activity's item that waits for a Message checks its channel, correlation and payload. -/
+theorem triggerActivity_message {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
+    {item : OpenItem} {state : State} {delivery : DeliveryInput} {channel : MessageChannel}
+    (waits : item.kind.view.channel = some channel) :
+    Feature.Work.triggerActivity hooks ctx header payload item (.message delivery) state =
+      (if delivery.payload.any (!inValueDomain ctx.program.options.bounds ·) then .error (.rejected "value-outside-domain")
+      else if delivery.trigger.channel? != some channel then .error (.rejected "message-channel-mismatch")
+      else do
+        let accepted ← match ctx.program.options.messageCorrelation with
+          | .modeledKey =>
+            if delivery.correlation.isEmpty then .ok true else .error (.unsupported "profile-message-correlation-api-criteria")
+          | .apiCriteria => hooks.criteriaHold state (state.ownScope item.id.occurrence item.scope) delivery.correlation
+        if !accepted then .error (.rejected "message-correlation-mismatch")
+        else do
+          let mapped ← match item.kind.view.payload, delivery.payload with
+            | true, some value => hooks.payloadBindings ctx state.logicalTimeMs payload.envelope.outputs value
+            | true, none => .error (.rejected "message-payload-required")
+            | false, some _ => .error (.rejected "message-payload-not-accepted")
+            | false, none => .ok []
+          admitValues ctx.program.options.bounds (delivery.variables.map (·.2))
+          .ok (state.signal (.complete item.id.occurrence .outgoing (mapped ++ delivery.variables) .outward))) := by
+  unfold Feature.Work.triggerActivity
+  simp only [waits]
+  rfl
+
 /-! ## Calls
 
 What a Call's own hooks do, for the former lanes of a called instance (`Kernel.Proofs.Former.Calls`): its arrival holds

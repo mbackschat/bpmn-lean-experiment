@@ -299,7 +299,9 @@ def fires (ctx : Ctx) (input : StartInput) (subscription : Option Subscription) 
 subscription writes. A Message delivery's correlation must be accepted (`SubscriptionsHooks.correlationAccepts`); the
 target rechecks it rather than trusting the population's selection (specification, global command). Its own variables
 follow the mapped outputs, as CIB's `setVariables` follows the payload (CIB-EXT-0025); `delivered` admits them only
-under `DeliveryVariables.installs`. -/
+under `DeliveryVariables.installs`. Every firing `Kernel.Step` hands on waits for its item (`Laws.State.FiredFits`), so
+`not-a-timer`, `not-a-message-subscription`, `not-a-signal-subscription` and `not-a-conditional-subscription` are
+unreachable from a well-formed state (`Laws.Subscriptions.admitFiring_timer` and its siblings); the checks stay. -/
 def admitFiring (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscription) (item : OpenItem) (fired : Fired)
     (state : State) : Except Failure (State × List (String × Value)) :=
   let view := item.kind.view
@@ -482,7 +484,8 @@ def jobDue (fired : Fired) (dueMs : Nat) (state : State) : Bool :=
 /-- `Hooks.trigger`: an item without retries left is refused (`retriesExhausted`); otherwise the item's site says what
 fired: an asynchronous continuation's job (`fireJob`), which fires only when due (`jobDue`), a boundary on its host, an
 Event-Based Gateway arm or a catch Event's own wait, or an Event Sub-Process start. A site whose element the program
-does not declare as that site's is an invariant failure. -/
+does not declare as that site's is an invariant failure. Only a Timer's fire waits for a job, so `job-not-due` refuses
+no other firing from a well-formed state (`Laws.Subscriptions.job_fired`); the check stays. -/
 def trigger (hooks : SubscriptionsHooks) (ctx : Ctx) (item : OpenItem) (fired : Fired) (state : State) : Outcome :=
   if retriesExhausted item.kind.view then .error (.rejected "job-retries-exhausted") else
   let element := ctx.program.element? item.element

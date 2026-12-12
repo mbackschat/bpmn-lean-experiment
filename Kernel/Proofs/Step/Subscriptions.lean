@@ -25,11 +25,41 @@ theorem fired_hangs {state : State} (formed : Laws.State.WellFormed program stat
   rw [Laws.State.closeItem_eq]
   exact fun id hung => formed.owned.attachments item member id (by rwa [Laws.State.openItem_attachedTo_def])
 
+/-- Only a Timer's fire fits a job or a Timer, and only a Conditional's firing a Conditional (`Laws.State.FiredFits`), so a
+rekind that keeps a job a job, a Timer a Timer or a Conditional a Conditional keeps what fits it. `OpenKind`'s cases are
+told apart here, its dispatch owner. -/
+theorem fits_timer {kind : OpenKind} {fired : Fired}
+    (timed : kind.view.job.isSome = true ∨ kind.view.timer.isSome = true) (fits : Laws.State.FiredFits fired kind) :
+    ∃ at_, fired = .timer at_ := by
+  have clocked : Laws.State.FiredFits (.timer 0) kind := timed.symm
+  cases kind with
+  | job _ => exact Laws.State.job_fired fits
+  | timer _ => exact Laws.State.timer_fired fits
+  | userTask detail => exact (Laws.State.userTask_unfired detail _ clocked).elim
+  | message _ => obtain ⟨_, other⟩ := Laws.State.message_fired clocked; cases other
+  | signal _ => obtain ⟨_, other⟩ := Laws.State.signal_fired clocked; cases other
+  | conditional _ => obtain ⟨_, other⟩ := Laws.State.conditional_fired clocked; cases other
+  | effect detail => exact (Laws.State.effect_unfired detail _ clocked).elim
+  | incident detail => exact (Laws.State.incident_unfired detail _ clocked).elim
+
+theorem fits_conditional {kind : OpenKind} {fired : Fired} (conditional : kind.view.conditional.isSome = true)
+    (fits : Laws.State.FiredFits fired kind) : ∃ write, fired = .condition write := by
+  have conditioned : Laws.State.FiredFits (.condition none) kind := conditional
+  cases kind with
+  | conditional _ => exact Laws.State.conditional_fired fits
+  | userTask detail => exact (Laws.State.userTask_unfired detail _ conditioned).elim
+  | message _ => obtain ⟨_, other⟩ := Laws.State.message_fired conditioned; cases other
+  | signal _ => obtain ⟨_, other⟩ := Laws.State.signal_fired conditioned; cases other
+  | timer _ => obtain ⟨_, other⟩ := Laws.State.timer_fired conditioned; cases other
+  | job _ => obtain ⟨_, other⟩ := Laws.State.job_fired conditioned; cases other
+  | effect detail => exact (Laws.State.effect_unfired detail _ conditioned).elim
+  | incident detail => exact (Laws.State.incident_unfired detail _ conditioned).elim
+
 /-- The subscription hooks' operations record (`Laws.Subscriptions.SubscriptionsOps`) of `WellFormed`. -/
 theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.State.WellFormed program) where
   fire _ _ _ formed fireable :=
     have ⟨_, member, same, conditional⟩ := fireable
-    same ▸ queue_wellFormed formed (fireSound_of_open formed member (.inr (.inr (.inr conditional))))
+    same ▸ queue_wellFormed formed (fireSound_of_open formed member conditional)
   rekindJob _ item detail formed member phased :=
     Laws.State.rekindItem_wellFormed formed item.id (.job detail) (fun _ _ _ _ => Laws.State.job_awaits detail)
       (fun other inside same => by
@@ -46,13 +76,11 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
         rw [formed.distinct.items.eq_of_id inside member same]
         obtain ⟨was, held, _⟩ := phased
         exact Laws.State.SiteFits.rekindJob (formed.sited item member).2.2.2 (by rw [held]; rfl) detail)
-      fun other inside same waits _ => by
-        rw [formed.distinct.items.eq_of_id inside member same] at waits
-        have fits := (formed.sited item member).2.2.2
-        rw [waits] at fits
+      fun other inside same _ fits => by
+        rw [formed.distinct.items.eq_of_id inside member same] at fits
         obtain ⟨was, held, _⟩ := phased
-        rw [fits.1] at held
-        cases held
+        obtain ⟨_, rfl⟩ := fits_timer (.inl (by rw [held]; rfl)) fits
+        exact Laws.State.job_fits_fired detail _
   rekindTimer _ item detail formed member kept :=
     Laws.State.rekindItem_wellFormed formed item.id (.timer detail) (fun _ _ _ _ => Laws.State.triggers_await.1 detail)
       (fun other inside same => by
@@ -69,7 +97,11 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
         rw [formed.distinct.items.eq_of_id inside member same]
         obtain ⟨was, held, _⟩ := kept
         exact Laws.State.SiteFits.rekindTimer (formed.sited item member).2.2.2 (by rw [held]; rfl) detail)
-      fun _ _ _ _ _ => Laws.State.timer_subscribed detail
+      fun other inside same _ fits => by
+        rw [formed.distinct.items.eq_of_id inside member same] at fits
+        obtain ⟨was, held, _⟩ := kept
+        obtain ⟨_, rfl⟩ := fits_timer (.inr (by rw [held]; rfl)) fits
+        exact Laws.State.timer_fits_fired detail _
   rekindConditional _ id detail formed stored :=
     have ⟨item, member, same, conditional⟩ := stored
     Laws.State.rekindItem_wellFormed formed id (.conditional detail) (fun _ _ _ _ => Laws.State.triggers_await.2.2.2 detail)
@@ -79,7 +111,10 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
       (fun other inside named => by
         rw [formed.distinct.items.eq_of_id inside member (named.trans same.symm)]
         exact Laws.State.SiteFits.rekindConditional (formed.sited item member).2.2.2 conditional detail)
-      fun _ _ _ _ _ => Laws.State.conditional_subscribed detail
+      fun other inside named _ fits => by
+        rw [formed.distinct.items.eq_of_id inside member (named.trans same.symm)] at fits
+        obtain ⟨_, rfl⟩ := fits_conditional conditional fits
+        exact Laws.State.conditional_fits_fired detail _
   disarm _ host formed := Laws.State.disarm_wellFormed formed host
   openTimer _ detail _ formed member begun unstarted role reservable caught repeating :=
     have sited := Laws.State.timer_sited detail reservable repeating
@@ -141,7 +176,10 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
       (fun other present same => by
         rw [opened.distinct.items.eq_of_id present inside same]
         exact Laws.State.SiteFits.rekindTimer (formed.sited item member).2.2.2 timed failed)
-      fun _ _ _ _ _ => Laws.State.timer_subscribed failed
+      fun other present same _ fits => by
+        rw [opened.distinct.items.eq_of_id present inside same] at fits
+        obtain ⟨_, rfl⟩ := fits_timer (.inr timed) fits
+        exact Laws.State.timer_fits_fired failed _
   subscribed state kind element scope site _ := by
     have reserves := Laws.State.reserve_reserves state element scope site.role
     rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
@@ -218,6 +256,55 @@ theorem dated_subscribed {kind : OpenKind} (dated : kind.view.deadlineMs.isSome 
   | effect detail => rw [Laws.State.undated.2.2.2.2.1 detail] at dated; cases dated
   | incident detail => rw [Laws.State.undated.2.2.2.2.2.1 detail] at dated; cases dated
   | job detail => rw [Laws.State.undated.2.2.2.2.2.2 detail] at dated; cases dated
+
+/-- A Timer's fire on an item no job, whose Timer's incident is not open, finds its deadline: with
+`Laws.Subscriptions.unexhausted_timer` and `Laws.State.SiteFits.unjobbed`, `Feature.Subscriptions.admitFiring` takes
+`Laws.Subscriptions.admitFiring_timer`'s arm for every fitted Timer's fire `trigger` admits, so `not-a-timer` is
+unreachable from a well-formed state. `OpenKind`'s cases are told apart here, its dispatch owner. -/
+theorem fits_dated {kind : OpenKind} {at_ : Nat} (fits : Laws.State.FiredFits (.timer at_) kind)
+    (unjobbed : kind.view.job = none) (live : ∀ timer, kind.view.timer = some timer → timer.incidentOpen = false) :
+    ∃ deadlineMs, kind.view.deadlineMs = some deadlineMs := by
+  cases kind with
+  | timer detail => exact ⟨_, Laws.State.timer_dated (live detail (Laws.State.timer_view detail))⟩
+  | job detail => rw [Laws.State.job_view] at unjobbed; cases unjobbed
+  | userTask detail => exact (Laws.State.userTask_unfired detail _ fits).elim
+  | message _ => obtain ⟨_, other⟩ := Laws.State.message_fired fits; cases other
+  | signal _ => obtain ⟨_, other⟩ := Laws.State.signal_fired fits; cases other
+  | conditional _ => obtain ⟨_, other⟩ := Laws.State.conditional_fired fits; cases other
+  | effect detail => exact (Laws.State.effect_unfired detail _ fits).elim
+  | incident detail => exact (Laws.State.incident_unfired detail _ fits).elim
+
+/-- The item a Timer input fires (`Step.step`'s `.timerFire`, `Step.timerItem?`) is open and waits for a Timer's fire:
+one its deadline names is a Timer (`dated_subscribed`'s cases), one its job or Timer names a job or a Timer. -/
+theorem timerFire_fits {ctx : Ctx} {state : State} {occurrence : OccurrenceRef} {item : OpenItem} (at_ : Nat)
+    (found : ((item? ctx state occurrence (·.deadlineMs) <|> item? ctx state occurrence (·.job)) <|>
+      item? ctx state occurrence (·.timer)) = some item) :
+    item ∈ itemList state.openItems ∧ Laws.State.FiredFits (.timer at_) item.kind := by
+  cases dated : item? ctx state occurrence (·.deadlineMs) with
+  | some dated' =>
+    rw [dated] at found
+    cases found
+    refine ⟨Laws.Hooks.item?_mem dated, ?_⟩
+    have named := Laws.Hooks.item?_view dated
+    cases kind : item.kind with
+    | timer detail => exact Laws.State.timer_fits_fired detail at_
+    | userTask detail => rw [kind, Laws.State.undated.1 detail] at named; cases named
+    | message detail => rw [kind, Laws.State.undated.2.1 detail] at named; cases named
+    | signal detail => rw [kind, Laws.State.undated.2.2.1 detail] at named; cases named
+    | conditional detail => rw [kind, Laws.State.undated.2.2.2.1 detail] at named; cases named
+    | effect detail => rw [kind, Laws.State.undated.2.2.2.2.1 detail] at named; cases named
+    | incident detail => rw [kind, Laws.State.undated.2.2.2.2.2.1 detail] at named; cases named
+    | job detail => rw [kind, Laws.State.undated.2.2.2.2.2.2 detail] at named; cases named
+  | none =>
+    rw [dated] at found
+    cases jobbed : item? ctx state occurrence (·.job) with
+    | some jobbed' =>
+      rw [jobbed] at found
+      cases found
+      exact ⟨Laws.Hooks.item?_mem jobbed, .inr (Laws.Hooks.item?_view jobbed)⟩
+    | none =>
+      rw [jobbed] at found
+      exact ⟨Laws.Hooks.item?_mem found, .inl (Laws.Hooks.item?_view found)⟩
 
 /-- The item a Timer input fires (`Step.step`'s `.timerFire`) at a wait is open and of a subscription's kind: one its
 deadline or Timer names is a Timer, and a job stands at no wait (`Laws.State.SiteFits`). With `fireItem_wait` and

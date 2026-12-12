@@ -476,7 +476,9 @@ restriction. The wait models no key, since admission refuses a Receive Task corr
 so a criterion is an API criterion: `unsupported` under `modeledKey`, which does not select one, and checked in the
 task's own scope under `apiCriteria` (`WorkHooks.criteriaHold`), as a Message subscription checks it. The delivery's own
 variables follow the mapped outputs among the completion's writes, as on a catch (CIB-EXT-0025); `Hooks.delivered`
-admits them only under `DeliveryVariables.installs`. -/
+admits them only under `DeliveryVariables.installs`. A delivery waits for its item (`Laws.State.FiredFits`), so
+`activity-message-without-message` is unreachable from a well-formed state (`Laws.Work.triggerActivity_message`); the
+check stays. -/
 def triggerActivity (hooks : WorkHooks) (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item : OpenItem)
     (fired : Fired) (state : State) : Outcome :=
   match fired with

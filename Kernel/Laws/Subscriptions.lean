@@ -65,10 +65,11 @@ what the item waited on or begins an Event Sub-Process with a start Event's rese
 firing takes, each from the state the item is open in, of an element the program declares a start Event or none, as the
 firing tells by the program. -/
 structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop where
-  /-- A Conditional item's firing (`Conditions.fireAll`), of a key an open Conditional item holds. -/
-  fire : ∀ state id fired, inv state →
+  /-- A Conditional item's firing (`Conditions.fireAll`), of a key an open Conditional item holds: a Conditional's
+  firing, the one kind this field queues (hub class H4). -/
+  fire : ∀ state id write, inv state →
     (∃ item ∈ itemList state.openItems, item.id = id ∧ item.kind.view.conditional.isSome = true) →
-    inv (state.signal (.fire id fired))
+    inv (state.signal (.fire id (.condition write)))
   /-- What an open job waits for replaced (`State.rekindItem`, `Feature.Subscriptions.setJobRetries`), its phase kept.
   Each rekind and opener field is stated over one kind's payload (opener reshape P, owner 2026-12-11), so a clause indexed
   by kind holds of what it opens by that kind alone (`Laws.State.Sited`). -/
@@ -1279,7 +1280,7 @@ theorem trigger_boundary {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx
         else Feature.Subscriptions.fireBoundary hooks ctx found.2 host item fired state := by
   have fits := (formed.sited item member).2.2.2
   rw [site] at fits
-  obtain ⟨found, bounded⟩ := Option.isSome_iff_exists.mp fits
+  obtain ⟨found, bounded⟩ := Option.isSome_iff_exists.mp fits.2
   refine ⟨found, bounded, ?_⟩
   unfold Feature.Subscriptions.trigger
   simp only [site, bounded]
@@ -1294,7 +1295,7 @@ theorem trigger_arm {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ct
         else Feature.Subscriptions.fireCatch hooks ctx subscription (some gateway) item fired state := by
   have fits := (formed.sited item member).2.2.2
   rw [site] at fits
-  obtain ⟨subscription, caught⟩ := Option.isSome_iff_exists.mp fits
+  obtain ⟨subscription, caught⟩ := Option.isSome_iff_exists.mp fits.2
   refine ⟨subscription, caught, ?_⟩
   unfold Feature.Subscriptions.trigger
   simp only [site]
@@ -1346,7 +1347,7 @@ theorem trigger_start {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
         else Feature.Subscriptions.fireEventStart hooks ctx eventSubProcess item fired state := by
   have fits := (formed.sited item member).2.2.2
   rw [site] at fits
-  obtain ⟨start, startIn, named, parented⟩ := fits
+  obtain ⟨start, startIn, named, parented⟩ := fits.2
   have located : ctx.program.element? item.element = some start :=
     Laws.IL.element?_unique startIn named fun other otherIn same =>
       Laws.State.nodup_map_eq headers otherIn startIn (same.trans named.symm)
@@ -1376,8 +1377,11 @@ theorem popped_fire_subscribed {program : Program} {key : ItemKey} {fired : Fire
   obtain ⟨queue, unit, formed, taken⟩ := popped
   obtain ⟨heads, rfl⟩ := taken
   have member : item ∈ itemList queue.openItems := Laws.State.mem_itemList.mpr ⟨key, found⟩
-  exact ⟨(formed.sited item member).2.2.2, (formed.queue.fires key fired (Laws.State.mem_allSignals_of heads)).2 item
-    member (formed.distinct.items key item found) site⟩
+  have fits := (formed.sited item member).2.2.2
+  refine ⟨fits, ((formed.queue.fires key fired (Laws.State.mem_allSignals_of heads)).2 item member
+    (formed.distinct.items key item found)).subscribed ?_⟩
+  rw [site] at fits
+  exact fits.1
 
 /-- A delivery's item at a wait off no Activity has its catch Event, which `trigger` fires. -/
 theorem trigger_delivered_wait {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx} {data : DeliveryInput}
@@ -1392,6 +1396,107 @@ theorem trigger_delivered_wait {hooks : Feature.Subscriptions.SubscriptionsHooks
   have subscribed : Laws.State.Subscribed item.kind := (delivered_found ran).elim
     (fun found => .inl (Laws.Hooks.item?_view found)) fun found => .inr (.inl (Laws.Hooks.item?_view found))
   trigger_wait formed member site subscribed unactive
+
+/-! ## A firing fits its item
+
+Every pair `Step.fireItem` hands on fits (`Laws.State.FiredFits`): a queued firing by `Laws.State.FireSound`
+(`popped_fire_fits`), a delivery by the lookup that finds its item (`delivered_fits`), a Timer input's by its own
+(`Proofs.Step.timerFire_fits`). A fitted pair takes no arm of `Feature.Subscriptions.admitFiring` whose detail is missing,
+since a job stands only at a job's site (`Laws.State.SiteFits`) and `trigger` refuses an exhausted item first, and a job's
+site is fired only by a Timer's fire: `not-a-timer`, `not-a-message-subscription`,
+`not-a-signal-subscription`, `not-a-conditional-subscription` and a non-Timer `job-not-due` (`job_fired`) are unreachable
+from a well-formed state; the code keeps each check. -/
+
+/-- The item a firing taken off a well-formed queue finds waits for it. -/
+theorem popped_fire_fits {program : Program} {key : ItemKey} {fired : Fired} {state : State} {item : OpenItem}
+    (popped : Laws.State.Popped (Laws.State.WellFormed program) (.fire key fired) state)
+    (found : state.openItems[key]? = some item) : Laws.State.FiredFits fired item.kind := by
+  obtain ⟨queue, unit, formed, taken⟩ := popped
+  obtain ⟨heads, rfl⟩ := taken
+  exact (formed.queue.fires key fired (Laws.State.mem_allSignals_of heads)).2 item
+    (Laws.State.mem_itemList.mpr ⟨key, found⟩) (formed.distinct.items key item found)
+
+/-- A delivery's item waits for what it delivers: a Message's channel, or a Signal's address, by a Signal trigger. -/
+theorem delivered_fits {ctx : Ctx} {data : DeliveryInput} {state : State} {item : OpenItem} {fired : Fired}
+    (ran : Feature.Subscriptions.delivered ctx data state = .ok (item, fired)) : Laws.State.FiredFits fired item.kind := by
+  unfold Feature.Subscriptions.delivered at ran
+  dsimp only at ran
+  repeat' split at ran
+  all_goals cases ran
+  all_goals first
+    | exact Laws.Hooks.item?_view ‹_›
+    | exact ⟨Laws.Hooks.item?_view ‹_›, _, _, ‹_›⟩
+    | simp_all
+
+/-- A job's site, fired by what its job waits for, is fired by a Timer's fire, so `trigger_job`'s `jobDue` refuses it only
+when not due at that time: `job-not-due` is unreachable for any other firing. -/
+theorem job_fired {ctx : Ctx} {state : State} {item : OpenItem} {fired : Fired}
+    (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
+    (site : item.site = .job) (fits : Laws.State.FiredFits fired item.kind) : ∃ at_, fired = .timer at_ := by
+  have placed := (formed.sited item member).2.2.2
+  rw [site] at placed
+  obtain ⟨job, jobbed⟩ := placed
+  rw [jobbed] at fits
+  exact Laws.State.job_fired fits
+
+/-- An item `trigger` does not refuse as exhausted holds no Timer whose incident is open. -/
+theorem unexhausted_timer {view : WaitView} {timer : TimerDetail}
+    (live : Feature.Subscriptions.retriesExhausted view = false) (timed : view.timer = some timer) :
+    timer.incidentOpen = false := by
+  unfold Feature.Subscriptions.retriesExhausted at live
+  simp only [timed, Bool.or_eq_false_iff, Option.any_some] at live
+  exact live.2
+
+/-- A Timer's fire on an item that names its deadline admits it when due. -/
+theorem admitFiring_timer {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx} {subscription : Subscription}
+    {item : OpenItem} {state : State} {at_ deadlineMs : Nat} (dated : item.kind.view.deadlineMs = some deadlineMs) :
+    Feature.Subscriptions.admitFiring hooks ctx subscription item (.timer at_) state =
+      if at_ == deadlineMs && deadlineMs ≤ state.logicalTimeMs then .ok (state, [])
+      else .error (.rejected "timer-not-due") := by
+  unfold Feature.Subscriptions.admitFiring
+  simp only [dated]
+
+/-- A Message's delivery on an item that waits for a Message checks its channel, correlation and payload. -/
+theorem admitFiring_message {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx}
+    {subscription : Subscription} {item : OpenItem} {state : State} {delivery : DeliveryInput} {channel : MessageChannel}
+    (waits : item.kind.view.channel = some channel) :
+    Feature.Subscriptions.admitFiring hooks ctx subscription item (.message delivery) state = (do
+      admitValues ctx.program.options.bounds delivery.payload.toList
+      if delivery.trigger.channel? != some channel then .error (.rejected "message-channel-mismatch")
+      else do
+        let correlated ← hooks.correlationAccepts ctx state item.scope subscription.trigger delivery.correlation
+        if !correlated then .error (.rejected "message-correlation-mismatch")
+        else
+          let mapped ← match item.kind.view.payload, delivery.payload with
+            | true, some payload =>
+              Feature.Subscriptions.payloadBindings ctx state.logicalTimeMs subscription.outputs payload
+            | true, none => .error (.rejected "message-payload-required")
+            | false, some _ => .error (.rejected "message-payload-not-accepted")
+            | false, none => .ok []
+          admitValues ctx.program.options.bounds (delivery.variables.map (·.2))
+          .ok (state, mapped ++ delivery.variables)) := by
+  unfold Feature.Subscriptions.admitFiring
+  simp only [waits]
+  rfl
+
+/-- A Signal's firing by a Signal trigger on an item that waits for a Signal checks its address and payload. -/
+theorem admitFiring_signal {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx} {subscription : Subscription}
+    {item : OpenItem} {state : State} {firing : SignalFiring} {detail : SignalWaitDetail} {address : SignalAddress}
+    {reach : SignalReach} (waits : item.kind.view.signal = some detail) (trigger : firing.trigger = .signal address reach) :
+    Feature.Subscriptions.admitFiring hooks ctx subscription item (.signal firing) state =
+      if !address.matches detail.address then .error (.rejected "unknown-signal-subscription")
+      else if firing.payload.isSome then .error (.rejected "signal-payload-not-accepted")
+      else (state, ·) <$> Feature.Subscriptions.signalVariables ctx firing.variables := by
+  unfold Feature.Subscriptions.admitFiring
+  simp only [waits, trigger, Feature.Subscriptions.signalDelivered]
+
+/-- A Conditional's firing on an item that waits for a Conditional admits it. -/
+theorem admitFiring_condition {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx}
+    {subscription : Subscription} {item : OpenItem} {state : State} {write : Option WriteEvent}
+    (waits : item.kind.view.conditional.isSome = true) :
+    Feature.Subscriptions.admitFiring hooks ctx subscription item (.condition write) state = .ok (state, []) := by
+  unfold Feature.Subscriptions.admitFiring
+  simp only [waits, ite_true]
 
 /-- Only a Cancel trigger catches a raised Cancel (`Feature.Subscriptions.catches`). -/
 theorem catches_cancel {trigger : Trigger} (caught : (Feature.Subscriptions.catches .cancel trigger).isSome = true) :

@@ -332,7 +332,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
       fun raised origin queued => (queue.cancels raised origin (reserves.signals ▸ queued)).keep grows (fun _ counted => activated.counted formed.issuer counted)
         fun x _ stands => ⟨by simpa only [scopeIds, reserves.scopes] using stands, reserves.instances x⟩,
       fun id fired queued => (queue.fires id fired (reserves.signals ▸ queued)).keep (reserves.table formed.issuer)
-        fun _ member _ _ => .inl (items_same member reserves.itemMap.1)⟩
+        fun _ member _ => .inl (items_same member reserves.itemMap.1)⟩
     · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (reserves.signals ▸ queued)
       refine ⟨occurrenceGrows _ hostBelow, grows.issued scopeBelow, fun found member named => ?_⟩
       rcases members found member with rfl | old
@@ -740,7 +740,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
       fun raised origin queued => (queue.cancels raised origin (starts_.signals ▸ queued)).keep grows (fun _ counted => counted.congr starts_.activations (fun _ _ held => starts_.issued ▸ held))
         fun x _ stands => ⟨by simpa only [scopeIds, starts_.scopes] using stands, starts_.instances x⟩,
       fun id fired queued => (queue.fires id fired (starts_.signals ▸ queued)).keep (fun _ _ held => starts_.issued ▸ held)
-        fun _ member _ _ => .inl (items_same member starts_.itemMap.1)⟩
+        fun _ member _ => .inl (items_same member starts_.itemMap.1)⟩
     · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (starts_.signals ▸ queued)
       refine ⟨issued _ hostBelow, grows.issued scopeBelow, fun found inside named => ?_⟩
       rcases members found inside with rfl | ⟨old, _⟩

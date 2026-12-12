@@ -56,36 +56,59 @@ def Subscribed (kind : OpenKind) : Prop :=
   kind.view.channel.isSome = true ∨ kind.view.signal.isSome = true ∨ kind.view.timer.isSome = true ∨
     kind.view.conditional.isSome = true
 
-/-- What a queued `Signal.fire` of the key `id` keeps of `s` (`QueueSound.fires`, hub class H8): a fresh key's issue
-stays tabled, so an opener's fresh key is never `id` (`State.issue`), and an open item under `id` at a wait is of a
-subscription's kind (`Subscribed`), so `SiteFits` finds the catch Event `Feature.Subscriptions.trigger` reads for it
-off an Activity (`Step.fireItem`). A rekind keeps an item's site and element, and no rekind changes whether a kind is a
-subscription's. -/
-def FireSound (s : State) (id : ItemKey) : Prop :=
-  (∀ unit index, id.ordinal = .fresh unit index → s.issued[Issue.fresh unit index]? = some (.item id.occurrence)) ∧
-    ∀ item ∈ itemList s.openItems, item.id = id → item.site = .wait → Subscribed item.kind
+/-- Whether `fired` is what an item of `kind` waits for (hub class H8): a Timer's fire a Timer or a job, a Message's
+delivery a Message, a Signal's firing, which a Signal delivery or throw carries, a Signal, a Conditional's firing a
+Conditional. Every firing `Step.fireItem` hands on fits its item: a queued one by `FireSound`, a delivery's and a Timer
+or job firing's by the lookup that finds its item (`Laws.Subscriptions.delivered_fits`, `Proofs.Step.timerFire_fits`);
+so `Feature.Subscriptions.admitFiring` takes no arm whose detail is missing, nor `Feature.Work.triggerActivity` for a
+Message. -/
+def FiredFits (fired : Fired) (kind : OpenKind) : Prop :=
+  match fired with
+  | .timer _ => kind.view.timer.isSome = true ∨ kind.view.job.isSome = true
+  | .message _ => kind.view.channel.isSome = true
+  | .signal firing => kind.view.signal.isSome = true ∧ ∃ address reach, firing.trigger = .signal address reach
+  | .condition _ => kind.view.conditional.isSome = true
 
-/-- A queued firing stays sound through a change that keeps the issue table and whose open items under its key at a
-wait were open before or are of a subscription's kind. -/
-theorem FireSound.keep {s t : State} {id : ItemKey} (sound : FireSound s id)
+/-- What a queued `Signal.fire` of the key `id` and the firing `fired` keeps of `s` (`QueueSound.fires`, hub class H8): a
+fresh key's issue stays tabled, so an opener's fresh key is never `id` (`State.issue`), and an open item under `id`
+waits for `fired` (`FiredFits`), so a wait it stands at is a subscription's (`FiredFits.subscribed`) and `SiteFits`
+finds the catch Event `Feature.Subscriptions.trigger` reads for it off an Activity (`Step.fireItem`). A rekind keeps an
+item's site and element, and keeps a job, a Timer or a Conditional one, so what fits it (`rekindItem_wellFormed`). -/
+def FireSound (s : State) (id : ItemKey) (fired : Fired) : Prop :=
+  (∀ unit index, id.ordinal = .fresh unit index → s.issued[Issue.fresh unit index]? = some (.item id.occurrence)) ∧
+    ∀ item ∈ itemList s.openItems, item.id = id → FiredFits fired item.kind
+
+/-- A queued firing stays sound through a change that keeps the issue table and whose open items under its key were
+open before or wait for it. -/
+theorem FireSound.keep {s t : State} {id : ItemKey} {fired : Fired} (sound : FireSound s id fired)
     (table : ∀ (issue : Issue) (slot : ClaimSlot), s.issued[issue]? = some slot → t.issued[issue]? = some slot)
-    (items : ∀ item ∈ itemList t.openItems, item.id = id → item.site = .wait →
-      item ∈ itemList s.openItems ∨ Subscribed item.kind) : FireSound t id :=
-  ⟨fun unit index fresh => table _ _ (sound.1 unit index fresh), fun item member named waits =>
-    (items item member named waits).elim (fun old => sound.2 item old named waits) fun subscribed => subscribed⟩
+    (items : ∀ item ∈ itemList t.openItems, item.id = id → item ∈ itemList s.openItems ∨ FiredFits fired item.kind) :
+    FireSound t id fired :=
+  ⟨fun unit index fresh => table _ _ (sound.1 unit index fresh), fun item member named =>
+    (items item member named).elim (fun old => sound.2 item old named) fun fits => fits⟩
+
+/-- An item no job that waits for a firing is of a subscription's kind. -/
+theorem FiredFits.subscribed {fired : Fired} {kind : OpenKind} (fits : FiredFits fired kind)
+    (unjobbed : kind.view.job = none) : Subscribed kind := by
+  cases fired with
+  | timer _ => exact .inr (.inr (.inl (fits.resolve_right (by simp [unjobbed]))))
+  | message _ => exact .inl fits
+  | signal _ => exact .inr (.inl fits.1)
+  | condition _ => exact .inr (.inr (.inr fits))
 
 /-- Where an item of `kind` at `site` stands at `element`, so that every arm of `Feature.Subscriptions.trigger` finds
-what it reads (hub class H8): a job's site holds a job, a boundary's, an arm's and a start's declare their subscription
-(`Declares`), and a wait holds no job and, when a subscription's input fires it (`Subscribed`), stands at an Activity,
-whose firing goes back to it (`Step.fireItem`), or at a catch Event. No host is read, so renaming one keeps it. -/
+what it reads (hub class H8): a job's site holds a job and no other site one, so a Timer's fire reaching
+`Feature.Subscriptions.admitFiring` names a Timer; a boundary's, an arm's and a start's declare their subscription
+(`Declares`), and a wait, when a subscription's input fires it (`Subscribed`), stands at an Activity, whose firing goes
+back to it (`Step.fireItem`), or at a catch Event. No host is read, so renaming one keeps it. -/
 def SiteFits (program : Program) (site : ItemSite) (kind : OpenKind) (element : ElementId) : Prop :=
   match site with
   | .job => ∃ job, kind = .job job
   | .wait => kind.view.job = none ∧ (Subscribed kind →
     ((program.element? element).bind (·.activity?)).isSome = true ∨ Declares program .wait element)
-  | .boundary host => Declares program (.boundary host) element
-  | .arm gateway => Declares program (.arm gateway) element
-  | .start => Declares program .start element
+  | .boundary host => kind.view.job = none ∧ Declares program (.boundary host) element
+  | .arm gateway => kind.view.job = none ∧ Declares program (.arm gateway) element
+  | .start => kind.view.job = none ∧ Declares program .start element
 
 /-- Every item stands where its kind says, a job on an unbegun anchor on its job counter per phase (R-01 adds one), a
 Timer on a site numbering on the element counter, and every item where its site says (`SiteFits`). -/

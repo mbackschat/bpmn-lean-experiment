@@ -228,6 +228,24 @@ theorem work_unsubscribed {kind : OpenKind} (work : kind.view.effect.isSome = tr
   | incident detail => exact Laws.State.incident_unsubscribed detail
   | job detail => exact (awaits (Laws.State.job_awaits detail) work).elim
 
+/-- No firing fits an item that waits on an effect or an incident (`Laws.State.FiredFits`): a subscription's kind and
+a job await a trigger. `OpenKind`'s cases are told apart here, its dispatch owner. -/
+theorem work_unfired {kind : OpenKind} (work : kind.view.effect.isSome = true ∨ kind.view.incident.isSome = true)
+    (fired : Fired) : ¬ Laws.State.FiredFits fired kind := by
+  have awaits {kind : OpenKind} (awaiting : Laws.State.AwaitsTrigger kind)
+      (work : kind.view.effect.isSome = true ∨ kind.view.incident.isSome = true) : False := by
+    rw [awaiting.1, awaiting.2] at work
+    simp at work
+  cases kind with
+  | userTask detail => exact Laws.State.userTask_unfired detail fired
+  | message detail => exact (awaits (Laws.State.triggers_await.2.1 detail) work).elim
+  | signal detail => exact (awaits (Laws.State.triggers_await.2.2.1 detail) work).elim
+  | conditional detail => exact (awaits (Laws.State.triggers_await.2.2.2 detail) work).elim
+  | timer detail => exact (awaits (Laws.State.triggers_await.1 detail) work).elim
+  | effect detail => exact Laws.State.effect_unfired detail fired
+  | incident detail => exact Laws.State.incident_unfired detail fired
+  | job detail => exact (awaits (Laws.State.job_awaits detail) work).elim
+
 /-- Work's operations record (`Laws.Work.WorkOps`) of `WellFormed`. -/
 theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) where
   write _ scope writes rule formed := queueWrite_wellFormed formed scope writes rule
@@ -243,14 +261,14 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
       have sited := Laws.State.effect_sited detail ((formed.sited item member).1.work (only item member same))
       ⟨sited.1, fun _ found => by rw [sited.2] at found; cases found⟩) (fun timer => by simp at timer)
     (fun item member same => Laws.State.SiteFits.rekindEffect (formed.sited item member).2.2.2 (only item member same) detail)
-    fun item member same _ subscribed => absurd subscribed (work_unsubscribed (only item member same))
+    fun item member same fired fits => absurd fits (work_unfired (only item member same) fired)
   rekindIncident _ id detail formed only := Laws.State.rekindItem_wellFormed formed id (.incident detail)
     (fun item member same waits => by rcases only item member same with work | work <;> simp [waits.1, waits.2] at work)
     (fun item member same =>
       have sited := Laws.State.incident_sited detail ((formed.sited item member).1.work (only item member same))
       ⟨sited.1, fun _ found => by rw [sited.2] at found; cases found⟩) (fun timer => by simp at timer)
     (fun item member same => Laws.State.SiteFits.rekindIncident (formed.sited item member).2.2.2 (only item member same) detail)
-    fun item member same _ subscribed => absurd subscribed (work_unsubscribed (only item member same))
+    fun item member same fired fits => absurd fits (work_unfired (only item member same) fired)
   workKind _ item formed member waits := by
     cases start : (program.element? item.element).bind (·.start?) with
     | none => rfl
@@ -586,7 +604,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
   raise _ event _ formed member begun raises := raiseFrom_wellFormed formed member begun event (fun _ same => by cases same) []
     fun _ => let ⟨_, begunFrom, _⟩ := raises; begunFrom_role begunFrom
-  fire _ _ _ formed member signalled := queue_wellFormed formed (fireSound_of_open formed member (.inr (.inl signalled)))
+  fire _ _ _ _ formed member signalled := queue_wellFormed formed (fireSound_of_open formed member ⟨signalled, _, _, rfl⟩)
   batchIntents _ _ formed := formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply Laws.State.instanceOf_congr <;> rfl, recorded := id, items := .refl _,

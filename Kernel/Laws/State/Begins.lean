@@ -756,7 +756,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
       fun raised origin queued => (queue.cancels raised origin (begins.signals ▸ queued)).keep grows counters
         fun x _ stands => ⟨by simpa only [scopeIds, begins.scopes] using stands, begins.instances x⟩,
       fun id fired queued => (queue.fires id fired (begins.signals ▸ queued)).keep (begins.table formed.issuer)
-        fun _ member _ _ => .inl (items_same member begins.itemMap.1)⟩
+        fun _ member _ => .inl (items_same member begins.itemMap.1)⟩
     · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (begins.signals ▸ queued)
       refine ⟨issued _ hostBelow, grows.issued scopeBelow, fun found member named => ?_⟩
       rcases members found member with rfl | ⟨old, _⟩

@@ -24,7 +24,7 @@ scope occurrence it names, a begin names no reservation and a scope occurrence t
 goes through `Laws.State.signal_named_wellFormed`) and continues as issued, a completion completes an issued occurrence, no reservation a
 queued begin names and none a start Event's item of `program` waits on, an instance end records a failure exactly when
 it fails, a compensation may end as it asks, a raise names an origin it finds (`Laws.State.Raisable`) and a settled
-host, and a firing names a key whose open item at a wait is a subscription's (`Laws.State.FireSound`). -/
+host, and a firing names a key whose open item waits for it (`Laws.State.FireSound`). -/
 def Queueable (program : Program) (s : State) : Signal → Prop
   | .arm host element scope => Laws.State.OccurrenceIssued s host ∧ Laws.State.ScopeIssued s scope ∧
     ∀ occurrence ∈ s.occurrences, occurrence.id = host →
@@ -45,7 +45,7 @@ def Queueable (program : Program) (s : State) : Signal → Prop
   | .remove _ _ => True
   | .occur _ _ _ _ _ => True
   | .cancel _ => True
-  | .fire id _ => Laws.State.FireSound s id
+  | .fire id fired => Laws.State.FireSound s id fired
   | .compensationFailed _ _ _ _ => True
   | .compensationReady _ _ _ => True
   | .release _ => True
@@ -58,14 +58,14 @@ theorem resumeIssued_of {s : State} {scope : ScopeOccurrenceId} {resume : Option
     | none => simp [resumed] at held
     | some next => rw [resumed] at held; exact (ready next resumed).2.2 waiting held
 
-/-- An open item of a subscription's kind may be fired: its fresh key stays tabled (`ItemIssued`), and keys are distinct,
+/-- An open item may be fired by what it waits for: its fresh key stays tabled (`ItemIssued`), and keys are distinct,
 so the only open item under its key is itself. -/
 theorem fireSound_of_open {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
-    (member : item ∈ itemList state.openItems) (subscribed : Laws.State.Subscribed item.kind) :
-    Laws.State.FireSound state item.id :=
-  ⟨(formed.issued.items item member).2.2, fun other inside same _ => by
+    {fired : Fired} (member : item ∈ itemList state.openItems) (fits : Laws.State.FiredFits fired item.kind) :
+    Laws.State.FireSound state item.id fired :=
+  ⟨(formed.issued.items item member).2.2, fun other inside same => by
     rw [formed.distinct.items.eq_of_id inside member same]
-    exact subscribed⟩
+    exact fits⟩
 
 /-- Queuing a signal a well-formed state is ready for keeps it well-formed. -/
 theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {signal : Signal}

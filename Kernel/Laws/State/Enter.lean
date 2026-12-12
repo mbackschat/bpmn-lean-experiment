@@ -259,7 +259,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       · exact absurd issued enters.unissued,
     fun id fired member => by
       rw [hSignals] at member
-      exact (formed.queue.fires id fired member).keep enters.table fun _ inside _ _ => .inl (enters.items ▸ inside)⟩
+      exact (formed.queue.fires id fired member).keep enters.table fun _ inside _ => .inl (enters.items ▸ inside)⟩
   have ownedBelow : OwnedBelow after := fun found member occurrence present link => by
     rw [hOcc] at present
     rcases members found member with old | rfl
@@ -752,7 +752,7 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   failure := formed.failure
   queue := ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes, formed.queue.compensates,
     fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩,
-    fun id fired queued => (formed.queue.fires id fired queued).keep (fun _ _ held => held) fun _ member _ _ => .inl (items_same member rfl)⟩
+    fun id fired queued => (formed.queue.fires id fired queued).keep (fun _ _ held => held) fun _ member _ => .inl (items_same member rfl)⟩
   counted := formed.counted
   occurrencesCounted := by unfold OccurrencesCounted; rw [keys]; exact formed.occurrencesCounted
   ownedBelow := formed.ownedBelow

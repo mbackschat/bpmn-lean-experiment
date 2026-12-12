@@ -41,6 +41,11 @@ theorem timer_incident_unfired {detail : TimerDetail} (open_ : detail.incidentOp
       (OpenKind.timer detail).view.timer = some detail := by
   simp [OpenKind.view, open_]
 
+/-- A Timer whose incident is not open names its deadline. -/
+theorem timer_dated {detail : TimerDetail} (closed : detail.incidentOpen = false) :
+    (OpenKind.timer detail).view.deadlineMs = some detail.deadlineMs := by
+  simp [OpenKind.view, closed]
+
 /-- An asynchronous continuation's job awaits its job input. -/
 theorem job_awaits (detail : JobDetail) : AwaitsTrigger (.job detail) := by
   cases open_ : detail.incidentOpen <;> simp [AwaitsTrigger, OpenKind.view, open_]
@@ -142,6 +147,13 @@ theorem conditional_view (detail : ConditionalWaitDetail) : (OpenKind.conditiona
 theorem timer_view (detail : TimerDetail) : (OpenKind.timer detail).view.timer = some detail := by
   cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_]
 
+/-- Only a job's site holds a job. -/
+theorem SiteFits.unjobbed {site : ItemSite} {kind : OpenKind} {element : ElementId}
+    (fits : SiteFits program site kind element) (unjob : site ≠ .job) : kind.view.job = none := by
+  cases site with
+  | job => exact (unjob rfl).elim
+  | wait | boundary _ | arm _ | start => exact fits.1
+
 /-- A site's fit reads no host. -/
 theorem SiteFits.mapHost {program : Program} {site : ItemSite} {kind : OpenKind} {element : ElementId}
     (f : OccurrenceId → OccurrenceId) : SiteFits program (site.mapHost f) kind element ↔ SiteFits program site kind element := by
@@ -158,28 +170,72 @@ theorem timer_fits {site : ItemSite} {element : ElementId} (detail : TimerDetail
   cases site with
   | job => exact declared.elim
   | wait => exact ⟨by cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_], fun _ => .inr declared⟩
-  | boundary _ | arm _ | start => exact declared
+  | boundary _ | arm _ | start => exact ⟨by cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_], declared⟩
 
 theorem message_fits {site : ItemSite} {element : ElementId} (detail : MessageWaitDetail)
     (declared : Declares program site element) : SiteFits program site (.message detail) element := by
   cases site with
   | job => exact declared.elim
   | wait => exact ⟨by simp [OpenKind.view], fun _ => .inr declared⟩
-  | boundary _ | arm _ | start => exact declared
+  | boundary _ | arm _ | start => exact ⟨by simp [OpenKind.view], declared⟩
 
 theorem signal_fits {site : ItemSite} {element : ElementId} (detail : SignalWaitDetail)
     (declared : Declares program site element) : SiteFits program site (.signal detail) element := by
   cases site with
   | job => exact declared.elim
   | wait => exact ⟨by simp [OpenKind.view], fun _ => .inr declared⟩
-  | boundary _ | arm _ | start => exact declared
+  | boundary _ | arm _ | start => exact ⟨by simp [OpenKind.view], declared⟩
 
 theorem conditional_fits {site : ItemSite} {element : ElementId} (detail : ConditionalWaitDetail)
     (declared : Declares program site element) : SiteFits program site (.conditional detail) element := by
   cases site with
   | job => exact declared.elim
   | wait => exact ⟨by simp [OpenKind.view], fun _ => .inr declared⟩
-  | boundary _ | arm _ | start => exact declared
+  | boundary _ | arm _ | start => exact ⟨by simp [OpenKind.view], declared⟩
+
+/-! ## What fires each kind (`FiredFits`)
+
+Each lemma names one kind; `Kernel.Proofs.Step` tells the kinds apart. -/
+
+theorem userTask_unfired (detail : UserTaskDetail) (fired : Fired) : ¬ FiredFits fired (.userTask detail) := by
+  cases fired <;> simp [FiredFits, OpenKind.view]
+
+theorem message_fired {detail : MessageWaitDetail} {fired : Fired} (fits : FiredFits fired (.message detail)) :
+    ∃ delivery, fired = .message delivery := by
+  cases fired <;> simp_all [FiredFits, OpenKind.view]
+
+theorem signal_fired {detail : SignalWaitDetail} {fired : Fired} (fits : FiredFits fired (.signal detail)) :
+    ∃ firing, fired = .signal firing := by
+  cases fired <;> simp_all [FiredFits, OpenKind.view]
+
+theorem conditional_fired {detail : ConditionalWaitDetail} {fired : Fired} (fits : FiredFits fired (.conditional detail)) :
+    ∃ write, fired = .condition write := by
+  cases fired <;> simp_all [FiredFits, OpenKind.view]
+
+theorem timer_fired {detail : TimerDetail} {fired : Fired} (fits : FiredFits fired (.timer detail)) :
+    ∃ at_, fired = .timer at_ := by
+  cases fired <;> cases open_ : detail.incidentOpen <;> simp_all [FiredFits, OpenKind.view]
+
+theorem effect_unfired (detail : EffectDetail) (fired : Fired) : ¬ FiredFits fired (.effect detail) := by
+  cases fired <;> simp [FiredFits, OpenKind.view]
+
+theorem incident_unfired (detail : IncidentDetail) (fired : Fired) : ¬ FiredFits fired (.incident detail) := by
+  cases fired <;> simp [FiredFits, OpenKind.view]
+
+theorem job_fired {detail : JobDetail} {fired : Fired} (fits : FiredFits fired (.job detail)) :
+    ∃ at_, fired = .timer at_ := by
+  cases fired <;> cases open_ : detail.incidentOpen <;> simp_all [FiredFits, OpenKind.view]
+
+/-- A Timer's fire fits a Timer and a job, a Conditional's firing a Conditional. -/
+theorem timer_fits_fired (detail : TimerDetail) (at_ : Nat) : FiredFits (.timer at_) (.timer detail) :=
+  .inl (by rw [timer_view]; rfl)
+
+theorem job_fits_fired (detail : JobDetail) (at_ : Nat) : FiredFits (.timer at_) (.job detail) :=
+  .inr (by rw [job_view]; rfl)
+
+theorem conditional_fits_fired (detail : ConditionalWaitDetail) (write : Option WriteEvent) :
+    FiredFits (.condition write) (.conditional detail) := by
+  rw [FiredFits, conditional_view]; rfl
 
 /-- No subscription's input fires an effect or an incident. -/
 theorem effect_unsubscribed (detail : EffectDetail) : ¬ Subscribed (.effect detail) := by
@@ -207,14 +263,13 @@ theorem undated : (∀ detail, (OpenKind.userTask detail).view.deadlineMs = none
   ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun detail => by
     cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_]⟩
 
-/-- A job rekinded where a job stood still fits: a wait holds none. -/
+/-- A job rekinded where a job stood still fits: only a job's site holds one. -/
 theorem SiteFits.rekindJob {site : ItemSite} {old : OpenKind} {element : ElementId}
     (fits : SiteFits program site old element) (was : old.view.job.isSome = true) (detail : JobDetail) :
     SiteFits program site (.job detail) element := by
   cases site with
   | job => exact ⟨detail, rfl⟩
-  | wait => simp [(show old.view.job = none from fits.1)] at was
-  | boundary _ | arm _ | start => exact fits
+  | wait | boundary _ | arm _ | start => simp [(show old.view.job = none from fits.1)] at was
 
 /-- A Timer rekinded where a Timer stood still fits: a job's site holds none. -/
 theorem SiteFits.rekindTimer {site : ItemSite} {old : OpenKind} {element : ElementId}
@@ -226,7 +281,7 @@ theorem SiteFits.rekindTimer {site : ItemSite} {old : OpenKind} {element : Eleme
     simp at was
   | wait =>
     exact ⟨by cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_], fun _ => fits.2 (.inr (.inr (.inl was)))⟩
-  | boundary _ | arm _ | start => exact fits
+  | boundary _ | arm _ | start => exact ⟨by cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_], fits.2⟩
 
 /-- A Conditional rekinded where a Conditional stood still fits: a job's site holds none. -/
 theorem SiteFits.rekindConditional {site : ItemSite} {old : OpenKind} {element : ElementId}
@@ -237,7 +292,7 @@ theorem SiteFits.rekindConditional {site : ItemSite} {old : OpenKind} {element :
     obtain ⟨job, rfl⟩ := fits
     cases open_ : job.incidentOpen <;> simp [OpenKind.view, open_] at was
   | wait => exact ⟨by simp [OpenKind.view], fun _ => fits.2 (.inr (.inr (.inr was)))⟩
-  | boundary _ | arm _ | start => exact fits
+  | boundary _ | arm _ | start => exact ⟨by simp [OpenKind.view], fits.2⟩
 
 /-- An effect rekinded where an effect or an incident stood still fits: a job's site holds neither, and no
 subscription's input fires it. -/
@@ -252,7 +307,7 @@ theorem SiteFits.rekindEffect {site : ItemSite} {old : OpenKind} {element : Elem
     simp [AwaitsTrigger] at awaits
     simp [awaits.1, awaits.2] at was
   | wait => exact ⟨by simp [OpenKind.view], fun subscribed => absurd subscribed (effect_unsubscribed detail)⟩
-  | boundary _ | arm _ | start => exact fits
+  | boundary _ | arm _ | start => exact ⟨by simp [OpenKind.view], fits.2⟩
 
 theorem SiteFits.rekindIncident {site : ItemSite} {old : OpenKind} {element : ElementId}
     (fits : SiteFits program site old element)
@@ -265,6 +320,6 @@ theorem SiteFits.rekindIncident {site : ItemSite} {old : OpenKind} {element : El
     simp [AwaitsTrigger] at awaits
     simp [awaits.1, awaits.2] at was
   | wait => exact ⟨by simp [OpenKind.view], fun subscribed => absurd subscribed (incident_unsubscribed detail)⟩
-  | boundary _ | arm _ | start => exact fits
+  | boundary _ | arm _ | start => exact ⟨by simp [OpenKind.view], fits.2⟩
 
 end Kernel.Laws.State

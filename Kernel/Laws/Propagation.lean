@@ -101,7 +101,7 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
     simp only [bind, Except.bind] at ran
     repeat' split at ran
     all_goals try cases ran
-    obtain ⟨fired, same⟩ := fireAll_keeps ops _ (Feature.Propagation.ownReceivers ctx state _) state holds
+    obtain ⟨fired, same⟩ := fireAll_keeps ops _ _ (Feature.Propagation.ownReceivers ctx state _) state holds
       fun item inside => by
         unfold Feature.Propagation.ownReceivers at inside
         obtain ⟨member, signalled⟩ := List.mem_filter.mp (List.mem_mergeSort.mp inside)
