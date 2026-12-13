@@ -23,5 +23,5 @@ Answer-free witnesses for risk row R-07 of the [conformance risk register](../..
 ## Notes for target runners
 
 - The handler's job publishes the side `before` and no flow. Its wait's identity is `role: job` on the Event Sub-Process's element, so a `timerFire` addresses it with `role: job`.
-- `two-records` addresses the jobs in the order the kernel stands them, one at a time; a target that stands both at once answers the schedule as its own evidence.
+- `two-records` addresses the jobs in the order the kernel stands them, one at a time. CIB stands both records' jobs in the throwing command ([CIB-DEV-0011](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-dev-0011--cib-starts-every-compensation-handler-of-one-trigger-at-once)), so its answer is expected to differ first after `s05`, two job waits where the kernel publishes one.
 - CIB's answer decides which waits stand, under which identity, and which stimuli are rejected; the schedules encode neither.
