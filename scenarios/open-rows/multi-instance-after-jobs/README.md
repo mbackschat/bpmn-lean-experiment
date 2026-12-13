@@ -11,6 +11,9 @@ Answer-free witnesses for risk row R-04 of the [conformance risk register](../..
 | [body-and-instance](body-and-instance.bpmn) | as parallel-user | `camunda:asyncAfter` on `UserTask_Review` itself too, which CIB puts on the body |
 | [parallel-sub-process](parallel-sub-process.bpmn) | parallel embedded Sub-Process `SubProcess_Item`, `loopCardinality` `${count}`, loop `camunda:asyncAfter` | its User Task `UserTask_Inspect`; no completion condition |
 | [collection-user](collection-user.bpmn) | parallel `UserTask_Review` over the collection `items`, element variable `item`, loop `camunda:asyncAfter` | completion condition `${ok}` |
+| [parallel-service](parallel-service.bpmn) | parallel Service Task `ServiceTask_Notify` (the probe effect), `loopCardinality` `${count}`, loop `camunda:asyncAfter` | then `UserTask_Publish` |
+| [parallel-call](parallel-call.bpmn) | parallel Call Activity `CallActivity_Review` of `Process_Review`, whose User Task is `UserTask_Check`, `loopCardinality` `${count}`, loop `camunda:asyncAfter` | then `UserTask_Publish` |
+| [parallel-boundary](parallel-boundary.bpmn) | as parallel-user, without a completion condition | an interrupting Message boundary `BoundaryEvent_Quit` on `UserTask_Review`, leading to `UserTask_Handle` |
 
 ## Schedules
 
@@ -24,10 +27,15 @@ Answer-free witnesses for risk row R-04 of the [conformance risk register](../..
 | [sub-process-out-of-order](sub-process-out-of-order.scenario.json) | parallel-sub-process | `count = 3`: the instances' `UserTask_Inspect` are completed as activations 2, 3, then 1, and the instances' jobs run as activations 3, 1, then 2 |
 | [collection-in-order](collection-in-order.scenario.json) | collection-user | `items = [a, b]`, `ok = false`: instances 2 and 1 are completed, their jobs run as activations 1 and 2 |
 | [instance-job-failure](instance-job-failure.scenario.json) | collection-user | `items = [a, b]`, `ok` the String `maybe`, so the completion condition yields no Boolean: instance 1 is completed and its job run three times, then instance 2 completed and its job run twice; the scenario's incidents are cancellable |
+| [service-out-of-order](service-out-of-order.scenario.json) | parallel-service | `count = 2`: the effects of instances 2 and 1 succeed, then the jobs are run as activations 2 and 1 |
+| [call-out-of-order](call-out-of-order.scenario.json) | parallel-call | `count = 2`: the called instances' `UserTask_Check` are completed for instances 2 and 1, then the jobs are run as activations 2 and 1 |
+| [boundary-while-jobs-wait](boundary-while-jobs-wait.scenario.json) | parallel-boundary | `count = 3`: instances 2 and 1 are completed, so two jobs wait beside instance 3; the boundary's Message interrupts the loop, then activation 1's job is run and `UserTask_Handle` completed |
 
 ## Notes for target runners
 
 - An instance's job publishes no flow and the side `instanceAfter`. Its wait's identity is `role: job` on the element's job counter, numbered in the order the jobs were created, which the body's own jobs share (`body-then-instances`), so a `timerFire` addresses it with `role: job`.
 - `parallel-out-of-order` and `sub-process-out-of-order` separate a numbering by creation from one by item order: the first job is the third instance's in the first and the second instance's in the second.
 - `parallel-withdrawn-by-condition` and `sequential-early-stop` show whether the completion condition is read only when the job runs: an instance completed before the condition holds keeps its job until then.
+- `service-out-of-order` and `call-out-of-order` stand the job after an effect host's and a Call's instance; the called instances are addressed by the kernel's identity, as in [multi-instance-call-activity](../multi-instance-call-activity/README.md).
+- `boundary-while-jobs-wait` shows whether an interruption of the body withdraws the instances' waiting jobs with it.
 - CIB's answer decides which waits stand, under which identity, and which stimuli are rejected; the schedules encode neither.
