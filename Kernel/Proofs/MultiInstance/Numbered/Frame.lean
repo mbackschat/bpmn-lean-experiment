@@ -52,7 +52,7 @@ theorem NumberedBy.clearInside (le : Issue → Issue → Bool) {below : Issue �
   refine held.shrink ⟨by rw [cleared.bodies]; exact List.filter_sublist,
     fun o inside => ((cleared.occurrences o).mp inside).1, fun e inside => .inl ((cleared.scopes e).mp inside).1,
     fun run member outside inner active stands => ?_, .of_kept cleared.queues,
-    fun _ pending => .inl (pending_of_sublist cleared.queues.signal_mem cleared.slots.runs pending)⟩
+    fun _ pending => .inl (Laws.Step.occurPending_kept cleared.queues cleared.slots pending)⟩
   obtain ⟨e, eIn, eNamed⟩ := List.mem_map.mp stands
   obtain ⟨_, notWithin⟩ := (cleared.scopes e).mp eIn
   have within : Laws.State.Within s run.scope scope := by
@@ -72,7 +72,7 @@ theorem NumberedBy.leaveScope (le : Issue → Issue → Bool) {below : Issue →
   refine held.shrink ⟨by rw [bodies, cleared.bodies]; exact List.filter_sublist,
     fun o inside => ((left.occurrences o).mp inside).1, fun e inside => .inl ((left.scopes e).mp inside).1,
     fun run member outside inner active stands => ?_, .of_kept left.queues,
-    fun _ pending => .inl (pending_of_sublist left.queues.signal_mem left.slots.runs pending)⟩
+    fun _ pending => .inl (Laws.Step.occurPending_kept left.queues left.slots pending)⟩
   obtain ⟨e, eIn, eNamed⟩ := List.mem_map.mp stands
   obtain ⟨_, notWithin⟩ := (left.scopes e).mp eIn
   have within : Laws.State.Within s run.scope scope := by
@@ -103,8 +103,8 @@ theorem NumberedBy.setVariable {below : Issue → Issue → Prop} {program : Pro
     (value : Value) (held : NumberedBy below program s) : NumberedBy below program (s.setVariable target name value) :=
   have same := Laws.State.setVariable_same s target name value
   held.shrink (.same same.occurrences (fun _ inside => same.scopes ▸ inside) (congrArg (·.multiInstances) same.slots)
-    (.of_kept same.queues) fun _ pending => .inl (pending_kept same.queues
-      (congrArg (·.compensation.runs) same.slots) pending))
+    (.of_kept same.queues) fun _ pending => .inl (Laws.Step.occurPending_kept same.queues
+      (.same same.slots) pending))
 
 /-- Binding locals keeps `Numbered`. -/
 theorem NumberedBy.bindLocals {below : Issue → Issue → Prop} {program : Program} {s : State} (scope : ScopeOccurrenceId)
@@ -112,8 +112,8 @@ theorem NumberedBy.bindLocals {below : Issue → Issue → Prop} {program : Prog
     NumberedBy below program (s.bindLocals scope locals) :=
   have same := Laws.State.bindLocals_same s scope locals
   held.shrink (.same same.occurrences (fun _ inside => same.scopes ▸ inside) (congrArg (·.multiInstances) same.slots)
-    (.of_kept same.queues) fun _ pending => .inl (pending_kept same.queues
-      (congrArg (·.compensation.runs) same.slots) pending))
+    (.of_kept same.queues) fun _ pending => .inl (Laws.Step.occurPending_kept same.queues
+      (.same same.slots) pending))
 
 /-- A change of the variables alone keeps the bodies' ownership. -/
 theorem SlotsOwned.sameBut {s t : State} (owns : SlotsOwned s) (same : Laws.State.SameButVariables s t) :
@@ -135,8 +135,8 @@ theorem NumberedBy.removeVariable {below : Issue → Issue → Prop} {program : 
     (held : NumberedBy below program s) : NumberedBy below program (s.removeVariable target name) :=
   have same := Laws.State.removeVariable_same s target name
   held.shrink (.same same.occurrences (fun _ inside => same.scopes ▸ inside) (congrArg (·.multiInstances) same.slots)
-    (.of_kept same.queues) fun _ pending => .inl (pending_kept same.queues
-      (congrArg (·.compensation.runs) same.slots) pending))
+    (.of_kept same.queues) fun _ pending => .inl (Laws.Step.occurPending_kept same.queues
+      (.same same.slots) pending))
 
 /-- A change that moves nothing `Numbered` reads but the queued signals and tokens, keeping the begins among them, and
 adds only reservations pending of elements that do not loop keeps `Numbered`. -/
@@ -157,10 +157,10 @@ theorem NumberedBy.enter {below : Issue → Issue → Prop} {program other : Pro
     (held : NumberedBy below program s) (scopes : ∀ entry ∈ t.scopes, entry ∈ s.scopes ∨ ¬ Laws.State.ScopeIssued s entry.id)
     (occurrences : t.occurrences = s.occurrences) (runs : t.slots.multiInstances = s.slots.multiInstances)
     (queues : Laws.State.QueuesKept s t)
-    (compensation : t.slots.compensation.runs = s.slots.compensation.runs) : NumberedBy below program t := by
+    (slots : Laws.State.SlotsWithin s t) : NumberedBy below program t := by
   refine held.shrink ⟨runs ▸ .refl _, fun _ inside => occurrences ▸ inside, fun entry inside => ?_,
     fun _ _ outside => absurd (runs ▸ ‹_›) outside, .of_kept queues,
-    fun _ pending => .inl (pending_kept queues compensation pending)⟩
+    fun _ pending => .inl (Laws.Step.occurPending_kept queues slots pending)⟩
   refine (scopes entry inside).imp_right fun fresh => ⟨fun run member active => ?_, fun request inQueue named => ?_⟩
   · obtain ⟨index, slot⟩ := List.mem_iff_getElem?.mp active
     obtain ⟨placed, placedIn, placedNamed, _⟩ := (owns.owned run member).instanceScopes index entry.id slot
@@ -179,7 +179,7 @@ theorem NumberedBy.enterScope {below : Issue → Issue → Prop} {program other 
   have fresh := (Laws.State.enterScope_fresh formed.historic formed.issuer element stands locals owner).1
   rw [Laws.State.enterScope_eq] at fresh ⊢
   exact held.enter formed owns (fun entry inside => (Laws.State.mem_scopeList_insert_cases inside).imp_right fun new => by
-    rw [new]; exact fresh) rfl rfl (.of_eq rfl rfl rfl rfl) rfl
+    rw [new]; exact fresh) rfl rfl (.of_eq rfl rfl rfl rfl) (.same rfl)
 
 /-- Entering a Call's called root keeps `Numbered`. -/
 theorem NumberedBy.enterCalled {below : Issue → Issue → Prop} {program other : Program} {s : State} (formed : WellFormed other s) (owns : SlotsOwned s)
@@ -189,7 +189,8 @@ theorem NumberedBy.enterCalled {below : Issue → Issue → Prop} {program other
   have fresh := (Laws.State.enterCalled_fresh formed called stands variables definition businessKey).1
   rw [Laws.State.enterCalled_eq _ _ _ _ _] at fresh ⊢
   exact held.enter formed owns (fun entry inside => (Laws.State.mem_scopeList_insert_cases inside).imp_right fun new => by
-    rw [new]; exact fresh) rfl rfl (.of_eq rfl rfl rfl rfl) rfl
+    rw [new]; exact fresh) rfl rfl (.of_eq rfl rfl rfl rfl)
+    ⟨fun _ member => member, fun _ member => member, fun _ member => member, id, fun _ _ found => found⟩
 
 /-- A pair in order in a list with `last` appended was in order before, or ends at `last`. -/
 theorem precedes_append {α : Type} {l : List α} {last first second : α}
@@ -268,18 +269,7 @@ theorem NumberedBy.signalBegin {below : Issue → Issue → Prop} {program : Pro
         rw [named'] at named
         cases named
         exact fun _ => ⟨(staged o inside xid).1, (staged o inside xid).2.2⟩
-  · rcases pending with occur | compensate | resumed
-    · obtain ⟨scope, rest⟩ := occur
-      obtain ⟨leave, writes, rule, member⟩ := rest
-      refine .inl ⟨scope, leave, writes, rule,
-        (List.mem_append.mp (Laws.State.allSignals_append s _ ▸ member)).resolve_right fun new => ?_⟩
-      exact Laws.Step.occur_ne_begin (List.mem_singleton.mp new)
-    · obtain ⟨scope, activity, trigger, rest⟩ := compensate
-      obtain ⟨leave, at_, resumed, member⟩ := rest
-      refine .inr (.inl ⟨scope, activity, trigger, leave, at_, resumed,
-        (List.mem_append.mp (Laws.State.allSignals_append s _ ▸ member)).resolve_right fun new => ?_⟩)
-      exact Laws.Step.compensate_ne_begin (List.mem_singleton.mp new)
-    · exact .inr (.inr resumed)
+  · exact (Laws.Step.occurPending_append pending).resolve_right (by simp [Laws.Step.occursOf_begin])
   · have ordered := queued.ordered run member
     exact { ordered with
       signals := fun first second first' second' precedes one two => by
@@ -319,7 +309,7 @@ theorem NumberedBy.dequeue {below : Issue → Issue → Prop} {program : Program
   have kept : Laws.State.QueuesKept s { s with batchSignals := signals, batchTokens := tokens } :=
     ⟨fewer, fewerTokens, fun _ _ found => found, fun _ _ found => found⟩
   held.shrink ⟨.refl _, fun _ inside => inside, fun _ inside => .inl inside, fun _ _ outside => absurd ‹_› outside,
-    .of_kept kept, fun _ pending => .inl (pending_of_sublist kept.signal_mem (fun _ member => member) pending)⟩
+    .of_kept kept, fun _ pending => .inl (Laws.Step.occurPending_kept kept (.same rfl) pending)⟩
 
 /-- Taking the closure's next signal off the queue keeps `Numbered`. -/
 theorem NumberedBy.unqueue {below : Issue → Issue → Prop} {program : Program} {s : State} (unit : UnitKey) (held : NumberedBy below program s) :
@@ -327,7 +317,7 @@ theorem NumberedBy.unqueue {below : Issue → Issue → Prop} {program : Program
   have kept : Laws.State.QueuesKept s { s with queuedSignals := s.queuedSignals.erase unit } :=
     ⟨.refl _, .refl _, fun _ _ found => (Laws.State.getElem?_of_erase found).1, fun _ _ found => found⟩
   held.shrink ⟨.refl _, fun _ inside => inside, fun _ inside => .inl inside, fun _ _ outside => absurd ‹_› outside,
-    .of_kept kept, fun _ pending => .inl (pending_of_sublist kept.signal_mem (fun _ member => member) pending)⟩
+    .of_kept kept, fun _ pending => .inl (Laws.Step.occurPending_kept kept (.same rfl) pending)⟩
 
 /-- Taking the closure's next token off the queue keeps `Numbered`. -/
 theorem NumberedBy.untoken {below : Issue → Issue → Prop} {program : Program} {s : State} (unit : UnitKey) (held : NumberedBy below program s) :
@@ -337,7 +327,7 @@ theorem NumberedBy.untoken {below : Issue → Issue → Prop} {program : Program
     exact ⟨.refl _, .refl _, fun _ _ found => found, fun _ _ found => (Laws.State.getElem?_of_erase found).1⟩
   rw [Laws.State.takeToken_eq] at kept ⊢
   exact held.shrink ⟨.refl _, fun _ inside => inside, fun _ inside => .inl inside, fun _ _ outside => absurd ‹_› outside,
-    .of_kept kept, fun _ pending => .inl (pending_of_sublist kept.signal_mem (fun _ member => member) pending)⟩
+    .of_kept kept, fun _ pending => .inl (Laws.Step.occurPending_kept kept (.same rfl) pending)⟩
 
 /-- The keyed entry of a batch moved under `unit` is the batch's entry at its index, or was keyed before. -/
 theorem batch_entry {β : Type} {batch : List β} {m : TreeMap UnitKey β compare} {step : Nat → UnitKey} {key : UnitKey}
@@ -363,8 +353,8 @@ theorem NumberedBy.queueBatch {below : Issue → Issue → Prop} {program : Prog
     targets := fun request inQueue => queued.targets request (queuedIn request inQueue)
     released := fun request inQueue => queued.released request (queuedIn request inQueue)
     reserved := fun request inQueue => queued.reserved request (queuedIn request inQueue)
-    occurs := fun element pending => queued.occurs element (pending_of_sublist (fun _ inside => signalsIn inside)
-      (fun _ member => member) pending)
+    occurs := fun element pending => queued.occurs element (Laws.Step.occurPending_within (fun _ inside => .inl (signalsIn inside))
+      (.same rfl) pending)
     ordered := fun run member => ?_
     deferred := fun schedule request token => queued.deferred schedule request (tokensIn token)
     above := fun run member request index queued' scope inQueue =>
@@ -400,13 +390,16 @@ theorem NumberedBy.queueBatch {below : Issue → Issue → Prop} {program : Prog
       · exact (ordered.apart second first second' first' (.inr (List.mem_of_getElem? atY)) b one (.inl old) a).elim
       · exact ordered.keyedQueues one two first second first' second' old old' a b }
 
-/-- A fresh instance numbers nothing: it holds no body, occurrence, queued signal or token, nor compensation run. -/
+/-- A fresh instance numbers nothing: it holds no body, occurrence, queued signal or token, nor reservation still to be
+made. -/
 theorem numbered_initial {below : Issue → Issue → Prop} (program : Program) (instanceId : String) (variables : List (String × Value))
     (businessKey : Option String) : NumberedBy below program (State.initial instanceId variables businessKey) := by
   have bodies := Laws.State.initial_bodies instanceId variables businessKey
   unfold NumberedBy
   refine ⟨fun _ member => by simp [bodies] at member, ?_⟩
-  constructor <;> simp [Laws.State.Queued, Laws.State.allSignals, Laws.State.allQueuedTokens, Laws.State.initial_eq,
-    OccurPending, Laws.State.occurrences_eq, Laws.State.occurrenceList_empty]
+  constructor <;> first
+    | exact fun element pending => absurd pending (Laws.Step.occurPending_initial instanceId variables businessKey element)
+    | simp [Laws.State.Queued, Laws.State.allSignals, Laws.State.allQueuedTokens, Laws.State.initial_eq,
+        Laws.State.occurrences_eq, Laws.State.occurrenceList_empty]
 
 end Kernel.Proofs.MultiInstance

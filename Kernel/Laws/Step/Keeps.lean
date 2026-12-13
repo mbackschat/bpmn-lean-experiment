@@ -978,4 +978,37 @@ end Walk
 
 end Keeps
 
+/-! ## Reservations of a fresh instance and across the commit -/
+
+/-- A fresh instance has no reservation still to be made. -/
+theorem occurPending_initial (instanceId : String) (variables : List (String × Value)) (businessKey : Option String)
+    (element : ElementId) : ¬ OccurPending (State.initial instanceId variables businessKey) element := by
+  obtain ⟨_, signals, _, runs⟩ := Laws.State.initial_empty instanceId variables businessKey
+  rintro (queued | resumed | ⟨_, member, _⟩)
+  · have reserved := mem_occursOf.mpr (Or.inl queued)
+    simp [signals, occursOf] at reserved
+  · have reserved := mem_occursOf.mpr (Or.inr resumed)
+    simp [signals, occursOf] at reserved
+  · simp [runs] at member
+
+/-- A reservation still to be made after the commit was one before it: the commit queues nothing, and a held
+compensation run keeps the element its resume reserves. -/
+theorem orderJournal_occurPending {schedule : BranchSchedule} {program : Program} {start state after : State} {log : RunLog}
+    (formed : Laws.State.WellFormed program state) (counted : Laws.State.CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) {element : ElementId}
+    (pending : OccurPending after element) : OccurPending state element := by
+  have ran := orderJournal_spec formed counted batches made
+  have moved := ordered_moved (schedule := schedule) (log := log) formed counted batches
+  have facts := ordered_facts log formed counted batches
+  have quietSignals := facts.quietSignals
+  have quietTokens := facts.quietTokens
+  have quiet := (compact_quiet ran ⟨quietSignals, quietTokens⟩).1
+  simp only [OccurPending, quiet, List.not_mem_nil, exists_false, false_or] at pending
+  obtain ⟨run, member, resume⟩ := pending
+  obtain ⟨at_, leave, resumed⟩ := resume
+  obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
+  rcases was : run.resume with _ | (⟨_, _⟩ | ⟨element', scope', leave'⟩ | _) <;> simp [was] at resumed
+  exact .inr (.inr ⟨run, runIn, scope', leave', by rw [was, resumed.1]⟩)
+
 end Kernel.Laws.Step

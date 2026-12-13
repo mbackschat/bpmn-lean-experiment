@@ -351,7 +351,7 @@ theorem NumberedBy.reserve {below : Issue → Issue → Prop} {program other : P
         ((formed.claimed.named request queued).2 _ named).1.1
   refine held.addOne (o := (s.reserve element scope role continuation).2) ⟨fun x inside => ?_, reserves.scopes,
     congrArg (·.multiInstances) reserves.slots, reserves.queues,
-    fun _ => pending_kept reserves.queues (congrArg (·.compensation.runs) reserves.slots), fun run member same active => ?_, fun run member active named roled => ?_,
+    fun _ => Laws.Step.occurPending_kept reserves.queues (.same reserves.slots), fun run member same active => ?_, fun run member active named roled => ?_,
     fun _ => ?_, fun request inQueue named => ?_⟩
   · exact reserves.mem_occurrences inside
   · rcases fits with ⟨flows, -⟩ | ⟨-, unslotted⟩
@@ -375,7 +375,7 @@ theorem NumberedBy.startReserved {below : Issue → Issue → Prop} {program : P
   cases begun : occurrence.begun
   · have starts := Laws.State.startReserved_starts s sourceType begun
     refine held.relabel ⟨fun x inside => ?_, starts.scopes, congrArg (·.multiInstances) starts.slots, starts.queues,
-      fun _ => pending_kept starts.queues (congrArg (·.compensation.runs) starts.slots), fun request inQueue x inside named => ?_⟩
+      fun _ => Laws.Step.occurPending_kept starts.queues (.same starts.slots), fun request inQueue x inside named => ?_⟩
     · rcases starts.mem_occurrences inside with old | made
       · exact ⟨x, old, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
       · subst made
@@ -457,7 +457,7 @@ theorem NumberedBy.beginOther {below : Issue → Issue → Prop} {program : Prog
   have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
   refine held.addOne (o := (s.beginOccurrence request role sourceType).2) ⟨fun x inside => ?_, begins.scopes,
     congrArg (·.multiInstances) begins.slots, begins.queues,
-    fun _ => pending_kept begins.queues (congrArg (·.compensation.runs) begins.slots), fun run _ same => absurd (begins.continued.symm.trans same) (other _),
+    fun _ => Laws.Step.occurPending_kept begins.queues (.same begins.slots), fun run _ same => absurd (begins.continued.symm.trans same) (other _),
     fun run member active named role' => ?_, fun unbegun => (by rw [begins.isBegun] at unbegun; cases unbegun),
     fun request' inQueue named => ?_⟩
   · exact begins.mem_occurrences inside
@@ -511,10 +511,10 @@ theorem NumberedBy.taken {below : Issue → Issue → Prop} {program : Program} 
   have runsSame : s.slots.multiInstances = queue.slots.multiInstances := congrArg (·.multiInstances) kept.2.2
   refine ⟨held.shrink ⟨runsSame ▸ .refl _, fun o inside => kept.1 ▸ inside,
     fun e inside => .inl (kept.2.1 ▸ inside), fun run member outside => absurd (runsSame ▸ member) outside, fewer,
-    fun _ pending => .inl (pending_of_sublist (fun signal inside => by
+    fun _ pending => .inl (Laws.Step.occurPending_within (fun signal inside => .inl <| by
       rcases found with ⟨_, same⟩ | ⟨_, same⟩ <;> subst same
       · exact Laws.State.allSignals_unqueue signal inside
-      · exact inside) (fun _ member => kept.2.2 ▸ member) pending)⟩, queuedHere, kept⟩
+      · exact inside) (.same kept.2.2) pending)⟩, queuedHere, kept⟩
 
 /-- The release of an instance staged behind its job (R-01), taken off a queue that kept `Numbered`, keeps it when the
 reservation it names stands: it begins that reservation where it lies, as it continues, under the activation the
@@ -534,7 +534,7 @@ theorem NumberedBy.beginRelease {below : Issue → Issue → Prop} {program : Pr
   · obtain rfl : reserved = staged := Laws.State.nodup_map_eq formed.distinct.occurrences source.member inside
       ((Option.some.inj (source.named.symm.trans named)).trans stagedId.symm)
     refine heldS.relabel ⟨fun x xIn => ?_, begins.scopes, congrArg (·.multiInstances) begins.slots, begins.queues,
-      fun _ => pending_kept begins.queues (congrArg (·.compensation.runs) begins.slots), fun request' inQueue x xIn named' => ?_⟩
+      fun _ => Laws.Step.occurPending_kept begins.queues (.same begins.slots), fun request' inQueue x xIn named' => ?_⟩
     · rcases begins.mem_occurrences xIn with old | rfl
       · exact ⟨x, old, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
       · exact ⟨reserved, source.member, source.id, source.element, begins.scope.trans fits.1.symm, source.activation,
@@ -697,7 +697,7 @@ theorem NumberedBy.beginInstance {below : Issue → Issue → Prop} {program : P
       · rw [begins.isBegun] at unbegun
         cases unbegun
     occurs := fun element' pending =>
-      qs.occurs element' (pending_kept begins.queues (congrArg (·.compensation.runs) begins.slots) pending)
+      qs.occurs element' (Laws.Step.occurPending_kept begins.queues (.same begins.slots) pending)
     ordered := fun r member => ordered_fewer (qs.ordered r (runsAfter ▸ member)) (.of_kept begins.queues) fun _ _ queued => queued
     deferred := fun schedule request' token => qs.deferred schedule request' (begins.queues.token_mem _ token)
     above := fun r member request' index q scope inQueue for_ slot begun => by

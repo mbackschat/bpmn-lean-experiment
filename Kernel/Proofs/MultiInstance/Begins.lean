@@ -227,19 +227,9 @@ theorem BeginsKept.signalBounded {program : Program} {s : State} (held : BeginsK
     BeginsKept program T log unit (s.signal signal) := by
   have bounded := bound
   rw [Laws.State.signal_eq] at bounded ⊢
-  refine held.carry fun apart => ⟨fun o inside _ => .inl inside, fun element named => ?_, bounded apart,
+  exact held.carry fun apart => ⟨fun o inside _ => .inl inside,
+    fun element named => (Laws.Step.occurPending_append named).imp_right (unlooped apart element), bounded apart,
     fun _ _ _ _ => Nat.le_refl _, rfl, rfl, rfl⟩
-  have queued : element ∈ Laws.Step.occursOf (Laws.State.allSignals { s with batchSignals := s.batchSignals ++ [signal] }) →
-      OccurPending s element ∨
-      ∀ loop, ¬ LoopOf program element loop := fun inside => by
-    rw [Laws.State.allSignals_append, Laws.Step.occursOf_append] at inside
-    rcases List.mem_append.mp inside with old | new
-    · exact .inl ((Laws.Step.mem_occursOf.mp old).elim .inl (.inr ∘ .inl))
-    · exact .inr (unlooped apart element new)
-  rcases named with occur | compensate | resumed
-  · exact queued (Laws.Step.mem_occursOf.mpr (.inl occur))
-  · exact queued (Laws.Step.mem_occursOf.mpr (.inr compensate))
-  · exact .inl (.inr (.inr resumed))
 
 /-- Queuing a signal that is no instance begin and whose reservations name no looping element keeps `BeginsKept`. -/
 theorem BeginsKept.signal {program : Program} {s : State} (held : BeginsKept program T log unit s) (signal : Signal)
@@ -320,7 +310,7 @@ theorem BeginsKept.enterScope {program : Program} {s : State} (held : BeginsKept
 theorem BeginsKept.enterCalled {program : Program} {s : State} (held : BeginsKept program T log unit s) (called : Program)
     (call : Occurrence) (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) : BeginsKept program T log unit (s.enterCalled called call variables definition businessKey).1 := by
   rw [Laws.State.enterCalled_eq _ _ _ _ _]
-  exact held.frame (fun _ inside => inside) (fun element named => pending_kept (.of_eq rfl rfl rfl rfl) rfl named) rfl rfl rfl
+  exact held.frame (fun _ inside => inside) (fun element named => Laws.Step.occurPending_kept (.of_eq rfl rfl rfl rfl) (.same rfl) named) rfl rfl rfl
 
 /-- A reservation, under a program whose identifiers are unique, of an element that does not loop or of a held element's
 staged instance (R-01) keeps `BeginsKept`. -/
@@ -337,7 +327,7 @@ theorem BeginsKept.reserve {program : Program} {s : State} {element : ElementId}
       · rw [new, reserves.kind, reserves.role]
         refine .inr fun roled => (fits apart roled).imp_left fun ⟨⟨body, into⟩, async⟩ => ⟨?_, async⟩
         exact ⟨reserves.unbegun, body, reserves.continued.trans into⟩,
-    fun element named => .inl (pending_kept reserves.queues (congrArg (·.compensation.runs) reserves.slots) named),
+    fun element named => .inl (Laws.Step.occurPending_kept reserves.queues (.same reserves.slots) named),
     fun _ _ _ _ => released_fewer (by rw [reserves.draft])
       (Nat.le_of_eq (by unfold queuedInstances; rw [reserves.signals, reserves.tokens])),
     fun _ _ _ _ => Nat.le_of_eq (by rw [reserves.tokens]),
@@ -349,7 +339,7 @@ theorem BeginsKept.leaveScope (le : Issue → Issue → Bool) {program other : P
     BeginsKept program T log unit (s.leaveScope le scope) :=
   have left := Laws.State.leaveScope_left (le := le) formed present
   held.fewer (fun o inside => ((left.occurrences o).mp inside).1)
-    (fun _ named => pending_of_sublist left.queues.signal_mem left.slots.runs named)
+    (fun _ named => Laws.Step.occurPending_kept left.queues left.slots named)
     left.transitions left.issuing left.started (by rw [left.signals]; exact .refl _) (.of_sublist left.tokensSublist)
 
 /-- Clearing a scope occurrence that stands keeps `BeginsKept`: it only takes away. -/
@@ -358,7 +348,7 @@ theorem BeginsKept.clearInside (le : Issue → Issue → Bool) {program other : 
     BeginsKept program T log unit (s.clearInside le scope keep) :=
   have cleared := Laws.State.clearInside_cleared (le := le) formed present keep
   held.fewer (fun o inside => ((cleared.occurrences o).mp inside).1)
-    (fun _ named => pending_of_sublist cleared.queues.signal_mem cleared.slots.runs named)
+    (fun _ named => Laws.Step.occurPending_kept cleared.queues cleared.slots named)
     cleared.transitions cleared.issuing cleared.started (by rw [cleared.signals]; exact .refl _)
     (.of_sublist cleared.tokensSublist)
 
@@ -372,14 +362,14 @@ theorem BeginsKept.setVariable {program : Program} {s : State} (target : ScopeOc
     (value : Value) (held : BeginsKept program T log unit s) : BeginsKept program T log unit (s.setVariable target name value) :=
   have same := Laws.State.setVariable_same s target name value
   held.fewer (fun _ inside => same.occurrences ▸ inside)
-    (fun _ named => pending_kept same.queues (congrArg (·.compensation.runs) same.slots) named) same.transitions
+    (fun _ named => Laws.Step.occurPending_kept same.queues (.same same.slots) named) same.transitions
     same.issuing (congrArg (·.started) same.draft) (by rw [same.signals]; exact .refl _) (by rw [same.tokens]; exact .refl _)
 
 theorem BeginsKept.removeVariable {program : Program} {s : State} (target : ScopeOccurrenceId) (name : String)
     (held : BeginsKept program T log unit s) : BeginsKept program T log unit (s.removeVariable target name) :=
   have same := Laws.State.removeVariable_same s target name
   held.fewer (fun _ inside => same.occurrences ▸ inside)
-    (fun _ named => pending_kept same.queues (congrArg (·.compensation.runs) same.slots) named) same.transitions
+    (fun _ named => Laws.Step.occurPending_kept same.queues (.same same.slots) named) same.transitions
     same.issuing (congrArg (·.started) same.draft) (by rw [same.signals]; exact .refl _) (by rw [same.tokens]; exact .refl _)
 
 /-- Storing compensation runs that resume only by reservations pending in `s` or in a state that kept the relation
@@ -528,8 +518,8 @@ theorem BeginsKept.queueBatch {program : Program} {s : State} (key : UnitKey)
   have signals := Laws.State.allSignals_queueBatch s key grouped
   have same := Laws.State.queueBatch_grouped_eq s key grouped
   exact held.fewer (t := s.queueBatch key grouped) (fun _ inside => by rw [same] at inside; exact inside)
-    (fun _ named => pending_of_sublist (fun _ inside => signals.subset inside)
-      (fun _ member => by rw [same] at member; exact member) named)
+    (fun _ named => Laws.Step.occurPending_within (fun _ inside => .inl (signals.subset inside))
+      (.same (by rw [same])) named)
     (by rw [same]) (by rw [same]) (by rw [same]) (Laws.State.allSignals_queueBatch s key grouped)
     (Laws.State.allQueuedTokens_queueBatch s key grouped)
 
@@ -537,19 +527,19 @@ theorem BeginsKept.queueBatch {program : Program} {s : State} (key : UnitKey)
 theorem BeginsKept.dequeue {program : Program} {s : State} {signals : List Signal} (fewer : signals.Sublist s.batchSignals)
     (held : BeginsKept program T log unit s) : BeginsKept program T log unit { s with batchSignals := signals } :=
   held.fewer (t := { s with batchSignals := signals }) (fun _ inside => inside) (fun _ named =>
-    pending_of_sublist (s := s) (t := { s with batchSignals := signals }) (fun _ inside =>
+    Laws.Step.occurPending_within (s := s) (t := { s with batchSignals := signals }) (fun _ inside => .inl <|
       (List.mem_append.mp inside).elim (List.mem_append_left _) fun batch => List.mem_append_right _ (fewer.subset batch))
-    (fun _ member => member) named) rfl rfl rfl (Laws.State.Fewer.append (.refl _) (.of_sublist fewer)) (.refl _)
+    (.same rfl) named) rfl rfl rfl (Laws.State.Fewer.append (.refl _) (.of_sublist fewer)) (.refl _)
 
 /-- Taking the closure's next signal off the queue keeps `BeginsKept`. -/
 theorem BeginsKept.unqueue {program : Program} {s : State} (key : UnitKey) (held : BeginsKept program T log unit s) :
     BeginsKept program T log unit { s with queuedSignals := s.queuedSignals.erase key } :=
   held.fewer (t := { s with queuedSignals := s.queuedSignals.erase key }) (fun _ inside => inside) (fun _ named =>
-    pending_of_sublist (s := s) (t := { s with queuedSignals := s.queuedSignals.erase key }) (fun _ inside => by
+    Laws.Step.occurPending_within (s := s) (t := { s with queuedSignals := s.queuedSignals.erase key }) (fun _ inside => .inl <| by
       rcases List.mem_append.mp inside with keyed | batch
       · obtain ⟨key, found⟩ := Laws.State.mem_values.mp keyed
         exact List.mem_append_left _ (Laws.State.mem_values.mpr ⟨key, (Laws.State.getElem?_of_erase found).1⟩)
-      · exact List.mem_append_right _ batch) (fun _ member => member) named) rfl rfl rfl
+      · exact List.mem_append_right _ batch) (.same rfl) named) rfl rfl rfl
     (Laws.State.Fewer.append Laws.State.values_erase_fewer (.refl _)) (.refl _)
 
 /-- Taking the closure's next token off the queue keeps `BeginsKept`. -/
@@ -711,7 +701,7 @@ theorem BeginsKept.begin {program other : Program} {s : State} {request : BeginR
     unfold queuedInstances
     rw [begins.signals, begins.tokens]
   refine ⟨⟨fun o inside unbegun => ?_, fun element named => kept.occurs element
-    (pending_kept begins.queues (congrArg (·.compensation.runs) begins.slots) named),
+    (Laws.Step.occurPending_kept begins.queues (.same begins.slots) named),
     begins.transitions.trans kept.transitions, fun element loop looped sync fact inside looping => ?_,
     fun element loop looped async => ?_, fun element loop looped async => ?_,
     fun element loop looped => ?_, fun element loop looped => ?_⟩, begins.issuing.trans issuing, frame⟩
@@ -781,7 +771,7 @@ theorem BeginsKept.startReserved {program : Program} {s : State} {occurrence : O
       exact absurd (elementNamed ▸ looped)
         ((kept.unbegun occurrence member begun roled).resolve_left (fun staged => unstaged staged.1) loop)
     refine ⟨⟨fun o inside unbegun => ?_, fun element named => kept.occurs element
-      (pending_kept starts.queues (congrArg (·.compensation.runs) starts.slots) named),
+      (Laws.Step.occurPending_kept starts.queues (.same starts.slots) named),
       starts.transitions.trans kept.transitions, fun element loop looped sync fact inside looping => ?_,
       fun element loop looped async => ?_, fun element loop looped async => ?_,
       fun element loop looped => ?_, fun element loop looped => ?_⟩, starts.issuing.trans issuing, frame⟩

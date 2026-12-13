@@ -176,13 +176,15 @@ theorem NumberedBy.beginInstances {below : Issue → Issue → Prop} {inv : Stat
   have aKeyed : (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).queuedSignals = state.queuedSignals ∧
       (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).queuedTokens = state.queuedTokens := by
     rw [aSame]; exact begun.keyed
-  have aComp : (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).slots.compensation.runs =
-      state.slots.compensation.runs := by
-    rw [aSame]; exact congrArg (·.compensation.runs) begun.slots
+  have aPending : ∀ element, OccurPending (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)) element →
+      OccurPending queued element := fun element => (Laws.MultiInstance.setRun_occurPending queued _ element).mp
+  have aQueued : Laws.State.allSignals queued =
+      Laws.State.allSignals (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)) := by
+    rw [aSame]; rfl
   clear aSame
-  revert reruns aSignals aTokens aKeyed aComp
+  revert reruns aSignals aTokens aKeyed aPending aQueued
   generalize Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running) = after
-  intro reruns aSignals aTokens aKeyed aComp
+  intro reruns aSignals aTokens aKeyed aPending aQueued
   generalize (Laws.MultiInstance.begunRun base instances count running) = next at reruns opens
   have fields : next.occurrence = base.occurrence ∧ next.element = base.element ∧ next.instances = instances :=
     ⟨reruns.occurrence, reruns.element, reruns.instances⟩
@@ -359,20 +361,9 @@ theorem NumberedBy.beginInstances {below : Issue → Issue → Prop} {inv : Stat
         rw [unreserved] at named
         cases named
   · exact fun o inside unbegun => qs.reservations o (aOccs ▸ inside) unbegun
-  · exact fun element pending => qs.occurs element (by
-      rcases pending with occur | compensate | resumed
-      · obtain ⟨scope, rest⟩ := occur
-        obtain ⟨leave, writes, rule, member⟩ := rest
-        rcases signalsIn _ member with old | ⟨_, _, same⟩
-        · exact .inl ⟨scope, leave, writes, rule, old⟩
-        · exact absurd same Laws.Step.occur_ne_begin
-      · obtain ⟨scope, activity, trigger, rest⟩ := compensate
-        obtain ⟨leave, at_, resumed, member⟩ := rest
-        rcases signalsIn _ member with old | ⟨_, _, same⟩
-        · exact .inr (.inl ⟨scope, activity, trigger, leave, at_, resumed, old⟩)
-        · exact absurd same Laws.Step.compensate_ne_begin
-      · obtain ⟨run, member, rest⟩ := resumed
-        exact .inr (.inr ⟨run, aComp ▸ member, rest⟩))
+  · exact fun element pending => qs.occurs element (Laws.Step.occurPending_within (fun signal member =>
+      (signalsIn signal (aQueued ▸ member)).imp_right fun ⟨request, _, same⟩ => same ▸ Laws.Step.occursOf_begin request)
+      (.same begun.slots) (aPending element pending))
   · intro r member
     have batchS : ∀ {request}, Signal.begin request ∈ state.batchSignals → Laws.State.Queued state request :=
       fun member => .inl (List.mem_append_right _ member)
@@ -517,20 +508,14 @@ theorem NumberedBy.signalOther {below : Issue → Issue → Prop} {program : Pro
   rw [Laws.State.signal_eq]
   have none : Laws.Step.beginsOf [signal] = [] := List.eq_nil_iff_forall_not_mem.mpr fun request inside =>
     apart.1 request (List.mem_singleton.mp (Laws.Step.mem_beginsOf.mp inside))
-  refine held.unmoved rfl rfl rfl (by rw [Laws.Step.beginsOf_append, none, List.append_nil]) rfl rfl rfl
-    fun element pending => .inl ?_
-  rcases pending with occur | compensate | resumed
-  · obtain ⟨scope, rest⟩ := occur
-    obtain ⟨leave, writes, rule, member⟩ := rest
-    refine .inl ⟨scope, leave, writes, rule,
-      (List.mem_append.mp (Laws.State.allSignals_append s _ ▸ member)).resolve_right fun new => ?_⟩
-    exact apart.2.1 element scope leave writes rule (List.mem_singleton.mp new)
-  · obtain ⟨scope, activity, trigger, rest⟩ := compensate
-    obtain ⟨leave, at_, resumed, member⟩ := rest
-    refine .inr (.inl ⟨scope, activity, trigger, leave, at_, resumed,
-      (List.mem_append.mp (Laws.State.allSignals_append s _ ▸ member)).resolve_right fun new => ?_⟩)
-    exact apart.2.2 scope activity trigger leave _ (List.mem_singleton.mp new)
-  · exact .inr (.inr resumed)
+  have reserves : Laws.Step.occursOf [signal] = [] := List.eq_nil_iff_forall_not_mem.mpr fun element inside =>
+    (Laws.Step.mem_occursOf.mp inside).elim
+      (fun ⟨scope, leave, writes, rest⟩ => rest.elim fun rule member =>
+        apart.2.1 element scope leave writes rule (List.mem_singleton.mp member))
+      fun ⟨scope, activity, trigger, rest⟩ => rest.elim fun leave rest => rest.elim fun _ rest => rest.elim fun _ member =>
+        apart.2.2 scope activity trigger leave _ (List.mem_singleton.mp member)
+  exact held.unmoved rfl rfl rfl (by rw [Laws.Step.beginsOf_append, none, List.append_nil]) rfl rfl rfl
+    fun element pending => .inl ((Laws.Step.occurPending_append pending).resolve_right (by simp [reserves]))
 
 /-- Holding an occurrence keeps `Numbered`. -/
 theorem NumberedBy.hold {below : Issue → Issue → Prop} {program : Program} {s : State} (kept : Occurrence) (held : NumberedBy below program s) :
@@ -821,13 +806,14 @@ theorem NumberedBy.stageInstances {below : Issue → Issue → Prop} {ctx : Ctx}
   have aSignals : Laws.State.allSignals (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)) =
       Laws.State.allSignals state := by
     rw [aSame]; unfold Laws.State.allSignals; dsimp only; rw [frame.2.2.2.2.2, signals, frame.2.2.2.1, keyedSignals]
-  have aComp : (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).slots.compensation.runs =
-      state.slots.compensation.runs := by
-    rw [aSame]; exact congrArg (·.compensation.runs) shaped.slots
+  have aPending : ∀ element, OccurPending (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)) element →
+      OccurPending state element := fun element pending =>
+    Laws.Step.occurPending_within (fun _ member => .inl (by rw [← aSignals, aSame]; exact member)) (.same shaped.slots)
+      ((Laws.MultiInstance.setRun_occurPending queued _ element).mp pending)
   clear aSame
-  revert reruns aFewer aSignals aComp
+  revert reruns aFewer aSignals aPending
   generalize Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running) = after
-  intro reruns aFewer aSignals aComp
+  intro reruns aFewer aSignals aPending
   generalize (Laws.MultiInstance.begunRun base instances count running) = next at reruns opens
   have fields : next.occurrence = base.occurrence ∧ next.element = base.element ∧ next.instances = instances :=
     ⟨reruns.occurrence, reruns.element, reruns.instances⟩
@@ -988,12 +974,7 @@ theorem NumberedBy.stageInstances {below : Issue → Issue → Prop} {ctx : Ctx}
       · exact absurd (named.trans (congrArg _ xid.symm)) (unnamed request old o request' member' made)
   · exact fun o inside unbegun => (origin o inside).elim (fun old => qs.reservations o old unbegun)
       fun ⟨_, _, made⟩ => .inr ⟨_, made.continued⟩
-  · exact fun element pending => qs.occurs element (by
-      rcases pending with occur | compensate | resumed
-      · exact .inl (aSignals ▸ occur)
-      · exact .inr (.inl (aSignals ▸ compensate))
-      · obtain ⟨run, member, rest⟩ := resumed
-        exact .inr (.inr ⟨run, aComp ▸ member, rest⟩))
+  · exact fun element pending => qs.occurs element (aPending element pending)
   · intro r member
     rcases aRuns r member with mine | same
     · exact ordered_fewer (qs.ordered r mine.1) aFewer fun _ _ for_ => for_

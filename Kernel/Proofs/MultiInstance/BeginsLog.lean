@@ -251,14 +251,11 @@ theorem beginsKept_initial (program : Program) (instanceId : String) (variables 
     (businessKey : Option String) :
     BeginsKept program ∅ {} (State.initial instanceId variables businessKey).issuing
       (State.initial instanceId variables businessKey) := by
-  obtain ⟨occurrences, signals, _, runs⟩ := Laws.State.initial_empty instanceId variables businessKey
+  obtain ⟨occurrences, _, _, _⟩ := Laws.State.initial_empty instanceId variables businessKey
   have empty : BeginsKept program ∅ {} (State.initial instanceId variables businessKey).issuing
       (State.initial instanceId variables businessKey) := fun _ =>
-    ⟨⟨fun o inside => by simp [occurrences] at inside, fun element named => by
-      rcases named with occur | compensate | resumed
-      · simp [Laws.State.allSignals, Laws.State.initial_eq] at occur
-      · simp [Laws.State.allSignals, Laws.State.initial_eq] at compensate
-      · simp [runs] at resumed,
+    ⟨⟨fun o inside => by simp [occurrences] at inside, fun element named =>
+      absurd named (Laws.Step.occurPending_initial instanceId variables businessKey element),
       by simp [Laws.State.initial_eq], fun _ _ _ _ _ inside => by simp [blockFacts, Laws.State.initial_eq] at inside,
       fun _ _ _ _ => by
         unfold startedOf queuedInstances

@@ -267,6 +267,43 @@ theorem occurPending_of {s t : State}
   · exact (mem_occursOf.mp (occurs _ (mem_occursOf.mpr (.inr resumed)))).elim .inl (.inr ∘ .inl)
   · exact .inr (.inr ⟨run, runs run member, rest⟩)
 
+/-- A reservation pending in `t` is pending in `s` when each of `t`'s queued signals is `s`'s or reserves nothing, and
+`t`'s feature slots are within `s`'s (`Laws.State.SlotsWithin`). A feature transports `OccurPending` across its own
+writes through this frame, never through the slots `OccurPending` reads. -/
+theorem occurPending_within {s t : State}
+    (signals : ∀ signal ∈ Laws.State.allSignals t, signal ∈ Laws.State.allSignals s ∨ occursOf [signal] = [])
+    (slots : Laws.State.SlotsWithin s t) {element : ElementId} (pending : OccurPending t element) : OccurPending s element :=
+  occurPending_of (fun element inside => by
+      unfold occursOf at inside ⊢
+      obtain ⟨signal, member, made⟩ := List.mem_filterMap.mp inside
+      refine (signals signal member).elim (fun old => List.mem_filterMap.mpr ⟨signal, old, made⟩) fun quiet => ?_
+      have reserved : element ∈ occursOf [signal] := List.mem_filterMap.mpr ⟨signal, List.mem_singleton_self _, made⟩
+      rw [quiet] at reserved
+      cases reserved)
+    slots.runs pending
+
+/-- A reservation pending in a state that keeps at most `s`'s queued work and feature slots within `s`'s was pending in
+`s`. -/
+theorem occurPending_kept {s t : State} (queues : Laws.State.QueuesKept s t) (slots : Laws.State.SlotsWithin s t)
+    {element : ElementId} (pending : OccurPending t element) : OccurPending s element :=
+  occurPending_within (fun _ member => .inl (queues.signal_mem _ member)) slots pending
+
+/-- A queued begin reserves no element. -/
+theorem occursOf_begin (request : BeginRequest) : occursOf [Signal.begin request] = [] := rfl
+
+/-- A reservation pending once `more` is queued behind `s`'s batch was pending in `s` or is one `more` makes. -/
+theorem occurPending_append {s : State} {more : List Signal} {element : ElementId}
+    (pending : OccurPending { s with batchSignals := s.batchSignals ++ more } element) :
+    OccurPending s element ∨ element ∈ occursOf more := by
+  have split : element ∈ occursOf (Laws.State.allSignals { s with batchSignals := s.batchSignals ++ more }) →
+      OccurPending s element ∨ element ∈ occursOf more := fun inside => by
+    rw [Laws.State.allSignals_append, occursOf_append] at inside
+    exact (List.mem_append.mp inside).imp_left fun old => (mem_occursOf.mp old).elim .inl (.inr ∘ .inl)
+  rcases pending with queued | resumed | held
+  · exact split (mem_occursOf.mpr (.inl queued))
+  · exact split (mem_occursOf.mpr (.inr resumed))
+  · exact .inl (.inr (.inr held))
+
 /-- A queued signal that places work: a `Signal.occur`, which reserves its element in its scope occurrence, a raise, whose catch reads its origin there, and
 a completion by named flows, whose tokens it queues there. An invariant over where queued work lies reads them. -/
 def placing : Signal → Bool

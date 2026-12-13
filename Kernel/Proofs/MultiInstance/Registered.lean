@@ -346,18 +346,8 @@ theorem NumberedBy.signalPending {below : Issue → Issue → Prop} {program : P
     (unlooped : ∀ element ∈ Laws.Step.occursOf [signal], ∀ loop, ¬ LoopOf program element loop)
     (held : NumberedBy below program s) : NumberedBy below program (s.signal signal) := by
   rw [Laws.State.signal_eq]
-  have split : ∀ element, element ∈ Laws.Step.occursOf (Laws.State.allSignals { s with batchSignals := s.batchSignals ++ [signal] }) →
-      OccurPending s element ∨ ∀ loop, ¬ LoopOf program element loop := fun element inside => by
-    rw [Laws.State.allSignals_append, Laws.Step.occursOf_append] at inside
-    rcases List.mem_append.mp inside with old | new
-    · exact .inl ((Laws.Step.mem_occursOf.mp old).elim .inl (.inr ∘ .inl))
-    · exact .inr (unlooped element new)
-  refine held.unmoved rfl rfl rfl (by rw [Laws.Step.beginsOf_append, quiet, List.append_nil]) rfl rfl rfl
-    fun element pending => ?_
-  rcases pending with queued | resumed | ⟨run, member, rest⟩
-  · exact split element (Laws.Step.mem_occursOf.mpr (.inl queued))
-  · exact split element (Laws.Step.mem_occursOf.mpr (.inr resumed))
-  · exact .inl (.inr (.inr ⟨run, member, rest⟩))
+  exact held.unmoved rfl rfl rfl (by rw [Laws.Step.beginsOf_append, quiet, List.append_nil]) rfl rfl rfl
+    fun element pending => (Laws.Step.occurPending_append pending).imp_right (unlooped element)
 
 /-- A reservation a queued `Signal.occur` or compensation resume names, a boundary or one pending in a state that kept
 the numbering, is of no looping element. -/
@@ -527,8 +517,8 @@ theorem numbering_unmoved {below : Issue → Issue → Prop} {program : Program}
     (queuedTokens : t.queuedTokens = s.queuedTokens) : Numbering below program t :=
   ⟨kept.1.carry (.equal scopes occurrences (congrArg (·.multiInstances) slots)), fun apart => (kept.2 apart).unmoved scopes occurrences
     (congrArg (·.multiInstances) slots) (congrArg _ signals) (congrArg _ tokens) queuedSignals queuedTokens
-    fun _ pending => .inl (pending_kept (.of_eq signals tokens queuedSignals queuedTokens)
-      (congrArg (·.compensation.runs) slots) pending)⟩
+    fun _ pending => .inl (Laws.Step.occurPending_kept (.of_eq signals tokens queuedSignals queuedTokens)
+      (.same slots) pending)⟩
 
 /-- The state operations the hooks apply keep the numbering and the continuations. -/
 theorem framedNumbered_frameAlongside {below : Issue → Issue → Prop} (program : Program) : StoresAlongside program (FramedNumbered below program) :=

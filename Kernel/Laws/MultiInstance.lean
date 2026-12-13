@@ -43,6 +43,12 @@ theorem setRun_eq (state : State) (next : MultiInstanceRun) :
   unfold Feature.MultiInstance.setRun
   rfl
 
+/-- Setting a body's slot record leaves every reservation still to be made (`Laws.Step.OccurPending`) as it was. -/
+theorem setRun_occurPending (state : State) (next : MultiInstanceRun) (element : ElementId) :
+    Laws.Step.OccurPending (Feature.MultiInstance.setRun state next) element ↔ Laws.Step.OccurPending state element := by
+  unfold Feature.MultiInstance.setRun
+  rfl
+
 /-- The records after setting `next`: `next`'s under its body occurrence's key, in place of the one there. -/
 theorem setRun_runs (state : State) (next : MultiInstanceRun) :
     (Feature.MultiInstance.setRun state next).slots.multiInstanceMap =
