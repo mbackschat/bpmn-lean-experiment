@@ -762,11 +762,11 @@ theorem registeredOps_wellFormed : RegisteredOps Laws.State.WellFormed where
   runs _ := runsOps
 
 /-- The registered hooks and `Step`'s phases keep the issuer resets of every micro-step beside `WellFormed` (DC12). -/
-theorem registered_framing : Laws.Step.Framing Registry.hooks Laws.State.WellFormed :=
+theorem registered_framing : Laws.Step.Framing Registry.hooks Proofs.Step.registeredWrites Laws.State.WellFormed :=
   Cancellation.framing_registered registeredOps_wellFormed phases.toClosurePhases pipelinePhases
 
 /-- The registered hooks and `Step`'s phases keep what the commit compacts under relative to every closure's start. -/
-theorem registered_keysAux : Laws.Step.StartKeeps Registry.hooks Proofs.State.KeysAux :=
+theorem registered_keysAux : Laws.Step.StartKeeps Registry.hooks Proofs.Step.registeredWrites Proofs.State.KeysAux :=
   Cancellation.keysAux_registered registeredOps_wellFormed phases.toClosurePhases pipelinePhases
 
 /-- A committed input keeps the registered hooks' state well-formed. -/
@@ -804,7 +804,7 @@ theorem reaches_wellFormed {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.
 
 /-- The parked arrivals' pair holds at every state the closure relation reaches under the registered hooks, from their
 obligations (`Laws.Step.ParkedHooks`). -/
-theorem reaches_parked (parks : Laws.Step.ParkedHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+theorem reaches_parked (parks : Laws.Step.ParkedHooks Registry.hooks Proofs.Step.registeredWrites) {ctx : Ctx} {d d' : Option UnitKey}
     {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
     (holds : Laws.Step.ParkedInv ctx.program state) (between : Laws.Step.Between state) :
     Laws.Step.ParkedInv ctx.program after ∧ Laws.Step.Between after :=
@@ -814,7 +814,7 @@ theorem reaches_parked (parks : Laws.Step.ParkedHooks Registry.hooks) {ctx : Ctx
 
 /-- The running bodies' pair holds at every state the closure relation reaches under the registered hooks, from the
 pair's hook contract. -/
-theorem reaches_bodied (contract : Laws.Step.HookContract Registry.hooks Laws.Step.BodiedInv) {ctx : Ctx}
+theorem reaches_bodied (contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Laws.Step.BodiedInv) {ctx : Ctx}
     {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
     (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
     (holds : Laws.Step.BodiedInv ctx.program state) (between : Laws.Step.Between state) :
@@ -827,7 +827,7 @@ theorem reaches_bodied (contract : Laws.Step.HookContract Registry.hooks Laws.St
 /-- The held entries' pair holds at every state the closure relation reaches under the registered hooks, from their
 obligations (`Laws.Step.HeldHooks`), so every begin any schedule runs hands its arrival an occurrence no held entry names
 (`Laws.Step.begin_unheld`). -/
-theorem reaches_held (obligations : Laws.Step.HeldHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+theorem reaches_held (obligations : Laws.Step.HeldHooks Registry.hooks Proofs.Step.registeredWrites) {ctx : Ctx} {d d' : Option UnitKey}
     {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
     (holds : Laws.Step.HeldInv ctx.program state) (between : Laws.Step.Between state) :
     Laws.Step.HeldInv ctx.program after ∧ Laws.Step.Between after :=
@@ -839,7 +839,7 @@ theorem reaches_held (obligations : Laws.Step.HeldHooks Registry.hooks) {ctx : C
 /-- The scope tree and the work in it follow the IL nesting at every state the closure relation reaches under the
 registered hooks, from the pair's hook contract (`Laws.Step.NestedInv`, DC17), which the removal bridge reads
 (`Concurrency.Removal.removes_of_run`). -/
-theorem reaches_nested (contract : Laws.Step.HookContract Registry.hooks Laws.Step.NestedInv) {ctx : Ctx}
+theorem reaches_nested (contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Laws.Step.NestedInv) {ctx : Ctx}
     {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
     (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
     (holds : Laws.Step.NestedInv ctx.program state) (between : Laws.Step.Between state) :
@@ -852,7 +852,7 @@ theorem reaches_nested (contract : Laws.Step.HookContract Registry.hooks Laws.St
 /-- **The scope tree follows the IL nesting at the start of every input** under the registered hooks, from the pair's
 hook contract: a committed `Step.step`, a start or one on a committed instance where the pair held, leaves it holding,
 the commit's renaming included (`Laws.Step.phases_nested`), so every closure `reaches_nested` reads starts from it. -/
-theorem step_nested (contract : Laws.Step.HookContract Registry.hooks Laws.Step.NestedInv) {program : Program}
+theorem step_nested (contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Laws.Step.NestedInv) {program : Program}
     {before : Option State} {input : Input} {after : State}
     (held : ∀ state, before = some state → Laws.Step.NestedInv program state ∧ Laws.State.Committed state ∧
       Laws.Step.Rested Registry.hooks program state)
@@ -905,7 +905,7 @@ theorem fire_offer_failed {hooks : Hooks} {ctx : Ctx} {draining : Option UnitKey
 /-- **Under the registered hooks, an offer fails only as the gateway's hook or the offer's micro-step does at every
 state the closure relation reaches** from DC23's pair, given the hooks' obligations (`Laws.Step.ParkedHooks`): the
 pair holds there (`reaches_parked`). -/
-theorem reaches_offer_failed (parks : Laws.Step.ParkedHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+theorem reaches_offer_failed (parks : Laws.Step.ParkedHooks Registry.hooks Proofs.Step.registeredWrites) {ctx : Ctx} {d d' : Option UnitKey}
     {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
     (holds : Laws.Step.ParkedInv ctx.program state) (between : Laws.Step.Between state) {index : Nat} {failure : Failure}
     (fired : Concurrency.fire Registry.hooks ctx d' (.offer index) after = some (.error failure)) :
@@ -1092,7 +1092,7 @@ theorem registered_callInstallsSnapshot : Former.CallInstallsSnapshot Registry.h
 
 /-- The registered hooks keep `WellFormed` and the lane invariant of called instances (`Former.Formed`): the feature
 records follow from `WellFormed`'s and the lane's frames. -/
-theorem formed_contract : Laws.Step.HookContract Registry.hooks Former.Formed :=
+theorem formed_contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Former.Formed :=
   registered_contract_of
     (Proofs.Cancellation.featureOps_frame registeredOps_wellFormed.toFeatureOps
       (fun program => (Former.callsFormed_alongside program).toFrameAlongside) Former.callsFormed_occursAlongside)
@@ -1132,7 +1132,7 @@ theorem registered_callsFormedInPopulation : Former.CallsFormedInPopulation Regi
 
 /-- The registered hooks keep `WellFormed` and the placement lane under its premise (`Former.PlacedForm`): the feature
 records follow from `WellFormed`'s and the lane's frames. -/
-theorem placed_contract : Laws.Step.HookContract Registry.hooks Former.PlacedForm :=
+theorem placed_contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Former.PlacedForm :=
   registered_contract_of
     (Proofs.Cancellation.featureOps_frame registeredOps_wellFormed.toFeatureOps
       (fun program => (Former.placedAlongside program).toFrameAlongside) Former.placedOccursAlongside)

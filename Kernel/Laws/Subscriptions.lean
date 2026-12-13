@@ -4,6 +4,8 @@ public import Kernel.Hooks
 public import Kernel.Laws.Hooks
 import Kernel.Laws.State.Counters
 import Kernel.Laws.State.Attached
+public import Kernel.Laws.State.Parts
+import Kernel.Laws.State.Writes
 public import Kernel.Laws.State.Subtree
 public import Kernel.Laws.Except
 import Kernel.Laws.Step.Elements
@@ -221,6 +223,15 @@ theorem leave_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) 
   unfold Feature.Subscriptions.leave at ran
   cases ran
   exact ⟨ops.disarm _ _ holds, rfl⟩
+
+/-- What `Hooks.leave` writes (KD2′): the leaving occurrence's disarming. -/
+def leaveWrites : List Laws.State.Part := Laws.State.Writes.disarm
+
+theorem leave_keptOutside {ctx : Ctx} {occurrence : Occurrence} {state after : State}
+    (ran : Feature.Subscriptions.leave ctx occurrence state = .ok after) : Laws.State.KeptOutside leaveWrites state after := by
+  unfold Feature.Subscriptions.leave at ran
+  cases ran
+  exact Laws.State.disarm_keptOutside state occurrence.id
 
 /-- An item `Conditions.fireAll` fires stands open under its key as a Conditional (`SubscriptionsOps.fire`). -/
 def Fireable (state : State) (item : OpenItem) : Prop :=

@@ -92,48 +92,105 @@ def ResumesPending (rel : State → Prop) (s : State) (compensation : Compensati
   ∀ run ∈ compensation.runs, ∀ element at_ leave, run.resume = some (.occur element at_ leave) →
     OccurPending s element ∨ PendingIn rel element
 
-/-- `t` agrees with `s` on everything a property carried beside `WellFormed` may read: the scope occurrences and their
-counters, the occurrences, the issue and activation counters, the journal, the draft's start and end facts (not its
-Ready list, which `State.hold` writes), the instance identity, the Multi-Instance runs,
-the compensation slot, the instance entries, the queued begins in queue order (`Laws.Step.beginsOf`,
-`Laws.Step.deferredOf`), the queued triggers (`Laws.Step.triggersOf`) and the queued compensations' resumes
-(`Laws.Step.resumesOf`), and `t` has no reservation pending (`Laws.Step.OccurPending`), flow token
-(`Laws.Step.flowsOf`), join wait or queued signal that places work (`Laws.Step.placing`) that `s` lacks. -/
-structure Unmoved (s t : State) : Prop where
-  scopeMap : t.scopeMap = s.scopeMap
-  scopeOrdinals : t.scopeOrdinals = s.scopeOrdinals
-  occurrences : t.occurrences = s.occurrences
-  occurrenceOrdinals : t.occurrenceOrdinals = s.occurrenceOrdinals
-  itemOrdinals : t.itemOrdinals = s.itemOrdinals
-  table : Laws.State.TableGrows s t
-  nextOrder : t.nextOrder = s.nextOrder
-  activations : t.activations = s.activations
-  journal : t.journal = s.journal
-  transitions : t.transitions = s.transitions
-  issuing : t.issuing = s.issuing
-  started : t.draft.started = s.draft.started
-  ended : t.draft.ended = s.draft.ended
-  instanceId : t.instanceId = s.instanceId
-  multiInstances : t.slots.multiInstances = s.slots.multiInstances
-  compensation : t.slots.compensation = s.slots.compensation
-  begins : Laws.Step.beginsOf t.batchSignals = Laws.Step.beginsOf s.batchSignals
-  triggers : Laws.Step.triggersOf (Laws.State.allSignals t) = Laws.Step.triggersOf (Laws.State.allSignals s)
-  resumes : Laws.Step.resumesOf (Laws.State.allSignals t) = Laws.Step.resumesOf (Laws.State.allSignals s)
-  deferred : Laws.Step.deferredOf t.batchTokens = Laws.Step.deferredOf s.batchTokens
-  queuedSignals : t.queuedSignals = s.queuedSignals
-  queuedTokens : t.queuedTokens = s.queuedTokens
-  outboxes : t.outboxes = s.outboxes
-  pending : ∀ element, Laws.Step.OccurPending t element → Laws.Step.OccurPending s element
-  instances : t.slots.instances = s.slots.instances
-  flows : ∀ token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens t), token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens s)
-  parked : ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked
-  placings : ∀ signal ∈ Laws.State.allSignals t, Laws.Step.placing signal = true → signal ∈ Laws.State.allSignals s
-  idle : Laws.State.IdleStep s t
-  parkedStep : Laws.State.ParkedStep s t
-  reachStep : Laws.State.ReachStep s t
+/-- One clause of what a property carried beside `WellFormed` may read of a state (`Unmoved`): a frame record derives
+a property's field for a state operation when the clauses the property reads (`Transfers`) and those the operation
+writes (`KeptBut`) are apart (`Kernel.Proofs.Frame.Derived`). -/
+inductive Clause where
+  | scopeMap | scopeOrdinals | occurrences | occurrenceOrdinals | itemOrdinals | table | nextOrder | activations
+  | journal | transitions | issuing | started | ended | instanceId | multiInstances | compensation | begins | triggers
+  | resumes | deferred | queuedSignals | queuedTokens | outboxes | pending | instances | flows | parked | placings
+  | idle | parkedStep | reachStep
+  deriving DecidableEq
 
-/-- `Unmoved` stating only the fields a change moves: every other field holds by definition, so a field added to
-`Unmoved` is one edit here. -/
+/-- What `t` keeps of `s` under one clause: the draft's start and end facts (not its Ready list, which `State.hold`
+writes), the queued begins in queue order (`Laws.Step.beginsOf`, `Laws.Step.deferredOf`), the queued triggers
+(`Laws.Step.triggersOf`) and the queued compensations' resumes (`Laws.Step.resumesOf`) as equalities; no reservation
+pending (`Laws.Step.OccurPending`), flow token (`Laws.Step.flowsOf`), join wait or queued signal that places work
+(`Laws.Step.placing`) that `s` lacks; the issue table growing, and the busy index, the parked arrivals and the reach
+index changed only as their writers report. -/
+def Clause.Holds : Clause → State → State → Prop
+  | .scopeMap, s, t => t.scopeMap = s.scopeMap
+  | .scopeOrdinals, s, t => t.scopeOrdinals = s.scopeOrdinals
+  | .occurrences, s, t => t.occurrences = s.occurrences
+  | .occurrenceOrdinals, s, t => t.occurrenceOrdinals = s.occurrenceOrdinals
+  | .itemOrdinals, s, t => t.itemOrdinals = s.itemOrdinals
+  | .table, s, t => Laws.State.TableGrows s t
+  | .nextOrder, s, t => t.nextOrder = s.nextOrder
+  | .activations, s, t => t.activations = s.activations
+  | .journal, s, t => t.journal = s.journal
+  | .transitions, s, t => t.transitions = s.transitions
+  | .issuing, s, t => t.issuing = s.issuing
+  | .started, s, t => t.draft.started = s.draft.started
+  | .ended, s, t => t.draft.ended = s.draft.ended
+  | .instanceId, s, t => t.instanceId = s.instanceId
+  | .multiInstances, s, t => t.slots.multiInstances = s.slots.multiInstances
+  | .compensation, s, t => t.slots.compensation = s.slots.compensation
+  | .begins, s, t => Laws.Step.beginsOf t.batchSignals = Laws.Step.beginsOf s.batchSignals
+  | .triggers, s, t => Laws.Step.triggersOf (Laws.State.allSignals t) = Laws.Step.triggersOf (Laws.State.allSignals s)
+  | .resumes, s, t => Laws.Step.resumesOf (Laws.State.allSignals t) = Laws.Step.resumesOf (Laws.State.allSignals s)
+  | .deferred, s, t => Laws.Step.deferredOf t.batchTokens = Laws.Step.deferredOf s.batchTokens
+  | .queuedSignals, s, t => t.queuedSignals = s.queuedSignals
+  | .queuedTokens, s, t => t.queuedTokens = s.queuedTokens
+  | .outboxes, s, t => t.outboxes = s.outboxes
+  | .pending, s, t => ∀ element, Laws.Step.OccurPending t element → Laws.Step.OccurPending s element
+  | .instances, s, t => t.slots.instances = s.slots.instances
+  | .flows, s, t => ∀ token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens t),
+      token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens s)
+  | .parked, s, t => ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked
+  | .placings, s, t => ∀ signal ∈ Laws.State.allSignals t, Laws.Step.placing signal = true →
+      signal ∈ Laws.State.allSignals s
+  | .idle, s, t => Laws.State.IdleStep s t
+  | .parkedStep, s, t => Laws.State.ParkedStep s t
+  | .reachStep, s, t => Laws.State.ReachStep s t
+
+/-- `t` agrees with `s` on everything a property carried beside `WellFormed` may read: every `Clause`. -/
+def Unmoved (s t : State) : Prop := ∀ c : Clause, c.Holds s t
+
+theorem Unmoved.scopeMap {s t : State} (moved : Unmoved s t) : t.scopeMap = s.scopeMap := moved .scopeMap
+theorem Unmoved.scopeOrdinals {s t : State} (moved : Unmoved s t) : t.scopeOrdinals = s.scopeOrdinals := moved .scopeOrdinals
+theorem Unmoved.occurrences {s t : State} (moved : Unmoved s t) : t.occurrences = s.occurrences := moved .occurrences
+theorem Unmoved.occurrenceOrdinals {s t : State} (moved : Unmoved s t) : t.occurrenceOrdinals = s.occurrenceOrdinals :=
+  moved .occurrenceOrdinals
+theorem Unmoved.itemOrdinals {s t : State} (moved : Unmoved s t) : t.itemOrdinals = s.itemOrdinals := moved .itemOrdinals
+theorem Unmoved.table {s t : State} (moved : Unmoved s t) : Laws.State.TableGrows s t := moved .table
+theorem Unmoved.nextOrder {s t : State} (moved : Unmoved s t) : t.nextOrder = s.nextOrder := moved .nextOrder
+theorem Unmoved.activations {s t : State} (moved : Unmoved s t) : t.activations = s.activations := moved .activations
+theorem Unmoved.journal {s t : State} (moved : Unmoved s t) : t.journal = s.journal := moved .journal
+theorem Unmoved.transitions {s t : State} (moved : Unmoved s t) : t.transitions = s.transitions := moved .transitions
+theorem Unmoved.issuing {s t : State} (moved : Unmoved s t) : t.issuing = s.issuing := moved .issuing
+theorem Unmoved.started {s t : State} (moved : Unmoved s t) : t.draft.started = s.draft.started := moved .started
+theorem Unmoved.ended {s t : State} (moved : Unmoved s t) : t.draft.ended = s.draft.ended := moved .ended
+theorem Unmoved.instanceId {s t : State} (moved : Unmoved s t) : t.instanceId = s.instanceId := moved .instanceId
+theorem Unmoved.multiInstances {s t : State} (moved : Unmoved s t) : t.slots.multiInstances = s.slots.multiInstances :=
+  moved .multiInstances
+theorem Unmoved.compensation {s t : State} (moved : Unmoved s t) : t.slots.compensation = s.slots.compensation :=
+  moved .compensation
+theorem Unmoved.begins {s t : State} (moved : Unmoved s t) :
+    Laws.Step.beginsOf t.batchSignals = Laws.Step.beginsOf s.batchSignals := moved .begins
+theorem Unmoved.triggers {s t : State} (moved : Unmoved s t) :
+    Laws.Step.triggersOf (Laws.State.allSignals t) = Laws.Step.triggersOf (Laws.State.allSignals s) := moved .triggers
+theorem Unmoved.resumes {s t : State} (moved : Unmoved s t) :
+    Laws.Step.resumesOf (Laws.State.allSignals t) = Laws.Step.resumesOf (Laws.State.allSignals s) := moved .resumes
+theorem Unmoved.deferred {s t : State} (moved : Unmoved s t) :
+    Laws.Step.deferredOf t.batchTokens = Laws.Step.deferredOf s.batchTokens := moved .deferred
+theorem Unmoved.queuedSignals {s t : State} (moved : Unmoved s t) : t.queuedSignals = s.queuedSignals := moved .queuedSignals
+theorem Unmoved.queuedTokens {s t : State} (moved : Unmoved s t) : t.queuedTokens = s.queuedTokens := moved .queuedTokens
+theorem Unmoved.outboxes {s t : State} (moved : Unmoved s t) : t.outboxes = s.outboxes := moved .outboxes
+theorem Unmoved.pending {s t : State} (moved : Unmoved s t) :
+    ∀ element, Laws.Step.OccurPending t element → Laws.Step.OccurPending s element := moved .pending
+theorem Unmoved.instances {s t : State} (moved : Unmoved s t) : t.slots.instances = s.slots.instances := moved .instances
+theorem Unmoved.flows {s t : State} (moved : Unmoved s t) : ∀ token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens t),
+    token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens s) := moved .flows
+theorem Unmoved.parked {s t : State} (moved : Unmoved s t) : ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked :=
+  moved .parked
+theorem Unmoved.placings {s t : State} (moved : Unmoved s t) : ∀ signal ∈ Laws.State.allSignals t,
+    Laws.Step.placing signal = true → signal ∈ Laws.State.allSignals s := moved .placings
+theorem Unmoved.idle {s t : State} (moved : Unmoved s t) : Laws.State.IdleStep s t := moved .idle
+theorem Unmoved.parkedStep {s t : State} (moved : Unmoved s t) : Laws.State.ParkedStep s t := moved .parkedStep
+theorem Unmoved.reachStep {s t : State} (moved : Unmoved s t) : Laws.State.ReachStep s t := moved .reachStep
+
+/-- `Unmoved` stating only the fields a change moves: every other field holds by definition, so a clause added to
+`Clause` is one edit here. -/
 theorem Unmoved.same {s t : State} (scopeMap : t.scopeMap = s.scopeMap := by exact rfl)
     (scopeOrdinals : t.scopeOrdinals = s.scopeOrdinals := by exact rfl)
     (occurrences : t.occurrences = s.occurrences := by exact rfl)
@@ -161,10 +218,15 @@ theorem Unmoved.same {s t : State} (scopeMap : t.scopeMap = s.scopeMap := by exa
     (placings : ∀ signal ∈ Laws.State.allSignals t, Laws.Step.placing signal = true → signal ∈ Laws.State.allSignals s :=
       by exact fun _ held _ => held) (idle : Laws.State.IdleStep s t := by exact .same rfl rfl)
     (parkedStep : Laws.State.ParkedStep s t := by exact .same rfl rfl)
-    (reachStep : Laws.State.ReachStep s t := by exact .same rfl rfl rfl) : Unmoved s t :=
-  ⟨scopeMap, scopeOrdinals, occurrences, occurrenceOrdinals, itemOrdinals, table, nextOrder, activations, journal, transitions, issuing, started, ended, instanceId, multiInstances, compensation, begins,
-    triggers, resumes, deferred, queuedSignals, queuedTokens, outboxes, pending, instances, flows, parked, placings, idle, parkedStep,
-    reachStep⟩
+    (reachStep : Laws.State.ReachStep s t := by exact .same rfl rfl rfl) : Unmoved s t
+  | .scopeMap => scopeMap | .scopeOrdinals => scopeOrdinals | .occurrences => occurrences
+  | .occurrenceOrdinals => occurrenceOrdinals | .itemOrdinals => itemOrdinals | .table => table | .nextOrder => nextOrder
+  | .activations => activations | .journal => journal | .transitions => transitions | .issuing => issuing
+  | .started => started | .ended => ended | .instanceId => instanceId | .multiInstances => multiInstances
+  | .compensation => compensation | .begins => begins | .triggers => triggers | .resumes => resumes
+  | .deferred => deferred | .queuedSignals => queuedSignals | .queuedTokens => queuedTokens | .outboxes => outboxes
+  | .pending => pending | .instances => instances | .flows => flows | .parked => parked | .placings => placings
+  | .idle => idle | .parkedStep => parkedStep | .reachStep => reachStep
 
 theorem Unmoved.scopes {s t : State} (moved : Unmoved s t) : t.scopes = s.scopes := Laws.State.scopes_congr moved.scopeMap
 

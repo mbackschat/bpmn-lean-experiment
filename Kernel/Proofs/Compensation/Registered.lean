@@ -830,7 +830,7 @@ theorem readied_join_found {program : Program} {s : State} (holds : RegisteredFo
 /-- The registered hooks keep `RegisteredFormed`: the other features' records from `WellFormed`'s and the lane's frame
 instances (`formed_frameAlongside`, `formed_occursAlongside`, `formed_alongside`), the compensation hooks by what
 `compensationKeeps_formed` proves of each. -/
-theorem registeredFormed_contract : Laws.Step.HookContract Registry.hooks RegisteredFormed :=
+theorem registeredFormed_contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites RegisteredFormed :=
   Proofs.Step.registered_contract_of
     (featureOps_frame Proofs.Step.registeredOps_wellFormed.toFeatureOps
       (fun program => formed_frameAlongside (DependsIn Registry.hooks footprintReads footprintWrites program) program)
@@ -959,9 +959,9 @@ theorem registered_compensationsFormedInPopulation :
 
 /-- **A closure keeps the pair** (`Step.settle`): from the hooks' obligations and the phases of `WellFormed`, by the
 walk of `settle_carries`. -/
-theorem settle_readied {hooks : Hooks} (obligations : ReadinessHooks hooks) (phases : Laws.Step.Phases WellFormed)
+theorem settle_readied {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (obligations : ReadinessHooks hooks hookWrites) (phases : Laws.Step.Phases WellFormed)
     (pipeline : Laws.Step.PipelinePhases WellFormed) (facts : Laws.Step.StateFacts)
-    (framing : Laws.Step.Framing hooks WellFormed) {ctx : Ctx} {fuel work : Nat} {log : Step.RunLog} {state : State}
+    (framing : Laws.Step.Framing hooks hookWrites WellFormed) {ctx : Ctx} {fuel work : Nat} {log : Step.RunLog} {state : State}
     {after : State × Step.RunLog} (holds : ReadiedInv ctx.program state) (between : Laws.Step.Between state)
     (ran : Step.settle hooks ctx fuel work log state = .ok after) : ReadiedInv ctx.program after.1 ∧ Laws.Step.Between after.1 :=
   Laws.Step.settle_carries obligations.contract (phases_readied phases).toClosurePhases facts
@@ -971,7 +971,7 @@ theorem settle_readied {hooks : Hooks} (obligations : ReadinessHooks hooks) (pha
 
 /-- **The queued readiness work fits its run at every state the closure relation reaches** under the registered hooks,
 whichever enabled unit runs, from their obligations (`ReadinessHooks`). -/
-theorem reaches_readied (obligations : ReadinessHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+theorem reaches_readied (obligations : ReadinessHooks Registry.hooks Proofs.Step.registeredWrites) {ctx : Ctx} {d d' : Option UnitKey}
     {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
     (holds : ReadiedInv ctx.program state) (between : Laws.Step.Between state) :
     ReadiedInv ctx.program after ∧ Laws.Step.Between after :=
@@ -986,7 +986,7 @@ reaches from a registered state whose queued readiness work fits, the work a rea
 in the run of its key that `Compensation.ready` finds, a readied join whose record is pending or the run's end while it
 holds one running context (`queued_fits`), so none of `compensation-join-unreadied`, `compensation-join-missing` and
 `compensation-end-unheld` fires. -/
-theorem reaches_ready_fits (obligations : ReadinessHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+theorem reaches_ready_fits (obligations : ReadinessHooks Registry.hooks Proofs.Step.registeredWrites) {ctx : Ctx} {d d' : Option UnitKey}
     {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
     (formed : RegisteredFormed ctx.program state) (fits : ReadinessFits state) (between : Laws.Step.Between state)
     {unit : UnitKey} {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat}
@@ -1001,9 +1001,9 @@ theorem reaches_ready_fits (obligations : ReadinessHooks Registry.hooks) {ctx : 
 /-! ## The readiness roots (#196 L2, the readiness half) -/
 
 /-- **A closure keeps the readiness roots apart** (`Step.settle`), by the walk of `settle_carries`. -/
-theorem settle_rooted {hooks : Hooks} (obligations : RootsHooks hooks) (phases : Laws.Step.Phases WellFormed)
+theorem settle_rooted {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (obligations : RootsHooks hooks hookWrites) (phases : Laws.Step.Phases WellFormed)
     (pipeline : Laws.Step.PipelinePhases WellFormed) (facts : Laws.Step.StateFacts)
-    (framing : Laws.Step.Framing hooks WellFormed) {ctx : Ctx} {fuel work : Nat} {log : Step.RunLog} {state : State}
+    (framing : Laws.Step.Framing hooks hookWrites WellFormed) {ctx : Ctx} {fuel work : Nat} {log : Step.RunLog} {state : State}
     {after : State × Step.RunLog} (holds : RootedInv ctx.program state) (between : Laws.Step.Between state)
     (ran : Step.settle hooks ctx fuel work log state = .ok after) : RootedInv ctx.program after.1 ∧ Laws.Step.Between after.1 :=
   Laws.Step.settle_carries obligations.contract (phases_rooted phases).toClosurePhases facts
@@ -1013,7 +1013,7 @@ theorem settle_rooted {hooks : Hooks} (obligations : RootsHooks hooks) (phases :
 
 /-- **The readiness roots stay apart at every state the closure relation reaches** under the registered hooks,
 whichever enabled unit runs, from their obligations (`RootsHooks`). -/
-theorem reaches_rooted (obligations : RootsHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+theorem reaches_rooted (obligations : RootsHooks Registry.hooks Proofs.Step.registeredWrites) {ctx : Ctx} {d d' : Option UnitKey}
     {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
     (holds : RootedInv ctx.program state) (between : Laws.Step.Between state) :
     RootedInv ctx.program after ∧ Laws.Step.Between after :=
@@ -1024,9 +1024,9 @@ theorem reaches_rooted (obligations : RootsHooks Registry.hooks) {ctx : Ctx} {d 
     Proofs.Step.registered_framing (fun _ _ held => held.1) reach holds between
 
 /-- **A closure keeps each batch to one body's finish** (`Step.settle`), by the walk of `settle_carries`. -/
-theorem settle_finished {hooks : Hooks} (obligations : FinishHooks hooks) (phases : Laws.Step.Phases WellFormed)
+theorem settle_finished {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (obligations : FinishHooks hooks hookWrites) (phases : Laws.Step.Phases WellFormed)
     (pipeline : Laws.Step.PipelinePhases WellFormed) (facts : Laws.Step.StateFacts)
-    (framing : Laws.Step.Framing hooks WellFormed) {ctx : Ctx} {fuel work : Nat} {log : Step.RunLog} {state : State}
+    (framing : Laws.Step.Framing hooks hookWrites WellFormed) {ctx : Ctx} {fuel work : Nat} {log : Step.RunLog} {state : State}
     {after : State × Step.RunLog} (holds : FinishedInv ctx.program state) (between : Laws.Step.Between state)
     (ran : Step.settle hooks ctx fuel work log state = .ok after) : FinishedInv ctx.program after.1 ∧ Laws.Step.Between after.1 :=
   Laws.Step.settle_carries obligations.contract (phases_finished phases).toClosurePhases facts
@@ -1036,7 +1036,7 @@ theorem settle_finished {hooks : Hooks} (obligations : FinishHooks hooks) (phase
 
 /-- **Each batch finishes at most one body at every state the closure relation reaches** under the registered hooks,
 from their obligations (`FinishHooks`). -/
-theorem reaches_finished (obligations : FinishHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+theorem reaches_finished (obligations : FinishHooks Registry.hooks Proofs.Step.registeredWrites) {ctx : Ctx} {d d' : Option UnitKey}
     {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
     (holds : FinishedInv ctx.program state) (between : Laws.Step.Between state) :
     FinishedInv ctx.program after ∧ Laws.Step.Between after :=
@@ -1049,9 +1049,9 @@ theorem reaches_finished (obligations : FinishHooks Registry.hooks) {ctx : Ctx} 
 /-! ## The readied joins' readiness work (#196, the closure end) -/
 
 /-- **A closure keeps every readied join's readiness work placed** (`Step.settle`), by the walk of `settle_carries`. -/
-theorem settle_queued {hooks : Hooks} (obligations : ReadiedHooks hooks) (phases : Laws.Step.ClosurePhases WellFormed)
+theorem settle_queued {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (obligations : ReadiedHooks hooks hookWrites) (phases : Laws.Step.ClosurePhases WellFormed)
     (pipeline : Laws.Step.PipelinePhases WellFormed) (facts : Laws.Step.StateFacts)
-    (framing : Laws.Step.Framing hooks WellFormed) {ctx : Ctx} {fuel work : Nat} {log : Step.RunLog} {state : State}
+    (framing : Laws.Step.Framing hooks hookWrites WellFormed) {ctx : Ctx} {fuel work : Nat} {log : Step.RunLog} {state : State}
     {after : State × Step.RunLog} (holds : ReadiedQueuedInv ctx.program state) (between : Laws.Step.Between state)
     (ran : Step.settle hooks ctx fuel work log state = .ok after) :
     ReadiedQueuedInv ctx.program after.1 ∧ Laws.Step.Between after.1 :=
@@ -1062,9 +1062,9 @@ theorem settle_queued {hooks : Hooks} (obligations : ReadiedHooks hooks) (phases
 
 /-- **A closure that settles drained ran the readiness root of every join still readied** (#196): what `settle_queued`
 keeps, read where nothing is queued and the seed issues again (`ReadiedQueued.ran`). -/
-theorem settle_readiedRan {hooks : Hooks} (obligations : ReadiedHooks hooks) (phases : Laws.Step.ClosurePhases WellFormed)
+theorem settle_readiedRan {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (obligations : ReadiedHooks hooks hookWrites) (phases : Laws.Step.ClosurePhases WellFormed)
     (pipeline : Laws.Step.PipelinePhases WellFormed) (facts : Laws.Step.StateFacts)
-    (framing : Laws.Step.Framing hooks WellFormed) {ctx : Ctx} {fuel work : Nat} {log : Step.RunLog} {state : State}
+    (framing : Laws.Step.Framing hooks hookWrites WellFormed) {ctx : Ctx} {fuel work : Nat} {log : Step.RunLog} {state : State}
     {after : State × Step.RunLog} (holds : ReadiedQueuedInv ctx.program state) (between : Laws.Step.Between state)
     (ran : Step.settle hooks ctx fuel work log state = .ok after) (drained : after.1.queuedSignals = ∅)
     (unbatched : after.1.batchSignals = []) :
@@ -1075,7 +1075,7 @@ theorem settle_readiedRan {hooks : Hooks} (obligations : ReadiedHooks hooks) (ph
 
 /-- **Every readied join's readiness work stays placed at every state the closure relation reaches** under the
 registered hooks, whichever enabled unit runs, from their obligations (`ReadiedHooks`). -/
-theorem reaches_queued (obligations : ReadiedHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+theorem reaches_queued (obligations : ReadiedHooks Registry.hooks Proofs.Step.registeredWrites) {ctx : Ctx} {d d' : Option UnitKey}
     {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
     (holds : ReadiedQueuedInv ctx.program state) (between : Laws.Step.Between state) :
     ReadiedQueuedInv ctx.program after ∧ Laws.Step.Between after :=
@@ -1090,7 +1090,7 @@ the readiness roots are apart at the state a conclusion journalled, under hooks 
 conclusion computes for a readiness work of its batch is queued nowhere and taken by no other signal of the batch
 (`readyRoot_fresh`), so `Step.conclude` fails with `group-key-collision` only over finish roots
 (`Laws.Step.conclude_collision`). -/
-theorem conclude_readyRoot_fresh {hooks : Hooks} (readiness : ReadinessHooks hooks) (rooted : RootsHooks hooks)
+theorem conclude_readyRoot_fresh {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (readiness : ReadinessHooks hooks hookWrites) (rooted : RootsHooks hooks hookWrites)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {state notified written : State} {groups : List (Option UnitKey)}
     (fits : ReadiedInv ctx.program (Step.journalDraft unit cause element owner state))
@@ -1103,7 +1103,7 @@ theorem conclude_readyRoot_fresh {hooks : Hooks} (readiness : ReadinessHooks hoo
     {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat}
     (queued : written.batchSignals[index]? = some (.compensationReady scope trigger ordinal)) :
     key ∉ written.queuedSignals ∧ ∀ other, groups[other]?.join = some key → other = index :=
-  have keep := fun {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks inv)
+  have keep := fun {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks hookWrites inv)
       (holds : inv ctx.program (Step.journalDraft unit cause element owner state)) =>
     contract.written _ _ _ _ (Laws.Step.foldlM_keeps (fun _ _ _ kept ran => contract.cancelled _ _ _ _ kept ran) _ _ _
       holds folded) wrote
@@ -1115,8 +1115,8 @@ work, for the readiness roots and for the bodies a batch finishes at the state a
 keep all three, a readiness root is fresh (`readyRoot_fresh`), a finish root is queued nowhere (`finishRoot_free`), no
 finish root is a readiness root, and the batch finishes at most one body (`FinishesOnce`), so `Step.groupsFresh` holds
 and `group-key-collision` (`Laws.Step.conclude_collision`) does not fire. -/
-theorem conclude_groupsFresh {hooks : Hooks} (readiness : ReadinessHooks hooks) (rooted : RootsHooks hooks)
-    (finishing : FinishHooks hooks)
+theorem conclude_groupsFresh {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (readiness : ReadinessHooks hooks hookWrites) (rooted : RootsHooks hooks hookWrites)
+    (finishing : FinishHooks hooks hookWrites)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {state notified written : State} {groups : List (Option UnitKey)}
     (fits : ReadiedInv ctx.program (Step.journalDraft unit cause element owner state))
@@ -1127,7 +1127,7 @@ theorem conclude_groupsFresh {hooks : Hooks} (readiness : ReadinessHooks hooks) 
     (wrote : hooks.written ctx (state.writes.drop state.draft.offered) notified = .ok written)
     (keyed : written.batchSignals.mapM (fun signal => Step.groupKey? ctx written (Step.signalWork hooks ctx signal)) = .ok groups) :
     Step.groupsFresh written groups = true := by
-  have keep := fun {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks inv)
+  have keep := fun {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks hookWrites inv)
       (holds : inv ctx.program (Step.journalDraft unit cause element owner state)) =>
     contract.written _ _ _ _ (Laws.Step.foldlM_keeps (fun _ _ _ kept ran => contract.cancelled _ _ _ _ kept ran) _ _ _
       holds folded) wrote

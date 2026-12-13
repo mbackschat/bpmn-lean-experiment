@@ -319,8 +319,8 @@ hooks discharge with the feature bodies (K5b): the substance lies in the compens
 starts reaches no root of a run with queued work nor one the queue holds, and no hook changes the anchor of a run with
 queued work (`CompensationRun.anchor?` reads its resume and the occurrence it leaves). Apart from `HookContract`, so the
 registered hooks' contract of `WellFormed` stands unchanged. -/
-structure RootsHooks (hooks : Hooks) : Prop where
-  contract : Laws.Step.HookContract hooks RootedInv
+structure RootsHooks (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) : Prop where
+  contract : Laws.Step.HookContract hooks hookWrites RootedInv
 
 /-- A start's fresh instance queues nothing, so its readiness roots are apart. -/
 theorem initial_rooted (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
@@ -613,8 +613,8 @@ only into a batch that finishes no body yet (one instance completes per micro-st
 queues the completion of an occurrence a Multi-Instance record keys, and no hook keys a record for an occurrence whose
 completion the batch holds beside another finish. Apart from `HookContract`, so the registered hooks' contract of
 `WellFormed` stands unchanged. -/
-structure FinishHooks (hooks : Hooks) : Prop where
-  contract : Laws.Step.HookContract hooks FinishedInv
+structure FinishHooks (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) : Prop where
+  contract : Laws.Step.HookContract hooks hookWrites FinishedInv
 
 /-- A start's fresh instance has an empty batch. -/
 theorem initial_finished (program : Program) (instanceId : String) (variables : List (String × Value))

@@ -38,12 +38,12 @@ def reportedScopes (unit : UnitKey) (after : State) : List ScopeOccurrenceId :=
 
 section Walk
 
-variable {hooks : Hooks} {inv : Program → State → Prop} {base : Program → State → Prop}
+variable {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {inv : Program → State → Prop} {base : Program → State → Prop}
 
 /-- A conclusion from a state the hooks framed since the body began at `state` leaves what `ReachSince` says: the
 journal and the hooks it runs keep what the body reported (`Laws.State.Reported`), and queueing the batch reports what
 it unmarks (`Framing.queueReach`). -/
-theorem conclude_reach (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
+theorem conclude_reach (framing : Framing hooks hookWrites base) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {state mid after : State}
     (framedMid : Framed base { state with issuing := unit, issueNext := 0 } ctx.program mid)
     (unrun : state.transitions.contains unit = false)
@@ -68,8 +68,8 @@ theorem conclude_reach (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKe
   exact local_
 
 /-- A closure micro-step leaves what `ReachSince` says. -/
-theorem closureStep_reach (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem closureStep_reach (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {log : RunLog} {unit : UnitKey}
     {state after : State} (holds : inv ctx.program state) (between : Between state)
     (step : ClosureStep hooks ctx log unit state after) : ReachSince unit state after := by
@@ -84,11 +84,11 @@ theorem closureStep_reach (contract : HookContract hooks inv) (phases : ClosureP
   exact conclude_reach (ctx := settleCtx ctx log state) framing framedMid unrun concluded
 
 /-- A micro-step whose body keeps every invariant its hooks and phases keep leaves what `ReachSince` says. -/
-theorem microStep_reach (contract : HookContract hooks inv) (phases : ClosurePhases inv)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base) (based : ∀ program s, inv program s → base program s)
+theorem microStep_reach (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base) (based : ∀ program s, inv program s → base program s)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (holds : inv ctx.program state) (between : Between state)
-    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks hookWrites keep → BodyPhases keep pick →
       keep ctx.program { state with issuing := unit, issueNext := 0 } →
       ∀ next, body { state with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (ran : microStep hooks ctx unit cause element owner body state = .ok after) : ReachSince unit state after := by
@@ -237,7 +237,7 @@ theorem slotsAgree_step {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after
 
 section Walk
 
-variable {hooks : Hooks} {inv : Program → State → Prop} {base : Program → State → Prop}
+variable {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {inv : Program → State → Prop} {base : Program → State → Prop}
 
 /-- A state that parks nothing has no join slot. -/
 theorem joinSlots_unparked {program : Program} {s : State} (formed : Laws.State.WellFormed program s)
@@ -330,8 +330,8 @@ theorem markReported_covers {hooks : Hooks} (stable : OfferStable hooks) (facts 
 
 /-- **A closure micro-step keeps the offer queue covering the state** once the queue takes pending the scope
 occurrences it reported (`markReported_covers`). -/
-theorem closureStep_offersCover (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem closureStep_offersCover (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {log : RunLog} {queue : TokenQueue}
     {idle : IdleRanked} {offers : OfferQueue} {unit : UnitKey} {state after : State} (holds : inv ctx.program state)
     (between : Between state) (unbatched : state.batchSignals = []) (indexed : Indexed log queue state)

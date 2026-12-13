@@ -20,7 +20,7 @@ open Kernel Kernel.Step
 
 section Walk
 
-variable {hooks : Hooks} {inv : Program → State → Prop} {base : Program → State → Prop}
+variable {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {inv : Program → State → Prop} {base : Program → State → Prop}
 
 /-! ## What the commit takes of the closure's start
 
@@ -31,8 +31,8 @@ for every start (`StartKeeps`), through the same walk as `inv`. -/
 
 /-- What the hooks and `Step`'s phases keep of a property `aux start` relative to the state `start` a closure began
 from, for every start. -/
-structure StartKeeps (hooks : Hooks) (aux : State → Program → State → Prop) : Prop where
-  contract : ∀ start, HookContract hooks (aux start)
+structure StartKeeps (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) (aux : State → Program → State → Prop) : Prop where
+  contract : ∀ start, HookContract hooks hookWrites (aux start)
   phases : ∀ start, ClosurePhases (aux start)
   pipeline : ∀ start, PipelineKeeps hooks (aux start)
 
@@ -114,9 +114,9 @@ theorem orderJournal_committed {program : Program} {start settled : State} {log 
 /-- `Step.step` on a running instance settles with no running batch in a state that keeps `inv` and `aux start` of the
 state `start` its closure began from, which the commit orders against, when every state that keeps `inv` keeps `aux`
 relative to itself, and the input's start of a committed before-state keeps `inv`. -/
-theorem running_relative {aux : State → Program → State → Prop} (contract : HookContract hooks inv)
-    (phases : ClosurePhases inv) (pipeline : PipelineKeeps hooks inv) (relative : StartKeeps hooks aux)
-    (facts : StateFacts) (framing : Framing hooks base) (based : ∀ program s, inv program s → base program s)
+theorem running_relative {aux : State → Program → State → Prop} (contract : HookContract hooks hookWrites inv)
+    (phases : ClosurePhases inv) (pipeline : PipelineKeeps hooks inv) (relative : StartKeeps hooks hookWrites aux)
+    (facts : StateFacts) (framing : Framing hooks hookWrites base) (based : ∀ program s, inv program s → base program s)
     (auxBased : ∀ start program s, aux start program s → base program s)
     (entry : ∀ program s, inv program s → (∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope) →
       aux s program s)
@@ -163,9 +163,9 @@ theorem running_relative {aux : State → Program → State → Prop} (contract 
 /-- `Step.step` on a running instance keeps `inv` of the program it runs for hooks that keep their contract, and leaves
 a committed, rested state, when the input's start of a committed, rested before-state keeps `inv`. An invariant
 relative to the before-state may hold there though not of the before-state itself. -/
-theorem running_keeps {aux : State → Program → State → Prop} (contract : HookContract hooks inv) (phases : Phases inv)
-    (facts : StateFacts) (pipeline : PipelineKeeps hooks inv) (relative : StartKeeps hooks aux)
-    (framing : Framing hooks base) (based : ∀ program s, inv program s → base program s)
+theorem running_keeps {aux : State → Program → State → Prop} (contract : HookContract hooks hookWrites inv) (phases : Phases inv)
+    (facts : StateFacts) (pipeline : PipelineKeeps hooks inv) (relative : StartKeeps hooks hookWrites aux)
+    (framing : Framing hooks hookWrites base) (based : ∀ program s, inv program s → base program s)
     (auxBased : ∀ start program s, aux start program s → base program s)
     (entry : ∀ program s, inv program s → (∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope) →
       aux s program s)
@@ -192,7 +192,7 @@ theorem start_body (facts : StateFacts) {program : Program} {payload : StartInpu
         ((State.initial payload.instanceId (startVariables program payload) payload.businessKey).queueBatch
           (.ofRoot .seed)) = .ok start ∧
       ∃ (element : Option ElementId) (body : State → Outcome),
-      (∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
+      (∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks hookWrites keep → BodyPhases keep pick →
         keep (inputCtx hooks program none (.start payload)).program { start with issuing := .ofRoot .input, issueNext := 0 } →
         ∀ next, body { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next →
           keep (inputCtx hooks program none (.start payload)).program next) ∧
@@ -218,9 +218,9 @@ theorem start_body (facts : StateFacts) {program : Program} {payload : StartInpu
 began from, which the commit orders against, when every state that keeps `inv` keeps `aux` relative to itself, from the
 fresh instance, when it keeps `inv`, is `Between`
 micro-steps and holds every occurrence under its own scope occurrence's key. -/
-theorem start_relative {aux : State → Program → State → Prop} (contract : HookContract hooks inv)
-    (phases : ClosurePhases inv) (pipeline : PipelineKeeps hooks inv) (relative : StartKeeps hooks aux)
-    (facts : StateFacts) (framing : Framing hooks base) (based : ∀ program s, inv program s → base program s)
+theorem start_relative {aux : State → Program → State → Prop} (contract : HookContract hooks hookWrites inv)
+    (phases : ClosurePhases inv) (pipeline : PipelineKeeps hooks inv) (relative : StartKeeps hooks hookWrites aux)
+    (facts : StateFacts) (framing : Framing hooks hookWrites base) (based : ∀ program s, inv program s → base program s)
     (auxBased : ∀ start program s, aux start program s → base program s)
     (entry : ∀ program s, inv program s → (∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope) →
       aux s program s)
@@ -270,9 +270,9 @@ theorem start_relative {aux : State → Program → State → Prop} (contract : 
 /-- `Step.step` keeps `inv` of the program it runs for hooks that keep their contract and leaves a committed state, from
 a committed before-state that keeps it, or, for a start, when a fresh instance with its root's Event Sub-Process starts
 queued for arming keeps it; the input's start of a committed state keeps it (`reset`). -/
-theorem step_keeps {aux : State → Program → State → Prop} (contract : HookContract hooks inv) (phases : Phases inv)
-    (facts : StateFacts) (pipeline : PipelineKeeps hooks inv) (relative : StartKeeps hooks aux)
-    (framing : Framing hooks base) (based : ∀ program s, inv program s → base program s)
+theorem step_keeps {aux : State → Program → State → Prop} (contract : HookContract hooks hookWrites inv) (phases : Phases inv)
+    (facts : StateFacts) (pipeline : PipelineKeeps hooks inv) (relative : StartKeeps hooks hookWrites aux)
+    (framing : Framing hooks hookWrites base) (based : ∀ program s, inv program s → base program s)
     (auxBased : ∀ start program s, aux start program s → base program s)
     (entry : ∀ program s, inv program s → (∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope) →
       aux s program s)

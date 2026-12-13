@@ -48,19 +48,33 @@ theorem dataOps (ops : Operations inv) (facts : StateFacts) (program : Program) 
   owner := facts.owner
   instanceRoot := facts.instanceRoot
 
+/-- What the registered completion pipeline's hooks write: the union of the write sets Subscriptions' `leave`, Data's
+`writeOutputs` and Compensation's `completed` declare. -/
+def registeredWrites : Laws.Step.PipelineWrites where
+  parts := Laws.Subscriptions.leaveWrites ++ Laws.Data.writeOutputsWrites ++ Laws.Compensation.completedWrites
+  scopes := by decide +kernel
+  instances := by decide +kernel
+
+theorem registeredWrites_leave : ∀ p ∈ Laws.Subscriptions.leaveWrites, p ∈ registeredWrites.parts :=
+  fun _ inside => List.mem_append_left _ (List.mem_append_left _ inside)
+
+theorem registeredWrites_writeOutputs : ∀ p ∈ Laws.Data.writeOutputsWrites, p ∈ registeredWrites.parts :=
+  fun _ inside => List.mem_append_left _ (List.mem_append_right _ inside)
+
+theorem registeredWrites_completed : ∀ p ∈ Laws.Compensation.completedWrites, p ∈ registeredWrites.parts :=
+  fun _ inside => List.mem_append_right _ inside
+
 /-- `HookContract.writeOutputs` of the registered hooks. -/
 theorem registered_writeOutputs (ops : Operations inv) (facts : StateFacts) :
     ∀ ctx scope writes rule state after, inv ctx.program state → ScopeStands state scope →
       Registry.hooks.writeOutputs ctx scope writes rule state = .ok after → inv ctx.program after ∧
-        PipelineFrame state after := by
+        PipelineFrame registeredWrites state after := by
   intro ctx scope writes rule state after holds stands ran
   rw [Laws.Registry.hooks_writeOutputs] at ran
   obtain ⟨kept, scopes, occurrences, items⟩ := Laws.Data.writeOutputs_keeps (dataOps ops facts ctx.program) holds (fun _ => stands)
     ran
-  have slots := Laws.Data.writeOutputs_induction (fun s => s.slots = state.slots)
-    (fun s _ _ _ same => (Laws.State.setVariable_same s _ _ _).slots.trans same) (Eq.refl _) ran
-  exact ⟨kept, scopes, fun occurrence member _ => occurrences ▸ member, fun item member => Laws.State.items_same member items,
-    fun k v found => by rwa [slots] at found⟩
+  exact ⟨kept, fun occurrence member _ => occurrences ▸ member, fun item member => Laws.State.items_same member items,
+    (Laws.Data.writeOutputs_keptOutside ran).mono registeredWrites_writeOutputs⟩
 
 /-- `HookContract.removeVariables` of the registered hooks. -/
 theorem registered_removeVariables (ops : Operations inv) (facts : StateFacts) :
@@ -72,21 +86,20 @@ theorem registered_removeVariables (ops : Operations inv) (facts : StateFacts) :
 
 /-- Disarming a host keeps the completion pipeline's frame and leaves nothing attached to the host. -/
 theorem disarm_frame {state : State} (ready : Laws.State.RangeKeyed state) (indexed : Laws.State.AttachedIndexed state)
-    (host : OccurrenceId) : Laws.Step.PipelineFrame state (state.disarm host) ∧
-    ∀ item ∈ itemList (state.disarm host).openItems, item.attachedTo ≠ some host := by
-  rw [Laws.State.disarm_eq ready indexed]
-  refine ⟨⟨rfl, fun found member begun => ?_,
-      fun item member => (Laws.State.mem_itemList_filter_val.mp (member)).1,
-      fun _ _ kept => kept⟩,
+    (host : OccurrenceId) (within : Laws.State.KeptOutside registeredWrites.parts state (state.disarm host)) :
+    Laws.Step.PipelineFrame registeredWrites state (state.disarm host) ∧
+      ∀ item ∈ itemList (state.disarm host).openItems, item.attachedTo ≠ some host := by
+  rw [Laws.State.disarm_eq ready indexed] at within ⊢
+  refine ⟨⟨fun found member begun => ?_,
+      fun item member => (Laws.State.mem_itemList_filter_val.mp (member)).1, within⟩,
     fun item member => by simpa using (Laws.State.mem_itemList_filter_val.mp (member)).2⟩
   exact Laws.State.mem_occurrenceList_filter_val.mpr ⟨member, by simp [begun]⟩
 
 /-- A completion's retained record keeps the completion pipeline's frame. -/
-theorem retained_frame {state after : State} (scopes : after.scopes = state.scopes)
-    (occurrences : after.occurrences = state.occurrences) (items : after.openItems = state.openItems)
-    (instances : after.slots.instances = state.slots.instances) : Laws.Step.PipelineFrame state after :=
-  ⟨scopes, fun _ member _ => occurrences ▸ member, fun _ member => Laws.State.items_same member items,
-    fun _ _ found => instances ▸ found⟩
+theorem retained_frame {state after : State} (occurrences : after.occurrences = state.occurrences)
+    (items : after.openItems = state.openItems)
+    (within : Laws.State.KeptOutside registeredWrites.parts state after) : Laws.Step.PipelineFrame registeredWrites state after :=
+  ⟨fun _ member _ => occurrences ▸ member, fun _ member => Laws.State.items_same member items, within⟩
 
 /-- `HookContract.delivered` of the registered hooks: the item a delivery fires is open. -/
 theorem registered_delivered : ∀ ctx data state item fired,
@@ -178,7 +191,8 @@ runs proves them of the hooks directly, since storing arbitrary runs need not ke
 A compensation is taken off a queue that kept `inv` (`Laws.State.Popped`). -/
 structure CompensationKeeps (inv : Program → State → Prop) : Prop where
   completed : ∀ ctx occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
-    Feature.Compensation.completed ctx occurrence state = .ok after → inv ctx.program after ∧ PipelineFrame state after
+    Feature.Compensation.completed ctx occurrence state = .ok after → inv ctx.program after ∧
+      PipelineFrame registeredWrites state after
   dropWithin : ∀ ctx scope state, inv ctx.program state →
     inv ctx.program (Feature.Compensation.dropWithin ctx scope state) ∧
       Laws.State.Steady state (Feature.Compensation.dropWithin ctx scope state)
@@ -205,15 +219,14 @@ theorem keptRecords_tabled {s : State} {source : Compensable} (was : Laws.State.
     obtain ⟨k, found⟩ := Laws.State.Keyed.mem_values_iff.mp inside
     exact (was.2.2.2 k child found).2.1) child member, positions.1, positions.2⟩
 
-/-- `Hooks.completed` keeps `inv`, the scope occurrences, the occurrences and the open items: what it retains comes
+/-- `Hooks.completed` keeps `inv`, the occurrences and the open items: what it retains comes
 from the occurrence's owned scope occurrence and from its own record, linked to the target `placement` gives. -/
 theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensation.CompensationOps ctx.program inv)
     {occurrence : Occurrence} {state after : State} (holds : inv state) (member : occurrence ∈ state.occurrences)
     (ran : Feature.Compensation.completed ctx occurrence state = .ok after) :
-    inv after ∧ after.scopes = state.scopes ∧ after.occurrences = state.occurrences ∧ after.openItems = state.openItems ∧
-      after.slots.instances = state.slots.instances := by
+    inv after ∧ after.occurrences = state.occurrences ∧ after.openItems = state.openItems := by
   rcases Laws.Compensation.completed_spec (ops.retainedIndexed state holds) ran with ⟨-, rfl⟩ | ⟨handler, target, inner, rest⟩
-  · exact ⟨holds, rfl, rfl, rfl, rfl⟩
+  · exact ⟨holds, rfl, rfl⟩
   obtain ⟨placed, -, chosen, retained⟩ := rest
   have linked : Laws.Compensation.InstanceLinked ctx.program state occurrence.scope target := by
     rcases (Laws.Compensation.placement_from placed).1 with same | ⟨entry, found, link, rest⟩
@@ -252,7 +265,7 @@ theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensat
   rcases retained with ⟨-, rfl⟩ | ⟨record, retains, subject, rest⟩
   · rw [Laws.State.retain_eq]
     refine ⟨ops.store _ _ _ holds (fun _ member => member) ⟨fun record held => ?_, runs⟩ id
-      (fun formed => Laws.State.retain_retainedIn formed _ _) id id (tabled.retain (fun k record found => ?_) _) (·.retain _ _) (.same _ rfl), rfl, rfl, rfl, rfl⟩
+      (fun formed => Laws.State.retain_retainedIn formed _ _) id id (tabled.retain (fun k record found => ?_) _) (·.retain _ _) (.same _ rfl), rfl, rfl⟩
     · rcases Laws.Compensation.mem_adding held with old | new
       · exact .inl (.retained (kept old))
       obtain ⟨original, inner', rfl⟩ := List.mem_map.mp new
@@ -305,8 +318,7 @@ theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensat
         rw [← Laws.Compensation.keptRecords_elements]; exact List.mem_flatMap.mpr ⟨child, kept, named⟩) (.refl _)
   rw [Laws.State.retain_eq]
   refine ⟨ops.store _ _ _ fresh (fun _ member => slots ▸ member) (by rw [congrArg (·.compensation) slots]; exact stored)
-      id (fun formed => Laws.State.retain_retainedIn formed _ _) id id (tabledAfter.retain (fun k r found => ?_) _) (·.retain _ _) (.same _ rfl), scopes, occurrences, items,
-    show state.issuePosition.1.slots.instances = _ by rw [slots]⟩
+      id (fun formed => Laws.State.retain_retainedIn formed _ _) id id (tabledAfter.retain (fun k r found => ?_) _) (·.retain _ _) (.same _ rfl), occurrences, items⟩
   rcases Laws.State.adding_getElem?_cases found with old | ⟨entry, inside, named, rfl⟩
   · rw [slots] at old
     exact (tabledAfter.retained k r (by rw [slots]; exact keptAt old))
@@ -465,9 +477,10 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
 theorem compensationKeeps_of (compensation : ∀ program, Laws.Compensation.CompensationOps program (inv program))
     (runs : ∀ program, Laws.Compensation.RunsOps program (inv program) Laws.State.Settled) : CompensationKeeps inv where
   completed _ _ _ _ holds member ran := by
-    obtain ⟨kept, scopes, occurrences, rest⟩ := completed_keeps (compensation _) holds member ran
-    obtain ⟨items, instances⟩ := rest
-    exact ⟨kept, retained_frame scopes occurrences items instances⟩
+    obtain ⟨kept, occurrences, items⟩ := completed_keeps (compensation _) holds member ran
+    exact ⟨kept, retained_frame occurrences items
+      ((Laws.Compensation.completed_keptOutside ((compensation _).retainedIndexed _ holds) ran).mono
+        registeredWrites_completed)⟩
   dropWithin ctx scope _ holds :=
     ⟨(dropWithin_keeps (compensation _) ctx scope holds).1, dropWithin_steady ctx scope _⟩
   failCompensation _ _ _ _ _ _ _ holds _ ran := failCompensation_keeps (compensation _) holds ran
@@ -636,7 +649,7 @@ theorem registered_writeFrame :
 for and the Multi-Instance and compensation hooks keep. -/
 theorem registered_contract_of {inv : Program → State → Prop} (ops : FeatureOps inv)
     (multiInstance : MultiInstanceKeeps inv) (compensation : CompensationKeeps inv) (facts : Laws.Step.StateFacts) :
-    Laws.Step.HookContract Registry.hooks inv where
+    Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites inv where
   arriveStart _ _ _ _ _ _ _ holds member begun ran := by
     rw [Laws.Registry.hooks_arriveStart] at ran
     exact Laws.Starts.arriveStart_keeps (ops.starts _) holds member begun ran
@@ -734,7 +747,8 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     rw [Laws.Registry.hooks_leave] at ran
     obtain ⟨kept, disarmed⟩ := Laws.Subscriptions.leave_keeps (ops.subscriptions _) holds ran
     subst disarmed
-    exact ⟨kept, disarm_frame (ops.indexed _ _ holds).1 (ops.indexed _ _ holds).2 occurrence.id⟩
+    exact ⟨kept, disarm_frame (ops.indexed _ _ holds).1 (ops.indexed _ _ holds).2 occurrence.id
+      ((Laws.Subscriptions.leave_keptOutside ran).mono registeredWrites_leave)⟩
   writeOutputs := registered_writeOutputs ops.operations facts
   writeFrame := registered_writeFrame
   removeVariables := registered_removeVariables ops.operations facts
@@ -776,15 +790,15 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
 
 /-- The registered hooks keep any invariant every feature's record is filled for. -/
 theorem registered_contract {inv : Program → State → Prop} (ops : RegisteredOps inv) (facts : Laws.Step.StateFacts) :
-    Laws.Step.HookContract Registry.hooks inv :=
+    Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites inv :=
   registered_contract_of ops.toFeatureOps (multiInstanceKeeps_of ops.multiInstance)
     (compensationKeeps_of ops.compensation ops.runs) facts
 
 /-- The registered hooks' contract with an outflow's flows read off states that kept `src`, given Flow's record for it:
 only the outflow reads them. -/
-theorem registered_sourced {inv src : Program → State → Prop} (contract : Laws.Step.HookContract Registry.hooks inv)
+theorem registered_sourced {inv src : Program → State → Prop} (contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites inv)
     (flow : ∀ program, Laws.Flow.FlowOps program (inv program) (src program)) :
-    Laws.Step.HookContract Registry.hooks inv src :=
+    Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites inv src :=
   { contract with
     outflow := fun _ _ _ _ _ holds stands _ continues ran => by
       rw [Laws.Registry.hooks_outflow] at ran

@@ -488,20 +488,20 @@ theorem fire_step {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {unit : Closu
 
 section Carries
 
-variable {hooks : Hooks} {inv base : Program → State → Prop}
+variable {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {inv base : Program → State → Prop}
 
 /-- **A committed unit of the closure relation keeps `inv`** between micro-steps, whichever enabled unit it runs, from
 phases that hold under `free` (`Laws.Step.fireStep_carries`). -/
-theorem fire_carries (contract : Laws.Step.HookContract hooks inv) (phases : Laws.Step.ClosurePhases inv)
-    (facts : Laws.Step.StateFacts) (pipeline : Laws.Step.PipelineKeeps hooks inv) (framing : Laws.Step.Framing hooks base)
+theorem fire_carries (contract : Laws.Step.HookContract hooks hookWrites inv) (phases : Laws.Step.ClosurePhases inv)
+    (facts : Laws.Step.StateFacts) (pipeline : Laws.Step.PipelineKeeps hooks inv) (framing : Laws.Step.Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {d : Option UnitKey} {unit : ClosureUnit}
     {key : UnitKey} {state after : State} (holds : inv ctx.program state) (between : Laws.Step.Between state)
     (fired : fire hooks ctx d unit state = some (.ok (key, after))) : inv ctx.program after ∧ Laws.Step.Between after :=
   Laws.Step.fireStep_carries contract phases facts pipeline framing based holds between (fire_step fired)
 
 /-- **Every state the closure relation reaches keeps `inv`**, whichever enabled unit runs at each step. -/
-theorem reaches_carries (contract : Laws.Step.HookContract hooks inv) (phases : Laws.Step.ClosurePhases inv)
-    (facts : Laws.Step.StateFacts) (pipeline : Laws.Step.PipelineKeeps hooks inv) (framing : Laws.Step.Framing hooks base)
+theorem reaches_carries (contract : Laws.Step.HookContract hooks hookWrites inv) (phases : Laws.Step.ClosurePhases inv)
+    (facts : Laws.Step.StateFacts) (pipeline : Laws.Step.PipelineKeeps hooks inv) (framing : Laws.Step.Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog}
     {state after : State} (reach : Reaches hooks ctx d log state d' log' after) (holds : inv ctx.program state)
     (between : Laws.Step.Between state) : inv ctx.program after ∧ Laws.Step.Between after := by

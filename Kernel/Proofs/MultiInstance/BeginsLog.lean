@@ -280,9 +280,9 @@ structure UnbegunKept (hooks : Hooks) : Prop where
 micro-step's body keeps `side` of the closure's transitions, its run log and its unit, which holds `BeginsKept` beside
 `WellFormed`; a state between micro-steps that keeps `carried` enters it, and the conclusion, from the transitions and
 the issuer the body started with, leaves `carried` under the run log that records the unit. -/
-structure RidesLog (hooks : Hooks) (carried : RunLog → Program → State → Prop)
+structure RidesLog (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) (carried : RunLog → Program → State → Prop)
     (side : TreeMap UnitKey Transition compare → RunLog → UnitKey → Program → State → Prop) : Prop where
-  contract : ∀ T log unit, Laws.Step.HookContract hooks (side T log unit)
+  contract : ∀ T log unit, Laws.Step.HookContract hooks hookWrites (side T log unit)
   phases : ∀ T log unit, Laws.Step.BodyPhases (side T log unit) .settle
   pipeline : ∀ T log unit, Laws.Step.PipelinePhases (side T log unit)
   kept : ∀ T log unit program s, side T log unit program s → WellFormed program s ∧ BeginsKept program T log unit s
@@ -301,13 +301,13 @@ structure RidesLog (hooks : Hooks) (carried : RunLog → Program → State → P
     carried (log.record unit) ctx.program after
 
 /-- `BeginsKept` beside `WellFormed` rides the walk carrying nothing more. -/
-theorem ridesLog_self {hooks : Hooks}
-    (contract : ∀ T log unit, Laws.Step.HookContract hooks fun program s =>
+theorem ridesLog_self {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites}
+    (contract : ∀ T log unit, Laws.Step.HookContract hooks hookWrites fun program s =>
       WellFormed program s ∧ BeginsKept program T log unit s)
     (phases : ∀ T log unit, Laws.Step.BodyPhases fun program s => WellFormed program s ∧ BeginsKept program T log unit s)
     (pipeline : ∀ T log unit, Laws.Step.PipelinePhases fun program s =>
       WellFormed program s ∧ BeginsKept program T log unit s) :
-    RidesLog hooks (fun _ _ _ => True) fun T log unit program s => WellFormed program s ∧ BeginsKept program T log unit s where
+    RidesLog hooks hookWrites (fun _ _ _ => True) fun T log unit program s => WellFormed program s ∧ BeginsKept program T log unit s where
   contract := contract
   phases T log unit := (phases T log unit).settle
   pipeline := pipeline
@@ -319,19 +319,19 @@ theorem ridesLog_self {hooks : Hooks}
 
 section Walk
 
-variable {hooks : Hooks}
-  (contract : ∀ T log unit, Laws.Step.HookContract hooks fun program s =>
+variable {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites}
+  (contract : ∀ T log unit, Laws.Step.HookContract hooks hookWrites fun program s =>
     WellFormed program s ∧ BeginsKept program T log unit s)
   (phases : ∀ T log unit, Laws.Step.BodyPhases fun program s => WellFormed program s ∧ BeginsKept program T log unit s)
   (pipeline : ∀ T log unit, Laws.Step.PipelinePhases fun program s =>
     WellFormed program s ∧ BeginsKept program T log unit s)
-  (wellFormed : Laws.Step.HookContract hooks WellFormed) (formed : Laws.Step.ClosurePhases WellFormed)
-  (formedPipeline : Laws.Step.PipelinePhases WellFormed) (framing : Laws.Step.Framing hooks WellFormed)
+  (wellFormed : Laws.Step.HookContract hooks hookWrites WellFormed) (formed : Laws.Step.ClosurePhases WellFormed)
+  (formedPipeline : Laws.Step.PipelinePhases WellFormed) (framing : Laws.Step.Framing hooks hookWrites WellFormed)
   (facts : Laws.Step.StateFacts)
   {carried : RunLog → Program → State → Prop}
   {side : TreeMap UnitKey Transition compare → RunLog → UnitKey → Program → State → Prop}
-  (carries : RidesLog hooks carried side)
-  {aux : State → Program → State → Prop} (relative : Laws.Step.StartKeeps hooks aux)
+  (carries : RidesLog hooks hookWrites carried side)
+  {aux : State → Program → State → Prop} (relative : Laws.Step.StartKeeps hooks hookWrites aux)
   (auxBased : ∀ start program s, aux start program s → WellFormed program s)
   (entry : ∀ program s, WellFormed program s → (∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope) →
     aux s program s)
@@ -412,7 +412,7 @@ include contract wellFormed formed formedPipeline framing facts carries in
 theorem logged_micro {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {body : State → Outcome} {before after : State} (holds : Logged ctx.program log before)
     (held : carried log ctx.program before) (between : Laws.Step.Between before)
-    (byBody : ∀ {pick : Laws.Step.Pick} (keep : Program → State → Prop), Laws.Step.HookContract hooks keep →
+    (byBody : ∀ {pick : Laws.Step.Pick} (keep : Program → State → Prop), Laws.Step.HookContract hooks hookWrites keep →
       Laws.Step.BodyPhases keep pick → keep ctx.program { before with issuing := unit, issueNext := 0 } →
       ∀ next, body { before with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (ran : microStep hooks ctx unit cause element owner body before = .ok after) :
@@ -472,7 +472,7 @@ theorem logged_settles {ctx : Ctx} {unit issuer : UnitKey} {cause : Cause} {elem
     {start moved : State} {settled : State × RunLog}
     (started : WellFormed ctx.program start ∧ BeginsKept ctx.program ∅ {} issuer start)
     (held : carried {} ctx.program start) (between : Laws.Step.Between start)
-    (byBody : ∀ {pick : Laws.Step.Pick} (keep : Program → State → Prop), Laws.Step.HookContract hooks keep →
+    (byBody : ∀ {pick : Laws.Step.Pick} (keep : Program → State → Prop), Laws.Step.HookContract hooks hookWrites keep →
       Laws.Step.BodyPhases keep pick → keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element State.root body start = .ok moved)

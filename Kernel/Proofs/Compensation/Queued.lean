@@ -399,8 +399,8 @@ registered hooks discharge with the feature bodies (K5b): the substance lies in 
 `Compensation.dropWithin` drops runs whose work stays, and a new run, of a queued trigger or a fresh context, takes no
 queued key (`KeyedApart`). Apart from `HookContract`, so the registered hooks' contract of `WellFormed` stands
 unchanged. -/
-structure ReadinessHooks (hooks : Hooks) : Prop where
-  contract : Laws.Step.HookContract hooks ReadiedInv
+structure ReadinessHooks (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) : Prop where
+  contract : Laws.Step.HookContract hooks hookWrites ReadiedInv
 
 /-- A start's fresh instance queues no readiness work. -/
 theorem initial_readied (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :

@@ -148,8 +148,8 @@ theorem pipelinePhases_bodied (pipeline : PipelinePhases WellFormed) : PipelineP
 
 /-- **A closure keeps the pair** (`Step.settle`): from the hook contract of the pair and the phases of `WellFormed`,
 by the walk of `settle_carries`. -/
-theorem settle_bodied {hooks : Hooks} (contract : HookContract hooks BodiedInv) (phases : Phases WellFormed)
-    (pipeline : PipelinePhases WellFormed) (facts : StateFacts) (framing : Framing hooks WellFormed) {ctx : Ctx}
+theorem settle_bodied {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : HookContract hooks hookWrites BodiedInv) (phases : Phases WellFormed)
+    (pipeline : PipelinePhases WellFormed) (facts : StateFacts) (framing : Framing hooks hookWrites WellFormed) {ctx : Ctx}
     {fuel work : Nat} {log : RunLog} {state : State} {after : State × RunLog} (holds : BodiedInv ctx.program state)
     (between : Between state) (ran : settle hooks ctx fuel work log state = .ok after) :
     BodiedInv ctx.program after.1 ∧ Between after.1 :=

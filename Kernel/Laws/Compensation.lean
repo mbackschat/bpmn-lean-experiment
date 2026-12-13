@@ -7,6 +7,8 @@ public import Kernel.Laws.Compensation.Runs
 public import Kernel.Laws.Compensation.Kept
 import all Kernel.Feature.Compensation
 public import Kernel.Laws.State.Summarized
+public import Kernel.Laws.State.Parts
+import Kernel.Laws.State.Writes
 import Kernel.Laws.Hooks
 
 /-! # Laws of compensation and Transaction cancellation
@@ -807,6 +809,22 @@ theorem completed_spec {ctx : Ctx} {occurrence : Occurrence} {state after : Stat
         case stored => rfl
         case retains => exact Retains.record kept rfl
         all_goals rfl
+
+/-- What `Hooks.completed` writes (KD2′): an issued position and the retained records. -/
+def completedWrites : List Laws.State.Part := Laws.State.Writes.issue ++ Laws.State.Writes.retain
+
+theorem completed_keptOutside {ctx : Ctx} {occurrence : Occurrence} {state after : State}
+    (indexed : Laws.State.RetainedIndexed state.slots.compensation)
+    (ran : Feature.Compensation.completed ctx occurrence state = .ok after) :
+    Laws.State.KeptOutside completedWrites state after := by
+  rcases completed_spec indexed ran with ⟨-, rfl⟩ | ⟨_, _, _, spec⟩
+  · exact .refl _ _
+  obtain ⟨-, -, -, retained⟩ := spec
+  rcases retained with ⟨-, rfl⟩ | ⟨_, -, -, rest⟩
+  · exact (Laws.State.retain_keptOutside _ _ _).mono fun _ inside => List.mem_append_right _ inside
+  obtain ⟨-, -, -, rest⟩ := rest
+  obtain ⟨-, -, rfl⟩ := rest
+  exact (Laws.State.issuePosition_keptOutside state).trans (Laws.State.retain_keptOutside _ _ _)
 
 /-- A committed `Hooks.failCompensation` queued the instance's failure with the Error raised at `origin`, naming the
 trigger of the run the running-context index finds holding the handler context (`Holds.of_holder?`) and the handler's

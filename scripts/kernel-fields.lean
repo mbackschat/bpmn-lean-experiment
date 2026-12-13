@@ -11,6 +11,9 @@ structures show every field and its type, and only the elaborated table shows wh
   order; no other field gives one, and no reason is empty.
 - An index summarizes content rows, so a body's read of it can be declared as a read of that content.
 - Every map key type in those fields has the lawful order the kernel's maps need (`Std.TransOrd`, `Std.LawfulEqOrd`).
+- The laws' parts (`Kernel.Laws.State.Part`) are the rows of `Kernel.State` and `Kernel.FeatureSlots`, one constructor
+  per field named as the field is, `FeatureSlots`' fields standing for `slots`: a field without a part or a part without
+  a field fails, so the parts never drift from the table.
 
 A value an inductive constructor carries is part of the field that holds it and has no rows of its own.
 
@@ -32,6 +35,10 @@ structure FieldTableRule where
   root : Name := `Kernel.State
   stateModule : Name := `Kernel.State
   maps : List (Name × Nat) := [(`Std.ExtTreeMap, 0)]
+  /-- The inductive whose constructors are the parts, and the records whose fields they are: a field whose type is
+  another of the records stands for that record's parts. -/
+  parts : Name := `Kernel.Laws.State.Part
+  partRecords : List Name := [`Kernel.State, `Kernel.FeatureSlots]
 
 /-- One row of the table as read: its field, the content order reason it gives (`none` for no reason, `some ""` for an
 empty one) and, for an index, the fields it summarizes. -/
@@ -168,8 +175,38 @@ def fieldTableFindings (rule : FieldTableRule) (moduleOf : Name → Option Name)
           findings := findings.push s!"DC29 {row.field}: an index summarizing {name}, which is no content row"
   return findings
 
+/-- The parts against the records: a field with no part, a part naming no field, a field name two records share (a part
+could stand for either), and a missing parts type or record, which fails so a rename cannot read as clean. -/
+def partFindings (rule : FieldTableRule) : MetaM (Array String) := do
+  let env ← getEnv
+  let some (.inductInfo parts) := env.find? rule.parts |
+    return #[s!"DC29: {rule.parts} is not an inductive, so the part scan read nothing"]
+  let mut findings : Array String := #[]
+  let mut fields : Array (Name × Name) := #[]
+  for record in rule.partRecords do
+    unless isStructure env record do
+      findings := findings.push s!"DC29: {record} is not a structure, so the part scan read nothing"
+      continue
+    for name in getStructureFields env record do
+      let some projection := getProjFnForField? env record name | continue
+      let some info := env.find? projection | continue
+      let split ← forallTelescope info.type fun _ body =>
+        pure (rule.partRecords.any (some · == body.getAppFn.constName?))
+      unless split do fields := fields.push (name, projection)
+  let constructors := parts.ctors.map (·.componentsRev.head!)
+  for (name, projection) in fields do
+    unless constructors.contains name do
+      findings := findings.push s!"DC29 {projection}: a state field with no part in {rule.parts}"
+    if (fields.filter (·.1 == name)).size > 1 then
+      findings := findings.push s!"DC29 {projection}: a field name another part record shares, so its part is ambiguous"
+  for constructor in constructors do
+    unless fields.any (·.1 == constructor) do
+      findings := findings.push s!"DC29 {rule.parts ++ constructor}: a part naming no field of {rule.partRecords}"
+  return findings
+
 def run (env : Environment) (rule : FieldTableRule) (moduleOf : Name → Option Name) : IO (Array String) :=
-  Prod.fst <$> (fieldTableFindings rule moduleOf).run'.toIO { fileName := "kernel-fields", fileMap := default } { env }
+  Prod.fst <$> (do return (← fieldTableFindings rule moduleOf) ++ (← partFindings rule)).run'.toIO
+    { fileName := "kernel-fields", fileMap := default } { env }
 
 /-- A self-contained state with a nested record, map fields and a table that seeds each violation once. -/
 def fixture : String := "
@@ -181,6 +218,7 @@ structure State.LooseKey where
 structure State.Slots where
   held : List Nat := []
   count : Nat := 0
+  stale : Nat := 0
 structure State where
   batchTokens : List Nat := []
   occurrences : List Nat := []
@@ -215,6 +253,8 @@ def stateRows : List Field := [
   ⟨`Kernel.State.gone, .content⟩]
 def slotRows : List Field := [⟨``Kernel.State.Slots.count, .content (some (.semantic \"not a list\"))⟩]
 def fields : List Field := stateRows ++ slotRows
+inductive Part where
+  | batchTokens | occurrences | activations | variables | loose | counted | busy | stale | held | count | ghost
 end Laws.State
 end Kernel
 "
@@ -234,9 +274,13 @@ def expected : List String := [
   "DC29 Kernel.State.Slots.count: an order reason on a field that holds no list",
   "DC29 Kernel.State.loose: map key Kernel.State.LooseKey has no lawful order",
   "DC29 Kernel.State.stale: an index summarizing Kernel.State.nowhere, which is no content row",
-  "DC29 Kernel.State.gone: a row in the field table for no state field"]
+  "DC29 Kernel.State.gone: a row in the field table for no state field",
+  "DC29 Kernel.State.writes: a state field with no part in Kernel.Laws.State.Part",
+  "DC29 Kernel.Laws.State.Part.ghost: a part naming no field",
+  "DC29 Kernel.State.Slots.stale: a field name another part record shares"]
 
-/-- Fixture fields whose rows keep the table's rules: a reason given, a nested record, a lawful map key, an index. -/
+/-- Fixture fields whose rows keep the table's rules: a reason given, a nested record, a lawful map key, an index; each
+has a part, and `slots`, whose record's fields are parts, has none. -/
 def clean : List String :=
   ["Kernel.State.batchTokens:", "Kernel.State.occurrences:", "Kernel.State.slots:", "Kernel.State.counted:",
    "Kernel.State.busy:"]
@@ -248,7 +292,8 @@ def selfTest : IO UInt32 := do
     for message in messages.toList do IO.eprintln (← message.toString)
     IO.eprintln "the self-test fixture did not elaborate"
     return 1
-  let findings ← run env { maps := [(`Kernel.KeyMap, 0)] } fixtureModuleOf
+  let findings ← run env { maps := [(`Kernel.KeyMap, 0)], partRecords := [`Kernel.State, `Kernel.State.Slots] }
+    fixtureModuleOf
   let joined := "\n".intercalate findings.toList
   let mut failed := false
   for line in expected do
@@ -260,7 +305,8 @@ def selfTest : IO UInt32 := do
       IO.eprintln s!"self-test: {field} keeps the field table's rules, yet was reported"
       failed := true
   let empty ← run base {} fixtureModuleOf
-  unless empty.any (fun line => (line.splitOn "read nothing").length > 1) do
+  unless empty.any (fun line => (line.splitOn "the part scan read nothing").length > 1) &&
+      empty.any (fun line => (line.splitOn "the field-table scan read nothing").length > 1) do
     IO.eprintln "self-test: a scan of an environment with no kernel did not fail"
     failed := true
   if failed then

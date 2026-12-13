@@ -276,8 +276,8 @@ keep `EndsInv`, the continuation with the completing occurrence exempt, and the 
 exemption (`EndsKept.remove`, `EndsKept.record`). The one obligation `Step`'s phases cannot carry (module
 documentation). The continuation's outflow reads where it comes from off states that kept `EndsInv` without the
 exemption, so the hooks read it under `src`, which those imply. -/
-theorem complete_ends {hooks : Hooks} {b : State} {src : Program → State → Prop}
-    (contract : ∀ x, HookContract hooks (EndsInv b x) src) (sourced : ∀ program s, EndsInv b none program s → src program s)
+theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b : State} {src : Program → State → Prop}
+    (contract : ∀ x, HookContract hooks hookWrites (EndsInv b x) src) (sourced : ∀ program s, EndsInv b none program s → src program s)
     (phases : Phases WellFormed) (pipeline : PipelinePhases WellFormed) (facts : StateFacts) :
     PipelineKeeps hooks (EndsInv b none) := by
   intro ctx id leave writes rule state after holds free unstaged source _ ran

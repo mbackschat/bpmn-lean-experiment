@@ -746,14 +746,14 @@ theorem scopesKept_occursAlongside (before : State) (program : Program) :
 
 /-- The registered hooks keep the scope occurrences of any before-state beside `WellFormed`. -/
 theorem keepsScopes_contract (ops : Proofs.Step.RegisteredOps WellFormed) (before : State) :
-    Laws.Step.HookContract Registry.hooks (KeepsScopes before) :=
+    Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites (KeepsScopes before) :=
   Proofs.Step.registered_contract (registeredOps_alongside ops (scopesKept_alongside before)
     (scopesKept_stores before) (scopesKept_occursAlongside before)) Proofs.State.stateFacts
 
 /-- The registered hooks and `Step`'s phases keep beside `WellFormed` the transitions and the issuer a micro-step's body
 starts from (`Laws.Step.Framing`, DC12) and the keys it may queue tokens under (DC21), from `Proofs.Frame.FramedBy`. -/
 theorem framing_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases : Laws.Step.ClosurePhases WellFormed)
-    (pipeline : Laws.Step.PipelinePhases WellFormed) : Laws.Step.Framing Registry.hooks WellFormed :=
+    (pipeline : Laws.Step.PipelinePhases WellFormed) : Laws.Step.Framing Registry.hooks Proofs.Step.registeredWrites WellFormed :=
   have contract := fun b => Proofs.Step.registered_contract (registeredOps_alongside ops (framedBy_alongside b)
     (framedBy_stores b) (framedBy_occurs b)) Proofs.State.stateFacts
   have body := fun b => bodyPhases_alongside phases.toBodyPhases fun program => framedBy_body b program
@@ -769,7 +769,7 @@ theorem framing_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases 
 (`Laws.State.CountersFrom`, DC12) and every occurrence keyed in its scope occurrence (`Proofs.Frame.Keyed`, DC26), for
 every start (`Laws.Step.StartKeeps`). -/
 theorem keysAux_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases : Laws.Step.ClosurePhases WellFormed)
-    (pipeline : Laws.Step.PipelinePhases WellFormed) : Laws.Step.StartKeeps Registry.hooks Proofs.State.KeysAux :=
+    (pipeline : Laws.Step.PipelinePhases WellFormed) : Laws.Step.StartKeeps Registry.hooks Proofs.Step.registeredWrites Proofs.State.KeysAux :=
   have contract := fun start => Proofs.Step.registered_contract (registeredOps_alongside ops
     (fun program => alongside_both (countersFrom_alongside start program) (keyed_alongside program))
     (fun program => storesAlongside_both (countersFrom_stores start program) (keyed_stores program))
@@ -889,7 +889,7 @@ theorem endsKept_occursAlongside (b : State) (x : Option (OccurrenceId × Occurr
 /-- The registered hooks keep an input's end facts from its start beside `WellFormed`, under any exemption
 (`Laws.Step.EndsInv`), the hook contract `Laws.Step.complete_ends` and `MicroStepsKeepEnds` rest on. -/
 theorem endsInv_contract (ops : Proofs.Step.RegisteredOps WellFormed) (b : State) (x : Option (OccurrenceId × OccurrenceKey)) :
-    Laws.Step.HookContract Registry.hooks (Laws.Step.EndsInv b x) :=
+    Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites (Laws.Step.EndsInv b x) :=
   Proofs.Step.registered_contract (registeredOps_alongside ops (fun program => endsKept_alongside b x program) (endsKept_stores b x)
     (endsKept_occursAlongside b x))
     Proofs.State.stateFacts
@@ -897,7 +897,7 @@ theorem endsInv_contract (ops : Proofs.Step.RegisteredOps WellFormed) (b : State
 /-- The registered hooks keep an input's end facts under any exemption, an outflow's flows read off states that kept
 `WellFormed` alone (`Laws.Step.complete_ends`): the end facts read no flow token. -/
 theorem endsInv_sourced (ops : Proofs.Step.RegisteredOps WellFormed) (b : State) (x : Option (OccurrenceId × OccurrenceKey)) :
-    Laws.Step.HookContract Registry.hooks (Laws.Step.EndsInv b x) fun program s => WellFormed program s ∧ True :=
+    Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites (Laws.Step.EndsInv b x) fun program s => WellFormed program s ∧ True :=
   Proofs.Step.registered_sourced (endsInv_contract ops b x) fun program =>
     flowOps_alongside (endsKept_alongside b x program (srel := fun _ => True)).toFrameAlongside
       (endsKept_occursAlongside b x program) (ops.flow program)

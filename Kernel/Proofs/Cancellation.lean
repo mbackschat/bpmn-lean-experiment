@@ -457,13 +457,13 @@ def MicroStepsKeep (hooks : Hooks) (inv : Program → State → Prop) : Prop :=
 /-- The walk of `Laws.Step.Keeps` keeps a property beside `WellFormed` through each micro-step, with the completion
 pipeline as a premise: the closure's phases keep it by `ClosureAlongside` (`closurePhases_alongside`) when the issuer
 resets keep it (`reissue`), and each body runs beside the transitions and the issuer it starts from (`framing`). -/
-theorem microStepsKeep_alongside {hooks : Hooks} {rel : Program → State → Prop}
-    (contract : Laws.Step.HookContract hooks fun program s => WellFormed program s ∧ rel program s)
+theorem microStepsKeep_alongside {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {rel : Program → State → Prop}
+    (contract : Laws.Step.HookContract hooks hookWrites fun program s => WellFormed program s ∧ rel program s)
     (phases : Laws.Step.ClosurePhases WellFormed) (side : ∀ program, ClosureAlongside program (rel program))
     (reissue : ∀ program s unit, rel program s → rel program { s with issuing := unit, issueNext := 0 })
     (facts : Laws.Step.StateFacts)
     (pipeline : Laws.Step.PipelineKeeps hooks fun program s => WellFormed program s ∧ rel program s)
-    (framing : Laws.Step.Framing hooks WellFormed) :
+    (framing : Laws.Step.Framing hooks hookWrites WellFormed) :
     MicroStepsKeep hooks fun program s => WellFormed program s ∧ rel program s :=
   ⟨fun _ _ _ _ _ _ runs holds between first ran => Laws.Step.microStep_carries contract
       (closurePhases_alongside phases side reissue) pipeline framing (fun _ _ holds => holds.1) holds between
@@ -491,9 +491,9 @@ theorem once_of_count {α β : Type} [BEq α] [LawfulBEq α] {facts : List (α �
 own end facts (`Laws.Step.EndsKept.start`); its micro-steps carry them to the settled closure, whose draft is empty, so
 the removed occurrence's key, among distinct end keys, ends once in the journal, which run order only permutes. The
 closure keeps the start's counters (`aux`, `counts`), so the commit is the specified one (`Laws.Step.orderJournal_spec`). -/
-theorem removedEndOnce {hooks : Hooks} {aux : State → Program → State → Prop} {base : Program → State → Prop}
-    (kept : MicroStepsKeepEnds hooks) (relative : Laws.Step.StartKeeps hooks aux) (facts : Laws.Step.StateFacts)
-    (framing : Laws.Step.Framing hooks base) (auxBased : ∀ start program s, aux start program s → base program s)
+theorem removedEndOnce {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {aux : State → Program → State → Prop} {base : Program → State → Prop}
+    (kept : MicroStepsKeepEnds hooks) (relative : Laws.Step.StartKeeps hooks hookWrites aux) (facts : Laws.Step.StateFacts)
+    (framing : Laws.Step.Framing hooks hookWrites base) (auxBased : ∀ start program s, aux start program s → base program s)
     (entry : ∀ program s, WellFormed program s → (∀ o ∈ s.occurrences, o.id.scope = o.scope) → aux s program s)
     (counts : ∀ start program s, aux start program s → Laws.State.CountersFrom start s)
     (settles : Laws.Step.SettlesFrom hooks WellFormed) (stable : Laws.Step.OfferStable hooks) : RemovedEndOnce hooks := by

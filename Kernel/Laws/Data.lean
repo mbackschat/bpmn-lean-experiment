@@ -3,6 +3,8 @@ module
 public import Kernel.Hooks
 public import Kernel.Laws.State.Derived
 public import Kernel.Laws.Data.Values
+public import Kernel.Laws.State.Parts
+import Kernel.Laws.State.Writes
 public import Kernel.Feature.Data
 import all Kernel.Feature.Data
 import Kernel.Laws.Hooks
@@ -210,6 +212,15 @@ theorem writeOutputs_induction {ctx : Ctx} {scope : ScopeOccurrenceId} {writes :
       dsimp only at wrote
       repeat' split at wrote
       all_goals first | (simp at wrote; done) | (cases wrote; exact set _ _ _ _ holds)
+
+/-- What `Hooks.writeOutputs` of Data writes (KD2′): variable writes. -/
+def writeOutputsWrites : List Laws.State.Part := Laws.State.Writes.setVariable
+
+theorem writeOutputs_keptOutside {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
+    {rule : WriteRule} {state after : State} (ran : Feature.Data.writeOutputs ctx scope writes rule state = .ok after) :
+    Laws.State.KeptOutside writeOutputsWrites state after :=
+  writeOutputs_induction (Laws.State.KeptOutside writeOutputsWrites state)
+    (fun s _ _ _ kept => kept.then (Laws.State.setVariable_keptOutside s _ _ _)) (.refl _ _) ran
 
 /-- `Hooks.removeVariables` of Data keeps `inv`. -/
 theorem removeVariables_keeps {inv : State → Prop} (ops : StateOps inv) {ctx : Ctx} {scope : ScopeOccurrenceId}

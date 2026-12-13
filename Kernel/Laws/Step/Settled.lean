@@ -18,7 +18,7 @@ open Kernel Kernel.Step Kernel.Laws.State
 
 section Walk
 
-variable {hooks : Hooks} {inv : Program → State → Prop} {base : Program → State → Prop}
+variable {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {inv : Program → State → Prop} {base : Program → State → Prop}
 
 /-- The closure's indexes cover a state as they cover it with its reach reports emptied, which none reads. -/
 theorem indexes_unreport {ctx : Ctx} {log : RunLog} {queue : TokenQueue} {idle : IdleRanked} {runs : ParkedIndex}
@@ -35,8 +35,8 @@ theorem indexes_unreport {ctx : Ctx} {log : RunLog} {queue : TokenQueue} {idle :
 idle index, the settle record and the offer queue cover, between micro-steps that leave no running batch, for hooks that
 keep `inv` and, beside it, queue no token outside the running batch, report what they may leave idle, the arrivals whose
 parking they change and what a parked join's offer reads, and refuse offers only by what they read (`Framing`). -/
-theorem settleIndexed_eq (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem settleIndexed_eq (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} :
     ∀ (fuel work : Nat) (log : RunLog) (queue : TokenQueue) (idle : IdleRanked) (runs : ParkedIndex)
       (offers : OfferQueue) (state : State),
@@ -109,14 +109,14 @@ reported every idle scope occurrence and refuses every join slot outside its off
 the indexes it builds cover the queue and the idle scope occurrences (`indexed_first`, `idleIndexed_first`), the offer
 queue covers the state once it takes the unit's reports pending (`markReported_covers`), and `settleIndexed_eq` from the
 state with the unit's reach reports emptied, which `Step.settle` empties first (`settle_unreport`). -/
-theorem settleFrom_settle (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem settleFrom_settle (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {start moved : State}
     {fuel work : Nat} (holds : inv ctx.program start) (between : Between start)
     (unqueued : start.queuedTokens = ∅ ∧ start.transitions = ∅ ∧ Laws.State.IdleTracked start)
     (seeded : Seeded hooks ctx start)
-    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks hookWrites keep → BodyPhases keep pick →
       keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element owner body start = .ok moved) :
@@ -151,8 +151,8 @@ abbrev SettlesFrom (hooks : Hooks) (inv : Program → State → Prop) : Prop :=
     microStep hooks ctx unit cause none State.root transition start = .ok moved →
     settleFrom hooks ctx fuel work unit start moved = settle hooks ctx fuel work (RunLog.record {} unit) moved
 
-theorem settlesFrom_of (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem settlesFrom_of (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) : SettlesFrom hooks inv :=
   fun _ _ _ _ _ _ _ _ runs holds between first unqueued seeded stepped =>
     settleFrom_settle contract phases facts pipeline framing based holds between unqueued seeded
@@ -248,8 +248,8 @@ theorem reset_inputStart {program : Program} {before start : State} {at? : Optio
 intents ordered by the run log (`Step.orderJournal`) are the committed state's, for hooks that keep their contract,
 from a committed, rested before-state whose input start keeps it. It needs no `Phases.runOrder`, so an invariant of the
 closure's keyed content holds there. -/
-theorem running_settles (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem running_settles (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {program : Program} {before : State} {input : Input}
     {after : State} (committed : Laws.State.Committed before) (rested : Rested hooks program before)
     (holds : inv program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder })

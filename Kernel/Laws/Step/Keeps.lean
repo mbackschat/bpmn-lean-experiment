@@ -45,7 +45,7 @@ theorem microStep_preserves {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause 
 
 section Keeps
 
-variable {hooks : Hooks} {inv : Program → State → Prop} {pick : Pick}
+variable {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {inv : Program → State → Prop} {pick : Pick}
 
 /-! ### The bodies of `Step`
 
@@ -58,7 +58,7 @@ theorem advanceClock_keeps (phases : BodyPhases inv pick) {program : Program} {a
   · exact same ▸ holds
   · exact moved ▸ phases.clock _ _ _ holds
 
-theorem continueAfter_keeps {src : Program → State → Prop} (contract : HookContract hooks inv src) {ctx : Ctx}
+theorem continueAfter_keeps {src : Program → State → Prop} (contract : HookContract hooks hookWrites inv src) {ctx : Ctx}
     {occurrence : Occurrence} {leave : Leave} {writes : List (String × Value)} {state after : State}
     (holds : inv ctx.program state) (stands : ScopeStands state occurrence.scope)
     (continues : Laws.Flow.LeavesFrom (src ctx.program) ctx.program state occurrence leave)
@@ -72,7 +72,7 @@ theorem continueAfter_keeps {src : Program → State → Prop} (contract : HookC
 
 /-- The completion pipeline keeps `inv`: its continuation comes from where the completion did, read off the states
 it ran through, which keep the scope occurrences and add no instance entry. -/
-theorem complete_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) (pipeline : PipelinePhases inv)
+theorem complete_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (pipeline : PipelinePhases inv)
     (facts : StateFacts) : PipelineKeeps hooks inv := by
   intro ctx id leave writes rule state after holds free unstaged source _ ran
   obtain ⟨occurrence, sourceType, begun, pipeline⟩ := complete_ok ran
@@ -140,7 +140,7 @@ theorem complete_keeps (contract : HookContract hooks inv) (phases : BodyPhases 
       (toWritten _ (retainedFrame.instances.trans removedInstances)
         (fun entry member => retainedFrame.scopes ▸ removedScopes entry member)) continuing)
 
-theorem fireItem_keeps (contract : HookContract hooks inv) {ctx : Ctx} {item : OpenItem} {fired : Fired}
+theorem fireItem_keeps (contract : HookContract hooks hookWrites inv) {ctx : Ctx} {item : OpenItem} {fired : Fired}
     {state after : State} (holds : inv ctx.program state) (open_ : item ∈ itemList state.openItems)
     (first : ∀ at_, fired = .timer at_ → Laws.State.InputStart state)
     (ran : fireItem hooks ctx item fired state = .ok after) : inv ctx.program after := by
@@ -150,7 +150,7 @@ theorem fireItem_keeps (contract : HookContract hooks inv) {ctx : Ctx} {item : O
 
 /-- The stages after a begin's entry keep `inv`: the opening keeps the begin's frame (`HookContract.armBegun`), and a
 behaviour that keeps `inv` from any state the frame reaches from the entered one keeps it after. -/
-theorem afterEntry_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) {ctx : Ctx} {occurrence : Occurrence} {boundaries : Bool}
+theorem afterEntry_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) {ctx : Ctx} {occurrence : Occurrence} {boundaries : Bool}
     {opened : Option ScopeOccurrenceId} {behave : State → Outcome} {state after : State} (holds : inv ctx.program state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (standing : ScopeStands state occurrence.scope)
@@ -181,7 +181,7 @@ theorem startsInstance_stands {state : State} {scope : ScopeOccurrenceId} (start
 
 /-- A start Event's begin keeps `inv`: an instance's start opens its root's Event Sub-Process starts in the scope
 occurrence it began in, which stands (`startsInstance_stands`), before the start Event's arrival. -/
-theorem beginStart_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) {ctx : Ctx} {header : Header} {payload : StartPayload}
+theorem beginStart_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) {ctx : Ctx} {header : Header} {payload : StartPayload}
     {trigger : StartTrigger} {occurrence : Occurrence} {state after : State} (holds : inv ctx.program state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (ran : beginStart hooks ctx header payload trigger occurrence state = .ok after) : inv ctx.program after := by
@@ -196,7 +196,7 @@ theorem beginStart_keeps (contract : HookContract hooks inv) (phases : BodyPhase
     exact contract.arriveStart _ _ _ _ _ _ _ holds member begun ran
 
 /-- An Activity's begin keeps `inv` for an occurrence `Step.begin` has just begun, owning no scope occurrence yet. -/
-theorem beginActivity_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) {ctx : Ctx} {header : Header}
+theorem beginActivity_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) {ctx : Ctx} {header : Header}
     {payload : ActivityPayload} {occurrence : Occurrence} {state after : State} (holds : inv ctx.program state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (unstarted : (ctx.program.element? occurrence.element).bind (·.start?) = none) (role : occurrence.role = .element)
@@ -218,7 +218,7 @@ theorem beginActivity_keeps (contract : HookContract hooks inv) (phases : BodyPh
 /-- A Scope's begin keeps `inv` for an occurrence `Step.begin` has just begun, its start Event's reservation beginnable
 in, and lying in, the scope occurrence it began in, and unclaimed: the entry places it in the entered scope occurrence,
 and the start values and the opening keep it there (`BeginFrame.ready`). -/
-theorem beginScope_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) (facts : StateFacts) {ctx : Ctx} {header : Header} {payload : ScopePayload}
+theorem beginScope_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (facts : StateFacts) {ctx : Ctx} {header : Header} {payload : ScopePayload}
     {occurrence : Occurrence} {entry : ScopeEntry} {writes : List (String × Value)} {state after : State}
     (holds : inv ctx.program state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (named : header.id = occurrence.element)
@@ -244,7 +244,7 @@ theorem beginScope_keeps (contract : HookContract hooks inv) (phases : BodyPhase
 
 /-- A Multi-Instance body's begin keeps `inv` for a body occurrence `Step.begin` has just begun, its start the draft's
 newest and no running body keyed by it, which its behaviour reads of the begun state. -/
-theorem beginBody_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) {ctx : Ctx} {header : Header} {envelope : Envelope}
+theorem beginBody_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) {ctx : Ctx} {header : Header} {envelope : Envelope}
     {loop : MultiInstance} {occurrence : Occurrence} {state after : State} (holds : inv ctx.program state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (body : occurrence.role = .multiInstanceBody) (named : header.id = occurrence.element)
@@ -265,7 +265,7 @@ theorem beginBody_keeps (contract : HookContract hooks inv) (phases : BodyPhases
 /-- A begun occurrence's dispatch to its element's hook keeps `inv`; one numbered as a body is of an element with a
 Multi-Instance envelope, so any hook but `Hooks.enterBody` gets one of the element role, a throw's hook
 gets one begun from a state that kept `inv`, and an Activity's one that owns no scope occurrence yet. -/
-theorem dispatch_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) (facts : StateFacts) {ctx : Ctx} {occurrence : Occurrence} {entry : ScopeEntry}
+theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (facts : StateFacts) {ctx : Ctx} {occurrence : Occurrence} {entry : ScopeEntry}
     {trigger : StartTrigger} {state after : State} (holds : inv ctx.program state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true) (inner : ∀ id ∈ entry.inner.toList,
       Laws.State.Beginnable state occurrence.scope id ∧ Laws.State.Unclaimed state id ∧
@@ -313,7 +313,7 @@ theorem dispatch_keeps (contract : HookContract hooks inv) (phases : BodyPhases 
 
 /-- A begin keeps `inv`: it begins only in a scope occurrence that stands, hands the begun occurrence on and writes its
 start's values from a scope occurrence that stands. -/
-theorem begin_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) (facts : StateFacts) {ctx : Ctx}
+theorem begin_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (facts : StateFacts) {ctx : Ctx}
     {request : BeginRequest} {state after : State} (holds : inv ctx.program state) (admitted : Admitted state request)
     (origin : BeginOrigin pick inv ctx.program state request) (ran : begin hooks ctx request state = .ok after) :
     inv ctx.program after := by
@@ -347,7 +347,7 @@ theorem begin_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv
 /-- A release keeps `inv`: it changes nothing, or takes its occurrence's held entry off, runs its Activity's or Scope's
 arrival again for the occurrence, which stands begun, of the element role and owning no scope occurrence, and records
 its activation. -/
-theorem releaseHeld_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) (facts : StateFacts) {ctx : Ctx}
+theorem releaseHeld_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (facts : StateFacts) {ctx : Ctx}
     {id : OccurrenceId} {state after : State} (holds : inv ctx.program state)
     (ran : releaseHeld hooks ctx id state = .ok after) : inv ctx.program after := by
   rcases releaseHeld_ok ran with rfl | ⟨occurrence, next, found, rest⟩
@@ -383,7 +383,7 @@ theorem dispatchBegin_stands {ctx : Ctx} {request : BeginRequest} {state after :
 
 /-- A queued signal the closure takes under `pick` keeps `inv`: its work runs only once what it names stands, or
 changes nothing (`Laws.Step`'s queued work whose target is gone). -/
-theorem signal_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) (facts : StateFacts)
+theorem signal_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (facts : StateFacts)
     (pipeline : PipelineKeeps hooks inv) {ctx : Ctx}
     {queue : State} {next : Signal} {unit : UnitKey} {after : State} (holds : inv ctx.program queue)
     (issuer : queue.issuing = unit) (picked : pick.TakesSignal queue.queuedSignals unit next)
@@ -454,7 +454,7 @@ theorem signal_keeps (contract : HookContract hooks inv) (phases : BodyPhases in
     exact contract.compensationReady _ _ _ _ _ _ popped stands ⟨queue, unit, holds, found, rfl⟩ ran
   | onRelease ran => exact releaseHeld_keeps contract phases facts popped ran
 
-theorem completeIdleScope_keeps (contract : HookContract hooks inv) (facts : StateFacts) {ctx : Ctx}
+theorem completeIdleScope_keeps (contract : HookContract hooks hookWrites inv) (facts : StateFacts) {ctx : Ctx}
     {scope : ScopeOccurrence} {state after : State} (holds : inv ctx.program state) (member : scope ∈ state.scopes)
     (ran : completeIdleScope hooks ctx scope state = .ok after) : inv ctx.program after := by
   obtain ⟨_, occurrence, link, ⟨found, completed⟩⟩ := completeIdleScope_ok ran
@@ -467,7 +467,7 @@ theorem completeIdleScope_keeps (contract : HookContract hooks inv) (facts : Sta
 
 /-- An offer of a parked arrival's join slot that fires keeps `inv`: its gateway's hook ran on the state the closure
 reached under the offer's unit as the issuer, for an occurrence that stands. -/
-theorem offer_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) (facts : StateFacts) {ctx : Ctx}
+theorem offer_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (facts : StateFacts) {ctx : Ctx}
     {state : State} {waiting : Parked} {slot : List Parked} {gateway : ElementId} {scope : ScopeOccurrenceId}
     {named : OccurrenceId} {offered : State} {unit : UnitKey} (listed : ∀ w ∈ slot, w ∈ state.slots.parked)
     (holds : inv ctx.program { state with issuing := unit, issueNext := 0 })
@@ -483,7 +483,7 @@ theorem offer_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv
     (phases.parkedBegun _ _ _ _ holds parked member (same.trans named.symm))
     ⟨element, isGateway, .inr ⟨waiting, parked, named.trans same.symm, targeted⟩⟩ offering).1
 
-theorem transition_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) {ctx : Ctx}
+theorem transition_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) {ctx : Ctx}
     {transition : State → Outcome} (runs : RunsTransition hooks ctx transition) {state after : State}
     (holds : inv ctx.program state) (first : Laws.State.InputStart state) (ran : transition state = .ok after) :
     inv ctx.program after := by
@@ -567,9 +567,9 @@ abbrev Framed (base : Program → State → Prop) (b : State) (program : Program
 
 /-- What the hooks and phases keep of `base` and, beside it, of the transitions and the issuer a body starts from, for
 every start; and that `State.queueBatch` moves neither (`Laws.State.queueBatch_grouped_eq`, which this module cannot read). -/
-structure Framing (hooks : Hooks) (base : Program → State → Prop) : Prop where
+structure Framing (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) (base : Program → State → Prop) : Prop where
   phases : ClosurePhases base
-  contract : ∀ b, HookContract hooks (Framed base b)
+  contract : ∀ b, HookContract hooks hookWrites (Framed base b)
   body : ∀ b, BodyPhases (Framed base b)
   pipeline : ∀ b, PipelineKeeps hooks (Framed base b)
   queueBatch : ∀ (s : State) unit grouped, (s.queueBatch unit grouped).transitions = s.transitions ∧
@@ -602,7 +602,7 @@ section Walk
 variable {base : Program → State → Prop}
 
 /-- The hooks a conclusion runs once it journalled `unit` keep `Framed` from the journalled state. -/
-theorem Framing.written (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKey} {transition : Transition}
+theorem Framing.written (framing : Framing hooks hookWrites base) {ctx : Ctx} {unit : UnitKey} {transition : Transition}
     {state notified written : State}
     (based : base ctx.program
       { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] })
@@ -619,7 +619,7 @@ theorem Framing.written (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
 
 /-- The hooks a conclusion runs once it journalled `unit` keep its transition, so `State.queueBatch` then moves the
 batches under a journalled unit (`Laws.State.Journalled`). -/
-theorem Framing.journalled (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKey} {transition : Transition}
+theorem Framing.journalled (framing : Framing hooks hookWrites base) {ctx : Ctx} {unit : UnitKey} {transition : Transition}
     {state notified written : State}
     (based : base ctx.program
       { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] })
@@ -633,7 +633,7 @@ theorem Framing.journalled (framing : Framing hooks base) {ctx : Ctx} {unit : Un
 state `b` its body started from, keeps `inv` and leaves the closure `Between` micro-steps: it journals the unit, which
 `b` has not run, and makes the seed the issuer again, whose issues the table cannot hold, since the seed's unit never
 runs. -/
-theorem conclude_carries (contract : HookContract hooks inv) (phases : ClosurePhases inv) (framing : Framing hooks base)
+theorem conclude_carries (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (framing : Framing hooks hookWrites base)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {b state after : State} (issuing : b.issuing = unit) (unrun : b.transitions.contains unit = false)
     (unseeded : unit ≠ .ofRoot .seed) (seed : b.transitions.contains (.ofRoot .seed) = false)
@@ -695,7 +695,7 @@ law holds when the body began at `state`, whose queue keys belong to units that 
 unit that had not run and is not the seed's. `written` queues under no key `state` does not (`Laws.State.QueuedFrom`): the body and the
 hooks keep the transitions (`Framed`) and queue only into the batches, so the unit's keys stay absent, and the group
 roots are fresh (`GroupsFresh`) and apart from every unit's signal step (`GroupsApart`). -/
-theorem conclude_grows (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
+theorem conclude_grows (framing : Framing hooks hookWrites base) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {state mid after : State}
     (framedMid : Framed base { state with issuing := unit, issueNext := 0 } ctx.program mid)
     (keyed : Laws.State.QueuesKeyed state) (unrun : state.transitions.contains unit = false)
@@ -744,11 +744,11 @@ theorem conclude_grows (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKe
 
 /-- A micro-step whose body keeps every invariant its hooks and phases keep keeps `inv`, and leaves the closure
 `Between` micro-steps, from a state that keeps `inv` between them. -/
-theorem microStep_carries (contract : HookContract hooks inv) (phases : ClosurePhases inv)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base) (based : ∀ program s, inv program s → base program s)
+theorem microStep_carries (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base) (based : ∀ program s, inv program s → base program s)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (holds : inv ctx.program state) (between : Between state)
-    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks hookWrites keep → BodyPhases keep pick →
       keep ctx.program { state with issuing := unit, issueNext := 0 } →
       ∀ next, body { state with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (ran : microStep hooks ctx unit cause element owner body state = .ok after) :
@@ -769,8 +769,8 @@ end Walk
 
 /-- A moved token's micro-step concludes from a state that keeps `inv` and a side invariant, each under the unit as the
 issuer, the token taken under `pick`. -/
-theorem moveToken_concludes {side : Program → State → Prop} (contract : HookContract hooks inv)
-    (phases : BodyPhases inv pick) (pipeline : PipelineKeeps hooks inv) (sideContract : HookContract hooks side)
+theorem moveToken_concludes {side : Program → State → Prop} (contract : HookContract hooks hookWrites inv)
+    (phases : BodyPhases inv pick) (pipeline : PipelineKeeps hooks inv) (sideContract : HookContract hooks hookWrites side)
     (sidePhases : BodyPhases side) (sidePipeline : PipelineKeeps hooks side) (facts : StateFacts) {ctx : Ctx}
     {unit : UnitKey} {token : Token} {state after : State} (holds : inv ctx.program { state with issuing := unit, issueNext := 0 })
     (sideHolds : side ctx.program { state with issuing := unit, issueNext := 0 })
@@ -853,8 +853,8 @@ theorem closureStep_fresh {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state aft
 whose phases hold under `pick`, and a side invariant, whose phases hold whichever unit runs, under the unit as the
 issuer: a queued signal's, a moved token's, an idle scope occurrence's completion, a parked arrival's offer and the
 instance's completion. -/
-theorem fireStep_concludes {side : Program → State → Prop} (contract : HookContract hooks inv)
-    (phases : BodyPhases inv pick) (pipeline : PipelineKeeps hooks inv) (sideContract : HookContract hooks side)
+theorem fireStep_concludes {side : Program → State → Prop} (contract : HookContract hooks hookWrites inv)
+    (phases : BodyPhases inv pick) (pipeline : PipelineKeeps hooks inv) (sideContract : HookContract hooks hookWrites side)
     (sidePhases : BodyPhases side) (sidePipeline : PipelineKeeps hooks side) (facts : StateFacts) {ctx : Ctx}
     {unit : UnitKey} {state after : State} (holds : inv ctx.program { state with issuing := unit, issueNext := 0 })
     (sideHolds : side ctx.program { state with issuing := unit, issueNext := 0 })
@@ -896,8 +896,8 @@ theorem fireStep_concludes {side : Program → State → Prop} (contract : HookC
 
 /-- A closure micro-step concludes, under its unit, from a state that keeps `inv` and a side invariant under the unit as
 the issuer: the walk (`fireStep_concludes`) under any pick, `Step.settle`'s order among them (`ClosureStep.fire`). -/
-theorem closureStep_concludes {side : Program → State → Prop} (contract : HookContract hooks inv)
-    (phases : BodyPhases inv pick) (pipeline : PipelineKeeps hooks inv) (sideContract : HookContract hooks side)
+theorem closureStep_concludes {side : Program → State → Prop} (contract : HookContract hooks hookWrites inv)
+    (phases : BodyPhases inv pick) (pipeline : PipelineKeeps hooks inv) (sideContract : HookContract hooks hookWrites side)
     (sidePhases : BodyPhases side) (sidePipeline : PipelineKeeps hooks side) (facts : StateFacts) {ctx : Ctx}
     {log : RunLog} {unit : UnitKey} {state after : State}
     (holds : inv ctx.program { state with issuing := unit, issueNext := 0 })
@@ -913,8 +913,8 @@ section Walk
 variable {base : Program → State → Prop}
 
 /-- A micro-step of the closure, whichever unit it runs, keeps `inv` between micro-steps. -/
-theorem fireStep_carries (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem fireStep_carries (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {unit : UnitKey}
     {state after : State} (holds : inv ctx.program state) (between : Between state)
     (step : FireStep .free hooks ctx unit state after) : inv ctx.program after ∧ Between after := by
@@ -930,16 +930,16 @@ theorem fireStep_carries (contract : HookContract hooks inv) (phases : ClosurePh
     between.seed kept framedMid concluded
 
 /-- A closure micro-step keeps `inv` between micro-steps. -/
-theorem closureStep_carries (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem closureStep_carries (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {log : RunLog} {unit : UnitKey}
     {state after : State} (holds : inv ctx.program state) (between : Between state)
     (step : ClosureStep hooks ctx log unit state after) : inv ctx.program after ∧ Between after :=
   fireStep_carries (ctx := settleCtx ctx log state) contract phases facts pipeline framing based holds between step.fire
 
 /-- The closure keeps `inv` between micro-steps. -/
-theorem settle_carries (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem settle_carries (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} :
     ∀ (fuel work : Nat) (log : RunLog) (state : State) (after : State × RunLog), inv ctx.program state →
       Between state → settle hooks ctx fuel work log state = .ok after → inv ctx.program after.1 ∧ Between after.1 :=
@@ -962,8 +962,8 @@ theorem advanceClock_between {at? : Option Nat} {state after : State} (between :
   · exact ⟨between.untabled, between.seed, between.seeded⟩
 
 /-- An input's micro-step and the closure after it keep `inv` between micro-steps, from a start that keeps it. -/
-theorem input_carries (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem input_carries (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {transition : State → Outcome}
     (runs : RunsTransition hooks ctx transition) {cause : Cause} {start moved : State} {settled : State × RunLog}
     (started : inv ctx.program start) (between : Between start) (first : Laws.State.InputStart start)

@@ -42,8 +42,8 @@ unavailable count or collection), that the only held entry they create is their 
 release that holds again needs no obligation: `Step.releaseHeld` then returns the state it started from. Apart from
 `HookContract`, so the registered hooks' contract of `WellFormed` stands unchanged; the registered hooks discharge it
 with the feature bodies (K5b). -/
-structure HeldHooks (hooks : Hooks) : Prop where
-  contract : HookContract hooks HeldInv
+structure HeldHooks (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) : Prop where
+  contract : HookContract hooks hookWrites HeldInv
   enterActivity : ∀ ctx header payload occurrence state after result, HeldInv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true →
     hooks.enterActivity ctx header payload occurrence state = .ok (after, result) →
@@ -73,7 +73,7 @@ theorem arrival_size {before after : HeldMap} {occurrence : Occurrence} (unheld 
 
 /-- **The held-record creation law at an Activity's entry** (K5a): from an occurrence no held entry names, as every
 begin hands one over (`begin_unheld`), the entry either holds nothing or adds exactly its occurrence's entry. -/
-theorem HeldHooks.enterActivity_size {hooks : Hooks} (obligations : HeldHooks hooks) {ctx : Ctx} {header : Header}
+theorem HeldHooks.enterActivity_size {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (obligations : HeldHooks hooks hookWrites) {ctx : Ctx} {header : Header}
     {payload : ActivityPayload} {occurrence : Occurrence} {state after : State}
     {result : Option (List (String × Value))} (holds : HeldInv ctx.program state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
@@ -85,7 +85,7 @@ theorem HeldHooks.enterActivity_size {hooks : Hooks} (obligations : HeldHooks ho
   arrival_size unheld (obligations.enterActivity _ _ _ _ _ _ _ holds member begun ran)
 
 /-- **The held-record creation law at a Scope's entry**, as at an Activity's. -/
-theorem HeldHooks.enterSubProcess_size {hooks : Hooks} (obligations : HeldHooks hooks) {ctx : Ctx} {header : Header}
+theorem HeldHooks.enterSubProcess_size {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (obligations : HeldHooks hooks hookWrites) {ctx : Ctx} {header : Header}
     {payload : ScopePayload} {occurrence : Occurrence} {entry : ScopeEntry} {state after : State}
     {result : Option ScopeOccurrenceId} (holds : HeldInv ctx.program state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true) (unheld : state.slots.heldMap[occurrence.id]? = none)
@@ -96,7 +96,7 @@ theorem HeldHooks.enterSubProcess_size {hooks : Hooks} (obligations : HeldHooks 
   arrival_size unheld (obligations.enterSubProcess _ _ _ _ _ _ _ _ holds member begun ran)
 
 /-- **The held-record creation law at a Multi-Instance body's entry** (K5a), as at an Activity's. -/
-theorem HeldHooks.enterBody_size {hooks : Hooks} (obligations : HeldHooks hooks) {ctx : Ctx}
+theorem HeldHooks.enterBody_size {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (obligations : HeldHooks hooks hookWrites) {ctx : Ctx}
     {header : Header} {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence} {state after : State}
     {result : Option ScopeOccurrenceId} (holds : HeldInv ctx.program state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true) (unheld : state.slots.heldMap[occurrence.id]? = none)
@@ -219,8 +219,8 @@ theorem pipelinePhases_held (pipeline : PipelinePhases WellFormed) : PipelinePha
 
 /-- **A closure keeps the pair** (`Step.settle`): from the hooks' obligations and the phases of `WellFormed`, by the walk
 of `settle_carries`. -/
-theorem settle_held {hooks : Hooks} (obligations : HeldHooks hooks) (phases : Phases WellFormed)
-    (pipeline : PipelinePhases WellFormed) (facts : StateFacts) (framing : Framing hooks WellFormed) {ctx : Ctx}
+theorem settle_held {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (obligations : HeldHooks hooks hookWrites) (phases : Phases WellFormed)
+    (pipeline : PipelinePhases WellFormed) (facts : StateFacts) (framing : Framing hooks hookWrites WellFormed) {ctx : Ctx}
     {fuel work : Nat} {log : RunLog} {state : State} {after : State × RunLog} (holds : HeldInv ctx.program state)
     (between : Between state) (ran : settle hooks ctx fuel work log state = .ok after) :
     HeldInv ctx.program after.1 ∧ Between after.1 :=

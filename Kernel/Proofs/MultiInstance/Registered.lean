@@ -224,7 +224,7 @@ theorem multiInstanceKeeps_framed : Proofs.Step.MultiInstanceKeeps Framed where
       occurrence writes state after holds.1 stands ran, instanceCompleted_framed holds.1 holds.2 stands ran⟩
 
 /-- The registered hooks keep `Framed`. -/
-theorem framed_contract : Laws.Step.HookContract Registry.hooks Framed :=
+theorem framed_contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Framed :=
   Proofs.Step.registered_contract_of
     (featureOps_frame Proofs.Step.registeredOps_wellFormed.toFeatureOps
       (fun program => (runsFramed_frameAlongside program).toFrameAlongside) runsFramed_occursAlongside)
@@ -280,7 +280,7 @@ theorem queued_unbatched (state : State) (unit : UnitKey) (grouped : Nat → Opt
 
 /-- The registered hooks keep `BeginsKept` of each snapshot of the transitions beside `WellFormed`. -/
 theorem beginsKept_contract (T : TreeMap UnitKey Transition compare) (log : RunLog) (unit : UnitKey) :
-    Laws.Step.HookContract Registry.hooks fun program s => WellFormed program s ∧ BeginsKept program T log unit s :=
+    Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites fun program s => WellFormed program s ∧ BeginsKept program T log unit s :=
   Proofs.Step.registered_contract_of
     (featureOps_frame Proofs.Step.registeredOps_wellFormed.toFeatureOps
       (fun program => (beginsKept_alongside program T log unit).toFrameAlongside)
@@ -674,7 +674,7 @@ theorem multiInstanceKeeps_composed {below : Issue → Issue → Prop}
 /-- The registered hooks keep `Composed`, for a relation `below` that orders the issuer's fresh activations by index. -/
 theorem composed_contract {below : Issue → Issue → Prop}
     (fresh : ∀ unit i j, i < j → below (.fresh unit i) (.fresh unit j)) :
-    Laws.Step.HookContract Registry.hooks (Composed below) :=
+    Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites (Composed below) :=
   Proofs.Step.registered_contract_of
     (featureOps_frame Proofs.Step.registeredOps_wellFormed.toFeatureOps
       (fun program => (framedNumbered_frameAlongside program).toFrameAlongside) framedNumbered_occursAlongside)
@@ -829,7 +829,7 @@ theorem multiInstanceKeeps_both {A B : Program → State → Prop}
 
 /-- The registered hooks keep `Sided`. -/
 theorem sided_contract (T : TreeMap UnitKey Transition compare) (log : RunLog) (unit : UnitKey) :
-    Laws.Step.HookContract Registry.hooks (Sided T log unit) :=
+    Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites (Sided T log unit) :=
   Proofs.Step.registered_contract_of
     (featureOps_frame Proofs.Step.registeredOps_wellFormed.toFeatureOps
       (fun program => Proofs.Frame.frameAlongside_both (beginsKept_alongside program T log unit).toFrameAlongside
@@ -890,7 +890,7 @@ theorem sided_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Caus
     (Proofs.Step.registered_framing.journalled journalled.1 notifying writing) ⟨kept.1, recorded⟩).2⟩
 
 /-- The numbering in run order rides the log-aware walk beside `BeginsKept` under the registered hooks. -/
-theorem composed_ridesLog : RidesLog Registry.hooks (fun log => Composed (RunBelow log)) Sided where
+theorem composed_ridesLog : RidesLog Registry.hooks Proofs.Step.registeredWrites (fun log => Composed (RunBelow log)) Sided where
   contract := sided_contract
   phases := sided_bodyPhases
   pipeline T log unit := Proofs.Frame.pipelinePhases_both
@@ -1139,7 +1139,7 @@ theorem since_multiInstanceKeeps (b : State) : Proofs.Step.MultiInstanceKeeps (S
 /-! ### Through an input -/
 
 /-- The registered hooks keep `SinceFramed`. -/
-theorem since_contract (b : State) : Laws.Step.HookContract Registry.hooks (SinceFramed b) :=
+theorem since_contract (b : State) : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites (SinceFramed b) :=
   have stores := fun program => Proofs.Frame.storesAlongside_both (since_frameAlongside b program)
     (runsFramed_frameAlongside program)
   have occurs := fun program => Proofs.Frame.occursAlongside_both (since_occursAlongside b program)

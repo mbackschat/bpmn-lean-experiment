@@ -32,8 +32,8 @@ Apart from `HookContract`, so the registered hooks' contract of `WellFormed` sta
 discharge it with the feature bodies (K5b). The join's park (`Hooks.arriveGateway`) is where the substance lies: it
 parks only an arrival whose record stands (`Laws.State.park_parkedSound`'s premises) and queues completions only of
 arrivals it unparked. -/
-structure ParkedHooks (hooks : Hooks) : Prop where
-  contract : HookContract hooks ParkedInv
+structure ParkedHooks (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) : Prop where
+  contract : HookContract hooks hookWrites ParkedInv
   leave : ∀ ctx occurrence state after, ParkedInv ctx.program state → hooks.leave ctx occurrence state = .ok after →
     ∀ w ∈ after.slots.parked, w ∈ state.slots.parked
   writeOutputs : ∀ ctx scope writes rule state after, ParkedInv ctx.program state →
@@ -182,7 +182,7 @@ theorem phases_parked (phases : Phases WellFormed) : Phases ParkedInv :=
 /-- **The completion pipeline keeps the pair** (`PipelineKeeps`): the walk of `complete_keeps`, carrying that the
 completing occurrence is no parked arrival (`completion_unparked`) to its removal, since no phase between parks
 (`ParkedHooks`). -/
-theorem complete_parkedSound {hooks : Hooks} (parks : ParkedHooks hooks) (phases : BodyPhases WellFormed)
+theorem complete_parkedSound {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (parks : ParkedHooks hooks hookWrites) (phases : BodyPhases WellFormed)
     (pipeline : PipelinePhases WellFormed) (facts : StateFacts) : PipelineKeeps hooks ParkedInv := by
   intro ctx id leave writes rule state after holds free unstaged source origin ran
   have unparked := completion_unparked origin
@@ -269,8 +269,8 @@ theorem complete_parkedSound {hooks : Hooks} (parks : ParkedHooks hooks) (phases
 
 /-- **A closure keeps the pair** (`Step.settle`): from the obligations of the hooks (`ParkedHooks`) and the phases of
 `WellFormed`, by the walk of `settle_carries`. -/
-theorem settle_parked {hooks : Hooks} (parks : ParkedHooks hooks) (phases : Phases WellFormed)
-    (pipeline : PipelinePhases WellFormed) (facts : StateFacts) (framing : Framing hooks WellFormed) {ctx : Ctx}
+theorem settle_parked {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (parks : ParkedHooks hooks hookWrites) (phases : Phases WellFormed)
+    (pipeline : PipelinePhases WellFormed) (facts : StateFacts) (framing : Framing hooks hookWrites WellFormed) {ctx : Ctx}
     {fuel work : Nat} {log : RunLog} {state : State} {after : State × RunLog} (holds : ParkedInv ctx.program state)
     (between : Between state) (ran : settle hooks ctx fuel work log state = .ok after) :
     ParkedInv ctx.program after.1 ∧ Between after.1 :=

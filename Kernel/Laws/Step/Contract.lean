@@ -3,6 +3,7 @@ module
 public import Kernel.Step
 public import Kernel.State.Variables
 public import Kernel.Laws.State.Frames
+public import Kernel.Laws.State.Parts
 public import Kernel.Laws.IL.Types
 public import Kernel.Laws.Flow.Sources
 public import Kernel.Laws.Step.Order
@@ -496,14 +497,40 @@ theorem BeginOrigin.free {pick : Pick} {inv : Program → State → Prop} {progr
   · exact .inr ⟨queue, held, .inl ⟨unit, picked.queued, same⟩, acting⟩
   · exact .inr ⟨queue, held, .inr taken.free, acting⟩
 
+/-- What a phase of the completion pipeline may write (`Step.complete`), in State's parts: the hooks' declared write sets
+(KD2′, each in its owner's laws) or a State operation's. The completion's walk reads the scope occurrences and the
+called instances across the phases, so no phase writes them. -/
+structure PipelineWrites where
+  parts : List Laws.State.Part
+  scopes : Laws.State.Part.scopeMap ∉ parts
+  instances : Laws.State.Part.instances ∉ parts
+
+/-- What `State.closeOwnItems`, the phase `Step` itself runs first, writes. -/
+def PipelineWrites.closing : PipelineWrites where
+  parts := Laws.State.Writes.closeOwnItems
+  scopes := by decide +kernel
+  instances := by decide +kernel
+
 /-- What the completion pipeline needs of each phase it runs between closing the completing occurrence's own items and
-removing its record (`Step.complete`): the scope occurrences and the begun occurrences stay, and no open item is added,
-so the record goes with nothing left waiting for it or hanging on it. -/
-structure PipelineFrame (before after : State) : Prop where
-  scopes : after.scopes = before.scopes
+removing its record (`Step.complete`): the begun occurrences stay and no open item is added, so the record goes with
+nothing left waiting for it or hanging on it; and the phase writes within `writes`, so it keeps every other part, the
+scope occurrences and the called instances among them. The guarantee is per phase and covers only that stretch:
+`State.startReserved` before it, and `State.removeOccurrence` (which leaves the scope occurrences the record owns and
+clears their feature slots) and `State.recordEnd` after it, write outside every phase's set. -/
+structure PipelineFrame (writes : PipelineWrites) (before after : State) : Prop where
   begun : ∀ occurrence ∈ before.occurrences, occurrence.begun = true → occurrence ∈ after.occurrences
   items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems
-  instances : Laws.State.Keyed.Sub after.slots.instances before.slots.instances
+  within : Laws.State.KeptOutside writes.parts before after
+
+theorem PipelineFrame.scopes {writes : PipelineWrites} {before after : State} (frame : PipelineFrame writes before after) :
+    after.scopes = before.scopes :=
+  Laws.State.scopes_congr (frame.within .scopeMap writes.scopes)
+
+theorem PipelineFrame.instances {writes : PipelineWrites} {before after : State}
+    (frame : PipelineFrame writes before after) : Laws.State.Keyed.Sub after.slots.instances before.slots.instances :=
+  fun _ _ found => by
+    have same : after.slots.instances = before.slots.instances := frame.within .instances writes.instances
+    rwa [same] at found
 
 /-- The scope occurrence `scope` a Scope occurrence `occurrence` entered (`Feature.Scopes.enter`): it stands, owned by
 the occurrence, of the occurrence's element, directly below the occurrence's scope occurrence and no called root. -/
@@ -681,13 +708,14 @@ a state that kept `inv`, and a raise or compensation was taken off a queue that 
 `Laws.State.Popped`), which an invariant over the queued triggers reads (`triggersOf`); a completed occurrence's continuation runs while its scope occurrence stands;
 an Event Sub-Process's start Event reservation (`ScopeEntry.inner`) is beginnable in, and lies in, the scope occurrence
 its occurrence began in, and nothing claims it. The completion pipeline's hooks also keep its frame (`PipelineFrame`),
-and `Hooks.leave` leaves nothing hanging on the completing occurrence. `Hooks.delivered`, a query, picks an open item,
+each writing within `hookWrites`, and `Hooks.leave` leaves nothing hanging on the completing occurrence. `Hooks.delivered`, a query, picks an open item,
 and `Hooks.startsFired`, another, root-process starts.
 Each field keeps `inv` under the program of the hook's context, which is the program the step runs
 (`Laws.Step.inputCtx_program`). An outflow's flows are read off states that kept `src`, the invariant of the state the
 completion it continues ran on: `inv` but in `Laws.Step.complete_ends`, whose continuation runs under an exemption that
 state does not have. Each feature's `Laws` module proves the fields of the hooks it fills. -/
-structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src : Program → State → Prop := inv) : Prop where
+structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Program → State → Prop)
+    (src : Program → State → Prop := inv) : Prop where
   arriveStart : ∀ ctx header payload trigger occurrence state after, inv ctx.program state →
     occurrence ∈ state.occurrences →
     occurrence.begun = true → hooks.arriveStart ctx header payload trigger occurrence state = .ok after →
@@ -828,9 +856,10 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
     hooks.compensationReady ctx scope trigger ordinal state = .ok after → inv ctx.program after
   leave : ∀ ctx occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
     hooks.leave ctx occurrence state = .ok after →
-    inv ctx.program after ∧ PipelineFrame state after ∧ ∀ item ∈ itemList after.openItems, item.attachedTo ≠ some occurrence.id
+    inv ctx.program after ∧ PipelineFrame hookWrites state after ∧
+      ∀ item ∈ itemList after.openItems, item.attachedTo ≠ some occurrence.id
   writeOutputs : ∀ ctx scope writes rule state after, inv ctx.program state → ScopeStands state scope →
-    hooks.writeOutputs ctx scope writes rule state = .ok after → inv ctx.program after ∧ PipelineFrame state after
+    hooks.writeOutputs ctx scope writes rule state = .ok after → inv ctx.program after ∧ PipelineFrame hookWrites state after
   /-- A write keeps a begin's frame: an Event Sub-Process start's values are written between its entry and its
   behaviour (`Step.writeStart`, R-69's D5). -/
   writeFrame : ∀ ctx scope writes rule state after,
@@ -838,7 +867,7 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
   removeVariables : ∀ ctx scope names state after, inv ctx.program state → ScopeStands state scope →
     hooks.removeVariables ctx scope names state = .ok after → inv ctx.program after
   completed : ∀ ctx occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
-    hooks.completed ctx occurrence state = .ok after → inv ctx.program after ∧ PipelineFrame state after
+    hooks.completed ctx occurrence state = .ok after → inv ctx.program after ∧ PipelineFrame hookWrites state after
   /-- A continuation by flows: `Step.continueAfter`, the one caller, hands no raised leave (`Laws.Step.continueAfter_ok`). -/
   outflow : ∀ ctx occurrence leave state after, inv ctx.program state → ScopeStands state occurrence.scope →
     leave ≠ .raised → Laws.Flow.LeavesFrom (src ctx.program) ctx.program state occurrence leave →
@@ -1129,7 +1158,7 @@ structure StateFacts : Prop where
     (state.startReserved occurrence sourceType).2.element = occurrence.element ∧
     (state.startReserved occurrence sourceType).1.slots.instances = state.slots.instances
   closeOwnItems : ∀ (state : State) id, Laws.State.KeyedBy state.openItems →
-    PipelineFrame state (state.closeOwnItems id) ∧ ∀ item ∈ itemList (state.closeOwnItems id).openItems, item.id.occurrence ≠ id
+    PipelineFrame .closing state (state.closeOwnItems id) ∧ ∀ item ∈ itemList (state.closeOwnItems id).openItems, item.id.occurrence ≠ id
   recordEnd : ∀ (state : State) key terminal, (state.recordEnd key terminal).scopes = state.scopes ∧
     (state.recordEnd key terminal).slots.instances = state.slots.instances
   /-- A reservation adds one occurrence, of its element in its scope occurrence, under a key not issued while that scope

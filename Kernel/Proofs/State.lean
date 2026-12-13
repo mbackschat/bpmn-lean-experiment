@@ -6,6 +6,7 @@ public import Kernel.Laws.State.Chain
 public import Kernel.Laws.State.Variables
 public import Kernel.Laws.Data
 public import Kernel.Laws.Population
+public import Kernel.Laws.State.Writes
 
 /-! # Proofs: the state invariant (P2)
 
@@ -88,9 +89,8 @@ theorem stateFacts : Laws.Step.StateFacts where
     obtain ⟨scope, scopes, element, slots⟩ := facts
     exact ⟨inside, begun, id, scope, Laws.State.scopes_congr scopes, element, by rw [slots]⟩
   closeOwnItems state id keyed := by
-    obtain ⟨scopes, occurrences, fewer, free⟩ := Laws.State.closeOwnItems_facts state id keyed
-    exact ⟨⟨Laws.State.scopes_congr scopes, fun occurrence member _ => occurrences ▸ member, fewer, fun _ _ kept => by
-      rwa [Laws.State.closeOwnItems_def] at kept⟩, free⟩
+    obtain ⟨-, occurrences, fewer, free⟩ := Laws.State.closeOwnItems_facts state id keyed
+    exact ⟨⟨fun occurrence member _ => occurrences ▸ member, fewer, Laws.State.closeOwnItems_keptOutside state id⟩, free⟩
   recordEnd state key terminal := ⟨Laws.State.recordEnd_scopes state key terminal, by rw [Laws.State.recordEnd_eq]⟩
   reserve state element scope := by
     have reserves := Laws.State.reserve_reserves state element scope
@@ -149,9 +149,9 @@ theorem initial_between (instanceId : String) (variables : List (String × Value
 
 /-- `Step.step` keeps `inv`, an invariant beside `WellFormed`, for hooks that keep their contract, from a committed
 before-state that keeps it, or, for a start, when a fresh instance keeps it, and commits: the walk of `Laws.Step.step_keeps`, with the closure's start relative to `KeysAux`. -/
-theorem step_keeps {hooks : Hooks} {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks inv)
+theorem step_keeps {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks hookWrites inv)
     (phases : Laws.Step.Phases inv) (pipeline : Laws.Step.PipelineKeeps hooks inv)
-    (framing : Laws.Step.Framing hooks WellFormed) (counters : Laws.Step.StartKeeps hooks KeysAux)
+    (framing : Laws.Step.Framing hooks hookWrites WellFormed) (counters : Laws.Step.StartKeeps hooks hookWrites KeysAux)
     (based : ∀ program s, inv program s → WellFormed program s)
     (reset : ∀ program state, inv program state → Laws.State.Committed state →
       inv program { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder })
@@ -171,9 +171,9 @@ theorem step_keeps {hooks : Hooks} {inv : Program → State → Prop} (contract 
 /-- `Step.step` on a running instance keeps `inv`, an invariant beside `WellFormed`, for hooks that keep their contract,
 from a committed before-state whose input start keeps it, and leaves a committed state: the walk of
 `Laws.Step.running_keeps`, with the closure's start relative to `KeysAux`. -/
-theorem running_keeps {hooks : Hooks} {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks inv)
+theorem running_keeps {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks hookWrites inv)
     (phases : Laws.Step.Phases inv) (pipeline : Laws.Step.PipelineKeeps hooks inv)
-    (framing : Laws.Step.Framing hooks WellFormed) (counters : Laws.Step.StartKeeps hooks KeysAux)
+    (framing : Laws.Step.Framing hooks hookWrites WellFormed) (counters : Laws.Step.StartKeeps hooks hookWrites KeysAux)
     (based : ∀ program s, inv program s → WellFormed program s) {program : Program} {before : State} {input : Input}
     {after : State} (committed : Laws.State.Committed before) (rested : Laws.Step.Rested hooks program before)
     (holds : inv program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder })
@@ -187,9 +187,9 @@ theorem running_keeps {hooks : Hooks} {inv : Program → State → Prop} (contra
 /-- The composition of the state-invariant lane: hooks that keep their contract (`Laws.Step.HookContract`) and the
 phases of `Step` (`Laws.Step.Phases`, `Laws.Step.PipelinePhases`) keep `WellFormed` through every committed input, with
 the issuer resets (`Laws.Step.Framing`) and what the commit compacts under (`KeysAux`). -/
-theorem stepKeepsWellFormed {hooks : Hooks} (contract : Laws.Step.HookContract hooks WellFormed)
+theorem stepKeepsWellFormed {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : Laws.Step.HookContract hooks hookWrites WellFormed)
     (phases : Laws.Step.Phases WellFormed) (pipeline : Laws.Step.PipelinePhases WellFormed)
-    (framing : Laws.Step.Framing hooks WellFormed) (counters : Laws.Step.StartKeeps hooks KeysAux) :
+    (framing : Laws.Step.Framing hooks hookWrites WellFormed) (counters : Laws.Step.StartKeeps hooks hookWrites KeysAux) :
     StepKeepsWellFormed hooks :=
   fun _ _ _ _ rest ran =>
     let ⟨formed, committed, rested⟩ := running_keeps contract phases
@@ -198,9 +198,9 @@ theorem stepKeepsWellFormed {hooks : Hooks} (contract : Laws.Step.HookContract h
     ⟨formed, committed, rested⟩
 
 /-- A committed start makes a well-formed state, from the same obligations and a well-formed fresh instance. -/
-theorem startIsWellFormed {hooks : Hooks} (contract : Laws.Step.HookContract hooks WellFormed)
+theorem startIsWellFormed {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : Laws.Step.HookContract hooks hookWrites WellFormed)
     (phases : Laws.Step.Phases WellFormed) (pipeline : Laws.Step.PipelinePhases WellFormed)
-    (framing : Laws.Step.Framing hooks WellFormed) (counters : Laws.Step.StartKeeps hooks KeysAux)
+    (framing : Laws.Step.Framing hooks hookWrites WellFormed) (counters : Laws.Step.StartKeeps hooks hookWrites KeysAux)
     (initial : ∀ program instanceId variables businessKey,
       WellFormed program (State.initial instanceId variables businessKey)) :
     StartIsWellFormed hooks :=

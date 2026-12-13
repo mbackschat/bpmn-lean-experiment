@@ -89,7 +89,7 @@ theorem idleIndexed_indexed {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {stat
 
 section Walk
 
-variable {hooks : Hooks} {inv : Program → State → Prop} {base : Program → State → Prop}
+variable {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {inv : Program → State → Prop} {base : Program → State → Prop}
 
 /-- What a micro-step of the unit `unit` leaves queued and journalled: the tokens the state queued, less those it took
 or removed, and the `count` tokens of its batch under `unit`'s keys; `unit`'s transition beside the state's; every
@@ -106,7 +106,7 @@ def QueuedBy (unit : UnitKey) (state after : State) : Prop :=
 /-- A conclusion from a state the hooks framed since the body began at `state` leaves what `QueuedBy` says: the
 journal and the hooks it runs keep what the body reported (`Laws.State.IdleReported`), and the reset of the issuer
 keeps the reports. -/
-theorem conclude_queued (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
+theorem conclude_queued (framing : Framing hooks hookWrites base) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {state mid after : State}
     (framedMid : Framed base { state with issuing := unit, issueNext := 0 } ctx.program mid)
     (unrun : state.transitions.contains unit = false)
@@ -153,8 +153,8 @@ theorem conclude_queued (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
       (fun held => ⟨held.1, by simpa only [Laws.State.idle_def] using held.2⟩) id
 
 /-- A closure micro-step leaves what `QueuedBy` says. -/
-theorem closureStep_queued (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem closureStep_queued (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {log : RunLog} {unit : UnitKey}
     {state after : State} (holds : inv ctx.program state) (between : Between state)
     (step : ClosureStep hooks ctx log unit state after) : QueuedBy unit state after := by
@@ -177,7 +177,7 @@ parked as before or reported under `unit`. -/
 /-- A conclusion from a state the hooks framed since the body began at `state` leaves what `ParkedSince` says: the
 journal and the hooks it runs keep what the body reported (`Laws.State.ParkedReported`), and queueing the batch and
 the reset of the issuer park nothing. -/
-theorem conclude_parked (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
+theorem conclude_parked (framing : Framing hooks hookWrites base) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {state mid after : State}
     (framedMid : Framed base { state with issuing := unit, issueNext := 0 } ctx.program mid)
     (unrun : state.transitions.contains unit = false)
@@ -196,8 +196,8 @@ theorem conclude_parked (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
   exact ⟨grows, local_⟩
 
 /-- A closure micro-step leaves what `ParkedSince` says. -/
-theorem closureStep_parked (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem closureStep_parked (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {log : RunLog} {unit : UnitKey}
     {state after : State} (holds : inv ctx.program state) (between : Between state)
     (step : ClosureStep hooks ctx log unit state after) : ParkedSince unit state after := by
@@ -212,11 +212,11 @@ theorem closureStep_parked (contract : HookContract hooks inv) (phases : Closure
   exact conclude_parked (ctx := settleCtx ctx log state) framing framedMid unrun concluded
 
 /-- A micro-step whose body keeps every invariant its hooks and phases keep leaves what `ParkedSince` says. -/
-theorem microStep_parked (contract : HookContract hooks inv) (phases : ClosurePhases inv)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base) (based : ∀ program s, inv program s → base program s)
+theorem microStep_parked (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base) (based : ∀ program s, inv program s → base program s)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (holds : inv ctx.program state) (between : Between state)
-    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks hookWrites keep → BodyPhases keep pick →
       keep ctx.program { state with issuing := unit, issueNext := 0 } →
       ∀ next, body { state with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (ran : microStep hooks ctx unit cause element owner body state = .ok after) : ParkedSince unit state after := by
@@ -232,11 +232,11 @@ theorem microStep_parked (contract : HookContract hooks inv) (phases : ClosurePh
   exact conclude_parked framing framedMid unrun concluded
 
 /-- A micro-step whose body keeps every invariant its hooks and phases keep leaves what `QueuedBy` says. -/
-theorem microStep_queued (contract : HookContract hooks inv) (phases : ClosurePhases inv)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base) (based : ∀ program s, inv program s → base program s)
+theorem microStep_queued (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base) (based : ∀ program s, inv program s → base program s)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (holds : inv ctx.program state) (between : Between state)
-    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks hookWrites keep → BodyPhases keep pick →
       keep ctx.program { state with issuing := unit, issueNext := 0 } →
       ∀ next, body { state with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (ran : microStep hooks ctx unit cause element owner body state = .ok after) : QueuedBy unit state after := by
@@ -263,8 +263,8 @@ theorem QueuedBy.tracked {unit : UnitKey} {state after : State} (queued : Queued
   · exact ⟨unit, reported⟩
 
 /-- The closure keeps every idle scope occurrence reported. -/
-theorem settle_tracked (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem settle_tracked (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} :
     ∀ (fuel work : Nat) (log : RunLog) (state : State) (after : State × RunLog), inv ctx.program state →
       Between state → Laws.State.IdleTracked state → settle hooks ctx fuel work log state = .ok after →
@@ -278,8 +278,8 @@ theorem settle_tracked (contract : HookContract hooks inv) (phases : ClosurePhas
       fuel work log state after ⟨⟨holds, between⟩, tracked⟩ ran).2
 
 /-- A closure micro-step keeps the index covering the queue once the index adds the places of the tokens it queued. -/
-theorem closureStep_indexed (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem closureStep_indexed (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {log : RunLog} {queue : TokenQueue}
     {unit : UnitKey} {state after : State} (holds : inv ctx.program state) (between : Between state)
     (indexed : Indexed log queue state) (step : ClosureStep hooks ctx log unit state after) :
@@ -319,8 +319,8 @@ theorem closureStep_indexed (contract : HookContract hooks inv) (phases : Closur
 /-- A closure micro-step keeps the idle index covering the idle scope occurrences once the index adds the places of
 the scope occurrences it reported (`IdleRanked.reported`): one it left idle was idle at its place or is reported, and an old
 place keeps its rank, since the unit is new to the log. -/
-theorem closureStep_idleIndexed (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem closureStep_idleIndexed (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {log : RunLog} {queue : TokenQueue}
     {idle : IdleRanked} {unit : UnitKey} {state after : State} (holds : inv ctx.program state) (between : Between state)
     (indexed : Indexed log queue state) (idled : IdleIndexed ctx.program.options.branchSchedule log idle state)
@@ -398,8 +398,8 @@ theorem IdleIndexed.parkedLogged {schedule : BranchSchedule} {log : RunLog} {idl
 /-- A closure micro-step keeps the settle record exact once it re-reads the arrivals the micro-step reported: every
 other arrival is parked as before (`ParkedSince`) at its rank, which the unit, new to the log, moves for no unit that
 ran. -/
-theorem closureStep_runsExact (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem closureStep_runsExact (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {log : RunLog} {queue : TokenQueue}
     {idle : IdleRanked} {runs : ParkedIndex} {unit : UnitKey} {state after : State} (holds : inv ctx.program state)
     (between : Between state) (indexed : Indexed log queue state)
@@ -491,13 +491,13 @@ theorem runsExact_first {schedule : BranchSchedule} {program : Program} {unit : 
     · exact reported
 
 /-- A closure's first micro-step and the closure after it keep every idle scope occurrence reported. -/
-theorem first_tracked (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem first_tracked (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {start moved : State}
     {fuel work : Nat} {log : RunLog} {settled : State × RunLog} (holds : inv ctx.program start) (between : Between start)
     (tracked : Laws.State.IdleTracked start)
-    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks hookWrites keep → BodyPhases keep pick →
       keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element owner body start = .ok moved)
@@ -508,8 +508,8 @@ theorem first_tracked (contract : HookContract hooks inv) (phases : ClosurePhase
 
 /-- The closure holds a transition for every unit its run log records: a micro-step journals its unit beside the
 transitions it began with (`QueuedBy`). -/
-theorem settle_journalled (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem settle_journalled (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} :
     ∀ (fuel work : Nat) (log : RunLog) (state : State) (after : State × RunLog), inv ctx.program state →
       Between state → (∀ unit ∈ log.positions, unit ∈ state.transitions) → settle hooks ctx fuel work log state = .ok after →
@@ -528,12 +528,12 @@ theorem settle_journalled (contract : HookContract hooks inv) (phases : ClosureP
       fuel work log state after ⟨⟨holds, between⟩, journalled⟩ ran).2
 
 /-- A closure's first micro-step and the closure after it hold a transition for every unit the run log records. -/
-theorem first_journalled (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+theorem first_journalled (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {start moved : State}
     {fuel work : Nat} {settled : State × RunLog} (holds : inv ctx.program start) (between : Between start)
-    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks hookWrites keep → BodyPhases keep pick →
       keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element owner body start = .ok moved)

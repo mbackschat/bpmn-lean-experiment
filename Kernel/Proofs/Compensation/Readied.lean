@@ -398,8 +398,8 @@ same state that queues the join's readiness work in the running batch (`marked`)
 queuing its work, drops the queued work of a join it leaves readied, or moves the anchor of a run or the index of a join
 while the join stays readied (`CompensationRun.anchor?`, `CompensationRun.joins`). Apart from `HookContract`, so the
 registered hooks' contract of `WellFormed` stands unchanged. -/
-structure ReadiedHooks (hooks : Hooks) : Prop where
-  contract : Laws.Step.HookContract hooks ReadiedQueuedInv
+structure ReadiedHooks (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) : Prop where
+  contract : Laws.Step.HookContract hooks hookWrites ReadiedQueuedInv
 
 /-- **At a closure's end every readied join's readiness root ran** (#196): nothing is queued and the seed issues,
 which is no readiness root, so the work of each join a standing run holds readied found its root run in the closure. -/

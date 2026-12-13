@@ -157,6 +157,7 @@ public import Kernel.Laws.State.Parked.Stands
 public import Kernel.Laws.State.ParkedIndex
 public import Kernel.Laws.State.ParkedOrder
 public import Kernel.Laws.State.ParkedWalk
+public import Kernel.Laws.State.Parts
 public import Kernel.Laws.State.Range
 public import Kernel.Laws.State.RangeScopes
 public import Kernel.Laws.State.Reach
@@ -190,6 +191,7 @@ public import Kernel.Laws.State.Tree
 public import Kernel.Laws.State.Variables
 public import Kernel.Laws.State.Wait
 public import Kernel.Laws.State.Witnesses
+public import Kernel.Laws.State.Writes
 public import Kernel.Laws.Step
 public import Kernel.Laws.Step.Activations
 public import Kernel.Laws.Step.Assign
@@ -294,6 +296,7 @@ public import Kernel.Proofs.Former.Values
 public import Kernel.Proofs.Frame
 public import Kernel.Proofs.Frame.Alongside
 public import Kernel.Proofs.Frame.Both
+public import Kernel.Proofs.Frame.Derived
 public import Kernel.Proofs.Frame.Keys
 public import Kernel.Proofs.MultiInstance
 public import Kernel.Proofs.MultiInstance.Begins
