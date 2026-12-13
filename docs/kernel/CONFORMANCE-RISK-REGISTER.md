@@ -6,6 +6,16 @@ Status: in progress (2026-12-11); first cold review applied (APPROVE WITH REQUIR
 
 Prices are raw hours at 8 h per agent-day and **unmeasured** unless a measurement is cited; a row with no estimate says **unpriced**. An item over one agent-day, a proof that crosses features or a choice that forces non-local rework is **costly** and listed under [Disclosed costs](#disclosed-costs). Most estimates extrapolate a measured sketch by an assumed, unmeasured sketch-to-production factor (×4, or ×2.5 where named); PLAN C's first calibration measured it on 2026-12-11 (`a2/k1-work/timing.log`): R-03's production took 47.9 agent-minutes after its 3.3-minute Lean-only sketch, a factor of about 14.5 where the sketch covers Lean only, yet only 0.13–0.27 of its 3–6 h raw price, and R-02's 16.7 minutes against 3–6 h. The two readings disagree, so one point re-prices no row: the prices stay unmeasured upper references until the costliest item (the listener row, R-18) is calibrated by a sketch and its production. A design not yet censused gets the [hub census](ARCHITECTURE-SPEC.md#hub-census) before it builds.
 
+Calibration readings of 2026-12-13, agent wall clock from the agents' timing logs, root review and hosted lanes excluded. Each row ran after its design spikes, which are listed apart. Rows priced before this date are re-priced by calibrating their costliest proof first, never by a blanket factor, and K5b's footprint lemmas, U1 sites and E-units are another kind of work that keeps its own calibration.
+
+| Work | Estimate | Measured |
+|---|---|---|
+| R-04 row, design (e-A) ported onto the derived frames | 13–23 h for the row, 6–12 h left after its spikes | about 40 min, after about 2.5 h of design spikes |
+| R-04's `AnchorsAwait` preservation lane | 1–2 agent-days | 39 min, 467 Lean lines |
+| R-07 row, route J with two amendments | 1.4–2 agent-days | 73 min, 487 Lean lines |
+| Frame derivation, vocabulary slice with its review correction | 2–4 h | about 2 h with its spike |
+| Multi-Instance's `OccurPending` residue after the hub cure | 2.5 h box | 85 min |
+
 ## Method
 
 1. **Denominator.** Every element and attribute of the BPMN 2.0.2 normative machine-readable metamodel, every CIB `2.2.0` extension element and attribute, and every CIB engine operation on running instances (modification, migration, restart, tenancy, job and incident operations, external variable changes, correlation and broadcast entry points). The first pass (2026-12-10) covered the kernel's 471 refusal codes (361 admission, 28 reader and codec, 78 run-time, 4 host); it misses features no refusal code names, so it is a lower bound.
