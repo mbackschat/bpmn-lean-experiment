@@ -8,9 +8,9 @@
  * all-nullary Lean inductive is a plain string enum. `Option` is `T | null`, `Nat` and `Int` are safe integers, and
  * `ElementId`/`FlowId` are plain strings as on the wire. A Lean query `T.f` is exported as `tF`, `?` dropped.
  */
-// guard-exception(10): the transcription of `Kernel/IL/Types.lean` (847 nonblank lines on 2026-12-13), whose element and
-// program queries read `Element`; a split module would import this one and be re-exported by it, a cycle, and would stand
-// without a Lean pair (guard 8). 2026-12-13: 1,217 nonblank lines.
+// guard-exception(10): guard 8 pairs this module with `Kernel/IL/Types.lean` (847 nonblank lines on 2026-12-13, under the
+// ceiling and so not split), so a split-off TypeScript module would stand without a Lean pair; it would also import this
+// one and be re-exported by it, a cycle. 2026-12-13: 1,217 nonblank lines.
 
 import { CalledElementResolution, type ExtensionForm, type ProfileOptions, type QName } from "./types/options.js";
 import {
