@@ -1187,6 +1187,13 @@ private theorem recordStart_started (state : State) (occurrence : Occurrence) (p
   rw [same]
   simp only [State.recordStart, keyOf_eq]
 
+/-- A reservation's start hands back its occurrence, begun. -/
+theorem startReserved_snd (state : State) (occurrence : Occurrence) (sourceType : String) :
+    (state.startReserved occurrence sourceType).2 = { occurrence with begun := true } := by
+  unfold State.startReserved
+  cases occurrence
+  split <;> simp_all
+
 /-- `State.startReserved` of an unbegun occurrence. -/
 theorem startReserved_starts (state : State) {occurrence : Occurrence} (sourceType : String)
     (unbegun : occurrence.begun = false) :

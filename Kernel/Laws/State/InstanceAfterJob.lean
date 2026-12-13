@@ -18,6 +18,9 @@ variable {program : Program}
 
 open Kernel
 
+/-- A job-role occurrence is no element-role one: `ActivationRole` is matched only by its owners (guard 1). -/
+theorem element_ne_job : ActivationRole.element ≠ .job := nofun
+
 /-- An instance's `asyncAfter` job (R-04) opened in a scope occurrence that stands keeps a state well-formed: its
 anchor is fresh, so no item and nothing queued names it, continues into the issued body `body` on the job counter of
 an element that may anchor a job, no start Event, and carries only its job, at the `job` site, where its `counted` job
@@ -114,5 +117,16 @@ theorem openInstanceAfterJob_grows {s : State} (fresh : IssuerFresh s) (dueMs : 
   rw [openInstanceAfterJob_eq s dueMs element scope body, putItem_eq]
   exact OccurrenceGrows.of_same (by simp only [standingKeys, State.scopes]; rw [reserves.scopeMap]) reserves.scopeOrdinals
     reserves.occurrenceOrdinals ((reserves.table fresh).trans (TableGrows.insert_insert (reserves.issuer fresh) rfl))
+
+/-- An occurrence that has not begun owns no scope occurrence: every owner has begun (`Owned.scopeOwners`), and the
+occurrences are keyed. So removing one, a job's anchor among them, leaves no scope occurrence (`State.removeOccurrence`). -/
+theorem ownedBy_unbegun {program : Program} {s : State} (formed : WellFormed program s) {occurrence : Occurrence}
+    (member : occurrence ∈ s.occurrences) (unbegun : occurrence.begun = false) : s.ownedBy occurrence.id = [] :=
+  List.eq_nil_iff_forall_not_mem.mpr fun entry owned => by
+    obtain ⟨inside, named⟩ := mem_ownedBy owned
+    obtain ⟨owner, present, same, begun⟩ := formed.owned.scopeOwners entry inside occurrence.id named
+    rw [formed.distinct.occurrencesKeyed.eq_of_id present member same] at begun
+    rw [begun] at unbegun
+    cases unbegun
 
 end Kernel.Laws.State

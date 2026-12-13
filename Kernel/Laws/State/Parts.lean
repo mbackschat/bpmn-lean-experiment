@@ -183,7 +183,10 @@ intents, the completion base, the clock, the offer seed and the left instances u
 def removeVariable : List Part :=
   [.writes, .variables, .batchSignals, .queuedSignals, .batchIntents, .intents, .completionBase, .logicalTimeMs,
     .offerSeed, .leftInstances]
+def recordEnd : List Part := [.draft]
+def startReserved : List Part := [.occurrenceMap, .busyCount, .idled, .reporting, .draft]
 def closeOwnItems : List Part := [.openItems, .attached, .elements, .busyCount, .reachIn, .reporting, .idled]
+def withoutRecord : List Part := [.occurrenceMap, .refs, .reporting, .itemOrdinals, .busyCount, .idled]
 def disarm : List Part :=
   [.openItems, .attached, .elements, .occurrenceMap, .refs, .itemOrdinals, .busyCount, .reachIn, .reporting, .idled]
 def retain : List Part := [.compensation]

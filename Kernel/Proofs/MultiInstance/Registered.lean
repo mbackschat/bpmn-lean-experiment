@@ -6,6 +6,7 @@ public import Kernel.Proofs.MultiInstance.Formed
 public import Kernel.Proofs.MultiInstance.BeginsLog
 public import Kernel.Proofs.MultiInstance.Instances
 public import Kernel.Proofs.MultiInstance.Since
+public import Kernel.Proofs.MultiInstance.Awaited
 
 /-! # Proofs: the Multi-Instance lane under the registered hooks
 
@@ -1204,5 +1205,39 @@ theorem registered_runsGenerated : RunsGenerated Registry.hooks :=
     ⟨since.2.2.generatedOf member, fun earlier inside same => since.2.2.fixed earlier inside run member same.symm⟩
 
 end Since
+
+/-! ## An instance's `asyncAfter` anchor (R-04) -/
+
+/-- The registered pipeline hooks write no Multi-Instance slot: the premise `continues_awaited` takes, discharged here
+against the registry's write set rather than fixed in `Laws.Step.PipelineWrites`, which names no feature's slot. -/
+theorem registeredWrites_multiInstance : Laws.State.Part.multiInstanceMap ∉ Proofs.Step.registeredWrites.parts := by
+  decide +kernel
+
+/-- **`instance-anchor-not-awaiting` is unreachable under the registered hooks**: from a well-formed state keeping
+`AnchorsAwait`, a completion of an `asyncAfter` anchor (R-04) that reaches its continuation (`Laws.Step.Continues`,
+whose outcome `Laws.Step.complete_continues` says the completion's is) finds the anchor's instance awaiting, so
+`Hooks.instanceCompleted` counts it with the writes its slot kept (`Laws.MultiInstance.instanceCompleted_awaited`) and
+never takes the failing branch. -/
+theorem registered_anchor_counts {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)}
+    {rule : WriteRule} {state : State} {o : Occurrence} {sourceType : String} {left written retained : State}
+    {selected : Leave} {mid : State} {body : OccurrenceId} (formed : WellFormed ctx.program state)
+    (awaits : AnchorsAwait state)
+    (reaches : Laws.Step.Continues Registry.hooks ctx id leave writes rule state o sourceType left written retained
+      selected mid)
+    (job : o.role = .job) (into : o.continuation = .multiInstance body) :
+    ∃ run index kept, Feature.MultiInstance.runOf? mid body = some run ∧ run.activeIndex o.scope = some index ∧
+      run.awaiting[index]? = some kept ∧ ∀ loop, Feature.MultiInstance.loopOf? ctx run = some loop →
+        Registry.hooks.instanceCompleted ctx body { o with begun := true } writes mid =
+          Feature.MultiInstance.countInstance ctx loop run index o.scope kept mid := by
+  obtain ⟨run, inRuns, owns, rest⟩ := continues_awaited
+    (Proofs.Step.registered_contract Proofs.Step.registeredOps_wellFormed Proofs.State.stateFacts)
+    Proofs.Step.pipelinePhases Proofs.State.stateFacts registeredWrites_multiInstance formed awaits reaches job into
+  obtain ⟨index, indexed, present⟩ := rest
+  obtain ⟨kept, awaited⟩ := Option.isSome_iff_exists.mp present
+  have found := owns ▸ Laws.MultiInstance.runOf?_of_mem inRuns
+  refine ⟨run, index, kept, found, indexed, awaited, fun loop looped => ?_⟩
+  rw [Laws.Registry.hooks_instanceCompleted]
+  exact Laws.MultiInstance.instanceCompleted_awaited (occurrence := { o with begun := true }) job found looped indexed
+    awaited
 
 end Kernel.Proofs.MultiInstance

@@ -1274,6 +1274,12 @@ theorem itemName_ne {ctx : Ctx} {loop : MultiInstance} {name : String} (data : l
   unfold Feature.MultiInstance.itemName
   exact Laws.IL.itemUnder_ne data named element
 
+/-- A body's run, read off the slot, is the one `MultiInstance.runOf?` finds for its body occurrence. -/
+theorem runOf?_of_mem {state : State} {run : MultiInstanceRun} (member : run ∈ state.slots.multiInstances) :
+    Feature.MultiInstance.runOf? state run.occurrence = some run := by
+  unfold Feature.MultiInstance.runOf?
+  rw [Laws.State.mem_multiInstanceList.mp member, Option.map_some, State.run_record]
+
 /-- The record `MultiInstance.runOf?` finds is one of the state's. -/
 theorem found_mem {state : State} {body : OccurrenceId} {run : MultiInstanceRun}
     (found : Feature.MultiInstance.runOf? state body = some run) : run ∈ state.slots.multiInstances := by

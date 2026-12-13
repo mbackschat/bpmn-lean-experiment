@@ -300,6 +300,7 @@ public import Kernel.Proofs.Frame.Both
 public import Kernel.Proofs.Frame.Derived
 public import Kernel.Proofs.Frame.Keys
 public import Kernel.Proofs.MultiInstance
+public import Kernel.Proofs.MultiInstance.Awaited
 public import Kernel.Proofs.MultiInstance.Begins
 public import Kernel.Proofs.MultiInstance.BeginsLog
 public import Kernel.Proofs.MultiInstance.Continued

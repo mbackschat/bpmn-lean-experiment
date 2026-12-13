@@ -822,6 +822,49 @@ occurrence is gone (#151), fail it as invariant failures (`perform_gone`, `compl
 `cancel_occurrence_gone`, `complete_absent`); a firing of an item that is gone changes nothing (`fire_absent`). The
 facts of `SignalWork.perform` itself are `Kernel.Laws.Step.Stale`'s. -/
 
+/-- `Step.complete` of `id`, from `state`, reached the continuation of `occurrence`, the occurrence keyed `id` there,
+of source type `sourceType`: it started the reservation and closed its items, the pipeline's hooks left (`left`),
+selected `selected`, which is no raise, wrote (`written`) and retained (`retained`), and `mid` is the state once the
+occurrence's record is removed, on which `Step.continueAfter` runs. -/
+structure Continues (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (writes : List (String × Value))
+    (rule : WriteRule) (state : State) (occurrence : Occurrence) (sourceType : String) (left written retained : State)
+    (selected : Leave) (mid : State) : Prop where
+  found : state.occurrence? id = some occurrence
+  known : ctx.program.sourceType? occurrence.element = some sourceType
+  departs : hooks.leave ctx (state.startReserved occurrence sourceType).2
+    ((state.startReserved occurrence sourceType).1.closeOwnItems id) = .ok left
+  selects : hooks.select ctx (state.startReserved occurrence sourceType).2 leave left = .ok selected
+  wrote : hooks.writeOutputs ctx (state.startReserved occurrence sourceType).2.scope writes rule left = .ok written
+  unraised : selected ≠ .raised
+  retains : hooks.completed ctx (state.startReserved occurrence sourceType).2 written = .ok retained
+  removed : mid = retained.removeOccurrence ctx.positionLe id
+
+/-- A completion that reached its continuation (`Continues`) is that continuation's outcome, run on `mid` with the
+occurrence begun, then journalled: the only call `Step.complete` makes of a continuation's hook. -/
+theorem complete_continues {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave}
+    {writes : List (String × Value)} {rule : WriteRule} {state : State} {occurrence : Occurrence} {sourceType : String}
+    {left written retained : State} {selected : Leave} {mid : State}
+    (reaches : Continues hooks ctx id leave writes rule state occurrence sourceType left written retained selected mid) :
+    complete hooks ctx id leave writes rule state =
+      (deferred ctx.program (mid.recordEnd (written.keyOf { occurrence with begun := true }) .completed)
+        (continueAfter hooks ctx { occurrence with begun := true } selected writes mid)).bind
+        fun after => .ok (after.recordEnd (written.keyOf { occurrence with begun := true }) .completed) := by
+  have begun := Laws.State.startReserved_snd state occurrence sourceType
+  have departs := reaches.departs
+  have selects := reaches.selects
+  have wrote := reaches.wrote
+  have retains := reaches.retains
+  rw [reaches.removed]
+  unfold Step.complete
+  simp only [reaches.found, reaches.known]
+  rcases reserved : state.startReserved occurrence sourceType with ⟨started, starting⟩
+  rw [reserved] at departs selects wrote retains begun
+  subst begun
+  simp only [departs, selects, wrote, bind, Except.bind]
+  cases selected with
+  | raised => exact (reaches.unraised (Eq.refl _)).elim
+  | outgoing | flows _ => simp only [retains]
+
 theorem complete_absent {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)}
     {rule : WriteRule} {state : State} (absent : state.occurrence? id = none) :
     complete hooks ctx id leave writes rule state = .error (.semanticFailure .invariant "queued-work-occurrence-gone") := by
