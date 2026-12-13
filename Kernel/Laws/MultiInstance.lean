@@ -1391,9 +1391,10 @@ theorem instanceCompleted_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : O
 
 /-- An `asyncAfter` job's anchor (R-04) whose instance awaits it, as `stand` leaves it (`stand_awaits`), counts the
 instance with the writes its record kept beside its activation, never failing as `instance-anchor-not-awaiting`. `State.openInstanceAfterJob`
-is the one opener that sets a body continuation on the job role, and only `stand` calls it, after keeping the writes;
-that every such anchor's instance still awaits it at its completion is left unproved, since it reads the occurrences
-every feature adds and removes beside this record. -/
+is the one opener that sets a body continuation on the job role, and only `stand` calls it, after keeping the writes.
+That the anchor's instance still awaits it at its completion is Multi-Instance's anchors invariant (`AnchorsAwait`),
+from which `Proofs.MultiInstance.registered_anchor_counts` discharges this lemma's premises for a completion from a
+well-formed state keeping it, which every registered step keeps (`Proofs.MultiInstance.registered_anchorsAwait`). -/
 theorem instanceCompleted_awaited {ctx : Ctx} {body : OccurrenceId} {occurrence : Occurrence}
     {writes : List (String × Value)} {kept : List (String × Value)} {state : State} {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat}
     (job : occurrence.role = .job) (found : Feature.MultiInstance.runOf? state body = some run)

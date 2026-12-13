@@ -1260,7 +1260,7 @@ theorem registeredWrites_multiInstance : Laws.State.Part.multiInstanceMap ∉ Pr
 `AnchorsAwait`, a completion of an `asyncAfter` anchor (R-04) that reaches its continuation (`Laws.Step.Continues`,
 whose outcome `Laws.Step.complete_continues` says the completion's is) finds the anchor's instance awaiting, so
 `Hooks.instanceCompleted` counts it with the writes its slot kept (`Laws.MultiInstance.instanceCompleted_awaited`) and
-never takes the failing branch. Each completion a registered step runs starts from both (`registered_anchorsAwait`). -/
+never takes the failing branch. Every registered step keeps both (`registered_anchorsAwait`). -/
 theorem registered_anchor_counts {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)}
     {rule : WriteRule} {state : State} {o : Occurrence} {sourceType : String} {left written retained : State}
     {selected : Leave} {mid : State} {body : OccurrenceId} (formed : WellFormed ctx.program state)
@@ -1282,20 +1282,5 @@ theorem registered_anchor_counts {ctx : Ctx} {id : OccurrenceId} {leave : Leave}
   rw [Laws.Registry.hooks_instanceCompleted]
   exact Laws.MultiInstance.instanceCompleted_awaited (occurrence := { o with begun := true }) job found looped indexed
     awaited
-
-/-- `registered_anchor_counts` from every instance a committed population run holds (`registered_anchorsAwaitInPopulation`). -/
-theorem registered_anchor_countsInPopulation {admission : Program → Option String} {stimuli : List Population.Stimulus}
-    {result : Population.Result} (held : Population.runStimuli Registry.hooks admission stimuli = .ok result)
-    {member : Population.Instance} (inside : member ∈ result.instances) {ctx : Ctx} (program : ctx.program =
-      member.deployment.program) {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)} {rule : WriteRule}
-    {o : Occurrence} {sourceType : String} {left written retained mid : State} {selected : Leave} {body : OccurrenceId}
-    (reaches : Laws.Step.Continues Registry.hooks ctx id leave writes rule member.state o sourceType left written retained
-      selected mid) (job : o.role = .job) (into : o.continuation = .multiInstance body) :
-    ∃ run index kept, Feature.MultiInstance.runOf? mid body = some run ∧ run.activeIndex o.scope = some index ∧
-      run.awaiting[index]? = some kept ∧ ∀ loop, Feature.MultiInstance.loopOf? ctx run = some loop →
-        Registry.hooks.instanceCompleted ctx body { o with begun := true } writes mid =
-          Feature.MultiInstance.countInstance ctx loop run index o.scope kept mid :=
-  registered_anchor_counts (program ▸ (registered_anchorsAwaitInPopulation held member inside).1)
-    (registered_anchorsAwaitInPopulation held member inside).2 reaches job into
 
 end Kernel.Proofs.MultiInstance
