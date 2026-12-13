@@ -337,8 +337,11 @@ theorem beginHandler_spec {ctx : Ctx} {trigger : OccurrenceName} {scope : ScopeO
        ∃ handler element, record.handler = some handler ∧ ctx.program.element? handler = some element ∧
         (element.activity?.isSome ∨ element.scope?.isSome) ∧
         state.enterScope handler scope record.snapshot.toList none = (entered, context) ∧
-        after = (entered.retain [] (Feature.Compensation.begunChildren record context)).signal
-          (.begin { element := handler, scope := context, continuation := .compensation scope })) := by
+        after = if ctx.program.standsHandler handler then
+            ((entered.retain [] (Feature.Compensation.begunChildren record context)).openHandlerJob
+              (entered.retain [] (Feature.Compensation.begunChildren record context)).logicalTimeMs handler context).1
+          else (entered.retain [] (Feature.Compensation.begunChildren record context)).signal
+            (.begin { element := handler, scope := context, continuation := .compensation scope })) := by
   cases fuel with
   | zero => simp only [Feature.Compensation.beginHandler, reduceCtorEq] at ran
   | succ less =>
@@ -1066,13 +1069,13 @@ theorem Ended.holdEnd {inv : State → Prop} {settled : State → OccurrenceId �
   obtain ⟨member, held⟩ := Holds.of_holder? (ending_found found).1
   exact absurd (holds_iff_keys.mp held) (unheld owner (done.2.2.2.1 owner member))
 
-theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program} (ops : RunsOps program inv settled) (ctx : Ctx) :
+theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx} (ops : RunsOps ctx.program inv settled) :
     ∀ fuel, AdvanceKeeps inv settled ctx fuel ∧ ReleaseKeeps inv settled ctx fuel ∧ BeginKeeps inv settled ctx fuel
   | 0 => ⟨fun _ _ _ _ _ _ ran => by simp only [ExceptT.stM_eq, Feature.Compensation.advance, reduceCtorEq] at ran,
     fun _ _ _ _ _ ran => by simp only [ExceptT.stM_eq, Feature.Compensation.release, reduceCtorEq] at ran,
     fun _ _ _ _ _ _ _ _ _ ran => by simp only [Feature.Compensation.beginHandler, reduceCtorEq] at ran⟩
   | fuel + 1 => by
-    obtain ⟨advances, releases, begins⟩ := runs_keep ops ctx fuel
+    obtain ⟨advances, releases, begins⟩ := runs_keep ops fuel
     refine ⟨?_, ?_, ?_⟩
     · intro scope trigger state after holds stands ran
       simp only [Feature.Compensation.advance, bind, Except.bind, Laws.State.eraseRun_eq, Laws.State.storeRun_eq] at ran
@@ -1354,7 +1357,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
             reporting := entered.reachReported (entered.slots.compensation.putReach
               (.mk trigger key (Feature.Compensation.recordsOf pending) ∅ none (some (.group key))
                 (Feature.Compensation.joinsOf ctx pending) ∅)) }
-          have stored : ∀ pending : List Compensable, (∀ record ∈ pending, RecordFrom program entered record key) →
+          have stored : ∀ pending : List Compensable, (∀ record ∈ pending, RecordFrom ctx.program entered record key) →
               (∀ record ∈ pending, Laws.State.RecordTabled entered record) →
               inv (withRun pending) ∧ ∀ id, settled entered id → settled (withRun pending) id :=
             fun pending from_ tabledPending => by

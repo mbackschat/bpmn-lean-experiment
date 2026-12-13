@@ -45,7 +45,7 @@ import {
   elementParameters,
   elementScope,
   scopeKindStart,
-  elementEffectHost, elementInstanceStanding, elementJobStanding,
+  elementEffectHost, elementInstanceStanding, elementJobStanding, elementStandsHandler,
   elementJobBefore,
   elementJobAfter,
   elementIncoming,
@@ -352,14 +352,16 @@ function deferredPosition(inPlace: boolean, site: EventSite, element: Element): 
   if ((loop?.asyncBefore ?? false) && !hostWaits && !elementInstanceStanding(element)) return "job.asynchronous.multiInstanceInstance";
   if (handler && inPlace) return null;
   if (handler && (standing || after)) return "job.asynchronous.compensationHandler";
-  if (eventSubProcess && (envelope.asyncBefore || after)) return "job.asynchronous.eventSubProcess";
+  // A Compensation Event Sub-Process's `asyncBefore` stands its job in its handler context (R-07, `elementStandsHandler`);
+  // its `asyncAfter` stays refused.
+  if (eventSubProcess && ((envelope.asyncBefore && !elementStandsHandler(element)) || after)) return "job.asynchronous.eventSubProcess";
   if (standing && elementBeginsImplicitly(element)) return "job.asynchronous.implicitStart";
   // This arm and the effect host's read what `marks` reads: a non-looping element's marks are no job's only where these
   // hold.
   // guard-exception(12): no admitted position reaches it, as every asyncAfter the arms above pass stands a job.
   if (after && !elementJobAfter(element)) return "job.asynchronous.noOutflow";
   if (after && elementOutgoing(element).length === 0 && holdsScope(element, envelope)) return "job.asynchronous.noOutflowScope";
-  if (unstood && !hostWaits) return "job.asynchronous.effectHost";
+  if (unstood && !hostWaits && !elementStandsHandler(element)) return "job.asynchronous.effectHost";
   return null;
 }
 

@@ -9,7 +9,7 @@
  */
 import {
   elementEnvelope, elementEvent, elementIncoming, elementInstanceStanding, elementIsCompensationActivity, elementJobAfter,
-  elementJobBefore, programElement, type Program,
+  elementJobBefore, elementStandsHandler, programElement, type Program,
 } from "../il/types.js";
 import {
   ActivationRole, activate, activationRoleIsElement, activationRoleIsJob, instanceOf, keyOf, type Occurrence, type OccurrenceKey,
@@ -65,8 +65,10 @@ export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMar
   }
   // An instance's `asyncAfter` stands its job (R-04, `instanceCompleted` in `feature/multi-instance.ts`).
   if (loop !== null) return { before: loop.asyncBefore && !elementInstanceStanding(found), after: false };
+  // A Compensation Event Sub-Process's `asyncBefore` stands its job in its handler context, and the handler begins only in
+  // that job's run (R-07, `elementStandsHandler`).
   return {
-    before: envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0),
+    before: envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0) && !elementStandsHandler(found),
     after: envelope.asyncAfter && !elementJobAfter(found),
   };
 }

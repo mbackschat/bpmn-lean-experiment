@@ -287,6 +287,9 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
       rw [(keeps old).1] at named
       have anchored := (formed.sited old inside).2.1 was held occurrence present named
       rw [same] at anchored
+      have sameScope : (change old).scope = old.scope := by rw [kept old]
+      have elemented : (change old).element = old.element := by rw [kept old]
+      rw [sameScope, elemented]
       exact anchored
     · rw [kept old]
       exact (formed.sited old inside).2.2.1 (timed old inside timer)
@@ -613,7 +616,9 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
       occurrence.id = item.id.occurrence → occurrence.begun = false ∧
         (∀ incoming, job.phase = .before incoming → occurrence.role = .job) ∧
         (∀ flow, job.phase = .after flow → occurrence.role = .job) ∧ (job.phase = .finish → occurrence.role = .job) ∧
-        (job.phase = .staged → occurrence.role = .element ∧ ∃ body, occurrence.continuation = .multiInstance body)) ∧
+        (job.phase = .staged → occurrence.role = .element ∧ ∃ body, occurrence.continuation = .multiInstance body) ∧
+        (job.phase = .handler → occurrence.role = .job ∧
+          ∃ (run : ScopeOccurrenceId) (ordinal : Issue), item.scope = run.child item.element ordinal)) ∧
       (item.kind.view.timer.isSome = true → item.site.role = .element) ∧ SiteFits program item.site item.kind item.element)
     (staged : ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → StagedInstance occurrence →
       item.site = .staged)
@@ -854,7 +859,8 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
     (hangs : ∀ id, site.host? = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
       occurrence.scope = scope)
     (waits : AwaitsTrigger kind) (sited : Sited program kind element)
-    (jobRole : ∀ job, kind.view.job = some job → site.role = .job)
+    (jobRole : ∀ job, kind.view.job = some job → site.role = .job ∧
+      (job.phase = .handler → ∃ (run : ScopeOccurrenceId) (ordinal : Issue), scope = run.child element ordinal))
     (unstarted : site.role = .job → ((program.element? element).bind (·.start?)).isSome = false := by simp)
     (timedRole : kind.view.timer.isSome = true → site.role = .element := by simp)
     (fits : SiteFits program site kind element) :
@@ -907,9 +913,10 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
   · rcases reserves.mem_occurrences present with old | new
     · simp only at named
       exact absurd (named ▸ formed.issued.occurrences occurrence old) fresh
-    · have job := jobRole job found
+    · obtain ⟨job, keyed⟩ := jobRole job found
       rw [new, reserves.role]
-      refine ⟨reserves.unbegun, fun _ _ => job, fun _ _ => job, fun _ => job, fun phase => ?_⟩
+      refine ⟨reserves.unbegun, fun _ _ => job, fun _ _ => job, fun _ => job, fun phase => ?_, fun phase =>
+        ⟨job, keyed phase⟩⟩
       have site_ : site = .job := by cases site <;> simp at job ⊢
       subst site_
       obtain ⟨other, rfl, unstaged⟩ := fits
@@ -979,7 +986,8 @@ theorem openInstanceJob_wellFormed {s : State} (formed : WellFormed program s) (
     · simp only at named
       exact absurd (named ▸ formed.issued.occurrences occurrence old) fresh
     · rw [new, reserves.role, reserves.continued]
-      exact ⟨reserves.unbegun, nofun, nofun, nofun, fun _ => ⟨rfl, body, rfl⟩⟩
+      exact ⟨reserves.unbegun, nofun, nofun, nofun, fun _ => ⟨rfl, body, rfl⟩,
+        fun phase => absurd phase JobPhase.staged_ne_handler⟩
 
 /-- A staged instance (R-01) keeps what has settled: its reservation is fresh and unbegun, and it queues nothing. -/
 theorem openInstanceJob_settled {s : State} (formed : WellFormed program s) (dueMs : Nat) (element : ElementId)

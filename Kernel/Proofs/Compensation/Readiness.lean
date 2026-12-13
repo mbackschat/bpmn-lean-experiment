@@ -18,18 +18,18 @@ open Kernel.Laws.Compensation (RunsOps Follows ready_spec handlerCompleted_spec 
 
 /-- `Hooks.handlerCompleted` keeps what a release keeps (`ReleaseKeeps`) of a context that stands, also when it leaves
 the context and queues the run's end instead (`holdEnd`, DC30). -/
-theorem handlerCompleted_keep {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program}
-    (ops : RunsOps program inv settled) (ctx : Ctx) {occurrence : Occurrence} {state after : State} (holds : inv state)
+theorem handlerCompleted_keep {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
+    (ops : RunsOps ctx.program inv settled) {occurrence : Occurrence} {state after : State} (holds : inv state)
     (stands : occurrence.scope ∈ state.scopes.map (·.id))
     (ran : Feature.Compensation.handlerCompleted ctx occurrence state = .ok after) : inv after ∧ Follows settled state after := by
   rcases handlerCompleted_spec ran with ⟨owner, found, rfl⟩ | released
   · exact holdEnd_keeps ops ctx holds stands found
-  · exact (runs_keep ops ctx _).2.1 _ _ _ holds stands released
+  · exact (runs_keep ops _).2.1 _ _ _ holds stands released
 
 /-- `Signal.compensationReady` keeps `inv` and follows when the run's scope occurrence stands: a join's readiness
 begins the join as `BeginKeeps` keeps, the run's end keeps what an advance keeps (`AdvanceKeeps`). -/
-theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program}
-    (ops : RunsOps program inv settled) (ctx : Ctx) {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat}
+theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
+    (ops : RunsOps ctx.program inv settled) {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat}
     {state after : State} (holds : inv state) (stands : scope ∈ state.scopes.map (·.id))
     (ran : Feature.Compensation.ready ctx scope trigger ordinal state = .ok after) :
     inv after ∧ Follows settled state after := by
@@ -37,7 +37,7 @@ theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → 
   · exact ⟨holds, .refl _⟩
   · obtain ⟨context, _, _, advanced⟩ := ended
     have trimmed := unhold_keeps ops context owner holds
-    obtain ⟨kept, follows, -⟩ := (runs_keep ops ctx _).1 _ _ _ _ trimmed.1
+    obtain ⟨kept, follows, -⟩ := (runs_keep ops _).1 _ _ _ _ trimmed.1
       (by rw [unhold_eq, Laws.State.unholdRun_eq]; exact stands) advanced
     exact ⟨kept, trimmed.2.trans follows⟩
   · obtain ⟨join, begins⟩ := rest
@@ -47,7 +47,7 @@ theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → 
     have own : owner.scope = scope := by
       exact ((isRun_iff scope trigger owner).1 (List.find?_some found)).1
     have fits := ops.fits state owner holds member
-    obtain ⟨keptBegun, followsBegun, -, rest⟩ := (runs_keep ops ctx _).2.2 _ _ _ _ _ _ holds stands
+    obtain ⟨keptBegun, followsBegun, -, rest⟩ := (runs_keep ops _).2.2 _ _ _ _ _ _ holds stands
       ⟨owner, member, own, rfl, Laws.State.Keyed.mem_values_iff.mpr ⟨completion, join.pending⟩⟩ begun
     obtain ⟨bounds, placed, runsBegun⟩ := rest
     have ownerBegun := runsBegun owner member (own ▸ stands)

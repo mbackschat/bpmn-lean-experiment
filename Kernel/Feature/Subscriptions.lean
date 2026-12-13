@@ -482,6 +482,17 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
   | .counted => .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward))
   -- An instance's job stands at the `staged` site, which `trigger` hands to `fireInstance` (`Laws.State.SiteFits`).
   | .staged => .error (.semanticFailure .invariant "job-instance-at-job-site")
+  -- A Compensation Event Sub-Process's job (R-07) stands in its handler context, whose key is the handler's child key of
+  -- the run's (`Laws.State.ItemsSited`): its anchor completes by no flow and the handler begins afresh there, continuing
+  -- into that run. A key of another shape is unreachable (`Laws.Subscriptions.fireJob_handler`).
+  | .handler =>
+    match item.scope.parent?, item.scope.segments.head? with
+    | some run, some segment =>
+      if segment.element == item.element then
+        .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
+          (.begin { element := item.element, scope := item.scope, continuation := .compensation run }))
+      else .error (.semanticFailure .invariant "job-handler-elsewhere")
+    | _, _ => .error (.semanticFailure .invariant "job-handler-without-run")
 
 /-- `Hooks.setJobRetries`: the job or Timer item keeps waiting with `retries` left, CIB's `JobEntity#setRetries`
 (`JobEntity.java:312-330`), due at `dueMs` when a retry cycle moved it (`failedRun`; a Timer's deadline is its job's due

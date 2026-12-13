@@ -393,8 +393,13 @@ theorem begin_formed {precedes : Compensable → Compensable → Prop} {ctx : Ct
     have tameHandled := tame_withRetained tame handler stands record.snapshot.toList
       (records := Feature.Compensation.begunChildren record (s.enterScope handler scope record.snapshot.toList none).2)
       (Laws.Compensation.begunChildren_scope record _)
-    refine ⟨tame_signal tameHandled _, (moves_withRetained tame handler stands record.snapshot.toList _).trans
-      (moves_signal _ (Laws.Step.untriggered_begin _)), fun n => ?_, fun run inside => .inl ?_, fun run inside => ?_,
+    suffices formed : BegunFormed precedes scope [record] [(s.enterScope handler scope record.snapshot.toList none).2] s
+        (withRetained (s.enterScope handler scope record.snapshot.toList none).1
+          (Feature.Compensation.begunChildren record (s.enterScope handler scope record.snapshot.toList none).2)) by
+      split
+      · exact formed.stand _ _ _
+      · exact formed.signal (Laws.Step.untriggered_begin _)
+    refine ⟨tameHandled, moves_withRetained tame handler stands record.snapshot.toList _, fun n => ?_, fun run inside => .inl ?_, fun run inside => ?_,
       fun context' inside => ?_, fun record' below => ?_, fun next inside => .inl ?_, fun entry inside => ?_,
       fun context' inside => (by
         rw [List.mem_singleton.mp inside, contextEq]; exact Laws.State.ScopeOccurrenceId.parent?_child _ _ _),
@@ -421,17 +426,13 @@ theorem begin_formed {precedes : Compensable → Compensable → Prop} {ctx : Ct
           (s.enterScope handler scope record.snapshot.toList none).2)).count n ≤ (childrenCompletions [record]).count n := by
         rw [childrenCompletions_one]
         exact Laws.Compensation.begunChildren_count record _ n
-      rw [Laws.State.signal_eq]
-      simp only [stored, slots, count_completions, Compensations.runs, Laws.State.without_nil]
+      simp only [withRetained, stored, slots, count_completions, Compensations.runs, Laws.State.without_nil]
       omega
-    · rw [Laws.State.signal_eq] at inside
-      simpa only [withRetained, stored, slots] using inside
-    · rw [Laws.State.signal_eq]
-      simpa only [withRetained, stored, slots] using inside
+    · simpa only [withRetained, stored, slots] using inside
+    · simpa only [withRetained, stored, slots] using inside
     · rw [List.mem_singleton.mp inside]
-      exact ⟨unissued, by rw [Laws.State.signal_eq]; exact issuedNew⟩
-    · rw [Laws.State.signal_eq]
-      simp only [stored, slots, Laws.State.without_nil]
+      exact ⟨unissued, issuedNew⟩
+    · simp only [withRetained, stored, slots, Laws.State.without_nil]
       rw [memIff]
       constructor
       · rintro (old | new)
@@ -439,12 +440,9 @@ theorem begin_formed {precedes : Compensable → Compensable → Prop} {ctx : Ct
         · rw [Laws.Compensation.begunChildren_scope record _ _ new] at below
           exact absurd below unissued
       · exact .inl
-    · rw [Laws.State.signal_eq] at inside
-      simpa only [withRetained, stored, slots] using inside
-    · rw [Laws.State.signal_eq]
-      exact (scopes entry).mpr (.inl inside)
-    · rw [Laws.State.signal_eq] at inside
-      simp only [stored, slots, Laws.State.without_nil] at inside
+    · simpa only [withRetained, stored, slots] using inside
+    · exact (scopes entry).mpr (.inl inside)
+    · simp only [withRetained, stored, slots, Laws.State.without_nil] at inside
       rcases (memIff other).mp inside with old | new
       · exact .inl old
       · exact .inr (added other new)
@@ -717,7 +715,7 @@ theorem stored_formed {precedes : Compensable → Compensable → Prop} {scope :
       · exact Laws.State.ScopeOccurrenceId.parent?_eq_some.mp (by rw [post.parented context begun', keyed.1])
   · refine post.moves.trans ⟨.of_same rfl rfl (.of_eq rfl), fun entry inside => .inl inside, rfl, rfl,
       ⟨[], by simp [stored, Laws.State.allSignals], by simp⟩,
-      fun key => ?_, fun other inside => ?_, fun _ inside => inside, .of_eq rfl⟩
+      fun key => ?_, fun other inside => ?_, fun _ inside => .inl inside, .of_eq rfl⟩
     · have same := ((split.filter (!resumesGroup ·.resume)).map (·.trigger)).count_eq key
       unfold ungroupedTriggers
       rw [((runsPerm.filter _).map _).count_eq key]

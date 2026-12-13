@@ -225,14 +225,17 @@ def deferredPosition (inPlace : Bool) (site : EventSite) (element : Element) : O
       some "job.asynchronous.multiInstanceInstance"
     else if element.isCompensationActivity && inPlace then none
     else if element.isCompensationActivity && (standing || after) then some "job.asynchronous.compensationHandler"
-    else if eventSubProcess && (envelope.asyncBefore || after) then some "job.asynchronous.eventSubProcess"
+    -- A Compensation Event Sub-Process's `asyncBefore` stands its job in its handler context (R-07,
+    -- `Element.standsHandler`); its `asyncAfter` stays refused.
+    else if eventSubProcess && (envelope.asyncBefore && !element.standsHandler || after) then
+      some "job.asynchronous.eventSubProcess"
     else if standing && element.beginsImplicitly then some "job.asynchronous.implicitStart"
     -- This arm and the effect host's read what `marks` reads: a non-looping element's marks are no job's only where these
     -- hold.
     -- guard-exception(12): no admitted position reaches it, as every asyncAfter the arms above pass stands a job.
     else if after && !element.jobAfter then some "job.asynchronous.noOutflow"
     else if after && element.outgoing.isEmpty && holdsScope element envelope then some "job.asynchronous.noOutflowScope"
-    else if unstood && !hostWaits then some "job.asynchronous.effectHost"
+    else if unstood && !hostWaits && !element.standsHandler then some "job.asynchronous.effectHost"
     else none
   | none, some (_, payload) =>
     let before := payload.envelope.asyncBefore

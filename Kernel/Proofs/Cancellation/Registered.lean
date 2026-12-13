@@ -414,6 +414,14 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
     ⟨⟨queued.1, side.signalBegin _ _ holds.1 (.handler rfl rfl)
       ⟨⟨handler, .inl rfl, .inl (.inr (.inl ⟨entry, member, facts.2.1, .inr ⟨facts.1, facts.2.2⟩⟩))⟩,
         fun _ _ none => (by cases none), fun _ none => by cases none⟩ holds.2⟩, queued.2⟩
+  stand s handler context scope dueMs holds stands entered keyed stood :=
+    have opened := ops.stand s handler context scope dueMs holds.1 stands entered keyed stood
+    have ⟨entry, member, facts⟩ := entered
+    ⟨⟨opened.1, by
+      rw [Laws.State.openHandlerJob_eq]
+      exact side.openJob occurs holds.1 holds.2 _ handler context ⟨entry, member, facts.1⟩
+        (Laws.IL.JobAnchorable.of_unstarted (Laws.Step.standsHandler_unstarted stood))
+        ⟨handler, .inl rfl, .inl (.inr (.inl ⟨entry, member, facts.2.1, .inr ⟨facts.1, facts.2.2⟩⟩))⟩⟩, opened.2⟩
   leave le s entry parent holds member link running :=
     have left := ops.leave le s entry parent holds.1 member link running
     ⟨⟨left.1, side.leaveScope le s entry.id holds.1 (List.mem_map.mpr ⟨entry, member, rfl⟩) (.inr running)
@@ -676,6 +684,18 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
         ⟨item_anchored holds.1 member (fun _ inside => by
             rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact inside) (.inl rfl),
           fun _ _ none => (by cases none), fun _ same => by cases same; exact ends⟩
+        (side.complete _ _ _ _ _
+          (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
+            (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by
+              cases same; cases inside) (side.closeItem holds.2 item.id))⟩
+  jobHandler s item run holds member handled parented :=
+    have completed := ops.closeComplete s item (.flows []) [] holds.1 member
+      (Laws.State.handler_unstaged holds.1 member handled) fun _ same _ inside => by cases same; cases inside
+    ⟨ops.jobHandler s item run holds.1 member handled parented,
+      side.signalBegin _ _ completed (.handler rfl rfl)
+        ⟨item_anchored holds.1 member (fun _ inside => by
+            rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact inside) (.inl rfl),
+          fun _ _ none => (by cases none), fun _ none => by cases none⟩
         (side.complete _ _ _ _ _
           (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
             (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by

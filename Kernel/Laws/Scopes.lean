@@ -3,7 +3,7 @@ module
 public import Kernel.Hooks
 public import Kernel.Laws.State.Derived
 public import Kernel.Laws.Flow.Sources
-import Kernel.Laws.Step.Elements
+public import Kernel.Laws.Step.Elements
 public import Kernel.Feature.Scopes
 import all Kernel.Feature.Scopes
 import Kernel.Laws.State.Attached

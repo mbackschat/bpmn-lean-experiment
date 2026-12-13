@@ -11,7 +11,8 @@ occurrence takes a key no history holds (`Laws.State.entered_unissued`), so noth
 every history grows into one that does (`ScopeGrows.enter`); what stood keeps its process
 instance, since its parent chain is unchanged (`Laws.State.instanceOf_kept`). A bare begin, which names no
 reservation, queued as a signal or deferred onto the work stack in a scope occurrence that stands, claims nothing, so
-it keeps the claims single and what has settled settled. Nothing executable imports this module.
+it keeps the claims single and what has settled settled. A Compensation Event Sub-Process's job, which stands in the
+context a handler's entry made in place of its bare begin (R-07), keeps the same. Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -824,3 +825,86 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
         rcases queued request named with old | new
         · exact formed.claimed.innerPlaced request old id inside
         · exact absurd (List.mem_append_right _ inside) (nameless request new id)⟩
+
+/-! ## A Compensation Event Sub-Process's job in the context it entered (R-07)
+
+What `State.openHandlerJob` keeps, in place of the bare begin `Feature.Compensation.beginHandler` queues otherwise: its
+anchor is a fresh reservation on the handler's job counter in the handler's context, continuing by its flows, and carries
+one job at the `job` site, in the `handler` phase, whose context key is the handler's child key of the run's scope
+occurrence (`ItemsSited`), which the job's run reads. Stated over the opener's equation (`openHandlerJob_eq`). -/
+
+/-- A Compensation Event Sub-Process's job (R-07) opened in a handler context that stands, under the handler's child key
+of the run's scope occurrence, keeps a state well-formed: a subscription on the job counter of an element that may
+anchor a job, in the `handler` phase, which no flow names. -/
+theorem openHandlerJob_wellFormed {s : State} (formed : WellFormed program s) (dueMs : Nat) {element : ElementId}
+    {context : ScopeOccurrenceId} (stands : context ∈ scopeIds s) (anchorable : Laws.IL.JobAnchorable program element)
+    (unstarted : ((program.element? element).bind (·.start?)).isSome = false)
+    (keyed : ∃ (run : ScopeOccurrenceId) (ordinal : Issue), context = run.child element ordinal) :
+    WellFormed program (s.openHandlerJob dueMs element context).1 := by
+  rw [openHandlerJob_eq]
+  exact openSubscription_wellFormed formed _ element stands (site := .job) (fun _ none => by simp at none)
+    (job_awaits _)
+    (job_sited _ anchorable (fun incoming same => absurd same.symm (JobPhase.before_ne_handler incoming))
+      (fun same => absurd same.symm JobPhase.finish_ne_handler) fun same => absurd same.symm JobPhase.staged_ne_handler)
+    (fun _ _ => ⟨role_job, fun _ => keyed⟩) (fun _ => unstarted)
+    (fits := ⟨_, rfl, fun same => JobPhase.staged_ne_handler same.symm⟩)
+
+/-- A Compensation Event Sub-Process's job (R-07) keeps what has settled: its anchor is fresh and unbegun, and it queues
+nothing. -/
+theorem openHandlerJob_settled {s : State} (formed : WellFormed program s) (dueMs : Nat) (element : ElementId)
+    {context : ScopeOccurrenceId} (stands : context ∈ scopeIds s) {id : OccurrenceId} (settled : Settled s id) :
+    Settled (s.openHandlerJob dueMs element context).1 id := by
+  rw [openHandlerJob_eq, openSubscription_eq, putItem_eq]
+  have reserves := reserve_reserves s element context ItemSite.job.role
+  have fresh : ¬ OccurrenceIssued s (s.reserve element context ItemSite.job.role).2.id :=
+    reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands)
+  refine settled.transport ((reserves.occurrenceGrows formed.issuer).trans
+      (.of_same rfl rfl rfl (TableGrows.insert_insert (reserves.issuer formed.issuer) rfl)))
+    (fun occurrence present _ => ?_) fun request queued =>
+      queued.shrink (fun _ member => reserves.signals ▸ member) (fun _ member => reserves.tokens ▸ member)
+  rcases reserves.mem_occurrences present with old | new
+  · exact .inl old
+  · rw [new]; exact .inr fresh
+
+/-- A Compensation Event Sub-Process's job (R-07) keeps the scope occurrences and the slots. -/
+theorem openHandlerJob_shape (s : State) (dueMs : Nat) (element : ElementId) (context : ScopeOccurrenceId) :
+    (s.openHandlerJob dueMs element context).1.scopes = s.scopes ∧
+      (s.openHandlerJob dueMs element context).1.slots = s.slots := by
+  have reserves := reserve_reserves s element context ItemSite.job.role
+  rw [openHandlerJob_eq, openSubscription_eq, putItem_eq]
+  exact ⟨reserves.scopes, reserves.slots⟩
+
+/-- A Compensation Event Sub-Process's job (R-07) under a fresh issuer issues no fewer occurrence and scope keys. -/
+theorem openHandlerJob_grows {s : State} (fresh : IssuerFresh s) (dueMs : Nat) (element : ElementId)
+    (context : ScopeOccurrenceId) :
+    OccurrenceGrows s (s.openHandlerJob dueMs element context).1 ∧ ScopeGrows s (s.openHandlerJob dueMs element context).1 := by
+  have reserves := reserve_reserves s element context ItemSite.job.role
+  rw [openHandlerJob_eq, openSubscription_eq, putItem_eq]
+  exact ⟨OccurrenceGrows.of_same (by simp only [standingKeys, State.scopes]; rw [reserves.scopeMap])
+    reserves.scopeOrdinals reserves.occurrenceOrdinals
+    ((reserves.table fresh).trans (TableGrows.insert_insert (reserves.issuer fresh) rfl)),
+    .of_same (congrArg (List.map (·.id)) reserves.scopes) reserves.scopeOrdinals
+      ((reserves.table fresh).trans (TableGrows.insert_insert (reserves.issuer fresh) rfl))⟩
+
+/-- What a Compensation Event Sub-Process's job (R-07) keeps, for a lane that holds no `WellFormed`: the scope
+occurrences, the slots, the committed counters, the instance and the queued signals; under a fresh issuer, a fresh issuer
+and a growing issue table; and every occurrence but its anchor, unbegun and numbered by an issue the table did not hold. -/
+theorem openHandlerJob_kept (s : State) (dueMs : Nat) (element : ElementId) (context : ScopeOccurrenceId) :
+    (s.openHandlerJob dueMs element context).1.scopeMap = s.scopeMap ∧
+      (s.openHandlerJob dueMs element context).1.activations = s.activations ∧
+      (s.openHandlerJob dueMs element context).1.instanceId = s.instanceId ∧
+      allSignals (s.openHandlerJob dueMs element context).1 = allSignals s ∧
+      (IssuerFresh s → IssuerFresh (s.openHandlerJob dueMs element context).1 ∧
+        TableGrows s (s.openHandlerJob dueMs element context).1) ∧
+      ∀ o ∈ (s.openHandlerJob dueMs element context).1.occurrences, o ∈ s.occurrences ∨
+        o.begun = false ∧ o.activation = .fresh s.issuing (s.issueNext + 1) := by
+  have reserves := reserve_reserves s element context ItemSite.job.role
+  have numbered := reserve_activation s element context ItemSite.job.role
+  rw [openHandlerJob_eq, openSubscription_eq, putItem_eq]
+  refine ⟨reserves.scopeMap, numbered.2, reserves.instanceId, ?_, fun fresh =>
+    ⟨(reserves.issuer fresh).issue_issue rfl rfl rfl rfl,
+      (reserves.table fresh).trans (TableGrows.insert_insert (reserves.issuer fresh) rfl)⟩, fun o inside => ?_⟩
+  · exact reserves.signals
+  · rcases reserves.mem_occurrences inside with old | rfl
+    · exact .inl old
+    · exact .inr ⟨reserves.unbegun, numbered.1⟩

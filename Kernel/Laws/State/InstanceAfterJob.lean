@@ -83,7 +83,8 @@ theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program
     · simp only at named
       exact absurd (named ▸ formed.issued.occurrences occurrence old) fresh
     · rw [new, reserves.role]
-      exact ⟨reserves.unbegun, fun _ _ => rfl, fun _ _ => rfl, fun _ => rfl, nofun⟩
+      exact ⟨reserves.unbegun, fun _ _ => rfl, fun _ _ => rfl, fun _ => rfl, nofun,
+        fun phase => absurd phase JobPhase.counted_ne_handler⟩
   -- The anchor is of the job role, so no staged instance.
   · rcases reserves.mem_occurrences present with old | new
     · simp only at named

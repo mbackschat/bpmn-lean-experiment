@@ -22,6 +22,32 @@ namespace Kernel.Laws.State
 @[simp] theorem _root_.Kernel.JobPhase.isStaged_after (flow : FlowId) : (JobPhase.after flow).isStaged = false := by rfl
 @[simp] theorem _root_.Kernel.JobPhase.isStaged_finish : JobPhase.finish.isStaged = false := by rfl
 
+@[simp] theorem _root_.Kernel.JobPhase.isStaged_handler : JobPhase.handler.isStaged = false := by rfl
+
+/-- `JobPhase.isHandler`'s values (R-07). -/
+@[simp] theorem _root_.Kernel.JobPhase.isHandler_handler : JobPhase.handler.isHandler = true := by rfl
+@[simp] theorem _root_.Kernel.JobPhase.isHandler_before (incoming : FlowId) : (JobPhase.before incoming).isHandler = false := by rfl
+@[simp] theorem _root_.Kernel.JobPhase.isHandler_after (flow : FlowId) : (JobPhase.after flow).isHandler = false := by rfl
+@[simp] theorem _root_.Kernel.JobPhase.isHandler_finish : JobPhase.finish.isHandler = false := by rfl
+@[simp] theorem _root_.Kernel.JobPhase.isHandler_staged : JobPhase.staged.isHandler = false := by rfl
+@[simp] theorem _root_.Kernel.JobPhase.isHandler_counted : JobPhase.counted.isHandler = false := by rfl
+
+/-- A Compensation Event Sub-Process's job (R-07) is no other phase's. -/
+theorem _root_.Kernel.JobPhase.staged_ne_handler : JobPhase.staged ≠ .handler := fun same => by
+  simpa using congrArg JobPhase.isHandler same
+
+theorem _root_.Kernel.JobPhase.before_ne_handler (incoming : FlowId) : JobPhase.before incoming ≠ .handler :=
+  fun same => by simpa using congrArg JobPhase.isHandler same
+
+theorem _root_.Kernel.JobPhase.after_ne_handler (flow : FlowId) : JobPhase.after flow ≠ .handler := fun same => by
+  simpa using congrArg JobPhase.isHandler same
+
+theorem _root_.Kernel.JobPhase.finish_ne_handler : JobPhase.finish ≠ .handler := fun same => by
+  simpa using congrArg JobPhase.isHandler same
+
+theorem _root_.Kernel.JobPhase.counted_ne_handler : JobPhase.counted ≠ .handler := fun same => by
+  simpa using congrArg JobPhase.isHandler same
+
 /-- A reservation continuing by its flows is no staged instance. -/
 theorem not_stagedInstance_flow {occurrence : Occurrence} (flows : occurrence.continuation = .flow) :
     ¬ StagedInstance occurrence := fun ⟨_, _, body, into⟩ => by

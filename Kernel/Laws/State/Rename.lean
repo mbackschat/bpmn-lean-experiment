@@ -274,6 +274,15 @@ theorem renameWalk_id {r : Issue → Issue} (same : ∀ issue, r issue = issue) 
     · rw [renameWalk_id same rest _ rfl, same]
       exact ScopeOccurrenceId.ext (by simp only [h])
 
+/-- A child key renames to a child key of the same element, the shape a Compensation Event Sub-Process's job reads of its
+context (R-07, `Laws.State.ItemsSited`). -/
+theorem renameScope_child (r : Issue → Issue) (parent : ScopeOccurrenceId) (element : ElementId) (ordinal : Issue) :
+    ∃ (run : ScopeOccurrenceId) (renamed : Issue), renameScope r (parent.child element ordinal) = run.child element renamed := by
+  unfold renameScope
+  cases ordinal with
+  | committed n => exact ⟨parent, .committed n, rfl⟩
+  | fresh unit index => exact ⟨_, _, rfl⟩
+
 theorem renameScope_id {r : Issue → Issue} (same : ∀ issue, r issue = issue) (scope : ScopeOccurrenceId) :
     renameScope r scope = scope :=
   renameWalk_id same _ scope rfl

@@ -240,6 +240,17 @@ theorem JobAnchorable.unstarted {program : Program} {element : ElementId} (ancho
     have := anchorable
     simpa [Option.isNone_iff_eq_none] using this
 
+/-- Whether a program stands an element's handler job reads the element's own `Element.standsHandler` (R-07). -/
+theorem standsHandler_program (program : Program) (id : ElementId) :
+    program.standsHandler id = (program.element? id).any (·.standsHandler) := by
+  simp only [Program.standsHandler]
+
+/-- An element stands a handler job exactly when it is a Scope marked `asyncBefore` whose start is a Compensation one. -/
+theorem standsHandler_element (element : Element) :
+    element.standsHandler = element.scope?.any fun (_, payload) =>
+      payload.envelope.asyncBefore && payload.kind.start?.any (·.trigger.isCompensation) := by
+  simp only [Element.standsHandler]
+
 /-- An element that is no start Event may anchor a job. -/
 theorem JobAnchorable.of_unstarted {program : Program} {element : ElementId}
     (unstarted : ((program.element? element).bind (·.start?)).isSome = false) : JobAnchorable program element := by

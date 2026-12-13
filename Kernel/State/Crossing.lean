@@ -56,8 +56,10 @@ def boundaryMarks (program : Program) (key : OccurrenceKey) : BoundaryMarks :=
       match envelope.multiInstance with
       -- An instance's `asyncAfter` stands its job (R-04, `Feature.MultiInstance.instanceCompleted`).
       | some loop => { before := loop.asyncBefore && !element.instanceStanding, after := false }
+      -- A Compensation Event Sub-Process's `asyncBefore` stands its job in its handler context, and the handler begins
+      -- only in that job's run (R-07, `Element.standsHandler`).
       | none =>
-        { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
+        { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty) && !element.standsHandler,
           after := envelope.asyncAfter && !element.jobAfter }
     -- An Event has no body, and only a looping element has one: a body key naming another names no mark.
     | .multiInstanceBody, none => .none

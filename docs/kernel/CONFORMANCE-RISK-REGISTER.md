@@ -51,7 +51,7 @@ Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to V
 | Verdicts R-04 | 0 | 0 | 0 | 0 | 0 |
 | Verdicts R-05 | 0 | 0 | 0 | 0 | 0 |
 | Verdicts R-06 | 4 | 0 | 0 | 1 | 0 |
-| Verdicts R-07 | 4 | 0 | 0 | 1 | 0 |
+| Verdicts R-07 | 4 | 0 | 0 | 0 | 0 |
 | Verdicts R-08 | 0 | 0 | 0 | 3 | 3 |
 | Verdicts R-09 | 0 | 0 | 0 | 4 | 0 |
 | Verdicts R-10 | 0 | 0 | 0 | 1 | 0 |
@@ -240,7 +240,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `job.asynchronous.effectHost` | R-23 |
 | `job.asynchronous.event`, `job.asynchronous.link`, `job.asynchronous.scopeOutflows` | R-08, R-09 |
 | `job.asynchronous.eventBasedTarget` | R-09, R-37 |
-| `job.asynchronous.eventSubProcess` | R-06, R-07 |
+| `job.asynchronous.eventSubProcess` | R-06; a compensation Event Sub-Process's `asyncAfter`, whose `asyncBefore` stands its job since R-07 |
 | `job.asynchronous.implicitStart`, `job.asynchronous.start` | R-37 |
 | `job.asynchronous.multiInstanceBody`, `job.asynchronous.multiInstanceInstance` | R-01: a body's `asyncBefore` no flow arrives at; an instance's `asyncBefore` that stands no job of the instance's own, an effect host's under `orderInvariant` (R-23) |
 | `job.asynchronous.noOutflow` | R-03 |

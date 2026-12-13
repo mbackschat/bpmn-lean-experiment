@@ -258,6 +258,15 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     bareBegin_wellFormed (fired_complete closed fired (Laws.State.before_unstaged formed member phased) (.flows []) [] .outward) rfl
       (by rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact formed.owned.itemScopes item member) .flow
+  jobHandler state item _ formed member phased parented :=
+    have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
+    have ⟨entry, inside, named⟩ := List.mem_map.mp (formed.owned.itemScopes item member)
+    have kept : Laws.State.ScopeGrows state
+        ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)) := by
+      rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact .of_same rfl rfl (.refl _)
+    bareBegin_wellFormed (fired_complete closed fired (Laws.State.handler_unstaged formed member phased) (.flows []) [] .outward) rfl
+      (by rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact formed.owned.itemScopes item member)
+      (.compensation (kept.issued ((named ▸ formed.issued.scopes entry inside).of_parent? parented)))
 
 /-- Only a Timer's view names a deadline (`Laws.State.undated`), so an item a deadline names is a subscription's.
 `OpenKind`'s cases are told apart here, its dispatch owner. -/

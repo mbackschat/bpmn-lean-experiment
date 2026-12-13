@@ -4,6 +4,7 @@ public import Kernel.Hooks
 public import Kernel.Laws.Step.Contract
 public import Kernel.Laws.Compensation.Rules
 public import Kernel.Laws.State.SlotScopes
+public import Kernel.Laws.State.Enter
 
 /-! # Laws of compensation runs: what preserving an invariant needs
 
@@ -130,6 +131,16 @@ structure RunsOps (program : Program) (inv : State → Prop) (settled : State �
     inv (state.signal (.begin { element := handler, scope := context, continuation := .compensation scope })) ∧
       ∀ other, settled state other →
         settled (state.signal (.begin { element := handler, scope := context, continuation := .compensation scope })) other
+  /-- A Compensation Event Sub-Process's `asyncBefore` job (R-07) stood in its handler's context in place of the
+  handler's begin: the context entered for the handler without calling an instance, under the handler's child key of
+  the run's scope occurrence. It issues no fewer occurrence and scope keys. -/
+  stand : ∀ state handler context scope dueMs, inv state → context ∈ state.scopes.map (·.id) →
+    (∃ entry ∈ state.scopes, entry.id = context ∧ entry.element = some handler ∧ entry.calledInstance = none) →
+    (∃ ordinal, context = ScopeOccurrenceId.child scope handler ordinal) → program.standsHandler handler = true →
+    inv (state.openHandlerJob dueMs handler context).1 ∧
+      Laws.State.OccurrenceGrows state (state.openHandlerJob dueMs handler context).1 ∧
+      Laws.State.ScopeGrows state (state.openHandlerJob dueMs handler context).1 ∧
+      ∀ other, settled state other → settled (state.openHandlerJob dueMs handler context).1 other
   /-- A context left, which keeps its parent standing and adds to no other slot what it holds
   (`Laws.State.InstanceSlotWithin`); it is a running handler's context, so an invariant that keeps every other scope
   occurrence a hook does not own (one another slot holds) is kept by leaving it. -/
@@ -457,9 +468,10 @@ theorem ended_cancel {inv : State → Prop} {settled : State → OccurrenceId �
       rw [shape.2.2]
       exact kept run member other⟩
 
-/-- A handler begun in a context entered below a scope occurrence that stands keeps what `Compensation.beginHandler`
-keeps. -/
-theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program} (ops : RunsOps program inv settled) {state : State}
+/-- A handler begun in a context entered below a scope occurrence that stands, by a last step `last` that keeps the
+scope occurrences and the slots (the handler's begin, or its `asyncBefore` job, R-07), keeps what
+`Compensation.beginHandler` keeps. -/
+theorem entered_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program} (ops : RunsOps program inv settled) {state : State}
     (holds : inv state) {scope : ScopeOccurrenceId} (stands : scope ∈ state.scopes.map (·.id)) (handler : ElementId)
     (anchor : Laws.Flow.RecordAnchor state handler scope)
     {locals : List (String × Value)} (compensation : Compensations)
@@ -477,17 +489,23 @@ theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId �
     (tabled : Laws.State.RecordsTabled (state.enterScope handler scope locals none).1 compensation)
     (committed : Laws.State.TouchedCommitted (state.enterScope handler scope locals none).1.slots.compensation →
       Laws.State.TouchedCommitted compensation) {reporting : List ScopeOccurrenceId}
-    (reported : Laws.State.ResumesReported (state.enterScope handler scope locals none).1 compensation reporting) :
-    Begun inv settled scope state ({ (state.enterScope handler scope locals none).1 with
-      slots := { (state.enterScope handler scope locals none).1.slots with compensation }, reporting }.signal (.begin
-        { element := handler, scope := (state.enterScope handler scope locals none).2, continuation := .compensation scope }))
+    (reported : Laws.State.ResumesReported (state.enterScope handler scope locals none).1 compensation reporting)
+    (last : State → State)
+    (lastKeeps : ∀ s, inv s → (state.enterScope handler scope locals none).2 ∈ s.scopes.map (·.id) →
+      (∃ entry ∈ s.scopes, entry.id = (state.enterScope handler scope locals none).2 ∧ entry.element = some handler ∧
+        entry.calledInstance = none) → scope ∈ s.scopes.map (·.id) →
+      inv (last s) ∧ (∀ other, settled s other → settled (last s) other) ∧ Laws.State.OccurrenceGrows s (last s) ∧
+        Laws.State.ScopeGrows s (last s))
+    (lastShape : ∀ s, (last s).scopes = s.scopes ∧ (last s).slots = s.slots) :
+    Begun inv settled scope state (last { (state.enterScope handler scope locals none).1 with
+      slots := { (state.enterScope handler scope locals none).1.slots with compensation }, reporting })
       (state.enterScope handler scope locals none).2 := by
   obtain ⟨link, issuedNext, scopesEq, slotsEq⟩ := ops.entered state handler scope locals
   obtain ⟨⟨unissued, issuedAfter, grows⟩, -⟩ := ops.fresh state handler scope locals holds stands
   have enter := ops.enter state handler scope locals holds stands anchor
   generalize entering : state.enterScope handler scope locals none = entered
     at link issuedNext scopesEq slotsEq unissued issuedAfter grows enter runs provenance indexed retainedIndexed counted triggered tabled committed
-      reported
+      reported lastKeeps
   have fresh : ∀ entry ∈ state.scopes, entry.id ≠ entered.2 := fun entry member same =>
     unissued (same ▸ ops.issued state holds entry member)
   have stored := ops.store entered.1 compensation reporting enter.1 (fun run member => .inl (runs ▸ member))
@@ -507,11 +525,9 @@ theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId �
     rw [Laws.State.scopes_eq, scopesEq]
     obtain ⟨old, inside, rfl⟩ := List.mem_map.mp stands
     exact List.mem_map_of_mem (Laws.State.mem_scopeList_insert_of (ops.keyed state holds) inside (fresh old inside))
-  have begun := ops.begin _ handler _ scope stored.1 standsEntered entry standsScope
-  have shape := ops.signalled { entered.1 with slots := { entered.1.slots with compensation }, reporting }
-    (.begin { element := handler, scope := entered.2, continuation := .compensation scope })
-  have scopesAfter : ∀ found, found ∈ (({ entered.1 with slots := { entered.1.slots with compensation }, reporting } : State).signal
-      (.begin { element := handler, scope := entered.2, continuation := .compensation scope })).scopes ↔
+  have begun := lastKeeps _ stored.1 standsEntered entry standsScope
+  have shape := lastShape { entered.1 with slots := { entered.1.slots with compensation }, reporting }
+  have scopesAfter : ∀ found, found ∈ (last ({ entered.1 with slots := { entered.1.slots with compensation }, reporting } : State)).scopes ↔
         found ∈ state.scopes ∨
           found = { id := entered.2, element := some handler, position := .fresh state.issuing (state.issueNext + 1),
                     occurrence := none } :=
@@ -522,25 +538,71 @@ theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId �
       exact Laws.State.mem_scopeList_insert_fresh (ops.keyed state holds)
         (new := { id := entered.2, element := some handler, position := .fresh state.issuing (state.issueNext + 1),
                   occurrence := none }) fresh
-  have signalGrows := ops.signalGrows { entered.1 with slots := { entered.1.slots with compensation }, reporting }
-    (.begin { element := handler, scope := entered.2, continuation := .compensation scope })
-  refine ⟨begun.1, ⟨?_, fun entry member => ?_, fun id settled => begun.2 id (stored.2 id (enter.2 id settled)),
-    .ofCompensation (compensation := compensation) ?_, grows.trans signalGrows⟩,
+  refine ⟨begun.1, ⟨?_, fun entry member => ?_, fun id settled => begun.2.1 id (stored.2 id (enter.2 id settled)),
+    .ofCompensation (compensation := compensation) ?_, grows.trans begun.2.2.2⟩,
     fun entry member => (scopesAfter entry).mpr (.inl member),
-    ⟨unissued, signalGrows.issued issuedAfter⟩, fun entry member same => ?_, fun run member _ => ?_⟩
-  · exact Laws.State.OccurrenceGrows.trans (t := entered.1) (entering ▸ ops.enteredGrows holds stands locals) shape.2.1
+    ⟨unissued, begun.2.2.2.issued issuedAfter⟩, fun entry member same => ?_, fun run member _ => ?_⟩
+  · exact Laws.State.OccurrenceGrows.trans (t := entered.1) (entering ▸ ops.enteredGrows holds stands locals) begun.2.2.1
   · rcases (scopesAfter _).mp member with old | rfl
     · exact .inl old
     · exact .inr unissued
-  · rw [shape.2.2]
+  · rw [shape.2]
     change { entered.1.slots with compensation } = _
     rw [slotsEq]
   · rcases (scopesAfter _).mp member with old | rfl
     · exact absurd same (fresh entry old)
     · exact link
-  · rw [shape.2.2]
+  · rw [shape.2]
     change run ∈ compensation.runs
     rw [runs, slotsEq]
     exact member
+
+/-- A handler begun in a context entered below a scope occurrence that stands keeps what `Compensation.beginHandler`
+keeps: the handler's begin, or for a Compensation Event Sub-Process marked `asyncBefore` its job in the context (R-07). -/
+theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program} (ops : RunsOps program inv settled) {state : State}
+    (holds : inv state) {scope : ScopeOccurrenceId} (stands : scope ∈ state.scopes.map (·.id)) (handler : ElementId)
+    (anchor : Laws.Flow.RecordAnchor state handler scope)
+    {locals : List (String × Value)} (compensation : Compensations)
+    (runs : compensation.runs = (state.enterScope handler scope locals none).1.slots.compensation.runs)
+    (provenance : StoredFrom program (state.enterScope handler scope locals none).1
+      (ResumeQueued inv (state.enterScope handler scope locals none).1) compensation)
+    (indexed : Laws.State.HoldersIndexed (state.enterScope handler scope locals none).1.slots.compensation →
+      Laws.State.HoldersIndexed compensation)
+    (retainedIndexed : Laws.State.RetainedIndexed (state.enterScope handler scope locals none).1.slots.compensation →
+      Laws.State.RetainedIndexed compensation)
+    (counted : Laws.State.ResumesCounted (state.enterScope handler scope locals none).1.slots.compensation →
+      Laws.State.ResumesCounted compensation)
+    (triggered : Laws.State.TriggersCounted (state.enterScope handler scope locals none).1.slots.compensation →
+      Laws.State.TriggersCounted compensation)
+    (tabled : Laws.State.RecordsTabled (state.enterScope handler scope locals none).1 compensation)
+    (committed : Laws.State.TouchedCommitted (state.enterScope handler scope locals none).1.slots.compensation →
+      Laws.State.TouchedCommitted compensation) {reporting : List ScopeOccurrenceId}
+    (reported : Laws.State.ResumesReported (state.enterScope handler scope locals none).1 compensation reporting) :
+    Begun inv settled scope state (if program.standsHandler handler then
+        ({ (state.enterScope handler scope locals none).1 with
+        slots := { (state.enterScope handler scope locals none).1.slots with compensation }, reporting }.openHandlerJob
+          { (state.enterScope handler scope locals none).1 with
+        slots := { (state.enterScope handler scope locals none).1.slots with compensation }, reporting }.logicalTimeMs handler (state.enterScope handler scope locals none).2).1
+      else { (state.enterScope handler scope locals none).1 with
+        slots := { (state.enterScope handler scope locals none).1.slots with compensation }, reporting }.signal (.begin
+        { element := handler, scope := (state.enterScope handler scope locals none).2, continuation := .compensation scope }))
+      (state.enterScope handler scope locals none).2 :=
+  entered_keeps ops holds stands handler anchor compensation runs provenance indexed retainedIndexed counted triggered
+    tabled committed reported (fun s => if program.standsHandler handler then
+        (s.openHandlerJob s.logicalTimeMs handler (state.enterScope handler scope locals none).2).1
+      else s.signal (.begin
+        { element := handler, scope := (state.enterScope handler scope locals none).2, continuation := .compensation scope }))
+    (fun s held standsIn entry standsScope => by
+      split
+      · next stood =>
+        have kept := ops.stand s handler _ scope s.logicalTimeMs held standsIn entry
+          ⟨_, by rw [Laws.State.enterScope_eq]⟩ stood
+        exact ⟨kept.1, kept.2.2.2, kept.2.1, kept.2.2.1⟩
+      · have begun := ops.begin s handler _ scope held standsIn entry standsScope
+        exact ⟨begun.1, begun.2, (ops.signalled s _).2.1, ops.signalGrows s _⟩)
+    fun s => by
+      split
+      · exact Laws.State.openHandlerJob_shape s _ handler _
+      · exact ⟨(ops.signalled s _).1, (ops.signalled s _).2.2⟩
 
 end Kernel.Laws.Compensation

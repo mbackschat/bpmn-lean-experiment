@@ -246,8 +246,11 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
           let (state, context) := state.enterScope handler scope record.snapshot.toList none
           let children := begunChildren record context
           let state := state.retain [] children
-          .ok (state.signal (.begin { element := handler, scope := context, continuation := .compensation scope }),
-            context)
+          -- R-07: a Compensation Event Sub-Process marked `asyncBefore` stands its job in the context, where CIB's
+          -- compensating execution holds it before the Event Sub-Process's scope exists; the job's run begins the
+          -- handler there (`Feature.Subscriptions.fireJob`).
+          .ok (if ctx.program.standsHandler handler then (state.openHandlerJob state.logicalTimeMs handler context).1
+            else state.signal (.begin { element := handler, scope := context, continuation := .compensation scope }), context)
 
 /-- Start every pending handler of the run `trigger` started in `scope` that no pending or running handler of that run
 succeeds, but a join whose readiness is queued, and queue the readiness of every join that may now start

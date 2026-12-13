@@ -78,6 +78,7 @@ import org.cibseven.bpm.model.bpmn.instance.ScriptTask;
 import org.cibseven.bpm.model.bpmn.instance.SendTask;
 import org.cibseven.bpm.model.bpmn.instance.SequenceFlow;
 import org.cibseven.bpm.model.bpmn.instance.ServiceTask;
+import org.cibseven.bpm.model.bpmn.instance.StartEvent;
 import org.cibseven.bpm.model.bpmn.instance.SubProcess;
 import org.cibseven.bpm.model.bpmn.instance.TerminateEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.ThrowEvent;
@@ -570,7 +571,10 @@ final class CibSevenOpenWaitProjector {
    * instance's `asyncBefore` CIB stands at the inner activity `<id>` (`BpmnParse.java:2412-2426`), which the kernel
    * stages on the instance's own identity (`INSTANCE`, {@link CibSevenOccurrences#stagesInstances}); and an instance's
    * `asyncAfter` CIB stands at the inner activity, which the kernel stands on the element's job counter (`INSTANCE_AFTER`,
-   * R-04). Every other mark is one the kernel crosses: an effect host's instance mark, an Event Sub-Process's, an
+   * R-04); and a Compensation Event Sub-Process's `asyncBefore`, which CIB stands on the compensating execution before it
+   * creates the Event Sub-Process's scope (`CompensationEventHandler.java:70-71`,
+   * `PvmAtomicOperationActivityStartCreateScope.java:30`) and the kernel in the handler's context
+   * (`elementStandsHandler`, R-07). Every other mark is one the kernel crosses: an effect host's instance mark, an Event Sub-Process's, an
    * element begun without a flow (an implicit start or a compensation handler), and the positions those three name.
    * Under the CIB profiles admission refuses each of them but an effect host's instance mark, whose job stands as the
    * effect (`Laws.AdmissionRegistry.effectHostMarked_of_admit`, CIB-LIM-0139).
@@ -614,6 +618,13 @@ final class CibSevenOpenWaitProjector {
         && !inner.isForCompensation()
         && !(inner instanceof SubProcess subProcess && subProcess.triggeredByEvent())) {
       return Continuation.INSTANCE_AFTER;
+    }
+    if (MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)
+        && model.getModelElementById(elementId) instanceof SubProcess handler
+        && handler.triggeredByEvent()
+        && handler.getChildElementsByType(StartEvent.class).stream().anyMatch(start ->
+            start.getEventDefinitions().stream().anyMatch(CompensateEventDefinition.class::isInstance))) {
+      return Continuation.JOB;
     }
     if (!(model.getModelElementById(elementId) instanceof Activity activity)
         || activity.getLoopCharacteristics() != null

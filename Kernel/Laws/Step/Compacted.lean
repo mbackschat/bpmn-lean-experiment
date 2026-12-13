@@ -769,11 +769,15 @@ theorem compact_sited {program : Program} (ran : compactSpec schedule start log 
     by simpa [renamedItem, Laws.State.SiteFits.mapHost] using fits⟩
   obtain ⟨original, originalIn, rfl⟩ := compact_occurrenceRecord_of ran present
   rw [renamedItem_occurrence] at same
-  obtain ⟨unbegun, before, after, ⟨finish, held⟩⟩ := anchored job (by simpa [renamedItem] using found) original originalIn
-    (renamed_apart counted issued owned rooted keys (item_issued issued owned inside) originalIn same.symm).symm
-  refine ⟨unbegun, before, after, finish, fun phase => ⟨(held phase).1, ?_⟩⟩
-  obtain ⟨body, continues⟩ := (held phase).2
-  exact ⟨renameId (commitRenaming schedule start log s) body, by simp [continues]⟩
+  obtain ⟨unbegun, before, after, ⟨finish, held, handled⟩⟩ := anchored job (by simpa [renamedItem] using found) original
+    originalIn (renamed_apart counted issued owned rooted keys (item_issued issued owned inside) originalIn same.symm).symm
+  refine ⟨unbegun, before, after, finish, fun phase => ⟨(held phase).1, ?_⟩, fun phase => ⟨(handled phase).1, ?_⟩⟩
+  · obtain ⟨body, continues⟩ := (held phase).2
+    exact ⟨renameId (commitRenaming schedule start log s) body, by simp [continues]⟩
+  · obtain ⟨run, ordinal, keyed⟩ := (handled phase).2
+    show ∃ (run : ScopeOccurrenceId) (ordinal : Issue), renameScope _ old.scope = run.child old.element ordinal
+    rw [keyed]
+    exact Laws.State.renameScope_child _ run old.element ordinal
 
 /-- **`StagedItems` across the commit** (`stagedItems`): renaming keeps an occurrence's begun flag and the body its
 continuation names, and renames no two items' anchors alike. -/

@@ -202,6 +202,13 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
     (∃ job, item.kind.view.job = some job ∧ job.phase = .before incoming) →
     inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
       (.begin { element := item.element, scope := item.scope, incoming := some incoming }))
+  /-- A Compensation Event Sub-Process's job (R-07) ran (`Feature.Subscriptions.fireJob`): its item closed, its anchor
+  completed by no flow, and the handler begun afresh in the item's context, continuing into the run whose scope
+  occurrence that context's key is a child of. -/
+  jobHandler : ∀ state item run, inv state → item ∈ itemList state.openItems →
+    (∃ job, item.kind.view.job = some job ∧ job.phase = .handler) → item.scope.parent? = some run →
+    inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
+      (.begin { element := item.element, scope := item.scope, continuation := .compensation run }))
 
 /-- A monadic left fold in `Except` keeps what each step keeps of the items folded. -/
 private theorem foldlM_holds {α β : Type} {holds : β → Prop} {f : β → α → Except Failure β} :
@@ -1457,6 +1464,12 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
         exact ops.closeComplete _ _ _ _ holds member (by simp [‹item.site = _›]) fun _ same _ inside => by
           cases same; cases inside
       · cases ran
+      · split at ran
+        · split at ran
+          · cases ran
+            exact ops.jobHandler _ _ _ holds member ⟨_, ‹_›, ‹_›⟩ ‹item.scope.parent? = some _›
+          · cases ran
+        · cases ran
     · cases ran
   · split at ran
     · split at ran
@@ -1571,6 +1584,23 @@ theorem fireJob_finish {ctx : Ctx} {state : State} {item : OpenItem} {job : JobD
   unfold Feature.Subscriptions.fireJob
   rw [phase]
   simp [((formed.sited item member).1.job found).2.2.1 phase]
+
+/-- A Compensation Event Sub-Process's job (R-07) stands in a context whose key is its handler's child key of the run's
+(`Laws.State.ItemsSited`), so its run begins the handler there, continuing into that run: `job-handler-without-run` and
+`job-handler-elsewhere` are unreachable from a well-formed state. -/
+theorem fireJob_handler {ctx : Ctx} {state : State} {item : OpenItem} {job : JobDetail}
+    (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
+    (found : item.kind.view.job = some job) (phase : job.phase = .handler) :
+    ∃ run, item.scope.parent? = some run ∧ Feature.Subscriptions.fireJob ctx item job state =
+      .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
+        (.begin { element := item.element, scope := item.scope, continuation := .compensation run })) := by
+  obtain ⟨occurrence, present, named, -⟩ := formed.owned.itemOccurrences item member
+  obtain ⟨run, ordinal, keyed⟩ := (((formed.sited item member).2.1 job found occurrence present named).2.2.2.2.2 phase).2
+  refine ⟨run, by rw [keyed, Laws.State.ScopeOccurrenceId.parent?_child], ?_⟩
+  unfold Feature.Subscriptions.fireJob
+  rw [phase]
+  simp only [keyed, Laws.State.ScopeOccurrenceId.parent?_child, Laws.State.ScopeOccurrenceId.child_segments,
+    List.head?_cons, beq_self_eq_true, ite_true]
 
 /-- A job's site holds no instance's job (`Laws.State.SiteFits`), so `fireJob` never meets the `held` phase there:
 `job-instance-at-job-site` is unreachable from a well-formed state (R-01). -/

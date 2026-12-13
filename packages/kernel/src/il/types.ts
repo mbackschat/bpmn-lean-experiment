@@ -8,6 +8,9 @@
  * all-nullary Lean inductive is a plain string enum. `Option` is `T | null`, `Nat` and `Int` are safe integers, and
  * `ElementId`/`FlowId` are plain strings as on the wire. A Lean query `T.f` is exported as `tF`, `?` dropped.
  */
+// guard-exception(10): the transcription of `Kernel/IL/Types.lean` (847 nonblank lines on 2026-12-13), whose element and
+// program queries read `Element`; a split module would import this one and be re-exported by it, a cycle, and would stand
+// without a Lean pair (guard 8). 2026-12-13: 1,217 nonblank lines.
 
 import { CalledElementResolution, type ExtensionForm, type ProfileOptions, type QName } from "./types/options.js";
 import {
@@ -1022,6 +1025,20 @@ export function elementJobAfter(element: Element): boolean {
 }
 
 /**
+ * Lean's `Element.standsHandler`: whether the element is a Compensation Event Sub-Process marked `asyncBefore`, whose job
+ * stands in its handler context in place of the handler's begin (R-07): CIB starts a compensation handler that is an
+ * Event Sub-Process by `executeActivity` (`CompensationEventHandler.java:70-71`), whose start reaches the async-capable
+ * `ACTIVITY_START_CREATE_SCOPE` (`PvmAtomicOperationActivityStartCreateScope.java:30`), unlike a Compensation Activity's
+ * `ACTIVITY_START` (CIB-LIM-0042).
+ */
+export function elementStandsHandler(element: Element): boolean {
+  const scope = elementScope(element);
+  if (scope === null || !scope[1].envelope.asyncBefore) return false;
+  const start = scopeKindStart(scope[1].kind);
+  return start !== null && triggerIsCompensation(start.trigger);
+}
+
+/**
  * Lean's `Element.declares`: whether `id` is the element itself or one of its boundaries, what may number a job in the
  * scope occurrence the element is a child of (`Feature.Flow.openJob`), since a boundary leaves in its host's scope
  * occurrence.
@@ -1123,6 +1140,16 @@ export function programElement(program: Program, id: ElementId): Element | null 
 export function programStagesInstances(program: Program, id: ElementId): boolean {
   const element = programElement(program, id);
   return element !== null && elementInstanceStanding(element) && (elementEnvelope(element)?.multiInstance?.asyncBefore ?? false);
+}
+
+/**
+ * Lean's `Program.standsHandler`: whether the element `id` is a Compensation Event Sub-Process whose `asyncBefore` stands
+ * as a job in its handler context (`elementStandsHandler`, R-07); `beginHandler` in `feature/compensation.ts` stands it in
+ * place of the handler's begin.
+ */
+export function programStandsHandler(program: Program, id: ElementId): boolean {
+  const element = programElement(program, id);
+  return element !== null && elementStandsHandler(element);
 }
 
 export function programFlow(program: Program, id: FlowId): Flow | null {

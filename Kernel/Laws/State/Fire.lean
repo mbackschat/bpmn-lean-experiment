@@ -44,6 +44,18 @@ theorem before_unstaged {s : State} (formed : WellFormed program s) {item : Open
   cases found
   exact JobPhase.staged_ne_before incoming (phase.symm.trans before)
 
+/-- A Compensation Event Sub-Process's job (R-07) is no staged instance's (R-01): the staged site holds only a staged
+job. -/
+theorem handler_unstaged {s : State} (formed : WellFormed program s) {item : OpenItem} (member : item ∈ itemList s.openItems)
+    (phased : ∃ job, item.kind.view.job = some job ∧ job.phase = .handler) : item.site ≠ .staged := fun staged => by
+  have fits := (formed.sited item member).2.2.2
+  rw [staged] at fits
+  obtain ⟨job, kind, phase⟩ := fits
+  obtain ⟨was, found, handled⟩ := phased
+  rw [kind, job_view] at found
+  cases found
+  exact JobPhase.staged_ne_handler (phase.symm.trans handled)
+
 /-- A User Task's, a channel's or an effect's item is no staged instance's (R-01): the staged site holds only a staged
 job. -/
 theorem kind_unstaged {s : State} (formed : WellFormed program s) {item : OpenItem} (member : item ∈ itemList s.openItems)

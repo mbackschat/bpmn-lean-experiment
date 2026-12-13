@@ -849,6 +849,18 @@ export function openInstanceAfterJob(
   return [putItem(issued, item), item];
 }
 
+/**
+ * Lean's `State.openHandlerJob`: a Compensation Event Sub-Process's `asyncBefore` job (R-07), stood in its handler context
+ * `context`, the scope occurrence `beginHandler` in `feature/compensation.ts` entered for the handler `element` below the
+ * run's scope occurrence: a subscription on the handler's job counter there at the job site in the `Handler` phase, the
+ * one opener of that phase (hub class H5). Its law takes the context's key to be the handler's child key of the run's
+ * (`Laws.State.ItemsSited`), so the job's run reads the run off the key (`fireJob` in `feature/subscriptions.ts`).
+ */
+export function openHandlerJob(state: State, dueMs: number, element: ElementId, context: ScopeOccurrenceId): readonly [State, OpenItem] {
+  const detail = { phase: { tag: JobPhaseTag.Handler } as const, dueMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
+  return openSubscription(state, { tag: OpenKindTag.Job, detail }, element, context, { tag: ItemSiteTag.Job });
+}
+
 export function closeItem(state: State, id: ItemKey): State {
   const open = itemAt(state.openItems, id);
   const closed = open === undefined ? [] : openItemBusy(open);

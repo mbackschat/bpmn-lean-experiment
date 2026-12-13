@@ -114,7 +114,8 @@ theorem counted_moved {s t : State} (moves : Moves s t) {key : OccurrenceKey} (c
 
 /-- A later state that moved from one keeping its triggers apart keeps them apart. -/
 theorem triggers_moved {program : Program} {base s t : State} (before : WellFormed program base) (twin : Twin base s)
-    (after : WellFormed program t) (moves : Moves s t) (apart : TriggersApart s) (ungrouped : QueuedUngrouped s) :
+    (after : WellFormed program t) (moves : Moves s t) (apart : TriggersApart s) (ungrouped : QueuedUngrouped s)
+    (runsCounted : ∀ run ∈ s.slots.compensation.runs, Counted s (triggerKey run.trigger)) :
     TriggersApart t ∧ QueuedUngrouped t := by
   have queued := queuedTriggers_sublist before twin after moves apart
   obtain ⟨more, signals, quiet⟩ := moves.signals
@@ -138,7 +139,15 @@ theorem triggers_moved {program : Program} {base s t : State} (before : WellForm
   · exact counted_moved moves (apart.counted _ (queued.subset inside))
   · rw [signals, Laws.Step.triggersOf_append, Laws.Step.triggersOf_untriggered quiet, List.append_nil] at inside
     exact moves.grows.issued (apart.issued origin inside)
-  · have was := moves.occurrences o inside
+  · rcases moves.occurrences o inside with was | ⟨-, fresh⟩
+    rotate_left
+    · have numbered : ∀ trigger, triggerKey trigger = Laws.State.key t o → (triggerKey trigger).activation = o.activation :=
+        fun trigger same => by rw [same]; rfl
+      rcases List.mem_append.mp member with ran | queuedIn
+      · obtain ⟨run, runMember, rfl⟩ := List.mem_map.mp ran
+        obtain ⟨source, old, same⟩ := moves.sources run runMember
+        exact fun keyed => fresh _ (same ▸ runsCounted source old) (numbered _ keyed)
+      · exact fun keyed => fresh _ (apart.counted _ (queued.subset queuedIn)) (numbered _ keyed)
     have scopes := twin.scopes_moved moves
     obtain ⟨entry, entered, named⟩ := List.mem_map.mp (before.owned.occurrenceScopes o (twin.occurrences ▸ was))
     have below : Laws.State.ScopeIssued base o.scope := by rw [← named]; exact before.issued.scopes entry entered

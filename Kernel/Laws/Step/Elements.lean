@@ -22,6 +22,18 @@ theorem start?_header {element : Element} {header : Header} {payload : StartPayl
   cases element <;> simp_all [Laws.IL.start?_start, Laws.IL.header_start, Laws.IL.start?_activity,
     Laws.IL.start?_event, Laws.IL.start?_scope, Laws.IL.start?_gateway]
 
+/-- A Compensation Event Sub-Process whose `asyncBefore` stands as a job (R-07) is no start Event, so it may anchor its
+job (`Laws.IL.JobAnchorable.of_unstarted`). -/
+theorem standsHandler_unstarted {program : Program} {element : ElementId} (stood : program.standsHandler element = true) :
+    ((program.element? element).bind (·.start?)).isSome = false := by
+  rw [Laws.IL.standsHandler_program] at stood
+  cases found : program.element? element with
+  | none => rfl
+  | some located =>
+    rw [found, Option.any_some, Laws.IL.standsHandler_element] at stood
+    cases located <;> simp_all [Laws.IL.scope?_activity, Laws.IL.scope?_event, Laws.IL.scope?_gateway,
+      Laws.IL.scope?_start, Laws.IL.start?_scope]
+
 /-- An element whose Event view is `(header, payload)` carries no envelope, stands each of its marks as a job, and is
 begun without a flow exactly where none arrives (`Laws.IL.marks_event`). -/
 theorem marks_of_event {element : Element} {header : Header} {payload : EventPayload}

@@ -43,7 +43,7 @@ theorem released_formed (hooks : Hooks) {ctx : Ctx}
     (tame_of before formed.retained formed.keyed formed.recordsKeyed formed.children) formed.readied stands (freeRuns_of_formed formed)
     ran
   exact formed_of formed post.tame.retained post.tame.keyed (apart_of_counts post.counted formed.completions) post.runs
-    (triggers_moved before (.refl s) after post.moves formed.triggers formed.ungrouped) post.tame.recordsKeyed post.tame.children
+    (triggers_moved before (.refl s) after post.moves formed.triggers formed.ungrouped before.covered.runTriggers) post.tame.recordsKeyed post.tame.children
 
 /-- A handler's completion keeps the lane relation, also when it defers the end of the run it ends (DC30): the context
 is left while its run still holds it as running, so the run is not ended until `Signal.compensationReady`. -/
@@ -66,7 +66,7 @@ theorem handlerCompleted_formed (hooks : Hooks) {ctx : Ctx}
     exact formed_of formed post.retained post.keyed
       (apart_of_counts (fun n => by rw [quieted.slots]; exact counted_left s occurrence.scope n) formed.completions)
       (fun run inside => .inl ((left_runs s occurrence.scope).subset (by rw [quieted.slots] at inside; exact inside)))
-      (triggers_moved before (.refl s) after moves formed.triggers formed.ungrouped) post.recordsKeyed post.children
+      (triggers_moved before (.refl s) after moves formed.triggers formed.ungrouped before.covered.runTriggers) post.recordsKeyed post.children
   · exact released_formed hooks before formed (List.mem_map.mpr stands) after released
 
 /-- A readiness unit keeps the lane relation: a join's begins the join alone (`joined_formed`), the run's end is the
@@ -87,13 +87,13 @@ theorem ready_formed (hooks : Hooks) {ctx : Ctx}
     have post := mapped_formed (u := s) ((runs_form (precedes_dependsIn hooks ctx) _).1) tame formed.readied
       (.refl s) (fun _ => Nat.le_refl _) (.refl _) (List.mem_map.mpr stands) (freeRuns_of_formed formed) advanced
     exact formed_of formed post.tame.retained post.tame.keyed (apart_of_counts post.counted formed.completions) post.runs
-      (triggers_moved before (.refl s) after post.moves formed.triggers formed.ungrouped) post.tame.recordsKeyed post.tame.children
+      (triggers_moved before (.refl s) after post.moves formed.triggers formed.ungrouped before.covered.runTriggers) post.tame.recordsKeyed post.tame.children
   · obtain ⟨_, join, begins⟩ := more
     obtain ⟨_, _, begun, rfl⟩ := begins
     have post := (joined_formed (precedes_dependsIn hooks ctx) formed tame (List.mem_map.mpr stands) join
       begun).release
     exact formed_of formed post.tame.retained post.tame.keyed (apart_of_counts post.counted formed.completions) post.runs
-      (triggers_moved before (.refl s) after post.moves formed.triggers formed.ungrouped) post.tame.recordsKeyed post.tame.children
+      (triggers_moved before (.refl s) after post.moves formed.triggers formed.ungrouped before.covered.runTriggers) post.tame.recordsKeyed post.tame.children
 
 theorem handlerEnded_formed (hooks : Hooks) {ctx : Ctx}
     {occurrence : Occurrence}
@@ -123,7 +123,7 @@ theorem dropWithin_formed (hooks : Hooks) {ctx : Ctx} {scope : ScopeOccurrenceId
   exact formed_of formed tame.retained tame.keyed
     (apart_of_counts (counted_fewer (holders := dropped.holders) (resumes := dropped.resumes) (triggers := dropped.triggers)
       (reporting := reporting) s fewer) formed.completions)
-    (fun run inside => .inl (fewer.subset inside)) (triggers_moved before (.refl s) after moves formed.triggers formed.ungrouped)
+    (fun run inside => .inl (fewer.subset inside)) (triggers_moved before (.refl s) after moves formed.triggers formed.ungrouped before.covered.runTriggers)
     tame.recordsKeyed tame.children
 
 theorem failCompensation_formed (hooks : Hooks) {ctx : Ctx} {handler : ScopeOccurrenceId} {code : String}
@@ -144,7 +144,7 @@ theorem moves_retained (s : State) {next : Nat} {issued : TreeMap Issue ClaimSlo
     Moves s (stored { s with issueNext := next, issued }
       { s.slots.compensation with retained, touchedRetained := marked, retainedIn := index }) :=
   ⟨.of_same rfl rfl table, fun _ inside => .inl inside, rfl, rfl, ⟨[], by simp [stored, Laws.State.allSignals], by simp⟩,
-    fun _ => Nat.le_refl _, fun run inside => ⟨run, inside, rfl⟩, fun _ inside => inside, table⟩
+    fun _ => Nat.le_refl _, fun run inside => ⟨run, inside, rfl⟩, fun _ inside => .inl inside, table⟩
 
 /-- Taking `inner` out of keyed records and adding `added` under fresh positions leaves the records `old` held but
 `inner`, with `added` beside them. -/
@@ -213,7 +213,7 @@ theorem completed_formed (hooks : Hooks) {ctx : Ctx} {occurrence : Occurrence} {
     refine formed_of formed (fun record held => ?_) formed.keyed (apart_of_counts (fun n => ?_) formed.completions)
       (fun _ held => .inl held)
       (triggers_moved before (.refl s) after (moves_retained s (next := s.issueNext) (issued := s.issued) (.refl s) _ _)
-        formed.triggers formed.ungrouped)
+        formed.triggers formed.ungrouped before.covered.runTriggers)
       ⟨adding_keyed ((without_sub _ _).keyed keyed) _, formed.recordsKeyed.2⟩ formed.children
     · rcases List.mem_append.mp (new.subset held) with kept | mapped
       · exact formed.retained record (old.symm.subset (List.mem_append_left _ kept))
@@ -255,7 +255,7 @@ theorem completed_formed (hooks : Hooks) {ctx : Ctx} {occurrence : Occurrence} {
       (apart_of_fresh (fresh := .fresh s.issuing s.issueNext) (fun n => ?_) formed.completions
         (by rw [Laws.State.issuePosition_eq] at unheld; exact unheld))
       (fun _ held => .inl held)
-      (triggers_moved before (.refl s) after (moves_retained s table _ _) formed.triggers formed.ungrouped)
+      (triggers_moved before (.refl s) after (moves_retained s table _ _) formed.triggers formed.ungrouped before.covered.runTriggers)
       ⟨adding_keyed ((without_sub _ _).keyed keyed) _, formed.recordsKeyed.2⟩ formed.children
     · rcases List.mem_append.mp (new.subset held) with kept | same
       · exact formed.retained record' (old.symm.subset (List.mem_append_left _ kept))
@@ -322,7 +322,8 @@ theorem compensate_formed (hooks : Hooks) {ctx : Ctx}
   refine formed_of formed post.tame.retained post.tame.keyed
     (apart_of_counts (fun n => Nat.le_trans (post.counted n) (Nat.le_of_eq (same n))) formed.completions)
     (fun run inside => ?_)
-    (triggers_moved before (⟨rfl, rfl, rfl, rfl, rfl⟩ : Twin s (opened s run)) after post.moves triggers.1 triggers.2)
+    (triggers_moved before (⟨rfl, rfl, rfl, rfl, rfl⟩ : Twin s (opened s run)) after post.moves triggers.1 triggers.2
+      (fun other inside => ?_))
     post.tame.recordsKeyed post.tame.children
   rcases post.runs run inside with ⟨held, other⟩ | good
   · rw [opened_runs_eq] at held
@@ -330,6 +331,14 @@ theorem compensate_formed (hooks : Hooks) {ctx : Ctx}
     · exact .inl old
     · exact absurd ⟨rfl, rfl⟩ other
   · exact .inr good
+  have counted : ∀ key, Counted s key → Counted (opened s run) key := fun key old =>
+    Laws.State.Counted.congr (by simp only [opened, stored]) (fun _ _ held => by simp only [opened, stored]; exact held) old
+  simp only [opened, stored] at inside
+  rcases Laws.State.mem_putRun_or inside with old | same
+  · exact counted _ (before.covered.runTriggers other old)
+  · rw [same]
+    have queued : trigger ∈ queuedTriggers queue := (queuedTriggers_pop found).mem_iff.mpr List.mem_cons_self
+    exact counted _ (by rw [shape]; exact queueRelation.triggers.counted _ queued)
 
 /-! ## The registered hooks -/
 

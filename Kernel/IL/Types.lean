@@ -806,6 +806,13 @@ def Element.jobAfter (element : Element) : Bool :=
     (element.event?.any fun (_, payload) => payload.envelope.asyncAfter) ||
     element.gateway?.any fun (_, payload) => payload.envelope.asyncAfter
 
+/-- Whether the element is a Compensation Event Sub-Process marked `asyncBefore`, which stands that mark as a job in its
+handler context (R-07): CIB starts the Event Sub-Process with `executeActivity` (`CompensationEventHandler.java:70-71`),
+whose start reaches the async-capable `ACTIVITY_START_CREATE_SCOPE`
+(`PvmAtomicOperationActivityStartCreateScope.java:30`), unlike a Compensation Activity's `ACTIVITY_START` (CIB-LIM-0042). -/
+def Element.standsHandler (element : Element) : Bool :=
+  element.scope?.any fun (_, payload) => payload.envelope.asyncBefore && payload.kind.start?.any (·.trigger.isCompensation)
+
 /-- Whether `id` is the element itself or one of its boundaries: what may number a job in the scope occurrence the
 element is a child of (`Feature.Flow.openJob`), since a boundary leaves in its host's scope occurrence. -/
 def Element.declares (element : Element) (id : ElementId) : Bool :=
@@ -831,6 +838,11 @@ effect host's, whose effect's wait stands for the job (CIB-EXT-0001). -/
 def stagesInstances (program : Program) (id : ElementId) : Bool :=
   (program.element? id).any fun element =>
     element.instanceStanding && (element.envelope?.bind (·.multiInstance)).any (·.asyncBefore)
+
+/-- Whether the element `id` is a Compensation Event Sub-Process whose `asyncBefore` stands as a job in its handler
+context (`Element.standsHandler`, R-07); `Feature.Compensation.beginHandler` stands it in place of the handler's begin. -/
+def standsHandler (program : Program) (id : ElementId) : Bool :=
+  (program.element? id).any (·.standsHandler)
 
 def flow? (program : Program) (id : FlowId) : Option Flow :=
   program.flows.find? (·.id == id)

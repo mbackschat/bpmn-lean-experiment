@@ -341,19 +341,22 @@ theorem flowOps : Laws.Flow.FlowOps program (Laws.State.WellFormed program) wher
       (site := .job) (fun _ none => by simp at none) (Laws.State.job_awaits _)
       (Laws.State.job_sited _ anchorable (fun _ same => by cases same; exact ends) (fun same => by cases same)
         fun same => by cases same)
-      (fun _ _ => Laws.State.role_job) (fun _ => anchorable.unstarted) (fits := ⟨_, rfl, nofun⟩)
+      (fun _ found => ⟨Laws.State.role_job, fun phase => by rw [Laws.State.job_view] at found; cases found; cases phase⟩)
+      (fun _ => anchorable.unstarted) (fits := ⟨_, rfl, nofun⟩)
   openAfter _ element _ _ dueMs formed stands _ anchorable := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
       (site := .job) (fun _ none => by simp at none) (Laws.State.job_awaits _)
       (Laws.State.job_sited _ anchorable (fun _ same => by cases same) (fun same => by cases same) fun same => by cases same)
-      (fun _ _ => Laws.State.role_job) (fun _ => anchorable.unstarted) (fits := ⟨_, rfl, nofun⟩)
+      (fun _ found => ⟨Laws.State.role_job, fun phase => by rw [Laws.State.job_view] at found; cases found; cases phase⟩)
+      (fun _ => anchorable.unstarted) (fits := ⟨_, rfl, nofun⟩)
   openFinish _ element _ dueMs formed stands _ anchorable outflowless := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
       (site := .job) (fun _ none => by simp at none) (Laws.State.job_awaits _)
       (Laws.State.job_sited _ anchorable (fun _ same => by cases same) (fun _ => outflowless) fun same => by cases same)
-      (fun _ _ => Laws.State.role_job) (fun _ => anchorable.unstarted) (fits := ⟨_, rfl, nofun⟩)
+      (fun _ found => ⟨Laws.State.role_job, fun phase => by rw [Laws.State.job_view] at found; cases found; cases phase⟩)
+      (fun _ => anchorable.unstarted) (fits := ⟨_, rfl, nofun⟩)
 
 /-- The gateway an arrival runs is the arriving occurrence's element (`Laws.Flow.GatewayOf`): its own, or the one a join
 wait's flow leads to, which a parked occurrence's record arrived at (`Laws.State.WellFormed.parkedRecord`). -/
@@ -748,6 +751,12 @@ theorem runsOps : Laws.Compensation.RunsOps program (Laws.State.WellFormed progr
       obtain ⟨entry, inside, named⟩ := List.mem_map.mp standing
       exact .compensation (named ▸ formed.issued.scopes entry inside)),
     fun _ settled => settled.begin (by simp [Laws.State.names])⟩
+  stand _ _ _ _ dueMs formed standing _ keyed stood :=
+    have unstarted := Laws.Step.standsHandler_unstarted stood
+    have grows := Laws.State.openHandlerJob_grows formed.issuer dueMs _ _
+    ⟨Laws.State.openHandlerJob_wellFormed formed dueMs standing (Laws.IL.JobAnchorable.of_unstarted unstarted) unstarted
+        (let ⟨ordinal, same⟩ := keyed; ⟨_, ordinal, same⟩),
+      grows.1, grows.2, fun _ settled => Laws.State.openHandlerJob_settled formed dueMs _ standing settled⟩
   leave le _ _ _ formed member link _ := by
     obtain ⟨left, standing, frame⟩ := Laws.State.leaveChild_wellFormed formed member link
     exact ⟨left, standing, frame.occurrenceGrows, frame.scopeGrows, fun _ kept => frame.scopesSubset kept, frame.slots.bodies, fun _ settled =>

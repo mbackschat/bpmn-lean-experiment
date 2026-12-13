@@ -114,6 +114,15 @@ theorem ScopeIssued.parent {s : State} {segment : ScopeSegment} {rest : List Sco
   let ⟨H, history, held⟩ := issued
   ⟨H, history, history.closed segment rest held⟩
 
+/-- The parent a key names is issued with it. -/
+theorem ScopeIssued.of_parent? {s : State} {key parent : ScopeOccurrenceId} (issued : ScopeIssued s key)
+    (link : key.parent? = some parent) : ScopeIssued s parent := by
+  obtain ⟨segment, segments⟩ := ScopeOccurrenceId.parent?_eq_some.mp link
+  have child : ScopeIssued s (.ofSegments (segment :: parent.segments)) := by
+    rw [← segments, ScopeOccurrenceId.ofSegments_eta]; exact issued
+  have up := child.parent
+  rwa [ScopeOccurrenceId.ofSegments_eta] at up
+
 theorem ScopeGrows.refl (s : State) : ScopeGrows s s := fun H history => ⟨H, history, fun _ held => held⟩
 
 theorem ScopeGrows.trans {s t u : State} (first : ScopeGrows s t) (second : ScopeGrows t u) : ScopeGrows s u :=

@@ -56,6 +56,7 @@ import {
 } from "../il/types.js";
 import {
   scopeOccurrenceParent,
+  ContinuationTag,
   FailureTag,
   FiredTag,
   StartTriggerTag,
@@ -109,6 +110,7 @@ import {
   SemanticCause,
   semanticFailure,
   inOpenOrder, itemAt, type OccurrenceId,
+  scopeHead,
   scopeOf,
   ownedBy,
   requested,
@@ -842,6 +844,19 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
     // An instance's job stands at the `Staged` site, which `trigger` hands to `fireInstance` (`Laws.State.SiteFits`).
     case JobPhaseTag.Staged:
       return semanticFailure(SemanticCause.Invariant, "job-instance-at-job-site");
+    // A Compensation Event Sub-Process's job (R-07) stands in its handler context, whose key is the handler's child key of
+    // the run's (`Laws.State.ItemsSited`): its anchor completes by no flow and the handler begins afresh there, continuing
+    // into that run. A key of another shape is unreachable (`Laws.Subscriptions.fireJob_handler`).
+    case JobPhaseTag.Handler: {
+      const head = scopeHead(item.scope);
+      if (head === null) return semanticFailure(SemanticCause.Invariant, "job-handler-without-run");
+      if (head[0].element !== item.element) return semanticFailure(SemanticCause.Invariant, "job-handler-elsewhere");
+      const completed = signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward));
+      return committed(signal(completed, {
+        tag: SignalTag.Begin,
+        request: beginRequest({ element: item.element, scope: item.scope, continuation: { tag: ContinuationTag.Compensation, run: head[1] } }),
+      }));
+    }
   }
   return assertNever(phase);
 }

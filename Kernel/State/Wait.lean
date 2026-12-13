@@ -159,6 +159,13 @@ inductive JobPhase where
   (`State.openInstanceAfterJob`); its run completes the anchor by no flow, whose continuation counts the instance
   (`Hooks.instanceCompleted`). -/
   | counted
+  /-- A Compensation Event Sub-Process's `asyncBefore` job (R-07): it stands on an anchor reservation on the handler's job
+  counter in the handler's context, the scope occurrence `Feature.Compensation.beginHandler` entered for it, whose key is
+  the handler's child key of the run's scope occurrence (`State.openHandlerJob`); its run completes the anchor by no flow
+  and begins the handler afresh there, continuing into the run its context's key names. CIB stands it on the
+  compensating execution before it creates the Event Sub-Process's scope (`CompensationEventHandler.java:70-71`,
+  `PvmAtomicOperationActivityStartCreateScope.java:30`). -/
+  | handler
   deriving DecidableEq
 
 /-- The flow a job's token is committed to: an `after` job's `flow`, which its element's completion chose; none for a
@@ -169,6 +176,7 @@ def JobPhase.continuesOn : JobPhase → Option FlowId
   | .finish => none
   | .staged => none
   | .counted => none
+  | .handler => none
 
 /-- The side a job stands on, by the name publication gives it (`Run.jobFields`). -/
 def JobPhase.side : JobPhase → String
@@ -177,6 +185,7 @@ def JobPhase.side : JobPhase → String
   | .finish => "finish"
   | .staged => "instance"
   | .counted => "instanceAfter"
+  | .handler => "before"
 
 /-- Whether the job is a Multi-Instance instance's (R-01): the type's one reader outside its owners, so the state's laws
 tell a staged job from the others without matching (guard 1). It compares rather than matches, so the type keeps its
@@ -187,6 +196,10 @@ def JobPhase.isStaged (phase : JobPhase) : Bool := phase == .staged
 though its anchor numbers on the job counter (`Hooks.retryCycleOf`). It compares rather than matches, as `isStaged`. -/
 def JobPhase.countsInstance (phase : JobPhase) : Bool := phase == .counted
 
+/-- Whether the job is a Compensation Event Sub-Process's (R-07), whose context key the state's laws read
+(`Laws.State.ItemsSited`). It compares rather than matches, as `isStaged`. -/
+def JobPhase.isHandler (phase : JobPhase) : Bool := phase == .handler
+
 /-- The phase with each flow it names replaced by `f`'s, as publication names a flow as its author wrote it
 (`Host.publicJob`). -/
 def JobPhase.mapFlows (f : FlowId → FlowId) : JobPhase → JobPhase
@@ -195,6 +208,7 @@ def JobPhase.mapFlows (f : FlowId → FlowId) : JobPhase → JobPhase
   | .finish => .finish
   | .staged => .staged
   | .counted => .counted
+  | .handler => .handler
 
 /-- The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8):
 an open item on its element's job counter (`ActivationRole.job`) standing at `phase`, due at `dueMs`, with `retries`

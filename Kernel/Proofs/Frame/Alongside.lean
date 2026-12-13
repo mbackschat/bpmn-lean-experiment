@@ -310,7 +310,7 @@ theorem BeginFits.released {program : Program} {s : State} (formed : WellFormed 
   have fits := (formed.sited item member).2.2.2
   rw [site] at fits
   obtain ⟨job, kind, phase⟩ := fits
-  obtain ⟨unbegun, -, -, ⟨-, staged⟩⟩ := (formed.sited item member).2.1 job (by rw [kind, Laws.State.job_view]) held present
+  obtain ⟨unbegun, -, -, ⟨-, staged, -⟩⟩ := (formed.sited item member).2.1 job (by rw [kind, Laws.State.job_view]) held present
     named
   obtain ⟨role, body, continues⟩ := staged phase
   have stagedHeld : Laws.State.StagedInstance held := ⟨unbegun, role, body, continues⟩

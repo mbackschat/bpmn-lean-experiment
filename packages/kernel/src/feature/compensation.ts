@@ -37,6 +37,7 @@ import {
   elementScope,
   mergeSort,
   programElement,
+  programStandsHandler,
   type ElementId,
   type Program,
 } from "../il/types.js";
@@ -57,6 +58,7 @@ import {
   compensationsRestoredIn,
   completeSignal,
   enterScope,
+  openHandlerJob,
   failed,
   idle,
   instanceOf,
@@ -373,6 +375,10 @@ function beginHandler(
   const [entered, context] = enterScope(state, handler, scope, variableList(record.snapshot), null);
   const children = begunChildren(record, context);
   const stored = retain(entered, [], children);
+  // R-07: a Compensation Event Sub-Process marked `asyncBefore` stands its job in the context, where CIB's compensating
+  // execution holds it before the Event Sub-Process's scope exists; the job's run begins the handler there (`fireJob` in
+  // `feature/subscriptions.ts`).
+  if (programStandsHandler(ctx.program, handler)) return committed([openHandlerJob(stored, stored.logicalTimeMs, handler, context)[0], context]);
   return committed([signal(stored, {
     tag: SignalTag.Begin,
     request: beginRequest({ element: handler, scope: context, continuation: { tag: ContinuationTag.Compensation, run: scope } }),

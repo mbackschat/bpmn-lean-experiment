@@ -143,12 +143,14 @@ const compensationEventSubProcess = (env: Json) => (program: Json): Json => with
     end("KE", "none", "K")),
   flow("ts", "TS", "TE"), flow("ks", "KS", "KE"));
 
-test("a compensation Event Sub-Process's mark is refused as an Event Sub-Process's, never admitted in place as a handler's", () => {
-  // `Element.isCompensationActivity` reads `forCompensation`, which an Event Sub-Process does not carry, so the in-place
-  // arm does not admit it; CIB runs it through `executeActivity`, whose create-scope step stands its job.
-  for (const env of [{ asyncBefore: true }, { asyncAfter: true }]) {
-    assert.equal(refusalOf(depthFirst(compensationEventSubProcess(env))(base())), "job.asynchronous.eventSubProcess");
-  }
+test("a compensation Event Sub-Process's asyncBefore stands its job under both schedules, its asyncAfter stays refused", () => {
+  // CIB runs it through `executeActivity`, whose create-scope step stands its `asyncBefore` job (R-07,
+  // `elementStandsHandler`); `Element.isCompensationActivity` reads `forCompensation`, which an Event Sub-Process does not
+  // carry, so no in-place arm admits its `asyncAfter`.
+  assert.equal(refusalOf(compensationEventSubProcess({ asyncBefore: true })(base())), null);
+  assert.equal(refusalOf(depthFirst(compensationEventSubProcess({ asyncBefore: true }))(base())), null);
+  assert.equal(refusalOf(compensationEventSubProcess({ asyncAfter: true })(base())), "job.asynchronous.eventSubProcess");
+  assert.equal(refusalOf(depthFirst(compensationEventSubProcess({ asyncAfter: true }))(base())), "job.asynchronous.eventSubProcess");
   assert.equal(refusalOf(depthFirst(compensationEventSubProcess({}))(base())), null);
 });
 

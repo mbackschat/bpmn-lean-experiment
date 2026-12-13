@@ -114,13 +114,16 @@ def SiteFits (program : Program) (site : ItemSite) (kind : OpenKind) (element : 
   | .start => kind.view.job = none ∧ Declares program .start element
 
 /-- Every item stands where its kind says, a job on an unbegun anchor on its job counter per phase (R-01 adds one), a
-Timer on a site numbering on the element counter, and every item where its site says (`SiteFits`). -/
+Compensation Event Sub-Process's job (R-07) in a context whose key is its handler's child key of the run's, which the
+job's run reads (`Feature.Subscriptions.fireJob`), a Timer on a site numbering on the element counter, and every item
+where its site says (`SiteFits`). -/
 def ItemsSited (program : Program) (s : State) : Prop :=
   ∀ item ∈ itemList s.openItems, Sited program item.kind item.element ∧ (∀ job, item.kind.view.job = some job →
     ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → occurrence.begun = false ∧
       (∀ incoming, job.phase = .before incoming → occurrence.role = .job) ∧
       (∀ flow, job.phase = .after flow → occurrence.role = .job) ∧ (job.phase = .finish → occurrence.role = .job) ∧
-      (job.phase = .staged → occurrence.role = .element ∧ ∃ body, occurrence.continuation = .multiInstance body)) ∧
+      (job.phase = .staged → occurrence.role = .element ∧ ∃ body, occurrence.continuation = .multiInstance body) ∧
+      (job.phase = .handler → occurrence.role = .job ∧ ∃ (run : ScopeOccurrenceId) (ordinal : Issue), item.scope = run.child item.element ordinal)) ∧
     (item.kind.view.timer.isSome = true → item.site.role = .element) ∧ SiteFits program item.site item.kind item.element
 
 /-- An input's first work (R-01): its unit has queued nothing, journalled nothing and run no other unit, as `Step.step`

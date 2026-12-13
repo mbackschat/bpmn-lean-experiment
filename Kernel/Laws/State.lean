@@ -751,6 +751,12 @@ theorem openInstanceAfterJob_eq (state : State) (dueMs : Nat) (element : Element
           kind := .job { phase := .counted, dueMs }, element, scope, site := .job } := by
   simp only [State.openInstanceAfterJob, State.issuePosition, State.issueItem, State.issue]
 
+/-- `State.openHandlerJob` is a subscription in the `handler` phase on the handler's job counter in its context (R-07). -/
+theorem openHandlerJob_eq (state : State) (dueMs : Nat) (element : ElementId) (context : ScopeOccurrenceId) :
+    state.openHandlerJob dueMs element context =
+      state.openSubscription (.job { phase := .handler, dueMs }) element context .job := by
+  simp only [State.openHandlerJob]
+
 /-- The item a subscription opens is open under its key. -/
 theorem openSubscription_item_mem (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
     (site : ItemSite) :
@@ -1108,6 +1114,12 @@ theorem instanceOf_eq {s : State} (keyed : ScopesKeyed s.scopeMap)
   exact go _ (bound reading)
 
 /-! ## Issuing and beginning occurrences -/
+
+/-- A reservation numbers its activation by the second of its two issues and leaves the committed counters. -/
+theorem reserve_activation (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element) (continuation : Continuation := .flow) :
+    (state.reserve element scope role continuation).2.activation = .fresh state.issuing (state.issueNext + 1) ∧
+      (state.reserve element scope role continuation).1.activations = state.activations := by
+  simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
 
 /-- A reservation keeps the feature slots. -/
 theorem reserve_slots (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element) (continuation : Continuation := .flow) :

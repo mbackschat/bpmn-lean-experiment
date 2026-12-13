@@ -189,7 +189,9 @@ export function suspensionOf(record: { readonly suspension?: StoredSuspension })
 }
 
 /** Which side of its element a job stands on (Lean's `JobPhase`). */
-export enum JobPhaseTag { Before = "before", After = "after", Finish = "finish", Staged = "staged", Counted = "counted" }
+export enum JobPhaseTag {
+  Before = "before", After = "after", Finish = "finish", Staged = "staged", Counted = "counted", Handler = "handler",
+}
 
 /**
  * Lean's `JobPhase`: `Before` stands in place of an arrival by `incoming`, which its job input makes afresh; `After` stands
@@ -201,7 +203,12 @@ export enum JobPhaseTag { Before = "before", After = "after", Finish = "finish",
  * (`openInstanceJob`), whose run begins that reservation and resumes by no flow; `Counted` is a Multi-Instance
  * instance's `asyncAfter` job (R-04), on an anchor reservation on its element's job counter in the instance's scope
  * occurrence, continuing into the body, opened once the instance completed (`openInstanceAfterJob`), whose run completes
- * the anchor by no flow, whose continuation counts the instance (`instanceCompleted` in `feature/multi-instance.ts`).
+ * the anchor by no flow, whose continuation counts the instance (`instanceCompleted` in `feature/multi-instance.ts`);
+ * `Handler` is a Compensation Event Sub-Process's `asyncBefore` job (R-07), on an anchor reservation on the handler's job
+ * counter in the handler's context, whose key is the handler's child key of the run's scope occurrence
+ * (`openHandlerJob`), whose run completes the anchor by no flow and begins the handler afresh there, continuing into the
+ * run its context's key names. CIB stands it on the compensating execution before it creates the Event Sub-Process's
+ * scope (`CompensationEventHandler.java:70-71`, `PvmAtomicOperationActivityStartCreateScope.java:30`).
  * Identifying data only: none carries a request or a continuation.
  */
 export type JobPhase =
@@ -209,7 +216,8 @@ export type JobPhase =
   | { readonly tag: JobPhaseTag.After; readonly flow: FlowId }
   | { readonly tag: JobPhaseTag.Finish }
   | { readonly tag: JobPhaseTag.Staged }
-  | { readonly tag: JobPhaseTag.Counted };
+  | { readonly tag: JobPhaseTag.Counted }
+  | { readonly tag: JobPhaseTag.Handler };
 
 /**
  * What a job resumes: the flow its token is committed to and whether it counts a Multi-Instance instance. One exhaustive
@@ -223,6 +231,7 @@ function jobPhaseResumes(phase: JobPhase): { readonly flow: FlowId | null; reado
     case JobPhaseTag.Finish: return { flow: null, countsInstance: false };
     case JobPhaseTag.Staged: return { flow: null, countsInstance: false };
     case JobPhaseTag.Counted: return { flow: null, countsInstance: true };
+    case JobPhaseTag.Handler: return { flow: null, countsInstance: false };
   }
   return assertNever(phase);
 }
@@ -243,6 +252,7 @@ export function jobPhaseSide(phase: JobPhase): string {
     case JobPhaseTag.Finish: return "finish";
     case JobPhaseTag.Staged: return "instance";
     case JobPhaseTag.Counted: return "instanceAfter";
+    case JobPhaseTag.Handler: return "before";
   }
   return assertNever(phase);
 }
@@ -266,6 +276,7 @@ export function jobPhaseMapFlows(f: (flow: FlowId) => FlowId, phase: JobPhase): 
     case JobPhaseTag.Finish: return phase;
     case JobPhaseTag.Staged: return phase;
     case JobPhaseTag.Counted: return phase;
+    case JobPhaseTag.Handler: return phase;
   }
   return assertNever(phase);
 }

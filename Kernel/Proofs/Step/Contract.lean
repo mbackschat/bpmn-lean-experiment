@@ -352,20 +352,18 @@ theorem dropWithin_keeps {inv : State → Prop} {program : Program} (ops : Laws.
        (.reached fun x out => Laws.State.dropScopes_resumes_off _ _ x out), _, _, rfl⟩
 
 /-- `Hooks.handlerCompleted` keeps `inv` for a handler whose context stands. -/
-theorem handlerCompleted_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program}
-    (ops : Laws.Compensation.RunsOps program inv settled)
-    {ctx : Ctx} {occurrence : Occurrence} {state after : State} (holds : inv state)
+theorem handlerCompleted_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
+    (ops : Laws.Compensation.RunsOps ctx.program inv settled) {occurrence : Occurrence} {state after : State} (holds : inv state)
     (stands : occurrence.scope ∈ state.scopes.map (·.id))
     (ran : Feature.Compensation.handlerCompleted ctx occurrence state = .ok after) : inv after :=
-  (Proofs.Compensation.handlerCompleted_keep ops ctx holds stands ran).1
+  (Proofs.Compensation.handlerCompleted_keep ops holds stands ran).1
 
 /-- `Hooks.compensationReady` keeps `inv` for a run whose scope occurrence stands: it begins a join or ends the run. -/
-theorem ready_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program}
-    (ops : Laws.Compensation.RunsOps program inv settled)
-    {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat} {state after : State}
+theorem ready_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
+    (ops : Laws.Compensation.RunsOps ctx.program inv settled) {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat} {state after : State}
     (holds : inv state) (stands : scope ∈ state.scopes.map (·.id))
     (ran : Feature.Compensation.ready ctx scope trigger ordinal state = .ok after) : inv after :=
-  (Proofs.Compensation.ready_keep ops ctx holds stands ran).1
+  (Proofs.Compensation.ready_keep ops holds stands ran).1
 
 /-- Dropping the runs inside a scope occurrence changes only the compensation slot, keeping only runs it had: the
 membership `Laws.Compensation.CompensationOps.store` is handed, read as an invariant of its own. -/
@@ -389,9 +387,8 @@ theorem failCompensation_keeps {inv : State → Prop} {program : Program} (ops :
   exact ops.fail _ _ holds
 
 /-- `Hooks.handlerEnded` keeps `inv` for a handler whose context stands. -/
-theorem handlerEnded_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program}
-    (ops : Laws.Compensation.RunsOps program inv settled)
-    {ctx : Ctx} {occurrence : Occurrence} {state after : State} (holds : inv state)
+theorem handlerEnded_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
+    (ops : Laws.Compensation.RunsOps ctx.program inv settled) {occurrence : Occurrence} {state after : State} (holds : inv state)
     (stands : occurrence.scope ∈ state.scopes.map (·.id))
     (ran : Feature.Compensation.handlerEnded ctx occurrence state = .ok after) : inv after := by
   rcases Laws.Compensation.handlerEnded_spec ran with ⟨-, -, released⟩ | ⟨-, rfl⟩
@@ -425,7 +422,7 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
   have tab : ∀ record ∈ taken, Laws.State.RecordTabled state record := fun record member => by
     obtain ⟨j, was⟩ := Laws.State.Keyed.mem_values_iff.mp (chosen record member).1
     exact (tabled.retained j record was).2
-  refine ((Laws.Compensation.runs_keep ops ctx _).1 _ _ _ _ ?_ ?_ advanced).1 <;> rw [Laws.State.startRun_eq]
+  refine ((Laws.Compensation.runs_keep ops _).1 _ _ _ _ ?_ ?_ advanced).1 <;> rw [Laws.State.startRun_eq]
   rotate_left
   · exact stands
   apply And.left
