@@ -1098,7 +1098,7 @@ theorem numbered_instanceCompleted {below : Issue → Issue → Prop} {ctx : Ctx
     have set := held.narrow (next := { run with awaiting := run.awaiting.insert index kept })
       (Laws.MultiInstance.runsKeyed state) member rfl rfl (fun _ _ found => by rwa [view] at found)
       fun _ _ found _ => by rwa [view]
-    have setFormed := (ops.standAfter state run index occurrence.scope kept formed member slot stands
+    have setFormed := (ops.standAfter state run index occurrence.scope kept formed member stood.named stands
       (Laws.MultiInstance.LoopOf.anchorable stood.looped) (stand_anchored (formed.settled.placed run member) slot stands)).1
     rw [Laws.MultiInstance.stand_eq]
     exact set.openInstanceAfterJob setFormed (by rw [Laws.MultiInstance.setRun_eq]; exact stands) _ _ _

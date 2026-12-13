@@ -630,7 +630,7 @@ theorem grown_keeps (s0 : State) :
     multiInstanceOps_alongside (grown_alongside s0 program)
       (fun _ dueMs element scope body formed _ _ _ _ _ kept => kept.trans
         (Laws.State.openInstanceJob_staged formed.issuer formed.activations dueMs element scope body).2.2.1)
-      (fun _ dueMs element scope body formed _ _ _ _ kept => kept.trans
+      (fun _ dueMs element scope body formed _ _ _ _ _ kept => kept.trans
         (Laws.State.openInstanceAfterJob_grows formed.issuer dueMs element scope body))
       (Proofs.Step.registeredOps_wellFormed.multiInstance program)
 
@@ -641,15 +641,16 @@ theorem behaveBody_grown (s0 : State) {ctx : Ctx} {header : Header} {envelope : 
     (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some scope))
     (holds : WellFormed ctx.program state ∧ Laws.State.OccurrenceGrows s0 state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true) (frame : Laws.Step.BeginFrame entered state)
+    (unrun : ∀ run ∈ begunState.slots.multiInstances, run.occurrence ≠ occurrence.id)
     (ran : Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after) :
     Laws.State.OccurrenceGrows s0 after :=
   (MultiInstance.behaveBody_keeps (multiInstanceOps_alongside (grown_alongside s0 ctx.program)
       (fun _ dueMs element scope body formed _ _ _ _ _ kept => kept.trans
         (Laws.State.openInstanceJob_staged formed.issuer formed.activations dueMs element scope body).2.2.1)
-      (fun _ dueMs element scope body formed _ _ _ _ kept => kept.trans
+      (fun _ dueMs element scope body formed _ _ _ _ _ kept => kept.trans
         (Laws.State.openInstanceAfterJob_grows formed.issuer dueMs element scope body))
       (Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program)) looped entry holds member begun frame.scopes
-    (congrArg (·.multiInstances) frame.slots) ran).2
+    (congrArg (·.multiInstances) frame.slots) unrun ran).2
 
 /-- The registered Multi-Instance hooks keep `Composed`: `Framed` by `multiInstanceKeeps_framed`, and the numbering by
 what `Kernel.Proofs.MultiInstance.Instances` proves each hook keeps, reading the slot invariant's ownership after each
@@ -672,7 +673,7 @@ theorem multiInstanceKeeps_composed {below : Issue → Issue → Prop}
     ⟨framed.1, ⟨framed.2, fun apart => numbered_behaveBody (Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program)
       holds.1 holds.2.1.1.owns (holds.2.1.2 apart) member begun looped unrun entry frame fresh ran⟩,
       behaveBody_continued Proofs.Step.registeredOps_wellFormed.multiInstance holds.1 holds.2.2
-        (behaveBody_grown state looped entry ⟨holds.1, fun _ issued => issued⟩ member begun frame ran) member begun entry
+        (behaveBody_grown state looped entry ⟨holds.1, fun _ issued => issued⟩ member begun frame unrun ran) member begun entry
         frame ran⟩
   completeBody ctx header envelope loop occurrence state after holds member ran :=
     have framed := multiInstanceKeeps_framed.completeBody ctx header envelope loop occurrence state after
@@ -1124,7 +1125,7 @@ theorem unstarted_keeps (b : State) :
       (fun _ dueMs element scope body formed _ stands _ _ _ kept =>
         (unstarted_alongside b program).toFrameAlongside.openInstanceJob formed dueMs element scope body
           (kept.reserve formed stands.mem .element (.multiInstance body)))
-      (fun _ dueMs element scope body formed _ stands _ _ kept =>
+      (fun _ dueMs element scope body formed _ stands _ _ _ kept =>
         (unstarted_alongside b program).toFrameAlongside.openInstanceAfterJob formed dueMs element scope body
           (kept.reserve formed stands.mem .job (.multiInstance body)))
       (Proofs.Step.registeredOps_wellFormed.multiInstance program)
@@ -1208,6 +1209,48 @@ end Since
 
 /-! ## An instance's `asyncAfter` anchor (R-04) -/
 
+/-- The registered hooks keep `AnchorsAwait` beside `WellFormed`, the Multi-Instance hooks by `anchorsAwait_ops`. -/
+theorem anchors_contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites
+    fun program s => WellFormed program s ∧ AnchorsAwait s :=
+  Proofs.Step.registered_contract_of
+    (featureOps_frame Proofs.Step.registeredOps_wellFormed.toFeatureOps anchorsAwait_frame anchorsAwait_occursAlongside)
+    (Proofs.Step.multiInstanceKeeps_of fun program =>
+      anchorsAwait_ops (Proofs.Step.registeredOps_wellFormed.multiInstance program))
+    (compensationKeeps_frame Proofs.Step.registeredOps_wellFormed anchorsAwait_stores anchorsAwait_occursAlongside)
+    Proofs.State.stateFacts
+
+/-- `Step`'s phases keep `AnchorsAwait` beside `WellFormed`, the commit reading the state it leaves well-formed. -/
+theorem anchors_phases : Laws.Step.Phases fun program s => WellFormed program s ∧ AnchorsAwait s :=
+  { closurePhases_alongside Proofs.Step.phases.toClosurePhases anchorsAwait_closureAlongside
+      (fun _ _ _ held => held.same (Eq.refl _) (Eq.refl _)) with
+    runOrder := fun _ start s log holds counted batches keys after made =>
+      have formedAfter := Proofs.Step.phases.runOrder _ start s log holds.1 counted batches keys after made
+      ⟨formedAfter, anchorsAwait_runOrder holds.1 formedAfter holds.2 counted batches made⟩ }
+
+/-- **Every registered step keeps `AnchorsAwait`**, from a committed before-state keeping it or a fresh instance. -/
+theorem registered_anchorsAwait {program : Program} {before : Option State} {input : Input} {after : State}
+    (entry : ∀ state, before = some state → (WellFormed program state ∧ AnchorsAwait state) ∧
+      Laws.State.Committed state ∧ Laws.Step.Rested Registry.hooks program state)
+    (ran : Step.step Registry.hooks program before input = .ok after) :
+    (WellFormed program after ∧ AnchorsAwait after) ∧ Laws.State.Committed after ∧
+      Laws.Step.Rested Registry.hooks program after :=
+  Proofs.State.step_keeps anchors_contract anchors_phases (Laws.Step.complete_keeps anchors_contract
+      anchors_phases.toBodyPhases (anchorsAwait_pipelinePhases Proofs.Step.pipelinePhases) Proofs.State.stateFacts)
+    Proofs.Step.registered_framing Proofs.Step.registered_keysAux (fun _ _ holds => holds.1)
+    (fun _ _ holds committed => ⟨Laws.State.reset_wellFormed holds.1 committed, holds.2.same (Eq.refl _) (Eq.refl _)⟩)
+    (fun instanceId variables businessKey => ⟨Proofs.Step.initial_wellFormed program instanceId variables businessKey,
+      anchorsAwait_initial instanceId variables businessKey⟩) entry ran
+
+/-- Every instance a committed population run holds keeps `AnchorsAwait` under the registered hooks. -/
+theorem registered_anchorsAwaitInPopulation {admission : Program → Option String} {stimuli : List Population.Stimulus}
+    {result : Population.Result} (ran : Population.runStimuli Registry.hooks admission stimuli = .ok result) :
+    ∀ instance_ ∈ result.instances, WellFormed instance_.deployment.program instance_.state ∧ AnchorsAwait instance_.state :=
+  fun member inside =>
+    (Laws.Population.runStimuli_held (good := fun program s => (WellFormed program s ∧ AnchorsAwait s) ∧
+      Laws.State.Committed s ∧ Laws.Step.Rested Registry.hooks program s)
+      ⟨fun _ _ _ _ holds stepped => registered_anchorsAwait (fun _ given => by cases given; exact holds) stepped,
+        fun _ _ _ stepped => registered_anchorsAwait (fun _ given => by cases given) stepped⟩ ran member inside).1
+
 /-- The registered pipeline hooks write no Multi-Instance slot: the premise `continues_awaited` takes, discharged here
 against the registry's write set rather than fixed in `Laws.Step.PipelineWrites`, which names no feature's slot. -/
 theorem registeredWrites_multiInstance : Laws.State.Part.multiInstanceMap ∉ Proofs.Step.registeredWrites.parts := by
@@ -1217,7 +1260,7 @@ theorem registeredWrites_multiInstance : Laws.State.Part.multiInstanceMap ∉ Pr
 `AnchorsAwait`, a completion of an `asyncAfter` anchor (R-04) that reaches its continuation (`Laws.Step.Continues`,
 whose outcome `Laws.Step.complete_continues` says the completion's is) finds the anchor's instance awaiting, so
 `Hooks.instanceCompleted` counts it with the writes its slot kept (`Laws.MultiInstance.instanceCompleted_awaited`) and
-never takes the failing branch. -/
+never takes the failing branch. Each completion a registered step runs starts from both (`registered_anchorsAwait`). -/
 theorem registered_anchor_counts {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)}
     {rule : WriteRule} {state : State} {o : Occurrence} {sourceType : String} {left written retained : State}
     {selected : Leave} {mid : State} {body : OccurrenceId} (formed : WellFormed ctx.program state)
@@ -1239,5 +1282,20 @@ theorem registered_anchor_counts {ctx : Ctx} {id : OccurrenceId} {leave : Leave}
   rw [Laws.Registry.hooks_instanceCompleted]
   exact Laws.MultiInstance.instanceCompleted_awaited (occurrence := { o with begun := true }) job found looped indexed
     awaited
+
+/-- `registered_anchor_counts` from every instance a committed population run holds (`registered_anchorsAwaitInPopulation`). -/
+theorem registered_anchor_countsInPopulation {admission : Program → Option String} {stimuli : List Population.Stimulus}
+    {result : Population.Result} (held : Population.runStimuli Registry.hooks admission stimuli = .ok result)
+    {member : Population.Instance} (inside : member ∈ result.instances) {ctx : Ctx} (program : ctx.program =
+      member.deployment.program) {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)} {rule : WriteRule}
+    {o : Occurrence} {sourceType : String} {left written retained mid : State} {selected : Leave} {body : OccurrenceId}
+    (reaches : Laws.Step.Continues Registry.hooks ctx id leave writes rule member.state o sourceType left written retained
+      selected mid) (job : o.role = .job) (into : o.continuation = .multiInstance body) :
+    ∃ run index kept, Feature.MultiInstance.runOf? mid body = some run ∧ run.activeIndex o.scope = some index ∧
+      run.awaiting[index]? = some kept ∧ ∀ loop, Feature.MultiInstance.loopOf? ctx run = some loop →
+        Registry.hooks.instanceCompleted ctx body { o with begun := true } writes mid =
+          Feature.MultiInstance.countInstance ctx loop run index o.scope kept mid :=
+  registered_anchor_counts (program ▸ (registered_anchorsAwaitInPopulation held member inside).1)
+    (registered_anchorsAwaitInPopulation held member inside).2 reaches job into
 
 end Kernel.Proofs.MultiInstance

@@ -481,7 +481,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
       formed.settled body
       ((formed.settled.placed run member).of_instances (Proofs.MultiInstance.awaiting_instances run index writes) rfl)
       (Proofs.MultiInstance.awaiting_coherent (formed.settled.coherent run member)
-        (by rw [(formed.settled.coherent run member).getElem?] at slot; exact slot) writes)
+        ((formed.settled.coherent run member).held_of slot) writes)
       fun other inside context running stands' => by
         rw [Proofs.MultiInstance.awaiting_instances]
         exact formed.settled.apart run member other inside context running stands'
@@ -558,7 +558,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     exact ⟨Laws.State.slots_wellFormed left kept (left.busy.kept rfl rfl rfl rfl rfl
       (by simp only [Laws.State.keptAlive_eq])) (left.reach.kept rfl rfl rfl rfl rfl rfl) left.holders left.retainedIn left.resumes left.triggers
       left.owned.parkedScopes left.parkedTargets left.parkedArrived left.parkedIndexed slots, body, standing, placed⟩
-  runs state _ next _ formed settledNext placedNext coherentNext opens _ held parented := by
+  runs state _ next _ formed settledNext placedNext coherentNext opens _ held parented _ := by
     have kept := Proofs.MultiInstance.settled_setRun formed.settled settledNext placedNext coherentNext
       (Proofs.MultiInstance.opens_apart formed.settled opens fun waits => (held waits).1)
     have slots := setRun_slots formed parented

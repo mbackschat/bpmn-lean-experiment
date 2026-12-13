@@ -179,9 +179,9 @@ theorem multiInstanceKeeps_of
     MultiInstanceKeeps inv where
   enter _ _ _ _ _ _ _ _ holds member begun _ named _ _ _ ran :=
     Proofs.MultiInstance.enterBody_keeps (ops _) holds member begun named ran
-  behave _ _ _ _ _ _ _ _ _ _ holds member begun _ _ looping _ _ _ _ entry frame ran :=
+  behave _ _ _ _ _ _ _ _ _ _ holds member begun _ _ looping _ _ _ unrun entry frame ran :=
     Proofs.MultiInstance.behaveBody_keeps (ops _) looping entry holds member begun frame.scopes
-      (congrArg (·.multiInstances) frame.slots) ran
+      (congrArg (·.multiInstances) frame.slots) unrun ran
   completeBody _ _ _ _ _ _ _ holds _ ran := MultiInstance.completeBody_keeps (ops _) holds ran
   instanceCompleted _ _ _ _ _ _ holds stands ran := Proofs.MultiInstance.instanceCompleted_keeps (ops _) holds stands ran
 

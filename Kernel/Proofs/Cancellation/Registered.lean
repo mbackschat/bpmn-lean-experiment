@@ -241,7 +241,12 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
       rw [Laws.MultiInstance.setRun_eq]; exact (ops.bodies s run holds.1 member).1
     refine ⟨⟨stood.1, set⟩, ⟨stood.2.1, ?_⟩, stood.2.2⟩
     rw [Laws.MultiInstance.stand_eq]
-    exact stands _ _ _ _ _ stood.1 issued ⟨entry, frame ▸ inside, named⟩ anchorable anchored set
+    have awaits : Proofs.Frame.SlotAwaits
+        (Feature.MultiInstance.setRun s { run with awaiting := run.awaiting.insert index writes }) scope run.occurrence :=
+      ⟨{ run with awaiting := run.awaiting.insert index writes }, by
+        rw [Laws.State.multiInstances_eq, Laws.MultiInstance.setRun_runs, Laws.State.mem_multiInstanceList_insert]
+        exact .inl (Eq.refl _), Eq.refl _, index, by rw [Laws.State.activeIndex_def] at slot ⊢; exact slot, by simp only [Std.ExtTreeMap.getElem?_insert_self, Option.isSome_some]⟩
+    exact stands _ _ _ _ _ stood.1 issued ⟨entry, frame ▸ inside, named⟩ anchorable awaits anchored set
   enter s element parent locals owner holds stands owned anchored :=
     have entered := ops.enter s element parent locals owner holds.1 stands owned (anchored.mono fun _ => And.left)
     ⟨⟨entered.1, side.enterScope s element parent locals owner holds.1 stands anchored holds.2⟩, entered.2⟩
@@ -256,9 +261,9 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
       fun _ => And.left
     ⟨⟨deferred.1, side.defer s requests holds.1 (fun request member => (bare request member).2.2.2) anchored holds.2⟩,
       deferred.2⟩
-  runs s base next loop holds settled placed coherent opens anchored linked parented :=
+  runs s base next loop holds settled placed coherent opens anchored linked parented stored :=
     have ran := ops.runs s base next loop holds.1 settled placed coherent opens (anchored.mono fun _ => And.left) linked
-      parented
+      parented stored
     ⟨⟨ran.1, by
       rw [Laws.MultiInstance.setRun_eq]
       exact side.runs _ _ _ holds.1 (setRun_anchored anchored) holds.2⟩, ran.2⟩

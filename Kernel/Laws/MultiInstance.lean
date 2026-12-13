@@ -306,11 +306,11 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
     inv (state.openInstanceJob dueMs element scope body).1 ∧
       (∀ id, settled state id → settled (state.openInstanceJob dueMs element scope body).1 id) ∧
       Laws.State.ScopeGrows state (state.openInstanceJob dueMs element scope body).1
-  /-- An instance's `asyncAfter` job (R-04) stood once the instance completed in the scope occurrence of its active
-  slot, which stands (`Feature.MultiInstance.stand`): the slot keeping its writes, then its anchor opened on the
+  /-- An instance's `asyncAfter` job (R-04) stood once the instance completed in the scope occurrence whose active slot
+  the running-scope index reads (`MultiInstanceRun.activeIndex`), which stands (`Feature.MultiInstance.stand`): the slot keeping its writes, then its anchor opened on the
   element's job counter, anchored where the instance was entered for it, as `stage` is. -/
   standAfter : ∀ state run index scope writes, inv state → run ∈ state.slots.multiInstances →
-    run.instances[index]? = some (.active scope) → scope ∈ Laws.State.scopeIds state →
+    run.activeIndex scope = some index → scope ∈ Laws.State.scopeIds state →
     Laws.IL.JobAnchorable program run.element →
     Laws.Flow.Anchored inv program
       (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) run.element scope →
@@ -365,13 +365,14 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
       run.scope ∈ Laws.State.scopeIds (leftWith le state scope (recorded run index output results)) ∧
       Laws.State.Placed (leftWith le state scope (recorded run index output results)) (recorded run index output results)
   /-- A body's slot record set once its instances are entered: `next` opens `base`, which, unless every slot of it
-  waits, is the body's record already held and opens by its element's loop; its element is anchored at its scope
-  occurrence. -/
+  waits, is the body's record already held and opens by its element's loop, and which is any record held under the
+  body's key; its element is anchored at its scope occurrence. -/
   runs : ∀ state base next loop, inv state → settled state next.occurrence → Laws.State.Placed state next →
     Laws.State.Coherent next → Opens state base next loop → Laws.Flow.Anchored inv program state next.element next.scope →
     ((∃ slot ∈ base.instances, slot ≠ .waiting) → base ∈ state.slots.multiInstances ∧ LoopOf program base.element loop) →
     (∃ entry ∈ state.scopes, entry.id = next.scope ∧ entry.parent = some next.occurrence.scope ∧
       entry.occurrence = some next.occurrence) →
+    (∀ run ∈ state.slots.multiInstances, run.occurrence = next.occurrence → run = base) →
     inv (Feature.MultiInstance.setRun state next) ∧
       ∀ id, settled state id → settled (Feature.MultiInstance.setRun state next) id
   write : ∀ state scope writes rule, inv state → inv (state.signal (.write scope writes rule)) ∧

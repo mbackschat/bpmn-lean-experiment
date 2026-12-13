@@ -33,10 +33,6 @@ theorem setVariable_keptOutside (s : State) (target : ScopeOccurrenceId) (name :
     KeptOutside Writes.setVariable s (s.setVariable target name value) := by
   rw [setVariable_eq]; outside
 
-theorem recordEnd_keptOutside (s : State) (key : OccurrenceKey) (terminal : Terminal) :
-    KeptOutside Writes.recordEnd s (s.recordEnd key terminal) := by
-  rw [recordEnd_eq]; outside
-
 theorem startReserved_keptOutside (s : State) (occurrence : Occurrence) (sourceType : String) :
     KeptOutside Writes.startReserved s (s.startReserved occurrence sourceType).1 := by
   cases begun : occurrence.begun
@@ -44,17 +40,6 @@ theorem startReserved_keptOutside (s : State) (occurrence : Occurrence) (sourceT
     rw [made]; outside
   · rw [startReserved_begun s sourceType begun]
     exact .refl _ s
-
-theorem withoutRecord_keptOutside (s : State) (id : OccurrenceId) :
-    KeptOutside Writes.withoutRecord s (s.withoutRecord id) := by
-  rw [withoutRecord_eq]; outside
-
-/-- Removing an occurrence that owns no scope occurrence removes its record alone: no scope occurrence is left, so
-nothing is cleared (`State.leaveScope`, `FeatureSlots.clear`). -/
-theorem removeOccurrence_keptOutside {le : Issue → Issue → Bool} (s : State) (id : OccurrenceId)
-    (unowning : s.ownedBy id = []) : KeptOutside Writes.withoutRecord s (s.removeOccurrence le id) := by
-  rw [removeOccurrence_def, unowning, List.mergeSort_nil, List.foldl_nil]
-  exact withoutRecord_keptOutside s id
 
 theorem closeOwnItems_keptOutside (s : State) (id : OccurrenceId) :
     KeptOutside Writes.closeOwnItems s (s.closeOwnItems id) := by

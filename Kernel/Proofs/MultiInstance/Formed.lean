@@ -3,6 +3,7 @@ module
 public import Kernel.Proofs.MultiInstance.Framed
 public import Kernel.Proofs.MultiInstance.Hooks
 public import Kernel.Proofs.MultiInstance.Continued
+public import Kernel.Proofs.MultiInstance.Awaited
 public import Kernel.Laws.MultiInstance
 public import Kernel.Laws.Scopes
 
@@ -702,5 +703,211 @@ theorem instanceCompleted_continued
     exact (formed.settled.bodies run (Laws.MultiInstance.found_mem done.found)).1
 
 end Continuations
+
+/-! ## Multi-Instance's anchors invariant (R-04)
+
+The Multi-Instance operations keep `AnchorsAwait` beside `WellFormed`. Setting a body's record keeps every anchor's slot
+where the running-scope index reads it (`MultiInstanceRun.activeIndex`): it replaces only the record held under its key
+(`Laws.MultiInstance.MultiInstanceOps.runs`), and opens only slots that waited, none in a scope occurrence another slot
+runs in (`Laws.MultiInstance.Opens`). Recording an instance leaves its scope occurrence, with the anchors there, and
+erases only its own slot's writes; standing an instance's job keeps the writes its new anchor awaits with. -/
+
+section Anchors
+
+/-- Two runs of one body occurrence are one. -/
+theorem runs_unique {s : State} {a b : MultiInstanceRun} (aIn : a ∈ s.slots.multiInstances)
+    (bIn : b ∈ s.slots.multiInstances) (same : a.occurrence = b.occurrence) : a = b := by
+  rw [Laws.State.multiInstances_eq, Laws.State.mem_multiInstanceList] at aIn bIn
+  rw [same, bIn] at aIn
+  rw [← Laws.State.run_record a, ← Laws.State.run_record b, ← Option.some.inj aIn, same]
+
+theorem findIdx?_of_map {α : Type} {p : α → Bool} {l₁ l₂ : List α} (same : l₁.map p = l₂.map p) :
+    l₁.findIdx? p = l₂.findIdx? p := by
+  have first : (l₁.map p).findIdx? id = l₁.findIdx? p := List.findIdx?_map
+  have second : (l₂.map p).findIdx? id = l₂.findIdx? p := List.findIdx?_map
+  rw [← first, ← second, same]
+
+/-- Two coherent runs whose instances run in `x` at the same items read the same item there. -/
+theorem activeIndex_agree {a b : MultiInstanceRun} (ca : Laws.State.Coherent a) (cb : Laws.State.Coherent b)
+    (length : a.instances.length = b.instances.length) {x : ScopeOccurrenceId}
+    (agree : ∀ j : Nat, a.instances[j]? = some (Iteration.active x) ↔ b.instances[j]? = some (Iteration.active x)) :
+    a.activeIndex x = b.activeIndex x := by
+  rw [ca.activeIndex_eq, cb.activeIndex_eq]
+  refine findIdx?_of_map (List.ext_getElem? fun j => ?_)
+  rw [List.getElem?_map, List.getElem?_map]
+  cases left : a.instances[j]? with
+  | none =>
+    rw [List.getElem?_eq_none_iff.mpr (length ▸ List.getElem?_eq_none_iff.mp left)]
+  | some first =>
+    cases right : b.instances[j]? with
+    | none =>
+      rw [List.getElem?_eq_none_iff.mpr (length.symm ▸ List.getElem?_eq_none_iff.mp right)] at left
+      cases left
+    | some second =>
+      have iff := agree j
+      rw [left, right, Option.some.injEq, Option.some.injEq] at iff
+      simp only [Option.map_some, Option.some.injEq]
+      cases first <;> cases second <;> simp_all
+      exact Bool.eq_iff_iff.mpr (by simpa only [beq_iff_eq] using iff)
+
+/-- Recording the instance at `index`, which runs in `scope`, keeps the item the running-scope index reads in any other
+scope occurrence. -/
+theorem recorded_activeIndex {run : MultiInstanceRun} {index : Nat} {scope x : ScopeOccurrenceId} {output : Option Value}
+    {results : List String} (coherent : Laws.State.Coherent run)
+    (coherentAfter : Laws.State.Coherent (Laws.MultiInstance.recorded run index output results))
+    (slot : run.instances[index]? = some (.active scope)) (apart : x ≠ scope) :
+    (Laws.MultiInstance.recorded run index output results).activeIndex x = run.activeIndex x := by
+  have view : (Laws.MultiInstance.recorded run index output results).instances = run.instances.set index (.completed output) := by
+    rw [Laws.MultiInstance.recorded_instances, Laws.State.fill_instances_of slot]
+  refine activeIndex_agree coherentAfter coherent (by rw [view, List.length_set]) fun j => ?_
+  rw [view, List.getElem?_set]
+  split
+  · rename_i same
+    subst same
+    rw [slot]
+    constructor
+    · intro held
+      split at held <;> cases held
+    · intro held
+      cases held
+      exact absurd (Eq.refl _) apart
+  · exact Iff.rfl
+
+/-- A record that opens `base` reads every running item of `base` where `base` does. -/
+theorem opens_activeIndex {s : State} {base next : MultiInstanceRun} {loop : MultiInstance}
+    (opens : Laws.MultiInstance.Opens s base next loop) (coherentBase : Laws.State.Coherent base)
+    (coherentNext : Laws.State.Coherent next) {x : ScopeOccurrenceId} {i : Nat} (indexed : base.activeIndex x = some i) :
+    next.activeIndex x = some i := by
+  have running := coherentBase.slot_of indexed
+  have unopened : i ∉ Feature.MultiInstance.opening loop.mode base := fun opened => by
+    have waits := opens.waits i opened
+    rw [running] at waits
+    cases waits
+  have nextRunning := (opens.unopened i unopened).trans running
+  refine (activeIndex_agree coherentNext coherentBase opens.length fun j => ?_).trans indexed
+  by_cases opened : j ∈ Feature.MultiInstance.opening loop.mode base
+  · constructor
+    · intro held
+      exact absurd ((opens.apart j i x opened held nextRunning) ▸ opened) unopened
+    · intro held
+      rw [opens.waits j opened] at held
+      cases held
+  · rw [opens.unopened j opened]
+
+/-- The Multi-Instance operations keep `AnchorsAwait` beside `WellFormed`. -/
+theorem anchorsAwait_ops {program : Program}
+    (ops : Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled) :
+    Laws.MultiInstance.MultiInstanceOps program (fun s => WellFormed program s ∧ AnchorsAwait s) Laws.State.Settled where
+  bodies s run holds member := ops.bodies s run holds.1 member
+  placed s run holds member := ops.placed s run holds.1 member
+  coherent s run holds member := ops.coherent s run holds.1 member
+  complete s id leave writes rule holds settled unnamed :=
+    ⟨ops.complete s id leave writes rule holds.1 settled unnamed,
+      holds.2.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])⟩
+  stage s element scope body dueMs holds stands unslotted settled looping anchored :=
+    have staged := ops.stage s element scope body dueMs holds.1 stands unslotted settled looping
+      (anchored.mono fun _ => And.left)
+    ⟨⟨staged.1, (anchorsAwait_frame program).openInstanceJob holds.1 dueMs element scope body
+      (holds.2.reserve element scope fun job => absurd job Laws.State.element_ne_job)⟩, staged.2⟩
+  standAfter s run index scope writes holds member indexed standing anchorable anchored := by
+    have stood := ops.standAfter s run index scope writes holds.1 member indexed standing anchorable
+      (anchored.mono fun _ => And.left)
+    have activeSame : ({ run with awaiting := run.awaiting.insert index writes } : MultiInstanceRun).activeIndex =
+        run.activeIndex := funext fun _ => by rw [Laws.State.activeIndex_def, Laws.State.activeIndex_def]
+    have set : AnchorsAwait (Feature.MultiInstance.setRun s { run with awaiting := run.awaiting.insert index writes }) :=
+      fun o present job body into => by
+        rw [Laws.MultiInstance.setRun_eq] at present
+        obtain ⟨other, otherIn, owns, rest⟩ := holds.2 o present job body into
+        obtain ⟨i, otherIndexed, awaited⟩ := rest
+        by_cases same : other.occurrence = run.occurrence
+        · have named := runs_unique otherIn member same
+          subst other
+          refine ⟨_, setRun_mem _ _, owns, i, by rw [activeSame]; exact otherIndexed, ?_⟩
+          rw [Std.ExtTreeMap.getElem?_insert]
+          split
+          · rfl
+          · exact awaited
+        · exact ⟨other, setRun_keeps otherIn same, owns, i, otherIndexed, awaited⟩
+    refine ⟨⟨stood.1, set⟩, ⟨stood.2.1, ?_⟩, stood.2.2⟩
+    rw [Laws.MultiInstance.stand_eq]
+    exact (anchorsAwait_frame program).openInstanceAfterJob stood.1 _ _ _ _ (set.reserve _ _ fun _ body into => by
+      cases into
+      exact ⟨_, setRun_mem _ _, Eq.refl _, index, by rw [activeSame]; exact indexed,
+        by simp only [Std.ExtTreeMap.getElem?_insert_self, Option.isSome_some]⟩)
+  begun s occurrence holds member begun := ops.begun s occurrence holds.1 member begun
+  housed s occurrence holds member := ops.housed s occurrence holds.1 member
+  keys s occurrence holds member := ops.keys s occurrence holds.1 member
+  linked s run holds member := ops.linked s run holds.1 member
+  issued s holds := ops.issued s holds.1
+  keyed s holds := ops.keyed s holds.1
+  slotScopesIssued s holds := ops.slotScopesIssued s holds.1
+  hold s held holds member := ⟨ops.hold s held holds.1 member, (anchorsAwait_frame program).hold holds.2 held⟩
+  enter s element parent locals owner holds stands owned anchored :=
+    have entered := ops.enter s element parent locals owner holds.1 stands owned (anchored.mono fun _ => And.left)
+    ⟨⟨entered.1, (anchorsAwait_frame program).enterScope s element parent locals owner holds.1 stands anchored holds.2⟩,
+      entered.2⟩
+  bind s scope locals holds stands :=
+    have bound := ops.bind s scope locals holds.1 stands
+    ⟨⟨bound.1, holds.2.same (by rw [Laws.State.bindLocals_eq]) (by rw [Laws.State.bindLocals_eq])⟩, bound.2⟩
+  begin s request holds bare stands continued unheld anchored :=
+    have begun := ops.begin s request holds.1 bare stands continued unheld (anchored.mono fun _ => And.left)
+    ⟨⟨begun.1, holds.2.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])⟩, begun.2⟩
+  defer s requests holds bare anchored :=
+    have deferred := ops.defer s requests holds.1 bare fun request member => (anchored request member).mono fun _ => And.left
+    ⟨⟨deferred.1, holds.2.same (by rw [Laws.State.deferBegins_eq]) (by rw [Laws.State.deferBegins_eq])⟩, deferred.2⟩
+  record le s run index scope output results holds member slot stands fits := by
+    have left := ops.record le s run index scope output results holds.1 member slot stands fits
+    refine ⟨⟨left.1, fun o present job body into => ?_⟩, left.2⟩
+    have leaving : o ∈ (s.leaveScope le scope).occurrences := by
+      unfold Laws.MultiInstance.leftWith at present
+      rw [Laws.MultiInstance.setRun_eq] at present
+      exact present
+    have stays := ((Laws.State.leaveScope_left (le := le) holds.1 stands).occurrences o).mp leaving
+    obtain ⟨other, otherIn, owns, rest⟩ :=
+      (holds.2 o stays.1 job body into).left holds.1 stands (holds.1.owned.occurrenceScopes o stays.1) stays.2
+    obtain ⟨i, otherIndexed, awaited⟩ := rest
+    have otherHeld : other ∈ s.slots.multiInstances := by
+      rw [(Laws.State.leaveScope_slots s scope).2.1, (Laws.State.clearInside_cleared (le := le) holds.1 stands []).bodies]
+        at otherIn
+      exact (List.mem_filter.mp otherIn).1
+    by_cases same : other.occurrence = run.occurrence
+    · have named := runs_unique otherHeld member same
+      subst other
+      have apart : o.scope ≠ scope := fun named => stays.2 (named ▸ .refl _)
+      have coherent := ops.coherent s _ holds.1 member
+      have coherentAfter := left.1.settled.coherent (Laws.MultiInstance.recorded run index output results) (setRun_mem _ _)
+      refine ⟨Laws.MultiInstance.recorded run index output results, setRun_mem _ _, owns, i,
+        (recorded_activeIndex coherent coherentAfter slot apart).trans otherIndexed, ?_⟩
+      have differs : index ≠ i := fun named => by
+        have running := coherent.slot_of otherIndexed
+        rw [← named, slot] at running
+        exact apart (Iteration.active.inj (Option.some.inj running)).symm
+      show ((run.fill index output).awaiting[i]?).isSome
+      rw [Laws.State.fill_def]
+      rw [Std.ExtTreeMap.getElem?_erase]
+      split
+      · exact absurd (Std.LawfulEqCmp.eq_of_compare ‹_›) differs
+      · exact awaited
+    · exact ⟨other, setRun_keeps otherIn same, owns, i, otherIndexed, awaited⟩
+  runs s base next loop holds settled placed coherent opens anchored linked parented stored := by
+    have ran := ops.runs s base next loop holds.1 settled placed coherent opens (anchored.mono fun _ => And.left) linked
+      parented stored
+    refine ⟨⟨ran.1, fun o present job body into => ?_⟩, ran.2⟩
+    rw [Laws.MultiInstance.setRun_eq] at present
+    obtain ⟨other, otherIn, owns, rest⟩ := holds.2 o present job body into
+    obtain ⟨i, otherIndexed, awaited⟩ := rest
+    by_cases same : other.occurrence = next.occurrence
+    · have named := stored other otherIn same
+      subst other
+      refine ⟨next, setRun_mem _ _, same ▸ owns, i,
+        opens_activeIndex opens (ops.coherent s _ holds.1 otherIn) coherent otherIndexed, ?_⟩
+      rw [opens.kept]
+      exact awaited
+    · exact ⟨other, setRun_keeps otherIn same, owns, i, otherIndexed, awaited⟩
+  write s scope writes rule holds :=
+    have written := ops.write s scope writes rule holds.1
+    ⟨⟨written.1, holds.2.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])⟩, written.2⟩
+
+end Anchors
 
 end Kernel.Proofs.MultiInstance
