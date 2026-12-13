@@ -106,10 +106,10 @@ theorem frameAlongside_both (a : FrameAlongside program A) (b : FrameAlongside p
 theorem storesAlongside_both (a : StoresAlongside program A) (b : StoresAlongside program B) :
     StoresAlongside program fun s => A s ∧ B s :=
   { frameAlongside_both a.toFrameAlongside b.toFrameAlongside with
-    storeRuns := fun s compensation formed stores pending stored held reporting reported =>
-      ⟨a.storeRuns s compensation formed stores (resumesPending_mono (fun _ both => both.1) pending)
+    storeRuns := fun s compensation formed pending stored held reporting reported =>
+      ⟨a.storeRuns s compensation formed (resumesPending_mono (fun _ both => both.1) pending)
           (stored.mono fun _ => resumeQueued_mono left) held.1 reporting reported,
-        b.storeRuns s compensation formed stores (resumesPending_mono (fun _ both => both.2) pending)
+        b.storeRuns s compensation formed (resumesPending_mono (fun _ both => both.2) pending)
           (stored.mono fun _ => resumeQueued_mono right) held.2 reporting reported⟩ }
 
 /-- `Alongside` of two properties together. -/

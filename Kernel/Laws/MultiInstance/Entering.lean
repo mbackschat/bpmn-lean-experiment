@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.MultiInstance.Rules
+public import Kernel.Laws.State.SlotScopes
 
 /-! # Laws of Multi-Instance Activities: what a body keeps while it enters
 
@@ -110,11 +111,11 @@ def OutputFits (program : Program) (run : MultiInstanceRun) (output : Option Val
     ∀ value, output = some value → run.strings = true → ∃ text, value = .string text
 
 /-- A scope occurrence entered for an instance of the body `base`: it stands, directly below the body's scope
-occurrence, owned by no occurrence, holding no compensation handler, and no slot of `base` is active in it. -/
+occurrence, owned by no occurrence, held by no slot (`Laws.State.SlotScope`), and no slot of `base` is active in it. -/
 def EnteredFor (s : State) (base : MultiInstanceRun) (scope : ScopeOccurrenceId) : Prop :=
   scope ∈ Laws.State.scopeIds s ∧
     (∀ entry ∈ s.scopes, entry.id = scope → entry.parent = some base.scope ∧ entry.occurrence = none) ∧
-    (∀ other ∈ s.slots.compensation.runs, scope ∉ other.running.keys) ∧ Iteration.active scope ∉ base.instances
+    ¬ Laws.State.SlotScope s scope ∧ Iteration.active scope ∉ base.instances
 
 /-- The begin of `run`'s instance in the scope occurrence `scope`: an occurrence of the run's element that continues into
 its body and names no reservation (`MultiInstance.beginInstances`). -/

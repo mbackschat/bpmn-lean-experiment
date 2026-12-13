@@ -486,7 +486,7 @@ theorem placedAlongside (program : Program) : Alongside program (Placing program
 /-- Storing compensation records and runs keeps the placement lane under its premise. -/
 theorem placedStores (program : Program) : StoresAlongside program (Placing program) :=
   { (placedAlongside program).toFrameAlongside with
-    storeRuns := fun _ _ formed _ _ stored held _ _ refs => (held refs).stored refs formed stored }
+    storeRuns := fun _ _ formed _ stored held _ _ refs => (held refs).stored refs formed stored }
 
 /-- The features' reservations, queued triggers and a Call's entry of its called root keep the placement lane under
 its premise. -/

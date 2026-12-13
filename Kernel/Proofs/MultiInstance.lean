@@ -34,7 +34,7 @@ namespace Kernel.Proofs.MultiInstance
 
 open Kernel
 open Kernel.Laws.State (WellFormed Within scopeIds occurrenceIds Queues)
-open Kernel.Laws.MultiInstance (LoopOf IdsUnique Generated SnapshotFixed Owned BodyOwns InstancesUnowned InstancesUnheld
+open Kernel.Laws.MultiInstance (LoopOf IdsUnique Generated SnapshotFixed Owned BodyOwns InstancesUnowned
   InstancesUncalled RunsKeyed NumberedInOrder InstancesPlaced BeginsQueued UnbegunUnlooped SlotsCounted CountersHeld BeginsInOrder SequentialSlots ParallelSlots OutputsFit Collects)
 
 /-- A running body's slots shaped by its loop's mode, its filled slots holding what its instances submitted, and its
@@ -53,7 +53,7 @@ def Apart (s : State) (run : MultiInstanceRun) : Prop :=
 
 /-- What the lane keeps of one running body: it is `Owned` whatever the loop, `Shaped` by its loop, its instances lie
 `Apart`, its scope occurrence is its body occurrence's (`BodyOwns`), and each active instance's scope occurrence belongs to
-no occurrence (`InstancesUnowned`), is no compensation handler's context (`InstancesUnheld`), roots no called instance
+no occurrence (`InstancesUnowned`), roots no called instance
 (`InstancesUncalled`) and holds no occurrence of the Activity but its instance (`InstancesPlaced`), so that `Shaped`'s numbering of the instances numbers every
 occurrence of the Activity in them (`Laws.MultiInstance.numbered_of_placed`; root decision, 2026-11-14), and its
 indexes agree with its instances (`Laws.State.Coherent`), which every well-formed state gives, as it gives `Apart`. -/
@@ -63,7 +63,6 @@ structure RunFormed (program : Program) (s : State) (run : MultiInstanceRun) : P
   apart : Apart s run
   bodyOwns : BodyOwns s run
   unowned : InstancesUnowned s run
-  unheld : InstancesUnheld s run
   uncalled : InstancesUncalled s run
   placed : InstancesPlaced s run
   coherent : Laws.State.Coherent run

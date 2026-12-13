@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.State.Invariant
+public import Kernel.Laws.State.SlotScopes
 public import Kernel.State.Removal
 
 /-! # Laws of the kernel state: frames
@@ -551,6 +551,8 @@ theorem SlotsSettled.transport {before after : State} (settled : SlotsSettled be
     settled.grouped scope activity trigger leave context (signals _ member)
   raised raised origin host member named :=
     (settled.raised raised origin host (signals _ member) named).transport issued occurrences queued
+  apart body member := (settled.apart body (slots.bodies body member)).shrink slots.runs
+    (fun run inside _ running stands => settled.contextStood scopes (slots.runs run inside) running stands) fun _ => id
 
 /-! ## Process instances
 

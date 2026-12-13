@@ -22,7 +22,7 @@ variable {le : Issue → Issue → Bool}
 
 open Kernel
 open Kernel.Laws.State (WellFormed Within scopeIds)
-open Kernel.Laws.MultiInstance (LoopOf Owned BodyOwns InstancesUnowned InstancesUnheld InstancesUncalled RunsKeyed
+open Kernel.Laws.MultiInstance (LoopOf Owned BodyOwns InstancesUnowned InstancesUncalled RunsKeyed
   NumberedInOrder InstancesPlaced BeginsQueued IdsUnique SequentialSlots OutputsFit)
 
 /-! ## What the Multi-Instance hooks keep
@@ -39,41 +39,36 @@ structure RunPlaced (s : State) (run : MultiInstanceRun) : Prop where
   owned : Owned s run
   bodyOwns : BodyOwns s run
   unowned : InstancesUnowned s run
-  unheld : InstancesUnheld s run
   uncalled : InstancesUncalled s run
 
 /-- `RunFramed` but the slot shapes. -/
 theorem RunFramed.placed {program : Program} {s : State} {run : MultiInstanceRun} (framed : RunFramed program s run) :
     RunPlaced s run :=
-  ⟨framed.owned, framed.bodyOwns, framed.unowned, framed.unheld, framed.uncalled⟩
+  ⟨framed.owned, framed.bodyOwns, framed.unowned, framed.uncalled⟩
 
 /-- `RunPlaced` with the slot shapes of every loop the body's element carries. -/
 theorem RunPlaced.framed {program : Program} {s : State} {run : MultiInstanceRun} (placed : RunPlaced s run)
     (shaped : ∀ loop, LoopOf program run.element loop → SlotsShaped run loop) : RunFramed program s run :=
-  ⟨placed.owned, shaped, placed.bodyOwns, placed.unowned, placed.unheld, placed.uncalled⟩
+  ⟨placed.owned, shaped, placed.bodyOwns, placed.unowned, placed.uncalled⟩
 
-/-- `RunPlaced` reads only the scope occurrences, the occurrences and the compensation runs. -/
+/-- `RunPlaced` reads only the scope occurrences and the occurrences. -/
 theorem RunPlaced.transport {s t : State} {run : MultiInstanceRun} (placed : RunPlaced s run)
-    (scopes : t.scopes = s.scopes) (occurrences : t.occurrences = s.occurrences)
-    (runs : t.slots.compensation.runs = s.slots.compensation.runs) : RunPlaced t run := by
+    (scopes : t.scopes = s.scopes) (occurrences : t.occurrences = s.occurrences) : RunPlaced t run := by
   refine ⟨⟨occurrences ▸ placed.owned.body, by rw [scopes]; exact placed.owned.bodyScope,
     fun index scope slot => scopes ▸ placed.owned.instanceScopes index scope slot, placed.owned.ownScopes⟩,
     fun entry inside named => placed.bodyOwns entry (scopes ▸ inside) named,
     fun scope active entry inside named => placed.unowned scope active entry (scopes ▸ inside) named,
-    fun scope active other held => placed.unheld scope active other (runs ▸ held),
     fun scope active entry inside named => placed.uncalled scope active entry (scopes ▸ inside) named⟩
 
 /-- `RunPlaced` of a run with no active instance reads only the scope occurrences and that its body stands: a state with
-the same scope occurrences, no fewer occurrences and the same compensation runs keeps it. -/
+the same scope occurrences and no fewer occurrences keeps it. -/
 theorem RunPlaced.grow {s t : State} {run : MultiInstanceRun} (placed : RunPlaced s run)
-    (scopes : t.scopes = s.scopes) (occurrences : ∀ o ∈ s.occurrences, o ∈ t.occurrences)
-    (runs : t.slots.compensation.runs = s.slots.compensation.runs) : RunPlaced t run := by
+    (scopes : t.scopes = s.scopes) (occurrences : ∀ o ∈ s.occurrences, o ∈ t.occurrences) : RunPlaced t run := by
   obtain ⟨body, inside, rest⟩ := placed.owned.body
   refine ⟨⟨⟨body, occurrences _ inside, rest⟩, by rw [scopes]; exact placed.owned.bodyScope,
     fun index scope slot => scopes ▸ placed.owned.instanceScopes index scope slot, placed.owned.ownScopes⟩,
     fun entry inside named => placed.bodyOwns entry (scopes ▸ inside) named,
     fun scope active entry inside named => placed.unowned scope active entry (scopes ▸ inside) named,
-    fun scope active other held => placed.unheld scope active other (runs ▸ held),
     fun scope active entry inside named => placed.uncalled scope active entry (scopes ▸ inside) named⟩
 
 /-- Setting a body's slot record that keeps what `RunFramed` asks of it, in a state with one record per body
@@ -83,7 +78,7 @@ theorem setRun_framed {program : Program} {s : State} {next : MultiInstanceRun} 
     (fresh : RunFramed program s next) : RunsFramed program (Feature.MultiInstance.setRun s next) := by
   have same := Laws.MultiInstance.setRun_eq s next
   have move : ∀ {run}, RunFramed program s run → RunFramed program (Feature.MultiInstance.setRun s next) run :=
-    fun each => (each.placed.transport (by rw [same]) (by rw [same]) (by rw [same])).framed each.shaped
+    fun each => (each.placed.transport (by rw [same]) (by rw [same])).framed each.shaped
   refine ⟨setRun_keyed keyed next, fun run member => ?_⟩
   rcases mem_setRun member with ⟨held, differs⟩ | rfl
   · exact move (others run held differs)
@@ -106,7 +101,7 @@ theorem begun_framed {program : Program} {ctx : Ctx}
     (grown : ∀ o ∈ state.occurrences, o ∈ queued.occurrences) :
     RunsFramed program queued :=
   framed.carry (.grow (fun entry inside => (begun.scopes entry inside).imp_right (issued_fresh formed)) begun.kept
-    (congrArg (·.multiInstances) begun.slots) (congrArg (·.compensation.runs) begun.slots) grown)
+    (congrArg (·.multiInstances) begun.slots) grown)
 
 /-- The slot record entering and queuing a body's instances sets keeps what `RunPlaced` asks of the one it opens. -/
 theorem begun_placed {program : Program} {ctx : Ctx}
@@ -134,8 +129,7 @@ theorem begun_placed {program : Program} {ctx : Ctx}
     · exact .inr ((opens.unopened index inside).symm.trans (by simpa using slot))
   refine ⟨⟨?_, ?_, fun index scope slot => ?_, fun first second scope one two => ?_⟩, fun entry inside named =>
     placed.bodyOwns entry (old run.scope placed.owned.bodyScope entry inside named) named,
-    fun scope active entry inside named => ?_, fun scope active other held => ?_,
-    fun scope active entry inside named => ?_⟩
+    fun scope active entry inside named => ?_, fun scope active entry inside named => ?_⟩
   · obtain ⟨o, present, named, rest⟩ := placed.owned.body
     exact ⟨o, grown o present, named, rest⟩
   · obtain ⟨entry, inside, named⟩ := List.mem_map.mp placed.owned.bodyScope
@@ -156,10 +150,6 @@ theorem begun_placed {program : Program} {ctx : Ctx}
     · exact (entered.2.1 entry inside named).2
     · have was := List.mem_of_getElem? earlier
       exact placed.unowned scope was entry (old scope (activeOld scope was) entry inside named) named
-  · obtain ⟨index, slot⟩ := List.mem_iff_getElem?.mp active
-    rcases slotOf index scope (by simpa using slot) with entered | earlier
-    · exact Bool.eq_false_iff.mpr fun contained => entered.2.2.1 other held (mem_running_keys.mpr contained)
-    · exact placed.unheld scope (List.mem_of_getElem? earlier) other (begun.slots ▸ held)
   · obtain ⟨index, slot⟩ := List.mem_iff_getElem?.mp active
     rcases begun.counted index scope (by simpa using slot) with earlier | ⟨fresh, -⟩
     · have was := List.mem_of_getElem? earlier
@@ -351,8 +341,7 @@ theorem leftWith_framed {program : Program} {s : State} {run : MultiInstanceRun}
   refine ⟨⟨?_, ?_, fun other found active => ?_, fun first second found one two => ?_⟩, fun loop looped =>
     recorded_shaped (each.shaped loop looped) slot fits looped, fun entry inside named => each.bodyOwns entry
     (entryOf entry inside) named, fun found active entry inside named => each.unowned found (activeOf found active)
-    entry (entryOf entry inside) named, fun found active holder held => each.unheld found (activeOf found active) holder
-    (left.slots.runs holder held), fun found active entry inside named => each.uncalled found (activeOf found active)
+    entry (entryOf entry inside) named, fun found active entry inside named => each.uncalled found (activeOf found active)
     entry (entryOf entry inside) named⟩
   · obtain ⟨o, stands, named, rest⟩ := each.owned.body
     exact ⟨o, (left.occurrences o).mpr ⟨stands, (outside_body formed each away).1 o stands named⟩, named, rest⟩

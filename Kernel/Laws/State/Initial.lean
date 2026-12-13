@@ -131,7 +131,8 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
             runs_mk, runList_empty, List.not_mem_nil, false_implies, implies_true], by simp only [allSignals,
                 initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, false_implies,
                 implies_true], by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil,
-                    List.not_mem_nil, false_implies, implies_true]⟩
+                    List.not_mem_nil, false_implies, implies_true], by simp only [initial_eq,
+                      multiInstances_mk, multiInstanceList_empty, List.not_mem_nil, false_implies, implies_true]⟩
   attachedReserved := by simp only [AttachedReserved, initial_eq, itemList_empty, List.not_mem_nil, false_implies,
       implies_true]
   typed := by simp only [Typed, initial_eq, itemList_empty, List.not_mem_nil, false_implies, implies_true, allSignals,

@@ -920,6 +920,13 @@ def Resumable (s : State) (scope : ScopeOccurrenceId) (resume : Resume) : Prop :
   (∀ occurrence leave, resume = .complete occurrence leave → Settled s occurrence) ∧
     (∀ context, resume = .group context → context = scope) ∧ ResumeIssued s (some resume)
 
+/-- No compensation run of `s` holds an active instance of `body` as a running context that stands: what
+`SlotsSettled.apart` asks of each body, so that no two slots hold one scope occurrence (`SlotScope`) a holder may leave.
+A context its run holds once it was left (`Compensation.holdEnd`) stands no more and is left by no one. -/
+def ContextsApart (s : State) (body : MultiInstanceRun) : Prop :=
+  ∀ run ∈ s.slots.compensation.runs, ∀ context ∈ run.running.keys, context ∈ scopeIds s →
+    Iteration.active context ∉ body.instances
+
 /-- What the feature slots and a queued compensation will complete has begun: the occurrences parked at a join
 (`Feature.Flow.join` completes them when it fires), a Multi-Instance body's occurrence (`MultiInstance.finish`), and
 the occurrence a compensation run, or a queued one, completes once it ends (`Compensation.advance`), and the Activity a
@@ -941,6 +948,9 @@ structure SlotsSettled (s : State) : Prop where
   grouped : ∀ scope activity trigger leave context,
     Signal.compensate scope activity trigger leave (some (.group context)) ∈ allSignals s → context = scope
   raised : ∀ raised origin host, Signal.raise raised origin ∈ allSignals s → origin.host = some host → Settled s host
+  /-- No compensation run's running context that stands is a Multi-Instance body's active instance's scope occurrence,
+  so leaving a running context leaves no active instance's (`Proofs.Frame.LeavesOwned`). -/
+  apart : ∀ body ∈ s.slots.multiInstances, ContextsApart s body
 
 /-- What a slot completes no queued begin names. -/
 theorem SlotsSettled.free {s : State} (settled : SlotsSettled s) {request : BeginRequest} (queued : Queued s request)

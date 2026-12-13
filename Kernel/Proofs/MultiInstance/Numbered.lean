@@ -196,14 +196,14 @@ theorem NumberedBy.shrink {below : Issue → Issue → Prop} {program : Program}
 
 /-- What `t` keeps of what `Numbered` reads of `s` when it relabels occurrences: each occurrence of `t` has one in `s`
 of its identity, element, scope occurrence, activation, role and continuation, unbegun only if that one is, and nothing
-else `Numbered` reads moves. -/
+else `Numbered` reads moves, so a reservation pending in `t` was pending in `s`. -/
 structure Relabels (s t : State) : Prop where
   occurrences : ∀ x ∈ t.occurrences, ∃ y ∈ s.occurrences, x.id = y.id ∧ x.element = y.element ∧ x.scope = y.scope ∧
     x.activation = y.activation ∧ x.role = y.role ∧ x.continuation = y.continuation ∧ (x.begun = false → y.begun = false)
   scopes : t.scopes = s.scopes
   runs : t.slots.multiInstances = s.slots.multiInstances
   queues : Laws.State.QueuesKept s t
-  compensation : t.slots.compensation.runs = s.slots.compensation.runs
+  pending : ∀ element, OccurPending t element → OccurPending s element
   named : ∀ request, Laws.State.Queued s request → ∀ x ∈ t.occurrences, request.reserved = some x.id → ∃ y ∈ s.occurrences,
     x = y
 
@@ -251,7 +251,7 @@ theorem NumberedBy.relabel {below : Issue → Issue → Prop} {program : Program
       rw [same.2.2.2.2.2.1]
       exact queued.reservations y yIn (same.2.2.2.2.2.2 unbegun)
     occurs := fun element pending =>
-      queued.occurs element (pending_kept relabels.queues relabels.compensation pending)
+      queued.occurs element (relabels.pending element pending)
     ordered := fun run member => ordered_fewer (queued.ordered run (runIn run member)) (.of_kept relabels.queues)
       fun _ _ queued => queued
     deferred := fun schedule request token => queued.deferred schedule request (relabels.queues.token_mem _ token)
@@ -264,16 +264,16 @@ theorem NumberedBy.relabel {below : Issue → Issue → Prop} {program : Program
 /-! ## Adding an occurrence that is no instance -/
 
 /-- What `t` keeps of what `Numbered` reads of `s` when it adds `o`, which is no instance: the scope occurrences, the
-runs, the queues and the compensation runs stay; `o` continues into no body in one of its instances' scope occurrences
-(an instance staged behind its job, R-01, is staged before its slot opens), is no element-role occurrence of a body's
-element in one of them, continues by its flows or into a body while unbegun, and no queued begin occurrence names it
-as a reservation of the body's element under the element role. -/
+runs and the queues stay and a reservation pending in `t` was pending in `s`; `o` continues into no body in one of its
+instances' scope occurrences (an instance staged behind its job, R-01, is staged before its slot opens), is no
+element-role occurrence of a body's element in one of them, continues by its flows or into a body while unbegun, and no
+queued begin occurrence names it as a reservation of the body's element under the element role. -/
 structure AddsOne (s t : State) (o : Occurrence) : Prop where
   occurrences : ∀ x ∈ t.occurrences, x ∈ s.occurrences ∨ x = o
   scopes : t.scopes = s.scopes
   runs : t.slots.multiInstances = s.slots.multiInstances
   queues : Laws.State.QueuesKept s t
-  compensation : t.slots.compensation.runs = s.slots.compensation.runs
+  pending : ∀ element, OccurPending t element → OccurPending s element
   continued : ∀ run ∈ s.slots.multiInstances, o.continuation = .multiInstance run.occurrence →
     Iteration.active o.scope ∉ run.instances
   placed : ∀ run ∈ s.slots.multiInstances, Iteration.active o.scope ∈ run.instances → o.element = run.element →
@@ -325,7 +325,7 @@ theorem NumberedBy.addOne {below : Issue → Issue → Prop} {program : Program}
       · exact queued.reservations x old unbegun
       · exact adds.reservation unbegun
     occurs := fun element pending =>
-      queued.occurs element (pending_kept adds.queues adds.compensation pending)
+      queued.occurs element (adds.pending element pending)
     ordered := fun run member => ordered_fewer (queued.ordered run (runIn run member)) (.of_kept adds.queues)
       fun _ _ queued => queued
     deferred := fun schedule request token => queued.deferred schedule request (adds.queues.token_mem _ token)
@@ -351,7 +351,7 @@ theorem NumberedBy.reserve {below : Issue → Issue → Prop} {program other : P
         ((formed.claimed.named request queued).2 _ named).1.1
   refine held.addOne (o := (s.reserve element scope role continuation).2) ⟨fun x inside => ?_, reserves.scopes,
     congrArg (·.multiInstances) reserves.slots, reserves.queues,
-    congrArg (·.compensation.runs) reserves.slots, fun run member same active => ?_, fun run member active named roled => ?_,
+    fun _ => pending_kept reserves.queues (congrArg (·.compensation.runs) reserves.slots), fun run member same active => ?_, fun run member active named roled => ?_,
     fun _ => ?_, fun request inQueue named => ?_⟩
   · exact reserves.mem_occurrences inside
   · rcases fits with ⟨flows, -⟩ | ⟨-, unslotted⟩
@@ -375,7 +375,7 @@ theorem NumberedBy.startReserved {below : Issue → Issue → Prop} {program : P
   cases begun : occurrence.begun
   · have starts := Laws.State.startReserved_starts s sourceType begun
     refine held.relabel ⟨fun x inside => ?_, starts.scopes, congrArg (·.multiInstances) starts.slots, starts.queues,
-      congrArg (·.compensation.runs) starts.slots, fun request inQueue x inside named => ?_⟩
+      fun _ => pending_kept starts.queues (congrArg (·.compensation.runs) starts.slots), fun request inQueue x inside named => ?_⟩
     · rcases starts.mem_occurrences inside with old | made
       · exact ⟨x, old, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
       · subst made
@@ -457,7 +457,7 @@ theorem NumberedBy.beginOther {below : Issue → Issue → Prop} {program : Prog
   have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
   refine held.addOne (o := (s.beginOccurrence request role sourceType).2) ⟨fun x inside => ?_, begins.scopes,
     congrArg (·.multiInstances) begins.slots, begins.queues,
-    congrArg (·.compensation.runs) begins.slots, fun run _ same => absurd (begins.continued.symm.trans same) (other _),
+    fun _ => pending_kept begins.queues (congrArg (·.compensation.runs) begins.slots), fun run _ same => absurd (begins.continued.symm.trans same) (other _),
     fun run member active named role' => ?_, fun unbegun => (by rw [begins.isBegun] at unbegun; cases unbegun),
     fun request' inQueue named => ?_⟩
   · exact begins.mem_occurrences inside
@@ -534,7 +534,7 @@ theorem NumberedBy.beginRelease {below : Issue → Issue → Prop} {program : Pr
   · obtain rfl : reserved = staged := Laws.State.nodup_map_eq formed.distinct.occurrences source.member inside
       ((Option.some.inj (source.named.symm.trans named)).trans stagedId.symm)
     refine heldS.relabel ⟨fun x xIn => ?_, begins.scopes, congrArg (·.multiInstances) begins.slots, begins.queues,
-      congrArg (·.compensation.runs) begins.slots, fun request' inQueue x xIn named' => ?_⟩
+      fun _ => pending_kept begins.queues (congrArg (·.compensation.runs) begins.slots), fun request' inQueue x xIn named' => ?_⟩
     · rcases begins.mem_occurrences xIn with old | rfl
       · exact ⟨x, old, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
       · exact ⟨reserved, source.member, source.id, source.element, begins.scope.trans fits.1.symm, source.activation,

@@ -3,6 +3,7 @@ module
 public import Kernel.Hooks
 public import Kernel.Laws.Step.Contract
 public import Kernel.Laws.Compensation.Rules
+public import Kernel.Laws.State.SlotScopes
 
 /-! # Laws of compensation runs: what preserving an invariant needs
 
@@ -66,18 +67,16 @@ structure RunsOps (program : Program) (inv : State → Prop) (settled : State �
   retainedIndexed : ∀ state, inv state → Laws.State.RetainedIndexed state.slots.compensation
   /-- Every scope occurrence sits under its own key, so a context entered at a fresh key displaces none. -/
   keyed : ∀ state, inv state → Laws.State.ScopesKeyed state.scopeMap
-  /-- Every active Multi-Instance instance's scope occurrence was issued, so no context entered later is one. -/
-  slotsIssued : ∀ state, inv state → ∀ body ∈ state.slots.multiInstances, ∀ scope,
-    Iteration.active scope ∈ body.instances → Laws.State.ScopeIssued state scope
+  /-- Every scope occurrence a slot holds was issued (`Laws.State.SlotScope`), so no context entered later is one. -/
+  slotScopesIssued : ∀ state, inv state → ∀ scope, Laws.State.SlotScope state scope → Laws.State.ScopeIssued state scope
   /-- The records and runs replaced, each run held before or fitting, and each context they hold running a running
-  context before or no active Multi-Instance instance's scope occurrence, so that an invariant keeping instances apart
-  from handlers is kept by storing them; a run that resumes by a reservation names one pending in a state that kept
-  `inv`; and what they hold comes from `state`, a fresh resume from a queued compensation (`StoredFrom`). -/
+  context before or held by no slot (`Laws.State.SlotScope`), so that an invariant keeping the slots apart is kept by
+  storing them; a run that resumes by a reservation names one pending in a state that kept `inv`; and what they hold
+  comes from `state`, a fresh resume from a queued compensation (`StoredFrom`). -/
   store : ∀ state compensation reporting, inv state →
     (∀ run ∈ compensation.runs, run ∈ state.slots.compensation.runs ∨ Fits settled state run ∧ Stands state run) →
     (∀ run ∈ compensation.runs, ∀ context ∈ run.running.keys,
-      (∃ other ∈ state.slots.compensation.runs, context ∈ other.running.keys) ∨
-        ∀ body ∈ state.slots.multiInstances, Iteration.active context ∉ body.instances) →
+      (∃ other ∈ state.slots.compensation.runs, context ∈ other.running.keys) ∨ ¬ Laws.State.SlotScope state context) →
     (∀ run ∈ compensation.runs, ∀ element at_ leave, run.resume = some (.occur element at_ leave) →
       Laws.Step.PendingIn inv element) → StoredFrom program state (ResumeQueued inv state) compensation →
     (Laws.State.HoldersIndexed state.slots.compensation → Laws.State.HoldersIndexed compensation) →
@@ -131,46 +130,46 @@ structure RunsOps (program : Program) (inv : State → Prop) (settled : State �
     inv (state.signal (.begin { element := handler, scope := context, continuation := .compensation scope })) ∧
       ∀ other, settled state other →
         settled (state.signal (.begin { element := handler, scope := context, continuation := .compensation scope })) other
-  /-- A context left, which keeps its parent standing and adds no Multi-Instance body; it is a running handler's
-  context, so an invariant that keeps every other scope occurrence a hook does not own (a Multi-Instance instance's) is
-  kept by leaving it. -/
+  /-- A context left, which keeps its parent standing and adds to no other slot what it holds
+  (`Laws.State.InstanceSlotWithin`); it is a running handler's context, so an invariant that keeps every other scope
+  occurrence a hook does not own (one another slot holds) is kept by leaving it. -/
   leave : ∀ le state entry parent, inv state → entry ∈ state.scopes → entry.parent = some parent →
     (∃ run ∈ state.slots.compensation.runs, entry.id ∈ run.running.keys) →
     inv (state.leaveScope le entry.id) ∧ parent ∈ (state.leaveScope le entry.id).scopes.map (·.id) ∧
       Laws.State.OccurrenceGrows state (state.leaveScope le entry.id) ∧ Laws.State.ScopeGrows state (state.leaveScope le entry.id) ∧
       (∀ kept ∈ (state.leaveScope le entry.id).scopes, kept ∈ state.scopes) ∧
-      (∀ body ∈ (state.leaveScope le entry.id).slots.multiInstances, body ∈ state.slots.multiInstances) ∧
+      Laws.State.InstanceSlotWithin state (state.leaveScope le entry.id) ∧
       ∀ id, settled state id → settled (state.leaveScope le entry.id) id
 
 /-- `after` follows `before` while runs begin, advance and end: every occurrence key issued stays issued, each scope occurrence
-of `after` stood in `before` or was issued since, what has settled stays settled, no Multi-Instance body is added, and
-every scope key issued stays issued. -/
+of `after` stood in `before` or was issued since, what has settled stays settled, no other slot holds a scope
+occurrence it did not (`Laws.State.InstanceSlotWithin`), and every scope key issued stays issued. -/
 def Follows (settled : State → OccurrenceId → Prop) (before after : State) : Prop :=
   Laws.State.OccurrenceGrows before after ∧
     (∀ entry ∈ after.scopes, entry ∈ before.scopes ∨ ¬ Laws.State.ScopeIssued before entry.id) ∧
     (∀ id, settled before id → settled after id) ∧
-    (∀ body ∈ after.slots.multiInstances, body ∈ before.slots.multiInstances) ∧ Laws.State.ScopeGrows before after
+    Laws.State.InstanceSlotWithin before after ∧ Laws.State.ScopeGrows before after
 
 theorem Follows.grows {settled : State → OccurrenceId → Prop} {before after : State} (follows : Follows settled before after) :
     Laws.State.ScopeGrows before after :=
   follows.2.2.2.2
 
 theorem Follows.refl {settled : State → OccurrenceId → Prop} (state : State) : Follows settled state state :=
-  ⟨.refl _, fun _ member => .inl member, fun _ => id, fun _ => id, .refl _⟩
+  ⟨.refl _, fun _ member => .inl member, fun _ => id, .refl state, .refl _⟩
 
 theorem Follows.trans {settled : State → OccurrenceId → Prop} {first second third : State} (one : Follows settled first second)
     (two : Follows settled second third) : Follows settled first third :=
   ⟨one.1.trans two.1, fun entry member => (two.2.1 entry member).elim (one.2.1 entry)
     fun fresh => .inr fun issued => fresh (one.grows.issued issued), fun id settled => two.2.2.1 id (one.2.2.1 id settled),
-    fun body member => one.2.2.2.1 body (two.2.2.2.1 body member), one.grows.trans two.grows⟩
+    one.2.2.2.1.trans two.2.2.2.1, one.grows.trans two.grows⟩
 
-/-- A change that keeps the scope occurrences, the issued identities, the Multi-Instance bodies and what has settled is
+/-- A change that keeps the scope occurrences, the issued identities, what the other slots hold and what has settled is
 followed. -/
 theorem Follows.same {settled : State → OccurrenceId → Prop} {before after : State} (kept : ∀ id, settled before id → settled after id)
     (scopes : after.scopes = before.scopes) (issued : Laws.State.OccurrenceGrows before after)
-    (bodies : after.slots.multiInstances = before.slots.multiInstances) (grows : Laws.State.ScopeGrows before after) :
+    (within : Laws.State.InstanceSlotWithin before after) (grows : Laws.State.ScopeGrows before after) :
     Follows settled before after :=
-  ⟨issued, fun _ member => .inl (scopes ▸ member), kept, fun _ member => bodies ▸ member, grows⟩
+  ⟨issued, fun _ member => .inl (scopes ▸ member), kept, within, grows⟩
 
 /-- A context entered below a scope occurrence that stands issues no occurrence key and takes a fresh scope key, so
 every occurrence key issued stays issued. -/
@@ -235,8 +234,7 @@ def Begun (inv : State → Prop) (settled : State → OccurrenceId → Prop) (sc
 theorem held_running {state : State} {runs : List CompensationRun}
     (held : ∀ run ∈ runs, run ∈ state.slots.compensation.runs) :
     ∀ run ∈ runs, ∀ context ∈ run.running.keys,
-      (∃ other ∈ state.slots.compensation.runs, context ∈ other.running.keys) ∨
-        ∀ body ∈ state.slots.multiInstances, Iteration.active context ∉ body.instances :=
+      (∃ other ∈ state.slots.compensation.runs, context ∈ other.running.keys) ∨ ¬ Laws.State.SlotScope state context :=
   fun run member _ running => .inl ⟨run, held run member, running⟩
 
 /-- A run `state` holds resumes only by a reservation pending in `state`, which keeps `inv`. -/
@@ -276,7 +274,7 @@ theorem Ended.queue {inv : State → Prop} {settled : State → OccurrenceId →
     (queued : inv (ended.signal signal) ∧ ∀ id, settled ended id → settled (ended.signal signal) id) :
     Advanced inv settled scope state (ended.signal signal) :=
   have shape := ops.signalled ended signal
-  ⟨queued.1, done.2.1.trans (.same queued.2 shape.1 shape.2.1 (congrArg (·.multiInstances) shape.2.2)
+  ⟨queued.1, done.2.1.trans (.same queued.2 shape.1 shape.2.1 (.ofSlots shape.2.2)
     (ops.signalGrows ended signal)), fun _ =>
     ⟨fun entry member => by
       rw [shape.1, done.2.2.1]
@@ -432,7 +430,7 @@ theorem ended_store {inv : State → Prop} {settled : State → OccurrenceId →
       ⟨run, held run member, rfl, rfl, fun _ => id⟩) indexed
     (fun formed => by unfold Laws.State.RetainedIndexed; rw [retained, retainedIn]; exact formed) counted triggered
     ((ops.tabled state holds).sub held fun _ _ found => retained ▸ found) committed reported
-  ⟨stored.1, .same stored.2 rfl (.refl _) rfl (.refl _), rfl, held, kept⟩
+  ⟨stored.1, .same stored.2 rfl (.refl _) (.ofCompensation rfl) (.refl _), rfl, held, kept⟩
 
 theorem ended_cancel {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program} (ops : RunsOps program inv settled) {state : State}
     (holds : inv state) (scope : ScopeOccurrenceId) (compensation : Compensations)
@@ -451,7 +449,7 @@ theorem ended_cancel {inv : State → Prop} {settled : State → OccurrenceId �
     reported
   have cancelled := ops.cancel _ occurrence stored.1
   have shape := ops.signalled { state with slots := { state.slots with compensation }, reporting } (.cancel occurrence)
-  ⟨cancelled.1, stored.2.1.trans (.same cancelled.2 shape.1 shape.2.1 (congrArg (·.multiInstances) shape.2.2)
+  ⟨cancelled.1, stored.2.1.trans (.same cancelled.2 shape.1 shape.2.1 (.ofSlots shape.2.2)
     (ops.signalGrows _ _)),
     shape.1.trans stored.2.2.1, fun run member => by
       rw [shape.2.2] at member
@@ -527,15 +525,16 @@ theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId �
   have signalGrows := ops.signalGrows { entered.1 with slots := { entered.1.slots with compensation }, reporting }
     (.begin { element := handler, scope := entered.2, continuation := .compensation scope })
   refine ⟨begun.1, ⟨?_, fun entry member => ?_, fun id settled => begun.2 id (stored.2 id (enter.2 id settled)),
-    fun body member => ?_, grows.trans signalGrows⟩, fun entry member => (scopesAfter entry).mpr (.inl member),
+    .ofCompensation (compensation := compensation) ?_, grows.trans signalGrows⟩,
+    fun entry member => (scopesAfter entry).mpr (.inl member),
     ⟨unissued, signalGrows.issued issuedAfter⟩, fun entry member same => ?_, fun run member _ => ?_⟩
   · exact Laws.State.OccurrenceGrows.trans (t := entered.1) (entering ▸ ops.enteredGrows holds stands locals) shape.2.1
   · rcases (scopesAfter _).mp member with old | rfl
     · exact .inl old
     · exact .inr unissued
-  · rw [shape.2.2] at member
-    change body ∈ entered.1.slots.multiInstances at member
-    rwa [slotsEq] at member
+  · rw [shape.2.2]
+    change { entered.1.slots with compensation } = _
+    rw [slotsEq]
   · rcases (scopesAfter _).mp member with old | rfl
     · exact absurd same (fresh entry old)
     · exact link

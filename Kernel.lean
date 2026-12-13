@@ -176,6 +176,7 @@ public import Kernel.Laws.State.Root
 public import Kernel.Laws.State.Rounds
 public import Kernel.Laws.State.Sample
 public import Kernel.Laws.State.Sited
+public import Kernel.Laws.State.SlotScopes
 public import Kernel.Laws.State.Slots
 public import Kernel.Laws.State.Submap
 public import Kernel.Laws.State.Subtree

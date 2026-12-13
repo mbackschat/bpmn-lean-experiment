@@ -896,7 +896,7 @@ theorem beginsKept_stores (program : Program) (T : TreeMap UnitKey Transition co
     (unit : UnitKey) :
     StoresAlongside program (BeginsKept program T log unit) :=
   { (beginsKept_alongside program T log unit).toFrameAlongside with
-    storeRuns := fun _ compensation _ _ resumes _ held _ _ => held.storeRuns compensation resumes }
+    storeRuns := fun _ compensation _ resumes _ held _ _ => held.storeRuns compensation resumes }
 
 /-- The phases a micro-step's body runs keep `BeginsKept` of a snapshot of the transitions, which they journal nothing
 to; cancelling is `FrameAlongside.cancelOccurrence`. -/

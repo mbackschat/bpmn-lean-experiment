@@ -92,11 +92,6 @@ leaves it while its slot is active. -/
 def InstancesUnowned (s : State) (run : MultiInstanceRun) : Prop :=
   ∀ scope, Iteration.active scope ∈ run.instances → ∀ entry ∈ s.scopes, entry.id = scope → entry.occurrence = none
 
-/-- No compensation run holds an active instance's scope occurrence as a running handler's context: a context is a scope
-occurrence entered afresh for its handler (`Compensation.beginHandler`), so releasing one never leaves an instance. -/
-def InstancesUnheld (s : State) (run : MultiInstanceRun) : Prop :=
-  ∀ scope, Iteration.active scope ∈ run.instances → ∀ other ∈ s.slots.compensation.runs, other.running.contains scope = false
-
 /-- An active instance's scope occurrence is no called instance's root: the body enters it directly below its own
 (`MultiInstance.beginInstances`), so its instances count their activations in the body's process instance
 (`Laws.State.instanceOf_child`), which the commit's numbering of one body's instances in item order reads. -/

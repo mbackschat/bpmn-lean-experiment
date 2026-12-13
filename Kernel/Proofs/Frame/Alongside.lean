@@ -179,25 +179,11 @@ theorem Unmoved.allDeferred {s t : State} (moved : Unmoved s t) :
   rw [Laws.State.allQueuedTokens, Laws.State.allQueuedTokens, Laws.Step.deferredOf_append, Laws.Step.deferredOf_append,
     moved.deferred, moved.queuedTokens]
 
-/-- `scope` is the context of a handler or group a compensation run of `s` holds running. -/
-def RunningContext (s : State) (scope : ScopeOccurrenceId) : Prop :=
-  ∃ run ∈ s.slots.compensation.runs, scope ∈ run.running.keys
-
-/-- `scope` is the scope occurrence of an active instance of a Multi-Instance run of `s`. -/
-def ActiveInstance (s : State) (scope : ScopeOccurrenceId) : Prop :=
-  ∃ run ∈ s.slots.multiInstances, Iteration.active scope ∈ run.instances
-
 /-- The scope occurrence `scope` of `s` that an operation other than a Multi-Instance instance's completion leaves:
 it is owned by an occurrence (`State.removeOccurrence` leaves only such, `removeOccurrence_leavesOwned`), or is a
 running compensation context (`Feature.Compensation.release`). -/
 def LeavesOwned (s : State) (scope : ScopeOccurrenceId) : Prop :=
-  (∃ entry ∈ s.scopes, entry.id = scope ∧ ∃ owner, entry.occurrence = some owner) ∨ RunningContext s scope
-
-/-- Each context the runs of `compensation`, stored in place of `s`'s, hold running was a running context of `s` or
-is no active Multi-Instance instance scope occurrence of `s`. -/
-def StoresHeldOrFresh (s : State) (compensation : Compensations) : Prop :=
-  ∀ run ∈ compensation.runs, ∀ context ∈ run.running.keys,
-    RunningContext s context ∨ ¬ ActiveInstance s context
+  (∃ entry ∈ s.scopes, entry.id = scope ∧ ∃ owner, entry.occurrence = some owner) ∨ Laws.State.RunningContext s scope
 
 /-- A scope occurrence `State.removeOccurrence` leaves (one owned by the removed occurrence, of the state it removes
 from) is, while it stands in a state whose scope occurrences are some of those, still owned: leaving keeps each
@@ -362,14 +348,12 @@ structure FrameAlongside (program : Program) (rel : State → Prop) (srel : Stat
   setVariable : ∀ s target name value, WellFormed program s → rel s → rel (s.setVariable target name value)
   removeVariable : ∀ s target name, WellFormed program s → rel s → rel (s.removeVariable target name)
 
-/-- `FrameAlongside` with storing compensation runs whose running contexts were held or are no active Multi-Instance
-instance (`StoresHeldOrFresh`), that resume only by reservations pending (`ResumesPending`) and whose records come
-from the state they replace (`Laws.Compensation.StoredFrom`): what the records of
+/-- `FrameAlongside` with storing compensation runs that resume only by reservations pending (`ResumesPending`) and
+whose records come from the state they replace (`Laws.Compensation.StoredFrom`): what the records of
 `Laws.Compensation.CompensationOps` and `Laws.Compensation.RunsOps` beside `WellFormed` follow from. A property that
 reads the runs themselves proves what the compensation hooks keep of it directly (`Proofs.Step.CompensationKeeps`). -/
 structure StoresAlongside (program : Program) (rel : State → Prop) : Prop extends FrameAlongside program rel where
-  storeRuns : ∀ s (compensation : Compensations), WellFormed program s →
-    StoresHeldOrFresh s compensation → ResumesPending rel s compensation →
+  storeRuns : ∀ s (compensation : Compensations), WellFormed program s → ResumesPending rel s compensation →
     Laws.Compensation.StoredFrom program s (Laws.Compensation.ResumeQueued (fun t => WellFormed program t ∧ rel t) s)
       compensation → rel s → ∀ reporting, Laws.State.ResumesReported s compensation reporting →
       rel { s with slots := { s.slots with compensation }, reporting }

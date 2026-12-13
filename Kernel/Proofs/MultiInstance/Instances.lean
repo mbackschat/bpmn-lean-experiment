@@ -121,7 +121,6 @@ structure Reruns (state queued after : State) (base next : MultiInstanceRun) (in
   keep : ∀ r ∈ state.slots.multiInstances, r.occurrence ≠ base.occurrence → r ∈ after.slots.multiInstances
   scopes : after.scopes = queued.scopes
   occurrences : after.occurrences = queued.occurrences
-  compensation : after.slots.compensation.runs = state.slots.compensation.runs
   oldSlot : ∀ (i : Nat) (scope : ScopeOccurrenceId), next.instances[i]? = some (.active scope) →
     Laws.State.ScopeIssued state scope → base.instances[i]? = some (.active scope)
   baseIn : ∀ (i : Nat) (scope : ScopeOccurrenceId), base.instances[i]? = some (.active scope) →
@@ -141,8 +140,7 @@ theorem reruns_of_shaped {ctx : Ctx} {loop : MultiInstance} {state queued : Stat
   have fields := withInstances_fields base instances count running
   have same := Laws.MultiInstance.setRun_eq queued (Laws.MultiInstance.begunRun base instances count running)
   refine ⟨fields.1, fields.2.1, fields.2.2, fun r member => ?_, setRun_mem _ _, fun r member differs => ?_,
-    by rw [same], by rw [same], by rw [same]; exact congrArg (·.compensation.runs) shaped.slots,
-    fun i scope slot below => ?_, fun i scope slot => ?_, fun o member => ?_, formed.claimed.scopesIssued⟩
+    by rw [same], by rw [same], fun i scope slot below => ?_, fun i scope slot => ?_, fun o member => ?_, formed.claimed.scopesIssued⟩
   · exact (mem_setRun member).imp_left fun old => ⟨shaped.slots ▸ old.1, fields.1 ▸ old.2⟩
   · exact setRun_keeps (shaped.slots ▸ member) (fields.1 ▸ differs)
   · rcases shaped.counted i scope (fields.2.2 ▸ slot) with old | fresh
@@ -178,10 +176,13 @@ theorem NumberedBy.beginInstances {below : Issue → Issue → Prop} {inv : Stat
   have aKeyed : (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).queuedSignals = state.queuedSignals ∧
       (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).queuedTokens = state.queuedTokens := by
     rw [aSame]; exact begun.keyed
+  have aComp : (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).slots.compensation.runs =
+      state.slots.compensation.runs := by
+    rw [aSame]; exact congrArg (·.compensation.runs) begun.slots
   clear aSame
-  revert reruns aSignals aTokens aKeyed
+  revert reruns aSignals aTokens aKeyed aComp
   generalize Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running) = after
-  intro reruns aSignals aTokens aKeyed
+  intro reruns aSignals aTokens aKeyed aComp
   generalize (Laws.MultiInstance.begunRun base instances count running) = next at reruns opens
   have fields : next.occurrence = base.occurrence ∧ next.element = base.element ∧ next.instances = instances :=
     ⟨reruns.occurrence, reruns.element, reruns.instances⟩
@@ -190,7 +191,6 @@ theorem NumberedBy.beginInstances {below : Issue → Issue → Prop} {inv : Stat
   have aKeep := reruns.keep
   have aScopes := reruns.scopes
   have aOccs : after.occurrences = state.occurrences := reruns.occurrences.trans begun.occurrences
-  have aComp := reruns.compensation
   have oldSlot := reruns.oldSlot
   have baseIn := reruns.baseIn
   have occBelow := reruns.occBelow
@@ -821,10 +821,13 @@ theorem NumberedBy.stageInstances {below : Issue → Issue → Prop} {ctx : Ctx}
   have aSignals : Laws.State.allSignals (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)) =
       Laws.State.allSignals state := by
     rw [aSame]; unfold Laws.State.allSignals; dsimp only; rw [frame.2.2.2.2.2, signals, frame.2.2.2.1, keyedSignals]
+  have aComp : (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).slots.compensation.runs =
+      state.slots.compensation.runs := by
+    rw [aSame]; exact congrArg (·.compensation.runs) shaped.slots
   clear aSame
-  revert reruns aFewer aSignals
+  revert reruns aFewer aSignals aComp
   generalize Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running) = after
-  intro reruns aFewer aSignals
+  intro reruns aFewer aSignals aComp
   generalize (Laws.MultiInstance.begunRun base instances count running) = next at reruns opens
   have fields : next.occurrence = base.occurrence ∧ next.element = base.element ∧ next.instances = instances :=
     ⟨reruns.occurrence, reruns.element, reruns.instances⟩
@@ -833,7 +836,6 @@ theorem NumberedBy.stageInstances {below : Issue → Issue → Prop} {ctx : Ctx}
   have aKeep := reruns.keep
   have aScopes := reruns.scopes
   have aOccs := reruns.occurrences
-  have aComp := reruns.compensation
   have oldSlot := reruns.oldSlot
   have baseIn := reruns.baseIn
   have occBelow := reruns.occBelow

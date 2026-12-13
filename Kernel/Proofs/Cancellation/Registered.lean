@@ -191,7 +191,7 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
     Laws.MultiInstance.MultiInstanceOps program (fun s => WellFormed program s ∧ rel s) Laws.State.Settled where
   issued s holds := ops.issued s holds.1
   keyed s holds := ops.keyed s holds.1
-  contexts s holds := ops.contexts s holds.1
+  slotScopesIssued s holds := ops.slotScopesIssued s holds.1
   record le s run index scope output results holds member slot stands fits := by
     have recorded := ops.record le s run index scope output results holds.1 member slot stands fits
     have parentOf := (holds.1.settled.placed run member _ (List.mem_of_getElem? slot)).2
@@ -342,8 +342,8 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
         (side.clearInside le s scope [] holds.1 (List.mem_map.mpr stands) (fun _ _ none => by simp at none) holds.2)⟩
 
 /-- Compensation runs' record beside `WellFormed`: a context `Laws.Compensation.RunsOps` leaves is a running one
-(`LeavesOwned`), the runs it stores hold only contexts held or fresh (`StoresHeldOrFresh`) and resume by pending
-reservations (`ResumesPending`), and an ended run's resume is pending. -/
+(`LeavesOwned`), the runs it stores resume by pending reservations (`ResumesPending`), and an ended run's resume is
+pending. -/
 theorem runsOps_alongside {program : Program} (side : StoresAlongside program rel)
     (occurs : OccursAlongside program rel)
     (ops : Laws.Compensation.RunsOps program (WellFormed program) Laws.State.Settled) :
@@ -353,7 +353,7 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
   triggered s scope activity trigger leave resume holds queued := ops.triggered s scope activity trigger leave resume holds.1 queued
   issued s holds := ops.issued s holds.1
   keyed s holds := ops.keyed s holds.1
-  slotsIssued s holds := ops.slotsIssued s holds.1
+  slotScopesIssued s holds := ops.slotScopesIssued s holds.1
   tabled s holds := ops.tabled s holds.1
   retainedIndexed s holds := ops.retainedIndexed s holds.1
   store s compensation reporting holds kept contexts resumes provenance indexed retainedIn counted triggered tabled committed
@@ -361,8 +361,7 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
     have stored := ops.store s compensation reporting holds.1 kept contexts (fun run member element at_ leave resumed =>
       (resumes run member element at_ leave resumed).imp fun _ => And.imp_left And.left)
       (provenance.weaken fun _ => And.left) indexed retainedIn counted triggered tabled committed reported
-    ⟨⟨stored.1, side.storeRuns s compensation holds.1 (fun run member context running =>
-      (contexts run member context running).imp_right fun none ⟨body, inside, active⟩ => none body inside active)
+    ⟨⟨stored.1, side.storeRuns s compensation holds.1
       (fun run member element at_ leave resumed => .inr ((resumes run member element at_ leave resumed).imp
         fun _ => And.imp_left And.right)) provenance holds.2 reporting reported⟩, stored.2⟩
   enter s element parent locals holds stands anchor :=
@@ -668,7 +667,6 @@ theorem compensationOps_alongside {program : Program} (side : StoresAlongside pr
   store s compensation reporting holds runs provenance indexed retainedIn counted triggered tabled committed reported :=
     ⟨ops.store s compensation reporting holds.1 runs provenance indexed retainedIn counted triggered tabled committed reported,
       side.storeRuns s compensation holds.1
-      (fun run member _ inside => .inl ⟨run, runs run member, inside⟩)
       (fun run member _ at_ leave resumed => .inl (.inr (.inr ⟨run, runs run member, at_, leave, resumed⟩)))
       (provenance.mono fun _ => False.elim) holds.2 reporting reported⟩
   issuePosition s holds := ⟨ops.issuePosition s holds.1, side.issuePosition holds.2 holds.1.issuer⟩
@@ -844,7 +842,7 @@ theorem endsKept_alongside (b : State) (x : Option (OccurrenceId × OccurrenceKe
 theorem endsKept_stores (b : State) (x : Option (OccurrenceId × OccurrenceKey)) (program : Program) :
     StoresAlongside program (Laws.Step.EndsKept b x) :=
   { (endsKept_alongside b x program).toFrameAlongside with
-    storeRuns := fun _ _ _ _ _ _ kept _ _ => kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _) }
+    storeRuns := fun _ _ _ _ _ kept _ _ => kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _) }
 
 /-- The closure's phases keep an input's end facts from its start: journalling the draft as its unit's transition
 permutes them, and beginning and cancelling frame them (`Kernel.Laws.Step.EndsFrames`). Ordering the journal at the

@@ -314,9 +314,9 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
   issued : ∀ state, inv state → ∀ entry ∈ state.scopes, Laws.State.ScopeIssued state entry.id
   /-- Every scope occurrence sits under its own key, so one entered under a new key leaves the others standing. -/
   keyed : ∀ state, inv state → Laws.State.ScopesKeyed state.scopeMap
-  /-- Every running compensation handler's context was issued, so no scope occurrence entered later is one. -/
-  contexts : ∀ state, inv state → ∀ run ∈ state.slots.compensation.runs, ∀ context ∈ run.running.keys,
-    Laws.State.ScopeIssued state context
+  /-- Every scope occurrence a slot holds was issued (`Laws.State.SlotScope`), so no scope occurrence entered later is
+  one. -/
+  slotScopesIssued : ∀ state, inv state → ∀ scope, Laws.State.SlotScope state scope → Laws.State.ScopeIssued state scope
   hold : ∀ state held, inv state → held ∈ state.occurrences → inv (state.hold held)
   /-- A scope occurrence entered below one that stands, for an element anchored there, under a key never issued before,
   which every history then holds. -/
@@ -817,14 +817,13 @@ theorem opening_shaped (ops : MultiInstanceOps program inv settled) {ctx : Ctx} 
     fun entry member outside => (opened.scopes entry (scopes ▸ member)).elim (fun old => absurd old outside)
       fun fresh => fresh.2.2.2, ⟨queuedSignals.trans opened.queuedSignals, queuedTokens.trans opened.queuedTokens⟩⟩
   · obtain ⟨scope, slot, bounds, rest⟩ := opened.entered index inside
-    refine ⟨scope, by simpa only [State.instances_mk_slotsOf] using slot, scopeIds ▸ rest.1, fun entry member named => ?_, fun other held context => ?_, fun active => ?_⟩
+    refine ⟨scope, by simpa only [State.instances_mk_slotsOf] using slot, scopeIds ▸ rest.1, fun entry member named => ?_, fun held => ?_, fun active => ?_⟩
     · rcases opened.scopes entry (scopes ▸ member) with old | new
       · have := ops.issued state entering.1 entry old
         rw [named] at this
         exact absurd this bounds.1
       · exact ⟨new.2.1, new.2.2.1⟩
-    · rw [slots, opened.slots] at held
-      exact absurd (ops.contexts state entering.1 other held scope context) bounds.1
+    · exact absurd (ops.slotScopesIssued state entering.1 scope (.ofSlots (slots.trans opened.slots) held)) bounds.1
     · exact absurd (placedStart scope active) bounds.1
   · rcases opened.scopes entry (scopes ▸ member) with old | ⟨fresh, _⟩
     · exact .inl old

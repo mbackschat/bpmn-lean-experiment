@@ -241,6 +241,7 @@ theorem parked_begun_settled (kind : OpenKind) :
   runsPlaced := by simp
   grouped := by simp [reservedState, sample]
   raised := by simp [reservedState, sample]
+  apart := by simp [multiInstances_eq]
 
 /-- A body's run, in `body`, whose one instance is active in `subScope`. -/
 def instanceRun (body : ScopeOccurrenceId) : MultiInstanceRun :=
@@ -276,6 +277,13 @@ def handlerRun (scope : ScopeOccurrenceId) : CompensationRun :=
 theorem misplaced_handler_rejected (kind : OpenKind) : ¬ RunPlaced (sample kind) (handlerRun subScope) := fun placed => by
   have := (placed.2 subScope (by simp [handlerRun, Std.ExtTreeMap.mem_keys])).2 childScope (by simp [sample]) rfl
   simp [childScope, subScope, handlerRun] at this
+
+/-- A compensation run whose handler runs in a standing instance's scope occurrence breaks `ContextsApart`. -/
+theorem held_instance_rejected (kind : OpenKind) :
+    ¬ ContextsApart { sample kind with slots := { (sample kind).slots with
+      compensation := { runMap := (∅ : RunMap).put (handlerRun processRoot) } } } (instanceRun processRoot) :=
+  fun apart => apart (handlerRun processRoot) (by simp) subScope (by simp [handlerRun, Std.ExtTreeMap.mem_keys])
+    (List.mem_map.mpr ⟨childScope, by simp [sample], rfl⟩) (by simp [instanceRun])
 
 /-- A compensation that ends by completing the unbegun reservation `timerKey` breaks `Resumable`. -/
 theorem unsettled_resume_rejected (kind : OpenKind) :

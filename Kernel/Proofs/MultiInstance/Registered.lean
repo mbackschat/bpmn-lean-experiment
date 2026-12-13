@@ -31,7 +31,7 @@ variable {le : Issue → Issue → Bool}
 open Kernel
 open Kernel.Step (RunLog orderJournal roleOf)
 open Kernel.Laws.State (WellFormed Within scopeIds)
-open Kernel.Laws.MultiInstance (LoopOf Owned BodyOwns InstancesUnowned InstancesUnheld RunsKeyed NumberedInOrder
+open Kernel.Laws.MultiInstance (LoopOf Owned BodyOwns InstancesUnowned RunsKeyed NumberedInOrder
   InstancesPlaced BeginsQueued IdsUnique SequentialSlots OutputsFit)
 open Kernel.Laws.Step (OccurPending)
 open Kernel.Proofs.Cancellation (featureOps_frame compensationKeeps_frame multiInstanceOps_alongside)
@@ -101,8 +101,7 @@ theorem enterBody_placed {program : Program} {occurrence : Occurrence} {state : 
     fun _ scope slot =>
     absurd (List.mem_of_getElem? slot) (none _ rfl scope), fun _ _ scope one _ =>
     absurd (List.mem_of_getElem? one) (none _ rfl scope)⟩, fun entry inside same => ?_,
-    fun scope active => absurd active (none _ rfl scope), fun scope active => absurd active (none _ rfl scope),
-    fun scope active => absurd active (none _ rfl scope)⟩
+    fun scope active => absurd active (none _ rfl scope), fun scope active => absurd active (none _ rfl scope)⟩
   rcases Laws.State.mem_scopeList_insert_cases inside with old | rfl
   · exact absurd same (Laws.State.scopes_fresh formed entry old)
   · rfl
@@ -117,7 +116,7 @@ theorem enterBody_framed {ctx : Ctx} {header : Header} {envelope : Envelope} {lo
   rcases Laws.MultiInstance.enterBody_spec ran with ⟨rfl, _⟩ | ⟨rfl, _⟩
   · have same := Laws.Hooks.hold_eq state occurrence
     rw [Laws.State.putHeld_eq] at same
-    exact framed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]) (by rw [same]))
+    exact framed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]))
   · exact (enterBody_placed formed framed member body header.id named.symm #[] false 0).1
 
 /-- `Hooks.behaveBody` keeps the invariant: it completes an empty body, or sets the slot record of the body its entry
@@ -138,7 +137,7 @@ theorem behaveBody_framed {ctx : Ctx} {header : Header} {envelope : Envelope} {l
   have ops := Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program
   rcases Laws.MultiInstance.behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
   · have same := Laws.State.signal_eq state (.complete occurrence.id .outgoing writes .outward)
-    exact framed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]) (by rw [same]))
+    exact framed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]))
   obtain ⟨count, items, _, rfl⟩ := rest
   have entered := behaveBody_entering ops entry formed present begun frame.scopes
     (congrArg (·.multiInstances) frame.slots) locals strings count items
@@ -150,8 +149,8 @@ theorem behaveBody_framed {ctx : Ctx} {header : Header} {envelope : Envelope} {l
   · cases none_
   cases some_
   exact generate_framed entered.coherent entered.entering bound
-    ((placed.grow frame.scopes frame.occurrences (congrArg (·.compensation.runs) frame.slots)).grow same.scopes
-      (fun _ inside => same.occurrences ▸ inside) (congrArg (·.compensation.runs) same.slots))
+    ((placed.grow frame.scopes frame.occurrences).grow same.scopes
+      fun _ inside => same.occurrences ▸ inside)
     (fun _ => ⟨[], [], List.replicate count .waiting, by simp, by simp, by simp, by simp, entered.waiting⟩)
     (fun _ inside => by simp only [Laws.State.instances_mk_slotsOf] at inside; cases entered.waiting _ inside) looped
 
@@ -164,7 +163,7 @@ theorem completeBody_framed {ctx : Ctx} {header : Header} {envelope : Envelope} 
   obtain ⟨writes, same, _⟩ := Laws.MultiInstance.finish_spec ctx loop run state
   have frame := Laws.State.signal_eq state (.complete run.occurrence .outgoing writes .outward)
   rw [same]
-  exact framed.carry (.equal (by rw [frame]) (by rw [frame]) (by rw [frame]) (by rw [frame]))
+  exact framed.carry (.equal (by rw [frame]) (by rw [frame]) (by rw [frame]))
 
 /-- `Hooks.instanceCompleted` keeps the invariant for an instance in a scope occurrence that stands: it records the
 instance's slot, leaving its scope occurrence (`leftWith_framed`), writes the body's counters or not, then completes the
@@ -188,14 +187,14 @@ theorem instanceCompleted_framed {ctx : Ctx} {body : OccurrenceId} {occurrence :
     · exact leftFramed
     · have same := Laws.State.signal_eq (Laws.MultiInstance.leftWith ctx.positionLe state occurrence.scope
         (Laws.MultiInstance.recorded run index output results)) (.write target counts rule)
-      exact leftFramed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]) (by rw [same]))
+      exact leftFramed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]))
   have recordedFramed := countedFramed.framed _ present
   rcases ended with rfl | ⟨items, rfl⟩
   · obtain ⟨written, same, _⟩ := Laws.MultiInstance.finish_spec ctx loop
       (Laws.MultiInstance.recorded run index output results) counted
     rw [same]
     exact countedFramed.carry (.equal (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])
-      (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq]))
+      (by rw [Laws.State.signal_eq]))
   · have shaped := recordedFramed.shaped loop done.looped
     exact generate_framed (done.recorded_coherent coherent results) entering countedFramed recordedFramed.placed
       shaped.1 shaped.2.2 done.looped
@@ -235,12 +234,12 @@ theorem framed_contract : Laws.Step.HookContract Registry.hooks Framed :=
 
 /-- `Step`'s phases keep `Framed`. -/
 theorem framed_phases : Laws.Step.Phases Framed :=
-  phases_alongside Proofs.Step.phases runsFramed_stepAlongside fun _ _ _ kept => kept.carry (.equal rfl rfl rfl rfl)
+  phases_alongside Proofs.Step.phases runsFramed_stepAlongside fun _ _ _ kept => kept.carry (.equal rfl rfl rfl)
 
 /-- Clearing an input's journal, intents, draft and writes keeps `Framed`. -/
 theorem framed_reset {program : Program} {s : State} (holds : Framed program s) (committed : Laws.State.Committed s) :
     Framed program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextOrder } :=
-  ⟨Laws.State.reset_wellFormed holds.1 committed, holds.2.carry (.equal rfl rfl rfl rfl)⟩
+  ⟨Laws.State.reset_wellFormed holds.1 committed, holds.2.carry (.equal rfl rfl rfl)⟩
 
 /-- A start's fresh instance runs no body. -/
 theorem framed_initial (program : Program) (instanceId : String) (variables : List (String × Value))
@@ -420,8 +419,8 @@ theorem numbering_frameAlongside {below : Issue → Issue → Prop} (program : P
   removeVariable s target name formed kept :=
     ⟨(runsFramed_frameAlongside program).removeVariable s target name formed kept.1,
       fun apart => (kept.2 apart).removeVariable target name⟩
-  storeRuns s compensation formed fresh resumes provenance kept reporting reported :=
-    ⟨(runsFramed_frameAlongside program).storeRuns s compensation formed fresh
+  storeRuns s compensation formed resumes provenance kept reporting reported :=
+    ⟨(runsFramed_frameAlongside program).storeRuns s compensation formed
       (fun run member element at_ leave resumed => (resumes run member element at_ leave resumed).imp_right
         fun ⟨held, kept, queued⟩ => ⟨held, kept.1, queued⟩) (provenance.weaken fun _ held => ⟨held.1, held.2.1⟩)
       kept.1 reporting reported,
@@ -526,8 +525,7 @@ theorem numbering_unmoved {below : Issue → Issue → Prop} {program : Program}
     (scopes : t.scopes = s.scopes) (occurrences : t.occurrences = s.occurrences) (slots : t.slots = s.slots)
     (signals : t.batchSignals = s.batchSignals) (tokens : t.batchTokens = s.batchTokens) (queuedSignals : t.queuedSignals = s.queuedSignals)
     (queuedTokens : t.queuedTokens = s.queuedTokens) : Numbering below program t :=
-  ⟨kept.1.carry (.equal scopes occurrences (congrArg (·.multiInstances) slots)
-    (congrArg (·.compensation.runs) slots)), fun apart => (kept.2 apart).unmoved scopes occurrences
+  ⟨kept.1.carry (.equal scopes occurrences (congrArg (·.multiInstances) slots)), fun apart => (kept.2 apart).unmoved scopes occurrences
     (congrArg (·.multiInstances) slots) (congrArg _ signals) (congrArg _ tokens) queuedSignals queuedTokens
     fun _ pending => .inl (pending_kept (.of_eq signals tokens queuedSignals queuedTokens)
       (congrArg (·.compensation.runs) slots) pending)⟩
@@ -698,7 +696,7 @@ theorem composed_contract {below : Issue → Issue → Prop}
 /-- Clearing an input's journal, intents, draft and writes keeps `Composed`. -/
 theorem composed_reset {below : Issue → Issue → Prop} {program : Program} {s : State} (holds : Composed below program s) (committed : Laws.State.Committed s) :
     Composed below program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextOrder } :=
-  ⟨Laws.State.reset_wellFormed holds.1 committed, ⟨holds.2.1.1.carry (.equal rfl rfl rfl rfl), fun apart =>
+  ⟨Laws.State.reset_wellFormed holds.1 committed, ⟨holds.2.1.1.carry (.equal rfl rfl rfl), fun apart =>
     (holds.2.1.2 apart).unmoved rfl rfl rfl rfl rfl rfl rfl fun _ pending => .inl pending⟩,
     holds.2.2.same (fun _ issued => issued) rfl rfl rfl⟩
 
@@ -1167,7 +1165,7 @@ theorem since_phases {programBefore : Program} {b : State} (formedBefore : WellF
     (committed : Laws.State.Committed b) (bodyScopes : ∀ earlier ∈ b.slots.multiInstances, earlier.scope ∈ scopeIds b) :
     Laws.Step.Phases (SinceFramed b) :=
   phases_alongside Proofs.Step.phases (sinceFramed_stepAlongside formedBefore committed bodyScopes) fun _ _ _ kept =>
-    ⟨⟨kept.1.1.move (.same rfl rfl rfl (.refl _) rfl), kept.1.2.same rfl⟩, kept.2.carry (.equal rfl rfl rfl rfl)⟩
+    ⟨⟨kept.1.1.move (.same rfl rfl rfl (.refl _) rfl), kept.1.2.same rfl⟩, kept.2.carry (.equal rfl rfl rfl)⟩
 
 /-- A committed input on a running instance keeps `Since` of its before-state under the registered hooks, from the
 input's start, which `Since` holds of though the before-state's draft may not be empty. -/

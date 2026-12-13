@@ -147,7 +147,7 @@ theorem countersFrom_frame : FrameAlongside program (Laws.State.CountersFrom sta
       same.activations
 
 theorem countersFrom_stores : StoresAlongside program (Laws.State.CountersFrom start) :=
-  { countersFrom_frame start program with storeRuns := fun _ _ _ _ _ _ held _ _ => held.same rfl rfl rfl }
+  { countersFrom_frame start program with storeRuns := fun _ _ _ _ _ held _ _ => held.same rfl rfl rfl }
 
 theorem countersFrom_alongside : Alongside program (Laws.State.CountersFrom start) :=
   { countersFrom_frame start program with
@@ -252,7 +252,7 @@ theorem issuerOf_frame : FrameAlongside program (IssuerOf b) where
     held.kept ⟨same.transitions, same.issuing⟩
 
 theorem issuerOf_stores : StoresAlongside program (IssuerOf b) :=
-  { issuerOf_frame b program with storeRuns := fun _ _ _ _ _ _ held _ _ => held }
+  { issuerOf_frame b program with storeRuns := fun _ _ _ _ _ held _ _ => held }
 
 theorem issuerOf_alongside : Alongside program (IssuerOf b) :=
   { issuerOf_frame b program with
@@ -332,7 +332,7 @@ theorem queuedFrom_frame : FrameAlongside program (QueuedFrom b) where
   removeVariable s target name _ held := held.kept (Laws.State.removeVariable_same s target name).queues (Laws.State.removeVariable_same s target name).outboxes
 
 theorem queuedFrom_stores : StoresAlongside program (QueuedFrom b) :=
-  { queuedFrom_frame b program with storeRuns := fun _ _ _ _ _ _ held _ _ => held }
+  { queuedFrom_frame b program with storeRuns := fun _ _ _ _ _ held _ _ => held }
 
 theorem queuedFrom_alongside : Alongside program (QueuedFrom b) :=
   { queuedFrom_frame b program with
@@ -490,7 +490,7 @@ theorem idleReported_frame : FrameAlongside program (IdleReported b) where
     held.kept same.scopes same.issuing (.same same.busyCount same.idled)
 
 theorem idleReported_stores : StoresAlongside program (IdleReported b) :=
-  { idleReported_frame b program with storeRuns := fun _ _ _ _ _ _ held _ _ => held.kept rfl rfl (.same rfl rfl) }
+  { idleReported_frame b program with storeRuns := fun _ _ _ _ _ held _ _ => held.kept rfl rfl (.same rfl rfl) }
 
 theorem idleReported_alongside : Alongside program (IdleReported b) :=
   { idleReported_frame b program with
@@ -748,7 +748,7 @@ theorem reported_frame : FrameAlongside program (Reported b) where
 
 theorem reported_stores : StoresAlongside program (Reported b) :=
   { reported_frame b program with
-    storeRuns := fun _ _ _ _ _ _ held _ reported => held.kept rfl (.same rfl rfl) reported.reachStep }
+    storeRuns := fun _ _ _ _ _ held _ reported => held.kept rfl (.same rfl rfl) reported.reachStep }
 
 theorem reported_alongside : Alongside program (Reported b) :=
   { reported_frame b program with

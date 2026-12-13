@@ -620,6 +620,8 @@ theorem SlotsSettled.bare {s t : State} (settled : SlotsSettled s) (slots : t.sl
     settled.grouped scope activity trigger leave context (compensations scope activity trigger leave _ member)
   raised raised origin host member named :=
     (settled.raised raised origin host (raises raised origin member) named).bare issued occurrences queued
+  apart body member := (settled.apart body (slots ▸ member)).shrink (fun _ member => slots ▸ member)
+    (fun _ _ _ _ stands => by rw [scopeIds, scopes] at stands; exact stands) fun _ => id
 
 /-- Queuing a bare begin in a scope occurrence that stands keeps the claims single. That the begin is no completion,
 `Kernel.Proofs.Step` tells. -/

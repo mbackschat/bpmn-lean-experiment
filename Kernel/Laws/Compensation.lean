@@ -856,9 +856,9 @@ handler's uncaught failure ends the instance failed, under the operations record
 
 The fuel induction over `Compensation.beginHandler`, `advance` and `release`, from the statements and the operations
 record of `Kernel.Laws.Compensation.Runs`. A run's handlers begin in contexts entered afresh, so the contexts it holds
-running are each a running context of the state it is stored in or no active Multi-Instance instance's scope occurrence,
-which were all issued before (`RunsOps.slotsIssued`); a nested group's run never drops a run whose scope occurrence
-stood, so the advancing run holds its earlier contexts still when it is stored. -/
+running are each a running context of the state it is stored in or held by no slot (`Laws.State.SlotScope`), whose
+scope occurrences were all issued before (`RunsOps.slotScopesIssued`); a nested group's run never drops a run whose
+scope occurrence stood, so the advancing run holds its earlier contexts still when it is stored. -/
 
 /-- What `Compensation.advance` keeps at `fuel` (`Advanced`). -/
 def AdvanceKeeps (inv : State → Prop) (settled : State → OccurrenceId → Prop) (ctx : Ctx) (fuel : Nat) : Prop :=
@@ -968,7 +968,7 @@ theorem unhold_keeps {inv : State → Prop} {settled : State → OccurrenceId �
     (fun counted => Laws.State.unholdContext_triggers counted owner.key context)
     ((ops.tabled state holds).unhold owner.key context) (fun committed => committed.unhold owner.key context) (.same state (Laws.State.resumes_unholdContext ..))
   simp only [Feature.Compensation.unhold, Laws.State.unholdRun_eq]
-  exact ⟨stored.1, .same stored.2 rfl (.refl _) rfl (.refl _)⟩
+  exact ⟨stored.1, .same stored.2 rfl (.refl _) (.ofCompensation rfl) (.refl _)⟩
 
 /-- Leaving the handler context `context`, which the run `owner` the closure finds first holds, and taking it off what
 `owner` runs keeps `inv`, keeps the run's scope occurrence standing, and follows (`Compensation.leaveContext`): what
@@ -1003,7 +1003,7 @@ theorem readies_keep {inv : State → Prop} {settled : State → OccurrenceId �
     rw [← same] at queued
     obtain ⟨kept, follows, scopes, slots⟩ := readies_keep ops signal shaped rest queued.1
     simp only [List.foldl_cons]
-    exact ⟨kept, (Follows.same queued.2 shape.1 shape.2.1 (congrArg (·.multiInstances) shape.2.2)
+    exact ⟨kept, (Follows.same queued.2 shape.1 shape.2.1 (.ofSlots shape.2.2)
       (ops.signalGrows _ _)).trans follows, scopes.trans shape.1, slots.trans shape.2.2⟩
 
 /-- Queuing readiness signals after a state an advance reached keeps what the advance kept. -/
@@ -1033,7 +1033,7 @@ theorem holdEnd_keeps {inv : State → Prop} {settled : State → OccurrenceId �
   have queued := ops.ready _ owner.scope owner.trigger owner.joins.size kept
   have shape := ops.signalled (state.leaveScope ctx.positionLe context)
     (.compensationReady owner.scope owner.trigger owner.joins.size)
-  exact ⟨queued.1, follows.trans (.same queued.2 shape.1 shape.2.1 (congrArg (·.multiInstances) shape.2.2)
+  exact ⟨queued.1, follows.trans (.same queued.2 shape.1 shape.2.1 (.ofSlots shape.2.2)
     (ops.signalGrows _ _))⟩
 
 /-- A group's nested run that ends and whose end ends the run holding its context queues that run's end, which keeps
@@ -1189,8 +1189,8 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
                   (fun counted => Laws.State.putRun_triggers counted _) ?tabled (·.put _) (.putRun _ _)).1, keptFollows.trans
                 (.same (ops.store started.1 _ _ keptHolds ?fit ?contexts ?resumes ?stored
                   (fun indexed => Laws.State.putRun_indexed indexed _) (fun formed => Laws.State.putRun_retainedIndexed formed _) (fun counted => Laws.State.putRun_resumes counted _)
-                  (fun counted => Laws.State.putRun_triggers counted _) ?tabled (·.put _) (.putRun _ _)).2 rfl (.refl _) rfl
-                  (.refl _)), fun _ =>
+                  (fun counted => Laws.State.putRun_triggers counted _) ?tabled (·.put _) (.putRun _ _)).2 rfl (.refl _)
+                  (.ofCompensation rfl) (.refl _)), fun _ =>
                 ⟨fun entry member =>
                 keptScopes entry member, fun other member stood differs =>
                   Laws.State.mem_putRun_old (keptRuns other member stood) (Laws.State.key_ne_of_scope (own ▸ differs))⟩⟩
@@ -1233,9 +1233,11 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
                   obtain ⟨held, found⟩ := keyHeld context running
                   rcases keptPlaced context held found with old | ⟨placed, -⟩
                   · exact .inl ⟨run, stood, keyOf old⟩
-                  · refine .inr fun body inside active => ?_
-                    have below := ops.slotsIssued state holds body (keptFollows.2.2.2.1 body inside) context active
-                    exact placed.1.1 below
+                  · refine (Classical.em (∃ other ∈ started.1.slots.compensation.runs, context ∈ other.running.keys)).elim
+                      .inl fun unheld => .inr fun held => ?_
+                    rcases held.within keptFollows.2.2.2.1 with running | before
+                    · exact unheld running
+                    · exact placed.1.1 (ops.slotScopesIssued state holds context before)
               case resumes =>
                 exact putRun_pending keptHolds (fun _ old => old)
                   fun _ _ _ resumed => held_pending holds member resumed
@@ -1384,7 +1386,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
             · rw [new] at running
               simp at running
           obtain ⟨keepsScopes, keepsRuns⟩ := keeps (unheld _)
-          refine ⟨nestedHolds, entering.trans ((Follows.same (stored _ children childrenTabled).2 rfl (.refl _) rfl (.refl _)).trans nestedFollows),
+          refine ⟨nestedHolds, entering.trans ((Follows.same (stored _ children childrenTabled).2 rfl (.refl _) (.ofCompensation rfl) (.refl _)).trans nestedFollows),
             fun entry member => keepsScopes entry
               ((scopes entry).mpr (.inl member)),
             ⟨unissued, nestedFollows.grows.issued issuedAfter⟩,

@@ -929,7 +929,22 @@ theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (c
           rfl
     runsPlaced := ?runsPlaced
     grouped := fun _ _ _ _ _ queued => by rw [quiet.1] at queued; cases queued
-    raised := fun _ _ _ queued => by rw [quiet.1] at queued; cases queued }
+    raised := fun _ _ _ queued => by rw [quiet.1] at queued; cases queued
+    apart := ?apart }
+  case apart =>
+    intro body member run runIn context running stands active
+    obtain ⟨oldBody, bodyIn, rfl⟩ := compact_bodies ran member
+    obtain ⟨oldRun, oldRunIn, rfl⟩ := compact_runs_of ran moved runIn
+    obtain ⟨c, cIn, rfl⟩ := renamedRun_running_keys running
+    obtain ⟨x, xActive, same⟩ := renamed_active active
+    obtain ⟨entry, entryIn, named⟩ := List.mem_map.mp stands
+    obtain ⟨old, oldIn, renamed⟩ := compact_scope_of ran entryIn
+    have oldStands : old.id ∈ standingKeys s := List.mem_map_of_mem oldIn
+    have cIsOld : c = old.id := renameScope_apart counted rooted ((settled.runsPlaced oldRun oldRunIn).2 c cIn).1
+      oldStands (named.symm.trans renamed.id)
+    have xIsC : x = c := renameScope_apart counted rooted (settled.placed oldBody bodyIn x xActive).1
+      (cIsOld ▸ oldStands) same.symm
+    exact settled.apart oldBody bodyIn oldRun oldRunIn c cIn (cIsOld ▸ oldStands) (xIsC ▸ xActive)
   case runsPlaced =>
     intro run member
     obtain ⟨old, inside, rfl⟩ := compact_runs_of ran moved member
