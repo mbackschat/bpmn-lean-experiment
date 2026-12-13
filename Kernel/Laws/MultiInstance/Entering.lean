@@ -90,7 +90,7 @@ completion sets (`MultiInstance.instanceCompleted`). -/
 def recorded (run : MultiInstanceRun) (index : Nat) (output : Option Value) (results : List String) :
     MultiInstanceRun :=
   { run with iterations := (run.fill index output).iterations, completed := (run.fill index output).completed,
-             active := (run.fill index output).active, results }
+             active := (run.fill index output).active, results, awaiting := (run.fill index output).awaiting }
 
 /-- `recorded` is `fill`'s run with the result names `results`, which `fill` keeps apart from the fields it sets: stated
 over the run's own fields so that its scope, element and occurrence are the run's by definition, `fill` having its body

@@ -189,7 +189,7 @@ export function suspensionOf(record: { readonly suspension?: StoredSuspension })
 }
 
 /** Which side of its element a job stands on (Lean's `JobPhase`). */
-export enum JobPhaseTag { Before = "before", After = "after", Finish = "finish", Staged = "staged" }
+export enum JobPhaseTag { Before = "before", After = "after", Finish = "finish", Staged = "staged", Counted = "counted" }
 
 /**
  * Lean's `JobPhase`: `Before` stands in place of an arrival by `incoming`, which its job input makes afresh; `After` stands
@@ -198,27 +198,41 @@ export enum JobPhaseTag { Before = "before", After = "after", Finish = "finish",
  * and its job input ends the path there, as CIB's `asyncAfter` defers `ACTIVITY_END`
  * (`PvmAtomicOperationActivityEnd.java:41-43`); `Staged` is a Multi-Instance instance's `asyncBefore` job (R-01), on the
  * instance's own reservation on its element's counter, staged at the instance's generation in item order
- * (`openInstanceJob`), whose run begins that reservation and resumes by no flow. Identifying data only: none carries a
- * request or a continuation.
+ * (`openInstanceJob`), whose run begins that reservation and resumes by no flow; `Counted` is a Multi-Instance
+ * instance's `asyncAfter` job (R-04), on an anchor reservation on its element's job counter in the instance's scope
+ * occurrence, continuing into the body, opened once the instance completed (`openInstanceAfterJob`), whose run completes
+ * the anchor by no flow, whose continuation counts the instance (`instanceCompleted` in `feature/multi-instance.ts`).
+ * Identifying data only: none carries a request or a continuation.
  */
 export type JobPhase =
   | { readonly tag: JobPhaseTag.Before; readonly incoming: FlowId }
   | { readonly tag: JobPhaseTag.After; readonly flow: FlowId }
   | { readonly tag: JobPhaseTag.Finish }
-  | { readonly tag: JobPhaseTag.Staged };
+  | { readonly tag: JobPhaseTag.Staged }
+  | { readonly tag: JobPhaseTag.Counted };
+
+/**
+ * What a job resumes: the flow its token is committed to and whether it counts a Multi-Instance instance. One exhaustive
+ * site answers both `jobPhaseContinuesOn` and `jobPhaseCountsInstance`, as the type's match sites are budgeted (guard 18)
+ * and an owner compares no member (guard 2), where Lean's `JobPhase.countsInstance` compares.
+ */
+function jobPhaseResumes(phase: JobPhase): { readonly flow: FlowId | null; readonly countsInstance: boolean } {
+  switch (phase.tag) {
+    case JobPhaseTag.Before: return { flow: null, countsInstance: false };
+    case JobPhaseTag.After: return { flow: phase.flow, countsInstance: false };
+    case JobPhaseTag.Finish: return { flow: null, countsInstance: false };
+    case JobPhaseTag.Staged: return { flow: null, countsInstance: false };
+    case JobPhaseTag.Counted: return { flow: null, countsInstance: true };
+  }
+  return assertNever(phase);
+}
 
 /**
  * Lean's `JobPhase.continuesOn`: the flow a job's token is committed to: an `After` job's `flow`, which its element's
  * completion chose; `null` for a `Before` job, whose element has not begun, or a `Finish` job, which leaves by none.
  */
 export function jobPhaseContinuesOn(phase: JobPhase): FlowId | null {
-  switch (phase.tag) {
-    case JobPhaseTag.Before: return null;
-    case JobPhaseTag.After: return phase.flow;
-    case JobPhaseTag.Finish: return null;
-    case JobPhaseTag.Staged: return null;
-  }
-  return assertNever(phase);
+  return jobPhaseResumes(phase).flow;
 }
 
 /** Lean's `JobPhase.side`: the side a job stands on, by the name publication gives it (`jobFields` in `run.ts`). */
@@ -228,8 +242,17 @@ export function jobPhaseSide(phase: JobPhase): string {
     case JobPhaseTag.After: return "after";
     case JobPhaseTag.Finish: return "finish";
     case JobPhaseTag.Staged: return "instance";
+    case JobPhaseTag.Counted: return "instanceAfter";
   }
   return assertNever(phase);
+}
+
+/**
+ * Lean's `JobPhase.countsInstance`: whether the job is a Multi-Instance instance's `asyncAfter` job (R-04), which stands
+ * for the instance, not the body, though its anchor numbers on the job counter (`retryCycleOf` in `hooks.ts`).
+ */
+export function jobPhaseCountsInstance(phase: JobPhase): boolean {
+  return jobPhaseResumes(phase).countsInstance;
 }
 
 /**
@@ -242,6 +265,7 @@ export function jobPhaseMapFlows(f: (flow: FlowId) => FlowId, phase: JobPhase): 
     case JobPhaseTag.After: return { tag: JobPhaseTag.After, flow: f(phase.flow) };
     case JobPhaseTag.Finish: return phase;
     case JobPhaseTag.Staged: return phase;
+    case JobPhaseTag.Counted: return phase;
   }
   return assertNever(phase);
 }

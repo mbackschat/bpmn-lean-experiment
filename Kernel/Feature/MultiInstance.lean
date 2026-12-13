@@ -400,38 +400,59 @@ def nextItems (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (next 
         | .null _ => removed
         | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => read
 
-/-- `Hooks.instanceCompleted`: fill the instance's slot, evaluate the completion condition in the instance's scope
-occurrence, leave it, then finish, close early or continue, updating the body's counter locals first. -/
-def instanceCompleted (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence) (writes : List (String × Value))
-    (state : State) : Outcome := do
-  let some run := runOf? state body | .error (.semanticFailure .invariant "instance-without-multi-instance")
-  let some loop := loopOf? ctx run | .error (.semanticFailure .invariant "instance-without-loop")
-  let some index := run.activeIndex occurrence.scope
-    | .error (.semanticFailure .invariant "instance-without-slot")
+/-- Count the instance at `index`, which ran in the scope occurrence `scope` and completed with `writes`: fill its slot,
+evaluate the completion condition in its scope occurrence, leave it, then finish, close early or continue, updating
+the body's counter locals first. -/
+def countInstance (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId)
+    (writes : List (String × Value)) (state : State) : Outcome := do
   let output ← submitted loop run writes
   let results := resultNames ctx loop run writes
   let shadows := results.any fun name => multiInstanceCounterNames.contains name || some name == itemName ctx loop
   let intact := holdsCounts ctx (state.ownVariables run.scope) (bodyCounts loop run.iterations.size run.completed) &&
-    holdsCounts ctx (state.ownVariables occurrence.scope) (instanceCounts index)
+    holdsCounts ctx (state.ownVariables scope) (instanceCounts index)
   -- dynamic-only(extension CIB-LIM-0020): an effect result's names, and a write that reached a counter local, are the run's data. CIB's next
   -- read of a counter is typed (`MultiInstanceActivityBehavior:200-204`); the kernel decides no other value there.
   if shadows || !intact then .error (.unsupported "multiInstance.resultShadowsInstance")
   let run := run.fill index output
   let exhausted := run.completed == run.iterations.size
   let stop ← if exhausted && !evaluatesFinalCondition ctx loop then .ok false
-    else stops ctx loop run index occurrence.scope results state
+    else stops ctx loop run index scope results state
   let run := { run with results := if loop.mode == .sequential then (run.results ++ results).eraseDups else [] }
   -- CIB updates the body's counters before it decides whether to leave (`ParallelMultiInstanceActivityBehavior
   -- :84-87`, `SequentialMultiInstanceActivityBehavior:48-51`), and the body's compensation snapshot copies them as they
   -- then stand (`MultiInstanceActivityBehavior.java:172-175`), so every path writes them (#106); without counter
   -- locals there is no write.
-  let left := setRun (state.leaveScope ctx.positionLe occurrence.scope) run
+  let left := setRun (state.leaveScope ctx.positionLe scope) run
   let counted := match counterLocals ctx (bodyCounts loop run.iterations.size run.completed) with
     | [] => left
     | counts => left.signal (.write run.scope counts .own)
   if stop || exhausted then .ok (finish ctx loop run counted)
   else
-    let items ← nextItems ctx loop run (index + 1) occurrence.scope results state
+    let items ← nextItems ctx loop run (index + 1) scope results state
     .ok (generate ctx loop items run counted)
+
+/-- Stand the `asyncAfter` job of the instance at `index` (R-04), which completed as `activation` in the scope
+occurrence `scope` with `writes`: its slot keeps both (`MultiInstanceRun.awaiting`) and the job's anchor opens in
+`scope`, continuing into the body (`State.openInstanceAfterJob`). CIB counts the instance only when the job runs
+(`PvmAtomicOperationActivityEnd` after `asyncAfter`), so nothing of the body changes before it. -/
+def stand (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId) (kept : List (String × Value))
+    (state : State) : State :=
+  ((setRun state { run with awaiting := run.awaiting.insert index kept }).openInstanceAfterJob state.logicalTimeMs
+    run.element scope run.occurrence).1
+
+/-- `Hooks.instanceCompleted`: an instance of a loop marked `asyncAfter` stands its job (`stand`, R-04); the job's
+anchor, completing in the instance's scope occurrence when the job runs, counts the instance with the writes its slot
+kept; any other instance is counted at once (`countInstance`). -/
+def instanceCompleted (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence) (writes : List (String × Value))
+    (state : State) : Outcome := do
+  let some run := runOf? state body | .error (.semanticFailure .invariant "instance-without-multi-instance")
+  let some loop := loopOf? ctx run | .error (.semanticFailure .invariant "instance-without-loop")
+  let some index := run.activeIndex occurrence.scope
+    | .error (.semanticFailure .invariant "instance-without-slot")
+  if occurrence.role.isJob then
+    let some kept := run.awaiting[index]? | .error (.semanticFailure .invariant "instance-anchor-not-awaiting")
+    countInstance ctx loop run index occurrence.scope kept state
+  else if loop.asyncAfter then .ok (stand run index occurrence.scope writes state)
+  else countInstance ctx loop run index occurrence.scope writes state
 
 end Kernel.Feature.MultiInstance

@@ -730,6 +730,27 @@ theorem openInstanceJob_eq (state : State) (dueMs : Nat) (element : ElementId) (
           kind := .job { phase := .staged, dueMs }, element, scope, site := .staged } := by
   simp only [State.openInstanceJob, State.issuePosition, State.issueItem, State.issue]
 
+/-- `State.openInstanceAfterJob`'s full record: a job-counter reservation continuing into `body`, and the instance's
+`asyncAfter` job on it (R-04). -/
+theorem openInstanceAfterJob_eq (state : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+    (body : OccurrenceId) :
+    (state.openInstanceAfterJob dueMs element scope body).1 =
+      State.putItem { (state.reserve element scope .job (.multiInstance body)).1 with
+          issueNext := (state.reserve element scope .job (.multiInstance body)).1.issueNext + 2
+          issued := ((state.reserve element scope .job (.multiInstance body)).1.issued.insert
+            (.fresh (state.reserve element scope .job (.multiInstance body)).1.issuing
+              (state.reserve element scope .job (.multiInstance body)).1.issueNext) .position).insert
+            (.fresh (state.reserve element scope .job (.multiInstance body)).1.issuing
+              ((state.reserve element scope .job (.multiInstance body)).1.issueNext + 1))
+            (.item (state.reserve element scope .job (.multiInstance body)).2.id) }
+        { id := ⟨(state.reserve element scope .job (.multiInstance body)).2.id, .subscription,
+            .fresh (state.reserve element scope .job (.multiInstance body)).1.issuing
+              ((state.reserve element scope .job (.multiInstance body)).1.issueNext + 1)⟩,
+          position := .fresh (state.reserve element scope .job (.multiInstance body)).1.issuing
+            (state.reserve element scope .job (.multiInstance body)).1.issueNext,
+          kind := .job { phase := .counted, dueMs }, element, scope, site := .job } := by
+  simp only [State.openInstanceAfterJob, State.issuePosition, State.issueItem, State.issue]
+
 /-- The item a subscription opens is open under its key. -/
 theorem openSubscription_item_mem (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
     (site : ItemSite) :

@@ -836,6 +836,9 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
       return outgoing !== null && outgoing.length === 0
         ? committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward)))
         : semanticFailure(SemanticCause.Invariant, "job-finish-with-outflow");
+    // An instance's `asyncAfter` job (R-04) completes its anchor by no flow, whose continuation counts the instance.
+    case JobPhaseTag.Counted:
+      return committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward)));
     // An instance's job stands at the `Staged` site, which `trigger` hands to `fireInstance` (`Laws.State.SiteFits`).
     case JobPhaseTag.Staged:
       return semanticFailure(SemanticCause.Invariant, "job-instance-at-job-site");

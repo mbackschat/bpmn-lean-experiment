@@ -480,7 +480,7 @@ theorem placedAlongside (program : Program) : Alongside program (Placing program
   defer _ _ formed _ anchored held refs := (held refs).deferred refs formed anchored
   leaveInstance le _ run scope formed member active present held refs := (held refs).left formed present
     (notRoot_of_parent formed present fun entry inside named =>
-      ⟨_, (formed.settled.placed run member scope active).2 entry inside named⟩)
+      ⟨_, ((formed.settled.placed run member scope active).2 entry inside named).1⟩)
   runs _ _ _ formed anchored held refs := (held refs).bodied refs formed anchored
 
 /-- Storing compensation records and runs keeps the placement lane under its premise. -/

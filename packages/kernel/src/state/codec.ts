@@ -8,7 +8,7 @@
 import {
   IterationTag, instancesList, instancesOfList, heldList, heldMapOf, itemList, itemOrdinalsOf, joinsList, joinsOfList, multiInstanceList,
   multiInstanceMapOf, occurrenceList, occurrenceMapOf, openItemsOf, orderedEntries, orderedValues, parkedList, parkedMapOf, recordsOfSorted,
-  runIndexes, runList, runMapOf, runningOfSorted, scopeList, scopeMapOf, slotOrdinalsOf, variableList, variableSetOf, variablesList,
+  runAwaitingList, runAwaitingOf, runIndexes, runList, runMapOf, runningOfSorted, scopeList, scopeMapOf, slotOrdinalsOf, variableList, variableSetOf, variablesList,
   variablesMapOf, iterationList,
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, type FeatureSlots, type Held, type Issue, type Iteration,
   type InstanceData, type MultiInstanceRun, type Occurrence, type OpenItem, type Parked, type ScopeOccurrence, type State, type Binding as KernelBinding,
@@ -59,7 +59,11 @@ type WireChild = Omit<CompensableChild, "snapshot"> & { readonly snapshot: reado
  * ordinal, and `readied` as completions. A committed state holds committed completions only, plain numbers.
  */
 /** A Multi-Instance run as the codec writes it: its instances as their list view, without the indexes over them. */
-type WireMultiInstanceRun = Omit<MultiInstanceRun, "iterations" | "begun" | "completed" | "active"> & { readonly instances: readonly Iteration[] };
+type WireMultiInstanceRun = Omit<MultiInstanceRun, "iterations" | "begun" | "completed" | "active" | "awaiting"> & {
+  readonly instances: readonly Iteration[];
+  /** The kept writes' list view in item order (`runAwaitingList`), absent when the run keeps none. */
+  readonly awaiting?: readonly (readonly [number, readonly KernelBinding[]])[];
+};
 type WireCompensable = Omit<Compensable, "snapshot" | "children"> & { readonly snapshot: readonly KernelBinding[]; readonly children: readonly WireChild[] };
 type WireRun = Omit<CompensationRun, "pending" | "running" | "joins" | "readied"> & {
   readonly pending: readonly WireCompensable[];
@@ -84,8 +88,21 @@ function wireRun(run: CompensationRun): WireRun {
 }
 
 /** A Multi-Instance run as the codec writes it: its instances' list view in the place the instances held, no index. */
-function wireMultiInstanceRun({ iterations, begun: _begun, completed: _completed, active: _active, results, ...run }: MultiInstanceRun): WireMultiInstanceRun {
-  return { ...run, instances: iterationList({ iterations }), ...(results === undefined ? {} : { results }) };
+function wireMultiInstanceRun(whole: MultiInstanceRun): WireMultiInstanceRun {
+  const { iterations, begun: _begun, completed: _completed, active: _active, results, awaiting, ...run } = whole;
+  return {
+    ...run, instances: iterationList({ iterations }), ...(results === undefined ? {} : { results }),
+    ...(awaiting === undefined ? {} : { awaiting: runAwaitingList(whole) }),
+  };
+}
+
+/** A wire run as the state holds it: its indexes rebuilt over its instances, its kept writes keyed by item. */
+function stateMultiInstanceRun({ instances, awaiting, ...run }: WireMultiInstanceRun): MultiInstanceRun {
+  const indexes = runIndexes(instances);
+  if (awaiting === undefined) return { ...run, ...indexes };
+  // `runAwait` never leaves an empty map, so a present list is never empty (`withAwaiting` in `state/slots.ts`).
+  if (awaiting.length === 0) throw new Error("state-decode-unsorted: slots.multiInstances.awaiting");
+  return { ...run, ...indexes, awaiting: wireKeyed("slots.multiInstances.awaiting", runAwaitingOf(awaiting)) };
 }
 
 function snapshotOf(bindings: readonly KernelBinding[]): Compensable["snapshot"] {
@@ -204,6 +221,9 @@ export function decodeState(program: Program, wire: WireState): State {
     run.instances.every((iteration, index) =>
       (iteration.tag !== IterationTag.Active || scopeParent(iteration.scope) === run.scope)
       && (iteration.tag === IterationTag.Waiting || index === 0 || run.instances[index - 1]!.tag !== IterationTag.Waiting))));
+  // An instance keeps writes only while it runs, until its `asyncAfter` job counts it (`Laws.State.Coherent.awaits`).
+  rangeKeyed("slots.multiInstances.awaiting", wire.slots.multiInstances.every((run) =>
+    (run.awaiting ?? []).every(([index]) => run.instances[index]?.tag === IterationTag.Active)));
   const compensation = {
     ...wire.slots.compensation,
     retained: wireKeyed("slots.compensation.retained", recordsOfSorted(wire.slots.compensation.retained.map((record) => [record.completion, stateRecord(record)] as const))),
@@ -212,7 +232,7 @@ export function decodeState(program: Program, wire: WireState): State {
   };
   const slots: FeatureSlots = {
     ...wire.slots, instances: wireKeyed("slots.instances", instancesOfList(wire.slots.instances)), parked: parkedMapOf(wire.slots.parked), parkedIndex: null, parkedBy: null, touchedBodies: null, held: wireKeyed("slots.held", heldMapOf(wire.slots.held)),
-    multiInstances: wireKeyed("slots.multiInstances", multiInstanceMapOf(wire.slots.multiInstances.map(({ instances, ...run }) => ({ ...run, ...runIndexes(instances) })))), compensation,
+    multiInstances: wireKeyed("slots.multiInstances", multiInstanceMapOf(wire.slots.multiInstances.map(stateMultiInstanceRun))), compensation,
   };
   const bound = program.options.bounds.instanceIdentityBytes;
   if (wire.scopes.some((scope) => scope.calledInstance !== null && utf8ByteSize(instanceText(scope.calledInstance)) > bound)) {

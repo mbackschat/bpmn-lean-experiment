@@ -233,6 +233,8 @@ K5b's discharge, per group kind:
   Call Task, or a Sub-Process (`Admission/Work.lean:47-60,84`); an instance completes in its `.complete` signal
   (`Step.continueAfter`, `Step.lean:130`), which an idle unit queues for a Sub-Process instance or a called root
   (`Step.completeIdleScope`, `Step.lean:270-287`) and an input unit for a Task that waits (`Feature/Work.lean:268-279`);
+  an instance of a loop marked `asyncAfter` is counted in its job anchor's `.complete`, which only that job's input unit
+  queues (`Feature.Subscriptions.fireJob`, R-04), as every job's;
   an empty collection completes the body with no run record (`Feature/MultiInstance.lean:225-228`), so with no group key
   (`Step.finishOf?`, `Step/Finish.lean:32-41`).
 - A compensation readiness in a token's drain has its run's `.compensate` in that drain, by induction over the run's

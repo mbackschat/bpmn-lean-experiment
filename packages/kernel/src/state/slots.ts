@@ -126,6 +126,12 @@ export interface MultiInstanceRun {
    * (EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result locals); absent is none.
    */
   readonly results?: readonly string[];
+  /**
+   * The completion writes of each instance whose `asyncAfter` job stands (R-04), by item: kept from the instance's
+   * completion to its job's run, which counts the instance with them (`instanceCompleted` in
+   * `feature/multi-instance.ts`); `runFill` drops an item's. Absent is none, never an empty map (`runAwaiting`).
+   */
+  readonly awaiting?: OrderedMap<number, readonly Binding[]>;
 }
 
 /**
@@ -929,16 +935,44 @@ function started(slot: Iteration): boolean {
 }
 
 /**
- * Lean's `MultiInstanceRun.fill`: the run with its instance `index` completed with `output`, counted, and no longer
- * listed by the running-scope index under the scope occurrence it ran in.
+ * The run with `awaiting` as the writes its instances' `asyncAfter` jobs wait with, the field absent when it keeps none,
+ * so a run that never stood a job and one whose jobs all ran are one state, as Lean's empty map is.
+ */
+function withAwaiting({ awaiting: _awaiting, ...run }: MultiInstanceRun, awaiting: OrderedMap<number, readonly Binding[]>): MultiInstanceRun {
+  return awaiting === null ? run : { ...run, awaiting };
+}
+
+/** The writes of the instance `index` whose `asyncAfter` job stands (Lean's `run.awaiting[index]?`), if any. */
+export function runAwaiting(run: MultiInstanceRun, index: number): readonly Binding[] | null {
+  return orderedGet(run.awaiting ?? null, index, compareItem) ?? null;
+}
+
+/** The run keeping `writes` for the instance `index` until its `asyncAfter` job runs (Lean's `awaiting.insert`, R-04). */
+export function runAwait(run: MultiInstanceRun, index: number, writes: readonly Binding[]): MultiInstanceRun {
+  return withAwaiting(run, orderedInsert(run.awaiting ?? null, index, writes, compareItem));
+}
+
+/** The items whose instances keep writes for their `asyncAfter` job, in item order, with the writes (the wire form). */
+export function runAwaitingList(run: MultiInstanceRun): (readonly [number, readonly Binding[]])[] {
+  return orderedEntries(run.awaiting ?? null);
+}
+
+/** The writes kept by item, from the wire's list in item order, or `undefined` when the list is out of order. */
+export function runAwaitingOf(entries: readonly (readonly [number, readonly Binding[]])[]): OrderedMap<number, readonly Binding[]> | undefined {
+  return orderedOfSortedChecked(entries, compareItem);
+}
+
+/**
+ * Lean's `MultiInstanceRun.fill`: the run with its instance `index` completed with `output`, counted, no longer listed
+ * by the running-scope index under the scope occurrence it ran in, and no longer awaiting its `asyncAfter` job (R-04).
  */
 export function runFill(run: MultiInstanceRun, index: number, output: Value | null): MultiInstanceRun {
   const slot = orderedGet(run.iterations, index, compareItem);
   const scope = slot === undefined ? null : runningIn(slot);
-  return {
+  return withAwaiting({
     ...run, iterations: orderedInsert(run.iterations, index, { tag: IterationTag.Completed, output }, compareItem),
     completed: run.completed + 1, active: scope === null ? run.active : activeDrop(run.active, scope, index),
-  };
+  }, orderedErase(run.awaiting ?? null, index, compareItem));
 }
 
 /**

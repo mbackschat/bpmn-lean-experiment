@@ -326,7 +326,7 @@ theorem BeginsKept.reserve {program : Program} {s : State} {element : ElementId}
       · exact .inl old
       · rw [new, reserves.kind, reserves.role]
         refine .inr fun roled => (fits apart roled).imp_left fun ⟨⟨body, into⟩, async⟩ => ⟨?_, async⟩
-        exact ⟨reserves.unbegun, body, reserves.continued.trans into⟩,
+        exact ⟨reserves.unbegun, reserves.role.trans roled, body, reserves.continued.trans into⟩,
     fun element named => .inl (Laws.Step.occurPending_kept reserves.queues (.same reserves.slots) named),
     fun _ _ _ _ => released_fewer (by rw [reserves.draft])
       (Nat.le_of_eq (by unfold queuedInstances; rw [reserves.signals, reserves.tokens])),
@@ -672,7 +672,7 @@ theorem BeginsKept.begin {program other : Program} {s : State} {request : BeginR
       have unbegun := ((admitted.2.1 reserved.id inNames).1.2 reserved member rfl).1
       rcases kept.unbegun reserved member unbegun roleOf with ⟨staged, async⟩ | unlooped
       · obtain ⟨-, sameElement, continues⟩ := admitted.2.2.2.2 reserved.id inNames reserved member rfl staged
-        obtain ⟨-, body, into⟩ := staged
+        obtain ⟨-, -, body, into⟩ := staged
         exact ⟨instanceBegin_iff.mpr ⟨sameElement.trans elementOf, body, continues.trans into⟩,
           elementOf ▸ async⟩
       · exact absurd (elementOf ▸ looped) (unlooped loop)
@@ -812,17 +812,18 @@ theorem BeginsKept.recordEnd {program : Program} {s : State} (key : OccurrenceKe
 /-! ## Subscriptions' reservations and queued occurrences -/
 
 /-- A reservation `OccursAlongside.reserve` admits is, under the element role, of a reservable element, which does not
-loop, or a held element's staged instance (R-01). -/
+loop, or a held element's staged instance (R-01); an instance's `asyncAfter` anchor (R-04) is of the job role. -/
 theorem reserve_fits {program : Program} {s : State} {element : ElementId} {scope : ScopeOccurrenceId}
     {role : ActivationRole} {continuation : Continuation} (apart : IdsUnique program)
     (on : Proofs.Frame.ReservationAdmitted program s element scope role continuation) :
     role = .element →
       ((∃ body, continuation = .multiInstance body) ∧ program.stagesInstances element = true) ∨
         ∀ loop, ¬ LoopOf program element loop := fun roled => by
-  rcases on with ⟨-, -, reservable⟩ | ⟨job, -⟩ | ⟨-, ⟨body, into, -⟩, async, -⟩
+  rcases on with ⟨-, -, reservable⟩ | ⟨job, -⟩ | ⟨-, ⟨body, into, -⟩, async, -⟩ | ⟨job, -⟩
   · exact .inr (reservable_unlooped apart reservable)
   · exact absurd (job.symm.trans roled) nofun
   · exact .inl ⟨⟨body, into⟩, async⟩
+  · exact absurd (job.symm.trans roled) nofun
 
 /-- A reservation or queued occurrence a subscription makes names a reservable element, a boundary's identifier or one
 pending in a state that kept the relation, none of which loops under a program whose identifiers are unique. -/

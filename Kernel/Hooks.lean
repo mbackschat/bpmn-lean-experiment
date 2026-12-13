@@ -310,8 +310,9 @@ def lowered (defaultRetries : Nat) (retries : Option Nat) : Nat := retries.getD 
 on a Multi-Instance element, an instance's on its loop characteristics and its body's on the element itself, as CIB
 sets the element's own cycle on `<id>#multiInstanceBody`, which carries the element's marks
 (`DefaultFailedJobParseListener.java:163-169`, `BpmnParse.java:2412-2426`); any other element's on itself. An item
-stands for an instance where its anchor numbers on the element's own counter (`ItemSite.role`), an instance's effect; a
-job's anchor numbers on the job counter, and a looping element stands only its body's jobs (`Element.jobBefore`,
+stands for an instance where its anchor numbers on the element's own counter (`ItemSite.role`), an instance's effect,
+or where it is an instance's `asyncAfter` job (`JobPhase.countsInstance`, R-04), CIB's at the inner activity; any other
+job's anchor numbers on the job counter, and a looping element stands only its body's jobs there (`Element.jobBefore`,
 `Element.jobAfter`). An absent or empty text reads the profile's `defaultRetryCycle`. An Activity without an
 asynchronous mark, or an instance whose loop characteristics carry none, gets no cycle at all, not even the default, as
 CIB sets one only on an asynchronous activity (`DefaultFailedJobParseListener.java:161-179`). `none` is CIB's standard
@@ -325,7 +326,8 @@ def retryCycleOf (program : Program) (item : OpenItem) : Option Timer.RetryCycle
       | some found =>
         match found.envelope?, found.event?, found.gateway?, found.start? with
         | some envelope, _, _, _ =>
-          match envelope.multiInstance.filter fun _ => item.site.role.isElement with
+          match envelope.multiInstance.filter fun _ =>
+              item.site.role.isElement || item.kind.view.job.any (·.phase.countsInstance) with
           | some loop => if loop.asyncBefore || loop.asyncAfter then some loop.retryCycles else none
           | none => if envelope.asyncBefore || envelope.asyncAfter then some envelope.retryCycles else none
         | none, some (_, payload), _, _ => some payload.envelope.retryCycles

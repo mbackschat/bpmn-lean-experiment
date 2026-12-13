@@ -35,6 +35,7 @@ def InOrderBy (below : Issue → Issue → Prop) (s : State) (run : MultiInstanc
     run.instances[first]? = some (.active firstScope) → run.instances[second]? = some (.active secondScope) →
     ∀ earlier ∈ s.occurrences, ∀ later ∈ s.occurrences, earlier.scope = firstScope → later.scope = secondScope →
       earlier.continuation = .multiInstance run.occurrence → later.continuation = .multiInstance run.occurrence →
+      earlier.role = .element → later.role = .element →
       below earlier.activation later.activation
 
 theorem inOrderBy_committed {s : State} {run : MultiInstanceRun} :
@@ -59,9 +60,9 @@ theorem NumberedBy.imp {below below' : Issue → Issue → Prop} {program : Prog
       below' earlier.activation later.activation)
     (held : NumberedBy below program s) : NumberedBy below' program s :=
   ⟨fun run member => ⟨fun first second firstScope secondScope lower firstAt secondAt earlier present later present'
-      firstIn secondIn firstBody secondBody => weaker earlier present later present' ((held.1 run member).1 first second
-        firstScope secondScope lower firstAt secondAt earlier present later present' firstIn secondIn firstBody
-        secondBody), (held.1 run member).2⟩, held.2⟩
+      firstIn secondIn firstBody secondBody firstRole secondRole => weaker earlier present later present'
+        ((held.1 run member).1 first second firstScope secondScope lower firstAt secondAt earlier present later present'
+          firstIn secondIn firstBody secondBody firstRole secondRole), (held.1 run member).2⟩, held.2⟩
 
 /-! ## Taking away -/
 
@@ -215,22 +216,24 @@ theorem NumberedBy.relabel {below : Issue → Issue → Prop} {program : Program
   have queuedIn : ∀ request, Laws.State.Queued t request → Laws.State.Queued s request := fun _ inQueue =>
     (BeginsFewer.of_kept relabels.queues).queued inQueue
   refine ⟨fun run member => ⟨fun first second firstScope secondScope lower one two earlier earlierIn later laterIn
-      earlierAt laterAt earlierOn laterOn => ?_, fun scope active x inside at_ named role => ?_⟩, ?_⟩
+      earlierAt laterAt earlierOn laterOn earlierRole laterRole => ?_, fun scope active x inside at_ named role => ?_⟩, ?_⟩
   · obtain ⟨y, yIn, same⟩ := relabels.occurrences earlier earlierIn
     obtain ⟨z, zIn, other⟩ := relabels.occurrences later laterIn
     rw [same.2.2.2.1, other.2.2.2.1]
     exact (each run (runIn run member)).1 first second firstScope secondScope lower one two y yIn z zIn
       (same.2.2.1 ▸ earlierAt) (other.2.2.1 ▸ laterAt) (same.2.2.2.2.2.1 ▸ earlierOn) (other.2.2.2.2.2.1 ▸ laterOn)
+      (same.2.2.2.2.1 ▸ earlierRole) (other.2.2.2.2.1 ▸ laterRole)
   · obtain ⟨y, yIn, same⟩ := relabels.occurrences x inside
     rw [same.2.2.2.2.2.1]
     exact (each run (runIn run member)).2 scope active y yIn (same.2.2.1 ▸ at_) (same.2.1 ▸ named)
       (same.2.2.2.2.1 ▸ role)
   exact {
     looped := fun run member => queued.looped run (runIn run member)
-    continued := fun run member x inside on active => by
+    continued := fun run member x inside on role active => by
       obtain ⟨y, yIn, same⟩ := relabels.occurrences x inside
-      rw [same.2.1, same.2.2.2.2.1]
-      exact queued.continued run (runIn run member) y yIn (same.2.2.2.2.2.1 ▸ on) (same.2.2.1 ▸ active)
+      rw [same.2.1]
+      exact queued.continued run (runIn run member) y yIn (same.2.2.2.2.2.1 ▸ on) (same.2.2.2.2.1 ▸ role)
+        (same.2.2.1 ▸ active)
     targets := fun request inQueue unreserved body on stands => by
       obtain ⟨run, member, owner, tail⟩ := queued.targets request (queuedIn request inQueue) unreserved body on
         (by rw [Laws.State.scopeIds, ← relabels.scopes]; exact stands)
@@ -242,10 +245,10 @@ theorem NumberedBy.relabel {below : Issue → Issue → Prop} {program : Program
       exact ⟨same.2.2.1.trans scope, continues.trans same.2.2.2.2.2.1.symm⟩
     reserved := fun request inQueue run member active id named x inside xid xelement xrole unbegun => by
       obtain ⟨y, yIn, same⟩ := relabels.occurrences x inside
-      obtain ⟨⟨-, body, on⟩, continues⟩ := queued.reserved request (queuedIn request inQueue) run (runIn run member) active
+      obtain ⟨⟨-, -, body, on⟩, continues⟩ := queued.reserved request (queuedIn request inQueue) run (runIn run member) active
         id named y yIn (same.1 ▸ xid) (same.2.1 ▸ xelement) (same.2.2.2.2.1 ▸ xrole) (same.2.2.2.2.2.2 unbegun)
       rw [← same.2.2.2.2.2.1] at on continues
-      exact ⟨⟨unbegun, body, on⟩, continues⟩
+      exact ⟨⟨unbegun, xrole, body, on⟩, continues⟩
     reservations := fun x inside unbegun => by
       obtain ⟨y, yIn, same⟩ := relabels.occurrences x inside
       rw [same.2.2.2.2.2.1]
@@ -256,16 +259,18 @@ theorem NumberedBy.relabel {below : Issue → Issue → Prop} {program : Program
       fun _ _ queued => queued
     deferred := fun schedule request token => queued.deferred schedule request (relabels.queues.token_mem _ token)
     above := fun run member request index queued' scope inQueue for_ slot begun => by
-      obtain ⟨x, inside, at_, on⟩ := begun
+      obtain ⟨x, inside, found⟩ := begun
+      obtain ⟨at_, on, role⟩ := found
       obtain ⟨y, yIn, same⟩ := relabels.occurrences x inside
       exact queued.above run (runIn run member) request index queued' scope (queuedIn request inQueue) for_ slot
-        ⟨y, yIn, same.2.2.1 ▸ at_, same.2.2.2.2.2.1 ▸ on⟩ }
+        ⟨y, yIn, same.2.2.1 ▸ at_, same.2.2.2.2.2.1 ▸ on, same.2.2.2.2.1 ▸ role⟩ }
 
 /-! ## Adding an occurrence that is no instance -/
 
 /-- What `t` keeps of what `Numbered` reads of `s` when it adds `o`, which is no instance: the scope occurrences, the
-runs and the queues stay and a reservation pending in `t` was pending in `s`; `o` continues into no body in one of its
-instances' scope occurrences (an instance staged behind its job, R-01, is staged before its slot opens), is no
+runs and the queues stay and a reservation pending in `t` was pending in `s`; `o` continues into no body under the
+element role in one of its instances' scope occurrences (an instance staged behind its job, R-01, is staged before its
+slot opens; an instance's `asyncAfter` anchor, R-04, is of the job role), is no
 element-role occurrence of a body's element in one of them, continues by its flows or into a body while unbegun, and no
 queued begin occurrence names it as a reservation of the body's element under the element role. -/
 structure AddsOne (s t : State) (o : Occurrence) : Prop where
@@ -274,7 +279,7 @@ structure AddsOne (s t : State) (o : Occurrence) : Prop where
   runs : t.slots.multiInstances = s.slots.multiInstances
   queues : Laws.State.QueuesKept s t
   pending : ∀ element, OccurPending t element → OccurPending s element
-  continued : ∀ run ∈ s.slots.multiInstances, o.continuation = .multiInstance run.occurrence →
+  continued : ∀ run ∈ s.slots.multiInstances, o.continuation = .multiInstance run.occurrence → o.role = .element →
     Iteration.active o.scope ∉ run.instances
   placed : ∀ run ∈ s.slots.multiInstances, Iteration.active o.scope ∈ run.instances → o.element = run.element →
     o.role ≠ .element
@@ -289,24 +294,24 @@ theorem NumberedBy.addOne {below : Issue → Issue → Prop} {program : Program}
   have queuedIn : ∀ request, Laws.State.Queued t request → Laws.State.Queued s request := fun _ inQueue =>
     (BeginsFewer.of_kept adds.queues).queued inQueue
   have instanceIn : ∀ run ∈ t.slots.multiInstances, ∀ x ∈ t.occurrences, x.continuation = .multiInstance run.occurrence →
-      Iteration.active x.scope ∈ run.instances → x ∈ s.occurrences :=
-    fun run member x inside on active => (adds.occurrences x inside).resolve_right fun same =>
-      adds.continued run (runIn run member) (same ▸ on) (same ▸ active)
+      x.role = .element → Iteration.active x.scope ∈ run.instances → x ∈ s.occurrences :=
+    fun run member x inside on role active => (adds.occurrences x inside).resolve_right fun same =>
+      adds.continued run (runIn run member) (same ▸ on) (same ▸ role) (same ▸ active)
   have slotted : ∀ (run : MultiInstanceRun) (index : Nat) scope (x : Occurrence),
       run.instances[index]? = some (.active scope) → x.scope = scope → Iteration.active x.scope ∈ run.instances :=
     fun _ _ _ _ slot at_ => at_ ▸ List.mem_of_getElem? slot
   refine ⟨fun run member => ⟨fun first second firstScope secondScope lower one two earlier earlierIn later laterIn
-      earlierAt laterAt earlierOn laterOn => (each run (runIn run member)).1 first second firstScope secondScope lower
-      one two earlier (instanceIn run member earlier earlierIn earlierOn (slotted run first _ earlier one earlierAt))
-      later (instanceIn run member later laterIn laterOn (slotted run second _ later two laterAt)) earlierAt
-      laterAt earlierOn laterOn, fun scope active x inside at_ named role => ?_⟩, ?_⟩
+      earlierAt laterAt earlierOn laterOn earlierRole laterRole => (each run (runIn run member)).1 first second firstScope secondScope lower
+      one two earlier (instanceIn run member earlier earlierIn earlierOn earlierRole (slotted run first _ earlier one earlierAt))
+      later (instanceIn run member later laterIn laterOn laterRole (slotted run second _ later two laterAt)) earlierAt
+      laterAt earlierOn laterOn earlierRole laterRole, fun scope active x inside at_ named role => ?_⟩, ?_⟩
   · rcases adds.occurrences x inside with old | rfl
     · exact (each run (runIn run member)).2 scope active x old at_ named role
     · exact absurd role (adds.placed run (runIn run member) (at_ ▸ active) named)
   exact {
     looped := fun run member => queued.looped run (runIn run member)
-    continued := fun run member x inside on active =>
-      queued.continued run (runIn run member) x (instanceIn run member x inside on active) on active
+    continued := fun run member x inside on role active =>
+      queued.continued run (runIn run member) x (instanceIn run member x inside on role active) on role active
     targets := fun request inQueue unreserved body on stands => by
       obtain ⟨run, member, owner, tail⟩ := queued.targets request (queuedIn request inQueue) unreserved body on
         (by rw [Laws.State.scopeIds, ← adds.scopes]; exact stands)
@@ -330,17 +335,20 @@ theorem NumberedBy.addOne {below : Issue → Issue → Prop} {program : Program}
       fun _ _ queued => queued
     deferred := fun schedule request token => queued.deferred schedule request (adds.queues.token_mem _ token)
     above := fun run member request index queued' scope inQueue for_ slot begun => by
-      obtain ⟨x, inside, at_, on⟩ := begun
+      obtain ⟨x, inside, found⟩ := begun
+      obtain ⟨at_, on, role⟩ := found
       exact queued.above run (runIn run member) request index queued' scope (queuedIn request inQueue) for_ slot
-        ⟨x, instanceIn run member x inside on (slotted run index scope x slot at_), at_, on⟩ }
+        ⟨x, instanceIn run member x inside on role (slotted run index scope x slot at_), at_, on, role⟩ }
 
 /-- A reservation keeps `Numbered` when it continues by its flows, of an element that does not loop under the element
-role, or into a body in a scope occurrence no instance's slot is active in (an instance staged behind its job before its
-slot opens, R-01): it is issued at the counter, above every name a queued begin holds. -/
+role, into a body in a scope occurrence no instance's slot is active in (an instance staged behind its job before its
+slot opens, R-01), or into a body on the job counter (an instance's `asyncAfter` anchor, R-04): it is issued at the
+counter, above every name a queued begin holds. -/
 theorem NumberedBy.reserve {below : Issue → Issue → Prop} {program other : Program} {s : State} {element : ElementId} {scope : ScopeOccurrenceId}
     {role : ActivationRole} {continuation : Continuation} (formed : WellFormed other s)
     (fits : continuation = .flow ∧ (role = .element → ∀ loop, ¬ LoopOf program element loop) ∨
-      (∃ body, continuation = .multiInstance body) ∧ ∀ run ∈ s.slots.multiInstances, Iteration.active scope ∉ run.instances)
+      (∃ body, continuation = .multiInstance body) ∧ (∀ run ∈ s.slots.multiInstances, Iteration.active scope ∉ run.instances) ∨
+      role = .job ∧ ∃ body, continuation = .multiInstance body)
     (stands : scope ∈ scopeIds s) (held : NumberedBy below program s) :
     NumberedBy below program (s.reserve element scope role continuation).1 := by
   have reserves := Laws.State.reserve_reserves s element scope role continuation
@@ -351,20 +359,22 @@ theorem NumberedBy.reserve {below : Issue → Issue → Prop} {program other : P
         ((formed.claimed.named request queued).2 _ named).1.1
   refine held.addOne (o := (s.reserve element scope role continuation).2) ⟨fun x inside => ?_, reserves.scopes,
     congrArg (·.multiInstances) reserves.slots, reserves.queues,
-    fun _ => Laws.Step.occurPending_kept reserves.queues (.same reserves.slots), fun run member same active => ?_, fun run member active named roled => ?_,
-    fun _ => ?_, fun request inQueue named => ?_⟩
+    fun _ => Laws.Step.occurPending_kept reserves.queues (.same reserves.slots), fun run member same roled active => ?_,
+    fun run member active named roled => ?_, fun _ => ?_, fun request inQueue named => ?_⟩
   · exact reserves.mem_occurrences inside
-  · rcases fits with ⟨flows, -⟩ | ⟨-, unslotted⟩
+  · rcases fits with ⟨flows, -⟩ | ⟨-, unslotted⟩ | ⟨job, -⟩
     · rw [reserves.continued, flows] at same
       exact Laws.Step.flow_ne_multiInstance _ same
     · exact unslotted run member (reserves.placed ▸ active)
-  · rcases fits with ⟨-, unlooped⟩ | ⟨-, unslotted⟩
+    · exact absurd (job.symm.trans (reserves.role.symm.trans roled)) nofun
+  · rcases fits with ⟨-, unlooped⟩ | ⟨-, unslotted⟩ | ⟨job, -⟩
     · obtain ⟨loop, looped⟩ := held.2.looped run member
       rw [reserves.kind] at named
       exact unlooped (reserves.role.symm.trans roled) loop (named ▸ looped)
     · exact unslotted run member (reserves.placed ▸ active)
+    · exact absurd (job.symm.trans (reserves.role.symm.trans roled)) nofun
   · rw [reserves.continued]
-    exact fits.imp (·.1) (·.1)
+    exact fits.imp (·.1) fun rest => rest.elim (·.1) (·.2)
   · exact unnamed request inQueue (by simp [Laws.State.names, named])
 
 /-- Starting a reservation in place keeps `Numbered`. -/
@@ -647,10 +657,10 @@ theorem NumberedBy.beginInstance {below : Issue → Issue → Prop} {program : P
   refine ⟨fun r member => ?_, ?_⟩
   · have rS : r ∈ s.slots.multiInstances := runsAfter ▸ member
     refine ⟨fun first second firstScope secondScope lower one two earlier earlierIn later laterIn earlierAt laterAt
-      earlierOn laterOn => ?_, fun scope active' x inside at_ named role' => ?_⟩
+      earlierOn laterOn earlierRole laterRole => ?_, fun scope active' x inside at_ named role' => ?_⟩
     · rcases occIn earlier earlierIn with eOld | rfl <;> rcases occIn later laterIn with lOld | rfl
       · exact (each r rS).1 first second firstScope secondScope lower one two earlier eOld later lOld earlierAt
-          laterAt earlierOn laterOn
+          laterAt earlierOn laterOn earlierRole laterRole
       · -- the begun instance is the running unit's next issue
         obtain ⟨index, above, pending⟩ := fresh.activated.pending
         rw [pending]
@@ -658,7 +668,7 @@ theorem NumberedBy.beginInstance {below : Issue → Issue → Prop} {program : P
       · obtain rfl := runOf r rS earlierOn
         have atJ : first = j := slotOf first (by rw [one, ← earlierAt, begins.scope])
         have below := held.2.above r runQ request second j secondScope queuedHere forJ two
-          ⟨later, kept.1 ▸ lOld, laterAt, laterOn⟩
+          ⟨later, kept.1 ▸ lOld, laterAt, laterOn, laterRole⟩
         omega
       · obtain rfl := runOf r rS earlierOn
         have one' : first = j := slotOf first (by rw [one, ← earlierAt, begins.scope])
@@ -671,11 +681,11 @@ theorem NumberedBy.beginInstance {below : Issue → Issue → Prop} {program : P
         exact oOn
   exact {
     looped := fun r member => qs.looped r (runsAfter ▸ member)
-    continued := fun r member x inside xOn active' => by
+    continued := fun r member x inside xOn xRole active' => by
       rcases occIn x inside with old | rfl
-      · exact qs.continued r (runsAfter ▸ member) x old xOn active'
+      · exact qs.continued r (runsAfter ▸ member) x old xOn xRole active'
       · obtain rfl := runOf r (runsAfter ▸ member) xOn
-        exact ⟨fresh.element.trans element, oRole⟩
+        exact fresh.element.trans element
     targets := fun request' inQueue unreserved' body' on' stands' => by
       obtain ⟨r, member, owner, tail⟩ := qs.targets request' (queuedAfter request' inQueue) unreserved' body' on'
         (by rw [Laws.State.scopeIds, ← begins.scopes]; exact stands')
@@ -701,10 +711,11 @@ theorem NumberedBy.beginInstance {below : Issue → Issue → Prop} {program : P
     ordered := fun r member => ordered_fewer (qs.ordered r (runsAfter ▸ member)) (.of_kept begins.queues) fun _ _ queued => queued
     deferred := fun schedule request' token => qs.deferred schedule request' (begins.queues.token_mem _ token)
     above := fun r member request' index q scope inQueue for_ slot begun => by
-      obtain ⟨x, inside, at_, xOn⟩ := begun
+      obtain ⟨x, inside, found⟩ := begun
+      obtain ⟨at_, xOn, xRole⟩ := found
       rcases occIn x inside with old | rfl
       · exact qs.above r (runsAfter ▸ member) request' index q scope (queuedAfter request' inQueue) for_ slot
-          ⟨x, old, at_, xOn⟩
+          ⟨x, old, at_, xOn, xRole⟩
       · obtain rfl := runOf r (runsAfter ▸ member) xOn
         rw [slotOf index (by rw [slot, ← at_, begins.scope])]
         exact next request' (queuedAfter request' inQueue) q for_ }

@@ -308,8 +308,7 @@ function eventHoldsScope(site: EventSite, element: Element, payload: EventPayloa
  * job (`elementEffectHost`), and a compensation handler's marks, which CIB never stands as a job (CIB-LIM-0042): a
  * Multi-Instance body's `asyncBefore` no job stands for, as where no flow arrives (`multiInstanceBody`); an instance's
  * `asyncBefore` that stands no job of the instance's own (`elementInstanceStanding`, `multiInstanceInstance`), an effect
- * host's but in place; an instance's `asyncAfter` (a body's own stands its jobs, R-02); a compensation handler's mark; an Event
- * Sub-Process's; the `asyncBefore` of an element its scope begins without a flow; an `asyncAfter` no job stands for, which
+ * host's but in place; a compensation handler's mark; an Event Sub-Process's; the `asyncBefore` of an element its scope begins without a flow; an `asyncAfter` no job stands for, which
  * no admitted position reaches since every other `asyncAfter` stands a job, kept as the premise `marks` needs; an
  * `asyncAfter` with no outgoing flow on an element CIB keeps as a scope (`holdsScope`), whose `finish` job's run would
  * destroy state the kernel does not hold; any other `asyncBefore` no job stands for, an effect host's. A looping
@@ -339,7 +338,8 @@ function deferredPosition(inPlace: boolean, site: EventSite, element: Element): 
     if (code !== null) return code;
   }
   const loop = envelope.multiInstance;
-  const after = envelope.asyncAfter || (loop?.asyncAfter ?? false);
+  // An instance's `asyncAfter` stands its job (R-04, `stand` in `feature/multi-instance.ts`), and a body's its jobs (R-02).
+  const after = envelope.asyncAfter;
   // An effect host's `asyncBefore` stands no job of its own (`elementJobStanding`), so only the last arm refuses it.
   const standing = envelope.asyncBefore && elementJobStanding(element);
   const unstood = envelope.asyncBefore && !(elementJobBefore(element) && elementIncoming(element).length > 0);
@@ -350,8 +350,6 @@ function deferredPosition(inPlace: boolean, site: EventSite, element: Element): 
   if (loop !== null && unstood) return "job.asynchronous.multiInstanceBody";
   // An instance that stands its own job (`elementInstanceStanding`) is staged behind it (`programStagesInstances`).
   if ((loop?.asyncBefore ?? false) && !hostWaits && !elementInstanceStanding(element)) return "job.asynchronous.multiInstanceInstance";
-  // A body's own `asyncAfter` stands its jobs (`elementJobAfter`).
-  if (loop?.asyncAfter ?? false) return "job.asynchronous.multiInstanceAfter";
   if (handler && inPlace) return null;
   if (handler && (standing || after)) return "job.asynchronous.compensationHandler";
   if (eventSubProcess && (envelope.asyncBefore || after)) return "job.asynchronous.eventSubProcess";

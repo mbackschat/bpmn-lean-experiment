@@ -154,6 +154,11 @@ inductive JobPhase where
   counter, staged at the instance's generation in item order (`State.openInstanceJob`), and its run begins that
   reservation; it resumes by no flow. -/
   | staged
+  /-- A Multi-Instance instance's `asyncAfter` job (R-04): it stands on an anchor reservation on the element's job
+  counter in the instance's scope occurrence, continuing into the body, opened once the instance completed
+  (`State.openInstanceAfterJob`); its run completes the anchor by no flow, whose continuation counts the instance
+  (`Hooks.instanceCompleted`). -/
+  | counted
   deriving DecidableEq
 
 /-- The flow a job's token is committed to: an `after` job's `flow`, which its element's completion chose; none for a
@@ -163,6 +168,7 @@ def JobPhase.continuesOn : JobPhase → Option FlowId
   | .after flow => some flow
   | .finish => none
   | .staged => none
+  | .counted => none
 
 /-- The side a job stands on, by the name publication gives it (`Run.jobFields`). -/
 def JobPhase.side : JobPhase → String
@@ -170,11 +176,16 @@ def JobPhase.side : JobPhase → String
   | .after _ => "after"
   | .finish => "finish"
   | .staged => "instance"
+  | .counted => "instanceAfter"
 
 /-- Whether the job is a Multi-Instance instance's (R-01): the type's one reader outside its owners, so the state's laws
 tell a staged job from the others without matching (guard 1). It compares rather than matches, so the type keeps its
 match sites (guard 18). -/
 def JobPhase.isStaged (phase : JobPhase) : Bool := phase == .staged
+
+/-- Whether the job is a Multi-Instance instance's `asyncAfter` job (R-04), which stands for the instance, not the body,
+though its anchor numbers on the job counter (`Hooks.retryCycleOf`). It compares rather than matches, as `isStaged`. -/
+def JobPhase.countsInstance (phase : JobPhase) : Bool := phase == .counted
 
 /-- The phase with each flow it names replaced by `f`'s, as publication names a flow as its author wrote it
 (`Host.publicJob`). -/
@@ -183,6 +194,7 @@ def JobPhase.mapFlows (f : FlowId → FlowId) : JobPhase → JobPhase
   | .after flow => .after (f flow)
   | .finish => .finish
   | .staged => .staged
+  | .counted => .counted
 
 /-- The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8):
 an open item on its element's job counter (`ActivationRole.job`) standing at `phase`, due at `dueMs`, with `retries`

@@ -26,6 +26,8 @@ import {
   scopeList,
   type Occurrence,
   activationRoleIsBody,
+  activationRoleIsJob,
+  continuationBody,
 } from "./state.js";
 
 export function statusName(status: InstanceStatus): string {
@@ -61,6 +63,9 @@ export enum ScopeRole {
   Activity = "activity",
   MultiInstanceBody = "multiInstanceBody",
   MultiInstanceInstance = "multiInstanceInstance",
+  /** A Multi-Instance instance's scope occurrence once the instance completed and while its `asyncAfter` job stands
+   * (R-04), named by the job's anchor on its element's job counter. */
+  MultiInstanceInstanceJob = "multiInstanceInstanceJob",
   MultiInstanceBodyCompensationContext = "multiInstanceBodyCompensationContext",
   CompensationContext = "compensationContext",
 }
@@ -75,6 +80,8 @@ export function scopeRoleName(role: ScopeRole): string {
       return "multiInstanceBody";
     case ScopeRole.MultiInstanceInstance:
       return "multiInstanceInstance";
+    case ScopeRole.MultiInstanceInstanceJob:
+      return "multiInstanceInstanceJob";
     case ScopeRole.MultiInstanceBodyCompensationContext:
       return "multiInstanceBodyCompensationContext";
     case ScopeRole.CompensationContext:
@@ -97,6 +104,8 @@ function scopeRoleRank(role: ScopeRole): number {
       return 4;
     case ScopeRole.CompensationContext:
       return 5;
+    case ScopeRole.MultiInstanceInstanceJob:
+      return 6;
   }
   return assertNever(role);
 }
@@ -201,9 +210,18 @@ function publishedScope(state: State, scope: ScopeOccurrence, here: readonly Occ
   }
   const parent = scopeOccurrenceParent(scope);
   if (parent === null || !ownedByBody(state, parent)) return unnamed("published-scope-unnamed");
-  const hosted = here.find((occurrence) => occurrence.scope === scope.id && occurrence.element === element);
-  if (hosted === undefined) return unnamed("published-instance-not-begun");
-  return named({ processInstanceId, element, activation: issueNumber(hosted.activation), role: ScopeRole.MultiInstanceInstance, variables: entries });
+  const hosted = here.find((occurrence) => occurrence.scope === scope.id && occurrence.element === element &&
+    !activationRoleIsJob(occurrence.role));
+  if (hosted !== undefined) {
+    return named({ processInstanceId, element, activation: issueNumber(hosted.activation), role: ScopeRole.MultiInstanceInstance, variables: entries });
+  }
+  // Once the instance completed, its `asyncAfter` job's anchor stands there (R-04): the scope is published by the anchor,
+  // as CIB keeps the instance's execution as a transition instance under its job. Only an anchor continuing into the
+  // body names it (H19), so no other job of the element is read as the instance.
+  const anchor = here.find((occurrence) => occurrence.scope === scope.id && occurrence.element === element &&
+    activationRoleIsJob(occurrence.role) && continuationBody(occurrence.continuation) !== null);
+  if (anchor === undefined) return unnamed("published-instance-not-begun");
+  return named({ processInstanceId, element, activation: issueNumber(anchor.activation), role: ScopeRole.MultiInstanceInstanceJob, variables: entries });
 }
 
 /**

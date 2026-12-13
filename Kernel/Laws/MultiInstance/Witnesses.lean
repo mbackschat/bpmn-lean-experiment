@@ -391,11 +391,11 @@ theorem begins_queued {program : Program} {loop : MultiInstance} (looping : Loop
     simp only [queuing, entered, Laws.State.multiInstances_mk, Laws.State.mem_multiInstanceList_single] at member
     subst member
     exact ⟨loop, looping⟩
-  continued run member o inside _ _ := by
+  continued run member o inside _ _ _ := by
     simp only [queuing, entered, Laws.State.multiInstances_mk, Laws.State.mem_multiInstanceList_single, Laws.State.occurrences_eq, Laws.State.mem_ofOccurrences_singleton]
       at member inside
     subst member inside
-    exact ⟨rfl, rfl⟩
+    rfl
   targets request queued _ body continued _ := by
     rcases queued with signal | token
     · simp only [Laws.State.allSignals, queuing, entered, Laws.State.toList_empty, List.map_nil, List.nil_append, List.mem_singleton] at signal
@@ -504,7 +504,7 @@ theorem begun_above_rejected {program : Program} :
     fun queued => by
   have := queued.above running (by simp [entered]) { secondBegin with scope := firstScope } 1 0 secondScope
     (.inl (by simp [Laws.State.allSignals, entered])) ⟨rfl, (by rw [running_instances]; rfl), rfl⟩
-    (by rw [running_instances]; rfl) ⟨secondInstance, by simp, rfl, rfl⟩
+    (by rw [running_instances]; rfl) ⟨secondInstance, by simp, rfl, rfl, rfl⟩
   omega
 
 end Kernel.Laws.MultiInstance

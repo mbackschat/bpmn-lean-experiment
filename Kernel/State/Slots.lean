@@ -96,6 +96,10 @@ structure MultiInstanceRun where
   /-- The effect-result names earlier sequential instances left, which CIB keeps on the body until it ends
   (EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result locals). -/
   results : List String := []
+  /-- Each instance whose `asyncAfter` job stands (R-04), by item: its completion writes, kept from the instance's
+  completion to its job's run, which counts the instance with them (`Feature.MultiInstance.instanceCompleted`). Values
+  only, no identity, so the commit renames nothing here; `fill` drops an item's. -/
+  awaiting : TreeMap Nat (List (String × Value)) compare := ∅
 
 /-- A running Multi-Instance Activity's record under its body occurrence's key (`MultiInstanceMap`): the
 `MultiInstanceRun` without the body occurrence, which the key holds, so one record per body occurrence holds by
@@ -115,6 +119,8 @@ structure MultiInstanceRecord where
   active : ActiveIndex := ∅
   /-- The effect-result names earlier sequential instances left (`MultiInstanceRun.results`). -/
   results : List String := []
+  /-- The instances whose `asyncAfter` job stands (`MultiInstanceRun.awaiting`). -/
+  awaiting : TreeMap Nat (List (String × Value)) compare := ∅
 
 /-- The instances in item order, the list view of `iterations`: the body's output collection reads its outputs in it. -/
 def MultiInstanceRun.instances (run : MultiInstanceRun) : List Iteration :=
@@ -136,15 +142,16 @@ def MultiInstanceRun.beginAt (run : MultiInstanceRun) (index : Nat) (scope : Sco
     iterations := run.iterations.insert index (.active scope), begun := run.begun + 1
     active := activeAdd run.active scope index }
 
-/-- The run with its instance `index` completed with `output`, counted, and no longer listed by the
-running-scope index under the scope occurrence it ran in. -/
+/-- The run with its instance `index` completed with `output`, counted, no longer listed by the
+running-scope index under the scope occurrence it ran in, and no longer awaiting its `asyncAfter` job (R-04). -/
 def MultiInstanceRun.fill (run : MultiInstanceRun) (index : Nat) (output : Option Value) :
     MultiInstanceRun :=
   { run with
     iterations := run.iterations.insert index (.completed output), completed := run.completed + 1
     active := match run.iterations[index]? with
       | some (.active scope) => activeDrop run.active scope index
-      | some .waiting | some (.completed _) | none => run.active }
+      | some .waiting | some (.completed _) | none => run.active
+    awaiting := run.awaiting.erase index }
 
 /-- The first item in item order running in the scope occurrence `scope`, the least of the index's set there: what
 `Laws.State.activeIndex_eq` reads as the first instance of the list view running there. -/
@@ -155,13 +162,13 @@ def MultiInstanceRun.activeIndex (run : MultiInstanceRun) (scope : ScopeOccurren
 def MultiInstanceRecord.toRun (record : MultiInstanceRecord) (occurrence : OccurrenceId) : MultiInstanceRun :=
   { scope := record.scope, element := record.element, occurrence, members := record.members, strings := record.strings
     iterations := record.iterations, begun := record.begun, completed := record.completed, active := record.active
-    results := record.results }
+    results := record.results, awaiting := record.awaiting }
 
 /-- A run's record under its body occurrence's key. -/
 def MultiInstanceRun.toRecord (run : MultiInstanceRun) : MultiInstanceRecord :=
   { scope := run.scope, element := run.element, members := run.members, strings := run.strings
     iterations := run.iterations, begun := run.begun, completed := run.completed, active := run.active
-    results := run.results }
+    results := run.results, awaiting := run.awaiting }
 
 /-- A record a completed Sub-Process's record keeps (`Compensable.children`), flat: the `Compensable` it was, without a
 scope occurrence, which it takes only when its holder's handler or group begins, and its group key `group`, the

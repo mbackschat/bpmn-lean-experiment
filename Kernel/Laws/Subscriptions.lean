@@ -1454,6 +1454,9 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
             cases same; cases inside
         · cases ran
       · cases ran
+        exact ops.closeComplete _ _ _ _ holds member (by simp [‹item.site = _›]) fun _ same _ inside => by
+          cases same; cases inside
+      · cases ran
     · cases ran
   · split at ran
     · split at ran

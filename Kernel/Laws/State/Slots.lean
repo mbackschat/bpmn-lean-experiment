@@ -881,7 +881,8 @@ theorem fill_def (run : MultiInstanceRun) (index : Nat) (output : Option Value) 
       { run with iterations := run.iterations.insert index (.completed output), completed := run.completed + 1,
                  active := match run.iterations[index]? with
                    | some (.active scope) => activeDrop run.active scope index
-                   | some .waiting | some (.completed _) | none => run.active } := by
+                   | some .waiting | some (.completed _) | none => run.active
+                 awaiting := run.awaiting.erase index } := by
   unfold MultiInstanceRun.fill; rfl
 
 theorem instanceRunning_def (owner : ScopeOccurrenceId → Option OccurrenceId) (runs : MultiInstanceMap)
@@ -895,7 +896,7 @@ theorem instanceRunning_def (owner : ScopeOccurrenceId → Option OccurrenceId) 
 theorem run_eq (record : MultiInstanceRecord) (occurrence : OccurrenceId) : record.toRun occurrence =
     { scope := record.scope, element := record.element, occurrence, members := record.members, strings := record.strings
       iterations := record.iterations, begun := record.begun, completed := record.completed, active := record.active
-      results := record.results } := by
+      results := record.results, awaiting := record.awaiting } := by
   simp only [MultiInstanceRecord.toRun]
 
 /-- The parked list view of a literal's map. -/
@@ -924,6 +925,10 @@ theorem run_eq (record : MultiInstanceRecord) (occurrence : OccurrenceId) : reco
     (record.toRun occurrence).active = record.active := by
   simp only [MultiInstanceRecord.toRun]
 
+@[simp] theorem toRun_awaiting (record : MultiInstanceRecord) (occurrence : OccurrenceId) :
+    (record.toRun occurrence).awaiting = record.awaiting := by
+  simp only [MultiInstanceRecord.toRun]
+
 theorem mem_multiInstanceList {m : MultiInstanceMap} {run : MultiInstanceRun} :
     run ∈ multiInstanceList m ↔ m[run.occurrence]? = some run.toRecord := by
   simp only [multiInstanceList, List.mem_map]
@@ -946,6 +951,9 @@ theorem multiInstanceList_filter_map (m : MultiInstanceMap) (f : OccurrenceId �
   simp only [multiInstanceList, Std.ExtTreeMap.toList_filter, List.filter_map]; rfl
 
 @[simp] theorem record_scope (run : MultiInstanceRun) : run.toRecord.scope = run.scope := by
+  simp only [MultiInstanceRun.toRecord]
+
+@[simp] theorem record_awaiting (run : MultiInstanceRun) : run.toRecord.awaiting = run.awaiting := by
   simp only [MultiInstanceRun.toRecord]
 
 /-- Setting a run puts it in place of the one under its body occurrence's key. -/

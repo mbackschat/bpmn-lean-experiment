@@ -207,6 +207,7 @@ def slotRows : List Field := [
   ⟨``Kernel.MultiInstanceRecord.active, .index [``Kernel.MultiInstanceRecord.iterations] fun state => { state with
     slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with active := ∅ } } }⟩,
   ordered ``Kernel.MultiInstanceRecord.results "the result names one sequential body's instances left, one instance after another",
+  ordered ``Kernel.MultiInstanceRecord.awaiting "one instance's writes in the order its completing unit made them, kept beside its activation until its `asyncAfter` job counts them (R-04)",
   -- `Compensations`
   content ``Kernel.Compensations.retained,
   content ``Kernel.Compensations.runMap,

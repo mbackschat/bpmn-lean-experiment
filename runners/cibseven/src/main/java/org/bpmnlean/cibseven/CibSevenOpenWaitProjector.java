@@ -71,6 +71,7 @@ import org.cibseven.bpm.model.bpmn.instance.IntermediateThrowEvent;
 import org.cibseven.bpm.model.bpmn.instance.LinkEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.Message;
 import org.cibseven.bpm.model.bpmn.instance.MessageEventDefinition;
+import org.cibseven.bpm.model.bpmn.instance.MultiInstanceLoopCharacteristics;
 import org.cibseven.bpm.model.bpmn.instance.Operation;
 import org.cibseven.bpm.model.bpmn.instance.ReceiveTask;
 import org.cibseven.bpm.model.bpmn.instance.ScriptTask;
@@ -414,6 +415,9 @@ final class CibSevenOpenWaitProjector {
           case INSTANCE -> projectJob(
               instance, projection, job, elementId, occurrences.pendingActivation(instance, elementId, job), null,
               JobPhase.INSTANCE, null, executable, handle);
+          case INSTANCE_AFTER -> projectJob(
+              instance, projection, job, elementId, occurrences.jobActivation(instance, elementId, job),
+              ActivationRole.JOB, JobPhase.INSTANCE_AFTER, null, executable, handle);
           case CROSSED -> {
             // A crossed mark's job whose release failed stands as CIB keeps it (CIB-EXT-0026): its job wait, or its
             // incident once its retries are spent, where the kernel failed the effect on its own wait (CIB-EXT-0049).
@@ -540,6 +544,11 @@ final class CibSevenOpenWaitProjector {
      * (`Program.stagesInstances`, R-01, CIB-OP-0008).
      */
     INSTANCE,
+    /**
+     * A Multi-Instance instance's `asyncAfter` job at the inner activity, which the kernel stands on an anchor on the
+     * element's job counter in the instance's scope occurrence, whose run counts the instance (R-04).
+     */
+    INSTANCE_AFTER,
     /** A mark the kernel crosses inside the input (CIB-EXT-0027). */
     CROSSED,
     /**
@@ -559,8 +568,9 @@ final class CibSevenOpenWaitProjector {
    * `asyncAfter`, its jobs on the flows the body leaves by (R-02); and the Event, boundary and Gateway marks
    * `eventContinuation`, `boundaryContinuation` and `gatewayContinuation` read as jobs (R-08, R-09, R-36); and an
    * instance's `asyncBefore` CIB stands at the inner activity `<id>` (`BpmnParse.java:2412-2426`), which the kernel
-   * stages on the instance's own identity (`INSTANCE`, {@link CibSevenOccurrences#stagesInstances}). Every other mark is
-   * one the kernel crosses: an effect host's instance mark, an instance's `asyncAfter`, an Event Sub-Process's, an
+   * stages on the instance's own identity (`INSTANCE`, {@link CibSevenOccurrences#stagesInstances}); and an instance's
+   * `asyncAfter` CIB stands at the inner activity, which the kernel stands on the element's job counter (`INSTANCE_AFTER`,
+   * R-04). Every other mark is one the kernel crosses: an effect host's instance mark, an Event Sub-Process's, an
    * element begun without a flow (an implicit start or a compensation handler), and the positions those three name.
    * Under the CIB profiles admission refuses each of them but an effect host's instance mark, whose job stands as the
    * effect (`Laws.AdmissionRegistry.effectHostMarked_of_admit`, CIB-LIM-0139).
@@ -597,6 +607,13 @@ final class CibSevenOpenWaitProjector {
     if (MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)
         && CibSevenOccurrences.stagesInstances(model, elementId)) {
       return Continuation.INSTANCE;
+    }
+    if (MessageJobDeclaration.ASYNC_AFTER.equals(configuration)
+        && model.getModelElementById(elementId) instanceof Activity inner
+        && inner.getLoopCharacteristics() instanceof MultiInstanceLoopCharacteristics
+        && !inner.isForCompensation()
+        && !(inner instanceof SubProcess subProcess && subProcess.triggeredByEvent())) {
+      return Continuation.INSTANCE_AFTER;
     }
     if (!(model.getModelElementById(elementId) instanceof Activity activity)
         || activity.getLoopCharacteristics() != null

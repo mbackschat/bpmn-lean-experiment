@@ -475,6 +475,36 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     ⟨Laws.State.openInstanceJob_wellFormed formed dueMs element stands settled.1 looping (Laws.Step.looping_unstarted looping),
       fun _ held => Laws.State.openInstanceJob_settled formed dueMs element stands body held,
       (Laws.State.openInstanceJob_frame _ dueMs element _ body).2.2 formed.issuer⟩
+  standAfter state run index scope writes formed member slot stands anchorable _ := by
+    have body := formed.settled.bodies run member
+    have kept := Proofs.MultiInstance.settled_setRun (next := { run with awaiting := run.awaiting.insert index writes })
+      formed.settled body
+      ((formed.settled.placed run member).of_instances (Proofs.MultiInstance.awaiting_instances run index writes) rfl)
+      (Proofs.MultiInstance.awaiting_coherent (formed.settled.coherent run member)
+        (by rw [(formed.settled.coherent run member).getElem?] at slot; exact slot) writes)
+      fun other inside context running stands' => by
+        rw [Proofs.MultiInstance.awaiting_instances]
+        exact formed.settled.apart run member other inside context running stands'
+    have slots := setRun_slots formed (next := { run with awaiting := run.awaiting.insert index writes })
+      (bodyLinked (run := run) formed member)
+    have set : Laws.State.WellFormed program
+        (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) := by
+      rw [Laws.MultiInstance.setRun_eq] at kept slots ⊢
+      exact Laws.State.slots_wellFormed formed kept (formed.busy.kept rfl rfl rfl rfl rfl
+        (by simp only [Laws.State.keptAlive_eq])) (formed.reach.kept rfl rfl rfl rfl rfl rfl) formed.holders
+        formed.retainedIn formed.resumes formed.triggers formed.owned.parkedScopes formed.parkedTargets
+        formed.parkedArrived formed.parkedIndexed slots
+    have standsSet : scope ∈ Laws.State.scopeIds
+        (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) := by
+      rw [Laws.MultiInstance.setRun_eq]; exact stands
+    have issuedSet : Laws.State.OccurrenceIssued
+        (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) run.occurrence := by
+      rw [Laws.MultiInstance.setRun_eq]; exact body.1
+    rw [Laws.MultiInstance.stand_eq]
+    refine ⟨set, Laws.State.openInstanceAfterJob_wellFormed set _ standsSet issuedSet
+      (Laws.State.job_sited _ anchorable (fun _ same => by cases same) (fun same => by cases same) fun same => by cases same)
+      (Laws.IL.JobAnchorable.unstarted anchorable), fun _ settled => ?_⟩
+    exact Laws.State.openInstanceAfterJob_settled set _ _ standsSet _ (by rw [Laws.MultiInstance.setRun_eq]; exact settled)
   enter _ element parent locals owner formed stands owned _ :=
     ⟨Laws.State.enterScope_wellFormed formed element stands locals owned,
       fun _ settled => settled.enter formed.historic formed.issuer element stands locals owner, Laws.State.enterScope_fresh formed.historic formed.issuer element stands
@@ -493,7 +523,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     obtain ⟨below, parentOf⟩ := formed.settled.placed run member _ (List.mem_of_getElem? slot)
     obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands
     subst named
-    obtain ⟨left, standing, frame⟩ := Laws.State.leaveChild_wellFormed formed inside (parentOf entry inside rfl)
+    obtain ⟨left, standing, frame⟩ := Laws.State.leaveChild_wellFormed formed inside (parentOf entry inside rfl).1
     have body : Laws.State.Settled (state.leaveScope le entry.id) run.occurrence :=
       (formed.settled.bodies run member).transport frame.occurrenceGrows
         (fun _ present _ => .inl (frame.occurrencesSublist.subset present))
@@ -1003,7 +1033,9 @@ theorem registered_collectsOnCompletion : MultiInstance.CollectsOnCompletion Reg
       exact collectsWritten writes named collection ((formed.formed found member).shaped loop looped).2.2.1 value present
     · cases same
   · rw [Laws.Registry.hooks_instanceCompleted] at ran
-    obtain ⟨found, other, index, rest⟩ := MultiInstance.instanceCompleted_queues ran
+    rcases MultiInstance.instanceCompleted_queues ran with ⟨found, other, index, rest⟩ | stood
+    rotate_left
+    · exact ⟨[], by rw [Laws.State.Queues, stood, List.append_nil], fun _ _ _ _ inside => absurd inside List.not_mem_nil⟩
     obtain ⟨output, done, _, queues⟩ := rest
     obtain ⟨new, queued, each⟩ := queues
     refine ⟨new, queued, fun _ _ _ _ inside value present => ?_⟩
@@ -1042,7 +1074,9 @@ writing the output collection. -/
 theorem registered_stopsUncollected : MultiInstance.StopsUncollected Registry.hooks := by
   intro _ _ _ _ _ _ run _ name ran member owns unfilled _ _
   rw [Laws.Registry.hooks_instanceCompleted] at ran
-  obtain ⟨_, _, _, rest⟩ := MultiInstance.instanceCompleted_queues ran
+  rcases MultiInstance.instanceCompleted_queues ran with ⟨_, _, _, rest⟩ | stood
+  rotate_left
+  · exact ⟨[], by rw [Laws.State.Queues, stood, List.append_nil], fun _ _ _ _ inside => absurd inside List.not_mem_nil⟩
   obtain ⟨_, _, _, queues⟩ := rest
   obtain ⟨new, queued, each⟩ := queues
   refine ⟨new, queued, fun _ _ _ _ inside value present => ?_⟩
@@ -1099,6 +1133,7 @@ theorem formed_contract : Laws.Step.HookContract Registry.hooks Proofs.Step.regi
     (multiInstanceKeeps_of fun program => Proofs.Cancellation.multiInstanceOps_alongside
       (Former.callsFormed_alongside program)
       ((Former.callsFormed_alongside program).stages (Former.callsFormed_occursAlongside program))
+      ((Former.callsFormed_alongside program).stands (Former.callsFormed_occursAlongside program))
       (registeredOps_wellFormed.multiInstance program))
     (Proofs.Cancellation.compensationKeeps_frame registeredOps_wellFormed Former.callsFormed_stores
       Former.callsFormed_occursAlongside)
@@ -1138,6 +1173,7 @@ theorem placed_contract : Laws.Step.HookContract Registry.hooks Proofs.Step.regi
       (fun program => (Former.placedAlongside program).toFrameAlongside) Former.placedOccursAlongside)
     (multiInstanceKeeps_of fun program => Proofs.Cancellation.multiInstanceOps_alongside
       (Former.placedAlongside program) ((Former.placedAlongside program).stages (Former.placedOccursAlongside program))
+      ((Former.placedAlongside program).stands (Former.placedOccursAlongside program))
       (registeredOps_wellFormed.multiInstance program))
     (Proofs.Cancellation.compensationKeeps_frame registeredOps_wellFormed Former.placedStores
       Former.placedOccursAlongside)

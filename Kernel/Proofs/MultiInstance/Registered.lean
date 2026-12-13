@@ -174,7 +174,18 @@ theorem instanceCompleted_framed {ctx : Ctx} {body : OccurrenceId} {occurrence :
     (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after) :
     RunsFramed ctx.program after := by
   have ops := Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program
-  obtain ⟨run, loop, index, found⟩ := Laws.MultiInstance.instanceCompleted_spec ran
+  rcases Laws.MultiInstance.instanceCompleted_spec ran with ⟨run, loop, index, found⟩ | ⟨run, loop, index, stood⟩
+  rotate_left
+  · obtain ⟨writes', rfl⟩ := stood.stood
+    have member := Laws.MultiInstance.found_mem stood.found
+    have set := setRun_framed framed.keyed (fun other inside _ => framed.framed other inside)
+      ((framed.framed run member).awaiting index writes')
+    obtain ⟨-, grown, -, frame⟩ := stand_moves run index occurrence.scope writes' state
+    refine set.carry (.grow (fun entry inside => .inl ?_) (fun entry inside => ?_) (by rw [frame.2])
+      fun o present => grown o ?_)
+    · rw [frame.1] at inside; rwa [Laws.MultiInstance.setRun_eq]
+    · rw [frame.1]; rwa [Laws.MultiInstance.setRun_eq] at inside
+    · rwa [Laws.MultiInstance.setRun_eq] at present
   obtain ⟨output, done⟩ := found
   obtain ⟨results, counted, left, ended⟩ := done.ends
   have member := Laws.MultiInstance.found_mem done.found
@@ -288,6 +299,7 @@ theorem beginsKept_contract (T : TreeMap UnitKey Transition compare) (log : RunL
     (Proofs.Step.multiInstanceKeeps_of fun program =>
       multiInstanceOps_alongside (beginsKept_alongside program T log unit)
         ((beginsKept_alongside program T log unit).toFrameAlongside.stages (beginsKept_occursAlongside program T log unit))
+        ((beginsKept_alongside program T log unit).toFrameAlongside.stands (beginsKept_occursAlongside program T log unit))
         (Proofs.Step.registeredOps_wellFormed.multiInstance program))
     (compensationKeeps_frame Proofs.Step.registeredOps_wellFormed (fun program => beginsKept_stores program T log unit)
       fun program => beginsKept_occursAlongside program T log unit)
@@ -425,10 +437,12 @@ theorem numbering_occursAlongside {below : Issue → Issue → Prop} (program : 
     ⟨(runsFramed_occursAlongside program).reserve s element scope role continuation formed stands on
       (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
       fun apart => (kept.2 apart).reserve formed (by
-        rcases on with ⟨roled, flows, reservable⟩ | ⟨job, flows, anchorable⟩ | ⟨-, ⟨body, into, -⟩, -, unslotted⟩
+        rcases on with ⟨roled, flows, reservable⟩ | ⟨job, flows, anchorable⟩ | ⟨-, ⟨body, into, -⟩, -, unslotted⟩ |
+          ⟨job, ⟨body, into, -⟩, -⟩
         · exact .inl ⟨flows, reservableOn_unlooped apart (.inl ⟨roled, reservable⟩)⟩
         · exact .inl ⟨flows, reservableOn_unlooped apart (.inr ⟨job, anchorable⟩)⟩
-        · exact .inr ⟨⟨body, into⟩, unslotted⟩) stands.mem⟩
+        · exact .inr (.inl ⟨⟨body, into⟩, unslotted⟩)
+        · exact .inr (.inr ⟨job, body, into⟩)) stands.mem⟩
   occur s element scope leave writes rule formed source anchored kept :=
     ⟨(runsFramed_occursAlongside program).occur s element scope leave writes rule formed
       (source.imp_right fun ⟨held, kept, queued⟩ => ⟨held, kept.1, queued⟩) (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1, fun apart =>
@@ -478,7 +492,7 @@ theorem reservedApart_of_dequeued {below : Issue → Issue → Prop} {pick : Law
   rcases dequeued.queued with ⟨_, _, popped⟩ | ⟨_, _, popped⟩ <;> try rw [Laws.State.takeToken_eq] at popped
   all_goals
     subst popped
-    obtain ⟨⟨-, body, on⟩, same⟩ := held.2.reserved request queuedHere run member active _ named reserved inside rfl element
+    obtain ⟨⟨-, -, body, on⟩, same⟩ := held.2.reserved request queuedHere run member active _ named reserved inside rfl element
       role unbegun
     exact other body (same.trans on)
 
@@ -615,6 +629,8 @@ theorem grown_keeps (s0 : State) :
     multiInstanceOps_alongside (grown_alongside s0 program)
       (fun _ dueMs element scope body formed _ _ _ _ _ kept => kept.trans
         (Laws.State.openInstanceJob_staged formed.issuer formed.activations dueMs element scope body).2.2.1)
+      (fun _ dueMs element scope body formed _ _ _ _ kept => kept.trans
+        (Laws.State.openInstanceAfterJob_grows formed.issuer dueMs element scope body))
       (Proofs.Step.registeredOps_wellFormed.multiInstance program)
 
 /-- `Hooks.behaveBody` issues no fewer keys than the state it runs on, as `grown_keeps` reads it. -/
@@ -629,6 +645,8 @@ theorem behaveBody_grown (s0 : State) {ctx : Ctx} {header : Header} {envelope : 
   (MultiInstance.behaveBody_keeps (multiInstanceOps_alongside (grown_alongside s0 ctx.program)
       (fun _ dueMs element scope body formed _ _ _ _ _ kept => kept.trans
         (Laws.State.openInstanceJob_staged formed.issuer formed.activations dueMs element scope body).2.2.1)
+      (fun _ dueMs element scope body formed _ _ _ _ kept => kept.trans
+        (Laws.State.openInstanceAfterJob_grows formed.issuer dueMs element scope body))
       (Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program)) looped entry holds member begun frame.scopes
     (congrArg (·.multiInstances) frame.slots) ran).2
 
@@ -840,6 +858,8 @@ theorem sided_contract (T : TreeMap UnitKey Transition compare) (log : RunLog) (
       (Proofs.Step.multiInstanceKeeps_of fun program =>
         multiInstanceOps_alongside (beginsKept_alongside program T log unit)
           ((beginsKept_alongside program T log unit).toFrameAlongside.stages
+            (beginsKept_occursAlongside program T log unit))
+          ((beginsKept_alongside program T log unit).toFrameAlongside.stands
             (beginsKept_occursAlongside program T log unit))
           (Proofs.Step.registeredOps_wellFormed.multiInstance program))
       (multiInstanceKeeps_composed runBelow_fresh))
@@ -1103,6 +1123,9 @@ theorem unstarted_keeps (b : State) :
       (fun _ dueMs element scope body formed _ stands _ _ _ kept =>
         (unstarted_alongside b program).toFrameAlongside.openInstanceJob formed dueMs element scope body
           (kept.reserve formed stands.mem .element (.multiInstance body)))
+      (fun _ dueMs element scope body formed _ stands _ _ kept =>
+        (unstarted_alongside b program).toFrameAlongside.openInstanceAfterJob formed dueMs element scope body
+          (kept.reserve formed stands.mem .job (.multiInstance body)))
       (Proofs.Step.registeredOps_wellFormed.multiInstance program)
 
 /-- The registered Multi-Instance hooks keep `SinceFramed`: its `WellFormed` and `Unstarted` parts by their feature

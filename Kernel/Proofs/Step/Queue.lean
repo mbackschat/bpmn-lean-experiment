@@ -283,7 +283,7 @@ theorem released_wellFormed {state : State} (formed : Laws.State.WellFormed prog
   obtain ⟨unbegun, -, -, ⟨-, staged⟩⟩ := (formed.sited item member).2.1 job (by rw [kind, Laws.State.job_view]) held present
     named
   obtain ⟨role, body, continues⟩ := staged phase
-  have stagedHeld : Laws.State.StagedInstance held := ⟨unbegun, body, continues⟩
+  have stagedHeld : Laws.State.StagedInstance held := ⟨unbegun, role, body, continues⟩
   obtain ⟨waited, waitedIn, waitedNamed, ⟨element, placed⟩⟩ := formed.owned.itemOccurrences item member
   have atHeld : ∀ found ∈ state.occurrences, found.id = held.id → found = held := fun found inside same =>
     Laws.State.nodup_map_eq formed.distinct.occurrences inside present same

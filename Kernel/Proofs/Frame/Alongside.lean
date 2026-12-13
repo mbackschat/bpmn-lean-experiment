@@ -34,16 +34,20 @@ theorem Within.up {s : State} {inner outer : ScopeOccurrenceId} (within : Within
   | parent child parent _ member link above => exact .inr ⟨child, member, rfl, parent, link, above⟩
 
 /-- A reservation on the counter `role` that `OccursAlongside.reserve` admits: a subscription's on its element's own
-(`Reservable`), a job's anchor on its element's job counter (`Laws.IL.JobAnchorable`), each continuing by its flows; or a
+(`Reservable`), a job's anchor on its element's job counter (`Laws.IL.JobAnchorable`), each continuing by its flows; a
 Multi-Instance instance staged behind its `asyncBefore` job on its looping element's own counter, continuing into an
-issued body, in a scope occurrence whose slot has not opened yet (R-01, `State.openInstanceJob`). -/
+issued body, in a scope occurrence whose slot has not opened yet (R-01, `State.openInstanceJob`); or a job's anchor on its
+element's job counter continuing into an issued body, an instance's `asyncAfter` anchor (R-04,
+`State.openInstanceAfterJob`). -/
 abbrev ReservationAdmitted (program : Program) (s : State) (element : ElementId) (scope : ScopeOccurrenceId)
     (role : ActivationRole) (continuation : Continuation) : Prop :=
   role = .element ∧ continuation = .flow ∧ Reservable program element ∨
   role = .job ∧ continuation = .flow ∧ Laws.IL.JobAnchorable program element ∨
   role = .element ∧ (∃ body, continuation = .multiInstance body ∧ Laws.State.OccurrenceIssued s body) ∧
     program.stagesInstances element = true ∧
-    ∀ run ∈ s.slots.multiInstances, Iteration.active scope ∉ run.instances
+    (∀ run ∈ s.slots.multiInstances, Iteration.active scope ∉ run.instances) ∨
+  role = .job ∧ (∃ body, continuation = .multiInstance body ∧ Laws.State.OccurrenceIssued s body) ∧
+    Laws.IL.JobAnchorable program element
 
 /-- What the features' records supply, for a property `rel` carried beside `WellFormed` under `program`, where they
 make or queue a reservation or a trigger, or read the program: a subscription reserves a `Reservable` element; a queued
@@ -273,10 +277,11 @@ theorem reserve_continues {program : Program} {s : State} {element : ElementId} 
     (on : ReservationAdmitted program s element scope role continuation) :
     ∀ body, continuation = .multiInstance body → Laws.State.OccurrenceIssued s body := by
   intro body same
-  rcases on with ⟨_, flows, _⟩ | ⟨_, flows, _⟩ | ⟨_, ⟨named, into, issued⟩, _⟩
+  rcases on with ⟨_, flows, _⟩ | ⟨_, flows, _⟩ | ⟨_, ⟨named, into, issued⟩, _⟩ | ⟨_, ⟨named, into, issued⟩, _⟩
   · exact absurd (flows ▸ same) (Laws.Step.flow_ne_multiInstance body)
   · exact absurd (flows ▸ same) (Laws.Step.flow_ne_multiInstance body)
-  · rw [into] at same
+  all_goals
+    rw [into] at same
     cases same
     exact issued
 
@@ -302,7 +307,7 @@ theorem BeginFits.released {program : Program} {s : State} (formed : WellFormed 
   obtain ⟨unbegun, -, -, ⟨-, staged⟩⟩ := (formed.sited item member).2.1 job (by rw [kind, Laws.State.job_view]) held present
     named
   obtain ⟨role, body, continues⟩ := staged phase
-  have stagedHeld : Laws.State.StagedInstance held := ⟨unbegun, body, continues⟩
+  have stagedHeld : Laws.State.StagedInstance held := ⟨unbegun, role, body, continues⟩
   obtain ⟨waited, waitedIn, facts⟩ := formed.owned.itemOccurrences item member
   have atHeld : ∀ found ∈ s.occurrences, found.id = held.id → found = held := fun found inside same =>
     Laws.State.nodup_map_eq formed.distinct.occurrences inside present same
@@ -679,7 +684,36 @@ theorem FrameAlongside.stages {program : Program} {srel : State → Prop} (side 
   fun s dueMs element scope body formed issued stands unslotted looping anchored kept =>
     side.openInstanceJob formed dueMs element scope body
       (occurs.reserve s element scope .element (.multiInstance body) formed stands
-        (.inr (.inr ⟨rfl, ⟨body, rfl, issued⟩, looping, unslotted⟩)) anchored kept)
+        (.inr (.inr (.inl ⟨rfl, ⟨body, rfl, issued⟩, looping, unslotted⟩))) anchored kept)
+
+/-- What a relation beside `WellFormed` needs to be kept by an instance's `asyncAfter` job (R-04): its anchor on the
+job counter of an element that may anchor a job, in a scope occurrence that stands, continuing into an issued body. -/
+def StandsAlongside (program : Program) (rel : State → Prop) : Prop :=
+  ∀ s dueMs element scope body, WellFormed program s → Laws.State.OccurrenceIssued s body → Laws.Step.ScopeStands s scope →
+    Laws.IL.JobAnchorable program element →
+    Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope → rel s →
+    rel (s.openInstanceAfterJob dueMs element scope body).1
+
+/-- An instance's `asyncAfter` job (R-04) is a reservation on its element's job counter, continuing into its body, an
+issue and an added item: past the reservation, the frame. -/
+theorem FrameAlongside.openInstanceAfterJob {program : Program} {srel : State → Prop}
+    (side : FrameAlongside program rel srel) {s : State} (formed : WellFormed program s) (dueMs : Nat)
+    (element : ElementId) (scope : ScopeOccurrenceId) (body : OccurrenceId)
+    (reserved : rel (s.reserve element scope .job (.multiInstance body)).1) :
+    rel (s.openInstanceAfterJob dueMs element scope body).1 := by
+  refine side.frame (s.reserve element scope .job (.multiInstance body)).1 _ ?_ reserved
+  rw [Laws.State.openInstanceAfterJob_eq, Laws.State.putItem_eq]
+  have fresh := Laws.State.reserve_reserves s element scope .job (.multiInstance body) |>.issuer formed.issuer
+  exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
+    (reachStep := .shift _ _ rfl rfl (by simp only [Laws.State.reachReported_def]))
+
+/-- A relation the frame and the reservations keep is kept by an instance's `asyncAfter` job (R-04). -/
+theorem FrameAlongside.stands {program : Program} {srel : State → Prop} (side : FrameAlongside program rel srel)
+    (occurs : OccursAlongside program rel) : StandsAlongside program rel :=
+  fun s dueMs element scope body formed issued stands anchorable anchored kept =>
+    side.openInstanceAfterJob formed dueMs element scope body
+      (occurs.reserve s element scope .job (.multiInstance body) formed stands
+        (.inr (.inr (.inr ⟨rfl, ⟨body, rfl, issued⟩, anchorable⟩))) anchored kept)
 
 /-- Closing an item moves nothing `rel` reads. -/
 theorem FrameAlongside.closeItem {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)

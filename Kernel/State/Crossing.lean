@@ -54,7 +54,8 @@ def boundaryMarks (program : Program) (key : OccurrenceKey) : BoundaryMarks :=
     | .element, some envelope =>
       if element.isCompensationActivity then .none else
       match envelope.multiInstance with
-      | some loop => { before := loop.asyncBefore && !element.instanceStanding, after := loop.asyncAfter }
+      -- An instance's `asyncAfter` stands its job (R-04, `Feature.MultiInstance.instanceCompleted`).
+      | some loop => { before := loop.asyncBefore && !element.instanceStanding, after := false }
       | none =>
         { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
           after := envelope.asyncAfter && !element.jobAfter }

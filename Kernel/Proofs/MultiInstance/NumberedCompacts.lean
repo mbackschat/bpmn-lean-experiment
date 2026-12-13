@@ -134,14 +134,15 @@ theorem committedBelow_renamed (formed : WellFormed program state) (counted : Co
     (one : run.instances[first]? = some (.active fs)) (two : run.instances[second]? = some (.active ss))
     {e l : Occurrence} (eIn : e ∈ state.occurrences) (lIn : l ∈ state.occurrences) (eAt : e.scope = fs)
     (lAt : l.scope = ss) (eOn : e.continuation = .multiInstance run.occurrence)
-    (lOn : l.continuation = .multiInstance run.occurrence) (held : RunBelow log e.activation l.activation) :
+    (lOn : l.continuation = .multiInstance run.occurrence) (eRole : e.role = .element) (lRole : l.role = .element)
+    (held : RunBelow log e.activation l.activation) :
     Laws.MultiInstance.CommittedBelow (commitRenaming schedule start log (ordered log state) e.activation)
       (commitRenaming schedule start log (ordered log state) l.activation) := by
   have slotsNamed : ∀ (issue : Issue) (slot : ActivationSlot), (ordered log state).issued[issue]? = some (.activation slot) →
       NameTabled (ordered log state) slot.processInstance := fun issue slot inside =>
     NameTabled.grow (s := state) (t := ordered log state) (fun _ _ found => found) (formed.issued.slots issue slot inside)
-  have eCont := queued.continued run runIn e eIn eOn (eAt ▸ List.mem_of_getElem? one)
-  have lCont := queued.continued run runIn l lIn lOn (lAt ▸ List.mem_of_getElem? two)
+  have eCont := And.intro (queued.continued run runIn e eIn eOn eRole (eAt ▸ List.mem_of_getElem? one)) eRole
+  have lCont := And.intro (queued.continued run runIn l lIn lOn lRole (lAt ▸ List.mem_of_getElem? two)) lRole
   have named : state.instanceOf e.scope = state.instanceOf l.scope := by
     rw [eAt, lAt, slot_instance formed owns runIn uncalled one, slot_instance formed owns runIn uncalled two]
   have slotSame : slotOf (key state e) = slotOf (key state l) := by
@@ -265,17 +266,19 @@ theorem orderJournal_numbered (formed : WellFormed program state) (counted : Cou
   · obtain ⟨run, runIn, rfl⟩ := compact_bodies ran member
     refine ⟨?_, ?_⟩
     · intro first second firstScope secondScope lower one two earlier earlierIn later laterIn atFirst atSecond
-        earlierBody laterBody
+        earlierBody laterBody earlierRole laterRole
       obtain ⟨firstSlot, atOne, rfl⟩ := renamed_slot one
       obtain ⟨secondSlot, atTwo, rfl⟩ := renamed_slot two
       obtain ⟨e, eIn, rfl⟩ := compact_occurrence_eq ran earlierIn
       obtain ⟨l, lIn, rfl⟩ := compact_occurrence_eq ran laterIn
       have eAt := (inSlot run runIn firstSlot (List.mem_of_getElem? atOne) e eIn atFirst.symm).symm
       have lAt := (inSlot run runIn secondSlot (List.mem_of_getElem? atTwo) l lIn atSecond.symm).symm
+      have eRole : e.role = .element := by simpa using earlierRole
+      have lRole : l.role = .element := by simpa using laterRole
       exact committedBelow_renamed formed counted owns queued runIn (uncalled run runIn) lower atOne atTwo eIn lIn eAt lAt
-        (intoBody e eIn run runIn earlierBody) (intoBody l lIn run runIn laterBody)
+        (intoBody e eIn run runIn earlierBody) (intoBody l lIn run runIn laterBody) eRole lRole
         ((numbered run runIn).1 first second firstSlot secondSlot lower atOne atTwo e eIn l lIn eAt lAt
-          (intoBody e eIn run runIn earlierBody) (intoBody l lIn run runIn laterBody))
+          (intoBody e eIn run runIn earlierBody) (intoBody l lIn run runIn laterBody) eRole lRole)
     · intro scope active o member at_ element role
       obtain ⟨slot, slotIn, rfl⟩ := renamed_active active
       obtain ⟨old, oldIn, rfl⟩ := compact_occurrence_eq ran member
@@ -291,12 +294,13 @@ theorem orderJournal_numbered (formed : WellFormed program state) (counted : Cou
       obtain ⟨run, runIn, rfl⟩ := compact_bodies ran member
       exact queued.looped run runIn
     case continued =>
-      intro run member o oIn continuation active
+      intro run member o oIn continuation role active
       obtain ⟨run, runIn, rfl⟩ := compact_bodies ran member
       obtain ⟨old, oldIn, rfl⟩ := compact_occurrence_eq ran oIn
       obtain ⟨slot, slotIn, same⟩ := renamed_active active
       have slotIs := inSlot run runIn slot slotIn old oldIn same.symm
-      exact queued.continued run runIn old oldIn (intoBody old oldIn run runIn continuation) (slotIs ▸ slotIn)
+      simpa using queued.continued run runIn old oldIn (intoBody old oldIn run runIn continuation) (by simpa using role)
+        (slotIs ▸ slotIn)
     case targets => intro request queuedIn; exact absurd queuedIn (quiet_queued quiet)
     case released => intro request queuedIn; exact absurd queuedIn (quiet_queued quiet)
     case reserved => intro request queuedIn; exact absurd queuedIn (quiet_queued quiet)
@@ -335,8 +339,8 @@ theorem orderJournal_unbegunUnlooped (formed : WellFormed program state) (counte
     (unbegun : UnbegunUnlooped program state) (made : orderJournal schedule start (.ok (state, log)) = .ok after) : UnbegunUnlooped program after := by
   intro occurrence member flag roled
   obtain ⟨old, inside, rfl⟩ := compact_occurrence_eq (orderJournal_spec formed counted batches made) member
-  rcases unbegun old inside flag roled with ⟨⟨unbegun', body, on⟩, held⟩ | unlooped
-  · exact .inl ⟨⟨unbegun', _, by rw [on]; exact Continuation.rekey_multiInstance _ _ _⟩, held⟩
+  rcases unbegun old inside flag roled with ⟨⟨unbegun', role, body, on⟩, held⟩ | unlooped
+  · exact .inl ⟨⟨unbegun', role, _, by rw [on]; exact Continuation.rekey_multiInstance _ _ _⟩, held⟩
   · exact .inr unlooped
 
 /-- Facts whose occurrence keys are another list's list their begins in its order. -/

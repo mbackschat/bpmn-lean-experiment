@@ -130,10 +130,12 @@ def InputStart (s : State) : Prop :=
   s.batchSignals = [] ∧ s.queuedSignals.isEmpty = true ∧ s.queuedTokens.isEmpty = true ∧ s.transitions.isEmpty = true ∧
     s.draft.started = [] ∧ s.issued = ∅
 
-/-- A staged instance's reservation (R-01): unbegun, continuing into a Multi-Instance body. Keyed on the reservation's
-continuation, which only `State.openInstanceJob` sets on a reservation, so no other opener's field reaches it. -/
+/-- A staged instance's reservation (R-01): unbegun, under the element role, continuing into a Multi-Instance body.
+Keyed on the role and the continuation together: `State.openInstanceJob` is the one opener that sets that continuation on
+an element-role reservation, while `State.openInstanceAfterJob` sets it on a job-role one, an instance's `asyncAfter`
+anchor (R-04), which is no staged instance. -/
 def StagedInstance (occurrence : Occurrence) : Prop :=
-  occurrence.begun = false ∧ ∃ body, occurrence.continuation = .multiInstance body
+  occurrence.begun = false ∧ occurrence.role = .element ∧ ∃ body, occurrence.continuation = .multiInstance body
 
 /-- The item on a staged reservation is its one instance job (R-01): every other opener opens on a begun occurrence
 (`State.openItem`) or on a fresh reservation continuing by its flows (`State.openSubscription`), and a rekind keeps an

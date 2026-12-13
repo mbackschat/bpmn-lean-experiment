@@ -428,7 +428,7 @@ theorem signal_keeps (contract : HookContract hooks hookWrites inv) (phases : Bo
       · have := phases.issued _ _ _ popped old
         rw [named] at this
         exact (fresh (phases.issuer _ _ popped) stands.mem this).elim
-      · obtain ⟨-, body, continues⟩ := staged
+      · obtain ⟨-, -, body, continues⟩ := staged
         rw [new, flows] at continues
         cases continues
     rcases occurrences _ member with old | new

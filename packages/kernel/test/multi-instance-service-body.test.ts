@@ -251,10 +251,10 @@ function refusedDepthFirst(json: Json): string | null {
   return admit(decoded.value);
 }
 
-test("a looping Service Task's instances' asyncAfter is refused under every schedule, its job meeting the hub, while its body's stands its job", () => {
-  // CIB stands both as jobs; the kernel would cross the instances' inside the input (CIB-LIM-0139), so admission refuses
-  // it (R-04), and stands the body's as the element's job on the flow the body leaves by (R-02).
-  assert.equal(refusedDepthFirst(program({ loop: { asyncAfter: true } })), "job.asynchronous.multiInstanceAfter");
+test("a looping Service Task's instances' asyncAfter and its body's each stand their jobs under the depth-first schedule", () => {
+  // CIB stands both as jobs: the instances' on the instance's anchor, which counts the instance when it runs (R-04), the
+  // body's as the element's job on the flow the body leaves by (R-02).
+  assert.equal(refusedDepthFirst(program({ loop: { asyncAfter: true } })), null);
   assert.equal(refusedDepthFirst(program({ envelope: { asyncAfter: true } })), null);
   assert.equal(refusedDepthFirst(program({})), null);
 });
@@ -288,8 +288,7 @@ test("a sequential re-read gives the next instance the item at its index in the 
 });
 
 test("a re-read shorter than the next index fails the completion", () => {
-  // CIB's iterator throws past the end (`MultiInstanceActivityBehavior.getElementAtIndex`); the loop's asyncAfter mark,
-  // under which the re-read would run in the after-job, is refused (`job.asynchronous.multiInstanceAfter`).
+  // CIB's iterator throws past the end (`MultiInstanceActivityBehavior.getElementAtIndex`).
   const stimuli = [start(items("a", "b")), replace("shorten", items("a")), result(1)];
   assert.deepEqual(journey(run(reread(), stimuli)).at(-1), ["result-1", "rolledBack", [1]]);
   assert.deepEqual(journey(run(program({ mode: "sequential" }), stimuli)).at(-1), ["result-1", "committed", [2]]);

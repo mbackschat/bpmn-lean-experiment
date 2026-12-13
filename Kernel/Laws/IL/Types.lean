@@ -240,6 +240,16 @@ theorem JobAnchorable.unstarted {program : Program} {element : ElementId} (ancho
     have := anchorable
     simpa [Option.isNone_iff_eq_none] using this
 
+/-- An element that is no start Event may anchor a job. -/
+theorem JobAnchorable.of_unstarted {program : Program} {element : ElementId}
+    (unstarted : ((program.element? element).bind (·.start?)).isSome = false) : JobAnchorable program element := by
+  unfold JobAnchorable Program.jobAnchorable
+  cases found : program.element? element with
+  | none => rfl
+  | some located =>
+    rw [found] at unstarted
+    simpa [Option.isNone_iff_eq_none] using unstarted
+
 /-- The element `Program.element?` finds is one of the program's. -/
 theorem element?_mem {program : Program} {id : ElementId} {element : Element} (found : program.element? id = some element) :
     element ∈ program.elements := by

@@ -84,6 +84,21 @@ theorem setRun_framed {program : Program} {s : State} {next : MultiInstanceRun} 
   · exact move (others run held differs)
   · exact move fresh
 
+/-- The record whose slot keeps an instance's writes (R-04) keeps what `RunFramed` asks of the run. -/
+theorem RunFramed.awaiting {program : Program} {s : State} {run : MultiInstanceRun} (each : RunFramed program s run)
+    (index : Nat) (writes : List (String × Value)) :
+    RunFramed program s { run with awaiting := run.awaiting.insert index writes } := by
+  have view := awaiting_instances run index writes
+  refine ⟨⟨each.owned.body, each.owned.bodyScope, fun i scope slot => each.owned.instanceScopes i scope (view ▸ slot),
+    fun first second scope one two => each.owned.ownScopes first second scope (view ▸ one) (view ▸ two)⟩,
+    fun loop looped => ?_, each.bodyOwns, fun scope active => each.unowned scope (view ▸ active),
+    fun scope active => each.uncalled scope (view ▸ active)⟩
+  obtain ⟨sequential, parallel, fits⟩ := each.shaped loop looped
+  refine ⟨fun mode => ?_, fun mode slot inside => parallel mode slot (view ▸ inside),
+    fun output inside => fits output (view ▸ inside)⟩
+  obtain ⟨filled, current, waiting, parts⟩ := sequential mode
+  exact ⟨filled, current, waiting, view.trans parts.1, parts.2⟩
+
 /-- No scope occurrence of a well-formed state carries a key it has not issued. -/
 theorem issued_fresh {program : Program} {s : State} (formed : WellFormed program s) {scope : ScopeOccurrenceId}
     (fresh : ¬ Laws.State.ScopeIssued s scope) : scope ∉ scopeIds s := fun inside => by
@@ -471,7 +486,17 @@ theorem instanceCompleted_snapshots (mi : ∀ program, Laws.MultiInstance.MultiI
     (stands : occurrence.scope ∈ scopeIds state)
     (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after) :
     Snapshots b after := by
-  obtain ⟨run, loop, index, found⟩ := Laws.MultiInstance.instanceCompleted_spec ran
+  rcases Laws.MultiInstance.instanceCompleted_spec ran with ⟨run, loop, index, found⟩ | ⟨run, loop, index, stood⟩
+  rotate_left
+  · obtain ⟨writes', rfl⟩ := stood.stood
+    have member := Laws.MultiInstance.found_mem stood.found
+    have view := awaiting_instances run index writes'
+    have same : Laws.MultiInstance.SnapshotFixed run { run with awaiting := run.awaiting.insert index writes' } :=
+      ⟨rfl, by rw [view], rfl, rfl, rfl, fun _ _ filled => view ▸ filled⟩
+    refine (Snapshots.setRun (next := { run with awaiting := run.awaiting.insert index writes' }) kept
+      (fun earlier inside named => snapshotFixed_trans (kept.fixed earlier inside run member named.symm) same)
+      fun apart => view ▸ kept.generated run member apart).same ?_
+    rw [(stand_moves run index occurrence.scope writes' state).2.2.2.2]
   obtain ⟨output, done⟩ := found
   obtain ⟨results, counted, left, ended⟩ := done.ends
   have member := Laws.MultiInstance.found_mem done.found
@@ -635,7 +660,16 @@ theorem instanceCompleted_continued
     (formed : WellFormed ctx.program state) (kept : Continued state) (grows : OccurrenceGrows state after)
     (stands : occurrence.scope ∈ scopeIds state)
     (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after) : Continued after := by
-  obtain ⟨run, loop, index, found⟩ := Laws.MultiInstance.instanceCompleted_spec ran
+  rcases Laws.MultiInstance.instanceCompleted_spec ran with ⟨run, loop, index, found⟩ | ⟨run, loop, index, stood⟩
+  rotate_left
+  · obtain ⟨writes', rfl⟩ := stood.stood
+    obtain ⟨added, -, tokens, -⟩ := stand_moves run index occurrence.scope writes' state
+    have signals := stand_signals run index occurrence.scope writes' state
+    refine kept.hooked grows ⟨fun o inside => (added o inside).imp id fun on body same => ?_,
+      fun request inside _ _ => .inl (inside.imp (signals ▸ ·) (tokens ▸ ·))⟩
+    rw [on] at same
+    cases same
+    exact (formed.settled.bodies run (Laws.MultiInstance.found_mem stood.found)).1
   obtain ⟨output, done⟩ := found
   obtain ⟨results, counted, left, ended⟩ := done.ends
   have leftOf := Laws.State.leaveScope_left (le := ctx.positionLe) formed stands

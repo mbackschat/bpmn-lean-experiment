@@ -163,6 +163,7 @@
         "activity",
         "multiInstanceBody",
         "multiInstanceInstance",
+        "multiInstanceInstanceJob",
         "multiInstanceBodyCompensationContext",
         "compensationContext"
       ]
@@ -692,7 +693,6 @@
         "job.asynchronous.eventSubProcess",
         "job.asynchronous.implicitStart",
         "job.asynchronous.link",
-        "job.asynchronous.multiInstanceAfter",
         "job.asynchronous.multiInstanceBody",
         "job.asynchronous.multiInstanceInstance",
         "job.asynchronous.noOutflow",

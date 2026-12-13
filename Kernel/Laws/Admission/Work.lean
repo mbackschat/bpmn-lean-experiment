@@ -48,13 +48,11 @@ theorem deferredPosition_of_any {schedule : BranchSchedule} {site : EventSite} {
   split at passed <;> exact ⟨_, passed⟩
 
 /-- An element that passed `deferredPosition` without the in-place positions carries no mark no job stands for, in the
-terms `marks` reads (`Laws.State.Unmarked`): its loop's `asyncAfter` is unset and its loop's `asyncBefore` stands each
-instance's own job, and its `asyncBefore` has its job, its body's for a looping element, and an incoming flow, its
+terms `marks` reads (`Laws.State.Unmarked`): its loop's `asyncBefore` stands each instance's own job, and its `asyncBefore` has its job, its body's for a looping element, and an incoming flow, its
 `asyncAfter` its jobs. -/
 theorem unmarked_of_deferredPosition {site : EventSite} {element : Element} (passed : deferredPosition false site element = none)
     {envelope : Envelope} (enveloped : element.envelope? = some envelope) :
-    (∀ loop, envelope.multiInstance = some loop →
-      (loop.asyncBefore && !element.instanceStanding) = false ∧ loop.asyncAfter = false) ∧
+    (∀ loop, envelope.multiInstance = some loop → (loop.asyncBefore && !element.instanceStanding) = false) ∧
     (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧
     (envelope.asyncAfter && !element.jobAfter) = false := by
   simp only [deferredPosition, enveloped] at passed
@@ -72,8 +70,8 @@ theorem effectHostMarked_of_deferredPosition {inPlace : Bool} {site : EventSite}
     (passed : deferredPosition inPlace site element = none) {envelope : Envelope} (enveloped : element.envelope? = some envelope)
     (handler : element.isCompensationActivity = false) :
     (envelope.multiInstance.isSome → (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false) ∧
-    (∀ loop, envelope.multiInstance = some loop → loop.asyncAfter = false ∧
-      ((loop.asyncBefore && !element.instanceStanding) = true → element.effectHost = true)) ∧
+    (∀ loop, envelope.multiInstance = some loop →
+      (loop.asyncBefore && !element.instanceStanding) = true → element.effectHost = true) ∧
     ((envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = true → element.effectHost = true) ∧
     (envelope.asyncAfter && !element.jobAfter) = false := by
   simp only [deferredPosition, enveloped] at passed

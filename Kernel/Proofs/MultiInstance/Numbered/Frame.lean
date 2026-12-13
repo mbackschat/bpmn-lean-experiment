@@ -151,6 +151,18 @@ theorem NumberedBy.unmoved {below : Issue → Issue → Prop} {program : Program
   held.shrink ⟨runs ▸ .refl _, fun _ inside => occurrences ▸ inside, fun _ inside => .inl (scopes ▸ inside),
     fun _ _ outside => absurd (runs ▸ ‹_›) outside, .same begins deferred queuedSignals queuedTokens, pending⟩
 
+/-- An instance's `asyncAfter` job (R-04) keeps `Numbered`: its anchor is a reservation on the job counter, which
+numbers no instance, and its item and issues move nothing `Numbered` reads. -/
+theorem NumberedBy.openInstanceAfterJob {below : Issue → Issue → Prop} {program other : Program} {s : State}
+    (formed : WellFormed other s) {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s)
+    (held : NumberedBy below program s) (dueMs : Nat) (element : ElementId) (body : OccurrenceId) :
+    NumberedBy below program (s.openInstanceAfterJob dueMs element scope body).1 := by
+  have reserved := held.reserve (element := element) (role := .job) (continuation := .multiInstance body) formed
+    (.inr (.inr ⟨rfl, body, rfl⟩)) stands
+  rw [Laws.State.openInstanceAfterJob_eq, Laws.State.putItem_eq]
+  exact reserved.unmoved rfl rfl rfl rfl rfl rfl rfl fun _ pending =>
+    .inl (Laws.Step.occurPending_kept (.of_eq rfl rfl rfl rfl) (.same rfl) pending)
+
 /-- Entering a scope occurrence at a key not issued keeps `Numbered`: no active instance and no queued begin names the
 fresh key, each issued. -/
 theorem NumberedBy.enter {below : Issue → Issue → Prop} {program other : Program} {s t : State} (formed : WellFormed other s) (owns : SlotsOwned s)

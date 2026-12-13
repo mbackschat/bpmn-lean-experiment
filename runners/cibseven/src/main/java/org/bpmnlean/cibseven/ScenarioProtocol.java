@@ -1057,13 +1057,15 @@ public final class ScenarioProtocol {
   /**
    * Which side of its element a job stands on: in place of an arrival (`asyncBefore`), after its completion, for an
    * element with no outgoing flow after its completion with its path's end deferred (`finish`), or in place of a
-   * Multi-Instance instance's begin, its loop's `asyncBefore` (`instance`, R-01), on the instance's own identity.
+   * Multi-Instance instance's begin, its loop's `asyncBefore` (`instance`, R-01), on the instance's own identity, or after a
+   * Multi-Instance instance's completion, its loop's `asyncAfter` (`instanceAfter`, R-04), whose run counts the instance.
    */
   public enum JobPhase implements ScenarioWireValue {
     BEFORE("before"),
     AFTER("after"),
     FINISH("finish"),
-    INSTANCE("instance");
+    INSTANCE("instance"),
+    INSTANCE_AFTER("instanceAfter");
 
     private final String wireValue;
 
@@ -1085,7 +1087,8 @@ public final class ScenarioProtocol {
 
   /**
    * An asynchronous continuation's job, run by a `timerFire`: its side, an `asyncAfter` job's flow and its due time. A
-   * `before` or `instance` job has no flow, as CIB keeps none for it (`MessageJobDeclaration.java:74-81`).
+   * `before`, `instance` or `instanceAfter` job has no flow, as CIB keeps none for it (`MessageJobDeclaration.java:74-81`;
+   * the inner activity of a Multi-Instance body leaves by no transition of its own).
    */
   public record JobDetail(JobPhase phase, String flow, long dueMs) implements WaitDetail {
     public JobDetail {

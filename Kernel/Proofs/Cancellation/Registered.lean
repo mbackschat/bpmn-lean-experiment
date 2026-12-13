@@ -187,6 +187,7 @@ private theorem setRun_anchored {inv : State → Prop} {program : Program} {t : 
 
 /-- Multi-Instance's record beside `WellFormed`, through `Alongside`'s instance leave and run replacement. -/
 theorem multiInstanceOps_alongside {program : Program} (side : Alongside program rel) (stages : StagesAlongside program rel)
+    (stands : StandsAlongside program rel)
     (ops : Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled) :
     Laws.MultiInstance.MultiInstanceOps program (fun s => WellFormed program s ∧ rel s) Laws.State.Settled where
   issued s holds := ops.issued s holds.1
@@ -194,7 +195,8 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
   slotScopesIssued s holds := ops.slotScopesIssued s holds.1
   record le s run index scope output results holds member slot stands fits := by
     have recorded := ops.record le s run index scope output results holds.1 member slot stands fits
-    have parentOf := (holds.1.settled.placed run member _ (List.mem_of_getElem? slot)).2
+    have parentOf := fun entry inside named =>
+      ((holds.1.settled.placed run member _ (List.mem_of_getElem? slot)).2 entry inside named).1
     obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands
     subst named
     obtain ⟨left, -, frame⟩ := Laws.State.leaveChild_wellFormed holds.1 inside (parentOf entry inside rfl)
@@ -223,6 +225,23 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
     ⟨⟨staged.1, stages s dueMs element scope body holds.1 settled.1 (List.mem_map.mp stands) unslotted looping anchored
       holds.2⟩,
       staged.2⟩
+  standAfter s run index scope writes holds member slot standing anchorable anchored := by
+    have stood := ops.standAfter s run index scope writes holds.1 member slot standing anchorable
+      (anchored.mono fun _ => And.left)
+    -- The record keeping the writes is anchored where the body's is; the anchor where the instance was entered for it.
+    have set : rel (Feature.MultiInstance.setRun s { run with awaiting := run.awaiting.insert index writes }) := by
+      rw [Laws.MultiInstance.setRun_eq]
+      exact side.runs _ _ _ holds.1 (setRun_anchored (next := { run with awaiting := run.awaiting.insert index writes })
+        ⟨run.element, .inl rfl, .inl (.inr (.inr (.inr (.inr (.inl ⟨run, member, rfl, rfl⟩)))))⟩) holds.2
+    obtain ⟨entry, inside, named⟩ := List.mem_map.mp standing
+    have frame : (Feature.MultiInstance.setRun s { run with awaiting := run.awaiting.insert index writes }).scopes =
+        s.scopes := by rw [Laws.MultiInstance.setRun_eq]
+    have issued : Laws.State.OccurrenceIssued
+        (Feature.MultiInstance.setRun s { run with awaiting := run.awaiting.insert index writes }) run.occurrence := by
+      rw [Laws.MultiInstance.setRun_eq]; exact (ops.bodies s run holds.1 member).1
+    refine ⟨⟨stood.1, set⟩, ⟨stood.2.1, ?_⟩, stood.2.2⟩
+    rw [Laws.MultiInstance.stand_eq]
+    exact stands _ _ _ _ _ stood.1 issued ⟨entry, frame ▸ inside, named⟩ anchorable anchored set
   enter s element parent locals owner holds stands owned anchored :=
     have entered := ops.enter s element parent locals owner holds.1 stands owned (anchored.mono fun _ => And.left)
     ⟨⟨entered.1, side.enterScope s element parent locals owner holds.1 stands anchored holds.2⟩, entered.2⟩
@@ -712,7 +731,8 @@ theorem registeredOps_alongside {rel : State → Prop} (ops : Proofs.Step.Regist
     (occurs : ∀ program, OccursAlongside program rel) :
     Proofs.Step.RegisteredOps fun program s => WellFormed program s ∧ rel s :=
   { featureOps_frame ops.toFeatureOps (fun program => (side program).toFrameAlongside) occurs with
-    multiInstance := fun _ => multiInstanceOps_alongside (side _) ((side _).stages (occurs _)) (ops.multiInstance _)
+    multiInstance := fun _ => multiInstanceOps_alongside (side _) ((side _).stages (occurs _)) ((side _).stands (occurs _))
+      (ops.multiInstance _)
     compensation := fun _ => compensationOps_alongside (stores _) (ops.compensation _)
     runs := fun _ => runsOps_alongside (stores _) (occurs _) (ops.runs _) }
 

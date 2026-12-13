@@ -25,6 +25,7 @@ open Kernel Kernel.Step Kernel.Laws.State
 /-- `entry` is the settled scope occurrence `old` under the commit's renaming `r`. -/
 structure ScopeRenamed (r : Issue → Issue) (old entry : ScopeOccurrence) : Prop where
   id : entry.id = renameScope r old.id
+  element : entry.element = old.element
   occurrence : entry.occurrence = old.occurrence.map (renameId r)
   calledInstance : entry.calledInstance = old.calledInstance.map (·.rename r)
 
@@ -358,7 +359,7 @@ theorem renamed_root (rooted : Rooted s) {r : Issue → Issue} (fixes : Fixes r)
 theorem compact_scope_of (ran : compactSpec schedule start log s = .ok t) {entry : ScopeOccurrence} (member : entry ∈ t.scopes) :
     ∃ old ∈ s.scopes, ScopeRenamed (commitRenaming schedule start log s) old entry := by
   obtain ⟨old, inside, rfl⟩ := compact_scopeRecord_of ran member
-  exact ⟨old, inside, { id := rfl, occurrence := rfl, calledInstance := rfl }⟩
+  exact ⟨old, inside, { id := rfl, element := rfl, occurrence := rfl, calledInstance := rfl }⟩
 
 /-- The key of a scope occurrence of the settled state stands, renamed, after the commit; its record does too when the
 renaming keeps standing keys apart (`compact_scopeRecord_mem`). -/
@@ -784,9 +785,9 @@ theorem compact_stagedItems (ran : compactSpec schedule start log s = .ok t) (co
   obtain ⟨original, originalIn, rfl⟩ := compact_occurrenceRecord_of ran present
   obtain ⟨old, inside, rfl⟩ := compact_item ran member
   have holdsOld : StagedInstance original := by
-    obtain ⟨unbegun, body, continues⟩ := holds
+    obtain ⟨unbegun, role, body, continues⟩ := holds
     obtain ⟨earlier, was, -⟩ := Continuation.rekey_eq_multiInstance continues
-    exact ⟨unbegun, earlier, was⟩
+    exact ⟨unbegun, role, earlier, was⟩
   rw [renamedItem_occurrence] at named
   have anchored := renamed_apart counted issued owned rooted keys (item_issued issued owned inside) originalIn named
   obtain ⟨site, single⟩ := staged original originalIn holdsOld old inside anchored
@@ -872,6 +873,22 @@ theorem compact_parented (ran : compactSpec schedule start log s = .ok t) (count
   rw [id, renamed_parent (renameBy_fixes _) (ScopeIssued.layered xi), show old.id.parent? = some parent from below old inside rfl]
   rfl
 
+/-- A scope occurrence of the settled state entered for `element` and calling no instance is so after the commit, under
+its renamed key. -/
+theorem compact_entered (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
+    (rooted : Rooted s) {x : ScopeOccurrenceId} {element : ElementId} (xi : ScopeIssued s x)
+    (below : ∀ entry ∈ s.scopes, entry.id = x → entry.element = some element ∧ entry.calledInstance = none) :
+    ∀ entry ∈ t.scopes, entry.id = renameScope (commitRenaming schedule start log s) x →
+      entry.element = some element ∧ entry.calledInstance = none := by
+  intro entry member same
+  obtain ⟨old, inside, mapped⟩ := compact_scope_of ran member
+  rw [mapped.id] at same
+  have apart := renameScope_apart counted rooted xi (List.mem_map_of_mem inside) same.symm
+  subst apart
+  obtain ⟨entered, uncalled⟩ := below old inside rfl
+  rw [mapped.element, mapped.calledInstance, entered, uncalled]
+  exact ⟨rfl, rfl⟩
+
 /-- **`SlotsSettled` across the commit** (`settled`, nine fields): what a slot completes is renamed with it, its
 instances and handler contexts are renamed with their parents, and nothing is queued. -/
 theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
@@ -914,7 +931,9 @@ theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (c
         simp only [renameIteration_active, Iteration.active.injEq] at same
         subst same
         obtain ⟨xi, below⟩ := settled.placed old inside original was
-        exact placedBelow xi below
+        obtain ⟨issuedAfter, parented⟩ := placedBelow xi fun entry member named => (below entry member named).1
+        have entered := compact_entered ran counted rooted xi fun entry member named => (below entry member named).2
+        exact ⟨issuedAfter, fun entry member named => ⟨parented entry member named, entered entry member named⟩⟩
       | waiting => simp at same
       | completed => simp at same
     coherent := fun run member => by
@@ -927,6 +946,7 @@ theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (c
           obtain ⟨xi, _⟩ := settled.placed old inside x member
           rw [renamed_parent (renameBy_fixes _) (ScopeIssued.layered xi), coherent.under x i listed]
           rfl
+        fun _ held => held
     runsPlaced := ?runsPlaced
     grouped := fun _ _ _ _ _ queued => by rw [quiet.1] at queued; cases queued
     raised := fun _ _ _ queued => by rw [quiet.1] at queued; cases queued

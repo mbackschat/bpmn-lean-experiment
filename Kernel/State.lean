@@ -615,6 +615,19 @@ def openInstanceJob (state : State) (dueMs : Nat) (element : ElementId) (scope :
   let item : OpenItem := { id, position, kind := .job { phase := .staged, dueMs }, element, scope, site := .staged }
   (state.putItem item, item)
 
+/-- A Multi-Instance instance's `asyncAfter` job (R-04), opened once the instance completed: a fresh reservation of
+`element` on its job counter in the instance's scope occurrence `scope`, continuing into the body `body`, and its job at
+the `job` site in the `counted` phase, the one opener that pairs that phase, site, counter and continuation (hub class
+H5). Its run completes the anchor by no flow (`Feature.Subscriptions.fireJob`), whose continuation counts the instance. -/
+def openInstanceAfterJob (state : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+    (body : OccurrenceId) : State × OpenItem :=
+  let (state, anchor) := state.reserve element scope .job (.multiInstance body)
+  let (state, position) := state.issuePosition
+  let (state, id) := state.issueItem anchor.id .subscription
+  let item : OpenItem :=
+    { id, position, kind := .job { phase := .counted, dueMs }, element, scope, site := .job }
+  (state.putItem item, item)
+
 def closeItem (state : State) (id : ItemKey) : State :=
   { state with
       openItems := state.openItems.erase id

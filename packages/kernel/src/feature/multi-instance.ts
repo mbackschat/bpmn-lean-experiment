@@ -75,9 +75,11 @@ import {
   type State,
   SemanticCause,
   semanticFailure, type OccurrenceId, ownVariables, insertRun, lookupRun, iterationList, orderedSize, orderedInsert, compareOccurrenceId,
-  runActiveIndex, runFill, runBeginAt, waitingFor,
+  runActiveIndex, runAwait, runAwaiting, runFill, runBeginAt, waitingFor,
   requested,
   openInstanceJob,
+  openInstanceAfterJob,
+  activationRoleIsJob,
   bindLocals,
 } from "../state.js";
 import {
@@ -637,10 +639,6 @@ function stops(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, index: numb
 }
 
 /**
- * `Hooks.instanceCompleted`: fill the instance's slot, evaluate the completion condition in the instance's scope
- * occurrence, leave it, then finish, close early or continue.
- */
-/**
  * The collection a sequential loop reads again before each later instance, under `CollectionRead.sequentialReread`: CIB
  * re-reads it in `complete`, before `performInstance` binds the next item
  * (`SequentialMultiInstanceActivityBehavior.java:56-58`); a cardinality loop has none.
@@ -706,26 +704,26 @@ function nextItems(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, next: n
   return assertNever(evaluation);
 }
 
-export function instanceCompleted(ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, writes: readonly Binding[], state: State): Outcome {
-  const found = runOf(state, body);
-  if (found === null) return semanticFailure(SemanticCause.Invariant, "instance-without-multi-instance");
-  const loop = loopOf(ctx, found);
-  if (loop === null) return semanticFailure(SemanticCause.Invariant, "instance-without-loop");
-  const index = runActiveIndex(found, occurrence.scope);
-  if (index === null) return semanticFailure(SemanticCause.Invariant, "instance-without-slot");
+/**
+ * Lean's `countInstance`: count the instance at `index`, which ran in the scope occurrence `scope` and completed with
+ * `writes`: fill its slot, evaluate the completion condition in its scope occurrence, leave it, then finish, close early
+ * or continue, updating the body's counter locals first.
+ */
+function countInstance(ctx: Ctx, loop: MultiInstance, found: MultiInstanceRun, index: number, scope: ScopeOccurrenceId,
+  writes: readonly Binding[], state: State): Outcome {
   const value = submitted(loop, found, writes);
   if (!value.ok) return value;
   const results = resultNames(ctx, loop, found, writes);
   const item = itemName(ctx, loop);
   const shadows = results.some((name) => multiInstanceCounterNames.includes(name) || name === item);
   const intact = holdsCounts(ctx, ownVariables(state, found.scope), bodyCounts(loop, orderedSize(found.iterations), found.completed)) &&
-    holdsCounts(ctx, ownVariables(state, occurrence.scope), instanceCounts(index));
+    holdsCounts(ctx, ownVariables(state, scope), instanceCounts(index));
   // dynamic-only(extension CIB-LIM-0020): an effect result's names, and a write that reached a counter local, are the run's data. CIB's next
   // read of a counter is typed (`MultiInstanceActivityBehavior:200-204`); the kernel decides no other value there.
   if (shadows || !intact) return failed(FailureTag.Unsupported, "multiInstance.resultShadowsInstance");
   const completed = runFill(found, index, value.value);
   const exhausted = completed.completed === orderedSize(completed.iterations);
-  const stop = exhausted && !evaluatesFinalCondition(ctx, loop) ? committed(false) : stops(ctx, loop, completed, index, occurrence.scope, results, state);
+  const stop = exhausted && !evaluatesFinalCondition(ctx, loop) ? committed(false) : stops(ctx, loop, completed, index, scope, results, state);
   if (!stop.ok) return stop;
   const kept = sequential(loop.mode) ? [...new Set([...(found.results ?? []), ...results])] : [];
   const run: MultiInstanceRun = { ...completed, results: kept };
@@ -733,11 +731,42 @@ export function instanceCompleted(ctx: Ctx, body: OccurrenceId, occurrence: Occu
   // `SequentialMultiInstanceActivityBehavior:48-51`), and the body's compensation snapshot copies them as they then
   // stand (`MultiInstanceActivityBehavior.java:172-175`), so every path writes them (#106); without counter locals
   // there is no write.
-  const left = setRun(leaveScope(state, ctxPositionLe(ctx, state), occurrence.scope), run);
+  const left = setRun(leaveScope(state, ctxPositionLe(ctx, state), scope), run);
   const counts = counterLocals(ctx, bodyCounts(loop, orderedSize(run.iterations), run.completed));
   const counted = counts.length === 0 ? left : signal(left, { tag: SignalTag.Write, scope: run.scope, writes: counts, rule: WriteRule.Own });
   if (stop.value || exhausted) return committed(finish(ctx, loop, run, counted));
-  const items = nextItems(ctx, loop, run, index + 1, occurrence.scope, results, state);
+  const items = nextItems(ctx, loop, run, index + 1, scope, results, state);
   if (!items.ok) return items;
   return committed(generate(ctx, loop, items.value, run, counted));
+}
+
+/**
+ * Lean's `stand`: stand the `asyncAfter` job of the instance at `index` (R-04), which completed in the scope occurrence
+ * `scope` with `writes`: its slot keeps the writes (`runAwait`) and the job's anchor opens in `scope`, continuing into the
+ * body (`openInstanceAfterJob`). CIB counts the instance only when the job runs (`PvmAtomicOperationActivityEnd` after
+ * `asyncAfter`), so nothing of the body changes before it.
+ */
+function stand(run: MultiInstanceRun, index: number, scope: ScopeOccurrenceId, writes: readonly Binding[], state: State): State {
+  return openInstanceAfterJob(setRun(state, runAwait(run, index, writes)), state.logicalTimeMs, run.element, scope, run.occurrence)[0];
+}
+
+/**
+ * `Hooks.instanceCompleted`: an instance of a loop marked `asyncAfter` stands its job (`stand`, R-04); the job's anchor,
+ * completing in the instance's scope occurrence when the job runs, counts the instance with the writes its slot kept;
+ * any other instance is counted at once (`countInstance`).
+ */
+export function instanceCompleted(ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, writes: readonly Binding[], state: State): Outcome {
+  const found = runOf(state, body);
+  if (found === null) return semanticFailure(SemanticCause.Invariant, "instance-without-multi-instance");
+  const loop = loopOf(ctx, found);
+  if (loop === null) return semanticFailure(SemanticCause.Invariant, "instance-without-loop");
+  const index = runActiveIndex(found, occurrence.scope);
+  if (index === null) return semanticFailure(SemanticCause.Invariant, "instance-without-slot");
+  if (activationRoleIsJob(occurrence.role)) {
+    const kept = runAwaiting(found, index);
+    if (kept === null) return semanticFailure(SemanticCause.Invariant, "instance-anchor-not-awaiting");
+    return countInstance(ctx, loop, found, index, occurrence.scope, kept, state);
+  }
+  if (loop.asyncAfter) return committed(stand(found, index, occurrence.scope, writes, state));
+  return countInstance(ctx, loop, found, index, occurrence.scope, writes, state);
 }

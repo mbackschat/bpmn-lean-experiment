@@ -839,6 +839,8 @@ theorem registeredFormed_contract : Laws.Step.HookContract Registry.hooks Proofs
       multiInstanceOps_alongside (formed_alongside (DependsIn Registry.hooks footprintReads footprintWrites program) program)
         ((formed_frameAlongside (DependsIn Registry.hooks footprintReads footprintWrites program) program).stages
           (formed_occursAlongside program (DependsIn Registry.hooks footprintReads footprintWrites program)))
+        ((formed_frameAlongside (DependsIn Registry.hooks footprintReads footprintWrites program) program).stands
+          (formed_occursAlongside program (DependsIn Registry.hooks footprintReads footprintWrites program)))
         (Proofs.Step.registeredOps_wellFormed.multiInstance program))
     registered_compensationKeeps Proofs.State.stateFacts
 

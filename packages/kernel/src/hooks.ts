@@ -74,6 +74,7 @@ import {
   leaveFlows,
   occurrenceOf,
   openKindView,
+  jobPhaseCountsInstance,
   signal,
   visible,
   type Binding,
@@ -567,8 +568,9 @@ export function lowered(defaultRetries: number, retries: number | null): number 
  * its loop characteristics and its body's on the element itself, as CIB sets the element's own cycle on
  * `<id>#multiInstanceBody`, which carries the element's marks (`DefaultFailedJobParseListener.java:163-169`,
  * `BpmnParse.java:2412-2426`); any other element's on itself. An item stands for an instance where its anchor numbers on
- * the element's own counter (`siteRole`), an instance's effect; a job's anchor numbers on the job counter, and a looping
- * element stands only its body's jobs (`elementJobBefore`, `elementJobAfter`). An absent or empty text reads the
+ * the element's own counter (`siteRole`), an instance's effect, or where it is an instance's `asyncAfter` job
+ * (`jobPhaseCountsInstance`, R-04), CIB's at the inner activity; any other job's anchor numbers on the job counter, and a
+ * looping element stands only its body's jobs there (`elementJobBefore`, `elementJobAfter`). An absent or empty text reads the
  * profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics
  * carry none, gets no cycle at all, not even the default, as CIB sets one only on an asynchronous activity
  * (`DefaultFailedJobParseListener.java:161-179`). `null` is CIB's standard strategy, also for a text outside the subset.
@@ -582,7 +584,9 @@ export function retryCycleOf(program: Program, item: OpenItem): RetryCycle | nul
     if (found === null) return [];
     const envelope = elementEnvelope(found);
     if (envelope !== null) {
-      const loop = activationRoleIsElement(siteRole(item.site)) ? envelope.multiInstance : null;
+      const job = openKindView(item.kind).job;
+      const instance = activationRoleIsElement(siteRole(item.site)) || (job !== null && jobPhaseCountsInstance(job.phase));
+      const loop = instance ? envelope.multiInstance : null;
       if (loop !== null) return loop.asyncBefore || loop.asyncAfter ? loop.retryCycles : null;
       return envelope.asyncBefore || envelope.asyncAfter ? envelope.retryCycles : null;
     }

@@ -313,4 +313,49 @@ theorem openInstanceJob_frame (s : State) (dueMs : Nat) (element : ElementId) (s
   exact ScopeGrows.of_same (by simp only [standingKeys, State.scopes]; rw [reserves.scopeMap]) reserves.scopeOrdinals
     ((reserves.table fresh).trans (TableGrows.insert_insert (reserves.issuer fresh) rfl))
 
+/-- An instance's `asyncAfter` job (R-04) adds only its anchor, continuing into its body, and queues nothing. -/
+theorem openInstanceAfterJob_moves (s : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+    (body : OccurrenceId) :
+    (∀ o ∈ (s.openInstanceAfterJob dueMs element scope body).1.occurrences,
+        o ∈ s.occurrences ∨ o.continuation = .multiInstance body) ∧
+      allSignals (s.openInstanceAfterJob dueMs element scope body).1 = allSignals s ∧
+      allQueuedTokens (s.openInstanceAfterJob dueMs element scope body).1 = allQueuedTokens s := by
+  rw [openInstanceAfterJob_eq s dueMs element scope body, putItem_eq]
+  have reserves := reserve_reserves s element scope .job (.multiInstance body)
+  refine ⟨fun o present => ?_, reserves.signals, reserves.tokens⟩
+  rcases reserves.mem_occurrences present with old | rfl
+  · exact .inl old
+  · exact .inr reserves.continued
+
+/-- An instance's `asyncAfter` job (R-04) keeps every occurrence. -/
+theorem openInstanceAfterJob_mem_of (s : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+    (body : OccurrenceId) {o : Occurrence} (member : o ∈ s.occurrences) :
+    o ∈ (s.openInstanceAfterJob dueMs element scope body).1.occurrences := by
+  rw [openInstanceAfterJob_eq s dueMs element scope body, putItem_eq]
+  exact (reserve_reserves s element scope .job (.multiInstance body)).mem_of member
+
+/-- An instance's `asyncAfter` job (R-04) keeps the variables, the keyed queues and the running batch's signals. -/
+theorem openInstanceAfterJob_kept (s : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+    (body : OccurrenceId) :
+    (s.openInstanceAfterJob dueMs element scope body).1.variables = s.variables ∧
+      (s.openInstanceAfterJob dueMs element scope body).1.queuedSignals = s.queuedSignals ∧
+      (s.openInstanceAfterJob dueMs element scope body).1.queuedTokens = s.queuedTokens ∧
+      (s.openInstanceAfterJob dueMs element scope body).1.batchSignals = s.batchSignals := by
+  rw [openInstanceAfterJob_eq s dueMs element scope body, putItem_eq]
+  have reserves := reserve_reserves s element scope .job (.multiInstance body)
+  exact ⟨reserves.variables, reserves.queuedSignals, reserves.queued, reserves.batchSignals⟩
+
+/-- An instance's `asyncAfter` job (R-04) keeps the scope occurrences and the feature slots, and under a fresh issuer
+issues no fewer scope keys. -/
+theorem openInstanceAfterJob_frame (s : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+    (body : OccurrenceId) :
+    (s.openInstanceAfterJob dueMs element scope body).1.scopes = s.scopes ∧
+      (s.openInstanceAfterJob dueMs element scope body).1.slots = s.slots ∧
+      (IssuerFresh s → ScopeGrows s (s.openInstanceAfterJob dueMs element scope body).1) := by
+  rw [openInstanceAfterJob_eq s dueMs element scope body, putItem_eq]
+  have reserves := reserve_reserves s element scope .job (.multiInstance body)
+  refine ⟨by simp only [State.scopes]; exact congrArg _ reserves.scopeMap, reserves.slots, fun fresh => ?_⟩
+  exact ScopeGrows.of_same (by simp only [standingKeys, State.scopes]; rw [reserves.scopeMap]) reserves.scopeOrdinals
+    ((reserves.table fresh).trans (TableGrows.insert_insert (reserves.issuer fresh) rfl))
+
 end Kernel.Laws.State

@@ -171,8 +171,8 @@ def boundaryPosition (site : EventSite) (boundary : Boundary) : Option String :=
 `inPlace` holds, an effect host's `asyncBefore`, whose effect's wait stands for the job (`Element.effectHost`), and a
 compensation handler's marks, which CIB never stands as a job (CIB-LIM-0042): a Multi-Instance body's `asyncBefore` no
 job stands for, as where no flow arrives (`multiInstanceBody`); an instance's `asyncBefore` that stands no job of the
-instance's own (`Element.instanceStanding`, `multiInstanceInstance`), an effect host's but in place; an instance's
-`asyncAfter` (a body's own stands its jobs, R-02); a compensation handler's mark; an Event Sub-Process's; the `asyncBefore` of an
+instance's own (`Element.instanceStanding`, `multiInstanceInstance`), an effect host's but in place; a compensation
+handler's mark; an Event Sub-Process's; the `asyncBefore` of an
 element its scope begins without a flow; an `asyncAfter` no job stands for, which no admitted position reaches since every
 other `asyncAfter` stands a job, kept as the premise `marks` needs; an `asyncAfter` with no outgoing flow on an element
 CIB keeps as a scope (`holdsScope`), whose `finish` job's run would destroy state the kernel does not hold; any other
@@ -212,7 +212,8 @@ def deferredPosition (inPlace : Bool) (site : EventSite) (element : Element) : O
   | some envelope, _ =>
     if let some code := envelope.boundaries.findSome? (boundaryPosition site) then some code else
     let loop := envelope.multiInstance
-    let after := envelope.asyncAfter || loop.any (·.asyncAfter)
+    -- An instance's `asyncAfter` stands its job (R-04, `Feature.MultiInstance.stand`), and a body's its jobs (R-02).
+    let after := envelope.asyncAfter
     -- An effect host's `asyncBefore` stands no job of its own (`Element.jobStanding`), so only the last arm refuses it.
     let standing := envelope.asyncBefore && element.jobStanding
     let unstood := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)
@@ -222,8 +223,6 @@ def deferredPosition (inPlace : Bool) (site : EventSite) (element : Element) : O
     -- An instance that stands its own job (`Element.instanceStanding`) is staged behind it (`Program.stagesInstances`).
     else if loop.any (·.asyncBefore) && !hostWaits && !element.instanceStanding then
       some "job.asynchronous.multiInstanceInstance"
-    -- A body's own `asyncAfter` stands its jobs (`Element.jobAfter`).
-    else if loop.any (·.asyncAfter) then some "job.asynchronous.multiInstanceAfter"
     else if element.isCompensationActivity && inPlace then none
     else if element.isCompensationActivity && (standing || after) then some "job.asynchronous.compensationHandler"
     else if eventSubProcess && (envelope.asyncBefore || after) then some "job.asynchronous.eventSubProcess"

@@ -63,7 +63,8 @@ export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMar
     const stood = elementJobBefore(found) && elementIncoming(found).length > 0;
     return { before: envelope.asyncBefore && !stood, after: envelope.asyncAfter && !elementJobAfter(found) };
   }
-  if (loop !== null) return { before: loop.asyncBefore && !elementInstanceStanding(found), after: loop.asyncAfter };
+  // An instance's `asyncAfter` stands its job (R-04, `instanceCompleted` in `feature/multi-instance.ts`).
+  if (loop !== null) return { before: loop.asyncBefore && !elementInstanceStanding(found), after: false };
   return {
     before: envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0),
     after: envelope.asyncAfter && !elementJobAfter(found),

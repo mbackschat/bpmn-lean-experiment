@@ -293,12 +293,12 @@ theorem NumberedBy.beginInstances {below : Issue → Issue → Prop} {inv : Stat
       exact each r mine.1
     · subst same
       refine ⟨fun first second firstScope secondScope lower one two earlier earlierIn later laterIn earlierAt laterAt
-        earlierOn laterOn => ?_, fun scope active o inside at_ named role => ?_⟩
+        earlierOn laterOn earlierRole laterRole => ?_, fun scope active o inside at_ named role => ?_⟩
       · rw [aOccs] at earlierIn laterIn
         have one' := oldSlot first firstScope one (earlierAt ▸ occBelow earlier earlierIn)
         have two' := oldSlot second secondScope two (laterAt ▸ occBelow later laterIn)
         exact (each base (baseIn _ _ one')).1 first second firstScope secondScope lower one' two' earlier earlierIn
-          later laterIn earlierAt laterAt (fields.1 ▸ earlierOn) (fields.1 ▸ laterOn)
+          later laterIn earlierAt laterAt (fields.1 ▸ earlierOn) (fields.1 ▸ laterOn) earlierRole laterRole
       · rw [aOccs] at inside
         obtain ⟨i, slot⟩ := List.mem_iff_getElem?.mp active
         have slot' := oldSlot i scope slot (at_ ▸ occBelow o inside)
@@ -310,14 +310,14 @@ theorem NumberedBy.beginInstances {below : Issue → Issue → Prop} {inv : Stat
       · exact qs.looped r mine.1
       · subst same
         exact ⟨loop, fields.2.1 ▸ looped⟩
-  · exact fun r member o inside on active => by
+  · exact fun r member o inside on role active => by
       rw [aOccs] at inside
       rcases aRuns r member with mine | same
-      · exact qs.continued r mine.1 o inside on active
+      · exact qs.continued r mine.1 o inside on role active
       · subst same
         obtain ⟨i, slot⟩ := List.mem_iff_getElem?.mp active
         have slot' := oldSlot i o.scope slot (occBelow o inside)
-        exact fields.2.1 ▸ qs.continued base (baseIn _ _ slot') o inside (fields.1 ▸ on) (List.mem_of_getElem? slot')
+        exact fields.2.1 ▸ qs.continued base (baseIn _ _ slot') o inside (fields.1 ▸ on) role (List.mem_of_getElem? slot')
   · exact fun request inQueue unreserved body on stands => by
       rcases queuedAfter request inQueue with old | new
       · have standsOld : request.scope ∈ scopeIds state := by
@@ -556,8 +556,8 @@ theorem NumberedBy.narrow {below : Issue → Issue → Prop} {program : Program}
   · obtain ⟨r', mine, parts⟩ := toOld r inside
     obtain ⟨slots, same, named⟩ := parts
     exact ⟨fun first second firstScope secondScope lower one two earlier earlierIn later laterIn earlierAt laterAt
-      earlierOn laterOn => (each r' mine).1 first second firstScope secondScope lower (slots _ _ one) (slots _ _ two)
-        earlier earlierIn later laterIn earlierAt laterAt (same ▸ earlierOn) (same ▸ laterOn),
+      earlierOn laterOn earlierRole laterRole => (each r' mine).1 first second firstScope secondScope lower (slots _ _ one) (slots _ _ two)
+        earlier earlierIn later laterIn earlierAt laterAt (same ▸ earlierOn) (same ▸ laterOn) earlierRole laterRole,
       fun scope active o present at_ named' role => same ▸ (each r' mine).2 scope (act r r' slots scope active) o present
         at_ (named ▸ named') role⟩
   exact {
@@ -565,10 +565,10 @@ theorem NumberedBy.narrow {below : Issue → Issue → Prop} {program : Program}
       obtain ⟨r', mine, parts⟩ := toOld r inside
       obtain ⟨_, _, named⟩ := parts
       exact named ▸ qs.looped r' mine
-    continued := fun r inside o present on active => by
+    continued := fun r inside o present on role active => by
       obtain ⟨r', mine, parts⟩ := toOld r inside
       obtain ⟨slots, same, named⟩ := parts
-      exact named ▸ qs.continued r' mine o present (same ▸ on) (act r r' slots _ active)
+      exact named ▸ qs.continued r' mine o present (same ▸ on) role (act r r' slots _ active)
     targets := fun request inQueue unreserved body on stands => by
       obtain ⟨r, mine, owner, rest⟩ := qs.targets request inQueue unreserved body on stands
       obtain ⟨named, active⟩ := rest
@@ -885,11 +885,11 @@ theorem NumberedBy.stageInstances {below : Issue → Issue → Prop} {ctx : Ctx}
   refine ⟨fun r member => ?_, ?_⟩
   · rcases aRuns r member with mine | same
     · refine ⟨fun first second firstScope secondScope lower one two earlier earlierIn later laterIn earlierAt laterAt
-        earlierOn laterOn => ?_, fun scope active o inside at_ named role => ?_⟩
+        earlierOn laterOn earlierRole laterRole => ?_, fun scope active o inside at_ named role => ?_⟩
       · rcases origin earlier earlierIn with oldE | ⟨_, _, madeE⟩
         · rcases origin later laterIn with oldL | ⟨_, _, madeL⟩
           · exact (eachRun r mine.1).1 first second firstScope secondScope lower one two earlier oldE later oldL earlierAt
-              laterAt earlierOn laterOn
+              laterAt earlierOn laterOn earlierRole laterRole
           · exact absurd (Laws.Step.multiInstance_inj (madeL.continued.symm.trans laterOn)) (Ne.symm mine.2)
         · exact absurd (Laws.Step.multiInstance_inj (madeE.continued.symm.trans earlierOn)) (Ne.symm mine.2)
       · rcases origin o inside with old | ⟨request, inRequests, made⟩
@@ -897,13 +897,13 @@ theorem NumberedBy.stageInstances {below : Issue → Issue → Prop} {ctx : Ctx}
         · exact absurd (at_ ▸ runIssued r mine.1 scope active) (newScope o request inRequests made)
     · subst same
       refine ⟨fun first second firstScope secondScope lower one two earlier earlierIn later laterIn earlierAt laterAt
-        earlierOn laterOn => ?_, fun scope active o inside at_ named role => ?_⟩
+        earlierOn laterOn earlierRole laterRole => ?_, fun scope active o inside at_ named role => ?_⟩
       · rcases origin earlier earlierIn with oldE | ⟨rE, inE, madeE⟩
         · have one' := oldSlot first firstScope one (earlierAt ▸ occBelow earlier oldE)
           rcases origin later laterIn with oldL | ⟨_, _, _⟩
           · have two' := oldSlot second secondScope two (laterAt ▸ occBelow later oldL)
             exact (eachRun base (baseIn _ _ one')).1 first second firstScope secondScope lower one' two' earlier oldE
-              later oldL earlierAt laterAt (fields.1 ▸ earlierOn) (fields.1 ▸ laterOn)
+              later oldL earlierAt laterAt (fields.1 ▸ earlierOn) (fields.1 ▸ laterOn) earlierRole laterRole
           · exact (idle later laterIn (fun old => ‹StagedFrom _ _ _ _ _› |> fun made =>
               newScope later _ ‹_› made (occBelow later old)) _ (List.mem_of_getElem? one')).elim
         · rcases origin later laterIn with oldL | ⟨rL, inL, madeL⟩
@@ -924,19 +924,19 @@ theorem NumberedBy.stageInstances {below : Issue → Issue → Prop} {ctx : Ctx}
       · exact qs.looped r mine.1
       · subst same
         exact ⟨loop, fields.2.1 ▸ looped⟩
-  · exact fun r member o inside on active => by
+  · exact fun r member o inside on role active => by
       rcases origin o inside with old | ⟨request, inRequests, made⟩
       · rcases aRuns r member with mine | same
-        · exact qs.continued r mine.1 o old on active
+        · exact qs.continued r mine.1 o old on role active
         · subst same
           obtain ⟨i, slot⟩ := List.mem_iff_getElem?.mp active
           have slot' := oldSlot i o.scope slot (occBelow o old)
-          exact fields.2.1 ▸ qs.continued base (baseIn _ _ slot') o old (fields.1 ▸ on) (List.mem_of_getElem? slot')
+          exact fields.2.1 ▸ qs.continued base (baseIn _ _ slot') o old (fields.1 ▸ on) role (List.mem_of_getElem? slot')
       · have owner := Laws.Step.multiInstance_inj (made.continued.symm.trans on)
         rcases aRuns r member with mine | same
         · exact absurd owner.symm mine.2
         · subst same
-          exact ⟨made.element.trans ((each request inRequests).2.1.trans fields.2.1.symm), made.role⟩
+          exact made.element.trans ((each request inRequests).2.1.trans fields.2.1.symm)
   · exact fun request inQueue unreserved body on stands => by
       have old := queuedIn request inQueue
       have standsOld : request.scope ∈ scopeIds state := by
@@ -991,16 +991,17 @@ theorem NumberedBy.stageInstances {below : Issue → Issue → Prop} {ctx : Ctx}
           busy ⟨_, List.mem_of_getElem? (oldSlot index request.scope for_.2.1 (queuedBelow request (queuedIn request inQueue)))⟩
   · exact fun schedule request token => qs.deferred schedule request (aFewer.token_mem token)
   · exact fun r member request index queued' scope inQueue for_ slot begun' => by
-      obtain ⟨o, inside, at_, on⟩ := begun'
+      obtain ⟨o, inside, found⟩ := begun'
+      obtain ⟨at_, on, role⟩ := found
       have old := queuedIn request inQueue
       rcases origin o inside with oldO | ⟨request', member', made⟩
       · rcases aRuns r member with mine | same
-        · exact qs.above r mine.1 request index queued' scope old for_ slot ⟨o, oldO, at_, on⟩
+        · exact qs.above r mine.1 request index queued' scope old for_ slot ⟨o, oldO, at_, on, role⟩
         · subst same
           have slot' := oldSlot index scope slot (at_ ▸ occBelow o oldO)
           exact qs.above base (baseIn _ _ slot') request index queued' scope old
             ⟨fields.1 ▸ for_.1, oldSlot queued' request.scope for_.2.1 (queuedBelow request old), for_.2.2⟩ slot'
-            ⟨o, oldO, at_, fields.1 ▸ on⟩
+            ⟨o, oldO, at_, fields.1 ▸ on, role⟩
       · have owner := Laws.Step.multiInstance_inj (made.continued.symm.trans on)
         rcases aRuns r member with mine | same
         · exact absurd owner.symm mine.2
@@ -1087,7 +1088,20 @@ theorem numbered_instanceCompleted {below : Issue → Issue → Prop} {ctx : Ctx
     (fresh : ∀ unit i j, i < j → below (.fresh unit i) (.fresh unit j))
     (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after) :
     NumberedBy below ctx.program after := by
-  obtain ⟨run, loop, index, found⟩ := Laws.MultiInstance.instanceCompleted_spec ran
+  rcases Laws.MultiInstance.instanceCompleted_spec ran with ⟨run, loop, index, found⟩ | ⟨run, loop, index, stood⟩
+  rotate_left
+  -- The record keeps its slots; the job's anchor numbers on the job counter (R-04).
+  · obtain ⟨kept, rfl⟩ := stood.stood
+    have member := Laws.MultiInstance.found_mem stood.found
+    have slot := (formed.settled.coherent run member).slot_of stood.named
+    have view := awaiting_instances run index kept
+    have set := held.narrow (next := { run with awaiting := run.awaiting.insert index kept })
+      (Laws.MultiInstance.runsKeyed state) member rfl rfl (fun _ _ found => by rwa [view] at found)
+      fun _ _ found _ => by rwa [view]
+    have setFormed := (ops.standAfter state run index occurrence.scope kept formed member slot stands
+      (Laws.MultiInstance.LoopOf.anchorable stood.looped) (stand_anchored (formed.settled.placed run member) slot stands)).1
+    rw [Laws.MultiInstance.stand_eq]
+    exact set.openInstanceAfterJob setFormed (by rw [Laws.MultiInstance.setRun_eq]; exact stands) _ _ _
   obtain ⟨output, done⟩ := found
   obtain ⟨results, counted, left, ended⟩ := done.ends
   have member := Laws.MultiInstance.found_mem done.found

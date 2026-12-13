@@ -2,7 +2,7 @@ module
 
 public import Kernel.Proofs.MultiInstance.Occurs
 public import Kernel.Laws.Population
-public import Kernel.Laws.State.Keeps
+public import Kernel.Laws.State.InstanceAfterJob
 public import Kernel.Laws.Step.Settled
 
 /-! # Proofs: Multi-Instance (P4)
@@ -35,7 +35,8 @@ namespace Kernel.Proofs.MultiInstance
 open Kernel
 open Kernel.Laws.State (WellFormed Within scopeIds occurrenceIds Queues)
 open Kernel.Laws.MultiInstance (LoopOf IdsUnique Generated SnapshotFixed Owned BodyOwns InstancesUnowned
-  InstancesUncalled RunsKeyed NumberedInOrder InstancesPlaced BeginsQueued UnbegunUnlooped SlotsCounted CountersHeld BeginsInOrder SequentialSlots ParallelSlots OutputsFit Collects)
+  InstancesUncalled RunsKeyed NumberedInOrder InstancesPlaced BeginsQueued UnbegunUnlooped SlotsCounted CountersHeld BeginsInOrder SequentialSlots ParallelSlots OutputsFit Collects
+  Awaits)
 
 /-- A running body's slots shaped by its loop's mode, its filled slots holding what its instances submitted, and its
 instances numbered in item order (`PMI-*`, `SMI-*`; the numbering of
@@ -193,14 +194,16 @@ def CountersEntered (hooks : Hooks) : Prop :=
 
 /-- Under `MultiInstanceCounters.cibLocals` a committed instance completion found CIB's counters held: its instance's
 `loopCounter` and its body's counts (`CountersHeld`), which `Hooks.instanceCompleted` checks before it reads them, failing
-as `unsupported` (`multiInstance.resultShadowsInstance`) when a write admission cannot see reached one (CIB-INT-0018). -/
+as `unsupported` (`multiInstance.resultShadowsInstance`) when a write admission cannot see reached one (CIB-INT-0018);
+or it read none and left the instance awaiting its `asyncAfter` job (`Awaits`, R-04), whose run reads them. -/
 def CountersRead (hooks : Hooks) : Prop :=
   ∀ (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence) (writes : List (String × Value)) (state after : State)
     (run : MultiInstanceRun) (loop : MultiInstance) (index : Nat),
     RunsFormed ctx.program state → ctx.program.options.multiInstanceCounters = .cibLocals →
     hooks.instanceCompleted ctx body occurrence writes state = .ok after → run ∈ state.slots.multiInstances →
     run.occurrence = body → LoopOf ctx.program run.element loop → run.instances[index]? = some (.active occurrence.scope) →
-    CountersHeld (state.ownVariables occurrence.scope) (state.ownVariables run.scope) run loop index
+    CountersHeld (state.ownVariables occurrence.scope) (state.ownVariables run.scope) run loop index ∨
+      Awaits after body index
 
 /-- The output collection a body's completion writes lists each instance's output in item order, so it is written
 only once every slot is filled (`SMI-COMPLETE-01`, `PMI-FINISH-01`; BPMN 2.0.2 §13.3.7, Table 10.30). Stated of
@@ -228,7 +231,8 @@ def CollectsOnCompletion (hooks : Hooks) : Prop :=
 whose loop names an output collection is filled, the completion it newly queues (`Laws.State.Queues`) writes that
 collection (BPMN 2.0.2 §13.3.7, Table 10.30), listing what `CollectsOnCompletion` says. Stated of `Hooks.completeBody`
 with the body's slot record before it, and of `Hooks.instanceCompleted` for the instance active in the one slot of the
-record before it that is unfilled. -/
+record before it that is unfilled, unless that completion left the instance awaiting its `asyncAfter` job (`Awaits`,
+R-04), whose run completes the body. -/
 def CollectionWritten (hooks : Hooks) : Prop :=
   (∀ (ctx : Ctx) (header : Header) (envelope : Envelope) (loop : MultiInstance) (occurrence : Occurrence)
       (state after : State) (run : MultiInstanceRun) (name : String),
@@ -245,8 +249,9 @@ def CollectionWritten (hooks : Hooks) : Prop :=
       (∀ other slot, run.instances[other]? = some slot → other ≠ index → ∃ output, slot = .completed output) →
       ctx.program.options.multiInstanceOutputs = .aggregates → loop.outputCollection = some name →
       hooks.instanceCompleted ctx body occurrence writes state = .ok after →
-      ∃ new, Queues state after new ∧
-        ∃ written value, Signal.complete body .outgoing written .outward ∈ new ∧ (name, value) ∈ written
+      (∃ new, Queues state after new ∧
+        ∃ written value, Signal.complete body .outgoing written .outward ∈ new ∧ (name, value) ∈ written) ∨
+        Awaits after body index
 
 /-- An early stop writes no output collection: an instance's completion that leaves a slot of its body unfilled, as one
 whose completion condition holds before the last instance completes does, queues no completion writing the loop's output

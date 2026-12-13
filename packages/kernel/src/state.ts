@@ -22,7 +22,7 @@ export {
   messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, optionalChannelEquals,
   type SendDescriptor, type SignalAddress, SignalAddressTag, signalAddressMatches, type SignalWaitDetail, type TimerDetail,
   type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, jobIncidentOpen, jobSuspension, openIncident, timerIncidentOpen,
-  type StoredSuspension, SuspensionState, suspensionOf, type JobPhase, JobPhaseTag, jobPhaseContinuesOn, jobPhaseMapFlows, jobPhaseSide,
+  type StoredSuspension, SuspensionState, suspensionOf, type JobPhase, JobPhaseTag, jobPhaseContinuesOn, jobPhaseCountsInstance, jobPhaseMapFlows, jobPhaseSide,
 } from "./state/wait.js";
 import { type BroadcastIntent, type DeliveryInput, noStartTrigger, type SignalFiring, type StartTrigger } from "./state/input.js";
 export {
@@ -37,7 +37,7 @@ import {
   compensationsDropRetainedIn, compensationsRetainedWithin, retainedOf, retainedReindex, type RetainedIndex,
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
-  type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
+  type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, runAwait, runAwaiting, runAwaitingList, runAwaitingOf, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, instanceRunning, multiInstanceList,
   multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 } from "./state/slots.js";
@@ -57,7 +57,7 @@ export {
   compensationsDropRetainedIn, compensationsRetainedWithin, retainedOf, retainedReindex, type RetainedIndex,
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
-  type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
+  type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, runAwait, runAwaiting, runAwaitingList, runAwaitingOf, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, instanceRunning, multiInstanceList,
   multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 };
@@ -828,6 +828,24 @@ export function openInstanceJob(
   const [issued, id] = issueItem(positioned, held.id, ItemRole.Subscription);
   const detail = { phase: { tag: JobPhaseTag.Staged } as const, dueMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
   const item: OpenItem = { id, position, kind: { tag: OpenKindTag.Job, detail }, element, scope, site: { tag: ItemSiteTag.Staged } };
+  return [putItem(issued, item), item];
+}
+
+/**
+ * Lean's `State.openInstanceAfterJob`: a Multi-Instance instance's `asyncAfter` job (R-04), opened once the instance
+ * completed: a fresh reservation of `element` on its job counter in the instance's scope occurrence `scope`, continuing
+ * into the body `body`, and its job at the job site in the `Counted` phase, the one opener that pairs that phase, site,
+ * counter and continuation (hub class H5). Its run completes the anchor by no flow (`fireJob` in
+ * `feature/subscriptions.ts`), whose continuation counts the instance.
+ */
+export function openInstanceAfterJob(
+  state: State, dueMs: number, element: ElementId, scope: ScopeOccurrenceId, body: OccurrenceId,
+): readonly [State, OpenItem] {
+  const [reserved, anchor] = reserve(state, element, scope, ActivationRole.Job, { tag: ContinuationTag.MultiInstance, body });
+  const [positioned, position] = issuePosition(reserved);
+  const [issued, id] = issueItem(positioned, anchor.id, ItemRole.Subscription);
+  const detail = { phase: { tag: JobPhaseTag.Counted } as const, dueMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
+  const item: OpenItem = { id, position, kind: { tag: OpenKindTag.Job, detail }, element, scope, site: { tag: ItemSiteTag.Job } };
   return [putItem(issued, item), item];
 }
 

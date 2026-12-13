@@ -24,8 +24,13 @@ namespace Kernel.Laws.State
 
 /-- A reservation continuing by its flows is no staged instance. -/
 theorem not_stagedInstance_flow {occurrence : Occurrence} (flows : occurrence.continuation = .flow) :
-    ¬ StagedInstance occurrence := fun ⟨_, body, into⟩ => by
+    ¬ StagedInstance occurrence := fun ⟨_, _, body, into⟩ => by
   simpa using congrArg Continuation.body? (flows.symm.trans into)
+
+/-- A job-role reservation, an instance's `asyncAfter` anchor among them (R-04), is no staged instance. -/
+theorem not_stagedInstance_job {occurrence : Occurrence} (job : occurrence.role = .job) :
+    ¬ StagedInstance occurrence := fun ⟨_, element, _⟩ => by
+  rw [job] at element; cases element
 
 /-- A staged job is no flow job. -/
 theorem _root_.Kernel.JobPhase.staged_ne_before (incoming : FlowId) : JobPhase.staged ≠ .before incoming := fun same => by

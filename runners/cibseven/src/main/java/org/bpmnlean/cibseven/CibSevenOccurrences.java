@@ -547,23 +547,35 @@ final class CibSevenOccurrences {
         && activity.getLoopCharacteristics() instanceof MultiInstanceLoopCharacteristics) {
       return generatedInstanceActivation(instance, activityId, job.getExecutionId());
     }
-    return rank(activityId, job, createdJobs(instance, activityId, Set.of(job.getJobDefinitionId())));
+    return rank(activityId, job, createdJobs(instance, new String[] {activityId}, Set.of(job.getJobDefinitionId())));
   }
 
   /**
    * The activation of an asynchronous continuation's job on its element's job counter (`ActivationRole.job`): the
    * kernel reserves one per job it opens, `asyncBefore` and `asyncAfter` alike (`Kernel/Feature/Flow.lean` `openJob`),
-   * so the job ranks among every continuation job CIB created at the element ({@link #createdJobs}).
+   * so the job ranks among every continuation job CIB created at the element ({@link #createdJobs}). A looping
+   * Activity's counter holds its body's jobs, at `<id>#multiInstanceBody`, and its instances' `asyncAfter` jobs, at the
+   * inner activity `<id>` (R-04, `State.openInstanceAfterJob`), but not its instances' `asyncBefore` jobs, which stand on
+   * each instance's own identity (R-01, {@link #pendingActivation}).
    */
   long jobActivation(Instance instance, String elementId, Job job) {
+    var body = elementId.endsWith(BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX);
+    var inner = body
+        ? elementId.substring(0, elementId.length() - BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX.length())
+        : elementId;
+    var looping = instance.model().getModelElementById(inner) instanceof Activity activity
+        && activity.getLoopCharacteristics() instanceof MultiInstanceLoopCharacteristics;
+    var bodyId = inner + BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX;
+    var activities = looping ? new String[] {bodyId, inner} : new String[] {elementId};
     var definitions =
         engine.getManagementService().createJobDefinitionQuery()
-            .processDefinitionId(job.getProcessDefinitionId()).activityIdIn(elementId).list().stream()
-            .filter(definition -> MessageJobDeclaration.ASYNC_BEFORE.equals(definition.getJobConfiguration())
-                || MessageJobDeclaration.ASYNC_AFTER.equals(definition.getJobConfiguration()))
+            .processDefinitionId(job.getProcessDefinitionId()).activityIdIn(activities).list().stream()
+            .filter(definition -> MessageJobDeclaration.ASYNC_AFTER.equals(definition.getJobConfiguration())
+                || MessageJobDeclaration.ASYNC_BEFORE.equals(definition.getJobConfiguration())
+                    && (!looping || bodyId.equals(definition.getActivityId())))
             .map(JobDefinition::getId)
             .collect(Collectors.toSet());
-    return rank(elementId, job, createdJobs(instance, elementId, definitions));
+    return rank(elementId, job, createdJobs(instance, activities, definitions));
   }
 
   /**
@@ -574,10 +586,11 @@ final class CibSevenOccurrences {
    * runner's `ScenarioIds`), so the numeric order of job ids is the order of creation, whichever job the runner
    * releases first.
    */
-  private List<String> createdJobs(Instance instance, String elementId, Set<String> definitions) {
+  private List<String> createdJobs(Instance instance, String[] activities, Set<String> definitions) {
+    var elementId = String.join(", ", activities);
     var created =
         engine.getHistoryService().createHistoricJobLogQuery().processInstanceId(instance.engineId())
-            .activityIdIn(elementId).creationLog().list().stream()
+            .activityIdIn(activities).creationLog().list().stream()
             .filter(log -> definitions.contains(log.getJobDefinitionId()))
             .map(HistoricJobLog::getJobId)
             .toList();

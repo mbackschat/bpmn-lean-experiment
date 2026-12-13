@@ -95,6 +95,32 @@ public class CibSevenOccurrenceNumberingTest {
     assertEquals(List.of(2L), activations(states.get("s05-complete-UserTask_Review-1"), "UserTask_Review"));
   }
 
+  /**
+   * Each completed instance of a parallel loop marked `asyncAfter` leaves CIB's `activity-end` job at the inner
+   * activity, numbered on the element's job counter in creation order (R-04): instance 3 is completed first, so its job
+   * is activation 1 and instance 1's is activation 2, and running activation 2 leaves instance 2's User Task waiting.
+   */
+  @Test
+  public void numbersAnInstancesAsyncAfterJobInCreationOrder() throws Exception {
+    var states = new HashMap<String, JsonNode>();
+    String command = null;
+    for (var observation :
+        trace("scenarios/open-rows/multi-instance-after-jobs/parallel-out-of-order.scenario.json")) {
+      switch (observation.get("kind").asText()) {
+        case "command" -> command = observation.get("commandId").asText();
+        case "state" -> states.put(command, observation);
+        default -> { }
+      }
+    }
+    var completed = states.get("s03-complete-UserTask_Review-1");
+    assertEquals(List.of(1L, 2L), activations(completed, "UserTask_Review", "job"));
+    assertEquals(List.of("instanceAfter", "instanceAfter"), jobPhases(completed, "UserTask_Review"));
+    assertEquals(List.of(2L), activations(completed, "UserTask_Review", "element"));
+    var ran = states.get("s04-run-UserTask_Review-job-2");
+    assertEquals(List.of(1L), activations(ran, "UserTask_Review", "job"));
+    assertEquals(List.of(2L), activations(ran, "UserTask_Review", "element"));
+  }
+
   /** A cycle successor takes a fresh activation, the next the kernel reserves (CIB-OP draft, I6). */
   @Test
   public void numbersACycleSuccessorAsTheElementsNextActivation() throws Exception {
@@ -294,6 +320,30 @@ public class CibSevenOccurrenceNumberingTest {
         .map(wait -> wait.get("id").get("activation").asLong())
         .sorted()
         .toList();
+  }
+
+  /** The activations of the waits of `elementId` whose identity has the role `role`, ascending. */
+  private static List<Long> activations(JsonNode observation, String elementId, String role) {
+    return waits(observation, elementId).stream()
+        .filter(wait -> role.equals(role(wait)))
+        .map(wait -> wait.get("id").get("activation").asLong())
+        .sorted()
+        .toList();
+  }
+
+  /** The job phase of each job-role wait of `elementId`, in activation order. */
+  private static List<String> jobPhases(JsonNode observation, String elementId) {
+    return waits(observation, elementId).stream()
+        .filter(wait -> "job".equals(role(wait)))
+        .sorted(Comparator.comparingLong(wait -> wait.get("id").get("activation").asLong()))
+        .map(wait -> wait.get("detail").get("phase").asText())
+        .toList();
+  }
+
+  /** A wait's identity role; the wire omits the element role. */
+  private static String role(JsonNode wait) {
+    var role = wait.get("id").get("role");
+    return role == null ? "element" : role.asText();
   }
 
   /** The detail field `field` of each wait of `elementId`, in activation order. */

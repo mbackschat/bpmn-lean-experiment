@@ -993,16 +993,17 @@
       ]
     },
     "jobPhase": {
-      "description": "Which side of its element a job stands on: before, in place of an arrival (asyncBefore), after its completion (asyncAfter), finish, after the completion of an element with no outgoing flow (asyncAfter), whose run ends the path, or instance, in place of a Multi-Instance instance's begin (its loop's asyncBefore), on the instance's own identity.",
+      "description": "Which side of its element a job stands on: before, in place of an arrival (asyncBefore), after its completion (asyncAfter), finish, after the completion of an element with no outgoing flow (asyncAfter), whose run ends the path, instance, in place of a Multi-Instance instance's begin (its loop's asyncBefore), on the instance's own identity, or instanceAfter, after a Multi-Instance instance's completion (its loop's asyncAfter), whose run counts the instance.",
       "enum": [
         "before",
         "after",
         "finish",
-        "instance"
+        "instance",
+        "instanceAfter"
       ]
     },
     "jobFlow": {
-      "description": "The outgoing flow an asyncAfter job moves a token on; null for a before job, whose arrival flow CIB does not keep, for a finish job, which leaves by no flow, and for an instance job, which begins its instance where its body generated it.",
+      "description": "The outgoing flow an asyncAfter job moves a token on; null for a before job, whose arrival flow CIB does not keep, for a finish job, which leaves by no flow, for an instance job, which begins its instance where its body generated it, and for an instanceAfter job, whose run counts its instance in its body.",
       "oneOf": [
         {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
@@ -1013,7 +1014,7 @@
       ]
     },
     "jobPhaseFlow": {
-      "description": "A before, finish or instance job publishes no flow; an after job publishes the flow it leaves by.",
+      "description": "A before, finish, instance or instanceAfter job publishes no flow; an after job publishes the flow it leaves by.",
       "type": "object",
       "if": {
         "properties": {
@@ -1021,7 +1022,8 @@
             "enum": [
               "before",
               "finish",
-              "instance"
+              "instance",
+              "instanceAfter"
             ]
           }
         }
@@ -1239,6 +1241,7 @@
                 "activity",
                 "multiInstanceBody",
                 "multiInstanceInstance",
+                "multiInstanceInstanceJob",
                 "multiInstanceBodyCompensationContext",
                 "compensationContext"
               ]

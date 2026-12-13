@@ -478,6 +478,8 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
     if outgoing.any (·.isEmpty) then
       .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward))
     else .error (.semanticFailure .invariant "job-finish-with-outflow")
+  -- An instance's `asyncAfter` job (R-04) completes its anchor by no flow, whose continuation counts the instance.
+  | .counted => .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward))
   -- An instance's job stands at the `staged` site, which `trigger` hands to `fireInstance` (`Laws.State.SiteFits`).
   | .staged => .error (.semanticFailure .invariant "job-instance-at-job-site")
 

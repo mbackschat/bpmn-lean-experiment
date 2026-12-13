@@ -448,6 +448,9 @@
   "multi-instance-activity-mapping-scope": [
     "PC-MI-10"
   ],
+  "multi-instance-after-jobs": [
+    "PC-AUTO-03"
+  ],
   "multi-instance-before-jobs": [
     "PC-AUTO-03"
   ],

@@ -306,6 +306,17 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
     inv (state.openInstanceJob dueMs element scope body).1 ∧
       (∀ id, settled state id → settled (state.openInstanceJob dueMs element scope body).1 id) ∧
       Laws.State.ScopeGrows state (state.openInstanceJob dueMs element scope body).1
+  /-- An instance's `asyncAfter` job (R-04) stood once the instance completed in the scope occurrence of its active
+  slot, which stands (`Feature.MultiInstance.stand`): the slot keeping its writes, then its anchor opened on the
+  element's job counter, anchored where the instance was entered for it, as `stage` is. -/
+  standAfter : ∀ state run index scope writes, inv state → run ∈ state.slots.multiInstances →
+    run.instances[index]? = some (.active scope) → scope ∈ Laws.State.scopeIds state →
+    Laws.IL.JobAnchorable program run.element →
+    Laws.Flow.Anchored inv program
+      (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) run.element scope →
+    inv (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) ∧
+      inv (Feature.MultiInstance.stand run index scope writes state) ∧
+      ∀ id, settled state id → settled (Feature.MultiInstance.stand run index scope writes state) id
   begun : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
     settled state occurrence.id
   housed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences →
@@ -550,7 +561,7 @@ theorem enterInstance_entering (ops : MultiInstanceOps program inv settled)
       rcases Laws.State.mem_scopeList_insert_cases member with present | added
       · exact absurd named (apart entry present)
       · rw [added]
-        simp only [State.ScopeOccurrence.parent_eq, State.ScopeOccurrenceId.parent?_child]
+        simp only [State.ScopeOccurrence.parent_eq, State.ScopeOccurrenceId.parent?_child, and_self]
   · rcases List.mem_append.mp inside with old | new
     · obtain ⟨bare, standing, rest⟩ := queued request old
       obtain ⟨incoming, continued, entry, ⟨member, facts⟩⟩ := rest
@@ -689,13 +700,14 @@ abbrev begunRun (run : MultiInstanceRun) (instances : List Iteration) (count : N
     (active : ActiveIndex) : MultiInstanceRun :=
   { run with iterations := Iteration.slotsOf instances, begun := count, active }
 
-/-- `Placed` reads only a run's list view and scope occurrence. -/
+/-- `Placed` reads only a run's list view, scope occurrence and element. -/
 theorem _root_.Kernel.Laws.State.Placed.of_instances {s : State} {run next : MultiInstanceRun}
-    (placed : Laws.State.Placed s run) (same : next.instances = run.instances) (scope : next.scope = run.scope) :
+    (placed : Laws.State.Placed s run) (same : next.instances = run.instances) (scope : next.scope = run.scope)
+    (element : next.element = run.element := by rfl) :
     Laws.State.Placed s next := by
   intro active member
   rw [same] at member
-  rw [scope]
+  rw [scope, element]
   exact placed active member
 
 /-- What a body keeps while it enters, stated over its own list view. -/
@@ -1276,26 +1288,16 @@ theorem found_occurrence {state : State} {body : OccurrenceId} {run : MultiInsta
   obtain ⟨record, _, rfl⟩ := Option.map_eq_some_iff.mp found
   exact Laws.State.run_occurrence record body
 
-/-- A committed `Hooks.instanceCompleted` did what `Completes` says. -/
-theorem instanceCompleted_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : Occurrence} {writes : List (String × Value)}
-    {state after : State} (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after) :
-    ∃ run loop index output, Completes ctx body occurrence.scope state after run loop index output := by
-  unfold Feature.MultiInstance.instanceCompleted at ran
+/-- A committed `MultiInstance.countInstance` of the slot `index` the running-scope index reads for `scope`, in the
+body's record `run` with its loop, did what `Completes` says. -/
+theorem count_completes {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
+    {state after : State} {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat}
+    (found : Feature.MultiInstance.runOf? state body = some run) (looped : Feature.MultiInstance.loopOf? ctx run = some loop)
+    (indexed : run.activeIndex scope = some index)
+    (ran : Feature.MultiInstance.countInstance ctx loop run index scope writes state = .ok after) :
+    ∃ output, Completes ctx body scope state after run loop index output := by
+  unfold Feature.MultiInstance.countInstance at ran
   simp only [bind, Except.bind] at ran
-  cases found : Feature.MultiInstance.runOf? state body with
-  | none => rw [found] at ran; cases ran
-  | some run =>
-  rw [found] at ran
-  dsimp only at ran
-  cases looped : Feature.MultiInstance.loopOf? ctx run with
-  | none => rw [looped] at ran; cases ran
-  | some loop =>
-  rw [looped] at ran
-  dsimp only at ran
-  split at ran
-  rotate_left
-  · cases ran
-  rename_i index indexed
   split at ran
   · cases ran
   rename_i output submittedOk
@@ -1303,7 +1305,7 @@ theorem instanceCompleted_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : O
   · cases ran
   rename_i passed
   simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at passed
-  refine ⟨run, loop, index, output, found, looped, indexed, submitted_fits looped submittedOk,
+  refine ⟨output, found, looped, indexed, submitted_fits looped submittedOk,
     Bool.and_eq_true _ _ ▸ passed.2, ?ends, fun filled => ?exhausts⟩
   case ends =>
     simp only [recorded_eq]
@@ -1326,6 +1328,74 @@ theorem instanceCompleted_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : O
       | (cases ran; exact ⟨_, _, .inl rfl, rfl⟩)
       | (cases ran; exact ⟨_, _, .inr ⟨_, _, _, rfl⟩, rfl⟩)
       | simp_all
+
+/-- What a committed `Hooks.instanceCompleted` did when the instance in `scope` stood its `asyncAfter` job (R-04): it
+found the body's record `run` and its loop and the slot `index` active in `scope`, and stood the job
+(`MultiInstance.stand`), which counts nothing. -/
+structure Stands (ctx : Ctx) (body : OccurrenceId) (scope : ScopeOccurrenceId) (state after : State)
+    (run : MultiInstanceRun) (loop : MultiInstance) (index : Nat) : Prop where
+  found : Feature.MultiInstance.runOf? state body = some run
+  looped : LoopOf ctx.program run.element loop
+  named : run.activeIndex scope = some index
+  stood : ∃ writes, after = Feature.MultiInstance.stand run index scope writes state
+
+/-- `MultiInstance.stand` sets the record whose slot keeps the writes, then opens the job's anchor. -/
+theorem stand_eq (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId) (writes : List (String × Value))
+    (state : State) : Feature.MultiInstance.stand run index scope writes state =
+      ((Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }).openInstanceAfterJob
+        state.logicalTimeMs run.element scope run.occurrence).1 := by
+  unfold Feature.MultiInstance.stand
+  rfl
+
+/-- A committed `Hooks.instanceCompleted` counted its instance (`Completes`), at once or, for an `asyncAfter` job's
+anchor (R-04), with the writes the slot kept, or stood the instance's `asyncAfter` job (`Stands`). -/
+theorem instanceCompleted_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : Occurrence} {writes : List (String × Value)}
+    {state after : State} (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after) :
+    (∃ run loop index output, Completes ctx body occurrence.scope state after run loop index output) ∨
+      ∃ run loop index, Stands ctx body occurrence.scope state after run loop index := by
+  unfold Feature.MultiInstance.instanceCompleted at ran
+  cases found : Feature.MultiInstance.runOf? state body with
+  | none => rw [found] at ran; cases ran
+  | some run =>
+  rw [found] at ran
+  dsimp only at ran
+  cases looped : Feature.MultiInstance.loopOf? ctx run with
+  | none => rw [looped] at ran; cases ran
+  | some loop =>
+  rw [looped] at ran
+  dsimp only at ran
+  split at ran
+  rotate_left
+  · cases ran
+  rename_i index indexed
+  cases job : occurrence.role.isJob
+  · cases after_ : loop.asyncAfter
+    · simp only [job, after_, Bool.false_eq_true, ↓reduceIte] at ran
+      exact .inl ⟨run, loop, index, count_completes found looped indexed ran⟩
+    · simp only [job, after_, Bool.false_eq_true, ↓reduceIte] at ran
+      cases ran
+      exact .inr ⟨run, loop, index, found, looped, indexed, _, rfl⟩
+  · simp only [job, ↓reduceIte] at ran
+    cases kept : run.awaiting[index]? with
+    | none => simp only [kept] at ran; cases ran
+    | some _ =>
+      simp only [kept] at ran
+      exact .inl ⟨run, loop, index, count_completes found looped indexed ran⟩
+
+/-- An `asyncAfter` job's anchor (R-04) whose instance awaits it, as `stand` leaves it (`stand_awaits`), counts the
+instance with the writes its record kept beside its activation, never failing as `instance-anchor-not-awaiting`. `State.openInstanceAfterJob`
+is the one opener that sets a body continuation on the job role, and only `stand` calls it, after keeping the writes;
+that every such anchor's instance still awaits it at its completion is left unproved, since it reads the occurrences
+every feature adds and removes beside this record. -/
+theorem instanceCompleted_awaited {ctx : Ctx} {body : OccurrenceId} {occurrence : Occurrence}
+    {writes : List (String × Value)} {kept : List (String × Value)} {state : State} {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat}
+    (job : occurrence.role = .job) (found : Feature.MultiInstance.runOf? state body = some run)
+    (looped : Feature.MultiInstance.loopOf? ctx run = some loop)
+    (indexed : run.activeIndex occurrence.scope = some index) (awaited : run.awaiting[index]? = some kept) :
+    Feature.MultiInstance.instanceCompleted ctx body occurrence writes state =
+      Feature.MultiInstance.countInstance ctx loop run index occurrence.scope kept state := by
+  unfold Feature.MultiInstance.instanceCompleted
+  simp only [found, looped, indexed, job, Laws.State.ActivationRole.isJob_job, ↓reduceIte, awaited]
 
 /-- The slot of a coherent body's run that its running-scope index reads for a completing instance is active in that
 instance's scope occurrence. -/
@@ -1367,7 +1437,7 @@ theorem coherent_recorded {run : MultiInstanceRun} {index : Nat} {output : Optio
   have view : ({ run.fill index output with results } : MultiInstanceRun).instances = (run.fill index output).instances :=
     Laws.State.instances_congr rfl
   exact ⟨filled.dense, filled.waiting, filled.running, filled.compact, view ▸ filled.counted, view ▸ filled.begun,
-    filled.under⟩
+    filled.under, filled.awaits⟩
 
 /-- The run a completing instance of a coherent body's run records is coherent. -/
 theorem Completes.recorded_coherent {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId} {state after : State}

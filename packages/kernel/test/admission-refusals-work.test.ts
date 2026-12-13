@@ -39,7 +39,7 @@ const markedEventSubProcess = (env: Json) => (program: Json): Json =>
   withEventSubProcessStart(task(scope("T", eventSubProcess(signal(), false), {}, env))(program), "T");
 
 /** A looping User Task `T`, the elements its loop `marks` marks and its envelope `env`. */
-const loopingTask = (env: Json, marks: Json = {}) => withTask(userWork(), { multiInstance: loop(marks), ...env });
+const loopingTask = (env: Json) => withTask(userWork(), { multiInstance: loop(), ...env });
 
 /**
  * The positions whose mark no job stands for and that need none in place (DC8, `deferredContinuation`): an effect host's
@@ -96,17 +96,16 @@ const scopedNoOutflow: Array<[string, string, (program: Json) => Json, (program:
 
 /**
  * The positions whose job would meet the hub (root decision 2026-12-10, CIB-LIM-0139), refused under every schedule,
- * each beside an admitted control: a Multi-Instance body's `asyncBefore` no flow arrives at, an instance's `asyncAfter`,
- * an Event Sub-Process's mark, a compensation one's included, an implicit start's `asyncBefore` and an `asyncAfter` with
- * no outgoing flow. A loop's instances' `asyncBefore` stands each instance's own job (R-01,
- * `multi-instance-staged-release.test.ts`).
+ * each beside an admitted control: a Multi-Instance body's `asyncBefore` no flow arrives at, an Event Sub-Process's
+ * mark, a compensation one's included, an implicit start's `asyncBefore` and an `asyncAfter` with no outgoing flow. A
+ * loop's instances' `asyncBefore` stands each instance's own job (R-01, `multi-instance-staged-release.test.ts`), and so
+ * does their `asyncAfter` (R-04, `multi-instance-after-job.test.ts`).
  */
 const hubRows: Array<[string, string, (program: Json) => Json, (program: Json) => Json]> = [
   ["job.asynchronous.multiInstanceBody", "a looping Task its Sub-Process's implicit start begins, its body marked asyncBefore",
     (program) => append(task(scope("T", "embedded"))(program),
       activity("C", userWork(), { incoming: [], outgoing: [], asyncBefore: true, multiInstance: loop() }, "T")),
     loopingTask({ asyncBefore: true })],
-  ["job.asynchronous.multiInstanceAfter", "a loop whose instances are marked asyncAfter", loopingTask({}, { asyncAfter: true }), loopingTask({})],
   ["job.asynchronous.eventSubProcess", "an Event Sub-Process marked asyncBefore", markedEventSubProcess({ asyncBefore: true }),
     markedEventSubProcess({})],
   ["job.asynchronous.eventSubProcess", "an Event Sub-Process marked asyncAfter", markedEventSubProcess({ asyncAfter: true }),
