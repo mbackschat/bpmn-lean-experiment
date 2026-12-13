@@ -100,6 +100,23 @@ theorem instanceStanding_or_effectHost_of_deferredPosition {inPlace : Bool} {sit
     · simp only [apply_ite (· = none), reduceCtorEq, ite_false_left, ite_true_left] at passed
       cases host : element.effectHost <;> simp_all
 
+/-- An element that passed `deferredPosition`, under either reading of the in-place positions, with its loop marked
+`asyncAfter` holds no Event Sub-Process (`job.asynchronous.instanceEventSubProcess`): CIB keeps such a Scope's starts
+until the instance's job runs, the kernel only until the instance completes. -/
+theorem eventSubProcessesHeld_of_deferredPosition {inPlace : Bool} {site : EventSite} {element : Element}
+    (passed : deferredPosition inPlace site element = none)
+    (looping : (element.envelope?.bind (·.multiInstance)).any (·.asyncAfter) = true) :
+    site.eventSubProcesses = false := by
+  cases enveloped : element.envelope? with
+  | none => simp [enveloped] at looping
+  | some envelope =>
+    simp only [deferredPosition, enveloped] at passed
+    simp only [enveloped, Option.bind_some] at looping
+    split at passed
+    · simp at passed
+    · simp only [apply_ite (· = none), reduceCtorEq, ite_false_left, ite_true_left] at passed
+      cases held : site.eventSubProcesses <;> simp_all
+
 /-- An intermediate or End Event that passed `deferredPosition`, under either reading of the in-place positions, carries
 no mark no job stands for, in the terms `marks` reads (`Laws.State.EventsMarkedByJobs`): its `asyncBefore` has an
 incoming flow, its job standing in place of the arrival, and its `asyncAfter` its jobs (`Element.jobAfter`). The

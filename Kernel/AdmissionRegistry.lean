@@ -221,12 +221,15 @@ def armOf (program : Program) (payload : EventPayload) : Option ElementId :=
 /-- What `Admission.Work.deferredPosition` reads of an element's site (`Admission.Work.EventSite`), each part from its
 owner: of an Event, whether an Event-Based Gateway arms it (`armOf`) and what its throw does
 (`Admission.Propagation.throwReading`); of an Activity or Scope, which of its boundaries catch compensation
-(`Admission.Subscriptions.compensates`); the default for every other element. -/
+(`Admission.Subscriptions.compensates`); of a Scope, whether a child is an Event Sub-Process (`eventSubProcessStarts`);
+the default for every other element. -/
 def eventSite (program : Program) (entry : Element) : Admission.Work.EventSite :=
   let compensationBoundaries := ((entry.envelope?.map (·.boundaries)).getD []).filter
     (Admission.Subscriptions.compensates ·.subscription) |>.map (·.id)
+  let eventSubProcesses := (entry.scope?.map fun (_, payload) =>
+    !(eventSubProcessStarts (payload.children.filterMap program.element?)).isEmpty).getD false
   match entry.event? with
-  | none => { compensationBoundaries }
+  | none => { compensationBoundaries, eventSubProcesses }
   | some (_, payload) =>
     let thrown := payload.throw?.map (Admission.Propagation.throwReading program.options {} .caught)
     { eventBasedTarget := (armOf program payload).isSome

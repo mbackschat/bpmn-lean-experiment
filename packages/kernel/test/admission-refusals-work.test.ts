@@ -114,7 +114,25 @@ const hubRows: Array<[string, string, (program: Json) => Json, (program: Json) =
     implicitChild({ asyncBefore: true }), implicitChild({})],
   ...scopedNoOutflow,
 ];
+/**
+ * `T` becomes an embedded Sub-Process `TS → TE` whose loop marks its instances `asyncAfter` and which, where `held`, holds
+ * the non-interrupting Signal Event Sub-Process `K`. CIB destroys the instance's scope execution, the Event Sub-Process's
+ * start subscriptions and Timer jobs with it, only in the instance's job (`PvmAtomicOperationActivityEnd.java:60-62`),
+ * while the kernel closes them at the completion.
+ */
+const instanceAfterHolding = (held: boolean) => (program: Json): Json => {
+  const looping = withFlows(append(task(scope("T", "embedded", {}, { multiInstance: loop({ outputDataItem: null, asyncAfter: true }) }))(program),
+    start("TS", null, [], "T"), end("TE", "none", "T")), flow("ts", "TS", "TE"));
+  return held ? withEventSubProcessStart(append(looping, scope("K", eventSubProcess(signal(), false), {}, {}, "T")), "K") : looping;
+};
+
 const everyScheduleRows: Row[] = [
+  ...([["job.asynchronous.instanceEventSubProcess",
+    "a looping Sub-Process whose instances are marked asyncAfter, holding an Event Sub-Process",
+    instanceAfterHolding(true), instanceAfterHolding(false)]] as typeof hubRows).flatMap(([code, description, mutate, control]) => [
+    { code, description: `${description} under orderInvariant`, mutate, control },
+    { code, description: `${description} under declarationDepthFirst`, mutate: depthFirst(mutate), control: depthFirst(control) },
+  ]),
   ...hubRows.flatMap(([code, description, mutate, control]) => [
     { code, description: `${description} under orderInvariant`, mutate, control },
     { code, description: `${description} under declarationDepthFirst`, mutate: depthFirst(mutate), control: depthFirst(control) },

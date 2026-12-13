@@ -135,13 +135,17 @@ other admissions, as no admission module imports another: of an intermediate or 
 Event-Based Gateway arms the Event (`eventBasedTarget`), whether it throws what only an End throws, an Error, a
 Terminate or a Cancel (`endOnly`, `Admission.Propagation.Thrown.endOnly`), and whether it throws compensation, a
 Compensation throw or a Cancel End (`compensates`, `Admission.Propagation.Thrown.compensates`); of an Activity or Scope,
-its compensation boundaries. Every other element's site is the default. -/
+its compensation boundaries; of a Scope, whether it holds an Event Sub-Process. Every other element's site is the
+default. -/
 structure EventSite where
   eventBasedTarget : Bool := false
   endOnly : Bool := false
   compensates : Bool := false
   /-- The element's compensation boundaries (`Admission.Subscriptions.compensates`), whose `asyncAfter` no job stands for. -/
   compensationBoundaries : List ElementId := []
+  /-- Whether the Scope holds an Event Sub-Process among its children, whose start CIB keeps in the Scope's execution
+  until that execution is destroyed. -/
+  eventSubProcesses : Bool := false
 
 /-- Whether CIB parses the intermediate or End Event as a scope execution of its own, as `holdsScope` reads an
 Activity: an intermediate catch no Event-Based Gateway arms (`BpmnParse.java:1531`), a Compensation throw or End
@@ -171,7 +175,12 @@ def boundaryPosition (site : EventSite) (boundary : Boundary) : Option String :=
 `inPlace` holds, an effect host's `asyncBefore`, whose effect's wait stands for the job (`Element.effectHost`), and a
 compensation handler's marks, which CIB never stands as a job (CIB-LIM-0042): a Multi-Instance body's `asyncBefore` no
 job stands for, as where no flow arrives (`multiInstanceBody`); an instance's `asyncBefore` that stands no job of the
-instance's own (`Element.instanceStanding`, `multiInstanceInstance`), an effect host's but in place; a compensation
+instance's own (`Element.instanceStanding`, `multiInstanceInstance`), an effect host's but in place; an instance's
+`asyncAfter` on a Scope holding an Event Sub-Process (`instanceEventSubProcess`, a forward-compatible restriction): the
+instance has no transition, so CIB defers its `ACTIVITY_END`, whose `destroy` of the instance's scope execution removes
+the Event Sub-Process's start subscriptions and Timer jobs, to the job (`PvmAtomicOperationActivityEnd.java:41-43, 60-62`,
+`ExecutionEntity.java:518-560`), and they can fire while it waits, where the kernel's completion leaves the Scope's
+occurrence with its items (`Kernel.Step.complete`); a compensation
 handler's mark; an Event Sub-Process's; the `asyncBefore` of an
 element its scope begins without a flow; an `asyncAfter` no job stands for, which no admitted position reaches since every
 other `asyncAfter` stands a job, kept as the premise `marks` needs; an `asyncAfter` with no outgoing flow on an element
@@ -223,6 +232,7 @@ def deferredPosition (inPlace : Bool) (site : EventSite) (element : Element) : O
     -- An instance that stands its own job (`Element.instanceStanding`) is staged behind it (`Program.stagesInstances`).
     else if loop.any (·.asyncBefore) && !hostWaits && !element.instanceStanding then
       some "job.asynchronous.multiInstanceInstance"
+    else if loop.any (·.asyncAfter) && site.eventSubProcesses then some "job.asynchronous.instanceEventSubProcess"
     else if element.isCompensationActivity && inPlace then none
     else if element.isCompensationActivity && (standing || after) then some "job.asynchronous.compensationHandler"
     -- A Compensation Event Sub-Process's `asyncBefore` stands its job in its handler context (R-07,

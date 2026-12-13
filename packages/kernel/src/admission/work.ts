@@ -278,17 +278,21 @@ function holdsScope(element: Element, envelope: Envelope): boolean {
  * Event-Based Gateway arms it (`eventBasedTarget`), whether it throws what only an End throws, an Error, a Terminate or a
  * Cancel (`endOnly`, `Thrown.endOnly`), and whether it throws compensation, a Compensation throw or a Cancel End
  * (`compensates`, `Thrown.compensates`); of an Activity or Scope, its compensation boundaries (`compensationBoundaries`,
- * `compensates` in `admission/subscriptions.ts`), whose `asyncAfter` no job stands for. Every other element's site is
- * `noEventSite`.
+ * `compensates` in `admission/subscriptions.ts`), whose `asyncAfter` no job stands for; of a Scope, whether it holds an
+ * Event Sub-Process (`eventSubProcesses`), whose start CIB keeps in the Scope's execution until that execution is
+ * destroyed. Every other element's site is `noEventSite`.
  */
 export interface EventSite {
   readonly eventBasedTarget: boolean;
   readonly endOnly: boolean;
   readonly compensates: boolean;
   readonly compensationBoundaries: readonly ElementId[];
+  readonly eventSubProcesses: boolean;
 }
 
-export const noEventSite: EventSite = { eventBasedTarget: false, endOnly: false, compensates: false, compensationBoundaries: [] };
+export const noEventSite: EventSite = {
+  eventBasedTarget: false, endOnly: false, compensates: false, compensationBoundaries: [], eventSubProcesses: false,
+};
 
 /**
  * Lean's `eventHoldsScope`: whether CIB parses the intermediate or End Event as a scope execution of its own, as
@@ -308,7 +312,10 @@ function eventHoldsScope(site: EventSite, element: Element, payload: EventPayloa
  * job (`elementEffectHost`), and a compensation handler's marks, which CIB never stands as a job (CIB-LIM-0042): a
  * Multi-Instance body's `asyncBefore` no job stands for, as where no flow arrives (`multiInstanceBody`); an instance's
  * `asyncBefore` that stands no job of the instance's own (`elementInstanceStanding`, `multiInstanceInstance`), an effect
- * host's but in place; a compensation handler's mark; an Event Sub-Process's; the `asyncBefore` of an element its scope begins without a flow; an `asyncAfter` no job stands for, which
+ * host's but in place; an instance's `asyncAfter` on a Scope holding an Event Sub-Process (`instanceEventSubProcess`, a
+ * forward-compatible restriction), whose starts CIB keeps until the instance's job destroys its scope execution
+ * (`PvmAtomicOperationActivityEnd.java:41-43, 60-62`), where the kernel's completion closes them; a compensation handler's
+ * mark; an Event Sub-Process's; the `asyncBefore` of an element its scope begins without a flow; an `asyncAfter` no job stands for, which
  * no admitted position reaches since every other `asyncAfter` stands a job, kept as the premise `marks` needs; an
  * `asyncAfter` with no outgoing flow on an element CIB keeps as a scope (`holdsScope`), whose `finish` job's run would
  * destroy state the kernel does not hold; any other `asyncBefore` no job stands for, an effect host's. A looping
@@ -350,6 +357,7 @@ function deferredPosition(inPlace: boolean, site: EventSite, element: Element): 
   if (loop !== null && unstood) return "job.asynchronous.multiInstanceBody";
   // An instance that stands its own job (`elementInstanceStanding`) is staged behind it (`programStagesInstances`).
   if ((loop?.asyncBefore ?? false) && !hostWaits && !elementInstanceStanding(element)) return "job.asynchronous.multiInstanceInstance";
+  if ((loop?.asyncAfter ?? false) && site.eventSubProcesses) return "job.asynchronous.instanceEventSubProcess";
   if (handler && inPlace) return null;
   if (handler && (standing || after)) return "job.asynchronous.compensationHandler";
   // A Compensation Event Sub-Process's `asyncBefore` stands its job in its handler context (R-07, `elementStandsHandler`);

@@ -368,13 +368,18 @@ function armOf(program: Program, payload: EventPayload): ElementId | null {
  * Lean's `eventSite`: what `Work.deferredPosition` reads of an element's site (`Work.EventSite`), each part from its
  * owner: of an Event, whether an Event-Based Gateway arms it (`armOf`) and what its throw does
  * (`Propagation.throwReading`); of an Activity or Scope, which of its boundaries catch compensation
- * (`Subscriptions.compensates`); `noEventSite` for every other element.
+ * (`Subscriptions.compensates`); of a Scope, whether a child is an Event Sub-Process (`eventSubProcessStarts`);
+ * `noEventSite` for every other element.
  */
 function eventSite(program: Program, entry: Element): Work.EventSite {
   const compensationBoundaries = (elementEnvelope(entry)?.boundaries ?? [])
     .filter((boundary) => Subscriptions.compensates(boundary.subscription)).map((boundary) => boundary.id);
+  const scope = elementScope(entry);
+  const eventSubProcesses = scope !== null && eventSubProcessStarts(
+    scope[1].children.flatMap((child) => { const found = programElement(program, child); return found === null ? [] : [found]; }),
+  ).length > 0;
   const event = elementEvent(entry);
-  if (event === null) return { ...Work.noEventSite, compensationBoundaries };
+  if (event === null) return { ...Work.noEventSite, compensationBoundaries, eventSubProcesses };
   const record = eventPayloadThrow(event[1]);
   const thrown = record === null
     ? null
@@ -384,6 +389,7 @@ function eventSite(program: Program, entry: Element): Work.EventSite {
     endOnly: thrown !== null && thrown.endOnly !== null,
     compensates: thrown !== null && thrown.compensates,
     compensationBoundaries,
+    eventSubProcesses: false,
   };
 }
 

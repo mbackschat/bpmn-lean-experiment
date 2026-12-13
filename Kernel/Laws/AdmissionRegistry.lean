@@ -582,4 +582,16 @@ theorem stagesInstances_or_effectHost_of_admit {program : Program} (admitted : A
     · exact Or.inl (by simp [Laws.IL.stagesInstances_of_loop found looped, standing, looping])
     · exact Or.inr host
 
+/-- **No admitted instance `asyncAfter` keeps an Event Sub-Process waiting** (R-04). In an admitted program, whatever its
+schedule, an element whose loop is marked `asyncAfter` holds no Event Sub-Process among its children: the instance's
+job, not its completion, destroys CIB's scope execution with the Event Sub-Process's start subscriptions and Timer
+jobs, which the kernel closes at the completion (`Admission.Work.deferredPosition`, `instanceEventSubProcess`). -/
+theorem eventSubProcessesHeld_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    {id : ElementId} {element : Element} (found : program.element? id = some element)
+    (looping : (element.envelope?.bind (·.multiInstance)).any (·.asyncAfter) = true) :
+    (eventSite program element).eventSubProcesses = false := by
+  have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
+  obtain ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any passed
+  exact Laws.Admission.Work.eventSubProcessesHeld_of_deferredPosition positioned looping
+
 end Kernel.Laws.AdmissionRegistry

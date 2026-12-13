@@ -692,6 +692,7 @@
         "job.asynchronous.eventBasedTarget",
         "job.asynchronous.eventSubProcess",
         "job.asynchronous.implicitStart",
+        "job.asynchronous.instanceEventSubProcess",
         "job.asynchronous.link",
         "job.asynchronous.multiInstanceBody",
         "job.asynchronous.multiInstanceInstance",
