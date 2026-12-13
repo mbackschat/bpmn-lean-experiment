@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_HandlerJobInterrupted"
+  targetNamespace="urn:bpmn-lean:scenarios:compensation-event-subprocess-async-before:handler-job-interrupted">
+  <bpmn:process id="Process_HandlerJobInterrupted" name="A Compensation Event Sub-Process marked asyncBefore whose job waits when an interrupting Timer leaves the enclosing Sub-Process" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:subProcess id="SubProcess_Outer" name="Outer">
+      <bpmn:startEvent id="StartEvent_Outer" />
+      <bpmn:subProcess id="SubProcess_Group" name="Group">
+        <bpmn:startEvent id="StartEvent_Group" />
+        <bpmn:userTask id="UserTask_Task" name="Do the task" />
+        <bpmn:endEvent id="EndEvent_Group" />
+        <bpmn:sequenceFlow id="Flow_StartGroup_Task" sourceRef="StartEvent_Group" targetRef="UserTask_Task" />
+        <bpmn:sequenceFlow id="Flow_Task_EndGroup" sourceRef="UserTask_Task" targetRef="EndEvent_Group" />
+        <bpmn:subProcess id="EventSubProcess_Undo" triggeredByEvent="true" camunda:asyncBefore="true">
+          <bpmn:startEvent id="StartEvent_Undo">
+            <bpmn:compensateEventDefinition id="CompensateDefinition_Undo" />
+          </bpmn:startEvent>
+          <bpmn:userTask id="UserTask_Undo" name="Undo the group" />
+          <bpmn:endEvent id="EndEvent_Undo" />
+          <bpmn:sequenceFlow id="Flow_StartUndo_Undo" sourceRef="StartEvent_Undo" targetRef="UserTask_Undo" />
+          <bpmn:sequenceFlow id="Flow_Undo_EndUndo" sourceRef="UserTask_Undo" targetRef="EndEvent_Undo" />
+        </bpmn:subProcess>
+      </bpmn:subProcess>
+      <bpmn:intermediateThrowEvent id="IntermediateThrow_All">
+        <bpmn:compensateEventDefinition id="CompensateDefinition_All" />
+      </bpmn:intermediateThrowEvent>
+      <bpmn:userTask id="UserTask_After" name="Continue after compensation" />
+      <bpmn:endEvent id="EndEvent_Outer" />
+      <bpmn:sequenceFlow id="Flow_StartOuter_Group" sourceRef="StartEvent_Outer" targetRef="SubProcess_Group" />
+      <bpmn:sequenceFlow id="Flow_Group_All" sourceRef="SubProcess_Group" targetRef="IntermediateThrow_All" />
+      <bpmn:sequenceFlow id="Flow_All_After" sourceRef="IntermediateThrow_All" targetRef="UserTask_After" />
+      <bpmn:sequenceFlow id="Flow_After_EndOuter" sourceRef="UserTask_After" targetRef="EndEvent_Outer" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Timer_Outer" attachedToRef="SubProcess_Outer">
+      <bpmn:timerEventDefinition id="TimerDefinition_Outer">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1H</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="UserTask_Interrupted" name="Handle the timeout" />
+    <bpmn:endEvent id="EndEvent_Done" />
+    <bpmn:endEvent id="EndEvent_Interrupted" />
+    <bpmn:sequenceFlow id="Flow_Start_Outer" sourceRef="StartEvent_Start" targetRef="SubProcess_Outer" />
+    <bpmn:sequenceFlow id="Flow_Outer_Done" sourceRef="SubProcess_Outer" targetRef="EndEvent_Done" />
+    <bpmn:sequenceFlow id="Flow_Timer_Interrupted" sourceRef="Timer_Outer" targetRef="UserTask_Interrupted" />
+    <bpmn:sequenceFlow id="Flow_Interrupted_End" sourceRef="UserTask_Interrupted" targetRef="EndEvent_Interrupted" />
+  </bpmn:process>
+</bpmn:definitions>

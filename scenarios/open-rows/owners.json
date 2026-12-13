@@ -83,6 +83,10 @@
   "compensation-eligibility": [
     "PC-COMPENSATION-03"
   ],
+  "compensation-event-subprocess-async-before": [
+    "PC-AUTO-03",
+    "PC-COMPENSATION-05"
+  ],
   "compensation-event-subprocess-multi-instance": [
     "PC-COMPENSATION-05"
   ],

@@ -1,0 +1,86 @@
+{
+  "kind": "scenario",
+  "id": "compensation-esp-async-before-job-failure",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "compensation-esp-async-before-handler-job-failure",
+    "relativePath": "scenarios/open-rows/compensation-event-subprocess-async-before/handler-job-failure.bpmn",
+    "sha256": "7b0c9ba5016c911ff5681f217c5649acc2116ec4eb2a8edfa720fb3e4ea9213e",
+    "sourceOverlay": null
+  },
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-UserTask_Task-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_Task",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s03-run-EventSubProcess_Undo-job-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "EventSubProcess_Undo",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s04-run-EventSubProcess_Undo-job-1-second",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "EventSubProcess_Undo",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s05-run-EventSubProcess_Undo-job-1-third",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "EventSubProcess_Undo",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.7",
+      "BPMN 2.0.2 §10.7.2",
+      "BPMN 2.0.2 §13.5.5"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/event/CompensationEventHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityStartCreateScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/helper/CompensationUtil.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/FailedJobListener.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ExclusiveGatewayActivityBehavior.java"
+    ]
+  }
+}
