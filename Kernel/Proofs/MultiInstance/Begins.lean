@@ -812,18 +812,17 @@ theorem BeginsKept.recordEnd {program : Program} {s : State} (key : OccurrenceKe
 /-! ## Subscriptions' reservations and queued occurrences -/
 
 /-- A reservation `OccursAlongside.reserve` admits is, under the element role, of a reservable element, which does not
-loop, or a held element's staged instance (R-01); an instance's `asyncAfter` anchor (R-04) is of the job role. -/
+loop, or an instance's of an element that stages its instances (`InstanceReserved.stages`). -/
 theorem reserve_fits {program : Program} {s : State} {element : ElementId} {scope : ScopeOccurrenceId}
     {role : ActivationRole} {continuation : Continuation} (apart : IdsUnique program)
     (on : Proofs.Frame.ReservationAdmitted program s element scope role continuation) :
     role = .element →
       ((∃ body, continuation = .multiInstance body) ∧ program.stagesInstances element = true) ∨
         ∀ loop, ¬ LoopOf program element loop := fun roled => by
-  rcases on with ⟨-, -, reservable⟩ | ⟨job, -⟩ | ⟨-, ⟨body, into, -⟩, async, -⟩ | ⟨job, -⟩
+  rcases on with ⟨-, -, reservable⟩ | ⟨job, -⟩ | ⟨body, into, reserved⟩
   · exact .inr (reservable_unlooped apart reservable)
   · exact absurd (job.symm.trans roled) nofun
-  · exact .inl ⟨⟨body, into⟩, async⟩
-  · exact absurd (job.symm.trans roled) nofun
+  · exact .inl ⟨⟨body, into⟩, reserved.stages roled⟩
 
 /-- A reservation or queued occurrence a subscription makes names a reservable element, a boundary's identifier or one
 pending in a state that kept the relation, none of which loops under a program whose identifiers are unique. -/

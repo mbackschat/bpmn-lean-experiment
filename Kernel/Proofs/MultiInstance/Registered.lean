@@ -438,12 +438,10 @@ theorem numbering_occursAlongside {below : Issue → Issue → Prop} (program : 
     ⟨(runsFramed_occursAlongside program).reserve s element scope role continuation formed stands on
       (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
       fun apart => (kept.2 apart).reserve formed (by
-        rcases on with ⟨roled, flows, reservable⟩ | ⟨job, flows, anchorable⟩ | ⟨-, ⟨body, into, -⟩, -, unslotted⟩ |
-          ⟨job, ⟨body, into, -⟩, -⟩
+        rcases on with ⟨roled, flows, reservable⟩ | ⟨job, flows, anchorable⟩ | ⟨body, into, reserved⟩
         · exact .inl ⟨flows, reservableOn_unlooped apart (.inl ⟨roled, reservable⟩)⟩
         · exact .inl ⟨flows, reservableOn_unlooped apart (.inr ⟨job, anchorable⟩)⟩
-        · exact .inr (.inl ⟨⟨body, into⟩, unslotted⟩)
-        · exact .inr (.inr ⟨job, body, into⟩)) stands.mem⟩
+        · exact .inr ⟨⟨body, into⟩, reserved.unslotted⟩) stands.mem⟩
   occur s element scope leave writes rule formed source anchored kept :=
     ⟨(runsFramed_occursAlongside program).occur s element scope leave writes rule formed
       (source.imp_right fun ⟨held, kept, queued⟩ => ⟨held, kept.1, queued⟩) (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1, fun apart =>
@@ -628,9 +626,9 @@ theorem grown_keeps (s0 : State) :
     Proofs.Step.MultiInstanceKeeps fun program s => WellFormed program s ∧ Laws.State.OccurrenceGrows s0 s :=
   Proofs.Step.multiInstanceKeeps_of fun program =>
     multiInstanceOps_alongside (grown_alongside s0 program)
-      (fun _ dueMs element scope body formed _ _ _ _ _ kept => kept.trans
+      (fun _ dueMs element scope body formed _ _ _ kept => kept.trans
         (Laws.State.openInstanceJob_staged formed.issuer formed.activations dueMs element scope body).2.2.1)
-      (fun _ dueMs element scope body formed _ _ _ _ _ kept => kept.trans
+      (fun _ dueMs element scope body formed _ _ _ kept => kept.trans
         (Laws.State.openInstanceAfterJob_grows formed.issuer dueMs element scope body))
       (Proofs.Step.registeredOps_wellFormed.multiInstance program)
 
@@ -645,9 +643,9 @@ theorem behaveBody_grown (s0 : State) {ctx : Ctx} {header : Header} {envelope : 
     (ran : Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after) :
     Laws.State.OccurrenceGrows s0 after :=
   (MultiInstance.behaveBody_keeps (multiInstanceOps_alongside (grown_alongside s0 ctx.program)
-      (fun _ dueMs element scope body formed _ _ _ _ _ kept => kept.trans
+      (fun _ dueMs element scope body formed _ _ _ kept => kept.trans
         (Laws.State.openInstanceJob_staged formed.issuer formed.activations dueMs element scope body).2.2.1)
-      (fun _ dueMs element scope body formed _ _ _ _ _ kept => kept.trans
+      (fun _ dueMs element scope body formed _ _ _ kept => kept.trans
         (Laws.State.openInstanceAfterJob_grows formed.issuer dueMs element scope body))
       (Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program)) looped entry holds member begun frame.scopes
     (congrArg (·.multiInstances) frame.slots) unrun ran).2
@@ -1122,10 +1120,10 @@ theorem unstarted_keeps (b : State) :
     Proofs.Step.MultiInstanceKeeps fun program s => WellFormed program s ∧ Unstarted b s :=
   Proofs.Step.multiInstanceKeeps_of fun program =>
     Proofs.Cancellation.multiInstanceOps_alongside (unstarted_alongside b program)
-      (fun _ dueMs element scope body formed _ stands _ _ _ kept =>
+      (fun _ dueMs element scope body formed _ stands _ kept =>
         (unstarted_alongside b program).toFrameAlongside.openInstanceJob formed dueMs element scope body
           (kept.reserve formed stands.mem .element (.multiInstance body)))
-      (fun _ dueMs element scope body formed _ stands _ _ _ kept =>
+      (fun _ dueMs element scope body formed _ stands _ kept =>
         (unstarted_alongside b program).toFrameAlongside.openInstanceAfterJob formed dueMs element scope body
           (kept.reserve formed stands.mem .job (.multiInstance body)))
       (Proofs.Step.registeredOps_wellFormed.multiInstance program)

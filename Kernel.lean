@@ -99,6 +99,7 @@ public import Kernel.Laws.IL.Types.Work
 public import Kernel.Laws.MultiInstance
 public import Kernel.Laws.MultiInstance.Entering
 public import Kernel.Laws.MultiInstance.Opening
+public import Kernel.Laws.MultiInstance.Reserved
 public import Kernel.Laws.MultiInstance.Rules
 public import Kernel.Laws.MultiInstance.Witnesses
 public import Kernel.Laws.Population

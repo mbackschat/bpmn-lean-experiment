@@ -222,8 +222,8 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
   stage s element scope body dueMs holds stands unslotted settled looping anchored :=
     have staged := ops.stage s element scope body dueMs holds.1 stands unslotted settled looping
       (anchored.mono fun _ held => held.1)
-    ⟨⟨staged.1, stages s dueMs element scope body holds.1 settled.1 (List.mem_map.mp stands) unslotted looping anchored
-      holds.2⟩,
+    ⟨⟨staged.1, stages s dueMs element scope body holds.1 (.staged settled.1 looping unslotted) (List.mem_map.mp stands)
+      anchored holds.2⟩,
       staged.2⟩
   standAfter s run index scope writes holds member slot standing anchorable anchored := by
     have stood := ops.standAfter s run index scope writes holds.1 member slot standing anchorable
@@ -241,12 +241,12 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
       rw [Laws.MultiInstance.setRun_eq]; exact (ops.bodies s run holds.1 member).1
     refine ⟨⟨stood.1, set⟩, ⟨stood.2.1, ?_⟩, stood.2.2⟩
     rw [Laws.MultiInstance.stand_eq]
-    have awaits : Proofs.Frame.SlotAwaits
+    have awaits : Laws.MultiInstance.SlotAwaits
         (Feature.MultiInstance.setRun s { run with awaiting := run.awaiting.insert index writes }) scope run.occurrence :=
       ⟨{ run with awaiting := run.awaiting.insert index writes }, by
         rw [Laws.State.multiInstances_eq, Laws.MultiInstance.setRun_runs, Laws.State.mem_multiInstanceList_insert]
         exact .inl (Eq.refl _), Eq.refl _, index, by rw [Laws.State.activeIndex_def] at slot ⊢; exact slot, by simp only [Std.ExtTreeMap.getElem?_insert_self, Option.isSome_some]⟩
-    exact stands _ _ _ _ _ stood.1 issued ⟨entry, frame ▸ inside, named⟩ anchorable awaits anchored set
+    exact stands _ _ _ _ _ stood.1 (.awaited issued anchorable awaits) ⟨entry, frame ▸ inside, named⟩ anchored set
   enter s element parent locals owner holds stands owned anchored :=
     have entered := ops.enter s element parent locals owner holds.1 stands owned (anchored.mono fun _ => And.left)
     ⟨⟨entered.1, side.enterScope s element parent locals owner holds.1 stands anchored holds.2⟩, entered.2⟩

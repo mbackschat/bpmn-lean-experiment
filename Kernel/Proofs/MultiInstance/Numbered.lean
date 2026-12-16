@@ -341,14 +341,13 @@ theorem NumberedBy.addOne {below : Issue → Issue → Prop} {program : Program}
         ⟨x, instanceIn run member x inside on role (slotted run index scope x slot at_), at_, on, role⟩ }
 
 /-- A reservation keeps `Numbered` when it continues by its flows, of an element that does not loop under the element
-role, into a body in a scope occurrence no instance's slot is active in (an instance staged behind its job before its
-slot opens, R-01), or into a body on the job counter (an instance's `asyncAfter` anchor, R-04): it is issued at the
-counter, above every name a queued begin holds. -/
+role, or into a body, under the element role in a scope occurrence no instance's slot is active in
+(`Laws.MultiInstance.InstanceReserved.unslotted`): it is issued at the counter, above every name a queued begin holds. -/
 theorem NumberedBy.reserve {below : Issue → Issue → Prop} {program other : Program} {s : State} {element : ElementId} {scope : ScopeOccurrenceId}
     {role : ActivationRole} {continuation : Continuation} (formed : WellFormed other s)
     (fits : continuation = .flow ∧ (role = .element → ∀ loop, ¬ LoopOf program element loop) ∨
-      (∃ body, continuation = .multiInstance body) ∧ (∀ run ∈ s.slots.multiInstances, Iteration.active scope ∉ run.instances) ∨
-      role = .job ∧ ∃ body, continuation = .multiInstance body)
+      (∃ body, continuation = .multiInstance body) ∧
+        (role = .element → ∀ run ∈ s.slots.multiInstances, Iteration.active scope ∉ run.instances))
     (stands : scope ∈ scopeIds s) (held : NumberedBy below program s) :
     NumberedBy below program (s.reserve element scope role continuation).1 := by
   have reserves := Laws.State.reserve_reserves s element scope role continuation
@@ -362,19 +361,17 @@ theorem NumberedBy.reserve {below : Issue → Issue → Prop} {program other : P
     fun _ => Laws.Step.occurPending_kept reserves.queues (.same reserves.slots), fun run member same roled active => ?_,
     fun run member active named roled => ?_, fun _ => ?_, fun request inQueue named => ?_⟩
   · exact reserves.mem_occurrences inside
-  · rcases fits with ⟨flows, -⟩ | ⟨-, unslotted⟩ | ⟨job, -⟩
+  · rcases fits with ⟨flows, -⟩ | ⟨-, unslotted⟩
     · rw [reserves.continued, flows] at same
       exact Laws.Step.flow_ne_multiInstance _ same
-    · exact unslotted run member (reserves.placed ▸ active)
-    · exact absurd (job.symm.trans (reserves.role.symm.trans roled)) nofun
-  · rcases fits with ⟨-, unlooped⟩ | ⟨-, unslotted⟩ | ⟨job, -⟩
+    · exact unslotted (reserves.role.symm.trans roled) run member (reserves.placed ▸ active)
+  · rcases fits with ⟨-, unlooped⟩ | ⟨-, unslotted⟩
     · obtain ⟨loop, looped⟩ := held.2.looped run member
       rw [reserves.kind] at named
       exact unlooped (reserves.role.symm.trans roled) loop (named ▸ looped)
-    · exact unslotted run member (reserves.placed ▸ active)
-    · exact absurd (job.symm.trans (reserves.role.symm.trans roled)) nofun
+    · exact unslotted (reserves.role.symm.trans roled) run member (reserves.placed ▸ active)
   · rw [reserves.continued]
-    exact fits.imp (·.1) fun rest => rest.elim (·.1) (·.2)
+    exact fits.imp (·.1) (·.1)
   · exact unnamed request inQueue (by simp [Laws.State.names, named])
 
 /-- Starting a reservation in place keeps `Numbered`. -/

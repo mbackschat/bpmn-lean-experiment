@@ -16,7 +16,7 @@ anchor keeps the run its instance is active in, whatever scope occurrences the a
 (`Awaits.removed`). Multi-Instance's anchors invariant `AnchorsAwait` of the starting state so gives the awaited
 writes (`continues_awaited`). `AnchorsAwait` holds of every state a step passes through, the anchor's own pipeline
 included, so it needs no weaker form there: the state operations keep it by their frames (`anchorsAwait_frame`), a
-reservation adds an anchor only with its instance awaiting it (`Proofs.Frame.ReservationAdmitted`), `Step`'s phases
+reservation adds an anchor only with its instance awaiting it (`InstanceReserved.awaits`), `Step`'s phases
 and the pipeline's keep it (`anchorsAwait_closureAlongside`, `anchorsAwait_pipelinePhases`), and the commit renames an
 anchor and its run alike (`anchorsAwait_runOrder`); the Multi-Instance hooks' records are
 `Proofs.MultiInstance.anchorsAwait_ops`, and `Proofs.MultiInstance.registered_anchorsAwait` composes the lane. It reads
@@ -226,7 +226,7 @@ theorem AnchorsAwait.same {s t : State} (held : AnchorsAwait s) (occurrences : t
 its scope occurrence awaits it. -/
 theorem AnchorsAwait.reserve {s : State} (held : AnchorsAwait s) (element : ElementId) (scope : ScopeOccurrenceId)
     {role : ActivationRole} {continuation : Continuation}
-    (awaits : role = .job → ∀ body, continuation = .multiInstance body → Proofs.Frame.SlotAwaits s scope body) :
+    (awaits : role = .job → ∀ body, continuation = .multiInstance body → Laws.MultiInstance.SlotAwaits s scope body) :
     AnchorsAwait (s.reserve element scope role continuation).1 := fun o member job body into => by
   have reserves := Laws.State.reserve_reserves s element scope role continuation
   rcases reserves.mem_occurrences member with old | new
@@ -258,15 +258,16 @@ theorem anchorsAwait_frame (program : Program) : FrameAlongside program AnchorsA
         fun strictly => stays.2.elim (fun outside => outside strictly.1) fun listed => kept o stays.1 listed strictly)
 
 /-- A reservation adds an anchor only as an instance's `asyncAfter` anchor whose instance awaits it
-(`Proofs.Frame.ReservationAdmitted`); a queued occurrence, compensation or raise and a Call's entry move neither the
+(`InstanceReserved.awaits`); a queued occurrence, compensation or raise and a Call's entry move neither the
 occurrences nor the slot. -/
 theorem anchorsAwait_occursAlongside (program : Program) : OccursAlongside program AnchorsAwait where
   reserve _ element scope _ _ _ _ on _ held := held.reserve element scope fun job body into => by
-    rcases on with ⟨roled, -⟩ | ⟨-, flows, -⟩ | ⟨roled, -⟩ | ⟨-, -, -, awaits⟩
+    rcases on with ⟨roled, -⟩ | ⟨-, flows, -⟩ | ⟨named, same, reserved⟩
     · exact absurd (roled.symm.trans job) Laws.State.element_ne_job
     · exact absurd (flows.symm.trans into) (Laws.Step.flow_ne_multiInstance body)
-    · exact absurd (roled.symm.trans job) Laws.State.element_ne_job
-    · exact awaits body into
+    · rw [same] at into
+      cases into
+      exact reserved.awaits job
   occur s _ _ _ _ _ _ _ _ held := held.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])
   compensate s _ _ _ _ _ _ _ _ _ _ held := held.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])
   throwCompensate s _ _ _ _ _ _ _ _ _ held := held.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])
