@@ -69,11 +69,15 @@ def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurre
     let (state, root) := state.enterCalled ctx.program occurrence inputs process.definition businessKey
     .ok (state.signal (.begin { element := start.id, scope := root }))
 
-/-- The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`. -/
+/-- The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`. Its output copies are
+written by a signal of their own ahead of the completion, so the Call's outgoing conditions read them whatever the
+condition order, as CIB passes them to the Call's execution before it leaves (`PvmAtomicOperationProcessEnd.java:61,90`,
+`CallableElementActivityBehavior.java:132-159`). -/
 def returnFromCall (ctx : Ctx) (_ : Header) (_ : ActivityPayload) (work : CallWork) (root : ScopeOccurrence)
     (owner : Occurrence) (state : State) : Outcome := do
   let outputs ← ctx.requireMappings (state.evalContext ctx.program root.id) (copiedMappings work.outputs)
-  .ok (state.signal (.complete owner.id .outgoing outputs .outward))
+  let passed := if outputs.isEmpty then state else state.signal (.write (state.ownScope owner.id owner.scope) outputs .outward)
+  .ok (passed.signal (.complete owner.id .outgoing [] .outward))
 
 /-- What `PropagationHooks.callOutputs` writes when a raised Error or Escalation reaches the called root `root`: its
 Call's output mappings evaluated against the called instance, to be written outward from the Call's scope occurrence, as

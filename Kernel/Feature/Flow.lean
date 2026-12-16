@@ -106,8 +106,9 @@ def inclusiveFlows (ctx : Ctx) (candidates : List FlowId) (default : Option Flow
   inclusiveChoice ctx (state.evalContext ctx.program scope) candidates default outgoing "inclusive-gateway-no-outgoing-flow"
 
 /-- `Hooks.select`. Under `ConditionOrder.beforeOutputs` a completion's outgoing conditions are evaluated before its
-output writes, from inside the scope occurrence it still owns, which holds an Activity's locals (CIB-INT-0011); under
-BPMN order `outflow` resolves the leave after the writes. -/
+output writes, from its own scope occurrence (`State.ownScope`), which holds an Activity's locals (CIB-INT-0011) and is
+never a called root, whose variables its Call does not see; under BPMN order `outflow` resolves the leave after the
+writes. -/
 def select (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (state : State) : Except Failure Leave :=
   match ctx.program.options.conditionOrder, leave with
   | .afterOutputs, _ => .ok leave
@@ -117,7 +118,7 @@ def select (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (state : State)
     match ctx.program.element? occurrence.element with
     | none => .error (.semanticFailure .invariant "outflow-without-element")
     | some element => do
-      let inside := (((state.ownedBy occurrence.id).head?).map (·.id)).getD occurrence.scope
+      let inside := state.ownScope occurrence.id occurrence.scope
       .ok (.flows (← ownFlows ctx element (state.evalContext ctx.program inside)))
 
 /-- The incoming flows holding an arrival parked in `scope`, each one lookup of the reach index, which counts every

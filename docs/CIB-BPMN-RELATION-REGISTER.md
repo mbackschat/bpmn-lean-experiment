@@ -889,7 +889,7 @@ BPMN §13.3.2 writes an Activity's outputs before it leaves, so a condition read
 
 **Evidence:** Pinned `BpmnActivityBehavior#performOutgoingBehavior:81-92` for the evaluation and `ExecutionEntity:524` for the output parameters; the kernel's `Feature.Flow.select`; the retained witness [review-output-order-mapped-output-and-condition](../scenarios/open-rows/activity-split-merge/README.md), which agrees under the option (CIB Seven `2.2.0`).
 
-**Boundary:** Conditional Sequence Flows out of an Activity.
+**Boundary:** Conditional Sequence Flows out of an Activity. The order concerns its output parameters. What its behaviour writes comes before the conditions under either order: a User Task's submission (CIB-EXT-0005), a result variable, and a Call Activity's `camunda:out` copies, which CIB passes to the Call's execution before it leaves (`PvmAtomicOperationProcessEnd.java:61,90`, `CallableElementActivityBehavior.java:132-159`). A Call's conditions read the Call's own execution and never the called instance's variables; the [activity-local-scope](../scenarios/open-rows/activity-local-scope/README.md) witnesses `caller-variable`, `callee-holds-name` and `copied-output` ask both.
 
 ### CIB-INT-0012 — a diverging Inclusive Gateway that selects no flow rolls its command back
 

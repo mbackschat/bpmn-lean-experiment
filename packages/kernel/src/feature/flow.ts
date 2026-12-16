@@ -76,7 +76,7 @@ import {
   type State,
   SemanticCause,
   semanticFailure, type OccurrenceId, parkedLeastBy, orderedHas, compareOccurrenceId,
-  occurrenceIdParts, ownedBy, orderedGet, compareScopeOccurrenceId, reachKey, ReachKeyTag,
+  occurrenceIdParts, ownScope, orderedGet, compareScopeOccurrenceId, reachKey, ReachKeyTag,
   requested,
   ItemSiteTag,
   JobPhaseTag,
@@ -385,7 +385,7 @@ function selectBeforeOutputs(ctx: Ctx, occurrence: Occurrence, leave: Leave, sta
     case LeaveTag.Outgoing: {
       const element = programElement(ctx.program, occurrence.element);
       if (element === null) return semanticFailure(SemanticCause.Invariant, "outflow-without-element");
-      const inside = ownedBy(state, occurrence.id)[0]?.id ?? occurrence.scope;
+      const inside = ownScope(state, occurrence.id, occurrence.scope);
       const chosen = ownFlows(ctx, element, evalContext(state, ctx.program, inside));
       return chosen.ok ? committed(leaveFlows(chosen.value)) : failedWith(chosen.failure);
     }

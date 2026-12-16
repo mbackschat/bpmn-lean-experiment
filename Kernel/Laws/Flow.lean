@@ -386,7 +386,7 @@ theorem select_lists {ctx : Ctx} {occurrence : Occurrence} {leave chosen : Leave
     · cases picked
     · rename_i element found
       cases selected : Feature.Flow.ownFlows ctx element (state.evalContext ctx.program
-          (((state.ownedBy occurrence.id).head?.map (·.id)).getD occurrence.scope)) with
+          (state.ownScope occurrence.id occurrence.scope)) with
       | error failure => simp [selected, bind, Except.bind] at picked
       | ok flows =>
         simp only [selected, bind, Except.bind, Except.ok.injEq] at picked
@@ -395,9 +395,9 @@ theorem select_lists {ctx : Ctx} {occurrence : Occurrence} {leave chosen : Leave
         · exact .inl listed
         · exact .inr (.inl fallback)
 
-/-- `Feature.Flow.select` evaluates the conditions in the first scope occurrence the occurrence owns, in scope key
-order, or its own scope: the occurrence's owned scope occurrences read off the owner index (`State.ownedBy`) are the
-filter of the scope occurrences by owner wherever the index indexes them. -/
+/-- `Feature.Flow.select` evaluates the conditions in the first scope occurrence the occurrence owns that is no called
+root, in scope key order, or in the scope it lies in: the owner index (`State.ownedBy`) reads what a search of the scope
+occurrences would, wherever it indexes them. -/
 theorem select_eq {ctx : Ctx} {occurrence : Occurrence} {leave : Leave} {state : State}
     (indexed : Laws.State.OwnersIndexed state) : Feature.Flow.select ctx occurrence leave state =
       match ctx.program.options.conditionOrder, leave with
@@ -408,10 +408,11 @@ theorem select_eq {ctx : Ctx} {occurrence : Occurrence} {leave : Leave} {state :
         match ctx.program.element? occurrence.element with
         | none => .error (.semanticFailure .invariant "outflow-without-element")
         | some element => (do
-          let inside := ((state.scopes.find? (·.occurrence == some occurrence.id)).map (·.id)).getD occurrence.scope
+          let inside := ((state.scopes.find? fun entry => entry.occurrence == some occurrence.id &&
+            entry.calledInstance.isNone).map (·.id)).getD occurrence.scope
           .ok (.flows (← Feature.Flow.ownFlows ctx element (state.evalContext ctx.program inside)))) := by
   unfold Feature.Flow.select
-  simp only [Laws.State.ownedBy_head? indexed]
+  simp only [Laws.State.ownScope_eq, Laws.State.ownedBy_find? indexed]
   rfl
 
 /-- `Hooks.arriveLink` keeps `inv`: a Link completes its own begun occurrence, a throwing one by the flows of the

@@ -375,7 +375,10 @@ theorem completeCall_keeps {inv : State → Prop} (ops : WorkOps program inv) {c
     split at ran
     · cases ran
     · cases ran
-      exact ops.completeOwner _ _ _ _ _ _ holds member owned link fun _ same => by cases same
+      split
+      · exact ops.completeOwner _ _ _ _ _ _ holds member owned link fun _ same => by cases same
+      · exact ops.completeOwner _ _ _ _ _ _ (ops.write _ _ _ _ holds) (by rw [(ops.kept _ _).2]; exact member)
+          (by rw [(ops.kept _ _).1]; exact owned) link fun _ same => by cases same
   all_goals cases ran
 
 /-- An Activity's inputs, entered as its own scope occurrence, keep `inv` and its begun occurrence, and add no called
@@ -651,12 +654,13 @@ theorem beginCall_eq {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Head
   obtain ⟨start, key, evaluated, rfl⟩ := invoked
   exact ⟨_, _, installed, definition, start, key, rfl, evaluated, rfl⟩
 
-/-- A return from a called instance queues only the completion of the Call occurrence `owner`, writing the Call's
-outputs outward, and changes nothing else. -/
+/-- A return from a called instance queues the outward write of the Call's outputs, if it has any, and then the
+completion of the Call occurrence `owner`, and changes nothing else. -/
 theorem completeCall_queues {ctx : Ctx} {header : Header} {payload : ActivityPayload} {root : ScopeOccurrence}
     {owner : Occurrence} {state after : State}
     (ran : Feature.Work.completeCall ctx header payload root owner state = .ok after) :
-    ∃ outputs, after = state.signal (.complete owner.id .outgoing outputs .outward) := by
+    ∃ passed, (passed = state ∨ ∃ scope outputs, passed = state.signal (.write scope outputs .outward)) ∧
+      after = passed.signal (.complete owner.id .outgoing [] .outward) := by
   unfold Feature.Work.completeCall at ran
   split at ran
   · unfold Feature.Work.Call.returnFromCall at ran
@@ -664,7 +668,10 @@ theorem completeCall_queues {ctx : Ctx} {header : Header} {payload : ActivityPay
     split at ran
     · cases ran
     · cases ran
-      exact ⟨_, rfl⟩
+      refine ⟨_, ?_, rfl⟩
+      split
+      · exact .inl rfl
+      · exact .inr ⟨_, _, rfl⟩
   all_goals cases ran
 
 /-! ## A User Task's fields read only the names its element declares -/

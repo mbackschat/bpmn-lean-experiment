@@ -38,7 +38,7 @@ import {
   committed,
   completeSignal,
   failed,
-  instanceOf, calledBy,
+  instanceOf, calledBy, ownScope,
   instanceRoot,
   leaveOutgoing,
   signal,
@@ -123,7 +123,12 @@ export function invoke(ctx: Ctx, header: Header, work: CallWork, occurrence: Occ
   return committed(signal(entered, { tag: SignalTag.Begin, request: beginRequest({ element: start[0].id, scope: root }) }));
 }
 
-/** The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`. */
+/**
+ * The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`. Its output copies are
+ * written by a signal of their own ahead of the completion, so the Call's outgoing conditions read them whatever the
+ * condition order, as CIB passes them to the Call's execution before it leaves (`PvmAtomicOperationProcessEnd.java:61,90`,
+ * `CallableElementActivityBehavior.java:132-159`).
+ */
 export function returnFromCall(
   ctx: Ctx,
   _header: Header,
@@ -135,7 +140,9 @@ export function returnFromCall(
 ): Outcome {
   const outputs = ctxRequireMappings(ctx, evalContext(state, ctx.program, root.id), copiedMappings(work.outputs));
   if (!outputs.ok) return outputs;
-  return committed(signal(state, completeSignal(owner.id, leaveOutgoing, outputs.value, WriteRule.Outward)));
+  const passed = outputs.value.length === 0 ? state : signal(state, {
+    tag: SignalTag.Write, scope: ownScope(state, owner.id, owner.scope), writes: outputs.value, rule: WriteRule.Outward });
+  return committed(signal(passed, completeSignal(owner.id, leaveOutgoing, [], WriteRule.Outward)));
 }
 
 /**
