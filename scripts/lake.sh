@@ -114,6 +114,12 @@ if [ "$(uname -s)" != Darwin ] && [ ! -r /proc/self/stat ]; then
   echo "LEAN_BUILD_REFUSED the memory brake needs a readable /proc" >&2
   exit 69
 fi
+# A brake that cannot read the process table or a footprint sums every tree to zero, so no Lean process
+# starts under one (see scripts/memory-brake.sh).
+if ! "$script_dir/memory-brake.sh" --check; then
+  echo "LEAN_BUILD_REFUSED the memory brake cannot measure a process tree here, so no Lean process would run under it" >&2
+  exit 69
+fi
 
 lean_build_lock="/tmp/bpmn-lean-experiment-$(id -u).lake-build.lock"
 if ! mkdir "$lean_build_lock" 2>/dev/null; then
@@ -128,7 +134,7 @@ cleanup_lean_build_lock() {
   if [ -n "$lean_memory_brake_pid" ]; then
     kill "$lean_memory_brake_pid" 2>/dev/null || true
   fi
-  rm -f "$lean_memory_brake_marker" "$lean_memory_brake_marker.peak"
+  rm -f "$lean_memory_brake_marker" "$lean_memory_brake_marker.peak" "$lean_memory_brake_marker.blind"
   rmdir "$lean_build_lock" 2>/dev/null || true
 }
 trap cleanup_lean_build_lock 0
@@ -161,5 +167,9 @@ if [ -s "$lean_memory_brake_marker" ]; then
   wait "$lean_memory_brake_pid" 2>/dev/null || true
   echo "LEAN_MEMORY_BRAKE terminated the Lean process tree at $(($(cat "$lean_memory_brake_marker") / 1024)) MiB, above the ${lean_memory_brake_mib} MiB brake; record the breach and diagnose its mechanism before rebuilding" >&2
   exit 70
+fi
+if [ -s "$lean_memory_brake_marker.blind" ]; then
+  echo "LEAN_MEMORY_BRAKE_BLIND the brake could not read the process table for $(cat "$lean_memory_brake_marker.blind") consecutive samples, so the Lean process tree ran unmonitored and its result is not certified within the ${lean_memory_brake_mib} MiB brake" >&2
+  exit 69
 fi
 exit "$lake_status"

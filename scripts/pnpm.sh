@@ -71,6 +71,12 @@ if [ "$(uname -s)" != Darwin ] && [ ! -r /proc/self/stat ]; then
   echo "PNPM_REFUSED the memory brake needs a readable /proc" >&2
   exit 69
 fi
+# A brake that cannot read the process table or a footprint sums every tree to zero, so no pnpm process
+# starts under one (see scripts/memory-brake.sh).
+if ! "$script_dir/memory-brake.sh" --check; then
+  echo "PNPM_REFUSED the memory brake cannot measure a process tree here, so no pnpm process would run under it" >&2
+  exit 69
+fi
 
 node_memory_brake_marker="/tmp/bpmn-lean-experiment-$(id -u).node-memory-brake.$$"
 node_memory_brake_pid=
@@ -80,7 +86,7 @@ cleanup_node_memory_brake() {
   if [ -n "$node_memory_brake_pid" ]; then
     kill "$node_memory_brake_pid" 2>/dev/null || true
   fi
-  rm -f "$node_memory_brake_marker" "$node_memory_brake_marker.peak"
+  rm -f "$node_memory_brake_marker" "$node_memory_brake_marker.peak" "$node_memory_brake_marker.blind"
 }
 trap cleanup_node_memory_brake 0
 # A signal for the wrapper belongs to pnpm; the wait below then returns pnpm's own status.
@@ -123,5 +129,9 @@ if [ -s "$node_memory_brake_marker" ]; then
   wait "$node_memory_brake_pid" 2>/dev/null || true
   echo "NODE_MEMORY_BRAKE terminated the pnpm process tree at $(($(cat "$node_memory_brake_marker") / 1024)) MiB, above the ${node_memory_brake_mib} MiB brake; record the breach and diagnose its mechanism before rerunning" >&2
   exit 70
+fi
+if [ -s "$node_memory_brake_marker.blind" ]; then
+  echo "NODE_MEMORY_BRAKE_BLIND the brake could not read the process table for $(cat "$node_memory_brake_marker.blind") consecutive samples, so the pnpm process tree ran unmonitored and its result is not certified within the ${node_memory_brake_mib} MiB brake" >&2
+  exit 69
 fi
 exit "$pnpm_status"

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+const brakePath = fileURLToPath(new URL("./memory-brake.sh", import.meta.url));
 const lakeWrapperPath = fileURLToPath(new URL("./lake.sh", import.meta.url));
 const pnpmWrapperPath = fileURLToPath(new URL("./pnpm.sh", import.meta.url));
 
@@ -207,6 +209,113 @@ test("the pnpm wrapper reports the sampled peak footprint only to a requested fi
       await writeFile(peakFile, String(4000 * 1024));
       assert.equal(runPnpmWrapper(fakeBin, "4096", { PNPM_MEMORY_PEAK_FILE: peakFile }).status, 0);
       assert.equal(Number(await readFile(peakFile, "utf8")), 4000 * 1024, "a smaller peak replaced a larger one");
+    },
+  );
+});
+
+/**
+ * A brake that cannot read the process table must not read it as "no descendants".
+ *
+ * Under a sandbox that denies `ps` the table is empty, every tree sums to zero and the brake never fires, which is
+ * the class `process_table`'s `/proc` branch already closes on Linux (Finding 78). A readable table always lists the
+ * brake's own pid, so a table without it is a failed read. macOS is the platform that reads `ps`, and Linux reads
+ * `/proc`, which no fake can deny, so these witnesses fake `ps` on macOS only.
+ */
+const darwin = { skip: process.platform === "darwin" ? false : "only macOS reads the process table through ps" };
+
+const everyCall = 999_999;
+
+/**
+ * A `ps` that reads the real table except on calls `denyFrom` to `denyTo`, which fail as a denied `ps` does: with a
+ * status, with nothing, or with a table that lacks every pid. The call count lives beside it.
+ */
+async function fakePs(fakeBin: string, denyFrom: number, denyTo: number, how: "status" | "empty" | "partial" = "status"): Promise<string> {
+  const denied = { status: "exit 1", empty: "exit 0", partial: "printf '1 0\\n'; exit 0" }[how];
+  const calls = path.join(fakeBin, "ps-calls");
+  await writeFile(
+    path.join(fakeBin, "ps"),
+    `#!/bin/sh\nn=$(cat "${calls}" 2>/dev/null || echo 0)\nn=$((n + 1))\nprintf '%s\\n' "$n" > "${calls}"\n` +
+      `if [ "$n" -ge ${denyFrom} ] && [ "$n" -le ${denyTo} ]; then ${denied}; fi\nexec /bin/ps "$@"\n`,
+    { mode: 0o755 },
+  );
+  return calls;
+}
+
+/** Shell that polls `condition` every half second until it holds or `seconds` have passed. */
+const waitFor = (condition: string, seconds: number): string =>
+  `i=0; while ! { ${condition}; } && [ "$i" -lt ${seconds * 2} ]; do sleep 0.5; i=$((i + 1)); done`;
+
+test("the brake's own preflight accepts a readable process table silently", () => {
+  const checked = spawnSync(brakePath, ["--check"], { encoding: "utf8", timeout: 30_000 });
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.equal(checked.stdout + checked.stderr, "");
+});
+
+test("the Lean wrapper starts no command under a brake that cannot read the process table", darwin, async () => {
+  for (const how of ["status", "empty", "partial"] as const) {
+    await withFakeLake("touch \"$(dirname \"$0\")/ran\"", async (fakeBin) => {
+      await fakePs(fakeBin, 1, everyCall, how);
+      const refused = runWrapper(fakeBin, "100");
+      assert.equal(refused.status, 69, `${how}: ${refused.stdout}${refused.stderr}`);
+      assert.match(refused.stderr, /LEAN_BUILD_REFUSED the memory brake cannot measure a process tree/u, how);
+      assert.equal(refused.stdout, "");
+      assert.ok(!existsSync(path.join(fakeBin, "ran")), `${how}: Lake ran under a blind brake`);
+      assert.ok(!existsSync(`/tmp/bpmn-lean-experiment-${path.basename(fakeBin)}.lake-build.lock`), `${how}: the refusal left the lock`);
+    });
+  }
+});
+
+test("the pnpm wrapper starts no command under a brake that cannot read the process table", darwin, async () => {
+  await withFakePnpm("touch \"$(dirname \"$0\")/ran\"", async (fakeBin) => {
+    await fakePs(fakeBin, 1, everyCall);
+    const refused = runPnpmWrapper(fakeBin, "64");
+    assert.equal(refused.status, 69, `${refused.stdout}${refused.stderr}`);
+    assert.match(refused.stderr, /^PNPM_REFUSED the memory brake cannot measure a process tree/mu);
+    assert.equal(refused.stdout, "");
+    assert.ok(!existsSync(path.join(fakeBin, "ran")), "pnpm ran under a blind brake");
+  });
+});
+
+/**
+ * The preflight is call 1 of the fake `ps`, the brake's samples are calls 2 onward. A table unreadable from the first
+ * sample on is reported once the command ends, because the brake cannot stop a tree it cannot enumerate; the fake
+ * Lake waits for the brake's record rather than for a fixed time, so a slow host cannot end it before the third sample.
+ */
+test("the Lean wrapper reports a run whose process table stayed unreadable", darwin, async () => {
+  await withFakeLake(
+    `${waitFor(`[ -s "/tmp/bpmn-lean-experiment-$(id -u).memory-brake.$PPID.blind" ]`, 30)}`,
+    async (fakeBin) => {
+      await fakePs(fakeBin, 2, everyCall);
+      const blind = runWrapper(fakeBin, "4096");
+      assert.equal(blind.status, 69, `${blind.stdout}${blind.stderr}`);
+      assert.match(blind.stderr, /^LEAN_MEMORY_BRAKE_BLIND .* for \d+ consecutive samples/u);
+      assert.ok(Number(/for (\d+) consecutive/u.exec(blind.stderr)?.[1]) >= 3);
+    },
+  );
+});
+
+test("the pnpm wrapper reports a run whose process table stayed unreadable", darwin, async () => {
+  await withFakePnpm(
+    `${waitFor(`[ -s "/tmp/bpmn-lean-experiment-$(id -u).node-memory-brake.$PPID.blind" ]`, 30)}`,
+    async (fakeBin) => {
+      await fakePs(fakeBin, 2, everyCall);
+      const blind = runPnpmWrapper(fakeBin, "4096");
+      assert.equal(blind.status, 69, `${blind.stdout}${blind.stderr}`);
+      assert.match(blind.stderr, /^NODE_MEMORY_BRAKE_BLIND /u);
+    },
+  );
+});
+
+test("fewer than three consecutive unreadable samples do not make a run blind", darwin, async () => {
+  await withFakeLake(
+    // Calls 2 and 3 fail, call 4 reads the table again.
+    `${waitFor(`[ "$(cat "$(dirname "$0")/ps-calls" 2>/dev/null || echo 0)" -ge 4 ]`, 40)}`,
+    async (fakeBin) => {
+      const calls = await fakePs(fakeBin, 2, 3);
+      const tolerated = runWrapper(fakeBin, "4096");
+      assert.equal(tolerated.status, 0, `${tolerated.stdout}${tolerated.stderr}`);
+      assert.equal(tolerated.stdout + tolerated.stderr, "");
+      assert.ok(Number(await readFile(calls, "utf8")) >= 4, "the fake Lake ended before the brake sampled past the failures");
     },
   );
 });
