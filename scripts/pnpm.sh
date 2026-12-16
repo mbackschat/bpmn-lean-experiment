@@ -131,7 +131,7 @@ if [ -s "$node_memory_brake_marker" ]; then
   exit 70
 fi
 if [ -s "$node_memory_brake_marker.blind" ]; then
-  echo "NODE_MEMORY_BRAKE_BLIND the brake could not read the process table for $(cat "$node_memory_brake_marker.blind") consecutive samples, so the pnpm process tree ran unmonitored and its result is not certified within the ${node_memory_brake_mib} MiB brake" >&2
+  echo "NODE_MEMORY_BRAKE_BLIND the brake could not measure the process tree for $(cat "$node_memory_brake_marker.blind") consecutive samples, so the pnpm process tree ran unmonitored and its result is not certified within the ${node_memory_brake_mib} MiB brake" >&2
   exit 69
 fi
 exit "$pnpm_status"

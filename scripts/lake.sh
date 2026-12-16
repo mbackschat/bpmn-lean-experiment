@@ -169,7 +169,7 @@ if [ -s "$lean_memory_brake_marker" ]; then
   exit 70
 fi
 if [ -s "$lean_memory_brake_marker.blind" ]; then
-  echo "LEAN_MEMORY_BRAKE_BLIND the brake could not read the process table for $(cat "$lean_memory_brake_marker.blind") consecutive samples, so the Lean process tree ran unmonitored and its result is not certified within the ${lean_memory_brake_mib} MiB brake" >&2
+  echo "LEAN_MEMORY_BRAKE_BLIND the brake could not measure the process tree for $(cat "$lean_memory_brake_marker.blind") consecutive samples, so the Lean process tree ran unmonitored and its result is not certified within the ${lean_memory_brake_mib} MiB brake" >&2
   exit 69
 fi
 exit "$lake_status"

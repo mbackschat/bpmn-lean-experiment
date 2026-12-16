@@ -319,3 +319,132 @@ test("fewer than three consecutive unreadable samples do not make a run blind", 
     },
   );
 });
+
+/**
+ * A `footprint` that answers as the real one does and records what it was asked, with three switches the tests flip
+ * through files beside it: `deny-all` fails every read, `deny-comm` fails the reads of the processes whose command it
+ * names, and a read above 150 MB creates `ps-denied`, which `flaggedPs` answers with a denied table. `answered` and
+ * `empty-answers` list the pids it did and did not answer.
+ */
+async function fakeFootprint(fakeBin: string): Promise<void> {
+  const files = (name: string): string => `"${path.join(fakeBin, name)}"`;
+  await writeFile(
+    path.join(fakeBin, "footprint"),
+    `#!/bin/sh
+pid=$2
+comm=$(/bin/ps -o comm= -p "$pid" 2>/dev/null | tr -d ' ')
+if [ -e ${files("deny-all")} ] || { [ -s ${files("deny-comm")} ] && [ "$comm" = "$(cat ${files("deny-comm")})" ]; }; then
+  printf '%s\\n' "$pid" >> ${files("empty-answers")}
+  exit 1
+fi
+out=$(/usr/bin/footprint "$@" 2>/dev/null)
+status=$?
+printf '%s\\n' "$out"
+if [ "$status" -eq 0 ]; then printf '%s\\n' "$pid" >> ${files("answered")}; else printf '%s\\n' "$pid" >> ${files("empty-answers")}; fi
+printf '%s\\n' "$out" | awk '$1 == "phys_footprint:" && ($3 == "GB" || ($3 == "MB" && $2 >= 150)) { found = 1 } END { exit !found }' && : > ${files("ps-denied")}
+exit "$status"
+`,
+    { mode: 0o755 },
+  );
+}
+
+/** A `ps` that fails once `fakeFootprint` has seen a process above 150 MB, as a table that turns unreadable at the breach does. */
+async function flaggedPs(fakeBin: string): Promise<void> {
+  await writeFile(
+    path.join(fakeBin, "ps"),
+    `#!/bin/sh\nif [ -e "${path.join(fakeBin, "ps-denied")}" ]; then exit 1; fi\nexec /bin/ps "$@"\n`,
+    { mode: 0o755 },
+  );
+}
+
+/** Shell that waits for `fakeFootprint` to have answered the pid `pid` (a shell expression) at least once. */
+const waitUntilAnswered = (pid: string): string => waitFor(`grep -qx "${pid}" "$(dirname "$0")/answered" 2>/dev/null`, 30);
+
+/**
+ * The brake finds the breach in one sample and must end the tree in that pass, so a table that cannot be read again at
+ * kill time falls back on the tree the pass sampled. The child ignores TERM, so only the KILL after the grace can end it,
+ * with the table still unreadable then. Its own deadline is longer than the bound asserted, so a tree the brake left alone
+ * fails by time and not by luck.
+ */
+test("the Lean wrapper ends a process tree above the brake although the process table turns unreadable at the breach", darwin, async () => {
+  await withFakeLake(
+    `"${process.execPath}" -e 'process.on("SIGTERM", () => {}); const held = Buffer.alloc(300 * 1024 * 1024, 1); ` +
+      `require("node:fs").writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => held, 25000)' "$(dirname "$0")/child.pid"`,
+    async (fakeBin) => {
+      await fakeFootprint(fakeBin);
+      await flaggedPs(fakeBin);
+      const started = Date.now();
+      const braked = runWrapper(fakeBin, "100");
+      assert.equal(braked.status, 70, braked.stdout + braked.stderr);
+      assert.match(braked.stderr, /LEAN_MEMORY_BRAKE .*100 MiB/u);
+      assert.ok(existsSync(path.join(fakeBin, "ps-denied")), "the table never turned unreadable, so the fallback was not exercised");
+      assert.ok(Date.now() - started < 15_000, "the tree outlived the brake until its own deadline");
+      const childPid = Number(await readFile(path.join(fakeBin, "child.pid"), "utf8"));
+      assert.throws(() => process.kill(childPid, 0), "the braked child survived its wrapper");
+    },
+  );
+});
+
+/**
+ * An empty `footprint` answer for a process that is still alive sums to 0 as an exited process's does, so a brake whose
+ * `footprint` fails mid-run, often under the memory pressure it guards against, measures nothing and fires on nothing.
+ * The fake Lake waits until its own shell has been measured, then fails every read.
+ */
+test("the Lean wrapper reports a run whose live process could no longer be measured", darwin, async () => {
+  await withFakeLake(
+    `${waitUntilAnswered("$$")}\n: > "$(dirname "$0")/deny-all"\n` +
+      `${waitFor(`[ -s "/tmp/bpmn-lean-experiment-$(id -u).memory-brake.$PPID.blind" ]`, 30)}`,
+    async (fakeBin) => {
+      await fakeFootprint(fakeBin);
+      const blind = runWrapper(fakeBin, "4096");
+      assert.equal(blind.status, 69, `${blind.stdout}${blind.stderr}`);
+      assert.match(blind.stderr, /^LEAN_MEMORY_BRAKE_BLIND /u);
+    },
+  );
+});
+
+/**
+ * A process the brake never measured is one that denies the read, which no later sample changes, so it must not make
+ * every run that holds it blind.
+ */
+test("a descendant whose footprint is never readable does not make a run blind", darwin, async () => {
+  await withFakeLake(
+    waitFor(`[ "$(cat "$(dirname "$0")/empty-answers" 2>/dev/null | wc -l | tr -d ' ')" -ge 4 ]`, 30),
+    async (fakeBin) => {
+      await fakeFootprint(fakeBin);
+      await writeFile(path.join(fakeBin, "deny-comm"), "sleep");
+      const tolerated = runWrapper(fakeBin, "4096");
+      assert.equal(tolerated.status, 0, `${tolerated.stdout}${tolerated.stderr}`);
+      assert.equal(tolerated.stdout + tolerated.stderr, "");
+      const denied = (await readFile(path.join(fakeBin, "empty-answers"), "utf8")).split("\n").filter((pid) => pid !== "");
+      assert.ok(denied.length >= 4, "the denied reads were too few to have made a run blind");
+    },
+  );
+});
+
+/**
+ * A process that was measured and then exits while its parent does not reap it is a zombie: `kill -0` still succeeds and
+ * `footprint` finds nothing, yet nothing is left to measure. The fake Lake runs a Perl parent whose child is measured,
+ * then exits unreaped, and waits until the brake has been refused four reads of the zombie.
+ */
+test("a measured process that stays a zombie does not make a run blind", darwin, async () => {
+  await withFakeLake(
+    [
+      'dir=$(dirname "$0")',
+      `/usr/bin/perl -e 'my $dir = shift; if (fork) { sleep 40 } else { open(my $f, ">", "$dir/zpid"); print $f "$$\\n"; close $f; ` +
+        `for (1 .. 120) { last if system("grep -qx $$ $dir/answered") == 0; select(undef, undef, undef, 0.25) } exit 0 }' "$dir" &`,
+      "parent=$!",
+      waitFor('[ -s "$dir/zpid" ] && [ "$(cat "$dir/empty-answers" 2>/dev/null | grep -cx "$(cat "$dir/zpid")")" -ge 4 ]', 40),
+      'kill "$parent"',
+    ].join("\n"),
+    async (fakeBin) => {
+      await fakeFootprint(fakeBin);
+      const tolerated = runWrapper(fakeBin, "4096");
+      assert.equal(tolerated.status, 0, `${tolerated.stdout}${tolerated.stderr}`);
+      assert.equal(tolerated.stdout + tolerated.stderr, "");
+      const zombie = (await readFile(path.join(fakeBin, "zpid"), "utf8")).trim();
+      const refused = (await readFile(path.join(fakeBin, "empty-answers"), "utf8")).split("\n").filter((pid) => pid === zombie);
+      assert.ok(refused.length >= 4, "the zombie was never read as unreadable");
+    },
+  );
+});

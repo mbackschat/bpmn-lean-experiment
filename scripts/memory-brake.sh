@@ -24,10 +24,14 @@
 # under exit status 69 of the wrappers, which already use it for a brake that cannot work here:
 # - `--check` exits 69 when the table or the footprint of the process itself cannot be read, and the
 #   wrappers refuse to start their command then, so no lane starts unmonitored;
-# - a run whose table stays unreadable for `blind_limit` consecutive samples is recorded in
-#   "$marker.blind", which the wrappers report after the command, since the brake cannot stop a tree
-#   it cannot enumerate. A single failed sample is not recorded: `ps` can fail transiently, often
-#   under the memory pressure the brake exists for, and the next sample measures again.
+# - a run whose measurements fail for `blind_limit` consecutive samples is recorded in
+#   "$marker.blind", which the wrappers report after the command, since a brake that cannot measure
+#   cannot be told to stop a tree. A sample fails when the table cannot be read, or when the footprint
+#   of a process that was measured before is empty although the process is still there: it has not
+#   exited and is no zombie, which `footprint` cannot read either. A process that never answered
+#   denies the read, which no later sample changes, so it never fails a sample. A single failed sample
+#   is not recorded: `ps` and `footprint` can fail transiently, often under the memory pressure the
+#   brake exists for, and the next sample measures again.
 
 set -u
 
@@ -103,16 +107,38 @@ footprint_kib() {
   esac
 }
 
+# The state letters of a process (`S`, `R`, `Z`, ...), nothing when it is gone or its state cannot be read.
+process_state() {
+  if [ -d /proc/self ]; then
+    read -r line 2>/dev/null < "/proc/$1/stat" || return 0
+    rest=${line##*) }
+    printf '%s\n' "${rest%% *}"
+  else
+    ps -o stat= -p "$1" 2>/dev/null | tr -d ' '
+  fi
+}
+
+# Whether `$1` is still there to measure, read after a failed footprint read so that a process which exited in
+# between counts as gone. A zombie holds its pid until its parent reaps it but no memory.
+still_there() {
+  case $(process_state "$1") in
+    '' | Z*) return 1 ;;
+  esac
+}
+
 # The tree is walked once, before the first signal: a descendant whose parent dies is re-parented out of
 # the wrapper's tree, so a later walk misses exactly the process that outlived TERM, and that orphan
 # then keeps running and holds the wrapper's output open. The doomed set is gone before the brake
 # exits, and the wrappers wait for the brake, so no braked process outlives its wrapper. Reusing a
-# doomed pid within the two-second grace would take a wrap of the whole pid space.
+# doomed pid within the two-second grace would take a wrap of the whole pid space. `$1` is the tree the sampling
+# pass just measured: it stands in when the table cannot be read again, which a brake under memory pressure may
+# find, and the walk after the grace tolerates a failed read too, since the doomed set is killed regardless.
 terminate() {
-  doomed=$(descendants)
+  if ! doomed=$(descendants); then doomed=$1; fi
   for pid in $doomed; do kill -TERM "$pid" 2>/dev/null; done
   sleep 2
-  for pid in $doomed $(descendants); do kill -KILL "$pid" 2>/dev/null; done
+  late=$(descendants) || late=
+  for pid in $doomed $late; do kill -KILL "$pid" 2>/dev/null; done
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     alive=
     for pid in $doomed; do kill -0 "$pid" 2>/dev/null && alive=1; done
@@ -136,20 +162,40 @@ fi
 peak_kib=0
 blind_samples=0
 longest_blind=0
+measured=" "
 while kill -0 "$wrapper_pid" 2>/dev/null; do
   total_kib=0
+  failed=true
   if tree=$(descendants); then
-    blind_samples=0
+    failed=false
+    measured_now=" "
     for pid in $tree; do
       sample=$(footprint_kib "$pid")
-      total_kib=$((total_kib + ${sample:-0}))
+      if [ -n "$sample" ]; then
+        measured_now="$measured_now$pid "
+        total_kib=$((total_kib + sample))
+      else
+        case $measured in
+          *" $pid "*)
+            # Measured in the last pass, so the read can be done: a failure unless the process went away since.
+            if still_there "$pid"; then
+              measured_now="$measured_now$pid "
+              failed=true
+            fi
+            ;;
+        esac
+      fi
     done
-  else
+    measured=$measured_now
+  fi
+  if [ "$failed" = true ]; then
     blind_samples=$((blind_samples + 1))
     if [ "$blind_samples" -ge "$blind_limit" ] && [ "$blind_samples" -gt "$longest_blind" ]; then
       longest_blind=$blind_samples
       printf '%s\n' "$longest_blind" > "$marker.blind"
     fi
+  else
+    blind_samples=0
   fi
   # The wrapper reads the largest sampled total from "$marker.peak" for an optional peak report.
   if [ "$total_kib" -gt "$peak_kib" ]; then
@@ -158,7 +204,7 @@ while kill -0 "$wrapper_pid" 2>/dev/null; do
   fi
   if [ "$total_kib" -gt "$limit_kib" ]; then
     printf '%s\n' "$total_kib" > "$marker"
-    terminate
+    terminate "$tree"
     exit 0
   fi
   sleep 2
