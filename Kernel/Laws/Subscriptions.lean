@@ -1562,7 +1562,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
 What `Laws.State.Sited` says of an open item makes some of `Feature.Subscriptions`' invariant failures unreachable; the
 code keeps each check. -/
 
-/-- A `before` job's flow ends at its element (`Laws.State.Sited`), so its run begins the element afresh:
+/-- A `before` job's flow ends at its element (`JobPhase.Stands`), so its run begins the element afresh:
 `job-arrival-elsewhere` is unreachable from a well-formed state. -/
 theorem fireJob_before {ctx : Ctx} {state : State} {item : OpenItem} {job : JobDetail} {incoming : FlowId}
     (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
@@ -1570,23 +1570,25 @@ theorem fireJob_before {ctx : Ctx} {state : State} {item : OpenItem} {job : JobD
     Feature.Subscriptions.fireJob ctx item job state =
       .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
         (.begin { element := item.element, scope := item.scope, incoming := some incoming })) := by
+  obtain ⟨_, stands⟩ := Laws.State.job_stands formed member found
   unfold Feature.Subscriptions.fireJob
-  rw [phase]
-  simp [((formed.sited item member).1.job found).2.1 incoming phase]
+  rw [phase] at stands ⊢
+  simp [(Laws.State.stands_before.mp stands).2.2]
 
-/-- A `finish` job's element has no outgoing flow (`Laws.State.Sited`), so its run completes its anchor by none:
+/-- A `finish` job's element has no outgoing flow (`JobPhase.Stands`), so its run completes its anchor by none:
 `job-finish-with-outflow` is unreachable from a well-formed state. -/
 theorem fireJob_finish {ctx : Ctx} {state : State} {item : OpenItem} {job : JobDetail}
     (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
     (found : item.kind.view.job = some job) (phase : job.phase = .finish) :
     Feature.Subscriptions.fireJob ctx item job state =
       .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)) := by
+  obtain ⟨_, stands⟩ := Laws.State.job_stands formed member found
   unfold Feature.Subscriptions.fireJob
-  rw [phase]
-  simp [((formed.sited item member).1.job found).2.2.1 phase]
+  rw [phase] at stands ⊢
+  simp [(Laws.State.stands_finish.mp stands).2.2]
 
-/-- A Compensation Event Sub-Process's job (R-07) stands in a context whose key is its handler's child key of the run's
-(`Laws.State.ItemsSited`), so its run begins the handler there, continuing into that run: `job-handler-without-run` and
+/-- A Compensation Event Sub-Process's job (R-07) stands in a context entered for its handler (`JobPhase.Stands`), so its
+key is a child key of the run's and its run begins the handler there, continuing into that run: `job-handler-without-run` and
 `job-handler-elsewhere` are unreachable from a well-formed state. -/
 theorem fireJob_handler {ctx : Ctx} {state : State} {item : OpenItem} {job : JobDetail}
     (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
@@ -1594,25 +1596,25 @@ theorem fireJob_handler {ctx : Ctx} {state : State} {item : OpenItem} {job : Job
     ∃ run, item.scope.parent? = some run ∧ Feature.Subscriptions.fireJob ctx item job state =
       .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
         (.begin { element := item.element, scope := item.scope, continuation := .compensation run })) := by
-  obtain ⟨occurrence, present, named, -⟩ := formed.owned.itemOccurrences item member
-  obtain ⟨run, ordinal, keyed⟩ := (((formed.sited item member).2.1 job found occurrence present named).2.2.2.2.2 phase).2
-  refine ⟨run, by rw [keyed, Laws.State.ScopeOccurrenceId.parent?_child], ?_⟩
+  obtain ⟨_, stands⟩ := Laws.State.job_stands formed member found
+  rw [phase] at stands
+  obtain ⟨segment, top, named⟩ := Option.map_eq_some_iff.mp (Laws.State.stands_handler.mp stands).2.1
+  obtain ⟨rest, below⟩ := List.head?_eq_some_iff.mp top
+  have above := Laws.State.ScopeOccurrenceId.parent?_up below
+  refine ⟨_, above, ?_⟩
   unfold Feature.Subscriptions.fireJob
   rw [phase]
-  simp only [keyed, Laws.State.ScopeOccurrenceId.parent?_child, Laws.State.ScopeOccurrenceId.child_segments,
-    List.head?_cons, beq_self_eq_true, ite_true]
+  simp only [above, top, named, beq_self_eq_true, ite_true]
 
-/-- A job's site holds no instance's job (`Laws.State.SiteFits`), so `fireJob` never meets the `held` phase there:
+/-- A job's site numbers on the job counter and an instance's job on its element's own (`JobPhase.Stands`), so `fireJob`
+never meets the `staged` phase there:
 `job-instance-at-job-site` is unreachable from a well-formed state (R-01). -/
 theorem fireJob_unstaged {program : Program} {state : State} {item : OpenItem} {job : JobDetail}
     (formed : Laws.State.WellFormed program state) (member : item ∈ itemList state.openItems) (site : item.site = .job)
     (found : item.kind.view.job = some job) : job.phase ≠ .staged := by
-  have fits := (formed.sited item member).2.2.2
-  rw [site] at fits
-  obtain ⟨other, same, unstaged⟩ := fits
-  rw [same, Laws.State.job_view] at found
-  cases found
-  exact unstaged
+  obtain ⟨_, stands⟩ := Laws.State.job_stands formed member found
+  intro phase
+  exact Laws.State.role_element_ne_job (Laws.State.stands_staged.mp (phase ▸ stands)).1 (by rw [site, Laws.State.role_job])
 
 /-- An open item's anchor stands (`Laws.State.Owned.itemOccurrences`), so an instance's job finds its held
 reservation: `job-instance-without-anchor` is unreachable from a well-formed state (R-01). -/
@@ -1674,7 +1676,7 @@ theorem trigger_job {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ct
       else .error (.rejected "job-not-due") := by
   have fits := (formed.sited item member).2.2.2
   rw [site] at fits
-  obtain ⟨job, same, -⟩ := fits
+  obtain ⟨job, same⟩ := fits
   have found : item.kind.view.job = some job := by rw [same]; exact Laws.State.job_view job
   refine ⟨job, found, ?_⟩
   unfold Feature.Subscriptions.trigger
@@ -1845,7 +1847,7 @@ theorem job_fired {ctx : Ctx} {state : State} {item : OpenItem} {fired : Fired}
     (site : item.site = .job) (fits : Laws.State.FiredFits fired item.kind) : ∃ at_, fired = .timer at_ := by
   have placed := (formed.sited item member).2.2.2
   rw [site] at placed
-  obtain ⟨job, jobbed, -⟩ := placed
+  obtain ⟨job, jobbed⟩ := placed
   rw [jobbed] at fits
   exact Laws.State.job_fired fits
 

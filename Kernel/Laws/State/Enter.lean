@@ -830,8 +830,8 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
 
 What `State.openHandlerJob` keeps, in place of the bare begin `Feature.Compensation.beginHandler` queues otherwise: its
 anchor is a fresh reservation on the handler's job counter in the handler's context, continuing by its flows, and carries
-one job at the `job` site, in the `handler` phase, whose context key is the handler's child key of the run's scope
-occurrence (`ItemsSited`), which the job's run reads. Stated over the opener's equation (`openHandlerJob_eq`). -/
+one job at the `job` site, in the `handler` phase, whose context was entered for the handler (`JobPhase.Stands`), so the
+job's run reads the run off its key. Stated over the opener's equation (`openHandlerJob_eq`). -/
 
 /-- A Compensation Event Sub-Process's job (R-07) opened in a handler context that stands, under the handler's child key
 of the run's scope occurrence, keeps a state well-formed: a subscription on the job counter of an element that may
@@ -842,12 +842,8 @@ theorem openHandlerJob_wellFormed {s : State} (formed : WellFormed program s) (d
     (keyed : ∃ (run : ScopeOccurrenceId) (ordinal : Issue), context = run.child element ordinal) :
     WellFormed program (s.openHandlerJob dueMs element context).1 := by
   rw [openHandlerJob_eq]
-  exact openSubscription_wellFormed formed _ element stands (site := .job) (fun _ none => by simp at none)
-    (job_awaits _)
-    (job_sited _ anchorable (fun incoming same => absurd same.symm (JobPhase.before_ne_handler incoming))
-      (fun same => absurd same.symm JobPhase.finish_ne_handler) fun same => absurd same.symm JobPhase.staged_ne_handler)
-    (fun _ _ => ⟨role_job, fun _ => keyed⟩) (fun _ => unstarted)
-    (fits := ⟨_, rfl, fun same => JobPhase.staged_ne_handler same.symm⟩)
+  obtain ⟨run, ordinal, rfl⟩ := keyed
+  exact openJob_wellFormed formed _ element stands (stands_handler.mpr ⟨rfl, rfl, anchorable⟩) unstarted
 
 /-- A Compensation Event Sub-Process's job (R-07) keeps what has settled: its anchor is fresh and unbegun, and it queues
 nothing. -/

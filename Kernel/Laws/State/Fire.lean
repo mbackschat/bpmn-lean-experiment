@@ -32,29 +32,25 @@ def Fired (program : Program) (s : State) (item : OpenItem) : Prop :=
         ∀ found ∈ s.occurrences, found.id = item.id.occurrence → found.scope = item.scope) ∧
     (item.site ≠ .staged → ∀ found ∈ s.occurrences, found.id = item.id.occurrence → ¬ StagedInstance found)
 
-/-- A job item whose phase is `before` is no staged instance's (R-01): the staged site holds only a staged job. -/
+/-- A job item on its element's job counter is no staged instance's (R-01), whose site numbers on the element's own. -/
+theorem job_unstaged {item : OpenItem} (numbered : item.site.role = .job) : item.site ≠ .staged := fun staged => by
+  rw [staged, role_staged] at numbered
+  cases numbered
+
+/-- A job item whose phase is `before` is no staged instance's (R-01). -/
 theorem before_unstaged {s : State} (formed : WellFormed program s) {item : OpenItem} (member : item ∈ itemList s.openItems)
     {incoming : FlowId} (phased : ∃ job, item.kind.view.job = some job ∧ job.phase = .before incoming) :
-    item.site ≠ .staged := fun staged => by
-  have fits := (formed.sited item member).2.2.2
-  rw [staged] at fits
-  obtain ⟨job, kind, phase⟩ := fits
-  obtain ⟨was, found, before⟩ := phased
-  rw [kind, job_view] at found
-  cases found
-  exact JobPhase.staged_ne_before incoming (phase.symm.trans before)
+    item.site ≠ .staged := by
+  obtain ⟨job, found, before⟩ := phased
+  obtain ⟨_, stands⟩ := job_stands formed member found
+  exact job_unstaged (stands_before.mp (before ▸ stands)).1
 
-/-- A Compensation Event Sub-Process's job (R-07) is no staged instance's (R-01): the staged site holds only a staged
-job. -/
+/-- A Compensation Event Sub-Process's job (R-07) is no staged instance's (R-01). -/
 theorem handler_unstaged {s : State} (formed : WellFormed program s) {item : OpenItem} (member : item ∈ itemList s.openItems)
-    (phased : ∃ job, item.kind.view.job = some job ∧ job.phase = .handler) : item.site ≠ .staged := fun staged => by
-  have fits := (formed.sited item member).2.2.2
-  rw [staged] at fits
-  obtain ⟨job, kind, phase⟩ := fits
-  obtain ⟨was, found, handled⟩ := phased
-  rw [kind, job_view] at found
-  cases found
-  exact JobPhase.staged_ne_handler (phase.symm.trans handled)
+    (phased : ∃ job, item.kind.view.job = some job ∧ job.phase = .handler) : item.site ≠ .staged := by
+  obtain ⟨job, found, handled⟩ := phased
+  obtain ⟨_, stands⟩ := job_stands formed member found
+  exact job_unstaged (stands_handler.mp (handled ▸ stands)).1
 
 /-- A User Task's, a channel's or an effect's item is no staged instance's (R-01): the staged site holds only a staged
 job. -/
@@ -110,7 +106,8 @@ theorem closeItem_fired {s : State} (formed : WellFormed program s) {item : Open
       have fits := (formed.sited item member).2.2.2
       rw [site] at fits
       obtain ⟨job, kind, phase⟩ := fits
-      have unstarted := (((formed.sited item member).1.2.2.2.2.2 job (by rw [kind, job_view])).2.2.2 phase).2
+      obtain ⟨_, stands⟩ := job_stands formed member (job := job) (by rw [kind, job_view])
+      have unstarted := (stands_staged.mp (phase ▸ stands)).2.2.2
       rw [started] at unstarted
       cases unstarted
   refine ⟨⟨⟨named ▸ formed.issued.occurrences waited present, fun found inside same => ⟨unbegun found inside same,
@@ -284,7 +281,7 @@ theorem openSubscription_fired {s : State} (formed : WellFormed program s) {item
     WellFormed program (s.openSubscription kind element scope site).1 ∧
       Fired program (s.openSubscription kind element scope site).1 item := by
   refine ⟨openSubscription_wellFormed formed kind element stands hangs waits sited
-    (jobRole := fun _ found => by simp only [unjobbed, reduceCtorEq] at found) unstarted timedRole fits, ?_⟩
+    (jobStands := fun _ found => by simp only [unjobbed, reduceCtorEq] at found) unstarted timedRole fits, ?_⟩
   have reserves := reserve_reserves s element scope site.role
   rw [openSubscription_eq, putItem_eq]
   generalize s.reserve element scope site.role = pair at reserves

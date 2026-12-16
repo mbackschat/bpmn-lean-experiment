@@ -755,8 +755,17 @@ theorem compact_worked (ran : compactSpec schedule start log s = .ok t) (counted
   exact renamed_begun ran counted issued owned rooted keys (item_issued issued owned inside) (worked old inside waits)
     occurrence present same
 
-/-- **`ItemsSited` across the commit** (`sited`): an item keeps its kind and element, and its anchor its role and
-whether it has begun. -/
+/-- A commit keeps where a job stands (`Laws.State.jobPlace`): the anchor's counter, whether it continues into a body and
+the element its scope occurrence was entered for. -/
+theorem renamedOccurrence_jobPlace (r position : Issue → Issue) (occurrences : OccurrenceId → OccurrenceId)
+    (scopes : ScopeOccurrenceId → ScopeOccurrenceId) (occurrence : Occurrence) :
+    Laws.State.jobPlace (renamedOccurrence r position (·.rekey occurrences scopes) occurrence) =
+      Laws.State.jobPlace occurrence := by
+  simp only [Laws.State.jobPlace, Laws.State.enteredFor, Continuation.body?_rekey, Option.isSome_map,
+    Laws.State.renameScope_entered]
+
+/-- **`ItemsSited` across the commit** (`sited`): an item keeps its kind and element, and its anchor its role,
+whether it has begun and where its job stands. -/
 theorem compact_sited {program : Program} (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
     (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s)
     (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope) (sited : ItemsSited program s) :
@@ -769,15 +778,11 @@ theorem compact_sited {program : Program} (ran : compactSpec schedule start log 
     by simpa [renamedItem, Laws.State.SiteFits.mapHost] using fits⟩
   obtain ⟨original, originalIn, rfl⟩ := compact_occurrenceRecord_of ran present
   rw [renamedItem_occurrence] at same
-  obtain ⟨unbegun, before, after, ⟨finish, held, handled⟩⟩ := anchored job (by simpa [renamedItem] using found) original
+  obtain ⟨unbegun, numbered, stands⟩ := anchored job (by simpa [renamedItem] using found) original
     originalIn (renamed_apart counted issued owned rooted keys (item_issued issued owned inside) originalIn same.symm).symm
-  refine ⟨unbegun, before, after, finish, fun phase => ⟨(held phase).1, ?_⟩, fun phase => ⟨(handled phase).1, ?_⟩⟩
-  · obtain ⟨body, continues⟩ := (held phase).2
-    exact ⟨renameId (commitRenaming schedule start log s) body, by simp [continues]⟩
-  · obtain ⟨run, ordinal, keyed⟩ := (handled phase).2
-    show ∃ (run : ScopeOccurrenceId) (ordinal : Issue), renameScope _ old.scope = run.child old.element ordinal
-    rw [keyed]
-    exact Laws.State.renameScope_child _ run old.element ordinal
+  refine ⟨unbegun, numbered.trans (by simp [Laws.State.mapHost_role]), ?_⟩
+  rw [renamedOccurrence_jobPlace]
+  exact stands
 
 /-- **`StagedItems` across the commit** (`stagedItems`): renaming keeps an occurrence's begun flag and the body its
 continuation names, and renames no two items' anchors alike. -/

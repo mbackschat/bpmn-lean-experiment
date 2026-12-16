@@ -27,19 +27,14 @@ def Repeatable (program : Program) (element : ElementId) : Prop :=
 
 /-- Where an item of `kind` stands at `element` (opener reshape P, owner 2026-12-11; hub class H4): a User Task at an
 Activity, a Message at an Activity or a subscription's element, a Signal or Timer at a subscription's element, a
-repeating one `Repeatable`, an effect or incident at an Activity or an Event, a job where one may anchor, a `before`
-job where its flow ends, a `finish` job where none leaves; an `after` job's flow `fireJob` checks. -/
+repeating one `Repeatable`, an effect or incident at an Activity or an Event. Where a job stands depends on its anchor too,
+which `ItemsSited` reads (`JobPhase.Stands`). -/
 def Sited (program : Program) (kind : OpenKind) (element : ElementId) : Prop :=
   let activity := ((program.element? element).bind (·.activity?)).isSome = true
   (kind.view.userTask.isSome = true → activity) ∧ (kind.view.channel.isSome = true → activity ∨ Laws.IL.Reservable program element) ∧
     (kind.view.signal.isSome = true ∨ kind.view.timer.isSome = true → Laws.IL.Reservable program element) ∧
     (kind.view.effect.isSome = true ∨ kind.view.incident.isSome = true → activity ∨ ((program.element? element).bind (·.event?)).isSome = true) ∧
-    (∀ timer, kind.view.timer = some timer → timer.recurrence.isSome = true → Repeatable program element) ∧
-    ∀ job, kind.view.job = some job → (job.phase ≠ .staged → Laws.IL.JobAnchorable program element) ∧
-      (∀ incoming, job.phase = .before incoming → program.target? incoming = some element) ∧
-      (job.phase = .finish → (program.outgoing? element).any (·.isEmpty) = true) ∧
-      (job.phase = .staged → program.stagesInstances element = true ∧
-        ((program.element? element).bind (·.start?)).isSome = false)
+    ∀ timer, kind.view.timer = some timer → timer.recurrence.isSome = true → Repeatable program element
 
 /-- The element a subscription's site names declares that site's subscription, read as `Feature.Subscriptions.trigger`
 reads it: a boundary's is a boundary (`Program.boundary?`), an Event-Based Gateway arm's or a catch Event's own wait's
@@ -105,7 +100,7 @@ what it reads (hub class H8): a job's site holds a job and no other site one, so
 back to it (`Step.fireItem`), or at a catch Event. No host is read, so renaming one keeps it. -/
 def SiteFits (program : Program) (site : ItemSite) (kind : OpenKind) (element : ElementId) : Prop :=
   match site with
-  | .job => ∃ job, kind = .job job ∧ job.phase ≠ .staged
+  | .job => ∃ job, kind = .job job
   | .staged => ∃ job, kind = .job job ∧ job.phase = .staged
   | .wait => kind.view.job = none ∧ (Subscribed kind →
     ((program.element? element).bind (·.activity?)).isSome = true ∨ Declares program .wait element)
@@ -113,17 +108,20 @@ def SiteFits (program : Program) (site : ItemSite) (kind : OpenKind) (element : 
   | .arm gateway => kind.view.job = none ∧ Declares program (.arm gateway) element
   | .start => kind.view.job = none ∧ Declares program .start element
 
-/-- Every item stands where its kind says, a job on an unbegun anchor on its job counter per phase (R-01 adds one), a
-Compensation Event Sub-Process's job (R-07) in a context whose key is its handler's child key of the run's, which the
-job's run reads (`Feature.Subscriptions.fireJob`), a Timer on a site numbering on the element counter, and every item
-where its site says (`SiteFits`). -/
+/-- The element a scope occurrence was entered for, off its key; `none` for the process root's. -/
+def enteredFor (scope : ScopeOccurrenceId) : Option ElementId := scope.segments.head?.map (·.element)
+
+/-- Where a job anchored on `occurrence` stands, as far as its phase may fix it (`JobPhase.Stands`). -/
+def jobPlace (occurrence : Occurrence) : JobPlace :=
+  { role := occurrence.role, intoBody := occurrence.continuation.body?.isSome, entered := enteredFor occurrence.scope }
+
+/-- Every item stands where its kind says, a job on an unbegun anchor, on the counter its site names, where its phase
+says (`JobPhase.Stands`), which the job's run reads (`Feature.Subscriptions.fireJob`), a Timer on a site numbering on the
+element counter, and every item where its site says (`SiteFits`). -/
 def ItemsSited (program : Program) (s : State) : Prop :=
   ∀ item ∈ itemList s.openItems, Sited program item.kind item.element ∧ (∀ job, item.kind.view.job = some job →
     ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → occurrence.begun = false ∧
-      (∀ incoming, job.phase = .before incoming → occurrence.role = .job) ∧
-      (∀ flow, job.phase = .after flow → occurrence.role = .job) ∧ (job.phase = .finish → occurrence.role = .job) ∧
-      (job.phase = .staged → occurrence.role = .element ∧ ∃ body, occurrence.continuation = .multiInstance body) ∧
-      (job.phase = .handler → occurrence.role = .job ∧ ∃ (run : ScopeOccurrenceId) (ordinal : Issue), item.scope = run.child item.element ordinal)) ∧
+      occurrence.role = item.site.role ∧ job.phase.Stands program occurrence.element (jobPlace occurrence)) ∧
     (item.kind.view.timer.isSome = true → item.site.role = .element) ∧ SiteFits program item.site item.kind item.element
 
 /-- An input's first work (R-01): its unit has queued nothing, journalled nothing and run no other unit, as `Step.step`

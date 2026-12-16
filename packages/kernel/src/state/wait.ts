@@ -219,50 +219,30 @@ export type JobPhase =
   | { readonly tag: JobPhaseTag.Counted }
   | { readonly tag: JobPhaseTag.Handler };
 
-/**
- * What a job resumes: the flow its token is committed to and whether it counts a Multi-Instance instance. One exhaustive
- * site answers both `jobPhaseContinuesOn` and `jobPhaseCountsInstance`, as the type's match sites are budgeted (guard 18)
- * and an owner compares no member (guard 2), where Lean's `JobPhase.countsInstance` compares.
- */
-function jobPhaseResumes(phase: JobPhase): { readonly flow: FlowId | null; readonly countsInstance: boolean } {
+/** Lean's `JobPhaseView`: what a job's phase says to publication, the retry cycle and the committed flow. */
+export interface JobPhaseView {
+  /** The side of its element the job stands on, by the name publication gives it (`jobFields` in `run.ts`). */
+  readonly side: string;
+  /** The flow the job's token is committed to, which its element's completion chose. */
+  readonly flow: FlowId | null;
+  /**
+   * Whether the job stands for a Multi-Instance instance, not its body, though its anchor numbers on the job counter
+   * (`retryCycleOf` in `hooks.ts`).
+   */
+  readonly countsInstance: boolean;
+}
+
+/** Lean's `JobPhase.view`. */
+export function jobPhaseView(phase: JobPhase): JobPhaseView {
   switch (phase.tag) {
-    case JobPhaseTag.Before: return { flow: null, countsInstance: false };
-    case JobPhaseTag.After: return { flow: phase.flow, countsInstance: false };
-    case JobPhaseTag.Finish: return { flow: null, countsInstance: false };
-    case JobPhaseTag.Staged: return { flow: null, countsInstance: false };
-    case JobPhaseTag.Counted: return { flow: null, countsInstance: true };
-    case JobPhaseTag.Handler: return { flow: null, countsInstance: false };
+    case JobPhaseTag.Before: return { side: "before", flow: null, countsInstance: false };
+    case JobPhaseTag.After: return { side: "after", flow: phase.flow, countsInstance: false };
+    case JobPhaseTag.Finish: return { side: "finish", flow: null, countsInstance: false };
+    case JobPhaseTag.Staged: return { side: "instance", flow: null, countsInstance: false };
+    case JobPhaseTag.Counted: return { side: "instanceAfter", flow: null, countsInstance: true };
+    case JobPhaseTag.Handler: return { side: "before", flow: null, countsInstance: false };
   }
   return assertNever(phase);
-}
-
-/**
- * Lean's `JobPhase.continuesOn`: the flow a job's token is committed to: an `After` job's `flow`, which its element's
- * completion chose; `null` for a `Before` job, whose element has not begun, or a `Finish` job, which leaves by none.
- */
-export function jobPhaseContinuesOn(phase: JobPhase): FlowId | null {
-  return jobPhaseResumes(phase).flow;
-}
-
-/** Lean's `JobPhase.side`: the side a job stands on, by the name publication gives it (`jobFields` in `run.ts`). */
-export function jobPhaseSide(phase: JobPhase): string {
-  switch (phase.tag) {
-    case JobPhaseTag.Before: return "before";
-    case JobPhaseTag.After: return "after";
-    case JobPhaseTag.Finish: return "finish";
-    case JobPhaseTag.Staged: return "instance";
-    case JobPhaseTag.Counted: return "instanceAfter";
-    case JobPhaseTag.Handler: return "before";
-  }
-  return assertNever(phase);
-}
-
-/**
- * Lean's `JobPhase.countsInstance`: whether the job is a Multi-Instance instance's `asyncAfter` job (R-04), which stands
- * for the instance, not the body, though its anchor numbers on the job counter (`retryCycleOf` in `hooks.ts`).
- */
-export function jobPhaseCountsInstance(phase: JobPhase): boolean {
-  return jobPhaseResumes(phase).countsInstance;
 }
 
 /**

@@ -841,11 +841,12 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
     // An instance's `asyncAfter` job (R-04) completes its anchor by no flow, whose continuation counts the instance.
     case JobPhaseTag.Counted:
       return committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward)));
-    // An instance's job stands at the `Staged` site, which `trigger` hands to `fireInstance` (`Laws.State.SiteFits`).
+    // An instance's job stands at the `Staged` site, which `trigger` hands to `fireInstance`
+    // (`Laws.Subscriptions.fireJob_unstaged`).
     case JobPhaseTag.Staged:
       return semanticFailure(SemanticCause.Invariant, "job-instance-at-job-site");
     // A Compensation Event Sub-Process's job (R-07) stands in its handler context, whose key is the handler's child key of
-    // the run's (`Laws.State.ItemsSited`): its anchor completes by no flow and the handler begins afresh there, continuing
+    // the run's (Lean's `JobPhase.Stands`): its anchor completes by no flow and the handler begins afresh there, continuing
     // into that run. A key of another shape is unreachable (`Laws.Subscriptions.fireJob_handler`).
     case JobPhaseTag.Handler: {
       const head = scopeHead(item.scope);

@@ -1,6 +1,6 @@
 module
 
-public import Kernel.IL.Types
+public import Kernel.State.Key
 
 /-! # Open-wait details
 
@@ -168,37 +168,47 @@ inductive JobPhase where
   | handler
   deriving DecidableEq
 
-/-- The flow a job's token is committed to: an `after` job's `flow`, which its element's completion chose; none for a
-`before` job, whose element has not begun, or a `finish` job, which leaves by none. -/
-def JobPhase.continuesOn : JobPhase → Option FlowId
-  | .before _ => none
-  | .after flow => some flow
-  | .finish => none
-  | .staged => none
-  | .counted => none
-  | .handler => none
+/-- What a job's phase says to publication, the retry cycle and the committed flow, read in one place. -/
+structure JobPhaseView where
+  /-- The side of its element the job stands on, by the name publication gives it (`Run.jobFields`). -/
+  side : String
+  /-- The flow the job's token is committed to, which its element's completion chose. -/
+  flow : Option FlowId
+  /-- Whether the job stands for a Multi-Instance instance, not its body, though its anchor numbers on the job counter
+  (`Hooks.retryCycleOf`). -/
+  countsInstance : Bool
 
-/-- The side a job stands on, by the name publication gives it (`Run.jobFields`). -/
-def JobPhase.side : JobPhase → String
-  | .before _ => "before"
-  | .after _ => "after"
-  | .finish => "finish"
-  | .staged => "instance"
-  | .counted => "instanceAfter"
-  | .handler => "before"
+def JobPhase.view : JobPhase → JobPhaseView
+  | .before _ => { side := "before", flow := none, countsInstance := false }
+  | .after flow => { side := "after", flow := some flow, countsInstance := false }
+  | .finish => { side := "finish", flow := none, countsInstance := false }
+  | .staged => { side := "instance", flow := none, countsInstance := false }
+  | .counted => { side := "instanceAfter", flow := none, countsInstance := true }
+  | .handler => { side := "before", flow := none, countsInstance := false }
 
-/-- Whether the job is a Multi-Instance instance's (R-01): the type's one reader outside its owners, so the state's laws
-tell a staged job from the others without matching (guard 1). It compares rather than matches, so the type keeps its
-match sites (guard 18). -/
-def JobPhase.isStaged (phase : JobPhase) : Bool := phase == .staged
+/-- What a phase may fix of where its job stands (`JobPhase.Stands`): the counter its anchor numbers on, whether the
+anchor continues into a Multi-Instance body, and the element its scope occurrence was entered for, `none` in the process
+root. The commit's renaming keeps each, so a job's clause survives it with no case on the phase. -/
+structure JobPlace where
+  role : ActivationRole
+  intoBody : Bool
+  entered : Option ElementId
 
-/-- Whether the job is a Multi-Instance instance's `asyncAfter` job (R-04), which stands for the instance, not the body,
-though its anchor numbers on the job counter (`Hooks.retryCycleOf`). It compares rather than matches, as `isStaged`. -/
-def JobPhase.countsInstance (phase : JobPhase) : Bool := phase == .counted
-
-/-- Whether the job is a Compensation Event Sub-Process's (R-07), whose context key the state's laws read
-(`Laws.State.ItemsSited`). It compares rather than matches, as `isStaged`. -/
-def JobPhase.isHandler (phase : JobPhase) : Bool := phase == .handler
+/-- Where a job of each phase stands at `element`, one arm per phase, so an opener states its own phase's alone and a new
+phase adds an arm (hub class H7): where a job may anchor but for an instance's `asyncBefore` job, which stands on the
+instance's own reservation; a `before` job where its flow ends, a `finish` job where none leaves, a Compensation Event
+Sub-Process's job in the scope occurrence entered for it. `Feature.Subscriptions.fireJob` checks an `after` job's flow. -/
+def JobPhase.Stands (program : Program) (element : ElementId) (place : JobPlace) : JobPhase → Prop
+  | .before incoming =>
+    place.role = .job ∧ program.jobAnchorable element = true ∧ program.target? incoming = some element
+  | .after _ => place.role = .job ∧ program.jobAnchorable element = true
+  | .finish =>
+    place.role = .job ∧ program.jobAnchorable element = true ∧ (program.outgoing? element).any (·.isEmpty) = true
+  | .staged =>
+    place.role = .element ∧ place.intoBody = true ∧ program.stagesInstances element = true ∧
+      ((program.element? element).bind (·.start?)).isSome = false
+  | .counted => place.role = .job ∧ place.intoBody = true ∧ program.jobAnchorable element = true
+  | .handler => place.role = .job ∧ place.entered = some element ∧ program.jobAnchorable element = true
 
 /-- The phase with each flow it names replaced by `f`'s, as publication names a flow as its author wrote it
 (`Host.publicJob`). -/

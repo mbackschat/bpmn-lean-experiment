@@ -1,6 +1,5 @@
 module
 
-public import Kernel.State.Key
 public import Kernel.State.Wait
 public import Kernel.State.Request
 

@@ -676,7 +676,8 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
   jobBegin s item incoming holds member before :=
     have ends : program.target? incoming = some item.element := by
       obtain ⟨job, found, phase⟩ := before
-      exact ((holds.1.sited item member).1.job found).2.1 incoming phase
+      obtain ⟨_, stands⟩ := Laws.State.job_stands holds.1 member found
+      exact (Laws.State.stands_before.mp (phase ▸ stands)).2.2
     have completed := ops.closeComplete s item (.flows []) [] holds.1 member
       (Laws.State.before_unstaged holds.1 member before) fun _ same _ inside => by cases same; cases inside
     ⟨ops.jobBegin s item incoming holds.1 member before,

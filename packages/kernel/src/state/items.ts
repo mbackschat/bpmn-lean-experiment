@@ -7,7 +7,7 @@ import { assertNever, type ElementId, type FlowId } from "../il/types.js";
 import {
   ActivationRole, compareIssue, compareOccurrenceId, type Issue, issueText, type OccurrenceId, orientKeyOrder, type ScopeOccurrenceId,
 } from "./slots.js";
-import { jobPhaseContinuesOn, type OpenKind, openKindView } from "./wait.js";
+import { jobPhaseView, type OpenKind, openKindView } from "./wait.js";
 import { type OrderedMap, orderedGet, orderedInsert, orderedOfSortedChecked, orderedValues } from "./map.js";
 
 /** The role an open item plays for its occurrence (KD1's item role). */
@@ -131,11 +131,11 @@ export function openItemPassive(item: OpenItem): boolean {
 
 /**
  * Lean's `OpenItem.committedFlow`: the flow an open item's token is committed to, read off its kind: an `after` job's
- * (`jobPhaseContinuesOn`); `null` for any other item.
+ * (`JobPhaseView.flow`); `null` for any other item.
  */
 export function openItemCommittedFlow(item: OpenItem): FlowId | null {
   const job = openKindView(item.kind).job;
-  return job === undefined || job === null ? null : jobPhaseContinuesOn(job.phase);
+  return job === undefined || job === null ? null : jobPhaseView(job.phase).flow;
 }
 
 /** Lean's `OpenItems`: the open items, each under its own `id` (DC21), an AVL tree; the state codec writes `itemList`. */

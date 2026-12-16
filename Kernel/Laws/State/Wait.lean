@@ -16,37 +16,35 @@ that kind through one lemma here, and never matches `OpenKind`, whose owners are
 
 namespace Kernel.Laws.State
 
-/-- `JobPhase.isStaged`'s values, so an importer evaluates it without its body. -/
-@[simp] theorem _root_.Kernel.JobPhase.isStaged_staged : JobPhase.staged.isStaged = true := by rfl
-@[simp] theorem _root_.Kernel.JobPhase.isStaged_before (incoming : FlowId) : (JobPhase.before incoming).isStaged = false := by rfl
-@[simp] theorem _root_.Kernel.JobPhase.isStaged_after (flow : FlowId) : (JobPhase.after flow).isStaged = false := by rfl
-@[simp] theorem _root_.Kernel.JobPhase.isStaged_finish : JobPhase.finish.isStaged = false := by rfl
+/-! ### Where a job of each phase stands
 
-@[simp] theorem _root_.Kernel.JobPhase.isStaged_handler : JobPhase.handler.isStaged = false := by rfl
+`JobPhase.Stands`' arms, one per phase, so an importer opens or reads its own phase's without the body. -/
 
-/-- `JobPhase.isHandler`'s values (R-07). -/
-@[simp] theorem _root_.Kernel.JobPhase.isHandler_handler : JobPhase.handler.isHandler = true := by rfl
-@[simp] theorem _root_.Kernel.JobPhase.isHandler_before (incoming : FlowId) : (JobPhase.before incoming).isHandler = false := by rfl
-@[simp] theorem _root_.Kernel.JobPhase.isHandler_after (flow : FlowId) : (JobPhase.after flow).isHandler = false := by rfl
-@[simp] theorem _root_.Kernel.JobPhase.isHandler_finish : JobPhase.finish.isHandler = false := by rfl
-@[simp] theorem _root_.Kernel.JobPhase.isHandler_staged : JobPhase.staged.isHandler = false := by rfl
-@[simp] theorem _root_.Kernel.JobPhase.isHandler_counted : JobPhase.counted.isHandler = false := by rfl
+section Stands
 
-/-- A Compensation Event Sub-Process's job (R-07) is no other phase's. -/
-theorem _root_.Kernel.JobPhase.staged_ne_handler : JobPhase.staged ≠ .handler := fun same => by
-  simpa using congrArg JobPhase.isHandler same
+variable {program : Program} {element : ElementId} {place : JobPlace}
 
-theorem _root_.Kernel.JobPhase.before_ne_handler (incoming : FlowId) : JobPhase.before incoming ≠ .handler :=
-  fun same => by simpa using congrArg JobPhase.isHandler same
+theorem stands_before {incoming : FlowId} : (JobPhase.before incoming).Stands program element place ↔
+    place.role = .job ∧ Laws.IL.JobAnchorable program element ∧ program.target? incoming = some element := by rfl
 
-theorem _root_.Kernel.JobPhase.after_ne_handler (flow : FlowId) : JobPhase.after flow ≠ .handler := fun same => by
-  simpa using congrArg JobPhase.isHandler same
+theorem stands_after {flow : FlowId} : (JobPhase.after flow).Stands program element place ↔
+    place.role = .job ∧ Laws.IL.JobAnchorable program element := by rfl
 
-theorem _root_.Kernel.JobPhase.finish_ne_handler : JobPhase.finish ≠ .handler := fun same => by
-  simpa using congrArg JobPhase.isHandler same
+theorem stands_finish : JobPhase.finish.Stands program element place ↔
+    place.role = .job ∧ Laws.IL.JobAnchorable program element ∧
+      (program.outgoing? element).any (·.isEmpty) = true := by rfl
 
-theorem _root_.Kernel.JobPhase.counted_ne_handler : JobPhase.counted ≠ .handler := fun same => by
-  simpa using congrArg JobPhase.isHandler same
+theorem stands_staged : JobPhase.staged.Stands program element place ↔
+    place.role = .element ∧ place.intoBody = true ∧ program.stagesInstances element = true ∧
+      ((program.element? element).bind (·.start?)).isSome = false := by rfl
+
+theorem stands_counted : JobPhase.counted.Stands program element place ↔
+    place.role = .job ∧ place.intoBody = true ∧ Laws.IL.JobAnchorable program element := by rfl
+
+theorem stands_handler : JobPhase.handler.Stands program element place ↔
+    place.role = .job ∧ place.entered = some element ∧ Laws.IL.JobAnchorable program element := by rfl
+
+end Stands
 
 /-- A reservation continuing by its flows is no staged instance. -/
 theorem not_stagedInstance_flow {occurrence : Occurrence} (flows : occurrence.continuation = .flow) :
@@ -57,16 +55,6 @@ theorem not_stagedInstance_flow {occurrence : Occurrence} (flows : occurrence.co
 theorem not_stagedInstance_job {occurrence : Occurrence} (job : occurrence.role = .job) :
     ¬ StagedInstance occurrence := fun ⟨_, element, _⟩ => by
   rw [job] at element; cases element
-
-/-- A staged job is no flow job. -/
-theorem _root_.Kernel.JobPhase.staged_ne_before (incoming : FlowId) : JobPhase.staged ≠ .before incoming := fun same => by
-  simpa using congrArg JobPhase.isStaged same
-
-theorem _root_.Kernel.JobPhase.staged_ne_after (flow : FlowId) : JobPhase.staged ≠ .after flow := fun same => by
-  simpa using congrArg JobPhase.isStaged same
-
-theorem _root_.Kernel.JobPhase.staged_ne_finish : JobPhase.staged ≠ .finish := fun same => by
-  simpa using congrArg JobPhase.isStaged same
 
 variable {program : Program}
 
@@ -144,25 +132,9 @@ theorem incident_sited {element : ElementId} (detail : IncidentDetail)
     Sited program (.incident detail) element ∧ (OpenKind.incident detail).view.job = none := by
   simp [Sited, OpenKind.view, placed]
 
-/-- A job's item stands at an element that may anchor one, where its phase fits. -/
-theorem job_sited {element : ElementId} (detail : JobDetail) (anchorable : Laws.IL.JobAnchorable program element)
-    (before : ∀ incoming, detail.phase = .before incoming → program.target? incoming = some element)
-    (finish : detail.phase = .finish → (program.outgoing? element).any (·.isEmpty) = true)
-    (held : detail.phase = .staged →
-      program.stagesInstances element = true ∧
-        ((program.element? element).bind (·.start?)).isSome = false) :
-    Sited program (.job detail) element := by
-  cases open_ : detail.incidentOpen <;> simp [Sited, OpenKind.view, open_, anchorable] <;>
-    exact ⟨before, finish, fun staged => by simpa using held staged⟩
-
-/-- An instance's job stands at its looping element, whose loop runs each instance behind a job (R-01). -/
-theorem staged_sited {element : ElementId} (detail : JobDetail) (phase : detail.phase = .staged)
-    (held : program.stagesInstances element = true)
-    (unstarted : ((program.element? element).bind (·.start?)).isSome = false) :
-    Sited program (.job detail) element := by
-  have untimed : ∀ timer : TimerDetail, (none : Option TimerDetail) ≠ some timer := fun _ => nofun
-  cases open_ : detail.incidentOpen <;> simp [Sited, OpenKind.view, open_, phase, held, unstarted, JobPhase.staged_ne_before,
-    JobPhase.staged_ne_finish, untimed, -reduceCtorEq]
+/-- `Sited` says nothing of a job, which stands where its phase says (`JobPhase.Stands`). -/
+theorem job_sited (element : ElementId) (detail : JobDetail) : Sited program (.job detail) element := by
+  cases open_ : detail.incidentOpen <;> simp [Sited, OpenKind.view, open_]
 
 /-- Where a User Task's item stands: at an Activity. -/
 theorem Sited.userTask {kind : OpenKind} {element : ElementId} (placed : Sited program kind element)
@@ -173,7 +145,7 @@ theorem Sited.userTask {kind : OpenKind} {element : ElementId} (placed : Sited p
 theorem Sited.timer {kind : OpenKind} {element : ElementId} {timer : TimerDetail} (placed : Sited program kind element)
     (found : kind.view.timer = some timer) :
     Laws.IL.Reservable program element ∧ (timer.recurrence.isSome = true → Repeatable program element) :=
-  ⟨placed.2.2.1 (.inr (by rw [found]; rfl)), placed.2.2.2.2.1 timer found⟩
+  ⟨placed.2.2.1 (.inr (by rw [found]; rfl)), placed.2.2.2.2 timer found⟩
 
 /-- Where an effect's or an incident's item stands: at an Activity or an Event. -/
 theorem Sited.work {kind : OpenKind} {element : ElementId} (placed : Sited program kind element)
@@ -182,20 +154,20 @@ theorem Sited.work {kind : OpenKind} {element : ElementId} (placed : Sited progr
       ((program.element? element).bind (·.event?)).isSome = true :=
   placed.2.2.2.1 waits
 
-/-- Where a job's item stands: where a job may anchor, a `before` job where its flow ends, a `finish` job where none
-leaves. -/
-theorem Sited.job {kind : OpenKind} {element : ElementId} {job : JobDetail} (placed : Sited program kind element)
-    (found : kind.view.job = some job) : (job.phase ≠ .staged → Laws.IL.JobAnchorable program element) ∧
-      (∀ incoming, job.phase = .before incoming → program.target? incoming = some element) ∧
-      (job.phase = .finish → (program.outgoing? element).any (·.isEmpty) = true) ∧
-      (job.phase = .staged →
-        program.stagesInstances element = true ∧
-          ((program.element? element).bind (·.start?)).isSome = false) :=
-  placed.2.2.2.2.2 job found
-
 /-- What a job's view reads is the job. -/
 theorem job_view (detail : JobDetail) : (OpenKind.job detail).view.job = some detail := by
   cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_]
+
+/-- Where an open job stands, in its item's words: on its site's counter at its element, in its scope occurrence, for its
+anchor stands there (`Owned.itemOccurrences`). -/
+theorem job_stands {s : State} (formed : WellFormed program s) {item : OpenItem} (member : item ∈ itemList s.openItems)
+    {job : JobDetail} (found : item.kind.view.job = some job) :
+    ∃ intoBody, job.phase.Stands program item.element
+      { role := item.site.role, intoBody, entered := enteredFor item.scope } := by
+  obtain ⟨occurrence, present, named, same⟩ := formed.owned.itemOccurrences item member
+  obtain ⟨-, role, stands⟩ := (formed.sited item member).2.1 job found occurrence present named
+  exact ⟨occurrence.continuation.body?.isSome, by
+    simpa only [jobPlace, role, same.1, same.2] using stands⟩
 
 /-- A job is no User Task, channel or effect. -/
 theorem job_unworked (detail : JobDetail) : (OpenKind.job detail).view.userTask = none ∧
@@ -344,9 +316,7 @@ theorem SiteFits.rekindJob {site : ItemSite} {old : OpenKind} {element : Element
     (kept : ∀ job, old = .job job → detail.phase = job.phase) :
     SiteFits program site (.job detail) element := by
   cases site with
-  | job =>
-    obtain ⟨job, rfl, phase⟩ := fits
-    exact ⟨detail, rfl, (kept job rfl) ▸ phase⟩
+  | job => exact ⟨detail, rfl⟩
   | staged =>
     obtain ⟨job, rfl, phase⟩ := fits
     exact ⟨detail, rfl, (kept job rfl).trans phase⟩
@@ -358,7 +328,7 @@ theorem SiteFits.rekindTimer {site : ItemSite} {old : OpenKind} {element : Eleme
     SiteFits program site (.timer detail) element := by
   cases site with
   | job | staged =>
-    obtain ⟨job, rfl, _⟩ := fits
+    first | obtain ⟨job, rfl⟩ := fits | obtain ⟨job, rfl, _⟩ := fits
     simp at was
   | wait =>
     exact ⟨by cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_], fun _ => fits.2 (.inr (.inr (.inl was)))⟩
@@ -370,7 +340,7 @@ theorem SiteFits.rekindConditional {site : ItemSite} {old : OpenKind} {element :
     SiteFits program site (.conditional detail) element := by
   cases site with
   | job | staged =>
-    obtain ⟨job, rfl, _⟩ := fits
+    first | obtain ⟨job, rfl⟩ := fits | obtain ⟨job, rfl, _⟩ := fits
     cases open_ : job.incidentOpen <;> simp [OpenKind.view, open_] at was
   | wait => exact ⟨by simp [OpenKind.view], fun _ => fits.2 (.inr (.inr (.inr was)))⟩
   | boundary _ | arm _ | start => exact ⟨by simp [OpenKind.view], fits.2⟩
@@ -383,7 +353,7 @@ theorem SiteFits.rekindEffect {site : ItemSite} {old : OpenKind} {element : Elem
     SiteFits program site (.effect detail) element := by
   cases site with
   | job | staged =>
-    obtain ⟨job, rfl, _⟩ := fits
+    first | obtain ⟨job, rfl⟩ := fits | obtain ⟨job, rfl, _⟩ := fits
     have awaits := job_awaits job
     simp [AwaitsTrigger] at awaits
     simp [awaits.1, awaits.2] at was
@@ -396,7 +366,7 @@ theorem SiteFits.rekindIncident {site : ItemSite} {old : OpenKind} {element : El
     SiteFits program site (.incident detail) element := by
   cases site with
   | job | staged =>
-    obtain ⟨job, rfl, _⟩ := fits
+    first | obtain ⟨job, rfl⟩ := fits | obtain ⟨job, rfl, _⟩ := fits
     have awaits := job_awaits job
     simp [AwaitsTrigger] at awaits
     simp [awaits.1, awaits.2] at was

@@ -23,11 +23,10 @@ theorem element_ne_job : ActivationRole.element ≠ .job := nofun
 
 /-- An instance's `asyncAfter` job (R-04) opened in a scope occurrence that stands keeps a state well-formed: its
 anchor is fresh, so no item and nothing queued names it, continues into the issued body `body` on the job counter of
-an element that may anchor a job, no start Event, and carries only its job, at the `job` site, where its `counted` job
-stands (`sited`, which the phase's owner discharges: `JobPhase` is matched only there, guard 1). -/
+an element that may anchor a job, no start Event, and carries only its job, at the `job` site. -/
 theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program s) (dueMs : Nat) {element : ElementId}
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {body : OccurrenceId} (issuedBody : OccurrenceIssued s body)
-    (sited : Sited program (.job { phase := .counted, dueMs }) element)
+    (anchorable : Laws.IL.JobAnchorable program element)
     (unstarted : ((program.element? element).bind (·.start?)).isSome = false) :
     WellFormed program (s.openInstanceAfterJob dueMs element scope body).1 := by
   rw [openInstanceAfterJob_eq s dueMs element scope body]
@@ -67,8 +66,7 @@ theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program
     (fun other inside same => absurd same (above other (items_same inside rfl))) unnamed (fun attached => by simp at attached)
     (fun started => by simp [unstarted] at started) (fun working => absurd waits working)
     (fun found present same => ?_)
-    ⟨sited, fun job found occurrence present named => ?_, fun timed => by simp at timed, _, rfl,
-      nofun⟩
+    ⟨job_sited _ _, fun job found occurrence present named => ?_, fun timed => by simp at timed, _, rfl⟩
     (fun found present named holds => ?_)
   -- The anchor is fresh and numbered on its element's job counter.
   · rcases reserves.mem_occurrences present with old | new
@@ -82,9 +80,8 @@ theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program
     rcases reserves.mem_occurrences present with old | new
     · simp only at named
       exact absurd (named ▸ formed.issued.occurrences occurrence old) fresh
-    · rw [new, reserves.role]
-      exact ⟨reserves.unbegun, fun _ _ => rfl, fun _ _ => rfl, fun _ => rfl, nofun,
-        fun phase => absurd phase JobPhase.counted_ne_handler⟩
+    · rw [new, reserves.jobPlace, reserves.kind]
+      exact ⟨reserves.unbegun, reserves.role.trans role_job.symm, stands_counted.mpr ⟨rfl, by simp, anchorable⟩⟩
   -- The anchor is of the job role, so no staged instance.
   · rcases reserves.mem_occurrences present with old | new
     · simp only at named

@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.State.Fire
 public import Kernel.Laws.Hooks
+import Kernel.Laws.Step.Commit
 
 /-! # Proofs: queuing a signal under `Laws.State.WellFormed`
 
@@ -280,9 +281,9 @@ theorem released_wellFormed {state : State} (formed : Laws.State.WellFormed prog
   have fits := (formed.sited item member).2.2.2
   rw [site] at fits
   obtain ⟨job, kind, phase⟩ := fits
-  obtain ⟨unbegun, -, -, ⟨-, staged, -⟩⟩ := (formed.sited item member).2.1 job (by rw [kind, Laws.State.job_view]) held present
-    named
-  obtain ⟨role, body, continues⟩ := staged phase
+  obtain ⟨unbegun, -, stands⟩ := (formed.sited item member).2.1 job (by rw [kind, Laws.State.job_view]) held present named
+  obtain ⟨(role : held.role = .element), into, -⟩ := Laws.State.stands_staged.mp (phase ▸ stands)
+  obtain ⟨body, continues⟩ := Continuation.body?_isSome.mp into
   have stagedHeld : Laws.State.StagedInstance held := ⟨unbegun, role, body, continues⟩
   obtain ⟨waited, waitedIn, waitedNamed, ⟨element, placed⟩⟩ := formed.owned.itemOccurrences item member
   have atHeld : ∀ found ∈ state.occurrences, found.id = held.id → found = held := fun found inside same =>

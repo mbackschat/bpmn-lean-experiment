@@ -22,7 +22,7 @@ export {
   messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, optionalChannelEquals,
   type SendDescriptor, type SignalAddress, SignalAddressTag, signalAddressMatches, type SignalWaitDetail, type TimerDetail,
   type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, jobIncidentOpen, jobSuspension, openIncident, timerIncidentOpen,
-  type StoredSuspension, SuspensionState, suspensionOf, type JobPhase, JobPhaseTag, jobPhaseContinuesOn, jobPhaseCountsInstance, jobPhaseMapFlows, jobPhaseSide,
+  type StoredSuspension, SuspensionState, suspensionOf, type JobPhase, JobPhaseTag, jobPhaseMapFlows, jobPhaseView,
 } from "./state/wait.js";
 import { type BroadcastIntent, type DeliveryInput, noStartTrigger, type SignalFiring, type StartTrigger } from "./state/input.js";
 export {
@@ -853,8 +853,8 @@ export function openInstanceAfterJob(
  * Lean's `State.openHandlerJob`: a Compensation Event Sub-Process's `asyncBefore` job (R-07), stood in its handler context
  * `context`, the scope occurrence `beginHandler` in `feature/compensation.ts` entered for the handler `element` below the
  * run's scope occurrence: a subscription on the handler's job counter there at the job site in the `Handler` phase, the
- * one opener of that phase (hub class H5). Its law takes the context's key to be the handler's child key of the run's
- * (`Laws.State.ItemsSited`), so the job's run reads the run off the key (`fireJob` in `feature/subscriptions.ts`).
+ * one opener of that phase (hub class H5). Its law takes the context to be entered for the handler (Lean's
+ * `JobPhase.Stands`), so the job's run reads the run off the key (`fireJob` in `feature/subscriptions.ts`).
  */
 export function openHandlerJob(state: State, dueMs: number, element: ElementId, context: ScopeOccurrenceId): readonly [State, OpenItem] {
   const detail = { phase: { tag: JobPhaseTag.Handler } as const, dueMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };

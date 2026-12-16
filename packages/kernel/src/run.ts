@@ -45,8 +45,7 @@ import {
   type IncidentSubject,
   IncidentSubjectTag,
   type JobDetail,
-  jobPhaseContinuesOn,
-  jobPhaseSide,
+  jobPhaseView,
   openIncident,
   type Binding,
   type Input,
@@ -156,7 +155,8 @@ function userTaskFields(task: UserTaskDetail): Record<string, JsonValue> {
  * (`PvmAtomicOperationActivityInstanceEnd.java:60`).
  */
 function jobFields(job: JobDetail): Record<string, JsonValue> {
-  return { phase: jobPhaseSide(job.phase), flow: jobPhaseContinuesOn(job.phase), dueMs: job.dueMs };
+  const { side, flow } = jobPhaseView(job.phase);
+  return { phase: side, flow, dueMs: job.dueMs };
 }
 
 /** A Timer wait's due time and, for a cycle, its recurrence. */

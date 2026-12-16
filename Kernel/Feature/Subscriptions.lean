@@ -480,10 +480,11 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
     else .error (.semanticFailure .invariant "job-finish-with-outflow")
   -- An instance's `asyncAfter` job (R-04) completes its anchor by no flow, whose continuation counts the instance.
   | .counted => .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward))
-  -- An instance's job stands at the `staged` site, which `trigger` hands to `fireInstance` (`Laws.State.SiteFits`).
+  -- An instance's job stands at the `staged` site, which `trigger` hands to `fireInstance`
+  -- (`Laws.Subscriptions.fireJob_unstaged`).
   | .staged => .error (.semanticFailure .invariant "job-instance-at-job-site")
   -- A Compensation Event Sub-Process's job (R-07) stands in its handler context, whose key is the handler's child key of
-  -- the run's (`Laws.State.ItemsSited`): its anchor completes by no flow and the handler begins afresh there, continuing
+  -- the run's (`JobPhase.Stands`): its anchor completes by no flow and the handler begins afresh there, continuing
   -- into that run. A key of another shape is unreachable (`Laws.Subscriptions.fireJob_handler`).
   | .handler =>
     match item.scope.parent?, item.scope.segments.head? with

@@ -1004,6 +1004,12 @@ theorem _root_.Kernel.Continuation.body?_isSome {continuation : Continuation} :
     (Continuation.compensation run).rekey occurrence scope = .compensation (scope run) := by
   simp only [Continuation.rekey]
 
+/-- A renamed continuation continues into the renamed body, if into any. -/
+theorem _root_.Kernel.Continuation.body?_rekey (occurrence : OccurrenceId → OccurrenceId)
+    (scope : ScopeOccurrenceId → ScopeOccurrenceId) (continuation : Continuation) :
+    (continuation.rekey occurrence scope).body? = continuation.body?.map occurrence := by
+  cases continuation <;> simp
+
 /-- The commit's compaction leaves the specified one's queues, transitions, outboxes and journal: it differs only in
 the families it moves at the touched entries (`Laws.State.renameTouched_frame`). -/
 theorem compact_frame_spec {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) :

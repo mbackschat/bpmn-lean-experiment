@@ -123,9 +123,9 @@ def OpenItem.attachedTo (item : OpenItem) : Option OccurrenceId := item.site.hos
 /-- Whether the item keeps no scope occurrence alive (`ItemSite.passive`), an Event Sub-Process start's. -/
 def OpenItem.passive (item : OpenItem) : Bool := item.site.passive
 
-/-- The flow an open item's token is committed to, read off its kind: an `after` job's (`JobPhase.continuesOn`); none
+/-- The flow an open item's token is committed to, read off its kind: an `after` job's (`JobPhaseView.flow`); none
 for any other item. -/
-def OpenItem.committedFlow (item : OpenItem) : Option FlowId := item.kind.view.job.bind (·.phase.continuesOn)
+def OpenItem.committedFlow (item : OpenItem) : Option FlowId := item.kind.view.job.bind (·.phase.view.flow)
 
 /-- The open items, keyed by their structural key; a value's `id` is its key (`State.openItem`,
 `State.openSubscription`). -/

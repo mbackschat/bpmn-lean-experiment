@@ -631,8 +631,8 @@ def openInstanceAfterJob (state : State) (dueMs : Nat) (element : ElementId) (sc
 /-- A Compensation Event Sub-Process's `asyncBefore` job (R-07), stood in its handler context `context`, the scope
 occurrence `Feature.Compensation.beginHandler` entered for the handler `element` below the run's scope occurrence: a
 subscription on the handler's job counter there at the `job` site in the `handler` phase, the one opener of that phase
-(hub class H5). Its law takes the context's key to be the handler's child key of the run's (`Laws.State.ItemsSited`), so
-the job's run reads the run off the key (`Feature.Subscriptions.fireJob`). -/
+(hub class H5). Its law takes the context to be entered for the handler (`JobPhase.Stands`), so the job's run reads the
+run off the key (`Feature.Subscriptions.fireJob`). -/
 def openHandlerJob (state : State) (dueMs : Nat) (element : ElementId) (context : ScopeOccurrenceId) : State × OpenItem :=
   state.openSubscription (.job { phase := .handler, dueMs }) element context .job
 

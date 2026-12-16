@@ -335,28 +335,18 @@ theorem flowOps : Laws.Flow.FlowOps program (Laws.State.WellFormed program) wher
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.emit_wellFormed formed flows (List.mem_map.mpr ⟨entry, inside, named⟩)
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
-  openBefore _ element _ incoming dueMs formed stands _ anchorable ends := by
+  openBefore _ element _ _ _ formed stands _ anchorable ends := by
     obtain ⟨entry, inside, named⟩ := stands
-    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (site := .job) (fun _ none => by simp at none) (Laws.State.job_awaits _)
-      (Laws.State.job_sited _ anchorable (fun _ same => by cases same; exact ends) (fun same => by cases same)
-        fun same => by cases same)
-      (fun _ found => ⟨Laws.State.role_job, fun phase => by rw [Laws.State.job_view] at found; cases found; cases phase⟩)
-      (fun _ => anchorable.unstarted) (fits := ⟨_, rfl, nofun⟩)
-  openAfter _ element _ _ dueMs formed stands _ anchorable := by
+    exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
+      (Laws.State.stands_before.mpr ⟨rfl, anchorable, ends⟩) anchorable.unstarted
+  openAfter _ element _ _ _ formed stands _ anchorable := by
     obtain ⟨entry, inside, named⟩ := stands
-    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (site := .job) (fun _ none => by simp at none) (Laws.State.job_awaits _)
-      (Laws.State.job_sited _ anchorable (fun _ same => by cases same) (fun same => by cases same) fun same => by cases same)
-      (fun _ found => ⟨Laws.State.role_job, fun phase => by rw [Laws.State.job_view] at found; cases found; cases phase⟩)
-      (fun _ => anchorable.unstarted) (fits := ⟨_, rfl, nofun⟩)
-  openFinish _ element _ dueMs formed stands _ anchorable outflowless := by
+    exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
+      (Laws.State.stands_after.mpr ⟨rfl, anchorable⟩) anchorable.unstarted
+  openFinish _ element _ _ formed stands _ anchorable outflowless := by
     obtain ⟨entry, inside, named⟩ := stands
-    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (site := .job) (fun _ none => by simp at none) (Laws.State.job_awaits _)
-      (Laws.State.job_sited _ anchorable (fun _ same => by cases same) (fun _ => outflowless) fun same => by cases same)
-      (fun _ found => ⟨Laws.State.role_job, fun phase => by rw [Laws.State.job_view] at found; cases found; cases phase⟩)
-      (fun _ => anchorable.unstarted) (fits := ⟨_, rfl, nofun⟩)
+    exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
+      (Laws.State.stands_finish.mpr ⟨rfl, anchorable, outflowless⟩) anchorable.unstarted
 
 /-- The gateway an arrival runs is the arriving occurrence's element (`Laws.Flow.GatewayOf`): its own, or the one a join
 wait's flow leads to, which a parked occurrence's record arrived at (`Laws.State.WellFormed.parkedRecord`). -/
@@ -504,8 +494,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
         (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) run.occurrence := by
       rw [Laws.MultiInstance.setRun_eq]; exact body.1
     rw [Laws.MultiInstance.stand_eq]
-    refine ⟨set, Laws.State.openInstanceAfterJob_wellFormed set _ standsSet issuedSet
-      (Laws.State.job_sited _ anchorable (fun _ same => by cases same) (fun same => by cases same) fun same => by cases same)
+    refine ⟨set, Laws.State.openInstanceAfterJob_wellFormed set _ standsSet issuedSet anchorable
       (Laws.IL.JobAnchorable.unstarted anchorable), fun _ settled => ?_⟩
     exact Laws.State.openInstanceAfterJob_settled set _ _ standsSet _ (by rw [Laws.MultiInstance.setRun_eq]; exact settled)
   enter _ element parent locals owner formed stands owned _ :=
