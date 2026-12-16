@@ -52,7 +52,7 @@ const checkFlows = [
 
 /** Under `continuationFailure`, with the incident's process cancellation and the CIB write that creates `go`. */
 const options = (continuationFailure: string): Json =>
-  ({ ...(slice.options as Json), continuationFailure, incidentProcessCancellation: true, undeclaredWrite: "atInstanceRoot" });
+  ({ ...(slice.options as Json), branchSchedule: "declarationDepthFirst", continuationFailure, incidentProcessCancellation: true, undeclaredWrite: "atInstanceRoot" });
 
 /** `Start → Timer → Check`, an intermediate catch Timer due after two seconds. */
 const single = (continuationFailure: string): Json => ({

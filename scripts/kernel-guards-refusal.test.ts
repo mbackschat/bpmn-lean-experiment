@@ -1,17 +1,19 @@
 /**
- * Guard 20's dynamic-only marks (docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation): each seeded case fails
+ * Guard 20's dynamic-only marks and guard 12's run-order table
+ * (docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation): each seeded case of guard 20 fails
  * for its own reason, on a fixture tree that holds just enough for the guard to read: one admission code and one runtime
  * site that it pairs, so the guard's empty-input findings stay out of the way.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
 import { loadTree, type KernelTree } from "./kernel-guard-scan.ts";
-import { dynamicOnlyReport, refusalParityFindings } from "./kernel-guards-refusal.ts";
+import { dynamicOnlyReport, orderClassFindings, orderTableFiles, refusalParityFindings } from "./kernel-guards-refusal.ts";
 
+const repositoryRoot = path.resolve(import.meta.dirname, "..");
 const roots: string[] = [];
 after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }); });
 
@@ -178,4 +180,37 @@ test("guard 20's report lists each dynamic-only code with its class, owners and 
     "dynamic-only code-0: capacity - (1 sites)",
     "dynamic-only code-1: mechanism PLAN:J (2 sites)",
   ]);
+});
+
+test("the run-order table guard (DC28) needs every non-default option value refused beside orderInvariant, once and in both kernels alike", () => {
+  const real = (file: string): string => readFileSync(path.join(repositoryRoot, file), "utf8");
+  const owners = ["Kernel/IL/Types/Options.lean", ...orderTableFiles, "packages/kernel/src/il/types/options.ts"];
+  const copies: Record<string, string> = Object.fromEntries(owners.map((file) => [file, real(file)]));
+  assert.deepEqual(orderClassFindings(fixture(copies)), []);
+  const unclassified = (files: Readonly<Record<string, string>>, pattern: RegExp): void =>
+    assert.match(orderClassFindings(fixture(files)).join("\n"), pattern);
+  const [options = "", lean = "", typeScript = ""] = owners;
+  const edit = (file: string, from: string, to: string): Record<string, string> => {
+    assert.ok((copies[file] ?? "").includes(from), `${file} holds ${from}`);
+    return { ...copies, [file]: (copies[file] ?? "").replace(from, to) };
+  };
+  unclassified(edit(options, "  | eachWrite\n", "  | eachWrite\n  | eachRead\n"),
+    /Kernel\/IL\/Types\/Options\.lean:\d+: ProfileOptions\.conditionalRetrigger value eachRead has no entry in orderClasses/u);
+  unclassified(edit(lean, "  ⟨(·.signalPayload == .variables), unclaimed⟩,\n", ""),
+    /signalPayload value variables has no entry[\s\S]*entry 43 is signalPayload\.variables profile\.branchSchedule\.orderInvariant, Lean's is signalDelivery/u);
+  unclassified(edit(lean, "⟨(·.submission == .installsVariables), unclaimed⟩", "⟨(·.submission == .installsVariables), none⟩"),
+    /orderClasses admits submission\.installsVariables under orderInvariant, which no order check or argument covers/u);
+  unclassified(edit(lean, "(·.scopeStart == .required)", "(·.scopeStart == .implicit)"),
+    /classifies scopeStart\.implicit, the standards reading/u);
+  unclassified(edit(lean, "\"profile.signalNames.addresses.orderInvariant\"", "\"profile.signalNames.addresses\""),
+    /refuses signalNames\.addresses as profile\.signalNames\.addresses, not profile\.signalNames\.addresses\.orderInvariant/u);
+  unclassified(edit(typeScript, "needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: \"profile.messageNames.addresses.orderInvariant\" }", "needs: null"),
+    /entry 40 is messageNames\.addresses under every schedule, Lean's is messageNames\.addresses profile\.messageNames\.addresses\.orderInvariant/u);
+  // A guarded type's entry is an exhaustive match, its value the alternative answering `true`.
+  unclassified(edit(lean, "| .orderInvariant => false | .declarationDepthFirst => true", "| .orderInvariant => true | .declarationDepthFirst => false"),
+    /classifies branchSchedule\.orderInvariant, the standards reading/u);
+  unclassified(edit(typeScript, "OrderInvariant:\n        return false;\n      case BranchSchedule.DeclarationDepthFirst:\n        return true;",
+    "OrderInvariant:\n        return true;\n      case BranchSchedule.DeclarationDepthFirst:\n        return false;"),
+    /is branchSchedule\.orderInvariant under every schedule, Lean's is branchSchedule\.declarationDepthFirst under every schedule/u);
+  assert.notDeepEqual(orderClassFindings(fixture({})), [], "a tree without the table must fail");
 });

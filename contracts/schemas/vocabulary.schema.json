@@ -757,6 +757,7 @@
         "process.notExecutable",
         "process.withoutStart",
         "profile.abnormalScopeEnd.withoutOutflow",
+        "profile.branchSchedule.orderInvariant",
         "profile.callBindingTime.invocation",
         "profile.compensationHandlerFailure.selected",
         "profile.compensationOrder.allAtOnce",

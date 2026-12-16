@@ -124,14 +124,14 @@ test("an interrupting Event Sub-Process true as its Sub-Process begins suppresse
  * makes both hold `${a}` for every write. The fork runs under CIB's schedule (CIB-OP-0016): `HN` may start as `R` is
  * entered and throw before or after the fork's third branch opens `C`, which the standards schedule refuses
  * (`flow.concurrentInterference`, #81). */
-const throwerModel = (oneVariable: boolean): Json => {
+const throwerModel = (oneVariable: boolean, when = holds): Json => {
   const throwSignal: Json = {
     signal: {
       payload: { signalRef: qName("Sig"), name: text("S"), payload: [], businessKey: null, asynchronous: false },
     },
   };
-  const stop = oneVariable ? holds("a", false) : holds("b");
-  const alert = oneVariable ? holds("a", false) : holds("a");
+  const stop = oneVariable ? when("a", false) : when("b");
+  const alert = oneVariable ? when("a", false) : when("a");
   return withFlows(append(replace(base(), "T", gateway("P", "parallel", { outgoing: ["p1", "p2", "p3"] })),
     activity("W", userWork()), end("EW"), catchEvent("C", signal()), activity("WC", userWork()), end("EC"),
     scope("R", "embedded", {}, { boundaries: [boundary("BO", stop, { outgoing: ["bo"] })] }), end("ER"), activity("HO", userWork()), end("EHO"),
@@ -144,7 +144,9 @@ const throwerModel = (oneVariable: boolean): Json => {
 const thrower = (oneVariable: boolean): Program => admitted(throwerModel(oneVariable), { branchSchedule: "declarationDepthFirst" });
 
 test("the standards schedule refuses the fork whose Event Sub-Process may throw before or after a sibling opens the catch", () => {
-  const decoded = decodeProgram(wired(withOptions({ ...throwerModel(false), variables: ["a", "b"] }, options)));
+  const present = (name: string): Json =>
+    ({ condition: { payload: { condition: { simpleBoolean: { body: { isPresent: { name } } } }, variableName: null, variableEvents: [] } } });
+  const decoded = decodeProgram(wired(withOptions({ ...throwerModel(false, present), variables: ["a", "b"] }, { abnormalScopeEnd: "completesNormally" })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   assert.equal(admit(decoded.value), "flow.concurrentInterference");
 });

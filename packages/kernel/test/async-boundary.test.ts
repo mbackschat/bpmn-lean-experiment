@@ -155,7 +155,7 @@ test("a branch's failure beside a completion that leaves its asyncAfter jobs rol
  * the job (K2), and with the incident's process cancellation selected as `cancellable` says.
  */
 const failingJobs = (json: Json, cancellable = true): Json =>
-  ({ ...json, options: { ...(json["options"] as Json), continuationFailure: "incident", incidentProcessCancellation: cancellable } });
+  ({ ...json, options: { ...(json["options"] as Json), branchSchedule: "declarationDepthFirst", continuationFailure: "incident", incidentProcessCancellation: cancellable } });
 
 const instance = "SimpleBooleanInstance_1";
 const job = { processInstanceId: instance, elementId: "Task", activation: 1, role: "job" };
@@ -276,7 +276,7 @@ test("an effect result whose continuation fails with a model cause fails the eff
   const absent = mapping("nowhere", simpleBoolean());
   const reading = (continuationFailure: string): Json => ({
     ...service,
-    options: { ...(service["options"] as Json), technicalFailure: "incident", errorPathOutputs: "mapped", continuationFailure, incidentProcessCancellation: true },
+    options: { ...(service["options"] as Json), branchSchedule: "declarationDepthFirst", technicalFailure: "incident", errorPathOutputs: "mapped", continuationFailure, incidentProcessCancellation: true },
     elements: service.elements.map((element) => {
       const activity = element["activity"] as Json | undefined;
       if (activity === undefined) return element;

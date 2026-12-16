@@ -107,7 +107,7 @@ test("a later subject whose field or boundary reads a name an earlier one writes
     variableName: null, variableEvents: [] } } });
   const readers: Record<string, readonly [(name: string) => Json, Json]> = {
     "an assignee": [(name) => activity("B", userWork({ assignee: computed(variable(name)) }), { compensationHandlers: ["HB"] }), { evaluator: "juel" }],
-    "a Conditional boundary": [(name) => activity("B", userWork(), { compensationHandlers: ["HB"], boundaries: [boundary("BB", present(name))] }), {}],
+    "a Conditional boundary": [(name) => activity("B", userWork(), { compensationHandlers: ["HB"], boundaries: [boundary("BB", present(name))] }), { branchSchedule: "orderInvariant" }],
   };
   for (const [label, [reader, options]] of Object.entries(readers)) {
     const compensated = (name: string): string[] => waiting(driveFrom(withOptions(forked(

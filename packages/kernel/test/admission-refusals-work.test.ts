@@ -61,11 +61,11 @@ const inPlaceRows: Row[] = [
 
 /**
  * `T` becomes an embedded Sub-Process holding `TS -> C` and `elements`, the first being `C`, which has no outgoing flow,
- * under `LevelEnd.implicit`, the CIB profiles' reading of a level without an End.
+ * beside `TS -> TE`, since the standards reading needs an End in a level that holds a start (`start.withoutEnd`).
  */
-const childOf = (...elements: Json[]) => (program: Json): Json => withOptions(
-  withFlows(append(task(scope("T", "embedded"))(program), start("TS", null, [], "T"), ...elements), flow("ts", "TS", "C")),
-  { levelEnd: "implicit" });
+const childOf = (...elements: Json[]) => (program: Json): Json =>
+  withFlows(append(task(scope("T", "embedded"))(program), start("TS", null, [], "T"), ...elements, end("TE", "none", "T")),
+    flow("ts", "TS", "C"), flow("te", "TS", "TE"));
 
 /** An external task's work on the literal topic `topic`. */
 const externalWork = (): Json => {
@@ -975,10 +975,8 @@ test("a DMN Business Rule Task with no outgoing flow marked asyncAfter is refuse
       { undeclaredWrite: "atInstanceRoot", businessRuleTask: "decisionTable" }),
     decisionResources: [resource([grades("d", "unique")])],
   });
-  for (const schedule of [(mutate: (program: Json) => Json) => mutate, depthFirst]) {
-    assert.equal(refusalOf(schedule(rules(true))(base())), "job.asynchronous.noOutflowScope");
-    assert.equal(refusalOf(schedule(rules(false))(base())), null);
-  }
+  assert.equal(refusalOf(rules(true)(base())), "job.asynchronous.noOutflowScope");
+  assert.equal(refusalOf(rules(false)(base())), null);
 });
 
 test("an asyncAfter with no outgoing flow on an element CIB keeps no scope of is admitted under both schedules: its finish job stands", () => {

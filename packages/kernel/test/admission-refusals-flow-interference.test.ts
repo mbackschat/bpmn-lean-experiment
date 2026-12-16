@@ -72,10 +72,10 @@ const rows: Row[] = [
     // The standards profile refuses every interrupting Event Sub-Process (`profile.abnormalScopeEnd.withoutOutflow`).
     mutate: (program) => withOptions(withFlows(append(forkIn(branch("a", end("A", raiseError, "R")), waiting("U"))(program),
       scope("H", eventSubProcess(errorTrigger({ code: "E" }), true), {}, {}, "R"),
-      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), flow("hs", "HS", "HE")), { abnormalScopeEnd: "completesNormally" }),
+      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), flow("hs", "HS", "HE")), { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" }),
     control: (program) => withOptions(withFlows(append(forkIn(branch("a", end("A", "none", "R")), waiting("U"))(program),
       scope("H", eventSubProcess(errorTrigger({ code: "E" }), true), {}, {}, "R"),
-      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), flow("hs", "HS", "HE")), { abnormalScopeEnd: "completesNormally" }),
+      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), flow("hs", "HS", "HE")), { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" }),
   },
   {
     code: "flow.concurrentInterference",
@@ -187,7 +187,7 @@ test("flow interference across a Call: a Terminate End in one called instance re
   // never the instance `B` starts, though both begin `QS` and `QT`. The standards profile refuses a called process's
   // Terminate End (`profile.abnormalScopeEnd.withoutOutflow`).
   const twoCalls = callBeside([end("QT", terminateThrow)], [activity("B", callWork({ calledElement: text("Q") })), activity("U", userWork())]);
-  assert.equal(refusalOf(withOptions(twoCalls(base()), { abnormalScopeEnd: "completesNormally" })), null);
+  assert.equal(refusalOf(withOptions(twoCalls(base()), { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" })), null);
 });
 
 /**
@@ -222,7 +222,7 @@ const errorCalls = (calls: ReadonlyArray<readonly [string, string | null]>, besi
     }
     const shaped = model(elements, flows)(program);
     return {
-      ...(handled ? withOptions(shaped, { abnormalScopeEnd: "completesNormally" }) : shaped),
+      ...(handled ? withOptions(shaped, { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" }) : shaped),
       processes: [{ definition: definitionRef("Q"), children: ["QS", "QErr", ...(handled ? ["QH"] : [])], variables: [], executable: true,
         declarations: [], priorities: { job: null, task: null } }],
     };

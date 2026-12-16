@@ -7,10 +7,10 @@
  * the profile selects CIB's reading (CIB-EXT-0053..0056), and a flow that is not immediate is refused everywhere.
  */
 import {
-  activity, append, base, boundary, callWork, computed, copies, definitionRef, elementId, juel, mapping, variable, withOptions, catchEvent, conditionOn, duration, end, endAfter, eventBased, eventSubProcess, flow, gateway, link, loop, message, receiveWork, refusalOf, refusalTests, replace,
-  ruleWork, scope, signal, signalThrow, simpleBoolean, start, task, text, throwing, userWork, withFlows, writer,
+  activity, append, base, boundary, elementId, mapping, variable, withOptions, catchEvent, conditionOn, duration, end,
+  endAfter, eventBased, eventSubProcess, flow, gateway, link, loop, message, receiveWork, refusalOf, refusalTests,
+  replace, scope, signal, simpleBoolean, start, task, text, throwing, userWork, withFlows, writer,
 } from "./admission-refusal-support.ts";
-import { grades, resource } from "./decision-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -114,54 +114,49 @@ const routeless = (kind: "exclusive" | "inclusive", outflow: boolean) => (progra
   return outflow ? gatewayAt : { ...gatewayAt, flows: (gatewayAt.flows as Json[]).filter((entry) => entry.id !== "f2") };
 };
 
+/** The Sub-Process `id`, completing at once, whose output writes `name` from the variable `source`, in its Scope `parent`. */
+const copying = (id: string, name: string, source: string, parent: string | null = null): [Json[], Json[]] => [[
+  scope(id, "embedded", {}, { outputs: [mapping(name, variable(source))] }, parent),
+  start(`${id}S`, null, [], id), end(`${id}E`, "none", id),
+], [flow(`${id}s`, `${id}S`, `${id}E`)]];
+
 /**
- * `Start -> T (Parallel fork) -> A, B -> J (Parallel join) -> End`, where the plain Tasks `A` and `B` write `first` and
- * `second` from the variable `read` (CIB-EXT-0031's output context, so their outputs are admitted under the standards
- * schedule), and `B`'s flow to the join is conditioned on `condition` when one is named, beside a flow from `B` to the
- * End `BE`, as a conditioned flow from an Activity has a sibling (`flow.soleConditionalOutflow`).
+ * `Start -> T (Parallel fork) -> A, B -> J (Parallel join) -> End`, where the Sub-Processes `A` and `B` (`copying`) write
+ * `first` from `source` and `second` from `read`, and `B`'s flow to the join is conditioned on `condition` when one is
+ * named, beside a flow from `B` to the End `BX`, as a conditioned flow from an Activity has a sibling
+ * (`flow.soleConditionalOutflow`).
  */
 const racing = (first: string, second: string, read = "source", condition: string | null = null) => (program: Json): Json => {
-  const written = (name: string, source: string): Json => ({ outputs: [mapping(name, variable(source))] });
-  const forked = append(replace(program, "T", gateway("T", "parallel")),
-    activity("A", "none", written(first, "source")), activity("B", "none", written(second, read)), gateway("J", "parallel"));
-  const tested = condition === null ? null : { simpleBoolean: { body: { isPresent: { name: condition } } } };
-  return withOptions({
-    ...(tested === null ? forked : append(forked, end("BE"))),
-    flows: [flow("f1", "S", "T"), flow("a", "T", "A"), flow("b", "T", "B"), flow("ja", "A", "J"), flow("jb", "B", "J", tested),
-      flow("f2", "J", "E"), ...(tested === null ? [] : [flow("be", "B", "BE")])],
-  }, { outputContext: "activityScope" });
+  return forking(copying("A", first, "source"), copying("B", second, read), condition)(program);
 };
 
-/** `racing`'s branch `A` becomes a Sub-Process without a start Event whose plain Task `AW`, begun implicitly, writes `inner`. */
-const racingInside = (inner: string) => (program: Json): Json =>
-  append(replace(racing("unused", "x")(program), "A", scope("A", "embedded")), activity("AW", "none", { outputs: [mapping(inner, variable("source"))] }, "A"));
+/** `racing`'s program with the branches `A` and `B`, each its elements and inner flows. */
+const forking = (
+  [first, firstInner]: [Json[], Json[]], [second, secondInner]: [Json[], Json[]], condition: string | null = null,
+) => (program: Json): Json => {
+  const forked = append(replace(program, "T", gateway("T", "parallel")), ...first, ...second, gateway("J", "parallel"));
+  const tested = condition === null ? null : { simpleBoolean: { body: { isPresent: { name: condition } } } };
+  return {
+    ...(tested === null ? forked : append(forked, end("BX"))),
+    flows: [flow("f1", "S", "T"), flow("a", "T", "A"), flow("b", "T", "B"), flow("ja", "A", "J"), flow("jb", "B", "J", tested),
+      flow("f2", "J", "E"), ...firstInner, ...secondInner, ...(tested === null ? [] : [flow("bx", "B", "BX")])],
+  };
+};
 
-/** `racing`'s branches `A` and `B` become the Activities `first` and `second`. */
-const racingWith = (first: Json, second: Json) => (program: Json): Json =>
-  replace(replace(racing("unused", "unused")(program), "A", first), "B", second);
-
-/** The process `Called`, whose User Task `PU` waits, beside the program's own. */
-const calling = (program: Json): Json => ({
-  ...withFlows(append(program, start("PS"), activity("PU", userWork()), end("PE")), flow("ps", "PS", "PU"), flow("pe", "PU", "PE")),
-  processes: [{ definition: definitionRef("Called"), children: ["PS", "PU", "PE"], variables: [], executable: true, declarations: [],
-    priorities: { job: null, task: null } }],
-});
-
-/** `racingWith` two Business Rule Tasks evaluating the decision `d`, writing their results to `first` and `second`. */
-const racingRules = (first: string, second: string) => (program: Json): Json => ({
-  ...withOptions(racingWith(activity("A", ruleWork({ resultVariable: first })), activity("B", ruleWork({ resultVariable: second })))(program),
-    { undeclaredWrite: "atInstanceRoot", businessRuleTask: "decisionTable" }),
-  decisionResources: [resource([grades("d", "unique")])],
-});
+/** `racing` whose branch `A` is a Sub-Process without a start Event, beginning `AW` (`copying`) implicitly, which writes `inner`. */
+const racingInside = (inner: string): ((program: Json) => Json) => {
+  const [written, flows] = copying("AW", inner, "source", "A");
+  return forking([[scope("A", "embedded"), ...written], flows], copying("B", "x", "source"));
+};
 
 /**
- * `racingWith` two Multi-Instance User Tasks over the collections `itemsA` and `itemsB`, collecting into `first` and
+ * `racing` of two Multi-Instance User Tasks over the collections `itemsA` and `itemsB`, collecting into `first` and
  * `second` when named: an empty collection completes the Task in the closure that begins it, writing its output
  * collection.
  */
-const racingLoops = (first: string | null, second: string | null) => racingWith(
-  activity("A", userWork(), { multiInstance: loop({ count: { collection: { items: variable("itemsA") } }, outputDataItem: "resultA", outputCollection: first }) }),
-  activity("B", userWork(), { multiInstance: loop({ count: { collection: { items: variable("itemsB") } }, outputDataItem: "resultB", outputCollection: second }) }));
+const racingLoops = (first: string | null, second: string | null) => forking(
+  [[activity("A", userWork(), { multiInstance: loop({ count: { collection: { items: variable("itemsA") } }, outputDataItem: "resultA", outputCollection: first }) })], []],
+  [[activity("B", userWork(), { multiInstance: loop({ count: { collection: { items: variable("itemsB") } }, outputDataItem: "resultB", outputCollection: second }) })], []]);
 
 /**
  * `Start -> T (Inclusive split) -> A, B -> J (Inclusive join) -> End`: `a` and `b` leave the split, `ja` and `jb` enter
@@ -174,6 +169,14 @@ function region(branchWork: Json | string = userWork(), extra: (program: Json) =
     flows: [flow("f1", "S", "T"), flow("a", "T", "A"), flow("b", "T", "B"), flow("ja", "A", "J"), flow("jb", "B", "J"), flow("f2", "J", "E")],
   });
 }
+
+/** The region whose branches are the writers (`copying`) of `first` and `second`. */
+const writingRegion = (first: string, second: string) => (program: Json): Json => {
+  const [a, aInner] = copying("A", first, "source"); const [b, bInner] = copying("B", second, "source");
+  const shaped = region()(program);
+  const kept = (shaped.elements as Json[]).filter((element) => !["A", "B"].includes(elementId(element)));
+  return { ...shaped, elements: [...kept, ...a, ...b], flows: [...(shaped.flows as Json[]), ...aInner, ...bInner] };
+};
 
 /** The region's join also receives a flow from a third Task `C` that `S` reaches beside the split. */
 const crossEntry = (program: Json): Json =>
@@ -339,16 +342,15 @@ export const rows: readonly Row[] = [
   },
   {
     code: "flow.concurrentWrite",
-    description: "a branch whose Sub-Process begins a Task writing a sibling branch's name implicitly",
-    mutate: racingInside("x"),
-    control: racingInside("y"),
+    description: "two branches of an Inclusive split writing one name with no wait between",
+    mutate: writingRegion("x", "x"),
+    control: writingRegion("x", "y"),
   },
   {
-    // Issue #99: a Business Rule Task writes its result variable in the closure.
     code: "flow.concurrentWrite",
-    description: "two branches of a Parallel fork whose Business Rule Tasks write one result variable",
-    mutate: racingRules("label", "label"),
-    control: racingRules("labelA", "labelB"),
+    description: "a branch whose Sub-Process begins another, writing a sibling branch's name implicitly",
+    mutate: racingInside("x"),
+    control: racingInside("y"),
   },
   {
     // Issue #99: a Multi-Instance Task over an empty collection completes at once and writes its output collection.
@@ -466,7 +468,7 @@ test("flow: a branch whose write releases a held Activity that reads a name a si
       activity("V", userWork()), gateway("F", "parallel"), ...first, ...second, end("EH"), end("EA"), end("EB")],
     flows: [flow("s", "S", "P"), flow("p1", "P", "H"), flow("p2", "P", "V"), flow("v", "V", "F"), flow("a", "F", "A"), flow("b", "F", "B"),
       flow("h", "H", "EH"), flow("ea", "A", "EA"), flow("eb", "B", "EB"), ...firstInner, ...secondInner],
-  }, options);
+  }, { branchSchedule: "orderInvariant", ...options });
   assert.equal(refusalOf(beside(["x", "y"])), "flow.concurrentWrite");
   assert.equal(refusalOf(beside(["x", "z"])), null, "the released Activity reads no name the sibling writes");
   assert.equal(refusalOf(beside(["x"])), null, "one input");
@@ -501,57 +503,6 @@ test("flow: a held Activity that no token may rest on beside a split leaves its 
   assert.equal(aside(true), null, "on the path of one that does, whose token leaves the split's way");
   assert.equal(side({}, [scope("P", eventSubProcess(signal(), false)), start("PS", signal(), [], "P"), held("H", "P"), end("PE", "none", "P")], [flow("ps", "PS", "H"), flow("h", "H", "PE")]),
     "flow.concurrentWrite", "in an Event Sub-Process");
-});
-
-// A write evaluates the whole condition of each Conditional it may make true, so a sibling's write of another name the
-// condition reads, or under `eachWrite` of any name, decides whether or how often it fires.
-test("flow: a branch whose write evaluates a Conditional that reads a name a sibling writes is refused", () => {
-  const [first, firstInner] = writer("A", "x", "one");
-  const [second, secondInner] = writer("B", "y", "two");
-  const beside = (trigger: Json, options: Json = {}): Json => withOptions({
-    ...base(), variables: ["x", "y"],
-    elements: [start("S"), gateway("P", "parallel"), activity("U", userWork(), { boundaries: [boundary("UB", trigger, { interrupting: false })] }),
-      activity("V", userWork()), gateway("F", "parallel"), ...first, ...second, activity("W", userWork()), end("EU"), end("EW"), end("EA"), end("EB")],
-    flows: [flow("s", "S", "P"), flow("p1", "P", "U"), flow("p2", "P", "V"), flow("v", "V", "F"), flow("a", "F", "A"), flow("b", "F", "B"),
-      flow("u", "U", "EU"), flow("ub", "UB", "W"), flow("w", "W", "EW"), flow("ea", "A", "EA"), flow("eb", "B", "EB"), ...firstInner, ...secondInner],
-  }, options);
-  const present = (variableName: string | null): Json => ({ condition: { payload: {
-    condition: { simpleBoolean: { body: { isPresent: { name: "x" } } } }, variableName, variableEvents: [] } } });
-  assert.equal(refusalOf(beside(present(null))), null, "under edge only a write of x evaluates it");
-  assert.equal(refusalOf(beside(present(null), { conditionalRetrigger: "eachWrite" })), "flow.concurrentWrite");
-  assert.equal(refusalOf(beside(present("x"), { conditionalRetrigger: "eachWrite" })), null, "its filter passes no write of y");
-  const both = juel({ identifier: { name: "x" } }, { identifier: { name: "y" } }, { binary: { payload: { op: "and", left: 0, right: 1 } } });
-  assert.equal(refusalOf(beside({ condition: { payload: { condition: both, variableName: null, variableEvents: [] } } }, { evaluator: "juel" })),
-    "flow.concurrentWrite", "a condition that reads both names");
-});
-
-// Every expression a branch evaluates beside its mappings: each commits another state when the sibling's write of `x`
-// runs first, so each is held against that write, while the same element reading `y`, or nothing, is admitted.
-test("flow: a branch whose fields, Timer, Signal data or business key read a name a sibling writes is refused", () => {
-  const timed = (trigger: Json, value: Json): Json => JSON.parse(JSON.stringify(trigger).replace(JSON.stringify(text("PT5M")), JSON.stringify(value))) as Json;
-  const thrown = (over: Json): Json => throwing("B", { signal: { payload: { ...((signalThrow as { signal: { payload: Json } }).signal.payload), ...over } } });
-  const held: Record<string, readonly [(read: string) => Json, Json, ((program: Json) => Json)?]> = {
-    ...Object.fromEntries(["name", "assignee", "dueDate", "followUpDate", "priority"].map((field) =>
-      [`a User Task's ${field}`, [(read: string) => activity("B", userWork({ [field]: computed(variable(read)) })), { evaluator: "juel" }] as const])),
-    "a User Task's candidate users": [(read) => activity("B", userWork({ candidateUsers: [computed(variable(read))] })), { evaluator: "juel" }],
-    "a User Task's candidate groups": [(read) => activity("B", userWork({ candidateGroups: [computed(variable(read))] })), { evaluator: "juel" }],
-    "a published description": [(read) => activity("B", userWork({ description: computed(variable(read)) })), { evaluator: "juel", taskDescription: "published" }],
-    "a Timer catch": [(read) => catchEvent("B", timed(duration("PT5M"), computed(variable(read)))), { evaluator: "juel" }],
-    "a Timer boundary": [(read) => activity("B", userWork(), { boundaries: [boundary("BT", timed(duration("PT5M"), computed(variable(read))))] }),
-      { evaluator: "juel" }, (program) => withFlows(append(program, end("BTE")), flow("bt", "BT", "BTE"))],
-    "a Signal throw's payload": [(read) => thrown({ payload: copies([mapping("p", variable(read))]) }), { signalPayload: "variables" }],
-    "a Signal throw's business key": [(read) => thrown({ businessKey: variable(read) }), { evaluator: "juel", signalPayload: "variables" }],
-    "a Call's business key": [(read) => activity("B", callWork({ businessKeys: [variable(read)] })), { calledBusinessKey: "evaluated" }, calling],
-  };
-  const [written, inner] = writer("A", "x", "PT1M");
-  for (const [label, [branch, options, also = (program: Json) => program]] of Object.entries(held)) {
-    const beside = (read: string): Json => also(withOptions({
-      ...base(), variables: ["x", "y"], elements: [start("S"), gateway("F", "parallel"), ...written, branch(read), gateway("J", "parallel"), end("E")],
-      flows: [flow("s", "S", "F"), flow("a", "F", "A"), flow("b", "F", "B"), flow("ja", "A", "J"), flow("jb", "B", "J"), flow("e", "J", "E"), ...inner],
-    }, options));
-    assert.equal(refusalOf(beside("x")), "flow.concurrentWrite", label);
-    assert.equal(refusalOf(beside("y")), null, `${label} that reads another name`);
-  }
 });
 
 test("flow: Inclusive joins and splits of any shape are admitted", () => {

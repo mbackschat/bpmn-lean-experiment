@@ -19,8 +19,11 @@ export const limits = { maxBytes: 1_048_576, parserDeadlineMs: 1_000 } as const;
 /** The standards reading: no CIB relation selected. */
 export const standardProfile: EngineProfile = { id: "test-standard", relations: [] };
 
-/** A technical failure raises an incident, after CIB's three runs (CIB-CFG-0022), that Retry or Cancel resolves (CIB-EXT-0013, CIB-OP-0009). */
-export const incidentProfile: EngineProfile = { id: "test-incident", relations: ["CIB-CFG-0022", "CIB-EXT-0013", "CIB-OP-0009"] };
+/**
+ * A technical failure raises an incident, after CIB's three runs (CIB-CFG-0022), that Retry or Cancel resolves
+ * (CIB-EXT-0013, CIB-OP-0009), under CIB's fixed schedule (CIB-OP-0016), which admission needs beside an incident.
+ */
+export const incidentProfile: EngineProfile = { id: "test-incident", relations: ["CIB-CFG-0022", "CIB-EXT-0013", "CIB-OP-0009", "CIB-OP-0016"] };
 
 /** The CIB Seven 2.2.0 cumulative profile as the catalog holds it: its identity and its selected relations. */
 export async function cibProfile(): Promise<EngineProfile> {

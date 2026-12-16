@@ -304,7 +304,16 @@ export function endAfter(program: Json, id: string): Json {
 export const choice = (candidates: string[]) => (program: Json): Json =>
   withFlows(replace(program, "T", gateway("T", { exclusive: { candidates, default: "fd" } })), flow("fd", "T", "E"));
 
-export const withOptions = (program: Json, over: Json): Json => ({ ...program, options: { ...(program.options as Json), ...over } });
+/**
+ * `program` with `over` merged into its options. Where `over` selects a value other than the standards reading's, the
+ * program runs under the fixed schedule unless `over` names one, since admission refuses such a value beside
+ * `orderInvariant` (`profile.branchSchedule.orderInvariant`), `abnormalScopeEnd`'s excepted.
+ */
+export const withOptions = (program: Json, over: Json): Json => {
+  const standards = base().options as Json;
+  const selects = Object.entries(over).some(([field, value]) => field !== "abnormalScopeEnd" && JSON.stringify(value) !== JSON.stringify(standards[field]));
+  return { ...program, options: { ...(program.options as Json), ...(selects ? { branchSchedule: "declarationDepthFirst" } : {}), ...over } };
+};
 
 /**
  * The base program with its Task replaced by `element`. No Sequence Flow enters or leaves an Event Sub-Process

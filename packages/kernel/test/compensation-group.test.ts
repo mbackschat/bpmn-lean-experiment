@@ -16,7 +16,8 @@ import { chain, compensateAll, complete, drive, handlerTask, parts, throwing, us
  * handler sits beside its subject. No throw shares `A`'s parent, so the standards profile does not refuse `A` without a
  * handler either; beside one it refuses `A`'s records (`compensation.implicit`). A Compensation Event Sub-Process
  * interrupts nothing whatever its start declares (BPMN 2.0.2 Table 10.87), so `H`'s run withdraws nothing and admission
- * holds no handler against it.
+ * holds no handler against it. `everySubProcess` is admitted only under `declarationDepthFirst`; the program without
+ * it runs under `orderInvariant`.
  */
 function program(implicitCompensation: string): Json {
   return chain([scope("O", "embedded", {}, { compensationHandlers: ["H"] })], compensateAll, parts({
@@ -31,7 +32,7 @@ function program(implicitCompensation: string): Json {
       flow("o0", "OS", "A"), flow("o1", "A", "B"), flow("o2", "B", "OE"), flow("a0", "AS", "T1"), flow("a1", "T1", "T2"),
       flow("a2", "T2", "AE"), flow("h0", "HS", "HC"), flow("h1", "HC", "HE"),
     ],
-  }), { implicitCompensation, abnormalScopeEnd: "completesNormally" });
+  }), { branchSchedule: implicitCompensation === "refused" ? "orderInvariant" : "declarationDepthFirst", implicitCompensation, abnormalScopeEnd: "completesNormally" });
 }
 
 const done = [complete("T1"), complete("T2"), complete("B")];

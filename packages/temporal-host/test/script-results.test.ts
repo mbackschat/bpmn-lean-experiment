@@ -2,7 +2,8 @@
  * The differential's recorded Script results (`withScriptResults`): each Script effect a committed input opens is
  * evaluated once over its committed arguments and answered by an `effectResult` input right after that input, so a
  * result that opens the next Script is answered in turn, and a run that opens no Script keeps its inputs. The
- * profile writes an undeclared result variable at the instance root (CIB-EXT-0007), as the cibseven profiles do.
+ * profile writes an undeclared result variable at the instance root (CIB-EXT-0007) and runs the fixed schedule
+ * (CIB-OP-0016), as the cibseven profiles do.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -14,7 +15,7 @@ const { withScriptResults } = await import(new URL("../dist/script-results.js", 
 
 const options = { timeoutMs: 200 };
 
-async function program(body: string, relationships: readonly string[] = ["CIB-EXT-0007"]): Promise<never> {
+async function program(body: string, relationships: readonly string[] = ["CIB-EXT-0007", "CIB-OP-0016"]): Promise<never> {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t">
   <bpmn:process id="P" isExecutable="true">${body}</bpmn:process>
@@ -47,7 +48,7 @@ test("each Script a committed input reaches is answered right after it, in turn"
 test("a Script's failed run is answered again for each run its job has left, until its incident opens", async () => {
   // CIB-EXT-0013 opens an incident on a technical failure, after the three runs CIB-CFG-0022 gives the effect's job.
   const json = await program(`<bpmn:startEvent id="S"/>${script("A", "missing()", "doubled")}<bpmn:endEvent id="E"/>
-    ${flow("f1", "S", "A")}${flow("f2", "A", "E")}`, ["CIB-CFG-0022", "CIB-EXT-0007", "CIB-EXT-0013"]);
+    ${flow("f1", "S", "A")}${flow("f2", "A", "E")}`, ["CIB-CFG-0022", "CIB-EXT-0007", "CIB-EXT-0013", "CIB-OP-0016"]);
   const stimuli = (withScriptResults(json, { stimuli: [start] } as never, options) as { stimuli: { commandId: string }[] }).stimuli;
   assert.deepEqual(stimuli.map((stimulus) => stimulus.commandId),
     ["start", "script-result:A:1:0:null", "script-result:A:1:0:2", "script-result:A:1:0:1"]);

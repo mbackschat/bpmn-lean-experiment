@@ -165,7 +165,7 @@ for (const [schedule, code] of refused) {
  */
 const cibAdmits = (schedule: Json): string | null => {
   const json = programJson(schedule, null);
-  const result = decodeProgram({ ...json, options: { ...(json.options as Json), malformedTimer: "rollsBackArming" } });
+  const result = decodeProgram({ ...json, options: { ...(json.options as Json), branchSchedule: "declarationDepthFirst", malformedTimer: "rollsBackArming" } });
   assert.ok(result.ok, result.ok ? "" : result.refusal);
   return admit(result.value);
 };

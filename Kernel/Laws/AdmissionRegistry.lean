@@ -56,14 +56,14 @@ theorem findings_nil_of_admit {program : Program} (admitted : AdmissionRegistry.
   exact admitted
 
 /-- **The order premise (DC28).** An admitted program whose options select `BranchSchedule.orderInvariant` selects the
-order-free value of every option whose meaning depends on run order. -/
-theorem orderFree_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
-    (invariant : program.options.branchSchedule = .orderInvariant) : OrderFree program.options := by
+standards reading of every option but `abnormalScopeEnd`. -/
+theorem standards_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (invariant : program.options.branchSchedule = .orderInvariant) : program.options = standards program.options := by
   let reach : Admission.Profile.Reach :=
     { abnormalScope := abnormalScope program, loops := loops program, errorExit := errorExit program
       loopedHandler := loopedHandler program
       defaultRetryCycleOutside := !program.options.defaultRetryCycle.all Admission.Subscriptions.retryCycleAdmitted }
-  refine orderFree_of_options (reach := reach) ?_ invariant
+  refine standards_of_options (reach := reach) ?_ invariant
   have passed := findings_nil_of_admit admitted .options (by simp [Check.sequence])
   cases found : Admission.Profile.options reach program.options with
   | none => trivial

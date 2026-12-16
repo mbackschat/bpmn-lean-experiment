@@ -69,9 +69,8 @@ function multiInstance(loops: boolean, selected: ProfileOptions): string | null 
 }
 
 /**
- * One value a profile option can select other than its standards reading, classified by whether its meaning depends on
- * the closure's run order: `needs` is the schedule its meaning needs and the stable code admission refuses it with under
- * any other schedule, `null` where it means the same under every run order. Each enumerated `ProfileOptions` field's
+ * One value a profile option can select other than its standards reading, with the schedule it needs: `needs` is that
+ * schedule and the stable code admission refuses the value with under any other, `null` for a value every schedule admits. Each enumerated `ProfileOptions` field's
  * every non-default value is listed exactly once (the order-class guard in `scripts/kernel-guards-refusal.ts` reads this
  * table against the option record), so a new option value is classified when it is added.
  */
@@ -81,52 +80,58 @@ export interface OrderClass {
 }
 
 /**
- * The profile option values by run-order dependence (DC28, probes P03, P09, P11 and P12 of K0.10b, KD3), transcribed
+ * What a value needs whose meaning no argument shows to be the same in every run order: the fixed schedule, under one
+ * code whatever the value (`Kernel.Admission.Profile.unclaimed`, which gives the reason).
+ */
+const unclaimed: OrderClass["needs"] = { schedule: BranchSchedule.DeclarationDepthFirst, code: "profile.branchSchedule.orderInvariant" };
+
+/**
+ * The profile option values by the schedule they need (DC28, probes P03, P09, P11 and P12 of K0.10b, KD3), transcribed
  * from `Kernel.Admission.Profile.orderClasses`, whose comment gives each order-dependent value's reason.
  */
 const orderClasses: readonly OrderClass[] = [
-  { selects: (selected) => selected.evaluator === Evaluator.Juel, needs: null },
-  { selects: (selected) => selected.submission === SubmissionRule.InstallsVariables, needs: null },
-  { selects: (selected) => selected.undeclaredWrite === UndeclaredWrite.AtInstanceRoot, needs: null },
-  { selects: (selected) => selected.errorPathOutputs === ErrorPathOutputs.Mapped, needs: null },
+  { selects: (selected) => selected.evaluator === Evaluator.Juel, needs: unclaimed },
+  { selects: (selected) => selected.submission === SubmissionRule.InstallsVariables, needs: unclaimed },
+  { selects: (selected) => selected.undeclaredWrite === UndeclaredWrite.AtInstanceRoot, needs: unclaimed },
+  { selects: (selected) => selected.errorPathOutputs === ErrorPathOutputs.Mapped, needs: unclaimed },
   { selects: (selected) => selected.raisedCallOutputs === RaisedCallOutputs.AtCalledRoot,
     needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: "profile.raisedCallOutputs.atCalledRoot.orderInvariant" } },
-  { selects: (selected) => selected.technicalFailure === TechnicalFailure.Incident, needs: null },
-  { selects: (selected) => selected.continuationFailure === ContinuationFailure.Incident, needs: null },
-  { selects: (selected) => selected.conditionOrder === ConditionOrder.BeforeOutputs, needs: null },
-  { selects: (selected) => selected.messageCorrelation === MessageCorrelation.ApiCriteria, needs: null },
-  { selects: (selected) => selected.deliveryVariables === DeliveryVariables.Installs, needs: null },
-  { selects: (selected) => selected.multiInstanceFinalBody === MultiInstanceFinalBody.ModeSpecific, needs: null },
-  { selects: (selected) => selected.multiInstanceOutputs === MultiInstanceOutputs.None, needs: null },
-  { selects: (selected) => selected.compensationOrder === CompensationOrder.AllAtOnce, needs: null },
+  { selects: (selected) => selected.technicalFailure === TechnicalFailure.Incident, needs: unclaimed },
+  { selects: (selected) => selected.continuationFailure === ContinuationFailure.Incident, needs: unclaimed },
+  { selects: (selected) => selected.conditionOrder === ConditionOrder.BeforeOutputs, needs: unclaimed },
+  { selects: (selected) => selected.messageCorrelation === MessageCorrelation.ApiCriteria, needs: unclaimed },
+  { selects: (selected) => selected.deliveryVariables === DeliveryVariables.Installs, needs: unclaimed },
+  { selects: (selected) => selected.multiInstanceFinalBody === MultiInstanceFinalBody.ModeSpecific, needs: unclaimed },
+  { selects: (selected) => selected.multiInstanceOutputs === MultiInstanceOutputs.None, needs: unclaimed },
+  { selects: (selected) => selected.compensationOrder === CompensationOrder.AllAtOnce, needs: unclaimed },
   { selects: (selected) => selected.compensationHandlerFailure.tag === CompensationHandlerFailureTag.Selected,
-    needs: null },
+    needs: unclaimed },
   { selects: (selected) => selected.compensationHandlerFailure.tag === CompensationHandlerFailureTag.PropagatesFromHandler,
-    needs: null },
-  { selects: (selected) => selected.implicitCompensation === ImplicitCompensation.EverySubProcess, needs: null },
-  { selects: (selected) => selected.errorExitCompensation === ErrorExitCompensation.CompensatesContained, needs: null },
-  { selects: (selected) => selected.multiInstanceCompensation === MultiInstanceCompensation.PerInstance, needs: null },
-  { selects: (selected) => selected.transactionMethods === TransactionMethods.CompatibilityAsCompensate, needs: null },
+    needs: unclaimed },
+  { selects: (selected) => selected.implicitCompensation === ImplicitCompensation.EverySubProcess, needs: unclaimed },
+  { selects: (selected) => selected.errorExitCompensation === ErrorExitCompensation.CompensatesContained, needs: unclaimed },
+  { selects: (selected) => selected.multiInstanceCompensation === MultiInstanceCompensation.PerInstance, needs: unclaimed },
+  { selects: (selected) => selected.transactionMethods === TransactionMethods.CompatibilityAsCompensate, needs: unclaimed },
   { selects: (selected) => selected.compensationReferenceScope === CompensationReferenceScope.EventSubProcessParent,
-    needs: null },
+    needs: unclaimed },
   { selects: (selected) => selected.abnormalScopeEnd === AbnormalScopeEnd.CompletesNormally, needs: null },
   { selects: (selected) => selected.unhandledError === UnhandledError.EndsThrowingPath,
     needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: "profile.unhandledError.endsThrowingPath.orderInvariant" } },
   { selects: (selected) => selected.rootOutputsRerun === RootOutputsRerun.RollsBack,
     needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: "profile.rootOutputsRerun.rollsBack.orderInvariant" } },
-  { selects: (selected) => selected.errorCatchVariables === ErrorCatchVariables.EventScope, needs: null },
-  { selects: (selected) => selected.callBindingTime === CallBindingTime.Invocation, needs: null },
-  { selects: (selected) => selected.multiInstanceBinding === MultiInstanceBinding.LoopReferences, needs: null },
-  { selects: (selected) => selected.effectResultValues === ResultValues.ActivityLocals, needs: null },
-  { selects: (selected) => selected.outputContext === OutputContext.ActivityScope, needs: null },
+  { selects: (selected) => selected.errorCatchVariables === ErrorCatchVariables.EventScope, needs: unclaimed },
+  { selects: (selected) => selected.callBindingTime === CallBindingTime.Invocation, needs: unclaimed },
+  { selects: (selected) => selected.multiInstanceBinding === MultiInstanceBinding.LoopReferences, needs: unclaimed },
+  { selects: (selected) => selected.effectResultValues === ResultValues.ActivityLocals, needs: unclaimed },
+  { selects: (selected) => selected.outputContext === OutputContext.ActivityScope, needs: unclaimed },
   { selects: (selected) => selected.multiInstanceCounters === MultiInstanceCounters.CibLocals,
     needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: "profile.multiInstanceCounters.cibLocals.orderInvariant" } },
-  { selects: (selected) => selected.multiInstanceInputFailure === MultiInstanceInputFailure.Rollback, needs: null },
-  { selects: (selected) => selected.multiInstanceCount === MultiInstanceCount.JavaInt, needs: null },
-  { selects: (selected) => selected.multiInstanceCollection === CollectionRead.SequentialReread, needs: null },
-  { selects: (selected) => selected.businessRuleTask === BusinessRuleTask.DecisionTable, needs: null },
-  { selects: (selected) => selected.scriptTask === ScriptTask.Javascript, needs: null },
-  { selects: (selected) => selected.configuredTask === ConfiguredTask.Refused, needs: null },
+  { selects: (selected) => selected.multiInstanceInputFailure === MultiInstanceInputFailure.Rollback, needs: unclaimed },
+  { selects: (selected) => selected.multiInstanceCount === MultiInstanceCount.JavaInt, needs: unclaimed },
+  { selects: (selected) => selected.multiInstanceCollection === CollectionRead.SequentialReread, needs: unclaimed },
+  { selects: (selected) => selected.businessRuleTask === BusinessRuleTask.DecisionTable, needs: unclaimed },
+  { selects: (selected) => selected.scriptTask === ScriptTask.Javascript, needs: unclaimed },
+  { selects: (selected) => selected.configuredTask === ConfiguredTask.Refused, needs: unclaimed },
   { selects: (selected) => selected.inclusiveJoinReach === InclusiveJoinReach.OutgoingOnly,
     needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: "profile.inclusiveJoinReach.outgoingOnly.orderInvariant" } },
   { selects: (selected) => {
@@ -138,31 +143,31 @@ const orderClasses: readonly OrderClass[] = [
     }
     return assertNever(selected.branchSchedule);
   }, needs: null },
-  { selects: (selected) => selected.conditionalRetrigger === ConditionalRetrigger.EachWrite, needs: null },
-  { selects: (selected) => selected.malformedTimer === MalformedTimer.RollsBackArming, needs: null },
+  { selects: (selected) => selected.conditionalRetrigger === ConditionalRetrigger.EachWrite, needs: unclaimed },
+  { selects: (selected) => selected.malformedTimer === MalformedTimer.RollsBackArming, needs: unclaimed },
   { selects: (selected) => selected.messageNames === MessageNames.Addresses,
     needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: "profile.messageNames.addresses.orderInvariant" } },
-  { selects: (selected) => selected.scopeStart === ScopeStart.Required, needs: null },
+  { selects: (selected) => selected.scopeStart === ScopeStart.Required, needs: unclaimed },
   { selects: (selected) => selected.signalNames === SignalNames.Addresses,
     needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: "profile.signalNames.addresses.orderInvariant" } },
-  { selects: (selected) => selected.signalPayload === SignalPayload.Variables, needs: null },
-  { selects: (selected) => selected.signalDelivery === SignalDelivery.OccurrenceTargeted, needs: null },
-  { selects: (selected) => selected.conditionalStart === ConditionalStart.SubmittedContext, needs: null },
-  { selects: (selected) => selected.calledElementResolution === CalledElementResolution.CibKey, needs: null },
-  { selects: (selected) => selected.messageThrowForms === MessageThrowForms.CibForms, needs: null },
-  { selects: (selected) => selected.deploymentErrors === DeploymentErrors.CibDeployment, needs: null },
-  { selects: (selected) => selected.handlerEscalation === HandlerEscalation.ReentersHandler, needs: null },
-  { selects: (selected) => selected.taskDescription === TaskDescription.Published, needs: null },
-  { selects: (selected) => selected.soleConditionalOutflow === SoleConditionalOutflow.Evaluated, needs: null },
-  { selects: (selected) => selected.startOutflow === StartOutflow.EndsPath, needs: null },
-  { selects: (selected) => selected.levelEnd === LevelEnd.Implicit, needs: null },
-  { selects: (selected) => selected.linkCatchInflow === LinkCatchInflow.PassesOn, needs: null },
-  { selects: (selected) => selected.gatewayFlows === GatewayFlows.PassThrough, needs: null },
-  { selects: (selected) => selected.implementationKeys === ImplementationKeys.Opaque, needs: null },
-  { selects: (selected) => selected.calledBusinessKey === CalledBusinessKey.Evaluated, needs: null },
-  { selects: (selected) => selected.startForm === StartForm.InitialMetadata, needs: null },
-  { selects: (selected) => selected.initiator === Initiator.InstallsActor, needs: null },
-  { selects: (selected) => selected.structuredParameters === StructuredParameters.Built, needs: null },
+  { selects: (selected) => selected.signalPayload === SignalPayload.Variables, needs: unclaimed },
+  { selects: (selected) => selected.signalDelivery === SignalDelivery.OccurrenceTargeted, needs: unclaimed },
+  { selects: (selected) => selected.conditionalStart === ConditionalStart.SubmittedContext, needs: unclaimed },
+  { selects: (selected) => selected.calledElementResolution === CalledElementResolution.CibKey, needs: unclaimed },
+  { selects: (selected) => selected.messageThrowForms === MessageThrowForms.CibForms, needs: unclaimed },
+  { selects: (selected) => selected.deploymentErrors === DeploymentErrors.CibDeployment, needs: unclaimed },
+  { selects: (selected) => selected.handlerEscalation === HandlerEscalation.ReentersHandler, needs: unclaimed },
+  { selects: (selected) => selected.taskDescription === TaskDescription.Published, needs: unclaimed },
+  { selects: (selected) => selected.soleConditionalOutflow === SoleConditionalOutflow.Evaluated, needs: unclaimed },
+  { selects: (selected) => selected.startOutflow === StartOutflow.EndsPath, needs: unclaimed },
+  { selects: (selected) => selected.levelEnd === LevelEnd.Implicit, needs: unclaimed },
+  { selects: (selected) => selected.linkCatchInflow === LinkCatchInflow.PassesOn, needs: unclaimed },
+  { selects: (selected) => selected.gatewayFlows === GatewayFlows.PassThrough, needs: unclaimed },
+  { selects: (selected) => selected.implementationKeys === ImplementationKeys.Opaque, needs: unclaimed },
+  { selects: (selected) => selected.calledBusinessKey === CalledBusinessKey.Evaluated, needs: unclaimed },
+  { selects: (selected) => selected.startForm === StartForm.InitialMetadata, needs: unclaimed },
+  { selects: (selected) => selected.initiator === Initiator.InstallsActor, needs: unclaimed },
+  { selects: (selected) => selected.structuredParameters === StructuredParameters.Built, needs: unclaimed },
 ];
 
 /** Lean's `runsUnder`: whether a current schedule is the schedule needed, a table so that a new schedule decides its pairs here. */

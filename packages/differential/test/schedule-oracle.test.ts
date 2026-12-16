@@ -322,7 +322,7 @@ const loopItemAtRoot: Model = (program) => {
     catchEvent("C", whenPresent("item")), ...written, end("E2")],
   [flow("f", "S", "P"), flow("pm", "P", "M"), flow("pc", "P", "U2"), flow("u2", "U2", "C"), flow("m1", "MS", "U"), flow("m2", "U", "B"),
     flow("m3", "B", "ME"), flow("e1", "M", "E1"), flow("c", "C", "W"), flow("w", "W", "E2"), ...heldInner, ...inner])(program),
-  { undeclaredWrite: "atInstanceRoot", multiInstanceInputFailure: "rollback" });
+  { branchSchedule: "orderInvariant", undeclaredWrite: "atInstanceRoot", multiInstanceInputFailure: "rollback" });
 };
 
 const f7Script: readonly Stimulus[] = [
@@ -333,16 +333,14 @@ const f7Script: readonly Stimulus[] = [
   { kind: "command", occurrence: at("B"), action: { kind: "setVariables", values: [{ name: "item", value: text("x") }] } },
 ];
 
-test("schedule oracle: F7's race fails the gate under the uncorrected A5 design's admission, and the corrected one refuses it", () => {
+test("schedule oracle: F7's race fails the gate under the uncorrected A5 design's admission, and admission refuses its options beside orderInvariant", () => {
   const json = wired(loopItemAtRoot(base()));
   const verdict = checkModel(json, { depth: 0, cap: 5040, total: 50_000 }, [f7Script]);
   assert.equal(verdict.tier, RaceTier.Data);
   // The uncorrected design counted the item as installed under `atInstanceRoot` and admitted F7 (A5 review, 2026-12-09):
   // its verdict is injected, since the kernel keeps no switch back to it.
   assert.equal(classify(json, { code: null, refusals: [] }, verdict).action, Action.Fail);
-  const admission = admissionOf(programOf(json));
-  assert.equal(admission.code, "flow.concurrentWrite");
-  assert.equal(classify(json, admission, verdict).action, Action.Agree);
+  assert.equal(admissionOf(programOf(json)).code, "profile.branchSchedule.orderInvariant");
 });
 
 /**
@@ -358,31 +356,32 @@ function failingBranches(continuationFailure: string): Json {
     flow("s", "S", "T"), flow("t", "T", "F"), flow("f1", "F", "A"), flow("f2", "F", "B"), flow("a", "A", "AE", never), flow("ax", "A", "AX", never),
     flow("b", "B", "BE"),
   ]);
-  return wired(declaringAll(withOptions(shape(base()), { continuationFailure, incidentProcessCancellation: continuationFailure === "incident" })));
+  return wired(declaringAll(withOptions(shape(base()), { branchSchedule: "orderInvariant", continuationFailure, incidentProcessCancellation: continuationFailure === "incident" })));
 }
 
-test("schedule oracle: which of two failing branches runs first decides an admitted job's failure, and whether a job that keeps incidents commits", () => {
+test("schedule oracle: which of two failing branches runs first decides an admitted job's failure, and would decide whether a job that keeps incidents commits", () => {
   const stimuli: Stimulus[] = [
     { kind: "start", commandId: "start", instanceId: "I", variables: [] },
     { kind: "timerFire", commandId: "fire", occurrence: at("T"), logicalTimeMs: 2000, at: 2000 },
   ];
-  const ends = (continuationFailure: string): string[] => {
+  const ends = (continuationFailure: string, code: string | null): string[] => {
     const program = programOf(failingBranches(continuationFailure));
-    assert.equal(admissionOf(program).code, null);
+    assert.equal(admissionOf(program).code, code);
     return [() => 0, (options: number) => options - 1].map((pick) => {
       const outcome = outcomeUnder(program, stimuli, pick);
       return outcome.ok ? "commits" : JSON.stringify(outcome.failure);
     }).sort();
   };
   const unrepresentable = JSON.stringify({ tag: FailureTag.Unsupported, code: "timer-deadline" });
-  // An incident keeps a rolled-back attempt and refuses an unsupported one, so one order commits where the other refuses.
-  assert.deepEqual(ends("incident"), ["commits", unrepresentable]);
-  assert.deepEqual(ends("rolledBack"), [JSON.stringify({ tag: FailureTag.RolledBack, code: "activity-no-outgoing-flow" }), unrepresentable]);
+  // An incident keeps a rolled-back attempt and refuses an unsupported one, so one order commits where the other refuses:
+  // a reason admission refuses `continuationFailure = incident` beside `orderInvariant`.
+  assert.deepEqual(ends("incident", "profile.branchSchedule.orderInvariant"), ["commits", unrepresentable]);
+  assert.deepEqual(ends("rolledBack", null), [JSON.stringify({ tag: FailureTag.RolledBack, code: "activity-no-outgoing-flow" }), unrepresentable]);
 });
 
 /**
- * The fast lane's generated rows: a fixed seed, so a failure replays. One seed in eight draws no shape refused with
- * `flow.concurrentInterference` (30 seeds, 2026-12-16), so after a change of the generator the seed may need one that does.
+ * The fast lane's generated rows: a fixed seed, so a failure replays. One seed in four draws no shape refused with
+ * `flow.concurrentInterference` (16 seeds, 2026-12-16), so after a change of the generator the seed may need one that does.
  */
 const generatedSeed = 3;
 const generatedCount = 60;

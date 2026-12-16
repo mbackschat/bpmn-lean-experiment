@@ -127,7 +127,27 @@ const orderDependent: ReadonlyArray<readonly [string, Json, string]> = [
   ["profile.inclusiveJoinReach.outgoingOnly.orderInvariant", { inclusiveJoinReach: "outgoingOnly" }, "an Inclusive join reach without boundaries"],
 ];
 
-const orderRows: readonly Row[] = orderDependent.map(([code, selects, description]) => ({
+/** Every other value but the standards reading's and `abnormalScopeEnd`'s, refused there under one code: the order checks read the standards
+ * options only. A User Task's submission under `installsVariables` is the one a wider search caught racing (#353). */
+const unclaimed: Json = {
+  evaluator: "juel", submission: "installsVariables", undeclaredWrite: "atInstanceRoot", errorPathOutputs: "mapped",
+  technicalFailure: "incident", continuationFailure: "incident", conditionOrder: "beforeOutputs", messageCorrelation: "apiCriteria",
+  deliveryVariables: "installs", multiInstanceFinalBody: "modeSpecific", multiInstanceOutputs: "none",
+  implicitCompensation: "everySubProcess", errorExitCompensation: "compensatesContained", multiInstanceCompensation: "perInstance",
+  transactionMethods: "compatibilityAsCompensate", compensationReferenceScope: "eventSubProcessParent",
+  compensationHandlerFailure: "propagatesFromHandler", errorCatchVariables: "eventScope",
+  multiInstanceBinding: "loopReferences", effectResultValues: "activityLocals", outputContext: "activityScope",
+  multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt", multiInstanceCollection: "sequentialReread",
+  businessRuleTask: "decisionTable", scriptTask: "javascript", configuredTask: "refused", conditionalRetrigger: "eachWrite",
+  malformedTimer: "rollsBackArming", scopeStart: "required", signalPayload: "variables", signalDelivery: "occurrenceTargeted",
+  conditionalStart: "submittedContext", calledElementResolution: "cibKey", messageThrowForms: "cibForms",
+  deploymentErrors: "cibDeployment", taskDescription: "published", soleConditionalOutflow: "evaluated", startOutflow: "endsPath",
+  levelEnd: "implicit", linkCatchInflow: "passesOn", gatewayFlows: "passThrough", implementationKeys: "opaque",
+  calledBusinessKey: "evaluated", startForm: "initialMetadata", initiator: "installsActor", structuredParameters: "built",
+};
+
+const orderRows: readonly Row[] = [...orderDependent, ...Object.entries(unclaimed).map(([field, value]) =>
+  ["profile.branchSchedule.orderInvariant", { [field]: value }, `${field} read otherwise than the standard`] as const)].map(([code, selects, description]) => ({
   code,
   description: `${description} under an order-invariant schedule`,
   mutate: option({ ...selects, branchSchedule: "orderInvariant" }),

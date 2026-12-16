@@ -52,7 +52,6 @@ import {
 import {
   coverageRows,
   orderClassFindings,
-  orderTableFiles,
   readerCodeFindings,
   refusalParityFindings,
   refusalTestFindings,
@@ -1236,35 +1235,6 @@ test("the bound guards fail a copy that disagrees with Lean's Bounds defaults an
     "Kernel/Feature/Flow.lean": "module\ndef limit : Nat := 1024 -- 256 in a comment is no literal\n" },
     /G8 Kernel\/Feature\/Flow\.lean:2: literal 1024 restates the textBytes or instanceIdentityBytes bound[\s\S]*G8 packages\/kernel\/src\/feature\/data\.ts:1: literal 16_384 restates the canonicalBytes bound/u);
   assert.notDeepEqual(strayBoundLiteralFindings(emptyFixture()), [], "an empty tree must fail");
-});
-
-test("the run-order table guard (DC28) needs every non-default option value classified once, in both kernels alike", () => {
-  const real = (file: string): string => readFileSync(path.join(tree.root, file), "utf8");
-  const owners = ["Kernel/IL/Types/Options.lean", ...orderTableFiles, "packages/kernel/src/il/types/options.ts"];
-  const copies: Record<string, string> = Object.fromEntries(owners.map((file) => [file, real(file)]));
-  assert.deepEqual(orderClassFindings(fixture(copies)), []);
-  const [options = "", lean = "", typeScript = ""] = owners;
-  const edit = (file: string, from: string, to: string): Record<string, string> => {
-    assert.ok((copies[file] ?? "").includes(from), `${file} holds ${from}`);
-    return { ...copies, [file]: (copies[file] ?? "").replace(from, to) };
-  };
-  seeded(orderClassFindings, edit(options, "  | eachWrite\n", "  | eachWrite\n  | eachRead\n"),
-    /Kernel\/IL\/Types\/Options\.lean:\d+: ProfileOptions\.conditionalRetrigger value eachRead is not classified by run-order dependence/u);
-  seeded(orderClassFindings, edit(lean, "  ⟨(·.signalPayload == .variables), none⟩,\n", ""),
-    /signalPayload value variables is not classified[\s\S]*entry 43 is signalPayload\.variables order-free, Lean's is signalDelivery/u);
-  seeded(orderClassFindings, edit(lean, "(·.scopeStart == .required)", "(·.scopeStart == .implicit)"),
-    /classifies scopeStart\.implicit, the standards reading/u);
-  seeded(orderClassFindings, edit(lean, "\"profile.signalNames.addresses.orderInvariant\"", "\"profile.signalNames.addresses\""),
-    /refuses signalNames\.addresses as profile\.signalNames\.addresses, not profile\.signalNames\.addresses\.orderInvariant/u);
-  seeded(orderClassFindings, edit(typeScript, "needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: \"profile.messageNames.addresses.orderInvariant\" }", "needs: null"),
-    /entry 40 is messageNames\.addresses order-free, Lean's is messageNames\.addresses profile\.messageNames\.addresses\.orderInvariant/u);
-  // A guarded type's entry is an exhaustive match, its value the alternative answering `true`.
-  seeded(orderClassFindings, edit(lean, "| .orderInvariant => false | .declarationDepthFirst => true", "| .orderInvariant => true | .declarationDepthFirst => false"),
-    /classifies branchSchedule\.orderInvariant, the standards reading/u);
-  seeded(orderClassFindings, edit(typeScript, "OrderInvariant:\n        return false;\n      case BranchSchedule.DeclarationDepthFirst:\n        return true;",
-    "OrderInvariant:\n        return true;\n      case BranchSchedule.DeclarationDepthFirst:\n        return false;"),
-    /is branchSchedule\.orderInvariant order-free, Lean's is branchSchedule\.declarationDepthFirst order-free/u);
-  assert.notDeepEqual(orderClassFindings(emptyFixture()), [], "an empty tree must fail");
 });
 
 test("the tree stays within the guard 18 site budgets and the commit-scope rule", () => {

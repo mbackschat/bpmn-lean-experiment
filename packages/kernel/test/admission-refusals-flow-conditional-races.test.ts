@@ -11,10 +11,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, boundary, callWork, catchEvent, definitionRef, end, eventBased, eventSubProcess, flow, gateway, literalValue, mapping, model,
-  refusalOf, base, ruleWork, scope, signal, signalThrow, start, text, throwing, userWork, variable, withOptions, writer,
+  base, activity, boundary, callWork, catchEvent, definitionRef, end, eventBased, eventSubProcess, flow, gateway,
+  literalValue, mapping, model, refusalOf, scope, signal, signalThrow, start, text, throwing, userWork, variable,
+  writer,
 } from "./admission-refusal-support.ts";
-import { any, decision, input, lit, output, resource, rule, table } from "./decision-support.ts";
+import { output } from "./decision-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
 const condition = (body: Json): Json =>
@@ -91,25 +92,21 @@ const calledPair = (holderFirst: boolean): Json => {
 
 /**
  * Review finding 5, the removal side: R waits at User Task RU and carries an interrupting Signal boundary SB and a
- * non-interrupting Conditional boundary CB leading out of R; after U1, a fork runs the Business Rule Task W, whose
- * result writes go, beside a Signal throw TH whose resumption of SB removes R and ends CB.
+ * non-interrupting Conditional boundary CB leading out of R; after U1, a fork runs W, a writer of go, beside a Signal throw
+ * TH whose resumption of SB removes R and ends CB.
  */
 const removedHolder = (writerFirst: boolean): Json => {
   const pw = flow("pw", "P", "W"), pt = flow("pt", "P", "TH");
-  const constant = decision("d", table("unique", [input("n")], [output("go")], [rule("r1", [any], [lit.str("2")])]));
-  return {
-    ...withOptions(model([
+  const [written, inner] = writer("W", "go", "2");
+  return model([
       start("S"), gateway("F", "parallel"),
       scope("R", "embedded", {}, { boundaries: [boundary("SB", signal()), boundary("CB", present("go"), { interrupting: false })] }),
       start("RS", null, [], "R"), activity("RU", userWork(), {}, "R"), end("RE", "none", "R"),
-      activity("U1", userWork()), gateway("P", "parallel"), activity("W", ruleWork({ decision: text("d"), resultVariable: "go" })),
+      activity("U1", userWork()), gateway("P", "parallel"), ...written,
       throwing("TH", signalThrow), activity("X", userWork()), end("E1"), end("E2"), end("E3"), end("E4"), end("E5"),
     ], [flow("f1", "S", "F"), flow("fr", "F", "R"), flow("fu", "F", "U1"), flow("r1", "RS", "RU"), flow("r2", "RU", "RE"),
       flow("re", "R", "E1"), flow("sb", "SB", "E2"), flow("cb", "CB", "X"), flow("x", "X", "E3"), flow("u1", "U1", "P"),
-      ...(writerFirst ? [pw, pt] : [pt, pw]), flow("we", "W", "E4"), flow("te", "TH", "E5")])(program(["go", "n"])),
-    { businessRuleTask: "decisionTable" }),
-    decisionResources: [resource([constant])],
-  };
+      ...(writerFirst ? [pw, pt] : [pt, pw]), flow("we", "W", "E4"), flow("te", "TH", "E5"), ...inner])(program(["go"]));
 };
 
 /**

@@ -63,7 +63,7 @@ function program(shape: Shape): Json {
     ...slice,
     // The completion installs `route` at the instance root (CIB-EXT-0005), so that a condition can read it.
     options: {
-      ...(slice["options"] as Json), submission: "installsVariables", undeclaredWrite: "atInstanceRoot",
+      ...(slice["options"] as Json), branchSchedule: "declarationDepthFirst", submission: "installsVariables", undeclaredWrite: "atInstanceRoot",
       conditionOrder: shape.conditionOrder ?? "afterOutputs",
     },
     elements: [

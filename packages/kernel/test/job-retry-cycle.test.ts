@@ -29,7 +29,7 @@ const flow = (id: string, source: string, target: string, condition: Json | null
 function timerProgram(retryCycles: string[], defaultRetryCycle: string | null = null): Json {
   return {
     ...slice,
-    options: { ...(slice.options as Json), continuationFailure: "incident", incidentProcessCancellation: true, defaultRetryCycle },
+    options: { ...(slice.options as Json), branchSchedule: "declarationDepthFirst", continuationFailure: "incident", incidentProcessCancellation: true, defaultRetryCycle },
     elements: [
       { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Timer"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: eventEnvelope() } } },
       {

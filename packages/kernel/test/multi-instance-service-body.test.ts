@@ -93,7 +93,7 @@ function program(shape: Shape = {}): Json {
   return {
     ...slice,
     options: {
-      ...(slice["options"] as Json), multiInstanceBinding: shape.binding ?? "loopReferences",
+      ...(slice["options"] as Json), branchSchedule: "declarationDepthFirst", multiInstanceBinding: shape.binding ?? "loopReferences",
       effectResultValues: shape.resultValues ?? "outputSet",
     },
     elements,

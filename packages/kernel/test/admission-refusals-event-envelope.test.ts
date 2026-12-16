@@ -38,6 +38,10 @@ const boundaryWith = (over: Json) =>
 const gatewayWith = (over: Json) => (program: Json): Json =>
   task(withEventEnvelope(gateway("T", "parallel"), over))(withOptions(program, { gatewayFlows: "passThrough" }));
 
+/** `T` becomes a Parallel fork to `E` and the End `F`, with `over` in its envelope: a split, which the standards reading admits. */
+const forkWith = (over: Json) => (program: Json): Json =>
+  withFlows(append(replace(program, "T", withEventEnvelope(gateway("T", "parallel"), over)), end("F")), flow("f3", "T", "F"));
+
 /** `T` becomes an Event-Based Gateway, with `over` in its envelope, armed by the Timer catches `E` and `X`. */
 const eventGatewayWith = (over: Json) => (program: Json): Json =>
   withFlows(append(endAfter(replace(replace(program, "T", withEventEnvelope(gateway("T", eventBased()), over)), "E",
@@ -263,14 +267,18 @@ test("an Escalation End and a Signal End stand their marks as jobs", () => {
 
 test("a boundary's asyncAfter and a Gateway's marks stand their jobs, under either schedule (R-36)", () => {
   // The Event-Based Gateway's asyncBefore stands one job per arrival; only its asyncAfter is CIB's deployment error.
-  const positions: Array<[string, (marks: Json) => (program: Json) => Json, Json[]]> = [
-    ["boundary", boundaryWith, [{ asyncAfter: true }]],
-    ["Gateway", gatewayWith, [{ asyncBefore: true }, { asyncAfter: true }, { asyncBefore: true, asyncAfter: true }]],
-    ["Event-Based Gateway", eventGatewayWith, [{ asyncBefore: true }]],
+  // A pass-through Gateway needs `GatewayFlows.passThrough`, which no order-invariant profile selects, so it stands beside the fork.
+  const both = ["orderInvariant", "declarationDepthFirst"];
+  const gatewayMarks = [{ asyncBefore: true }, { asyncAfter: true }, { asyncBefore: true, asyncAfter: true }];
+  const positions: Array<[string, (marks: Json) => (program: Json) => Json, Json[], string[]]> = [
+    ["boundary", boundaryWith, [{ asyncAfter: true }], both],
+    ["Gateway", forkWith, gatewayMarks, both],
+    ["pass-through Gateway", gatewayWith, gatewayMarks, ["declarationDepthFirst"]],
+    ["Event-Based Gateway", eventGatewayWith, [{ asyncBefore: true }], both],
   ];
-  for (const [name, mutate, all] of positions) {
+  for (const [name, mutate, all, schedules] of positions) {
     for (const marks of all) {
-      for (const schedule of ["orderInvariant", "declarationDepthFirst"]) {
+      for (const schedule of schedules) {
         const program = withOptions(marked(marks, mutate), { branchSchedule: schedule });
         assert.equal(refusalOf(program), null, `${name} ${JSON.stringify(marks)} ${schedule}`);
       }

@@ -12,14 +12,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, scriptWork, base, boundary, callWork, catchEvent, compensationTrigger, definitionRef, elementId, end, errorTrigger,
-  escalationTrigger, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, refusalOf, refusalTests, replace, scope, signal,
-  signalThrow, simpleBoolean, start, terminateThrow, text, throwing, userWork, variable, withOptions, writer,
+  activity, append, base, boundary, callWork, catchEvent, compensationTrigger, definitionRef, elementId, end,
+  errorTrigger, escalationTrigger, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, refusalOf,
+  refusalTests, replace, scope, signal, signalThrow, simpleBoolean, start, terminateThrow, text, throwing, userWork,
+  variable, withOptions, writer,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 import {
-  bodyBesideWriters, boundariesInLine, boundaryOfHeld, conditionalsInLine, disjointConditions, heldBeforeConditional, loopItemRedeclared,
-  whenPresent,
+  bodyBesideWriters, boundariesInLine, boundaryOfHeld, conditionalsInLine, disjointConditions, heldBeforeConditional,
+  loopItemRedeclared, whenPresent,
 } from "./a5-pairing-witnesses.ts";
 
 const raiseEscalation: Json = { escalation: { payload: { code: "X" } } };
@@ -309,7 +310,7 @@ const loopBesideInterruption = (loops: boolean, fromAbove: boolean) => {
     priorities: { job: null, task: null } };
   return (program: Json): Json => withOptions({ ...model([start("S"), activity("A", call, env), end("E"), ...above, start("PS"), end("PE")],
     [flow("f1", "S", "A"), flow("a", "A", "E"), ...aboveFlows, flow("ps", "PS", "PE")])(program), processes: [called] },
-  { abnormalScopeEnd: "completesNormally" });
+  { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" });
 };
 
 /**
@@ -385,20 +386,19 @@ const releasedBody = (writes: boolean) => {
 /**
  * A fork into the User Task `A`, then `G`, a writer of `x`; and the parallel Multi-Instance Sub-Process `M`, whose
  * instances each wait at the User Task `U` and then hold the Sub-Process `B`, whose Data Input Association reads `x` and
- * which writes `outcome` when `writes`. One write of `x` releases `B` in every instance (A5 decision 14); the loop
- * rolls back on an unavailable collection, so `M` itself never holds.
+ * which writes `outcome` when `writes`. One write of `x` releases `B` in every instance (A5 decision 14), and no write
+ * names the loop's collection, so none releases `M` itself.
  */
 const releasedTwice = (writes: boolean) => (program: Json): Json => {
   const [supplied, suppliedInner] = writer("G", "x", "set");
   const inputs = { inputs: [mapping("input", variable("x"), "dataAssociation")] };
   const held: [Json[], Json[]] = writes ? writer("B", "outcome", "released", "M", inputs)
     : [[scope("B", "embedded", {}, inputs, "M"), start("BS", null, [], "B"), end("BE", "none", "B")], [flow("Bs", "BS", "BE")]];
-  return withOptions(model([start("S"), gateway("F", "parallel"), activity("A", userWork()), ...supplied, end("E"),
+  return model([start("S"), gateway("F", "parallel"), activity("A", userWork()), ...supplied, end("E"),
     scope("M", "embedded", {}, { multiInstance: loop({ outputDataItem: null }) }), start("MS", null, [], "M"),
     activity("U", userWork(), {}, "M"), ...held[0], end("ME", "none", "M"), end("EM")],
   [flow("f1", "S", "F"), flow("fa", "F", "A"), flow("a", "A", "G"), flow("g", "G", "E"), flow("fm", "F", "M"),
-    flow("ms", "MS", "U"), flow("u", "U", "B"), flow("b", "B", "ME"), flow("m", "M", "EM"), ...suppliedInner, ...held[1]])(program),
-  { multiInstanceInputFailure: "rollback" });
+    flow("ms", "MS", "U"), flow("u", "U", "B"), flow("b", "B", "ME"), flow("m", "M", "EM"), ...suppliedInner, ...held[1]])(program);
 };
 
 /**
@@ -799,7 +799,7 @@ test("flow fan-out: a write whose wake interrupts the process is held against a 
       ...(compensates ? [throwing("X", compensateAll)] : []), ...undo, end("E"),
       scope("K", eventSubProcess(whenPresent("x"), interrupting)), start("KS", whenPresent("x"), [], "K"), end("KE", "none", "K")],
     [flow("f1", "S", "A"), flow("a", "A", "X"), flow("x", "X", "E"), flow("k", "KS", "KE"), ...undoInner])(base()),
-    { abnormalScopeEnd: "completesNormally" });
+    { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" });
   };
   assert.equal(refusalOf(shape(true, true)), "flow.concurrentInterference");
   assert.equal(refusalOf(shape(true, false)), null);
@@ -890,19 +890,6 @@ test("flow fan-out: an Inclusive join a level entered twice at once parks twice 
   };
   assert.equal(refusalOf(shape(false)(base())), null);
   assert.equal(refusalOf(shape(true)(base())), "flow.concurrentWrite");
-});
-
-// Probe P14: a Script Task's effect opens with every visible variable, so the IL's account reads every name there and a
-// branch writing a name beside it races under the standards schedule; CIB's schedule admits the split.
-test("flow fan-out: a Script Task reads every name, so a branch beside it that writes one is held against it", () => {
-  const shape = (schedule: string) => (program: Json): Json => {
-    const [written, inner] = writer("W", "outcome", "branch");
-    return withOptions(model([start("S"), gateway("F", "parallel"), activity("X", scriptWork()), end("XE"), ...written, end("WD")],
-      [flow("f1", "S", "F"), flow("fx", "F", "X"), flow("x", "X", "XE"), flow("fw", "F", "W"), flow("w", "W", "WD"), ...inner])(program),
-    { scriptTask: "javascript", branchSchedule: schedule });
-  };
-  assert.equal(refusalOf(shape("orderInvariant")(base())), "flow.concurrentWrite");
-  assert.equal(refusalOf(shape("declarationDepthFirst")(base())), null);
 });
 
 // Audit B1 of the A5 correction: under `UndeclaredWrite.refused` a command may delete a loop instance's item, and a
