@@ -2079,6 +2079,8 @@ theorem waitKind_reads (declared : Declared ctx) {values names : EvalContext} {o
     (around : SameAt (armingReads subscription.trigger) names.variables outer) :
     Feature.Subscriptions.waitKind ctx { values := { values with variables := own }, names := { names with variables := outer }, repeats } subscription =
       Feature.Subscriptions.waitKind ctx { values, names, repeats } subscription := by
+  -- `unfold`, not `simp only [waitKind]`, whose generated equations name several wait kinds in one claim (KD8).
+  unfold Feature.Subscriptions.waitKind
   cases trigger : subscription.trigger with
   | timer payload =>
     rw [trigger] at inside
@@ -2091,7 +2093,7 @@ theorem waitKind_reads (declared : Declared ctx) {values names : EvalContext} {o
         rw [value] at read
         simp only [Feature.Subscriptions.timerText, declared.expression read.computed]
     cases schedule : payload.schedule <;> rw [schedule] at text <;> simp only [Laws.IL.schedule_value] at text <;>
-      simp only [Feature.Subscriptions.waitKind, trigger, Feature.Subscriptions.timerDetail, schedule, text]
+      simp only [Feature.Subscriptions.timerDetail, schedule, text]
   | message payload =>
     rw [trigger] at around
     have name : Feature.Subscriptions.resolveName ctx { names with variables := outer } payload.name =
@@ -2104,7 +2106,7 @@ theorem waitKind_reads (declared : Declared ctx) {values names : EvalContext} {o
         | expression body =>
           have read := (Laws.IL.armingReads_message around found).computed
           simp only [Feature.Subscriptions.resolveName, declared.expression read]
-    simp only [Feature.Subscriptions.waitKind, trigger, name]
+    simp only [name]
   | signal payload =>
     rw [trigger] at around
     have address : Feature.Subscriptions.signalAddress ctx { names with variables := outer } payload =
@@ -2122,13 +2124,8 @@ theorem waitKind_reads (declared : Declared ctx) {values names : EvalContext} {o
           have read := (Laws.IL.armingReads_signal around found).computed
           simp only [Feature.Subscriptions.signalAddress, found]
           cases ctx.program.options.signalNames <;> cases payload.signalRef <;> simp only [declared.expression read]
-    simp only [Feature.Subscriptions.waitKind, trigger, address]
-  | condition => simp only [Feature.Subscriptions.waitKind, trigger]
-  | error => simp only [Feature.Subscriptions.waitKind, trigger]
-  | escalation => simp only [Feature.Subscriptions.waitKind, trigger]
-  | compensation => simp only [Feature.Subscriptions.waitKind, trigger]
-  | cancel => simp only [Feature.Subscriptions.waitKind, trigger]
-  | unlisted => simp only [Feature.Subscriptions.waitKind, trigger]
+    simp only [address]
+  | condition | error | escalation | compensation | cancel | unlisted => rfl
 
 end Reads
 
