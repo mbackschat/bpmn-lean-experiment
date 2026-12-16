@@ -712,4 +712,24 @@ theorem stagesInstances_of_loop {program : Program} {id : ElementId} {element : 
     program.stagesInstances id = (element.instanceStanding && loop.asyncBefore) := by
   simp [Program.stagesInstances, found, looped]
 
+/-! ## What a Timer, Message and Signal trigger shows -/
+
+theorem triggerView_timer (payload : TimerTrigger) : triggerView (.timer payload) = { timer := some payload } := by
+  simp only [triggerView]
+
+theorem triggerView_message (payload : MessageTrigger) : triggerView (.message payload) = { message := some payload } := by
+  simp only [triggerView]
+
+theorem triggerView_signal (payload : SignalTrigger) : triggerView (.signal payload) = { signal := some payload } := by
+  simp only [triggerView]
+
+/-- A schedule of any family is read from the value it carries. -/
+theorem schedule_value : (∀ value, (TimerSchedule.duration value).value = value) ∧ (∀ value, (TimerSchedule.date value).value = value) ∧
+    ∀ value dialect, (TimerSchedule.cycle value dialect).value = value := by
+  simp only [TimerSchedule.value, implies_true, and_self]
+
+/-- A Signal throw is seen whole. -/
+theorem broadcast_signal (record : SignalThrow) : (throwView (.signal record)).broadcast = some record := by
+  simp only [throwView]
+
 end Kernel.Laws.IL

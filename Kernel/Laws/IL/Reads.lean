@@ -1,0 +1,423 @@
+module
+
+public import Kernel.IL.Reads
+public import Kernel.Laws.IL.Types
+public import Kernel.Laws.IL.Types.Expression
+import Kernel.Laws.IL.Types.Work
+import all Kernel.IL.Reads
+
+/-! # Laws of the IL's reads: name sets, and two states alike at the names a text declares
+
+This is the one module that sees `Kernel.IL.Reads`' bodies (guard 5); `Kernel.Laws.IL` re-exports it.
+
+`SameAt` says when two lists of bindings are alike at a set of names. The laws of each feature bind what its sites
+evaluate to the account `Kernel.IL.Reads` gives of it, stated over `SameAt`: a site that evaluates an expression the
+account leaves out has no such law, and admission would admit a race on it. The last section gives each site's names from
+what the element reads as it begins (`beginReads`). Nothing executable imports this module. -/
+
+public section
+
+namespace Kernel.Laws.IL
+
+/-! ## Name sets
+
+A footprint's name set read as a list of names, for laws that compare name lists and have no "every name": `every`
+lists the names a set may name, and a set of every name lists all of them (`listed`). -/
+
+/-- The names `names` lists: all of `every` for a set of every name, else its own. -/
+def listed (every : List String) (names : NameSet) : List String := if names.all then every else names.names
+
+/-- Two name sets that each hold `name`, by naming it or naming every name, meet. -/
+theorem NameSet.meets_of_holds {left right : NameSet} {name : String} (held : left.all = true ∨ name ∈ left.names)
+    (held' : right.all = true ∨ name ∈ right.names) : left.meets right = true := by
+  unfold NameSet.meets
+  rcases held with all | named <;> rcases held' with all' | named'
+  · simp [all, all']
+  · simp [all, List.ne_nil_of_mem named']
+  · simp [all', List.ne_nil_of_mem named]
+  · simp only [Bool.or_eq_true, List.any_eq_true, List.contains_iff_mem]
+    exact .inr ⟨name, named, named'⟩
+
+/-- A union holds a name either side holds. -/
+theorem NameSet.union_holds {left right : NameSet} {name : String}
+    (held : (left.all = true ∨ name ∈ left.names) ∨ (right.all = true ∨ name ∈ right.names)) :
+    (left.union right).all = true ∨ name ∈ (left.union right).names := by
+  simp only [NameSet.union, Bool.or_eq_true, List.mem_append]
+  rcases held with (all | named) | (all | named)
+  · exact .inl (.inl all)
+  · exact .inr (.inl named)
+  · exact .inl (.inr all)
+  · exact .inr (.inr named)
+
+/-- A union holds exactly the names either side holds. -/
+theorem NameSet.union_holds_iff {left right : NameSet} {name : String} :
+    ((left.union right).all = true ∨ name ∈ (left.union right).names) ↔
+      ((left.all = true ∨ name ∈ left.names) ∨ (right.all = true ∨ name ∈ right.names)) := by
+  simp only [NameSet.union, Bool.or_eq_true, List.mem_append]
+  constructor
+  · rintro ((all | all) | (named | named))
+    · exact .inl (.inl all)
+    · exact .inr (.inl all)
+    · exact .inl (.inr named)
+    · exact .inr (.inr named)
+  · rintro ((all | named) | (all | named))
+    · exact .inl (.inl all)
+    · exact .inr (.inl named)
+    · exact .inl (.inr all)
+    · exact .inr (.inr named)
+
+/-- A set meets the one-name set of `name` exactly when it holds `name`. -/
+theorem NameSet.meets_single_iff {names : NameSet} {name : String} :
+    names.meets { names := [name] } = true ↔ names.all = true ∨ name ∈ names.names := by
+  unfold NameSet.meets
+  simp only [Bool.or_eq_true, Bool.and_eq_true, List.isEmpty_cons, Bool.not_false, Bool.or_true, Bool.false_and,
+    List.any_eq_true, List.contains_cons, List.contains_nil, Bool.or_false, beq_iff_eq, and_true]
+  constructor
+  · rintro (all | ⟨other, named, same⟩)
+    · exact .inl all
+    · exact .inr (same ▸ named)
+  · rintro (all | named)
+    · exact .inl all
+    · exact .inr ⟨name, named, rfl⟩
+
+/-- A union with a set of every name is one. -/
+theorem NameSet.union_every {left right : NameSet} (every : left.all = true) : (left.union right).all = true := by
+  simp only [NameSet.union, every, Bool.true_or]
+
+/-- What a mapping list reads holds exactly the names some mapping's source reads (`mappingReads`). -/
+theorem mappingReads_holds_iff {mappings : List Mapping} {name : String} :
+    ((mappingReads mappings).all = true ∨ name ∈ (mappingReads mappings).names) ↔
+      ∃ mapping ∈ mappings, (sourceReads mapping.source).all = true ∨ name ∈ (sourceReads mapping.source).names := by
+  have general : ∀ (rest : List Mapping) (init : NameSet),
+      ((rest.foldl (fun found mapping => found.union (sourceReads mapping.source)) init).all = true ∨
+        name ∈ (rest.foldl (fun found mapping => found.union (sourceReads mapping.source)) init).names) ↔
+      ((init.all = true ∨ name ∈ init.names) ∨
+        ∃ mapping ∈ rest, (sourceReads mapping.source).all = true ∨ name ∈ (sourceReads mapping.source).names) := by
+    intro rest
+    induction rest with
+    | nil => intro init; simp
+    | cons head tail ih =>
+      intro init
+      rw [List.foldl_cons, ih, NameSet.union_holds_iff]
+      simp only [List.mem_cons, or_and_right, exists_or, exists_eq_left, or_assoc]
+  unfold mappingReads
+  rw [general]
+  simp
+
+/-- **What a release reads is exactly what the InputSet's availability reads** (`releaseReads`): a name the source of a
+Data Association among an element's input mappings and a Call's copies (`callInputs`) reads, or a held Multi-Instance
+body's count or collection (`heldLoopReads`); no input parameter, no work's own read and no completion condition. -/
+theorem releaseReads_holds_iff {program : Program} {element : Element} {name : String} :
+    ((releaseReads program element).all = true ∨ name ∈ (releaseReads program element).names) ↔
+      (∃ mapping ∈ ((element.envelope?.map (·.inputs)).getD []) ++ callInputs element,
+          mapping.dialect = .dataAssociation ∧
+            ((sourceReads mapping.source).all = true ∨ name ∈ (sourceReads mapping.source).names)) ∨
+        ((heldLoopReads program element).all = true ∨ name ∈ (heldLoopReads program element).names) := by
+  unfold releaseReads associationReads
+  rw [NameSet.union_holds_iff, mappingReads_holds_iff]
+  simp only [List.mem_filter, decide_eq_true_eq]
+  constructor
+  · rintro (⟨mapping, ⟨member, association⟩, reads⟩ | loop)
+    · exact .inl ⟨mapping, member, association, reads⟩
+    · exact .inr loop
+  · rintro (⟨mapping, member, association, reads⟩ | loop)
+    · exact .inl ⟨mapping, ⟨member, association⟩, reads⟩
+    · exact .inr loop
+
+/-- A name none of a loop's item locals carries is not its item local under either binding (`MultiInstance.itemUnder`). -/
+theorem itemUnder_ne {loop : MultiInstance} {binding : MultiInstanceBinding} {name : String}
+    (data : loop.inputDataItem ≠ some name) (named : loop.inputDataItemName ≠ some name)
+    (element : loop.elementVariable ≠ some name) : loop.itemUnder binding ≠ some name := by
+  unfold MultiInstance.itemUnder
+  split
+  · exact data
+  · intro same
+    cases found : loop.inputDataItemName with
+    | none => rw [found] at same; exact element same
+    | some other => rw [found] at same; exact named (found.trans same)
+
+/-- One footprint writing a name the other reads or writes races it (`Footprint.races`, read by names). -/
+theorem races_of_writes (own other : Footprint) (name : String) (writes : own.writes.all = true ∨ name ∈ own.writes.names)
+    (touched : (other.reads.all = true ∨ name ∈ other.reads.names) ∨
+      (other.writes.all = true ∨ name ∈ other.writes.names)) :
+    own.races other = true := by
+  unfold Footprint.races
+  rw [NameSet.meets_of_holds writes (NameSet.union_holds touched), Bool.true_or]
+
+/-- A footprint reading a name the other writes races it. -/
+theorem races_of_reads (own other : Footprint) (name : String) (writes : other.writes.all = true ∨ name ∈ other.writes.names)
+    (reads : own.reads.all = true ∨ name ∈ own.reads.names) : own.races other = true := by
+  unfold Footprint.races
+  rw [NameSet.meets_of_holds writes reads, Bool.or_true]
+
+/-- Two name sets meet (`NameSet.meets`) exactly when their lists (`listed`) share a name, once `every` holds both
+sets' names and at least one more, `sentinel`. By the six cases: two sets of every name share `sentinel`; a set of every
+name meets another set exactly when that set names one name, from either side; and two lists meet exactly when they
+share one. Without `sentinel`, two sets of every name over an empty `every` would meet with no name shared. -/
+theorem NameSet.meets_iff_listed {every : List String} {sentinel : String} (inhabited : sentinel ∈ every)
+    {reads writes : NameSet} (readsListed : ∀ name ∈ reads.names, name ∈ every)
+    (writesListed : ∀ name ∈ writes.names, name ∈ every) :
+    reads.meets writes = true ↔ ∃ name ∈ listed every reads, name ∈ listed every writes := by
+  unfold NameSet.meets listed
+  cases readsAll : reads.all <;> cases writesAll : writes.all
+  · simp only [Bool.false_and, Bool.false_or, List.any_eq_true, List.contains_iff_mem, Bool.false_eq_true, ite_false]
+  · simp only [Bool.false_and, Bool.true_and, Bool.false_or, Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff,
+      List.any_eq_true, List.contains_iff_mem, Bool.false_eq_true, ite_false, ite_true]
+    constructor
+    · rintro (named | ⟨name, inside, _⟩)
+      · obtain ⟨name, inside⟩ := List.exists_mem_of_ne_nil _ named
+        exact ⟨name, inside, readsListed name inside⟩
+      · exact ⟨name, inside, readsListed name inside⟩
+    · exact fun ⟨name, inside, _⟩ => .inl (List.ne_nil_of_mem inside)
+  · simp only [Bool.true_and, Bool.false_and, Bool.false_or, Bool.or_false, Bool.or_eq_true, Bool.not_eq_true',
+      List.isEmpty_eq_false_iff, List.any_eq_true, List.contains_iff_mem, Bool.false_eq_true, ite_false, ite_true]
+    constructor
+    · rintro (named | ⟨_, _, inside⟩)
+      · obtain ⟨name, inside⟩ := List.exists_mem_of_ne_nil _ named
+        exact ⟨name, writesListed name inside, inside⟩
+      · exact ⟨_, writesListed _ inside, inside⟩
+    · exact fun ⟨_, _, inside⟩ => .inl (List.ne_nil_of_mem inside)
+  · simp only [Bool.true_and, Bool.true_or, ite_true, true_iff]
+    exact ⟨sentinel, inhabited, inhabited⟩
+
+/-! ## Reading alike -/
+
+/-- `names` holds `name`: it names it, or it names every name. -/
+def Holds (names : NameSet) (name : String) : Prop := names.all = true ∨ name ∈ names.names
+
+/-- Two lists of bindings read alike at `names`: each name the set holds reads one value in both, and a set of every name
+finds one list, since a Script or a JUEL text may read the bindings themselves. -/
+structure SameAt (names : NameSet) (left right : List (String × Value)) : Prop where
+  every : names.all = true → right = left
+  named : ∀ name, Holds names name → right.find? (·.1 == name) = left.find? (·.1 == name)
+
+theorem SameAt.refl (names : NameSet) (found : List (String × Value)) : SameAt names found found :=
+  ⟨fun _ => rfl, fun _ _ => rfl⟩
+
+/-- Reading alike at a set is reading alike at any set it covers. -/
+theorem SameAt.of {names fewer : NameSet} {left right : List (String × Value)} (same : SameAt names left right)
+    (all : fewer.all = true → names.all = true) (covers : ∀ name, Holds fewer name → Holds names name) :
+    SameAt fewer left right := ⟨fun every => same.every (all every), fun name held => same.named name (covers name held)⟩
+
+theorem SameAt.left {one two : NameSet} {a b : List (String × Value)} (same : SameAt (one.union two) a b) : SameAt one a b :=
+  same.of (fun all => by simp [NameSet.union, all]) fun _ held => NameSet.union_holds (.inl held)
+
+theorem SameAt.right {one two : NameSet} {a b : List (String × Value)} (same : SameAt (one.union two) a b) : SameAt two a b :=
+  same.of (fun all => by simp [NameSet.union, all]) fun _ held => NameSet.union_holds (.inr held)
+
+/-- Bindings added in front of both keep them alike: a frame's own values, or the outputs written before. -/
+theorem SameAt.behind {names : NameSet} {a b : List (String × Value)} (front : List (String × Value)) (same : SameAt names a b) :
+    SameAt names (front ++ a) (front ++ b) := by
+  refine ⟨fun every => by rw [same.every every], fun name held => ?_⟩
+  have at_ := same.named name held
+  simp only [List.find?_append] at at_ ⊢
+  cases List.find? (fun x => x.1 == name) front with
+  | some _ => rfl
+  | none => simpa using at_
+
+/-- A fold that gathers names holds what any of its members reads. -/
+theorem gathered {α : Type} (reads : α → NameSet) (members : List α) (init : NameSet) :
+    ∀ member ∈ members, let found := members.foldl (fun found member => found.union (reads member)) init
+      ((reads member).all = true → found.all = true) ∧ ∀ name, Holds (reads member) name → Holds found name := by
+  have grows : ∀ (rest : List α) (init : NameSet), let found := rest.foldl (fun found member => found.union (reads member)) init
+      (init.all = true → found.all = true) ∧ ∀ name, Holds init name → Holds found name := by
+    intro rest
+    induction rest with
+    | nil => intro init; exact ⟨id, fun _ => id⟩
+    | cons head tail ih =>
+      intro init
+      obtain ⟨all, named⟩ := ih (init.union (reads head))
+      exact ⟨fun every => all (by simp [NameSet.union, every]), fun name held => named name (NameSet.union_holds (.inl held))⟩
+  induction members generalizing init with
+  | nil => intro _ inside; cases inside
+  | cons head tail ih =>
+    intro member inside
+    rcases List.mem_cons.mp inside with rfl | inside
+    · obtain ⟨all, named⟩ := grows tail (init.union (reads member))
+      exact ⟨fun every => all (by simp [NameSet.union, every]), fun name held => named name (NameSet.union_holds (.inr held))⟩
+    · exact ih _ member inside
+
+theorem SameAt.member {α : Type} {reads : α → NameSet} {members : List α} {init : NameSet} {a b : List (String × Value)}
+    (same : SameAt (members.foldl (fun found member => found.union (reads member)) init) a b) {member : α}
+    (inside : member ∈ members) : SameAt (reads member) a b :=
+  let held := gathered reads members init member inside
+  same.of held.1 held.2
+
+/-- Reading alike at two sets is reading alike at their union. -/
+theorem SameAt.union {one two : NameSet} {a b : List (String × Value)} (first : SameAt one a b) (second : SameAt two a b) :
+    SameAt (one.union two) a b := by
+  refine ⟨fun every => ?_, fun name held => ?_⟩
+  · simp only [NameSet.union, Bool.or_eq_true] at every
+    exact every.elim first.every second.every
+  · simp only [Holds, NameSet.union, Bool.or_eq_true, List.mem_append] at held
+    rcases held with (all | all) | (named | named)
+    · exact first.named name (.inl all)
+    · exact second.named name (.inl all)
+    · exact first.named name (.inr named)
+    · exact second.named name (.inr named)
+
+/-- Reading alike at what each member of a list reads is reading alike at what the list reads. -/
+theorem SameAt.list {α : Type} {reads : α → NameSet} {members : List α} {init : NameSet} {a b : List (String × Value)}
+    (start : SameAt init a b) (each : ∀ member ∈ members, SameAt (reads member) a b) :
+    SameAt (members.foldl (fun found member => found.union (reads member)) init) a b := by
+  induction members generalizing init with
+  | nil => exact start
+  | cons head tail ih =>
+    exact ih (start.union (each head (List.mem_cons_self ..))) fun member inside => each member (List.mem_cons_of_mem _ inside)
+
+/-! ## What each text declares -/
+
+theorem reads_variable (name : String) : expressionReads (.variable name) = { names := [name] } := by simp only [expressionReads]
+
+/-- A Simple Boolean over a variable declares it. -/
+theorem reads_simpleBoolean (name : String) :
+    expressionReads (.simpleBoolean (.isPresent name)) = { names := [name] } ∧
+      expressionReads (.simpleBoolean (.isNull name)) = { names := [name] } ∧
+        ∀ value, expressionReads (.simpleBoolean (.stringEquals name value)) = { names := [name] } := by
+  simp only [expressionReads, implies_true, and_self]
+
+/-- A JUEL text and a script declare every name. -/
+theorem reads_every : (∀ nodes, (expressionReads (.juel nodes)).all = true) ∧
+    (∀ format source, (expressionReads (.script format source)).all = true) ∧
+      ∀ payload, (parameterNodeReads (.script payload)).all = true := by
+  simp only [expressionReads, parameterNodeReads, implies_true, and_self]
+
+variable {left right : List (String × Value)}
+
+/-- A name the set holds is bound alike. -/
+theorem SameAt.name {reads : NameSet} {name : String} (same : SameAt reads left right) (inside : name ∈ reads.names) :
+    right.find? (·.1 == name) = left.find? (·.1 == name) := same.named name (.inr inside)
+
+theorem SameAt.node {nodes : List ParameterNode} {node : ParameterNode} (same : SameAt (sourceReads (.structured nodes)) left right)
+    (inside : node ∈ nodes) : SameAt (parameterNodeReads node) left right :=
+  SameAt.member (reads := parameterNodeReads) same inside
+
+theorem SameAt.leaf {body : Expression} (same : SameAt (parameterNodeReads (.value body)) left right) :
+    SameAt (expressionReads body) left right := same
+
+theorem SameAt.key {entries : List ParameterEntry} {entry : ParameterEntry} (same : SameAt (parameterNodeReads (.map entries)) left right)
+    (inside : entry ∈ entries) : SameAt (expressionReads entry.keyValue) left right :=
+  SameAt.member (reads := fun entry : ParameterEntry => expressionReads entry.keyValue) same inside
+
+theorem SameAt.source {body : Expression} (same : SameAt (sourceReads (.expression body)) left right) :
+    SameAt (expressionReads body) left right := same
+
+theorem SameAt.mapping {mappings : List Mapping} {mapping : Mapping} (same : SameAt (mappingReads mappings) left right)
+    (inside : mapping ∈ mappings) : SameAt (sourceReads mapping.source) left right :=
+  SameAt.member (reads := fun mapping : Mapping => sourceReads mapping.source) same inside
+
+theorem SameAt.computed {body : Expression} (same : SameAt (valueReads (.expression body)) left right) :
+    SameAt (expressionReads body) left right := same
+
+/-- A list of values covers each of its members' reads. -/
+theorem valuesRead_member {values : List ValueSource} {value : ValueSource}
+    (same : SameAt (valuesRead values) left right) (inside : value ∈ values) :
+    SameAt (valueReads value) left right :=
+  SameAt.member (reads := valueReads) same inside
+
+/-- A part of a copy list reads what the whole does. -/
+theorem copied_part {copies part : List VariableCopy} (same : SameAt (copyReads copies) left right)
+    (within : ∀ copy ∈ part, copy ∈ copies) : SameAt (mappingReads (copiedMappings part)) left right := by
+  have nothing : SameAt {} left right := ⟨(fun every => nomatch every), fun _ held => held.elim nofun nofun⟩
+  exact SameAt.list (reads := fun mapping : Mapping => sourceReads mapping.source) nothing fun mapping inside =>
+    SameAt.member (reads := fun mapping : Mapping => sourceReads mapping.source) (SameAt.left same)
+      (mem_copiedMappings.mpr (within _ (mem_copiedMappings.mp inside)))
+
+/-- A copy list with a `variables="all"` entry reads every name. -/
+theorem copied_whole {copies : List VariableCopy} {scopeLocal : Bool} (same : SameAt (copyReads copies) left right)
+    (held : VariableCopy.allVariables scopeLocal ∈ copies) : right = left :=
+  (SameAt.right same).every (by simp [List.ne_nil_of_mem (mem_allVariables.mpr held)])
+
+/-! ## What a User Task and a subscription evaluate -/
+
+/-- `userReads` covers every field a User Task publishes, its description where the profile publishes one. -/
+theorem userReads_field {options : ProfileOptions} {task : UserWork} (same : SameAt (userReads options task) left right)
+    {source : ValueSource} (field : task.name = some source ∨ task.assignee = some source ∨ task.dueDate = some source ∨
+      task.followUpDate = some source ∨ task.priority = some source ∨ source ∈ task.candidateUsers ∨ source ∈ task.candidateGroups ∨
+        (options.taskDescription = .published ∧ task.description = some source)) : SameAt (valueReads source) left right := by
+  refine valuesRead_member same ?_
+  rcases field with field | field | field | field | field | field | field | ⟨published, field⟩ <;> simp [field]
+  simp [published]
+
+theorem armingReads_timer {payload : TimerTrigger} (same : SameAt (armingReads (.timer payload)) left right) :
+    SameAt (valueReads payload.schedule.value) left right := valuesRead_member same (by simp [triggerView_timer])
+
+theorem armingReads_message {payload : MessageTrigger} {name : ValueSource} (same : SameAt (armingReads (.message payload)) left right)
+    (named : payload.name = some name) : SameAt (valueReads name) left right :=
+  valuesRead_member same (by simp [triggerView_message, named])
+
+theorem armingReads_signal {payload : SignalTrigger} {name : ValueSource} (same : SameAt (armingReads (.signal payload)) left right)
+    (named : payload.name = some name) : SameAt (valueReads name) left right :=
+  valuesRead_member same (by simp [triggerView_signal, named])
+
+/-! ## What a Script Task and a Business Rule Task read as they begin -/
+
+/-- A Script Task reads every name. -/
+theorem beginReads_script (program : Program) (header : Header) (work : ScriptWork) (envelope : Envelope) :
+    (beginReads program (.activity header { work := .script work, envelope })).all = true := by
+  simp only [NameSet.union, beginReads, envelope?_activity, Option.map_some, Option.getD_some, workReads, activity?_activity,
+    reader?_script, Option.bind_some, Bool.or_true, Bool.true_or]
+
+/-- A Business Rule Task whose literal key names a decision table reads each variable input of that table. -/
+theorem beginReads_rule (program : Program) (header : Header) (work : RuleWork) (envelope : Envelope)
+    {key : String} {decision : Decision} {table : DecisionTable} (keyed : work.decision.literal? = some key)
+    (found : program.decision? key = some decision) (logic : decision.logic = .table table) {input : DecisionInput}
+    {name : String} (listed : input ∈ table.inputs) (reads : input.expression = .variable name) :
+    (beginReads program (.activity header { work := .rule work, envelope })).all = true ∨
+      name ∈ (beginReads program (.activity header { work := .rule work, envelope })).names := by
+  have named : name ∈ table.inputs.filterMap fun input => match input.expression with
+      | .variable name => some name
+      | .foreign _ => none :=
+    List.mem_filterMap.mpr ⟨input, listed, by simp only [reads]⟩
+  rcases inputs : decisionInputs program work with _ | names
+  · left
+    simp only [NameSet.union, beginReads, envelope?_activity, Option.map_some, Option.getD_some, workReads, activity?_activity,
+      reader?_rule, Option.bind_some, inputs, Option.map_none, Option.getD_none, Bool.or_true, Bool.true_or]
+  · right
+    have mem : name ∈ names := by
+      simp only [decisionInputs, keyed, found, logic, Option.bind_eq_bind, Option.bind_some] at inputs
+      split at inputs
+      · cases inputs; exact named
+      · cases inputs
+    simp only [NameSet.union, beginReads, envelope?_activity, Option.map_some, Option.getD_some, workReads, activity?_activity,
+      reader?_rule, Option.bind_some, inputs, List.mem_append, mem, true_or, or_true]
+
+/-! ## The account holds each site's names -/
+
+variable {program : Program} {element : Element}
+
+theorem workReads_begins (same : SameAt (beginReads program element) left right) : SameAt (workReads program element) left right :=
+  SameAt.left (SameAt.right same)
+
+/-- What a User Task publishes is read as its element begins. -/
+theorem userReads_begins {header : Header} {payload : ActivityPayload} {task : UserWork}
+    (activity : element.activity? = some (header, payload)) (user : payload.work.user? = some task)
+    (same : SameAt (beginReads program element) left right) : SameAt (userReads program.options task) left right := by
+  have read := SameAt.left (SameAt.right (workReads_begins same))
+  simpa only [activity, user, Option.map_some, Option.bind_some, Option.getD_some] using read
+
+/-- What a Call maps in is read as its element begins. -/
+theorem callInputs_begins {header : Header} {payload : ActivityPayload} {work : CallWork}
+    (activity : element.activity? = some (header, payload)) (call : payload.work.call? = some work)
+    (same : SameAt (beginReads program element) left right) :
+    SameAt (callReads work) left right := by
+  have read := SameAt.right (SameAt.right (workReads_begins same))
+  simpa only [activity, call, Option.map_some, Option.bind_some, Option.getD_some] using read
+
+/-- The business key a Call gives is read with its inputs. -/
+theorem businessKey_call {work : CallWork} (same : SameAt (callReads work) left right) :
+    ∀ expression, work.businessKeys.getLast? = some expression → SameAt (expressionReads expression) left right :=
+  fun _ last => SameAt.member same (List.mem_of_getLast? last)
+
+/-- A Signal throw's name, payload and business key are read as its element begins. -/
+theorem throwReads_begins {header : Header} {payload : EventPayload} {record : SignalThrow}
+    (event : element.event? = some (header, payload)) (throws : payload.throw? = some (.signal record))
+    (same : SameAt (beginReads program element) left right) :
+    SameAt (valuesRead record.name.toList) left right ∧ SameAt (copyReads record.payload) left right ∧
+      ∀ expression, record.businessKey = some expression → SameAt (expressionReads expression) left right := by
+  have read := SameAt.right (SameAt.right same)
+  simp only [throwReads, event, throws, broadcast_signal, Option.map_some, Option.bind_some, Option.getD_some] at read
+  refine ⟨read.left, read.right.left, fun expression key => ?_⟩
+  simpa only [key, Option.map_some, Option.getD_some] using read.right.right
+
+end Kernel.Laws.IL

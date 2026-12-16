@@ -2,17 +2,15 @@ module
 
 public import Kernel.IL.Footprint
 public import Kernel.IL.Paths
-public import Kernel.Laws.IL.Types
-import Kernel.Laws.IL.Types.Work
+public import Kernel.Laws.IL.Reads
 import all Kernel.IL.Footprint
-import all Kernel.IL.Reads
 import all Kernel.IL.Paths
 
 /-! # Laws of the IL's derived readings: paths, the structural order and footprints
 
 What `Kernel.IL.Paths` (where a token goes on, the structural order) and `Kernel.IL.Footprint` (what an element reads
 and writes) return, for the proofs that need a reading's value rather than its name. This module sees those two bodies
-and reads `Kernel.IL.Types`' queries through `Kernel.Laws.IL.Types`, which it re-exports, so an edit here rebuilds only
+and reads `Kernel.IL.Types`' queries and `Kernel.IL.Reads`' name sets through `Kernel.Laws.IL.Reads`, which it re-exports, so an edit here rebuilds only
 the proofs that read paths or footprints. Nothing executable imports this module.
 -/
 
@@ -66,171 +64,15 @@ theorem mem_enteredChildren {program : Program} {id : ElementId} {child : Elemen
   · simp only [none, Bool.false_eq_true, ite_false]
     exact List.mem_filter.mpr ⟨member, implicit⟩
 
-/-! ## Footprints
-
-A footprint's name set read as a list of names, for laws that compare name lists and have no "every name": `every`
-lists the names a set may name, and a set of every name lists all of them (`listed`). -/
-
-/-- The names `names` lists: all of `every` for a set of every name, else its own. -/
-def listed (every : List String) (names : NameSet) : List String := if names.all then every else names.names
-
-/-- Two name sets that each hold `name`, by naming it or naming every name, meet. -/
-theorem NameSet.meets_of_holds {left right : NameSet} {name : String} (held : left.all = true ∨ name ∈ left.names)
-    (held' : right.all = true ∨ name ∈ right.names) : left.meets right = true := by
-  unfold NameSet.meets
-  rcases held with all | named <;> rcases held' with all' | named'
-  · simp [all, all']
-  · simp [all, List.ne_nil_of_mem named']
-  · simp [all', List.ne_nil_of_mem named]
-  · simp only [Bool.or_eq_true, List.any_eq_true, List.contains_iff_mem]
-    exact .inr ⟨name, named, named'⟩
-
-/-- A union holds a name either side holds. -/
-theorem NameSet.union_holds {left right : NameSet} {name : String}
-    (held : (left.all = true ∨ name ∈ left.names) ∨ (right.all = true ∨ name ∈ right.names)) :
-    (left.union right).all = true ∨ name ∈ (left.union right).names := by
-  simp only [NameSet.union, Bool.or_eq_true, List.mem_append]
-  rcases held with (all | named) | (all | named)
-  · exact .inl (.inl all)
-  · exact .inr (.inl named)
-  · exact .inl (.inr all)
-  · exact .inr (.inr named)
-
-/-- A union holds exactly the names either side holds. -/
-theorem NameSet.union_holds_iff {left right : NameSet} {name : String} :
-    ((left.union right).all = true ∨ name ∈ (left.union right).names) ↔
-      ((left.all = true ∨ name ∈ left.names) ∨ (right.all = true ∨ name ∈ right.names)) := by
-  simp only [NameSet.union, Bool.or_eq_true, List.mem_append]
-  constructor
-  · rintro ((all | all) | (named | named))
-    · exact .inl (.inl all)
-    · exact .inr (.inl all)
-    · exact .inl (.inr named)
-    · exact .inr (.inr named)
-  · rintro ((all | named) | (all | named))
-    · exact .inl (.inl all)
-    · exact .inr (.inl named)
-    · exact .inl (.inr all)
-    · exact .inr (.inr named)
-
-/-- A set meets the one-name set of `name` exactly when it holds `name`. -/
-theorem NameSet.meets_single_iff {names : NameSet} {name : String} :
-    names.meets { names := [name] } = true ↔ names.all = true ∨ name ∈ names.names := by
-  unfold NameSet.meets
-  simp only [Bool.or_eq_true, Bool.and_eq_true, List.isEmpty_cons, Bool.not_false, Bool.or_true, Bool.false_and,
-    List.any_eq_true, List.contains_cons, List.contains_nil, Bool.or_false, beq_iff_eq, and_true]
-  constructor
-  · rintro (all | ⟨other, named, same⟩)
-    · exact .inl all
-    · exact .inr (same ▸ named)
-  · rintro (all | named)
-    · exact .inl all
-    · exact .inr ⟨name, named, rfl⟩
-
-/-- What a mapping list reads holds exactly the names some mapping's source reads (`mappingReads`). -/
-theorem mappingReads_holds_iff {mappings : List Mapping} {name : String} :
-    ((mappingReads mappings).all = true ∨ name ∈ (mappingReads mappings).names) ↔
-      ∃ mapping ∈ mappings, (sourceReads mapping.source).all = true ∨ name ∈ (sourceReads mapping.source).names := by
-  have general : ∀ (rest : List Mapping) (init : NameSet),
-      ((rest.foldl (fun found mapping => found.union (sourceReads mapping.source)) init).all = true ∨
-        name ∈ (rest.foldl (fun found mapping => found.union (sourceReads mapping.source)) init).names) ↔
-      ((init.all = true ∨ name ∈ init.names) ∨
-        ∃ mapping ∈ rest, (sourceReads mapping.source).all = true ∨ name ∈ (sourceReads mapping.source).names) := by
-    intro rest
-    induction rest with
-    | nil => intro init; simp
-    | cons head tail ih =>
-      intro init
-      rw [List.foldl_cons, ih, NameSet.union_holds_iff]
-      simp only [List.mem_cons, or_and_right, exists_or, exists_eq_left, or_assoc]
-  unfold mappingReads
-  rw [general]
-  simp
-
-/-- **What a release reads is exactly what the InputSet's availability reads** (`releaseReads`): a name the source of a
-Data Association among an element's input mappings and a Call's copies (`callInputs`) reads, or a held Multi-Instance
-body's count or collection (`heldLoopReads`); no input parameter, no work's own read and no completion condition. -/
-theorem releaseReads_holds_iff {program : Program} {element : Element} {name : String} :
-    ((releaseReads program element).all = true ∨ name ∈ (releaseReads program element).names) ↔
-      (∃ mapping ∈ ((element.envelope?.map (·.inputs)).getD []) ++ callInputs element,
-          mapping.dialect = .dataAssociation ∧
-            ((sourceReads mapping.source).all = true ∨ name ∈ (sourceReads mapping.source).names)) ∨
-        ((heldLoopReads program element).all = true ∨ name ∈ (heldLoopReads program element).names) := by
-  unfold releaseReads associationReads
-  rw [NameSet.union_holds_iff, mappingReads_holds_iff]
-  simp only [List.mem_filter, decide_eq_true_eq]
-  constructor
-  · rintro (⟨mapping, ⟨member, association⟩, reads⟩ | loop)
-    · exact .inl ⟨mapping, member, association, reads⟩
-    · exact .inr loop
-  · rintro (⟨mapping, member, association, reads⟩ | loop)
-    · exact .inl ⟨mapping, ⟨member, association⟩, reads⟩
-    · exact .inr loop
-
-/-- A name none of a loop's item locals carries is not its item local under either binding (`MultiInstance.itemUnder`). -/
-theorem itemUnder_ne {loop : MultiInstance} {binding : MultiInstanceBinding} {name : String}
-    (data : loop.inputDataItem ≠ some name) (named : loop.inputDataItemName ≠ some name)
-    (element : loop.elementVariable ≠ some name) : loop.itemUnder binding ≠ some name := by
-  unfold MultiInstance.itemUnder
-  split
-  · exact data
-  · intro same
-    cases found : loop.inputDataItemName with
-    | none => rw [found] at same; exact element same
-    | some other => rw [found] at same; exact named (found.trans same)
-
-/-- One footprint writing a name the other reads or writes races it (`Footprint.races`, read by names). -/
-theorem races_of_writes (own other : Footprint) (name : String) (writes : own.writes.all = true ∨ name ∈ own.writes.names)
-    (touched : (other.reads.all = true ∨ name ∈ other.reads.names) ∨
-      (other.writes.all = true ∨ name ∈ other.writes.names)) :
-    own.races other = true := by
-  unfold Footprint.races
-  rw [NameSet.meets_of_holds writes (NameSet.union_holds touched), Bool.true_or]
-
-/-- A footprint reading a name the other writes races it. -/
-theorem races_of_reads (own other : Footprint) (name : String) (writes : other.writes.all = true ∨ name ∈ other.writes.names)
-    (reads : own.reads.all = true ∨ name ∈ own.reads.names) : own.races other = true := by
-  unfold Footprint.races
-  rw [NameSet.meets_of_holds writes reads, Bool.or_true]
-
-/-- Two name sets meet (`NameSet.meets`) exactly when their lists (`listed`) share a name, once `every` holds both
-sets' names and at least one more, `sentinel`. By the six cases: two sets of every name share `sentinel`; a set of every
-name meets another set exactly when that set names one name, from either side; and two lists meet exactly when they
-share one. Without `sentinel`, two sets of every name over an empty `every` would meet with no name shared. -/
-theorem NameSet.meets_iff_listed {every : List String} {sentinel : String} (inhabited : sentinel ∈ every)
-    {reads writes : NameSet} (readsListed : ∀ name ∈ reads.names, name ∈ every)
-    (writesListed : ∀ name ∈ writes.names, name ∈ every) :
-    reads.meets writes = true ↔ ∃ name ∈ listed every reads, name ∈ listed every writes := by
-  unfold NameSet.meets listed
-  cases readsAll : reads.all <;> cases writesAll : writes.all
-  · simp only [Bool.false_and, Bool.false_or, List.any_eq_true, List.contains_iff_mem, Bool.false_eq_true, ite_false]
-  · simp only [Bool.false_and, Bool.true_and, Bool.false_or, Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff,
-      List.any_eq_true, List.contains_iff_mem, Bool.false_eq_true, ite_false, ite_true]
-    constructor
-    · rintro (named | ⟨name, inside, _⟩)
-      · obtain ⟨name, inside⟩ := List.exists_mem_of_ne_nil _ named
-        exact ⟨name, inside, readsListed name inside⟩
-      · exact ⟨name, inside, readsListed name inside⟩
-    · exact fun ⟨name, inside, _⟩ => .inl (List.ne_nil_of_mem inside)
-  · simp only [Bool.true_and, Bool.false_and, Bool.false_or, Bool.or_false, Bool.or_eq_true, Bool.not_eq_true',
-      List.isEmpty_eq_false_iff, List.any_eq_true, List.contains_iff_mem, Bool.false_eq_true, ite_false, ite_true]
-    constructor
-    · rintro (named | ⟨_, _, inside⟩)
-      · obtain ⟨name, inside⟩ := List.exists_mem_of_ne_nil _ named
-        exact ⟨name, writesListed name inside, inside⟩
-      · exact ⟨_, writesListed _ inside, inside⟩
-    · exact fun ⟨_, _, inside⟩ => .inl (List.ne_nil_of_mem inside)
-  · simp only [Bool.true_and, Bool.true_or, ite_true, true_iff]
-    exact ⟨sentinel, inhabited, inhabited⟩
+/-! ## Footprints -/
 
 /-- **`script_il_reads_all`** (probe P14's witness, restated as the account's law): a Script Task's run reads every name
 in the IL's one account, as its effect opens with every visible variable (`Kernel.Feature.Work.scriptSnapshot`); P14's
 `script_il_reads_nothing` showed the account reading none. -/
 theorem script_il_reads_all (program : Program) (header : Header) (work : ScriptWork) (envelope : Envelope) :
     (footprint program (.activity header { work := .script work, envelope })).reads.all = true := by
-  simp only [footprint, NameSet.union, beginReads, List.append_nil, envelope?_activity, Option.map_some,
-      Option.getD_some, workReads, activity?_activity, reader?_script, Option.bind_some, Bool.or_true, Bool.true_or,
-      List.append_assoc]
+  unfold footprint
+  exact NameSet.union_every (NameSet.union_every (beginReads_script program header work envelope))
 
 /-- **`rule_il_reads_inputs`** (probe P14's witness, restated): a Business Rule Task whose literal key names a decision
 table reads, in the IL's one account, each variable input of that table, as its decision does
@@ -241,24 +83,8 @@ theorem rule_il_reads_inputs (program : Program) (header : Header) (work : RuleW
     {name : String} (listed : input ∈ table.inputs) (reads : input.expression = .variable name) :
     (footprint program (.activity header { work := .rule work, envelope })).reads.all = true ∨
       name ∈ (footprint program (.activity header { work := .rule work, envelope })).reads.names := by
-  have named : name ∈ table.inputs.filterMap fun input => match input.expression with
-      | .variable name => some name
-      | .foreign _ => none :=
-    List.mem_filterMap.mpr ⟨input, listed, by simp only [reads]⟩
-  rcases inputs : decisionInputs program work with _ | names
-  · left
-    simp only [footprint, NameSet.union, beginReads, List.append_nil, envelope?_activity, Option.map_some,
-        Option.getD_some, workReads, activity?_activity, reader?_rule, Option.bind_some, inputs, Option.map_none,
-        Option.getD_none, Bool.or_true, Bool.true_or, List.append_assoc]
-  · right
-    have mem : name ∈ names := by
-      simp only [decisionInputs, keyed, found, logic, Option.bind_eq_bind, Option.bind_some] at inputs
-      split at inputs
-      · cases inputs; exact named
-      · cases inputs
-    simp only [footprint, NameSet.union, beginReads, List.append_nil, envelope?_activity, Option.map_some,
-        Option.getD_some, workReads, activity?_activity, reader?_rule, Option.bind_some, inputs, List.append_assoc,
-        List.mem_append, mem, true_or, or_true]
+  unfold footprint
+  exact NameSet.union_holds (.inl (NameSet.union_holds (.inl (beginReads_rule program header work envelope keyed found logic listed reads))))
 
 /-- A subject the program does not declare reads and writes nothing. -/
 theorem subjectData_missing {program : Program} {subject : ElementId} (missing : program.element? subject = none) :

@@ -2,6 +2,7 @@ module
 
 public import Kernel.Hooks
 public import Kernel.Laws.State.Crossing
+public import Kernel.Laws.IL.Reads
 public import Kernel.Laws.Data.Values
 public import Kernel.Laws.State.Items
 public import Kernel.Laws.State.Summarized
@@ -727,5 +728,68 @@ theorem nameFits_eq (ctx : Ctx) (state : State) (name : InstanceName) (bound : N
   by_cases fits : (name.textWith state.numberCeiling).utf8ByteSize ≤ bound
   · simp [fits, Nat.le_trans le fits]
   · simp [fits]
+
+/-! ## An evaluation reads only the names its text declares -/
+
+open Kernel.Laws.IL (SameAt)
+
+theorem foldlM_congr {α β ε : Type} {f g : β → α → Except ε β} {members : List α}
+    (same : ∀ member ∈ members, ∀ made, f made member = g made member) (init : β) :
+    members.foldlM f init = members.foldlM g init := by
+  induction members generalizing init with
+  | nil => rfl
+  | cons head tail ih =>
+    rw [List.foldlM_cons, List.foldlM_cons, same head (.head _)]
+    exact bind_congr fun made => ih (fun member inside => same member (.tail _ inside)) made
+
+/-- Two steps that agree on every member of a list map it alike. -/
+theorem mapM_members {α β ε : Type} {step other : α → Except ε β} {members : List α}
+    (same : ∀ member ∈ members, step member = other member) : members.mapM step = members.mapM other := by
+  induction members with
+  | nil => rfl
+  | cons head tail ih =>
+    simp only [List.mapM_cons, same head (List.mem_cons_self ..), ih fun member inside => same member (List.mem_cons_of_mem _ inside)]
+
+/-- The context's evaluator and constructor depend on no name but those a text declares. -/
+structure Declared (ctx : Ctx) : Prop where
+  expression : ∀ {context : EvalContext} {variables : List (String × Value)} {expression : Expression},
+    SameAt (expressionReads expression) context.variables variables →
+      ctx.evaluate { context with variables } expression = ctx.evaluate context expression
+  construct : ∀ {context : EvalContext} {variables : List (String × Value)} {nodes : List ParameterNode},
+    SameAt (sourceReads (.structured nodes)) context.variables variables →
+      ctx.construct { context with variables } nodes = ctx.construct context nodes
+
+variable {ctx : Ctx} {context : EvalContext} {variables : List (String × Value)}
+
+theorem evaluateSource_reads (declared : Declared ctx) {source : MappingSource}
+    (same : SameAt (sourceReads source) context.variables variables) :
+    ctx.evaluateSource { context with variables } source = ctx.evaluateSource context source := by
+  cases source with
+  | expression body => exact declared.expression same.source
+  | structured nodes => exact declared.construct same
+
+/-- **A mapping list evaluated in one context reads only `mappingReads`.** -/
+theorem evaluateMappings_reads (declared : Declared ctx) {mappings : List Mapping}
+    (same : SameAt (mappingReads mappings) context.variables variables) :
+    ctx.evaluateMappings { context with variables } mappings = ctx.evaluateMappings context mappings := by
+  have each : ∀ mapping ∈ mappings, ctx.evaluateSource { context with variables } mapping.source =
+      ctx.evaluateSource context mapping.source := fun _ inside => evaluateSource_reads declared (same.mapping inside)
+  simp only [Ctx.evaluateMappings, Ctx.evaluateMappingsWith]
+  rw [foldlM_congr fun mapping inside made => by rw [each mapping inside]]
+
+theorem requireMappings_reads (declared : Declared ctx) {mappings : List Mapping}
+    (same : SameAt (mappingReads mappings) context.variables variables) :
+    ctx.requireMappings { context with variables } mappings = ctx.requireMappings context mappings := by
+  have evaluated := evaluateMappings_reads declared same
+  simp only [Ctx.evaluateMappings] at evaluated
+  simp only [Ctx.requireMappings, Ctx.requireMappingsWith, evaluated]
+
+/-- **A business key reads only its expression's names.** -/
+theorem evaluateBusinessKey_reads (declared : Declared ctx) {code : String} {key : Option Expression}
+    (same : ∀ expression, key = some expression → SameAt (expressionReads expression) context.variables variables) :
+    ctx.evaluateBusinessKey { context with variables } code key = ctx.evaluateBusinessKey context code key := by
+  cases key with
+  | none => rfl
+  | some expression => simp only [Ctx.evaluateBusinessKey, declared.expression (same expression rfl)]
 
 end Kernel.Laws.Hooks

@@ -2064,4 +2064,72 @@ theorem offered_eq {program : Program} (ctx : Ctx) {s : State} (formed : WellFor
 end Offered
 
 
+/-! ## What a subscription opens with reads only the names its trigger declares -/
+
+open Kernel.Laws.IL (SameAt)
+open Kernel.Laws.Hooks (Declared)
+
+section Reads
+
+variable {ctx : Ctx} {context : EvalContext} {variables : List (String × Value)}
+
+/-- **What a subscription waits for reads only `armingReads`**, its Timer value in one context and its name in the other. -/
+theorem waitKind_reads (declared : Declared ctx) {values names : EvalContext} {own outer : List (String × Value)} {repeats : Bool}
+    {subscription : Subscription} (inside : SameAt (armingReads subscription.trigger) values.variables own)
+    (around : SameAt (armingReads subscription.trigger) names.variables outer) :
+    Feature.Subscriptions.waitKind ctx { values := { values with variables := own }, names := { names with variables := outer }, repeats } subscription =
+      Feature.Subscriptions.waitKind ctx { values, names, repeats } subscription := by
+  cases trigger : subscription.trigger with
+  | timer payload =>
+    rw [trigger] at inside
+    have text : Feature.Subscriptions.timerText ctx { values with variables := own } payload.schedule.value =
+        Feature.Subscriptions.timerText ctx values payload.schedule.value := by
+      have read := Laws.IL.armingReads_timer inside
+      cases value : payload.schedule.value with
+      | literal => rfl
+      | expression body =>
+        rw [value] at read
+        simp only [Feature.Subscriptions.timerText, declared.expression read.computed]
+    cases schedule : payload.schedule <;> rw [schedule] at text <;> simp only [Laws.IL.schedule_value] at text <;>
+      simp only [Feature.Subscriptions.waitKind, trigger, Feature.Subscriptions.timerDetail, schedule, text]
+  | message payload =>
+    rw [trigger] at around
+    have name : Feature.Subscriptions.resolveName ctx { names with variables := outer } payload.name =
+        Feature.Subscriptions.resolveName ctx names payload.name := by
+      cases found : payload.name with
+      | none => rfl
+      | some value =>
+        cases value with
+        | literal => rfl
+        | expression body =>
+          have read := (Laws.IL.armingReads_message around found).computed
+          simp only [Feature.Subscriptions.resolveName, declared.expression read]
+    simp only [Feature.Subscriptions.waitKind, trigger, name]
+  | signal payload =>
+    rw [trigger] at around
+    have address : Feature.Subscriptions.signalAddress ctx { names with variables := outer } payload =
+        Feature.Subscriptions.signalAddress ctx names payload := by
+      cases found : payload.name with
+      | none =>
+        simp only [Feature.Subscriptions.signalAddress, found]
+        cases ctx.program.options.signalNames <;> cases payload.signalRef <;> rfl
+      | some value =>
+        cases value with
+        | literal =>
+          simp only [Feature.Subscriptions.signalAddress, found]
+          cases ctx.program.options.signalNames <;> cases payload.signalRef <;> rfl
+        | expression body =>
+          have read := (Laws.IL.armingReads_signal around found).computed
+          simp only [Feature.Subscriptions.signalAddress, found]
+          cases ctx.program.options.signalNames <;> cases payload.signalRef <;> simp only [declared.expression read]
+    simp only [Feature.Subscriptions.waitKind, trigger, address]
+  | condition => simp only [Feature.Subscriptions.waitKind, trigger]
+  | error => simp only [Feature.Subscriptions.waitKind, trigger]
+  | escalation => simp only [Feature.Subscriptions.waitKind, trigger]
+  | compensation => simp only [Feature.Subscriptions.waitKind, trigger]
+  | cancel => simp only [Feature.Subscriptions.waitKind, trigger]
+  | unlisted => simp only [Feature.Subscriptions.waitKind, trigger]
+
+end Reads
+
 end Kernel.Laws.Subscriptions

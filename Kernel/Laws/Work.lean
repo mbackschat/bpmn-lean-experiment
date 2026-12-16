@@ -3,6 +3,7 @@ module
 public import Kernel.Hooks
 public import Kernel.Feature.Work
 public import Kernel.Laws.Flow.Sources
+public import Kernel.Laws.Hooks
 import Kernel.Laws.State.Crossing
 import Kernel.Laws.IL.Types.Work
 import Kernel.Laws.Step.Elements
@@ -665,5 +666,56 @@ theorem completeCall_queues {ctx : Ctx} {header : Header} {payload : ActivityPay
     · cases ran
       exact ⟨_, rfl⟩
   all_goals cases ran
+
+/-! ## A User Task's fields read only the names its element declares -/
+
+open Kernel.Laws.IL (SameAt)
+open Kernel.Laws.Hooks (Declared)
+
+section Reads
+
+variable {ctx : Ctx} {context : EvalContext} {variables : List (String × Value)}
+
+theorem fieldValue_reads (declared : Declared ctx) {value : ValueSource}
+    (same : SameAt (valueReads value) context.variables variables) :
+    Feature.Work.fieldValue ctx { context with variables } value = Feature.Work.fieldValue ctx context value := by
+  cases value with
+  | literal text => rfl
+  | expression body => simp only [Feature.Work.fieldValue, declared.expression same.computed]
+
+theorem declaredField_reads (declared : Declared ctx) {α : Type} {field : Value → Except Failure (Option α)}
+    {value : Option ValueSource} (same : ∀ source, value = some source → SameAt (valueReads source) context.variables variables) :
+    Feature.Work.declaredField ctx { context with variables } field value = Feature.Work.declaredField ctx context field value := by
+  cases value with
+  | none => rfl
+  | some source => simp only [Feature.Work.declaredField, fieldValue_reads declared (same source rfl)]
+
+theorem candidates_reads (declared : Declared ctx) {entries : List ValueSource}
+    (same : ∀ entry ∈ entries, SameAt (valueReads entry) context.variables variables) :
+    Feature.Work.candidates ctx { context with variables } entries = Feature.Work.candidates ctx context entries := by
+  have each : entries.mapM (fun entry => do Feature.Work.candidateField (← Feature.Work.fieldValue ctx { context with variables } entry)) =
+      entries.mapM (fun entry => do Feature.Work.candidateField (← Feature.Work.fieldValue ctx context entry)) :=
+    Laws.Hooks.mapM_members fun entry inside => by rw [fieldValue_reads declared (same entry inside)]
+  simp only [Feature.Work.candidates, each]
+
+/-- **A User Task's published detail reads only `userReads`.** -/
+theorem userTaskDetail_reads (declared : Declared ctx) {task : UserWork} {inputs : List (String × Value)}
+    (same : SameAt (userReads ctx.program.options task) context.variables variables) :
+    Feature.Work.userTaskDetail ctx { context with variables } task inputs = Feature.Work.userTaskDetail ctx context task inputs := by
+  have at_ {source : ValueSource} := Laws.IL.userReads_field (source := source) same
+  have users := candidates_reads declared fun entry (inside : entry ∈ task.candidateUsers) => at_ (by simp [inside])
+  have groups := candidates_reads declared fun entry (inside : entry ∈ task.candidateGroups) => at_ (by simp [inside])
+  simp only [Feature.Work.userTaskDetail, users, groups,
+    declaredField_reads declared (value := task.name) fun source found => at_ (by simp [found]),
+    declaredField_reads declared (value := task.dueDate) fun source found => at_ (by simp [found]),
+    declaredField_reads declared (value := task.followUpDate) fun source found => at_ (by simp [found]),
+    declaredField_reads declared (value := task.priority) fun source found => at_ (by simp [found]),
+    declaredField_reads declared (value := task.assignee) fun source found => at_ (by simp [found])]
+  cases described : ctx.program.options.taskDescription with
+  | informational => rfl
+  | published =>
+    simp only [declaredField_reads declared (value := task.description) fun source found => at_ (by simp [found, described])]
+
+end Reads
 
 end Kernel.Laws.Work

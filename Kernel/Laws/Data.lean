@@ -7,7 +7,7 @@ public import Kernel.Laws.State.Parts
 import Kernel.Laws.State.Writes
 public import Kernel.Feature.Data
 import all Kernel.Feature.Data
-import Kernel.Laws.Hooks
+public import Kernel.Laws.Hooks
 
 /-! # Laws of Data
 
@@ -499,5 +499,82 @@ theorem captured_item_write_rejected :
     ¬ WritesItem subScope ⟨"Sub"⟩ "P" (.int 5 .unknown) subScope itemBefore (framesWith (single "P" (.int 5 .unknown))) := fun law => by
   have := (law sub_declares_p).1.2 (single "b" (.int 2 .unknown)) framesOf_sub
   simp [Std.LawfulEqCmp.compare_eq_iff_eq] at this
+
+/-! ## An evaluation reads only the names its text declares -/
+
+open Kernel.Laws.IL (SameAt reads_simpleBoolean reads_variable reads_every)
+
+/-- **An expression's evaluation reads only the names it declares** (`expressionReads`). -/
+theorem evaluate_reads {context : EvalContext} {variables : List (String × Value)} {expression : Expression}
+    (same : SameAt (expressionReads expression) context.variables variables) :
+    Feature.Data.evaluate { context with variables } expression = Feature.Data.evaluate context expression := by
+  cases expression with
+  | literal value => rfl
+  | simpleBoolean body =>
+    cases body with
+    | literal => rfl
+    | isPresent name =>
+      simp only [Feature.Data.evaluate, Feature.Data.simpleBoolean, Feature.Data.lookup,
+        same.name (name := name) (by simp [reads_simpleBoolean])]
+    | isNull name =>
+      simp only [Feature.Data.evaluate, Feature.Data.simpleBoolean, Feature.Data.lookup,
+        same.name (name := name) (by simp [reads_simpleBoolean])]
+    | stringEquals name value =>
+      simp only [Feature.Data.evaluate, Feature.Data.simpleBoolean, Feature.Data.lookup,
+        same.name (name := name) (by simp [reads_simpleBoolean])]
+  | «variable» name => simp only [Feature.Data.evaluate, Feature.Data.lookup, same.name (name := name) (by simp [reads_variable])]
+  | juel nodes => rw [same.every (reads_every.1 nodes)]
+  | foreign => rfl
+  | unread => rfl
+  | script format source => rw [same.every (reads_every.2.1 format source)]
+
+/-- The bindings node `position` and those below it may read. -/
+theorem parameterNode_reads {context : EvalContext} {variables : List (String × Value)} {nodes : Array ParameterNode}
+    (same : ∀ node ∈ nodes, SameAt (parameterNodeReads node) context.variables variables) (position : Nat) :
+    Feature.Data.parameterNode Feature.Data.evaluate { context with variables } nodes position =
+      Feature.Data.parameterNode Feature.Data.evaluate context nodes position := by
+  induction position using Nat.strongRecOn with
+  | ind position ih =>
+    unfold Feature.Data.parameterNode
+    cases found : nodes[position]? with
+    | none => rfl
+    | some node =>
+      have at_ := same node (Array.mem_of_getElem? found)
+      have child : ∀ index, (if index < position then
+            Feature.Data.parameterNode Feature.Data.evaluate { context with variables } nodes index
+          else Feature.Data.malformedTable) =
+          if index < position then Feature.Data.parameterNode Feature.Data.evaluate context nodes index
+          else Feature.Data.malformedTable := fun index => by
+        split
+        · exact ih index ‹_›
+        · rfl
+      cases node with
+      | value body =>
+        have read := evaluate_reads (expression := body) at_.leaf
+        simp only [read]
+      | list items => simp only [child]
+      | map entries =>
+        simp only [child]
+        refine congrArg (· >>= _) (Laws.Hooks.foldlM_congr (fun entry member built => ?_) [])
+        have inside : entry ∈ entries := by
+          unfold Feature.Data.evaluationOrder at member
+          obtain ⟨⟨_, index⟩, kept, rfl⟩ := List.mem_map.mp (List.mem_mergeSort.mp member)
+          exact List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp (List.mem_filter.mp kept).1)
+        rw [evaluate_reads (at_.key inside)]
+      | script payload => rw [at_.every (reads_every.2.2 payload)]
+      | several => rfl
+
+/-- **A structured value's construction reads only the names its nodes declare** (`sourceReads`). -/
+theorem construct_reads {context : EvalContext} {variables : List (String × Value)} {nodes : List ParameterNode}
+    (same : SameAt (sourceReads (.structured nodes)) context.variables variables) :
+    Feature.Data.construct Feature.Data.evaluate { context with variables } nodes =
+      Feature.Data.construct Feature.Data.evaluate context nodes := by
+  unfold Feature.Data.construct
+  rw [parameterNode_reads fun node inside => same.node (by simpa using inside)]
+
+/-- The kernel's own evaluator and constructor are such. -/
+theorem declared_data {ctx : Ctx} (evaluates : ctx.evaluate = Feature.Data.evaluate)
+    (constructs : ctx.construct = Feature.Data.construct Feature.Data.evaluate) : Laws.Hooks.Declared ctx :=
+  ⟨fun same => by rw [evaluates]; exact evaluate_reads same, fun same => by rw [constructs]; exact construct_reads same⟩
 
 end Kernel.Laws.Data

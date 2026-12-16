@@ -1,0 +1,37 @@
+module
+
+public import Kernel.IL.Types.Expression
+import all Kernel.IL.Types.Expression
+
+/-! # Laws of the IL's expressions and copy lists
+
+What a copy list's two readings hold, for the proofs that need them outside `Kernel.IL.Types.Expression`, whose bodies
+only this module sees (guard 5). Nothing executable imports this module. -/
+
+public section
+
+namespace Kernel.Laws.IL
+
+/-- `copiedMappings` holds exactly the mappings the list copies. -/
+theorem mem_copiedMappings {copies : List VariableCopy} {mapping : Mapping} :
+    mapping ∈ copiedMappings copies ↔ VariableCopy.copy mapping ∈ copies := by
+  simp only [copiedMappings, List.mem_filterMap]
+  constructor
+  · rintro ⟨copy, held, gives⟩
+    cases copy with
+    | copy => cases gives; exact held
+    | allVariables => cases gives
+  · exact fun held => ⟨_, held, rfl⟩
+
+/-- `allVariables` holds exactly the `variables="all"` entries. -/
+theorem mem_allVariables {copies : List VariableCopy} {scopeLocal : Bool} :
+    scopeLocal ∈ allVariables copies ↔ VariableCopy.allVariables scopeLocal ∈ copies := by
+  simp only [allVariables, List.mem_filterMap]
+  constructor
+  · rintro ⟨copy, held, gives⟩
+    cases copy with
+    | copy => cases gives
+    | allVariables => cases gives; exact held
+  · exact fun held => ⟨_, held, rfl⟩
+
+end Kernel.Laws.IL
