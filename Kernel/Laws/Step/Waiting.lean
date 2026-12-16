@@ -323,26 +323,26 @@ theorem writeUnit_waits {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx 
   · exact occurrences_of_map rfl (frame.occurrences _ (notice.occurrences _
       (occurrences_of_map occurrenceMap (occurrences_of_map (by simp [queueBatch_grouped_eq]) member))))
   · simp only [queueBatch_grouped_eq] at found
-    rcases fold_insert_found (f := fun i => (grouped i).getD (key.signalUnit i)) (fun _ _ => rfl) _ _ found with old | ⟨x, member, keyed, named⟩
+    rcases fold_insert_found (f := batchKey key grouped) (fun _ _ => rfl) _ _ found with old | ⟨x, member, keyed, named⟩
     · rw [queue, Std.ExtTreeMap.getElem?_erase] at old
       split at old
       · cases old
       · rename_i apart
         exact .inl ⟨fun same => apart (by rw [same]; exact Std.ReflCmp.compare_self), old⟩
-    · rw [ungrouped x member, Option.getD_none] at keyed
+    · rw [batchKey_none (ungrouped x member)] at keyed
       subst keyed
-      refine .inr ⟨batchOf_signalUnit key x.2, ?_⟩
+      refine .inr ⟨batchOf_signalUnit key _, ?_⟩
       rw [← named]
       exact woken _ (List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp member))
   · simp only [queueBatch_grouped_eq]
-    rw [fold_insert_other (f := fun i => (grouped i).getD (key.signalUnit i)) (fun _ _ => rfl) _ _
+    rw [fold_insert_other (f := batchKey key grouped) (fun _ _ => rfl) _ _
       fun x member keyed => ?_, queue, Std.ExtTreeMap.getElem?_erase]
     · split
       · rename_i same
         exact absurd (Std.LawfulEqOrd.eq_of_compare same).symm other
       · rfl
-    · rw [ungrouped x member, Option.getD_none] at keyed
-      exact apart (keyed ▸ batchOf_signalUnit key x.2)
+    · rw [batchKey_none (ungrouped x member)] at keyed
+      exact apart (keyed ▸ batchOf_signalUnit key _)
 
 /-- A `write` unit establishes (E) vacuously: every waiting completion it leaves was queued before, at another key. -/
 theorem writeUnit_establishes {waits : Work → Bool} {program : Program} {hooks : Hooks} (obligations : WaitingHooks hooks)

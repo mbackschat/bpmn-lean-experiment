@@ -330,9 +330,11 @@ order is the map's key order, which is no order of entry (KD7). -/
 def allTokens (state : State) : List Token :=
   state.queuedTokens.toList.map (·.2) ++ state.batchTokens
 
-/-- Move the running micro-step's batches under its unit key `unit` (DC4): each signal and token keyed by its index in
-the batch (`UnitKey.signalUnit`, `UnitKey.tokenUnit`), but the signal at an index `grouped` keys under that key, a group
-root of its own (`Step.finishKey?`, DC30), the micro-step's intents as one entry, so every writer keeps appending to the running batch
+/-- Move the running micro-step's batches under its unit key `unit` (DC4): each token keyed by its index in the batch
+(`UnitKey.tokenUnit`), each signal by its place among the ungrouped ones (`UnitKey.signalUnit`), but the signal at an
+index `grouped` keys under that key, a group root of its own (`Step.finishKey?`, DC30). A grouped signal takes no place,
+since which unit of a closure queues it depends on the schedule and the keys of the signals behind it must not. The
+micro-step's intents are one entry, so every writer keeps appending to the running batch
 and the feature layer never sees a key. A token it queues over one already under that key unmarks the one it replaces
 from `busyCount` and `tokensIn`, as `putItem` and `busyPut` do, so the indexes hold the queue whether or not the key was
 fresh. -/
@@ -340,9 +342,11 @@ def queueBatch (state : State) (unit : UnitKey) (grouped : Nat → Option UnitKe
   let replaced (state : State) :=
     state.batchTokens.zipIdx.filterMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope)
   { state with
-      queuedSignals := state.batchSignals.zipIdx.foldl
-        (fun queued (signal, index) => queued.insert ((grouped index).getD (unit.signalUnit index)) signal)
-        state.queuedSignals
+      queuedSignals := (state.batchSignals.zipIdx.foldl (fun (queued, place) (signal, index) =>
+          match grouped index with
+          | some root => (queued.insert root signal, place)
+          | none => (queued.insert (unit.signalUnit place) signal, place + 1))
+        (state.queuedSignals, 0)).1
       queuedTokens := state.batchTokens.zipIdx.foldl (fun queued (token, index) => queued.insert (unit.tokenUnit index) token)
         state.queuedTokens
       busyCount := busyUnmark state.busyCount (replaced state)

@@ -342,7 +342,7 @@ theorem breadth_total {a b : UnitKey} (apart : a ≠ b) :
   | eq => exact absurd (breadth_eq_eq.mp order) apart
   | gt => exact .inr (Std.OrientedCmp.gt_iff_lt.mp order)
 
-/-- A signal unit names the unit that queued it and its index in that unit's batch. -/
+/-- A signal unit names the unit that queued it and its place among that unit's ungrouped signals. -/
 theorem signalUnit_inj {u v : UnitKey} {i j : Nat} : u.signalUnit i = v.signalUnit j ↔ u = v ∧ i = j := by
   simp only [UnitKey.signalUnit, push_inj, UnitStep.signal.injEq]
 
@@ -363,6 +363,40 @@ theorem tokenUnit_apart {u v : UnitKey} (apart : u ≠ v) (i j : Nat) : u.tokenU
   fun same => apart (tokenUnit_inj.mp same).1
 
 end UnitKey
+
+/-- The place of the batch signal at `index` among the ungrouped ones: how many before it `grouped` gives no root. -/
+def signalPlace (grouped : Nat → Option UnitKey) : Nat → Nat
+  | 0 => 0
+  | index + 1 => signalPlace grouped index + if (grouped index).isNone then 1 else 0
+
+/-- The key `State.queueBatch` gives the batch signal at `index`: its group root, or the unit's signal step at its
+place. -/
+def batchKey (unit : UnitKey) (grouped : Nat → Option UnitKey) (index : Nat) : UnitKey :=
+  (grouped index).getD (unit.signalUnit (signalPlace grouped index))
+
+theorem batchKey_none {unit : UnitKey} {grouped : Nat → Option UnitKey} {index : Nat} (none_ : grouped index = none) :
+    batchKey unit grouped index = unit.signalUnit (signalPlace grouped index) := by rw [batchKey, none_, Option.getD_none]
+
+theorem batchKey_some {unit root : UnitKey} {grouped : Nat → Option UnitKey} {index : Nat}
+    (some_ : grouped index = some root) : batchKey unit grouped index = root := by rw [batchKey, some_, Option.getD_some]
+
+theorem signalPlace_mono (grouped : Nat → Option UnitKey) {i j : Nat} (le : i ≤ j) :
+    signalPlace grouped i ≤ signalPlace grouped j := by
+  induction le with
+  | refl => exact Nat.le_refl _
+  | step _ ih => exact Nat.le_trans ih (Nat.le_add_right _ _)
+
+/-- Two ungrouped signals are placed as the batch orders them. -/
+theorem signalPlace_lt {grouped : Nat → Option UnitKey} {i j : Nat} (none_ : grouped i = none) (lt : i < j) :
+    signalPlace grouped i < signalPlace grouped j :=
+  Nat.lt_of_lt_of_le (by simp [signalPlace, none_]) (signalPlace_mono grouped (Nat.succ_le_of_lt lt))
+
+theorem signalPlace_inj {grouped : Nat → Option UnitKey} {i j : Nat} (first : grouped i = none) (second : grouped j = none)
+    (same : signalPlace grouped i = signalPlace grouped j) : i = j := by
+  rcases Nat.lt_trichotomy i j with lt | eq | gt
+  · exact absurd same (Nat.ne_of_lt (signalPlace_lt first lt))
+  · exact eq
+  · exact absurd same.symm (Nat.ne_of_lt (signalPlace_lt second gt))
 
 /-- Between two keys a lexicographic order puts in order and whose leading fields agree, every key agrees on that field,
 and the rest of the order puts the three in order. -/

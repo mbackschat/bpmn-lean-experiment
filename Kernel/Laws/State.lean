@@ -801,12 +801,28 @@ theorem recordEnd_eq (state : State) (key : OccurrenceKey) (terminal : Terminal)
 theorem allTokens_eq (state : State) : state.allTokens = allQueuedTokens state := by
   simp only [State.allTokens, allQueuedTokens]
 
-/-- A micro-step's batches move under its unit key, each entry keyed by its index in the batch (DC4), a signal at an
-index `grouped` keys under that key (DC30). -/
+/-- `State.queueBatch`'s count of the ungrouped signals it has placed is `signalPlace`. -/
+theorem queueSignals_eq (unit : UnitKey) (grouped : Nat → Option UnitKey) (batch : List Signal) (start : Nat)
+    (queued : TreeMap UnitKey Signal compare) :
+    ((batch.zipIdx start).foldl (fun (queued, place) (signal, index) =>
+        match grouped index with
+        | some root => (queued.insert root signal, place)
+        | none => (queued.insert (unit.signalUnit place) signal, place + 1)) (queued, signalPlace grouped start)).1 =
+      (batch.zipIdx start).foldl (fun queued (signal, index) => queued.insert (batchKey unit grouped index) signal) queued := by
+  induction batch generalizing start queued with
+  | nil => rfl
+  | cons first rest ih =>
+    simp only [List.zipIdx_cons, List.foldl_cons]
+    cases found : grouped start with
+    | none => rw [batchKey_none found, ← ih]; simp [signalPlace, found]
+    | some root => rw [batchKey_some found, ← ih]; simp [signalPlace, found]
+
+/-- A micro-step's batches move under its unit key, each token keyed by its index in the batch (DC4) and each signal by
+`batchKey` (DC30). -/
 theorem queueBatch_grouped_eq (state : State) (unit : UnitKey) (grouped : Nat → Option UnitKey) :
     state.queueBatch unit grouped = { state with
     queuedSignals := state.batchSignals.zipIdx.foldl
-      (fun queued (signal, index) => queued.insert ((grouped index).getD (unit.signalUnit index)) signal) state.queuedSignals
+      (fun queued (signal, index) => queued.insert (batchKey unit grouped index) signal) state.queuedSignals
     queuedTokens := state.batchTokens.zipIdx.foldl (fun queued (token, index) => queued.insert (unit.tokenUnit index) token) state.queuedTokens
     busyCount := busyUnmark state.busyCount (state.batchTokens.zipIdx.filterMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope))
     idled := idleReport state.idled state.issuing (state.batchTokens.zipIdx.filterMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope))
@@ -815,6 +831,7 @@ theorem queueBatch_grouped_eq (state : State) (unit : UnitKey) (grouped : Nat �
     outboxes := if state.batchIntents.isEmpty then state.outboxes else state.outboxes.insert unit state.batchIntents
     batchSignals := [], batchTokens := [], batchIntents := [] } := by
   simp only [State.queueBatch]
+  rw [← queueSignals_eq unit grouped state.batchSignals 0 state.queuedSignals]; rfl
 
 /-- `State.queueBatch` leaves no running batch (`Laws.Step.Unbatched`). -/
 theorem queueBatch_unbatched (state : State) (unit : UnitKey) (grouped : Nat → Option UnitKey := fun _ => none) :

@@ -259,7 +259,7 @@ theorem ReadiedQueued.queueBatch {s : State} (held : ReadiedQueued s) (unit : Un
   rw [Laws.State.queueBatch_grouped_eq]
   refine held.carry (fun _ => id) fun run stands completion key reaches landed => ?_
   rcases landed with ⟨member, only⟩ | later
-  · let slot := fun index => (grouped index).getD (unit.signalUnit index)
+  · let slot := Laws.State.batchKey unit grouped
     have found : s.slots.compensation.runMap.get? { scope := run.scope, trigger := run.trigger } = some run.toRecord := by
       rw [Std.ExtTreeMap.get?_eq_getElem?, ← Laws.State.key_mk]
       exact Laws.State.mem_runList.mp stands
@@ -270,12 +270,11 @@ theorem ReadiedQueued.queueBatch {s : State} (held : ReadiedQueued s) (unit : Un
     have grouping : ∀ index, s.batchSignals[index]? = some (joinWork run completion) → grouped index = some key :=
       fun index batched => queued.readied index _ _ _ _ _ batched found rooted
     have keyed : ∀ index, s.batchSignals[index]? = some (joinWork run completion) → slot index = key := fun index batched => by
-      simp only [slot, grouping index batched, Option.getD_some]
+      exact Laws.State.batchKey_some (grouping index batched)
     have taken : ∀ index root, grouped index = some root → slot index = key → root = key := fun index root group named => by
-      simpa only [slot, group, Option.getD_some] using named
+      exact (Laws.State.batchKey_some group).symm.trans named
     have unsignalled : ∀ index, grouped index = none → slot index ≠ key := fun index none named => by
-      simp only [slot, none, Option.getD_none] at named
-      exact Laws.State.readyUnit_apart reaches unit index named.symm
+      exact Laws.State.readyUnit_apart reaches unit _ (named.symm.trans (Laws.State.batchKey_none none))
     have placed : (s.batchSignals.zipIdx.foldl (fun queued (signal, index) => queued.insert (slot index) signal)
         s.queuedSignals)[key]? = some (joinWork run completion) := by
       rcases List.mem_append.mp member with inQueue | batched

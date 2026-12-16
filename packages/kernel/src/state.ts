@@ -514,9 +514,13 @@ export function allTokens(state: State): readonly Token[] {
   return [...orderedEntries(state.queuedTokens).map(([, token]) => token), ...state.batchTokens];
 }
 
-/** Lean's `State.queueBatch`: the running micro-step's batches under its unit key `unit` (DC4), each signal and token keyed
- * by its batch index unless `grouped` gives the signal a root of its own (`finishKey`, DC30), the intents as one entry; a
- * token queued over another under its key unmarks the one it replaces from `busyCount`, `tokensIn` and `reachIn`. */
+/**
+ * Lean's `State.queueBatch`: the running micro-step's batches under its unit key `unit` (DC4), each token keyed by its
+ * batch index, each signal by its place among the ungrouped ones unless `grouped` gives it a root of its own
+ * (`finishKey`, DC30), the intents as one entry. A grouped signal takes no place, since which unit of a closure queues it
+ * depends on the schedule and the keys of the signals behind it must not. A token queued over another under its key
+ * unmarks the one it replaces from `busyCount`, `tokensIn` and `reachIn`.
+ */
 export function queueBatch(state: State, unit: UnitKey, grouped: (index: number) => UnitKey | null = () => null): State {
   let { queuedTokens, busyCount, idled, tokensIn, reachIn } = state; // each token goes in the one descent that finds the token it replaces
   const unmarked: ReachEntry[] = [];
@@ -529,10 +533,16 @@ export function queueBatch(state: State, unit: UnitKey, grouped: (index: number)
     [busyCount, idled, reachIn] = [busyUnmark(busyCount, [replaced.scope]), idleReport(idled, issuerUnit(state), [replaced.scope]), reachUnmark(reachIn, tokenReach(replaced))];
     unmarked.push(...tokenReach(replaced));
   });
+  let { queuedSignals } = state;
+  let place = 0;
+  state.batchSignals.forEach((next, index) => {
+    const root = grouped(index);
+    queuedSignals = orderedInsert(queuedSignals, root ?? signalUnit(unit, place), next, compareUnitKey);
+    if (root === null) place += 1;
+  });
   return {
     ...state, queuedTokens, busyCount, idled, tokensIn, reachIn, reporting: reachReported(state, () => unmarked.map(([at]) => at)),
-    queuedSignals: state.batchSignals.reduce(
-      (queued, next, index) => orderedInsert(queued, grouped(index) ?? signalUnit(unit, index), next, compareUnitKey), state.queuedSignals),
+    queuedSignals,
     outboxes: state.batchIntents.length === 0 ? state.outboxes : orderedInsert(state.outboxes, unit, state.batchIntents, compareUnitKey),
     batchSignals: [], batchTokens: [], batchIntents: [],
   };

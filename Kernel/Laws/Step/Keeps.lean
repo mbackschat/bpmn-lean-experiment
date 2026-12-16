@@ -733,13 +733,13 @@ theorem conclude_grows (framing : Framing hooks hookWrites base) {ctx : Ctx} {un
     Laws.State.queueBatch_signals_size (fun index _ => ?_) fun i _ j _ same => ?_,
     Laws.State.queueBatch_outboxes_size grouped fun inside => absent.2.2 (queuedState.2.2 _ inside)⟩
   · cases found : grouped index with
-    | none => exact fun inside => absent.2.1 index (queuedState.2.1 _ inside)
-    | some root => exact fresh.1 index root found
-  · cases foundI : grouped i <;> cases foundJ : grouped j <;> rw [foundI, foundJ] at same <;>
-      simp only [Option.getD_none, Option.getD_some] at same
-    · exact (Laws.State.UnitKey.signalUnit_inj.mp same).2
-    · exact absurd same.symm (apart j _ foundJ unit i)
-    · exact absurd same (apart i _ foundI unit j)
+    | none => exact fun inside => absent.2.1 _ (queuedState.2.1 _ (Laws.State.batchKey_none found ▸ inside))
+    | some root => exact Laws.State.batchKey_some found ▸ fresh.1 index root found
+  · cases foundI : grouped i <;> cases foundJ : grouped j <;>
+      simp only [Laws.State.batchKey, foundI, foundJ, Option.getD_none, Option.getD_some] at same
+    · exact Laws.State.signalPlace_inj foundI foundJ (Laws.State.UnitKey.signalUnit_inj.mp same).2
+    · exact absurd same.symm (apart j _ foundJ unit _)
+    · exact absurd same (apart i _ foundI unit _)
     · exact fresh.2 i j _ foundI (same ▸ foundJ)
 
 /-- A micro-step whose body keeps every invariant its hooks and phases keep keeps `inv`, and leaves the closure

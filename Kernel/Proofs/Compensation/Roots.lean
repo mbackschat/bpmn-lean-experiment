@@ -195,16 +195,16 @@ theorem ReadyRoots.queueBatch {s : State} (roots : ReadyRoots s) (unit : UnitKey
   have fewer := Laws.State.allSignals_queueBatch s unit grouped
   rw [Laws.State.queueBatch_grouped_eq] at fewer ⊢
   refine ⟨fun work member => roots.apart work ((readied_fewer fewer).subset member), fun key signal found rooted => ?_⟩
-  rcases Laws.State.foldl_insert_getElem? (fun index => (grouped index).getD (unit.signalUnit index)) _ _ key signal found
+  rcases Laws.State.foldl_insert_getElem? (Laws.State.batchKey unit grouped) _ _ key signal found
     with ⟨index, named, inside⟩ | old
   · have queued := List.mem_zipIdx_iff_getElem?.mp inside
     obtain ⟨scope, trigger, ordinal, keyed⟩ := rooted
     cases slot : grouped index with
     | none =>
-      simp only [slot, Option.getD_none] at named
-      exact absurd named (Laws.State.readyUnit_apart keyed unit index)
+      rw [Laws.State.batchKey_none slot] at named
+      exact absurd named (Laws.State.readyUnit_apart keyed unit _)
     | some root =>
-      simp only [slot, Option.getD_some] at named
+      rw [Laws.State.batchKey_some slot] at named
       subst named
       rcases groups index _ slot with ⟨-, finish⟩ | ⟨scope', trigger', ordinal', readiness⟩
       · obtain ⟨_, _, _, finished⟩ := finish

@@ -183,7 +183,7 @@ theorem allSignals_queueBatch (s : State) (unit : UnitKey) (grouped : Nat → Op
     Fewer (allSignals (s.queueBatch unit grouped)) (allSignals s) := by
   rw [queueBatch_grouped_eq]
   simpa [allSignals, List.zipIdx_map_fst] using
-    foldl_insert_fewer (fun index => (grouped index).getD (unit.signalUnit index)) s.batchSignals.zipIdx s.queuedSignals
+    foldl_insert_fewer (batchKey unit grouped) s.batchSignals.zipIdx s.queuedSignals
 
 /-- `Step.conclude` moves a micro-step's tokens under its unit key (`State.queueBatch`): the queue keeps them, at
 most. -/

@@ -360,7 +360,7 @@ theorem NumberedBy.queueBatch {below : Issue → Issue → Prop} {program : Prog
   have queuedIn : ∀ request, Laws.State.Queued (s.queueBatch unit grouped) request → Laws.State.Queued s request :=
     fun _ inQueue => inQueue.imp (fun signal => signalsIn signal) fun token => tokensIn token
   rw [Laws.State.queueBatch_grouped_eq] at signalsIn tokensIn queuedIn ⊢
-  let keyOf (index : Nat) : UnitKey := (grouped index).getD (unit.signalUnit index)
+  let keyOf (index : Nat) : UnitKey := Laws.State.batchKey unit grouped index
   refine ⟨each, { queued with
     targets := fun request inQueue => queued.targets request (queuedIn request inQueue)
     released := fun request inQueue => queued.released request (queuedIn request inQueue)
@@ -380,11 +380,12 @@ theorem NumberedBy.queueBatch {below : Issue → Issue → Prop} {program : Prog
     keyedSignals := fun one two first second first' second' found found' a b order => by
       rcases batch_entry (step := keyOf) found with ⟨x, rfl, atX⟩ | old <;>
         rcases batch_entry (step := keyOf) found' with ⟨y, rfl, atY⟩ | old'
-      · have unitX : keyOf x = unit.signalUnit x := by simp only [keyOf, groups.begin atX, Option.getD_none]
-        have unitY : keyOf y = unit.signalUnit y := by simp only [keyOf, groups.begin atY, Option.getD_none]
+      · have unitX : keyOf x = unit.signalUnit (Laws.State.signalPlace grouped x) := Laws.State.batchKey_none (groups.begin atX)
+        have unitY : keyOf y = unit.signalUnit (Laws.State.signalPlace grouped y) := Laws.State.batchKey_none (groups.begin atY)
         rw [unitX, unitY, Laws.State.UnitKey.breadth_siblings, Laws.State.UnitKey.compare_signal] at order
         exact ordered.signals first second first' second'
-          (Laws.State.pair_of_getElem? (Nat.compare_eq_lt.mp order) atX atY) a b
+          (Laws.State.pair_of_getElem? (Nat.lt_of_not_le fun le =>
+            Nat.not_lt.mpr (Laws.State.signalPlace_mono grouped le) (Nat.compare_eq_lt.mp order)) atX atY) a b
       · exact (ordered.apart first second first' second' (.inl (List.mem_of_getElem? atX)) a two (.inl old') b).elim
       · exact (ordered.apart second first second' first' (.inl (List.mem_of_getElem? atY)) b one (.inl old) a).elim
       · exact ordered.keyedSignals one two first second first' second' old old' a b order
