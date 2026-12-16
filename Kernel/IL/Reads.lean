@@ -71,6 +71,19 @@ def sourceReads : MappingSource → NameSet
 def mappingReads (mappings : List Mapping) : NameSet :=
   mappings.foldl (fun found mapping => found.union (sourceReads mapping.source)) {}
 
+/-- What a configuration value reads: nothing given literally, else what its expression reads. -/
+def valueReads : ValueSource → NameSet
+  | .literal _ => {}
+  | .expression body => expressionReads body
+
+/-- What a list of configuration values reads (`valueReads`). -/
+def valuesRead (values : List ValueSource) : NameSet :=
+  values.foldl (fun found value => found.union (valueReads value)) {}
+
+/-- What a copy list reads: its mappings' sources, and every name for a `variables="all"` entry. -/
+def copyReads (copies : List VariableCopy) : NameSet :=
+  (mappingReads (copiedMappings copies)).union { all := !(allVariables copies).isEmpty }
+
 /-- The variable inputs of the decision table a Business Rule Task's work names, or `none` where a name cannot be told:
 a decision key that is an expression or names no decision, a decision without a table, an input that is no variable.
 Admission refuses each (`work.rule.decisionExpression`, `work.rule.decisionMissing`, `decision.logic`,
@@ -87,21 +100,53 @@ def decisionInputs (program : Program) (work : RuleWork) : Option (List String) 
   | .literalExpression _ => none
   | .foreign _ => none
 
-/-- What `element`'s work reads beside its mappings (`Work.reader?`): every name for a Script Task, whose effect opens
-with every visible variable (`Kernel.Feature.Work.scriptSnapshot`), and a Business Rule Task's decision table's
-variable inputs (`decisionInputs`, `Kernel.Feature.Decision.readInput`). -/
+/-- What a User Task reads as it opens: every field it publishes (`Kernel.Feature.Work.userTaskDetail`), its
+description only where the profile publishes one (`TaskDescription.published`). -/
+def userReads (options : ProfileOptions) (task : UserWork) : NameSet :=
+  valuesRead ([task.name, task.assignee, task.dueDate, task.followUpDate, task.priority,
+    if options.taskDescription = .published then task.description else none].filterMap id ++
+      task.candidateUsers ++ task.candidateGroups)
+
+/-- What a Call reads as it starts its called instance: the copies it maps in and the business key it gives
+(`Kernel.Feature.Work.Call.invoke`). -/
+def callReads (work : CallWork) : NameSet :=
+  work.businessKeys.foldl (fun found key => found.union (expressionReads key)) (mappingReads (copiedMappings work.inputs))
+
+/-- What `element`'s work reads beside its envelope's mappings: every name for a Script Task, whose effect opens
+with every visible variable (`Kernel.Feature.Work.scriptSnapshot`), a Business Rule Task's decision table's
+variable inputs (`decisionInputs`, `Kernel.Feature.Decision.readInput`), a User Task's fields (`userReads`) and a Call's
+copies and business key (`callReads`). -/
 def workReads (program : Program) (element : Element) : NameSet :=
-  match element.activity?.bind fun (_, payload) => payload.work.reader? with
-  | some (.inl _) => { all := true }
-  | some (.inr work) => ((decisionInputs program work).map fun names => { names }).getD { all := true }
-  | none => {}
+  let work := element.activity?.map (·.2.work)
+  let read : NameSet := match work.bind Work.reader? with
+    | some (.inl _) => { all := true }
+    | some (.inr rule) => ((decisionInputs program rule).map fun names => { names }).getD { all := true }
+    | none => {}
+  read.union ((((work.bind Work.user?).map (userReads program.options)).getD {}).union
+    (((work.bind Work.call?).map callReads).getD {}))
+
+/-- What a throw reads as it runs: a Signal's name, payload and business key
+(`Kernel.Feature.Propagation.throwSignal`). Every other throw evaluates nothing. -/
+def throwReads (element : Element) : NameSet :=
+  (((element.event?.bind (·.2.throw?)).bind fun thrown => (throwView thrown).broadcast).map fun record =>
+    (valuesRead record.name.toList).union ((copyReads record.payload).union
+      ((record.businessKey.map expressionReads).getD {}))).getD {}
+
+/-- What opening a subscription evaluates once besides a condition: a Timer's value and a Message's or Signal's name
+(`Kernel.Feature.Subscriptions.waitKind`). A write ordered against the opening changes what the subscription waits for
+until it ends. -/
+def armingReads (trigger : Trigger) : NameSet :=
+  let view := triggerView trigger
+  valuesRead ((view.timer.map (·.schedule.value)).toList ++ (view.message.bind (·.name)).toList ++
+    (view.signal.bind (·.name)).toList)
 
 /-- What `element` reads when it begins: its input mappings, every name for a Multi-Instance definition, whose count,
-collection and condition it evaluates then or later in the closure, and what its work reads (`workReads`), which a
-Script Task's effect and a Business Rule Task's decision read as it begins. -/
+collection and condition it evaluates then or later in the closure, what its work reads (`workReads`) and what its throw
+reads (`throwReads`). What the subscriptions its begin opens evaluate is `armingReads`'s. -/
 def beginReads (program : Program) (element : Element) : NameSet :=
   ((element.envelope?.map fun envelope =>
-    (mappingReads envelope.inputs).union { all := envelope.multiInstance.isSome }).getD {}).union (workReads program element)
+    (mappingReads envelope.inputs).union { all := envelope.multiInstance.isSome }).getD {}).union
+      ((workReads program element).union (throwReads element))
 
 /-- The value copies a Call maps into its called instance, none for other work: the extraction admission, `releaseReads`
 and the laws share; `Feature.Work.Call.invoke` maps the same set, `copiedMappings work.inputs`. -/

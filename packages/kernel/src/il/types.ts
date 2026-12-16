@@ -66,7 +66,7 @@ export {
 export { durationExactMs, RecurrenceRuleTag, type Duration, type RecurrenceInterval, type RecurrenceRule, type TimerRecurrence } from "./types/recurrence.js";
 export {
   DecisionResultMapping, type DeclaredImplementation, type FormMetadata, type FormRef, ImplementationFamily, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork, type UserWork, type Work,
-  WorkTag, formMetadataDeclaresForm, workCall, workIsService, workIsUser, workReceive, workResults,
+  WorkTag, formMetadataDeclaresForm, workCall, workIsService, workIsUser, workReceive, workResults, workUser,
 } from "./types/work.js";
 
 export type ElementId = string;
@@ -868,17 +868,19 @@ export function eventPayloadLinkCatch(payload: EventPayload): string | null {
  * throw's (PC-MESSAGE-09).
  */
 export interface ThrowView { readonly terminates: boolean; readonly signal: SignalTrigger | null;
-  readonly installs: readonly string[]; readonly installsAll: boolean; readonly effect: EffectBinding | null; }
+  readonly installs: readonly string[]; readonly installsAll: boolean; readonly effect: EffectBinding | null;
+  /** A Signal throw whole, for what it evaluates as it broadcasts (`throwReads`). */
+  readonly broadcast: SignalThrow | null; }
 
 export function throwView(thrown: Throw): ThrowView {
-  const none: ThrowView = { terminates: false, signal: null, installs: [], installsAll: false, effect: null };
+  const none: ThrowView = { terminates: false, signal: null, installs: [], installsAll: false, effect: null, broadcast: null };
   switch (thrown.tag) {
     case ThrowTag.Terminate: return { ...none, terminates: true };
     case ThrowTag.Signal:
       return {
         ...none, signal: { signalRef: thrown.payload.signalRef, name: thrown.payload.name },
         installs: copiedMappings(thrown.payload.payload).map((mapping) => mapping.target),
-        installsAll: allVariables(thrown.payload.payload).length > 0,
+        installsAll: allVariables(thrown.payload.payload).length > 0, broadcast: thrown.payload,
       };
     case ThrowTag.Message: return { ...none, effect: thrown.payload.binding };
     case ThrowTag.None: case ThrowTag.Error: case ThrowTag.Escalation: case ThrowTag.Compensation: case ThrowTag.Cancel:

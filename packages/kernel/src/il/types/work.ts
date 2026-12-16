@@ -269,10 +269,10 @@ export function workIsService(work: Work): boolean {
   return assertNever(work);
 }
 
-/** Whether the work opens a User Task. */
-export function workIsUser(work: Work): boolean {
+/** The User Task a work opens, `null` for any other work. */
+export function workUser(work: Work): UserWork | null {
   switch (work.tag) {
-    case WorkTag.User: return true;
+    case WorkTag.User: return work.payload;
     case WorkTag.None:
     case WorkTag.Manual:
     case WorkTag.Receive:
@@ -281,10 +281,13 @@ export function workIsUser(work: Work): boolean {
     case WorkTag.Script:
     case WorkTag.Rule:
     case WorkTag.Call:
-      return false;
+      return null;
   }
   return assertNever(work);
 }
+
+/** Whether the work opens a User Task. */
+export const workIsUser = (work: Work): boolean => workUser(work) !== null;
 
 /**
  * The names a work's own result writes, beside its element's mappings: a User Task's form fields and a Script, Business

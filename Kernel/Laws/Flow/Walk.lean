@@ -544,14 +544,17 @@ def Carries (element : Element) (subscription : Subscription) : Prop :=
   (∃ header payload, element.event? = some (header, payload) ∧ payload.catch? = some subscription) ∨
   EventSubProcessStart element subscription
 
-/-- What a visit reads of the Conditional subscriptions it opens or ends (CIB-OP-0016): beginning an element opens
+/-- What a visit reads of the subscriptions it opens or ends (CIB-OP-0016): beginning an element opens
 what it holds and, unless the walk stops there, ends it; completing one ends it; a region the visit removes ends what
 every removed element carries. Each reads the names through which a write ordered against it changes what it fires
-(`conditionNames`), value-blind. -/
+(`conditionNames`), value-blind. Opening any subscription also reads what the opening evaluates once, a Timer's value or
+a Message's or Signal's name (`armingReads`). -/
 inductive Lifetime (program : Program) (walk : Walk) (chain : List ElementId) : Visit → NameSet → Prop where
   | opens {element : Element} {subscription : Subscription} {trigger : ConditionTrigger} :
       Held program true element subscription → subscription.trigger.condition? = some trigger →
       Lifetime program walk chain (.enters element) (conditionNames program.options.conditionalRetrigger true trigger)
+  | evaluates {element : Element} {subscription : Subscription} : Held program true element subscription →
+      Lifetime program walk chain (.enters element) (armingReads subscription.trigger)
   | runsThrough {element : Element} {subscription : Subscription} {trigger : ConditionTrigger} : ¬ Stops walk element →
       Held program false element subscription → subscription.trigger.condition? = some trigger →
       Lifetime program walk chain (.enters element) (conditionNames program.options.conditionalRetrigger false trigger)
@@ -573,7 +576,7 @@ def VisitRun (program : Program) (walk : Walk) : Visit → Footprint → Prop
   | .enters element, found => (Stops walk element ∧ found = { reads := beginReads program element }) ∨
       (¬ Stops walk element ∧ found = runFootprint program element)
 
-/-- What one visit reads and writes: its run's account (`VisitRun`) and what it reads of the Conditional subscriptions
+/-- What one visit reads and writes: its run's account (`VisitRun`) and what it reads of the subscriptions
 it opens or ends (`Lifetime`). -/
 def VisitFootprint (program : Program) (walk : Walk) (chain : List ElementId) (visit : Visit) (found : Footprint) :
     Prop :=

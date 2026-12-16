@@ -201,17 +201,20 @@ def Work.isService : Work → Bool
   | .rule _ => false
   | .call _ => false
 
+/-- The User Task a work opens, if it opens one. -/
+def Work.user? : Work → Option UserWork
+  | .user task => some task
+  | Work.none => Option.none
+  | .manual => Option.none
+  | .receive _ => Option.none
+  | .service _ => Option.none
+  | .send _ => Option.none
+  | .script _ => Option.none
+  | .rule _ => Option.none
+  | .call _ => Option.none
+
 /-- Whether the work opens a User Task. -/
-def Work.isUser : Work → Bool
-  | .user _ => true
-  | Work.none => false
-  | .manual => false
-  | .receive _ => false
-  | .service _ => false
-  | .send _ => false
-  | .script _ => false
-  | .rule _ => false
-  | .call _ => false
+def Work.isUser (work : Work) : Bool := work.user?.isSome
 
 /-- The names a work's own result writes, beside its element's mappings: a User Task's form fields and a Script,
 Business Rule or Service Task's result variable. -/

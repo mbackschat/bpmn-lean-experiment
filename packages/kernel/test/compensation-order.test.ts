@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, base, boundary, end, errorTrigger, escalationTrigger, flow, gateway, literalValue, loop, mapping, qName, scope, start, userWork,
+  activity, base, boundary, computed, end, errorTrigger, escalationTrigger, flow, gateway, literalValue, loop, mapping, qName, scope, start, userWork,
   variable, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -99,6 +99,25 @@ test("a later subject that reads no name an earlier one writes is compensated co
   );
   const started = driveFrom(program, bound, complete("A"), complete("B"), complete("X"));
   assert.deepEqual(waiting(started), ["HA", "HB"]);
+});
+
+// §13.5.5's data dependency is any reference of the later subject to data the earlier produced, not only a mapping's.
+test("a later subject whose field or boundary reads a name an earlier one writes is compensated first", () => {
+  const present = (name: string): Json => ({ condition: { payload: { condition: { simpleBoolean: { body: { stringEquals: { name, value: "never" } } } },
+    variableName: null, variableEvents: [] } } });
+  const readers: Record<string, readonly [(name: string) => Json, Json]> = {
+    "an assignee": [(name) => activity("B", userWork({ assignee: computed(variable(name)) }), { compensationHandlers: ["HB"] }), { evaluator: "juel" }],
+    "a Conditional boundary": [(name) => activity("B", userWork(), { compensationHandlers: ["HB"], boundaries: [boundary("BB", present(name))] }), {}],
+  };
+  for (const [label, [reader, options]] of Object.entries(readers)) {
+    const compensated = (name: string): string[] => waiting(driveFrom(withOptions(forked(
+      [writing("A", "HA", [mapping("x", text("a"))]), reader(name)],
+      [handlerTask("HA"), handlerTask("HB"), ...(label === "an assignee" ? [] : [end("EBB")])],
+      label === "an assignee" ? [] : [flow("bb", "BB", "EBB")],
+    ), options), bound, complete("A"), complete("B"), complete("X")));
+    assert.deepEqual(compensated("x"), ["HB"], label);
+    assert.deepEqual(compensated("y"), ["HA", "HB"], `${label} that reads another name`);
+  }
 });
 
 /** `A`, a Sub-Process holding `inner` between `AS` and `AE` and `extra`, beside `B`, which reads `y`. */

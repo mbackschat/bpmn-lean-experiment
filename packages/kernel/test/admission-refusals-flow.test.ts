@@ -7,8 +7,8 @@
  * the profile selects CIB's reading (CIB-EXT-0053..0056), and a flow that is not immediate is refused everywhere.
  */
 import {
-  activity, append, base, elementId, mapping, variable, withOptions, catchEvent, conditionOn, duration, end, endAfter, eventBased, eventSubProcess, flow, gateway, link, loop, message, receiveWork, refusalOf, refusalTests, replace,
-  ruleWork, scope, signal, simpleBoolean, start, task, text, userWork, withFlows,
+  activity, append, base, boundary, callWork, computed, copies, definitionRef, elementId, mapping, variable, withOptions, catchEvent, conditionOn, duration, end, endAfter, eventBased, eventSubProcess, flow, gateway, link, loop, message, receiveWork, refusalOf, refusalTests, replace,
+  ruleWork, scope, signal, signalThrow, simpleBoolean, start, task, text, throwing, userWork, withFlows, writer,
 } from "./admission-refusal-support.ts";
 import { grades, resource } from "./decision-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -139,6 +139,13 @@ const racingInside = (inner: string) => (program: Json): Json =>
 /** `racing`'s branches `A` and `B` become the Activities `first` and `second`. */
 const racingWith = (first: Json, second: Json) => (program: Json): Json =>
   replace(replace(racing("unused", "unused")(program), "A", first), "B", second);
+
+/** The process `Called`, whose User Task `PU` waits, beside the program's own. */
+const calling = (program: Json): Json => ({
+  ...withFlows(append(program, start("PS"), activity("PU", userWork()), end("PE")), flow("ps", "PS", "PU"), flow("pe", "PU", "PE")),
+  processes: [{ definition: definitionRef("Called"), children: ["PS", "PU", "PE"], variables: [], executable: true, declarations: [],
+    priorities: { job: null, task: null } }],
+});
 
 /** `racingWith` two Business Rule Tasks evaluating the decision `d`, writing their results to `first` and `second`. */
 const racingRules = (first: string, second: string) => (program: Json): Json => ({
@@ -446,6 +453,35 @@ test("flow: a branch that reads a name a sibling branch writes is refused as flo
   assert.equal(refusalOf(racing("x", "y", "source", "x")(base())), "flow.concurrentWrite", "an outgoing condition");
   assert.equal(refusalOf(racing("x", "y", "z")(base())), null);
   assert.equal(refusalOf(racing("x", "y", "source", "z")(base())), null);
+});
+
+// Every expression a branch evaluates beside its mappings: each commits another state when the sibling's write of `x`
+// runs first, so each is held against that write, while the same element reading `y`, or nothing, is admitted.
+test("flow: a branch whose fields, Timer, Signal data or business key read a name a sibling writes is refused", () => {
+  const timed = (trigger: Json, value: Json): Json => JSON.parse(JSON.stringify(trigger).replace(JSON.stringify(text("PT5M")), JSON.stringify(value))) as Json;
+  const thrown = (over: Json): Json => throwing("B", { signal: { payload: { ...((signalThrow as { signal: { payload: Json } }).signal.payload), ...over } } });
+  const held: Record<string, readonly [(read: string) => Json, Json, ((program: Json) => Json)?]> = {
+    ...Object.fromEntries(["name", "assignee", "dueDate", "followUpDate", "priority"].map((field) =>
+      [`a User Task's ${field}`, [(read: string) => activity("B", userWork({ [field]: computed(variable(read)) })), { evaluator: "juel" }] as const])),
+    "a User Task's candidate users": [(read) => activity("B", userWork({ candidateUsers: [computed(variable(read))] })), { evaluator: "juel" }],
+    "a User Task's candidate groups": [(read) => activity("B", userWork({ candidateGroups: [computed(variable(read))] })), { evaluator: "juel" }],
+    "a published description": [(read) => activity("B", userWork({ description: computed(variable(read)) })), { evaluator: "juel", taskDescription: "published" }],
+    "a Timer catch": [(read) => catchEvent("B", timed(duration("PT5M"), computed(variable(read)))), { evaluator: "juel" }],
+    "a Timer boundary": [(read) => activity("B", userWork(), { boundaries: [boundary("BT", timed(duration("PT5M"), computed(variable(read))))] }),
+      { evaluator: "juel" }, (program) => withFlows(append(program, end("BTE")), flow("bt", "BT", "BTE"))],
+    "a Signal throw's payload": [(read) => thrown({ payload: copies([mapping("p", variable(read))]) }), { signalPayload: "variables" }],
+    "a Signal throw's business key": [(read) => thrown({ businessKey: variable(read) }), { evaluator: "juel", signalPayload: "variables" }],
+    "a Call's business key": [(read) => activity("B", callWork({ businessKeys: [variable(read)] })), { calledBusinessKey: "evaluated" }, calling],
+  };
+  const [written, inner] = writer("A", "x", "PT1M");
+  for (const [label, [branch, options, also = (program: Json) => program]] of Object.entries(held)) {
+    const beside = (read: string): Json => also(withOptions({
+      ...base(), variables: ["x", "y"], elements: [start("S"), gateway("F", "parallel"), ...written, branch(read), gateway("J", "parallel"), end("E")],
+      flows: [flow("s", "S", "F"), flow("a", "F", "A"), flow("b", "F", "B"), flow("ja", "A", "J"), flow("jb", "B", "J"), flow("e", "J", "E"), ...inner],
+    }, options));
+    assert.equal(refusalOf(beside("x")), "flow.concurrentWrite", label);
+    assert.equal(refusalOf(beside("y")), null, `${label} that reads another name`);
+  }
 });
 
 test("flow: Inclusive joins and splits of any shape are admitted", () => {

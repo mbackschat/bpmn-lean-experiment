@@ -3526,7 +3526,7 @@ The same holds for the lifetime of a Conditional subscription against another un
 
 A branch's footprint covers:
 
-- **Reads:** input and output mapping sources, a Call's input sources, outgoing conditions, a Multi-Instance definition and the condition names of every Conditional subscription it opens or ends. An element the branch stops at counts only what it reads when it begins and the subscriptions it opens.
+- **Reads:** input and output mapping sources, a Call's input sources and business key, a User Task's fields, a Signal throw's name, payload and business key, outgoing conditions, a Multi-Instance definition, the condition names of every Conditional subscription it opens or ends, and the Timer value and the Message or Signal name of every subscription it opens (amended 2026-12-16: the fields, the Signal throw's data, the business keys and the Timer values were left out, so a branch reading one beside a writer was admitted, under option combinations no shipped profile selects). An element the branch stops at counts only what it reads when it begins and the subscriptions it opens.
 - **Writes:** output targets and a Call's outputs.
 
 **Evidence:** The pinned source above. The retained [split-branch-order](../scenarios/open-rows/split-branch-order/README.md) witnesses agree:

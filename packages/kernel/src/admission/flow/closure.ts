@@ -50,7 +50,7 @@ import {
 } from "../../il/types.js";
 import { conditionNames, footprint, joined, type Footprint } from "../../il/footprint.js";
 import {
-  beginReads, callInputs, expressionReads, heldLoopReads, mappingReads, meets, multiInstanceItemUnder, noNames, releaseReads, sourceReads,
+  armingReads, beginReads, callInputs, expressionReads, heldLoopReads, mappingReads, meets, multiInstanceItemUnder, noNames, releaseReads, sourceReads,
   union, type NameSet,
 } from "../../il/reads.js";
 import { onward, programEnteredChildren } from "../../il/paths.js";
@@ -901,15 +901,19 @@ export const mayRemove = (program: Program, withdrawal: Withdrawal, id: ElementI
 export const surelyRemoves = (program: Program, withdrawal: Withdrawal, id: ElementId): boolean =>
   removesChecked(program, withdrawal, id) ?? false;
 
-/** The names of `subscriptions`' conditions (`conditionNames`). */
+/**
+ * The names of `subscriptions`' conditions (`conditionNames`) and, as they open, of what opening them evaluates
+ * (`armingReads`).
+ */
 const subscriptionNames = (program: Program, opening: boolean, subscriptions: readonly Subscription[]): NameSet =>
   subscriptions.reduce((found, subscription) => {
     const trigger = triggerCondition(subscription.trigger);
-    return trigger === null ? found : union(found, conditionNames(program.options.conditionalRetrigger, opening, trigger));
+    return union(found, union(trigger === null ? noNames : conditionNames(program.options.conditionalRetrigger, opening, trigger),
+      opening ? armingReads(subscription.trigger) : noNames));
   }, noNames);
 
 /**
- * The Conditional subscriptions `element` opens as it begins (`opening`) or ends as it completes: its boundaries, its
+ * The subscriptions `element` opens as it begins (`opening`) or ends as it completes: its boundaries, its
  * catch, the Event Sub-Process starts of the level its entry opens (a Scope's children, a Call's called processes'), an
  * Event-Based Gateway's arms, and at the opening of a root start Event the root level's starts.
  */
@@ -936,7 +940,7 @@ function heldSubscriptions(program: Program, opening: boolean, element: Element)
       return armCatch === null ? [] : [armCatch];
     })
     : [];
-  return [...boundaries, ...(caught === null ? [] : [caught]), ...inner, ...arms].filter(conditional);
+  return [...boundaries, ...(caught === null ? [] : [caught]), ...inner, ...arms];
 }
 
 /**
@@ -962,7 +966,8 @@ function endedBy(program: Program, withdrawals: readonly Withdrawal[]): NameSet 
  * closure (CIB-EXT-0035). A visit that opens or ends a Conditional subscription, by beginning or completing the element
  * that holds it (`heldSubscriptions`) or by removing its carrier (`endedBy`), reads the names through which a write
  * ordered against it changes what it fires (`conditionNames`), so `races` refuses a concurrent unit's write either side
- * of a subscription's lifetime (CIB-OP-0016). Subscriptions one arming may find true together, a contest the input's
+ * of a subscription's lifetime (CIB-OP-0016); opening any other subscription reads what it evaluates once
+ * (`armingReads`). Subscriptions one arming may find true together, a contest the input's
  * ranking settles where writes after the opening fire one at a time, are read in full: the Conditional arms of an
  * Event-Based Gateway and an interrupting boundary or Event Sub-Process start may fire on entry (`entering`), so their
  * completion or removal reads every name a write may make them true through.
@@ -1006,7 +1011,8 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     compensates.unshift(...compensated(reading, program, element));
   };
   const stopsAt = (element: Element): boolean => walk.stop(element) && !runsThrough(reading, element);
-  // Opening or ending a Conditional subscription, by beginning or completing its carrier, reads its condition's names.
+  // Opening or ending a Conditional subscription, by beginning or completing its carrier, reads its condition's names,
+  // and opening a Timer, Message or Signal what it evaluates once (`armingReads`).
   const lifetime = (visit: Visit): NameSet => {
     switch (visit.tag) {
       case VisitTag.Enters:

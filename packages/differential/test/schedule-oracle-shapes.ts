@@ -6,12 +6,12 @@
  * process, its start Conditional or Signal, interrupting or not, whose body writes. The atoms are writers, Conditional
  * catches, User Tasks, User Tasks whose Data Input Association reads a name (held while it is unset), User Tasks, held
  * ones too, or Sub-Processes that complete at once, each with a Conditional boundary (interrupting or not) whose path
- * writes, Signal throws and catches, a Sub-Process throwing an Escalation its non-interrupting boundary catches before
+ * writes, Signal throws, copying a name into the Signal at times, and catches, a Sub-Process throwing an Escalation its non-interrupting boundary catches before
  * writing, a Multi-Instance Sub-Process (parallel or sequential) around a writer, an Exclusive choice and an Inclusive
  * split with its join over conditions on the written names, a Sub-Process whose Exclusive choice may end in an Error
  * its interrupting boundary catches before writing, a Call Activity, looping at times and with an interrupting
- * Conditional boundary at times, whose called process waits at a User Task or a Signal catch or completes at once and
- * whose output writes, and one User Task, sent round again by a condition at times, or two beside each other with a
+ * Conditional boundary at times, a business key that reads a name at times, whose called process waits at a User Task
+ * or a Signal catch or completes at once and whose output writes, and one User Task, sent round again by a condition at times, or two beside each other with a
  * compensation handler each, before a throw that compensates them: a writer, a User Task or a Sub-Process that
  * completes at once, so a throw begins handlers together, or one once per record of its subject, and one's completion
  * resumes it. Conditions test presence or equality with `cmd`, a value no modeled writer writes, so an equality
@@ -19,7 +19,7 @@
  * (`declaringAll`).
  */
 import {
-  activity, base, boundary, callWork, catchEvent, compensationTrigger, definitionRef, end, errorTrigger, escalationTrigger, eventSubProcess, flow, gateway,
+  activity, base, boundary, callWork, catchEvent, compensationTrigger, copies, definitionRef, end, errorTrigger, escalationTrigger, eventSubProcess, flow, gateway,
   literalValue, loop, mapping, scope, signal, signalThrow, start, terminateThrow, text, throwing, userWork, variable, wired, withOptions,
   writer,
 } from "../../kernel/test/admission-refusal-support.ts";
@@ -28,8 +28,11 @@ import { seededPick } from "./schedule-agreement.ts";
 import { declaringAll } from "./schedule-oracle.ts";
 
 type Json = Record<string, unknown>;
-/** A fragment of a shape; `processes` are the processes its Call Activities call, whose elements `elements` holds. */
-type Part = Readonly<{ elements: Json[]; flows: Json[]; entry: string; exit: string; nodes: number; tag: string; processes?: Json[] }>;
+/**
+ * A fragment of a shape; `processes` are the processes its Call Activities call, whose elements `elements` holds, and
+ * `options` the profile options its atoms need.
+ */
+type Part = Readonly<{ elements: Json[]; flows: Json[]; entry: string; exit: string; nodes: number; tag: string; processes?: Json[]; options?: Json }>;
 export type Shape = Readonly<{ json: Json; tag: string; nodes: number }>;
 
 /** The value an equality condition compares with, which the oracle's commands write (`vocabularyOf`). */
@@ -137,7 +140,13 @@ function generator(seed: number): () => Shape {
           entry: id, exit: id, nodes: 3, tag: `T${kind === 2 ? "" : `[${kind === 0 ? "W" : "H"}(${on})]`}(${interrupting ? "int" : "nonint"} ${condTag}->W(${m}))`,
         };
       }
-      case 6: { const id = fresh("X"); return single(throwing(id, signalThrow), id, "SigThrow"); }
+      case 6: {
+        const id = fresh("X");
+        if (rand(3) > 0) return single(throwing(id, signalThrow), id, "SigThrow");
+        const n = name(); const payload = (signalThrow as { signal: { payload: Json } }).signal.payload;
+        const copying: Json = { signal: { payload: { ...payload, payload: copies([mapping("copied", variable(n))]) } } };
+        return { ...single(throwing(id, copying), id, `SigThrow(${n})`), options: { signalPayload: "variables" } };
+      }
       case 7: { const id = fresh("K"); return single(catchEvent(id, signal()), id, "SigCatch"); }
       case 8: {
         const id = fresh("R"); const m = name();
@@ -184,7 +193,8 @@ function generator(seed: number): () => Shape {
         const key = `${id}P`;
         const looping = rand(3); const mode = looping === 0 ? "sequential" : "parallel";
         const [trigger, condTag] = condition(name()); const interrupted = rand(3) === 0;
-        const call = activity(id, callWork({ calledElement: text(key), outputs: [mapping(m, literalValue({ kind: "string", value: id }))] }), {
+        const businessKey = rand(3) === 0 ? name() : null;
+        const call = activity(id, callWork({ ...(businessKey === null ? {} : { businessKeys: [variable(businessKey)] }), calledElement: text(key), outputs: [mapping(m, literalValue({ kind: "string", value: id }))] }), {
           ...(looping === 2 ? {} : { multiInstance: loop({ outputDataItem: null, mode }) }),
           ...(interrupted ? { boundaries: [boundary(`${id}b`, trigger)] } : {}),
         });
@@ -195,7 +205,8 @@ function generator(seed: number): () => Shape {
             : [flow(`${id}f1`, `${id}s`, `${id}u`), flow(`${id}f2`, `${id}u`, `${id}e`)]),
             ...(interrupted ? [flow(`${id}f3`, `${id}b`, `${id}z`)] : [])],
           entry: id, exit: id, nodes: interrupted ? 2 : 1,
-          tag: `Call${looping === 2 ? "" : looping === 0 ? "seq" : "par"}{${["U", "SigCatch", "-"][waits]!}}->W(${m})${interrupted ? `(int ${condTag})` : ""}`,
+          tag: `Call${looping === 2 ? "" : looping === 0 ? "seq" : "par"}{${["U", "SigCatch", "-"][waits]!}}->W(${m})${interrupted ? `(int ${condTag})` : ""}${businessKey === null ? "" : `[key ${businessKey}]`}`,
+          ...(businessKey === null ? {} : { options: { calledBusinessKey: "evaluated" } }),
           processes: [{ definition: definitionRef(key), children: [`${id}s`, ...(waits === 2 ? [] : [`${id}u`]), `${id}e`], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
         };
       }
@@ -251,6 +262,7 @@ function generator(seed: number): () => Shape {
       elements: parts.flatMap((part) => part.elements), flows, entry: parts[0]!.entry, exit: parts.at(-1)!.exit,
       nodes: parts.reduce((sum, part) => sum + part.nodes, 0), tag: parts.map((part) => part.tag).join("->"),
       processes: parts.flatMap((part) => part.processes ?? []),
+      options: Object.assign({}, ...parts.map((part) => part.options ?? {})) as Json,
     };
   }
 
@@ -310,10 +322,12 @@ function generator(seed: number): () => Shape {
     const laneTag = (lane: Part, index: number): string => `[${lane.tag}${ends.includes(index) ? "->Term" : ""}]`;
     const tag = `${lanes.length === 1 ? lanes[0]!.tag
       : `${lanes.map(laneTag).join(" || ")}${join ? ` => J${tail === null ? "" : `->${tail.tag}`}` : ""}`}${handler === null ? "" : ` + ${handler.tag}`}`;
-    const processes = [...lanes, ...(tail === null ? [] : [tail])].flatMap((part) => part.processes ?? []);
+    const taken = [...lanes, ...(tail === null ? [] : [tail])];
+    const processes = taken.flatMap((part) => part.processes ?? []);
     const program = declaringAll({ ...base(), elements: withMergeDefaults(elements, flows), flows, processes });
     // The standards profile refuses every interrupting Event Sub-Process (`profile.abnormalScopeEnd.withoutOutflow`).
-    return { json: wired(handler?.interrupting === true ? withOptions(program, { abnormalScopeEnd: "completesNormally" }) : program), tag, nodes };
+    const options: Json = Object.assign({}, ...taken.map((part) => part.options ?? {}), handler?.interrupting === true ? { abnormalScopeEnd: "completesNormally" } : {});
+    return { json: wired(Object.keys(options).length === 0 ? program : withOptions(program, options)), tag, nodes };
   }
 }
 

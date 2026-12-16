@@ -257,8 +257,8 @@ theorem rule_il_reads_inputs (program : Program) (header : Header) (work : RuleW
       · cases inputs; exact named
       · cases inputs
     simp only [footprint, NameSet.union, beginReads, List.append_nil, envelope?_activity, Option.map_some,
-        Option.getD_some, workReads, activity?_activity, reader?_rule, Option.bind_some, inputs, Bool.or_false,
-        List.append_assoc, List.mem_append, mem, true_or, or_true]
+        Option.getD_some, workReads, activity?_activity, reader?_rule, Option.bind_some, inputs, List.append_assoc,
+        List.mem_append, mem, true_or, or_true]
 
 /-- A subject the program does not declare reads and writes nothing. -/
 theorem subjectData_missing {program : Program} {subject : ElementId} (missing : program.element? subject = none) :

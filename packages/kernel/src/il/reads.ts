@@ -7,6 +7,7 @@
  * reads as it begins (`beginReads`).
  */
 import {
+  allVariables,
   copiedMappings,
   InstanceCountTag,
   MappingDialect,
@@ -19,17 +20,30 @@ import {
   type ParameterNode,
   ExpressionTag,
   SimpleBooleanTag,
+  TaskDescription,
+  ValueSourceTag,
   assertNever,
   elementActivity,
   elementEnvelope,
+  elementEvent,
+  eventPayloadThrow,
   programDecision,
+  throwView,
+  triggerView,
   workCall,
+  workUser,
   valueSourceLiteral,
+  type CallWork,
   type Element,
   type Expression,
   type Mapping,
+  type ProfileOptions,
   type Program,
   type RuleWork,
+  type Trigger,
+  type UserWork,
+  type ValueSource,
+  type VariableCopy,
 } from "./types.js";
 import { DecisionLogicTag, InputExpressionTag, type InputExpression } from "./types/decision.js";
 import { workReader } from "./types/work.js";
@@ -100,6 +114,15 @@ function parameterNodeReads(node: ParameterNode): NameSet {
 export const mappingReads = (mappings: readonly Mapping[]): NameSet =>
   mappings.reduce((found, mapping) => union(found, sourceReads(mapping.source)), noNames);
 
+/** What a list of configuration values reads: nothing given literally, else what each expression reads. */
+export const valuesRead = (values: readonly (ValueSource | null)[]): NameSet =>
+  values.reduce<NameSet>((found, value) =>
+    value === null || value.tag === ValueSourceTag.Literal ? found : union(found, expressionReads(value.body)), noNames);
+
+/** What a copy list reads: its mappings' sources, and every name for a `variables="all"` entry. */
+export const copyReads = (copies: readonly VariableCopy[]): NameSet =>
+  union(mappingReads(copiedMappings(copies)), { names: [], all: allVariables(copies).length > 0 });
+
 /**
  * The variable inputs of the decision table a Business Rule Task's work names, or `null` where a name cannot be told: a
  * decision key that is an expression or names no decision, a decision without a table, an input that is no variable.
@@ -131,28 +154,66 @@ function inputVariable(expression: InputExpression): string | null {
 }
 
 /**
- * What `element`'s work reads beside its mappings (`workReader`): every name for a Script Task, whose effect opens with
- * every visible variable (`feature/work.ts#scriptSnapshot`), and a Business Rule Task's decision table's variable inputs
- * (`decisionInputs`, `feature/decision.ts#readInput`).
+ * What a User Task reads as it opens: every field it publishes (`feature/work.ts#userTaskDetail`), its description only
+ * where the profile publishes one (`TaskDescription.Published`).
+ */
+const userReads = (options: ProfileOptions, task: UserWork): NameSet =>
+  valuesRead([task.name, task.assignee, task.dueDate, task.followUpDate, task.priority,
+    options.taskDescription === TaskDescription.Published ? task.description : null, ...task.candidateUsers, ...task.candidateGroups]);
+
+/** What a Call reads as it starts its called instance: the copies it maps in and the business key it gives (`invoke`). */
+const callReads = (work: CallWork): NameSet =>
+  work.businessKeys.reduce((found, key) => union(found, expressionReads(key)), mappingReads(copiedMappings(work.inputs)));
+
+/**
+ * What `element`'s work reads beside its envelope's mappings: every name for a Script Task, whose effect opens with
+ * every visible variable (`feature/work.ts#scriptSnapshot`), a Business Rule Task's decision table's variable inputs
+ * (`decisionInputs`, `feature/decision.ts#readInput`), a User Task's fields (`userReads`) and a Call's copies and
+ * business key (`callReads`).
  */
 export function workReads(program: Program, element: Element): NameSet {
   const activity = elementActivity(element);
-  const reader = activity === null ? null : workReader(activity[1].work);
-  if (reader === null) return noNames;
-  if (reader.rule === null) return { names: [], all: true };
-  const names = decisionInputs(program, reader.rule);
-  return names === null ? { names: [], all: true } : { names, all: false };
+  if (activity === null) return noNames;
+  const work = activity[1].work;
+  const reader = workReader(work);
+  const user = workUser(work);
+  const call = workCall(work);
+  const names = reader === null ? [] : reader.rule === null ? null : decisionInputs(program, reader.rule);
+  return union(names === null ? { names: [], all: true } : { names, all: false },
+    union(user === null ? noNames : userReads(program.options, user), call === null ? noNames : callReads(call)));
+}
+
+/**
+ * What a throw reads as it runs: a Signal's name, payload and business key (`feature/propagation/throws.ts`). Every
+ * other throw evaluates nothing.
+ */
+export function throwReads(element: Element): NameSet {
+  const event = elementEvent(element);
+  const thrown = event === null ? null : eventPayloadThrow(event[1]);
+  const record = thrown === null ? null : throwView(thrown).broadcast;
+  return record === null ? noNames : union(valuesRead([record.name]),
+    union(copyReads(record.payload), record.businessKey === null ? noNames : expressionReads(record.businessKey)));
+}
+
+/**
+ * What opening a subscription evaluates once besides a condition: a Timer's value and a Message's or Signal's name
+ * (`feature/subscriptions.ts#waitKind`). A write ordered against the opening changes what the subscription waits for
+ * until it ends.
+ */
+export function armingReads(trigger: Trigger): NameSet {
+  const view = triggerView(trigger);
+  return valuesRead([view.timer?.schedule.value ?? null, view.message?.name ?? null, view.signal?.name ?? null]);
 }
 
 /**
  * What `element` reads when it begins: its input mappings, every name for a Multi-Instance definition, whose count,
- * collection and condition it evaluates then or later in the closure, and what its work reads (`workReads`), which a
- * Script Task's effect and a Business Rule Task's decision read as it begins.
+ * collection and condition it evaluates then or later in the closure, what its work reads (`workReads`) and what its
+ * throw reads (`throwReads`). What the subscriptions its begin opens evaluate is `armingReads`'s.
  */
 export function beginReads(program: Program, element: Element): NameSet {
   const envelope = elementEnvelope(element);
   const own = envelope === null ? noNames : union(mappingReads(envelope.inputs), { names: [], all: envelope.multiInstance !== null });
-  return union(own, workReads(program, element));
+  return union(own, union(workReads(program, element), throwReads(element)));
 }
 
 /**

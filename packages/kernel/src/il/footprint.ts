@@ -42,7 +42,7 @@ import {
   type Subscription,
 } from "./types.js";
 import {
-  beginReads, expressionReads, mappingReads, meets, noNames, releaseReads, union, type NameSet,
+  armingReads, beginReads, expressionReads, mappingReads, meets, noNames, releaseReads, union, type NameSet,
 } from "./reads.js";
 import { workReader } from "./types/work.js";
 
@@ -117,7 +117,7 @@ export function footprint(program: Program, element: Element): Footprint {
     return condition === null ? [] : [condition];
   }).reduce((found, condition) => union(found, expressionReads(condition)), noNames);
   return {
-    reads: union(union(beginReads(program, element), mappingReads(outputs)), union(call === null ? noNames : mappingReads(copiedMappings(call.inputs)), conditions)),
+    reads: union(union(beginReads(program, element), mappingReads(outputs)), conditions),
     writes: {
       names: [...outputs.map((mapping) => mapping.target), ...copiedMappings(call?.outputs ?? []).map((mapping) => mapping.target)],
       all: allVariables(call?.outputs ?? []).length > 0 || deliveredWrites(program, element),
@@ -133,6 +133,15 @@ export function catchWrites(subscription: Subscription): readonly string[] {
   return [...subscription.outputs.map((mapping) => mapping.target), ...triggerView(subscription.trigger).variables];
 }
 
+/** The subscription `element` itself is: a catch's, a start's or an Event Sub-Process's start's. */
+function ownSubscriptions(element: Element): Subscription[] {
+  const event = elementEvent(element);
+  const start = elementStart(element);
+  const scope = elementScope(element);
+  return [event === null ? null : eventPayloadCatch(event[1]), start === null ? null : start[1].subscription,
+    scope === null ? null : scopeKindStart(scope[1].kind)].filter((subscription) => subscription !== null);
+}
+
 /**
  * What `element` writes when it runs, beside its envelope's and a Call's outputs and an Event Sub-Process start's
  * delivered variables, which need the program's options (`footprint`), and what a boundary writes when it fires
@@ -143,10 +152,7 @@ export function catchWrites(subscription: Subscription): readonly string[] {
 export function writes(element: Element): NameSet {
   const activity = elementActivity(element);
   const event = elementEvent(element);
-  const start = elementStart(element);
-  const scope = elementScope(element);
-  const caught = [event === null ? null : eventPayloadCatch(event[1]), start === null ? null : start[1].subscription,
-    scope === null ? null : scopeKindStart(scope[1].kind)].filter((subscription) => subscription !== null);
+  const caught = ownSubscriptions(element);
   const record = event === null ? null : eventPayloadThrow(event[1]);
   const thrown = record === null ? null : throwView(record);
   const collection = elementEnvelope(element)?.multiInstance?.outputCollection ?? null;
@@ -167,18 +173,27 @@ export function programInterior(program: Program, element: Element): Element[] {
   return go(program.elements.length, elementScope(element)?.[1].children ?? []);
 }
 
+/** What `subscriptions` evaluate over their lives: what opening each reads (`armingReads`) and its condition. */
+const subscriptionReads = (subscriptions: readonly Subscription[]): NameSet =>
+  subscriptions.reduce((found, subscription) => {
+    const condition = triggerView(subscription.trigger).condition;
+    return union(found, union(armingReads(subscription.trigger), condition === null ? noNames : expressionReads(condition.condition)));
+  }, noNames);
+
 /**
  * What `element` itself reads and writes over its whole run, over-approximated: the IL's one account of its run
- * (`footprint`, with its work's own reads, `workReads`), what it writes when it runs (`writes`) and what its boundaries
+ * (`footprint`, with its work's own reads, `workReads`), what its own and its boundaries' subscriptions evaluate
+ * (`subscriptionReads`), what it writes when it runs (`writes`) and what its boundaries
  * write when they fire (`catchWrites`), a Multi-Instance element's output data item, every name a User Task installs
  * under `SubmissionRule.InstallsVariables`, and every name for work whose data the model does not show, a plain or
  * Manual Task (none of User, Service, Call, Receive, Script or Business Rule work), as COMPENSATION-SEMANTICS-SPEC D1 (c)
  * reads it: the account says such work touches no name, which holds for the closure, not for §13.5.5's dependency.
  */
 export function runData(program: Program, element: Element): Footprint {
-  const boundaries = (elementEnvelope(element)?.boundaries ?? []).flatMap((boundary) => catchWrites(boundary.subscription));
+  const attached = (elementEnvelope(element)?.boundaries ?? []).map((boundary) => boundary.subscription);
+  const boundaries = attached.flatMap(catchWrites);
   const item = elementEnvelope(element)?.multiInstance?.outputDataItem ?? null;
-  const caught: Footprint = { reads: noNames, writes: union(writes(element), { names: [...boundaries, ...(item === null ? [] : [item])], all: false }) };
+  const caught: Footprint = { reads: subscriptionReads([...attached, ...ownSubscriptions(element)]), writes: union(writes(element), { names: [...boundaries, ...(item === null ? [] : [item])], all: false }) };
   const activity = elementActivity(element);
   let work: Footprint = { reads: noNames, writes: noNames };
   if (activity !== null) {

@@ -595,13 +595,15 @@ def mayRemove (program : Program) (withdrawal : Withdrawal) (id : ElementId) : B
 def surelyRemoves (program : Program) (withdrawal : Withdrawal) (id : ElementId) : Bool :=
   (removesChecked program withdrawal id).getD false
 
-/-- The names of `subscriptions`' conditions (`conditionNames`). -/
+/-- The names of `subscriptions`' conditions (`conditionNames`) and, as they open, of what opening them evaluates
+(`armingReads`). -/
 def subscriptionNames (program : Program) (opening : Bool) (subscriptions : List Subscription) : NameSet :=
   subscriptions.foldl (fun found subscription =>
-    found.union (((subscription.trigger.condition?).map
-      (conditionNames program.options.conditionalRetrigger opening)).getD {})) {}
+    found.union ((((subscription.trigger.condition?).map
+      (conditionNames program.options.conditionalRetrigger opening)).getD {}).union
+        (if opening then armingReads subscription.trigger else {}))) {}
 
-/-- The Conditional subscriptions `element` opens as it begins (`opening`) or ends as it completes: its boundaries, its
+/-- The subscriptions `element` opens as it begins (`opening`) or ends as it completes: its boundaries, its
 catch, the Event Sub-Process starts of the level its entry opens (a Scope's children, a Call's called processes'), an
 Event-Based Gateway's arms, and at the opening of a root start Event the root level's starts. -/
 def heldSubscriptions (program : Program) (opening : Bool) (element : Element) : List Subscription :=
@@ -618,7 +620,7 @@ def heldSubscriptions (program : Program) (opening : Bool) (element : Element) :
   let arms := if (element.gateway?.any fun (_, payload) => (routing payload).waits) then
       (flowTargets program element.outgoing).filterMap fun arm => arm.event?.bind (·.2.catch?)
     else []
-  (boundaries ++ caught ++ inner ++ arms).filter conditional
+  boundaries ++ caught ++ inner ++ arms
 
 /-- The names of the Conditional subscriptions that `withdrawals` end by removing what carries them: a boundary's host,
 a catch, an Event Sub-Process. -/
@@ -644,7 +646,8 @@ called instance (`Taken`); a write arms every Conditional of the program once, s
 closure (CIB-EXT-0035). A visit that opens or ends a Conditional subscription, by beginning or completing the element
 that holds it (`heldSubscriptions`) or by removing its carrier (`endedBy`), reads the names through which a write
 ordered against it changes what it fires (`conditionNames`), so `Footprint.races` refuses a concurrent unit's write
-either side of a subscription's lifetime (CIB-OP-0016). Subscriptions one arming may find true together, a contest the
+either side of a subscription's lifetime (CIB-OP-0016); opening any other subscription reads what it evaluates once
+(`armingReads`). Subscriptions one arming may find true together, a contest the
 input's ranking settles where writes after the opening fire one at a time, are read in full: the Conditional arms of an
 Event-Based Gateway and an interrupting boundary or Event Sub-Process start may fire on entry (`entering`), so their
 completion or removal reads every name a write may make them true through.
@@ -711,7 +714,8 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
                   ends := found.ends || onward.isEmpty },
                 entry element ++ following element)
         -- Opening or ending a Conditional subscription, by beginning or completing its carrier or by removing it, reads
-        -- its condition's names (`conditionNames`), so a concurrent unit's write in either order is a race.
+        -- its condition's names (`conditionNames`), and opening a Timer, Message or Signal what it evaluates once
+        -- (`armingReads`), so a concurrent unit's write in either order is a race.
         let lifetime : NameSet := match visit with
           | .enters element =>
             (subscriptionNames program true (heldSubscriptions program true element)).union

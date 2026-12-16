@@ -47,6 +47,12 @@ inductive TimerSchedule where
   | date (value : ValueSource)
   | cycle (value : ValueSource) (dialect : CycleDialect)
 
+/-- The value a schedule of any family is read from. -/
+def TimerSchedule.value : TimerSchedule → ValueSource
+  | .duration value => value
+  | .date value => value
+  | .cycle value _ => value
+
 /-- `exclusive` is the definition's `camunda:exclusive`, `none` when absent (`BpmnParse.java:3602`); admission refuses
 it (`job.exclusive`). -/
 structure TimerTrigger where
@@ -652,13 +658,16 @@ structure ThrowView where
   installs : List String := []
   installsAll : Bool := false
   effect : Option EffectBinding := none
+  /-- A Signal throw whole, for what it evaluates as it broadcasts (`Kernel.throwReads`). -/
+  broadcast : Option SignalThrow := none
 
 def throwView : Throw → ThrowView
   | .terminate => { terminates := true }
   | .compensation _ => {}
   | .signal record =>
     { signal := some { signalRef := record.signalRef, name := record.name },
-      installs := (copiedMappings record.payload).map (·.target), installsAll := !(allVariables record.payload).isEmpty }
+      installs := (copiedMappings record.payload).map (·.target), installsAll := !(allVariables record.payload).isEmpty
+      broadcast := some record }
   | .message record => { effect := record.binding }
   | .none => {}
   | .error _ => {}

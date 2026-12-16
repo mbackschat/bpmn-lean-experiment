@@ -60,8 +60,7 @@ def footprint (program : Program) (element : Element) : Footprint :=
   let conditions := (element.outgoing.filterMap fun flow => (program.flow? flow).bind (·.condition)).foldl
     (fun found condition => found.union (expressionReads condition)) {}
   let callOutputs := (call.map fun work => (copiedMappings work.outputs).map (·.target)).getD []
-  { reads := ((beginReads program element).union (mappingReads outputs)).union
-      (((call.map fun work => mappingReads (copiedMappings work.inputs)).getD {}).union conditions),
+  { reads := ((beginReads program element).union (mappingReads outputs)).union conditions,
     writes := { names := outputs.map (·.target) ++ callOutputs,
                 all := call.any (fun work => !(allVariables work.outputs).isEmpty) || deliveredWrites program element } }
 
@@ -70,6 +69,11 @@ it caught, an Error's code and message and an Escalation's code (CIB-EXT-0028). 
 def catchWrites (subscription : Subscription) : List String :=
   subscription.outputs.map (·.target) ++ (triggerView subscription.trigger).variables
 
+/-- The subscription `element` itself is: a catch's, a start's or an Event Sub-Process's start's. -/
+def ownSubscriptions (element : Element) : List Subscription :=
+  (element.event?.bind (·.2.catch?)).toList ++ (element.start?.bind (·.2.subscription)).toList ++
+    ((element.scope?).bind fun (_, payload) => payload.kind.start?).toList
+
 /-- What `element` writes when it runs, beside its envelope's and a Call's outputs and an Event Sub-Process start's
 delivered variables, which need the program's options (`footprint`), and what a boundary writes when it fires
 (`catchWrites`): its work's results, its catch's or start's writes, what its Signal throw's receivers install, a
@@ -77,8 +81,7 @@ Signal's `camunda:in` targets or every name (CIB-EXT-0043), and its loop's outpu
 items stay in scope occurrences of its own. -/
 def writes (element : Element) : NameSet :=
   let work := (element.activity?.map fun (_, payload) => payload.work.results).getD []
-  let caught := (element.event?.bind (·.2.catch?)).toList ++ (element.start?.bind (·.2.subscription)).toList ++
-    ((element.scope?).bind fun (_, payload) => payload.kind.start?).toList
+  let caught := ownSubscriptions element
   let thrown := (element.event?.bind (·.2.throw?)).map throwView
   let collection := ((element.envelope?).bind (·.multiInstance)).bind (·.outputCollection)
   { names := work ++ caught.flatMap catchWrites ++ ((thrown.map (·.installs)).getD []) ++ collection.toList
@@ -94,16 +97,23 @@ def Program.interior (program : Program) (element : Element) : List Element :=
       | none => []
   go program.elements.length ((element.scope?.map (·.2.children)).getD [])
 
+/-- What `subscriptions` evaluate over their lives: what opening each reads (`armingReads`) and its condition. -/
+def subscriptionReads (subscriptions : List Subscription) : NameSet :=
+  subscriptions.foldl (fun found subscription => found.union ((armingReads subscription.trigger).union
+    ((subscription.trigger.condition?.map fun trigger => expressionReads trigger.condition).getD {}))) {}
+
 /-- What `element` itself reads and writes over its whole run, over-approximated: the IL's one account of its run
-(`footprint`, with its work's own reads, `workReads`), what it writes when it runs (`writes`) and what its boundaries
+(`footprint`, with its work's own reads, `workReads`), what its own and its boundaries' subscriptions evaluate
+(`subscriptionReads`), what it writes when it runs (`writes`) and what its boundaries
 write when they fire (`catchWrites`), a Multi-Instance element's output data item, every name a User Task installs under
 `SubmissionRule.installsVariables`, and every name for work whose data the model does not show, a plain or Manual Task
 (none of User, Service, Call, Receive, Script or Business Rule work), as COMPENSATION-SEMANTICS-SPEC D1 (c) reads it:
 the account says such work touches no name, which holds for the closure, not for §13.5.5's dependency. -/
 def runData (program : Program) (element : Element) : Footprint :=
-  let boundaries := ((element.envelope?.map (·.boundaries)).getD []).flatMap (catchWrites ·.subscription)
+  let attached := ((element.envelope?.map (·.boundaries)).getD []).map (·.subscription)
+  let boundaries := attached.flatMap catchWrites
   let item := ((element.envelope?.bind (·.multiInstance)).bind (·.outputDataItem)).toList
-  let caught : Footprint := { writes := (writes element).union { names := boundaries ++ item } }
+  let caught : Footprint := { reads := subscriptionReads (attached ++ ownSubscriptions element), writes := (writes element).union { names := boundaries ++ item } }
   let work : Footprint := match element.activity? with
     | some (_, payload) =>
       let abstract := !(payload.work.isUser || payload.work.isService || payload.work.call?.isSome ||
