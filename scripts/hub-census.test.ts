@@ -327,3 +327,30 @@ test("delta mode reports a new and a gone producing field of a changed producer 
     assert.ok(!delta.includes("cancel"));
   });
 });
+
+const placed = `namespace Kernel.Laws
+structure Placed where
+  reserved : Nat
+  element : Nat
+  scope : Nat
+end Kernel.Laws
+`;
+const placers = `namespace Kernel.Proofs
+def real : Laws.Placed := { reserved := 1, element := 2, scope := 3 }
+theorem local_binding (n : Nat) : n = n := by
+  have reserved := n
+  have _ := foo (element := n)
+  rfl
+instance placedDefault : Inhabited Laws.Placed where
+  default :=
+    { reserved := 0
+      element := 0
+      scope := 0 }
+end Kernel.Proofs
+`;
+
+test("a local binding and a named call argument are no field assignments of a record", () => {
+  withTree({ "Kernel/Laws/Placed.lean": placed, "Kernel/Proofs/Placers.lean": placers }, (root) => {
+    assert.deepEqual(censusOf(root).records.map((row) => [row.record, row.enumerators]), [["Laws.Placed", ["Proofs.real", "Proofs.placedDefault"]]]);
+  });
+});

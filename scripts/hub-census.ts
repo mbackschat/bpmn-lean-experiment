@@ -589,11 +589,18 @@ function resultHeads(m: Model): Map<number, string | undefined> {
   return heads;
 }
 
+/**
+ * A `name :=` inside a structure literal or `with` update. A local binding (`have name :=`, `let name :=`, `set name :=`) and
+ * a named call argument (`(name := e)`) write the same text and assign no field, so the lookbehinds refuse them.
+ */
+const literalAssignment = (field: string): string =>
+  String.raw`(?<![\w'.])(?<!\(\s{0,3})(?<!\b(?:have|haveI|let|letI|set|replace)\b[^\n:=({]*)${escapeRe(field)}\s*:=`;
+
 /** Patterns for a folded field name over folded text. */
 const assignsField = (field: string): RegExp =>
-  dyn(String.raw`^ {2,6}${escapeRe(field)}(?![\w'.])[^\n]*:=|(?<![\w'.])${escapeRe(field)}\s*:=`, "m");
+  dyn(String.raw`^ {2,6}${escapeRe(field)}(?![\w'.])[^\n]*:=|${literalAssignment(field)}`, "m");
 const assignsFieldOrArm = (field: string): RegExp =>
-  dyn(String.raw`^ {2,6}${escapeRe(field)}(?![\w'.])[^\n]*?(?::=|=>)|(?<![\w'.])${escapeRe(field)}\s*:=`, "m");
+  dyn(String.raw`^ {2,6}${escapeRe(field)}(?![\w'.])[^\n]*?(?::=|=>)|${literalAssignment(field)}`, "m");
 
 /** Whether a declaration assigns at least `need` of the record's fields by name, at a structure body or instance. */
 function assigns(d: Decl, fields: ReadonlyArray<string>, need: number, pattern: (field: string) => RegExp): string[] | undefined {
