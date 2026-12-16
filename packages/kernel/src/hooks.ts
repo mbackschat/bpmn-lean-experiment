@@ -1088,9 +1088,6 @@ export interface Hooks {
   /** Compensation: `Signal.compensationReady`. */
   readonly compensationReady: (ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, ordinal: number, state: State) =>
     Outcome;
-  /** Compensation: `Signal.compensationFailed`. */
-  readonly failCompensation: (
-    ctx: Ctx, handler: ScopeOccurrenceId, code: string, message: string | null, origin: Origin, state: State) => Outcome;
   // The completion pipeline, in the order `step.ts` runs it
   /** Subscriptions: disarm the items attached to the completing occurrence. */
   readonly leave: (ctx: Ctx, occurrence: Occurrence, state: State) => Outcome;
@@ -1180,7 +1177,6 @@ export const defaultHooks: Hooks = {
   raise: () => refuse("raise"),
   compensate: () => refuse("compensate"),
   compensationReady: () => refuse("compensationReady"),
-  failCompensation: () => refuse("failCompensation"),
   leave: () => refuse("leave"),
   select: () => semanticFailure(SemanticCause.Invariant, "select"), // a registry without the hook
   writeOutputs: () => refuse("writeOutputs"),

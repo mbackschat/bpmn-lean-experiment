@@ -185,9 +185,6 @@ function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
     case SignalTag.Compensate:
       return other((state) => hooks.compensate(ctx, next.scope, next.activity, next.trigger, next.leave, next.resume, state), [], [],
         [next.scope]);
-    case SignalTag.CompensationFailed:
-      return other((state) => hooks.failCompensation(ctx, next.handler, next.code, next.message, next.origin, state), [], [],
-        [next.handler]);
     case SignalTag.CompensationReady:
       return { ...other((state) => hooks.compensationReady(ctx, next.scope, next.trigger, next.ordinal, state), [], [],
         [next.scope]), ready: [next.scope, next.trigger, next.ordinal] };

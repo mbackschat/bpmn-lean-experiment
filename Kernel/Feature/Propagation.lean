@@ -60,13 +60,17 @@ item 2), applied before the search goes on so that an outer Call's pass reads it
 interrupt go at once, as its items do (`State.withdrawOccurrence`), so that the leave a raising handler queued before
 the interruption advances no run the interruption removes. `handlerRecord` (`Compensation.runningRecord`): the record
 whose handler or group runs in a compensation handler's context, which the search reads there under
-`propagatesFromHandler`. -/
+`propagatesFromHandler`. `handlerFailed` (`Compensation.handlerFailed`): the trigger and the handler an Error that
+stopped at a handler's context names in the instance's failure, read from the state whose scope role stopped the
+search. -/
 structure PropagationHooks where
   mappedErrorOutputs : Ctx → Origin → List (String × Value) → State → Outcome := fun _ _ _ state => .ok state
   writeCaught : Ctx → ScopeOccurrenceId → List (String × Value) → State → Outcome := fun _ _ _ state => .ok state
   callOutputs : Ctx → ScopeOccurrence → State → Outcome := fun _ _ state => .ok state
   dropRuns : Ctx → ScopeOccurrenceId → State → State := fun _ _ state => state
   handlerRecord : Ctx → ScopeOccurrenceId → State → Option Compensable := fun _ _ _ => none
+  handlerFailed : Ctx → ScopeOccurrenceId → Origin → State → Except Failure (List (String × OccurrenceName)) :=
+    fun _ _ _ _ => .ok []
 
 /-- The Activity `origin.host` that raised a business Error leaves, with its Error-path outputs, once the search has
 decided: after every Call output pass and the catcher's variables, before the interrupted host's outputs, the
@@ -112,11 +116,13 @@ Cancel always finds a catcher: admission admits a Cancel End only directly in a 
 (`throw.cancel.outsideTransaction`, `throw.cancel.uncaught`), which the search reaches first. -/
 def exhausted (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin)
     (handler : Option ScopeOccurrenceId) (state : State) : Outcome := do
-  let state ← hostLeaves hooks ctx origin state
+  let left ← hostLeaves hooks ctx origin state
   match raised, handler with
-  | .error code message, some context => .ok (state.signal (.compensationFailed context code message origin))
-  | .error code message, none => unhandledError ctx code message origin state
-  | .escalation _, _ => .ok (throwerLeaves ctx origin state)
+  | .error code message, some context => do
+    let related ← hooks.handlerFailed ctx context origin state
+    .ok (left.signal (.endInstance .failed (some { code, message, occurrence := throwerRef left origin, related })))
+  | .error code message, none => unhandledError ctx code message origin left
+  | .escalation _, _ => .ok (throwerLeaves ctx origin left)
   | .cancel, _ => .error (.semanticFailure .invariant "cancel-uncaught")
 
 /-- The search decided at a catcher whose event scope is `scope`: write its code and message variables from there

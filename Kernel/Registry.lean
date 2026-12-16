@@ -34,8 +34,8 @@ def subscriptionsHooks : Feature.Subscriptions.SubscriptionsHooks :=
   { correlationAccepts := Feature.Correlation.correlationAccepts }
 
 /-- What Propagation's catcher search reaches of the others: Work's Error-path leave, Data's outward writes of the catch
-variables and of a Call's raised outputs, Compensation's drop of the runs an interrupting catcher removes and its record
-of the handler running in a context. -/
+variables and of a Call's raised outputs, Compensation's drop of the runs an interrupting catcher removes its record
+of the handler running in a context and what that handler's failure names. -/
 def propagationHooks : Feature.Propagation.PropagationHooks :=
   { mappedErrorOutputs := Feature.Work.mappedErrorOutputs Feature.Data.writeOutputs
     writeCaught := fun ctx scope writes => Feature.Data.writeOutputs ctx scope writes .outward
@@ -43,7 +43,8 @@ def propagationHooks : Feature.Propagation.PropagationHooks :=
       let (scope, writes) ← Feature.Work.Call.raisedOutputs ctx root state
       Feature.Data.writeOutputs ctx scope writes .outward state
     dropRuns := Feature.Compensation.dropWithin
-    handlerRecord := Feature.Compensation.runningRecord }
+    handlerRecord := Feature.Compensation.runningRecord
+    handlerFailed := Feature.Compensation.handlerFailed }
 
 def hooks : Hooks :=
   { arriveStart := Feature.Starts.arriveStart startsHooks
@@ -71,7 +72,6 @@ def hooks : Hooks :=
     raise := Feature.Propagation.raise propagationHooks
     compensate := Feature.Compensation.compensate
     compensationReady := Feature.Compensation.ready
-    failCompensation := Feature.Compensation.failCompensation
     leave := Feature.Subscriptions.leave
     written := Feature.Subscriptions.offerWrites
     select := Feature.Flow.select

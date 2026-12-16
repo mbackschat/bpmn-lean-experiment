@@ -829,35 +829,43 @@ theorem completed_keptOutside {ctx : Ctx} {occurrence : Occurrence} {state after
   obtain ⟨-, -, rfl⟩ := rest
   exact (Laws.State.issuePosition_keptOutside state).trans (Laws.State.retain_keptOutside _ _ _)
 
-/-- A committed `Hooks.failCompensation` queued the instance's failure with the Error raised at `origin`, naming the
-trigger of the run the running-context index finds holding the handler context (`Holds.of_holder?`) and the handler's
-occurrence in that context, and changed nothing else. -/
-theorem failCompensation_spec {ctx : Ctx} {handler : ScopeOccurrenceId} {code : String} {message : Option String}
-    {origin : Origin} {state after : State}
-    (ran : Feature.Compensation.failCompensation ctx handler code message origin state = .ok after) :
-    ∃ owner context element activation role, state.slots.compensation.holder? handler = some owner ∧
-      context ∈ state.scopes ∧ context.id = handler ∧ context.element = some element ∧
-      after = state.signal (.endInstance .failed (some {
-        code, message,
-        occurrence := {
-          processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := .element },
-        related := [("trigger", owner.trigger),
-          ("handler", { processInstanceId := state.instanceOf handler, element, activation, role })] })) := by
-  unfold Feature.Compensation.failCompensation at ran
-  simp only [bind, Except.bind] at ran
+/-- What a failed handler names (`Compensation.handlerFailed`): the trigger of the run the running-context index finds
+holding its context (`Holds.of_holder?`), and the handler's occurrence in that context. -/
+theorem handlerFailed_spec {ctx : Ctx} {context : ScopeOccurrenceId} {origin : Origin} {state : State}
+    {related : List (String × OccurrenceName)}
+    (ran : Feature.Compensation.handlerFailed ctx context origin state = .ok related) :
+    ∃ owner record activation role, state.slots.compensation.holder? context = some owner ∧
+      owner.running[context]? = some record ∧
+      related = [("trigger", owner.trigger), ("handler", { processInstanceId := state.instanceOf context
+                                                           element := record.handler.getD record.subject, activation, role })] := by
+  unfold Feature.Compensation.handlerFailed at ran
   split at ran
-  · rename_i context foundContext
-    split at ran
-    · rename_i owner foundRun
-      split at ran
-      · rename_i element elementOf
-        repeat' split at ran
-        all_goals cases ran
-        all_goals exact ⟨owner, context, element, _, _, foundRun,
-          (Laws.State.scopeOf?_some foundContext).1, (Laws.State.scopeOf?_some foundContext).2, elementOf, rfl⟩
-      · cases ran
-    · cases ran
+  · rename_i owner record found restored
+    rw [Laws.State.restoredIn?_holder, found, Option.bind_some] at restored
+    simp only [bind, Except.bind] at ran
+    repeat' split at ran
+    all_goals cases ran
+    all_goals exact ⟨owner, record, _, _, found, restored, rfl⟩
   · cases ran
+
+/-- A context `Step` calls a compensation handler's (`Laws.Step.scopeRole_handler`) has its run, so a search that stopped
+there never finds the failed handler without one (hub class H8). -/
+theorem handlerFailed_run {ctx : Ctx} {context : ScopeOccurrenceId} {origin : Origin} {state : State}
+    (held : state.slots.compensation.held context = true) :
+    Feature.Compensation.handlerFailed ctx context origin state ≠
+      .error (.semanticFailure .invariant "compensation-handler-without-run") := by
+  obtain ⟨owner, found⟩ := Laws.State.held_holder held
+  obtain ⟨record, running⟩ : ∃ record, owner.running[context]? = some record :=
+    Option.isSome_iff_exists.mp
+      (Std.ExtTreeMap.contains_eq_isSome_getElem? (t := owner.running) ▸ (Laws.State.holder?_holds found).2)
+  intro ran
+  unfold Feature.Compensation.handlerFailed at ran
+  split at ran
+  · simp only [bind, Except.bind] at ran
+    repeat' split at ran
+    all_goals first | cases ran | simp at ran
+  · rename_i absent
+    exact absent owner record found (by rw [Laws.State.restoredIn?_holder, found, Option.bind_some, running])
 
 end Kernel.Laws.Compensation
 

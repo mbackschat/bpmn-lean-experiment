@@ -1121,8 +1121,6 @@ theorem dispatchSignal_ok {hooks : Hooks} {ctx : Ctx} {signal : Signal} {state a
     exact (Except.ok.inj ran) ▸ .onEndInstance
   | compensate scope activity trigger leave resume =>
     exact .onCompensate (scope_of_present present (by simp [signalWork])) ran
-  | compensationFailed handler code message origin =>
-    exact .onCompensationFailed (scope_of_present present (by simp [signalWork])) ran
   | compensationReady scope trigger ordinal =>
     exact .onCompensationReady (scope_of_present present (by simp [signalWork])) ran
 

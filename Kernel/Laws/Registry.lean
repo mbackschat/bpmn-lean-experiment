@@ -55,7 +55,8 @@ theorem hooks_raise : Registry.hooks.raise = Feature.Propagation.raise
         let (scope, writes) ← Feature.Work.Call.raisedOutputs ctx root state
         Feature.Data.writeOutputs ctx scope writes .outward state
       dropRuns := Feature.Compensation.dropWithin
-      handlerRecord := Feature.Compensation.runningRecord } := by
+      handlerRecord := Feature.Compensation.runningRecord
+      handlerFailed := Feature.Compensation.handlerFailed } := by
   simp only [Registry.hooks, Registry.propagationHooks]
 
 /-- Scopes enters every Scope. -/
@@ -133,10 +134,6 @@ theorem hooks_handlerCompleted : Registry.hooks.handlerCompleted = Feature.Compe
 
 /-- Compensation decides every handler left without completing. -/
 theorem hooks_handlerEnded : Registry.hooks.handlerEnded = Feature.Compensation.handlerEnded := by
-  simp only [Registry.hooks]
-
-/-- Compensation fails every handler left uncaught. -/
-theorem hooks_failCompensation : Registry.hooks.failCompensation = Feature.Compensation.failCompensation := by
   simp only [Registry.hooks]
 
 /-- Subscriptions arrives at every catch Event. -/

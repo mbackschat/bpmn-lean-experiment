@@ -409,34 +409,23 @@ def handlerEnded (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome
     else .ok state
   | .failsInstance | .selected _ => .ok state
 
-/-- `Signal.compensationFailed`: an Error raised at `origin`, an effect's reported Error or an Error End Event inside a
-handler Sub-Process, left the handler context `handler` uncaught (COMPH-FAIL-01). The handler's public occurrence is the
+/-- What an Error raised at `origin`, an effect's reported Error or an Error End Event inside a handler Sub-Process,
+names in the failure of its instance when it leaves the handler context `context` uncaught (COMPH-FAIL-01,
+`Propagation.PropagationHooks.handlerFailed`): the run's trigger and the handler. The handler's public occurrence is the
 raising Activity itself or, for a Sub-Process handler, its occurrence in that context. -/
-def failCompensation (_ : Ctx) (handler : ScopeOccurrenceId) (code : String) (message : Option String)
-    (origin : Origin) (state : State) : Outcome := do
-  let context ← match state.scopeOf? handler with
-    | some context => .ok context
-    | none => .error (.semanticFailure .invariant "compensation-handler-gone")
-  let run ← match state.slots.compensation.holder? handler with
-    | some run => .ok run
-    | none => .error (.semanticFailure .invariant "compensation-handler-without-run")
-  let element ← match context.element with
-    | some element => .ok element
-    | none => .error (.semanticFailure .invariant "compensation-handler-without-element")
-  let (handlerActivation, handlerRole) ←
-    if origin.element == element then .ok (origin.activation, ActivationRole.element)
-    -- A pass over every occurrence, linear by necessity: the failure this queues ends the instance, whose clearing
-    -- removes every occurrence anyway (`Step.endInstance`).
-    else match state.occurrences.find? (fun candidate => candidate.scope == handler && candidate.element == element) with
-      | some occurrence => .ok (occurrence.activation, occurrence.role)
-      | none => .error (.semanticFailure .invariant "compensation-handler-not-started")
-  let handlerInstance := state.instanceOf handler
-  let failure : InstanceFailure :=
-    { code, message
-      occurrence := { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation
-                      role := .element }
-      related := [("trigger", run.trigger),
-        ("handler", { processInstanceId := handlerInstance, element, activation := handlerActivation, role := handlerRole })] }
-  .ok (state.signal (.endInstance .failed (some failure)))
+def handlerFailed (_ : Ctx) (context : ScopeOccurrenceId) (origin : Origin) (state : State) :
+    Except Failure (List (String × OccurrenceName)) :=
+  match state.slots.compensation.holder? context, state.slots.compensation.restoredIn? context with
+  | some run, some record => do
+    let element := record.handler.getD record.subject
+    let (activation, role) ←
+      if origin.element == element then .ok (origin.activation, ActivationRole.element)
+      -- A pass over every occurrence, linear by necessity: the failure these name ends the instance, whose clearing
+      -- removes every occurrence anyway (`Step.endInstance`).
+      else match state.occurrences.find? (fun candidate => candidate.scope == context && candidate.element == element) with
+        | some occurrence => .ok (occurrence.activation, occurrence.role)
+        | none => .error (.semanticFailure .invariant "compensation-handler-not-started")
+    .ok [("trigger", run.trigger), ("handler", { processInstanceId := state.instanceOf context, element, activation, role })]
+  | _, _ => .error (.semanticFailure .invariant "compensation-handler-without-run")
 
 end Kernel.Feature.Compensation

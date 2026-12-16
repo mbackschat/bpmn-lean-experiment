@@ -202,10 +202,8 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
     inv (state.signal (.occur element scope leave writes rule))
   /-- An interrupted Scope's output mappings. -/
   write : ∀ state scope writes rule, inv state → inv (state.signal (.write scope writes rule))
-  /-- An Error that reached a compensation handler's context. -/
-  failCompensation : ∀ state handler code message origin, inv state →
-    inv (state.signal (.compensationFailed handler code message origin))
-  /-- An uncaught Error's failed instance end. -/
+  /-- The failed instance end of an Error no catcher takes, at its instance's root or at a compensation handler's
+  context. -/
   fail : ∀ state failure, inv state → inv (state.signal (.endInstance .failed (some failure)))
   /-- A rolled-back Transaction's disarmed boundaries, keeping the scope occurrences. -/
   disarm : ∀ state host, inv state → inv (state.disarm host) ∧ (state.disarm host).scopes = state.scopes
@@ -324,7 +322,7 @@ structure QuietSteps (quiet : Signal → Prop) : Prop where
   cancel : ∀ occurrence, quiet (.cancel occurrence)
   occur : ∀ element scope leave writes rule, quiet (.occur element scope leave writes rule)
   write : ∀ scope writes rule, quiet (.write scope writes rule)
-  fail : ∀ failure, quiet (.endInstance .failed (some failure))
+  fail : ∀ code message occurrence, quiet (.endInstance .failed (some { code, message, occurrence }))
   compensate : ∀ scope activity trigger leave resume, quiet (.compensate scope activity trigger leave resume)
 
 /-- A caught boundary, anchored where it occurs and listing its outgoing flows, fires: it cancels its host if it

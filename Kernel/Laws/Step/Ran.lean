@@ -222,10 +222,6 @@ inductive Performed (hooks : Hooks) (ctx : Ctx) : Signal → State → State →
       {resume : Option Resume} {state after : State} : ScopeStands state scope →
       hooks.compensate ctx scope activity trigger leave resume state = .ok after →
       Performed hooks ctx (.compensate scope activity trigger leave resume) state after
-  | onCompensationFailed {handler : ScopeOccurrenceId} {code : String} {message : Option String} {origin : Origin}
-      {state after : State} : ScopeStands state handler →
-      hooks.failCompensation ctx handler code message origin state = .ok after →
-      Performed hooks ctx (.compensationFailed handler code message origin) state after
   | onCompensationReady {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat} {state after : State} :
       ScopeStands state scope → hooks.compensationReady ctx scope trigger ordinal state = .ok after →
       Performed hooks ctx (.compensationReady scope trigger ordinal) state after

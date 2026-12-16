@@ -176,8 +176,6 @@ export enum SignalTag {
   EndInstance = "endInstance",
   /** Run the compensation handlers retained in `scope` for `trigger`. */
   Compensate = "compensate",
-  /** An Error left the compensation handler context `handler` uncaught. */
-  CompensationFailed = "compensationFailed",
   /** The left handler context `context` released readiness work of the run in `scope`, run as a unit of its own (DC30). */
   CompensationReady = "compensationReady",
   /** Re-evaluate the InputSet of the held occurrence `occurrence`, which a write may have made available (`step/release.ts`). */
@@ -214,10 +212,6 @@ export type Signal =
       readonly trigger: OccurrenceName;
       readonly leave: OccurrenceId | null;
       readonly resume: Resume | null;
-    }
-  | {
-      readonly tag: SignalTag.CompensationFailed; readonly handler: ScopeOccurrenceId; readonly code: string;
-      readonly message: string | null; readonly origin: Origin;
     }
   | { readonly tag: SignalTag.CompensationReady; readonly scope: ScopeOccurrenceId; readonly trigger: OccurrenceName; readonly ordinal: number }
   | { readonly tag: SignalTag.Release; readonly occurrence: OccurrenceId };

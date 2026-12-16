@@ -66,7 +66,7 @@ def beginsOf (signals : List Signal) : List BeginRequest :=
     | .begin request => some request
     | .raise _ _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _
     | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _
-    | .compensationFailed _ _ _ _ | .compensationReady _ _ _ | .release _ => none
+    | .compensationReady _ _ _ | .release _ => none
 
 /-- The requests of the deferred begins of `tokens`, in stack order. -/
 def deferredOf (tokens : List Token) : List BeginRequest :=
@@ -224,7 +224,7 @@ def occursOf (signals : List Signal) : List ElementId :=
     | .compensate _ _ _ _ (some (.occur element _ _)) => some element
     | .compensate _ _ _ _ (some (.complete _ _)) | .compensate _ _ _ _ (some (.group _)) | .compensate _ _ _ _ none
     | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
-    | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ _ | .release _ => none
+    | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
 
 /-- A release reserves no element, so a proof outside the Signal owners reads this instead of unfolding `occursOf`. -/
 theorem occursOf_release (occurrence : OccurrenceId) : occursOf [Signal.release occurrence] = [] := rfl
@@ -311,7 +311,7 @@ def placing : Signal → Bool
   | .occur _ _ _ _ _ | .raise _ _ => true
   | .complete _ (.flows selected) _ _ => !selected.isEmpty
   | .complete _ .outgoing _ _ | .complete _ .raised _ _ | .begin _ | .write _ _ _
-  | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ _ | .release _ => false
+  | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationReady _ _ _ | .release _ => false
 
 /-- A completion by no named flow places nothing. -/
 theorem placing_complete {occurrence : OccurrenceId} {leave : Leave} {writes : List (String × Value)} {rule : WriteRule}
@@ -847,8 +847,6 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
       PendingIn (inv ctx.program) element) →
     Laws.State.Popped (inv ctx.program) (.compensate scope activity trigger leave resume) state →
     hooks.compensate ctx scope activity trigger leave resume state = .ok after → inv ctx.program after
-  failCompensation : ∀ ctx handler code message origin state after, inv ctx.program state → ScopeStands state handler →
-    hooks.failCompensation ctx handler code message origin state = .ok after → inv ctx.program after
   /-- A readiness signal is taken off a queue that kept `inv`, so an invariant over the queued readiness work reads
   what that queue said of the work it runs (#196 L1b). -/
   compensationReady : ∀ ctx scope trigger ordinal state after, inv ctx.program state → ScopeStands state scope →

@@ -177,8 +177,9 @@ theorem exhausted_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Prop
   obtain ⟨left, leaves, ran⟩ := ok_bind ran
   obtain ⟨kept, steady, -⟩ := hostLeaves_keeps search holds settled leaves
   split at ran
-  · cases ran
-    exact ops.failCompensation _ _ _ _ _ kept
+  · obtain ⟨related, -, ran⟩ := ok_bind ran
+    cases ran
+    exact ops.fail _ _ kept
   · unfold Feature.Propagation.unhandledError at ran
     split at ran
     · cases ran
@@ -192,6 +193,21 @@ theorem exhausted_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Prop
   · cases ran
     exact throwerLeaves_keeps ops kept (thrown.steady steady.occurrences)
   · simp at ran
+
+/-- An Error whose search stops at a compensation handler's context leaves its host and then queues the failed end of the
+instance, naming what `hooks.handlerFailed` reads of the state the search stopped in. -/
+theorem exhausted_handler {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks} {code : String} {message : Option String}
+    {origin : Origin} {handler : ScopeOccurrenceId} {state after : State}
+    (ran : Feature.Propagation.exhausted hooks ctx (.error code message) origin (some handler) state = .ok after) :
+    ∃ left related, Feature.Propagation.hostLeaves hooks ctx origin state = .ok left ∧
+      hooks.handlerFailed ctx handler origin state = .ok related ∧
+      after = left.signal (.endInstance .failed (some
+        { code, message, occurrence := Feature.Propagation.throwerRef left origin, related })) := by
+  unfold Feature.Propagation.exhausted at ran
+  obtain ⟨left, leaves, ran⟩ := ok_bind ran
+  obtain ⟨related, named, ran⟩ := ok_bind ran
+  cases ran
+  exact ⟨left, related, leaves, named, rfl⟩
 
 /-- The scope occurrence a caught Cancel rolls back stands. -/
 theorem cancelledScope_stands {origin : Origin} {occurrence : ScopeOccurrence} {state : State}
@@ -609,13 +625,15 @@ structure QuietHooks (ctx : Ctx) (quiet : Signal → Prop) (hooks : Feature.Prop
   callOutputs : ∀ root state after, hooks.callOutputs ctx root state = .ok after → Appends quiet state after
   dropRuns : ∀ scope state, Laws.State.allSignals (hooks.dropRuns ctx scope state) = Laws.State.allSignals state
 
-/-- `signal` is the failure of a compensation handler's context that a search stopping there queues: only when the
-profile does not select `propagatesFromHandler`, and only at a scope occurrence `ctx.scopeRole` calls a compensation
-handler's context in a state `motive` holds of. -/
-def HandlerFailed (ctx : Ctx) (motive : State → Prop) (origin : Origin) (signal : Signal) : Prop :=
-  Feature.Propagation.propagatesFromHandler ctx = false ∧ ∃ handler, (∃ code message,
-    signal = .compensationFailed handler code message origin) ∧
-    ∃ stopped, motive stopped ∧ ctx.scopeRole stopped handler = .compensationHandler
+/-- `signal` is the failed end of the instance that a search stopping at a compensation handler's context queues, naming
+what `hooks.handlerFailed` reads there: only when the profile does not select `propagatesFromHandler`, and only at a
+scope occurrence `ctx.scopeRole` calls a compensation handler's context in a state `motive` holds of, the state
+`hooks.handlerFailed` read. -/
+def HandlerFailed (ctx : Ctx) (hooks : Feature.Propagation.PropagationHooks) (motive : State → Prop) (origin : Origin)
+    (signal : Signal) : Prop :=
+  Feature.Propagation.propagatesFromHandler ctx = false ∧ ∃ handler stopped failure,
+    signal = .endInstance .failed (some failure) ∧ motive stopped ∧ ctx.scopeRole stopped handler = .compensationHandler ∧
+      hooks.handlerFailed ctx handler origin stopped = .ok failure.related
 
 section Queues
 
@@ -725,22 +743,23 @@ include facts steps calm in
 theorem exhausted_queues {motive : State → Prop} {raised : Raised} {origin : Origin}
     {handler : Option ScopeOccurrenceId} {state after : State}
     (stopped : ∀ scope, handler = some scope → Feature.Propagation.propagatesFromHandler ctx = false ∧
-      ∃ level, motive level ∧ ctx.scopeRole level scope = .compensationHandler)
+      motive state ∧ ctx.scopeRole state scope = .compensationHandler)
     (ran : Feature.Propagation.exhausted hooks ctx raised origin handler state = .ok after) :
-    Appends (fun signal => quiet signal ∨ HandlerFailed ctx motive origin signal) state after := by
+    Appends (fun signal => quiet signal ∨ HandlerFailed ctx hooks motive origin signal) state after := by
   unfold Feature.Propagation.exhausted at ran
   obtain ⟨left, leaves, ran⟩ := ok_bind ran
-  have leftQuiet : Appends (fun signal => quiet signal ∨ HandlerFailed ctx motive origin signal) state left :=
+  have leftQuiet : Appends (fun signal => quiet signal ∨ HandlerFailed ctx hooks motive origin signal) state left :=
     (hostLeaves_quiet calm leaves).mono fun _ => Or.inl
   split at ran
   · rename_i code message context _
+    obtain ⟨related, named, ran⟩ := ok_bind ran
     cases ran
-    obtain ⟨stops, level, kept, role⟩ := stopped context rfl
-    exact leftQuiet.signal facts (.inr ⟨stops, context, ⟨code, message, rfl⟩, level, kept, role⟩)
+    obtain ⟨stops, kept, role⟩ := stopped context rfl
+    exact leftQuiet.signal facts (.inr ⟨stops, context, state, _, rfl, kept, role, named⟩)
   · unfold Feature.Propagation.unhandledError at ran
     split at ran
     · cases ran
-      exact leftQuiet.signal facts (.inl (steps.fail _))
+      exact leftQuiet.signal facts (.inl (steps.fail _ _ _))
     · split at ran
       · simp at ran
       · split at ran
@@ -758,7 +777,7 @@ theorem searchScopes_queues {motive : State → Prop} {raised : Raised} {origin 
     (passes : PassesKeep ctx hooks motive) :
     ∀ fuel jumped current (state after : State), motive state →
       Feature.Propagation.searchScopes hooks ctx raised origin state fuel jumped current = .ok after →
-      Appends (fun signal => quiet signal ∨ HandlerFailed ctx motive origin signal) state after
+      Appends (fun signal => quiet signal ∨ HandlerFailed ctx hooks motive origin signal) state after
   | 0, _, _, _, _, _, ran => exhausted_queues facts steps calm (handler := none) (fun _ named => nomatch named)
       (by simpa [Feature.Propagation.searchScopes] using ran)
   | _ + 1, _, none, _, _, _, ran => exhausted_queues facts steps calm (handler := none) (fun _ named => nomatch named)
@@ -777,7 +796,7 @@ theorem searchScopes_queues {motive : State → Prop} {raised : Raised} {origin 
           simp only [Bool.not_eq_true'] at stopping
           exact exhausted_queues facts steps calm (fun _ named => by
             cases named
-            exact ⟨stopping, state, holds, role⟩) ran
+            exact ⟨stopping, holds, role⟩) ran
         · split at ran
           · simp at ran
           · obtain ⟨caught, _, ran⟩ := ok_bind ran
@@ -787,7 +806,7 @@ theorem searchScopes_queues {motive : State → Prop} {raised : Raised} {origin 
               exact (contextFires_quiet facts steps calm ran).mono fun _ => Or.inl
             | none => exact searchScopes_queues passes fuel _ _ _ _ holds ran
       · obtain ⟨passed, pass, ran⟩ := ok_bind ran
-        have lift : Appends (fun signal => quiet signal ∨ HandlerFailed ctx motive origin signal) state passed :=
+        have lift : Appends (fun signal => quiet signal ∨ HandlerFailed ctx hooks motive origin signal) state passed :=
           (passCallOutputs_quiet calm pass).mono fun _ => Or.inl
         have keeps := (passCallOutputs_motive passes pass).2
         split at ran

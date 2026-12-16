@@ -196,8 +196,6 @@ structure CompensationKeeps (inv : Program → State → Prop) : Prop where
   dropWithin : ∀ ctx scope state, inv ctx.program state →
     inv ctx.program (Feature.Compensation.dropWithin ctx scope state) ∧
       Laws.State.Steady state (Feature.Compensation.dropWithin ctx scope state)
-  failCompensation : ∀ ctx handler code message origin state after, inv ctx.program state → ScopeStands state handler →
-    Feature.Compensation.failCompensation ctx handler code message origin state = .ok after → inv ctx.program after
   compensate : ∀ ctx scope activity trigger leave resume state after, inv ctx.program state → ScopeStands state scope →
     (∀ next, resume = some next → Laws.State.Resumable state scope next) →
     (∀ element at_ resumed, resume = some (.occur element at_ resumed) → Laws.Step.PendingIn (inv ctx.program) element) →
@@ -375,17 +373,6 @@ theorem dropWithin_steady (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State
       (Laws.State.dropScopes_runMap _ _ ▸ member)).1,
     ⟨[], by simp [Laws.State.allSignals], by simp⟩, .of_eq rfl⟩
 
-/-- `Hooks.failCompensation` keeps `inv`. -/
-theorem failCompensation_keeps {inv : State → Prop} {program : Program} (ops : Laws.Compensation.CompensationOps program inv)
-    {ctx : Ctx} {handler : ScopeOccurrenceId}
-    {code : String} {message : Option String} {origin : Origin} {state after : State} (holds : inv state)
-    (ran : Feature.Compensation.failCompensation ctx handler code message origin state = .ok after) : inv after := by
-  obtain ⟨_, _, _, failed⟩ := Laws.Compensation.failCompensation_spec ran
-  obtain ⟨_, failed⟩ := failed
-  obtain ⟨_, -, -, failed⟩ := failed
-  obtain ⟨-, -, rfl⟩ := failed
-  exact ops.fail _ _ holds
-
 /-- `Hooks.handlerEnded` keeps `inv` for a handler whose context stands. -/
 theorem handlerEnded_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
     (ops : Laws.Compensation.RunsOps ctx.program inv settled) {occurrence : Occurrence} {state after : State} (holds : inv state)
@@ -480,7 +467,6 @@ theorem compensationKeeps_of (compensation : ∀ program, Laws.Compensation.Comp
         registeredWrites_completed)⟩
   dropWithin ctx scope _ holds :=
     ⟨(dropWithin_keeps (compensation _) ctx scope holds).1, dropWithin_steady ctx scope _⟩
-  failCompensation _ _ _ _ _ _ _ holds _ ran := failCompensation_keeps (compensation _) holds ran
   compensate _ _ _ trigger _ resume _ _ holds stands resumable pending popped ran := by
     obtain ⟨entry, inside, named⟩ := stands
     refine compensate_keeps (runs _) holds (List.mem_map.mpr ⟨entry, inside, named⟩)
@@ -734,9 +720,6 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   compensate _ _ _ _ _ _ _ _ holds stands resumable pending popped ran := by
     rw [Laws.Registry.hooks_compensate] at ran
     exact compensation.compensate _ _ _ _ _ _ _ _ holds stands resumable pending popped ran
-  failCompensation _ _ _ _ _ _ _ holds stands ran := by
-    rw [Laws.Registry.hooks_failCompensation] at ran
-    exact compensation.failCompensation _ _ _ _ _ _ _ holds stands ran
   compensationReady _ _ _ _ _ _ holds stands _ ran := by
     rw [Laws.Registry.hooks_compensationReady] at ran
     exact compensation.ready _ _ _ _ _ _ holds stands ran

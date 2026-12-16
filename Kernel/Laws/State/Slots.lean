@@ -1288,12 +1288,15 @@ theorem holder?_holds {compensation : Compensations} {context : ScopeOccurrenceI
     simpa [toRun_eq] using holds
   · cases found
 
-/-- A held context is held by a run of the list view. -/
-theorem held_holds {compensation : Compensations} {context : ScopeOccurrenceId} (held : compensation.held context = true) :
-    ∃ owner ∈ compensation.runs, owner.running.contains context = true := by
-  unfold Compensations.held at held
-  obtain ⟨owner, found⟩ := Option.isSome_iff_exists.mp held
-  exact ⟨owner, holder?_holds found⟩
+/-- The record a context restores is read off the run `holder?` finds, whatever the index holds. -/
+theorem restoredIn?_holder (compensation : Compensations) (context : ScopeOccurrenceId) :
+    compensation.restoredIn? context = (compensation.holder? context).bind fun run => run.running[context]? := by
+  unfold Compensations.restoredIn?; rfl
+
+/-- A held context is held by the run `holder?` finds (`holder?_holds`). -/
+theorem held_holder {compensation : Compensations} {context : ScopeOccurrenceId} (held : compensation.held context = true) :
+    ∃ owner, compensation.holder? context = some owner := by
+  unfold Compensations.held at held; exact Option.isSome_iff_exists.mp held
 
 /-- Under the coherence law, the index's least key under a context is the first run of the list view holding it: the
 read `Compensations.holder?` makes is declared as `runs.find?` over the content (DC29). -/

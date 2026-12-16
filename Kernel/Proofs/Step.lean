@@ -656,7 +656,6 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
   withdrawHeld _ scope formed := Laws.State.withdrawHeld_wellFormed formed scope
   occur _ _ _ _ _ _ formed _ _ := queue_wellFormed formed trivial
   write _ _ _ _ formed := queue_wellFormed formed trivial
-  failCompensation _ _ _ _ _ formed := queue_wellFormed formed trivial
   fail _ _ formed := queue_wellFormed formed (by simp [Queueable])
   disarm _ host formed := ⟨Laws.State.disarm_wellFormed formed host, by rw [Laws.State.disarm_def]⟩
   rollBack le state scope _ _ _ parent _ formed stands host _ rolls _ _ := queue_wellFormed

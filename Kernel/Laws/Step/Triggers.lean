@@ -28,7 +28,7 @@ def triggersOf (signals : List Signal) : List (OccurrenceName ⊕ Origin) :=
     | .compensate _ _ trigger _ _ => some (.inl trigger)
     | .raise event origin => if event.isCancel then some (.inr origin) else none
     | .begin _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _
-    | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ _ | .release _ => none
+    | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
 
 /-- An empty queue carries no trigger. -/
 theorem triggersOf_nil : triggersOf [] = [] := rfl
@@ -53,7 +53,7 @@ proofs that read it match no `Signal` (guard 1). -/
 def readiness? : Signal → Option (RunKey × Nat)
   | .compensationReady scope trigger ordinal => some ({ scope, trigger }, ordinal)
   | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _
-  | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationFailed _ _ _ _ | .release _ => none
+  | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .release _ => none
 
 @[simp] theorem readiness?_compensationReady (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (ordinal : Nat) :
     readiness? (.compensationReady scope trigger ordinal) = some ({ scope, trigger }, ordinal) := rfl
@@ -79,7 +79,7 @@ invariant over the bodies a batch finishes reads (#196 L2), kept here so the pro
 def completed? : Signal → Option OccurrenceId
   | .complete occurrence _ _ _ => some occurrence
   | .raise _ _ | .begin _ | .write _ _ _ | .remove _ _
-  | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationFailed _ _ _ _
+  | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _
   | .compensationReady _ _ _ | .release _ => none
 
 @[simp] theorem completed?_complete (occurrence : OccurrenceId) (leave : Leave) (writes : List (String × Value))
@@ -96,7 +96,7 @@ def resumesOf (signals : List Signal) : List (Option Resume) :=
   signals.filterMap fun
     | .compensate _ _ _ _ resume => some resume
     | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
-    | .remove _ _ | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ _ | .release _ => none
+    | .remove _ _ | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
 
 /-- Queuing signals adds the resumes they carry to the queued ones. -/
 theorem resumesOf_append (signals more : List Signal) :
@@ -144,7 +144,7 @@ theorem mem_resumesOf {signals : List Signal} {resume : Option Resume} :
     | compensate scope activity trigger leave carriedResume =>
       cases carried
       exact ⟨scope, activity, trigger, leave, inside⟩
-    | raise | begin | complete | write | remove | occur | cancel | fire | endInstance | compensationFailed
+    | raise | begin | complete | write | remove | occur | cancel | fire | endInstance
     | compensationReady | release => cases carried
   · intro queued
     obtain ⟨scope, activity, trigger, rest⟩ := queued
@@ -158,7 +158,7 @@ theorem resumesOf_untriggered {signals : List Signal} (quiet : ∀ signal ∈ si
   cases signal with
   | compensate scope activity trigger leave resume => exact absurd rfl ((quiet _ inside).1 scope activity trigger leave resume)
   | raise | begin | complete | write | remove | occur | cancel | fire | endInstance
-  | compensationFailed | compensationReady | release => rfl
+  | compensationReady | release => rfl
 
 /-- Signals that carry no trigger (`Laws.State.Untriggered`) queue none. -/
 theorem triggersOf_untriggered {signals : List Signal} (quiet : ∀ signal ∈ signals, Laws.State.Untriggered signal) :
@@ -169,7 +169,7 @@ theorem triggersOf_untriggered {signals : List Signal} (quiet : ∀ signal ∈ s
   | compensate scope activity trigger leave resume => exact absurd rfl (uncompensated scope activity trigger leave resume)
   | raise event origin => simp [uncancelled event origin rfl]
   | begin | complete | write | remove | occur | cancel | fire | endInstance
-  | compensationFailed | compensationReady | release => rfl
+  | compensationReady | release => rfl
 
 /-- The signals a compensation run's begin and end queue, and an instance's end, carry no trigger: a handler's begin,
 a cancellation, a completion and an occurrence. -/

@@ -36,6 +36,7 @@ const propagationHooks: Propagation.PropagationHooks = {
   },
   dropRuns: Compensation.dropWithin,
   handlerRecord: Compensation.runningRecord,
+  handlerFailed: Compensation.handlerFailed,
 };
 
 export const hooks: Hooks = {
@@ -66,7 +67,6 @@ export const hooks: Hooks = {
   raise: (ctx, raised, origin, state) => Propagation.raise(propagationHooks, ctx, raised, origin, state),
   compensate: Compensation.compensate,
   compensationReady: Compensation.ready,
-  failCompensation: Compensation.failCompensation,
   leave: Subscriptions.leave,
   written: Subscriptions.offerWrites,
   select: Flow.select,

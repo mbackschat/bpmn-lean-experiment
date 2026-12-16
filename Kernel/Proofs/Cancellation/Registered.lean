@@ -352,8 +352,6 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
     ⟨ops.occur s element scope leave writes rule holds.1 bounded (anchored.mono fun _ => And.left),
       occurs.occur _ _ _ _ _ _ holds.1 (.inl bounded) anchored holds.2⟩
   write s scope writes rule holds := ⟨ops.write s scope writes rule holds.1, side.signal holds.2 _⟩
-  failCompensation s handler code message origin holds :=
-    ⟨ops.failCompensation s handler code message origin holds.1, side.signal holds.2 _⟩
   fail s failure holds := ⟨ops.fail s failure holds.1, side.signal holds.2 _⟩
   disarm s host holds :=
     have disarmed := ops.disarm s host holds.1

@@ -62,9 +62,11 @@ import {
   visible,
   type Binding,
   type Compensable,
+  type InstanceFailure,
   type Origin,
   type Outcome,
   type Raised,
+  type Result,
   type ScopeOccurrence,
   type ScopeOccurrenceId,
   type State,
@@ -112,7 +114,9 @@ function throwerLeaves(ctx: Ctx, origin: Origin, state: State): State {
  * scope occurrence an interrupting catcher has decided to interrupt go at once, as its items do (`withdrawOccurrence`),
  * so that the leave a raising handler queued before the interruption advances no run the interruption removes.
  * `handlerRecord` (`Compensation.runningRecord`): the record whose handler or group runs in a compensation handler's
- * context, which the search reads there under `propagatesFromHandler`.
+ * context, which the search reads there under `propagatesFromHandler`. `handlerFailed` (`Compensation.handlerFailed`):
+ * the trigger and the handler an Error that stopped at a handler's context names in the instance's failure, read from
+ * the state whose scope role stopped the search.
  */
 export interface PropagationHooks {
   readonly mappedErrorOutputs: (ctx: Ctx, origin: Origin, installed: readonly Binding[], state: State) => Outcome;
@@ -120,6 +124,7 @@ export interface PropagationHooks {
   readonly callOutputs: (ctx: Ctx, root: ScopeOccurrence, state: State) => Outcome;
   readonly dropRuns: (ctx: Ctx, scope: ScopeOccurrenceId, state: State) => State;
   readonly handlerRecord: (ctx: Ctx, context: ScopeOccurrenceId, state: State) => Compensable | null;
+  readonly handlerFailed: (ctx: Ctx, context: ScopeOccurrenceId, origin: Origin, state: State) => Result<InstanceFailure["related"]>;
 }
 
 export const defaultPropagationHooks: PropagationHooks = {
@@ -128,6 +133,7 @@ export const defaultPropagationHooks: PropagationHooks = {
   callOutputs: (_ctx, _root, state) => committed(state),
   dropRuns: (_ctx, _scope, state) => state,
   handlerRecord: () => null,
+  handlerFailed: () => committed([]),
 };
 
 /**
@@ -194,10 +200,16 @@ function exhausted(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin: Or
   if (!left.ok) return left;
   const state = left.value;
   switch (raised.tag) {
-    case RaisedTag.Error:
-      return handler === null
-        ? unhandledError(ctx, raised.code, raised.message, origin, state)
-        : committed(signal(state, { tag: SignalTag.CompensationFailed, handler, code: raised.code, message: raised.message, origin }));
+    case RaisedTag.Error: {
+      if (handler === null) return unhandledError(ctx, raised.code, raised.message, origin, state);
+      const related = hooks.handlerFailed(ctx, handler, origin, start);
+      return related.ok
+        ? committed(signal(state, {
+          tag: SignalTag.EndInstance, status: InstanceStatus.Failed,
+          failure: { code: raised.code, message: raised.message, occurrence: throwerRef(state, origin), related: related.value },
+        }))
+        : related;
+    }
     case RaisedTag.Escalation:
       return committed(throwerLeaves(ctx, origin, state));
     case RaisedTag.Cancel:

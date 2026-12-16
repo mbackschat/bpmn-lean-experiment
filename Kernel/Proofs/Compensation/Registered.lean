@@ -10,7 +10,7 @@ public import Kernel.Proofs.Compensation.Readied
 
 The compensation hooks keep `WellFormed` with the lane relation `Formed` beside it (`compensationKeeps_formed`), each
 hook's result proved from what `Laws.Compensation` says it does and from the operations' fuel induction
-(`completed_formed` to `failCompensation_formed`, `Kernel.Proofs.Compensation.Hooks`), so the registered hooks keep both through every
+(`completed_formed` to `dropWithin_formed`, `Kernel.Proofs.Compensation.Hooks`), so the registered hooks keep both through every
 committed input, at a start and in a population run (`RegisteredFormed`, `registered_commits`). A trigger takes out
 once (`registered_takesOutOnce`) and handlers start in order (`registered_handlersInOrder`), and both apply to every
 compensation `Step` performs, each a `FreshCall` (`registered_dequeued`). The registered hooks register a raise
@@ -125,17 +125,6 @@ theorem dropWithin_formed (hooks : Hooks) {ctx : Ctx} {scope : ScopeOccurrenceId
       (reporting := reporting) s fewer) formed.completions)
     (fun run inside => .inl (fewer.subset inside)) (triggers_moved before (.refl s) after moves formed.triggers formed.ungrouped before.covered.runTriggers)
     tame.recordsKeyed tame.children
-
-theorem failCompensation_formed (hooks : Hooks) {ctx : Ctx} {handler : ScopeOccurrenceId} {code : String}
-    {message : Option String} {origin : Origin} {s t : State}
-    (formed : Formed (DependsIn hooks footprintReads footprintWrites ctx.program) s)
-    (ran : Feature.Compensation.failCompensation ctx handler code message origin s = .ok t) :
-    Formed (DependsIn hooks footprintReads footprintWrites ctx.program) t := by
-  obtain ⟨_, _, _, rest⟩ := Laws.Compensation.failCompensation_spec ran
-  obtain ⟨_, rest⟩ := rest
-  obtain ⟨_, rest⟩ := rest
-  obtain rfl := rest.2.2.2.2
-  exact formed.signal _
 
 /-- Retaining other records in place of `s`'s, the issue table grown by `table`, moves nothing else. -/
 theorem moves_retained (s : State) {next : Nat} {issued : TreeMap Issue ClaimSlot compare}
@@ -354,9 +343,6 @@ theorem compensationKeeps_formed (hooks : Hooks) (wf : Proofs.Step.CompensationK
       dropWithin := fun ctx scope state holds => by
         obtain ⟨kept, steady⟩ := wf.dropWithin ctx scope state holds.1
         exact ⟨⟨kept, dropWithin_formed hooks holds.1 holds.2 kept⟩, steady⟩
-      failCompensation := fun ctx handler code message origin state after holds stands ran => by
-        have kept := wf.failCompensation ctx handler code message origin state after holds.1 stands ran
-        exact ⟨kept, failCompensation_formed hooks holds.2 ran⟩
       compensate := fun ctx scope activity trigger leave resume state after holds stands resumable pending popped ran => by
         have kept := wf.compensate ctx scope activity trigger leave resume state after holds.1 stands resumable
           (fun element at_ resumed named => by
@@ -748,7 +734,7 @@ Error-path leave, which queues only its host's completion, and Compensation's dr
 theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.PropagationHooks}
     (arriveThrow : hooks.arriveThrow = Feature.Propagation.arriveThrow)
     (raise : hooks.raise = Feature.Propagation.raise propagation)
-    (failCompensation : hooks.failCompensation = Feature.Compensation.failCompensation)
+    (failed : propagation.handlerFailed = Feature.Compensation.handlerFailed)
     (eventStart : hooks.eventStart = fun payload => (Feature.Scopes.eventStart payload).map
       fun (start, declared) => (start, Feature.Subscriptions.startInterrupts start declared))
     (catches : hooks.catches = Feature.Subscriptions.catches)
@@ -761,7 +747,7 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
     (drop : propagation.dropRuns = Feature.Compensation.dropWithin) : RaiseRegistered hooks propagation where
   arriveThrow := arriveThrow
   raise := raise
-  failCompensation := failCompensation
+  handlerFailed := failed
   eventStart payload start interrupting started := by
     rw [eventStart] at started
     obtain ⟨⟨_, declared⟩, read, same⟩ := Option.map_eq_some_iff.mp started
@@ -794,7 +780,7 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
 
 /-- The registered hooks register a raise. -/
 theorem raiseRegistered : ∃ propagation, RaiseRegistered Registry.hooks propagation :=
-  ⟨_, raiseRegistered_of Laws.Registry.hooks_arriveThrow Laws.Registry.hooks_raise Laws.Registry.hooks_failCompensation
+  ⟨_, raiseRegistered_of Laws.Registry.hooks_arriveThrow Laws.Registry.hooks_raise (by simp only)
     Laws.Registry.hooks_eventStart Laws.Registry.hooks_catches (by simp only) (fun _ _ _ => by simp only)
     (fun _ _ _ => by simp only) (by simp only)⟩
 

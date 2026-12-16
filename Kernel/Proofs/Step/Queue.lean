@@ -41,7 +41,6 @@ def Queueable (program : Program) (s : State) : Signal → Prop
   | .occur _ _ _ _ _ => True
   | .cancel _ => True
   | .fire id fired => Laws.State.FireSound s id fired ∧ ∀ at_, fired ≠ .timer at_
-  | .compensationFailed _ _ _ _ => True
   | .compensationReady _ _ _ => True
   | .release _ => True
 

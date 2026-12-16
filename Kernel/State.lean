@@ -81,8 +81,6 @@ inductive Signal where
   have completed, cancel the occurrence `leave` if any and go on as `resume` says. -/
   | compensate (scope : ScopeOccurrenceId) (activity : Option ElementId) (trigger : OccurrenceName) (leave : Option OccurrenceId)
       (resume : Option Resume)
-  /-- An Error left the compensation handler context `handler` uncaught. -/
-  | compensationFailed (handler : ScopeOccurrenceId) (code : String) (message : Option String) (origin : Origin)
   /-- Readiness work of the run `trigger` started in `scope`, under `BranchSchedule.orderInvariant` (DC30): the start of
   the handler that waits for two or more others at `ordinal` in the run's joins (`CompensationRun.joins`), or at the
   joins' length the run's end, each a unit of its own. -/

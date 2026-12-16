@@ -55,7 +55,6 @@ def signalName : Signal → String
   | .fire _ _ => "fire"
   | .endInstance _ _ => "endInstance"
   | .compensate _ _ _ _ _ => "compensate"
-  | .compensationFailed _ _ _ _ => "compensationFailed"
   | .compensationReady _ _ _ => "compensationReady"
   | .release _ => "release"
 
@@ -136,8 +135,6 @@ def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
     { run := fun state => .ok (endInstance ctx.positionLe status failure state) }
   | .compensate scope activity trigger leave resume =>
     { requires := [scope], run := hooks.compensate ctx scope activity trigger leave resume }
-  | .compensationFailed handler code message origin =>
-    { requires := [handler], run := hooks.failCompensation ctx handler code message origin }
   | .compensationReady scope trigger ordinal =>
     { requires := [scope], ready := some (scope, trigger, ordinal)
       run := hooks.compensationReady ctx scope trigger ordinal }

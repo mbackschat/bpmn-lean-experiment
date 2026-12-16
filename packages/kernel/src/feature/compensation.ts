@@ -47,7 +47,6 @@ import {
   scopeOccurrenceParent,
   ContinuationTag,
   FailureTag,
-  InstanceStatus,
   ResumeTag,
   SignalTag,
   WriteRule,
@@ -601,44 +600,33 @@ export function handlerEnded(ctx: Ctx, occurrence: Occurrence, state: State): Ou
 }
 
 /**
- * `Signal.compensationFailed`: an Error raised at `origin`, an effect's reported Error or an Error End Event inside a
- * handler Sub-Process, left the handler context `handler` uncaught (COMPH-FAIL-01). The handler's public occurrence is
- * the raising Activity itself or, for a Sub-Process handler, its occurrence in that context.
+ * What an Error raised at `origin`, an effect's reported Error or an Error End Event inside a handler Sub-Process, names
+ * in the failure of its instance when it leaves the handler context `context` uncaught (COMPH-FAIL-01,
+ * `PropagationHooks.handlerFailed`): the run's trigger and the handler. The handler's public occurrence is the raising
+ * Activity itself or, for a Sub-Process handler, its occurrence in that context.
  */
-export function failCompensation(
+export function handlerFailed(
   _ctx: Ctx,
-  handler: ScopeOccurrenceId,
-  code: string,
-  message: string | null,
+  context: ScopeOccurrenceId,
   origin: Origin,
   state: State,
-): Outcome {
-  const context = scopeOf(state, handler) ?? undefined;
-  if (context === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-handler-gone");
-  const run = compensationsHolder(state.slots.compensation, handler);
-  if (run === null) return semanticFailure(SemanticCause.Invariant, "compensation-handler-without-run");
-  const element = context.element;
-  if (element === null) return semanticFailure(SemanticCause.Invariant, "compensation-handler-without-element");
-  let handlerActivation = origin.activation;
-  let handlerRole = ActivationRole.Element;
+): Result<InstanceFailure["related"]> {
+  const run = compensationsHolder(state.slots.compensation, context);
+  const record = compensationsRestoredIn(state.slots.compensation, context);
+  if (run === null || record === null) return semanticFailure(SemanticCause.Invariant, "compensation-handler-without-run");
+  const element = record.handler ?? record.subject;
+  let activation = origin.activation;
+  let role = ActivationRole.Element;
   if (origin.element !== element) {
-    // A pass over every occurrence, linear by necessity: the failure this queues ends the instance, whose clearing
+    // A pass over every occurrence, linear by necessity: the failure these name ends the instance, whose clearing
     // removes every occurrence anyway (`endInstance`).
-    const started = orderedFind(state.occurrences, (candidate) => candidate.scope === handler && candidate.element === element);
+    const started = orderedFind(state.occurrences, (candidate) => candidate.scope === context && candidate.element === element);
     if (started === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-handler-not-started");
-    handlerActivation = started.activation;
-    handlerRole = started.role;
+    activation = started.activation;
+    role = started.role;
   }
-  const failure: InstanceFailure = {
-    code,
-    message,
-    occurrence: {
-      processInstanceId: instanceOf(state, origin.scope), element: origin.element, activation: origin.activation,
-    },
-    related: [
-      ["trigger", run.trigger],
-      ["handler", { processInstanceId: instanceOf(state, handler), element, activation: handlerActivation, ...roleMember(handlerRole) }],
-    ],
-  };
-  return committed(signal(state, { tag: SignalTag.EndInstance, status: InstanceStatus.Failed, failure }));
+  return committed([
+    ["trigger", run.trigger],
+    ["handler", { processInstanceId: instanceOf(state, context), element, activation, ...roleMember(role) }],
+  ]);
 }

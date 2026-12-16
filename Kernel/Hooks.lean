@@ -660,9 +660,6 @@ structure Hooks where
   /-- Compensation: `Signal.compensationReady`. -/
   compensationReady : Ctx → ScopeOccurrenceId → OccurrenceName → Nat → State → Outcome :=
     fun _ _ _ _ => refuse "compensationReady"
-  /-- Compensation: `Signal.compensationFailed`. -/
-  failCompensation : Ctx → ScopeOccurrenceId → String → Option String → Origin → State → Outcome :=
-    fun _ _ _ _ _ => refuse "failCompensation"
   -- The completion pipeline, in the order `Step` runs it
   /-- Subscriptions: disarm the items attached to the completing occurrence. -/
   leave : Ctx → Occurrence → State → Outcome := fun _ _ => refuse "leave"
