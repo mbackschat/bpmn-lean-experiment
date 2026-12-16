@@ -48,17 +48,17 @@ structure Crossing (program : Program) (cross : Visit → Visit → Option Eleme
 /-! ## split -/
 
 /-- A split's branch on `flow`: to the join closing its block when `closing` names one, else to its next wait. -/
-def splitArm (program : Program) (closing : Option ElementId) (flow : FlowId) : Account :=
+def splitArm (program : Program) (source : ElementId) (closing : Option ElementId) (flow : FlowId) : Account :=
   match closing with
-  | some join => (closedBranch program join flow).account program
-  | none => (branch program flow).account program
+  | some join => (closedBranch program source join flow).account program
+  | none => (branch program source flow).account program
 
 def splitTags (program : Program) (source : ElementId) : Tag → Prop
   | .flow flow => Leaving program source flow
   | _ => False
 
-def splitArms (program : Program) (closing : Option ElementId) : Tag → Tag → Account
-  | .flow flow, _ => splitArm program closing flow
+def splitArms (program : Program) (source : ElementId) (closing : Option ElementId) : Tag → Tag → Account
+  | .flow flow, _ => splitArm program source closing flow
   | _, _ => Account.none
 
 /-- **The split's pairing lemma**: two flows leaving one split are a `Concurrent .split` pair, `splitClosed` when a join
@@ -69,7 +69,7 @@ def splitFan (program : Program) (source : ElementId) (closing : Option ElementI
     FanOut program where
   mechanism := .split
   tags := splitTags program source
-  arm := splitArms program closing
+  arm := splitArms program source closing
   ordered _ _ := False
   pairs s t distinct ts tt _ _ := by
     match s, t, ts, tt with

@@ -380,8 +380,11 @@ test("schedule oracle: which of two failing branches runs first decides an admit
   assert.deepEqual(ends("rolledBack"), [JSON.stringify({ tag: FailureTag.RolledBack, code: "activity-no-outgoing-flow" }), unrepresentable]);
 });
 
-/** The fast lane's generated rows: a fixed seed, so a failure replays. */
-const generatedSeed = 2;
+/**
+ * The fast lane's generated rows: a fixed seed, so a failure replays. One seed in eight draws no shape refused with
+ * `flow.concurrentInterference` (30 seeds, 2026-12-16), so after a change of the generator the seed may need one that does.
+ */
+const generatedSeed = 3;
 const generatedCount = 60;
 const generatedBounds: Bounds = { depth: 2, cap: 720, total: 5_000 };
 

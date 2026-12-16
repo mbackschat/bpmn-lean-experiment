@@ -38,6 +38,16 @@ theorem NameSet.meets_of_holds {left right : NameSet} {name : String} (held : le
   · simp only [Bool.or_eq_true, List.any_eq_true, List.contains_iff_mem]
     exact .inr ⟨name, named, named'⟩
 
+/-- A name set that another meets names a name or every one. -/
+theorem NameSet.holds_of_meets {left right : NameSet} (meets : left.meets right = true) :
+    right.names ≠ [] ∨ right.all = true := by
+  cases names : right.names with
+  | cons _ _ => exact .inl (List.cons_ne_nil _ _)
+  | nil =>
+    cases every : right.all with
+    | true => exact .inr rfl
+    | false => simp [NameSet.meets, names, every] at meets
+
 /-- A union holds a name either side holds. -/
 theorem NameSet.union_holds {left right : NameSet} {name : String}
     (held : (left.all = true ∨ name ∈ left.names) ∨ (right.all = true ∨ name ∈ right.names)) :
@@ -123,6 +133,15 @@ theorem releaseReads_holds_iff {program : Program} {element : Element} {name : S
   · rintro (⟨mapping, member, association, reads⟩ | loop)
     · exact .inl ⟨mapping, ⟨member, association⟩, reads⟩
     · exact .inr loop
+
+/-- `releaseReads` as the law reads it (`Kernel.Laws.Flow.ReleaseReads`): the Data Associations' sources and the held
+loop's names. -/
+theorem releaseReads_eq {program : Program} {element : Element} :
+    releaseReads program element =
+      (mappingReads ((((element.envelope?.map (·.inputs)).getD []) ++ callInputs element).filter
+        fun mapping => decide (mapping.dialect = .dataAssociation))).union (heldLoopReads program element) := by
+  unfold releaseReads associationReads
+  rfl
 
 /-- A name none of a loop's item locals carries is not its item local under either binding (`MultiInstance.itemUnder`). -/
 theorem itemUnder_ne {loop : MultiInstance} {binding : MultiInstanceBinding} {name : String}

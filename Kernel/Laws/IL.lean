@@ -49,6 +49,24 @@ theorem mem_onward_iff {program : Program} {element : Element} {flow : FlowId} :
           subst named
           exact .inr ⟨other, sibling, by simpa [caught] using inside⟩
 
+/-- The children a Scope's entry begins, each told by itself and its level: a start Event, or without one on the level an
+element that begins implicitly. -/
+theorem enteredChildren_eq {program : Program} {id : ElementId} :
+    program.enteredChildren id = (program.children (some id)).filter fun child =>
+      child.start?.isSome || (!(program.siblings child.header).any (·.start?.isSome) && child.beginsImplicitly) := by
+  unfold Program.enteredChildren
+  dsimp only
+  split
+  · rename_i starts
+    refine List.filter_congr fun child inside => ?_
+    rw [siblings_child inside, starts, Bool.not_true, Bool.false_and, Bool.or_false]
+  · rename_i none
+    refine List.filter_congr fun child inside => ?_
+    rw [siblings_child inside, Bool.eq_false_iff.mpr none, Bool.not_false, Bool.true_and]
+    cases started : child.start?.isSome with
+    | false => rw [Bool.false_or]
+    | true => exact absurd (List.any_eq_true.mpr ⟨child, inside, started⟩) none
+
 /-- A child an occurrence of the Scope `id` begins on entry (`Program.enteredChildren`): a start Event, or without one a
 child that begins implicitly. -/
 theorem mem_enteredChildren {program : Program} {id : ElementId} {child : Element}

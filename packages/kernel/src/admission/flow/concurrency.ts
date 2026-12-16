@@ -30,23 +30,20 @@ import {
   programChildren,
   programElement,
   programInCalledProcess,
-  programProcessChildren,
   programProcessOf,
   programSiblings,
   programTarget,
   scopeKindStart,
   throwView,
-  type CalledProcess,
   type Element,
   type ElementId,
   type Flow,
   type FlowId,
-  type Header,
   type Program,
   workCall,
 } from "../../il/types.js";
 import { QueuingMechanism, QueuingSite, joined, queuedAt, queuingMechanisms, races, type NameSet } from "../../il/footprint.js";
-import { flowReaches, onward, programEnteredChildren } from "../../il/paths.js";
+import { flowReaches, programEnteredChildren } from "../../il/paths.js";
 import {
   VisitTag,
   anchors,
@@ -90,263 +87,19 @@ import {
   type Withdrawal,
 } from "./closure.js";
 import { awaitsStimulus, flowTargets, leaving, routing } from "../flow.js";
+import { besideIn, crossJoin, entryBlock, sourceBlock } from "./level.js";
 import { catchersChecked, checkedWalk } from "./check.js";
-
-// Blocks a Parallel join closes (#163). A unit's walk passes every join (#162), except where a Parallel join closes the
-// block its origin begins: there the origin's branches, and two resumptions anchored in two of its regions, stop at the
-// join (KD4, cold interpretation review of 2026-12-08). `sourceBlock` and `entryBlock` recognize such a block: each
-// region is an untrusted search (`spread`), and the answer stands only once checks of the review's clauses accept it,
-// which `Kernel.Laws.Admission.Flow.Concurrency` proves sound. A search cut short by its fuel, a failed check, an
-// Inclusive join and a branch flowing straight into the join all answer no block, so the walk passes the join as before:
-// a forward-compatible restriction, never the meaning of the join.
-
-/** A block's join and its regions, one per element its origin begins. */
-type Block = readonly [ElementId, readonly (readonly ElementId[])[]];
-
-const targetsOf = (program: Program, flows: readonly FlowId[]): ElementId[] => flows.flatMap((flow) => {
-  const target = programTarget(program, flow);
-  return target === null ? [] : [target];
-});
-
-/**
- * The flows a token at `id`, an element or a boundary Event, may leave on next: an element's onward flows and its
- * boundary Events' flows, a boundary Event's own (`Kernel.Laws.Flow.StepsAround`).
- */
-function around(program: Program, id: ElementId): readonly FlowId[] {
-  const element = programElement(program, id);
-  if (element === null) return programBoundary(program, id)?.[1].outgoing ?? [];
-  return [...onward(program, element), ...(elementEnvelope(element)?.boundaries ?? []).flatMap((entry) => entry.outgoing)];
-}
-
-/**
- * The elements a token at one of `starts` may reach one step around at a time without entering `stops`, `starts`
- * outside `stops` included: a search whose fuel bounds its rounds, answered only as far as `closedIn` accepts it.
- */
-function spread(program: Program, stops: readonly ElementId[], starts: readonly ElementId[]): ElementId[] {
-  let found: ElementId[] = [];
-  let next: readonly ElementId[] = starts;
-  for (let fuel = program.elements.length + 1; fuel > 0; fuel -= 1) {
-    const fresh = [...new Set(next.filter((id) => !stops.includes(id) && !found.includes(id)))];
-    if (fresh.length === 0) return found;
-    found = [...found, ...fresh];
-    next = targetsOf(program, fresh.flatMap((id) => around(program, id)));
-  }
-  return found;
-}
-
-/** Whether every step around from a member of `set` targets a member or one of `stops`. */
-function closedIn(program: Program, stops: readonly ElementId[], set: readonly ElementId[]): boolean {
-  return set.every((id) => around(program, id).every((flow) => {
-    const target = programTarget(program, flow);
-    return target === null || stops.includes(target) || set.includes(target);
-  }));
-}
-
-/** The flows a token leaving `id`, an element or a boundary Event, goes on along (`Kernel.Laws.Flow.StepsOn`). */
-function leavingOn(program: Program, id: ElementId): readonly FlowId[] {
-  const element = programElement(program, id);
-  return element === null ? programBoundary(program, id)?.[1].outgoing ?? [] : onward(program, element);
-}
-
-/** Whether a token at one of `starts` may reach `target`: `false` only where a closed set holding every start lacks it. */
-function mayReach(program: Program, starts: readonly ElementId[], target: ElementId): boolean {
-  const found = spread(program, [], starts);
-  return !(closedIn(program, [], found) && starts.every((id) => found.includes(id))) || found.includes(target);
-}
-
-/**
- * Whether a token leaving `source`, or one of its boundary Events, may reach the element `target`, or `source` is it
- * (`Kernel.Laws.Flow.Arrives`).
- */
-function mayArrive(program: Program, source: Element, target: ElementId): boolean {
-  const id = elementHeader(source).id;
-  const leaving = [id, ...(elementEnvelope(source)?.boundaries ?? []).map((boundary) => boundary.id)];
-  return id === target || mayReach(program, targetsOf(program, leaving.flatMap((from) => leavingOn(program, from))), target);
-}
-
-/**
- * Whether two tokens may arrive at `element` within one occurrence of its level (`Kernel.Laws.Flow.ArrivesTwice`), read
- * from closed sets (`mayArrive`), so a search cut short answers yes.
- */
-function arrivesTwiceChecked(program: Program, element: Element): boolean {
-  const id = elementHeader(element).id;
-  const level = programSiblings(program, elementHeader(element));
-  const started = level.some((child) => elementStart(child) !== null);
-  const begun = (child: Element): boolean => elementStart(child) !== null || (!started && elementBeginsImplicitly(child));
-  const leads = (flow: FlowId): boolean => {
-    const next = programTarget(program, flow);
-    if (next === null) return false;
-    const found = programElement(program, next);
-    return found === null || mayArrive(program, found, id);
-  };
-  return level.filter((child) => begun(child) && mayArrive(program, child, id)).length >= 2 || level.some((other) => {
-    const gateway = elementGateway(other);
-    return ((gateway === null || routing(gateway[1]).concurrent) && elementOutgoing(other).filter(leads).length >= 2) ||
-      (elementEnvelope(other)?.boundaries ?? []).some((boundary) =>
-        (!boundary.interrupting && boundary.outgoing.some(leads)) || boundary.outgoing.filter(leads).length >= 2);
-  });
-}
-
-/**
- * Whether `element` may send two tokens on at once: a Parallel or Inclusive Gateway, another element with two or more
- * onward flows, a boundary with two or more flows, or one that does not interrupt and has an outflow.
- */
-function emitsTwo(program: Program, element: Element): boolean {
-  const gateway = elementGateway(element);
-  return (gateway !== null && routing(gateway[1]).concurrent && gateway[1].outgoing.length >= 2) ||
-    (gateway === null && onward(program, element).length >= 2) ||
-    (elementEnvelope(element)?.boundaries ?? []).some((boundary) =>
-      (!boundary.interrupting && boundary.outgoing.length > 0) || boundary.outgoing.length >= 2);
-}
-
-/**
- * Whether `element` begins with its level rather than by a token: a start Event, or without one an element that begins
- * implicitly (`Kernel.Laws.Flow.EnteredChildren`).
- */
-function begunOnEntry(program: Program, element: Element): boolean {
-  return elementStart(element) !== null ||
-    (!programSiblings(program, elementHeader(element)).some((other) => elementStart(other) !== null) && elementBeginsImplicitly(element));
-}
-
-/** Whether `element` is a Parallel join of `count` incoming flows. */
-function parallelJoin(count: number, element: Element): boolean {
-  const gateway = elementGateway(element);
-  if (gateway === null) return false;
-  const routed = routing(gateway[1]);
-  return routed.concurrent && routed.conditional === null && gateway[1].incoming.length === count;
-}
-
-/** Whether the lists are pairwise disjoint. */
-function disjoint(regions: readonly (readonly ElementId[])[]): boolean {
-  return regions.every((first, index) => regions.slice(index + 1).every((other) => first.every((id) => !other.includes(id))));
-}
-
-/**
- * The join closing the block `anchor` begins and its regions, one per element of `firsts`, by the review's clauses
- * (`closingJoin`): each region is closed one step around except into the join and never steps onto `anchor` (single
- * exit), the regions are disjoint and each holds the source of exactly one incoming flow of the join, and the source of
- * each lies in exactly one (bijective exclusive feeding), no element outside them and `anchor` steps into them or the
- * join except `anchor` along `outs` (single entry), none begins with its level except, for a Scope's entry, the entered
- * children `firsts` the entry itself begins, every element of a region that may send two tokens either is the origin of
- * a block closed inside the region with no other flow reaching the join, or has at most one flow reaching the join (one
- * token per region), and unless `entry`, a Scope's entry, `anchor` does not arrive twice (one activation). `anchor` is
- * the origin, or for a boundary its host; `outs` are the flows it sends into the block.
- */
-function closingJoin(program: Program, fuel: number, anchor: Element, outs: readonly FlowId[], entry: boolean,
-  firsts: readonly ElementId[]): Block | null {
-  if (fuel === 0 || firsts.length < 2) return null;
-  const origin = elementHeader(anchor).id;
-  const closes = (join: Element): Block | null => {
-    const id = elementHeader(join).id;
-    const regions = firsts.map((first) => spread(program, [origin, id], [first]));
-    const inside = (target: ElementId): boolean => regions.some((region) => region.includes(target));
-    const sources = (elementGateway(join)?.[1].incoming ?? []).map((flow) => program.flows.find((entry) => entry.id === flow)?.source ?? null);
-    const reachesJoin = (flow: FlowId): boolean => {
-      const next = programTarget(program, flow);
-      return next !== null && (next === id || mayReach(program, [next], id));
-    };
-    const oneToken = (region: readonly ElementId[], element: Element): boolean => {
-      const flows = around(program, elementHeader(element).id);
-      if (!emitsTwo(program, element) || flows.filter(reachesJoin).length <= 1) return true;
-      const gateway = elementGateway(element);
-      if (gateway !== null && !routing(gateway[1]).concurrent) return false;
-      const outgoing = elementOutgoing(element);
-      const nested = closingJoin(program, fuel - 1, element, outgoing, false, targetsOf(program, outgoing));
-      return nested !== null && region.includes(nested[0]) && nested[1].every((inner) => inner.every((member) => region.includes(member))) &&
-        flows.filter((flow) => !outgoing.includes(flow)).every((flow) => !reachesJoin(flow));
-    };
-    const feeding = sources.every((source) => source !== null && regions.filter((region) => region.includes(source)).length === 1) &&
-      regions.every((region) => sources.filter((source) => source !== null && region.includes(source)).length === 1);
-    const entering = program.elements.every((element) => {
-      const elementId = elementHeader(element).id;
-      return inside(elementId) || around(program, elementId).every((flow) => {
-        const target = programTarget(program, flow);
-        return target === null || !(inside(target) || target === id) || (elementId === origin && outs.includes(flow));
-      });
-    });
-    const accepted = firsts.every((first, index) => first !== origin && first !== id && regions[index]!.includes(first)) &&
-      regions.every((region) => closedIn(program, [id], region)) && disjoint(regions) && feeding && entering &&
-      regions.every((region) => region.every((member) => {
-        const element = programElement(program, member);
-        return element === null || (((entry && firsts.includes(member)) || !begunOnEntry(program, element)) && oneToken(region, element));
-      })) &&
-      (entry || !arrivesTwiceChecked(program, anchor));
-    return accepted ? [id, regions] : null;
-  };
-  for (const join of program.elements) {
-    if (!parallelJoin(firsts.length, join)) continue;
-    const found = closes(join);
-    if (found !== null) return found;
-  }
-  return null;
-}
-
-/**
- * The block a split from `source` begins: a Parallel or Inclusive Gateway, another element with two or more outgoing
- * flows, or an interrupting boundary with two or more flows (`Kernel.Laws.Flow.Forks`).
- */
-function sourceBlock(program: Program, source: ElementId): Block | null {
-  const fuel = program.elements.length + 1;
-  const element = programElement(program, source);
-  if (element !== null) {
-    const gateway = elementGateway(element);
-    if (gateway !== null && !routing(gateway[1]).concurrent) return null;
-    const outgoing = elementOutgoing(element);
-    return closingJoin(program, fuel, element, outgoing, false, targetsOf(program, outgoing));
-  }
-  const attached = programBoundary(program, source);
-  if (attached === null || !attached[1].interrupting) return null;
-  return closingJoin(program, fuel, attached[0], attached[1].outgoing, false, targetsOf(program, attached[1].outgoing));
-}
-
-/** The block the entry of the Scope `scope` begins with its entered children. */
-function entryBlock(program: Program, scope: Element): Block | null {
-  return closingJoin(program, program.elements.length + 1, scope, [], true,
-    programEnteredChildren(program, elementHeader(scope).id).map((child) => elementHeader(child).id));
-}
-
-/** Every block of the program: what each element's and boundary's split and each Scope's entry begins. */
-function blocks(program: Program): Block[] {
-  return program.elements.flatMap((element) => {
-    const found: Block[] = [];
-    const split = sourceBlock(program, elementHeader(element).id);
-    if (split !== null) found.push(split);
-    if (elementScope(element) !== null) {
-      const entered = entryBlock(program, element);
-      if (entered !== null) found.push(entered);
-    }
-    for (const boundary of elementEnvelope(element)?.boundaries ?? []) {
-      const fired = sourceBlock(program, boundary.id);
-      if (fired !== null) found.push(fired);
-    }
-    return found;
-  });
-}
-
-/**
- * The join of a block holding `left` and `right` in two distinct regions, each found from the list of the elements
- * enclosing it, itself first.
- */
-function crossJoin(program: Program, left: readonly ElementId[], right: readonly ElementId[]): ElementId | null {
-  for (const [join, regions] of blocks(program)) {
-    const index = (place: readonly ElementId[]): number => regions.findIndex((region) => place.some((id) => region.includes(id)));
-    const first = index(left);
-    const second = index(right);
-    if (first >= 0 && second >= 0 && first !== second) return join;
-  }
-  return null;
-}
 
 /**
  * A unit's walk to its next wait, passing every join (#162) except `join`, the Parallel join closing the block the unit
  * is a branch of or holds its resumption in two regions of (#163, `closingJoin`).
  */
-const stoppingAt = (join: ElementId | null, ascends = false, ascendsInto: (id: ElementId) => boolean = () => true): Walk =>
-  ({ stop: (element) => awaitsStimulus(element) || (join !== null && elementHeader(element).id === join), ascends, ascendsInto });
+const stoppingAt = (join: ElementId | null, ascends = false, ascendsInto: (id: ElementId) => boolean = () => true, mayWait?: Walk["mayWait"]): Walk =>
+  ({ stop: (element) => awaitsStimulus(element) || (join !== null && elementHeader(element).id === join), ascends, ascendsInto, ...(mayWait === undefined ? {} : { mayWait }) });
 
 /** The closure a token on `start` runs in: the work it reaches, stopping where it waits and at `join`. */
-const branchClosure = (reading: Reading, program: Program, join: ElementId | null, start: FlowId): Closure =>
-  checkedWalk(reading, program, stoppingAt(join), flowTargets(program, [start]).map(toEnter));
+const branchClosure = (reading: Reading, program: Program, join: ElementId | null, start: FlowId, mayWait: Walk["mayWait"]): Closure =>
+  checkedWalk(reading, program, stoppingAt(join, false, () => true, mayWait), flowTargets(program, [start]).map(toEnter));
 
 /** The closure the resumptions in `wakes` run in, which one Signal broadcast may start together, stopping at `join`. */
 const wakeClosure = (reading: Reading, program: Program, join: ElementId | null, wakes: readonly Visit[]): Closure =>
@@ -417,8 +170,9 @@ export function concurrentBranches(reading: Reading, program: Program, flow: Flo
       const gateway = source === null ? null : elementGateway(source);
       if (gateway !== null && !routing(gateway[1]).concurrent) return null;
       const join = sourceBlock(program, flow.source)?.[0] ?? null;
-      const own = branchClosure(reading, program, join, flow.id);
-      const others = leaving(program, flow.source).filter((other) => other !== flow.id).map((other) => branchClosure(reading, program, join, other));
+      const mayWait = heldBeside(reading, program, flow.source);
+      const own = branchClosure(reading, program, join, flow.id, mayWait);
+      const others = leaving(program, flow.source).filter((other) => other !== flow.id).map((other) => branchClosure(reading, program, join, other, mayWait));
       return branchesAgainst(reading, program, join, own, others);
     }
   }
@@ -511,6 +265,50 @@ function solitary(reading: Reading, program: Program, element: Element): boolean
   return !programInCalledProcess(program, elementHeader(top).id) && !concurrentLevel(reading, { alongFlows: false }, programSiblings(program, elementHeader(top))) &&
     enclosing.every((scope) => (elementEnvelope(scope)?.multiInstance ?? null) === null &&
       !concurrentLevel(reading, { alongFlows: false }, programChildren(program, elementHeader(scope).id)));
+}
+
+/** Whether `element`'s level is open at most once at a time: its Scope, or the Call of its called process, never runs twice (`runsTwice`). */
+function levelOnce(reading: Reading, program: Program, element: Element): boolean {
+  const fuel = program.elements.length + 1;
+  const header = elementHeader(element);
+  if (header.parent !== null) {
+    const parent = programElement(program, header.parent);
+    return parent !== null && !runsTwice(reading, program, fuel, parent);
+  }
+  const process = programProcessOf(program, header);
+  if (process === null) return true;
+  const calls = callers(program, process);
+  return calls.length < 2 && calls.every((call) => !runsTwice(reading, program, fuel, call));
+}
+
+/**
+ * Of which elements an occurrence may be held when a split from `source` fires. In the innermost level enclosing both,
+ * what is or holds the element and what is or holds the split's origin are then open together: not when one occurrence
+ * of that level is open at a time (`levelOnce`) and no two of its tokens rest on the two at once (`besideIn`). What the
+ * origin itself encloses may be, an instance of a loop beside the one the split runs in, and an element of another
+ * process.
+ */
+function heldBeside(reading: Reading, program: Program, source: ElementId): (element: Element) => boolean {
+  const origin = programElement(program, source) ?? programBoundary(program, source)?.[0] ?? null;
+  if (origin === null) return () => true;
+  const around = (element: Element): Element[] => [element, ...ancestors(program, elementHeader(element).parent)].reverse();
+  const id = (element: Element | undefined): ElementId | null => element === undefined ? null : elementHeader(element).id;
+  const outer = around(origin);
+  const levels = new Map<ElementId, (other: Element) => boolean>();
+  return (element) => {
+    const inner = around(element);
+    let depth = 0;
+    while (depth + 1 < inner.length && depth + 1 < outer.length && id(inner[depth]) === id(outer[depth])) depth += 1;
+    const [held, fired] = [inner[depth]!, outer[depth]!];
+    const level = programSiblings(program, elementHeader(fired));
+    if (!level.some((other) => id(other) === id(held)) ||
+      (id(held) === id(fired) && (depth + 1 < inner.length || ((elementEnvelope(held)?.multiInstance ?? null) !== null && holdsInput(program, held)))) ||
+      !levelOnce(reading, program, fired)) return true;
+    const key = elementHeader(fired).id;
+    const beside = levels.get(key) ?? besideIn(program, level, fired);
+    levels.set(key, beside);
+    return beside(held);
+  };
 }
 
 /** Whether a token leaving `source`, or one of its boundary Events, may reach `target`. */

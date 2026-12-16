@@ -5,6 +5,7 @@ public import Kernel.Admission.Flow
 public import Kernel.Admission.Flow.Check
 public import Kernel.Admission.Flow.Closure
 public import Kernel.Admission.Flow.Concurrency
+public import Kernel.Admission.Flow.Level
 public import Kernel.Admission.Flow.Order
 public import Kernel.Admission.MultiInstance
 public import Kernel.Admission.Profile
@@ -63,6 +64,7 @@ public import Kernel.Laws.Admission.Data
 public import Kernel.Laws.Admission.Flow
 public import Kernel.Laws.Admission.Flow.Closure
 public import Kernel.Laws.Admission.Flow.Concurrency
+public import Kernel.Laws.Admission.Flow.Level
 public import Kernel.Laws.Admission.MultiInstance
 public import Kernel.Laws.Admission.Profile
 public import Kernel.Laws.Admission.Propagation

@@ -4,8 +4,8 @@
  * then one lane or a Parallel fork into two or three, each a chain of one or two atoms, then the lanes' own Ends, each
  * a Terminate End at times, or a Parallel join with an optional atom after it, and at times an Event Sub-Process of the
  * process, its start Conditional or Signal, interrupting or not, whose body writes. The atoms are writers, Conditional
- * catches, User Tasks, User Tasks whose Data Input Association reads a name (held while it is unset), User Tasks, held
- * ones too, or Sub-Processes that complete at once, each with a Conditional boundary (interrupting or not) whose path
+ * catches, User Tasks, User Tasks whose Data Input Associations read one name or both (held while one is unset), User
+ * Tasks, held ones too, or Sub-Processes that complete at once, each with a Conditional boundary (interrupting or not) whose path
  * writes, Signal throws, copying a name into the Signal at times, and catches, a Sub-Process throwing an Escalation its non-interrupting boundary catches before
  * writing, a Multi-Instance Sub-Process (parallel or sequential) around a writer, an Exclusive choice and an Inclusive
  * split with its join over conditions on the written names, a Sub-Process whose Exclusive choice may end in an Error
@@ -15,8 +15,8 @@
  * compensation handler each, before a throw that compensates them: a writer, a User Task or a Sub-Process that
  * completes at once, so a throw begins handlers together, or one once per record of its subject, and one's completion
  * resumes it. Conditions test presence or equality with `cmd`, a value no modeled writer writes, so an equality
- * separates the command's write from a writer's. Every name the shape reads or writes is declared at the process
- * (`declaringAll`).
+ * separates the command's write from a writer's; at times every passing write fires a Conditional again (`eachWrite`).
+ * Every name the shape reads or writes is declared at the process (`declaringAll`).
  */
 import {
   activity, base, boundary, callWork, catchEvent, compensationTrigger, copies, definitionRef, end, errorTrigger, escalationTrigger, eventSubProcess, flow, gateway,
@@ -91,6 +91,11 @@ function generator(seed: number): () => Shape {
     const equals = rand(2) === 0;
     return [flowConditionOn(on, equals), `${on}${equals ? "=" : "?"}`];
   };
+  /** The Data Input Associations of a held task, reading `on` and at times the other name too, with their tag. */
+  const heldInputs = (on: string): readonly [Json[], string] => {
+    const reads = rand(3) === 0 ? ["a", "b"] : [on];
+    return [reads.map((read) => mapping(`input_${read}`, variable(read), "dataAssociation")), reads.join()];
+  };
   /** A branch of a choice: a writer or a User Task. */
   const branch = (id: string): Part => {
     if (rand(2) === 0) return single(activity(id, userWork()), id, "U");
@@ -124,20 +129,20 @@ function generator(seed: number): () => Shape {
       case 2: { const id = fresh("C"); const [trigger, tag] = condition(name()); return single(catchEvent(id, trigger), id, `C(${tag})`); }
       case 3: { const id = fresh("U"); return single(activity(id, userWork()), id, "U"); }
       case 4: {
-        const id = fresh("H"); const n = name();
-        return single(activity(id, userWork(), { inputs: [mapping("input", variable(n), "dataAssociation")] }), id, `H(${n})`);
+        const id = fresh("H"); const [inputs, read] = heldInputs(name());
+        return single(activity(id, userWork(), { inputs }), id, `H(${read})`);
       }
       case 5: {
         const id = fresh("T"); const [trigger, condTag] = condition(name()); const m = name(); const interrupting = rand(2) === 0;
         const [written, inner] = writer(`${id}w`, m, `${id}w`);
         const attached: Json = { boundaries: [boundary(`${id}b`, trigger, { interrupting })] };
-        const kind = rand(3); const on = name();
+        const kind = rand(3); const on = name(); const [inputs, read] = heldInputs(on);
         const [host, hostFlows] = kind === 0 ? writer(id, on, id, null, attached)
-          : [[activity(id, userWork(), { ...attached, ...(kind === 1 ? { inputs: [mapping("input", variable(on), "dataAssociation")] } : {}) })], []];
+          : [[activity(id, userWork(), { ...attached, ...(kind === 1 ? { inputs } : {}) })], []];
         return {
           elements: [...host, ...written, end(`${id}e`)],
           flows: [flow(`${id}f1`, `${id}b`, `${id}w`), flow(`${id}f2`, `${id}w`, `${id}e`), ...inner, ...hostFlows],
-          entry: id, exit: id, nodes: 3, tag: `T${kind === 2 ? "" : `[${kind === 0 ? "W" : "H"}(${on})]`}(${interrupting ? "int" : "nonint"} ${condTag}->W(${m}))`,
+          entry: id, exit: id, nodes: 3, tag: `T${kind === 2 ? "" : `[${kind === 0 ? `W(${on})` : `H(${read})`}]`}(${interrupting ? "int" : "nonint"} ${condTag}->W(${m}))`,
         };
       }
       case 6: {
@@ -327,7 +332,9 @@ function generator(seed: number): () => Shape {
     const program = declaringAll({ ...base(), elements: withMergeDefaults(elements, flows), flows, processes });
     // The standards profile refuses every interrupting Event Sub-Process (`profile.abnormalScopeEnd.withoutOutflow`).
     const options: Json = Object.assign({}, ...taken.map((part) => part.options ?? {}), handler?.interrupting === true ? { abnormalScopeEnd: "completesNormally" } : {});
-    return { json: wired(Object.keys(options).length === 0 ? program : withOptions(program, options)), tag, nodes };
+    const everyWrite = rand(8) === 0;
+    if (everyWrite) options.conditionalRetrigger = "eachWrite";
+    return { json: wired(Object.keys(options).length === 0 ? program : withOptions(program, options)), tag: everyWrite ? `${tag} [eachWrite]` : tag, nodes };
   }
 }
 

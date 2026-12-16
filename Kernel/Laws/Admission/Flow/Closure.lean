@@ -30,7 +30,7 @@ open Kernel Kernel.Laws.IL
 open Kernel.Admission.Flow (chainOf holdsId callersOf callerClosure originsOf ancestors declaredIn handler callers
   catching signalled conditional conditionalCatches startingSubProcesses onwardVisits entering calledEntry calledLevel
   runsThrough contribution
-  visitKey continuing flowTargets routing regionHolds removesChecked mayRemove Reading)
+  visitKey continuing leavingOn around firedAlong flowTargets routing regionHolds removesChecked mayRemove Reading)
 
 /-! ## Statement -/
 
@@ -372,6 +372,102 @@ theorem signalCatches_mem {program : Program} {visit : Laws.Flow.Visit}
 theorem conditionalCatches_mem {program : Program} {visit : Laws.Flow.Visit}
     (holds : Laws.Flow.ProgramCatching program Laws.Flow.Conditional visit) : ofLaw visit ∈ conditionalCatches program :=
   programCatching_mem (picks := conditional) holds
+
+/-! ## Where a token goes next -/
+
+/-- A token leaving an element goes on along its onward flows. -/
+theorem leavingOn_eq {program : Program} {id : ElementId} {element : Element} (located : program.element? id = some element) :
+    leavingOn program id = onward program element := by
+  unfold Kernel.Admission.Flow.leavingOn
+  rw [located]
+
+/-- A token leaving a boundary Event goes on along the boundary's own flows. -/
+theorem leavingOn_boundary {program : Program} {id : ElementId} {host : Element} {boundary : Boundary}
+    (none : program.element? id = none) (found : program.boundary? id = some (host, boundary)) :
+    leavingOn program id = boundary.outgoing := by
+  unfold Kernel.Admission.Flow.leavingOn
+  rw [none, found]
+  rfl
+
+/-- A fired boundary's tokens enter the targets of its flows. -/
+theorem firedAlong_eq {program : Program} {boundary : Boundary} {chain : List ElementId} :
+    firedAlong program boundary chain = (flowTargets program boundary.outgoing).map (.enters ·, chain) := by
+  unfold Kernel.Admission.Flow.firedAlong
+  rfl
+
+/-- Besides what it leaves on, a token at an element may leave on the flows of its boundary Events. -/
+theorem around_eq {program : Program} {id : ElementId} :
+    around program id = leavingOn program id ++
+      ((((program.element? id).bind (·.envelope?)).map (·.boundaries)).getD []).flatMap (·.outgoing) := by
+  unfold Kernel.Admission.Flow.around
+  rfl
+
+/-! ## Releases -/
+
+/-- A name `instanceItems` installs is a loop item by the law (`Laws.Flow.LoopItem`). -/
+theorem loopItem_of_instanceItems {program : Program} {element : Element} {name : String}
+    (installed : name ∈ Kernel.Admission.Flow.instanceItems program element) : Laws.Flow.LoopItem program element name := by
+  unfold Kernel.Admission.Flow.instanceItems at installed
+  split at installed
+  · cases installed
+  · rename_i refused
+    obtain ⟨listed, kept⟩ := List.mem_filter.mp installed
+    obtain ⟨loop, has, item⟩ := Option.bind_eq_some_iff.mp (Option.mem_toList.mp listed)
+    simp only [Kernel.Admission.Flow.redeclared, Bool.not_eq_eq_eq_not, Bool.not_true, Bool.or_eq_false_iff,
+      List.any_eq_false, List.contains_iff_mem, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at kept
+    refine ⟨refused, loop, has, item, fun inside => ?_, fun process held inside => ?_, kept.2⟩
+    · have absent := kept.1.1
+      rw [List.contains_iff_mem.mpr inside] at absent
+      cases absent
+    · exact kept.1.2 process held inside
+
+/-- A Data Input Association the law says may be unavailable, `holdsInput` counts. -/
+theorem holdsInput_of {program : Program} (canonical : Canonical program) {element : Element}
+    (seated : element ∈ program.elements) (reads : Laws.Flow.Associated program element) :
+    Kernel.Admission.Flow.holdsInput program element = true := by
+  obtain ⟨mapping, listed, dialect, every | ⟨name, named, uninstalled⟩⟩ := reads
+  · refine List.any_eq_true.mpr ⟨mapping, List.mem_append.mpr listed, ?_⟩
+    simp only [dialect, every, decide_true, Bool.true_or, Bool.and_self]
+  · refine List.any_eq_true.mpr ⟨mapping, List.mem_append.mpr listed, ?_⟩
+    simp only [dialect, decide_true, Bool.true_and, Bool.or_eq_true, List.any_eq_true]
+    refine .inr ⟨name, named, ?_⟩
+    simp only [Bool.not_eq_eq_eq_not, Bool.not_true, Bool.eq_false_iff, ne_eq, List.contains_iff_mem]
+    intro provided
+    obtain ⟨scope, inside, installed⟩ := List.mem_flatMap.mp provided
+    refine uninstalled scope ?_ (loopItem_of_instanceItems installed)
+    rcases List.mem_cons.mp inside with same | above
+    · exact .inl same
+    · refine .inr ⟨?_, ancestors_found above⟩
+      cases parent : element.header.parent with
+      | none => rw [parent, ancestors_none] at above; cases above
+      | some id => exact ancestors_within (canonical.element element seated) parent (parent ▸ above)
+
+/-- An element the law says may hold, `mayHold` does. -/
+theorem mayHold_of {program : Program} (canonical : Canonical program) {element : Element}
+    (seated : element ∈ program.elements) (holds : Laws.Flow.MayHold program element) :
+    Kernel.Admission.Flow.mayHold program element = true := by
+  obtain ⟨plain, enveloped, reads⟩ := holds
+  have unstarted : ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome = false :=
+    Bool.eq_false_iff.mpr fun started => plain (eventSubProcess_iff.mpr started)
+  simp only [Kernel.Admission.Flow.mayHold, unstarted, enveloped, Bool.not_false, Bool.true_and, Bool.or_eq_true]
+  rcases reads with associated | every | named
+  · exact .inl (.inl (holdsInput_of canonical seated associated))
+  · exact .inl (.inr every)
+  · refine .inr ?_
+    cases names : (heldLoopReads program element).names with
+    | nil => exact absurd names named
+    | cons _ _ => rfl
+
+/-- A release the law makes of a write is among those `releasedBy` lists for it. -/
+theorem releasedBy_mem {program : Program} (canonical : Canonical program) {written : NameSet} {element : Element}
+    {mayWait : Element → Bool} (seated : element ∈ program.elements) (holds : Laws.Flow.MayHold program element)
+    (reads : (Laws.Flow.ReleaseReads program element).meets written = true) (waits : mayWait element = true) :
+    ofLaw (.released element) ∈ Kernel.Admission.Flow.releasedBy program written mayWait := by
+  unfold Kernel.Admission.Flow.releasedBy
+  refine List.mem_map.mpr ⟨element, List.mem_filter.mpr ⟨seated, ?_⟩, rfl⟩
+  have same : releaseReads program element = Laws.Flow.ReleaseReads program element := by
+    rw [Laws.IL.releaseReads_eq, Laws.Flow.ReleaseReads]
+  simp only [mayHold_of canonical seated holds, same, reads, waits, Bool.and_self]
 
 /-- The elements a token leaving `element` goes on to are the targets of its onward flows. -/
 theorem continuing_eq {program : Program} {element : Element} :
@@ -823,6 +919,8 @@ theorem walked_seated {program : Program} {unit : Laws.Flow.WorkUnit}
   | fires _ _ targets => exact targets_seated targets
   | released _ earlier => exact earlier
   | arms _ _ _ caught => exact programCatching_seated caught
+  | releases _ _ member => exact member
+  | releasesOwn _ _ member => exact member
 
 /-- Every visit the law's walk reaches from seated starts is seated. -/
 theorem reaches_seated {program : Program} {unit : Laws.Flow.WorkUnit}
@@ -969,13 +1067,7 @@ theorem countP_lt {α : Type} {weaker stronger : α → Bool} :
 /-- `reaches` at a given fuel: its search from the same start along the same flows, the law's handle on the fuel the
 executable search keeps inside (`reaches_eq`). -/
 def reachesAt (program : Program) (fuel : Nat) (sources : List ElementId) (target : ElementId) : Bool :=
-  let leaving (id : ElementId) : List FlowId :=
-    match program.element? id with
-    | some element => onward program element
-    | none => ((program.boundary? id).map (·.2.outgoing)).getD []
-  let around (id : ElementId) : List FlowId :=
-    leaving id ++ ((((program.element? id).bind (·.envelope?)).map (·.boundaries)).getD []).flatMap (·.outgoing)
-  Kernel.Admission.Flow.reaches.go program target around fuel [] ((sources.flatMap leaving).filterMap program.target?)
+  Kernel.Admission.Flow.reaches.go program target fuel [] ((sources.flatMap (leavingOn program)).filterMap program.target?)
 
 theorem reaches_eq {program : Program} {sources : List ElementId} {target : ElementId} :
     Kernel.Admission.Flow.reaches program sources target =
@@ -983,12 +1075,11 @@ theorem reaches_eq {program : Program} {sources : List ElementId} {target : Elem
   unfold Kernel.Admission.Flow.reaches reachesAt
   rfl
 
-private theorem reachesGo_step {program : Program} (resolve : TargetsResolve program) {target : ElementId}
-    {around : ElementId → List FlowId} :
+private theorem reachesGo_step {program : Program} (resolve : TargetsResolve program) {target : ElementId} :
     ∀ {fuel : Nat} {seen next : List ElementId}, (∀ id ∈ next, ∃ element ∈ program.elements, element.header.id = id) →
       program.elements.countP (fun element => !seen.contains element.header.id) < fuel →
-      Kernel.Admission.Flow.reaches.go program target around (fuel + 1) seen next =
-        Kernel.Admission.Flow.reaches.go program target around fuel seen next := by
+      Kernel.Admission.Flow.reaches.go program target (fuel + 1) seen next =
+        Kernel.Admission.Flow.reaches.go program target fuel seen next := by
   intro fuel
   induction fuel with
   | zero => intro _ _ _ short; omega

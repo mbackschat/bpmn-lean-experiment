@@ -7,7 +7,7 @@
  * the profile selects CIB's reading (CIB-EXT-0053..0056), and a flow that is not immediate is refused everywhere.
  */
 import {
-  activity, append, base, boundary, callWork, computed, copies, definitionRef, elementId, mapping, variable, withOptions, catchEvent, conditionOn, duration, end, endAfter, eventBased, eventSubProcess, flow, gateway, link, loop, message, receiveWork, refusalOf, refusalTests, replace,
+  activity, append, base, boundary, callWork, computed, copies, definitionRef, elementId, juel, mapping, variable, withOptions, catchEvent, conditionOn, duration, end, endAfter, eventBased, eventSubProcess, flow, gateway, link, loop, message, receiveWork, refusalOf, refusalTests, replace,
   ruleWork, scope, signal, signalThrow, simpleBoolean, start, task, text, throwing, userWork, withFlows, writer,
 } from "./admission-refusal-support.ts";
 import { grades, resource } from "./decision-support.ts";
@@ -453,6 +453,76 @@ test("flow: a branch that reads a name a sibling branch writes is refused as flo
   assert.equal(refusalOf(racing("x", "y", "source", "x")(base())), "flow.concurrentWrite", "an outgoing condition");
   assert.equal(refusalOf(racing("x", "y", "z")(base())), null);
   assert.equal(refusalOf(racing("x", "y", "source", "z")(base())), null);
+});
+
+// A write releases the held Activities waiting on its name, and each release reads all its inputs in the writer's closure,
+// so a sibling's write of another input of one commits another state when it runs first.
+test("flow: a branch whose write releases a held Activity that reads a name a sibling writes is refused", () => {
+  const [first, firstInner] = writer("A", "x", "one");
+  const [second, secondInner] = writer("B", "y", "two");
+  const beside = (reads: readonly string[], options: Json = {}, dialect = "dataAssociation"): Json => withOptions({
+    ...base(), variables: ["x", "y", "z"],
+    elements: [start("S"), gateway("P", "parallel"), activity("H", userWork(), { inputs: reads.map((name) => mapping(`i${name}`, variable(name), dialect)) }),
+      activity("V", userWork()), gateway("F", "parallel"), ...first, ...second, end("EH"), end("EA"), end("EB")],
+    flows: [flow("s", "S", "P"), flow("p1", "P", "H"), flow("p2", "P", "V"), flow("v", "V", "F"), flow("a", "F", "A"), flow("b", "F", "B"),
+      flow("h", "H", "EH"), flow("ea", "A", "EA"), flow("eb", "B", "EB"), ...firstInner, ...secondInner],
+  }, options);
+  assert.equal(refusalOf(beside(["x", "y"])), "flow.concurrentWrite");
+  assert.equal(refusalOf(beside(["x", "z"])), null, "the released Activity reads no name the sibling writes");
+  assert.equal(refusalOf(beside(["x"])), null, "one input");
+});
+
+// Only an Activity that may be held when the split fires is released by its branches' writes: one whose token may rest
+// beside the split's. What one token passes before the split, after the join or behind a wait of a branch is not.
+test("flow: a held Activity that no token may rest on beside a split leaves its branches free to write its inputs", () => {
+  const [first, firstInner] = writer("A", "x", "one");
+  const [second, secondInner] = writer("B", "y", "two");
+  const held = (id: string, parent: string | null = null): Json => {
+    const element = activity(id, userWork(), { inputs: ["x", "y"].map((name) => mapping(`i${name}`, variable(name), "dataAssociation")) });
+    const body = element.activity as Json;
+    return { activity: { ...body, header: { ...(body.header as Json), parent } } };
+  };
+  const gathers = (elements: readonly Json[], flows: readonly Json[]): string | null => refusalOf({
+    ...base(), variables: ["x", "y"],
+    elements: [start("S"), gateway("F", "parallel"), ...first, ...second, ...elements], flows: [...flows, flow("a", "F", "A"), flow("b", "F", "B"), ...firstInner, ...secondInner],
+  });
+  const joined = [flow("ja", "A", "J"), flow("jb", "B", "J")];
+  assert.equal(gathers([gateway("J", "parallel"), held("H"), end("E")], [flow("s", "S", "F"), ...joined, flow("j", "J", "H"), flow("h", "H", "E")]), null, "after the join");
+  assert.equal(gathers([gateway("J", "parallel"), held("H"), end("E")], [flow("s", "S", "H"), flow("h", "H", "F"), ...joined, flow("j", "J", "E")]), null, "before the split");
+  assert.equal(gathers([gateway("J", "parallel"), activity("U", userWork()), held("H"), end("E")],
+    [flow("s", "S", "F"), flow("ja", "A", "U"), flow("u", "U", "H"), flow("h", "H", "J"), flow("jb", "B", "J"), flow("j", "J", "E")]), null, "behind a wait of a branch");
+  assert.equal(gathers([gateway("J", "parallel"), held("H"), gateway("F2", "parallel"), activity("U", userWork()), activity("V", userWork()), gateway("J2", "parallel"), end("E")],
+    [flow("s", "S", "F"), ...joined, flow("j", "J", "H"), flow("h", "H", "F2"), flow("u", "F2", "U"), flow("v", "F2", "V"), flow("ju", "U", "J2"), flow("jv", "V", "J2"), flow("j2", "J2", "E")]),
+  null, "with a later block");
+  const side = (attached: Json, after: readonly Json[], flows: readonly Json[]): string | null =>
+    gathers([activity("T", userWork(), attached), ...after, end("EA"), end("EB")], [flow("s", "S", "T"), flow("t", "T", "F"), flow("ea", "A", "EA"), flow("eb", "B", "EB"), ...flows]);
+  const aside = (interrupting: boolean): string | null => side({ boundaries: [boundary("TB", signal(), { interrupting })] }, [held("H"), end("EH")], [flow("tb", "TB", "H"), flow("h", "H", "EH")]);
+  assert.equal(aside(false), "flow.concurrentWrite", "on the path of a boundary that does not interrupt");
+  assert.equal(aside(true), null, "on the path of one that does, whose token leaves the split's way");
+  assert.equal(side({}, [scope("P", eventSubProcess(signal(), false)), start("PS", signal(), [], "P"), held("H", "P"), end("PE", "none", "P")], [flow("ps", "PS", "H"), flow("h", "H", "PE")]),
+    "flow.concurrentWrite", "in an Event Sub-Process");
+});
+
+// A write evaluates the whole condition of each Conditional it may make true, so a sibling's write of another name the
+// condition reads, or under `eachWrite` of any name, decides whether or how often it fires.
+test("flow: a branch whose write evaluates a Conditional that reads a name a sibling writes is refused", () => {
+  const [first, firstInner] = writer("A", "x", "one");
+  const [second, secondInner] = writer("B", "y", "two");
+  const beside = (trigger: Json, options: Json = {}): Json => withOptions({
+    ...base(), variables: ["x", "y"],
+    elements: [start("S"), gateway("P", "parallel"), activity("U", userWork(), { boundaries: [boundary("UB", trigger, { interrupting: false })] }),
+      activity("V", userWork()), gateway("F", "parallel"), ...first, ...second, activity("W", userWork()), end("EU"), end("EW"), end("EA"), end("EB")],
+    flows: [flow("s", "S", "P"), flow("p1", "P", "U"), flow("p2", "P", "V"), flow("v", "V", "F"), flow("a", "F", "A"), flow("b", "F", "B"),
+      flow("u", "U", "EU"), flow("ub", "UB", "W"), flow("w", "W", "EW"), flow("ea", "A", "EA"), flow("eb", "B", "EB"), ...firstInner, ...secondInner],
+  }, options);
+  const present = (variableName: string | null): Json => ({ condition: { payload: {
+    condition: { simpleBoolean: { body: { isPresent: { name: "x" } } } }, variableName, variableEvents: [] } } });
+  assert.equal(refusalOf(beside(present(null))), null, "under edge only a write of x evaluates it");
+  assert.equal(refusalOf(beside(present(null), { conditionalRetrigger: "eachWrite" })), "flow.concurrentWrite");
+  assert.equal(refusalOf(beside(present("x"), { conditionalRetrigger: "eachWrite" })), null, "its filter passes no write of y");
+  const both = juel({ identifier: { name: "x" } }, { identifier: { name: "y" } }, { binary: { payload: { op: "and", left: 0, right: 1 } } });
+  assert.equal(refusalOf(beside({ condition: { payload: { condition: both, variableName: null, variableEvents: [] } } }, { evaluator: "juel" })),
+    "flow.concurrentWrite", "a condition that reads both names");
 });
 
 // Every expression a branch evaluates beside its mappings: each commits another state when the sibling's write of `x`

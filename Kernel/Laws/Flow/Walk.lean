@@ -376,6 +376,50 @@ def Anchors (program : Program) : Visit → ElementId → Prop
 def Resumed (program : Program) (element : Element) (id : ElementId) : Prop :=
   SignalThrow element ∧ ∃ visit, ProgramCatching program Signalled visit ∧ Anchors program visit id
 
+/-! ## What a write wakes -/
+
+/-- A write of `written` may make true the Conditional subscription `visit` resumes: under `ConditionalRetrigger.edge`
+only a write of a name its condition reads (BPMN 2.0.2 Tables 10.89, 10.90), under `eachWrite` any its filters pass
+(CIB-EXT-0035). -/
+def MayMakeTrue (program : Program) (written : NameSet) (visit : Visit) : Prop :=
+  ∃ subscription trigger, visitSubscription visit = some subscription ∧
+    subscription.trigger.condition? = some trigger ∧
+    (∀ name, trigger.variableName = some name → written.all = true ∨ name ∈ written.names) ∧
+    (program.options.conditionalRetrigger = .eachWrite ∨ (expressionReads trigger.condition).meets written = true)
+
+/-- A loop of `scope` installs `name` in each instance before the instance's work arrives: its item local under the
+profile's binding (`MultiInstance.itemUnder`), which no later write can supply again once a command deletes it: writes
+are `UndeclaredWrite.refused`, which lands a write of an undeclared name nowhere, and neither a process nor a Scope
+declares `name`, where such a write would land. -/
+def LoopItem (program : Program) (scope : Element) (name : String) : Prop :=
+  program.options.undeclaredWrite ≠ .atInstanceRoot ∧ ∃ loop, (scope.envelope?).bind (·.multiInstance) = some loop ∧
+    loop.itemUnder program.options.multiInstanceBinding = some name ∧ name ∉ program.variables ∧
+    (∀ process ∈ program.processes, name ∉ process.variables) ∧ program.itemScope? name = none
+
+/-- `element` has a Data Input Association, its envelope's or a Call's (`callInputs`), whose source may be unavailable:
+it reads every name, or a name no loop of it or around it installs (`LoopItem`). -/
+def Associated (program : Program) (element : Element) : Prop :=
+  ∃ mapping, (mapping ∈ (element.envelope?.map (·.inputs)).getD [] ∨ mapping ∈ callInputs element) ∧
+    mapping.dialect = .dataAssociation ∧ ((sourceReads mapping.source).all = true ∨
+      ∃ name ∈ (sourceReads mapping.source).names, ∀ scope, (scope = element ∨ Ancestor program element scope) →
+        ¬ LoopItem program scope name)
+
+/-- An occurrence of `element` may wait in the Ready state for an unavailable InputSet (BPMN 2.0.2 §10.4.2): an Activity,
+embedded Sub-Process or Transaction with a Data Input Association whose source may be unavailable (`Associated`), or a
+Multi-Instance body under `MultiInstanceInputFailure.hold` whose count or collection reads a name (`heldLoopReads`);
+never an Event Sub-Process. -/
+def MayHold (program : Program) (element : Element) : Prop :=
+  ¬ EventSubProcess element ∧ element.envelope?.isSome = true ∧
+    (Associated program element ∨ (heldLoopReads program element).all = true ∨ (heldLoopReads program element).names ≠ [])
+
+/-- The names whose write may release a held occurrence of `element`, those its InputSet's availability reads: the
+sources of its Data Input Associations, its envelope's and a Call's copies, and a held Multi-Instance body's count or
+collection (`heldLoopReads`); never an input parameter's source, its work's own reads or a completion condition. -/
+def ReleaseReads (program : Program) (element : Element) : NameSet :=
+  (mappingReads ((((element.envelope?.map (·.inputs)).getD []) ++ callInputs element).filter
+      fun mapping => decide (mapping.dialect = .dataAssociation))).union
+    (heldLoopReads program element)
+
 /-! ## The walk -/
 
 /-- How a walk goes on: where it stops, and whether a token ending in a Scope completes it, a called process's end
@@ -576,16 +620,26 @@ def VisitRun (program : Program) (walk : Walk) : Visit → Footprint → Prop
   | .enters element, found => (Stops walk element ∧ found = { reads := beginReads program element }) ∨
       (¬ Stops walk element ∧ found = runFootprint program element)
 
-/-- What one visit reads and writes: its run's account (`VisitRun`) and what it reads of the subscriptions
-it opens or ends (`Lifetime`). -/
+/-- What a visit's write evaluates of an open Conditional it may make true: its whole condition, every name it reads, so
+that a concurrent unit's write of another of them decides whether it fires. -/
+def Evaluates (program : Program) (walk : Walk) (written : Visit) (names : NameSet) : Prop :=
+  ∃ run visit subscription trigger, VisitRun program walk written run ∧ ProgramCatching program Conditional visit ∧
+    MayMakeTrue program run.writes visit ∧ visitSubscription visit = some subscription ∧
+    subscription.trigger.condition? = some trigger ∧ names = expressionReads trigger.condition
+
+/-- What one visit reads and writes: its run's account (`VisitRun`), what it reads of the subscriptions it opens or ends
+(`Lifetime`) and what its write evaluates of the open ones (`Evaluates`). -/
 def VisitFootprint (program : Program) (walk : Walk) (chain : List ElementId) (visit : Visit) (found : Footprint) :
     Prop :=
-  VisitRun program walk visit found ∨ ∃ names, Lifetime program walk chain visit names ∧ found = { reads := names }
+  VisitRun program walk visit found ∨
+    ∃ names, (Lifetime program walk chain visit names ∨ Evaluates program walk visit names) ∧ found = { reads := names }
 
-/-- A unit of work: a walk from its start visits. -/
+/-- A unit of work: a walk from its start visits, and the elements of which an occurrence may be held while it runs, so
+that its writes may release it: every one, unless the unit's origin excludes it (`Kernel.Laws.Flow.HeldBeside`). -/
 structure WorkUnit where
   walk : Walk
   start : Visit → Prop
+  mayWait : Element → Prop := fun _ => True
 
 /-- The visits a unit reaches in one closure, each with the called instances it lies in (`CatcherAlong`), the closure
 walk's rules stated declaratively: a completion goes on (`OnwardAlong`) and makes what it makes beside (`BeyondAlong`),
@@ -593,7 +647,9 @@ and under `ascends` a looping element's instance begins the next; an entered ele
 (`Entering`), a Call's into the called instance it starts, which lies in that instance (`CalledEntry`, issue #219), or
 outside every instance when the Call is already on the chain, a recursion whose caller-blind rules hold of any instance,
 and, unless it stops there, completes at once; a fired boundary enters its targets; a release begins its element; and
-once anything is written, every Conditional of the program may resume (CIB-EXT-0035), outside every called instance. -/
+once anything is written, every Conditional of the program may resume (CIB-EXT-0035), and what waits on a written name
+is released (BPMN 2.0.2 §10.4.2) where it may be held beside the unit or the unit began it, each outside every called
+instance. -/
 inductive Walked (program : Program) (unit : WorkUnit) : Visit → List ElementId → Prop where
   | start {visit : Visit} : unit.start visit → Walked program unit visit []
   | completes {element : Element} {chain : List ElementId} {visit : Visit} {tag : List ElementId} :
@@ -617,6 +673,14 @@ inductive Walked (program : Program) (unit : WorkUnit) : Visit → List ElementI
   | arms {written visit : Visit} {chain : List ElementId} {found : Footprint} : Walked program unit written chain →
       VisitFootprint program unit.walk chain written found → (found.writes.names ≠ [] ∨ found.writes.all = true) →
       ProgramCatching program Conditional visit → Walked program unit visit []
+  | releases {written : Visit} {chain : List ElementId} {found : Footprint} {element : Element} :
+      Walked program unit written chain → VisitFootprint program unit.walk chain written found →
+      element ∈ program.elements → MayHold program element → (ReleaseReads program element).meets found.writes = true →
+      unit.mayWait element → Walked program unit (.released element) []
+  | releasesOwn {written : Visit} {chain tag : List ElementId} {found : Footprint} {element : Element} :
+      Walked program unit written chain → VisitFootprint program unit.walk chain written found →
+      element ∈ program.elements → MayHold program element → (ReleaseReads program element).meets found.writes = true →
+      Walked program unit (.enters element) tag → Walked program unit (.released element) []
 
 /-- The visits a unit reaches in one closure, in any called instance (`Walked`). -/
 def Reaches (program : Program) (unit : WorkUnit) (visit : Visit) : Prop := ∃ chain, Walked program unit visit chain

@@ -114,7 +114,7 @@ its entry visits (`entering`), a Call's into the called instance it starts (`cal
 there, completes. -/
 def walkNext (reading : Reading) (program : Program) (walk : Walk) (chain : List ElementId) :
     Visit → Option (List Taken)
-  | .fires boundary => some ((flowTargets program boundary.outgoing).map (Visit.enters ·, chain))
+  | .fires boundary => some (firedAlong program boundary chain)
   | .passes _ => some []
   | .released element => some [(Visit.enters element, chain)]
   | .completes element => (beyondAlongChecked reading program element chain).map fun beside =>
@@ -127,31 +127,6 @@ def walkNext (reading : Reading) (program : Program) (walk : Walk) (chain : List
     else (beyondAlongChecked reading program element chain).map fun beside =>
       entry ++ onwardAlong reading program walk element chain ++ beside
 
-/-- Whether a visit writes a name, which arms every Conditional of the program in its closure: a boundary's catch writes,
-an element's run (`contribution`), and an entered element only when the walk does not stop there. -/
-def writesIn (reading : Reading) (program : Program) (walk : Walk) : Visit → Bool
-  | .fires boundary => !(reading.fires boundary).isEmpty
-  | .passes element => runWrites reading program element
-  | .completes element => runWrites reading program element
-  | .enters element => !(walk.stop element && !runsThrough reading element) && runWrites reading program element
-  | .released _ => false
-where
-  runWrites (reading : Reading) (program : Program) (element : Element) : Bool :=
-    let written := (contribution reading program element).footprint.writes
-    !written.names.isEmpty || written.all
-
-/-- Whether `taken`, a search's answer for the walk from `begun`, is closed under the walk's rules: it holds `begun`
-outside every called instance and everything a member leads to (`walkNext`), each by its identifier (`visitKey`) and
-its chain, every member is the program's own (`canonicalVisit`), and once a member writes, every Conditional catch,
-boundary and Event Sub-Process start of the program, outside every called instance. -/
-def walkChecked (reading : Reading) (program : Program) (walk : Walk) (begun : List Visit) (taken : List Taken) : Bool :=
-  let member (visit : Taken) : Bool := taken.any fun found => visitKey found.1 == visitKey visit.1 && found.2 == visit.2
-  begun.all (fun visit => member (visit, [])) &&
-    taken.all (fun visit => ((canonicalVisit program visit.1).bind (walkNext reading program walk visit.2)).any
-      (·.all member)) &&
-    (!(taken.any fun visit => (canonicalVisit program visit.1).any (writesIn reading program walk)) ||
-      (conditionalCatches program).all fun visit => member (visit, []))
-
 /-- The element an entry visit begins, `none` for any other visit. -/
 def entered : Visit → Option ElementId
   | .enters element => some element.header.id
@@ -159,6 +134,34 @@ def entered : Visit → Option ElementId
   | .fires _ => none
   | .passes _ => none
   | .released _ => none
+
+/-- The names a visit writes, which arm every Conditional of the program in its closure and release what waits on them
+(`releasedBy`): a boundary's catch writes, an element's run (`contribution`), and an entered element only when the walk
+does not stop there. -/
+def writesIn (reading : Reading) (program : Program) (walk : Walk) : Visit → NameSet
+  | .fires boundary => { names := reading.fires boundary }
+  | .passes element => (contribution reading program element).footprint.writes
+  | .completes element => (contribution reading program element).footprint.writes
+  | .enters element =>
+    if walk.stop element && !runsThrough reading element then {} else (contribution reading program element).footprint.writes
+  | .released _ => {}
+
+/-- Whether `taken`, a search's answer for the walk from `begun`, is closed under the walk's rules: it holds `begun`
+outside every called instance and everything a member leads to (`walkNext`), each by its identifier (`visitKey`) and
+its chain, every member is the program's own (`canonicalVisit`), every release a member's writes may make (`releasedBy`)
+of what may be held beside the unit or another member enters, and once a member writes, every Conditional catch,
+boundary and Event Sub-Process start of the program, the last two outside every called instance. -/
+def walkChecked (reading : Reading) (program : Program) (walk : Walk) (begun : List Visit) (taken : List Taken) : Bool :=
+  let member (visit : Taken) : Bool := taken.any fun found => visitKey found.1 == visitKey visit.1 && found.2 == visit.2
+  let mayWait (element : Element) : Bool :=
+    walk.mayWait element || taken.any fun found => entered found.1 == some element.header.id
+  let written (visit : Taken) : NameSet := ((canonicalVisit program visit.1).map (writesIn reading program walk)).getD {}
+  begun.all (fun visit => member (visit, [])) &&
+    taken.all (fun visit => ((canonicalVisit program visit.1).bind (walkNext reading program walk visit.2)).any
+      (·.all member)) &&
+    taken.all (fun visit => (releasedBy program (written visit) mayWait).all fun release => member (release, [])) &&
+    (!(taken.any fun visit => !(written visit).names.isEmpty || (written visit).all) ||
+      (conditionalCatches program).all fun visit => member (visit, []))
 
 /-- The closure walk from `begun`, its answer checked (`walkChecked`): a closure whose `checked` is false is one the
 search may have cut short, which admission's order checks refuse. Its `exposed` are the elements its checked answer

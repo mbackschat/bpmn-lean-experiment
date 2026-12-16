@@ -536,6 +536,17 @@ theorem mem_siblings_cases {program : Program} {header : Header} {element : Elem
       | none => rfl
       | some process => exact absurd found (other process named), member⟩
 
+/-- The level of a child of a Scope is that Scope's children. -/
+theorem siblings_child {program : Program} {parent : ElementId} {element : Element}
+    (member : element ∈ program.children (some parent)) : program.siblings element.header = program.children (some parent) := by
+  have named := children_parent member
+  unfold Program.siblings
+  split
+  · rename_i none _
+    rw [named] at none
+    cases none
+  · rw [named]
+
 /-- `Program.source?` is the source of the flow `Program.flow?` finds. -/
 theorem source?_flow? (program : Program) (flow : FlowId) :
     program.source? flow = (program.flow? flow).map (·.source) := by

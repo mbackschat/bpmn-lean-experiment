@@ -27,7 +27,7 @@ import {
   type ElementId,
   type Program,
 } from "../../il/types.js";
-import { flowTargets } from "../flow.js";
+import { noNames, type NameSet } from "../../il/reads.js";
 import {
   VisitTag,
   calledChain,
@@ -44,6 +44,7 @@ import {
   holdsId,
   onwardAlong,
   originsOf,
+  releasedBy,
   runsThrough,
   signalled,
   startingSubProcesses,
@@ -56,6 +57,7 @@ import {
   type Taken,
   type Visit,
   type Walk,
+  firedAlong,
 } from "./closure.js";
 
 /** The visit of the program's own element or boundary with `visit`'s identifier, `null` where the program has none. */
@@ -208,7 +210,7 @@ const stopsAt = (reading: Reading, walk: Walk, element: Element): boolean => wal
 function walkNext(reading: Reading, program: Program, walk: Walk, chain: readonly ElementId[], visit: Visit): Taken[] | null {
   switch (visit.tag) {
     case VisitTag.Fires:
-      return flowTargets(program, visit.boundary.outgoing).map((target) => [toEnter(target), chain] as const);
+      return firedAlong(program, visit.boundary, chain);
     case VisitTag.Passes:
       return [];
     case VisitTag.Released:
@@ -233,27 +235,22 @@ function walkNext(reading: Reading, program: Program, walk: Walk, chain: readonl
   return assertNever(visit);
 }
 
-/** Whether an element's run writes a name (`contribution`). */
-function runWrites(reading: Reading, program: Program, element: Element): boolean {
-  const written = contribution(reading, program, element).footprint.writes;
-  return written.names.length > 0 || written.all;
-}
-
 /**
- * Whether a visit writes a name, which arms every Conditional of the program in its closure: a boundary's catch writes,
- * an element's run, and an entered element only when the walk does not stop there.
+ * The names a visit writes, which arm every Conditional of the program in its closure and release what waits on them
+ * (`releasedBy`): a boundary's catch writes, an element's run (`contribution`), and an entered element only when the walk
+ * does not stop there.
  */
-function writesIn(reading: Reading, program: Program, walk: Walk, visit: Visit): boolean {
+function writesIn(reading: Reading, program: Program, walk: Walk, visit: Visit): NameSet {
   switch (visit.tag) {
     case VisitTag.Fires:
-      return reading.fires(visit.boundary).length > 0;
+      return { names: reading.fires(visit.boundary), all: false };
     case VisitTag.Passes:
     case VisitTag.Completes:
-      return runWrites(reading, program, visit.element);
+      return contribution(reading, program, visit.element).footprint.writes;
     case VisitTag.Enters:
-      return !stopsAt(reading, walk, visit.element) && runWrites(reading, program, visit.element);
+      return stopsAt(reading, walk, visit.element) ? noNames : contribution(reading, program, visit.element).footprint.writes;
     case VisitTag.Released:
-      return false;
+      return noNames;
   }
   return assertNever(visit);
 }
@@ -264,20 +261,25 @@ const takenKey = ([visit, chain]: Taken): string => JSON.stringify([visitKey(vis
 /**
  * Whether `taken`, a search's answer for the walk from `begun`, is closed under the walk's rules: it holds `begun`
  * outside every called instance and everything a member leads to (`walkNext`), each by its identifier (`visitKey`) and
- * its chain, every member is the program's own (`canonicalVisit`), and once a member writes, every Conditional catch,
- * boundary and Event Sub-Process start of the program, outside every called instance.
+ * its chain, every member is the program's own (`canonicalVisit`), every release a member's writes may make
+ * (`releasedBy`) of what may be held beside the unit or another member enters, and once a member writes, every Conditional catch, boundary and Event Sub-Process start of the program,
+ * the last two outside every called instance.
  */
 export function walkChecked(reading: Reading, program: Program, walk: Walk, begun: readonly Visit[], taken: readonly Taken[]): boolean {
   const keys = new Set(taken.map(takenKey));
   const member = (visit: Taken): boolean => keys.has(takenKey(visit));
   if (!begun.every((visit) => member([visit, []]))) return false;
+  const begins = new Set(taken.map(([visit]) => entered(visit)));
+  const mayWait = (element: Element): boolean => (walk.mayWait?.(element) ?? true) || begins.has(elementHeader(element).id);
   let writes = false;
   for (const [visit, chain] of taken) {
     const canonical = canonicalVisit(program, visit);
     if (canonical === null) return false;
     const next = walkNext(reading, program, walk, chain, canonical);
     if (next === null || !next.every(member)) return false;
-    writes ||= writesIn(reading, program, walk, canonical);
+    const written = writesIn(reading, program, walk, canonical);
+    if (!releasedBy(program, written, mayWait).every((release) => member([release, []]))) return false;
+    writes ||= written.names.length > 0 || written.all;
   }
   return !writes || conditionalCatches(program).every((visit) => member([visit, []]));
 }

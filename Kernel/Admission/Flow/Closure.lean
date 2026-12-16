@@ -109,24 +109,29 @@ def ancestors (program : Program) : Nat → Option ElementId → List Element
     | some element => element :: ancestors program fuel element.header.parent
     | none => []
 
+/-- The flows a token leaving `id`, an element or a boundary Event, goes on along (`Kernel.Laws.Flow.StepsOn`). -/
+def leavingOn (program : Program) (id : ElementId) : List FlowId :=
+  match program.element? id with
+  | some element => onward program element
+  | none => ((program.boundary? id).map (·.2.outgoing)).getD []
+
+/-- The flows a token at `id`, an element or a boundary Event, may leave on next: `leavingOn`'s, and an element's boundary
+Events' flows (`Kernel.Laws.Flow.StepsAround`). -/
+def around (program : Program) (id : ElementId) : List FlowId :=
+  leavingOn program id ++ ((((program.element? id).bind (·.envelope?)).map (·.boundaries)).getD []).flatMap (·.outgoing)
+
 /-- Whether a token leaving one of `sources`, elements or boundary Events, may reach `target` along Sequence Flows, Link
 pairs (`onward`) and the flows of the boundary Events of every element it reaches, through any element. Unlike
 `Kernel.flowReaches`, which ends a path at an Activity because its record carries the order on, this is every place the
 token can go next. A source's own boundary Events are left out: a token has left it. Each round visits only elements
 not visited before, so the element count bounds the walk. -/
 def reaches (program : Program) (sources : List ElementId) (target : ElementId) : Bool :=
-  let leaving (id : ElementId) : List FlowId :=
-    match program.element? id with
-    | some element => onward program element
-    | none => ((program.boundary? id).map (·.2.outgoing)).getD []
-  let around (id : ElementId) : List FlowId :=
-    leaving id ++ ((((program.element? id).bind (·.envelope?)).map (·.boundaries)).getD []).flatMap (·.outgoing)
   let rec go : Nat → List ElementId → List ElementId → Bool
     | 0, _, _ => false
     | fuel + 1, seen, next =>
       let fresh := (next.filter (!seen.contains ·)).eraseDups
-      next.contains target || (!fresh.isEmpty && go fuel (seen ++ fresh) ((fresh.flatMap around).filterMap program.target?))
-  go (program.elements.length + 1) [] ((sources.flatMap leaving).filterMap program.target?)
+      next.contains target || (!fresh.isEmpty && go fuel (seen ++ fresh) ((fresh.flatMap (around program)).filterMap program.target?))
+  go (program.elements.length + 1) [] ((sources.flatMap (leavingOn program)).filterMap program.target?)
 
 /-- The Event Sub-Processes among `level` whose start `starts` takes. -/
 def startingSubProcesses (level : List Element) (starts : Subscription → Bool) : List Element :=
@@ -254,6 +259,14 @@ structure Walk where
   /-- The Scopes and Calls whose completion an ascent may visit: every one, unless a pairwise comparison stops below the
   Scopes its two units share (`Concurrency.signalFanOut`). -/
   ascendsInto : ElementId → Bool := fun _ => true
+  /-- The elements of which an occurrence may be held while the unit runs, so that its writes may release it: every one,
+  unless a split's origin excludes it (`Concurrency.heldBeside`). What the unit begins itself it may release whatever
+  this answers. -/
+  mayWait : Element → Bool := fun _ => true
+
+/-- The visits a fired boundary's tokens make, in the called instances `chain` names. -/
+def firedAlong (program : Program) (boundary : Boundary) (chain : List ElementId) : List Taken :=
+  (flowTargets program boundary.outgoing).map (Visit.enters ·, chain)
 
 /-- The visits a token leaving `element` makes on its own way: its flows and Link, and under `ascends` its parent's
 completion or, at a called process's level, its Calls'; a handler completes no parent. -/
@@ -395,12 +408,23 @@ def mayHold (program : Program) (element : Element) : Bool :=
 def releasable (program : Program) : List Visit :=
   (program.elements.filter (mayHold program)).map Visit.released
 
+/-- The releases a write of `written` may make: of every element that may hold, beside the writer (`mayWait`), and whose
+availability reads such a name. -/
+def releasedBy (program : Program) (written : NameSet) (mayWait : Element → Bool) : List Visit :=
+  (program.elements.filter fun element =>
+    mayHold program element && (releaseReads program element).meets written && mayWait element).map Visit.released
+
+/-- What a write of `written` evaluates of the open Conditionals: the condition of each it may make true, every name it
+reads. -/
+def wokenReads (program : Program) (written : NameSet) : NameSet :=
+  ((conditionalCatches program).filter (mayMakeTrue program written)).foldl (fun found visit =>
+    found.union ((((visitSubscription visit).bind (·.trigger.condition?)).map fun trigger =>
+      expressionReads trigger.condition).getD {})) {}
+
 /-- What one write of `written` may wake: the Conditional resumptions it may make true (`mayMakeTrue`) and the releases
 of the held occurrences whose availability it may change (`releaseReads`), deletions included. -/
 def writeWakes (program : Program) (written : NameSet) : List Visit :=
-  (conditionalCatches program).filter (mayMakeTrue program written) ++
-    ((program.elements.filter fun element => mayHold program element && (releaseReads program element).meets written).map
-      Visit.released)
+  (conditionalCatches program).filter (mayMakeTrue program written) ++ releasedBy program written fun _ => true
 
 /-- Whether a catcher of `element`'s own process level surely takes an Error of `code` (`none`: any code): a boundary
 of it or of an enclosing Activity, or an Event Sub-Process of an enclosing Scope or of the process level, whose trigger
@@ -657,18 +681,27 @@ on their chain, as everything does that they lead to inside the instance: its Er
 catchers of its own callers along the chain (`catchersAlong`, `escapesAlong`), and its end completes only the Call that
 started it (`onwardAlong`); a recursive instance is taken outside every instance (`calledChain`). The instance is new,
 so another unit's removal reaches its work only by removing that Call, which `exposed` holds. Handlers, Signal
-resumptions and the Conditionals a write arms may lie anywhere and are taken outside every instance. -/
+resumptions and the Conditionals a write arms may lie anywhere and are taken outside every instance.
+
+A write also evaluates what waits on its names: it releases every held occurrence whose availability reads one
+(`releasedBy`), whose begin then reads its inputs in this closure, taken outside every instance and each once, when the
+first such name is written; and it reads the whole condition of each Conditional it may make true (`wokenReads`), so a
+concurrent unit's write of another name that condition reads is a race. -/
 def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : List Visit) : Closure :=
   let rec go (fuel : Nat) (frontier : List Taken) (seen : List ((Nat × ElementId) × List ElementId)) (found : Closure)
       (armed : Bool) : Closure :=
     match fuel, frontier with
-    | _, [] => found
+    | _, [] => { found with footprint := found.footprint.union { reads := wokenReads program found.footprint.writes } }
     -- Running out of fuel answers what was found, which the walk checker then rejects (`walkChecked`).
     | 0, _ :: _ => found
     | fuel + 1, (visit, chain) :: rest =>
       if seen.contains (visitKey visit, chain) then go fuel rest seen found armed
       else
         let seen := (visitKey visit, chain) :: seen
+        -- What the writes found release: what may be held beside the unit, or what it began itself.
+        let releases (found : Closure) : List Visit := releasedBy program found.footprint.writes fun element =>
+          walk.mayWait element || found.begun.contains element.header.id
+        let before := (releases found).map visitKey
         let found := { found with taken := (visit, chain) :: found.taken }
         let withdrawn := found.withdraws.length
         let stopsAt (element : Element) : Bool := walk.stop element && !runsThrough reading element
@@ -690,7 +723,7 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
             ({ add { footprint := { writes := { names := reading.fires boundary } }, locals := [], withdraws := [] }
                 (reach boundary.id found) with
                 withdraws := interruption program boundary ++ found.withdraws },
-              (flowTargets program boundary.outgoing).map (Visit.enters ·, chain))
+              firedAlong program boundary chain)
           | .passes element =>
             (add { footprint := { reads := (footprint program element).reads
                                   writes := (footprint program element).writes.union (reading.writes element) }
@@ -727,6 +760,7 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
         let removed := endedBy program (found.withdraws.take (found.withdraws.length - withdrawn))
         let found := { found with footprint := found.footprint.union { reads := lifetime.union removed } }
         let arms := !armed && (!found.footprint.writes.names.isEmpty || found.footprint.writes.all)
+        let next := next ++ ((releases found).filter fun entry => !before.contains (visitKey entry)).map (·, [])
         let next := if arms then next ++ (conditionalCatches program).map (·, []) else next
         go fuel (rest ++ next) seen found (armed || arms)
   let boundaries := program.elements.foldl (fun count element => count + ((element.envelope?.map (·.boundaries.length)).getD 0)) 0

@@ -411,25 +411,24 @@ theorem written_of {set : NameSet} (holds : set.names ≠ [] ∨ set.all = true)
     | cons _ _ => simp only [List.isEmpty_cons, Bool.not_false, Bool.true_or]
   · simp only [every, Bool.or_true]
 
-/-- A visit that writes by the law's account writes by admission's (`writesIn`), which arms every Conditional. -/
+/-- What a visit writes by the law's account, admission's writes too (`writesIn`), and nothing else. -/
 theorem writes_sound {reading : Reading} {program : Program} (faithful : Faithful reading program)
     {walk : Kernel.Admission.Flow.Walk} {chain : List ElementId} {written : Laws.Flow.Visit} {found : Footprint}
     (account : Laws.Flow.VisitFootprint program (lawWalk walk) chain written found)
     (writing : found.writes.names ≠ [] ∨ found.writes.all = true) :
-    writesIn reading program walk (ofLaw written) = true := by
+    writesIn reading program walk (ofLaw written) = found.writes := by
   have runs : ∀ element, found = Laws.Flow.runFootprint program element →
-      Kernel.Admission.Flow.writesIn.runWrites reading program element = true := by
+      (contribution reading program element).footprint.writes = found.writes := by
     intro element made
     subst made
-    simp only [Kernel.Admission.Flow.writesIn.runWrites, contribution_writes, faithful.writes]
-    exact written_of writing
+    rw [contribution_writes, faithful.writes]
+    rfl
   rcases account with run | ⟨names, _, made⟩
   · cases written with
     | fires boundary =>
       have run : found = { writes := { names := catchWrites boundary.subscription } } := run
       subst run
       simp only [ofLaw, Kernel.Admission.Flow.writesIn, faithful.boundaryWrites]
-      simpa only [Bool.or_false] using written_of writing
     | passes element =>
       simp only [ofLaw, Kernel.Admission.Flow.writesIn]
       exact runs element run
@@ -443,7 +442,7 @@ theorem writes_sound {reading : Reading} {program : Program} (faithful : Faithfu
         rcases writing with named | every
         · exact (named rfl).elim
         · cases every
-      · simp only [ofLaw, Kernel.Admission.Flow.writesIn, stop_false faithful going, Bool.not_false, Bool.true_and]
+      · simp only [ofLaw, Kernel.Admission.Flow.writesIn, stop_false faithful going, Bool.false_eq_true, ite_false]
         exact runs element made
   · subst made
     rcases writing with named | every
@@ -454,17 +453,19 @@ theorem writes_sound {reading : Reading} {program : Program} (faithful : Faithfu
 
 /-- An answer `walkChecked` accepts holds, by identifier and chain, every visit the law's walk reaches from starts among
 `begun`, in whatever called instance (`Laws.Flow.Walked`): by induction, each rule's visit is among the checked
-successors (`walkNext`) of a member, or a Conditional an accepted writing member arms. -/
+successors (`walkNext`) of a member, or a Conditional or a release an accepted writing member wakes. `waits` says that
+the admission walk may release whatever the law's unit may. -/
 theorem walkChecked_sound {reading : Reading} {program : Program} (canonical : Canonical program)
     (faithful : Faithful reading program) {walk : Kernel.Admission.Flow.Walk}
     {begun : List Kernel.Admission.Flow.Visit} {taken : List Kernel.Admission.Flow.Taken}
     (checked : walkChecked reading program walk begun taken = true)
     {unit : Laws.Flow.WorkUnit} (walked : unit.walk = lawWalk walk)
+    (waits : ∀ element ∈ program.elements, unit.mayWait element → walk.mayWait element = true)
     (started : ∀ visit, unit.start visit → Seated program visit ∧ ∃ first ∈ begun, visitKey first = visitKey (ofLaw visit))
     {visit : Laws.Flow.Visit} {chain : List ElementId} (reached : Laws.Flow.Walked program unit visit chain) :
     ∃ member ∈ taken, visitKey member.1 = visitKey (ofLaw visit) ∧ member.2 = chain := by
   simp only [Kernel.Admission.Flow.walkChecked, Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true] at checked
-  obtain ⟨⟨beginsHeld, closed⟩, arming⟩ := checked
+  obtain ⟨⟨⟨beginsHeld, closed⟩, releasing⟩, arming⟩ := checked
   have held : ∀ {visit : Kernel.Admission.Flow.Taken},
       taken.any (fun found => visitKey found.1 == visitKey visit.1 && found.2 == visit.2) = true →
         ∃ member ∈ taken, visitKey member.1 = visitKey visit.1 ∧ member.2 = visit.2 := fun holds => by
@@ -484,6 +485,19 @@ theorem walkChecked_sound {reading : Reading} {program : Program} (canonical : C
     rw [canonicalVisit_of_key canonical seated same, Option.bind_some, tagged] at closing
     obtain ⟨following, located, every⟩ := (Option.any_eq_true _ _).mp closing
     exact ⟨following, located, fun successor listed => held (List.all_eq_true.mp every successor listed)⟩
+  have release : ∀ {written : Laws.Flow.Visit} {chain : List ElementId} {found : Footprint} {element : Element},
+      Seated program written → (∃ member ∈ taken, visitKey member.1 = visitKey (ofLaw written) ∧ member.2 = chain) →
+        Laws.Flow.VisitFootprint program unit.walk chain written found → element ∈ program.elements →
+          Laws.Flow.MayHold program element → (Laws.Flow.ReleaseReads program element).meets found.writes = true →
+            (walk.mayWait element || taken.any fun found => Kernel.Admission.Flow.entered found.1 == some element.header.id) =
+              true → ∃ member ∈ taken, visitKey member.1 = visitKey (ofLaw (.released element)) ∧ member.2 = [] := by
+    intro written chain found element seated ⟨member, inside, same, _⟩ account hosted holds reads allowed
+    have every := releasing member inside
+    rw [canonicalVisit_of_key canonical seated same, Option.map_some, Option.getD_some,
+      writes_sound faithful (walked ▸ account) (Laws.IL.NameSet.holds_of_meets reads)] at every
+    exact held (visit := (ofLaw (.released element), []))
+      (every _ (releasedBy_mem (mayWait := fun element => walk.mayWait element ||
+        taken.any fun found => Kernel.Admission.Flow.entered found.1 == some element.header.id) canonical hosted holds reads allowed))
   induction reached with
   | start begins =>
     obtain ⟨_, first, inside, same⟩ := started _ begins
@@ -550,31 +564,38 @@ theorem walkChecked_sound {reading : Reading} {program : Program} (canonical : C
     obtain ⟨following, located, every⟩ := next (seatedOf earlier) reachedEarlier
     simp only [ofLaw, Kernel.Admission.Flow.walkNext, Option.some.injEq] at located
     subst located
-    exact every _ (List.mem_map.mpr ⟨target, targets_mem outgoing targets, rfl⟩)
+    exact every _ (firedAlong_eq ▸ List.mem_map.mpr ⟨target, targets_mem outgoing targets, rfl⟩)
   | @arms written visit chain found earlier account writing caught reachedEarlier =>
     rcases arming with quiet | armed
     · exfalso
       obtain ⟨member, inside, same, _⟩ := reachedEarlier
       rw [walked] at account
-      have writes : taken.any (fun visit => (Kernel.Admission.Flow.canonicalVisit program visit.1).any
-          (writesIn reading program walk)) = true := by
-        refine List.any_eq_true.mpr ⟨member, inside, ?_⟩
-        rw [canonicalVisit_of_key canonical (seatedOf earlier) same, Option.any_some]
-        exact writes_sound faithful account writing
-      rw [writes] at quiet
-      cases quiet
+      have writes := List.any_eq_false.mp (Bool.not_eq_eq_eq_not.mp quiet) member inside
+      rw [canonicalVisit_of_key canonical (seatedOf earlier) same, Option.map_some, Option.getD_some,
+        writes_sound faithful account writing] at writes
+      exact writes (written_of writing)
     · exact held (visit := (ofLaw visit, [])) (armed _ (conditionalCatches_mem caught))
+  | releases earlier account hosted holds reads beside reachedEarlier =>
+    exact release (seatedOf earlier) reachedEarlier account hosted holds reads
+      (Bool.or_eq_true_iff.mpr (.inl (waits _ hosted beside)))
+  | @releasesOwn written chain tag found element earlier account hosted holds reads _ reachedEarlier own =>
+    refine release (seatedOf earlier) reachedEarlier account hosted holds reads (Bool.or_eq_true_iff.mpr (.inr ?_))
+    obtain ⟨member, inside, same, _⟩ := own
+    refine List.any_eq_true.mpr ⟨member, inside, ?_⟩
+    obtain ⟨visit, tag⟩ := member
+    cases visit <;> simp_all [ofLaw, visitKey_enters, visitKey_completes, visitKey_fires, visitKey_passes,
+      visitKey_released, Kernel.Admission.Flow.entered]
 
 /-- `checkedWalk`'s answer, when checked, holds every visit the law's walk reaches from its starts. -/
 theorem checkedWalk_sound {reading : Reading} {program : Program} (canonical : Canonical program)
     (faithful : Faithful reading program) {walk : Kernel.Admission.Flow.Walk} {begun : List Kernel.Admission.Flow.Visit}
     (checked : (checkedWalk reading program walk begun).checked = true) {unit : Laws.Flow.WorkUnit}
-    (walked : unit.walk = lawWalk walk)
+    (walked : unit.walk = lawWalk walk) (waits : ∀ element ∈ program.elements, unit.mayWait element → walk.mayWait element = true)
     (started : ∀ visit, unit.start visit → Seated program visit ∧ ∃ first ∈ begun, visitKey first = visitKey (ofLaw visit))
     {visit : Laws.Flow.Visit} (reached : Laws.Flow.Reaches program unit visit) :
     ∃ member ∈ (checkedWalk reading program walk begun).taken, visitKey member.1 = visitKey (ofLaw visit) :=
   let ⟨_, walkedTo⟩ := reached
-  let ⟨member, inside, key, _⟩ := walkChecked_sound canonical faithful checked walked started walkedTo
+  let ⟨member, inside, key, _⟩ := walkChecked_sound canonical faithful checked walked waits started walkedTo
   ⟨member, inside, key⟩
 
 /-- `checkedWalk`'s `exposed`, when checked, holds every element the law's walk begins outside every called instance a
@@ -582,12 +603,12 @@ Call of the walk started (`Laws.Flow.Account.exposed`). -/
 theorem checkedWalk_exposed_sound {reading : Reading} {program : Program} (canonical : Canonical program)
     (faithful : Faithful reading program) {walk : Kernel.Admission.Flow.Walk} {begun : List Kernel.Admission.Flow.Visit}
     (checked : (checkedWalk reading program walk begun).checked = true) {unit : Laws.Flow.WorkUnit}
-    (walked : unit.walk = lawWalk walk)
+    (walked : unit.walk = lawWalk walk) (waits : ∀ element ∈ program.elements, unit.mayWait element → walk.mayWait element = true)
     (started : ∀ visit, unit.start visit → Seated program visit ∧ ∃ first ∈ begun, visitKey first = visitKey (ofLaw visit))
     {id : ElementId} (exposed : (unit.account program).exposed id) :
     id ∈ (checkedWalk reading program walk begun).exposed := by
   obtain ⟨element, rfl, shared⟩ := exposed
-  obtain ⟨member, inside, key, tagged⟩ := walkChecked_sound canonical faithful checked walked started shared
+  obtain ⟨member, inside, key, tagged⟩ := walkChecked_sound canonical faithful checked walked waits started shared
   simp only [Kernel.Admission.Flow.checkedWalk]
   refine List.mem_filterMap.mpr ⟨member, inside, ?_⟩
   obtain ⟨visit, chain⟩ := member

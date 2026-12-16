@@ -166,6 +166,22 @@ export function ancestors(program: Program, parent: ElementId | null): Element[]
   return found;
 }
 
+/** The flows a token leaving `id`, an element or a boundary Event, goes on along (`Kernel.Laws.Flow.StepsOn`). */
+export function leavingOn(program: Program, id: ElementId): readonly FlowId[] {
+  const element = programElement(program, id);
+  return element === null ? programBoundary(program, id)?.[1].outgoing ?? [] : onward(program, element);
+}
+
+/**
+ * The flows a token at `id`, an element or a boundary Event, may leave on next: `leavingOn`'s, and an element's boundary
+ * Events' flows (`Kernel.Laws.Flow.StepsAround`).
+ */
+export function around(program: Program, id: ElementId): readonly FlowId[] {
+  const element = programElement(program, id);
+  const attached = element === null ? [] : elementEnvelope(element)?.boundaries ?? [];
+  return [...leavingOn(program, id), ...attached.flatMap((entry) => entry.outgoing)];
+}
+
 /**
  * Whether a token leaving one of `sources`, elements or boundary Events, may reach `target` along Sequence Flows, Link
  * pairs (`onward`) and the flows of the boundary Events of every element it reaches, through any element. Unlike
@@ -174,28 +190,18 @@ export function ancestors(program: Program, parent: ElementId | null): Element[]
  * elements not visited before, so the element count bounds the walk.
  */
 export function reaches(program: Program, sources: readonly ElementId[], target: ElementId): boolean {
-  const leavingFlows = (id: ElementId): readonly FlowId[] => {
-    const element = programElement(program, id);
-    if (element !== null) return onward(program, element);
-    return programBoundary(program, id)?.[1].outgoing ?? [];
-  };
-  const around = (id: ElementId): readonly FlowId[] => {
-    const element = programElement(program, id);
-    const attached = element === null ? [] : elementEnvelope(element)?.boundaries ?? [];
-    return [...leavingFlows(id), ...attached.flatMap((entry) => entry.outgoing)];
-  };
   const targets = (flows: readonly FlowId[]): ElementId[] => flows.flatMap((flow) => {
     const reached = programTarget(program, flow);
     return reached === null ? [] : [reached];
   });
   const seen = new Set<ElementId>();
-  let next = targets(sources.flatMap(leavingFlows));
+  let next = targets(sources.flatMap((id) => leavingOn(program, id)));
   for (let fuel = program.elements.length + 1; fuel > 0; fuel -= 1) {
     if (next.includes(target)) return true;
     const fresh = [...new Set(next.filter((id) => !seen.has(id)))];
     if (fresh.length === 0) return false;
     for (const id of fresh) seen.add(id);
-    next = targets(fresh.flatMap(around));
+    next = targets(fresh.flatMap((id) => around(program, id)));
   }
   return false;
 }
@@ -372,7 +378,14 @@ export type Walk = Readonly<{
    * below the Scopes its two units share (`signalFanOut`).
    */
   ascendsInto?: (id: ElementId) => boolean;
+  /** The elements of which an occurrence may be held while the unit runs, so that its writes may release it: every one when absent (`heldBeside`). What the unit begins itself it may release whatever this answers. */
+  mayWait?: (element: Element) => boolean;
 }>;
+
+/** The visits a fired boundary's tokens make, in the called instances `chain` names. */
+export function firedAlong(program: Program, attached: Boundary, chain: readonly ElementId[]): Taken[] {
+  return flowTargets(program, attached.outgoing).map((target) => [toEnter(target), chain] as const);
+}
 
 /**
  * The visits a token leaving `element` makes on its own way: its flows and Link, and under `ascends` its parent's
@@ -584,13 +597,27 @@ export function releasable(program: Program): Visit[] {
   return program.elements.filter((element) => mayHold(program, element)).map(toRelease);
 }
 
+/** The releases a write of `written` may make: of every element that may hold, beside the writer, and whose availability reads such a name. */
+export function releasedBy(program: Program, written: NameSet, mayWait: (element: Element) => boolean = () => true): Visit[] {
+  return program.elements.filter((element) =>
+    mayHold(program, element) && meets(releaseReads(program, element), written) && mayWait(element)).map(toRelease);
+}
+
+/** What a write of `written` evaluates of the open Conditionals: the condition of each it may make true, every name it reads. */
+function wokenReads(program: Program, written: NameSet): NameSet {
+  return conditionalCatches(program).filter((visit) => mayMakeTrue(program, written, visit)).reduce((found, visit) => {
+    const subscription = visitSubscription(visit);
+    const trigger = subscription === null ? null : triggerCondition(subscription.trigger);
+    return trigger === null ? found : union(found, expressionReads(trigger.condition));
+  }, noNames);
+}
+
 /**
  * What one write of `written` may wake: the Conditional resumptions it may make true (`mayMakeTrue`) and the releases of
  * the held occurrences whose availability it may change (`releaseReads`), deletions included.
  */
 export function writeWakes(program: Program, written: NameSet): Visit[] {
-  return [...conditionalCatches(program).filter((visit) => mayMakeTrue(program, written, visit)),
-    ...releasable(program).filter((visit) => visit.tag === VisitTag.Released && meets(releaseReads(program, visit.element), written))];
+  return [...conditionalCatches(program).filter((visit) => mayMakeTrue(program, written, visit)), ...releasedBy(program, written)];
 }
 
 /**
@@ -978,6 +1005,11 @@ function endedBy(program: Program, withdrawals: readonly Withdrawal[]): NameSet 
  * Call that started it (`onwardAlong`); a recursive instance is taken outside every instance (`calledChain`). The
  * instance is new, so another unit's removal reaches its work only by removing that Call, which `exposed` holds.
  * Handlers, Signal resumptions and the Conditionals a write arms may lie anywhere and are taken outside every instance.
+ *
+ * A write also evaluates what waits on its names: it releases every held occurrence whose availability reads one
+ * (`releasedBy`), whose begin then reads its inputs in this closure, taken outside every instance and each once, when
+ * the first such name is written; and it reads the whole condition of each Conditional it may make true (`wokenReads`),
+ * so a concurrent unit's write of another name that condition reads is a race.
  */
 export function closureWalk(reading: Reading, program: Program, walk: Walk, begun: readonly Visit[]): Closure {
   const boundaries = program.elements.reduce((count, element) => count + (elementEnvelope(element)?.boundaries.length ?? 0), 0);
@@ -1040,7 +1072,7 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
         reached.unshift(visit.boundary.id);
         add({ footprint: { reads: noNames, writes: { names: reading.fires(visit.boundary), all: false } }, locals: [], withdraws: [] });
         withdraws.unshift(...interruption(program, visit.boundary));
-        return flowTargets(program, visit.boundary.outgoing).map((target) => [toEnter(target), chain] as const);
+        return firedAlong(program, visit.boundary, chain);
       case VisitTag.Passes: {
         reached.unshift(elementHeader(visit.element).id);
         const own = footprint(program, visit.element);
@@ -1076,6 +1108,9 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     }
     return assertNever(visit);
   };
+  // What the writes found release: what may be held beside the unit, or what it began itself.
+  const releases = (): Visit[] =>
+    releasedBy(program, found.writes, (element) => (walk.mayWait?.(element) ?? true) || begunIds.includes(elementHeader(element).id));
   // Running out of fuel answers what was found, which the walk checker then rejects (`walkChecked`).
   for (let fuel = 8 * size * size; fuel > 0; fuel -= 1) {
     const [head, ...rest] = frontier;
@@ -1087,12 +1122,15 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     seen.add(key);
     taken.unshift(head);
     const withdrawn = withdraws.length;
+    const before = releases().map(visitKey);
     const next = visited(visit, chain);
+    const released = releases().filter((entry) => !before.includes(visitKey(entry))).map((entry) => [entry, []] as const);
     // Removing a carrier ends its Conditional subscriptions as completing it does.
     found = joined(found, { reads: union(lifetime(visit), endedBy(program, withdraws.slice(0, withdraws.length - withdrawn))), writes: noNames });
     const arms: boolean = !armed && (found.writes.names.length > 0 || found.writes.all);
-    frontier = arms ? [...rest, ...next, ...conditionalCatches(program).map((entry) => [entry, []] as const)] : [...rest, ...next];
+    frontier = [...rest, ...next, ...released, ...(arms ? conditionalCatches(program).map((entry) => [entry, []] as const) : [])];
     armed ||= arms;
   }
+  found = joined(found, { reads: wokenReads(program, found.writes), writes: noNames });
   return { footprint: found, ends, reached, locals, begun: begunIds, exposed: [], completed, withdraws, resumes, compensates, wakes, taken, checked: false };
 }
