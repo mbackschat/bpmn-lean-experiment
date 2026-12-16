@@ -125,14 +125,14 @@ Evidence, alternatives, measured footprints, and the rationale are owned by [the
 
 | Component | Selection | Approval state |
 |---|---|---|
-| UI framework | React 19.2.8 and React DOM 19.2.8 with development-only Vite 7.3.6, single-page, no meta-framework | Owner-approved and implemented 2026-08-09; approval record below |
-| Behavior and accessibility primitives | `react-aria-components` 1.20.0, Apache-2.0 | Owner-selected 2026-08-07; approval record below |
-| Table logic | `@tanstack/react-table` 9.0.1, MIT | Owner-selected 2026-08-07 |
+| UI framework | React 19.3.1 and React DOM 19.3.1 with development-only Vite 7.3.8, single-page, no meta-framework | Owner-approved and implemented 2026-08-09; approval record below |
+| Behavior and accessibility primitives | `react-aria-components` 1.22.1, Apache-2.0 | Owner-selected 2026-08-07; approval record below |
+| Table logic | `@tanstack/react-table` 9.3.1, MIT | Owner-selected 2026-08-07 |
 | Virtualization | `@tanstack/react-virtual` 3.14.9, MIT | Owner-selected 2026-08-07 |
-| Server state | `@tanstack/react-query` 5.101.4, MIT | Owner-selected 2026-08-07 |
-| Browser navigation | `@tanstack/react-router` 1.170.36, code-based typed hash routes | Owner-adopted 2026-09-27; implemented with composed acceptance |
+| Server state | `@tanstack/react-query` 5.108.4, MIT | Owner-selected 2026-08-07 |
+| Browser navigation | `@tanstack/react-router` 1.170.46, code-based typed hash routes | Owner-adopted 2026-09-27; implemented with composed acceptance |
 | Component kit | Platform-owned, written over the primitives | Our source, roughly 2,000 lines expected |
-| Diagram rendering | `bpmn-js` 18.22.1 `NavigatedViewer` with its marker and `overlays` APIs | Owner-approved 2026-08-09 with the bpmn.io watermark and notice obligations retained |
+| Diagram rendering | `bpmn-js` 18.33.1 `NavigatedViewer` with its marker and `overlays` APIs | Owner-approved 2026-08-09 with the bpmn.io watermark and notice obligations retained |
 | Read-model store | `node:sqlite`, part of [the pinned Node runtime](SOURCES.md#project-license-audit) | No separate dependency approval needed; upstream experimental status to be recorded |
 | Styling method | CSS Modules, natively compiled by Vite to ordinary CSS | Owner-selected 2026-08-12 |
 | Charting | Hand-rolled SVG first; a dependency-free library if that proves insufficient | **Open decision** |
@@ -146,10 +146,10 @@ Measured on 2026-08-07 by installing into an empty project on the then-pinned No
 
 | Package | Version | Licence | Role | Removal cost |
 |---|---|---|---|---|
-| `react-aria-components` | 1.20.0 | Apache-2.0 | Behavior, keyboard interaction, focus management, ARIA semantics | High. Every kit component is built on it; replacement means rewriting the kit |
-| `@tanstack/react-table` | 9.0.1 | MIT | Headless table logic | Medium. Confined to the kit's table component |
+| `react-aria-components` | 1.22.1 | Apache-2.0 | Behavior, keyboard interaction, focus management, ARIA semantics | High. Every kit component is built on it; replacement means rewriting the kit |
+| `@tanstack/react-table` | 9.3.1 | MIT | Headless table logic | Medium. Confined to the kit's table component |
 | `@tanstack/react-virtual` | 3.14.9 | MIT | Row virtualization | Low. One component, large lists only |
-| `@tanstack/react-query` | 5.101.4 | MIT | Server-state caching and refetch | Medium. Replaceable at the cost of re-solving cache invalidation |
+| `@tanstack/react-query` | 5.108.4 | MIT | Server-state caching and refetch | Medium. Replaceable at the cost of re-solving cache invalidation |
 
 ### Approval record for React and Vite
 

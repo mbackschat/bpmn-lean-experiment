@@ -26,9 +26,9 @@
   },
   "dependencies": {
     "node-pg-migrate": "9.0.0",
-    "pg": "8.22.0"
+    "pg": "8.23.1"
   },
   "devDependencies": {
-    "@types/pg": "8.20.0"
+    "@types/pg": "8.23.1"
   }
 }

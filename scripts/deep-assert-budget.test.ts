@@ -15,9 +15,13 @@ test("a deep assertion over a value larger than the budget is refused before it 
   assert.equal(nodeCount(sized(deepAssertBudget)), deepAssertBudget);
   assert.equal(nodeCount(sized(deepAssertBudget + 10)), deepAssertBudget + 1, "counting stops one past the budget");
   assert.deepEqual(sized(deepAssertBudget), sized(deepAssertBudget));
-  for (const name of ["deepEqual", "deepStrictEqual", "notDeepEqual", "notDeepStrictEqual"] as const) {
-    assert.throws(() => assert[name](sized(deepAssertBudget + 1), sized(deepAssertBudget + 1)), /more than 2000 nodes; compare a large value by digest/u);
-    assert.throws(() => assert[name]([], sized(deepAssertBudget + 1)), /the expected value holds more than/u);
+  const comparisons: Readonly<Record<string, (actual: unknown, expected: unknown) => void>> = {
+    deepEqual: assert.deepEqual, deepStrictEqual: assert.deepStrictEqual,
+    notDeepEqual: assert.notDeepEqual, notDeepStrictEqual: assert.notDeepStrictEqual,
+  };
+  for (const [name, compare] of Object.entries(comparisons)) {
+    assert.throws(() => compare(sized(deepAssertBudget + 1), sized(deepAssertBudget + 1)), /more than 2000 nodes; compare a large value by digest/u, name);
+    assert.throws(() => compare([], sized(deepAssertBudget + 1)), /the expected value holds more than/u, name);
   }
   assert.throws(() => assert.deepEqual({ a: 1 }, { a: 2 }), assert.AssertionError, "a small comparison still fails as it did");
   assert.throws(() => assert.deepEqual(sized(deepAssertBudget + 1), [], "finding 1, finding 2"), /never whole \(ENGINEERING-POLICY\.md\): finding 1, finding 2$/u);
