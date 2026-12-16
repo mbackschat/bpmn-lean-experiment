@@ -1039,6 +1039,45 @@ theorem release_formed {precedes : Compensable → Compensable → Prop} {ctx : 
     (left_runs s context) ownerStands (fun run inside => (free run ((left_runs (le := ctx.positionLe) s context).subset
       inside)).of_retained fun record member => subValues (left_retained s context) member) advanced
 
+/-! **An advance finds its run** (hub class H8): `Compensation.advance` looks up the run it is given the key of, and at
+each of its four callers the state holds it: `compensate` (`startRun_found`) and `beginHandler` (`storeRun_found`) stored
+it just before, `Signal.compensationReady` read it from the state it trims (`unhold_found`), and `release` found it
+holding the context it leaves, whose scope occurrence is the context's parent and so stays (`release_found`). The
+lookup's failure is unreachable from a tame state. -/
+
+theorem startRun_found (s : State) (run : CompensationRun) :
+    (s.startRun run).slots.compensation.runMap[run.key]? = some run.toRecord := by
+  simp [Laws.State.startRun_eq, Laws.State.RunMap.put_eq]
+
+theorem storeRun_found (s : State) (run : CompensationRun) :
+    (s.storeRun run).slots.compensation.runMap[run.key]? = some run.toRecord := by
+  simp [Laws.State.storeRun_eq, Laws.State.RunMap.put_eq]
+
+theorem unhold_found {s : State} {owner : CompensationRun} (context : ScopeOccurrenceId)
+    (held : owner ∈ s.slots.compensation.runs) :
+    ((Feature.Compensation.unhold context owner s).slots.compensation.runMap[owner.key]?).isSome := by
+  rw [Laws.Compensation.unhold_eq]
+  simp [Laws.State.unholdRun_eq, Std.ExtTreeMap.getElem?_map, Laws.State.mem_runList.mp held]
+
+theorem release_found {ctx : Ctx} {s : State} {context : ScopeOccurrenceId} {owner : CompensationRun} (tame : Tame s)
+    (stands : context ∈ scopeIds s) (holder : s.slots.compensation.holder? context = some owner) :
+    (((s.leaveScope ctx.positionLe context).unholdRun owner.key context).slots.compensation.runMap[owner.key]?).isSome := by
+  obtain ⟨entry, entered, named⟩ := List.mem_map.mp stands
+  have held := Laws.Compensation.Holds.of_holder? holder
+  have left : owner.scope ∈ scopeIds (s.leaveScope ctx.positionLe context) :=
+    left_parent tame.scopesKeyed tame.parents entered named
+      (tame.runningIn owner held.1 context (Laws.Compensation.holds_iff_keys.mp held.2) entry entered named)
+  have kept := Laws.State.leaveScope_compensation (le := ctx.positionLe) tame.scopesKeyed context
+  refine Laws.Compensation.unhold_eq context owner _ ▸ unhold_found context ?_
+  rw [kept.1, List.mem_filter]
+  refine ⟨held.1, ?_⟩
+  rw [scopeIds, kept.2.1] at left
+  obtain ⟨other, inside, same⟩ := List.mem_map.mp left
+  simp only [List.mem_filter, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not, not_and, bne_iff_ne,
+    Decidable.not_not] at inside
+  simp only [Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not]
+  exact fun below => inside.2 (inside.1.2 (same ▸ below))
+
 /-- What every advance, release and begin keeps, at every fuel. -/
 theorem runs_form {precedes : Compensable → Compensable → Prop} {ctx : Ctx}
     (orders : ∀ record other, Feature.Compensation.precedes ctx record other = true ↔ precedes record other) :

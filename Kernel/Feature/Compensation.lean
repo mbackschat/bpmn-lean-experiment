@@ -264,6 +264,8 @@ def advance (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (
   | 0 => .error (.semanticFailure .invariant "compensation-run-depth")
   | fuel + 1 => do
     let compensation := state.slots.compensation
+    -- Every caller's state holds the run (`Proofs.Compensation.startRun_found`, `storeRun_found`, `unhold_found`,
+    -- `release_found`), so the lookup never fails.
     let found ← match (compensation.runMap[({ scope, trigger } : RunKey)]?).map (·.toRun { scope, trigger }) with
       | some run => .ok run
       | none => .error (.semanticFailure .invariant "compensation-run-missing")
