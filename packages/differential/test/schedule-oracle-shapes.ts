@@ -9,12 +9,14 @@
  * Sub-Process throwing an Escalation its non-interrupting boundary catches before writing, a Multi-Instance Sub-Process
  * (parallel or sequential) around a writer, an Exclusive choice and an Inclusive split with its join over conditions on
  * the written names, a Sub-Process whose Exclusive choice may end in an Error its interrupting boundary catches before
- * writing, and a Call Activity whose called process waits at a User Task or a Signal catch and whose output writes.
+ * writing, a Call Activity whose called process waits at a User Task or a Signal catch and whose output writes, and one
+ * User Task or two beside each other with a compensation handler each, before a throw that compensates them: a writer, a
+ * User Task or a Sub-Process that completes at once, so a throw begins handlers together and one's completion resumes it.
  * Conditions test presence or equality with `cmd`, a value no modeled writer writes, so an equality separates the
  * command's write from a writer's. Every name the shape reads or writes is declared at the process (`declaringAll`).
  */
 import {
-  activity, base, boundary, callWork, catchEvent, definitionRef, end, errorTrigger, escalationTrigger, eventSubProcess, flow, gateway,
+  activity, base, boundary, callWork, catchEvent, compensationTrigger, definitionRef, end, errorTrigger, escalationTrigger, eventSubProcess, flow, gateway,
   literalValue, loop, mapping, scope, signal, signalThrow, start, terminateThrow, text, throwing, userWork, variable, wired, withOptions,
   writer,
 } from "../../kernel/test/admission-refusal-support.ts";
@@ -45,6 +47,7 @@ const flowConditionOn = (name: string, equals: boolean): Json =>
   ({ simpleBoolean: { body: equals ? { stringEquals: { name, value: commandValue } } : { isPresent: { name } } } });
 
 const raiseEscalation: Json = { escalation: { payload: { code: "X" } } };
+const compensateAll: Json = { compensation: { payload: { activity: null, waitForCompletion: true } } };
 const raiseError: Json = { error: { payload: { code: "E", message: null } } };
 const exclusive = (candidates: string[], fallback: string | null): Json => ({ exclusive: { candidates, default: fallback } });
 /**
@@ -91,8 +94,22 @@ function generator(seed: number): () => Shape {
   };
   const single = (element: Json, id: string, tag: string): Part => ({ elements: [element], flows: [], entry: id, exit: id, nodes: 1, tag });
 
+  /** The compensation handler `id`: a writer, a User Task, or a Sub-Process that completes at once. */
+  function compensationHandler(id: string): Readonly<{ elements: Json[]; flows: Json[]; tag: string }> {
+    const marked: Json = { incoming: [], outgoing: [], forCompensation: true };
+    switch (rand(4)) {
+      case 0: return { elements: [activity(id, userWork(), marked)], flows: [], tag: "U" };
+      case 1: return { elements: [scope(id, "embedded", {}, marked), start(`${id}s`, null, [], id), end(`${id}e`, "none", id)],
+        flows: [flow(`${id}f`, `${id}s`, `${id}e`)], tag: "-" };
+      default: {
+        const n = name(); const [elements, flows] = writer(id, n, id, null, marked);
+        return { elements, flows, tag: `W(${n})` };
+      }
+    }
+  }
+
   function atom(): Part {
-    switch (rand(14)) {
+    switch (rand(15)) {
       case 0: case 1: {
         const id = fresh("W"); const n = name();
         const [elements, flows] = writer(id, n, id);
@@ -167,6 +184,22 @@ function generator(seed: number): () => Shape {
           flows: [flow(`${id}f1`, `${id}s`, `${id}u`), flow(`${id}f2`, `${id}u`, `${id}e`)],
           entry: id, exit: id, nodes: 1, tag: `Call{${waits ? "U" : "SigCatch"}}->W(${m})`,
           processes: [{ definition: definitionRef(key), children: [`${id}s`, `${id}u`, `${id}e`], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+        };
+      }
+      case 14: {
+        const id = fresh("Q");
+        const handlers = Array.from({ length: 1 + rand(2) }, (_, at) => compensationHandler(`${id}h${String(at)}`));
+        const subjects = handlers.map((_, at) => `${id}u${String(at)}`);
+        const beside = subjects.length > 1;
+        const entry = beside ? `${id}g` : subjects[0]!;
+        return {
+          elements: [...subjects.map((subject, at) => activity(subject, userWork(), { compensationHandlers: [`${id}h${String(at)}`],
+            boundaries: [boundary(`${subject}b`, compensationTrigger, { interrupting: false })] })),
+            ...(beside ? [gateway(entry, "parallel"), gateway(`${id}j`, "parallel")] : []), throwing(id, compensateAll),
+            ...handlers.flatMap((handler) => handler.elements)],
+          flows: [...(beside ? subjects.flatMap((subject, at) => [flow(`${id}f${String(at)}`, entry, subject), flow(`${id}i${String(at)}`, subject, `${id}j`)]) : []),
+            flow(`${id}t`, beside ? `${id}j` : entry, id), ...handlers.flatMap((handler) => handler.flows)],
+          entry, exit: id, nodes: 1 + subjects.length + (beside ? 2 : 0), tag: `Comp{${handlers.map((handler) => handler.tag).join()}}`,
         };
       }
       default: {
