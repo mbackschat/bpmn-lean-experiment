@@ -1,7 +1,12 @@
 /**
  * K3's schedule comparison: a run under a `choose` schedule agrees with the kernel's own order when its result and its
  * host views are equal, each view's journal compared as a multiset. A free choice changes the order units ran in, which
- * the journal publishes (run order, `orderJournal`), and nothing else; K5b's `Alike` compares the same way.
+ * the journal publishes (run order, `orderJournal`), and nothing else, so every other list, the population's broadcast
+ * intents included, must agree in order. The schedule oracle excuses their order alone (`listOrder`, issue #216), which
+ * is the one difference between the two (`schedule-comparators.test.ts`). K5b's `Alike`
+ * (`Kernel/Proofs/Concurrency.lean`) is a different, weaker statement: it reads the status, failure and variables, the
+ * journal's start and end facts, the open waits' keys and kinds, and the intents' address, variables and business key,
+ * the facts and the waits and intents each as a multiset.
  */
 import { isDeepStrictEqual } from "node:util";
 

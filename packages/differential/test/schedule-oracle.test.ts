@@ -96,6 +96,32 @@ test("schedule oracle: a Signal catch before a split writing one name: admission
 });
 
 /**
+ * A fork into `W1` and `W2`, writers of the list `a`: `W1` leaves it `[x, y]`, `W2` `[x, y]` when not `reversed`, else
+ * `[y, x]`, so the order the writers run in decides which order of the list the instance ends with.
+ */
+const listWriters = (reversed: boolean): Model => (program) => {
+  const listWriter = (id: string, items: string[]): [Json[], Json[]] => [[
+    scope(id, "embedded", {}, { outputs: [mapping("a", literalValue({ kind: "stringList", value: items }))] }, null),
+    start(`${id}S`, null, [], id), end(`${id}E`, "none", id),
+  ], [flow(`${id}s`, `${id}S`, `${id}E`)]];
+  const [first, firstInner] = listWriter("W1", ["x", "y"]);
+  const [second, secondInner] = listWriter("W2", reversed ? ["y", "x"] : ["x", "y"]);
+  return model([start("S"), gateway("F", "parallel"), ...first, ...second, end("E1"), end("E2")],
+    [flow("s", "S", "F"), flow("f1", "F", "W1"), flow("f2", "F", "W2"), flow("w1", "W1", "E1"), flow("w2", "W2", "E2"), ...firstInner, ...secondInner])(program);
+};
+
+test("schedule oracle: two writers leaving a list in opposite orders race in data, and a list is ordered data", () => {
+  const same = judged(declared(listWriters(false)), fixedBounds);
+  assert.equal(same.verdict.tier, RaceTier.None, same.verdict.racing ?? "");
+  const reversed = judged(declared(listWriters(true)), fixedBounds);
+  assert.equal(reversed.code, "flow.concurrentWrite");
+  assert.equal(reversed.verdict.tier, RaceTier.Data);
+  assert.equal(reversed.classified.action, Action.Agree);
+  const admittedClaim = classify(declared(listWriters(true)), { code: null, refusals: [] }, reversed.verdict);
+  assert.equal(admittedClaim.action, Action.Fail);
+});
+
+/**
  * B1's mechanism on a plain variable: `WX` installs `x`, then `U`, then a fork into `H`, a writer of `o` whose Data
  * Input Association reads `x`, and `U2` before the Conditional catch `C` on `go`, then `O2`, a writer of `o`. `H` holds
  * only once a command removed `x`, so a later write of `go` and `x` releases `H` beside `C`'s firing.
