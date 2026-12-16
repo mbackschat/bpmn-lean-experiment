@@ -922,14 +922,13 @@ theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (c
       exact renamedSettled (settled.bodies old inside)
     resumed := fun run member occurrence leave resume => by
       obtain ⟨old, inside, rfl⟩ := compact_runs_of ran moved member
-      obtain ⟨original, was, same⟩ := Option.map_eq_some_iff.mp resume
+      obtain ⟨original, was, same⟩ := Option.map_eq_some_iff.mp ((renamedRun_resume _ _).symm.trans resume)
       cases original with
       | complete a l =>
         simp only [renameResume_complete, Resume.complete.injEq] at same
         obtain ⟨rfl, rfl⟩ := same
         exact renamedSettled (settled.resumed old inside a l was)
       | occur => simp at same
-      | group => simp at same
     queued := fun _ _ _ _ _ _ queued => by rw [quiet.1] at queued; cases queued
     placed := fun run member scope active => by
       obtain ⟨old, inside, rfl⟩ := compact_bodies ran member
@@ -957,7 +956,6 @@ theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (c
           rfl
         fun _ held => held
     runsPlaced := ?runsPlaced
-    grouped := fun _ _ _ _ _ queued => by rw [quiet.1] at queued; cases queued
     raised := fun _ _ _ queued => by rw [quiet.1] at queued; cases queued
     apart := ?apart }
   case apart =>
@@ -969,7 +967,7 @@ theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (c
     obtain ⟨entry, entryIn, named⟩ := List.mem_map.mp stands
     obtain ⟨old, oldIn, renamed⟩ := compact_scope_of ran entryIn
     have oldStands : old.id ∈ standingKeys s := List.mem_map_of_mem oldIn
-    have cIsOld : c = old.id := renameScope_apart counted rooted ((settled.runsPlaced oldRun oldRunIn).2 c cIn).1
+    have cIsOld : c = old.id := renameScope_apart counted rooted (settled.runsPlaced oldRun oldRunIn c cIn).1
       oldStands (named.symm.trans renamed.id)
     have xIsC : x = c := renameScope_apart counted rooted (settled.placed oldBody bodyIn x xActive).1
       (cIsOld ▸ oldStands) same.symm
@@ -977,19 +975,10 @@ theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (c
   case runsPlaced =>
     intro run member
     obtain ⟨old, inside, rfl⟩ := compact_runs_of ran moved member
-    obtain ⟨groups, running⟩ := settled.runsPlaced old inside
-    refine ⟨fun context resume => ?_, fun context active => ?_⟩
-    · obtain ⟨original, was, same⟩ := Option.map_eq_some_iff.mp resume
-      cases original with
-      | group c =>
-        simp only [renameResume_group, Resume.group.injEq] at same
-        subst same
-        rw [groups c was]
-      | complete => simp at same
-      | occur => simp at same
-    · obtain ⟨old, was, rfl⟩ := renamedRun_running_keys active
-      obtain ⟨xi, below⟩ := running old was
-      exact placedBelow xi below
+    intro context active
+    obtain ⟨held, was, rfl⟩ := renamedRun_running_keys active
+    obtain ⟨xi, below⟩ := settled.runsPlaced old inside held was
+    exact placedBelow xi below
 
 /-! ## What the relations' clauses share -/
 

@@ -87,18 +87,15 @@ theorem runsIssued_of {program : Program} {s : State} (wf : Laws.State.WellForme
   let ⟨entry, present, named⟩ := List.mem_map.mp (wf.covered.runsStanding run inside)
   named ▸ wf.issued.scopes entry present
 
-/-- Whether a compensation resumes a group's nested run (`Resume.group`), which only `Compensation.beginHandler`
-makes. -/
-def resumesGroup : Option Resume → Bool
-  | some (.group _) => true
-  | some (.complete _ _) => false
-  | some (.occur _ _ _) => false
-  | none => false
+/-- Whether a compensation run is a group's nested run (`RunEnd.group`), which only `Compensation.beginHandler` makes. -/
+def endsGroup : RunEnd → Bool
+  | .group => true
+  | .resume _ => false
 
 /-- A group's nested run stands in its context: `Compensation.beginHandler` enters the context before it adds the
 run, and `Compensation.advance` drops the run before `Compensation.release` leaves the context. -/
 def GroupsStanding (s : State) : Prop :=
-  ∀ run ∈ s.slots.compensation.runs, resumesGroup run.resume = true → run.scope ∈ scopeIds s
+  ∀ run ∈ s.slots.compensation.runs, endsGroup run.onEnd = true → run.scope ∈ scopeIds s
 
 /-- The trigger a queued compensation or Cancel raise (`Laws.Step.triggersOf`) names in `s`: a compensation's own, and
 for a Cancel raise its thrower while the raise's scope occurrence stands, the trigger of the compensation its catch
@@ -117,7 +114,7 @@ def queuedTriggers (s : State) : List OccurrenceName :=
 /-- The triggers `s` keeps apart: its runs' but a group's nested runs', which share their outer run's, and the queued
 ones. -/
 def heldTriggers (s : State) : List OccurrenceName :=
-  (s.slots.compensation.runs.filter (!resumesGroup ·.resume)).map (·.trigger) ++ queuedTriggers s
+  (s.slots.compensation.runs.filter (!endsGroup ·.onEnd)).map (·.trigger) ++ queuedTriggers s
 
 /-- Every compensation trigger the state holds is held once and was counted, so a compensation `Step` performs takes a
 key no run has (`CompensationsFresh`): the held triggers are distinct (`heldTriggers`); a group's nested run, which
@@ -131,7 +128,7 @@ group's nested run is tied to no outer run: a drop by scope occurrence (`Compens
 run and leave it. -/
 structure TriggersApart (s : State) : Prop where
   apart : (heldTriggers s).Nodup
-  grouped : ∀ run ∈ s.slots.compensation.runs, resumesGroup run.resume = true → run.trigger ∉ queuedTriggers s
+  grouped : ∀ run ∈ s.slots.compensation.runs, endsGroup run.onEnd = true → run.trigger ∉ queuedTriggers s
   counted : ∀ trigger ∈ queuedTriggers s, Counted s (triggerKey trigger)
   issued : ∀ origin, .inr origin ∈ Laws.Step.triggersOf (Laws.State.allSignals s) → Laws.State.ScopeIssued s origin.scope
   unreserved : ∀ occurrence ∈ s.occurrences, occurrence.begun = false →
@@ -147,12 +144,6 @@ theorem TriggersApart.heldCounted {program : Program} {s : State} (formed : Laws
   · obtain ⟨run, inside, rfl⟩ := List.mem_map.mp ran
     exact formed.covered.runTriggers run inside
   · exact apart.counted trigger queued
-
-/-- No queued compensation resumes a group: `Propagation` queues those that complete or occur an occurrence, and a
-group's nested run resumes its outer run directly (`Compensation.advance`). -/
-def QueuedUngrouped (s : State) : Prop :=
-  ∀ scope activity trigger leave resume, Signal.compensate scope activity trigger leave resume ∈ Laws.State.allSignals s →
-    resumesGroup resume = false
 
 /-- Every retained and pending record sits under its own completion position (DC29's coherence of a keyed map, the
 `Records` key against `Compensable.completion`): the kernel's readiness reads a record's `completion` (`startable`,
@@ -170,7 +161,7 @@ def RunningChildren (s : State) : Prop :=
 /-- The lane relation: no record is claimed twice (`ClaimsApart`), every retained record lies in a present scope
 occurrence and no finished run is left, the P0 slot invariant, and its inductive strengthening, which the kernel keeps
 by construction (root decision D2, 2026-11-15): completion positions apart, runs settled under `precedes`, their readied joins unblocked
-(#196 L1) and keyed apart, the held triggers apart and no queued compensation resuming a group (root
+(#196 L1) and keyed apart, and the held triggers apart (root
 decision on the P5 hook proofs' stop, 2026-11-15). It is a lane premise beside
 `WellFormed`, not a clause of it: a feature relation keeps only what the feature's own transitions read, and what is
 stated over its lane parameter (`RunsSettled`, `RunsReadied` under `precedes`); a fact a kernel-wide operation reads
@@ -180,9 +171,8 @@ does `WellFormed`: by a committed input, at a start (`CompensationsFormedAtStart
 run (`CompensationsFormedInPopulation`). Without `CompletionsApart` a completion that moves a record outward would make
 two claimed records equal; without `RunsSettled` and `RunsKeyed` a run no hook touches could hold a ready handler, and a
 second run of one key would be advanced in its place, without `RunsReadied` a readiness unit could find its join
-blocked; without `TriggersApart` and
-`QueuedUngrouped` a compensation could take a key a run holds, whose advance then finds the old run and loses the new
-one, or end by releasing a context; without `RecordsKeyed` a readied join's key could name a record of another
+blocked; without `TriggersApart` a
+compensation could take a key a run holds, whose advance then finds the old run and loses the new one; without `RecordsKeyed` a readied join's key could name a record of another
 completion. -/
 structure Formed (precedes : Compensable → Compensable → Prop) (s : State) : Prop where
   claims : ClaimsApart s.slots.compensation
@@ -193,7 +183,6 @@ structure Formed (precedes : Compensable → Compensable → Prop) (s : State) :
   readied : RunsReadied precedes s
   keyed : RunsKeyed s
   triggers : TriggersApart s
-  ungrouped : QueuedUngrouped s
   recordsKeyed : RecordsKeyed s
   children : RunningChildren s
 
@@ -218,7 +207,7 @@ def recordA : Compensable :=
 def thrownBy : OccurrenceName := { processInstanceId := .named "p", element := thrower, activation := 1, role := .element }
 def pendingRun : CompensationRun :=
   { trigger := thrownBy, scope := rootScope, pending := (∅ : Records Compensable).insert recordA.completion recordA, leave := none,
-    resume := none }
+    onEnd := .resume none }
 
 /- The witnesses read their scopes through the scope map's list view. -/
 attribute [local simp] Laws.State.scopes_eq
@@ -259,17 +248,17 @@ theorem unissued_run_rejected : ¬ RunsIssued (holdingState { runMap := (∅ : R
 theorem shared_trigger_rejected :
     ¬ TriggersApart (holdingState { runMap := (∅ : RunMap).put pendingRun } [.compensate rootScope none thrownBy none none]) := fun apart => by
   have nodup := apart.apart
-  simp [heldTriggers, queuedTriggers, Laws.State.allSignals, holdingState, pendingRun, resumesGroup, Laws.Step.triggersOf_compensate,
+  simp [heldTriggers, queuedTriggers, Laws.State.allSignals, holdingState, pendingRun, endsGroup, Laws.Step.triggersOf_compensate,
     queuedTrigger] at nodup
 
 /-- `pendingRun` as a group's nested run. -/
-def groupRun : CompensationRun := { pendingRun with resume := some (.group rootScope) }
+def groupRun : CompensationRun := { pendingRun with onEnd := .group }
 
 /-- A group's nested run with a queued compensation's trigger breaks `TriggersApart`, though no run but a group's holds
 the trigger. -/
 theorem queued_group_trigger_rejected :
     ¬ TriggersApart (holdingState { runMap := (∅ : RunMap).put groupRun } [.compensate rootScope none thrownBy none none]) := fun apart => by
-  refine apart.grouped groupRun (by simp [holdingState]) (by simp [groupRun, resumesGroup]) ?_
+  refine apart.grouped groupRun (by simp [holdingState]) (by simp [groupRun, endsGroup]) ?_
   simp [queuedTriggers, Laws.State.allSignals, holdingState, groupRun, pendingRun, Laws.Step.triggersOf_compensate, queuedTrigger]
 
 /-- A run trigger whose activation its counter has not issued breaks `Laws.State.RunTriggersCounted`. -/
@@ -321,12 +310,5 @@ theorem reserved_trigger_rejected : ¬ TriggersApart reservedRaise := fun apart 
       simp [queuedTriggers, Laws.State.allSignals, reservedRaise, holdingState, Laws.Step.triggersOf_raise, Laws.State.isCancel_cancel,
         queuedTrigger, scopeIds]))
     rfl
-
-/-- A queued compensation that resumes a group breaks `QueuedUngrouped`. -/
-theorem queued_group_rejected :
-    ¬ QueuedUngrouped (holdingState {} [.compensate rootScope none thrownBy none (some (.group rootScope))]) :=
-  fun ungrouped => by
-    have := ungrouped rootScope none thrownBy none (some (.group rootScope)) (by simp [Laws.State.allSignals, holdingState])
-    simp [resumesGroup] at this
 
 end Kernel.Proofs.Compensation

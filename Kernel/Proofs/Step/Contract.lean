@@ -197,7 +197,7 @@ structure CompensationKeeps (inv : Program → State → Prop) : Prop where
     inv ctx.program (Feature.Compensation.dropWithin ctx scope state) ∧
       Laws.State.Steady state (Feature.Compensation.dropWithin ctx scope state)
   compensate : ∀ ctx scope activity trigger leave resume state after, inv ctx.program state → ScopeStands state scope →
-    (∀ next, resume = some next → Laws.State.Resumable state scope next) →
+    (∀ next, resume = some next → Laws.State.Resumable state next) →
     (∀ element at_ resumed, resume = some (.occur element at_ resumed) → Laws.Step.PendingIn (inv ctx.program) element) →
     Laws.State.Popped (inv ctx.program) (.compensate scope activity trigger leave resume) state →
     Feature.Compensation.compensate ctx scope activity trigger leave resume state = .ok after → inv ctx.program after
@@ -255,8 +255,7 @@ theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensat
       · exact found
   have runs : ∀ run ∈ state.slots.compensation.runs, (∀ record ∈ run.pending.values,
       Laws.Compensation.RecordFrom ctx.program state record run.scope) ∧ ∀ resume, run.resume = some resume →
-        (∃ held ∈ state.slots.compensation.runs, held.resume = some resume) ∨
-          (∃ context, resume = .group context) ∨ False := fun run held =>
+        (∃ held ∈ state.slots.compensation.runs, held.resume = some resume) ∨ False := fun run held =>
     ⟨fun _ pending => .inl (.pending held pending), fun _ same => .inl ⟨run, held, same⟩⟩
   have tabled := ops.tabled state holds
   have issuedTarget := ops.linkedIssued state holds occurrence member target linked
@@ -388,8 +387,8 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
     (ops : Laws.Compensation.RunsOps ctx.program inv settled) {scope : ScopeOccurrenceId} {activity : Option ElementId}
     {trigger : OccurrenceName} {leave : Option OccurrenceId} {resume : Option Resume} {state after : State} (holds : inv state)
     (stands : scope ∈ state.scopes.map (·.id))
-    (resumable : ∀ next, resume = some next → (∀ occurrence leave, next = .complete occurrence leave →
-      settled state occurrence) ∧ ∀ context, next = .group context → context = scope)
+    (resumable : ∀ next, resume = some next → ∀ occurrence leave, next = .complete occurrence leave →
+      settled state occurrence)
     (issued : Laws.State.ResumeIssued state resume) (counted : Laws.State.Counted state (Laws.State.triggerKey trigger))
     (left : Laws.State.LeaveIssued state leave)
     (pending : ∀ element at_ resumed, resume = some (.occur element at_ resumed) → Laws.Step.PendingIn inv element)
@@ -417,7 +416,7 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
     (Laws.Compensation.putRun_pending holds (fun _ old => old) pending)
     (.startRun (c := state.slots.compensation) (.held
       (fun record kept => ?_) fun run member => ⟨run, member, rfl, rfl, fun _ => id⟩)
-      (fun record selected => ?_) fun next same => .inr (queued next same))
+      (fun record selected => ?_) fun next same => queued next same)
     (fun indexed => Laws.State.startRun_indexed indexed _ _) (fun formed => Laws.State.startRun_retainedIn formed _) (fun counted => Laws.State.startRun_resumes counted _ _)
     (fun counted => Laws.State.startRun_triggers counted _ _)
     ((tabled.put (fun k held found => by
@@ -438,8 +437,7 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
   · rcases Laws.State.mem_putRun_or member with old | new
     · exact .inl old
     · rw [new]
-      refine .inr ⟨⟨fun occurrence leave same => (resumable _ same).1 occurrence leave rfl,
-        fun context same => (resumable _ same).2 context rfl, fun _ running => ?_⟩,
+      refine .inr ⟨⟨fun occurrence leave same => resumable _ same occurrence leave rfl, fun _ running => ?_⟩,
         stands, issued, counted⟩
       simp at running
   · rcases Laws.State.mem_putRun_or member with old | new
@@ -470,11 +468,11 @@ theorem compensationKeeps_of (compensation : ∀ program, Laws.Compensation.Comp
   compensate _ _ _ trigger _ resume _ _ holds stands resumable pending popped ran := by
     obtain ⟨entry, inside, named⟩ := stands
     refine compensate_keeps (runs _) holds (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (fun next same => ⟨(resumable next same).1, (resumable next same).2.1⟩) (fun waiting held => ?_) ?_ ?_ pending
+      (fun next same => (resumable next same).1) (fun waiting held => ?_) ?_ ?_ pending
       (fun next same => ?_) ran
     · cases resumed : resume with
       | none => simp [resumed] at held
-      | some next => rw [resumed] at held; exact (resumable next resumed).2.2 waiting held
+      | some next => rw [resumed] at held; exact (resumable next resumed).2 waiting held
     · obtain ⟨queue, _, kept, rest⟩ := popped
       obtain ⟨found, rfl⟩ := rest
       exact Laws.State.Counted.congr (before := queue) rfl (.refl _)

@@ -114,9 +114,9 @@ theorem counted_moved {s t : State} (moves : Moves s t) {key : OccurrenceKey} (c
 
 /-- A later state that moved from one keeping its triggers apart keeps them apart. -/
 theorem triggers_moved {program : Program} {base s t : State} (before : WellFormed program base) (twin : Twin base s)
-    (after : WellFormed program t) (moves : Moves s t) (apart : TriggersApart s) (ungrouped : QueuedUngrouped s)
+    (after : WellFormed program t) (moves : Moves s t) (apart : TriggersApart s)
     (runsCounted : ∀ run ∈ s.slots.compensation.runs, Counted s (triggerKey run.trigger)) :
-    TriggersApart t ∧ QueuedUngrouped t := by
+    TriggersApart t := by
   have queued := queuedTriggers_sublist before twin after moves apart
   obtain ⟨more, signals, quiet⟩ := moves.signals
   have split : (ungroupedTriggers s ++ queuedTriggers s).Nodup := apart.apart
@@ -125,13 +125,12 @@ theorem triggers_moved {program : Program} {base s t : State} (before : WellForm
     have fewer := moves.ungrouped trigger
     have queuedFewer := queued.count_le trigger
     omega
-  refine ⟨⟨List.nodup_iff_count.mpr fun trigger => Nat.le_trans (held trigger)
+  refine ⟨List.nodup_iff_count.mpr fun trigger => Nat.le_trans (held trigger)
       (List.nodup_iff_count.mp apart.apart trigger), fun run inside grouped queuedIn => ?_,
-    fun trigger inside => ?_, fun origin inside => ?_, fun o inside unbegun trigger member => ?_⟩,
-    fun scope activity trigger leave resume inside => ?_⟩
+    fun trigger inside => ?_, fun origin inside => ?_, fun o inside unbegun trigger member => ?_⟩
   · obtain ⟨source, member, same⟩ := moves.sources run inside
     have old : source.trigger ∈ queuedTriggers s := by rw [same]; exact queued.subset queuedIn
-    cases sourced : resumesGroup source.resume
+    cases sourced : endsGroup source.onEnd
     · have free : source.trigger ∈ ungroupedTriggers s :=
         List.mem_map.mpr ⟨source, List.mem_filter.mpr ⟨member, by simp [sourced]⟩, rfl⟩
       exact (List.nodup_append.mp split).2.2 _ free _ old rfl
@@ -161,10 +160,6 @@ theorem triggers_moved {program : Program} {base s t : State} (before : WellForm
       rw [← same]
       exact apart.unreserved o was unbegun _ (List.mem_append_left _ (List.mem_map.mpr ⟨source, old, rfl⟩))
     · exact apart.unreserved o was unbegun _ (List.mem_append_right _ (queued.subset queuedIn))
-  · rw [signals] at inside
-    rcases List.mem_append.mp inside with old | new
-    · exact ungrouped scope activity trigger leave resume old
-    · exact absurd rfl ((quiet _ new).1 scope activity trigger leave resume)
 
 /-- A fresh position (`State.issuePosition`) is held by no record of a well-formed state: every held position is
 tabled (`Laws.State.RecordsTabled`), and the issuer's next issue is not (`Laws.State.IssuerFresh`). -/
@@ -253,12 +248,12 @@ theorem opened_runs {s : State} {run : CompensationRun}
 /-- A new run that is no group's, in an issued scope occurrence, with no handler running and keyed apart from every run,
 keeps a tame state tame. -/
 theorem tame_opened {s : State} (tame : Tame s) {run : CompensationRun}
-    (issued : Laws.State.ScopeIssued s run.scope) (idle : run.running = ∅) (free : resumesGroup run.resume = false)
+    (issued : Laws.State.ScopeIssued s run.scope) (idle : run.running = ∅) (free : endsGroup run.onEnd = false)
     (pendingKeyed : Laws.State.Keyed.KeyedOn (·.completion) run.pending) :
     Tame (opened s run) := by
   refine ⟨fun record inside => tame.retained record
       (subValues (without_sub s.slots.compensation.retained run.pending.keys) inside), ?_, fun other inside => ?_,
-    fun other inside context running => ?_, tame.scopes, fun other inside context resumed => ?_, tame.parents,
+    fun other inside context running => ?_, tame.scopes, tame.parents,
     fun other inside context running => ?_, tame.issuer.same rfl rfl rfl rfl, fun other inside grouped => ?_,
     tame.scopesKeyed, tame.recordsKeyed.of (without_sub s.slots.compensation.retained run.pending.keys)
       fun other inside => ?_, fun other inside context running => ?_,
@@ -272,10 +267,6 @@ theorem tame_opened {s : State} (tame : Tame s) {run : CompensationRun}
     rcases Laws.State.mem_putRun_or inside with old | rfl
     · exact tame.running other old context running
     · rw [idle] at running; simp at running
-  · simp only [opened, stored] at inside
-    rcases Laws.State.mem_putRun_or inside with old | rfl
-    · exact tame.grouped other old context resumed
-    · rw [resumed] at free; cases free
   · simp only [opened, stored] at inside
     rcases Laws.State.mem_putRun_or inside with old | rfl
     · exact tame.runningIn other old context running
@@ -363,12 +354,12 @@ theorem count_opened {s : State} (keyed : Laws.Compensation.RetainedKeyed s.slot
 apart: the trigger moves from the queued ones to the runs'. -/
 theorem triggers_opened {queue s : State} {scope : ScopeOccurrenceId} {activity : Option ElementId}
     {trigger : OccurrenceName} {leave : Option OccurrenceId} {resume : Option Resume}
-    {run : CompensationRun} (apart : TriggersApart queue) (ungrouped : QueuedUngrouped queue)
+    {run : CompensationRun} (apart : TriggersApart queue)
     {unit : UnitKey} (found : queue.queuedSignals[unit]? = some (.compensate scope activity trigger leave resume))
     (shape : s = { queue with queuedSignals := queue.queuedSignals.erase unit }) (named : run.trigger = trigger)
-    (free : resumesGroup run.resume = false)
+    (free : endsGroup run.onEnd = false)
     (fresh : ∀ other ∈ s.slots.compensation.runs, other.scope = run.scope → other.trigger ≠ run.trigger) :
-    TriggersApart (opened s run) ∧ QueuedUngrouped (opened s run) := by
+    TriggersApart (opened s run) := by
   have slots : s.slots = queue.slots := by rw [shape]
   have scopeMap : s.scopeMap = queue.scopeMap := by rw [shape]
   have scopes : s.scopes = queue.scopes := Laws.State.scopes_congr scopeMap
@@ -389,9 +380,8 @@ theorem triggers_opened {queue s : State} {scope : ScopeOccurrenceId} {activity 
       simp only [opened, stored]; rw [shape]; exact held) old
   have runs : ∀ other ∈ s.slots.compensation.runs, other ∈ queue.slots.compensation.runs := fun other inside => by
     rw [← slots]; exact inside
-  refine ⟨⟨?_, fun other inside grouped queuedIn => ?_, fun key inside => ?_, fun origin inside => ?_,
-    fun o inside unbegun held member => ?_⟩,
-    fun scope activity trigger leave resume inside => ungrouped scope activity trigger leave resume (later _ inside)⟩
+  refine ⟨?_, fun other inside grouped queuedIn => ?_, fun key inside => ?_, fun origin inside => ?_,
+    fun o inside unbegun held member => ?_⟩
   · have held : (heldTriggers (opened s run)).Perm (heldTriggers queue) := by
       rw [heldTriggers_eq, heldTriggers_eq]
       refine (ungroupedEq.append_right _).trans ?_

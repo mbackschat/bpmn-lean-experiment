@@ -20,7 +20,7 @@
  *
  * Under `ImplicitCompensation.EverySubProcess` (I5) a completed Sub-Process without a handler that holds records is
  * retained as one group record without a handler: compensating it runs its children as a nested run in a context
- * holding the Sub-Process's own variables, which resumes the outer run once they all completed (`Resume.group`).
+ * holding the Sub-Process's own variables, which resumes the outer run once they all completed (`RunEndTag.Group`).
  *
  * A handler that an Error leaves uncaught fails the process instance: every token, item and occurrence is removed and
  * the failure is published. BPMN 2.0.2 §13.3.2 leaves this open; it is the interpretation COMPH-FAIL-01 of the trigger
@@ -48,6 +48,7 @@ import {
   ContinuationTag,
   FailureTag,
   ResumeTag,
+  RunEndTag,
   SignalTag,
   WriteRule,
   beginRequest,
@@ -349,7 +350,7 @@ function holdEnd(ctx: Ctx, context: ScopeOccurrenceId, owner: CompensationRun, s
 /**
  * Begin `record`'s handler in a new context scope occurrence inside `scope`, where the records of its children become
  * the ones a throw inside the handler compensates. A group (I5) runs its children instead, as a nested run of that
- * context, which resumes the run in `scope` once they all completed (`Resume.group`).
+ * context, which resumes the run in `scope` once they all completed (`RunEndTag.Group`).
  */
 function beginHandler(
   ctx: Ctx, trigger: OccurrenceName, scope: ScopeOccurrenceId, state: State, record: Compensable, fuel: number,
@@ -360,7 +361,7 @@ function beginHandler(
     const [entered, context] = enterScope(state, record.subject, scope, variableList(record.snapshot), null);
     const pending = mergeSort(begunChildren(record, context), retainedBefore(ctx, entered));
     const nested: CompensationRun = {
-      trigger, scope: context, pending: recordsOf(pending), running: null, leave: null, resume: { tag: ResumeTag.Group, context },
+      trigger, scope: context, pending: recordsOf(pending), running: null, leave: null, onEnd: { tag: RunEndTag.Group },
       joins: joinsOf(ctx, entered, pending), readied: null,
     };
     const advanced = advance(ctx, context, trigger, storeRun(entered, nested), fuel - 1);
@@ -384,7 +385,8 @@ function beginHandler(
   }), context]);
 }
 
-function resumeRun(ctx: Ctx, state: State, resume: Resume | null, fuel: number): Outcome {
+/** What an ended run does for its thrower: nothing where none waits. */
+function resumeThrower(state: State, resume: Resume | null): Outcome {
   if (resume === null) return committed(state);
   switch (resume.tag) {
     case ResumeTag.Complete:
@@ -398,20 +400,30 @@ function resumeRun(ctx: Ctx, state: State, resume: Resume | null, fuel: number):
         writes: [],
         rule: WriteRule.Outward,
       }));
-    case ResumeTag.Group: {
-      if (!idle(state, resume.context)) return semanticFailure(SemanticCause.Invariant, "compensation-context-left-busy");
-      const owner = ending(ctx, resume.context, state);
-      return owner === null ? release(ctx, resume.context, state, fuel) : committed(holdEnd(ctx, resume.context, owner, state));
-    }
   }
   return assertNever(resume);
+}
+
+/** What the ended run `run` does next (`CompensationRun.onEnd`), a group's nested run leaving its own scope occurrence. */
+function endRun(ctx: Ctx, state: State, run: CompensationRun, fuel: number): Outcome {
+  switch (run.onEnd.tag) {
+    case RunEndTag.Resume:
+      return resumeThrower(state, run.onEnd.waiting);
+    case RunEndTag.Group: {
+      if (!idle(state, run.scope)) return semanticFailure(SemanticCause.Invariant, "compensation-context-left-busy");
+      const owner = ending(ctx, run.scope, state);
+      return owner === null ? release(ctx, run.scope, state, fuel) : committed(holdEnd(ctx, run.scope, owner, state));
+    }
+  }
+  return assertNever(run.onEnd);
 }
 
 /**
  * Start every pending handler of the run `trigger` started in `scope` that no pending or running handler of that run
  * succeeds, but a join whose readiness is queued, and queue the readiness of every join that may now start
- * (`newlyReady`); once none is pending or running, end the run: cancel the occurrence it leaves, if any, then complete
- * its `resume`, a group's through its own context (`ending`). Another run in the same scope neither delays nor ends it.
+ * (`newlyReady`); once none is pending or running, end the run: cancel the occurrence it leaves, if any, then do
+ * what `onEnd` says, a group's nested run leaving the group's context, its own scope occurrence (`ending`). Another run
+ * in the same scope neither delays nor ends it.
  * Leaving a group's context that still holds anything but what the run left there is the invariant failure
  * `compensation-context-left-busy`, never a silent drop of that work: a context stands for a completed subject's place,
  * where no path may run, and admission and the search refuse every entrance into one (`compensation.handlerBoundary`,
@@ -431,7 +443,7 @@ function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, st
   if (orderedSize(run.pending) === 0 && orderedSize(run.running) === 0) {
     const ended = eraseRun(state, scope, trigger);
     const left = run.leave === null ? ended : signal(ended, { tag: SignalTag.Cancel, occurrence: run.leave });
-    return resumeRun(ctx, left, run.resume, fuel - 1);
+    return endRun(ctx, left, run, fuel - 1);
   }
   // dynamic-only(interpretation CIB-INT-0047): a dependency cycle needs the retained set, which depends on the run.
   if (ready.length === 0 && orderedSize(run.running) === 0 && orderedSize(run.readied) === 0) return failed(FailureTag.Unsupported, "compensation-dependency-cycle");
@@ -506,7 +518,7 @@ export function compensate(
   const selected = mergeSort(compensationsRetainedWithin(compensation, covered)
     .filter((record) => activity === null || activity === record.subject), retainedBefore(ctx, state));
   return advance(ctx, scope, trigger,
-    startRun(state, { trigger, scope, pending: recordsOf(selected), running: null, leave, resume, joins: joinsOf(ctx, state, selected), readied: null }),
+    startRun(state, { trigger, scope, pending: recordsOf(selected), running: null, leave, onEnd: { tag: RunEndTag.Resume, waiting: resume }, joins: joinsOf(ctx, state, selected), readied: null }),
     runBound(ctx, scope));
 }
 
@@ -514,10 +526,14 @@ export function compensate(
  * `Hooks.handlerCompleted`: the handler's context, the scope occurrence it began in, is left and the run holding that
  * context starts what that releases; the context, not a run's scope, names the run, since two runs of one scope share it.
  * A run that leaving it ends queues its end as readiness work instead (`ending`). A context that still holds anything
- * once its handler completed is the invariant failure `compensation-context-left-busy`, as in `advance`.
+ * once its handler completed is the invariant failure `compensation-context-left-busy`, as in `advance`. No run holds the
+ * context once a catcher that interrupts the run's scope occurrence has decided (`dropWithin`): the handler then ends
+ * while its removal is still queued, work an interruption overtakes, which `stale` refuses with the same code.
  */
 export function handlerCompleted(ctx: Ctx, occurrence: Occurrence, state: State): Outcome {
   if (!idle(state, occurrence.scope)) return semanticFailure(SemanticCause.Invariant, "compensation-context-left-busy");
+  // dynamic-only(mechanism CIB-LIM-0055): whether a run still holds the context depends on what was raised meanwhile.
+  if (!compensationsHeld(state.slots.compensation, occurrence.scope)) return failed(FailureTag.Unsupported, "interrupted-before-wait");
   const owner = ending(ctx, occurrence.scope, state);
   return owner === null
     ? release(ctx, occurrence.scope, state, runBound(ctx, occurrence.scope))
@@ -529,11 +545,12 @@ export function handlerCompleted(ctx: Ctx, occurrence: Occurrence, state: State)
  * joins' length it begins the join there, which waited for two or more of the run's handlers, all done; at it the run
  * ends, releasing the context it held (`ending`). A join some pending or running handler of the run still blocks is an
  * invariant failure: none starts after the join was readied. A run that went meanwhile, dropped by a catcher that
- * interrupts `scope` (`dropWithin`), begins nothing.
+ * interrupts `scope` (`dropWithin`), is work an interruption overtakes, as in `handlerCompleted`.
  */
 export function ready(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, ordinal: number, state: State): Outcome {
   const owner = compensationsGet(state.slots.compensation, { scope, trigger });
-  if (owner === null) return committed(state);
+  // dynamic-only(mechanism CIB-LIM-0055): whether the run still stands depends on what was raised meanwhile.
+  if (owner === null) return failed(FailureTag.Unsupported, "interrupted-before-wait");
   const completion = orderedEntries(owner.joins).find(([, at]) => at === ordinal)?.[0];
   if (completion === undefined) {
     const [held, ...others] = orderedEntries(owner.running);

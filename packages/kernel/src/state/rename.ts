@@ -9,7 +9,7 @@ import {
   type Held, type HeldMap, insertHeld, insertRun, insertOccurrence, insertScope, insertItem, type OccurrenceMap, type ScopeMap,
   type OpenItems, type MultiInstanceMap, multiInstanceList, orderedMapValues, parkedMapOf, type Issue, type ItemKey, ItemRole, type Iteration, IterationTag, type MultiInstanceRun, type Occurrence, type OccurrenceId,
   occurrenceId, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, type OpenItem, openItemAttachedTo, siteMapHost, type OrderedMap, type Parked, renameInstanceName,
-  type InstanceFailure, type Resume, ResumeTag, type ScopeOccurrence, type ScopeOccurrenceId, scopeHead, type State, type Transition,
+  type InstanceFailure, type Resume, ResumeTag, type RunEnd, RunEndTag, type ScopeOccurrence, type ScopeOccurrenceId, scopeHead, type State, type Transition,
   busyMark, busyUnmark, reachMark, reachUnmark, compareOccurrenceId, compareScopeOccurrenceId, parkedList, orderedEntries, orderedHas,
   orderedInsert, occurrenceList, heldList, type ReportList, type RunMap, runList, type ParkedMap, type UnitKey, orderedGet, orderedErase, orderedSize,
   scopeList, itemList, allTokens, featureSlotsKeptAlive, heldReach, resumesOf, occurrenceBusy, openItemBusy, openItemReach,
@@ -84,10 +84,19 @@ function renameResume(rename: Rename, resume: Resume): Resume {
       return { ...resume, occurrence: renameId(rename, resume.occurrence) };
     case ResumeTag.Occur:
       return { ...resume, scope: renameScope(rename, resume.scope) };
-    case ResumeTag.Group:
-      return { ...resume, context: renameScope(rename, resume.context) };
   }
   return assertNever(resume);
+}
+
+/** Lean's `renameRunEnd`: the resume a run's end holds, if any, renamed. */
+function renameRunEnd(rename: Rename, onEnd: RunEnd): RunEnd {
+  switch (onEnd.tag) {
+    case RunEndTag.Resume:
+      return { ...onEnd, waiting: onEnd.waiting === null ? null : renameResume(rename, onEnd.waiting) };
+    case RunEndTag.Group:
+      return onEnd;
+  }
+  return assertNever(onEnd);
 }
 
 function renameIteration(rename: Rename, iteration: Iteration): Iteration {
@@ -151,7 +160,7 @@ function renameRun(rename: Rename, run: CompensationRun): CompensationRun {
     ...run, scope: renameScope(rename, run.scope), trigger: renameName(rename, run.trigger), pending: renameRecords(rename, run.pending, (record) => renameCompensable(rename, record)),
     running: orderedEntries(run.running).reduce<OrderedMap<ScopeOccurrenceId, Compensable>>((renamed, [context, record]) =>
       orderedInsert(renamed, renameScope(rename, context), renameCompensable(rename, record), compareScopeOccurrenceId), null),
-    leave: run.leave === null ? null : renameId(rename, run.leave), resume: run.resume === null ? null : renameResume(rename, run.resume),
+    leave: run.leave === null ? null : renameId(rename, run.leave), onEnd: renameRunEnd(rename, run.onEnd),
     joins: renameRecords(rename, run.joins, (ordinal) => ordinal), readied: renameRecords(rename, run.readied, (mark) => mark),
   };
 }

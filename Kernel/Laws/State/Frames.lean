@@ -521,13 +521,13 @@ issues. -/
 theorem RunPlaced.transport {before after : State} {run : CompensationRun} (placed : RunPlaced before run)
     (grows : ScopeGrows before after)
     (scopes : ∀ entry ∈ after.scopes, entry ∈ before.scopes ∨ ¬ ScopeIssued before entry.id) : RunPlaced after run :=
-  ⟨placed.1, fun context running => by
-    obtain ⟨below, parent⟩ := placed.2 context running
+  fun context running => by
+    obtain ⟨below, parent⟩ := placed context running
     refine ⟨grows.issued below, fun entry member named => ?_⟩
     rcases scopes entry member with old | fresh
     · exact parent entry old named
     · rw [named] at fresh
-      exact absurd below fresh⟩
+      exact absurd below fresh
 
 /-- The slots stay settled through such a change that adds no slot entry, queues no compensation and adds only scope
 occurrences it issues. -/
@@ -547,8 +547,6 @@ theorem SlotsSettled.transport {before after : State} (settled : SlotsSettled be
   placed run member := (settled.placed run (slots.bodies run member)).transport grows scopes
   coherent run member := settled.coherent run (slots.bodies run member)
   runsPlaced run member := (settled.runsPlaced run (slots.runs run member)).transport grows scopes
-  grouped scope activity trigger leave context member :=
-    settled.grouped scope activity trigger leave context (signals _ member)
   raised raised origin host member named :=
     (settled.raised raised origin host (signals _ member) named).transport issued occurrences queued
   apart body member := (settled.apart body (slots.bodies body member)).shrink slots.runs

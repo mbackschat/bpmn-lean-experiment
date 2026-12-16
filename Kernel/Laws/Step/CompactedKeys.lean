@@ -512,7 +512,7 @@ theorem compensation_moved (counted : CountersFrom start s) (keyed : Activations
         renameCompensable (commitRenaming schedule start log s) record))]
       refine Keyed.moveAll_self fun context r found => ?_
       obtain ⟨contextC, recordC⟩ := runningC context r found
-      have issuedContext := (placed.2 context (Std.ExtTreeMap.mem_keys.mpr (Std.ExtTreeMap.mem_iff_contains.mpr
+      have issuedContext := (placed context (Std.ExtTreeMap.mem_keys.mpr (Std.ExtTreeMap.mem_iff_contains.mpr
         (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (by rw [found]; rfl))))).1
       rw [scope issuedContext contextC, record (covered.records.running run member context r found) recordC]
     have marksEq : ∀ {α : Type} (marks : Records α), (∀ k, k ∈ marks → k.isFresh = false) →
@@ -536,9 +536,13 @@ theorem compensation_moved (counted : CountersFrom start s) (keyed : Activations
         | occur element at_ exit =>
           simp only [Option.map_some, renameResume_occur, scope (covered.resumesIssued run member
             ⟨element, at_, exit⟩ (by rw [resumed, Option.bind_some, Laws.State.suspended?_occur])) (occurC element at_ exit resumed)]
-        | group context =>
-          simp only [Option.map_some, renameResume_group, placed.1 context resumed, scopeEq]
-    simp only [renamedRun, scopeEq, triggerEq, pendingEq, runningEq, leaveEq, resumeEq, marksEq _ joinsC,
+    have endEq : renameRunEnd (commitRenaming schedule start log s) run.onEnd = run.onEnd := by
+      cases ended : run.onEnd with
+      | group => exact renameRunEnd_group _
+      | resume waiting =>
+        simp only [CompensationRun.resume, ended, RunEnd.resume?] at resumeEq
+        rw [renameRunEnd_resume, resumeEq]
+    simp only [renamedRun, scopeEq, triggerEq, pendingEq, runningEq, leaveEq, endEq, marksEq _ joinsC,
       marksEq _ readiedC]
   have entry : ∀ {k : RunKey} {v : RunRecord}, s.slots.compensation.runMap[k]? = some v →
       v.toRun k ∈ s.slots.compensation.runs := fun found => by

@@ -27,9 +27,6 @@ theorem suspended?_occur (element : ElementId) (scope : ScopeOccurrenceId) (leav
     (Resume.occur element scope leave).suspended? = some { element, scope, leave } := by
   unfold Resume.suspended?; rfl
 
-theorem suspended?_group (context : ScopeOccurrenceId) : (Resume.group context).suspended? = none := by
-  unfold Resume.suspended?; rfl
-
 theorem suspendedReach_def (waiting : Suspended) : waiting.reach = match waiting.leave with
     | .outgoing => [(waiting.scope, .element waiting.element)]
     | .flows selected => selected.map fun sequenceFlow => (waiting.scope, .flow sequenceFlow)
@@ -514,7 +511,7 @@ theorem runs_eq (compensation : Compensations) : compensation.runs = runList com
 /-- A record's run, field by field. -/
 theorem toRun_eq (record : RunRecord) (key : RunKey) : record.toRun key =
     { trigger := key.trigger, scope := key.scope, pending := record.pending, running := record.running
-      leave := record.leave, resume := record.resume, joins := record.joins, readied := record.readied } := by
+      leave := record.leave, onEnd := record.onEnd, joins := record.joins, readied := record.readied } := by
   simp only [RunRecord.toRun]
 
 @[simp] theorem key_toRun (record : RunRecord) (key : RunKey) : (record.toRun key).key = key := by
@@ -535,12 +532,16 @@ theorem toRun_eq (record : RunRecord) (key : RunKey) : record.toRun key =
 theorem key_mk (run : CompensationRun) : run.key = { scope := run.scope, trigger := run.trigger } := by
   simp only [CompensationRun.key]
 
+/-- A run that ends as `waiting` asks resumes so: what `onEnd` says read as what `resume` reads. -/
+theorem resume_of_onEnd {run : CompensationRun} {waiting : Option Resume} (ended : run.onEnd = .resume waiting) :
+    run.resume = waiting := congrArg RunEnd.resume? ended
+
 /-- A run with no resume anchors its readiness roots at the occurrence it leaves (DC30). -/
-theorem anchor_unresumed {run : CompensationRun} (unresumed : run.resume = none) : run.anchor? = run.leave := by
+theorem anchor_unresumed {run : CompensationRun} (unresumed : run.onEnd = .resume none) : run.anchor? = run.leave := by
   simp only [CompensationRun.anchor?, unresumed]
 
 theorem toRecord_mk (run : CompensationRun) : run.toRecord =
-    { pending := run.pending, running := run.running, leave := run.leave, resume := run.resume, joins := run.joins
+    { pending := run.pending, running := run.running, leave := run.leave, onEnd := run.onEnd, joins := run.joins
       readied := run.readied } := by
   simp only [CompensationRun.toRecord]
 

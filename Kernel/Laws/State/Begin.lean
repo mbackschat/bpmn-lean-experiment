@@ -264,15 +264,13 @@ theorem complete_completable {state : State} (formed : WellFormed program state)
 theorem resumable_signal {state : State} (formed : WellFormed program state) {scope : ScopeOccurrenceId}
     {activity : Option ElementId} {trigger : OccurrenceName} {leave : Option OccurrenceId} {resume : Resume} {unit : UnitKey}
     (found : state.queuedSignals[unit]? = some (.compensate scope activity trigger leave (some resume))) :
-    Resumable { state with queuedSignals := state.queuedSignals.erase unit } scope resume :=
+    Resumable { state with queuedSignals := state.queuedSignals.erase unit } resume :=
   ⟨fun occurrence _ same => by
     subst same
     exact (formed.settled.queued scope activity trigger leave occurrence _ (mem_allSignals_of found)).transport
       (.refl _) (fun _ member _ => .inl member) fun _ queued =>
         queued.shrink (before := state) (after := { state with queuedSignals := state.queuedSignals.erase unit })
           allSignals_unqueue (fun _ member => member),
-    fun context same => formed.settled.grouped scope activity trigger leave context
-      (same ▸ mem_allSignals_of found),
     (formed.queue.compensates scope activity trigger leave _ (mem_allSignals_of found)).1⟩
 
 /-- A queued raise finds what its origin names and a settled host once it leaves the queue. -/

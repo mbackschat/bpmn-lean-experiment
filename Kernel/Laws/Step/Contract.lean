@@ -222,7 +222,7 @@ def occursOf (signals : List Signal) : List ElementId :=
   signals.filterMap fun
     | .occur element _ _ _ _ => some element
     | .compensate _ _ _ _ (some (.occur element _ _)) => some element
-    | .compensate _ _ _ _ (some (.complete _ _)) | .compensate _ _ _ _ (some (.group _)) | .compensate _ _ _ _ none
+    | .compensate _ _ _ _ (some (.complete _ _)) | .compensate _ _ _ _ none
     | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
     | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
 
@@ -241,7 +241,7 @@ theorem mem_occursOf {signals : List Signal} {element : ElementId} :
     cases signal with
     | occur => cases made; exact .inl ⟨_, _, _, _, member⟩
     | compensate scope activity trigger leave resume =>
-      rcases resume with _ | ⟨_, _⟩ | ⟨_, _, _⟩ | ⟨_, _⟩
+      rcases resume with _ | ⟨_, _⟩ | ⟨_, _, _⟩
       all_goals first | cases made | skip
       exact .inr ⟨_, _, _, _, _, _, member⟩
     | _ => cases made
@@ -842,7 +842,7 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     inv ctx.program after
   /-- A compensation is taken off a queue that kept `inv`. -/
   compensate : ∀ ctx scope activity trigger leave resume state after, inv ctx.program state → ScopeStands state scope →
-    (∀ next, resume = some next → Laws.State.Resumable state scope next) →
+    (∀ next, resume = some next → Laws.State.Resumable state next) →
     (∀ element at_ resumed, resume = some (.occur element at_ resumed) →
       PendingIn (inv ctx.program) element) →
     Laws.State.Popped (inv ctx.program) (.compensate scope activity trigger leave resume) state →
@@ -968,7 +968,7 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
   /-- A queued signal, a compensation, may end as it asks once it leaves the queue. -/
   resumable : ∀ program state scope activity trigger leave resume unit, inv program state →
     state.queuedSignals[unit]? = some (.compensate scope activity trigger leave (some resume)) →
-    Laws.State.Resumable { state with queuedSignals := state.queuedSignals.erase unit } scope resume
+    Laws.State.Resumable { state with queuedSignals := state.queuedSignals.erase unit } resume
   /-- A queued signal, a raise, finds what its origin names and a settled host once it leaves the queue. -/
   raisable : ∀ program state raised origin unit, inv program state →
     state.queuedSignals[unit]? = some (.raise raised origin) →

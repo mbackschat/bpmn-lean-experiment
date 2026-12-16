@@ -73,7 +73,7 @@ def precedesAB : Compensable → Compensable → Prop :=
 
 def trigger : OccurrenceName := { processInstanceId := .named "p", element := ⟨"Throw"⟩, activation := 1, role := .element }
 def both : CompensationRun :=
-  { trigger, scope := outer, pending := recordsAt [recordA, recordB], leave := none, resume := none }
+  { trigger, scope := outer, pending := recordsAt [recordA, recordB], leave := none, onEnd := .resume none }
 def afterFirst : CompensationRun := { both with pending := recordsAt [recordA], running := runningAt inner recordB }
 
 theorem mem_both {record : Compensable} : record ∈ both.pending.values ↔ record = recordA ∨ record = recordB := by
@@ -171,7 +171,7 @@ def recordC : Compensable :=
     occurrence := { processInstanceId := .named "I", element := subjectC, activation := 1, role := .element } }
 def secondTrigger : OccurrenceName := { trigger with activation := 2 }
 def second : CompensationRun :=
-  { trigger := secondTrigger, scope := outer, pending := recordsAt [recordC], leave := none, resume := none }
+  { trigger := secondTrigger, scope := outer, pending := recordsAt [recordC], leave := none, onEnd := .resume none }
 def undoC : ScopeOccurrenceId := .ofSegments [{ element := ⟨"UndoC"⟩, ordinal := 0 }]
 def secondBegun : CompensationRun := { second with pending := ∅, running := runningAt undoC recordC }
 def inProgress : Compensations := { retained := recordsAt [recordC], runMap := (∅ : RunMap).put afterFirst }

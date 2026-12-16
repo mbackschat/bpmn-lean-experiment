@@ -28,7 +28,7 @@ thrower asked.
 
 Under `ImplicitCompensation.everySubProcess` (I5) a completed Sub-Process without a handler that holds records is
 retained as one group record without a handler: compensating it runs its children as a nested run in a context holding
-the Sub-Process's own variables, which resumes the outer run once they all completed (`Resume.group`).
+the Sub-Process's own variables, which resumes the outer run once they all completed (`RunEnd.group`).
 
 A handler that an Error leaves uncaught fails the process instance: every token, item and occurrence is removed and
 the failure is published. BPMN 2.0.2 §13.3.2 leaves this open; it is the interpretation COMPH-FAIL-01 of the
@@ -222,7 +222,7 @@ mutual
 
 /-- Begin `record`'s handler in a new context scope occurrence inside `scope`, where the records of its children become
 the ones a throw inside the handler compensates. A group (I5) runs its children instead, as a nested run of that
-context, which resumes the run in `scope` once they all completed (`Resume.group`). -/
+context, which resumes the run in `scope` once they all completed (`RunEnd.group`). -/
 def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrenceId) (state : State)
     (record : Compensable) : Nat → Except Failure (State × ScopeOccurrenceId)
   | 0 => .error (.semanticFailure .invariant "compensation-run-depth")
@@ -232,7 +232,7 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
       let (state, context) := state.enterScope record.subject scope record.snapshot.toList none
       let pending := (begunChildren record context).mergeSort (retainedBefore ctx)
       let nested : CompensationRun :=
-        { trigger, scope := context, pending := recordsOf pending, leave := none, resume := some (.group context)
+        { trigger, scope := context, pending := recordsOf pending, leave := none, onEnd := .group
           joins := joinsOf ctx pending }
       let state ← advance ctx context trigger (state.storeRun nested) fuel
       .ok (state, context)
@@ -254,8 +254,9 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
 
 /-- Start every pending handler of the run `trigger` started in `scope` that no pending or running handler of that run
 succeeds, but a join whose readiness is queued, and queue the readiness of every join that may now start
-(`newlyReady`); once none is pending or running, end the run: cancel the occurrence it leaves, if any, then complete its
-`resume`, a group's through its own context (`ending?`). Another run in the same scope neither delays nor ends it.
+(`newlyReady`); once none is pending or running, end the run: cancel the occurrence it leaves, if any, then do what
+`onEnd` says, a group's nested run leaving the group's context, its own scope occurrence (`ending?`). Another run in the
+same scope neither delays nor ends it.
 Leaving a group's context that still holds anything but what the run left there is the invariant failure
 `compensation-context-left-busy`, never a silent drop of that work: a context stands for a completed subject's place,
 where no path may run, and admission and the search refuse every entrance into one (`compensation.handlerBoundary`,
@@ -279,15 +280,15 @@ def advance (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (
       let state := match run.leave with
         | some occurrence => state.signal (.cancel occurrence)
         | none => state
-      match run.resume with
-        | some (.complete occurrence leave) => .ok (state.signal (.complete occurrence leave [] .outward))
-        | some (.occur element at_ leave) => .ok (state.signal (.occur element at_ leave [] .outward))
-        | some (.group context) =>
-          if !state.idle context then .error (.semanticFailure .invariant "compensation-context-left-busy") else
-          match ending? ctx context state with
-          | some owner => .ok (holdEnd ctx context owner state)
-          | none => release ctx context state fuel
-        | none => .ok state
+      match run.onEnd with
+        | .resume (some (.complete occurrence leave)) => .ok (state.signal (.complete occurrence leave [] .outward))
+        | .resume (some (.occur element at_ leave)) => .ok (state.signal (.occur element at_ leave [] .outward))
+        | .resume none => .ok state
+        | .group =>
+          if !state.idle scope then .error (.semanticFailure .invariant "compensation-context-left-busy") else
+          match ending? ctx scope state with
+          | some owner => .ok (holdEnd ctx scope owner state)
+          | none => release ctx scope state fuel
     -- dynamic-only(interpretation CIB-INT-0047): a dependency cycle needs the retained set, which depends on the run.
     else if ready.isEmpty && run.running.isEmpty && run.readied.isEmpty then .error (.unsupported "compensation-dependency-cycle")
     else
@@ -341,15 +342,19 @@ def compensate (ctx : Ctx) (scope : ScopeOccurrenceId) (activity : Option Elemen
   let selected := ((compensation.retainedWithin covered).filter fun record => activity.all (· == record.subject)).mergeSort
     (retainedBefore ctx)
   advance ctx scope trigger
-    (state.startRun { trigger, scope, pending := recordsOf selected, leave, resume, joins := joinsOf ctx selected })
+    (state.startRun { trigger, scope, pending := recordsOf selected, leave, onEnd := .resume resume, joins := joinsOf ctx selected })
     (runBound ctx scope)
 
 /-- `Hooks.handlerCompleted`: the handler's context, the scope occurrence it began in, is left and the run holding that
 context starts what that releases; the context, not a run's scope, names the run, since two runs of one scope share it.
 A run that leaving it ends queues its end as readiness work instead (`ending?`). A context that still holds anything
-once its handler completed is the invariant failure `compensation-context-left-busy`, as in `advance`. -/
+once its handler completed is the invariant failure `compensation-context-left-busy`, as in `advance`. No run holds the
+context once a catcher that interrupts the run's scope occurrence has decided (`dropWithin`): the handler then ends while
+its removal is still queued, work an interruption overtakes, which `Step.stale` refuses with the same code. -/
 def handlerCompleted (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
   if !state.idle occurrence.scope then .error (.semanticFailure .invariant "compensation-context-left-busy") else
+  -- dynamic-only(mechanism CIB-LIM-0055): whether a run still holds the context depends on what was raised meanwhile.
+  if !state.slots.compensation.held occurrence.scope then .error (.unsupported "interrupted-before-wait") else
   match ending? ctx occurrence.scope state with
   | some owner => .ok (holdEnd ctx occurrence.scope owner state)
   | none => release ctx occurrence.scope state (runBound ctx occurrence.scope)
@@ -358,11 +363,12 @@ def handlerCompleted (ctx : Ctx) (occurrence : Occurrence) (state : State) : Out
 joins' length it begins the join there, which waited for two or more of the run's handlers, all done; at it the run
 ends, releasing the context it held (`ending?`). A join some pending or running handler of the run still blocks is an
 invariant failure: none starts after the join was readied. A run that went meanwhile, dropped by a catcher that interrupts
-`scope` (`dropWithin`), begins nothing. -/
+`scope` (`dropWithin`), is work an interruption overtakes, as in `handlerCompleted`. -/
 def ready (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (ordinal : Nat) (state : State) :
     Outcome :=
   match (state.slots.compensation.runMap[({ scope, trigger } : RunKey)]?).map (·.toRun { scope, trigger }) with
-  | none => .ok state
+  -- dynamic-only(mechanism CIB-LIM-0055): whether the run still stands depends on what was raised meanwhile.
+  | none => .error (.unsupported "interrupted-before-wait")
   | some owner =>
     match owner.joins.foldl (fun found completion at_ => if at_ == ordinal then some completion else found) none with
     | some completion =>

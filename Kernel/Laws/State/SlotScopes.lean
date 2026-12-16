@@ -86,7 +86,7 @@ theorem SlotScope.within {before after : State} (kept : InstanceSlotWithin befor
 theorem SlotsSettled.slotScope_issued {s : State} (settled : SlotsSettled s) {scope : ScopeOccurrenceId}
     (held : SlotScope s scope) : ScopeIssued s scope := by
   rcases held with ⟨run, member, running⟩ | ⟨body, member, active⟩
-  · exact ((settled.runsPlaced run member).2 scope running).1
+  · exact (settled.runsPlaced run member scope running).1
   · exact (settled.placed body member scope active).1
 
 /-- A compensation run of `s` that holds a context no slot held before keeps the slots apart. -/
@@ -117,6 +117,6 @@ theorem SlotsSettled.contextStood {s t : State} (settled : SlotsSettled s)
   obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands
   rcases scopes entry inside with old | fresh
   · exact List.mem_map.mpr ⟨entry, old, named⟩
-  · exact absurd (named ▸ ((settled.runsPlaced run member).2 context running).1) fresh
+  · exact absurd (named ▸ (settled.runsPlaced run member context running).1) fresh
 
 end Kernel.Laws.State

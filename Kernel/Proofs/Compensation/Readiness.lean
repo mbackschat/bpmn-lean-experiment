@@ -33,8 +33,7 @@ theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → 
     {state after : State} (holds : inv state) (stands : scope ∈ state.scopes.map (·.id))
     (ran : Feature.Compensation.ready ctx scope trigger ordinal state = .ok after) :
     inv after ∧ Follows settled state after := by
-  rcases ready_spec ran with rfl | ⟨owner, _, ended⟩ | ⟨owner, completion, record, rest⟩
-  · exact ⟨holds, .refl _⟩
+  rcases ready_spec ran with ⟨owner, _, ended⟩ | ⟨owner, completion, record, rest⟩
   · obtain ⟨context, _, _, advanced⟩ := ended
     have trimmed := unhold_keeps ops context owner holds
     obtain ⟨kept, follows, -⟩ := (runs_keep ops _).1 _ _ _ _ trimmed.1
@@ -63,11 +62,11 @@ theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → 
       rcases Laws.State.mem_putRun_or inside with old | new
       · exact .inl old
       · rw [new]
-        refine .inr ⟨⟨fun occurrence leave resumes => followsBegun.2.2.1 _ (fits.1 occurrence leave resumes), fits.2.1,
+        refine .inr ⟨⟨fun occurrence leave resumes => followsBegun.2.2.1 _ (fits.1 occurrence leave resumes),
           fun entered running => ?_⟩, ops.stands began owner keptBegun ownerBegun⟩
         rcases Laws.State.Keyed.mem_keys_insert.mp running with rfl | old
         · exact ⟨bounds.2, own ▸ placed⟩
-        · obtain ⟨oldBelow, oldPlaced⟩ := fits.2.2 entered old
+        · obtain ⟨oldBelow, oldPlaced⟩ := fits.2 entered old
           refine ⟨followsBegun.grows.issued oldBelow, fun entry inside named => ?_⟩
           rcases followsBegun.2.1 entry inside with kept | fresh
           · exact oldPlaced entry kept named

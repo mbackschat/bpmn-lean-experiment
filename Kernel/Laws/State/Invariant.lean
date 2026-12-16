@@ -630,7 +630,7 @@ def RecordCommitted (record : Compensable) : Prop :=
 
 /-- A compensation run holding no fresh issue where its identities were issued or tabled (`RunsStanding`,
 `RecordsTabled`, `SlotsSettled`): its scope occurrence, trigger, records, contexts, the occurrence it leaves and where
-it resumes; a group's context is its scope occurrence (`RunPlaced`). Stated by constructor equations for the resume. -/
+it resumes. Stated by constructor equations for the resume. -/
 def RunCommitted (run : CompensationRun) : Prop :=
   run.scope.fresh = false ∧ KeyCommitted (triggerKey run.trigger) ∧
     (∀ (k : Issue) (record : Compensable), run.pending[k]? = some record → k.isFresh = false ∧ RecordCommitted record) ∧
@@ -908,18 +908,15 @@ def Placed (s : State) (run : MultiInstanceRun) : Prop :=
 
 /-- A compensation run's handlers run in context scope occurrences entered below its scope occurrence: each was issued,
 and while it stands its parent is the run's (`Compensation.beginHandler`), so releasing a context that stands advances
-the run in a scope occurrence that stands (`Compensation.release`); a group's nested run resumes from its own context,
-the one it runs in. -/
+the run in a scope occurrence that stands (`Compensation.release`). -/
 def RunPlaced (s : State) (run : CompensationRun) : Prop :=
-  (∀ context, run.resume = some (.group context) → context = run.scope) ∧
-    ∀ context ∈ run.running.keys, ScopeIssued s context ∧
-      ∀ entry ∈ s.scopes, entry.id = context → entry.parent = some run.scope
+  ∀ context ∈ run.running.keys, ScopeIssued s context ∧
+    ∀ entry ∈ s.scopes, entry.id = context → entry.parent = some run.scope
 
-/-- A compensation run in `scope` may end with `resume`: the occurrence it completes has begun, the group context it
-releases is `scope` itself (`Compensation.advance`), and where it resumes was issued (`ResumeIssued`). -/
-def Resumable (s : State) (scope : ScopeOccurrenceId) (resume : Resume) : Prop :=
-  (∀ occurrence leave, resume = .complete occurrence leave → Settled s occurrence) ∧
-    (∀ context, resume = .group context → context = scope) ∧ ResumeIssued s (some resume)
+/-- A compensation run may end with `resume`: the occurrence it completes has begun, and where it resumes was issued
+(`ResumeIssued`). -/
+def Resumable (s : State) (resume : Resume) : Prop :=
+  (∀ occurrence leave, resume = .complete occurrence leave → Settled s occurrence) ∧ ResumeIssued s (some resume)
 
 /-- No compensation run of `s` holds an active instance of `body` as a running context that stands: what
 `SlotsSettled.apart` asks of each body, so that no two slots hold one scope occurrence (`SlotScope`) a holder may leave.
@@ -944,10 +941,6 @@ structure SlotsSettled (s : State) : Prop where
   placed : ∀ run ∈ s.slots.multiInstances, Placed s run
   coherent : ∀ run ∈ s.slots.multiInstances, Coherent run
   runsPlaced : ∀ run ∈ s.slots.compensation.runs, RunPlaced s run
-  /-- A queued compensation releases no group context but its own scope occurrence: `Propagation` queues none that
-  resumes a group. -/
-  grouped : ∀ scope activity trigger leave context,
-    Signal.compensate scope activity trigger leave (some (.group context)) ∈ allSignals s → context = scope
   raised : ∀ raised origin host, Signal.raise raised origin ∈ allSignals s → origin.host = some host → Settled s host
   /-- No compensation run's running context that stands is a Multi-Instance body's active instance's scope occurrence,
   so leaving a running context leaves no active instance's (`Proofs.Frame.LeavesOwned`). -/

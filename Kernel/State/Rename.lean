@@ -63,7 +63,11 @@ def renameCompensable (record : Compensable) : Compensable :=
 def renameResume : Resume → Resume
   | .complete occurrence leave => .complete (renameId r occurrence) leave
   | .occur element scope leave => .occur element (renameScope r scope) leave
-  | .group context => .group (renameScope r context)
+
+/-- A run's end renamed by `r`: the resume it holds, if any. -/
+def renameRunEnd : RunEnd → RunEnd
+  | .resume waiting => .resume (waiting.map (renameResume r))
+  | .group => .group
 
 def renameIteration : Iteration → Iteration
   | .active scope => .active (renameScope r scope)
@@ -76,7 +80,7 @@ def renameRun (run : CompensationRun) : CompensationRun :=
              pending := renameRecords r (renameCompensable r) run.pending
              running := run.running.foldl (fun renamed context record =>
                renamed.insert (renameScope r context) (renameCompensable r record)) ∅
-             leave := run.leave.map (renameId r), resume := run.resume.map (renameResume r)
+             leave := run.leave.map (renameId r), onEnd := renameRunEnd r run.onEnd
              joins := renameRecords r id run.joins, readied := renameRecords r id run.readied }
 
 /-- The compensation runs a commit may move, from the smaller of the runs and the closure's marks: those it wrote

@@ -31,13 +31,23 @@ inductive Leave where
   | flows (selected : List FlowId)
   | raised
 
-/-- What a compensation run does once its handlers have completed: complete an existing occurrence, begin and complete
-a fresh one (a caught Cancel's boundary, which `Step` numbers when the run ends), or, for a group's nested run, leave
-the group's `context` and advance the run holding it as a completed handler does. -/
+/-- What a triggered compensation run does for its thrower once its handlers have completed: complete an existing
+occurrence, or begin and complete a fresh one (a caught Cancel's boundary, which `Step` numbers when the run ends). -/
 inductive Resume where
   | complete (occurrence : OccurrenceId) (leave : Leave)
   | occur (element : ElementId) (scope : ScopeOccurrenceId) (leave : Leave)
-  | group (context : ScopeOccurrenceId)
+
+/-- What a compensation run does once its handlers have completed: resume its thrower, if it waited (`Signal.compensate`
+carries no other end), or, for a group's nested run, which `Feature.Compensation.beginHandler` alone starts, leave the
+group's context, the run's own scope occurrence, and advance the run holding it as a completed handler does. -/
+inductive RunEnd where
+  | resume (waiting : Option Resume)
+  | group
+
+/-- The resume a run's end holds, none for a group's. -/
+abbrev RunEnd.resume? : RunEnd → Option Resume
+  | .resume waiting => waiting
+  | .group => none
 
 /-- One instance of a Multi-Instance Activity: waiting to start, running in its instance scope occurrence, or
 completed with the value its output data item received, `none` for a loop without one. -/
@@ -224,7 +234,7 @@ structure Compensable where
 
 /-- One compensation trigger in progress for the records retained in `scope`: handlers still `pending`, and those
 `running` in their own context scope occurrence, each keyed by it. Once all completed, the occurrence `leave` is
-cancelled and `resume`'s occurrence completes. `joins` holds the completion positions of the run's records whose handler
+cancelled and `onEnd` says what follows. `joins` holds the completion positions of the run's records whose handler
 waits for two or more of the run's other handlers, whose start is readiness work under `BranchSchedule.orderInvariant`
 (DC30), each with its readiness ordinal, its place among them in the run's record order when the run began; `readied`
 those of them whose readiness is queued: still pending, so a handler that waits for one of them waits on, and never
@@ -236,7 +246,7 @@ structure CompensationRun where
   pending : Records Compensable
   running : TreeMap ScopeOccurrenceId Compensable compare := ∅
   leave : Option OccurrenceId
-  resume : Option Resume
+  onEnd : RunEnd
   joins : Records Nat := ∅
   readied : Records Unit := ∅
 
@@ -245,11 +255,11 @@ throw the run resumes, or for a caught Cancel the Transaction occurrence it leav
 Cancel triggered, since the Cancel End's own occurrence is gone; none for a group's nested run, whose context scope
 occurrence its trigger's run holds once. -/
 def CompensationRun.anchor? (run : CompensationRun) : Option OccurrenceId :=
-  match run.resume with
-  | some (.complete occurrence _) => some occurrence
-  | some (.occur _ _ _) => run.leave
-  | some (.group _) => none
-  | none => run.leave
+  match run.onEnd with
+  | .resume (some (.complete occurrence _)) => some occurrence
+  | .resume (some (.occur _ _ _)) => run.leave
+  | .resume none => run.leave
+  | .group => none
 
 /-- A compensation run's key, the scope occurrence it runs in and its trigger, which `Feature.Compensation.isRun`
 finds it by: two runs may share a scope occurrence (#103), never a trigger there, since a group's nested run has a
@@ -289,22 +299,28 @@ structure RunRecord where
   pending : Records Compensable
   running : TreeMap ScopeOccurrenceId Compensable compare := ∅
   leave : Option OccurrenceId
-  resume : Option Resume
+  onEnd : RunEnd
   joins : Records Nat := ∅
   readied : Records Unit := ∅
 
 /-- The run of key `key` whose record is `record`. -/
 def RunRecord.toRun (record : RunRecord) (key : RunKey) : CompensationRun :=
   { trigger := key.trigger, scope := key.scope, pending := record.pending, running := record.running
-    leave := record.leave, resume := record.resume, joins := record.joins, readied := record.readied }
+    leave := record.leave, onEnd := record.onEnd, joins := record.joins, readied := record.readied }
 
 /-- A run's key. -/
 def CompensationRun.key (run : CompensationRun) : RunKey := { scope := run.scope, trigger := run.trigger }
 
 /-- A run's record under its key. -/
 def CompensationRun.toRecord (run : CompensationRun) : RunRecord :=
-  { pending := run.pending, running := run.running, leave := run.leave, resume := run.resume, joins := run.joins
+  { pending := run.pending, running := run.running, leave := run.leave, onEnd := run.onEnd, joins := run.joins
     readied := run.readied }
+
+/-- The resume a run holds for its thrower (`RunEnd.resume?`). -/
+abbrev CompensationRun.resume (run : CompensationRun) : Option Resume := run.onEnd.resume?
+
+@[inherit_doc CompensationRun.resume]
+abbrev RunRecord.resume (record : RunRecord) : Option Resume := record.onEnd.resume?
 
 /-- An occurrence a slot holds suspended: neither an open item nor a token, yet it continues in scope occurrence
 `scope` once its wait ends, leaving as `leave` says. -/
@@ -314,12 +330,11 @@ structure Suspended where
   leave : Leave
 
 /-- The occurrence a compensation run's resume holds suspended, a waiting Compensation throw's or a caught Cancel's
-boundary, which continues once the run's handlers have completed; none for a group's nested run, which resumes the run
-holding it, whose own resume counts. -/
+boundary, which continues once the run's handlers have completed. A group's nested run holds no resume: it goes on in the
+run holding it, whose own resume counts. -/
 def Resume.suspended? : Resume → Option Suspended
   | .complete occurrence leave => some { element := occurrence.element, scope := occurrence.scope, leave }
   | .occur element scope leave => some { element, scope, leave }
-  | .group _ => none
 
 /-- A suspended occurrence is a position an Inclusive join's reach starts from (CIB-INT-0016): of the element it leaves
 from by its outgoing flows, or of each flow it leaves on, in its scope occurrence; one that leaves raising continues on

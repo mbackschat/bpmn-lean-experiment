@@ -476,7 +476,7 @@ asks (`Resumable`). Which signal it is, `Kernel.Proofs.Step` tells. -/
 theorem signal_settled {s : State} {signal : Signal} (formed : WellFormed program s)
     (notBegin : ∀ request, signal ≠ .begin request)
     (compensates : ∀ scope activity trigger leave resume,
-      signal = .compensate scope activity trigger leave (some resume) → Resumable s scope resume)
+      signal = .compensate scope activity trigger leave (some resume) → Resumable s resume)
     (raised : ∀ raised origin host, signal = .raise raised origin → origin.host = some host → Settled s host) :
     SlotsSettled (s.signal signal) := by
   rw [signal_eq]
@@ -489,14 +489,11 @@ theorem signal_settled {s : State} {signal : Signal} (formed : WellFormed progra
     fun run member => carry _ (formed.settled.bodies run member),
     fun run member occurrence leave resume => carry _ (formed.settled.resumed run member occurrence leave resume),
     fun scope activity trigger leave occurrence resume member => carry _ ?_, formed.settled.placed,
-    formed.settled.coherent, formed.settled.runsPlaced, fun scope activity trigger leave context member => ?_,
+    formed.settled.coherent, formed.settled.runsPlaced,
     fun raised' origin host member named => carry _ ?_, formed.settled.apart⟩
   · rcases List.mem_append.mp (allSignals_append s _ ▸ member) with old | new
     · exact formed.settled.queued scope activity trigger leave occurrence resume old
     · exact (compensates scope activity trigger leave _ (List.mem_singleton.mp new).symm).1 _ _ rfl
-  · rcases List.mem_append.mp (allSignals_append s _ ▸ member) with old | new
-    · exact formed.settled.grouped scope activity trigger leave context old
-    · exact (compensates scope activity trigger leave _ (List.mem_singleton.mp new).symm).2.1 _ rfl
   · rcases List.mem_append.mp (allSignals_append s _ ▸ member) with old | new
     · exact formed.settled.raised raised' origin host old named
     · exact raised raised' origin host (List.mem_singleton.mp new).symm named
@@ -1111,7 +1108,7 @@ theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) {occurren
   rw [keyed] at slots
   rw [putHeld_eq]
   exact slots_wellFormed formed ⟨formed.settled.parked, formed.settled.bodies, formed.settled.resumed, formed.settled.queued,
-    formed.settled.placed, formed.settled.coherent, formed.settled.runsPlaced, formed.settled.grouped,
+    formed.settled.placed, formed.settled.coherent, formed.settled.runsPlaced,
     formed.settled.raised, formed.settled.apart⟩
     (by have b := putHeld_busy formed.busy occurrence; rw [putHeld_eq] at b; exact b)
     (by have r := putHeld_reach formed.reach occurrence; rw [putHeld_eq] at r; exact r) formed.holders formed.retainedIn formed.resumes

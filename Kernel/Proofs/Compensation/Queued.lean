@@ -7,7 +7,7 @@ public import Kernel.Proofs.Compensation.Formed
 `Signal.compensationReady` names a run by its key and the work by an ordinal: the join of that readiness ordinal, or the
 run's end where no join has it (`joinAt`, DC30). `Compensation.ready` refuses work that names a join not readied
 (`compensation-join-unreadied`), a join with no pending record (`compensation-join-missing`) or an end the run does
-not hold (`compensation-end-unheld`), and does nothing once the run went. `ReadinessFits` is what makes those three
+not hold (`compensation-end-unheld`), and answers `interrupted-before-wait` once the run went. `ReadinessFits` is what makes those three
 arms unreachable: each queued work of a run that stands names a readied join or the run's held end (`Fits`), no two
 queued works name one key and ordinal, and the key of every queued work is one no new run can take, since its trigger
 is queued by no compensation or Cancel raise, was counted and names no reservation, and its scope occurrence was issued.

@@ -30,12 +30,10 @@ each run fits the state holding it (`Fits`), so the context a handler completed 
 occurrence, which leaving the context keeps standing; and while a run's handlers begin, a group's nested run cannot end,
 since no run holds its fresh context yet, so every scope occurrence that stood still does. -/
 
-/-- A compensation run fits `state`: the occurrence it completes once it ends has settled, a group it resumes is its
-own context, and each running handler's context was issued and, while it stands, lies directly in the run's scope
-occurrence. -/
+/-- A compensation run fits `state`: the occurrence it completes once it ends has settled, and each running handler's
+context was issued and, while it stands, lies directly in the run's scope occurrence. -/
 def Fits (settled : State → OccurrenceId → Prop) (state : State) (run : CompensationRun) : Prop :=
   (∀ occurrence leave, run.resume = some (.complete occurrence leave) → settled state occurrence) ∧
-    (∀ context, run.resume = some (.group context) → context = run.scope) ∧
     ∀ context ∈ run.running.keys, Laws.State.ScopeIssued state context ∧
       ∀ entry ∈ state.scopes, entry.id = context → entry.parent = some run.scope
 
@@ -334,7 +332,7 @@ theorem StoredFrom.mono {program : Program} {state : State} {resumed more : Resu
     {compensation : Compensations} (stored : StoredFrom program state resumed compensation)
     (implies : ∀ resume, resumed resume → more resume) : StoredFrom program state more compensation :=
   ⟨stored.1, fun run member => ⟨(stored.2 run member).1, fun resume same =>
-    ((stored.2 run member).2 resume same).imp_right (Or.imp_right (implies resume))⟩⟩
+    ((stored.2 run member).2 resume same).imp_right (implies resume)⟩⟩
 
 /-- A record `state` retains is held where it is retained. -/
 theorem RecordHeld.retained {program : Program} {state : State} {record : Compensable}
@@ -349,12 +347,12 @@ theorem RecordHeld.pending {program : Program} {state : State} {run : Compensati
   ⟨record, _, .inr ⟨run, member, pending, rfl⟩, .refl _, fun _ => id⟩
 
 /-- A run put into a compensation that comes from `state` keeps it coming from there, for records from there and a
-resume that is a group's or one `resumed` admits. -/
+resume `resumed` admits. -/
 theorem StoredFrom.put {program : Program} {state : State} {resumed : Resume → Prop}
     {compensation : Compensations} {run : CompensationRun}
     (stored : StoredFrom program state resumed compensation)
     (pending : ∀ record ∈ run.pending.values, RecordFrom program state record run.scope)
-    (resumes : ∀ resume, run.resume = some resume → (∃ context, resume = .group context) ∨ resumed resume) :
+    (resumes : ∀ resume, run.resume = some resume → resumed resume) :
     StoredFrom program state resumed (compensation.putRun run) := by
   refine ⟨by rw [Laws.State.putRun_retained]; exact stored.1, fun other member => ?_⟩
   rw [Laws.State.runs_eq, Laws.State.putRun_runMap] at member
@@ -367,7 +365,7 @@ theorem StoredFrom.startRun {program : Program} {state : State} {resumed : Resum
     {c : Compensations} {kept : Records Compensable} {touched : Records Unit} {index : RetainedIndex} {run : CompensationRun}
     (stored : StoredFrom program state resumed { c with retained := kept })
     (pending : ∀ record ∈ run.pending.values, RecordFrom program state record run.scope)
-    (resumes : ∀ resume, run.resume = some resume → (∃ context, resume = .group context) ∨ resumed resume) :
+    (resumes : ∀ resume, run.resume = some resume → resumed resume) :
     StoredFrom program state resumed { c.putRun run with retained := kept, touchedRetained := touched, retainedIn := index } := by
   have put := stored.put pending resumes
   unfold StoredFrom at put ⊢

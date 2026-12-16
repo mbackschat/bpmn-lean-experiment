@@ -239,7 +239,6 @@ theorem parked_begun_settled (kind : OpenKind) :
   placed := by simp [multiInstances_eq]
   coherent := by simp [multiInstances_eq]
   runsPlaced := by simp
-  grouped := by simp [reservedState, sample]
   raised := by simp [reservedState, sample]
   apart := by simp [multiInstances_eq]
 
@@ -268,14 +267,14 @@ def subTrigger : OccurrenceName :=
 
 /-- A compensation run in `scope` whose one handler runs in the context `subScope`. -/
 def handlerRun (scope : ScopeOccurrenceId) : CompensationRun :=
-  { trigger := subTrigger, scope, pending := ∅, leave := none, resume := none,
+  { trigger := subTrigger, scope, pending := ∅, leave := none, onEnd := .resume none,
     running := (∅ : TreeMap ScopeOccurrenceId Compensable compare).insert subScope
       { subject := ⟨"Sub"⟩, handler := some ⟨"Undo"⟩, scope := processRoot
         occurrence := { processInstanceId := .named "I", element := ⟨"Sub"⟩, activation := 1, role := .element } } }
 
 /-- A handler context standing below another scope occurrence than its run's breaks `RunPlaced`. -/
 theorem misplaced_handler_rejected (kind : OpenKind) : ¬ RunPlaced (sample kind) (handlerRun subScope) := fun placed => by
-  have := (placed.2 subScope (by simp [handlerRun, Std.ExtTreeMap.mem_keys])).2 childScope (by simp [sample]) rfl
+  have := (placed subScope (by simp [handlerRun, Std.ExtTreeMap.mem_keys])).2 childScope (by simp [sample]) rfl
   simp [childScope, subScope, handlerRun] at this
 
 /-- A compensation run whose handler runs in a standing instance's scope occurrence breaks `ContextsApart`. -/
@@ -287,7 +286,7 @@ theorem held_instance_rejected (kind : OpenKind) :
 
 /-- A compensation that ends by completing the unbegun reservation `timerKey` breaks `Resumable`. -/
 theorem unsettled_resume_rejected (kind : OpenKind) :
-    ¬ Resumable (reservedState kind) processRoot (.complete timerKey .outgoing) := fun resumable => by
+    ¬ Resumable (reservedState kind) (.complete timerKey .outgoing) := fun resumable => by
   have := (resumable.1 timerKey .outgoing rfl).2.1 reservation (by simp [reservedState]) rfl
   simp [reservation] at this
 
@@ -306,7 +305,7 @@ theorem reserved_body_rejected (kind : OpenKind) :
 
 theorem reserved_resume_rejected (kind : OpenKind) :
     ¬ SlotsSettled { reservedState kind with
-      slots := { compensation := { runMap := (∅ : RunMap).put { handlerRun processRoot with resume := some (.complete timerKey .outgoing) } } } } :=
+      slots := { compensation := { runMap := (∅ : RunMap).put { handlerRun processRoot with onEnd := .resume (some (.complete timerKey .outgoing)) } } } } :=
   fun settled => by
     have := (settled.resumed _ (mem_runList_single.mpr rfl) timerKey .outgoing rfl).2.1 reservation (by simp [reservedState]) rfl
     simp [reservation] at this
@@ -334,13 +333,5 @@ theorem body_item_rejected (kind : OpenKind) :
     have := roles (outerItem kind) (by simp [sample, innerItem, outerItem]) { outerTask with role := .multiInstanceBody }
       (by simp [subProcess, innerTask, outerTask, processRoot, subScope]) (by simp [outerTask, outerItem])
     simp at this
-
-/-- A queued compensation in the Sub-Process's scope occurrence that releases the root as its group context breaks
-`SlotsSettled`. -/
-theorem foreign_group_rejected (kind : OpenKind) :
-    ¬ SlotsSettled { sample kind with
-      batchSignals := [.compensate subScope none subTrigger none (some (.group processRoot))] } := fun settled => by
-  have := settled.grouped subScope none subTrigger none processRoot (by simp)
-  simp [processRoot, subScope] at this
 
 end Kernel.Laws.State

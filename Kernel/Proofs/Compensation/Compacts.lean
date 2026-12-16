@@ -82,10 +82,9 @@ theorem completionsIn_rename {records : List Compensable}
   simp only [completionsIn, List.flatMap_map, List.map_flatMap]
   exact flatMap_perm_of fun record inside => completionsOf_rename (apart record inside)
 
-/-- A commit's renaming keeps whether a compensation resumes a group. -/
-theorem resumesGroup_rename (resume : Option Resume) :
-    resumesGroup (resume.map (renameResume r)) = resumesGroup resume := by
-  rcases resume with _ | (_ | _ | _) <;> simp [resumesGroup]
+/-- A commit's renaming keeps whether a run ends as a group's nested run. -/
+theorem endsGroup_rename (onEnd : RunEnd) : endsGroup (renameRunEnd r onEnd) = endsGroup onEnd := by
+  cases onEnd <;> simp [endsGroup]
 
 end Renamed
 
@@ -175,8 +174,8 @@ theorem orderJournal_formed {precedes precedes' : Compensable → Compensable �
     have bKey : b ∈ run.running.keys := Std.ExtTreeMap.mem_keys.mpr bIn
     obtain ⟨c, aChild⟩ := held.children run runIn a aKey
     obtain ⟨c', bChild⟩ := held.children run runIn b bKey
-    exact renameScope_siblings counted' ((formed.settled.runsPlaced run runIn).2 a aKey).1
-      ((formed.settled.runsPlaced run runIn).2 b bKey).1 aChild bChild (formed.covered.runsStanding run runIn) renamed
+    exact renameScope_siblings counted' (formed.settled.runsPlaced run runIn a aKey).1
+      (formed.settled.runsPlaced run runIn b bKey).1 aChild bChild (formed.covered.runsStanding run runIn) renamed
   have tabled : RecordsTabled state state.slots.compensation := formed.covered.records
   -- The renaming keeps every held position apart: each is tabled.
   have inj : ∀ {a b : Issue}, PositionTabled state a → PositionTabled state b →
@@ -279,15 +278,14 @@ theorem orderJournal_formed {precedes precedes' : Compensable → Compensable �
   have slotsNamed : ∀ (issue : Issue) (slot : ActivationSlot), (ordered log state).issued[issue]? = some (.activation slot) →
       NameTabled (ordered log state) slot.processInstance := fun issue slot inside =>
     NameTabled.grow (s := state) (t := ordered log state) (fun _ _ found => found) (formed.issued.slots issue slot inside)
-  refine ⟨?claims, ?retained, ?unfinished, apartAfter, ?settled, ?readied, ?keyed, ?triggers, ?ungrouped,
-    ?recordsKeyed, ?children⟩
+  refine ⟨?claims, ?retained, ?unfinished, apartAfter, ?settled, ?readied, ?keyed, ?triggers, ?recordsKeyed, ?children⟩
   case children =>
     -- A renamed context is a child of its run's renamed scope occurrence: the renaming maps a key's segments one by one.
     intro run' member context running
     obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
     obtain ⟨old, oldKey, rfl⟩ := renamedRun_running_keys running
     obtain ⟨c, child⟩ := held.children run runIn old oldKey
-    obtain ⟨H, history, oldHeld⟩ := ((formed.settled.runsPlaced run runIn).2 old oldKey).1
+    obtain ⟨H, history, oldHeld⟩ := (formed.settled.runsPlaced run runIn old oldKey).1
     have scopeHeld := history.standing_key (formed.covered.runsStanding run runIn)
     refine ⟨renameSegment (commitRenaming schedule start log (ordered log state)) c, ?_⟩
     dsimp only [renamedRun]
@@ -419,13 +417,13 @@ theorem orderJournal_formed {precedes precedes' : Compensable → Compensable �
     case apart =>
       unfold heldTriggers
       rw [queued, List.append_nil]
-      have kept : ((after.slots.compensation.runs.filter (!resumesGroup ·.resume)).map (·.trigger)).Perm
-          ((state.slots.compensation.runs.filter (!resumesGroup ·.resume)).map
+      have kept : ((after.slots.compensation.runs.filter (!endsGroup ·.onEnd)).map (·.trigger)).Perm
+          ((state.slots.compensation.runs.filter (!endsGroup ·.onEnd)).map
             fun run => renameName (commitRenaming schedule start log (ordered log state)) run.trigger) :=
         ((runsPerm.filter _).map _).trans (.of_eq (by
-          simp [List.filter_map, Function.comp_def, resumesGroup_rename, List.map_map]))
+          simp [List.filter_map, Function.comp_def, endsGroup_rename, List.map_map]))
       refine kept.nodup_iff.mpr ?_
-      have renamed : (((state.slots.compensation.runs.filter (!resumesGroup ·.resume)).map (·.trigger)).map
+      have renamed : (((state.slots.compensation.runs.filter (!endsGroup ·.onEnd)).map (·.trigger)).map
           (renameName (commitRenaming schedule start log (ordered log state)))).Nodup :=
         List.pairwise_map.mpr (ungrouped.imp_of_mem fun {x y} xIn yIn differ same => differ (by
           obtain ⟨a, aIn, rfl⟩ := List.mem_map.mp xIn
@@ -451,7 +449,6 @@ theorem orderJournal_formed {precedes precedes' : Compensable → Compensable �
           formed.activations rfl slotsNamed
           (formed.covered.runTriggers run runIn)
           (formed.occurrencesCounted old oldIn) same)
-  case ungrouped => intro _ _ _ _ _ member; rw [quiet] at member; cases member
 
 end Formed
 

@@ -223,7 +223,7 @@ theorem committed_of_empty (empty : u.issued.isEmpty = true) (keyed : Activation
       ⟨position (tabled.2.2.2 k c found).1, child (tabled.2.2.2 k c found).2⟩⟩
   refine ⟨fun run member => ⟨?_, ?_, fun k r found =>
       ⟨position (records.pending run member k r found).1, record (records.pending run member k r found).2⟩,
-    fun held inside found => ⟨scope ((settled.runsPlaced run member).2 held
+    fun held inside found => ⟨scope (settled.runsPlaced run member held
       (Std.ExtTreeMap.mem_keys.mpr (Std.ExtTreeMap.mem_iff_contains.mpr
         (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (by rw [found]; rfl))))).1,
       record (records.running run member held inside found)⟩,
@@ -936,6 +936,7 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
     exact List.mem_map_of_mem (covered.runsStanding run runIn)
   have resumes : ResumesIssued t := fun run' member waiting held => by
     obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
+    rw [renamedRun_resume] at held
     cases resumed : run.resume with
     | none => simp [resumed] at held
     | some resume =>

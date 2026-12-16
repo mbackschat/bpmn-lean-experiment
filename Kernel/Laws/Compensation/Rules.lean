@@ -469,12 +469,11 @@ def RecordFrom (program : Program) (state : State) (record : Compensable) (scope
 
 /-- Where a compensation stored in place of `state`'s comes from (the storage provenance): every record it retains and
 every record a run of it holds pending, at the scope occurrence holding it (`RecordFrom`), and every run's resume: a
-resume of a run of `state`, a group's, or one `resumed` admits. -/
+resume of a run of `state`, or one `resumed` admits. -/
 def StoredFrom (program : Program) (state : State) (resumed : Resume → Prop) (compensation : Compensations) : Prop :=
   (∀ record ∈ compensation.retained.values, RecordFrom program state record record.scope) ∧
     ∀ run ∈ compensation.runs, (∀ record ∈ run.pending.values, RecordFrom program state record run.scope) ∧
-      ∀ resume, run.resume = some resume → (∃ held ∈ state.slots.compensation.runs, held.resume = some resume) ∨
-        (∃ context, resume = .group context) ∨ resumed resume
+      ∀ resume, run.resume = some resume → (∃ held ∈ state.slots.compensation.runs, held.resume = some resume) ∨ resumed resume
 
 /-! ## What the hooks need -/
 

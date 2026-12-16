@@ -242,7 +242,7 @@ def compensationRows : List Field := [
   content ``Kernel.RunRecord.pending,
   content ``Kernel.RunRecord.running,
   content ``Kernel.RunRecord.leave,
-  content ``Kernel.RunRecord.resume,
+  content ``Kernel.RunRecord.onEnd,
   content ``Kernel.RunRecord.joins,
   content ``Kernel.RunRecord.readied,
   -- `CompensableChild`

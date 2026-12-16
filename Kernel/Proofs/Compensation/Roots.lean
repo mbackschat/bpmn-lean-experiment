@@ -645,7 +645,7 @@ def leavingRun : CompensationRun := { pendingRun with leave := some freshThrow }
 /-- A second run leaving `freshThrow`, in another scope occurrence. -/
 def otherRun : CompensationRun := { leavingRun with scope := unissuedScope }
 
-theorem leaving_reaches (run : CompensationRun) (unresumed : run.resume = none) (leaves : run.leave = some freshThrow) :
+theorem leaving_reaches (run : CompensationRun) (unresumed : run.onEnd = .resume none) (leaves : run.leave = some freshThrow) :
     Reaches run 0 freshRoot := by
   rw [Reaches, Laws.State.anchor_unresumed unresumed, leaves]
   exact Laws.State.readyUnit_fresh _ rfl 0

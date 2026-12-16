@@ -43,7 +43,7 @@ theorem settled_setRun {state : State} {next : MultiInstanceRun} (settled : Laws
     Laws.State.SlotsSettled (Feature.MultiInstance.setRun state next) := by
   rw [Laws.MultiInstance.setRun_eq]
   refine ⟨settled.parked, fun other present => ?_, settled.resumed, settled.queued, fun other present => ?_,
-    fun other present => ?_, settled.runsPlaced, settled.grouped, settled.raised, fun other present => ?_⟩ <;>
+    fun other present => ?_, settled.runsPlaced, settled.raised, fun other present => ?_⟩ <;>
     rcases mem_setRun present with ⟨old, _⟩ | rfl
   · exact settled.bodies other old
   · exact body

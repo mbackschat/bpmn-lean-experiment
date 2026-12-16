@@ -99,28 +99,26 @@ def NoFinishedRunLeft (hooks : Hooks) (reads writes : Ctx → ElementId → List
 /-! ## The trigger -/
 
 /-- What `Step` calls `Hooks.compensate` with on a state that keeps the lane relation (`CompensationsFresh`): no run of
-`state` has the key `(scope, trigger)` the new run takes, which `Compensation.advance` finds its run by, and the
-compensation resumes no group's nested run, which only `Compensation.beginHandler` makes. -/
-def FreshCall (state : State) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (resume : Option Resume) : Prop :=
-  (∀ run ∈ state.slots.compensation.runs, run.scope = scope → run.trigger ≠ trigger) ∧ resumesGroup resume = false
+`state` has the key `(scope, trigger)` the new run takes, which `Compensation.advance` finds its run by. -/
+def FreshCall (state : State) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) : Prop :=
+  ∀ run ∈ state.slots.compensation.runs, run.scope = scope → run.trigger ≠ trigger
 
 /-- Every compensation `Step` performs is a `FreshCall`. `Step` runs `Hooks.compensate` only for the signal it takes
 off the head of a closure state (`Laws.Step.HookContract.compensate`, whose `Laws.State.Popped` premise names that
 state), and from a before-state that keeps `WellFormed` and the lane relation every closure state does; there the
-queued compensation's trigger is held apart from every run's and every other queued trigger (`TriggersApart`), and it
-resumes no group (`QueuedUngrouped`). -/
+queued compensation's trigger is held apart from every run's and every other queued trigger (`TriggersApart`). -/
 def CompensationsFresh : Prop :=
   ∀ (precedes : Compensable → Compensable → Prop) (program : Program) (queue : State) (scope : ScopeOccurrenceId)
     (activity : Option ElementId) (trigger : OccurrenceName) (leave : Option OccurrenceId) (resume : Option Resume)
     (unit : UnitKey), WellFormed program queue → Formed precedes queue →
     queue.queuedSignals[unit]? = some (.compensate scope activity trigger leave resume) →
-    FreshCall { queue with queuedSignals := queue.queuedSignals.erase unit } scope trigger resume
+    FreshCall { queue with queuedSignals := queue.queuedSignals.erase unit } scope trigger
 
 /-- **Multiplicity of the compensation runs at their creation** (K5a): the run a `FreshCall` starts, under its
 `(scope, trigger)`, takes a key no run has, so the runs grow by exactly that one (`Laws.State.startRun_size`); a run
 put under an existing key would replace it and leave the count unchanged. -/
 theorem FreshCall.startRun_size {state : State} {scope : ScopeOccurrenceId} {trigger : OccurrenceName}
-    {resume : Option Resume} (fresh : FreshCall state scope trigger resume)
+    (fresh : FreshCall state scope trigger)
     {run : CompensationRun} (inScope : run.scope = scope) (triggered : run.trigger = trigger) :
     (state.startRun run).slots.compensation.runMap.size = state.slots.compensation.runMap.size + 1 := by
   refine Laws.State.startRun_size state run ?_
@@ -132,7 +130,7 @@ theorem FreshCall.startRun_size {state : State} {scope : ScopeOccurrenceId} {tri
       rw [Laws.State.runs_eq, Laws.State.mem_runList]
       simpa only [Laws.State.key_toRun, Laws.State.toRecord_toRun] using found
     exact absurd (by rw [Laws.State.trigger_toRun, Laws.State.key_trigger, triggered])
-      (fresh.1 _ member (by rw [Laws.State.scope_toRun, Laws.State.key_scope, inScope]))
+      (fresh _ member (by rw [Laws.State.scope_toRun, Laws.State.key_scope, inScope]))
 
 /-- A trigger takes into one new run exactly the retained records it selects, the named Activity's only when it names
 one, and leaves every other record retained (`Laws.Compensation.TakesOut`); the run, as taken, then advances once
@@ -152,7 +150,7 @@ stays retained exactly when it was kept (§13.5.5, the #103 account). -/
 def TakesOutOnce (hooks : Hooks) (reads writes : Ctx → ElementId → List String) : Prop :=
   ∀ (ctx : Ctx) (scope : ScopeOccurrenceId) (activity : Option ElementId) (trigger : OccurrenceName)
     (leave : Option OccurrenceId) (resume : Option Resume) (state after : State), WellFormed ctx.program state →
-    Formed (Depends ctx.program (reads ctx) (writes ctx)) state → FreshCall state scope trigger resume →
+    Formed (Depends ctx.program (reads ctx) (writes ctx)) state → FreshCall state scope trigger →
     hooks.compensate ctx scope activity trigger leave resume state = .ok after →
     ∃ covered taken kept, taken.trigger = trigger ∧ taken.scope = scope ∧ taken.running = ∅ ∧
       taken.leave = leave ∧ taken.resume = resume ∧
@@ -183,7 +181,7 @@ the context's gives, and a key below one that does not stand may be stale (KD1).
 def HandlersInOrder (hooks : Hooks) (reads writes : Ctx → ElementId → List String) : Prop :=
   ∀ (ctx : Ctx) (state after : State) (run next : CompensationRun), WellFormed ctx.program state →
     Formed (Depends ctx.program (reads ctx) (writes ctx)) state →
-    ((∃ scope activity trigger leave resume, FreshCall state scope trigger resume ∧
+    ((∃ scope activity trigger leave resume, FreshCall state scope trigger ∧
         hooks.compensate ctx scope activity trigger leave resume state = .ok after) ∨
       (∃ occurrence, Laws.Step.ScopeStands state occurrence.scope ∧
         hooks.handlerCompleted ctx occurrence state = .ok after) ∨

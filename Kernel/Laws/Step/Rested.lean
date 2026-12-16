@@ -361,7 +361,8 @@ theorem compact_resumes_at (ran : compactSpec schedule start log u = .ok t) (cou
   · rw [List.map_filterMap]
     congr 1
     funext run
-    cases resumed : run.resume <;> simp [resumed, suspended_renamed]
+    simp only [Function.comp_apply, renamedRun_resume]
+    cases resumed : run.resume <;> simp [suspended_renamed]
   · rw [suspendedReach_rescoped]
     exact List.map_congr_left fun e member => by rw [suspendedReach_scope member]
   · rw [suspendedReach_scope member]

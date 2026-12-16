@@ -396,9 +396,16 @@ theorem renameCompensable_eq (r : Issue → Issue) (record : Compensable) :
     renameResume r (.occur element scope leave) = .occur element (renameScope r scope) leave := by
   simp only [renameResume]
 
-@[simp] theorem renameResume_group (r : Issue → Issue) (context : ScopeOccurrenceId) :
-    renameResume r (.group context) = .group (renameScope r context) := by
-  simp only [renameResume]
+@[simp] theorem renameRunEnd_resume (r : Issue → Issue) (waiting : Option Resume) :
+    renameRunEnd r (.resume waiting) = .resume (waiting.map (renameResume r)) := by
+  simp only [renameRunEnd]
+
+@[simp] theorem renameRunEnd_group (r : Issue → Issue) : renameRunEnd r .group = .group := by simp only [renameRunEnd]
+
+/-- A renamed run's end holds the resume its old one holds, renamed. -/
+@[simp] theorem resume?_renameRunEnd (r : Issue → Issue) (onEnd : RunEnd) :
+    (renameRunEnd r onEnd).resume? = onEnd.resume?.map (renameResume r) := by
+  cases onEnd <;> simp only [renameRunEnd_resume, renameRunEnd_group, RunEnd.resume?, Option.map_none]
 
 @[simp] theorem renameIteration_active (r : Issue → Issue) (scope : ScopeOccurrenceId) :
     renameIteration r (.active scope) = .active (renameScope r scope) := by
@@ -526,8 +533,12 @@ abbrev renamedRun (r : Issue → Issue) (run : CompensationRun) : CompensationRu
   { run with scope := renameScope r run.scope, trigger := renameName r run.trigger, pending := renameRecords r (renameCompensable r) run.pending
              running := run.running.foldl (fun renamed context record =>
                renamed.insert (renameScope r context) (renameCompensable r record)) ∅
-             leave := run.leave.map (renameId r), resume := run.resume.map (renameResume r)
+             leave := run.leave.map (renameId r), onEnd := renameRunEnd r run.onEnd
              joins := renameRecords r id run.joins, readied := renameRecords r id run.readied }
+
+/-- A renamed run holds its old resume renamed. -/
+theorem renamedRun_resume (r : Issue → Issue) (run : CompensationRun) :
+    (renamedRun r run).resume = run.resume.map (renameResume r) := resume?_renameRunEnd r run.onEnd
 
 /-- A renamed run's handler context is an old one renamed, holding the old record renamed. -/
 theorem renamedRun_running {r : Issue → Issue} {run : CompensationRun} {context : ScopeOccurrenceId} {record : Compensable}
@@ -558,9 +569,11 @@ theorem renamedRun_id {r : Issue → Issue} (same : ∀ issue, r issue = issue) 
   have ids : renameId r = id := funext (renameId_id same)
   have names : renameName r = id := funext fun name => by rw [renameName_eq, rename_id same, same]; rfl
   have resumes : renameResume r = id := funext fun resume => by
-    cases resume <;> simp only [renameResume_complete, renameResume_occur, renameResume_group, renameId_id same,
+    cases resume <;> simp only [renameResume_complete, renameResume_occur, renameId_id same,
       renameScope_id same, id_eq]
-  simp only [renamedRun, renameScope_id same, names, ids, resumes, renameCompensable_id same, id_eq, Option.map_id_fun,
+  have ends : renameRunEnd r = id := funext fun onEnd => by
+    cases onEnd <;> simp only [renameRunEnd_resume, renameRunEnd_group, resumes, Option.map_id_fun, id_eq]
+  simp only [renamedRun, renameScope_id same, names, ids, ends, renameCompensable_id same, id_eq, Option.map_id_fun,
     renameRecords_id same, Keyed.rebuild_self]
 
 /-- A compensation run's key and record moved by `r`, as the commit moves the run (`renamedRun`). -/
@@ -569,7 +582,7 @@ abbrev runMove (r : Issue → Issue) (key : RunKey) (record : RunRecord) : RunKe
     { record with pending := renameRecords r (renameCompensable r) record.pending
                   running := record.running.foldl (fun renamed context record =>
                     renamed.insert (renameScope r context) (renameCompensable r record)) ∅
-                  leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r)
+                  leave := record.leave.map (renameId r), onEnd := renameRunEnd r record.onEnd
                   joins := renameRecords r id record.joins, readied := renameRecords r id record.readied })
 
 theorem runMove_toRun (r : Issue → Issue) (key : RunKey) (record : RunRecord) :
@@ -710,7 +723,7 @@ theorem renameSlots_runs_perm {r : Issue → Issue} {slots : FeatureSlots} (cove
                                                     running := record.running.foldl (fun renamed context record =>
                                                       renamed.insert (renameScope r context) (renameCompensable r record)) ∅
                                                     leave := record.leave.map (renameId r)
-                                                    resume := record.resume.map (renameResume r)
+                                                    onEnd := renameRunEnd r record.onEnd
                                                     joins := renameRecords r id record.joins
                                                     readied := renameRecords r id record.readied })
       (fun a b a' b' aFound bFound same => ?_) found
@@ -857,7 +870,7 @@ theorem renameParkedIndex_covers {r : Issue → Issue} {m : ParkedMap} {index : 
 /-- A renamed resume holds the occurrence its old one holds suspended, in its scope occurrence renamed. -/
 theorem suspended_renamed (r : Issue → Issue) (resume : Resume) :
     (renameResume r resume).suspended? = resume.suspended?.map fun waiting => { waiting with scope := renameScope r waiting.scope } := by
-  cases resume <;> simp [renameResume, Laws.State.suspended?_complete, Laws.State.suspended?_occur, Laws.State.suspended?_group, renameId_eq]
+  cases resume <;> simp [renameResume, Laws.State.suspended?_complete, Laws.State.suspended?_occur, renameId_eq]
 
 /-! ## The commit's renaming at its touched entries -/
 

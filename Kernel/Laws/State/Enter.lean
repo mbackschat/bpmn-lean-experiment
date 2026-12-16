@@ -617,8 +617,6 @@ theorem SlotsSettled.bare {s t : State} (settled : SlotsSettled s) (slots : t.sl
   coherent run member := settled.coherent run (slots ▸ member)
   runsPlaced run member := (settled.runsPlaced run (slots ▸ member)).transport
     (.of_same (congrArg (List.map ScopeOccurrence.id) scopes) ordinals table) fun _ inside => .inl (scopes ▸ inside)
-  grouped scope activity trigger leave context member :=
-    settled.grouped scope activity trigger leave context (compensations scope activity trigger leave _ member)
   raised raised origin host member named :=
     (settled.raised raised origin host (raises raised origin member) named).bare issued occurrences queued
   apart body member := (settled.apart body (slots ▸ member)).shrink (fun _ member => slots ▸ member)

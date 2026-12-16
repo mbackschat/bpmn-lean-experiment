@@ -75,16 +75,36 @@ export const leaveRaised: Leave = { tag: LeaveTag.Raised };
 export function leaveFlows(selected: readonly FlowId[]): Leave { return { tag: LeaveTag.Flows, selected }; }
 
 /**
- * What a compensation run does once its handlers have completed: complete an existing occurrence, begin and complete
- * a fresh one (a caught Cancel's boundary, which `Step` numbers when the run ends), or, for a group's nested run, leave
- * the group's `context` and advance the run holding it as a completed handler does.
+ * What a triggered compensation run does for its thrower once its handlers have completed: complete an existing
+ * occurrence, or begin and complete a fresh one (a caught Cancel's boundary, which `Step` numbers when the run ends).
  */
-export enum ResumeTag { Complete = "complete", Occur = "occur", Group = "group" }
+export enum ResumeTag { Complete = "complete", Occur = "occur" }
 
 export type Resume =
   | { readonly tag: ResumeTag.Complete; readonly occurrence: OccurrenceId; readonly leave: Leave }
-  | { readonly tag: ResumeTag.Occur; readonly element: ElementId; readonly scope: ScopeOccurrenceId; readonly leave: Leave }
-  | { readonly tag: ResumeTag.Group; readonly context: ScopeOccurrenceId };
+  | { readonly tag: ResumeTag.Occur; readonly element: ElementId; readonly scope: ScopeOccurrenceId; readonly leave: Leave };
+
+/**
+ * What a compensation run does once its handlers have completed: resume its thrower, if it waited (`SignalTag.Compensate`
+ * carries no other end), or, for a group's nested run, which `beginHandler` alone starts, leave the group's context, the
+ * run's own scope occurrence, and advance the run holding it as a completed handler does.
+ */
+export enum RunEndTag { Resume = "resume", Group = "group" }
+
+export type RunEnd =
+  | { readonly tag: RunEndTag.Resume; readonly waiting: Resume | null }
+  | { readonly tag: RunEndTag.Group };
+
+/** Lean's `CompensationRun.resume`: the resume a run holds for its thrower, `null` for a group's. */
+export function runResume(run: CompensationRun): Resume | null {
+  switch (run.onEnd.tag) {
+    case RunEndTag.Resume:
+      return run.onEnd.waiting;
+    case RunEndTag.Group:
+      return null;
+  }
+  return assertNever(run.onEnd);
+}
 
 /**
  * One instance of a Multi-Instance Activity: waiting to start, running in its instance scope occurrence, or completed
@@ -223,7 +243,7 @@ export interface Compensable {
 /**
  * One compensation trigger in progress for the records retained in `scope`: handlers still `pending`, and those
  * `running` in their own context scope occurrence, each keyed by it. Once all completed, the occurrence `leave` is
- * cancelled and `resume`'s occurrence completes. Every keyed family is content with no order of entry, so two units
+ * cancelled and `onEnd` says what follows. Every keyed family is content with no order of entry, so two units
  * that advance one run leave one record in either order.
  */
 export interface CompensationRun {
@@ -232,7 +252,7 @@ export interface CompensationRun {
   readonly pending: Records<Compensable>;
   readonly running: OrderedMap<ScopeOccurrenceId, Compensable>;
   readonly leave: OccurrenceId | null;
-  readonly resume: Resume | null;
+  readonly onEnd: RunEnd;
   /**
    * The completion positions of the run's records whose handler waits for two or more of the run's other handlers, whose
    * start is readiness work under `orderInvariant` (DC30), each with its readiness ordinal, its place among them in the
@@ -252,15 +272,14 @@ export interface CompensationRun {
  * for a group's nested run, whose context scope occurrence its trigger's run holds once.
  */
 export function runAnchor(run: CompensationRun): OccurrenceId | null {
-  const resume = run.resume;
+  if (run.onEnd.tag === RunEndTag.Group) return null;
+  const resume = run.onEnd.waiting;
   if (resume === null) return run.leave;
   switch (resume.tag) {
     case ResumeTag.Complete:
       return resume.occurrence;
     case ResumeTag.Occur:
       return run.leave;
-    case ResumeTag.Group:
-      return null;
   }
   return assertNever(resume);
 }
@@ -771,10 +790,10 @@ export interface Suspended { readonly element: ElementId; readonly scope: ScopeO
 
 /**
  * Lean's `Resume.suspended?`: the occurrence a compensation run's resume holds suspended, a waiting Compensation throw's
- * or a caught Cancel's boundary, which continues once the run's handlers have completed; `null` for a group's nested run,
- * which resumes the run holding it, whose own resume counts.
+ * or a caught Cancel's boundary, which continues once the run's handlers have completed. A group's nested run holds no
+ * resume: it goes on in the run holding it, whose own resume counts.
  */
-export function resumeSuspended(resume: Resume): Suspended | null {
+export function resumeSuspended(resume: Resume): Suspended {
   switch (resume.tag) {
     case ResumeTag.Complete: {
       const { element, scope } = occurrenceIdParts(resume.occurrence);
@@ -782,8 +801,6 @@ export function resumeSuspended(resume: Resume): Suspended | null {
     }
     case ResumeTag.Occur:
       return { element: resume.element, scope: resume.scope, leave: resume.leave };
-    case ResumeTag.Group:
-      return null;
   }
   return assertNever(resume);
 }
@@ -806,8 +823,8 @@ export function suspendedReach(waiting: Suspended): ReachEntry[] {
 
 /** Lean's `RunRecord.reach`: a compensation run is the positions of the occurrence its resume holds suspended. */
 export function runReach(run: CompensationRun | undefined): ReachEntry[] {
-  const suspended = run === undefined || run.resume === null ? null : resumeSuspended(run.resume);
-  return suspended === null ? [] : suspendedReach(suspended);
+  const resume = run === undefined ? null : runResume(run);
+  return resume === null ? [] : suspendedReach(resumeSuspended(resume));
 }
 
 /** Lean's `Parked.reach`: a parked arrival is a position of its flow, parked, in its scope occurrence. */

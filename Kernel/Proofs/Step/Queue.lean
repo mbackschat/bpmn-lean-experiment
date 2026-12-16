@@ -32,7 +32,7 @@ def Queueable (program : Program) (s : State) : Signal → Prop
     (Laws.State.OccurrenceIssued s id ∧ ∀ o ∈ s.occurrences, o.id = id → ¬ Laws.State.StagedInstance o) ∧
     ∀ item ∈ itemList s.openItems, ((program.element? item.element).bind (·.start?)).isSome = true → item.id.occurrence ≠ id
   | .endInstance status failure => failure.isSome = true ↔ status = .failed
-  | .compensate scope _ trigger leave resume => (∀ next, resume = some next → Laws.State.Resumable s scope next) ∧
+  | .compensate _ _ trigger leave resume => (∀ next, resume = some next → Laws.State.Resumable s next) ∧
       Laws.State.Counted s (Laws.State.triggerKey trigger) ∧ Laws.State.LeaveIssued s leave
   | .raise raised origin => Laws.State.Raisable program s origin ∧
       (∀ host, origin.host = some host → Laws.State.Settled s host) ∧ Laws.State.CancelCounted s raised origin
@@ -45,12 +45,12 @@ def Queueable (program : Program) (s : State) : Signal → Prop
   | .release _ => True
 
 /-- A compensation that may end as it asks resumes where an issued scope occurrence holds it. -/
-theorem resumeIssued_of {s : State} {scope : ScopeOccurrenceId} {resume : Option Resume}
-    (ready : ∀ next, resume = some next → Laws.State.Resumable s scope next) : Laws.State.ResumeIssued s resume :=
+theorem resumeIssued_of {s : State} {resume : Option Resume}
+    (ready : ∀ next, resume = some next → Laws.State.Resumable s next) : Laws.State.ResumeIssued s resume :=
   fun waiting held => by
     cases resumed : resume with
     | none => simp [resumed] at held
-    | some next => rw [resumed] at held; exact (ready next resumed).2.2 waiting held
+    | some next => rw [resumed] at held; exact (ready next resumed).2 waiting held
 
 /-- An open item may be fired by what it waits for: its fresh key stays tabled (`ItemIssued`), and keys are distinct,
 so the only open item under its key is itself. -/

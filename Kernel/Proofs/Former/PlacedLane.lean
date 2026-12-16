@@ -490,7 +490,7 @@ def placedCompensating (compensation : Compensations) : State :=
 /-- A compensation run of the witnesses. -/
 def placedRun (thrown : OccurrenceName) (scope : ScopeOccurrenceId) (pending : Records Compensable)
     (resume : Option Resume) : CompensationRun :=
-  { trigger := thrown, scope := scope, pending := pending, leave := none, resume := resume }
+  { trigger := thrown, scope := scope, pending := pending, leave := none, onEnd := .resume resume }
 
 /-- A compensation run resuming a completion by a named flow breaks `PlacedLane.resumes`. -/
 theorem named_resume_rejected (flow : FlowId) (thrown : OccurrenceName) :
