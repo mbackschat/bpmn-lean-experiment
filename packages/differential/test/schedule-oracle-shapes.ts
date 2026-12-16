@@ -1,19 +1,22 @@
 /**
  * The schedule oracle's shape generator: seeded, deterministic models over the vocabulary of the `flow.concurrentWrite`
- * and `flow.concurrentInterference` refusal tables, at most `maxNodes` top-level flow nodes each. A shape is a start, then
- * one lane or a Parallel fork into two or three, each a chain of one or two atoms, then the lanes' own Ends, each a
- * Terminate End at times, or a Parallel join with an optional atom after it, and at times an Event Sub-Process of the
+ * and `flow.concurrentInterference` refusal tables, at most `maxNodes` top-level flow nodes each. A shape is a start,
+ * then one lane or a Parallel fork into two or three, each a chain of one or two atoms, then the lanes' own Ends, each
+ * a Terminate End at times, or a Parallel join with an optional atom after it, and at times an Event Sub-Process of the
  * process, its start Conditional or Signal, interrupting or not, whose body writes. The atoms are writers, Conditional
- * catches, User Tasks, User Tasks whose Data Input Association reads a name (held while it is unset), User Tasks with a
- * Conditional boundary (interrupting or not, optionally held too) whose path writes, Signal throws and catches, a
- * Sub-Process throwing an Escalation its non-interrupting boundary catches before writing, a Multi-Instance Sub-Process
- * (parallel or sequential) around a writer, an Exclusive choice and an Inclusive split with its join over conditions on
- * the written names, a Sub-Process whose Exclusive choice may end in an Error its interrupting boundary catches before
- * writing, a Call Activity whose called process waits at a User Task or a Signal catch and whose output writes, and one
- * User Task or two beside each other with a compensation handler each, before a throw that compensates them: a writer, a
- * User Task or a Sub-Process that completes at once, so a throw begins handlers together and one's completion resumes it.
- * Conditions test presence or equality with `cmd`, a value no modeled writer writes, so an equality separates the
- * command's write from a writer's. Every name the shape reads or writes is declared at the process (`declaringAll`).
+ * catches, User Tasks, User Tasks whose Data Input Association reads a name (held while it is unset), User Tasks, held
+ * ones too, or Sub-Processes that complete at once, each with a Conditional boundary (interrupting or not) whose path
+ * writes, Signal throws and catches, a Sub-Process throwing an Escalation its non-interrupting boundary catches before
+ * writing, a Multi-Instance Sub-Process (parallel or sequential) around a writer, an Exclusive choice and an Inclusive
+ * split with its join over conditions on the written names, a Sub-Process whose Exclusive choice may end in an Error
+ * its interrupting boundary catches before writing, a Call Activity, looping at times and with an interrupting
+ * Conditional boundary at times, whose called process waits at a User Task or a Signal catch or completes at once and
+ * whose output writes, and one User Task, sent round again by a condition at times, or two beside each other with a
+ * compensation handler each, before a throw that compensates them: a writer, a User Task or a Sub-Process that
+ * completes at once, so a throw begins handlers together, or one once per record of its subject, and one's completion
+ * resumes it. Conditions test presence or equality with `cmd`, a value no modeled writer writes, so an equality
+ * separates the command's write from a writer's. Every name the shape reads or writes is declared at the process
+ * (`declaringAll`).
  */
 import {
   activity, base, boundary, callWork, catchEvent, compensationTrigger, definitionRef, end, errorTrigger, escalationTrigger, eventSubProcess, flow, gateway,
@@ -123,13 +126,15 @@ function generator(seed: number): () => Shape {
       }
       case 5: {
         const id = fresh("T"); const [trigger, condTag] = condition(name()); const m = name(); const interrupting = rand(2) === 0;
-        const held = rand(3) === 0 ? name() : null;
         const [written, inner] = writer(`${id}w`, m, `${id}w`);
-        const env: Json = { boundaries: [boundary(`${id}b`, trigger, { interrupting })], ...(held === null ? {} : { inputs: [mapping("input", variable(held), "dataAssociation")] }) };
+        const attached: Json = { boundaries: [boundary(`${id}b`, trigger, { interrupting })] };
+        const kind = rand(3); const on = name();
+        const [host, hostFlows] = kind === 0 ? writer(id, on, id, null, attached)
+          : [[activity(id, userWork(), { ...attached, ...(kind === 1 ? { inputs: [mapping("input", variable(on), "dataAssociation")] } : {}) })], []];
         return {
-          elements: [activity(id, userWork(), env), ...written, end(`${id}e`)],
-          flows: [flow(`${id}f1`, `${id}b`, `${id}w`), flow(`${id}f2`, `${id}w`, `${id}e`), ...inner],
-          entry: id, exit: id, nodes: 3, tag: `T${held === null ? "" : `[H(${held})]`}(${interrupting ? "int" : "nonint"} ${condTag}->W(${m}))`,
+          elements: [...host, ...written, end(`${id}e`)],
+          flows: [flow(`${id}f1`, `${id}b`, `${id}w`), flow(`${id}f2`, `${id}w`, `${id}e`), ...inner, ...hostFlows],
+          entry: id, exit: id, nodes: 3, tag: `T${kind === 2 ? "" : `[${kind === 0 ? "W" : "H"}(${on})]`}(${interrupting ? "int" : "nonint"} ${condTag}->W(${m}))`,
         };
       }
       case 6: { const id = fresh("X"); return single(throwing(id, signalThrow), id, "SigThrow"); }
@@ -175,15 +180,23 @@ function generator(seed: number): () => Shape {
         };
       }
       case 13: {
-        const id = fresh("A"); const m = name(); const waits = rand(2) === 0;
+        const id = fresh("A"); const m = name(); const waits = rand(3);
         const key = `${id}P`;
-        const call = activity(id, callWork({ calledElement: text(key), outputs: [mapping(m, literalValue({ kind: "string", value: id }))] }));
-        const body = waits ? activity(`${id}u`, userWork()) : catchEvent(`${id}u`, signal());
+        const looping = rand(3); const mode = looping === 0 ? "sequential" : "parallel";
+        const [trigger, condTag] = condition(name()); const interrupted = rand(3) === 0;
+        const call = activity(id, callWork({ calledElement: text(key), outputs: [mapping(m, literalValue({ kind: "string", value: id }))] }), {
+          ...(looping === 2 ? {} : { multiInstance: loop({ outputDataItem: null, mode }) }),
+          ...(interrupted ? { boundaries: [boundary(`${id}b`, trigger)] } : {}),
+        });
+        const body = waits === 2 ? [] : [waits === 0 ? activity(`${id}u`, userWork()) : catchEvent(`${id}u`, signal())];
         return {
-          elements: [call, start(`${id}s`), body, end(`${id}e`)],
-          flows: [flow(`${id}f1`, `${id}s`, `${id}u`), flow(`${id}f2`, `${id}u`, `${id}e`)],
-          entry: id, exit: id, nodes: 1, tag: `Call{${waits ? "U" : "SigCatch"}}->W(${m})`,
-          processes: [{ definition: definitionRef(key), children: [`${id}s`, `${id}u`, `${id}e`], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+          elements: [call, start(`${id}s`), ...body, end(`${id}e`), ...(interrupted ? [end(`${id}z`)] : [])],
+          flows: [...(waits === 2 ? [flow(`${id}f1`, `${id}s`, `${id}e`)]
+            : [flow(`${id}f1`, `${id}s`, `${id}u`), flow(`${id}f2`, `${id}u`, `${id}e`)]),
+            ...(interrupted ? [flow(`${id}f3`, `${id}b`, `${id}z`)] : [])],
+          entry: id, exit: id, nodes: interrupted ? 2 : 1,
+          tag: `Call${looping === 2 ? "" : looping === 0 ? "seq" : "par"}{${["U", "SigCatch", "-"][waits]!}}->W(${m})${interrupted ? `(int ${condTag})` : ""}`,
+          processes: [{ definition: definitionRef(key), children: [`${id}s`, ...(waits === 2 ? [] : [`${id}u`]), `${id}e`], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
         };
       }
       case 14: {
@@ -191,15 +204,19 @@ function generator(seed: number): () => Shape {
         const handlers = Array.from({ length: 1 + rand(2) }, (_, at) => compensationHandler(`${id}h${String(at)}`));
         const subjects = handlers.map((_, at) => `${id}u${String(at)}`);
         const beside = subjects.length > 1;
-        const entry = beside ? `${id}g` : subjects[0]!;
+        const [again, againTag] = !beside && rand(2) === 0 ? flowCondition(name()) : [null, ""];
+        const entry = beside ? `${id}g` : again === null ? subjects[0]! : `${id}m`;
+        const last = beside ? `${id}j` : again === null ? entry : `${id}c`;
         return {
           elements: [...subjects.map((subject, at) => activity(subject, userWork(), { compensationHandlers: [`${id}h${String(at)}`],
             boundaries: [boundary(`${subject}b`, compensationTrigger, { interrupting: false })] })),
-            ...(beside ? [gateway(entry, "parallel"), gateway(`${id}j`, "parallel")] : []), throwing(id, compensateAll),
+            ...(beside ? [gateway(entry, "parallel"), gateway(`${id}j`, "parallel")] : []),
+            ...(again === null ? [] : [gateway(entry, exclusive([], merged)), gateway(last, exclusive([`${id}a`], `${id}t`))]), throwing(id, compensateAll),
             ...handlers.flatMap((handler) => handler.elements)],
           flows: [...(beside ? subjects.flatMap((subject, at) => [flow(`${id}f${String(at)}`, entry, subject), flow(`${id}i${String(at)}`, subject, `${id}j`)]) : []),
-            flow(`${id}t`, beside ? `${id}j` : entry, id), ...handlers.flatMap((handler) => handler.flows)],
-          entry, exit: id, nodes: 1 + subjects.length + (beside ? 2 : 0), tag: `Comp{${handlers.map((handler) => handler.tag).join()}}`,
+            ...(again === null ? [] : [flow(`${id}r`, entry, subjects[0]!), flow(`${id}l`, subjects[0]!, last), flow(`${id}a`, last, entry, again)]),
+            flow(`${id}t`, last, id), ...handlers.flatMap((handler) => handler.flows)],
+          entry, exit: id, nodes: 1 + subjects.length + (beside || again !== null ? 2 : 0), tag: `Comp${again === null ? "" : `[again ${againTag}]`}{${handlers.map((handler) => handler.tag).join()}}`,
         };
       }
       default: {

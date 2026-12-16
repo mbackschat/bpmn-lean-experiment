@@ -424,6 +424,15 @@ export function after(reading: Reading, program: Program, walk: Walk, element: E
   return [...onwardVisits(reading, program, walk, element), ...beyond(reading, program, element, true)];
 }
 
+/**
+ * What `element`'s completion queues by signal, beside the tokens of its own way on (`onwardVisits`): what it makes beside
+ * it (`beyond`: a raise's catchers, the handlers it begins, a handler's fellows and its trigger's continuation) and a
+ * loop's next instance or its body's finish (`feature/multi-instance.ts` `countInstance`), read as the loop running again,
+ * since the body stands until then.
+ */
+export const queuedBeside = (reading: Reading, program: Program, element: Element): Visit[] =>
+  [...beyond(reading, program, element, true), ...(elementEnvelope(element)?.multiInstance == null ? [] : [toEnter(element)])];
+
 /** The level a Call's entry opens: the children of the called processes its selector binds at its caller's deployment. */
 export function calledLevel(program: Program, element: Element): Element[] {
   const activity = elementActivity(element);

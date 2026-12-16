@@ -621,6 +621,41 @@ def NonInterrupting : Visit → Prop
 /-- What a writer's run writes. -/
 def Written (program : Program) (writer : Element) : NameSet := (runFootprint program writer).writes
 
+/-- What `element`'s completion queues by signal, beside the tokens of its own way on: what it makes beside it
+(`Beyond`) and a loop's next instance or its body's finish, read as the loop running again
+(`Kernel.Admission.Flow.queuedBeside`). -/
+def QueuedBeside (program : Program) (element : Element) (visit : Visit) : Prop :=
+  Beyond program element visit ∨ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ visit = .enters element)
+
+/-- `subject` leaves at most one compensation record: no two of its occurrences are open at once (`RunsTwice`), neither
+it nor a Scope around it loops or is reached again, and its process is the root process
+(`Kernel.Admission.Flow.Concurrency.recordsOnce`). -/
+def RecordsOnce (program : Program) (subject : Element) : Prop :=
+  ¬ RunsTwice program subject ∧ (∃ top, Top program subject top ∧ program.inCalledProcess top.header.id = false) ∧
+    ∀ scope, scope = subject ∨ Ancestor program subject scope → (scope.envelope?).bind (·.multiInstance) = none ∧
+      ¬ Goes program scope.header.id scope.header.id ∧
+      ∀ envelope boundary, scope.envelope? = some envelope → boundary ∈ envelope.boundaries →
+        ¬ Goes program boundary.id scope.header.id
+
+/-- A compensation handler whose one subject leaves at most one record, so its trigger begins it at most once. -/
+def HandlesOnce (program : Program) (element : Element) : Prop :=
+  Handler element ∧ ∃ subject, SubjectOf program element subject.header.id ∧
+    program.element? subject.header.id = some subject ∧ RecordsOnce program subject ∧
+    ∀ other, SubjectOf program element other → other = subject.header.id
+
+/-- What runs after `element` completes: what the completion queues by signal (`QueuedBeside`) and the tokens of its own
+way on, or with `signals` the former alone; a loop's tokens leave it only once its finish, a signal, has run, so they
+follow either way. A handler that runs at most once (`HandlesOnce`) is neither run nor completed again
+(`Kernel.Admission.Flow.Concurrency.resumption`). -/
+def resumptionOf (program : Program) (element : Element) (signals : Bool) : WorkUnit :=
+  let walk : Walk :=
+    { stop := fun other => (HandlesOnce program element ∧ other.header.id = element.header.id) ∨ AwaitsStimulus other
+      ascends := true
+      ascendsInto := fun id => HandlesOnce program element → id ≠ element.header.id }
+  { walk
+    start := fun visit => QueuedBeside program element visit ∨
+      ((signals = false ∨ (element.envelope?).bind (·.multiInstance) ≠ none) ∧ OnwardVisit program walk element visit) }
+
 /-- The path a writing boundary's firing starts, ascending like a continuation. -/
 def boundaryPath (program : Program) (boundary : Boundary) : WorkUnit :=
   { walk := continuationWalk,
@@ -665,8 +700,8 @@ theorem PendingApart.symm {program : Program} {left right : Visit} (apart : Pend
   · exact .inr (.inr (.inl around))
 
 /-- The units one write wakes together (`Kernel.Feature.Subscriptions.offerWrites` and the releases queued after its
-firings): the writer's continuation against each wake its write may cause (`WriteWakes`) whose first visit does not
-remove it and that is no release closed at the writer, an Event Sub-Process's entered children against the same, a
+firings): what follows the writer's completion (`resumptionOf`) against each wake its write may cause (`WriteWakes`) that
+is no release closed at the writer, what it queues by signal alone against one whose first visit removes it, an Event Sub-Process's entered children against each wake that does not remove it, a
 writing boundary's path against the wakes its write may cause, and the wakes the writer holds (`Owns`) against every
 other wake some write may cause in another contest that may be pending beside it (`PendingApart`), two anchored in
 distinct regions of a block stopping at its join (`pathTo`), and against a second open occurrence of themselves. -/
@@ -675,7 +710,12 @@ inductive WritePair (program : Program) (writer : Element) : Account → Account
       ((Written program writer).names ≠ [] ∨ (Written program writer).all = true) →
       WriteWakes program (Written program writer) visit → ¬ ClosedRelease program writer visit →
       ¬ Preempts program visit writer →
-      WritePair program writer ((continuationOf program writer).account program) ((pathFrom (· = visit)).account program)
+      WritePair program writer ((resumptionOf program writer false).account program) ((pathFrom (· = visit)).account program)
+  | signals {visit : Visit} :
+      ((Written program writer).names ≠ [] ∨ (Written program writer).all = true) →
+      WriteWakes program (Written program writer) visit → ¬ ClosedRelease program writer visit →
+      Preempts program visit writer →
+      WritePair program writer ((resumptionOf program writer true).account program) ((pathFrom (· = visit)).account program)
   | inside {visit : Visit} {header : Header} {payload : ScopePayload} {subscription : Subscription} :
       ((Written program writer).names ≠ [] ∨ (Written program writer).all = true) →
       WriteWakes program (Written program writer) visit → ¬ ClosedRelease program writer visit →
@@ -718,16 +758,32 @@ inductive Opening (program : Program) (element : Element) : Element → Prop whe
       payload.subscription = none → Opening program element child
   | root : RootStart program element → Opening program element element
 
-/-- An arming's firing whose first visit removes everything the entry begins, before any of its tokens moves. -/
+/-- An arming's firing whose first visit removes everything the entry begins, or the element when it begins nothing,
+before any of its tokens moves. -/
 def Clears (program : Program) (element : Element) (visit : Visit) : Prop :=
-  ∃ region, FirstWithdrawal program visit region ∧ ∀ begun, Opening program element begun → Removes program region begun.header.id
+  ∃ region, FirstWithdrawal program visit region ∧
+    (∀ begun, Opening program element begun → Removes program region begun.header.id) ∧
+    ((∀ begun, ¬ Opening program element begun) → Removes program region element.header.id)
 
-/-- The units an arming starts together: each firing against the entry's begun work unless it clears it, and two
+/-- The run of `element` a firing of one of its boundaries stands beside: what its entry begins, its own completion when
+it begins nothing and does not wait or may run no instance, and what follows in its Scope, which ends only after both. -/
+def runOf (program : Program) (element : Element) : WorkUnit :=
+  { walk := { stop := AwaitsStimulus, ascends := true, ascendsInto := (· = element.header.id) }
+    start := fun visit => (∃ child, Opening program element child ∧ visit = .enters child) ∨
+      ((RunsThrough element ∨ (¬ AwaitsStimulus element ∧ ∀ child, ¬ Opening program element child)) ∧
+        visit = .completes element) }
+
+/-- What an arming's firing stands beside: a boundary, outside the element, its whole run (`runOf`); a start in the
+level the entry opens, what begins there. -/
+def armedBeside (program : Program) (element : Element) : Visit → Account
+  | .fires _ => (runOf program element).account program
+  | _ => (pathFrom fun begun => ∃ child, Opening program element child ∧ begun = .enters child).account program
+
+/-- The units an arming starts together: each firing against what it stands beside (`armedBeside`) unless it clears it, and two
 firings in distinct contests, two anchored in distinct regions of a block stopping at its join (`pathTo`). -/
 inductive ArmPair (program : Program) (element : Element) : Account → Account → Prop where
   | entry {visit : Visit} : Armed program element visit → ¬ Clears program element visit →
-      ArmPair program element ((pathFrom (· = visit)).account program)
-        ((pathFrom fun begun => ∃ child, Opening program element child ∧ begun = .enters child).account program)
+      ArmPair program element ((pathFrom (· = visit)).account program) (armedBeside program element visit)
   | rivals {visit other : Visit} : Armed program element visit → Armed program element other → visit ≠ other →
       ¬ Contested program visit other → (∀ join, ¬ CrossRegion program visit other join) →
       ArmPair program element ((pathFrom (· = visit)).account program) ((pathFrom (· = other)).account program)

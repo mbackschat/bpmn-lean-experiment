@@ -15,8 +15,8 @@ one block stop at its join (`Crossing`), so the closed twins `splitClosed`, `ent
 `WritePair.rivalsClosed` and `ArmPair.rivalsClosed` are the pairs where a block closes, the open constructors where none
 does. Which join closes a block is a parameter with its specification, chosen by whoever builds the fan-out (K5b's
 per-hook obligations), so no choice function enters the accounts. The pairs a fan-out orders (`FanOut.ordered`) are those
-`Concurrent` leaves out: a resumption whose first visit removes the thrower's continuation or the entry's begun work
-(`Preempts`, `Clears`), two Conditional resumptions the input ranks (`Together`, `Contested`), two catchers of one raise,
+`Concurrent` leaves out: a resumption whose first visit removes the thrower's continuation, the writer's entered children
+or the entry's begun work (`Preempts`, `Clears`), two Conditional resumptions the input ranks (`Together`, `Contested`), two catchers of one raise,
 two handler runs whose subjects are ordered or that cannot both exist. Nothing executable imports this module.
 -/
 
@@ -283,19 +283,21 @@ def writeTags (program : Program) (writer : Element) : Tag → Prop
       ¬ ClosedRelease program writer visit ∧ (occurrence = 0 ∨ ∃ holder, Holder program visit holder)
   | _ => False
 
+open Classical in
 noncomputable def writeArms (program : Program) (writer : Element) (cross : Visit → Visit → Option ElementId) :
     Tag → Tag → Account
-  | .continuation, _ => (continuationOf program writer).account program
+  | .continuation, .resumed visit _ =>
+    (resumptionOf program writer (decide (Preempts program visit writer))).account program
+  | .continuation, _ => (resumptionOf program writer false).account program
   | .child id, _ => (enteredFrom program id branchWalk).account program
   | .resumed visit _, .resumed other _ => conditionalArm program cross visit other
   | .resumed visit _, _ => (pathFrom (· = visit)).account program
   | _, _ => Account.none
 
-/-- A resumption whose first visit removes the writer, two the input ranks in one contest or that one write does not
+/-- A resumption whose first visit removes the writer beside its entered children, two the input ranks in one contest or that one write does not
 make true together, two that can never be pending together (`PendingApart`), and the writer's
 continuation beside its own entry, which one token runs. -/
 def writeOrdered (program : Program) (writer : Element) : Tag → Tag → Prop
-  | .resumed visit _, .continuation => Preempts program visit writer
   | .resumed visit _, .child _ => Preempts program visit writer
   | .resumed visit _, .resumed other _ =>
     visit ≠ other ∧ (¬ Together program visit other ∨ PendingApart program visit other)
@@ -328,9 +330,21 @@ theorem conditional_writes {program : Program} {cross : Visit → Visit → Opti
     | some join => exact .writes held (.rivalsClosed catches catching' both kept (crossing.closed visit other join joined))
     | none => exact .writes held (.rivals catches catching' both kept (crossing.open_ visit other joined))
 
-/-- **The write's pairing lemma**: the writer's continuation, or an Event Sub-Process writer's entered children, against
-each resumption its write may make true and whose first visit does not remove it, and two such resumptions, are
-`Concurrent .writes` pairs. -/
+theorem continuation_writes {program : Program} {writer : Element} {visit : Visit} (member : writer ∈ program.elements)
+    (wrote : Writes program writer) (wakes : WriteWakes program (Written program writer) visit)
+    (open_ : ¬ ClosedRelease program writer visit) {cross : Visit → Visit → Option ElementId} {n : Nat} :
+    Concurrent program .writes (writeArms program writer cross .continuation (.resumed visit n))
+      (writeArms program writer cross (.resumed visit n) .continuation) := by
+  simp only [writeArms]
+  by_cases preempts : Preempts program visit writer
+  · simp only [preempts, decide_true]
+    exact .writes member (.signals wrote wakes open_ preempts)
+  · simp only [preempts, decide_false]
+    exact .writes member (.continuation wrote wakes open_ preempts)
+
+/-- **The write's pairing lemma**: what follows the writer's completion against each resumption its write may make true,
+an Event Sub-Process writer's entered children against one whose first visit does not remove it, and two such
+resumptions, are `Concurrent .writes` pairs. -/
 noncomputable def writeFan (program : Program) (writer : Element) (cross : Visit → Visit → Option ElementId)
     (member : writer ∈ program.elements) (crossing : Crossing program cross) : FanOut program where
   mechanism := .writes
@@ -349,10 +363,8 @@ noncomputable def writeFan (program : Program) (writer : Element) (cross : Visit
       exact absurd rfl distinct
     | .continuation, .child _, _, _, os, _ => exact absurd trivial os
     | .child _, .continuation, _, _, _, ot => exact absurd trivial ot
-    | .continuation, .resumed visit _, ts, tt, _, ot =>
-      exact .inl (.writes member (.continuation ts tt.1 tt.2.1 ot))
-    | .resumed visit _, .continuation, ts, tt, os, _ =>
-      exact .inr (.writes member (.continuation tt ts.1 ts.2.1 os))
+    | .continuation, .resumed visit _, ts, tt, _, _ => exact .inl (continuation_writes member ts tt.1 tt.2.1)
+    | .resumed visit _, .continuation, ts, tt, _, _ => exact .inr (continuation_writes member tt ts.1 ts.2.1)
     | .child _, .resumed visit _, ts, tt, _, ot =>
       obtain ⟨wrote, header, payload, entered⟩ := ts
       obtain ⟨subscription, isScope, started, rfl⟩ := entered
@@ -454,7 +466,7 @@ def armTags (program : Program) (element : Element) : Tag → Prop
 
 noncomputable def armArms (program : Program) (element : Element) (cross : Visit → Visit → Option ElementId) :
     Tag → Tag → Account
-  | .continuation, _ => (pathFrom fun begun => ∃ child, Opening program element child ∧ begun = .enters child).account program
+  | .continuation, .resumed visit _ => armedBeside program element visit
   | .resumed visit _, .resumed other _ => conditionalArm program cross visit other
   | .resumed visit _, _ => (pathFrom (· = visit)).account program
   | _, _ => Account.none
@@ -465,7 +477,7 @@ def armOrdered (program : Program) (element : Element) : Tag → Tag → Prop
   | .resumed visit _, .resumed other _ => Contested program visit other
   | _, _ => False
 
-/-- **The arming's pairing lemma**: each firing against the work the entry begins unless it clears it, and two
+/-- **The arming's pairing lemma**: each firing against what it stands beside unless it clears it, and two
 firings in distinct contests (closed by a block's join when one holds their anchors apart), are `Concurrent .armed`
 pairs. -/
 noncomputable def armFan (program : Program) (element : Element) (cross : Visit → Visit → Option ElementId)

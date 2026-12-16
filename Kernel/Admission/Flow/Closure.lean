@@ -289,6 +289,14 @@ def onwardAlong (reading : Reading) (program : Program) (walk : Walk) (element :
 def after (reading : Reading) (program : Program) (walk : Walk) (element : Element) : List Visit :=
   onwardVisits reading program walk element ++ beyond reading program element true
 
+/-- What `element`'s completion queues by signal, beside the tokens of its own way on (`onwardVisits`): what it makes
+beside it (`beyond`: a raise's catchers, the handlers it begins, a handler's fellows and its trigger's continuation) and
+a loop's next instance or its body's finish (`Kernel.Feature.MultiInstance.countInstance`), read as the loop running
+again, since the body stands until then. -/
+def queuedBeside (reading : Reading) (program : Program) (element : Element) : List Visit :=
+  beyond reading program element true ++
+    if ((element.envelope?).bind (·.multiInstance)).isSome then [.enters element] else []
+
 /-- The level a Call's entry opens: the children of the called processes its selector binds at its caller's
 deployment. -/
 def calledLevel (program : Program) (element : Element) : List Element :=

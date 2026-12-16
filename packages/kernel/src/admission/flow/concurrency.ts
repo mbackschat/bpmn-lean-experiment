@@ -49,7 +49,6 @@ import { QueuingMechanism, QueuingSite, joined, queuedAt, queuingMechanisms, rac
 import { flowReaches, onward, programEnteredChildren } from "../../il/paths.js";
 import {
   VisitTag,
-  after,
   anchors,
   ancestors,
   beyond,
@@ -71,9 +70,11 @@ import {
   mayRemove,
   onwardVisits,
   originsOf,
+  queuedBeside,
   reaches,
   releasable,
   removal,
+  runsThrough,
   signalled,
   startingSubProcesses,
   subjectsOf,
@@ -512,6 +513,10 @@ function solitary(reading: Reading, program: Program, element: Element): boolean
       !concurrentLevel(reading, { alongFlows: false }, programChildren(program, elementHeader(scope).id)));
 }
 
+/** Whether a token leaving `source`, or one of its boundary Events, may reach `target`. */
+const leadsTo = (program: Program, source: Element, target: ElementId): boolean =>
+  reaches(program, [elementHeader(source).id, ...(elementEnvelope(source)?.boundaries ?? []).map((attached) => attached.id)], target);
+
 /**
  * Whether `element`'s level is entered once per process instance and moves one token at a time along its flows, so its
  * occurrences complete one after another along that token's path: that level and every level around it move no two
@@ -522,10 +527,9 @@ function solitary(reading: Reading, program: Program, element: Element): boolean
 function runsOnce(reading: Reading, program: Program, element: Element): boolean {
   const enclosing = ancestors(program, elementHeader(element).parent);
   const top = enclosing.at(-1) ?? element;
-  const boundariesOf = (scope: Element): ElementId[] => (elementEnvelope(scope)?.boundaries ?? []).map((attached) => attached.id);
   return !programInCalledProcess(program, elementHeader(top).id) && !concurrentLevel(reading, { alongFlows: true }, programSiblings(program, elementHeader(top))) &&
     enclosing.every((scope) => (elementEnvelope(scope)?.multiInstance ?? null) === null && !handler(reading, scope) &&
-      !reaches(program, [elementHeader(scope).id, ...boundariesOf(scope)], elementHeader(scope).id) &&
+      !leadsTo(program, scope, elementHeader(scope).id) &&
       !concurrentLevel(reading, { alongFlows: true }, programChildren(program, elementHeader(scope).id)));
 }
 
@@ -585,13 +589,12 @@ function firstWithdrawals(reading: Reading, program: Program, visit: Visit): Wit
 /**
  * Whether a resumption's first visit removes `element` together with the level its token goes on in, so the
  * continuation never moves beside the resumption: the removal reaches `element` and is not an interruption of `element`
- * itself, whose outflow lies outside it. Never for a compensation handler, whose completion emits no token but resumes
- * its trigger and begins its fellows by signals (`SignalTag.CompensationReady`), which the removal, a signal too, runs
- * beside.
+ * itself, whose outflow lies outside it. What the completion queues by signal runs beside that removal, a signal too, so
+ * it is never excluded (`queuedBeside`).
  */
 function preempts(reading: Reading, program: Program, visit: Visit, element: Element): boolean {
   const id = elementHeader(element).id;
-  return !handler(reading, element) && firstWithdrawals(reading, program, visit).some((withdrawal) =>
+  return firstWithdrawals(reading, program, visit).some((withdrawal) =>
     withdrawal.root !== id && surelyRemoves(program, withdrawal, id));
 }
 
@@ -618,7 +621,7 @@ function againstHolders(program: Program, held: readonly ElementId[], wake: Clos
 function arrivesTwice(program: Program, element: Element): boolean {
   const id = elementHeader(element).id;
   const arrives = (source: Element): boolean => elementHeader(source).id === id ||
-    reaches(program, [elementHeader(source).id, ...(elementEnvelope(source)?.boundaries ?? []).map((attached) => attached.id)], id);
+    leadsTo(program, source, id);
   const leads = (flow: FlowId): boolean => {
     const target = programTarget(program, flow);
     const reached = target === null ? null : programElement(program, target);
@@ -837,22 +840,27 @@ function armedOn(program: Program, element: Element): readonly [Visit[], readonl
  * entry that armed them begins (`armedOn`), nor with each other: `feature/subscriptions.ts` `subscribeFired` queues their
  * firings after the entry's `begin` signals, each contest at its first member's place in evaluation order, so the
  * firings' tokens and the entry's join one queue in an order no input states (BPMN 2.0.2 §13.4.4 gives simultaneous
- * triggers no order; issue #81; P1 census, G2). A firing whose first visit removes every element the entry begins
+ * triggers no order; issue #81; P1 census, G2). A boundary lies outside the element, so its firing is held against the
+ * element's whole run, its completion and what follows it in its Scope included, which ends only after both; a start in
+ * the level the entry opens against what begins there. A firing whose first visit removes every element the entry begins
  * (`firstWithdrawals`), an interrupting boundary of the Scope or an interrupting Event Sub-Process start in it, is not
- * held against the entry: that removal is a queued signal, which runs before any token the entry emits. Two firings that
+ * held against the entry: that removal is a queued signal, which runs before any token the entry emits, as is an
+ * interrupting boundary of an element whose entry begins nothing. Two firings that
  * are one contest (`contested`) are ordered by the input's ranking. Two firings anchored in distinct regions of a block
  * stop at the join closing it (`joinBetween`, #163).
  */
 function armingFanOut(reading: Reading, program: Program, element: Element): string | null {
   const [fired, begun] = armedOn(program, element);
   const paths = fired.map((visit) => [visit, pathOf(reading, program, [visit])] as const);
+  const { id } = elementHeader(element);
   const clears = (visit: Visit): boolean => firstWithdrawals(reading, program, visit).some((withdrawal) =>
-    begun.every((child) => surelyRemoves(program, withdrawal, elementHeader(child).id)));
-  if (begun.length > 0) {
-    const entry = pathOf(reading, program, begun.map(toEnter));
-    const found = firstOf(paths.filter(([visit]) => !clears(visit)), ([, path]) => conflict(program, path, entry));
-    if (found !== null) return found;
-  }
+    (begun.length > 0 ? begun.map((child) => elementHeader(child).id) : [id]).every((child) => surelyRemoves(program, withdrawal, child)));
+  const finishes = runsThrough(reading, element) || (begun.length === 0 && !awaitsStimulus(element));
+  const run = checkedWalk(reading, program, { stop: awaitsStimulus, ascends: true, ascendsInto: (into) => into === id },
+    [...begun.map(toEnter), ...(finishes ? [{ tag: VisitTag.Completes, element } as const] : [])]);
+  const found = firstOf(paths.filter(([visit]) => !clears(visit)),
+    ([visit, path]) => conflict(program, path, visit.tag === VisitTag.Fires ? run : pathOf(reading, program, begun.map(toEnter))));
+  if (found !== null) return found;
   for (const [index, [visit, path]] of paths.entries()) {
     const found = firstOf(paths.slice(index + 1).filter(([other]) => !contested(reading, program, visit, other)),
       ([other, otherPath]) => {
@@ -913,31 +921,46 @@ function pendingApart(reading: Reading, program: Program, left: Visit, right: Vi
   return closes(left, right) || closes(right, left) || around(left, right) || around(right, left);
 }
 
+/** The elements whose records the compensation handler `element` runs for (`subjectsOf`). */
+const handledSubjects = (program: Program, element: Element): Element[] =>
+  [...new Set(subjectsOf(program, element))].flatMap((id) => programElement(program, id) ?? []);
+
 /**
  * Whether the compensation handler `element` may run for two records in one closure: two distinct subjects name it
  * (#155), or one may complete twice in one closure (`completesTwice`).
  */
 const handlesTwice = (reading: Reading, program: Program, element: Element): boolean => {
-  const subjects = new Set(subjectsOf(program, element));
-  return subjects.size >= 2 || [...subjects].some((id) => {
-    const subject = programElement(program, id);
-    return subject !== null && completesTwice(reading, program, subject);
-  });
+  const subjects = handledSubjects(program, element);
+  return subjects.length >= 2 || subjects.some((subject) => completesTwice(reading, program, subject));
 };
 
 /**
- * What runs after `element` completes in its closure: its own way on and what it makes beside it (`after`). A
- * compensation handler has no flow, so what follows it is its trigger's continuation and fellow handlers. The walk
- * neither runs `element` again nor completes it, since its trigger begins it once per record, unless it may run for another record
- * (`handlesTwice`) or the path completes its subject again.
+ * Whether `subject` leaves at most one compensation record: no two of its occurrences are open at once (`runsTwice`),
+ * neither it nor a Scope around it loops or is reached again, and its process is the root process.
  */
-function resumption(reading: Reading, program: Program, element: Element): Closure {
-  const along = (walk: Walk): Closure => checkedWalk(reading, program, walk, after(reading, program, walk, element));
-  const every: Walk = { stop: awaitsStimulus, ascends: true };
-  if (!handler(reading, element) || handlesTwice(reading, program, element)) return along(every);
-  const own = elementHeader(element).id;
-  const once = along({ stop: (other) => elementHeader(other).id === own || awaitsStimulus(other), ascends: true, ascendsInto: (id) => id !== own });
-  return subjectsOf(program, element).some((id) => once.completed.includes(id)) ? along(every) : once;
+const recordsOnce = (reading: Reading, program: Program, subject: Element): boolean => {
+  const around = [subject, ...ancestors(program, elementHeader(subject).parent)];
+  return !runsTwice(reading, program, program.elements.length + 1, subject) &&
+    !programInCalledProcess(program, elementHeader(around.at(-1)!).id) &&
+    around.every((scope) => elementEnvelope(scope)?.multiInstance == null && !leadsTo(program, scope, elementHeader(scope).id));
+};
+
+/**
+ * What runs after `element` completes in its closure: what the completion queues by signal (`queuedBeside`) and the tokens
+ * of its own way on, or with `signals` the former alone; a loop's tokens leave it only once its finish, a signal, has run,
+ * so they follow either way. A compensation handler has no flow, so what follows it is its trigger's continuation and
+ * fellow handlers. Its trigger begins it once per record, so the walk neither runs it again nor completes it when its one
+ * subject leaves at most one record (`recordsOnce`).
+ */
+function resumption(reading: Reading, program: Program, element: Element, signals: boolean): Closure {
+  const { id } = elementHeader(element);
+  const subjects = handler(reading, element) ? handledSubjects(program, element) : [];
+  const once = subjects.length === 1 && recordsOnce(reading, program, subjects[0]!);
+  const walk: Walk = once
+    ? { stop: (other) => elementHeader(other).id === id || awaitsStimulus(other), ascends: true, ascendsInto: (into) => into !== id }
+    : { stop: awaitsStimulus, ascends: true };
+  const tokens = signals && elementEnvelope(element)?.multiInstance == null ? [] : onwardVisits(reading, program, walk, element);
+  return checkedWalk(reading, program, walk, [...tokens, ...queuedBeside(reading, program, element)]);
 }
 
 /**
@@ -945,21 +968,21 @@ function resumption(reading: Reading, program: Program, element: Element): Closu
  * nor with each other: `feature/subscriptions/conditions.ts` `offerWrites` queues the firings of the items one write
  * makes true after the writer's completion, each contest at its first member's place in evaluation order, an order no
  * input states (issue #81, review change 2). A writer is an element whose run writes, or a boundary whose firing
- * writes; what runs after it (`resumption`) is held against each resumption its write may make true (`mayMakeTrue`), except one whose
- * first visit removes it (`preempts`); an Event Sub-Process writes its start's outputs as it begins, so its entered
- * children are held against them too. The Conditional resumptions `element` holds are held against every other one,
- * whatever their reads: one write signal may write several names, a variable command's or a completion's outputs, and
- * fire every Conditional reading any of them in one batch (#211); unless they are one contest (`contested`), whose
- * order the input's ranking states, two anchored in distinct regions of a block stopping at the join closing it
- * (`joinBetween`, #163), and against themselves when open twice at once (`againstItself`); never two that cannot be
- * pending together (`pendingApart`), which no write wakes both. Every walk arms
- * every Conditional once its unit writes (`closureWalk`), so two writing units beside a writing Conditional path
+ * writes; what runs after it (`resumption`) is held against each resumption its write may make true (`mayMakeTrue`),
+ * one whose first visit removes it (`preempts`) against what it queues by signal alone; an Event Sub-Process writes
+ * its start's outputs as it begins, so its entered children are held against them too. The Conditional resumptions
+ * `element` holds are held against every other one, whatever their reads: one write signal may write several names, a
+ * variable command's or a completion's outputs, and fire every Conditional reading any of them in one batch (#211);
+ * unless they are one contest (`contested`), whose order the input's ranking states, two anchored in distinct regions
+ * of a block stopping at the join closing it (`joinBetween`, #163), and against themselves when open twice at once
+ * (`againstItself`); never two that cannot be pending together (`pendingApart`), which no write wakes both. Every walk
+ * arms every Conditional once its unit writes (`closureWalk`), so two writing units beside a writing Conditional path
  * conflict: a conservative bound. The releases one write queues after its firings run the same way (A5): each wake a
- * write may cause (`writeWakes`) is held against the writer's continuation, unless it is the release of an element that
- * cannot hold while the writer runs (`closedAt`, `holdsWriter`), and the release of a held occurrence of `element`
- * against a second occurrence of itself and every other wake `pendingApart` does not exclude. A released occurrence begins as its arrival would, so its path
- * follows what follows that arrival: a Multi-Instance body's completion, a handler's run's advance and its thrower's
- * resumption (`beyond`).
+ * write may cause (`writeWakes`) is held against the writer's continuation, unless it is the release of an element
+ * that cannot hold while the writer runs (`closedAt`, `holdsWriter`), and the release of a held occurrence of
+ * `element` against a second occurrence of itself and every other wake `pendingApart` does not exclude. A released
+ * occurrence begins as its arrival would, so its path follows what follows that arrival: a Multi-Instance body's
+ * completion, a handler's run's advance and its thrower's resumption (`beyond`).
  */
 function writeFanOut(reading: Reading, program: Program, element: Element): string | null {
   const resumed = (written: NameSet): Array<readonly [Visit, Closure]> =>
@@ -971,10 +994,12 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
   const inside = scope !== null && scopeKindStart(scope[1].kind) !== null ? programEnteredChildren(program, scope[0].id).map(toEnter) : [];
   const own = (): string | null => {
     if (written.names.length === 0 && !written.all) return null;
-    const next = resumption(reading, program, element);
+    const next = resumption(reading, program, element, false);
+    const signals = resumption(reading, program, element, true);
     const begun = pathOf(reading, program, inside);
-    return firstOf(resumed(written).filter(([visit]) => !preempts(reading, program, visit, element)),
-      ([, wake]) => conflict(program, next, wake) ?? conflict(program, begun, wake));
+    return firstOf(resumed(written), ([visit, wake]) => preempts(reading, program, visit, element)
+      ? conflict(program, signals, wake)
+      : conflict(program, next, wake) ?? conflict(program, begun, wake));
   };
   const fired = (): string | null => firstOf(elementEnvelope(element)?.boundaries ?? [], (attached) => {
     const names = reading.fires(attached);

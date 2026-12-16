@@ -13,7 +13,7 @@ import { test } from "node:test";
 
 import {
   activity, append, scriptWork, base, boundary, callWork, catchEvent, compensationTrigger, definitionRef, elementId, end, errorTrigger,
-  escalationTrigger, eventSubProcess, flow, gateway, loop, mapping, model, refusalOf, refusalTests, replace, scope, signal,
+  escalationTrigger, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, refusalOf, refusalTests, replace, scope, signal,
   signalThrow, simpleBoolean, start, terminateThrow, text, throwing, userWork, variable, withOptions, writer,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -276,6 +276,59 @@ const entryCondition = (writes: boolean, interrupting = false) => {
     start("RS", null, [], "R"), ...inside, end("RE", "none", "R"), ...caught, end("NE"), end("E")],
   [flow("f1", "S", "R"), flow("rs", "RS", "W"), flow("w", "W", "RE"), flow("r", "R", "E"), flow("n", "N", "NW"),
     flow("nw", "NW", "NE"), ...insideInner, ...caughtInner]);
+};
+
+/**
+ * `S → W → E`: the automatic Sub-Process `W` writes `outcome` as it completes and carries the non-interrupting
+ * Conditional boundary `N` on `flag`, true as `W` is entered, whose path writes `outcome` when `writes` and waits at the
+ * User Task `NU` (a boundary's firing stands beside its Activity's whole run, its completion and what follows included).
+ */
+const boundaryBesideRun = (writes: boolean, ending: Json | string = "none") => {
+  const [run, runInner] = writer("W", "outcome", "run", null,
+    { boundaries: [boundary("N", whenPresent("flag"), { interrupting: false })] });
+  const [caught, caughtInner] = writes ? writer("NW", "outcome", "noticed") : [[], []];
+  return model([start("S"), ...run, end("E", ending), ...caught, activity("NU", userWork()), end("NE")],
+    [flow("f1", "S", "W"), flow("w", "W", "E"), ...(writes ? [flow("n", "N", "NW"), flow("nw", "NW", "NU")] : [flow("n", "N", "NU")]),
+      flow("nu", "NU", "NE"), ...runInner, ...caughtInner]);
+};
+
+/**
+ * `S → A → E`: the Call `A`, a sequential Multi-Instance when `loops`, writes `flag` as each instance completes,
+ * which makes the interrupting Conditional boundary `N`, or the process's interrupting Event Sub-Process `K` when
+ * `fromAbove`, true: a loop's next instance or its finish is a queued signal too, so the removal does not precede it.
+ */
+const loopBesideInterruption = (loops: boolean, fromAbove: boolean) => {
+  const call = callWork({ outputs: [mapping("flag", literalValue({ kind: "string", value: "set" }))] });
+  const env: Json = { ...(loops ? { multiInstance: loop({ mode: "sequential", outputDataItem: null }) } : {}),
+    ...(fromAbove ? {} : { boundaries: [boundary("N", whenPresent("flag"))] }) };
+  const [above, aboveFlows]: [Json[], Json[]] = fromAbove
+    ? [[scope("K", eventSubProcess(whenPresent("flag"), true)), start("KS", whenPresent("flag"), [], "K"), end("KE", "none", "K")],
+      [flow("ks", "KS", "KE")]]
+    : [[end("NE")], [flow("n", "N", "NE")]];
+  const called = { definition: definitionRef("Called"), children: ["PS", "PE"], variables: [], executable: true, declarations: [],
+    priorities: { job: null, task: null } };
+  return (program: Json): Json => withOptions({ ...model([start("S"), activity("A", call, env), end("E"), ...above, start("PS"), end("PE")],
+    [flow("f1", "S", "A"), flow("a", "A", "E"), ...aboveFlows, flow("ps", "PS", "PE")])(program), processes: [called] },
+  { abnormalScopeEnd: "completesNormally" });
+};
+
+/**
+ * A root fork: a Conditional catch `C` on `flag`, then a writer of `outcome`; and the User Task `A`, which an Exclusive
+ * Gateway sends round again when `again`, then the throw `X`. `A`'s handler writes `flag` and `outcome`, so one throw
+ * runs it once per record of `A`, a write of the first waking `C`'s path beside the second run.
+ */
+const handlerOfLoopedSubject = (again: boolean) => {
+  const outputs = [mapping("flag", literalValue({ kind: "string", value: "set" })), mapping("outcome", literalValue({ kind: "string", value: "undone" }))];
+  const [written, writtenInner] = writer("P", "outcome", "woken");
+  return model([start("S"), gateway("F", "parallel"), catchEvent("C", whenPresent("flag")), ...written, end("CE"),
+    ...(again ? [gateway("M", { exclusive: { candidates: [], default: "m" } }), gateway("G", { exclusive: { candidates: ["g"], default: "x" } })] : []),
+    activity("A", userWork(), { compensationHandlers: ["HA"], boundaries: [boundary("CA", compensationTrigger, { interrupting: false })] }),
+    throwing("X", compensateAll), activity("U", userWork()), end("E"),
+    scope("HA", "embedded", {}, { outputs, forCompensation: true, incoming: [], outgoing: [] }), start("HAS", null, [], "HA"),
+    end("HAE", "none", "HA")],
+  [flow("f1", "S", "F"), flow("fc", "F", "C"), flow("c", "C", "P"), flow("p", "P", "CE"), ...(again
+    ? [flow("fm", "F", "M"), flow("m", "M", "A"), flow("a", "A", "G"), flow("g", "G", "M", simpleBoolean(false)), flow("x", "G", "X")]
+    : [flow("fa", "F", "A"), flow("a", "A", "X")]), flow("xu", "X", "U"), flow("u", "U", "E"), flow("h", "HAS", "HAE"), ...writtenInner]);
 };
 
 /**
@@ -671,6 +724,36 @@ const rows: Row[] = [
     description: "an Inclusive join and a Parallel join one quiescent closure offers together, whose continuations write the same name",
     mutate: rejoinedBeside("outcome"),
     control: rejoinedBeside("other"),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a Conditional boundary true on entry beside its automatic Activity's own completion writing the same name",
+    mutate: boundaryBesideRun(true),
+    control: boundaryBesideRun(false),
+  },
+  {
+    code: "flow.concurrentInterference",
+    description: "a Conditional boundary true on entry beside the Terminate End its automatic Activity's completion reaches",
+    mutate: boundaryBesideRun(false, terminateThrow),
+    control: boundaryBesideRun(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a looping writer's next instance beside the interrupting boundary its write makes true",
+    mutate: loopBesideInterruption(true, false),
+    control: loopBesideInterruption(false, false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a looping writer's next instance beside the interrupting Event Sub-Process its write makes true",
+    mutate: loopBesideInterruption(true, true),
+    control: loopBesideInterruption(false, true),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a compensation handler's run for a second record of a looped subject beside the path its first write wakes",
+    mutate: handlerOfLoopedSubject(true),
+    control: handlerOfLoopedSubject(false),
   },
 ];
 
