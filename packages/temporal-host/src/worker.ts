@@ -67,14 +67,14 @@ export const boundBuiltIns = "Array, BigInt, Error, JSON, Map, Math, Number, Obj
 
 /**
  * `built` with its code wrapped in a function whose parameters are `boundBuiltIns`, called once with them, so the code
- * reads each as a closure variable. The SDK's global declaration on the first line and the trailing source map stay
- * outside; the source map then misplaces only columns of the bundle's second line, Webpack's bootstrap. Any other shape
- * is refused rather than run unbound.
+ * reads each as a closure variable. The SDK's version annotation, which the Worker requires on the first line, its global
+ * declaration on the second and the trailing source map stay outside; the source map then misplaces only columns of the
+ * bundle's third line, Webpack's bootstrap. Any other shape is refused rather than run unbound.
  */
 export function bindBuiltIns(built: WorkflowBundleWithSourceMap): WorkflowBundleWithSourceMap {
-  const head = "var __TEMPORAL__;\n";
+  const head = /^\/\* @temporalio\/workflow-bundle [^\n]* \*\/\nvar __TEMPORAL__;\n/.exec(built.code)?.[0];
   const sourceMap = built.code.lastIndexOf("\n//# sourceMappingURL=");
-  if (!built.code.startsWith(head) || sourceMap < head.length) throw new Error("unexpected Workflow bundle shape");
+  if (head === undefined || sourceMap < head.length) throw new Error("unexpected Workflow bundle shape");
   const body = built.code.slice(head.length, sourceMap);
   return { ...built, code: `${head}(function (${boundBuiltIns}) {${body}\n})(${boundBuiltIns});${built.code.slice(sourceMap)}` };
 }
