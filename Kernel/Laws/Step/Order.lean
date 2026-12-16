@@ -29,6 +29,9 @@ theorem issuerOrder_declarationDepthFirst (log : RunLog) :
     issuerOrder .declarationDepthFirst log = compareLex (compareOn fun unit => (orderKey log unit 0).1) compare := by
   unfold issuerOrder; rfl
 
+theorem issueRanks_orderInvariant (log : RunLog) : issueRanks .orderInvariant log = fun _ => (0, 0) := by
+  unfold issueRanks; rfl
+
 theorem scheduledRuns_orderInvariant (runs : ParkedIndex) : scheduledRuns .orderInvariant runs = ∅ := by
   unfold scheduledRuns; rfl
 

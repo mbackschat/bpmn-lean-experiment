@@ -78,6 +78,62 @@ theorem settle_unreport {hooks : Hooks} {ctx : Ctx} (fuel work : Nat) (log : Run
     settle hooks ctx fuel work log { state with reporting := [] } = settle hooks ctx fuel work log state := by
   cases fuel <;> rfl
 
+/-- What one entry of a closure that commits `out` does, from the entered state with its reach reports emptied, whatever
+its status: it stops there, the instance not running or nothing left to run but a busy root; or it runs one unit, and
+then either returns the instance's completion, the unit a quiescent state is left with, as its micro-step left it,
+reports included, or enters again from any other unit's state. So the one state `Step.settle` returns without emptying its reports is the completion's. -/
+theorem settle_entry {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {log : RunLog} {entered state : State}
+    {out : State × RunLog} (emptied : state = { entered with reporting := [] })
+    (ran : settle hooks ctx fuel work log entered = .ok out) :
+    (out = (state, log) ∧ (state.status ≠ .running ∨
+      Quiescent hooks ctx log state ∧ (state.idle State.root && state.queuedSignals.isEmpty) = false)) ∨
+    ∃ unit after, ClosureStep hooks ctx log unit state after ∧
+      ((unit = .ofRoot (.idle []) ∧ out = (after, log.record unit) ∧ Quiescent hooks ctx log state ∧
+        state.idle State.root = true ∧ state.queuedSignals.isEmpty = true ∧
+        microStep hooks (settleCtx ctx log state) unit (.idle State.root) none State.root
+          (fun s => .ok (endInstance (settleCtx ctx log state).positionLe .completed none s)) state = .ok after) ∨
+      ¬ Quiescent hooks ctx log state ∧ ∃ fuel' work', fuel = fuel' + 1 ∧ settle hooks ctx fuel' work' (log.record unit) after = .ok out) := by
+  cases fuel with
+  | zero => simp [settle] at ran
+  | succ fuel =>
+    unfold settle at ran
+    rw [← emptied] at ran
+    dsimp only at ran
+    split at ran
+    · simp at ran
+    split at ran
+    · cases ran; exact .inl ⟨rfl, .inl (by simpa using ‹(state.status != .running) = true›)⟩
+    have running : state.status = .running := by simpa using ‹¬(state.status != .running) = true›
+    split at ran
+    · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
+      exact .inr ⟨_, mid, .signal running (by assumption) stepped, .inr ⟨fun quiet => by simp_all [Quiescent], _, _, rfl, ran⟩⟩
+    · split at ran
+      · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
+        exact .inr ⟨_, mid, .token running (by assumption) (by assumption) stepped, .inr ⟨fun quiet => by simp_all [Quiescent], _, _, rfl, ran⟩⟩
+      · split at ran
+        · split at ran
+          · simp at ran
+          · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
+            exact .inr ⟨_, mid, .idle running (by assumption) (by assumption) (by assumption) (by assumption) stepped,
+              .inr ⟨fun quiet => by simp_all [Quiescent], _, _, rfl, ran⟩⟩
+        · obtain ⟨found, offered, ran⟩ := bind_ok ran
+          split at ran
+          · split at ran
+            · simp at ran
+            · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
+              exact .inr ⟨_, mid, .reoffer running (by assumption) (by assumption) (by assumption) offered (by assumption)
+                stepped, .inr ⟨fun quiet => by simp_all [Quiescent], _, _, rfl, ran⟩⟩
+          · have quiet : Quiescent hooks ctx log state := ⟨by assumption, by assumption, by assumption, offered⟩
+            split at ran
+            · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
+              cases ran
+              have idle := ‹(state.idle State.root && state.queuedSignals.isEmpty) = true›
+              simp only [Bool.and_eq_true] at idle
+              exact .inr ⟨_, mid, .finish running quiet.1 quiet.2.1 quiet.2.2.1 offered idle.1 idle.2 stepped,
+                .inl ⟨rfl, rfl, quiet, idle.1, idle.2, stepped⟩⟩
+            · cases ran
+              exact .inl ⟨rfl, .inr ⟨quiet, by simpa using ‹¬(state.idle State.root && state.queuedSignals.isEmpty) = true›⟩⟩
+
 /-- The induction principle of a closure over its run log: an invariant of the run log and the state that every closure
 micro-step preserves, the log gaining the unit it ran, and that emptying the reach reports keeps, is preserved by
 `Step.settle`, whatever its fuel and work bounds; a closure that stops on either bound commits nothing. -/
@@ -92,42 +148,11 @@ theorem settle_induction_log {hooks : Hooks} {ctx : Ctx} (invariant : RunLog →
   | zero => intro work log state after _ ran; simp [settle] at ran
   | succ fuel ih =>
     intro work log entered after entering ran
-    unfold settle at ran
     have holds := cleared _ _ entering
-    generalize ({ entered with reporting := [] } : State) = state at ran holds
-    dsimp only at ran
-    split at ran
-    · simp at ran
-    split at ran
-    · cases ran; exact holds
-    have running : state.status = .running := by simpa using ‹¬(state.status != .running) = true›
-    split at ran
-    · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
-      exact ih _ _ _ _ (preserved _ _ _ _ holds (.signal running (by assumption) stepped)) ran
-    · split at ran
-      · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
-        exact ih _ _ _ _ (preserved _ _ _ _ holds (.token running (by assumption) (by assumption) stepped)) ran
-      · split at ran
-        · split at ran
-          · simp at ran
-          · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
-            exact ih _ _ _ _ (preserved _ _ _ _ holds
-              (.idle running (by assumption) (by assumption) (by assumption) (by assumption) stepped)) ran
-        · obtain ⟨found, offered, ran⟩ := bind_ok ran
-          split at ran
-          · split at ran
-            · simp at ran
-            · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
-              exact ih _ _ _ _ (preserved _ _ _ _ holds
-                (.reoffer running (by assumption) (by assumption) (by assumption) offered (by assumption) stepped)) ran
-          · split at ran
-            · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
-              cases ran
-              have quiet := ‹(state.idle State.root && state.queuedSignals.isEmpty) = true›
-              simp only [Bool.and_eq_true] at quiet
-              exact preserved _ _ _ _ holds
-                (.finish running (by assumption) (by assumption) (by assumption) offered quiet.1 quiet.2 stepped)
-            · cases ran; exact holds
+    rcases settle_entry rfl ran with ⟨rfl, _⟩ | ⟨unit, mid, stepped, ⟨_, rfl, _⟩ | ⟨_, _, _, ⟨more, ran⟩⟩⟩
+    · exact holds
+    · exact preserved _ _ _ _ holds stepped
+    · cases more; exact ih _ _ _ _ (preserved _ _ _ _ holds stepped) ran
 
 /-- The induction principle of a closure: an invariant that every closure micro-step preserves, and that emptying the
 reach reports keeps, is preserved by `Step.settle`, whatever its run log, fuel and work bounds; a closure
@@ -156,35 +181,11 @@ theorem settle_ok_settled {hooks : Hooks} {ctx : Ctx} : ∀ {fuel work : Nat} {l
   | zero => intro _ _ _ _ ran; simp [settle] at ran
   | succ fuel ih =>
     intro work log entered after ran
-    unfold settle at ran
-    generalize ({ entered with reporting := [] } : State) = state at ran
-    dsimp only at ran
-    split at ran
-    · simp at ran
-    split at ran
-    · cases ran; exact .inl (by simpa using ‹(state.status != .running) = true›)
-    split at ran
-    · obtain ⟨_, _, ran⟩ := bind_ok ran; exact ih ran
-    · split at ran
-      · obtain ⟨_, _, ran⟩ := bind_ok ran; exact ih ran
-      · split at ran
-        · split at ran
-          · simp at ran
-          · obtain ⟨_, _, ran⟩ := bind_ok ran; exact ih ran
-        · obtain ⟨found, offered, ran⟩ := bind_ok ran
-          split at ran
-          · split at ran
-            · simp at ran
-            · obtain ⟨_, _, ran⟩ := bind_ok ran; exact ih ran
-          · have quiet : Quiescent hooks ctx log state := ⟨by assumption, by assumption, by assumption, offered⟩
-            split at ran
-            · obtain ⟨_, stepped, ran⟩ := bind_ok ran
-              cases ran
-              have idle := ‹(state.idle State.root && state.queuedSignals.isEmpty) = true›
-              simp only [Bool.and_eq_true] at idle
-              exact .inr (.inr ⟨state, log, quiet, idle.1, idle.2, stepped, rfl⟩)
-            · cases ran
-              exact .inr (.inl ⟨quiet, by simpa using ‹¬(state.idle State.root && state.queuedSignals.isEmpty) = true›⟩)
+    rcases settle_entry rfl ran with ⟨rfl, stopped | quiet⟩ | ⟨_, _, _, ⟨rfl, rfl, quiet, idle, unsignalled, stepped⟩ | ⟨_, _, _, ⟨more, ran⟩⟩⟩
+    · exact .inl stopped
+    · exact .inr (.inl quiet)
+    · exact .inr (.inr ⟨_, log, quiet, idle, unsignalled, stepped, rfl⟩)
+    · cases more; exact ih ran
 
 /-- `Step.nextToken` restated: the earliest queued token, or the latest under `declarationDepthFirst` once no scope
 occurrence is idle. -/
@@ -389,6 +390,22 @@ theorem runEnabled_idle {hooks : Hooks} {ctx : Ctx} {scope : ScopeOccurrence} {s
     · rename_i stepped
       cases ran
       exact ⟨keyed, stepped⟩
+
+/-- What `Step.settle` committed as a signal, token or idle unit, `Step.runEnabled` commits as that enabled unit, whatever
+batch a signal is listed under. -/
+theorem runEnabled_ran {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {state after : State} :
+    (∀ {next : Signal} {batch : UnitKey}, microStep hooks ctx unit (.signal (signalName next)) none State.root (dispatchSignal hooks ctx next)
+        { state with queuedSignals := state.queuedSignals.erase unit } = .ok after →
+      runEnabled hooks ctx (.signal unit next batch) state = .ok (unit, after)) ∧
+    (∀ {token : Token}, moveToken hooks ctx unit token (state.takeToken unit) = .ok after →
+      runEnabled hooks ctx (.token unit token) state = .ok (unit, after)) ∧
+    ∀ {scope : ScopeOccurrence}, UnitKey.idleUnit? scope.id = some unit →
+      microStep hooks ctx unit (.idle scope.id) scope.element scope.id (completeIdleScope hooks ctx scope) state = .ok after →
+      runEnabled hooks ctx (.idle scope) state = .ok (unit, after) := by
+  refine ⟨fun ran => ?_, fun ran => ?_, fun keyed ran => ?_⟩
+  · simp only [runEnabled, ran]; rfl
+  · simp only [runEnabled, ran]; rfl
+  · simp only [runEnabled, keyed, ran]; rfl
 
 /-- Every unit `Step.runEnabled` commits is one micro-step under the key it returns. -/
 theorem runEnabled_microStep {hooks : Hooks} {ctx : Ctx} {enabled : Enabled} {state after : State} {key : UnitKey}
@@ -1144,6 +1161,14 @@ theorem inputCtx_orderInvariant {hooks : Hooks} {program : Program} {before : Op
 theorem inputCtx_program {hooks : Hooks} {program : Program} {before : Option State} {input : Input} :
     (inputCtx hooks program before input).program = program := by
   cases input <;> simp only [inputCtx, withTakeOrder_program, issuerContext, context]
+
+/-- Under `orderInvariant` a unit's body reads an input's closure context as it stands, whatever ran before it (DC16). -/
+theorem settleCtx_orderInvariant {hooks : Hooks} {program : Program} {input : Input} {log : RunLog} {state : State}
+    (invariant : program.options.branchSchedule = .orderInvariant) :
+    settleCtx (inputCtx hooks program none input) log state = inputCtx hooks program none input := by
+  unfold settleCtx unitCtx
+  rw [inputCtx_program, invariant, issuerOrder_orderInvariant, issueRanks_orderInvariant, scheduledRuns_orderInvariant]
+  cases input <;> simp only [inputCtx, withTakeOrder, issuerContext, context, invariant]
 
 theorem context_program (hooks : Hooks) (program : Program) : (context hooks program).program = program := by
   simp only [context]

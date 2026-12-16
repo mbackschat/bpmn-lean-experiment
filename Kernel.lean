@@ -281,6 +281,7 @@ public import Kernel.Proofs.Concurrency.Idle
 public import Kernel.Proofs.Concurrency.Join
 public import Kernel.Proofs.Concurrency.Paired
 public import Kernel.Proofs.Concurrency.Removal
+public import Kernel.Proofs.Concurrency.Settles
 public import Kernel.Proofs.Former
 public import Kernel.Proofs.Former.Calls
 public import Kernel.Proofs.Former.CallsCompacts

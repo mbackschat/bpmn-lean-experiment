@@ -67,8 +67,8 @@ under the unit `unit`, the queued work taken under `pick`: a queued signal (`Pic
 queued, a queued token (`Pick.MovesToken`); an idle check of a scope occurrence that stands; the offer of a parked
 arrival among parked ones; the instance's completion. It drops `ClosureStep`'s guards, so every micro-step of
 `Step.settle` is one under any pick (`Laws.Step.ClosureStep.fire`) and every unit of the closure relation is one under
-`free` (`Proofs.Concurrency.fire_step`): the walk that carries an invariant over either is this one
-(`Laws.Step.fireStep_concludes`). -/
+`free`, its reach reports then emptied but for the instance's completion (`Proofs.Concurrency.fire_step`): the walk that
+carries an invariant over either is this one (`Laws.Step.fireStep_concludes`). -/
 inductive FireStep (pick : Pick) (hooks : Hooks) (ctx : Ctx) : UnitKey → State → State → Prop where
   | signal {unit : UnitKey} {state after : State} {next : Signal} : pick.TakesSignal state.queuedSignals unit next →
       microStep hooks ctx unit (.signal (signalName next)) none State.root (dispatchSignal hooks ctx next)
