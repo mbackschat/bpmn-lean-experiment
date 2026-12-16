@@ -30,8 +30,8 @@ function writeTree(root: string, files: Readonly<Record<string, string>>): void 
 const unrelatedOwners = "def owners : List (Name × List Name) := [\n  (`Kernel.Unrelated, [`Kernel.Step])]\n";
 
 /** The summary line of a delta, the counts a test does not name being zero. */
-const summaryLine = (consumers = 0, fields = 0, vacuity = 0, fanIn = 0, producers = 0): string =>
-  `hub-census: ${consumers} types with new strict (i) consumers outside their owner family, ${fields} new obligation fields, ${vacuity} vacuity facts changed, ${fanIn} producers with changed fan-in, ${producers} State producers added, removed or reclassified`;
+const summaryLine = (consumers = 0, fields = 0, vacuity = 0, fanIn = 0, producers = 0, shapes = 0): string =>
+  `hub-census: ${consumers} types with new strict (i) consumers outside their owner family, ${fields} new obligation fields, ${vacuity} vacuity facts changed, ${fanIn} producers with changed fan-in, ${producers} State producers added, removed or reclassified, ${shapes} types with a changed shape`;
 
 function withTree<T>(files: Readonly<Record<string, string>>, body: (root: string) => T): T {
   const root = mkdtempSync(path.join(tmpdir(), "hub-census-"));
@@ -221,8 +221,8 @@ test("delta mode reports exactly the seeded added constructor use and nothing el
     const delta = formatDelta(takeCensus(readKernelFromGit(repository, "HEAD~1")), censusOf(repository));
     assert.equal(delta, [
       "# types delta",
-      "type\tstrict_i_sites\tstrict_i_files\tgroups\tnew_files\tgone_files",
-      "Kernel.Widget\t1->2 (+1)\t1->2 (+1)\tStep:0->1\tKernel/Step/Extra.lean\t",
+      "type\tstrict_i_sites\tstrict_i_files\tgroups\tnew_files\tgone_files\tshape",
+      "Kernel.Widget\t1->2 (+1)\t1->2 (+1)\tStep:0->1\tKernel/Step/Extra.lean\t\t",
       "",
       summaryLine(1),
       "",
@@ -321,11 +321,15 @@ test("delta mode reports a new and a gone producing field of a changed producer 
     writeTree(repository, { "Kernel/Laws/Ends.lean": grown });
     const delta = formatDelta(takeCensus(readKernelFromGit(repository, "HEAD")), censusOf(repository));
     assert.equal(delta, [
+      "# types delta",
+      "type\tstrict_i_sites\tstrict_i_files\tgroups\tnew_files\tgone_files\tshape",
+      "Kernel.Ends\t-\t-\t\t\t\t+field newField,extra;-field oldField",
+      "",
       "# fan-in delta",
       "producer\tfields\trecords\tfiles\tnew_fields\tgone_fields",
       "complete\t1->2 (+1)\t1->1 (+0)\t1->1 (+0)\tEnds.extra,Ends.newField\tEnds.oldField",
       "",
-      summaryLine(0, 0, 0, 1),
+      summaryLine(0, 0, 0, 1, 0, 1),
       "",
     ].join("\n"));
     assert.ok(!delta.includes("cancel"));
@@ -353,6 +357,41 @@ function section(text: string, name: string): string[] {
   const end = lines.indexOf("", at);
   return lines.slice(at, end < 0 ? lines.length : end);
 }
+
+const phase = (cases: string, deriving = ""): string => `namespace Kernel
+inductive Phase where
+  | before
+  | after${cases}${deriving}
+end Kernel
+`;
+
+test("a constructor added to a type no one consumes appears in the types delta with the cases it added", () => {
+  const delta = deltaOf({ "Kernel/Phase.lean": phase("") }, { "Kernel/Phase.lean": phase("\n  | counted\n  | handler") });
+  assert.deepEqual(section(delta, "types delta"), [
+    "# types delta",
+    "type\tstrict_i_sites\tstrict_i_files\tgroups\tnew_files\tgone_files\tshape",
+    "Kernel.Phase\t0->0 (+0)\t0->0 (+0)\t\t\t\t+ctor counted,handler",
+  ]);
+  assert.ok(delta.endsWith(`${summaryLine(0, 0, 0, 0, 0, 1)}\n`));
+});
+
+test("a field added or retyped in a structure appears in the types delta", () => {
+  const before = { "Kernel/Gadget.lean": gadget };
+  const after = { "Kernel/Gadget.lean": gadget.replace("gizmoCount : Nat", "gizmoCount : Int\n  fresh : Nat") };
+  assert.deepEqual(section(deltaOf(before, after), "types delta").slice(2), ["Kernel.Gadget\t0->0 (+0)\t0->0 (+0)\t\t\t\t+field fresh;~field gizmoCount"]);
+});
+
+test("a changed body of a Prop-valued definition appears in the types delta", () => {
+  const sited = (body: string): string => `namespace Kernel\ndef Sited (n : Nat) : Prop := ${body}\nend Kernel\n`;
+  const files = (body: string): Files => ({ "Kernel/Laws/Sited.lean": sited(body), "Kernel/Laws/A.lean": "namespace Kernel\ntheorem a (n : Nat) (h : Sited n) : True := trivial\nend Kernel\n", "Kernel/Run/B.lean": "namespace Kernel\ntheorem b (n : Nat) (h : Sited n) : True := trivial\nend Kernel\n", "Kernel/Run/C.lean": "namespace Kernel\ntheorem c (n : Nat) (h : Sited n) : True := trivial\nend Kernel\n" });
+  const delta = deltaOf(files("n = 0"), files("n ≤ 1"));
+  assert.deepEqual(section(delta, "types delta").slice(2), ["Kernel.Sited\t0->0 (+0)\t0->0 (+0)\t\t\t\tbody"]);
+});
+
+test("a comment or layout change of a type is no shape change", () => {
+  const delta = deltaOf({ "Kernel/Phase.lean": phase("") }, { "Kernel/Phase.lean": phase("").replace("  | before", "  /-- the first. -/\n  |   before -- first") });
+  assert.deepEqual(section(delta, "types delta"), []);
+});
 
 const committedFacts = `namespace Kernel
 structure State where
@@ -444,7 +483,7 @@ test("a State operation that appears in the delta is reported with its class", (
   const after = stateOps.replace("end State", "def openLater (state : State) : State := state.putItem { id := 2 }\nend State");
   const delta = deltaOf({ "Kernel/State.lean": stateOps }, { "Kernel/State.lean": after });
   assert.deepEqual(section(delta, "producers delta"), ["# producers delta", "producer\tchange\tclass\tevidence", "openLater\tnew\tvia\tputItem"]);
-  assert.match(delta, /, 1 State producers added, removed or reclassified\n/u);
+  assert.ok(delta.endsWith(`${summaryLine(0, 0, 0, 0, 1)}\n`));
 });
 
 const placed = `namespace Kernel.Laws

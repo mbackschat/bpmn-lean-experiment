@@ -28,6 +28,11 @@
  * spike runs the delta against its base. `--types` restricts the types table, in both modes, to the listed full or
  * `Kernel.`-less names; `--root` names the checkout holding `Kernel/` (default: this repository).
  *
+ * The delta also reports what no consumer count shows, from [hub-census-shape.ts](hub-census-shape.ts): `types delta` lists
+ * a type whose constructors, fields or definition body changed with its `shape` (`+ctor a,b`, `-field c`, `~field d` for a
+ * changed type, `body`, `head`), whether or not a count moved, and shows `-` for the counts of a type outside the types
+ * table; and `producers delta` lists State operations that entered or left the derived producers.
+ *
  * Every count is a lower bound. A hand check of 20 reported sites found 2 errors, all false negatives (consumers the
  * census missed), so a zero means "none found". The census reads text, not elaborated terms, and cannot see:
  *
@@ -43,6 +48,7 @@
  * - vacuity discharges that are not named by a tactic keyword within a line of the fact's use, and facts whose
  *   name, binders and types carry none of the quiet/committed keywords;
  * - records whose fields do not match the hook, signal, mutator or phase vocabulary or a contract-style name;
+ * - a change that reaches a type behind unchanged text (an abbreviation's body, an `open` that resolves a name otherwise);
  * - a State operation that reaches a content field through a helper outside the State files, or a producer whose name
  *   another call shares.
  *
@@ -65,6 +71,7 @@ import { parseArgs } from "node:util";
 import { ownersTableEntries } from "./kernel-guards-dispatch.ts";
 import { fanInRows, stateProducers, type FanInRow, type ProducerRow } from "./hub-census-producers.ts";
 import { projectionsNamed, qualifiedName, receiverTypes, standing } from "./hub-census-receivers.ts";
+import { shapeChange, typeShapes, type TypeShape } from "./hub-census-shape.ts";
 
 import {
   rx,
@@ -258,8 +265,8 @@ function leakReasons(m: Model, d: Decl, leak: Leak, resolved: ReadonlySet<string
   return reasons;
 }
 
-/** Per type, one row per source line of each declaration that names it, in declaration order. */
-function siteRows(m: Model): Map<string, SiteRow[]> {
+/** Per type, one row per source line of each declaration that names it, in declaration order; and the names each declaration resolves. */
+function siteRows(m: Model): { rows: Map<string, SiteRow[]>; resolvedBy: Map<number, Set<string>> } {
   const sites = new Map<string, Map<number, Entry[]>>();
   const resolvedBy = new Map<number, Set<string>>();
   for (const d of m.decls) {
@@ -303,7 +310,7 @@ function siteRows(m: Model): Map<string, SiteRow[]> {
     }
     rows.set(type, out);
   }
-  return rows;
+  return { rows, resolvedBy };
 }
 
 export type Summary = Readonly<{
@@ -379,8 +386,7 @@ function tierOf(t: TypeInfo): string | undefined {
   return top === "Laws" || top === "Proofs" ? "L" : "E";
 }
 
-function typeRows(m: Model, guarded: ReadonlyMap<string, ReadonlyArray<string>>): TypeRow[] {
-  const rows = siteRows(m);
+function typeRows(m: Model, guarded: ReadonlyMap<string, ReadonlyArray<string>>, rows: ReadonlyMap<string, SiteRow[]>): TypeRow[] {
   const out: TypeRow[] = [];
   for (const [type, t] of m.types) {
     const tier = tierOf(t);
@@ -740,6 +746,7 @@ export type Census = Readonly<{
   records: ReadonlyArray<RecordRow>;
   fanIn: ReadonlyArray<FanInRow>;
   producers: ReadonlyArray<ProducerRow>;
+  shapes: ReadonlyMap<string, TypeShape>;
 }>;
 
 export function takeCensus(source: KernelSource): Census {
@@ -750,7 +757,11 @@ export function takeCensus(source: KernelSource): Census {
   if (table.entries.length === 0 || table.findings.length > 0) throw new InputError(`unreadable owners table in ${ownersPath}: ${table.findings.join("; ")}`);
   const guarded = new Map(table.entries.map((entry) => [entry.type, entry.leanOwners] as const));
   const producers = stateProducers(model, model.types.get("Kernel.Signal"));
-  return { types: typeRows(model, guarded), vacuity: vacuityRows(model), records: recordRows(model), fanIn: fanInRows(model, producers), producers };
+  const sites = siteRows(model);
+  return {
+    types: typeRows(model, guarded, sites.rows), vacuity: vacuityRows(model), records: recordRows(model), fanIn: fanInRows(model, producers), producers,
+    shapes: typeShapes(model),
+  };
 }
 
 const pythonBoolean = (value: boolean): string => (value ? "True" : "False");
@@ -816,23 +827,44 @@ function groupChanges(before: ReadonlyMap<string, number>, after: ReadonlyMap<st
   return changes.join(",");
 }
 
-function typesDelta(base: ReadonlyArray<TypeRow>, now: ReadonlyArray<TypeRow>): Delta {
-  const before = new Map(base.map((r) => [r.type, r.strict]));
-  const after = new Map(now.map((r) => [r.type, r.strict]));
+/** How each type's shape changed between two censuses, by full name, for the types both hold. */
+function shapeChanges(base: Census, now: Census): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [type, shape] of now.shapes) {
+    const was = base.shapes.get(type);
+    const change = was === undefined ? "" : shapeChange(was, shape);
+    if (change !== "") out.set(type, change);
+  }
+  return out;
+}
+
+/**
+ * The types whose strict (i) consumers changed and the types whose shape changed, the latter even when no consumer count
+ * moved; a type outside the types table on both sides shows `-` for its counts.
+ */
+function typesDelta(base: Census, now: Census): Delta & { shapes: number } {
+  const before = new Map(base.types.map((r) => [r.type, r.strict]));
+  const after = new Map(now.types.map((r) => [r.type, r.strict]));
+  const shapes = shapeChanges(base, now);
   const empty: Summary = summarize([], "", true, []);
   const lines: string[] = [];
   let newConsumers = 0;
-  for (const type of [...new Set([...before.keys(), ...after.keys()])].sort(compareText)) {
+  for (const type of [...new Set([...before.keys(), ...after.keys(), ...shapes.keys()])].sort(compareText)) {
     const was = before.get(type) ?? empty;
     const is = after.get(type) ?? empty;
+    const shape = shapes.get(type) ?? "";
     const groups = groupChanges(was.groups, is.groups);
     const gained = added(was.consumerFiles, is.consumerFiles);
     const lost = added(is.consumerFiles, was.consumerFiles);
-    if (was.sites === is.sites && gained.length === 0 && lost.length === 0 && groups === "") continue;
+    if (was.sites === is.sites && gained.length === 0 && lost.length === 0 && groups === "" && shape === "") continue;
     if (is.sites > was.sites || gained.length > 0) newConsumers += 1;
-    lines.push([type, arrow(was.sites, is.sites), arrow(was.consumerFiles.size, is.consumerFiles.size), groups, capped(gained), capped(lost)].join("\t"));
+    const counts = before.has(type) || after.has(type)
+      ? [arrow(was.sites, is.sites), arrow(was.consumerFiles.size, is.consumerFiles.size), groups, capped(gained), capped(lost)]
+      : ["-", "-", "", "", ""];
+    lines.push([type, ...counts, shape].join("\t"));
   }
-  return { lines: lines.length === 0 ? [] : ["# types delta", "type\tstrict_i_sites\tstrict_i_files\tgroups\tnew_files\tgone_files", ...lines], changed: lines.length, newConsumers };
+  const header = "type\tstrict_i_sites\tstrict_i_files\tgroups\tnew_files\tgone_files\tshape";
+  return { lines: lines.length === 0 ? [] : ["# types delta", header, ...lines], changed: lines.length, newConsumers, shapes: shapes.size };
 }
 
 function vacuityDelta(base: ReadonlyArray<VacuityRow>, now: ReadonlyArray<VacuityRow>): Delta {
@@ -912,19 +944,25 @@ function producersDelta(base: ReadonlyArray<ProducerRow>, now: ReadonlyArray<Pro
 
 /** The differences between two censuses and the summary line a design spike reads first. */
 export function formatDelta(base: Census, now: Census): string {
-  const types = typesDelta(base.types, now.types);
+  const types = typesDelta(base, now);
   const vacuity = vacuityDelta(base.vacuity, now.vacuity);
   const obligations = obligationsDelta(base.records, now.records);
   const fanIn = fanInDelta(base.fanIn, now.fanIn);
   const producers = producersDelta(base.producers, now.producers);
-  const summary = `hub-census: ${types.newConsumers} types with new strict (i) consumers outside their owner family, ${obligations.newFields} new obligation fields, ${vacuity.changed} vacuity facts changed, ${fanIn.changed} producers with changed fan-in, ${producers.changed} State producers added, removed or reclassified`;
-  return [...[types, vacuity, obligations, fanIn, producers].flatMap((delta) => (delta.lines.length === 0 ? [] : [...delta.lines, ""])), summary, ""].join("\n");
+  const summary = [
+    `hub-census: ${types.newConsumers} types with new strict (i) consumers outside their owner family`, `${obligations.newFields} new obligation fields`,
+    `${vacuity.changed} vacuity facts changed`, `${fanIn.changed} producers with changed fan-in`, `${producers.changed} State producers added, removed or reclassified`,
+    `${types.shapes} types with a changed shape`,
+  ].join(", ");
+  const sections = [types, vacuity, obligations, fanIn, producers];
+  return [...sections.flatMap((delta) => (delta.lines.length === 0 ? [] : [...delta.lines, ""])), summary, ""].join("\n");
 }
 
 function onlyTypes(census: Census, selected: ReadonlySet<string> | undefined): Census {
   if (selected === undefined) return census;
   const wanted = (r: TypeRow): boolean => selected.has(r.type) || selected.has(withoutKernel(r.type)) || selected.has(lastComponent(r.type));
-  return { ...census, types: census.types.filter(wanted) };
+  const named = (full: string): boolean => selected.has(full) || selected.has(withoutKernel(full)) || selected.has(lastComponent(full));
+  return { ...census, types: census.types.filter(wanted), shapes: new Map([...census.shapes].filter(([full]) => named(full))) };
 }
 
 function parseOptions(argv: ReadonlyArray<string>): { base?: string; types?: string; root?: string } | string {
