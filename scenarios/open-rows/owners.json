@@ -1,4 +1,10 @@
 {
+  "activity-local-scope": [
+    "PC-CF-07",
+    "PC-MI-04",
+    "PC-MI-05",
+    "PC-SCOPE-04"
+  ],
   "activity-split-merge": [
     "PC-CF-07"
   ],

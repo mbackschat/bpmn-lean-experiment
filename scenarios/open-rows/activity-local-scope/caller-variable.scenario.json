@@ -1,0 +1,52 @@
+{
+  "kind": "scenario",
+  "id": "activity-local-scope-caller-variable",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "activity-local-scope-call-condition-caller-variable",
+    "relativePath": "scenarios/open-rows/activity-local-scope/call-condition-caller-variable.bpmn",
+    "sha256": "d239cfa4b741657fee6d3ca7f07e7476997e1ab179d7b57162f32c02f3dc3e24",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "eligible",
+          "value": {
+            "kind": "boolean",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "assess",
+      "occurrence": {
+        "processInstanceId": "call:10:Instance_1:5:Check:1",
+        "elementId": "Assess",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.4.1",
+      "BPMN 2.0.2 §13.3.2"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/CallableElementActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationProcessEnd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/BpmnActivityBehavior.java"
+    ]
+  }
+}

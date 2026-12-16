@@ -1,0 +1,70 @@
+{
+  "kind": "scenario",
+  "id": "activity-local-scope-sequential-input-condition",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "activity-local-scope-sequential-own-input",
+    "relativePath": "scenarios/open-rows/activity-local-scope/sequential-own-input.bpmn",
+    "sha256": "11a050f6c1e78b818f555840e8ffe4495dade30fbbf05dac31d7790fc469addd",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "halt",
+          "value": {
+            "kind": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "items",
+          "value": {
+            "kind": "stringList",
+            "value": [
+              "first",
+              "second"
+            ]
+          }
+        },
+        {
+          "name": "stopNow",
+          "value": {
+            "kind": "boolean",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "first",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Review",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.4.1",
+      "BPMN 2.0.2 §13.3.7"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/MultiInstanceActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ParallelMultiInstanceActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/SequentialMultiInstanceActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}
