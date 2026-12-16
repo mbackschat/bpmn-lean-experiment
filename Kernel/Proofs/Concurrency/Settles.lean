@@ -72,7 +72,7 @@ theorem enabled_rested {ctx : Ctx} {s : State} {d : Option UnitKey} {log : Step.
     (ordered : ctx.program.options.branchSchedule = .orderInvariant)
     (unsignalled : Step.firstBreadth s.queuedSignals = none) (untokened : Step.nextToken ctx log s = none)
     (unidle : Step.idleScope? ctx s = none) : Step.enabledUnits s d (Step.idleChecks ctx s) = [] := by
-  rw [Laws.Step.nextToken_eq, ordered] at untokened
+  rw [Laws.Step.nextToken_orderInvariant ordered] at untokened
   rw [Laws.Step.idleScope?_eq, Laws.Step.leastPosition_eq, List.head?_eq_none_iff, ← List.length_eq_zero_iff,
     List.length_mergeSort, List.length_eq_zero_iff, ← Laws.Step.idleChecks_eq] at unidle
   rw [enabled_unsignalled unsignalled, Laws.Step.earliest_eq_none.mp untokened, unidle, List.map_nil, List.map_nil,
@@ -100,7 +100,7 @@ theorem fire_of_closureStep {hooks : Hooks} {ctx : Ctx} (ordered : ctx.program.o
     rw [Option.some.inj queued]
   | @token _ _ _ token _ unsignalled next ran =>
     rw [fixed] at ran
-    rw [Laws.Step.nextToken_eq, ordered] at next
+    rw [Laws.Step.nextToken_orderInvariant ordered] at next
     have queued := Laws.Step.earliest_mem next
     refine ⟨.token key, by simp [ClosureUnit.draining, drains, unsignalled],
       fire_of_enabled (e := .token key token) ⟨by simp, by simp⟩ ?_ (by simp [ClosureUnit.names])

@@ -196,6 +196,12 @@ theorem nextToken_eq {ctx : Ctx} {log : RunLog} {state : State} :
       | .declarationDepthFirst => if (idleScope? ctx state).isSome then none else latest log state.queuedTokens := by
   unfold nextToken; rfl
 
+/-- Under `orderInvariant` the next token is the earliest queued one. -/
+theorem nextToken_orderInvariant {ctx : Ctx} {log : RunLog} {state : State}
+    (invariant : ctx.program.options.branchSchedule = .orderInvariant) :
+    nextToken ctx log state = earliest log state.queuedTokens := by
+  rw [nextToken_eq, invariant]
+
 /-- `Step.nextIndexed` restated: `nextToken`'s choice read off the token schedule index, whether an idle scope
 occurrence completes first read off the idle index. -/
 theorem nextIndexed_eq {ctx : Ctx} {log : RunLog} {queue : TokenQueue} {idle : IdleRanked}
