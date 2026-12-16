@@ -31,7 +31,10 @@
  * The delta also reports what no consumer count shows, from [hub-census-shape.ts](hub-census-shape.ts): `types delta` lists
  * a type whose constructors, fields or definition body changed with its `shape` (`+ctor a,b`, `-field c`, `~field d` for a
  * changed type, `body`, `head`), whether or not a count moved, and shows `-` for the counts of a type outside the types
- * table; and `producers delta` lists State operations that entered or left the derived producers.
+ * table; `obligations delta` lists a record field whose type changed under an unchanged name (`retyped_fields`);
+ * `premise delta` lists each Laws or Proofs theorem whose binders changed under an unchanged name (a binder's type or
+ * bracket kind, `+name`, `-name`) and that another declaration calls, with the declarations and files that call it, which
+ * owe the new premise; and `producers delta` lists State operations that entered or left the derived producers.
  *
  * Every count is a lower bound. A hand check of 20 reported sites found 2 errors, all false negatives (consumers the
  * census missed), so a zero means "none found". The census reads text, not elaborated terms, and cannot see:
@@ -48,7 +51,9 @@
  * - vacuity discharges that are not named by a tactic keyword within a line of the fact's use, and facts whose
  *   name, binders and types carry none of the quiet/committed keywords;
  * - records whose fields do not match the hook, signal, mutator or phase vocabulary or a contract-style name;
- * - a change that reaches a type behind unchanged text (an abbreviation's body, an `open` that resolves a name otherwise);
+ * - a change that reaches a type or binder behind unchanged text (an abbreviation's body, an `open` that resolves a name
+ *   otherwise), and a law theorem whose conclusion alone changed, which `premise delta` leaves out because no producer owes
+ *   anything new;
  * - a State operation that reaches a content field through a helper outside the State files, or a producer whose name
  *   another call shares.
  *
@@ -71,7 +76,7 @@ import { parseArgs } from "node:util";
 import { ownersTableEntries } from "./kernel-guards-dispatch.ts";
 import { fanInRows, stateProducers, type FanInRow, type ProducerRow } from "./hub-census-producers.ts";
 import { projectionsNamed, qualifiedName, receiverTypes, standing } from "./hub-census-receivers.ts";
-import { shapeChange, typeShapes, type TypeShape } from "./hub-census-shape.ts";
+import { lawSignatures, premiseChange, shapeChange, typeShapes, type LawSignature, type TypeShape } from "./hub-census-shape.ts";
 
 import {
   rx,
@@ -747,6 +752,7 @@ export type Census = Readonly<{
   fanIn: ReadonlyArray<FanInRow>;
   producers: ReadonlyArray<ProducerRow>;
   shapes: ReadonlyMap<string, TypeShape>;
+  laws: ReadonlyMap<string, LawSignature>;
 }>;
 
 export function takeCensus(source: KernelSource): Census {
@@ -760,7 +766,7 @@ export function takeCensus(source: KernelSource): Census {
   const sites = siteRows(model);
   return {
     types: typeRows(model, guarded, sites.rows), vacuity: vacuityRows(model), records: recordRows(model), fanIn: fanInRows(model, producers), producers,
-    shapes: typeShapes(model),
+    shapes: typeShapes(model), laws: lawSignatures(model, sites.resolvedBy),
   };
 }
 
@@ -885,11 +891,21 @@ function vacuityDelta(base: ReadonlyArray<VacuityRow>, now: ReadonlyArray<Vacuit
   return { lines: lines.length === 0 ? [] : ["# vacuity delta", header, ...lines], changed: lines.length, newConsumers: 0 };
 }
 
-function obligationsDelta(base: ReadonlyArray<RecordRow>, now: ReadonlyArray<RecordRow>): Delta & { newFields: number } {
-  const before = new Map(base.map((r) => [r.record, r]));
-  const after = new Map(now.map((r) => [r.record, r]));
+/** The fields a record kept under their names whose type text changed, for the records of a census by their short name. */
+function retypedFields(base: Census, now: Census, record: string): string[] {
+  const find = (census: Census): TypeShape | undefined => [...census.shapes].find(([full]) => withoutKernel(full) === record)?.[1];
+  const was = find(base);
+  const is = find(now);
+  if (was === undefined || is === undefined) return [];
+  return [...is.parts].filter(([name, type]) => name.startsWith("field ") && was.parts.has(name) && was.parts.get(name) !== type).map(([name]) => name.slice("field ".length));
+}
+
+function obligationsDelta(base: Census, now: Census): Delta & { newFields: number; retyped: number } {
+  const before = new Map(base.records.map((r) => [r.record, r]));
+  const after = new Map(now.records.map((r) => [r.record, r]));
   const lines: string[] = [];
   let newFields = 0;
+  let retyped = 0;
   for (const name of [...new Set([...before.keys(), ...after.keys()])].sort(compareText)) {
     const was = before.get(name);
     const is = after.get(name);
@@ -901,13 +917,33 @@ function obligationsDelta(base: ReadonlyArray<RecordRow>, now: ReadonlyArray<Rec
     const lostFields = added(isFields, wasFields);
     const newEnumerators = added(wasEnumerators, isEnumerators);
     const goneEnumerators = added(isEnumerators, wasEnumerators);
-    if (gained.length === 0 && lostFields.length === 0 && newEnumerators.length === 0 && goneEnumerators.length === 0) continue;
+    const changedTypes = was === undefined || is === undefined ? [] : retypedFields(base, now, name);
+    if (gained.length === 0 && lostFields.length === 0 && changedTypes.length === 0 && newEnumerators.length === 0 && goneEnumerators.length === 0) continue;
     newFields += gained.length;
+    retyped += changedTypes.length;
     const status = was === undefined ? "new" : is === undefined ? "removed" : "changed";
-    lines.push([name, status, capped(gained), capped(lostFields), arrow(wasEnumerators.size, isEnumerators.size), capped(newEnumerators), capped(goneEnumerators)].join("\t"));
+    lines.push([name, status, capped(gained), capped(lostFields), capped(changedTypes), arrow(wasEnumerators.size, isEnumerators.size), capped(newEnumerators), capped(goneEnumerators)].join("\t"));
   }
-  const header = "record\tchange\tnew_fields\tgone_fields\tenumerating_decls\tnew_enumerating\tgone_enumerating";
-  return { lines: lines.length === 0 ? [] : ["# obligations delta", header, ...lines], changed: lines.length, newConsumers: 0, newFields };
+  const header = "record\tchange\tnew_fields\tgone_fields\tretyped_fields\tenumerating_decls\tnew_enumerating\tgone_enumerating";
+  return { lines: lines.length === 0 ? [] : ["# obligations delta", header, ...lines], changed: lines.length, newConsumers: 0, newFields, retyped };
+}
+
+/**
+ * The law theorems of Laws and Proofs whose binders changed under an unchanged name and that another declaration calls,
+ * with the number of declarations and files that call each: the callers owe the new premise.
+ */
+function premisesDelta(base: ReadonlyMap<string, LawSignature>, now: ReadonlyMap<string, LawSignature>): Delta {
+  const lines: string[] = [];
+  for (const [name, is] of [...now].sort(([a], [b]) => compareText(a, b))) {
+    const was = base.get(name);
+    if (was === undefined || is.callers.length === 0) continue;
+    const changes = premiseChange(was, is);
+    if (changes.length === 0) continue;
+    if (was.result !== is.result) changes.push("result");
+    lines.push([withoutKernel(name), changes.join(","), is.callers.length, is.callFiles, capped(is.callers, 6)].join("\t"));
+  }
+  const header = "theorem\tchanged\tcalls\tcall_files\tcallers";
+  return { lines: lines.length === 0 ? [] : ["# premise delta", header, ...lines], changed: lines.length, newConsumers: 0 };
 }
 
 function fanInDelta(base: ReadonlyArray<FanInRow>, now: ReadonlyArray<FanInRow>): Delta {
@@ -946,15 +982,16 @@ function producersDelta(base: ReadonlyArray<ProducerRow>, now: ReadonlyArray<Pro
 export function formatDelta(base: Census, now: Census): string {
   const types = typesDelta(base, now);
   const vacuity = vacuityDelta(base.vacuity, now.vacuity);
-  const obligations = obligationsDelta(base.records, now.records);
+  const obligations = obligationsDelta(base, now);
   const fanIn = fanInDelta(base.fanIn, now.fanIn);
   const producers = producersDelta(base.producers, now.producers);
+  const premises = premisesDelta(base.laws, now.laws);
   const summary = [
     `hub-census: ${types.newConsumers} types with new strict (i) consumers outside their owner family`, `${obligations.newFields} new obligation fields`,
     `${vacuity.changed} vacuity facts changed`, `${fanIn.changed} producers with changed fan-in`, `${producers.changed} State producers added, removed or reclassified`,
-    `${types.shapes} types with a changed shape`,
+    `${types.shapes} types with a changed shape`, `${obligations.retyped} retyped record fields`, `${premises.changed} law theorems with changed premises`,
   ].join(", ");
-  const sections = [types, vacuity, obligations, fanIn, producers];
+  const sections = [types, vacuity, obligations, fanIn, producers, premises];
   return [...sections.flatMap((delta) => (delta.lines.length === 0 ? [] : [...delta.lines, ""])), summary, ""].join("\n");
 }
 

@@ -30,8 +30,8 @@ function writeTree(root: string, files: Readonly<Record<string, string>>): void 
 const unrelatedOwners = "def owners : List (Name × List Name) := [\n  (`Kernel.Unrelated, [`Kernel.Step])]\n";
 
 /** The summary line of a delta, the counts a test does not name being zero. */
-const summaryLine = (consumers = 0, fields = 0, vacuity = 0, fanIn = 0, producers = 0, shapes = 0): string =>
-  `hub-census: ${consumers} types with new strict (i) consumers outside their owner family, ${fields} new obligation fields, ${vacuity} vacuity facts changed, ${fanIn} producers with changed fan-in, ${producers} State producers added, removed or reclassified, ${shapes} types with a changed shape`;
+const summaryLine = (consumers = 0, fields = 0, vacuity = 0, fanIn = 0, producers = 0, shapes = 0, retyped = 0, premises = 0): string =>
+  `hub-census: ${consumers} types with new strict (i) consumers outside their owner family, ${fields} new obligation fields, ${vacuity} vacuity facts changed, ${fanIn} producers with changed fan-in, ${producers} State producers added, removed or reclassified, ${shapes} types with a changed shape, ${retyped} retyped record fields, ${premises} law theorems with changed premises`;
 
 function withTree<T>(files: Readonly<Record<string, string>>, body: (root: string) => T): T {
   const root = mkdtempSync(path.join(tmpdir(), "hub-census-"));
@@ -391,6 +391,58 @@ test("a changed body of a Prop-valued definition appears in the types delta", ()
 test("a comment or layout change of a type is no shape change", () => {
   const delta = deltaOf({ "Kernel/Phase.lean": phase("") }, { "Kernel/Phase.lean": phase("").replace("  | before", "  /-- the first. -/\n  |   before -- first") });
   assert.deepEqual(section(delta, "types delta"), []);
+});
+
+const hookRecord = (type: string): string => `namespace Kernel
+structure HookOps where
+  onEnter : ${type}
+  onLeave : Nat
+  onFail : Nat
+end Kernel
+`;
+const hooksOf = "namespace Kernel\nstructure Hooks where\n  onEnter : Nat\n  onLeave : Nat\n  onFail : Nat\nend Kernel\n";
+
+test("a record field whose type changed under an unchanged name appears in the obligations delta", () => {
+  const files = (type: string): Files => ({ "Kernel/Hooks.lean": hooksOf, "Kernel/Laws/Contract.lean": hookRecord(type) });
+  const delta = deltaOf(files("Nat"), files("Nat → Nat"));
+  assert.deepEqual(section(delta, "obligations delta"), [
+    "# obligations delta",
+    "record\tchange\tnew_fields\tgone_fields\tretyped_fields\tenumerating_decls\tnew_enumerating\tgone_enumerating",
+    "HookOps\tchanged\t\t\tonEnter\t0->0 (+0)\t\t",
+  ]);
+  assert.ok(delta.endsWith(`${summaryLine(0, 0, 0, 0, 0, 1, 1)}\n`));
+});
+
+const premises = (binder: string): Files => ({
+  "Kernel/Laws/Premises.lean": `namespace Kernel.Laws
+theorem opens_wellFormed {n : Nat} (jobRole : ${binder}) : n = n := rfl
+theorem lonely_wellFormed {n : Nat} (jobRole : ${binder}) : n = n := rfl
+theorem renamed_wellFormed {n : Nat} (jobRole : ${binder}) : n = n := rfl
+end Kernel.Laws
+`,
+  "Kernel/Proofs/Producer.lean": "namespace Kernel.Proofs\ntheorem producer_ok (n : Nat) : n = n := Laws.opens_wellFormed rfl\ntheorem again_ok (n : Nat) : n = n := Laws.opens_wellFormed rfl\nend Kernel.Proofs\n",
+  "Kernel/Run/Outside.lean": `namespace Kernel.Run\ntheorem outside_wellFormed {n : Nat} (jobRole : ${binder}) : n = n := rfl\ntheorem user_ok (n : Nat) : n = n := outside_wellFormed rfl\nend Kernel.Run\n`,
+  "Kernel/Proofs/Reader.lean": "namespace Kernel.Proofs\ntheorem reader_ok (n : Nat) : n = n := Laws.renamed_wellFormed rfl\nend Kernel.Proofs\n",
+});
+
+test("a law theorem whose premise type changed under its name is listed with its call sites, and one nobody calls is not", () => {
+  const delta = deltaOf(premises("1 = 1"), premises("1 = 1 ∧ 2 = 2"));
+  assert.deepEqual(section(delta, "premise delta"), [
+    "# premise delta",
+    "theorem\tchanged\tcalls\tcall_files\tcallers",
+    "Laws.opens_wellFormed\tjobRole\t2\t1\tProofs.again_ok,Proofs.producer_ok",
+    "Laws.renamed_wellFormed\tjobRole\t1\t1\tProofs.reader_ok",
+  ]);
+  assert.ok(delta.endsWith(`${summaryLine(0, 0, 0, 0, 0, 0, 0, 2)}\n`));
+});
+
+test("a changed conclusion alone does not list a law theorem, and a changed proof body does not either", () => {
+  const files = (result: string, proof: string): Files => ({
+    "Kernel/Laws/Premises.lean": `namespace Kernel.Laws\ntheorem opens_wellFormed {n : Nat} (held : n = n) : ${result} := ${proof}\nend Kernel.Laws\n`,
+    "Kernel/Proofs/Producer.lean": "namespace Kernel.Proofs\ntheorem producer_ok (n : Nat) : n = n := Laws.opens_wellFormed rfl |>.1\nend Kernel.Proofs\n",
+  });
+  assert.deepEqual(section(deltaOf(files("n = n ∧ True", "⟨held, trivial⟩"), files("n = n ∧ n = n", "⟨held, held⟩")), "premise delta"), []);
+  assert.deepEqual(section(deltaOf(files("n = n ∧ True", "⟨held, trivial⟩"), files("n = n ∧ True", "⟨held, by trivial⟩")), "premise delta"), []);
 });
 
 const committedFacts = `namespace Kernel
