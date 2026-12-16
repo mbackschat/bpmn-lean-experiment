@@ -585,11 +585,13 @@ function firstWithdrawals(reading: Reading, program: Program, visit: Visit): Wit
 /**
  * Whether a resumption's first visit removes `element` together with the level its token goes on in, so the
  * continuation never moves beside the resumption: the removal reaches `element` and is not an interruption of `element`
- * itself, whose outflow lies outside it.
+ * itself, whose outflow lies outside it. Never for a compensation handler, whose completion emits no token but resumes
+ * its trigger and begins its fellows by signals (`SignalTag.CompensationReady`), which the removal, a signal too, runs
+ * beside.
  */
 function preempts(reading: Reading, program: Program, visit: Visit, element: Element): boolean {
   const id = elementHeader(element).id;
-  return firstWithdrawals(reading, program, visit).some((withdrawal) =>
+  return !handler(reading, element) && firstWithdrawals(reading, program, visit).some((withdrawal) =>
     withdrawal.root !== id && surelyRemoves(program, withdrawal, id));
 }
 

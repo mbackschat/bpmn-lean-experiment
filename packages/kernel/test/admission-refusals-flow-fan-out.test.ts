@@ -706,6 +706,23 @@ test("flow fan-out: a write a Conditional boundary's interruption removes first 
   assert.equal(refusalOf(shape(false)(base())), "flow.concurrentWrite");
 });
 
+test("flow fan-out: a write whose wake interrupts the process is held against a compensation handler's trigger, not against a token", () => {
+  // `S → A → X → E`: `HA`, `A`'s handler, writes `x` when `X` begins it; else `X` writes it itself. `K` waits for `x`.
+  const shape = (compensates: boolean, interrupting: boolean): Json => {
+    const [undo, undoInner] = compensates ? writer("HA", "x", "undone", null, { forCompensation: true, incoming: [], outgoing: [] })
+      : writer("X", "x", "done");
+    return withOptions(model([start("S"),
+      activity("A", userWork(), compensates ? { compensationHandlers: ["HA"], boundaries: [boundary("CA", compensationTrigger, { interrupting: false })] } : {}),
+      ...(compensates ? [throwing("X", compensateAll)] : []), ...undo, end("E"),
+      scope("K", eventSubProcess(whenPresent("x"), interrupting)), start("KS", whenPresent("x"), [], "K"), end("KE", "none", "K")],
+    [flow("f1", "S", "A"), flow("a", "A", "X"), flow("x", "X", "E"), flow("k", "KS", "KE"), ...undoInner])(base()),
+    { abnormalScopeEnd: "completesNormally" });
+  };
+  assert.equal(refusalOf(shape(true, true)), "flow.concurrentInterference");
+  assert.equal(refusalOf(shape(true, false)), null);
+  assert.equal(refusalOf(shape(false, true)), null);
+});
+
 test("flow fan-out: two interrupting Conditional boundaries of one host are one contest the input's ranking orders", () => {
   const [first, firstInner] = writer("NW", "outcome", "first");
   const [second, secondInner] = writer("MW", "outcome", "second");

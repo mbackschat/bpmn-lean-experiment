@@ -385,9 +385,10 @@ def withdrawsHostBoundary (reading : Reading) (program : Program) : Visit → Vi
 
 /-- Whether a resumption's first visit removes `element` together with the level its token goes on in, so the
 continuation never moves beside the resumption: the removal reaches `element` and is not an interruption of `element`
-itself, whose outflow lies outside it. -/
+itself, whose outflow lies outside it. Never for a compensation handler, whose completion emits no token but resumes its
+trigger and begins its fellows by signals (`Signal.compensationReady`), which the removal, a signal too, runs beside. -/
 def preempts (reading : Reading) (program : Program) (visit : Visit) (element : Element) : Bool :=
-  (firstWithdrawals reading program visit).any fun withdrawal =>
+  !handler reading element && (firstWithdrawals reading program visit).any fun withdrawal =>
     withdrawal.root != some element.header.id &&
       surelyRemoves program withdrawal element.header.id
 
