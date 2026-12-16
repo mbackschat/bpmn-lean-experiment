@@ -345,3 +345,10 @@ test("rejects non-self-contained generated DI and terminates a genuinely stalled
   );
   assert.ok(performance.now() - startedAt < 1_000);
 });
+
+test("rejects with an Error when the layout worker throws a value that is none", async () => {
+  await assert.rejects(
+    runLayoutWorker("", 5_000, 1, new URL("./throwing-worker.ts", import.meta.url)),
+    (failure: unknown) => failure instanceof Error && /BPMN layout worker failed: layout engine stopped/u.test(failure.message),
+  );
+});
