@@ -147,8 +147,7 @@ function runOnce(program: Program, inputs: ReadonlyArray<readonly [Input, TimerF
 
 /**
  * The outcome of `stimuli` under the schedule that takes `pick` at every choice, up to the first input that does not
- * commit: the settle-agreement witnesses compare what two picks commit as states, which the tiers compare as observations
- * only.
+ * commit: the settle-agreement witnesses name the two picks they compare, where `everyOrder` reports a tier only.
  */
 export function outcomeUnder(program: Program, stimuli: readonly Stimulus[], pick: (options: number, round: number) => number): Outcome {
   let state: State | null = null;

@@ -6,7 +6,7 @@
  * classes R1 and R2 the spike found after the A5 correction, the documented Signal-resumption bound the first hosted
  * hunt drew (seed 1008), the documented bounds the widened generator's hunts drew (a Call's output while its called
  * instance waits, the work after an Inclusive join, a value-blind equality), and two refusals the narrowed entries "work
- * after a join" and "held body release" must not explain; a seeded row shows
+ * after a join" and "held body release" must not explain; one row pins the failures the order still chooses between; a seeded row shows
  * the gate fails F7, the loop-item under-refusal of the uncorrected A5 design; and a fixed seed's generated shapes must
  * hold no admitted race. The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, base, boundary, callWork, catchEvent, definitionRef, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, signal,
+  activity, base, boundary, callWork, catchEvent, definitionRef, duration, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, signal,
   signalThrow, start,
   text as literalText, throwing, userWork, variable, wired, withOptions, writer,
 } from "../../kernel/test/admission-refusal-support.ts";
@@ -22,8 +22,9 @@ import {
   bodyBesideWriters, boundariesInLine, boundaryOfHeld, conditionalsInLine, disjointConditions, heldBeforeConditional, loopItemRedeclared,
   whenPresent,
 } from "../../kernel/test/a5-pairing-witnesses.ts";
+import { FailureTag } from "@bpmn-lean/kernel";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
-import { checkModel, declaringAll, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus } from "./schedule-oracle.ts";
+import { checkModel, declaringAll, outcomeUnder, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus } from "./schedule-oracle.ts";
 import { shapes } from "./schedule-oracle-shapes.ts";
 
 type Json = Record<string, unknown>;
@@ -342,6 +343,41 @@ test("schedule oracle: F7's race fails the gate under the uncorrected A5 design'
   const admission = admissionOf(programOf(json));
   assert.equal(admission.code, "flow.concurrentWrite");
   assert.equal(classify(json, admission, verdict).action, Action.Agree);
+});
+
+/**
+ * `S -> T -> F`, the fork's `A` failing for want of a satisfied outgoing flow and its `B` arming a Timer whose deadline
+ * leaves the representable range, so each branch fails the closure and the order decides which failure ends the attempt.
+ */
+function failingBranches(continuationFailure: string): Json {
+  const never = { simpleBoolean: { body: { isPresent: { name: "go" } } } };
+  const shape = model([
+    start("S"), catchEvent("T", duration("PT2S")), gateway("F", "parallel"), activity("A", "none"), end("AE"), end("AX"),
+    catchEvent("B", duration("P300000Y")), end("BE"),
+  ], [
+    flow("s", "S", "T"), flow("t", "T", "F"), flow("f1", "F", "A"), flow("f2", "F", "B"), flow("a", "A", "AE", never), flow("ax", "A", "AX", never),
+    flow("b", "B", "BE"),
+  ]);
+  return wired(declaringAll(withOptions(shape(base()), { continuationFailure, incidentProcessCancellation: continuationFailure === "incident" })));
+}
+
+test("schedule oracle: which of two failing branches runs first decides an admitted job's failure, and whether a job that keeps incidents commits", () => {
+  const stimuli: Stimulus[] = [
+    { kind: "start", commandId: "start", instanceId: "I", variables: [] },
+    { kind: "timerFire", commandId: "fire", occurrence: at("T"), logicalTimeMs: 2000, at: 2000 },
+  ];
+  const ends = (continuationFailure: string): string[] => {
+    const program = programOf(failingBranches(continuationFailure));
+    assert.equal(admissionOf(program).code, null);
+    return [() => 0, (options: number) => options - 1].map((pick) => {
+      const outcome = outcomeUnder(program, stimuli, pick);
+      return outcome.ok ? "commits" : JSON.stringify(outcome.failure);
+    }).sort();
+  };
+  const unrepresentable = JSON.stringify({ tag: FailureTag.Unsupported, code: "timer-deadline" });
+  // An incident keeps a rolled-back attempt and refuses an unsupported one, so one order commits where the other refuses.
+  assert.deepEqual(ends("incident"), ["commits", unrepresentable]);
+  assert.deepEqual(ends("rolledBack"), [JSON.stringify({ tag: FailureTag.RolledBack, code: "activity-no-outgoing-flow" }), unrepresentable]);
 });
 
 /** The fast lane's generated rows: a fixed seed, so a failure replays. */
