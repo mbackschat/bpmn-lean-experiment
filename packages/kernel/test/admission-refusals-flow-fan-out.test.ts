@@ -370,6 +370,28 @@ const releasedHandler = (shared: boolean) => {
 };
 
 /**
+ * A fork into the Conditional catch `C` on `x`, then `path`, and the User Task subject `A`, whose handler `HA` writes `x`
+ * once the Compensation throw `X` begins it, then `next`. The write wakes `C` in the closure that resumes `X`: a handler
+ * has no flow of its own, so what follows it is what its completion resumes.
+ */
+const wakingHandler = (path: [Json[], Json[], string], next: [Json[], Json[], string]) => {
+  const [undo, undoInner] = writer("HA", "x", "undone", null, { forCompensation: true, incoming: [], outgoing: [] });
+  return model([start("S"), gateway("F", "parallel"), catchEvent("C", whenPresent("x")), ...path[0],
+    activity("A", userWork(), { compensationHandlers: ["HA"],
+      boundaries: [boundary("CA", compensationTrigger, { interrupting: false })] }), ...undo,
+    throwing("X", compensateAll), ...next[0]],
+  [flow("f1", "S", "F"), flow("fc", "F", "C"), flow("c", "C", path[2]), flow("fa", "F", "A"), flow("a", "A", "X"),
+    flow("x", "X", next[2]), ...path[1], ...next[1], ...undoInner]);
+};
+/** The End `id` carrying `record`. */
+const ending = (id: string, record: Json | string = "none"): [Json[], Json[], string] => [[end(id, record)], [], id];
+/** The writer `id` of `name`, then its End. */
+const writing = (id: string, name: string): [Json[], Json[], string] => {
+  const [written, inner] = writer(id, name, id);
+  return [[...written, end(`${id}X`)], [flow(`${id}x`, id, `${id}X`), ...inner], id];
+};
+
+/**
  * The User Task `H` carries the non-interrupting Conditional boundaries `N` on `a` and `M` on `b`, which one arming may
  * find true together though no single write makes both true; `N`'s path writes `outcome`, `M`'s too when `writes`, else
  * waits at the User Task `MW` (P1 census, G2).
@@ -601,6 +623,18 @@ const rows: Row[] = [
     description: "a write's continuation beside a released compensation handler's thrower resuming, writing the same name",
     mutate: releasedHandler(true),
     control: releasedHandler(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a path a compensation handler's write wakes beside the resumed thrower's, writing the same name",
+    mutate: wakingHandler(writing("P", "outcome"), writing("N", "outcome")),
+    control: wakingHandler(writing("P", "outcome"), ending("E")),
+  },
+  {
+    code: "flow.concurrentInterference",
+    description: "a path a compensation handler's write wakes beside the resumed thrower's Terminate End",
+    mutate: wakingHandler(ending("CE"), ending("E", terminateThrow)),
+    control: wakingHandler(ending("CE"), ending("E")),
   },
   {
     code: "flow.concurrentWrite",

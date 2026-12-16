@@ -616,59 +616,6 @@ def pendingApart (reading : Reading) (program : Program) (left right : Visit) : 
     | _ => false
   closes left right || closes right left || around left right || around right left
 
-/-- Under `BranchSchedule.orderInvariant`, a write's Conditional firings may not conflict with the writer's continuation
-nor with each other: `Kernel.Feature.Subscriptions.offerWrites` queues the firings of the items one write makes true
-after the writer's completion, each contest at its first member's place in evaluation order, an order no input states
-(issue #81, review change 2). A writer is an element whose run writes, or a boundary whose firing writes; its
-continuation is held against each resumption its write may make true (`mayMakeTrue`), except one whose first visit
-removes it (`preempts`); an Event Sub-Process writes its start's outputs as it begins, so its entered children are
-held against them too. The Conditional resumptions `element` holds are held against every other one, whatever their
-reads: one write signal may write several names, a variable command's or a completion's outputs, and fire every
-Conditional reading any of them in one batch (#211); unless they are one contest (`contested`), whose order the
-input's ranking states, two anchored in distinct regions of a block stopping at the join closing it (`joinBetween`,
-#163), and against themselves when open twice at once (`againstItself`); never two that cannot be pending together
-(`pendingApart`), which no write wakes both. Every walk arms every
-Conditional once its unit writes (`closureWalk`), so two writing units beside a writing Conditional path conflict: a
-conservative bound. The releases one write queues after its firings run the same way (A5): each wake a write may cause
-(`writeWakes`) is held against the writer's continuation, unless it is the release of an element that cannot hold while
-the writer runs (`closedAt`, `holdsWriter`), and the release of a held occurrence of `element` against a second
-occurrence of itself and every other wake `pendingApart` does not exclude. A released occurrence begins as its arrival would, so its path follows what follows that
-arrival: a Multi-Instance body's completion, a handler's run's advance and its thrower's resumption (`beyond`). -/
-def writeFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
-  let resumed (written : NameSet) : List (Visit × Closure) :=
-    ((writeWakes program written).filter fun visit => match visit with
-      | .released held => !(closedAt reading program element visit || holdsWriter reading program element held)
-      | _ => true).map
-      fun visit => (visit, pathOf reading program [visit])
-  let written := (contribution reading program element).footprint.writes
-  let inside : List Visit := if ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome then
-      (((element.scope?).map fun (header, _) => program.enteredChildren header.id).getD []).map Visit.enters
-    else []
-  let own := if written.names.isEmpty && !written.all then none
-    else
-      let next := continuation reading program element
-      let begun := pathOf reading program inside
-      ((resumed written).filter fun (visit, _) => !preempts reading program visit element).findSome?
-        fun (_, wake) => conflict program next wake <|> conflict program begun wake
-  let fired := ((element.envelope?.map (·.boundaries)).getD []).findSome? fun boundary =>
-    if (reading.fires boundary).isEmpty then none
-    else
-      let next := checkedWalk reading program { stop := awaitsStimulus, ascends := true }
-        ((flowTargets program boundary.outgoing).map Visit.enters)
-      (resumed { names := reading.fires boundary }).findSome? fun (_, wake) => conflict program next wake
-  let together (left right : Visit) : Bool := visitKey left != visitKey right && !contested reading program left right
-  let owned := catching conditional element ++ if mayHold program element then [Visit.released element] else []
-  let wakes := conditionalCatches program ++ releasable program
-  let rivals := owned.findSome? fun visit =>
-    let wake := pathOf reading program [visit]
-    againstItself reading program visit <|>
-      (wakes.filter fun other => together visit other && !pendingApart reading program visit other).findSome? fun other =>
-        match joinBetween program visit other with
-        | some join => conflict program (checkedWalk reading program (stoppingAt join) [visit])
-            (checkedWalk reading program (stoppingAt join) [other])
-        | none => conflict program wake (pathOf reading program [other])
-  own <|> fired <|> rivals
-
 /-- What the instances of a looping `element` do in the closure that begins them, which
 `Kernel.Admission.MultiInstance.concurrentInstances` reads. -/
 structure InstanceClosure where
@@ -720,6 +667,79 @@ def completesTwice (reading : Reading) (program : Program) (subject : Element) :
     (subject.scope?.isSome && ((subject.envelope?).bind (·.multiInstance)).isSome &&
       (instanceClosure reading program subject).completes)
 
+/-- Whether the compensation handler `element` may run for two records in one closure: two distinct subjects name it
+(#155), or one may complete twice in one closure (`completesTwice`). -/
+def handlesTwice (reading : Reading) (program : Program) (element : Element) : Bool :=
+  (subjectsOf program element).eraseDups.length ≥ 2 ||
+    (subjectsOf program element).any fun id => (program.element? id).any (completesTwice reading program)
+
+/-- What runs after `element` completes in its closure: its own way on and what it makes beside it (`after`). A
+compensation handler has no flow, so what follows it is its trigger's continuation and fellow handlers. The walk neither
+runs `element` again nor completes it, since its trigger begins it once per record, unless it may run for another record
+(`handlesTwice`) or the path completes its subject again. -/
+def resumption (reading : Reading) (program : Program) (element : Element) : Closure :=
+  let along (walk : Walk) : Closure := checkedWalk reading program walk (after reading program walk element)
+  let every : Walk := { stop := awaitsStimulus, ascends := true }
+  if !handler reading element || handlesTwice reading program element then along every
+  else
+    let own := element.header.id
+    let once := along { stop := fun other => other.header.id == own || awaitsStimulus other, ascends := true
+                        ascendsInto := (· != own) }
+    if (subjectsOf program element).any once.completed.contains then along every else once
+
+/-- Under `BranchSchedule.orderInvariant`, a write's Conditional firings may not conflict with the writer's continuation
+nor with each other: `Kernel.Feature.Subscriptions.offerWrites` queues the firings of the items one write makes true
+after the writer's completion, each contest at its first member's place in evaluation order, an order no input states
+(issue #81, review change 2). A writer is an element whose run writes, or a boundary whose firing writes;
+what runs after it (`resumption`) is held against each resumption its write may make true (`mayMakeTrue`), except one whose first visit
+removes it (`preempts`); an Event Sub-Process writes its start's outputs as it begins, so its entered children are
+held against them too. The Conditional resumptions `element` holds are held against every other one, whatever their
+reads: one write signal may write several names, a variable command's or a completion's outputs, and fire every
+Conditional reading any of them in one batch (#211); unless they are one contest (`contested`), whose order the
+input's ranking states, two anchored in distinct regions of a block stopping at the join closing it (`joinBetween`,
+#163), and against themselves when open twice at once (`againstItself`); never two that cannot be pending together
+(`pendingApart`), which no write wakes both. Every walk arms every
+Conditional once its unit writes (`closureWalk`), so two writing units beside a writing Conditional path conflict: a
+conservative bound. The releases one write queues after its firings run the same way (A5): each wake a write may cause
+(`writeWakes`) is held against the writer's continuation, unless it is the release of an element that cannot hold while
+the writer runs (`closedAt`, `holdsWriter`), and the release of a held occurrence of `element` against a second
+occurrence of itself and every other wake `pendingApart` does not exclude. A released occurrence begins as its arrival would, so its path follows what follows that
+arrival: a Multi-Instance body's completion, a handler's run's advance and its thrower's resumption (`beyond`). -/
+def writeFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
+  let resumed (written : NameSet) : List (Visit × Closure) :=
+    ((writeWakes program written).filter fun visit => match visit with
+      | .released held => !(closedAt reading program element visit || holdsWriter reading program element held)
+      | _ => true).map
+      fun visit => (visit, pathOf reading program [visit])
+  let written := (contribution reading program element).footprint.writes
+  let inside : List Visit := if ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome then
+      (((element.scope?).map fun (header, _) => program.enteredChildren header.id).getD []).map Visit.enters
+    else []
+  let own := if written.names.isEmpty && !written.all then none
+    else
+      let next := resumption reading program element
+      let begun := pathOf reading program inside
+      ((resumed written).filter fun (visit, _) => !preempts reading program visit element).findSome?
+        fun (_, wake) => conflict program next wake <|> conflict program begun wake
+  let fired := ((element.envelope?.map (·.boundaries)).getD []).findSome? fun boundary =>
+    if (reading.fires boundary).isEmpty then none
+    else
+      let next := checkedWalk reading program { stop := awaitsStimulus, ascends := true }
+        ((flowTargets program boundary.outgoing).map Visit.enters)
+      (resumed { names := reading.fires boundary }).findSome? fun (_, wake) => conflict program next wake
+  let together (left right : Visit) : Bool := visitKey left != visitKey right && !contested reading program left right
+  let owned := catching conditional element ++ if mayHold program element then [Visit.released element] else []
+  let wakes := conditionalCatches program ++ releasable program
+  let rivals := owned.findSome? fun visit =>
+    let wake := pathOf reading program [visit]
+    againstItself reading program visit <|>
+      (wakes.filter fun other => together visit other && !pendingApart reading program visit other).findSome? fun other =>
+        match joinBetween program visit other with
+        | some join => conflict program (checkedWalk reading program (stoppingAt join) [visit])
+            (checkedWalk reading program (stoppingAt join) [other])
+        | none => conflict program wake (pathOf reading program [other])
+  own <|> fired <|> rivals
+
 /-- Under `BranchSchedule.orderInvariant`, the compensation handlers one Compensation throw or Cancel End may begin
 together may not conflict: a handler's own run, without the resumption of the trigger once it completes, which comes
 after every handler it races. `Kernel.Feature.Compensation.precedes` orders two records by Sequence Flow from one
@@ -765,8 +785,7 @@ def compensationFanOut (reading : Reading) (program : Program) (element : Elemen
     let rec pairs : List Element → Option String
       | [] => none
       | handler :: rest =>
-        let shared := (subjectsOf program handler).eraseDups.length ≥ 2 || (subjectsOf program handler).any twice
-        let against := (if shared then [handler] else []) ++ rest
+        let against := (if handlesTwice reading program handler then [handler] else []) ++ rest
         (against.filter (!ordered handler ·)).findSome? (fun other => conflict program (unit handler) (unit other)) <|>
           pairs rest
     pairs (handlersOf reading program element)

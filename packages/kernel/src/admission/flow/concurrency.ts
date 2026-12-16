@@ -49,6 +49,7 @@ import { QueuingMechanism, QueuingSite, joined, queuedAt, queuingMechanisms, rac
 import { flowReaches, onward, programEnteredChildren } from "../../il/paths.js";
 import {
   VisitTag,
+  after,
   anchors,
   ancestors,
   beyond,
@@ -911,11 +912,38 @@ function pendingApart(reading: Reading, program: Program, left: Visit, right: Vi
 }
 
 /**
+ * Whether the compensation handler `element` may run for two records in one closure: two distinct subjects name it
+ * (#155), or one may complete twice in one closure (`completesTwice`).
+ */
+const handlesTwice = (reading: Reading, program: Program, element: Element): boolean => {
+  const subjects = new Set(subjectsOf(program, element));
+  return subjects.size >= 2 || [...subjects].some((id) => {
+    const subject = programElement(program, id);
+    return subject !== null && completesTwice(reading, program, subject);
+  });
+};
+
+/**
+ * What runs after `element` completes in its closure: its own way on and what it makes beside it (`after`). A
+ * compensation handler has no flow, so what follows it is its trigger's continuation and fellow handlers. The walk
+ * neither runs `element` again nor completes it, since its trigger begins it once per record, unless it may run for another record
+ * (`handlesTwice`) or the path completes its subject again.
+ */
+function resumption(reading: Reading, program: Program, element: Element): Closure {
+  const along = (walk: Walk): Closure => checkedWalk(reading, program, walk, after(reading, program, walk, element));
+  const every: Walk = { stop: awaitsStimulus, ascends: true };
+  if (!handler(reading, element) || handlesTwice(reading, program, element)) return along(every);
+  const own = elementHeader(element).id;
+  const once = along({ stop: (other) => elementHeader(other).id === own || awaitsStimulus(other), ascends: true, ascendsInto: (id) => id !== own });
+  return subjectsOf(program, element).some((id) => once.completed.includes(id)) ? along(every) : once;
+}
+
+/**
  * Under `BranchSchedule.OrderInvariant`, a write's Conditional firings may not conflict with the writer's continuation
  * nor with each other: `feature/subscriptions/conditions.ts` `offerWrites` queues the firings of the items one write
  * makes true after the writer's completion, each contest at its first member's place in evaluation order, an order no
  * input states (issue #81, review change 2). A writer is an element whose run writes, or a boundary whose firing
- * writes; its continuation is held against each resumption its write may make true (`mayMakeTrue`), except one whose
+ * writes; what runs after it (`resumption`) is held against each resumption its write may make true (`mayMakeTrue`), except one whose
  * first visit removes it (`preempts`); an Event Sub-Process writes its start's outputs as it begins, so its entered
  * children are held against them too. The Conditional resumptions `element` holds are held against every other one,
  * whatever their reads: one write signal may write several names, a variable command's or a completion's outputs, and
@@ -941,7 +969,7 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
   const inside = scope !== null && scopeKindStart(scope[1].kind) !== null ? programEnteredChildren(program, scope[0].id).map(toEnter) : [];
   const own = (): string | null => {
     if (written.names.length === 0 && !written.all) return null;
-    const next = continuation(reading, program, element);
+    const next = resumption(reading, program, element);
     const begun = pathOf(reading, program, inside);
     return firstOf(resumed(written).filter(([visit]) => !preempts(reading, program, visit, element)),
       ([, wake]) => conflict(program, next, wake) ?? conflict(program, begun, wake));
@@ -1020,8 +1048,7 @@ function compensationFanOut(reading: Reading, program: Program, element: Element
       (first === second && !twice(first)) || joinedBy(first, second) || joinedBy(second, first)));
   const handlers = handlersOf(reading, program, element);
   for (const [index, handlerElement] of handlers.entries()) {
-    const shared = new Set(subjectsOf(program, handlerElement)).size >= 2 || subjectsOf(program, handlerElement).some(twice);
-    const against = [...(shared ? [handlerElement] : []), ...handlers.slice(index + 1)];
+    const against = [...(handlesTwice(reading, program, handlerElement) ? [handlerElement] : []), ...handlers.slice(index + 1)];
     const found = firstOf(against.filter((other) => !ordered(handlerElement, other)),
       (other) => conflict(program, unit(handlerElement), unit(other)));
     if (found !== null) return found;
