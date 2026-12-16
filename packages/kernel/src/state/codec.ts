@@ -25,7 +25,7 @@ type ScopeSlot = NonNullable<State["scopeOrdinals"]>["key"];
 type WireOmitted =
   | "queuedTokens" | "queuedSignals" | "outboxes" | "transitions" | "offerRounds" | "batchTokens" | "batchSignals" | "batchIntents"
   | "issuing" | "issueNext" | "issued" | "busyCount" | "idled" | "idleSeed" | "tokensIn" | "owners" | "attached" | "elements" | "reachIn"
-  | "reporting" | "offerSeed" | "calledIn" | "leftInstances";
+  | "reporting" | "offerSeed" | "calledIn" | "leftInstances" | "refs";
 
 /** A committed state as `encodeState` writes it: every keyed family as its list view, without the families the wire omits. */
 export type WireState = Omit<
@@ -155,8 +155,8 @@ function rangeKeyed(family: string, agrees: boolean): void {
  * copy of the publication (2,066,022 of long-burst's 2,067,466 bytes, 2026-11-13). Nor the closure's unit-keyed families,
  * the running micro-step's batches and the closure's issuer and issue table: every committed state holds them empty, the
  * issuer the seed's (`orderJournal`, DC4; `queueBatch`; `compact`, DC12), and a unit key is never a wire value. Nor the
- * busy and reach indexes, which `busyScopes` and `reachEntries` derive (DC21), nor the owner, attachment and element
- * indexes, which the scope occurrences and the open items determine (DC21), nor the called-instance index and the
+ * busy and reach indexes, which `busyScopes` and `reachEntries` derive (DC21), nor the owner, attachment, element
+ * and reference indexes, which the scope occurrences, the open items and the occurrences determine (DC21), nor the called-instance index and the
  * committed idle reports, which the scope occurrences and the busy index determine (`idleSeed`), nor the running-context,
  * resume and trigger indexes, which the runs determine (DC29), nor the retained-record index, which the retained records
  * determine, nor the parking order index, which the parked arrivals determine at rank 0, a run rank living only in a settle
@@ -170,7 +170,7 @@ function rangeKeyed(family: string, agrees: boolean): void {
 export function encodeState(state: State): WireState {
   const {
     queuedTokens, queuedSignals, outboxes, transitions, offerRounds, batchTokens, batchSignals, batchIntents, issuing, issueNext, issued, busyCount,
-    idled, idleSeed, tokensIn, owners, attached, elements, reachIn, reporting, offerSeed, calledIn, leftInstances, ...committed
+    idled, idleSeed, tokensIn, owners, attached, elements, reachIn, reporting, offerSeed, calledIn, leftInstances, refs, ...committed
   } = state;
   if (
     queuedTokens !== null || queuedSignals !== null || outboxes !== null || transitions !== null || offerRounds !== null || idled !== null ||
@@ -246,6 +246,6 @@ export function decodeState(program: Program, wire: WireState): State {
     activations: wireKeyed("activations", activationsOf(wire.activations)),
     queuedTokens: null, queuedSignals: null, outboxes: null, transitions: null, offerRounds: null, issuing: null, issueNext: 0, issued: null,
     busyCount: null, idled: null, idleSeed: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, reporting: null, offerSeed: null, calledIn: null,
-    leftInstances: null,
+    leftInstances: null, refs: null,
   });
 }

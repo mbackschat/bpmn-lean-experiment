@@ -30,7 +30,7 @@ const holds = <T extends true>(): T | undefined => undefined;
 type Omitted =
   | "queuedTokens" | "queuedSignals" | "outboxes" | "transitions" | "offerRounds" | "batchTokens" | "batchSignals" | "batchIntents"
   | "issuing" | "issueNext" | "issued" | "busyCount" | "idled" | "idleSeed" | "tokensIn" | "owners" | "attached" | "elements" | "reachIn"
-  | "reporting" | "offerSeed" | "calledIn" | "leftInstances";
+  | "reporting" | "offerSeed" | "calledIn" | "leftInstances" | "refs";
 /** The slot families the wire omits: the closure's marks and the indexes the runs and the parked arrivals determine. */
 type OmittedSlots = "parkedIndex" | "parkedBy" | "touchedBodies";
 type OmittedCompensation = "holders" | "resumes" | "triggers" | "touchedRuns" | "touchedRetained" | "retainedIn";
@@ -44,19 +44,12 @@ type RawKeyed<T> = {
   [K in keyof T]: [NonNullable<T[K]>] extends [{ readonly key: unknown; readonly left: unknown; readonly right: unknown }] ? K : never
 }[keyof T];
 
-/**
- * The one keyed family the wire still carries as its raw tree: `refs`, which `restoreIndexes` rebuilds from the occurrences,
- * so the wire's copy is dead weight. Dropping it would change the encoded bytes of every continuation, which this move
- * keeps; the exception is named so a second raw family fails the check.
- */
-type RawOnTheWire = "refs";
-
 export const coverage = [
   holds<Same<keyof Wire | Omitted, keyof State>>(),
   holds<Same<keyof Wire & Omitted, never>>(),
   holds<Same<keyof WireSlots | OmittedSlots, keyof State["slots"]>>(),
   holds<Same<keyof WireCompensation | OmittedCompensation, keyof State["slots"]["compensation"]>>(),
-  holds<Same<RawKeyed<Wire> | RawKeyed<WireSlots> | RawKeyed<WireCompensation>, RawOnTheWire>>(),
+  holds<Same<RawKeyed<Wire> | RawKeyed<WireSlots> | RawKeyed<WireCompensation>, never>>(),
 ];
 
 /**
@@ -128,8 +121,7 @@ for (const scenario of scenarios) {
       const derived = { journal: [], intents: [], offerSeed: null };
       const first = firstValueDisagreement(canonical({ ...state, ...derived }), canonical({ ...carried, ...derived }), "state");
       assert.equal(first, null, `${scenario.relativePath} ${JSON.stringify(first, (_, value: unknown) => typeof value === "bigint" ? String(value) : value)}`);
-      // Canonical, since the raw `refs` tree (`RawOnTheWire`) keeps the shape its inserts built, which a decode rebalances.
-      assert.equal(firstValueDisagreement(canonical(encoded), canonical(encodeState(carried)), "wire"), null);
+      assert.equal(firstValueDisagreement(encoded, encodeState(carried), "wire"), null);
     }
   });
 }
