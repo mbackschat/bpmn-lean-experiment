@@ -16,7 +16,7 @@ const { createPopulationActivities } = await import(new URL("../dist/population-
 
 /**
  * A Temporal client whose every service call stays unanswered, as one does while no Worker takes a Workflow task. Like
- * the Worker's native connection (`@temporalio/worker` 1.21.0 `NativeConnection.sendRequest`), it ignores the abort
+ * the Worker's native connection (`@temporalio/worker` 1.27.0 `NativeConnection.sendRequest`), it ignores the abort
  * signal the Worker scopes each Activity's calls under.
  */
 function unansweredClient(): Client {
