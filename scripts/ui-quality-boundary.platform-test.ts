@@ -97,7 +97,7 @@ test("keeps Product 2 UI quality outside every Product 1 feedback loop", async (
   assert.match(workflow, /^\s*- "pnpm-workspace\.yaml"$/mu);
   assert.match(
     workflow,
-    /image:\s*mcr\.microsoft\.com\/playwright@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac/u,
+    /image:\s*mcr\.microsoft\.com\/playwright@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c/u,
   );
   assert.doesNotMatch(workflow, /playwright install/u);
   assert.match(workflow, /regenerate_baselines/u);
@@ -115,7 +115,7 @@ test("keeps Product 2 UI quality outside every Product 1 feedback loop", async (
     scripts?: Readonly<Record<string, string>>;
   }>;
   assert.deepEqual(showcase.dependencies, undefined);
-  assert.deepEqual(showcase.devDependencies, { "@playwright/test": "1.62.1" });
+  assert.deepEqual(showcase.devDependencies, { "@playwright/test": "1.65.2" });
   assert.equal(
     showcase.scripts?.["test:e2e:visual"],
     "pnpm run type-test && playwright test --grep \"Process execution Diagram visual @visual\" --project=chromium-1600",
@@ -322,7 +322,7 @@ test("rejects a planted browser showcase with an out-of-graph web runtime", () =
   assert.equal(
     hasUndeclaredWebRuntime(
       'command: "pnpm --filter @bpmn-lean/platform-web exec vite"',
-      '{"devDependencies":{"@playwright/test":"1.62.1"}}',
+      '{"devDependencies":{"@playwright/test":"1.65.2"}}',
     ),
     true,
   );

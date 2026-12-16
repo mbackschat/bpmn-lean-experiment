@@ -52,7 +52,7 @@ jobs:
     name: ui-quality (desktop Chromium)
     runs-on: ubuntu-latest
     container:
-      image: mcr.microsoft.com/playwright@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac
+      image: mcr.microsoft.com/playwright@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c
       options: --init
     timeout-minutes: 10
     env:
@@ -141,7 +141,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.release_acceptance == true && inputs.regenerate_baselines != true
     runs-on: ubuntu-latest
     container:
-      image: mcr.microsoft.com/playwright@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac
+      image: mcr.microsoft.com/playwright@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c
       options: --init
     timeout-minutes: 10
     env:
@@ -212,7 +212,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.release_acceptance == true && inputs.regenerate_baselines != true
     runs-on: ubuntu-latest
     container:
-      image: mcr.microsoft.com/playwright@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac
+      image: mcr.microsoft.com/playwright@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c
       options: --init
     timeout-minutes: 10
     env:

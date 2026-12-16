@@ -138,7 +138,7 @@ Evidence, alternatives, measured footprints, and the rationale are owned by [the
 | Charting | Hand-rolled SVG first; a dependency-free library if that proves insufficient | **Open decision** |
 | Live updates | HTTP long-polling on the Temporal pattern, no WebSockets or server-sent events | Proposed |
 | HTTP surface | Fetch-compatible module routes behind the built-in Node HTTP server; deployment uses one bounded raw XML body and exact-version start accepts one strict canonical `initialVariables` command | Implemented for M1 without an external transport dependency |
-| Browser acceptance | Playwright 1.62.1 with its pinned Chromium | Owner-approved and implemented 2026-08-09 as development/CI-only evidence |
+| Browser acceptance | Playwright 1.65.2 with its pinned Chromium | Owner-approved and implemented 2026-08-09 as development/CI-only evidence; raised from 1.62.1 on 2026-12-16 |
 
 ### Approval record for the selected four
 
@@ -174,6 +174,8 @@ The renderer is confined to the web viewer adapter, consumes exact source return
 ### Approval record for Playwright
 
 The owner approved the exact development-only browser-test set on 2026-08-09: direct `@playwright/test@1.62.1`, transitive `playwright@1.62.1` and `playwright-core@1.62.1`, optional macOS `fsevents@2.3.2`, and the Chromium revision selected by that Playwright release. The packages, browser binary, and Linux host libraries are test inputs only. They do not enter the static web distribution or the platform's reachable production dependency graph. CI runs one required Chromium acceptance leg that exercises a runtime-created third-party source through upload, admission, durable versions, exact-source diagram rendering, bpmn.io attribution, and located rejection.
+
+The owner raised the set to `@playwright/test@1.65.2`, `playwright@1.65.2` and `playwright-core@1.65.2` on 2026-12-16; that release declares no optional `fsevents`, so the macOS watcher package left the lock, and the digest-pinned Linux container moved to `mcr.microsoft.com/playwright:v1.65.2-noble`.
 
 ## Implementation architecture
 
