@@ -7,16 +7,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Signal, UnitKey } from "../../kernel/src/state.ts";
+import type { ElementId } from "../../kernel/src/il/types.ts";
+import type { Signal, State, UnitKey } from "../../kernel/src/state.ts";
 import { state as kernel } from "./checked-cache-kernel.ts";
 
 const unit = kernel.unitRoot({ tag: kernel.UnitRootTag.Input });
-const root = kernel.unitRoot({ tag: kernel.UnitRootTag.Ready, scope: "", trigger: null, ordinal: 0 });
-const named = (name: string): Signal => ({ tag: kernel.SignalTag.Remove, scope: kernel.rootScope, names: [name] });
+const empty: State = kernel.initial("i", []);
+const scope = kernel.orderedEntries(empty.scopes)[0]![0];
+const root = kernel.unitRoot({ tag: kernel.UnitRootTag.Finish, scope, element: "body" as ElementId, ordinal: 0 });
+const named = (name: string): Signal => ({ tag: kernel.SignalTag.Remove, scope, names: [name] });
 
 /** The queue's keys with the name each one's signal removes, the signal `grouped` keyed under `root`. */
 function queued(names: readonly string[], grouped: string | null): (readonly [UnitKey, string])[] {
-  const batched = names.reduce((state, name) => kernel.signal(state, named(name)), kernel.initial("i", []));
+  const batched = names.reduce((state, name) => kernel.signal(state, named(name)), empty);
   const moved = kernel.queueBatch(batched, unit, (index) => names[index] === grouped ? root : null);
   return kernel.orderedEntries(moved.queuedSignals).map(([key, signal]) => {
     assert.equal(signal.tag, kernel.SignalTag.Remove);
