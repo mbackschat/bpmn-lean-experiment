@@ -379,6 +379,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/compensation-event-subprocess-async-before/two-records.cibseven-evidence.json",
+    "firstDifference": "trace[10].openWaits.length",
+    "owners": [
+      "CIB-DEV-0011"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/compensation-event-subprocess-multi-instance/parallel-out-of-order-consumed.cibseven-evidence.json",
     "firstDifference": "trace[12].openWaits.length",
     "owners": [
