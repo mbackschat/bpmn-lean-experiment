@@ -231,7 +231,7 @@ test("operates both graduated current incidents through the production boundary"
   expect(evidence).toEqual({
     retry: {
       status: "completed",
-      activityCompletions: 2,
+      activityCompletions: 4,
       acceptedUpdates: 2,
       completedUpdates: 2,
       openIncidents: 0,
@@ -239,7 +239,7 @@ test("operates both graduated current incidents through the production boundary"
     },
     cancellation: {
       status: "cancelled",
-      activityCompletions: 1,
+      activityCompletions: 3,
       acceptedUpdates: 2,
       completedUpdates: 2,
       openIncidents: 0,
