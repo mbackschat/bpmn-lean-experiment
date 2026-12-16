@@ -29,6 +29,10 @@ function writeTree(root: string, files: Readonly<Record<string, string>>): void 
 /** A tree's guard 1 owners table (`scripts/kernel-dispatch.lean`) unless the test supplies its own: it guards nothing the fixtures use. */
 const unrelatedOwners = "def owners : List (Name × List Name) := [\n  (`Kernel.Unrelated, [`Kernel.Step])]\n";
 
+/** The summary line of a delta, the counts a test does not name being zero. */
+const summaryLine = (consumers = 0, fields = 0, vacuity = 0, fanIn = 0, producers = 0): string =>
+  `hub-census: ${consumers} types with new strict (i) consumers outside their owner family, ${fields} new obligation fields, ${vacuity} vacuity facts changed, ${fanIn} producers with changed fan-in, ${producers} State producers added, removed or reclassified`;
+
 function withTree<T>(files: Readonly<Record<string, string>>, body: (root: string) => T): T {
   const root = mkdtempSync(path.join(tmpdir(), "hub-census-"));
   try {
@@ -194,10 +198,10 @@ end Kernel
   });
 });
 
-test("the default output has the four sections under their headers", () => {
+test("the default output has the five sections under their headers", () => {
   withTree({ "Kernel/Widget.lean": widget, "Kernel/Run/Use.lean": outsideWidgetUse }, (root) => {
     const lines = formatCensus(censusOf(root)).split("\n");
-    assert.deepEqual(lines.filter((line) => line.startsWith("# ")), ["# types", "# vacuity", "# obligations", "# fan-in"]);
+    assert.deepEqual(lines.filter((line) => line.startsWith("# ")), ["# types", "# vacuity", "# obligations", "# fan-in", "# producers"]);
     const row = lines.find((line) => line.startsWith("Kernel.Widget\t"));
     assert.ok(row !== undefined);
     assert.equal(row.split("\t").length, lines[lines.indexOf("# types") + 1]?.split("\t").length);
@@ -220,7 +224,7 @@ test("delta mode reports exactly the seeded added constructor use and nothing el
       "type\tstrict_i_sites\tstrict_i_files\tgroups\tnew_files\tgone_files",
       "Kernel.Widget\t1->2 (+1)\t1->2 (+1)\tStep:0->1\tKernel/Step/Extra.lean\t",
       "",
-      "hub-census: 1 types with new strict (i) consumers outside their owner family, 0 new obligation fields, 0 vacuity facts changed, 0 producers with changed fan-in",
+      summaryLine(1),
       "",
     ].join("\n"));
 
@@ -231,8 +235,8 @@ test("delta mode reports exactly the seeded added constructor use and nothing el
       return { status, out, err };
     };
     assert.deepEqual(against("--base", "HEAD~1"), { status: 0, out: delta, err: "" });
-    assert.match(against("--base", "HEAD").out, /^hub-census: 0 types with new strict \(i\) consumers outside their owner family, 0 new obligation fields, 0 vacuity facts changed, 0 producers with changed fan-in\n$/u);
-    assert.equal(against("--base", "HEAD~1", "--types", "Gadget").out, "hub-census: 0 types with new strict (i) consumers outside their owner family, 0 new obligation fields, 0 vacuity facts changed, 0 producers with changed fan-in\n");
+    assert.equal(against("--base", "HEAD").out, `${summaryLine()}\n`);
+    assert.equal(against("--base", "HEAD~1", "--types", "Gadget").out, `${summaryLine()}\n`);
     assert.match(against("--base", "HEAD~1", "--types", "Kernel.Widget,Gadget").out, /^# types delta\n.*\nKernel\.Widget\t/u);
 
     const spawned = spawnSync("node", [script, "--root", repository, "--base", "HEAD~1"], { encoding: "utf8" });
@@ -264,7 +268,7 @@ inductive Signal where
   | cancel (occurrence : Nat)
 end Kernel
 `;
-const stateFile = "namespace Kernel\nstructure State where\n  items : Nat\ndef State.openItem (s : State) : State := s\nend Kernel\n";
+const stateFile = "namespace Kernel\nstructure OpenItem where\n  id : Nat\nstructure State where\n  items : Nat\n  openItems : List OpenItem := []\ndef State.openItem (s : State) (item : OpenItem) : State := { s with openItems := item :: s.openItems }\nend Kernel\n";
 const producerLaws = `namespace Kernel
 structure Ends where
   viaCtor : ∀ n, Signal.complete n = Signal.complete n
@@ -321,11 +325,88 @@ test("delta mode reports a new and a gone producing field of a changed producer 
       "producer\tfields\trecords\tfiles\tnew_fields\tgone_fields",
       "complete\t1->2 (+1)\t1->1 (+0)\t1->1 (+0)\tEnds.extra,Ends.newField\tEnds.oldField",
       "",
-      "hub-census: 0 types with new strict (i) consumers outside their owner family, 0 new obligation fields, 0 vacuity facts changed, 1 producers with changed fan-in",
+      summaryLine(0, 0, 0, 1),
       "",
     ].join("\n"));
     assert.ok(!delta.includes("cancel"));
   });
+});
+
+type Files = Readonly<Record<string, string>>;
+
+/** The delta of a tree edited between two commits, as a design spike reads it. */
+function deltaOf(before: Files, after: Files): string {
+  return withTree(before, (repository) => {
+    git(repository, "init", "--quiet");
+    git(repository, "add", "-A");
+    git(repository, "commit", "--quiet", "-m", "base");
+    writeTree(repository, after);
+    return formatDelta(takeCensus(readKernelFromGit(repository, "HEAD")), censusOf(repository));
+  });
+}
+
+/** The lines of one `# name` section, header included, or none. */
+function section(text: string, name: string): string[] {
+  const lines = text.split("\n");
+  const at = lines.indexOf(`# ${name}`);
+  if (at < 0) return [];
+  const end = lines.indexOf("", at);
+  return lines.slice(at, end < 0 ? lines.length : end);
+}
+
+const stateOps = `namespace Kernel
+inductive Signal where
+  | complete (occurrence : Nat)
+structure OpenItem where
+  id : Nat
+structure State where
+  openItems : List OpenItem := []
+  batchSignals : List Signal := []
+  counter : Nat := 0
+namespace State
+def putItem (state : State) (item : OpenItem) : State := { state with openItems := item :: state.openItems }
+def openThing (state : State) (n : Nat) : State := state.putItem { id := n }
+def openOther (state : State) : State := state.openThing 1
+def queue (state : State) (signal : Signal) : State := { state with batchSignals := state.batchSignals ++ [signal] }
+def closeItem (state : State) : State := { state with openItems := state.openItems.erase x }
+def bump (state : State) : State := { state with counter := state.counter + 1 }
+def reshape (state : State) : State := { state with openItems := state.openItems.map f }
+def viaReshape (state : State) : State := state.reshape
+def openFresh (n : Nat) : State := { openItems := [{ id := n }] }
+end State
+end Kernel
+`;
+const opensLaws = `namespace Kernel
+structure Opens where
+  viaOther : ∀ s : State, (s.openOther).counter = 0
+  viaHand : ∀ s : State, (State.queue s (.complete 1)).counter = 0
+  viaFresh : ∀ n, (State.openFresh n).counter = 0
+  viaBump : ∀ s : State, (s.bump).counter = 1
+end Kernel
+`;
+
+test("the producers are derived from what the State operations write, directly or through another producer, and the unclassifiable ones are listed", () => {
+  withTree({ "Kernel/State.lean": stateOps, "Kernel/Laws/Opens.lean": opensLaws }, (root) => {
+    const text = formatCensus(censusOf(root));
+    const [header, ...rows] = section(text, "producers").slice(1);
+    assert.equal(header, "producer\tclass\tevidence\tdefined_at");
+    assert.deepEqual(rows.map((row) => row.split("\t").slice(0, 3).join("\t")), [
+      "openOther\tvia\topenThing",
+      "openThing\tvia\tputItem",
+      "putItem\tdirect\topenItems",
+      "queue\tdirect\tbatchSignals",
+      "reshape\treview\twrites openItems by neither insertion nor erasure",
+      "viaReshape\treview\tcalls reshape",
+    ]);
+    assert.deepEqual(section(text, "fan-in").slice(2), ["complete\t1\t1\t1", "openOther\t1\t1\t1", "queue\t1\t1\t1"]);
+  });
+});
+
+test("a State operation that appears in the delta is reported with its class", () => {
+  const after = stateOps.replace("end State", "def openLater (state : State) : State := state.putItem { id := 2 }\nend State");
+  const delta = deltaOf({ "Kernel/State.lean": stateOps }, { "Kernel/State.lean": after });
+  assert.deepEqual(section(delta, "producers delta"), ["# producers delta", "producer\tchange\tclass\tevidence", "openLater\tnew\tvia\tputItem"]);
+  assert.match(delta, /, 1 State producers added, removed or reclassified\n/u);
 });
 
 const placed = `namespace Kernel.Laws

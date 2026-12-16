@@ -333,6 +333,26 @@ function fieldsOf(d: Decl): string[] {
   return fields;
 }
 
+const typedFieldRe = rx(String.raw`^\s*([A-Za-z_][\w']*)\s*:(?!:)\s*(.*)$`);
+
+/** A structure's fields with their types, a field's type continuing over the more indented lines under it. */
+export function fieldTypes(d: Decl): Array<[string, string]> {
+  const lines = d.text.split("\n");
+  const whereAt = lines.findIndex((line) => whereLineRe.test(line));
+  if (whereAt < 0) return [];
+  const out: Array<[string, string]> = [];
+  let indent: number | undefined;
+  for (const line of lines.slice(whereAt + 1)) {
+    if (line.trim() === "") continue;
+    indent ??= indentOf(line);
+    const field = indentOf(line) === indent ? typedFieldRe.exec(line) : null;
+    const last = out[out.length - 1];
+    if (field !== null) out.push([field[1] as string, field[2] as string]);
+    else if (last !== undefined && indentOf(line) > indent) last[1] += ` ${line.trim()}`;
+  }
+  return out;
+}
+
 export type TypeInfo = Readonly<{
   file: string;
   line: number;
@@ -450,6 +470,18 @@ export function buildModel(decls: ReadonlyArray<Decl>): Model {
     return result;
   };
   return { decls, typeList, types, known, declKind, declNames, ctorOwner, fieldOwner, resolve };
+}
+
+/** The first declared head of each declaration's result type, resolved over declarations and types only. */
+export function resultHeads(m: Model): Map<number, string | undefined> {
+  const heads = new Map<number, string | undefined>();
+  for (const d of m.decls) {
+    if (!["theorem", "lemma", "def", "instance", "abbrev", "example"].includes(d.kind)) continue;
+    const tail = resultTail(d);
+    const head = tail === undefined ? undefined : firstTokenRe.exec(tail)?.[0];
+    if (head !== undefined) heads.set(d.id, resolveWith((full) => m.declNames.has(full), head.split("."), d.ns, d.opens)?.full);
+  }
+  return heads;
 }
 
 export type Target = Readonly<{ type: string; how: "type" | "ctor" | "field" | "lemma" }>;
