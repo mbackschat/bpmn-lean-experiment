@@ -32,25 +32,9 @@ def Fired (program : Program) (s : State) (item : OpenItem) : Prop :=
         ∀ found ∈ s.occurrences, found.id = item.id.occurrence → found.scope = item.scope) ∧
     (item.site ≠ .staged → ∀ found ∈ s.occurrences, found.id = item.id.occurrence → ¬ StagedInstance found)
 
-/-- A job item on its element's job counter is no staged instance's (R-01), whose site numbers on the element's own. -/
-theorem job_unstaged {item : OpenItem} (numbered : item.site.role = .job) : item.site ≠ .staged := fun staged => by
-  rw [staged, role_staged] at numbered
-  cases numbered
-
-/-- A job item whose phase is `before` is no staged instance's (R-01). -/
-theorem before_unstaged {s : State} (formed : WellFormed program s) {item : OpenItem} (member : item ∈ itemList s.openItems)
-    {incoming : FlowId} (phased : ∃ job, item.kind.view.job = some job ∧ job.phase = .before incoming) :
-    item.site ≠ .staged := by
-  obtain ⟨job, found, before⟩ := phased
-  obtain ⟨_, stands⟩ := job_stands formed member found
-  exact job_unstaged (stands_before.mp (before ▸ stands)).1
-
-/-- A Compensation Event Sub-Process's job (R-07) is no staged instance's (R-01). -/
-theorem handler_unstaged {s : State} (formed : WellFormed program s) {item : OpenItem} (member : item ∈ itemList s.openItems)
-    (phased : ∃ job, item.kind.view.job = some job ∧ job.phase = .handler) : item.site ≠ .staged := by
-  obtain ⟨job, found, handled⟩ := phased
-  obtain ⟨_, stands⟩ := job_stands formed member found
-  exact job_unstaged (stands_handler.mp (handled ▸ stands)).1
+/-- An item at a job's site is no staged instance's (R-01): the two sites number on different counters. -/
+theorem job_unstaged {item : OpenItem} (site : item.site = .job) : item.site ≠ .staged := fun staged =>
+  role_element_ne_job (site := item.site) (by rw [staged, role_staged]) (by rw [site, role_job])
 
 /-- A User Task's, a channel's or an effect's item is no staged instance's (R-01): the staged site holds only a staged
 job. -/

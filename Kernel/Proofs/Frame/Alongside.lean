@@ -647,13 +647,18 @@ theorem FrameAlongside.openJob {program : Program} {srel : State → Prop} (side
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
     (reachStep := .shift _ _ rfl rfl (by simp only [Laws.State.reachReported_def]))
 
-/-- What a relation beside `WellFormed` needs to be kept by a Multi-Instance instance staged behind its job (R-01) in a
-scope occurrence that stands. -/
-def StagesAlongside (program : Program) (rel : State → Prop) : Prop :=
-  ∀ s dueMs element scope body, WellFormed program s → InstanceReserved program s element scope body .element →
+/-- What a relation beside `WellFormed` needs to be kept by the reservations Multi-Instance makes
+(`Laws.MultiInstance.InstanceReserved`), whatever their counter; past one, each opener is the frame's, so an opener owes
+the relation nothing of its own. -/
+def InstancesAlongside (program : Program) (rel : State → Prop) : Prop :=
+  ∀ s element scope body role, WellFormed program s → InstanceReserved program s element scope body role →
     Laws.Step.ScopeStands s scope →
     Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope → rel s →
-    rel (s.openInstanceJob dueMs element scope body).1
+    rel (s.reserve element scope role (.multiInstance body)).1
+
+theorem OccursAlongside.instances {program : Program} (occurs : OccursAlongside program rel) :
+    InstancesAlongside program rel := fun s element scope body role formed reserved stands =>
+  occurs.reserve s element scope role (.multiInstance body) formed stands (.inr (.inr ⟨body, rfl, reserved⟩))
 
 /-- A staged instance (R-01) is a reservation of its looping element, continuing into its body, an issue and an
 added item: past the reservation, the frame. -/
@@ -667,22 +672,6 @@ theorem FrameAlongside.openInstanceJob {program : Program} {srel : State → Pro
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
     (reachStep := .shift _ _ rfl rfl (by simp only [Laws.State.reachReported_def]))
 
-/-- A relation the frame and the reservations keep is kept by a staged instance. -/
-theorem FrameAlongside.stages {program : Program} {srel : State → Prop} (side : FrameAlongside program rel srel)
-    (occurs : OccursAlongside program rel) : StagesAlongside program rel :=
-  fun s dueMs element scope body formed reserved stands anchored kept =>
-    side.openInstanceJob formed dueMs element scope body
-      (occurs.reserve s element scope .element (.multiInstance body) formed stands (.inr (.inr ⟨body, rfl, reserved⟩))
-        anchored kept)
-
-/-- What a relation beside `WellFormed` needs to be kept by an instance's `asyncAfter` job (R-04) in a scope occurrence
-that stands. -/
-def StandsAlongside (program : Program) (rel : State → Prop) : Prop :=
-  ∀ s dueMs element scope body, WellFormed program s → InstanceReserved program s element scope body .job →
-    Laws.Step.ScopeStands s scope →
-    Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope → rel s →
-    rel (s.openInstanceAfterJob dueMs element scope body).1
-
 /-- An instance's `asyncAfter` job (R-04) is a reservation on its element's job counter, continuing into its body, an
 issue and an added item: past the reservation, the frame. -/
 theorem FrameAlongside.openInstanceAfterJob {program : Program} {srel : State → Prop}
@@ -695,14 +684,6 @@ theorem FrameAlongside.openInstanceAfterJob {program : Program} {srel : State �
   have fresh := Laws.State.reserve_reserves s element scope .job (.multiInstance body) |>.issuer formed.issuer
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
     (reachStep := .shift _ _ rfl rfl (by simp only [Laws.State.reachReported_def]))
-
-/-- A relation the frame and the reservations keep is kept by an instance's `asyncAfter` job (R-04). -/
-theorem FrameAlongside.stands {program : Program} {srel : State → Prop} (side : FrameAlongside program rel srel)
-    (occurs : OccursAlongside program rel) : StandsAlongside program rel :=
-  fun s dueMs element scope body formed reserved stands anchored kept =>
-    side.openInstanceAfterJob formed dueMs element scope body
-      (occurs.reserve s element scope .job (.multiInstance body) formed stands (.inr (.inr ⟨body, rfl, reserved⟩))
-        anchored kept)
 
 /-- Closing an item moves nothing `rel` reads. -/
 theorem FrameAlongside.closeItem {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)

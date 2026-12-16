@@ -851,7 +851,7 @@ theorem openItem_wellFormed {s : State} (formed : WellFormed program s) (kind : 
 theorem Reserves.jobPlace {before after : State} {element : ElementId} {scope : ScopeOccurrenceId} {reserved : Occurrence}
     {counter : ActivationRole} {continuation : Continuation}
     (reserves : Reserves before after element scope reserved counter continuation) : Laws.State.jobPlace reserved =
-      { role := counter, intoBody := continuation.body?.isSome, entered := enteredFor scope } := by
+      placeFor counter continuation scope := by
   rw [Laws.State.jobPlace, reserves.role, reserves.continued, reserves.placed]
 
 /-- A subscription opened in a scope occurrence that stands, hanging, if at all, on a begun occurrence there, keeps a
@@ -861,8 +861,7 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
     (hangs : ∀ id, site.host? = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
       occurrence.scope = scope)
     (waits : AwaitsTrigger kind) (sited : Sited program kind element)
-    (jobStands : ∀ job, kind.view.job = some job → job.phase.Stands program element
-      { role := site.role, intoBody := false, entered := enteredFor scope })
+    (jobStands : ∀ job, kind.view.job = some job → job.phase.Stands program element (placeFor site.role .flow scope))
     (unstarted : site.role = .job → ((program.element? element).bind (·.start?)).isSome = false := by simp)
     (timedRole : kind.view.timer.isSome = true → site.role = .element := by simp)
     (fits : SiteFits program site kind element) :
@@ -915,7 +914,7 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
   · rcases reserves.mem_occurrences present with old | new
     · simp only at named
       exact absurd (named ▸ formed.issued.occurrences occurrence old) fresh
-    · rw [new, reserves.jobPlace, reserves.kind, Continuation.body?_flow]
+    · rw [new, reserves.jobPlace, reserves.kind]
       exact ⟨reserves.unbegun, reserves.role, jobStands job found⟩
   -- The fresh reservation continues by its flows, so it is no staged instance.
   · rcases reserves.mem_occurrences present with old | new
@@ -928,7 +927,7 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
 flows in a scope occurrence that stands, keeps a state well-formed. -/
 theorem openJob_wellFormed {s : State} (formed : WellFormed program s) (detail : JobDetail) (element : ElementId)
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s)
-    (placed : detail.phase.Stands program element { role := .job, intoBody := false, entered := enteredFor scope })
+    (placed : detail.phase.Stands program element (placeFor .job .flow scope))
     (unstarted : ((program.element? element).bind (·.start?)).isSome = false) :
     WellFormed program (s.openSubscription (.job detail) element scope .job).1 :=
   openSubscription_wellFormed formed _ element stands (fun _ none => by simp at none) (job_awaits _) (job_sited _ _)
@@ -991,7 +990,7 @@ theorem openInstanceJob_wellFormed {s : State} (formed : WellFormed program s) (
     · simp only at named
       exact absurd (named ▸ formed.issued.occurrences occurrence old) fresh
     · rw [new, reserves.jobPlace, reserves.kind]
-      exact ⟨reserves.unbegun, reserves.role.trans role_staged.symm, stands_staged.mpr ⟨rfl, by simp, looping, unstarted⟩⟩
+      exact ⟨reserves.unbegun, reserves.role.trans role_staged.symm, stands_staged.mpr ⟨rfl, by simp [placeFor], looping, unstarted⟩⟩
 
 /-- A staged instance (R-01) keeps what has settled: its reservation is fresh and unbegun, and it queues nothing. -/
 theorem openInstanceJob_settled {s : State} (formed : WellFormed program s) (dueMs : Nat) (element : ElementId)

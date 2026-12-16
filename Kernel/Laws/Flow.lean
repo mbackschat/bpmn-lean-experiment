@@ -179,7 +179,7 @@ structure FlowOps (program : Program) (inv : State → Prop) (src : State → Pr
   /-- An asynchronous continuation's `before` job opened in a scope occurrence that stands, for an element the scope
   occurrence declares or a boundary of one (`Element.declares`, of the element found under the child's identity), no
   start Event, on its job counter (`Feature.Flow.openJob`), where its flow ends. One field per phase, each over that
-  phase's payload (opener reshape P, owner 2026-12-11), so `Laws.State.Sited` holds of it by its phase alone. -/
+  phase's payload (opener reshape P, owner 2026-12-11), so its filler proves that phase's arm of `JobPhase.Stands` alone. -/
   openBefore : ∀ state element scope incoming dueMs, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
     (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
       host.declares element = true) → Laws.IL.JobAnchorable program element → program.target? incoming = some element →

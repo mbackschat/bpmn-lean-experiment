@@ -6,9 +6,9 @@ public import Kernel.Laws.IL.Sites
 /-! # Laws of the kernel state: where an open item stands
 
 The clause of the state invariant (`Kernel.Laws.State.WellFormed.sited`) that places every open item: where its kind
-may stand (`Sited`), and where its site may (`SiteFits`), so that the readers of an item's kind and site find what
-they read in the program. Split from `Kernel.Laws.State.Invariant` along that contract (guard 10). Nothing executable
-imports this module.
+may stand (`Sited`), where its site may (`SiteFits`), and, for a job, where its anchor does, as its phase says
+(`JobPhase.Stands` at `jobPlace`), so that the readers of an item's kind, site and phase find what they read. Split
+from `Kernel.Laws.State.Invariant` along that contract (guard 10). Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -111,9 +111,13 @@ def SiteFits (program : Program) (site : ItemSite) (kind : OpenKind) (element : 
 /-- The element a scope occurrence was entered for, off its key; `none` for the process root's. -/
 def enteredFor (scope : ScopeOccurrenceId) : Option ElementId := scope.segments.head?.map (·.element)
 
+/-- Where a job stands whose anchor numbers on the counter `role`, continues as `continuation` and lies in `scope`: the one
+reading of a place, so an opener and an open item name theirs by what they know of the anchor. -/
+def placeFor (role : ActivationRole) (continuation : Continuation) (scope : ScopeOccurrenceId) : JobPlace :=
+  { role, intoBody := continuation.body?.isSome, entered := enteredFor scope }
+
 /-- Where a job anchored on `occurrence` stands, as far as its phase may fix it (`JobPhase.Stands`). -/
-def jobPlace (occurrence : Occurrence) : JobPlace :=
-  { role := occurrence.role, intoBody := occurrence.continuation.body?.isSome, entered := enteredFor occurrence.scope }
+def jobPlace (occurrence : Occurrence) : JobPlace := placeFor occurrence.role occurrence.continuation occurrence.scope
 
 /-- Every item stands where its kind says, a job on an unbegun anchor, on the counter its site names, where its phase
 says (`JobPhase.Stands`), which the job's run reads (`Feature.Subscriptions.fireJob`), a Timer on a site numbering on the

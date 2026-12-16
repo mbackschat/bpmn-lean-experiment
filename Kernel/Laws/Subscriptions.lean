@@ -196,17 +196,18 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
     held ∈ state.occurrences → held.id = item.id.occurrence → Laws.State.InputStart state →
     inv ((state.closeItem item.id).signal (.begin
       { element := item.element, scope := item.scope, continuation := held.continuation, reserved := some held.id }))
-  /-- An asynchronous continuation's `before` job ran (`Feature.Subscriptions.fireJob`): its item closed, its anchor
-  completed by no flow, and its element begun afresh in the item's scope occurrence, arriving by the job's flow. -/
-  jobBegin : ∀ state item incoming, inv state → item ∈ itemList state.openItems →
-    (∃ job, item.kind.view.job = some job ∧ job.phase = .before incoming) →
+  /-- A job whose run begins its element ran at its site (`Feature.Subscriptions.fireJob`): its item closed, its anchor
+  completed by no flow, and its element begun afresh in the item's scope occurrence, arriving by the flow the job names,
+  if any, which ends there. -/
+  jobBegin : ∀ state item incoming, inv state → item ∈ itemList state.openItems → item.site = .job →
+    (∀ flow, incoming = some flow → program.target? flow = some item.element) →
     inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
-      (.begin { element := item.element, scope := item.scope, incoming := some incoming }))
-  /-- A Compensation Event Sub-Process's job (R-07) ran (`Feature.Subscriptions.fireJob`): its item closed, its anchor
-  completed by no flow, and the handler begun afresh in the item's context, continuing into the run whose scope
+      (.begin { element := item.element, scope := item.scope, incoming }))
+  /-- A Compensation Event Sub-Process's job (R-07) ran at its site (`Feature.Subscriptions.fireJob`): its item closed, its
+  anchor completed by no flow, and the handler begun afresh in the item's context, continuing into the run whose scope
   occurrence that context's key is a child of. -/
-  jobHandler : ∀ state item run, inv state → item ∈ itemList state.openItems →
-    (∃ job, item.kind.view.job = some job ∧ job.phase = .handler) → item.scope.parent? = some run →
+  jobHandler : ∀ state item run, inv state → item ∈ itemList state.openItems → item.site = .job →
+    item.scope.parent? = some run →
     inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
       (.begin { element := item.element, scope := item.scope, continuation := .compensation run }))
 
@@ -1453,7 +1454,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
         split at ran
         · rename_i ends
           cases ran
-          exact ops.jobBegin _ _ _ holds member ⟨_, ‹_›, ‹_›⟩
+          exact ops.jobBegin _ _ _ holds member ‹item.site = _› fun _ same => by cases same; simpa using ends
         · cases ran
       · split at ran
         · cases ran
@@ -1467,7 +1468,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
       · split at ran
         · split at ran
           · cases ran
-            exact ops.jobHandler _ _ _ holds member ⟨_, ‹_›, ‹_›⟩ ‹item.scope.parent? = some _›
+            exact ops.jobHandler _ _ _ holds member ‹item.site = _› ‹item.scope.parent? = some _›
           · cases ran
         · cases ran
     · cases ran
@@ -1559,8 +1560,8 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
 
 /-! ## Checks a well-formed state never reaches
 
-What `Laws.State.Sited` says of an open item makes some of `Feature.Subscriptions`' invariant failures unreachable; the
-code keeps each check. -/
+What `Laws.State.ItemsSited` says of where an open item's kind, site and job phase stand makes some of
+`Feature.Subscriptions`' invariant failures unreachable; the code keeps each check. -/
 
 /-- A `before` job's flow ends at its element (`JobPhase.Stands`), so its run begins the element afresh:
 `job-arrival-elsewhere` is unreachable from a well-formed state. -/
@@ -1573,7 +1574,7 @@ theorem fireJob_before {ctx : Ctx} {state : State} {item : OpenItem} {job : JobD
   obtain ⟨_, stands⟩ := Laws.State.job_stands formed member found
   unfold Feature.Subscriptions.fireJob
   rw [phase] at stands ⊢
-  simp [(Laws.State.stands_before.mp stands).2.2]
+  simp [(Laws.State.stands_before.mp stands).2]
 
 /-- A `finish` job's element has no outgoing flow (`JobPhase.Stands`), so its run completes its anchor by none:
 `job-finish-with-outflow` is unreachable from a well-formed state. -/
@@ -1585,7 +1586,7 @@ theorem fireJob_finish {ctx : Ctx} {state : State} {item : OpenItem} {job : JobD
   obtain ⟨_, stands⟩ := Laws.State.job_stands formed member found
   unfold Feature.Subscriptions.fireJob
   rw [phase] at stands ⊢
-  simp [(Laws.State.stands_finish.mp stands).2.2]
+  simp [(Laws.State.stands_finish.mp stands).2]
 
 /-- A Compensation Event Sub-Process's job (R-07) stands in a context entered for its handler (`JobPhase.Stands`), so its
 key is a child key of the run's and its run begins the handler there, continuing into that run: `job-handler-without-run` and
@@ -1598,7 +1599,7 @@ theorem fireJob_handler {ctx : Ctx} {state : State} {item : OpenItem} {job : Job
         (.begin { element := item.element, scope := item.scope, continuation := .compensation run })) := by
   obtain ⟨_, stands⟩ := Laws.State.job_stands formed member found
   rw [phase] at stands
-  obtain ⟨segment, top, named⟩ := Option.map_eq_some_iff.mp (Laws.State.stands_handler.mp stands).2.1
+  obtain ⟨segment, top, named⟩ := Option.map_eq_some_iff.mp (Laws.State.stands_handler.mp stands).2
   obtain ⟨rest, below⟩ := List.head?_eq_some_iff.mp top
   have above := Laws.State.ScopeOccurrenceId.parent?_up below
   refine ⟨_, above, ?_⟩

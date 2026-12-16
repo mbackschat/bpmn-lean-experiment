@@ -247,17 +247,17 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     exact fired_begin reopened kept start element writes
   bareBegin _ item _ _ formed member _ := bareBegin_wellFormed formed rfl (formed.owned.itemScopes item member) .flow
   jobRelease _ _ _ formed member site present named first := released_wellFormed formed member site present named first
-  jobBegin _ item _ formed member phased :=
+  jobBegin _ item _ formed member site _ :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
-    bareBegin_wellFormed (fired_complete closed fired (Laws.State.before_unstaged formed member phased) (.flows []) [] .outward) rfl
+    bareBegin_wellFormed (fired_complete closed fired (Laws.State.job_unstaged site) (.flows []) [] .outward) rfl
       (by rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact formed.owned.itemScopes item member) .flow
-  jobHandler state item _ formed member phased parented :=
+  jobHandler state item _ formed member site parented :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     have ⟨entry, inside, named⟩ := List.mem_map.mp (formed.owned.itemScopes item member)
     have kept : Laws.State.ScopeGrows state
         ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)) := by
       rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact .of_same rfl rfl (.refl _)
-    bareBegin_wellFormed (fired_complete closed fired (Laws.State.handler_unstaged formed member phased) (.flows []) [] .outward) rfl
+    bareBegin_wellFormed (fired_complete closed fired (Laws.State.job_unstaged site) (.flows []) [] .outward) rfl
       (by rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact formed.owned.itemScopes item member)
       (.compensation (kept.issued ((named ▸ formed.issued.scopes entry inside).of_parent? parented)))
 

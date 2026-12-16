@@ -166,7 +166,6 @@ inductive JobPhase where
   compensating execution before it creates the Event Sub-Process's scope (`CompensationEventHandler.java:70-71`,
   `PvmAtomicOperationActivityStartCreateScope.java:30`). -/
   | handler
-  deriving DecidableEq
 
 /-- What a job's phase says to publication, the retry cycle and the committed flow, read in one place. -/
 structure JobPhaseView where
@@ -195,20 +194,21 @@ structure JobPlace where
   entered : Option ElementId
 
 /-- Where a job of each phase stands at `element`, one arm per phase, so an opener states its own phase's alone and a new
-phase adds an arm (hub class H7): where a job may anchor but for an instance's `asyncBefore` job, which stands on the
-instance's own reservation; a `before` job where its flow ends, a `finish` job where none leaves, a Compensation Event
-Sub-Process's job in the scope occurrence entered for it. `Feature.Subscriptions.fireJob` checks an `after` job's flow. -/
+phase adds an arm (hub class H7). An instance's `asyncBefore` job stands on the instance's own reservation; every other on
+its element's job counter, whose anchors are of no start Event (`Laws.State.BodyRoles`): a `before` job where its flow
+ends, a `finish` job where none leaves, an instance's `asyncAfter` job continuing into its body, a Compensation Event
+Sub-Process's job in the scope occurrence entered for it. `Feature.Subscriptions.fireJob` checks an `after` job's flow.
+It is defined beside the type, and `JobPlace` with it, since a `Laws` module defining it would be one more owner of
+`JobPhase` (guard 1). -/
 def JobPhase.Stands (program : Program) (element : ElementId) (place : JobPlace) : JobPhase → Prop
-  | .before incoming =>
-    place.role = .job ∧ program.jobAnchorable element = true ∧ program.target? incoming = some element
-  | .after _ => place.role = .job ∧ program.jobAnchorable element = true
-  | .finish =>
-    place.role = .job ∧ program.jobAnchorable element = true ∧ (program.outgoing? element).any (·.isEmpty) = true
+  | .before incoming => place.role = .job ∧ program.target? incoming = some element
+  | .after _ => place.role = .job
+  | .finish => place.role = .job ∧ (program.outgoing? element).any (·.isEmpty) = true
   | .staged =>
     place.role = .element ∧ place.intoBody = true ∧ program.stagesInstances element = true ∧
       ((program.element? element).bind (·.start?)).isSome = false
-  | .counted => place.role = .job ∧ place.intoBody = true ∧ program.jobAnchorable element = true
-  | .handler => place.role = .job ∧ place.entered = some element ∧ program.jobAnchorable element = true
+  | .counted => place.role = .job ∧ place.intoBody = true
+  | .handler => place.role = .job ∧ place.entered = some element
 
 /-- The phase with each flow it names replaced by `f`'s, as publication names a flow as its author wrote it
 (`Host.publicJob`). -/

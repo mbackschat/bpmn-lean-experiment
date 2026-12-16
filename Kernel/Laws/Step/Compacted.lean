@@ -761,7 +761,7 @@ theorem renamedOccurrence_jobPlace (r position : Issue → Issue) (occurrences :
     (scopes : ScopeOccurrenceId → ScopeOccurrenceId) (occurrence : Occurrence) :
     Laws.State.jobPlace (renamedOccurrence r position (·.rekey occurrences scopes) occurrence) =
       Laws.State.jobPlace occurrence := by
-  simp only [Laws.State.jobPlace, Laws.State.enteredFor, Continuation.body?_rekey, Option.isSome_map,
+  simp only [Laws.State.jobPlace, Laws.State.placeFor, Laws.State.enteredFor, Continuation.body?_rekey, Option.isSome_map,
     Laws.State.renameScope_entered]
 
 /-- **`ItemsSited` across the commit** (`sited`): an item keeps its kind and element, and its anchor its role,

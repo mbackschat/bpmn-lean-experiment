@@ -25,24 +25,22 @@ section Stands
 variable {program : Program} {element : ElementId} {place : JobPlace}
 
 theorem stands_before {incoming : FlowId} : (JobPhase.before incoming).Stands program element place ↔
-    place.role = .job ∧ Laws.IL.JobAnchorable program element ∧ program.target? incoming = some element := by rfl
+    place.role = .job ∧ program.target? incoming = some element := by rfl
 
-theorem stands_after {flow : FlowId} : (JobPhase.after flow).Stands program element place ↔
-    place.role = .job ∧ Laws.IL.JobAnchorable program element := by rfl
+theorem stands_after {flow : FlowId} : (JobPhase.after flow).Stands program element place ↔ place.role = .job := by rfl
 
 theorem stands_finish : JobPhase.finish.Stands program element place ↔
-    place.role = .job ∧ Laws.IL.JobAnchorable program element ∧
-      (program.outgoing? element).any (·.isEmpty) = true := by rfl
+    place.role = .job ∧ (program.outgoing? element).any (·.isEmpty) = true := by rfl
 
 theorem stands_staged : JobPhase.staged.Stands program element place ↔
     place.role = .element ∧ place.intoBody = true ∧ program.stagesInstances element = true ∧
       ((program.element? element).bind (·.start?)).isSome = false := by rfl
 
 theorem stands_counted : JobPhase.counted.Stands program element place ↔
-    place.role = .job ∧ place.intoBody = true ∧ Laws.IL.JobAnchorable program element := by rfl
+    place.role = .job ∧ place.intoBody = true := by rfl
 
 theorem stands_handler : JobPhase.handler.Stands program element place ↔
-    place.role = .job ∧ place.entered = some element ∧ Laws.IL.JobAnchorable program element := by rfl
+    place.role = .job ∧ place.entered = some element := by rfl
 
 end Stands
 
@@ -162,12 +160,10 @@ theorem job_view (detail : JobDetail) : (OpenKind.job detail).view.job = some de
 anchor stands there (`Owned.itemOccurrences`). -/
 theorem job_stands {s : State} (formed : WellFormed program s) {item : OpenItem} (member : item ∈ itemList s.openItems)
     {job : JobDetail} (found : item.kind.view.job = some job) :
-    ∃ intoBody, job.phase.Stands program item.element
-      { role := item.site.role, intoBody, entered := enteredFor item.scope } := by
+    ∃ continuation, job.phase.Stands program item.element (placeFor item.site.role continuation item.scope) := by
   obtain ⟨occurrence, present, named, same⟩ := formed.owned.itemOccurrences item member
   obtain ⟨-, role, stands⟩ := (formed.sited item member).2.1 job found occurrence present named
-  exact ⟨occurrence.continuation.body?.isSome, by
-    simpa only [jobPlace, role, same.1, same.2] using stands⟩
+  exact ⟨occurrence.continuation, by simpa only [jobPlace, role, same.1, same.2] using stands⟩
 
 /-- A job is no User Task, channel or effect. -/
 theorem job_unworked (detail : JobDetail) : (OpenKind.job detail).view.userTask = none ∧

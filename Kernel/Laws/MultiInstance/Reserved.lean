@@ -6,7 +6,8 @@ public import Kernel.Laws.State.SlotScopes
 
 The reservations a Multi-Instance element makes of its own, each continuing into its body. The frame a property carried
 beside `WellFormed` passes through (`Proofs.Frame.ReservationAdmitted`) admits them as one case and reads no slot: a
-proof reads the one fact it needs of them, so a further shape is a constructor here and its case in those facts.
+proof reads the one fact it needs of them, so a further shape those facts hold of is a constructor here and its case in
+them, and what a relation owes its opener is this reservation's (`Proofs.Frame.InstancesAlongside`).
 -/
 
 @[expose] public section

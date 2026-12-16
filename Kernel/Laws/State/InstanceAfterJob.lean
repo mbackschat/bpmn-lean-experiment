@@ -23,10 +23,9 @@ theorem element_ne_job : ActivationRole.element ≠ .job := nofun
 
 /-- An instance's `asyncAfter` job (R-04) opened in a scope occurrence that stands keeps a state well-formed: its
 anchor is fresh, so no item and nothing queued names it, continues into the issued body `body` on the job counter of
-an element that may anchor a job, no start Event, and carries only its job, at the `job` site. -/
+an element that is no start Event, and carries only its job, at the `job` site. -/
 theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program s) (dueMs : Nat) {element : ElementId}
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {body : OccurrenceId} (issuedBody : OccurrenceIssued s body)
-    (anchorable : Laws.IL.JobAnchorable program element)
     (unstarted : ((program.element? element).bind (·.start?)).isSome = false) :
     WellFormed program (s.openInstanceAfterJob dueMs element scope body).1 := by
   rw [openInstanceAfterJob_eq s dueMs element scope body]
@@ -81,7 +80,7 @@ theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program
     · simp only at named
       exact absurd (named ▸ formed.issued.occurrences occurrence old) fresh
     · rw [new, reserves.jobPlace, reserves.kind]
-      exact ⟨reserves.unbegun, reserves.role.trans role_job.symm, stands_counted.mpr ⟨rfl, by simp, anchorable⟩⟩
+      exact ⟨reserves.unbegun, reserves.role.trans role_job.symm, stands_counted.mpr ⟨rfl, by simp [placeFor]⟩⟩
   -- The anchor is of the job role, so no staged instance.
   · rcases reserves.mem_occurrences present with old | new
     · simp only at named
@@ -105,15 +104,5 @@ theorem openInstanceAfterJob_settled {s : State} (formed : WellFormed program s)
   rcases reserves.mem_occurrences present with old | new
   · exact .inl old
   · rw [new]; exact .inr fresh
-
-/-- An instance's `asyncAfter` job (R-04) keeps the issuing unit and, under a fresh issuer, every occurrence's
-identity, issuing no fewer. -/
-theorem openInstanceAfterJob_grows {s : State} (fresh : IssuerFresh s) (dueMs : Nat) (element : ElementId)
-    (scope : ScopeOccurrenceId) (body : OccurrenceId) :
-    OccurrenceGrows s (s.openInstanceAfterJob dueMs element scope body).1 := by
-  have reserves := reserve_reserves s element scope .job (.multiInstance body)
-  rw [openInstanceAfterJob_eq s dueMs element scope body, putItem_eq]
-  exact OccurrenceGrows.of_same (by simp only [standingKeys, State.scopes]; rw [reserves.scopeMap]) reserves.scopeOrdinals
-    reserves.occurrenceOrdinals ((reserves.table fresh).trans (TableGrows.insert_insert (reserves.issuer fresh) rfl))
 
 end Kernel.Laws.State

@@ -834,16 +834,16 @@ one job at the `job` site, in the `handler` phase, whose context was entered for
 job's run reads the run off its key. Stated over the opener's equation (`openHandlerJob_eq`). -/
 
 /-- A Compensation Event Sub-Process's job (R-07) opened in a handler context that stands, under the handler's child key
-of the run's scope occurrence, keeps a state well-formed: a subscription on the job counter of an element that may
-anchor a job, in the `handler` phase, which no flow names. -/
+of the run's scope occurrence, keeps a state well-formed: a subscription on the job counter of an element that is no
+start Event, in the `handler` phase, which no flow names. -/
 theorem openHandlerJob_wellFormed {s : State} (formed : WellFormed program s) (dueMs : Nat) {element : ElementId}
-    {context : ScopeOccurrenceId} (stands : context ∈ scopeIds s) (anchorable : Laws.IL.JobAnchorable program element)
+    {context : ScopeOccurrenceId} (stands : context ∈ scopeIds s)
     (unstarted : ((program.element? element).bind (·.start?)).isSome = false)
     (keyed : ∃ (run : ScopeOccurrenceId) (ordinal : Issue), context = run.child element ordinal) :
     WellFormed program (s.openHandlerJob dueMs element context).1 := by
   rw [openHandlerJob_eq]
   obtain ⟨run, ordinal, rfl⟩ := keyed
-  exact openJob_wellFormed formed _ element stands (stands_handler.mpr ⟨rfl, rfl, anchorable⟩) unstarted
+  exact openJob_wellFormed formed _ element stands (stands_handler.mpr ⟨rfl, rfl⟩) unstarted
 
 /-- A Compensation Event Sub-Process's job (R-07) keeps what has settled: its anchor is fresh and unbegun, and it queues
 nothing. -/

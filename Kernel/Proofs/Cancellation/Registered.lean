@@ -186,8 +186,8 @@ private theorem setRun_anchored {inv : State → Prop} {program : Program} {t : 
   · exact anchored
 
 /-- Multi-Instance's record beside `WellFormed`, through `Alongside`'s instance leave and run replacement. -/
-theorem multiInstanceOps_alongside {program : Program} (side : Alongside program rel) (stages : StagesAlongside program rel)
-    (stands : StandsAlongside program rel)
+theorem multiInstanceOps_alongside {program : Program} (side : Alongside program rel)
+    (instances : InstancesAlongside program rel)
     (ops : Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled) :
     Laws.MultiInstance.MultiInstanceOps program (fun s => WellFormed program s ∧ rel s) Laws.State.Settled where
   issued s holds := ops.issued s holds.1
@@ -222,8 +222,8 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
   stage s element scope body dueMs holds stands unslotted settled looping anchored :=
     have staged := ops.stage s element scope body dueMs holds.1 stands unslotted settled looping
       (anchored.mono fun _ held => held.1)
-    ⟨⟨staged.1, stages s dueMs element scope body holds.1 (.staged settled.1 looping unslotted) (List.mem_map.mp stands)
-      anchored holds.2⟩,
+    ⟨⟨staged.1, side.openInstanceJob holds.1 dueMs element scope body (instances s element scope body .element holds.1
+      (.staged settled.1 looping unslotted) (List.mem_map.mp stands) anchored holds.2)⟩,
       staged.2⟩
   standAfter s run index scope writes holds member slot standing anchorable anchored := by
     have stood := ops.standAfter s run index scope writes holds.1 member slot standing anchorable
@@ -246,7 +246,8 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
       ⟨{ run with awaiting := run.awaiting.insert index writes }, by
         rw [Laws.State.multiInstances_eq, Laws.MultiInstance.setRun_runs, Laws.State.mem_multiInstanceList_insert]
         exact .inl (Eq.refl _), Eq.refl _, index, by rw [Laws.State.activeIndex_def] at slot ⊢; exact slot, by simp only [Std.ExtTreeMap.getElem?_insert_self, Option.isSome_some]⟩
-    exact stands _ _ _ _ _ stood.1 (.awaited issued anchorable awaits) ⟨entry, frame ▸ inside, named⟩ anchored set
+    exact side.openInstanceAfterJob stood.1 _ _ _ _ (instances _ _ _ _ .job stood.1 (.awaited issued anchorable awaits)
+      ⟨entry, frame ▸ inside, named⟩ anchored set)
   enter s element parent locals owner holds stands owned anchored :=
     have entered := ops.enter s element parent locals owner holds.1 stands owned (anchored.mono fun _ => And.left)
     ⟨⟨entered.1, side.enterScope s element parent locals owner holds.1 stands anchored holds.2⟩, entered.2⟩
@@ -673,26 +674,22 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
         ⟨item_anchored holds.1 member (fun _ inside => by rw [Laws.State.closeItem_eq]; exact inside) (.inl rfl),
           fun o inside id => .inl (released.2 o inside id), fun _ none => by cases none⟩
         (side.closeItem holds.2 item.id)⟩
-  jobBegin s item incoming holds member before :=
-    have ends : program.target? incoming = some item.element := by
-      obtain ⟨job, found, phase⟩ := before
-      obtain ⟨_, stands⟩ := Laws.State.job_stands holds.1 member found
-      exact (Laws.State.stands_before.mp (phase ▸ stands)).2.2
-    have completed := ops.closeComplete s item (.flows []) [] holds.1 member
-      (Laws.State.before_unstaged holds.1 member before) fun _ same _ inside => by cases same; cases inside
-    ⟨ops.jobBegin s item incoming holds.1 member before,
+  jobBegin s item incoming holds member site ends :=
+    have completed := ops.closeComplete s item (.flows []) [] holds.1 member (Laws.State.job_unstaged site)
+      fun _ same _ inside => by cases same; cases inside
+    ⟨ops.jobBegin s item incoming holds.1 member site ends,
       side.signalBegin _ _ completed (.fresh rfl rfl)
         ⟨item_anchored holds.1 member (fun _ inside => by
             rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact inside) (.inl rfl),
-          fun _ _ none => (by cases none), fun _ same => by cases same; exact ends⟩
+          fun _ _ none => (by cases none), ends⟩
         (side.complete _ _ _ _ _
           (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
             (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by
               cases same; cases inside) (side.closeItem holds.2 item.id))⟩
-  jobHandler s item run holds member handled parented :=
-    have completed := ops.closeComplete s item (.flows []) [] holds.1 member
-      (Laws.State.handler_unstaged holds.1 member handled) fun _ same _ inside => by cases same; cases inside
-    ⟨ops.jobHandler s item run holds.1 member handled parented,
+  jobHandler s item run holds member site parented :=
+    have completed := ops.closeComplete s item (.flows []) [] holds.1 member (Laws.State.job_unstaged site)
+      fun _ same _ inside => by cases same; cases inside
+    ⟨ops.jobHandler s item run holds.1 member site parented,
       side.signalBegin _ _ completed (.handler rfl rfl)
         ⟨item_anchored holds.1 member (fun _ inside => by
             rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact inside) (.inl rfl),
@@ -757,8 +754,7 @@ theorem registeredOps_alongside {rel : State → Prop} (ops : Proofs.Step.Regist
     (occurs : ∀ program, OccursAlongside program rel) :
     Proofs.Step.RegisteredOps fun program s => WellFormed program s ∧ rel s :=
   { featureOps_frame ops.toFeatureOps (fun program => (side program).toFrameAlongside) occurs with
-    multiInstance := fun _ => multiInstanceOps_alongside (side _) ((side _).stages (occurs _)) ((side _).stands (occurs _))
-      (ops.multiInstance _)
+    multiInstance := fun _ => multiInstanceOps_alongside (side _) (occurs _).instances (ops.multiInstance _)
     compensation := fun _ => compensationOps_alongside (stores _) (ops.compensation _)
     runs := fun _ => runsOps_alongside (stores _) (occurs _) (ops.runs _) }
 

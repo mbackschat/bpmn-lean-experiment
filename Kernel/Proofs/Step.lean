@@ -338,15 +338,15 @@ theorem flowOps : Laws.Flow.FlowOps program (Laws.State.WellFormed program) wher
   openBefore _ element _ _ _ formed stands _ anchorable ends := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (Laws.State.stands_before.mpr ⟨rfl, anchorable, ends⟩) anchorable.unstarted
+      (Laws.State.stands_before.mpr ⟨rfl, ends⟩) anchorable.unstarted
   openAfter _ element _ _ _ formed stands _ anchorable := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (Laws.State.stands_after.mpr ⟨rfl, anchorable⟩) anchorable.unstarted
+      (Laws.State.stands_after.mpr rfl) anchorable.unstarted
   openFinish _ element _ _ formed stands _ anchorable outflowless := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (Laws.State.stands_finish.mpr ⟨rfl, anchorable, outflowless⟩) anchorable.unstarted
+      (Laws.State.stands_finish.mpr ⟨rfl, outflowless⟩) anchorable.unstarted
 
 /-- The gateway an arrival runs is the arriving occurrence's element (`Laws.Flow.GatewayOf`): its own, or the one a join
 wait's flow leads to, which a parked occurrence's record arrived at (`Laws.State.WellFormed.parkedRecord`). -/
@@ -494,7 +494,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
         (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) run.occurrence := by
       rw [Laws.MultiInstance.setRun_eq]; exact body.1
     rw [Laws.MultiInstance.stand_eq]
-    refine ⟨set, Laws.State.openInstanceAfterJob_wellFormed set _ standsSet issuedSet anchorable
+    refine ⟨set, Laws.State.openInstanceAfterJob_wellFormed set _ standsSet issuedSet
       (Laws.IL.JobAnchorable.unstarted anchorable), fun _ settled => ?_⟩
     exact Laws.State.openInstanceAfterJob_settled set _ _ standsSet _ (by rw [Laws.MultiInstance.setRun_eq]; exact settled)
   enter _ element parent locals owner formed stands owned _ :=
@@ -743,7 +743,7 @@ theorem runsOps : Laws.Compensation.RunsOps program (Laws.State.WellFormed progr
   stand _ _ _ _ dueMs formed standing _ keyed stood :=
     have unstarted := Laws.Step.standsHandler_unstarted stood
     have grows := Laws.State.openHandlerJob_grows formed.issuer dueMs _ _
-    ⟨Laws.State.openHandlerJob_wellFormed formed dueMs standing (Laws.IL.JobAnchorable.of_unstarted unstarted) unstarted
+    ⟨Laws.State.openHandlerJob_wellFormed formed dueMs standing unstarted
         (let ⟨ordinal, same⟩ := keyed; ⟨_, ordinal, same⟩),
       grows.1, grows.2, fun _ settled => Laws.State.openHandlerJob_settled formed dueMs _ standing settled⟩
   leave le _ _ _ formed member link _ := by
@@ -1129,9 +1129,7 @@ theorem formed_contract : Laws.Step.HookContract Registry.hooks Proofs.Step.regi
     (Proofs.Cancellation.featureOps_frame registeredOps_wellFormed.toFeatureOps
       (fun program => (Former.callsFormed_alongside program).toFrameAlongside) Former.callsFormed_occursAlongside)
     (multiInstanceKeeps_of fun program => Proofs.Cancellation.multiInstanceOps_alongside
-      (Former.callsFormed_alongside program)
-      ((Former.callsFormed_alongside program).stages (Former.callsFormed_occursAlongside program))
-      ((Former.callsFormed_alongside program).stands (Former.callsFormed_occursAlongside program))
+      (Former.callsFormed_alongside program) (Former.callsFormed_occursAlongside program).instances
       (registeredOps_wellFormed.multiInstance program))
     (Proofs.Cancellation.compensationKeeps_frame registeredOps_wellFormed Former.callsFormed_stores
       Former.callsFormed_occursAlongside)
@@ -1170,8 +1168,7 @@ theorem placed_contract : Laws.Step.HookContract Registry.hooks Proofs.Step.regi
     (Proofs.Cancellation.featureOps_frame registeredOps_wellFormed.toFeatureOps
       (fun program => (Former.placedAlongside program).toFrameAlongside) Former.placedOccursAlongside)
     (multiInstanceKeeps_of fun program => Proofs.Cancellation.multiInstanceOps_alongside
-      (Former.placedAlongside program) ((Former.placedAlongside program).stages (Former.placedOccursAlongside program))
-      ((Former.placedAlongside program).stands (Former.placedOccursAlongside program))
+      (Former.placedAlongside program) (Former.placedOccursAlongside program).instances
       (registeredOps_wellFormed.multiInstance program))
     (Proofs.Cancellation.compensationKeeps_frame registeredOps_wellFormed Former.placedStores
       Former.placedOccursAlongside)
