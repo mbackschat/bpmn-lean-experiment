@@ -14,7 +14,9 @@
  * intents ([#216]), whose order alone is no more than a hazard:
  * - `data`: an input's outcome, or the committed status, failure, variables, scopes' variables or open waits;
  * - `journal`: the rest of the host view, the journal compared as a multiset of whole entries and the broadcast intents
- *   as a multiset of whole intents (K3's `scheduleDisagreement` compares the journal alike);
+ *   as a multiset of whole intents (K3's `scheduleDisagreement` compares the journal alike), and the committed state as
+ *   the host keeps it (`encodeState`), compared exactly and under no renaming: what an order changes there without
+ *   publishing it, a parked arrival or a counter, a later input reads;
  * - `listOrder`: only the order of the broadcast intents.
  *
  * The verdict is relative to K3's choice relation, the commands tried and the values they write: it falsifies a refusal
@@ -28,7 +30,7 @@
  *
  * [#216]: https://github.com/mbackschat/bpmn-lean-experiment/issues/216
  */
-import { decodeProgram, DeliveryTriggerTag, firingStimulusFromJson, hostView, hostViewJson, InputTag, observationJson, SignalReach } from "@bpmn-lean/kernel";
+import { decodeProgram, DeliveryTriggerTag, encodeState, firingStimulusFromJson, hostView, hostViewJson, InputTag, observationJson, SignalReach } from "@bpmn-lean/kernel";
 import type { Input, Outcome, Program, State, TimerFiring } from "@bpmn-lean/kernel";
 import { runStepScheduled, ScheduleTag, type Schedule } from "@bpmn-lean/kernel/testing";
 
@@ -54,8 +56,11 @@ export type Keys = Readonly<{ exact: string; unordered: string; data: string }>;
 /** `entries` as a multiset: each whole entry as its text, in text order. */
 const multisetOf = (entries: readonly unknown[]): string[] => entries.map((entry) => JSON.stringify(entry)).sort();
 
-/** The keys of a committed state: `view` is its `hostViewJson`, `observed` its `observationJson`. */
-export function keysOfView(view: Json, observed: ReturnType<typeof observationJson>): Keys {
+/**
+ * The keys of a committed state: `view` is its `hostViewJson`, `observed` its `observationJson` and `durable` the text of
+ * its `encodeState`, which holds neither the journal nor the intents.
+ */
+export function keysOfView(view: Json, observed: ReturnType<typeof observationJson>, durable: string): Keys {
   const { journal, openWaits, status, failure, broadcasts, ...rest } = view;
   const data = observed.ok
     ? { status, failure, openWaits, variables: (observed.value as Json).variables, scopes: (observed.value as Json).scopes }
@@ -64,6 +69,7 @@ export function keysOfView(view: Json, observed: ReturnType<typeof observationJs
     data,
     rest: { ...rest, ...(broadcasts === undefined ? {} : { broadcasts: intents(broadcasts as unknown[]) }) },
     journal: multisetOf(journal as unknown[]),
+    durable,
   });
   return { exact: whole((intents) => intents), unordered: whole(multisetOf), data: JSON.stringify(data) };
 }
@@ -73,8 +79,12 @@ function keysOf(program: Program, outcome: Outcome): Keys {
     const text = JSON.stringify({ failed: outcome.failure });
     return { exact: text, unordered: text, data: text };
   }
-  return keysOfView(hostViewJson(hostView(program, outcome.value)) as Json, observationJson(program, outcome.value));
+  return keysOfView(hostViewJson(hostView(program, outcome.value)) as Json, observationJson(program, outcome.value), durableText(outcome.value));
 }
+
+/** A committed state's `encodeState` as text; a Decimal's coefficient is a `bigint`, which JSON has no form for. */
+const durableText = (state: State): string =>
+  JSON.stringify(encodeState(state), (_, value: unknown) => (typeof value === "bigint" ? `${String(value)}n` : value));
 
 /** The tier of the orders compared, from the number of distinct keys of each kind they produced. */
 const tierOfCounts = (data: number, unordered: number, exact: number): RaceTier =>

@@ -54,7 +54,7 @@ const intent = (name: string): Json =>
   ({ name, variables: [], origin: { processInstanceId: "I", elementId: "T", activation: 1 } });
 const wait = (id: string): Json => ({ id: { processInstanceId: "I", elementId: id, activation: 1 }, definition: null, input: null, detail: { kind: "userTask" } });
 
-const keys = ({ view, state }: Observed) => keysOfView(view, { ok: true, value: state as JsonValue });
+const keys = ({ view, state }: Observed, durable = "durable") => keysOfView(view, { ok: true, value: state as JsonValue }, durable);
 const oracleTier = (first: Observed, second: Observed): RaceTier => tierBetween([keys(first)], [keys(second)]);
 const runOf = ({ view, state }: Observed) => ({ result: state, hostViews: [view as { journal: unknown[] }] });
 const sweep = (first: Observed, second: Observed): string | null => scheduleDisagreement(runOf(first), runOf(second));
@@ -101,4 +101,11 @@ test("schedule comparators: the oracle and the sweep agree on every pair but a p
   }
   const excused = pairs.filter(([, , , tier]) => tier === RaceTier.ListOrder).map(([name]) => name);
   assert.deepEqual(excused, ["a pure permutation of broadcast intents"]);
+});
+
+test("schedule comparators: two orders that publish alike and commit different durable states race, which the sweep cannot see", () => {
+  const published = observed({ journal: [...entries] });
+  assert.equal(tierBetween([keys(published, "parked at J")], [keys(published, "parked at K")]), RaceTier.Journal);
+  assert.equal(tierBetween([keys(published)], [keys(published)]), RaceTier.None);
+  assert.equal(sweep(published, published), null);
 });
