@@ -171,7 +171,7 @@ end Kernel
 `;
   withTree({ "Kernel/State.lean": state, "Kernel/Laws/Committed.lean": fact, "Kernel/Laws/Use.lean": use }, (root) => {
     assert.deepEqual(censusOf(root).vacuity, [
-      { component: "queuedTokens", declaration: "Committed", kind: "def", at: "Kernel/Laws/Committed.lean:2", uses: 1, useFiles: 1, discharges: 1, fieldNameUnique: true },
+      { component: "queuedTokens", declaration: "Committed", kind: "def", at: "Kernel/Laws/Committed.lean:2", uses: 1, useFiles: 1, discharges: 1, ambiguous: 0, fieldNameUnique: true },
     ]);
   });
 });
@@ -353,6 +353,44 @@ function section(text: string, name: string): string[] {
   const end = lines.indexOf("", at);
   return lines.slice(at, end < 0 ? lines.length : end);
 }
+
+const committedFacts = `namespace Kernel
+structure State where
+  transitions : List Nat
+  issued : List Nat
+structure Committed (s : State) : Prop where
+  closed : s.transitions = []
+  issued : s.issued = []
+structure Elsewhere (s : State) : Prop where
+  closed : s.transitions = [1]
+  issued : s.issued = [1]
+theorem initial_committed (s : State) (a : s.transitions = []) (b : s.issued = []) : Committed s := ⟨a, b⟩
+end Kernel
+`;
+const committedUses = `namespace Kernel
+theorem byBinder (s : State) (c : Committed s) : s.transitions = [] := c.closed
+theorem byHave (s : State) (a : s.transitions = []) (b : s.issued = []) : s.transitions = [] ∧ s.issued = [] := by
+  have c := initial_committed s a b
+  exact ⟨c.closed, c.issued⟩
+theorem byAnnotation (s : State) (a : s.transitions = []) (b : s.issued = []) : s.issued = [] := by
+  have c : Committed s := ⟨a, b⟩
+  exact c.issued
+theorem otherType (s : State) (o : Elsewhere s) : s.transitions = [1] := o.closed
+theorem untyped (s : State) (a : s.transitions = []) : s.transitions = [] := by
+  intro h
+  exact h.closed
+end Kernel
+`;
+
+test("a projection whose receiver's type a binder or a local have tells counts as a use of the field of that type, and an untyped one is reported ambiguous", () => {
+  withTree({ "Kernel/State.lean": committedFacts, "Kernel/Laws/Use.lean": committedUses }, (root) => {
+    const rows = censusOf(root).vacuity.map(({ declaration, uses, useFiles, ambiguous }) => ({ declaration, uses, useFiles, ambiguous }));
+    assert.deepEqual(rows.filter((row) => row.declaration.startsWith("Committed.")), [
+      { declaration: "Committed.issued", uses: 2, useFiles: 1, ambiguous: 0 },
+      { declaration: "Committed.closed", uses: 2, useFiles: 1, ambiguous: 1 },
+    ]);
+  });
+});
 
 const stateOps = `namespace Kernel
 inductive Signal where

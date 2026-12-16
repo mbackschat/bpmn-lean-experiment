@@ -10,7 +10,9 @@
  *   (i) sites, by files, by source group, with the owner family excluded), the broad counts that include the owner
  *   family, and the declarations that only mention it (ii).
  * - `vacuity`: per fact that states a state component empty or absent at a commit or quiet point, the declarations that
- *   use it and the ones that close a case with it.
+ *   use it and the ones that close a case with it, and the ones that project a field of that name from a receiver they do
+ *   not type (`ambiguous_uses`, never added to the uses). A field name shared with another structure counts where the
+ *   declaration types the receiver as the fact's structure; see [hub-census-receivers.ts](hub-census-receivers.ts).
  * - `obligations`: per Laws or Proofs record with one field per hook, signal, mutator or step phase, the declarations
  *   that assign most of its fields.
  * - `fan-in`: per producer (a constructor of `Signal` or a derived State producer such as `openItem`), the Laws and Proofs
@@ -34,6 +36,8 @@
  * - a constructor or field whose name is shared with another type or is on the common-name list: only a name unique
  *   across the kernel counts when it is written bare (`.ctor`, `x.field`, `{ field := _ }`);
  * - a scrutinee whose type is inferred: destructuring counts only for variables bound with the type in the header;
+ * - a receiver whose type the declaration does not write: a section `variable`, a name that `intro`, `obtain` or `rcases`
+ *   introduces and an expression such as `(f x).field` or `h.1.field` make a shared field's projection ambiguous;
  * - what a Prop-valued definition expands to, beyond the kernel names its body uses (a document-frequency cutoff
  *   drops names used by more than 120 declarations);
  * - vacuity discharges that are not named by a tactic keyword within a line of the fact's use, and facts whose
@@ -60,6 +64,7 @@ import { parseArgs } from "node:util";
 
 import { ownersTableEntries } from "./kernel-guards-dispatch.ts";
 import { fanInRows, stateProducers, type FanInRow, type ProducerRow } from "./hub-census-producers.ts";
+import { projectionsNamed, qualifiedName, receiverTypes, standing } from "./hub-census-receivers.ts";
 
 import {
   rx,
@@ -482,14 +487,29 @@ export type VacuityRow = Readonly<{
   uses: number;
   useFiles: number;
   discharges: number;
+  ambiguous: number;
   fieldNameUnique: boolean;
 }>;
 
+/**
+ * The declarations that use each fact. A field name unique across the kernel counts wherever it is projected. A shared
+ * name counts where the declaration types the receiver as the fact's structure (`hub-census-receivers.ts`), and where it
+ * does not type the receiver, the declaration counts as ambiguous for every fact of that name unless it also uses the
+ * fact for certain.
+ */
 function vacuityRows(m: Model): VacuityRow[] {
   const facts = findFacts(m);
   const fieldNames = new Map<string, string>();
   for (const f of facts.values()) if (f.kind === "field") fieldNames.set(f.full, lastComponent(f.full));
+  const shared = new Map<string, Fact[]>();
+  for (const [full, name] of fieldNames) {
+    if (m.fieldOwner.get(name)?.size === 1 && !coreNames.has(name)) continue;
+    shared.set(name, [...(shared.get(name) ?? []), facts.get(full) as Fact]);
+  }
+  const resultTypes = new Map<string, string>();
+  for (const [id, head] of resultHeads(m)) if (head !== undefined && m.types.has(head)) resultTypes.set((m.decls[id] as Decl).full, head);
   const uses = new Map<string, Map<number, number[]>>();
+  const ambiguousBy = new Map<string, Set<number>>();
   for (const d of m.decls) {
     if (skippedKinds.has(d.kind)) continue;
     const seen = new Map<string, number[]>();
@@ -501,6 +521,22 @@ function vacuityRows(m: Model): VacuityRow[] {
     for (const [full, name] of fieldNames) {
       if (m.fieldOwner.get(name)?.size !== 1 || coreNames.has(name) || !runsOf(d, "projected").has(name)) continue;
       for (const hit of foldedText(d).matchAll(dyn(String.raw`(?<=[\w')\]⟩·])\.${escapeRe(foldWords(name))}(?![\w'])`, "g"))) note(full, hit.index);
+    }
+    const named = new Set([...shared.keys()].filter((name) => runsOf(d, "projected").has(name)));
+    const unsure = new Set<string>();
+    if (named.size > 0) {
+      const receivers = receiverTypes(m, d, resultTypes);
+      for (const projection of projectionsNamed(d, named)) {
+        if (projection.receiver !== undefined && qualifiedName(m, d, projection.receiver, projection.name)) continue;
+        for (const fact of shared.get(projection.name) as Fact[]) {
+          const how = standing(receivers, projection.receiver, fact.fieldOf as string);
+          if (how === "is") note(fact.full, projection.at);
+          else if (how === "ambiguous") unsure.add(fact.full);
+        }
+      }
+    }
+    for (const full of unsure) {
+      if (!seen.has(full) && d.id !== (facts.get(full) as Fact).declId) ambiguousBy.set(full, (ambiguousBy.get(full) ?? new Set<number>()).add(d.id));
     }
     for (const [full, lines] of seen) {
       if (d.id === (facts.get(full) as Fact).declId) continue;
@@ -521,6 +557,7 @@ function vacuityRows(m: Model): VacuityRow[] {
     rows.push({
       component: fact.components.join(","), declaration: withoutKernel(full), kind: fact.kind, at: `${fact.file}:${fact.line}`,
       uses: used.size, useFiles: new Set([...used.keys()].map((id) => (m.decls[id] as Decl).file)).size, discharges,
+      ambiguous: ambiguousBy.get(full)?.size ?? 0,
       fieldNameUnique: fact.fieldOf === undefined || (name !== undefined && m.fieldOwner.get(name)?.size === 1 && !coreNames.has(name)),
     });
   }
@@ -739,7 +776,7 @@ const typesHeader = [
   "strict_destr", "strict_field", "strict_leak", "strict_groups", "strict_hub",
   "broad_i_files", "broad_i_sites", "broad_i_strong", "broad_ii_files", "broad_ii_sites", "broad_ii_weak", "broad_groups", "broad_hub",
 ].join("\t");
-const vacuityHeader = ["component", "declaration", "kind", "file:line", "uses", "use_files", "vacuity_discharge_uses", "field_name_unique"].join("\t");
+const vacuityHeader = ["component", "declaration", "kind", "file:line", "uses", "use_files", "vacuity_discharge_uses", "field_name_unique", "ambiguous_uses"].join("\t");
 const obligationsHeader = [
   "record", "per-field axis (best vocabulary match)", "fields", "result-type instances", "enumerating decls (assign >=60% of fields)", "files", "groups", "defined at",
 ].join("\t");
@@ -748,7 +785,7 @@ const fanInHeader = ["producer", "fields", "records", "files"].join("\t");
 const producersHeader = ["producer", "class", "evidence", "defined_at"].join("\t");
 
 export function formatCensus(census: Census): string {
-  const vacuity = census.vacuity.map((r) => [r.component, r.declaration, r.kind, r.at, r.uses, r.useFiles, r.discharges, pythonBoolean(r.fieldNameUnique)].join("\t"));
+  const vacuity = census.vacuity.map((r) => [r.component, r.declaration, r.kind, r.at, r.uses, r.useFiles, r.discharges, pythonBoolean(r.fieldNameUnique), r.ambiguous].join("\t"));
   const records = census.records.map((r) => [r.record, r.axis, r.fields.length, r.instances, r.enumerators.length, r.files, r.groups, r.at].join("\t"));
   return [
     "# types", typesHeader, ...census.types.map(typeLine), "",
@@ -806,13 +843,14 @@ function vacuityDelta(base: ReadonlyArray<VacuityRow>, now: ReadonlyArray<Vacuit
     const was = before.get(name);
     const is = after.get(name);
     const shown = (is ?? was) as VacuityRow;
-    const counts = (r: VacuityRow): string => `${r.uses}\t${r.useFiles}\t${r.discharges}`;
+    const counts = (r: VacuityRow): string => `${r.uses}\t${r.useFiles}\t${r.discharges}\t${r.ambiguous}`;
     if (was === undefined || is === undefined) lines.push([is === undefined ? "removed" : "new", shown.component, name, counts(shown)].join("\t"));
     else if (counts(was) !== counts(is)) {
-      lines.push(["changed", shown.component, name, `${was.uses}->${is.uses}`, `${was.useFiles}->${is.useFiles}`, `${was.discharges}->${is.discharges}`].join("\t"));
+      lines.push(["changed", shown.component, name, `${was.uses}->${is.uses}`, `${was.useFiles}->${is.useFiles}`, `${was.discharges}->${is.discharges}`, `${was.ambiguous}->${is.ambiguous}`].join("\t"));
     }
   }
-  return { lines: lines.length === 0 ? [] : ["# vacuity delta", "change\tcomponent\tdeclaration\tuses\tuse_files\tvacuity_discharge_uses", ...lines], changed: lines.length, newConsumers: 0 };
+  const header = "change\tcomponent\tdeclaration\tuses\tuse_files\tvacuity_discharge_uses\tambiguous_uses";
+  return { lines: lines.length === 0 ? [] : ["# vacuity delta", header, ...lines], changed: lines.length, newConsumers: 0 };
 }
 
 function obligationsDelta(base: ReadonlyArray<RecordRow>, now: ReadonlyArray<RecordRow>): Delta & { newFields: number } {
