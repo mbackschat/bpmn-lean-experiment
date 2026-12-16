@@ -50,7 +50,7 @@ Before pushing a change that also affects Product 2 platform packages or showcas
 ./scripts/pnpm.sh run test:pre-push:ui
 ```
 
-The optional screenshot is reviewed in the digest-pinned `mcr.microsoft.com/playwright:v1.62.1-noble` container declared by [the Product 2 UI-quality workflow](../../.github/workflows/ui-quality.yml). Start that workflow manually with `regenerate_baselines` enabled to run the one explicit screenshot with Playwright's `--update-snapshots` option. The workflow uploads one candidate without modifying the repository. Review it before copying it into a normal pull request. Ordinary local and CI commands neither compare nor update pixels.
+The optional screenshot is reviewed in the digest-pinned `mcr.microsoft.com/playwright:v1.65.2-noble` container declared by [the Product 2 UI-quality workflow](../../.github/workflows/ui-quality.yml). Start that workflow manually with `regenerate_baselines` enabled to run the one explicit screenshot with Playwright's `--update-snapshots` option. The workflow uploads one candidate without modifying the repository. Review it before copying it into a normal pull request. Ordinary local and CI commands neither compare nor update pixels.
 
 Each registered release acceptance composes its real Temporal-backed showcase with this deterministic UI-quality lane. MUE Preview Beta reuses the existing Alpha and definition-scoped correlated Message journeys instead of adding another host harness. The current Human Work, Incident Operations, Alpha, and Beta entry points are:
 
