@@ -4,12 +4,16 @@
  * type's field, and one whose receiver it does not type is ambiguous.
  *
  * The evidence is what the declaration writes: a binder `(x : T …)`, `∀`, `∃` and `fun` annotations, `have x : T`,
- * `let x : T` and `set x : T`, and `have x := f …` where `f`'s declared result type names a type. A variable that only
- * `intro`, `rcases` or `obtain` introduces, a receiver that is an expression (`(f x).field`, `h.1.field`, `(·.field)`)
+ * `let x : T` and `set x : T`, and `have x := f …` where `f`'s declared result type names a type; and a section variable
+ * the declaration takes (`hub-census-inclusion.ts`), unless a tactic, pattern or lambda in the declaration introduces a
+ * name of the same spelling, which the text cannot tell from the variable. A variable that only
+ * `intro`, `rcases` or `obtain` introduces, a section variable the declaration does not take, a receiver that is an expression (`(f x).field`, `h.1.field`, `(·.field)`)
  * and a name bound at two types are not told. A type that is an `abbrev` or Prop-valued `def` of another type also counts
  * as that type, to depth three.
  */
+import { includedVariables } from "./hub-census-inclusion.ts";
 import { lastComponent, rx, type Decl, type Model } from "./hub-census-lean.ts";
+import { bracketGroup } from "./hub-census-variables.ts";
 
 /** The type sets a variable's bindings name, one set per binding (a binding names its type and what the type unfolds to). */
 export type Receivers = ReadonlyMap<string, ReadonlyArray<ReadonlySet<string>>>;
@@ -20,7 +24,6 @@ const bracketBinderRe = rx(String.raw`[(\{⦃\[]\s*([A-Za-z_][\w']*(?:\s+[A-Za-z
 const quantifierBinderRe = rx(String.raw`(?:∀|∃|fun|λ)\s+([A-Za-z_][\w']*(?:\s+[A-Za-z_][\w']*)*)\s*:(?!=)\s*([^,\n]*?)\s*(?:,|=>|↦)`, "g");
 const localTypedRe = rx(String.raw`\b(?:have|haveI|let|letI|set)\s+([A-Za-z_][\w']*)\s*:(?!=)\s*([^\n]*?)\s*(?::=|\bby\b|$)`, "gm");
 const localCalledRe = rx(String.raw`\b(?:have|haveI|let|letI|set)\s+([A-Za-z_][\w']*)\s*:=\s*([A-Za-z_][\w'.]*)`, "g");
-const closeOf: Record<string, string> = { "(": ")", "{": "}", "[": "]", "⦃": "⦄" };
 const openChars = new Set(["(", "{", "[", "⟨", "⦃"]);
 const closeChars = new Set([")", "}", "]", "⟩", "⦄"]);
 
@@ -34,20 +37,6 @@ function typeHead(expression: string): string | undefined {
     else if (depth === 0 && operatorAtTop.has(c)) return undefined;
   }
   return typeHeadRe.exec(text)?.[0];
-}
-
-/** The text of the bracket group opening at `at`, without its brackets. */
-function groupAt(text: string, at: number): string {
-  let depth = 0;
-  for (let i = at; i < text.length; i += 1) {
-    const c = text[i] as string;
-    if (openChars.has(c)) depth += 1;
-    else if (closeChars.has(c)) {
-      depth -= 1;
-      if (depth === 0) return text.slice(at + 1, i);
-    }
-  }
-  return text.slice(at + 1);
 }
 
 /** What a type name stands for: itself and, for an alias, the type its body names, to depth three. */
@@ -79,7 +68,7 @@ export function receiverTypes(m: Model, d: Decl, resultTypes: ReadonlyMap<string
   };
   const { text } = d;
   for (const binder of text.matchAll(bracketBinderRe)) {
-    const head = typeHead(groupAt(text, binder.index).slice(binder[0].length - 1));
+    const head = typeHead(bracketGroup(text, binder.index)[0].slice(binder[0].length - 1));
     const types = head === undefined ? undefined : typesOfHead(m, d, head);
     for (const variable of (binder[1] as string).split(/\s+/u)) note(variable, types);
   }
@@ -97,6 +86,27 @@ export function receiverTypes(m: Model, d: Decl, resultTypes: ReadonlyMap<string
     const result = callee === undefined || callee.rest.length > 0 ? undefined : resultTypes.get(callee.full);
     note(local[1] as string, result === undefined ? undefined : unfoldings(m, result));
   }
+  const rebound = introducedNames(text);
+  for (const variable of includedVariables(d)) {
+    if (variable.name === "" || variable.open === "[" || rebound.has(variable.name)) continue;
+    const head = typeHead(variable.type);
+    note(variable.name, head === undefined ? undefined : typesOfHead(m, d, head));
+  }
+  return out;
+}
+
+const introducing = [
+  rx(String.raw`\b(?:intros?|rintro|rename_i|next)\b([^\n;]*)`, "g"),
+  rx(String.raw`⟨([^⟩\n]*)⟩`, "g"),
+  rx(String.raw`\b(?:rcases|cases'?|obtain|induction|match)\b[^\n]*?\bwith\b([^\n]*)`, "g"),
+  rx(String.raw`(?:\bfun|λ)\s+([^=↦\n]*?)\s*(?:=>|↦)`, "g"),
+  rx(String.raw`^\s*\|\s*([^\n=]*?)\s*=>`, "gm"),
+];
+
+/** The names a tactic, a pattern or a lambda in `text` introduces, which hide a section variable of the same name. */
+function introducedNames(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const pattern of introducing) for (const hit of text.matchAll(pattern)) for (const word of (hit[1] as string).matchAll(/[\p{L}_][\p{L}\p{N}_']*/gu)) out.add(word[0]);
   return out;
 }
 

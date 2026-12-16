@@ -564,3 +564,106 @@ test("a local binding and a named call argument are no field assignments of a re
     assert.deepEqual(censusOf(root).records.map((row) => [row.record, row.enumerators]), [["Laws.Placed", ["Proofs.real", "Proofs.placedDefault"]]]);
   });
 });
+
+const sectioned = (variables: string, theorems = ""): Files => ({
+  "Kernel/Laws/Sectioned.lean": `namespace Kernel.Laws
+section
+${variables}
+theorem uses_wellFormed : n = n := rfl
+theorem skips_wellFormed : 1 = 1 := rfl
+theorem body_wellFormed : 1 = 1 := by
+  have _ := n
+  rfl
+include n in
+theorem included_wellFormed : 1 = 1 := rfl
+${theorems}end
+theorem after_wellFormed : n = n := rfl
+end Kernel.Laws
+`,
+  "Kernel/Proofs/Caller.lean": `namespace Kernel.Proofs
+theorem caller_ok : True := by
+  have _ := Laws.uses_wellFormed
+  have _ := Laws.skips_wellFormed
+  have _ := Laws.body_wellFormed
+  have _ := Laws.included_wellFormed
+  have _ := Laws.after_wellFormed
+  have _ := Laws.shown_wellFormed
+  trivial
+end Kernel.Proofs
+`,
+});
+const premiseRows = (before: Files, after: Files): string[] => section(deltaOf(before, after), "premise delta").slice(2);
+
+test("a section variable a theorem's statement or an include names is part of its signature, and a changed one is marked as a variable", () => {
+  assert.deepEqual(premiseRows(sectioned("variable {n : Nat}"), sectioned("variable {n : Int}")), [
+    "Laws.included_wellFormed\tvar:n\t1\t1\tProofs.caller_ok",
+    "Laws.uses_wellFormed\tvar:n\t1\t1\tProofs.caller_ok",
+  ]);
+});
+
+test("a section variable that changes bracket kind, appears or goes is a changed, added or removed binder of the theorems that use it", () => {
+  const rows = (before: string, after: string): string[] => premiseRows(sectioned(before), sectioned(after)).map((row) => row.split("\t").slice(0, 2).join("\t"));
+  assert.deepEqual(rows("variable {n : Nat}", "variable (n : Nat)"), ["Laws.included_wellFormed\tvar:n", "Laws.uses_wellFormed\tvar:n"]);
+  assert.deepEqual(rows("", "variable {n : Nat}"), ["Laws.included_wellFormed\t+var:n", "Laws.uses_wellFormed\t+var:n"]);
+  assert.deepEqual(rows("variable {n : Nat}", ""), ["Laws.included_wellFormed\t-var:n", "Laws.uses_wellFormed\t-var:n"]);
+});
+
+test("a variable's scope ends with its section, and a variable binder update holds for the next declaration only", () => {
+  const updated = (update: string): Files => sectioned("variable (n : Nat)", `variable ${update} in\ntheorem shown_wellFormed : n = n := rfl\n`);
+  assert.deepEqual(premiseRows(updated("{n}"), updated("(n)")), ["Laws.shown_wellFormed\tvar:n\t1\t1\tProofs.caller_ok"]);
+  const retyped = premiseRows(sectioned("variable (n : Nat)"), sectioned("variable (n : Int)")).map((row) => row.split("\t")[0]);
+  assert.deepEqual(retyped, ["Laws.included_wellFormed", "Laws.uses_wellFormed"], "the theorem after the section's end has no variable n in scope");
+  assert.deepEqual(premiseRows(sectioned("variable {n : Nat}\nvariable (n : Nat)"), sectioned("variable (n : Nat)")), [], "a later declaration of a name replaces the earlier");
+});
+
+test("a variable declared in a namespace holds to its end and not in the next block of the same namespace", () => {
+  const files = (type: string): Files => ({
+    "Kernel/Laws/Spaced.lean": `namespace Kernel.Laws\nvariable {n : ${type}}\ntheorem inside_wellFormed : n = n := rfl\nend Kernel.Laws\nnamespace Kernel.Laws\ntheorem outside_wellFormed : n = n := rfl\nend Kernel.Laws\n`,
+    "Kernel/Proofs/Caller.lean": "namespace Kernel.Proofs\ntheorem caller_ok : True := by\n  have _ := Laws.inside_wellFormed\n  have _ := Laws.outside_wellFormed\n  trivial\nend Kernel.Proofs\n",
+  });
+  assert.deepEqual(premiseRows(files("Nat"), files("Int")).map((row) => row.split("\t").slice(0, 2).join("\t")), ["Laws.inside_wellFormed\tvar:n"]);
+});
+
+test("an instance variable whose dependencies a theorem includes is part of its signature unless the theorem omits it", () => {
+  const files = (variables: string): Files => ({
+    "Kernel/Laws/Instanced.lean": `namespace Kernel.Laws
+section
+variable {κ : Type} [Ord κ]${variables}
+theorem kept_wellFormed (key : κ) : key = key := rfl
+omit [Std.LawfulEqOrd κ] in
+theorem omitted_wellFormed (key : κ) : key = key := rfl
+theorem free_wellFormed : 1 = 1 := rfl
+end
+end Kernel.Laws
+`,
+    "Kernel/Proofs/Caller.lean": "namespace Kernel.Proofs\ntheorem caller_ok : True := by\n  have _ := Laws.kept_wellFormed\n  have _ := Laws.omitted_wellFormed\n  have _ := Laws.free_wellFormed\n  trivial\nend Kernel.Proofs\n",
+  });
+  assert.deepEqual(premiseRows(files(""), files(" [Std.LawfulEqOrd κ]")).map((row) => row.split("\t").slice(0, 2).join("\t")), ["Laws.kept_wellFormed\t+var:[LawfulEqOrd κ]"]);
+});
+
+const sectionUses = `namespace Kernel
+section
+variable {s : State} (c : Committed s) (o : Elsewhere s)
+include c in
+theorem viaInclude : s.transitions = [] := c.closed
+theorem viaHeader (h : c.issued = c.issued) : True := trivial
+def viaDef : Prop := o.closed = o.closed
+theorem shadowed (c : Elsewhere s) : s.transitions = [1] := c.closed
+theorem rebound (h : c.issued = c.issued) : True := by
+  obtain ⟨c, _⟩ := h
+  exact c.closed
+end
+theorem afterSection (h : s.transitions = []) : s.transitions = [] := by
+  exact h.closed
+end Kernel
+`;
+
+test("a section variable types a receiver where the declaration includes it and no local binding of the name intervenes", () => {
+  withTree({ "Kernel/State.lean": committedFacts, "Kernel/Laws/Use.lean": sectionUses }, (root) => {
+    const rows = censusOf(root).vacuity.map(({ declaration, uses, ambiguous }) => ({ declaration, uses, ambiguous }));
+    assert.deepEqual(rows.filter((row) => row.declaration.startsWith("Committed.")), [
+      { declaration: "Committed.issued", uses: 1, ambiguous: 1 },
+      { declaration: "Committed.closed", uses: 1, ambiguous: 2 },
+    ]);
+  });
+});

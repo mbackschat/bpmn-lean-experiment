@@ -4,10 +4,12 @@
  *
  * A type's shape is its header and, by kind, its constructors, its fields with their types, or its definition body, each
  * with whitespace collapsed and comments already blanked. A law theorem's signature is its binders, name by name with
- * their bracket kind and type, and its conclusion. Both are compared by the text the declaration is written in: a
+ * their bracket kind and type, the section variables it takes, and its conclusion. Both are compared by the text the declaration is written in: a
  * change that a `def` unfolds to, or a binder's type reached through an abbreviation, shows only where it is written.
  */
-import { fieldTypes, headerOf, openers, closers, resultTail, rx, topGroup, words, withoutKernel, compareText, type Decl, type Model } from "./hub-census-lean.ts";
+import { includedVariables } from "./hub-census-inclusion.ts";
+import { bracketGroup, topColon, variableKey } from "./hub-census-variables.ts";
+import { fieldTypes, headerOf, resultTail, rx, topGroup, words, withoutKernel, compareText, type Decl, type Model } from "./hub-census-lean.ts";
 
 const squash = (text: string): string => text.replace(/\s+/gu, " ").trim();
 
@@ -90,33 +92,10 @@ export type LawSignature = Readonly<{
 
 const bracketCloser: Record<string, string> = { "(": ")", "{": "}", "[": "]", "⦃": "⦄" };
 
-/** The text of the bracket group opening at `at`: the group's inner text and the index after its closer. */
-function groupFrom(text: string, at: number): [string, number] {
-  let depth = 0;
-  for (let i = at; i < text.length; i += 1) {
-    const c = text[i] as string;
-    if (openers.has(c) || c === "⦃") depth += 1;
-    else if (closers.has(c) || c === "⦄") {
-      depth -= 1;
-      if (depth === 0) return [text.slice(at + 1, i), i + 1];
-    }
-  }
-  return [text.slice(at + 1), text.length];
-}
-
-/** The index of the first `:` at the top of `text` that does not start `:=`, or -1. */
-function topColon(text: string): number {
-  let depth = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text[i] as string;
-    if (openers.has(c) || c === "⦃") depth += 1;
-    else if (closers.has(c) || c === "⦄") depth -= 1;
-    else if (c === ":" && depth === 0 && text[i + 1] !== "=") return i;
-  }
-  return -1;
-}
-
-/** A declaration's binders by name and its conclusion, read off its header. */
+/**
+ * A declaration's binders by name and its conclusion, read off its header, and the section variables it takes
+ * (`hub-census-inclusion.ts`), each under `var:<name>` so a reader sees the binder came from a `variable` line.
+ */
 function signatureOf(d: Decl): { binders: Map<string, string>; result: string } {
   const header = headerOf(d);
   const binders = new Map<string, string>();
@@ -125,13 +104,14 @@ function signatureOf(d: Decl): { binders: Map<string, string>; result: string } 
     const c = header[i] as string;
     if (/\s/u.test(c)) { i += 1; continue; }
     if (!(c in bracketCloser)) break;
-    const [inner, next] = groupFrom(header, i);
+    const [inner, next] = bracketGroup(header, i);
     const colon = topColon(inner);
     const type = `${c}${squash(colon < 0 ? "" : inner.slice(colon + 1))}`;
     if (colon < 0) binders.set(`instance ${squash(inner)}`, c);
     else for (const name of words(inner.slice(0, colon))) binders.set(name, type);
     i = next;
   }
+  for (const v of includedVariables(d)) binders.set(`var:${variableKey(v)}`, `${v.open}${squash(v.type)}`);
   return { binders, result: squash(resultTail(d) ?? "") };
 }
 

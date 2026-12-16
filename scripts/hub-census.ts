@@ -34,7 +34,21 @@
  * table; `obligations delta` lists a record field whose type changed under an unchanged name (`retyped_fields`);
  * `premise delta` lists each Laws or Proofs theorem whose binders changed under an unchanged name (a binder's type or
  * bracket kind, `+name`, `-name`) and that another declaration calls, with the declarations and files that call it, which
- * owe the new premise; and `producers delta` lists State operations that entered or left the derived producers.
+ * owe the new premise; a section variable the theorem takes is one of its binders, written `var:name`, so a changed
+ * `variable` line shows in every theorem that takes it; and `producers delta` lists State operations that entered or left
+ * the derived producers.
+ *
+ * Lean's rule for the section variables a theorem takes (toolchain v4.34.1, `Lean/Elab/MutualDef.lean`,
+ * `withHeaderSecVars`, in force unless the deprecated option `deprecated.oldSectionVars` is set, which this tree never
+ * does): the variables its statement mentions, those `include` names, those the variables so taken mention in their
+ * types, and each instance-implicit variable not `omit`ted whose type mentions only variables so taken; its proof body
+ * takes none. Any other declaration takes the variables its header and body use and ignores `include` and `omit`.
+ * [hub-census-inclusion.ts](hub-census-inclusion.ts) reads that from the text and departs from it in five ways: a name
+ * bound in the header is never a use of a variable of that name, a variable named by no bare identifier (reached through
+ * a tactic or an elaborated term) is missed, and a non-theorem's instance variable needed only by instance resolution is
+ * missed, all three toward taking fewer; a non-theorem's body-local binder with a variable's name counts as a use,
+ * toward taking more; and an `omit [T]` pattern matches an instance variable by its type with dotted names cut to their
+ * last component, not by definitional equality.
  *
  * Every count is a lower bound. A hand check of 20 reported sites found 2 errors, all false negatives (consumers the
  * census missed), so a zero means "none found". The census reads text, not elaborated terms, and cannot see:
@@ -44,8 +58,9 @@
  * - a constructor or field whose name is shared with another type or is on the common-name list: only a name unique
  *   across the kernel counts when it is written bare (`.ctor`, `x.field`, `{ field := _ }`);
  * - a scrutinee whose type is inferred: destructuring counts only for variables bound with the type in the header;
- * - a receiver whose type the declaration does not write: a section `variable`, a name that `intro`, `obtain` or `rcases`
- *   introduces and an expression such as `(f x).field` or `h.1.field` make a shared field's projection ambiguous;
+ * - a receiver whose type the declaration does not write: a section variable the declaration does not take, a name that
+ *   `intro`, `obtain` or `rcases` introduces (which also hides a section variable of that name) and an expression such as
+ *   `(f x).field` or `h.1.field` make a shared field's projection ambiguous;
  * - what a Prop-valued definition expands to, beyond the kernel names its body uses (a document-frequency cutoff
  *   drops names used by more than 120 declarations);
  * - vacuity discharges that are not named by a tactic keyword within a line of the fact's use, and facts whose
