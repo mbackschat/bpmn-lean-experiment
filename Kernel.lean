@@ -314,6 +314,7 @@ public import Kernel.Proofs.Concurrency.EqualHandlers
 public import Kernel.Proofs.Concurrency.EqualHook
 public import Kernel.Proofs.Concurrency.EqualIndex
 public import Kernel.Proofs.Concurrency.EqualInside
+public import Kernel.Proofs.Concurrency.EqualKind
 public import Kernel.Proofs.Concurrency.EqualLocal
 public import Kernel.Proofs.Concurrency.EqualNames
 public import Kernel.Proofs.Concurrency.EqualOffer
