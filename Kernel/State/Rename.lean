@@ -210,7 +210,8 @@ def renameTransition (transition : Transition) : Transition :=
                     ready := transition.ready.map (renameKey r)
                     activated := transition.activated.map (renameKey r)
                     instances := transition.instances.map fun fact =>
-                      { fact with processInstanceId := fact.processInstanceId.rename r, caller := fact.caller.map (renameKey r) } }
+                      { fact with processInstanceId := fact.processInstanceId.rename r, caller := fact.caller.map (renameKey r) }
+                    writes := transition.writes.map (·.map (renameKey r) (renameScope r) (·.rename r)) }
 
 /-- The entries of the families the commit may move, as it finds them (`touchedFound`), the parked arrivals looked up
 at the arrivals the renaming may move (`touchedArrivals`). -/

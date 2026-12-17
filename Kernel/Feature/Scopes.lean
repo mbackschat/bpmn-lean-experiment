@@ -52,7 +52,7 @@ def enter (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : O
     Except Failure (State × Option ScopeOccurrenceId) := do
   let some locals ← ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) payload.envelope.inputs
     | unavailable
-  let (state, scope) := state.enterScope header.id occurrence.scope locals (some occurrence.id)
+  let (state, scope) := (state.recordOwned occurrence locals).enterScope header.id occurrence.scope locals (some occurrence.id)
   .ok (state, some scope)
 
 /-- `Hooks.behaveSubProcess`: begin the entered Scope's start Event inside the scope occurrence `scope` it entered, the

@@ -61,6 +61,7 @@ import {
   completeSignal,
   deferBegins,
   enterScope,
+  bindingFacts, entryFacts, keyOf, occurrenceOf, recordWrites, ScopeNameTag, variableList, variablesOfBindings, type WriteFact, WriteSourceTag,
   failed,
   leaveOutgoing,
   signal,
@@ -234,9 +235,30 @@ function queueInstances(ctx: Ctx, mode: MultiInstanceMode, requests: readonly Be
   return assertNever(ctx.program.options.branchSchedule);
 }
 
+/** Lean's `instanceLocals`: the locals the instance at `index` is entered with: its input data item and, under `cibLocals`, its `loopCounter`. */
+function instanceLocals(ctx: Ctx, loop: MultiInstance, items: readonly Value[], index: number): readonly Binding[] {
+  const name = itemName(ctx, loop);
+  const value = items[index];
+  return [...counterLocals(ctx, instanceCounts(index)), ...(name !== null && value !== undefined ? [[name, value] as Binding] : [])];
+}
+
 /**
- * Lean's `enterInstances`: enter the instances `opening` names, each in a scope occurrence holding its input data item
- * and, under `cibLocals`, its `loopCounter`: the state, the run with each entered slot active, and each instance's begin
+ * Lean's `openingFacts`: the journal facts of the locals `generate` enters the instances `opening` names with, written by
+ * their body (`MultiInstanceActivityBehavior.java:77-78`) and named by their index, as `state.ts#scopeNamed` names them
+ * once the run lists them. Each caller of `generate` records them, on the state it generates from.
+ */
+function openingFacts(ctx: Ctx, loop: MultiInstance, items: readonly Value[], run: MultiInstanceRun, state: State): readonly WriteFact[] {
+  const occurrence = occurrenceOf(state, run.occurrence);
+  if (occurrence === null) return [];
+  const body = keyOf(state, occurrence);
+  return opening(loop.mode, run).flatMap((index) =>
+    entryFacts({ tag: ScopeNameTag.Item, body, index }, { tag: WriteSourceTag.Occurrence, key: body }, null,
+      variableList(variablesOfBindings(instanceLocals(ctx, loop, items, index)))));
+}
+
+/**
+ * Lean's `enterInstances`: enter the instances `opening` names, each in a scope occurrence holding its `instanceLocals`:
+ * the state, the run with each entered slot active, and each instance's begin
  * request, in item order.
  */
 function enterInstances(
@@ -244,12 +266,9 @@ function enterInstances(
 ): readonly [State, MultiInstanceRun, readonly BeginRequest[]] {
   let current = state;
   let begun = run;
-  const name = itemName(ctx, loop);
   const requests: BeginRequest[] = [];
   for (const index of opening(loop.mode, run)) {
-    const value = items[index];
-    const locals: readonly Binding[] = [...counterLocals(ctx, instanceCounts(index)), ...(name !== null && value !== undefined ? [[name, value] as Binding] : [])];
-    const [entered, scope] = enterScope(current, run.element, run.scope, locals, null);
+    const [entered, scope] = enterScope(current, run.element, run.scope, instanceLocals(ctx, loop, items, index), null);
     current = entered;
     requests.push(beginRequest({ element: run.element, scope, continuation: { tag: ContinuationTag.MultiInstance, body: run.occurrence } }));
     begun = runBeginAt(begun, index, scope);
@@ -506,7 +525,9 @@ export function behaveBody(
   const run: MultiInstanceRun = {
     scope, element: header.id, occurrence: occurrence.id, members: items, strings, iterations: waitingFor(count), begun: 0, completed: 0, terminated: 0, active: null,
   };
-  return committed(generate(ctx, loop, items, run, bindLocals(state, scope, counterLocals(ctx, bodyCounts(loop, count, 0)))));
+  const counters = counterLocals(ctx, bodyCounts(loop, count, 0));
+  const facts = [...bindingFacts(state, scope, counters, occurrenceSource(state, occurrence.id)), ...openingFacts(ctx, loop, items, run, state)];
+  return committed(generate(ctx, loop, items, run, recordWrites(bindLocals(state, scope, counters), facts)));
 }
 
 /**
@@ -742,7 +763,7 @@ function countInstance(ctx: Ctx, loop: MultiInstance, found: MultiInstanceRun, i
   if (stop.value || exhausted) return committed(finish(ctx, loop, run, counted));
   const items = nextItems(ctx, loop, run, index + 1, scope, results, state);
   if (!items.ok) return items;
-  return committed(generate(ctx, loop, items.value, run, counted));
+  return committed(generate(ctx, loop, items.value, run, recordWrites(counted, openingFacts(ctx, loop, items.value, run, counted))));
 }
 
 /**
@@ -794,5 +815,5 @@ export function instanceEnded(ctx: Ctx, body: OccurrenceId, occurrence: Occurren
   if (runAllEnded(run)) return committed(finish(ctx, loop, run, left));
   const items = nextItems(ctx, loop, run, index + 1, occurrence.scope, [], state);
   if (!items.ok) return items;
-  return committed(generate(ctx, loop, items.value, run, left));
+  return committed(generate(ctx, loop, items.value, run, recordWrites(left, openingFacts(ctx, loop, items.value, run, left))));
 }

@@ -34,6 +34,7 @@ import {
   committed,
   completeSignal,
   enterScope,
+  recordOwned,
   failed,
   failedWith,
   leaveOutgoing,
@@ -115,7 +116,7 @@ function enter(
   const locals = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, occurrence.scope), payload.envelope.inputs);
   if (!locals.ok) return failedWith(locals.failure);
   if (locals.value === null) return unavailable();
-  return committed(enterScope(state, header.id, occurrence.scope, locals.value, occurrence.id));
+  return committed(enterScope(recordOwned(state, occurrence, locals.value), header.id, occurrence.scope, locals.value, occurrence.id));
 }
 
 /**

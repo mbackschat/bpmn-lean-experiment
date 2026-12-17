@@ -53,11 +53,14 @@ import {
   ActivationRole,
   instanceOf, instanceText,
   instanceRoot,
+  mapWriteFact,
   messageChannelEquals,
   occurrenceOf,
   openKindView,
   ownScope,
   type BroadcastIntent,
+  type WriteFact,
+  writeFacts,
   type InstanceFailure,
   type InstanceStatus,
   type MessageChannel,
@@ -339,12 +342,16 @@ function publicKey(program: Program, key: OccurrenceKey): OccurrenceKey {
   return { ...key, element: programPublicId(program, key.element) };
 }
 
-/** `transition` as published, with the facts `publicJournal` kept of it. */
+/**
+ * `transition` as a host publishes it, with the facts `publicJournal` kept of it and without its variable writes, which
+ * `publishedWrites` gives apart.
+ */
 function publicTransition(
   program: Program, transition: Transition, started: Transition["started"], ended: Transition["ended"], ready: Transition["ready"],
 ): Transition {
   return {
-    ...transition,
+    cause: transition.cause,
+    owner: transition.owner,
     element: transition.element === null ? null : programPublicId(program, transition.element),
     started: started.map((fact) => ({
       ...fact, occurrence: publicKey(program, fact.occurrence), parent: fact.parent === null ? null : publicKey(program, fact.parent),
@@ -444,6 +451,18 @@ function publicJournal(program: Program, journal: readonly Transition[]): Transi
     if (kept) published.push(publicTransition(program, transition, started, ended, ready));
   }
   return published;
+}
+
+/**
+ * Lean's `Host.publishedWrites`: the variable writes of the last input in run order, by public element identifiers. Apart
+ * from `View`, since a host reads a view after every input and publishes no write yet: five values at the value bound
+ * written in one input, or a start at its own bound, would outgrow the publication batch's 64 KiB
+ * (`packages/temporal-host/src/capacity.ts`), so publishing them needs paging or stored values (R-33 in the conformance
+ * risk register).
+ */
+export function publishedWrites(program: Program, state: State): WriteFact[] {
+  return state.journal.flatMap((transition) =>
+    writeFacts(transition).map((fact) => mapWriteFact(fact, (key) => publicKey(program, key), (scope) => scope, (name) => name)));
 }
 
 export function hostView(program: Program, state: State): View {

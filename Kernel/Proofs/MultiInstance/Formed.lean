@@ -461,11 +461,12 @@ theorem behaveBody_snapshots (mi : ∀ program, Laws.MultiInstance.MultiInstance
   rcases Laws.MultiInstance.behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
   · rw [Laws.State.signal_eq]
     exact kept.same rfl
-  obtain ⟨count, items, positive, rfl⟩ := rest
+  obtain ⟨count, items, positive, ⟨facts, rfl⟩⟩ := rest
   have entered := Proofs.MultiInstance.behaveBody_entering (mi ctx.program) entry formed member begun frame.scopes
-    (congrArg (·.multiInstances) frame.slots) locals strings count items
+    (congrArg (·.multiInstances) frame.slots) locals strings count items facts
   refine generate_snapshots mi entered.coherent entered.entering
-    (kept.same (congrArg (·.multiInstances) (Laws.State.bindLocals_same state scope locals).slots))
+    (kept.same (by
+      rw [Laws.State.recordWrites_eq]; exact congrArg (·.multiInstances) (Laws.State.bindLocals_same state scope locals).slots))
     (fun earlier inside same => absurd same (fresh earlier inside)) fun _ => ?_
   simpa using positive
 
@@ -512,8 +513,9 @@ theorem instanceLeft_snapshots (mi : ∀ program, Laws.MultiInstance.MultiInstan
   have countedKept : Snapshots b counted := by
     have leftKept : Snapshots b (Laws.MultiInstance.leftWith ctx.positionLe state scope (recorded run index how results)) :=
       (kept.shrink (Laws.State.leaveScope_left formed stands).slots.bodies).setRun fixed generated
-    rcases left with rfl | ⟨target, counts, rule, rfl⟩
-    · exact leftKept
+    obtain ⟨facts, left⟩ := left
+    rcases left with rfl | ⟨target, counts, rule, rfl⟩ <;> rw [Laws.State.recordWrites_eq]
+    · exact leftKept.same rfl
     · rw [Laws.State.signal_eq]
       exact leftKept.same rfl
   rcases ended with rfl | ⟨items, rfl⟩
@@ -634,13 +636,15 @@ theorem behaveBody_continued
     Continued after := by
   rcases Laws.MultiInstance.behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
   · exact kept.signal _
-  obtain ⟨count, items, _, rfl⟩ := rest
+  obtain ⟨count, items, _, ⟨facts, rfl⟩⟩ := rest
   have entered := Proofs.MultiInstance.behaveBody_entering (mi ctx.program) entry formed member begun frame.scopes
-    (congrArg (·.multiInstances) frame.slots) locals strings count items
+    (congrArg (·.multiInstances) frame.slots) locals strings count items facts
   have same := Laws.State.bindLocals_same state scope locals
-  have bound : Continued (state.bindLocals scope locals) :=
-    kept.same (fun _ issued => by rw [Laws.State.bindLocals_eq]; exact issued) same.occurrences same.signals same.tokens
-  exact bound.hooked (fun x issued => grows x (by rw [Laws.State.bindLocals_eq] at issued; exact issued))
+  have bound : Continued ((state.bindLocals scope locals).recordWrites facts) := by
+    rw [Laws.State.recordWrites_eq]
+    exact kept.same (fun _ issued => by rw [Laws.State.bindLocals_eq]; exact issued) same.occurrences same.signals same.tokens
+  exact bound.hooked (fun x issued => grows x (by
+      rw [Laws.State.recordWrites_eq, Laws.State.bindLocals_eq] at issued; exact issued))
     (generate_continuedFrame mi (loop := loop) entered.coherent entered.entering).1
 
 /-- `Hooks.completeBody` keeps `Continued`: it queues the body's completion. -/
@@ -683,7 +687,8 @@ theorem instanceLeft_continued
       (fun _ held => leftOf.signals ▸ held) fun _ held => leftOf.tokensSublist.subset held⟩
   have countedBack : (∀ o ∈ counted.occurrences, o ∈ state.occurrences) ∧
       ∀ request, Queued counted request → Queued state request := by
-    rcases left with rfl | ⟨target, counts, rule, rfl⟩
+    obtain ⟨facts, left⟩ := left
+    rcases left with rfl | ⟨target, counts, rule, rfl⟩ <;> rw [Laws.State.recordWrites_eq]
     · exact back
     · exact ⟨fun o inside => back.1 o (signal_occurrences _ _ ▸ inside),
         fun request inside => back.2 request (queued_signal inside)⟩
@@ -842,6 +847,9 @@ theorem anchorsAwait_ops {program : Program}
   issued s holds := ops.issued s holds.1
   keyed s holds := ops.keyed s holds.1
   slotScopesIssued s holds := ops.slotScopesIssued s holds.1
+  recordWrites s facts holds :=
+    have recorded := ops.recordWrites s facts holds.1
+    ⟨⟨recorded.1, (anchorsAwait_frame program).recordWrites facts holds.2⟩, recorded.2⟩
   hold s held holds member := ⟨ops.hold s held holds.1 member, (anchorsAwait_frame program).hold holds.2 held⟩
   enter s element parent locals owner holds stands owned anchored :=
     have entered := ops.enter s element parent locals owner holds.1 stands owned (anchored.mono fun _ => And.left)

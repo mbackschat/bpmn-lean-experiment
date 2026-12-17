@@ -13,7 +13,7 @@
  * (guard 17).
  */
 import {
-  VariableEvent, assertNever, definitionRefEquals, elementEvent, programChildren, programElement, programItemScope, programProcessChildren,
+  type Value, VariableEvent, assertNever, compareStrings, definitionRefEquals, elementEvent, programChildren, programElement, programItemScope, programProcessChildren,
   type Element, type ElementId, type FlowId, type Program,
 } from "./il/types.js";
 import { type Binding, JobPhaseTag, type OpenKind, OpenKindTag } from "./state/wait.js";
@@ -58,11 +58,13 @@ export {
 };
 import {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition, type WriteSource, WriteSourceTag,
+  mapWriteFact, type ScopeName, ScopeNameTag, type WriteFact,
 } from "./state/journal.js";
 import { type Draft, draftTransition, emptyDraft } from "./state/draft.js";
 export { type Draft, draftTransition, emptyDraft };
 export {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition, type WriteSource, WriteSourceTag,
+  mapWriteFact, type ScopeName, ScopeNameTag, type WriteFact,
 };
 export {
   type ActiveIndex, activeMerge, cancelsInstances, insertRun, instanceRunning, type Iteration, iterationList, IterationTag, lookupRun, multiInstanceList,
@@ -462,7 +464,8 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     journal: [],
     intents: [],
     transitions: null, offerRounds: null,
-    draft: { ...emptyDraft, instances: [{ processInstanceId: instanceId, definition: null, businessKey, caller: null }] },
+    draft: { ...emptyDraft, instances: [{ processInstanceId: instanceId, definition: null, businessKey, caller: null }],
+      ...writesField(entryFacts(instanceScope(instanceId), instanceSource(instanceId), null, variableList(variablesOfBindings(variables)))) },
     busyCount: null,
     idled: null, idleSeed: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, reporting: null, offerSeed: null, calledIn: null, leftInstances: null, refs: null,
   };
@@ -740,6 +743,109 @@ export function refsOf(state: State): RefIndex {
 export function refsErase(state: State, refs: RefIndex, id: OccurrenceId): RefIndex {
   const occurrence = orderedGet(state.occurrences, id, compareOccurrenceId);
   return occurrence === undefined ? refs : orderedErase(refs, keyOf(state, occurrence), compareOccurrenceKey);
+}
+
+/** The writes `source`, a draft or a transition, holds. */
+export function writeFacts(source: Readonly<{ writes?: readonly WriteFact[] }>): readonly WriteFact[] {
+  return source.writes ?? [];
+}
+
+const writesField = (writes: readonly WriteFact[]): { writes?: readonly WriteFact[] } => writes.length === 0 ? {} : { writes };
+const instanceScope = (name: InstanceName): ScopeName => ({ tag: ScopeNameTag.Instance, name });
+const instanceSource = (name: InstanceName): WriteSource => ({ tag: WriteSourceTag.Instance, name });
+
+/** Lean's `entryFacts`: the journal facts of `bindings` entering the scope `scope` names, whose own variables were `held`. */
+export function entryFacts(scope: ScopeName, source: WriteSource, held: Variables, bindings: readonly Binding[]): WriteFact[] {
+  return bindings.map(([name, value]) =>
+    ({ scope, name, kind: orderedHas(held, name, compareStrings) ? VariableEvent.Update : VariableEvent.Create, value, source }));
+}
+
+/**
+ * Lean's `State.instanceIndex?`: the zero-based index of the Multi-Instance instance whose scope occurrence is `scope`,
+ * with its body's key: the item the body's run lists as running there (`runActiveIndex`), so from the `setRun` that
+ * records its begin until the `runFill` that counts it. `null` for any other scope occurrence, a compensation context in
+ * the body's scope included.
+ */
+function instanceIndex(state: State, scope: ScopeOccurrenceId): readonly [OccurrenceKey, number] | null {
+  const parent = scopeParent(scope);
+  const body = parent === null ? null : scopeOf(state, parent)?.occurrence ?? null;
+  if (body === null) return null;
+  const run = orderedGet(state.slots.multiInstances, body, compareOccurrenceId);
+  const index = run === undefined ? null : runActiveIndex(run, scope);
+  const owner = occurrenceOf(state, body);
+  return index === null || owner === null ? null : [keyOf(state, owner), index];
+}
+
+/**
+ * Lean's `State.scopeName?`: what publication calls the standing scope occurrence `scope`, the one naming `publish.ts` and
+ * the journal's writes share. `null` where its owner is gone or nothing names it, as for an instance its run does not
+ * list yet.
+ */
+export function scopeNamed(state: State, scope: ScopeOccurrence): ScopeName | null {
+  if (scope.calledInstance !== null || scope.element === null) return instanceScope(instanceOf(state, scope.id));
+  if (scope.occurrence !== null) {
+    const owner = occurrenceOf(state, scope.occurrence);
+    return owner === null ? null : { tag: ScopeNameTag.Occurrence, key: keyOf(state, owner) };
+  }
+  const record = compensationsRestoredIn(state.slots.compensation, scope.id);
+  if (record !== null) return { tag: ScopeNameTag.Context, subject: record.occurrence };
+  const found = instanceIndex(state, scope.id);
+  return found === null ? null : { tag: ScopeNameTag.Item, body: found[0], index: found[1] };
+}
+
+/**
+ * Lean's `State.scopeName`: `scopeNamed` of the scope occurrence `scope`, its process instance where it has no name, so
+ * that recording a write refuses nothing.
+ */
+function scopeName(state: State, scope: ScopeOccurrenceId): ScopeName {
+  const entry = scopeOf(state, scope);
+  return (entry === null ? null : scopeNamed(state, entry)) ?? instanceScope(instanceOf(state, scope));
+}
+
+/** Lean's `State.recordWrites`: the journal facts `facts` of the running micro-step's writes, a plain edit of the draft. */
+export function recordWrites(state: State, facts: readonly WriteFact[]): State {
+  return facts.length === 0 ? state : { ...state, draft: { ...state.draft, writes: [...writeFacts(state.draft), ...facts] } };
+}
+
+/**
+ * Lean's `State.recordWrite`: the journal fact that `source` sets `name` in `scope`'s own variables to `value`, or removes
+ * it where `value` is null; recorded before the write itself, whose kind it reads off the variables held.
+ */
+export function recordWrite(state: State, scope: ScopeOccurrenceId, name: string, value: Value | null, source: WriteSource): State {
+  const kind = value === null ? VariableEvent.Delete
+    : orderedHas(ownVariableSet(state, scope), name, compareStrings) ? VariableEvent.Update : VariableEvent.Create;
+  return recordWrites(state, [{ scope: scopeName(state, scope), name, kind, value, source }]);
+}
+
+/**
+ * Lean's `State.recordOwned`: the journal facts of the scope occurrence the occurrence `owner` is about to enter with
+ * `locals`, its own writer: named by its owner, so recorded before it is entered. Like every entry's facts they go to the
+ * draft alone, never to `State.writes`, so no Conditional reads them as a write and nothing is released.
+ */
+export function recordOwned(state: State, owner: Occurrence, locals: readonly Binding[]): State {
+  if (locals.length === 0) return state;
+  const key = keyOf(state, owner);
+  return recordWrites(state, entryFacts({ tag: ScopeNameTag.Occurrence, key }, { tag: WriteSourceTag.Occurrence, key }, null,
+    variableList(variablesOfBindings(locals))));
+}
+
+/**
+ * Lean's `State.recordSnapshot`: the journal facts of the compensation context entered with the snapshot
+ * `restored` of `subject`, as `recordOwned`: named before a run holds the context, which is what names it later
+ * (`scopeNamed`), and written by `subject`, whose execution CIB copies the variables from
+ * (`CompensationUtil.java:110-122`, recorded there when the subject completes).
+ */
+export function recordSnapshot(state: State, subject: OccurrenceKey, restored: Variables): State {
+  return recordWrites(state, entryFacts({ tag: ScopeNameTag.Context, subject }, { tag: WriteSourceTag.Occurrence, key: subject }, null,
+    variableList(restored)));
+}
+
+/**
+ * Lean's `State.bindingFacts`: the journal facts of `bindings` that `source` adds to the variables `scope` holds already
+ * (`bindLocals`), read before they are bound and, as `recordOwned`'s, no write a Conditional reads.
+ */
+export function bindingFacts(state: State, scope: ScopeOccurrenceId, bindings: readonly Binding[], source: WriteSource): WriteFact[] {
+  return entryFacts(scopeName(state, scope), source, ownVariableSet(state, scope), bindings);
 }
 
 /** The journal fact that `occurrence` started under `parent`, at the moment it begins. */

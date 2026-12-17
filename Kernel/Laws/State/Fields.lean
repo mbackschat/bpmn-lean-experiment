@@ -163,6 +163,7 @@ def journalRows : List Field := [
   ordered ``Kernel.Transition.ready "one unit's facts in the order it produced them",
   ordered ``Kernel.Transition.activated "one unit's facts in the order it produced them",
   ordered ``Kernel.Transition.instances "one unit's facts in the order it produced them",
+  ordered ``Kernel.Transition.writes "one unit's facts in the order it produced them",
   -- `Draft`
   ordered ``Kernel.Draft.started "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.ended "the running unit's facts in the order it produces them",
@@ -170,6 +171,7 @@ def journalRows : List Field := [
   ordered ``Kernel.Draft.ready "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.activated "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.instances "the running unit's facts in the order it produces them",
+  ordered ``Kernel.Draft.writes "the running unit's facts in the order it produces them",
   content ``Kernel.Draft.offered,
   -- `StartedFact`
   content ``Kernel.StartedFact.occurrence,
@@ -179,7 +181,13 @@ def journalRows : List Field := [
   content ``Kernel.InstanceFact.processInstanceId,
   content ``Kernel.InstanceFact.definition,
   content ``Kernel.InstanceFact.businessKey,
-  content ``Kernel.InstanceFact.caller]
+  content ``Kernel.InstanceFact.caller,
+  -- `WriteFact`
+  content ``Kernel.WriteFact.scope,
+  content ``Kernel.WriteFact.name,
+  content ``Kernel.WriteFact.kind,
+  content ``Kernel.WriteFact.value,
+  content ``Kernel.WriteFact.source]
 
 /-- The rows of the feature slots. -/
 def slotRows : List Field := [

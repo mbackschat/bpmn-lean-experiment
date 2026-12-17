@@ -47,6 +47,7 @@ theorem operations_alongside {rel : Program → State → Prop} (side : ∀ prog
     (side program).setVariable s target name value holds.1 holds.2⟩
   removeVariable program s target name holds :=
     ⟨ops.removeVariable program s target name holds.1, (side program).removeVariable s target name holds.1 holds.2⟩
+  recordWrites program s facts holds := ⟨ops.recordWrites program s facts holds.1, (side program).recordWrites facts holds.2⟩
 
 /-- Closing an item keeps every occurrence. -/
 private theorem closed_occurrences {s : State} {id : ItemKey} :
@@ -94,6 +95,7 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
   completeBegun s occurrence leave writes rule holds member begun unnamed :=
     ⟨ops.completeBegun s occurrence leave writes rule holds.1 member begun unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
   housed s occurrence holds member := ops.housed s occurrence holds.1 member
+  recordWrites s facts holds := ⟨ops.recordWrites s facts holds.1, side.recordWrites facts holds.2⟩
   hold s held holds member := ⟨ops.hold s held holds.1 member, side.hold holds.2 held⟩
   bind s locals occurrence holds member :=
     ⟨ops.bind s locals occurrence holds.1 member, by rw [Laws.State.bindLocals_eq]; exact side.frame s _ .same holds.2⟩
@@ -254,6 +256,9 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
   housed s occurrence holds member := ops.housed s occurrence holds.1 member
   keys s occurrence holds member := ops.keys s occurrence holds.1 member
   linked s run holds member := ops.linked s run holds.1 member
+  recordWrites s facts holds :=
+    have recorded := ops.recordWrites s facts holds.1
+    ⟨⟨recorded.1, side.recordWrites facts holds.2⟩, recorded.2⟩
   hold s held holds member := ⟨ops.hold s held holds.1 member, side.hold holds.2 held⟩
   stage s element scope body dueMs holds stands unslotted settled looping anchored :=
     have staged := ops.stage s element scope body dueMs holds.1 stands unslotted settled looping
@@ -319,6 +324,7 @@ theorem startsOps_alongside {program : Program} (side : FrameAlongside program r
 theorem scopesOps_alongside {program : Program} (side : FrameAlongside program rel)
     (ops : Laws.Scopes.ScopesOps program (WellFormed program)) :
     Laws.Scopes.ScopesOps program fun s => WellFormed program s ∧ rel s where
+  recordWrites s facts holds := ⟨ops.recordWrites s facts holds.1, side.recordWrites facts holds.2⟩
   hold s held holds member := ⟨ops.hold s held holds.1 member, side.hold holds.2 held⟩
   owner s scope occurrence holds member owned link := ops.owner s scope occurrence holds.1 member owned link
   complete s occurrence leave writes rule holds member begun unnamed :=
@@ -431,6 +437,9 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
     have entered := ops.enter s element parent locals holds.1 stands anchor
     ⟨⟨entered.1, side.enterScope s element parent locals none holds.1 stands
       ⟨element, .inl rfl, .inl (.inr (.inr (.inr (.inr (.inr anchor)))))⟩ holds.2⟩, entered.2⟩
+  recordWrites s facts holds :=
+    have recorded := ops.recordWrites s facts holds.1
+    ⟨⟨recorded.1, side.recordWrites facts holds.2⟩, recorded.2⟩
   entered := ops.entered
   fresh s element parent locals holds stands := ops.fresh s element parent locals holds.1 stands
   signalled := ops.signalled

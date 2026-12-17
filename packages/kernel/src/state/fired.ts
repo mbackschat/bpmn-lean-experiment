@@ -5,7 +5,10 @@
 import type { VariableEvent } from "../il/types.js";
 import type { DeliveryInput, ScopeOccurrenceId, SignalFiring } from "./input.js";
 
-/** Every write logs, same-value updates and entry writes included (PC-CONDITION-01, PC-CONDITION-04). */
+/**
+ * Every write logs, a same-value update included (PC-CONDITION-01, PC-CONDITION-04), but not the variables a scope
+ * occurrence is entered with: those reach the journal alone (`WriteFact`), so they fire no Conditional and release nothing.
+ */
 export interface WriteEvent { readonly scope: ScopeOccurrenceId; readonly name: string; readonly kind: VariableEvent; }
 
 // guard-exception(3): what a firing carried, handed to the one owner of `Trigger`; it adds no dispatch of its own.

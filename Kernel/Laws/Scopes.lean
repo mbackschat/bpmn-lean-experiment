@@ -153,6 +153,8 @@ structure ScopesOps (program : Program) (inv : State → Prop) : Prop where
       ∀ id ∈ inner.toList,
         Laws.State.Beginnable (state.clearInside le occurrence.scope (occurrence.id :: inner.toList)) occurrence.scope id ∧
         Laws.State.Unclaimed (state.clearInside le occurrence.scope (occurrence.id :: inner.toList)) id
+  /-- The journal facts of the locals a Scope is entered with. -/
+  recordWrites : ∀ state facts, inv state → inv (state.recordWrites facts)
   /-- A Scope's occurrence entered below the scope occurrence its begun occurrence runs in, which owns it and runs its
   element: the occurrences stay, the entered scope occurrence stands, and a reservation claimable in the parent is
   claimable in it. -/
@@ -357,10 +359,19 @@ theorem enter_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ctx.prog
   · obtain ⟨kept, none_⟩ := unavailableKeeps _ _ ran
     exact ⟨kept, fun _ some_ => by rw [none_] at some_; cases some_⟩
   rename_i locals _
-  obtain ⟨entered, occurrences, _, ready⟩ :=
-    ops.enter state header.id locals occurrence inner holds member begun named claimable
-  have owned := enterScope_owned state header.id occurrence.scope locals occurrence.id
-  generalize state.enterScope header.id occurrence.scope locals (some occurrence.id) = pair
+  obtain ⟨facts, shown⟩ : ∃ facts, state.recordOwned occurrence locals = state.recordWrites facts := ⟨_, rfl⟩
+  have same := Laws.State.recordWrites_eq state facts
+  have kept := ops.enter (state.recordWrites facts) header.id locals occurrence inner (ops.recordWrites _ _ holds)
+    (by rw [same]; exact member) begun named (by
+      rw [same]
+      exact fun id inside => ⟨(claimable id inside).1.congr (fun _ held => held) rfl rfl rfl (Laws.State.instanceOf_congr rfl rfl),
+        (claimable id inside).2⟩)
+  have owned := enterScope_owned (state.recordWrites facts) header.id occurrence.scope locals occurrence.id
+  rw [shown] at ran
+  obtain ⟨entered, occurrences, _, ready⟩ := kept
+  replace occurrences := occurrences.trans (by rw [same] : _ = state.occurrences)
+  clear shown same
+  generalize (state.recordWrites facts).enterScope header.id occurrence.scope locals (some occurrence.id) = pair
     at entered occurrences ready owned ran
   obtain ⟨entered_, scope⟩ := pair
   dsimp only at entered occurrences ready owned ran

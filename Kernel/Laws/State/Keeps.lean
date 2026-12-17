@@ -120,6 +120,15 @@ theorem offered_wellFormed {s : State} (formed : WellFormed program s) (count : 
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
       signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
+/-- The journal facts of writes change only the draft's own list of them (`State.recordWrites`). -/
+theorem recordWrites_wellFormed {s : State} (formed : WellFormed program s) (facts : List WriteFact) :
+    WellFormed program (s.recordWrites facts) := by
+  rw [recordWrites_eq]
+  exact formed.narrow {
+      scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
+      instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
+      signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
+
 /-- `Step.conclude` journals the draft, whose start facts the transition carries, as the transition of a unit the
 closure has not run, and empties the draft and the write log. -/
 theorem journal_wellFormed {s : State} (formed : WellFormed program s) {unit : UnitKey} {transition : Transition}

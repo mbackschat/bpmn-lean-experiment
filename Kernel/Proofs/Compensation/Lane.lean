@@ -196,6 +196,17 @@ theorem tame_signal {s : State} (tame : Tame s) (signal : Signal) : Tame (s.sign
   exact ⟨tame.1, tame.2, tame.3, tame.4, tame.5, tame.6, tame.7, tame.issuer.same rfl rfl rfl rfl, tame.groupsStanding,
     tame.scopesKeyed, tame.recordsKeyed, tame.children, tame.retainedIn⟩
 
+/-- Recording journal facts of writes moves nothing (`State.recordWrites`). -/
+theorem moves_recordWrites (s : State) (facts : List WriteFact) : Moves s (s.recordWrites facts) := by
+  rw [Laws.State.recordWrites_eq]
+  exact ⟨.of_same rfl rfl (.of_eq rfl), fun _ member => .inl member, rfl, rfl, ⟨[], (List.append_nil _).symm, fun _ none => by cases none⟩,
+    fun _ => Nat.le_refl _, fun run member => ⟨run, member, rfl⟩, fun _ inside => .inl inside, .of_eq rfl⟩
+
+theorem tame_recordWrites {s : State} (tame : Tame s) (facts : List WriteFact) : Tame (s.recordWrites facts) := by
+  rw [Laws.State.recordWrites_eq]
+  exact ⟨tame.1, tame.2, tame.3, tame.4, tame.5, tame.6, tame.7, tame.issuer.same rfl rfl rfl rfl, tame.groupsStanding,
+    tame.scopesKeyed, tame.recordsKeyed, tame.children, tame.retainedIn⟩
+
 /-- A Compensation Event Sub-Process's job (R-07) keeps a tame state tame: it keeps the scope occurrences and the slot,
 and issues on. -/
 theorem tame_openHandlerJob {s : State} (tame : Tame s) (dueMs : Nat) (element : ElementId) (context : ScopeOccurrenceId) :
@@ -942,6 +953,17 @@ theorem BegunFormed.signal {precedes : Compensable → Compensable → Prop} {sc
   have tame := tame_signal formed.tame signal
   have moves := formed.moves.trans (moves_signal u quiet)
   rw [Laws.State.signal_eq] at tame moves ⊢
+  exact ⟨tame, moves, formed.counted, formed.runs, formed.kept, formed.fresh, formed.retained, formed.plain,
+    formed.scopesKept, formed.parented, formed.distinct, formed.grown⟩
+
+/-- Recording the journal facts of a begin's snapshot after it keeps what the begin kept. -/
+theorem BegunFormed.recorded {precedes : Compensable → Compensable → Prop} {scope : ScopeOccurrenceId}
+    {records : List Compensable} {contexts : List ScopeOccurrenceId} {s u : State}
+    (formed : BegunFormed precedes scope records contexts s u) (facts : List WriteFact) :
+    BegunFormed precedes scope records contexts s (u.recordWrites facts) := by
+  have tame := tame_recordWrites formed.tame facts
+  have moves := formed.moves.trans (moves_recordWrites u facts)
+  rw [Laws.State.recordWrites_eq] at tame moves ⊢
   exact ⟨tame, moves, formed.counted, formed.runs, formed.kept, formed.fresh, formed.retained, formed.plain,
     formed.scopesKept, formed.parented, formed.distinct, formed.grown⟩
 

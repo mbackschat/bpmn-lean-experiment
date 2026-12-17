@@ -4,7 +4,7 @@
  * that numbers a key's activation. Part of `state.ts`, which
  * re-exports it.
  */
-import { type DefinitionRef, type ElementId, type FlowId } from "../il/types.js";
+import { assertNever, type DefinitionRef, type ElementId, type FlowId, type Value, type VariableEvent } from "../il/types.js";
 import { type InstanceName, type OccurrenceKey, type ScopeOccurrenceId } from "./slots.js";
 import { type InputTag } from "./wait.js";
 /** Re-exported for `draft.ts`, as Lean's `Kernel.State.Draft` sees the keys only through the modules it imports. */
@@ -56,11 +56,77 @@ export type WriteSource =
   | { readonly tag: WriteSourceTag.Instance; readonly name: InstanceName }
   | { readonly tag: WriteSourceTag.Command };
 
+/** Lean's `WriteSource.map`: `source` with each key, scope occurrence and instance name in it mapped. */
+export function mapWriteSource(source: WriteSource, key: (key: OccurrenceKey) => OccurrenceKey,
+  scope: (scope: ScopeOccurrenceId) => ScopeOccurrenceId, name: (name: InstanceName) => InstanceName): WriteSource {
+  switch (source.tag) {
+    case WriteSourceTag.Occurrence:
+      return { ...source, key: key(source.key) };
+    case WriteSourceTag.Take:
+      return { ...source, scope: scope(source.scope) };
+    case WriteSourceTag.Instance:
+      return { ...source, name: name(source.name) };
+    case WriteSourceTag.Command:
+      return source;
+  }
+  return assertNever(source);
+}
+
+/** What names a variable scope (`ScopeName`). */
+export enum ScopeNameTag { Instance = "instance", Occurrence = "occurrence", Item = "item", Context = "context" }
+
+/**
+ * Lean's `ScopeName`, a variable scope by published identities only (`scopeNamed`), so a write names its scope after the
+ * scope occurrence is gone: the process instance; the occurrence that owns the scope; the Multi-Instance instance of the
+ * body `body` with the zero-based index `index`, which a write can name before the instance's occurrence begins; or the
+ * compensation context that restored the snapshot of `subject`.
+ */
+export type ScopeName =
+  | { readonly tag: ScopeNameTag.Instance; readonly name: InstanceName }
+  | { readonly tag: ScopeNameTag.Occurrence; readonly key: OccurrenceKey }
+  | { readonly tag: ScopeNameTag.Item; readonly body: OccurrenceKey; readonly index: number }
+  | { readonly tag: ScopeNameTag.Context; readonly subject: OccurrenceKey };
+
+/** Lean's `ScopeName.map`: `scope` with each key and instance name in it mapped. */
+function mapScopeName(scope: ScopeName, key: (key: OccurrenceKey) => OccurrenceKey, name: (name: InstanceName) => InstanceName): ScopeName {
+  switch (scope.tag) {
+    case ScopeNameTag.Instance:
+      return { ...scope, name: name(scope.name) };
+    case ScopeNameTag.Occurrence:
+      return { ...scope, key: key(scope.key) };
+    case ScopeNameTag.Item:
+      return { ...scope, body: key(scope.body) };
+    case ScopeNameTag.Context:
+      return { ...scope, subject: key(scope.subject) };
+  }
+  return assertNever(scope);
+}
+
+/**
+ * One variable write (Lean's `WriteFact`): a set with its value, a same-value set included, or a removal, `value` null.
+ * CIB records both (`AbstractVariableScope.java:374-375`, `ExecutionEntity.java:1688-1698`) and nothing for the variables
+ * a scope's end drops (`ExecutionEntity.java:564-572`), so no fact here says a scope ended.
+ */
+export interface WriteFact {
+  readonly scope: ScopeName;
+  readonly name: string;
+  readonly kind: VariableEvent;
+  readonly value: Value | null;
+  readonly source: WriteSource;
+}
+
+/** Lean's `WriteFact.map`: `fact` with its scope and source mapped. */
+export function mapWriteFact(fact: WriteFact, key: (key: OccurrenceKey) => OccurrenceKey,
+  scope: (scope: ScopeOccurrenceId) => ScopeOccurrenceId, name: (name: InstanceName) => InstanceName): WriteFact {
+  return { ...fact, scope: mapScopeName(fact.scope, key, name), source: mapWriteSource(fact.source, key, scope, name) };
+}
+
 /**
  * One micro-step's occurrence facts. `ready` names the occurrences the micro-step leaves in BPMN's Ready state (BPMN
  * 2.0.2 §13.3.2, Fig. 13.2): begun, their InputSet unavailable (§10.4.2); `hooks.ts#hold` is its only writer.
  * `activated` names the held occurrences the micro-step moves from Ready to Active, their InputSet available at their
- * release; `step/release.ts#recordActivation` is its only writer.
+ * release; `step/release.ts#recordActivation` is its only writer. `writes` are the micro-step's variable writes in order,
+ * the ones a scope's entry makes included (`state.ts#recordWrites`).
  */
 export interface Transition {
   readonly cause: Cause;
@@ -72,6 +138,8 @@ export interface Transition {
   readonly activated: readonly OccurrenceKey[];
   /** Absent when empty, since the host encodes committed state whole; read through `instanceFacts`. */
   readonly instances?: readonly InstanceFact[];
+  /** Absent when empty, as `instances`; read through `writeFacts`. */
+  readonly writes?: readonly WriteFact[];
 }
 
 /** Lean's `Transition.instances` and `Draft.instances`: the process-instance records, which the record omits when empty. */

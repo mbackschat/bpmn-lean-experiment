@@ -343,6 +343,8 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
   issued _ formed := formed.issued.scopes
   keyed _ formed := formed.distinct.scopesKeyed
   slotScopesIssued _ formed _ held := formed.settled.slotScope_issued held
+  recordWrites _ facts formed := ⟨Laws.State.recordWrites_wellFormed formed facts, fun _ settled => by
+    rw [Laws.State.recordWrites_eq]; exact settled⟩
   hold _ _ formed member := hold_wellFormed formed member
   stage _ element _ body dueMs formed stands _ settled looping _ :=
     ⟨Laws.State.openInstanceJob_wellFormed formed dueMs element stands settled.1 looping (Laws.Step.looping_unstarted looping),
@@ -447,6 +449,7 @@ theorem startsOps : Laws.Starts.StartsOps (Laws.State.WellFormed program) where
 
 /-- Scopes' operations record (`Laws.Scopes.ScopesOps`) of `WellFormed`. -/
 theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program) where
+  recordWrites _ facts formed := Laws.State.recordWrites_wellFormed formed facts
   hold _ _ formed member := hold_wellFormed formed member
   owner _ _ _ formed member owned link := owner_begun formed member owned link
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
@@ -605,6 +608,8 @@ theorem runsOps : Laws.Compensation.RunsOps program (Laws.State.WellFormed progr
     (formed.covered.slots.runs rfl rfl rfl (fun run member => (kept run member).imp id (·.2)) tabled
       (committed formed.covered.committed)),
     fun _ settled => settled⟩
+  recordWrites _ facts formed := ⟨Laws.State.recordWrites_wellFormed formed facts, fun _ settled => by
+    rw [Laws.State.recordWrites_eq]; exact settled⟩
   enter _ element parent locals formed stands _ := ⟨Laws.State.enterScope_wellFormed formed element stands locals
     (fun _ same => by cases same), fun _ settled => settled.enter formed.historic formed.issuer element stands locals none⟩
   entered _ _ _ _ := by rw [Laws.State.enterScope_eq]; exact ⟨Laws.State.ScopeOccurrenceId.parent?_child _ _ _, rfl, rfl, rfl⟩

@@ -500,6 +500,16 @@ theorem NumberedBy.beginInstances {below : Issue → Issue → Prop} {inv : Stat
 /-! ## The other operations of the hooks -/
 
 /-- Queuing a signal that is no begin, reservation or compensation keeps `Numbered`. -/
+theorem NumberedBy.recordWrites {below : Issue → Issue → Prop} {program : Program} {s : State} (held : NumberedBy below program s)
+    (facts : List WriteFact) : NumberedBy below program (s.recordWrites facts) := by
+  rw [Laws.State.recordWrites_eq]
+  exact held.unmoved rfl rfl rfl rfl rfl rfl rfl fun _ pending => .inl pending
+
+theorem SlotsOwned.recordWrites {s : State} (owns : SlotsOwned s) (facts : List WriteFact) : SlotsOwned (s.recordWrites facts) := by
+  rw [Laws.State.recordWrites_eq]
+  exact ⟨owns.keyed, fun run inside => have each := owns.owned run inside
+    ⟨each.body, each.bodyScope, each.instanceScopes, each.ownScopes⟩, owns.bodyOwns, owns.unowned⟩
+
 theorem NumberedBy.signalOther {below : Issue → Issue → Prop} {program : Program} {s : State} {signal : Signal}
     (apart : (∀ request, Signal.begin request ≠ signal) ∧
       (∀ element scope leave writes rule, Signal.occur element scope leave writes rule ≠ signal) ∧
@@ -1047,15 +1057,15 @@ theorem numbered_behaveBody {below : Issue → Issue → Prop} {ctx : Ctx} {head
     NumberedBy below ctx.program after := by
   rcases Laws.MultiInstance.behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
   · exact held.signalOther Laws.Step.complete_apart
-  obtain ⟨count, items, _, rfl⟩ := rest
+  obtain ⟨count, items, _, ⟨facts, rfl⟩⟩ := rest
   have entered := Proofs.MultiInstance.behaveBody_entering ops entry formed member begun frame.scopes
-    (congrArg (·.multiInstances) frame.slots) locals strings count items
+    (congrArg (·.multiInstances) frame.slots) locals strings count items facts
   have entering := entered.entering
   have coherent := entered.coherent
   have runs := entered.runs
-  have formed : WellFormed ctx.program (state.bindLocals scope locals) := entering.1
-  have owns := owns.sameBut (Laws.State.bindLocals_same state scope locals)
-  have held := held.bindLocals scope locals
+  have formed : WellFormed ctx.program ((state.bindLocals scope locals).recordWrites facts) := entering.1
+  have owns := (owns.sameBut (Laws.State.bindLocals_same state scope locals)).recordWrites facts
+  have held := (held.bindLocals scope locals).recordWrites facts
   have idle : ∀ scope, Iteration.active scope ∉ List.replicate count Iteration.waiting := fun _ active => by
     cases List.eq_of_mem_replicate active
   cases staged : ctx.program.stagesInstances header.id
@@ -1136,9 +1146,10 @@ theorem numbered_instanceLeft {below : Issue → Issue → Prop} {ctx : Ctx} {bo
     exact slot
   have leftOwned := ownsLeft run index how results member slotAt done.fits
   have countedHeld : NumberedBy below ctx.program counted ∧ SlotsOwned counted := by
+    obtain ⟨facts, left⟩ := left
     rcases left with rfl | ⟨target, counts, rule, rfl⟩
-    · exact ⟨leftHeld, leftOwned⟩
-    · refine ⟨leftHeld.signalOther Laws.Step.write_apart, ?_⟩
+    · exact ⟨leftHeld.recordWrites facts, leftOwned.recordWrites facts⟩
+    · refine ⟨(leftHeld.signalOther Laws.Step.write_apart).recordWrites facts, SlotsOwned.recordWrites ?_ facts⟩
       rw [Laws.State.signal_eq]
       have owned := leftOwned
       exact ⟨owned.keyed, fun run inside => have each := owned.owned run inside

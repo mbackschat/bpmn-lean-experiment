@@ -182,35 +182,39 @@ def itemOwner? (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (name : S
 /-- One write seen from `scope`. Outward, an item a Scope declares goes to its declaring occurrence (`itemOwner?`); a
 name no scope binds goes to the instance root when the instance's process declares it, since a target is a declared item
 ([BPMN 2.0.2 §10.4.1](../../docs/reference/bpmn-2.0.2/README.md)); any other name is the profile's choice: refused, or
-created at the instance root as CIB does (`UndeclaredWrite`, `AbstractVariableScope.setVariable`). -/
-def write (ctx : Ctx) (rule : WriteRule) (scope : ScopeOccurrenceId) (state : State) (binding : String × Value) :
+created at the instance root as CIB does (`UndeclaredWrite`, `AbstractVariableScope.setVariable`). The journal names the
+scope it lands in and its writer (`State.recordWrite`). -/
+def write (ctx : Ctx) (writer : Writer) (scope : ScopeOccurrenceId) (state : State) (binding : String × Value) :
     Outcome :=
   let (name, value) := binding
-  match rule with
-  | .own => .ok (state.setVariable scope name value)
+  let set (target : ScopeOccurrenceId) : State :=
+    (state.recordWrite target name (some value) writer.source).setVariable target name value
+  match writer.rule with
+  | .own => .ok (set scope)
   | .outward =>
     match itemOwner? ctx state scope name <|> state.owner? scope name with
-    | some owner => .ok (state.setVariable owner name value)
+    | some owner => .ok (set owner)
     | none =>
       let root := state.instanceRoot scope
       let definition := state.slots.instances[root]?.bind (·.definition)
-      if ctx.program.declares definition name then .ok (state.setVariable root name value)
+      if ctx.program.declares definition name then .ok (set root)
       else
         match ctx.program.options.undeclaredWrite with
         | .refused => .error (.semanticFailure .model "undeclared-write")
-        | .atInstanceRoot => .ok (state.setVariable root name value)
+        | .atInstanceRoot => .ok (set root)
 
 /-- `Hooks.writeOutputs`: apply writes from a scope occurrence, under the writing feature's rule. -/
 def writeOutputs (ctx : Ctx) (scope : ScopeOccurrenceId) (writes : List (String × Value)) (writer : Writer) (state : State) :
     Outcome :=
-  writes.foldlM (write ctx writer.rule scope) state
+  writes.foldlM (write ctx writer scope) state
 
 /-- `Hooks.removeVariables`: delete each name from its declaring occurrence when it is a Scope's item (`itemOwner?`),
 else from the innermost scope that declares it; an undeclared name is nothing to delete. -/
-def removeVariables (ctx : Ctx) (scope : ScopeOccurrenceId) (names : List String) (_ : WriteSource) (state : State) : Outcome :=
+def removeVariables (ctx : Ctx) (scope : ScopeOccurrenceId) (names : List String) (source : WriteSource)
+    (state : State) : Outcome :=
   .ok <| names.foldl (fun state name =>
     match itemOwner? ctx state scope name <|> state.owner? scope name with
-    | some owner => state.removeVariable owner name
+    | some owner => (state.recordWrite owner name none source).removeVariable owner name
     | none => state) state
 
 end Kernel.Feature.Data

@@ -92,6 +92,9 @@ structure RunsOps (program : Program) (inv : State → Prop) (settled : State �
     Laws.Flow.RecordAnchor state element parent →
     inv (state.enterScope element parent locals none).1 ∧
       ∀ id, settled state id → settled (state.enterScope element parent locals none).1 id
+  /-- The journal facts of the snapshot a context was entered with. -/
+  recordWrites : ∀ state facts, inv state → inv (state.recordWrites facts) ∧
+    ∀ id, settled state id → settled (state.recordWrites facts) id
   entered : ∀ (state : State) element parent locals, (state.enterScope element parent locals none).2.parent? = some parent ∧
     (state.enterScope element parent locals none).1.occurrenceOrdinals = state.occurrenceOrdinals ∧
     (state.enterScope element parent locals none).1.scopeMap = state.scopeMap.insert (state.enterScope element parent locals none).2
@@ -238,6 +241,17 @@ def Begun (inv : State → Prop) (settled : State → OccurrenceId → Prop) (sc
     (¬ Laws.State.ScopeIssued state context ∧ Laws.State.ScopeIssued after context) ∧
     (∀ entry ∈ after.scopes, entry.id = context → entry.parent = some scope) ∧
     ∀ run ∈ state.slots.compensation.runs, run.scope ∈ state.scopes.map (·.id) → run ∈ after.slots.compensation.runs
+
+/-- Recording the journal facts of the snapshot a context restored, once it began, keeps what beginning it kept. -/
+theorem Begun.recorded {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program}
+    (ops : RunsOps program inv settled) {scope context : ScopeOccurrenceId} {state after : State}
+    (begun : Begun inv settled scope state after context) (facts : List WriteFact) :
+    Begun inv settled scope state (after.recordWrites facts) context := by
+  obtain ⟨holds, follows, rest⟩ := begun
+  obtain ⟨kept, settles⟩ := ops.recordWrites after facts holds
+  have same := Laws.State.recordWrites_eq after facts
+  rw [same] at kept settles ⊢
+  exact ⟨kept, follows.trans (.same settles rfl (.refl _) (.refl _) (.refl _)), rest⟩
 
 /-- Every context the runs `held`, of `state`, hold running is a running context of `state`. -/
 theorem held_running {state : State} {runs : List CompensationRun}

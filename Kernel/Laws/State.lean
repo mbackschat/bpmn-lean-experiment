@@ -837,6 +837,10 @@ theorem enterScope_nextOrder (state : State) (element : ElementId) (parent : Sco
     (state.enterScope element parent locals occurrence).1.nextOrder = state.nextOrder := by
   rw [enterScope_eq]
 
+theorem recordWrites_eq (state : State) (facts : List WriteFact) :
+    state.recordWrites facts = { state with draft := { state.draft with writes := state.draft.writes ++ facts } } := by
+  simp only [State.recordWrites]
+
 theorem recordEnd_eq (state : State) (key : OccurrenceKey) (terminal : Terminal) :
     state.recordEnd key terminal = { state with draft := { state.draft with ended := state.draft.ended ++ [(key, terminal)] } } := by
   simp only [State.recordEnd]
@@ -1122,7 +1126,9 @@ theorem initial_eq (instanceId : String) (variables : List (String × Value)) (b
         scopeMap := (∅ : ScopeMap).insert State.root { id := State.root, element := none, position := 0 }
         variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert State.root (Variables.ofBindings variables)
         slots := { instances := (∅ : TreeMap ScopeOccurrenceId InstanceData compare).insert State.root { businessKey } }
-        draft := { instances := [{ processInstanceId := .named instanceId, definition := none, businessKey, caller := none }] } } := by
+        draft := { instances := [{ processInstanceId := .named instanceId, definition := none, businessKey, caller := none }]
+                   writes := State.entryFacts (.instance (.named instanceId)) (.instance (.named instanceId)) ∅
+                     (Variables.ofBindings variables).toList } } := by
   simp only [State.initial]
 
 /-! ## Process instances -/

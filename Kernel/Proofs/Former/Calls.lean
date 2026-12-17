@@ -414,15 +414,19 @@ private theorem enterInputs_facts {program : Program} {framed : Bool} {header : 
   rw [Laws.Work.enterInputs_eq]
   split
   · exact ⟨rfl, fun _ inside _ => inside, Laws.State.scopes_fresh formed⟩
-  · refine ⟨?_, fun root inside called => ?_, fun entry inside same => ?_⟩
-    · rw [Laws.Hooks.evalContext_eq, Laws.Hooks.evalContext_eq,
-        Laws.State.visible_enterScope formed (formed.owned.occurrenceScopes occurrence member)]
-      rw [Laws.State.enterScope_eq]
-    · rw [Laws.State.enterScope_eq] at inside
+  · obtain ⟨facts, shown⟩ : ∃ facts, state.recordOwned occurrence inputs = state.recordWrites facts := ⟨_, rfl⟩
+    have recorded := Laws.State.recordWrites_eq state facts
+    rw [shown]
+    refine ⟨?_, fun root inside called => ?_, fun entry inside same => ?_⟩
+    · rw [Laws.Hooks.evalContext_eq, Laws.Hooks.evalContext_eq, Laws.State.visible_enterScope
+          (Laws.State.recordWrites_wellFormed formed facts) (by rw [recorded]; exact formed.owned.occurrenceScopes occurrence member),
+        Laws.State.visible_congr (s := state) (by rw [recorded]) (by rw [recorded])]
+      rw [Laws.State.enterScope_eq, recorded]
+    · rw [recorded, Laws.State.enterScope_eq] at inside
       rcases Laws.State.mem_scopeList_insert_cases inside with old | new
       · exact old
       · rw [new] at called; cases called
-    · rw [Laws.State.enterScope_eq] at inside same
+    · rw [recorded, Laws.State.enterScope_eq] at inside same
       dsimp only at same
       rcases Laws.State.mem_scopeList_insert_cases inside with old | new
       · -- The scope occurrences that stood were issued, and the issuer's next issue but two is not in the table (DC12).

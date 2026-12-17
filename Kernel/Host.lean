@@ -201,6 +201,7 @@ The one decision of every filter of the published journal. -/
 def publicFact (program : Program) (key : OccurrenceKey) : Bool :=
   program.publishesOccurrences key.element && key.role.published
 
+/-- `transition` as a host publishes it: without its variable writes, which `publishedWrites` gives apart. -/
 def publicTransition (program : Program) (transition : Transition) : Transition :=
   { transition with
     element := transition.element.map program.publicId
@@ -209,7 +210,15 @@ def publicTransition (program : Program) (transition : Transition) : Transition 
     ended := transition.ended.map fun (key, terminal) => (publicKey program key, terminal)
     ready := transition.ready.map (publicKey program)
     activated := (transition.activated.filter (publicFact program)).map (publicKey program)
-    instances := transition.instances.map fun fact => { fact with caller := fact.caller.map (publicKey program) } }
+    instances := transition.instances.map fun fact => { fact with caller := fact.caller.map (publicKey program) }
+    writes := [] }
+
+/-- The variable writes of the last input in run order, by public element identifiers. Apart from `View`, since a host
+reads a view after every input and publishes no write yet: five values at the value bound written in one input, or a
+start at its own bound, would outgrow the publication batch's 64 KiB (`packages/temporal-host/src/capacity.ts`), so
+publishing them needs paging or stored values (R-33 in the conformance risk register). -/
+def publishedWrites (program : Program) (state : State) : List WriteFact :=
+  (state.journal.flatMap (·.writes)).map (·.map (publicKey program) id id)
 
 def publicFailure (program : Program) (failure : InstanceFailure) : InstanceFailure :=
   { failure with

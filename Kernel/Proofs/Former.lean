@@ -135,11 +135,12 @@ open Kernel.Laws.State (scopeIds instanceRoot_spec owner?_spec declaring?_spec v
 
 /-- A write lands as one `State.setVariable`, which binds the name to the value alone in the target's frame and keeps
 every other frame. -/
-private theorem setVariable_writes (s : State) (target : ScopeOccurrenceId) (name : String) (value : Value) :
-    Laws.Data.HoldsOnly (s.setVariable target name value) target name value ∧
-      Laws.Data.OthersKept s (s.setVariable target name value) target := by
+private theorem setVariable_writes (s : State) (facts : List WriteFact) (target : ScopeOccurrenceId)
+    (name : String) (value : Value) :
+    Laws.Data.HoldsOnly ((s.recordWrites facts).setVariable target name value) target name value ∧
+      Laws.Data.OthersKept s ((s.recordWrites facts).setVariable target name value) target := by
   unfold Laws.Data.HoldsOnly Laws.Data.OthersKept
-  rw [Laws.State.setVariable_variables]
+  rw [Laws.State.setVariable_variables, Laws.State.recordWrites_eq]
   refine ⟨⟨Std.ExtTreeMap.mem_insert_self, fun entries found => ?_⟩, fun x other => ?_⟩
   · rw [Std.ExtTreeMap.getElem?_insert_self] at found
     rw [← Option.some.inj found, Std.ExtTreeMap.getElem?_insert_self]
@@ -178,11 +179,12 @@ theorem calledReadsIsolated : CalledReadsIsolated := by
 /-- Writes that each land within the called instance rooted at `root`, on the state the earlier ones left, keep every
 frame outside it. -/
 private theorem outside_kept {program : Program} {scope root x : ScopeOccurrenceId} {entries : Variables}
-    (target : State → String × Value → ScopeOccurrenceId)
+    (target : State → String × Value → ScopeOccurrenceId) (facts : State → String × Value → List WriteFact)
     (lands : ∀ s binding, WellFormed program s → CalledRoot s root → Within s scope root → Within s (target s binding) root) :
     ∀ (writes : List (String × Value)) (s : State), WellFormed program s → CalledRoot s root → Within s scope root →
       s.variables[x]? = some entries → ¬ Within s x root →
-      (writes.foldl (fun s binding => s.setVariable (target s binding) binding.1 binding.2) s).variables[x]? = some entries := by
+      (writes.foldl (fun s binding => (s.recordWrites (facts s binding)).setVariable (target s binding) binding.1 binding.2)
+        s).variables[x]? = some entries := by
   intro writes
   induction writes with
   | nil => intro _ _ _ _ member _; exact member
@@ -193,10 +195,12 @@ private theorem outside_kept {program : Program} {scope root x : ScopeOccurrence
       obtain ⟨entry, inside, named, _⟩ := called
       exact named ▸ List.mem_map.mpr ⟨entry, inside, rfl⟩
     have landed := lands s binding formed called within
-    have scopes := (Laws.State.setVariable_frame s (target s binding) binding.1 binding.2).1
-    exact ih _ (Laws.State.setVariable_wellFormed formed (landed.present rootPresent))
+    have scopes := (Laws.State.setVariable_frame (s.recordWrites (facts s binding)) (target s binding) binding.1 binding.2).1.trans
+      (by rw [Laws.State.recordWrites_eq] : _ = s.scopes)
+    exact ih _ (Laws.State.setVariable_wellFormed (Laws.State.recordWrites_wellFormed formed _)
+        (by rw [Laws.State.recordWrites_eq]; exact landed.present rootPresent))
       (by rw [CalledRoot, scopes]; exact called) (within.congr scopes)
-      (((setVariable_writes s _ binding.1 binding.2).2 x fun same => outside (same ▸ landed)).trans member)
+      (((setVariable_writes s _ _ binding.1 binding.2).2 x fun same => outside (same ▸ landed)).trans member)
       fun inside => outside (inside.congr scopes.symm)
 
 theorem calledWritesIsolated {hooks : Hooks} (data : hooks.writeOutputs = Feature.Data.writeOutputs) :
@@ -204,13 +208,15 @@ theorem calledWritesIsolated {hooks : Hooks} (data : hooks.writeOutputs = Featur
   intro ctx scope root writes writer state after formed called within ran x entries member outside
   rw [data] at ran
   rw [Laws.Data.write_outward ran]
-  generalize writer.rule = rule
-  refine outside_kept _ (fun s binding formed called within => ?_) writes state formed called within member outside
+  refine outside_kept (fun s binding => match writer.rule with
+    | .own => scope
+    | .outward => ((ctx.program.itemScope? binding.1).bind (s.declaring? scope) <|> s.owner? scope binding.1).getD
+        (s.instanceRoot scope)) _ (fun s binding formed called within => ?_) writes state formed called within member outside
   have rootPresent : root ∈ scopeIds s := by
     obtain ⟨entry, inside, named, _⟩ := called
     exact named ▸ List.mem_map.mpr ⟨entry, inside, rfl⟩
   have inInstance := instanceRoot_spec formed (within.present rootPresent)
-  cases rule with
+  cases writer.rule with
   | own => exact within
   | outward => exact (outward_within formed inInstance binding.1).trans (inInstance.within formed within called)
 
@@ -231,7 +237,7 @@ theorem outputsAtNearestOwner {hooks : Hooks} (data : hooks.writeOutputs = Featu
         exact absurd occurs (unscoped element item target down up)
   have owned : state.owner? scope name = some owner := (owner?_spec formed inInstance name owner).mpr nearest
   rw [undeclared, owned]
-  exact fun _ => setVariable_writes state owner name value
+  exact fun _ => setVariable_writes state _ owner name value
 
 theorem outputsAtDeclaringOccurrence {hooks : Hooks} (data : hooks.writeOutputs = Feature.Data.writeOutputs) :
     OutputsAtDeclaringOccurrence hooks := by
@@ -243,7 +249,7 @@ theorem outputsAtDeclaringOccurrence {hooks : Hooks} (data : hooks.writeOutputs 
     (declaring?_spec formed inInstance element target).mpr ⟨declaring.1, inside, declaring.2⟩
   rw [item]
   simp only [Option.bind_some, atTarget]
-  exact fun _ => setVariable_writes state target name value
+  exact fun _ => setVariable_writes state _ target name value
 
 theorem nestedCallKeepsRootBusy (facts : Laws.Step.StateFacts) : NestedCallKeepsRootBusy :=
   fun _ _ _ child counted idle member => Laws.Step.idleScope?_childless facts counted idle child member

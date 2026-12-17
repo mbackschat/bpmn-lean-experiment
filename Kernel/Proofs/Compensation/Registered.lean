@@ -750,20 +750,23 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
     obtain ⟨⟨_, _, _⟩, _, ran⟩ := Laws.Step.bind_ok ran
     refine Laws.Data.writeOutputs_induction (motive := fun t => Laws.State.Steady state t ∧
       Laws.State.allQueuedTokens t = Laws.State.allQueuedTokens state ∧ Laws.State.allSignals t = Laws.State.allSignals state ∧ t.slots = state.slots) (fun s target name value held => ?_)
-      ⟨.refl _, rfl, rfl, rfl⟩ ran
+      (fun s facts held => ⟨held.1.trans (Proofs.Step.recordWrites_steady s facts), by
+        rw [Laws.State.recordWrites_eq]; exact held.2⟩) ⟨.refl _, rfl, rfl, rfl⟩ ran
     have same := Laws.State.setVariable_same s target name value
     exact ⟨held.1.trans (Proofs.Step.steady_of_same same), same.tokens.trans held.2.1,
       same.signals.trans held.2.2.1, same.slots.trans held.2.2.2⟩
   writeCaught ctx scope writes state _ ran :=
     Laws.Data.writeOutputs_induction (motive := fun t => Laws.State.allSignals t = Laws.State.allSignals state)
-      (fun s target name value held => (Laws.State.setVariable_same s target name value).signals.trans held) rfl
+      (fun s target name value held => (Laws.State.setVariable_same s target name value).signals.trans held)
+      (fun _ _ held => by rw [Laws.State.recordWrites_eq]; exact held) rfl
       (caught ctx scope writes state ▸ ran)
   mappedErrorOutputs _ _ _ state _ ran := by
     rw [mapped] at ran
     exact Laws.Work.mappedErrorOutputs_keeps (motive := fun t => Laws.State.allSignals t = Laws.State.allSignals state)
       (fun _ _ _ _ _ held wrote => Laws.Data.writeOutputs_induction
         (motive := fun t => Laws.State.allSignals t = Laws.State.allSignals state) (fun s target name value same =>
-          (Laws.State.setVariable_same s target name value).signals.trans same) held wrote) rfl ran
+          (Laws.State.setVariable_same s target name value).signals.trans same)
+        (fun _ _ same => by rw [Laws.State.recordWrites_eq]; exact same) held wrote) rfl ran
   dropRuns ctx scope state := by
     rw [drop, Laws.Compensation.dropWithin_spec, Laws.State.dropRuns_eq]
     rfl

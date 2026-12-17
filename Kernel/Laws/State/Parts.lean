@@ -179,6 +179,7 @@ namespace Writes
 
 def signal : List Part := [.batchSignals]
 def issue : List Part := [.issueNext, .issued]
+def recordWrites : List Part := [.draft]
 def setVariable : List Part := [.writes, .variables]
 /-- Read off `Laws.State.SameButVariables`, which states the signal queues only together (`allSignals`) and leaves the
 intents, the handled Error, the completion base, the clock, the offer seed and the left instances unstated, so they count as written. -/

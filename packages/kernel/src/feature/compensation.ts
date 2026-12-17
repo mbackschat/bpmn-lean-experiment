@@ -58,6 +58,7 @@ import {
   compensationsRestoredIn,
   completeSignal,
   enterScope,
+  recordSnapshot,
   eventFrame,
   openHandlerJob,
   failed,
@@ -375,7 +376,8 @@ function holdEnd(ctx: Ctx, context: ScopeOccurrenceId, owner: CompensationRun, s
 /**
  * Begin `record`'s handler in a new context scope occurrence inside `scope`, where the records of its children become
  * the ones a throw inside the handler compensates. A group (I5) runs its children instead, as a nested run of that
- * context, which resumes the run in `scope` once they all completed (`RunEndTag.Group`).
+ * context, which resumes the run in `scope` once they all completed (`RunEndTag.Group`). The context's snapshot is
+ * recorded once it began, a fact no later step of the begin reads.
  */
 function beginHandler(
   ctx: Ctx, trigger: OccurrenceName, scope: ScopeOccurrenceId, state: State, record: Compensable, fuel: number,
@@ -390,7 +392,7 @@ function beginHandler(
       joins: joinsOf(ctx, entered, pending), readied: null,
     };
     const advanced = advance(ctx, context, trigger, storeRun(entered, nested), fuel - 1);
-    return advanced.ok ? committed([advanced.value, context]) : advanced;
+    return advanced.ok ? committed([recordSnapshot(advanced.value, record.occurrence, record.snapshot), context]) : advanced;
   }
   const element = programElement(ctx.program, handler);
   if (element === null) return semanticFailure(SemanticCause.Invariant, "compensation-handler-missing");
@@ -403,13 +405,13 @@ function beginHandler(
   // R-07: a Compensation Event Sub-Process marked `asyncBefore` stands its job in the context, where CIB's compensating
   // execution holds it before the Event Sub-Process's scope exists; the job's run begins the handler there (`fireJob` in
   // `feature/subscriptions.ts`).
-  if (programStandsHandler(ctx.program, handler)) return committed([openHandlerJob(stored, stored.logicalTimeMs, handler, context)[0], context]);
-  return committed([signal(stored, {
+  const begun = programStandsHandler(ctx.program, handler) ? openHandlerJob(stored, stored.logicalTimeMs, handler, context)[0] : signal(stored, {
     tag: SignalTag.Begin,
     request: beginRequest({
       element: handler, scope: context, continuation: { tag: ContinuationTag.Compensation, home: publishedIn(stored, ctx.program, scope) },
     }),
-  }), context]);
+  });
+  return committed([recordSnapshot(begun, record.occurrence, record.snapshot), context]);
 }
 
 /** What an ended run does for its thrower: nothing where none waits. */

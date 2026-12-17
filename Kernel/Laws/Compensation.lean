@@ -321,11 +321,11 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
 /-- A committed `beginHandler` entered a fresh context scope occurrence below `scope` holding the record's snapshot:
 for a group, of its subject, holding a nested run of its children moved into the context, which resumes the run in
 `scope` once done, and advanced it; for a handler, an Activity or Scope element, of the handler, retained the children
-moved into the context and queued the handler's begin there. -/
+moved into the context and queued the handler's begin there. Either then recorded the snapshot's journal facts. -/
 theorem beginHandler_spec {ctx : Ctx} {trigger : OccurrenceName} {scope : ScopeOccurrenceId} {state : State}
     {record : Compensable} {fuel : Nat} {after : State} {context : ScopeOccurrenceId}
     (ran : Feature.Compensation.beginHandler ctx trigger scope state record fuel = .ok (after, context)) :
-    ∃ less entered, fuel = less + 1 ∧
+    ∃ less entered began facts, fuel = less + 1 ∧ after = began.recordWrites facts ∧
       ((record.handler = none ∧ state.enterScope record.subject scope record.snapshot.toList none = (entered, context) ∧
         Feature.Compensation.advance ctx context trigger (entered.storeRun {
             trigger, scope := context,
@@ -333,11 +333,11 @@ theorem beginHandler_spec {ctx : Ctx} {trigger : OccurrenceName} {scope : ScopeO
               (Feature.Compensation.retainedBefore ctx)),
             leave := none, onEnd := .group,
             joins := Feature.Compensation.joinsOf ctx ((Feature.Compensation.begunChildren record context).mergeSort
-              (Feature.Compensation.retainedBefore ctx)) }) less = .ok after) ∨
+              (Feature.Compensation.retainedBefore ctx)) }) less = .ok began) ∨
        ∃ handler element, record.handler = some handler ∧ ctx.program.element? handler = some element ∧
         (element.activity?.isSome ∨ element.scope?.isSome) ∧
         state.enterScope handler scope record.snapshot.toList none = (entered, context) ∧
-        after = if ctx.program.standsHandler handler then
+        began = if ctx.program.standsHandler handler then
             ((entered.retain [] (Feature.Compensation.begunChildren record context)).openHandlerJob
               (entered.retain [] (Feature.Compensation.begunChildren record context)).logicalTimeMs handler context).1
           else (entered.retain [] (Feature.Compensation.begunChildren record context)).signal
@@ -354,7 +354,7 @@ theorem beginHandler_spec {ctx : Ctx} {trigger : OccurrenceName} {scope : ScopeO
     · cases ran
     · rename_i nestedAfter nested
       cases ran
-      exact ⟨less, _, rfl, .inl ⟨rfl, rfl, nested⟩⟩
+      exact ⟨less, _, _, _, rfl, rfl, .inl ⟨rfl, rfl, nested⟩⟩
   · split at ran
     · cases ran
     · rename_i element found
@@ -362,7 +362,7 @@ theorem beginHandler_spec {ctx : Ctx} {trigger : OccurrenceName} {scope : ScopeO
       · cases ran
       · rename_i kind
         cases ran
-        refine ⟨less, _, rfl, .inr ⟨handler, element, rfl, found, ?_, rfl, rfl⟩⟩
+        refine ⟨less, _, _, _, rfl, rfl, .inr ⟨handler, element, rfl, found, ?_, rfl, rfl⟩⟩
         revert kind
         cases element.activity? <;> cases element.scope? <;> simp
 
@@ -1322,6 +1322,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
         · cases ran
         · rename_i nestedAfter nested
           cases ran
+          refine Begun.recorded ops ?_ _
           obtain ⟨link, issuedNext, scopesEq, slotsEq⟩ := ops.entered state record.subject scope record.snapshot.toList
           obtain ⟨⟨unissued, issuedAfter, -⟩, table⟩ := ops.fresh state record.subject scope record.snapshot.toList holds stands
           obtain ⟨at_, found⟩ := Laws.State.Keyed.mem_values_iff.mp pending
@@ -1453,6 +1454,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
         · split at ran
           · cases ran
           · cases ran
+            refine Begun.recorded ops ?_ _
             rw [Laws.State.retain_eq]
             obtain ⟨at_, found⟩ := Laws.State.Keyed.mem_values_iff.mp pending
             have anchor : Laws.Flow.RecordAnchor state handler scope := ⟨owner, owned, own, at_, record, found, .inr handlerOf⟩

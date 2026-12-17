@@ -460,6 +460,12 @@ theorem FrameAlongside.signal {rel : State → Prop} {program : Program} (side :
       · rw [List.mem_singleton.mp new, unplacing] at placed
         cases placed)) kept
 
+/-- The journal facts of writes move nothing a frame reads. -/
+theorem FrameAlongside.recordWrites {rel srel : State → Prop} {program : Program} (side : FrameAlongside program rel srel)
+    {s : State} (facts : List WriteFact) (kept : rel s) : rel (s.recordWrites facts) := by
+  rw [Laws.State.recordWrites_eq]
+  exact side.frame s _ .same kept
+
 /-- What a frame keeps, it keeps whatever order the reach reports take. -/
 theorem FrameAlongside.realign {rel srel : State → Prop} {program : Program} (side : FrameAlongside program rel srel)
     {u v : State} (aligned : Laws.State.Realign u v) (kept : rel u) : rel v := by

@@ -45,19 +45,61 @@ structure InstanceFact where
   businessKey : Option String
   caller : Option OccurrenceKey
 
-/-- Who wrote a variable, as CIB's history names it (`DefaultHistoryEventProducer.java:416-421`): a flow-node occurrence; a
-listener at the take of a sequence flow, which has none; the process instance, for the values it begins with; or a
-host's command. -/
+/-- Guarded type: `WriteSource.map` and the run's writer alone match on it. Who wrote a variable, as CIB's history names
+it (`DefaultHistoryEventProducer.java:416-421`): a flow-node occurrence; a listener at the take of a sequence flow, which
+has none; the process instance, for the values it begins with; or a host's command. -/
 inductive WriteSource where
   | occurrence (key : OccurrenceKey)
   | take (flow : FlowId) (scope : ScopeOccurrenceId)
   | instance (name : InstanceName)
   | command
 
+/-- `source` with each key, scope occurrence and instance name in it mapped: what a renaming or a publication does. -/
+def WriteSource.map (key : OccurrenceKey → OccurrenceKey) (scope : ScopeOccurrenceId → ScopeOccurrenceId)
+    (name : InstanceName → InstanceName) : WriteSource → WriteSource
+  | .occurrence writer => .occurrence (key writer)
+  | .take flow at_ => .take flow (scope at_)
+  | .instance started => .instance (name started)
+  | .command => .command
+
+/-- Guarded type: `ScopeName.map`, the publication and the run's writer alone match on it. A variable scope by
+published identities only (`State.scopeName?`), so a write names its scope after the scope occurrence is gone: the
+process instance; the occurrence that owns the scope; the Multi-Instance instance of the body `body` with the
+zero-based index `index`, which a write can name before the instance's occurrence begins; or the compensation context
+that restored the snapshot of `subject`. -/
+inductive ScopeName where
+  | instance (name : InstanceName)
+  | occurrence (key : OccurrenceKey)
+  | item (body : OccurrenceKey) (index : Nat)
+  | context (subject : OccurrenceKey)
+
+/-- `scope` with each key and instance name in it mapped, as `WriteSource.map`. -/
+def ScopeName.map (key : OccurrenceKey → OccurrenceKey) (name : InstanceName → InstanceName) : ScopeName → ScopeName
+  | .instance started => .instance (name started)
+  | .occurrence owner => .occurrence (key owner)
+  | .item body index => .item (key body) index
+  | .context subject => .context (key subject)
+
+/-- One variable write: a set with its value, a same-value set included, or a removal, `value` none. CIB records both
+(`AbstractVariableScope.java:374-375`, `ExecutionEntity.java:1688-1698`) and nothing for the variables a scope's end
+drops (`ExecutionEntity.java:564-572`), so no fact here says a scope ended. -/
+structure WriteFact where
+  scope : ScopeName
+  name : String
+  kind : VariableEvent
+  value : Option Value
+  source : WriteSource
+
+/-- `fact` with its scope and source mapped (`ScopeName.map`, `WriteSource.map`). -/
+def WriteFact.map (key : OccurrenceKey → OccurrenceKey) (scope : ScopeOccurrenceId → ScopeOccurrenceId)
+    (name : InstanceName → InstanceName) (fact : WriteFact) : WriteFact :=
+  { fact with scope := fact.scope.map key name, source := fact.source.map key scope name }
+
 /-- One micro-step's occurrence facts. `ready` names the occurrences the micro-step leaves in BPMN's Ready state
 ([BPMN 2.0.2 §13.3.2](../../docs/reference/bpmn-2.0.2/README.md), Fig. 13.2): begun, their InputSet unavailable
 (§10.4.2); `State.hold` is its only writer. `activated` names the held occurrences the micro-step moves from Ready to Active,
-their InputSet available at their release; `Step.recordActivation` is its only writer. -/
+their InputSet available at their release; `Step.recordActivation` is its only writer. `writes` are the micro-step's
+variable writes in order, the ones a scope's entry makes included (`State.recordWrites`). -/
 structure Transition where
   cause : Cause
   element : Option ElementId
@@ -67,5 +109,6 @@ structure Transition where
   ready : List OccurrenceKey := []
   activated : List OccurrenceKey := []
   instances : List InstanceFact := []
+  writes : List WriteFact := []
 
 end Kernel

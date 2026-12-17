@@ -279,14 +279,22 @@ while no arrival is parked, since only a parked join slot is offered again and p
   if state.slots.parkedMap.isEmpty then state.reporting
   else scopes ++ ids.map (·.scope) ++ state.reporting
 
+/-- The journal facts of `bindings` entering the scope `scope` names, whose own variables were `held`. -/
+def entryFacts (scope : ScopeName) (source : WriteSource) (held : Variables) (bindings : List (String × Value)) :
+    List WriteFact :=
+  bindings.map fun (name, value) =>
+    { scope, name, kind := if held.contains name then .update else .create, value := some value, source }
+
 /-- A fresh process instance: one root scope occurrence with the given variables (`Variables.ofBindings`), and its
-own instance record in the draft, so the start's first micro-step publishes it. -/
+own instance record and their writes in the draft, so the start's first micro-step publishes them. -/
 def initial (instanceId : String) (variables : List (String × Value)) (businessKey : Option String := none) : State :=
   { instanceId
     scopeMap := (∅ : ScopeMap).insert root { id := root, element := none, position := 0 }
     variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert root (Variables.ofBindings variables)
     slots := { instances := (∅ : TreeMap ScopeOccurrenceId InstanceData compare).insert root { businessKey } }
-    draft := { instances := [{ processInstanceId := .named instanceId, definition := none, businessKey, caller := none }] } }
+    draft := { instances := [{ processInstanceId := .named instanceId, definition := none, businessKey, caller := none }]
+               writes := entryFacts (.instance (.named instanceId)) (.instance (.named instanceId)) ∅
+                 (Variables.ofBindings variables).toList } }
 
 def emit (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) : State :=
   let tokens := flows.map (Token.flow · scope)
@@ -516,6 +524,63 @@ def occurrenceSource (state : State) (id : OccurrenceId) : WriteSource :=
   match state.occurrence? id with
   | some occurrence => .occurrence (state.keyOf occurrence)
   | none => state.scopeSource id.scope
+
+/-- The zero-based index of the Multi-Instance instance whose scope occurrence is `scope`, with its body's key: the item
+the body's run lists as running there (`MultiInstanceRun.activeIndex`), so from the `setRun` that records its begin until
+the `fill` that counts it. `none` for any other scope occurrence, a compensation context in the body's scope included. -/
+def instanceIndex? (state : State) (scope : ScopeOccurrenceId) : Option (OccurrenceKey × Nat) := do
+  let body ← (← state.scopeOf? (← scope.parent?)).occurrence
+  let index ← ((← state.slots.multiInstanceMap[body]?).asRun body).activeIndex scope
+  return (state.keyOf (← state.occurrence? body), index)
+
+/-- What publication calls the standing scope occurrence `scope` (`ScopeName`), the one naming `Publish` and the journal's
+writes share. `none` where its owner is gone or nothing names it, as for an instance its run does not list yet. -/
+def scopeName? (state : State) (scope : ScopeOccurrence) : Option ScopeName :=
+  if scope.calledInstance.isSome || scope.element.isNone then some (.instance (state.instanceOf scope.id))
+  else match scope.occurrence with
+    | some id => (state.occurrence? id).map fun owner => .occurrence (state.keyOf owner)
+    | none =>
+      match state.slots.compensation.restoredIn? scope.id with
+      | some record => some (.context record.occurrence)
+      | none => (state.instanceIndex? scope.id).map fun (body, index) => .item body index
+
+/-- `scopeName?` of the scope occurrence `scope`, its process instance where it has no name, so that recording a write
+refuses nothing. -/
+def scopeName (state : State) (scope : ScopeOccurrenceId) : ScopeName :=
+  ((state.scopeOf? scope).bind state.scopeName?).getD (.instance (state.instanceOf scope))
+
+/-- The journal facts `facts` of the running micro-step's writes: a plain edit of the draft, and what each recording below
+reduces to, so a law reads this one equation (`Laws.State.recordWrites_eq`). -/
+def recordWrites (state : State) (facts : List WriteFact) : State :=
+  { state with draft := { state.draft with writes := state.draft.writes ++ facts } }
+
+/-- The journal fact that `source` sets `name` in `scope`'s own variables to `value`, or removes it where `value` is
+`none`; recorded before the write itself, whose kind it reads off the variables held. -/
+abbrev recordWrite (state : State) (scope : ScopeOccurrenceId) (name : String) (value : Option Value) (source : WriteSource) :
+    State :=
+  let kind : VariableEvent := if value.isNone then .delete
+    else if (state.variables.getD scope ∅).contains name then .update else .create
+  state.recordWrites [{ scope := state.scopeName scope, name, kind, value, source }]
+
+/-- The journal facts of the scope occurrence the occurrence `owner` is about to enter with `locals`, its own writer:
+named by its owner, so recorded before it is entered. Like every entry's facts they go to the draft alone, never to
+`State.writes`, so no Conditional reads them as a write and nothing is released. -/
+abbrev recordOwned (state : State) (owner : Occurrence) (locals : List (String × Value)) : State :=
+  state.recordWrites (entryFacts (.occurrence (state.keyOf owner)) (.occurrence (state.keyOf owner)) ∅
+    (Variables.ofBindings locals).toList)
+
+/-- The journal facts of the compensation context entered with the snapshot `restored` of `subject`, as `recordOwned`:
+named before a run holds the context, which is what names it later (`scopeName?`), and written by
+`subject`, whose execution CIB copies the variables from (`CompensationUtil.java:110-122`, recorded there when the
+subject completes). -/
+abbrev recordSnapshot (state : State) (subject : OccurrenceKey) (restored : Variables) : State :=
+  state.recordWrites (entryFacts (.context subject) (.occurrence subject) ∅ restored.toList)
+
+/-- The journal facts of `bindings` that `source` adds to the variables `scope` holds already (`bindLocals`), read
+before they are bound and, as `recordOwned`'s, no write a Conditional reads. -/
+def bindingFacts (state : State) (scope : ScopeOccurrenceId) (bindings : List (String × Value)) (source : WriteSource) :
+    List WriteFact :=
+  entryFacts (state.scopeName scope) source (state.variables.getD scope ∅) bindings
 
 /-- The journal fact that `occurrence` started under `parent`, at the moment it begins. -/
 private def recordStart (state : State) (occurrence : Occurrence) (parent : Option OccurrenceKey) (sourceType : String) :

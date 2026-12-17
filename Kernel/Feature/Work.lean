@@ -201,7 +201,7 @@ with the occurrence. -/
 def enterInputs (framed : Bool) (header : Header) (inputs : List (String × Value)) (occurrence : Occurrence) (state : State) :
     State :=
   if inputs.isEmpty && !framed then state
-  else (state.enterScope header.id occurrence.scope inputs (some occurrence.id) (frame := true)).1
+  else ((state.recordOwned occurrence inputs).enterScope header.id occurrence.scope inputs (some occurrence.id) (frame := true)).1
 
 /-- Whether an instance of a looping Activity is its own frame (R-49, clause 3): its scope occurrence holds its locals beside
 its item, so the completion condition reads them (CIB-EXT-0018) and a submission naming one stays with the instance. CIB
@@ -216,7 +216,9 @@ def instanceFrames (payload : ActivityPayload) : Bool :=
 (`instanceFrames`), else the Activity's (`enterInputs`). -/
 def enterLocal (program : Program) (header : Header) (payload : ActivityPayload) (inputs : List (String × Value))
     (occurrence : Occurrence) (state : State) : State :=
-  if instanceFrames payload then state.bindLocals occurrence.scope inputs
+  if instanceFrames payload then
+    (state.recordWrites (state.bindingFacts occurrence.scope inputs (state.occurrenceSource occurrence.id))).bindLocals
+      occurrence.scope inputs
   else enterInputs (program.framesElement (.activity header payload)) header inputs occurrence state
 
 /-- The frame the outputs of the Activity occurrence `occurrence` in `scope` read besides the submitted values: nothing

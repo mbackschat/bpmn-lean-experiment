@@ -102,6 +102,7 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
   kept _ _ := ⟨by rw [Laws.State.signal_eq], by rw [Laws.State.signal_eq]⟩
   completeBegun _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
   housed _ _ formed member := housed_of formed member
+  recordWrites _ facts formed := Laws.State.recordWrites_wellFormed formed facts
   hold _ _ formed member := hold_wellFormed formed member
   bind _ _ occurrence formed member := Laws.State.bindLocals_wellFormed formed (formed.owned.occurrenceScopes occurrence member)
   enter _ element locals _ formed member begun _ :=

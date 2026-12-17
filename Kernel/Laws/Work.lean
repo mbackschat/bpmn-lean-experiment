@@ -223,6 +223,8 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
   housed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences →
     ∃ entry ∈ state.scopes, entry.id = occurrence.scope
   hold : ∀ state held, inv state → held ∈ state.occurrences → inv (state.hold held)
+  /-- The journal facts of the inputs an Activity is entered with. -/
+  recordWrites : ∀ state facts, inv state → inv (state.recordWrites facts)
   /-- The inputs an instance of a looping Activity keeps in its own scope occurrence, logging no write. -/
   bind : ∀ state locals occurrence, inv state → occurrence ∈ state.occurrences →
     inv (state.bindLocals occurrence.scope locals)
@@ -533,6 +535,21 @@ theorem completeCall_keeps {inv : State → Prop} (ops : WorkOps program inv) {c
           (by rw [(ops.kept _ _).1]; exact owned) link fun _ same => by cases same
   all_goals cases ran
 
+/-- `WorkOps.enter` behind the journal facts of the locals entered, which it reads nothing of. -/
+theorem enterRecorded_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurrence : Occurrence}
+    {state : State} (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    {element : ElementId} (named : element = occurrence.element)
+    (locals : List (String × Value)) (facts : List WriteFact) :
+    let entered := ((state.recordWrites facts).enterScope element occurrence.scope locals (some occurrence.id) true).1
+    inv entered ∧ entered.occurrences = state.occurrences ∧
+      (∀ root ∈ entered.scopes, root.calledInstance.isSome → root ∈ state.scopes) ∧ Laws.State.StagesKept state entered := by
+  have same := Laws.State.recordWrites_eq state facts
+  obtain ⟨kept, occurrences, called, stages⟩ := ops.enter (state.recordWrites facts) element locals occurrence (ops.recordWrites _ _ holds)
+    (by rw [same]; exact member) begun named
+  exact ⟨kept, occurrences.trans (by rw [same]), fun root inside isCalled => by
+    have := called root inside isCalled; rw [same] at this; exact this,
+    .trans (by rw [same]; exact .of_scopes rfl (.refl _) (Laws.State.instanceOf_congr rfl rfl) rfl fun _ inside => .inl inside) stages⟩
+
 /-- An Activity's inputs, entered as its own scope occurrence or bound in the instance's, keep `inv` and its begun
 occurrence, and add no called root. -/
 theorem enterLocal_keeps {inv : State → Prop} (ops : WorkOps program inv) {header : Header} {payload : ActivityPayload}
@@ -544,11 +561,15 @@ theorem enterLocal_keeps {inv : State → Prop} (ops : WorkOps program inv) {hea
         root ∈ state.scopes := by
   unfold Feature.Work.enterLocal Feature.Work.enterInputs
   split
-  · have same := Laws.State.bindLocals_same state occurrence.scope inputs
-    exact ⟨ops.bind _ _ _ holds member, by rw [same.occurrences]; exact member, fun _ inside _ => by rw [same.scopes] at inside; exact inside⟩
+  · obtain ⟨facts, shown⟩ : ∃ facts, state.bindingFacts occurrence.scope inputs (state.occurrenceSource occurrence.id) = facts := ⟨_, rfl⟩
+    rw [shown]
+    have recorded := Laws.State.recordWrites_eq state facts
+    have same := Laws.State.bindLocals_same (state.recordWrites facts) occurrence.scope inputs
+    exact ⟨ops.bind _ _ _ (ops.recordWrites _ _ holds) (by rw [recorded]; exact member),
+      by rw [same.occurrences, recorded]; exact member, fun _ inside _ => by rw [same.scopes, recorded] at inside; exact inside⟩
   split
   · exact ⟨holds, member, fun _ inside _ => inside⟩
-  · obtain ⟨entered, same, called, _⟩ := ops.enter state header.id inputs occurrence holds member begun named
+  · obtain ⟨entered, same, called, _⟩ := enterRecorded_keeps ops holds member begun named inputs _
     exact ⟨entered, same ▸ member, called⟩
 
 /-- An Event's frame with its inputs keeps `inv`, its begun occurrence and what a throw's trigger reads. -/
@@ -563,7 +584,7 @@ theorem enterEvent_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.p
   unfold Feature.Work.enterInputs
   split
   · exact ⟨holds, member, .refl _⟩
-  · obtain ⟨entered, same, _, kept⟩ := ops.enter state header.id inputs occurrence holds member begun named
+  · obtain ⟨entered, same, _, kept⟩ := enterRecorded_keeps ops holds member begun named inputs _
     exact ⟨entered, same ▸ member, kept⟩
 
 /-- The job a crossing numbers changes only the issue table, so it keeps the occurrences. -/
@@ -793,7 +814,8 @@ the called root. -/
 which it owns. -/
 theorem enterInputs_eq (framed : Bool) (header : Header) (inputs : List (String × Value)) (occurrence : Occurrence) (state : State) :
     Feature.Work.enterInputs framed header inputs occurrence state =
-      if inputs.isEmpty && !framed then state else (state.enterScope header.id occurrence.scope inputs (some occurrence.id) true).1 := by
+      if inputs.isEmpty && !framed then state
+      else ((state.recordOwned occurrence inputs).enterScope header.id occurrence.scope inputs (some occurrence.id) true).1 := by
   unfold Feature.Work.enterInputs; rfl
 
 /-- The work record that names a Call is that Call's. -/

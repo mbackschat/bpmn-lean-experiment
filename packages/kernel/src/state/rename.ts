@@ -8,7 +8,7 @@ import {
   activeMerge, type ActiveIndex, CauseTag, childScope, compareItemKey, type Cause, type Compensable, type Continuation, type FeatureSlots, freshIssue, holdersOf, putRun,
   type Held, type HeldMap, insertHeld, insertRun, insertOccurrence, insertScope, insertItem, type OccurrenceMap, type ScopeMap,
   type OpenItems, type MultiInstanceMap, multiInstanceList, orderedMapValues, parkedMapOf, type Issue, type ItemKey, ItemRole, type Iteration, IterationTag, type MultiInstanceRun, type Occurrence, type OccurrenceId,
-  occurrenceId, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, type OpenItem, openItemAttachedTo, siteMapHost, type OrderedMap, type Parked, renameInstanceName,
+  occurrenceId, occurrenceIdParts, mapWriteFact, type OccurrenceKey, type OccurrenceName, type OpenItem, openItemAttachedTo, siteMapHost, type OrderedMap, type Parked, renameInstanceName,
   type InstanceFailure, type Resume, ResumeTag, type RunEnd, RunEndTag, type ScopeOccurrence, type ScopeOccurrenceId, scopeHead, type State, type Transition,
   busyMark, busyUnmark, reachMark, reachUnmark, compareOccurrenceId, compareScopeOccurrenceId, parkedList, orderedEntries, orderedHas,
   orderedInsert, occurrenceList, heldList, type ReportList, type RunMap, runList, type ParkedMap, type UnitKey, orderedGet, orderedErase, orderedSize,
@@ -277,6 +277,10 @@ function renameTransition(rename: Rename, transition: Transition): Transition {
         ...fact, processInstanceId: renameInstanceName(fact.processInstanceId, rename),
         caller: fact.caller === null ? null : renameKey(rename, fact.caller),
       })),
+    }),
+    ...(transition.writes === undefined ? {} : {
+      writes: transition.writes.map((fact) => mapWriteFact(fact, (key) => renameKey(rename, key), (scope) => renameScope(rename, scope),
+        (name) => renameInstanceName(name, rename))),
     }),
   };
 }

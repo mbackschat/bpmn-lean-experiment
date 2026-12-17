@@ -45,6 +45,7 @@ import {
   type ScriptRequest,
   type ScopeOccurrenceId,
   type State,
+  recordWrite,
 } from "../state.js";
 import { EvaluationTag, inValueDomain, type Ctx, type Evaluation } from "../hooks.js";
 import { declaring, owner, removeVariable, setVariable } from "../state/variables.js";
@@ -328,35 +329,38 @@ function itemOwner(ctx: Ctx, state: State, scope: ScopeOccurrenceId, name: strin
  * One write seen from `scope`. Outward, an item a Scope declares goes to its declaring occurrence (`itemOwner`); a name
  * no scope binds goes to the instance root when the instance's process declares it, since a target is a declared item
  * (BPMN 2.0.2 §10.4.1); any other name is the profile's choice: refused, or created at the instance root as CIB does
- * (`UndeclaredWrite`, `AbstractVariableScope.setVariable`).
+ * (`UndeclaredWrite`, `AbstractVariableScope.setVariable`). The journal names the scope it lands in and its writer
+ * (`recordWrite`).
  */
-function write(ctx: Ctx, rule: WriteRule, scope: ScopeOccurrenceId, state: State, [name, value]: Binding): Outcome {
-  switch (rule) {
+function write(ctx: Ctx, writer: Writer, scope: ScopeOccurrenceId, state: State, [name, value]: Binding): Outcome {
+  const set = (target: ScopeOccurrenceId): Outcome =>
+    committed(setVariable(recordWrite(state, target, name, value, writer.source), target, name, value));
+  switch (writer.rule) {
     case WriteRule.Own:
-      return committed(setVariable(state, scope, name, value));
+      return set(scope);
     case WriteRule.Outward: {
       const target = itemOwner(ctx, state, scope, name) ?? owner(state, scope, name);
-      if (target !== null) return committed(setVariable(state, target, name, value));
+      if (target !== null) return set(target);
       const root = instanceRoot(state, scope);
       const definition = orderedGet(state.slots.instances, root, compareScopeOccurrenceId)?.definition ?? null;
-      if (programDeclares(ctx.program, definition, name)) return committed(setVariable(state, root, name, value));
+      if (programDeclares(ctx.program, definition, name)) return set(root);
       switch (ctx.program.options.undeclaredWrite) {
         case UndeclaredWrite.Refused:
           return semanticFailure(SemanticCause.Model, "undeclared-write");
         case UndeclaredWrite.AtInstanceRoot:
-          return committed(setVariable(state, root, name, value));
+          return set(root);
       }
       return assertNever(ctx.program.options.undeclaredWrite);
     }
   }
-  return assertNever(rule);
+  return assertNever(writer.rule);
 }
 
 /** `Hooks.writeOutputs`: apply writes from a scope occurrence, under the writing feature's rule. */
 export function writeOutputs(ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], writer: Writer, state: State): Outcome {
   let current = state;
   for (const binding of writes) {
-    const next = write(ctx, writer.rule, scope, current, binding);
+    const next = write(ctx, writer, scope, current, binding);
     if (!next.ok) return next;
     current = next.value;
   }
@@ -367,9 +371,9 @@ export function writeOutputs(ctx: Ctx, scope: ScopeOccurrenceId, writes: readonl
  * `Hooks.removeVariables`: delete each name from its declaring occurrence when it is a Scope's item (`itemOwner`), else
  * from the innermost scope that declares it; an undeclared name is nothing to delete.
  */
-export function removeVariables(ctx: Ctx, scope: ScopeOccurrenceId, names: readonly string[], _source: WriteSource, state: State): Outcome {
+export function removeVariables(ctx: Ctx, scope: ScopeOccurrenceId, names: readonly string[], source: WriteSource, state: State): Outcome {
   return committed(names.reduce((current, name) => {
     const target = itemOwner(ctx, current, scope, name) ?? owner(current, scope, name);
-    return target === null ? current : removeVariable(current, target, name);
+    return target === null ? current : removeVariable(recordWrite(current, target, name, null, source), target, name);
   }, state));
 }

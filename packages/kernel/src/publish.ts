@@ -9,20 +9,20 @@ import { assertNever, compareStrings, mergeSort, programPublicId, type ElementId
 import {
   ActivationRole,
   committed,
-  compensationsRestoredIn,
-  instanceOf, instanceText,
-  occurrenceOf,
+  instanceText,
+  type Issue,
+  type OccurrenceKey,
   root,
-  scopeOccurrenceParent,
+  scopeNamed,
+  ScopeNameTag,
   SemanticCause,
   semanticFailure,
   type Binding,
   type Result,
   type ScopeOccurrence,
-  type ScopeOccurrenceId,
   type State, ownVariables,
   issueNumber,
-  scopeOf, occurrenceList,
+  occurrenceList,
   scopeList,
   type Occurrence,
   activationRoleIsBody,
@@ -130,11 +130,6 @@ function sameIdentity(a: PublishedScope, b: PublishedScope): boolean {
     scopeRoleRank(a.role) === scopeRoleRank(b.role);
 }
 
-function ownedByBody(state: State, scope: ScopeOccurrenceId): boolean {
-  const owner = scopeOf(state, scope)?.occurrence ?? null;
-  return owner !== null && activationRoleIsBody(occurrenceOf(state, owner)?.role ?? ActivationRole.Element);
-}
-
 /** A scope's published name, or the invariant code that says it is not there (Lean's `Except String`). */
 type Named = Readonly<{ ok: true; value: PublishedScope | null }> | Readonly<{ ok: false; code: string }>;
 
@@ -162,52 +157,37 @@ function standingIn(scopes: readonly ScopeOccurrence[], occurrences: readonly Oc
 
 /**
  * `scope` as published, `null` for the instance root, which `variables` publishes, or the invariant code that says its
- * name is not there; `here` are the occurrences standing in it (`standingIn`). A scope occurrence with an element and no
- * occurrence of its own is a restored compensation context while a run holds it (`compensationsRestoredIn`), and
- * otherwise a Multi-Instance instance's, whose parent belongs to the body occurrence and which hosts its instance
- * occurrence once begun. A name that is not there is never published as an activation 0, which names no occurrence, nor
- * as another role.
+ * name is not there; `here` are the occurrences standing in it (`standingIn`). Its name is the one the journal's writes
+ * carry (`scopeNamed`), a Multi-Instance instance's alone told by the occurrence it hosts once begun, or, once it
+ * completed, by its `asyncAfter` job's anchor, which is not the instance. A name that is not there is never published as
+ * an activation 0, which names no occurrence, nor as another role.
  */
 function publishedScope(state: State, scope: ScopeOccurrence, here: readonly Occurrence[], entries: readonly Binding[]): Named {
-  const processInstanceId = instanceText(instanceOf(state, scope.id));
-  if (scope.calledInstance !== null) {
-    return named({ processInstanceId, element: null, activation: 0, role: ScopeRole.ProcessInstance, variables: entries });
+  const of = (key: OccurrenceKey, activation: Issue, role: ScopeRole): Named =>
+    named({ processInstanceId: instanceText(key.processInstanceId), element: key.element, activation: issueNumber(activation), role, variables: entries });
+  const name = scopeNamed(state, scope);
+  if (name === null) return unnamed(scope.occurrence === null ? "published-scope-unnamed" : "published-scope-owner-gone");
+  switch (name.tag) {
+    case ScopeNameTag.Instance:
+      return named(scope.calledInstance === null ? null
+        : { processInstanceId: instanceText(name.name), element: null, activation: 0, role: ScopeRole.ProcessInstance, variables: entries });
+    case ScopeNameTag.Occurrence:
+      return of(name.key, name.key.activation, activationRoleIsBody(name.key.role) ? ScopeRole.MultiInstanceBody : ScopeRole.Element);
+    case ScopeNameTag.Context:
+      return of(name.subject, name.subject.activation, contextRole(name.subject.role));
+    case ScopeNameTag.Item: {
+      const hosts = here.filter((occurrence) => occurrence.scope === scope.id && occurrence.element === name.body.element);
+      const hosted = hosts.find((occurrence) => !activationRoleIsJob(occurrence.role));
+      if (hosted !== undefined) return of(name.body, hosted.activation, ScopeRole.MultiInstanceInstance);
+      // Once the instance completed, its `asyncAfter` job's anchor stands there (R-04): the scope is published by the
+      // anchor, as CIB keeps the instance's execution as a transition instance under its job. Only an anchor continuing
+      // into the body names it (H19), so no other job of the element is read as the instance.
+      const anchor = hosts.find((occurrence) => continuationBody(occurrence.continuation) !== null);
+      return anchor === undefined ? unnamed("published-instance-not-begun")
+        : of(name.body, anchor.activation, ScopeRole.MultiInstanceInstanceJob);
+    }
   }
-  const element = scope.element;
-  if (element === null) return named(null);
-  if (scope.occurrence !== null) {
-    const owner = occurrenceOf(state, scope.occurrence);
-    if (owner === null) return unnamed("published-scope-owner-gone");
-    return named({
-      processInstanceId,
-      element: owner.element,
-      activation: issueNumber(owner.activation),
-      role: activationRoleIsBody(owner.role) ? ScopeRole.MultiInstanceBody : ScopeRole.Element,
-      variables: entries,
-    });
-  }
-  const record = compensationsRestoredIn(state.slots.compensation, scope.id);
-  if (record !== null) {
-    const subject = record.occurrence;
-    return named({
-      processInstanceId: instanceText(subject.processInstanceId), element: subject.element, activation: issueNumber(subject.activation),
-      role: contextRole(subject.role), variables: entries,
-    });
-  }
-  const parent = scopeOccurrenceParent(scope);
-  if (parent === null || !ownedByBody(state, parent)) return unnamed("published-scope-unnamed");
-  const hosted = here.find((occurrence) => occurrence.scope === scope.id && occurrence.element === element &&
-    !activationRoleIsJob(occurrence.role));
-  if (hosted !== undefined) {
-    return named({ processInstanceId, element, activation: issueNumber(hosted.activation), role: ScopeRole.MultiInstanceInstance, variables: entries });
-  }
-  // Once the instance completed, its `asyncAfter` job's anchor stands there (R-04): the scope is published by the anchor,
-  // as CIB keeps the instance's execution as a transition instance under its job. Only an anchor continuing into the
-  // body names it (H19), so no other job of the element is read as the instance.
-  const anchor = here.find((occurrence) => occurrence.scope === scope.id && occurrence.element === element &&
-    activationRoleIsJob(occurrence.role) && continuationBody(occurrence.continuation) !== null);
-  if (anchor === undefined) return unnamed("published-instance-not-begun");
-  return named({ processInstanceId, element, activation: issueNumber(anchor.activation), role: ScopeRole.MultiInstanceInstanceJob, variables: entries });
+  return assertNever(name);
 }
 
 /**

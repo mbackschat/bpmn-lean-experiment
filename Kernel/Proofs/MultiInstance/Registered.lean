@@ -139,19 +139,19 @@ theorem behaveBody_framed {ctx : Ctx} {header : Header} {envelope : Envelope} {l
   rcases Laws.MultiInstance.behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
   · have same := Laws.State.signal_eq state (.complete occurrence.id .outgoing writes .outward)
     exact framed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]))
-  obtain ⟨count, items, _, rfl⟩ := rest
+  obtain ⟨count, items, _, ⟨facts, rfl⟩⟩ := rest
   have entered := behaveBody_entering ops entry formed present begun frame.scopes
-    (congrArg (·.multiInstances) frame.slots) locals strings count items
+    (congrArg (·.multiInstances) frame.slots) locals strings count items facts
   have same := Laws.State.bindLocals_same state scope locals
-  have bound : RunsFramed ctx.program (state.bindLocals scope locals) := by
-    rw [Laws.State.bindLocals_eq]; exact (runsFramed_frameAlongside ctx.program).frame _ _ .same framed
+  have bound : RunsFramed ctx.program ((state.bindLocals scope locals).recordWrites facts) := by
+    rw [Laws.State.recordWrites_eq, Laws.State.bindLocals_eq]; exact (runsFramed_frameAlongside ctx.program).frame _ _ .same framed
   have placed := (enterBody_placed begunFormed begunFramed member body header.id named.symm items strings count).2
   rcases Laws.MultiInstance.enterBody_spec entry with ⟨_, none_⟩ | ⟨rfl, some_⟩
   · cases none_
   cases some_
   exact generate_framed entered.coherent entered.entering bound
-    ((placed.grow frame.scopes frame.occurrences).grow same.scopes
-      fun _ inside => same.occurrences ▸ inside)
+    ((placed.grow frame.scopes frame.occurrences).grow (by rw [Laws.State.recordWrites_eq]; exact same.scopes)
+      fun _ inside => by rw [Laws.State.recordWrites_eq]; exact same.occurrences ▸ inside)
     (fun _ => ⟨[], [], List.replicate count .waiting, by simp, by simp, by simp, by simp, entered.waiting⟩)
     (fun _ inside => by simp only [Laws.State.instances_mk_slotsOf] at inside; cases entered.waiting _ inside) looped
 
@@ -195,7 +195,9 @@ theorem instanceLeft_framed {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccu
   have countedFramed : RunsFramed ctx.program counted := by
     have leftFramed := leftWith_framed (le := ctx.positionLe) (results := results) formed framed member
       (done.slot coherent) done.fits
-    rcases left with rfl | ⟨target, counts, rule, rfl⟩
+    obtain ⟨facts, left⟩ := left
+    rcases left with rfl | ⟨target, counts, rule, rfl⟩ <;>
+      refine (runsFramed_frameAlongside ctx.program).recordWrites facts ?_
     · exact leftFramed
     · have same := Laws.State.signal_eq (Laws.MultiInstance.leftWith ctx.positionLe state scope
         (Laws.MultiInstance.recorded run index how results)) (.write target counts rule)

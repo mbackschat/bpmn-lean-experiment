@@ -1199,6 +1199,8 @@ structure StateFacts : Prop where
   removeVariable : ∀ (state : State) target name, (state.removeVariable target name).scopes = state.scopes ∧
     (state.removeVariable target name).occurrences = state.occurrences ∧
     (state.removeVariable target name).openItems = state.openItems
+  recordWrites : ∀ (state : State) facts, (state.recordWrites facts).scopes = state.scopes ∧
+    (state.recordWrites facts).occurrences = state.occurrences ∧ (state.recordWrites facts).openItems = state.openItems
   /-- A scope occurrence a lookup finds stands, or, for `State.owner?`, holds a variable set. -/
   declaring : ∀ (state : State) scope element found, state.declaring? scope element = some found →
     ScopeStands state found
@@ -1224,5 +1226,7 @@ structure Operations (inv : Program → State → Prop) : Prop where
   setVariable : ∀ program state target name value, inv program state → ScopeStands state target →
     inv program (state.setVariable target name value)
   removeVariable : ∀ program state target name, inv program state → inv program (state.removeVariable target name)
+  /-- The journal facts of writes. -/
+  recordWrites : ∀ program state facts, inv program state → inv program (state.recordWrites facts)
 
 end Kernel.Laws.Step

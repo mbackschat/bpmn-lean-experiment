@@ -29,6 +29,10 @@ theorem signal_keptOutside (s : State) (signal : Signal) : KeptOutside Writes.si
 theorem issuePosition_keptOutside (s : State) : KeptOutside Writes.issue s s.issuePosition.1 := by
   rw [issuePosition_eq]; outside
 
+theorem recordWrites_keptOutside (s : State) (facts : List WriteFact) :
+    KeptOutside Writes.recordWrites s (s.recordWrites facts) := by
+  rw [recordWrites_eq]; outside
+
 theorem setVariable_keptOutside (s : State) (target : ScopeOccurrenceId) (name : String) (value : Value) :
     KeptOutside Writes.setVariable s (s.setVariable target name value) := by
   rw [setVariable_eq]; outside

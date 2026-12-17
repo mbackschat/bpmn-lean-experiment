@@ -77,6 +77,7 @@ import {
   bindLocals,
   closeItem,
   enterScope,
+  bindingFacts, recordOwned, recordWrites,
   failed,
   failedWith,
   IncidentSubjectTag,
@@ -484,7 +485,8 @@ function instanceFrames(payload: ActivityPayload): boolean {
  * with the occurrence.
  */
 function enterInputs(framed: boolean, header: Header, inputs: readonly Binding[], occurrence: Occurrence, state: State): State {
-  return inputs.length === 0 && !framed ? state : enterScope(state, header.id, occurrence.scope, inputs, occurrence.id, true)[0];
+  return inputs.length === 0 && !framed ? state
+    : enterScope(recordOwned(state, occurrence, inputs), header.id, occurrence.scope, inputs, occurrence.id, true)[0];
 }
 
 /**
@@ -493,7 +495,9 @@ function enterInputs(framed: boolean, header: Header, inputs: readonly Binding[]
  */
 function enterLocal(program: Program, header: Header, payload: ActivityPayload, inputs: readonly Binding[], occurrence: Occurrence,
   state: State): State {
-  return instanceFrames(payload) ? bindLocals(state, occurrence.scope, inputs)
+  return instanceFrames(payload)
+    ? bindLocals(recordWrites(state, bindingFacts(state, occurrence.scope, inputs, occurrenceSource(state, occurrence.id))),
+      occurrence.scope, inputs)
     : enterInputs(programFramesElement(program, { tag: ElementTag.Activity, header, payload }), header, inputs, occurrence, state);
 }
 

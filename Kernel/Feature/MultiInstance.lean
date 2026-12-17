@@ -105,17 +105,32 @@ def queueInstances (ctx : Ctx) (mode : MultiInstanceMode) (requests : List Begin
   | .orderInvariant => signalled
   | .declarationDepthFirst => if mode == .parallel then state.deferBegins requests else signalled
 
-/-- Enter the instances `opening` names, each in a scope occurrence holding its input data item and, under
-`cibLocals`, its `loopCounter`: the state, the run with each entered slot active, and each instance's begin request,
-newest first. -/
+/-- The locals the instance at `index` is entered with: its input data item and, under `cibLocals`, its `loopCounter`. -/
+def instanceLocals (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (index : Nat) : List (String × Value) :=
+  counterLocals ctx (instanceCounts index) ++ match itemName ctx loop, items[index]? with
+    | some name, some value => [(name, value)]
+    | _, _ => []
+
+/-- The journal facts of the locals `generate` enters the instances `opening` names with, written by their body
+(`MultiInstanceActivityBehavior.java:77-78`) and named by their index, as `State.scopeName?` names them once the run
+lists them. Each caller of `generate` records them, on the state it generates from. -/
+def openingFacts (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run : MultiInstanceRun) (state : State) :
+    List WriteFact :=
+  match state.occurrence? run.occurrence with
+  | none => []
+  | some body =>
+    let body := state.keyOf body
+    (opening loop.mode run).flatMap fun index =>
+      State.entryFacts (.item body index) (.occurrence body) ∅
+        (Variables.ofBindings (instanceLocals ctx loop items index)).toList
+
+/-- Enter the instances `opening` names, each in a scope occurrence holding its `instanceLocals`: the state, the
+run with each entered slot active, and each instance's begin request, newest first. -/
 def enterInstances (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run : MultiInstanceRun) (state : State) :
     State × MultiInstanceRun × List BeginRequest :=
   (opening loop.mode run).foldl
     (fun (state, begun, requests) index =>
-      let locals := counterLocals ctx (instanceCounts index) ++ match itemName ctx loop, items[index]? with
-        | some name, some value => [(name, value)]
-        | _, _ => []
-      let (state, scope) := state.enterScope run.element run.scope locals none
+      let (state, scope) := state.enterScope run.element run.scope (instanceLocals ctx loop items index) none
       let request : BeginRequest := { element := run.element, scope, continuation := .multiInstance run.occurrence }
       (state, begun.beginAt index scope, request :: requests))
     (state, run, [])
@@ -271,7 +286,9 @@ def behaveBody (ctx : Ctx) (header : Header) (_ : Envelope) (loop : MultiInstanc
     let run : MultiInstanceRun :=
       { scope, element := header.id, occurrence := occurrence.id, members := items, strings,
         iterations := Iteration.waitingFor count }
-    .ok (generate ctx loop items run (state.bindLocals scope (counterLocals ctx (bodyCounts loop count 0))))
+    let counters := counterLocals ctx (bodyCounts loop count 0)
+    let facts := state.bindingFacts scope counters (state.occurrenceSource occurrence.id) ++ openingFacts ctx loop items run state
+    .ok (generate ctx loop items run ((state.bindLocals scope counters).recordWrites facts))
 
 /-- An instance's output, kept as a String when the input collection is a String List, whose output collection holds
 Strings only. A loop without an output data item takes the empty OutputSet; what its completion writes are the
@@ -432,7 +449,7 @@ def countInstance (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (i
   if stop || exhausted then .ok (finish ctx loop run counted)
   else
     let items ← nextItems ctx loop run (index + 1) scope results state
-    .ok (generate ctx loop items run counted)
+    .ok (generate ctx loop items run (counted.recordWrites (openingFacts ctx loop items run counted)))
 
 /-- Stand the `asyncAfter` job of the instance at `index` (R-04), which completed as `activation` in the scope
 occurrence `scope` with `writes`: its slot keeps both (`MultiInstanceRun.awaiting`) and the job's anchor opens in
@@ -472,6 +489,6 @@ def instanceEnded (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence) (s
   if run.allEnded then .ok (finish ctx loop run left)
   else
     let items ← nextItems ctx loop run (index + 1) occurrence.scope [] state
-    .ok (generate ctx loop items run left)
+    .ok (generate ctx loop items run (left.recordWrites (openingFacts ctx loop items run left)))
 
 end Kernel.Feature.MultiInstance

@@ -6,8 +6,8 @@
 import { type DefinitionRef, type Program, programPublicId } from "../il/types.js";
 import {
   type Binding, calledBy, compareInstanceName, compareScopeOccurrenceId, enterScope, instanceFacts, instanceOf, keyOf, type Occurrence, orderedInsert, orderedModify,
-  type ScopeOccurrenceId,
-  type State,
+  entryFacts, recordWrites, ScopeNameTag, type ScopeOccurrenceId, variableList, variablesOfBindings,
+  type State, WriteSourceTag,
 } from "../state.js";
 import { countMark } from "./busy.js";
 
@@ -29,8 +29,8 @@ export function enterCalled(
   const caller = instanceOf(state, call.scope);
   const [entered, id] = enterScope(state, call.element, call.scope, variables, call.id);
   const calledInstance = calledBy(caller, programPublicId(program, call.element), call.activation);
-  return [
-    {
+  const source = { tag: WriteSourceTag.Instance, name: calledInstance } as const;
+  const called: State = {
       ...entered,
       scopes: orderedModify(entered.scopes, id, compareScopeOccurrenceId, (occurrence) => ({ ...occurrence, calledInstance })),
       calledIn: countMark(entered.calledIn, [calledInstance], compareInstanceName),
@@ -39,7 +39,7 @@ export function enterCalled(
         ...entered.draft,
         instances: [...instanceFacts(entered.draft), { processInstanceId: calledInstance, definition, businessKey, caller: keyOf(state, call) }],
       },
-    },
-    id,
-  ];
+    };
+  return [recordWrites(called, entryFacts({ tag: ScopeNameTag.Instance, name: calledInstance }, source, null,
+    variableList(variablesOfBindings(variables)))), id];
 }

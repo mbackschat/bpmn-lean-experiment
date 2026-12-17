@@ -347,7 +347,8 @@ theorem begin_formed {precedes : Compensable → Compensable → Prop} {ctx : Ct
     (free : Free s [record])
     (ran : Feature.Compensation.beginHandler ctx trigger scope s record (less + 1) = .ok (t, context)) :
     BegunFormed precedes scope [record] [context] s t := by
-  obtain ⟨less', entered, same, begun⟩ := Laws.Compensation.beginHandler_spec ran
+  obtain ⟨less', entered, began, ⟨facts, same, ⟨rfl, begun⟩⟩⟩ := Laws.Compensation.beginHandler_spec ran
+  refine BegunFormed.recorded ?_ facts
   obtain rfl : less' = less := (Nat.succ.inj same).symm
   rcases begun with ⟨_, entering, nested⟩ | ⟨handler, element, _, rest⟩
   · obtain ⟨rfl, rfl⟩ : entered = _ ∧ context = _ :=
@@ -1078,7 +1079,7 @@ theorem runs_form {precedes : Compensable → Compensable → Prop} {ctx : Ctx}
       exact absurd same (by omega)
     · obtain ⟨_, _, same, _⟩ := Laws.Compensation.release_spec ran
       exact absurd same (by omega)
-    · obtain ⟨_, _, same, _⟩ := Laws.Compensation.beginHandler_spec ran
+    · obtain ⟨_, _, _, ⟨_, same, _⟩⟩ := Laws.Compensation.beginHandler_spec ran
       exact absurd same (by omega)
   | less + 1 =>
     have ⟨advances, releases, begins⟩ := runs_form orders less

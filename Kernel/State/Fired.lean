@@ -11,7 +11,9 @@ public section
 
 namespace Kernel
 
-/-- Every write logs, same-value updates and entry writes included (PC-CONDITION-01, PC-CONDITION-04). -/
+/-- Every write logs, a same-value update included (PC-CONDITION-01, PC-CONDITION-04), but not the variables a scope
+occurrence is entered with: those reach the journal alone (`WriteFact`), so they fire no Conditional and release
+nothing. -/
 structure WriteEvent where
   scope : ScopeOccurrenceId
   name : String

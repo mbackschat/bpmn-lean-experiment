@@ -233,7 +233,8 @@ mutual
 
 /-- Begin `record`'s handler in a new context scope occurrence inside `scope`, where the records of its children become
 the ones a throw inside the handler compensates. A group (I5) runs its children instead, as a nested run of that
-context, which resumes the run in `scope` once they all completed (`RunEnd.group`). -/
+context, which resumes the run in `scope` once they all completed (`RunEnd.group`). The context's snapshot is recorded
+once it began, a fact no later step of the begin reads. -/
 def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrenceId) (state : State)
     (record : Compensable) : Nat → Except Failure (State × ScopeOccurrenceId)
   | 0 => .error (.semanticFailure .invariant "compensation-run-depth")
@@ -246,7 +247,7 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
         { trigger, scope := context, pending := recordsOf pending, leave := none, onEnd := .group
           joins := joinsOf ctx pending }
       let state ← advance ctx context trigger (state.storeRun nested) fuel
-      .ok (state, context)
+      .ok (state.recordSnapshot record.occurrence record.snapshot, context)
     | some handler =>
       match ctx.program.element? handler with
       | none => .error (.semanticFailure .invariant "compensation-handler-missing")
@@ -260,8 +261,10 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
           -- R-07: a Compensation Event Sub-Process marked `asyncBefore` stands its job in the context, where CIB's
           -- compensating execution holds it before the Event Sub-Process's scope exists; the job's run begins the
           -- handler there (`Feature.Subscriptions.fireJob`).
-          .ok (if ctx.program.standsHandler handler then (state.openHandlerJob state.logicalTimeMs handler context).1
-            else state.signal (.begin { element := handler, scope := context, continuation := .compensation (state.publishedIn ctx.program scope) }), context)
+          let state := if ctx.program.standsHandler handler then (state.openHandlerJob state.logicalTimeMs handler context).1
+            else state.signal (.begin
+              { element := handler, scope := context, continuation := .compensation (state.publishedIn ctx.program scope) })
+          .ok (state.recordSnapshot record.occurrence record.snapshot, context)
 
 /-- Start every pending handler of the run `trigger` started in `scope` that no pending or running handler of that run
 succeeds, but a join whose readiness is queued, and queue the readiness of every join that may now start

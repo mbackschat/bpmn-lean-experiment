@@ -23,7 +23,8 @@ A state observation's open waits are `Kernel.Host.hostView`'s, in the schema's c
 element, activation, then detail kind, so the order an implementation opens them in is never published.
 
 `kernelRun --host-view <program.json> <scenario.json>` prints `{result, hostRequirements, definitionCapabilities,
-hostViews}`, one host view per committed input.
+hostViews}`, one host view per committed input, with the input's variable writes beside it (`runViewJson`), which the host
+does not read.
 
 `kernelRun --population <digests.json> <program.json>... <population-scenario.json>` prints the
 [engine-population result](../contracts/schemas/engine-population-result.schema.json) for a
@@ -241,20 +242,26 @@ def runConditionalStartVerdict (program : Program) (input : StartInput) : Except
 /-- A scenario stimulus: its command identifier, its input and the Timer firing it states. -/
 abbrev RunStimulus := String × Input × Option Codec.TimerFiring
 
+/-- A committed input as a run shows it: what a host reads (`Host.View`) and the input's variable writes, which the host
+does not (`Host.publishedWrites`). -/
+structure RunView where
+  view : Host.View
+  writes : List WriteFact
+
 /-- `runStep`, then the committed state's observation and host view, whose failure (`observationOf`) fails the input as
 the step's would. -/
 def observedStep (program : Program) (state : Option State) (input : Input) (firing : Option Codec.TimerFiring) :
-    Except Failure (State × Json × Host.View) := do
+    Except Failure (State × Json × RunView) := do
   let next ← runStep program state input firing
   let view := Host.hostView program next
-  .ok (next, ← observationOf program next view, view)
+  .ok (next, ← observationOf program next view, { view, writes := Host.publishedWrites program next })
 
 /-- The trace after deployment, the scenario outcome and every committed input's host view; `shown` is the observation
 of the state reached so far, which a rejected input repeats. One pass yields the trace and the views, so a host-view
 run steps each input once (2026-12-07: stepping twice took `automatic-loop-tail-at-closure-bound` from 2.3 s to 4.4 s
 user). A request no host answered is a harness failure, never a recorded outcome (`Failure.recorded`). -/
 def execute (program : Program) :
-    Option State → List Json → List RunStimulus → Except String (List Json × String × List Host.View)
+    Option State → List Json → List RunStimulus → Except String (List Json × String × List RunView)
   | _, _, [] => pure ([], "committed", [])
   | state, shown, (commandId, input, firing) :: rest =>
     match observedStep program state input firing with
@@ -277,7 +284,7 @@ def deploymentJson (outcome : String) (code : Option String) : Json :=
   Json.mkObj (fields ++ code.toList.map fun code => ("code", Json.str code))
 
 /-- The result and every committed input's host view, none when admission refuses the program. -/
-def resultAndViews (program : Program) (stimuli : List RunStimulus) : Except String (Json × List Host.View) :=
+def resultAndViews (program : Program) (stimuli : List RunStimulus) : Except String (Json × List RunView) :=
   let semantic (outcome : String) := Json.mkObj [("kind", "semantic"), ("outcome", Json.str outcome)]
   match AdmissionRegistry.admit program with
   | some code =>
@@ -321,6 +328,25 @@ def causeJson : Cause → Json
   | .signal name => Json.mkObj [("kind", "signal"), ("signal", Json.str name)]
   | .arrive flow => Json.mkObj [("kind", "arrive"), ("flow", Json.str flow.value)]
   | .idle _ => Json.mkObj [("kind", "idle")]
+
+/-- A variable scope by its published identities. -/
+def scopeNameJson : ScopeName → Json
+  | .instance name => Json.mkObj [("kind", "instance"), ("processInstanceId", Json.str name.text)]
+  | .occurrence owner => Json.mkObj [("kind", "occurrence"), ("occurrence", keyJson owner)]
+  | .item body index => Json.mkObj [("kind", "item"), ("body", keyJson body), ("index", toJson index)]
+  | .context subject => Json.mkObj [("kind", "context"), ("subject", keyJson subject)]
+
+/-- A write's writer; a take names its flow alone, since the scope occurrence it carries is no published identity. -/
+def writeSourceJson : WriteSource → Json
+  | .occurrence writer => Json.mkObj [("kind", "occurrence"), ("occurrence", keyJson writer)]
+  | .take flow _ => Json.mkObj [("kind", "take"), ("flow", Json.str flow.value)]
+  | .instance name => Json.mkObj [("kind", "instance"), ("processInstanceId", Json.str name.text)]
+  | .command => Json.mkObj [("kind", "command")]
+
+/-- `value` is absent for a removal. -/
+def writeJson (fact : WriteFact) : Json :=
+  Json.mkObj ([("scope", scopeNameJson fact.scope), ("name", Json.str fact.name), ("kind", Json.str fact.kind.name)] ++
+    (fact.value.map fun value => ("value", toJson value)).toList ++ [("source", writeSourceJson fact.source)])
 
 /-- `ready` is absent when empty, so a run that holds nothing publishes what it published before PD2. -/
 def transitionJson (transition : Transition) : Json :=
@@ -380,6 +406,11 @@ def hostViewJson (view : Host.View) : Json :=
     (view.failure.map fun failure => ("failure", failureViewJson failure)).toList ++ broadcastsJson view.broadcasts ++
     (if view.addresses.isEmpty then [] else [("addresses", Json.arr (view.addresses.map addressJson).toArray)]))
 
+/-- `hostViewJson` with the input's `writes` beside it, absent when it made none. -/
+def runViewJson (shown : RunView) : Json :=
+  let view := hostViewJson shown.view
+  if shown.writes.isEmpty then view else view.setObjVal! "writes" (Json.arr (shown.writes.map writeJson).toArray)
+
 def requirementsJson (requirements : Host.Requirements) : Json :=
   Json.mkObj [("timers", toJson requirements.timers), ("messages", toJson requirements.messages),
     ("effects", toJson requirements.effects), ("userTasks", toJson requirements.userTasks),
@@ -435,7 +466,7 @@ def hostViewRun (program : Program) (stimuli : List RunStimulus) : Except String
   pure <| Json.mkObj [("result", outcome),
     ("hostRequirements", requirementsJson (Host.hostRequirements program)),
     ("definitionCapabilities", capabilitiesJson (Host.definitionCapabilities program)),
-    ("hostViews", Json.arr (views.map hostViewJson).toArray)]
+    ("hostViews", Json.arr (views.map runViewJson).toArray)]
 
 def runHostView (programPath scenarioPath : String) : IO Json := do
   let program ← orFail programPath (Codec.programFromJson (← readJson programPath))
@@ -626,7 +657,7 @@ def ungatedRun (program : Program) (stimuli : List RunStimulus) : Except String 
   let (trace, outcome, views) ← execute program none [] stimuli
   pure <| Json.mkObj [("admission", nullable (AdmissionRegistry.admit program) Json.str), ("outcome", Json.str outcome),
     ("trace", Json.arr trace.toArray),
-    ("hostViews", Json.arr (views.map hostViewJson).toArray)]
+    ("hostViews", Json.arr (views.map runViewJson).toArray)]
 
 /-- The registry's evaluator, the one `Step` uses, applied to an IL expression over wire bindings and the optional
 script `answers` a stimulus carries. -/
