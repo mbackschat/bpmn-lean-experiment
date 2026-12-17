@@ -1,0 +1,58 @@
+{
+  "kind": "scenario",
+  "id": "signal-throw-expression-throw-own-input-name",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "signal-throw-expression-restock-alerts-input",
+    "relativePath": "scenarios/open-rows/signal-throw-expression/restock-alerts-input.bpmn",
+    "sha256": "d481ca14ab8a476a269f821e137451f6f4b5b29acadab6bcffa9e52923118588",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Count",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Count",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Reorder",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Reorder",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.5",
+      "BPMN 2.0.2 §10.5.3",
+      "BPMN 2.0.2 §10.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ThrowSignalEventActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java"
+    ]
+  }
+}
