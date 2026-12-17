@@ -640,11 +640,36 @@ theorem siblings_child {program : Program} {parent : ElementId} {element : Eleme
     cases none
   · rw [named]
 
+/-- An element its identifier finds is on its own level. -/
+theorem siblings_self {program : Program} {element : Element} (found : program.element? element.header.id = some element) :
+    element ∈ program.siblings element.header := by
+  unfold Program.siblings
+  split
+  · rename_i process _ listing
+    refine List.mem_filterMap.mpr ⟨element.header.id, ?_, found⟩
+    simpa only [List.contains_iff_mem] using List.find?_some listing
+  · rename_i parentless
+    unfold Program.children
+    refine List.mem_filter.mpr ⟨element?_mem found, ?_⟩
+    simp only [BEq.rfl, Bool.true_and, Bool.not_eq_true', Bool.and_eq_false_imp, Option.isNone_iff_eq_none]
+    intro named
+    refine Bool.eq_false_iff.mpr fun called => ?_
+    obtain ⟨process, listed, holds⟩ := List.any_eq_true.mp called
+    cases listing : program.processes.find? (·.children.contains element.header.id) with
+    | none => exact List.find?_eq_none.mp listing process listed holds
+    | some other => exact parentless other named listing
+
 /-- `Program.source?` is the source of the flow `Program.flow?` finds. -/
 theorem source?_flow? (program : Program) (flow : FlowId) :
     program.source? flow = (program.flow? flow).map (·.source) := by
   unfold Program.source? Program.flow?
   rfl
+
+/-- The flow `Program.flow?` finds is one the program declares. -/
+theorem flow?_mem {program : Program} {id : FlowId} {flow : Flow} (found : program.flow? id = some flow) :
+    flow ∈ program.flows := by
+  unfold Program.flow? at found
+  exact List.mem_of_find?_eq_some found
 
 /-- A flow's target is its declaration's. -/
 theorem target?_flow? (program : Program) (flow : FlowId) :

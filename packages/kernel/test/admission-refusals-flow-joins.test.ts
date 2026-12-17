@@ -163,6 +163,20 @@ const signalWakesJoin = shape([start("S"), parallel("F0"), parallel("F"), catchE
   ["TU", "X"], ["X", "XE"]]);
 
 /**
+ * A fork `P` whose branches `X`, an exclusive choice, and the Signal catch `K2` meet at `J` before a writer, and on `X`'s
+ * other branch the merge `J1` before the fork `P1` into the catch `K1`, whose writer leads back to `J1`, and an end. `J`
+ * closes `P`'s block with `K1` and `K2` in its two regions; `P1` begins none, since the end leads to no join, though `J1`
+ * would close one over every element no flow from the start reaches (#163: a region holds what a token of its branch
+ * reaches). `flows` join the throw `T0` to the start, and `P` with it where they say so.
+ */
+const behindThrow = (elements: Json[], flows: Array<[string, string]>) =>
+  shape([start("S"), throwing("T0", signalThrow), end("E0"), parallel("P"), exclusive("X", ["X_J"], "X_J1"), catchEvent("K2", signal()),
+    parallel("J"), end("E2"), parallel("J1"), parallel("P1"), catchEvent("K1", signal()), end("E1"), ...elements],
+  [writer("W2", "outcome", "joined"), writer("W1", "outcome", "beside")],
+  [...flows, ["T0", "E0"], ["P", "X"], ["P", "K2"], ["X", "J", simpleBoolean()], ["X", "J1"], ["K2", "J"], ["J", "W2"], ["W2", "E2"],
+    ["J1", "P1"], ["P1", "K1"], ["P1", "E1"], ["K1", "W1"], ["W1", "J1"]]);
+
+/**
  * Two joins ready in one closure, `J1` after `X1` and `Y1` and `J2` after `X2` and `Y2`, fed by the fork `F` or, `apart`,
  * by the forks `F1` and `F2` that `F` begins, each continued by `tails` and `parts` along `after`. Join slots are offered
  * in key order, which follows the gateways' identifiers, so these rows pin that work after two joins that the order
@@ -339,6 +353,12 @@ const rows: Row[] = [
   },
   { code: "multiInstance.concurrentInstances", description: "CE6: a block in a parallel Multi-Instance body", mutate: instanceBlock },
   { code: "flow.concurrentWrite", description: "CE7: a region returning to its origin before the join", mutate: returning },
+  {
+    code: "flow.concurrentWrite",
+    description: "writers behind two Signal catches in two regions of a block that a fork of one region loops beside",
+    mutate: behindThrow([parallel("F")], [["S", "F"], ["F", "T0"], ["F", "P"]]),
+    control: behindThrow([], [["S", "T0"]]),
+  },
 ];
 
 refusalTests("flow joins", rows);

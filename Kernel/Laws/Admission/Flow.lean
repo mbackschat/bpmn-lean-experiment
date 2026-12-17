@@ -1020,6 +1020,21 @@ theorem processAt_of_place {program : Program} (canonical : Canonical program) {
     exact Laws.IL.processOf_sibling (List.length_pos_of_mem member) ((up member).trans named)
       ((up member').trans (parents.symm.trans named))
 
+/-- A flow joins two endpoints of one level: its target's parent is its source's, or that of the boundary's host it
+leaves. -/
+theorem flowParents_of_references {program : Program} (admitted : Kernel.Admission.Flow.references program = [])
+    {flow : Flow} (member : flow ∈ program.flows) {source target : Element}
+    (leaves : program.element? flow.source = some source ∨
+      (program.element? flow.source = none ∧ ∃ boundary, program.boundary? flow.source = some (source, boundary)))
+    (enters : program.element? flow.target = some target) : target.header.parent = source.header.parent := by
+  have joined := (references_checks admitted).1 flow member
+  unfold Kernel.Admission.Flow.flowReference Kernel.Admission.Flow.place at joined
+  rcases leaves with located | ⟨absent, boundary, found⟩
+  · simp only [located, enters, Bool.and_eq_true, beq_iff_eq, Option.some.injEq, Prod.mk.injEq] at joined
+    exact joined.1.1.1.1.symm
+  · simp only [absent, found, enters, Option.map_some, Bool.and_eq_true, beq_iff_eq, Option.some.injEq, Prod.mk.injEq] at joined
+    exact joined.1.1.1.1.symm
+
 /-- A flow joins two endpoints of one process. -/
 theorem flows_of_references {program : Program} (admitted : Kernel.Admission.Flow.references program = [])
     {flow : Flow} (member : flow ∈ program.flows) :

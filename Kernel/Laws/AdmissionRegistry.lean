@@ -2,6 +2,7 @@ module
 
 public import Kernel.AdmissionRegistry
 public import Kernel.Laws.Admission.Flow
+public import Kernel.Laws.Admission.Flow.Crossing
 public import Kernel.Laws.Admission.Flow.Mechanisms
 public import Kernel.Laws.Admission.Profile
 public import Kernel.Laws.IL.Entered
@@ -239,6 +240,16 @@ theorem siblings_of_admit {program : Program} (admitted : AdmissionRegistry.admi
       rw [named] at child
       rw [children_of_admit admitted child, ← Laws.IL.processAt_element (canonical.element element member),
         Laws.Admission.Flow.processAt_child canonical (chainEnds_of_admit admitted) member named]
+
+/-- An admitted program's siblings name one parent: a called process's children name none. -/
+theorem levelled_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Laws.Admission.Flow.Levelled program := by
+  intro element _ sibling inside
+  rcases Laws.IL.mem_siblings_cases inside with ⟨parentless, process, found, child⟩ | ⟨_, child⟩
+  · obtain ⟨_, listed, located⟩ := Laws.IL.mem_processChildren_found child
+    exact (Laws.Admission.Scopes.membership_called (membership_of_admit admitted) (List.mem_of_find?_eq_some found) listed
+      located).trans parentless.symm
+  · exact Laws.IL.children_parent child
 
 /-- **The reference premise on admitted programs.** Every program admission admits keeps its references in one
 process and its identifiers unique (`Laws.IL.ReferencesPlaced`), the placement lane's model premise
