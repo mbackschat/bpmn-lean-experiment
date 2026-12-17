@@ -486,16 +486,14 @@ theorem declaredIn_admitted {program : Program} (admitted : AdmissionRegistry.ad
 
 /-! ## `Laws.Admission.Flow.Grounded`, from `Laws.AdmissionRegistry.grounded_of_admit`
 
-What the closure walk's coverage reads of a program, its three shape facts from `Laws.Step.scope?_header`,
-`Laws.Step.activity?_some` and `Laws.Work.work_call`. -/
+What the closure walk's coverage reads of a program, its shape fact from `Laws.Step.scope?_header`. -/
 
 /-- `Laws.AdmissionRegistry.apart_of_admit` on an admitted program: the order-invariance premise of
 `Proofs.Concurrency.SchedulesAgree` (`Laws.Flow.Apart`) asks nothing admission has not settled. -/
 theorem apart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
     (scheduled : program.options.branchSchedule = .orderInvariant) : Laws.Flow.Apart program :=
   Laws.AdmissionRegistry.apart_of_admit admitted
-    (Laws.AdmissionRegistry.grounded_of_admit admitted (fun _ _ _ _ typed => Laws.Step.scope?_header typed)
-      Laws.Step.activity?_some Laws.Work.work_call) scheduled
+    (Laws.AdmissionRegistry.grounded_of_admit admitted fun _ _ _ _ typed => Laws.Step.scope?_header typed) scheduled
 
 /-! ## `Laws.Hooks.PublicNaming`, from `Laws.IL.mem_publicNamed_publicId` and `Laws.IL.publicNamed_nodup`
 
