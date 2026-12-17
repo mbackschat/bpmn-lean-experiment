@@ -5,10 +5,11 @@
  * pair, two races only the adaptive Signal broadcast and removal reach, the B1 loop-item twin, the two over-refusal
  * classes R1 and R2 the spike found after the A5 correction, the documented Signal-resumption bound the first hosted
  * hunt drew (seed 1008), the documented bounds the widened generator's hunts drew (a Call's output while its called
- * instance waits, the work after an Inclusive join, a value-blind equality), and two refusals the narrowed entries "work
+ * instance waits, the work after an Inclusive join, a value-blind equality or opening), and two refusals the narrowed entries "work
  * after a join" and "held body release" must not explain; one row pins the failures the order still chooses between; a seeded row shows
  * the gate fails F7, the loop-item under-refusal of the uncorrected A5 design; and a fixed seed's generated shapes must
- * hold no admitted race, those that end a compensating Event Sub-Process beside its handlers included, nor must the joins
+ * hold no admitted race, those that end a compensating Event Sub-Process beside its handlers and those that open a
+ * Conditional subscription beside a write of the name it reads included, nor must the joins
  * of one round commit two results when the order they fire in is drawn (DC16).
  * The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
@@ -21,14 +22,14 @@ import {
   text as literalText, throwing, userWork, variable, wired, withOptions, writer,
 } from "../../kernel/test/admission-refusal-support.ts";
 import {
-  bodyBesideWriters, boundariesInLine, boundaryOfHeld, conditionalsInLine, disjointConditions, heldBeforeConditional, loopItemRedeclared,
+  bodyBesideWriters, boundariesInLine, boundaryOfHeld, conditionalsInLine, disjointConditions, heldBeforeConditional, hostsBesideWriter, loopItemRedeclared, openedBesideWriter,
   whenPresent,
 } from "../../kernel/test/a5-pairing-witnesses.ts";
 import { arrivalBesideRound, jobReachesJoin, writeBesideCondition } from "../../kernel/test/join-round-witnesses.ts";
 import { FailureTag, type Program } from "@bpmn-lean/kernel";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
 import { checkModel, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus } from "./schedule-oracle.ts";
-import { roundShapes, shapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
+import { openedBounds, openedShapes, roundShapes, shapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
 
 type Json = Record<string, unknown>;
 type Model = (program: Json) => Json;
@@ -68,6 +69,22 @@ for (const [name, control, twin, twinAction] of pairs) {
     assert.equal(refused.code, "flow.concurrentWrite");
   });
 }
+
+/**
+ * A write that can only make a condition true fires it whether the boundary opens before the write or after, but under
+ * another unit (`hostsBesideWriter`): the order two such firings' work is numbered in then depends on the schedule.
+ */
+test("schedule oracle: two Conditional boundaries opened beside a write that can only make them true number their work by the schedule", () => {
+  const bounds: Bounds = { depth: 1, cap: 5040, total: 50_000 };
+  const admitted = judged(declared(hostsBesideWriter("other")), bounds);
+  assert.equal(admitted.code, null);
+  assert.equal(admitted.verdict.tier, RaceTier.None, admitted.verdict.racing ?? "");
+  assert.equal(admitted.verdict.truncated, false);
+  for (const refused of [judged(declared(hostsBesideWriter("go")), bounds), judged(declared(openedBesideWriter(2, "go")), { depth: 0, cap: 400, total: 400 })]) {
+    assert.equal(refused.code, "flow.concurrentWrite");
+    assert.equal(refused.verdict.tier, RaceTier.Journal);
+  }
+});
 
 test("schedule oracle: F1's twin races in no order while A5b holds the body for good", () => {
   // A5 defers a held Multi-Instance body's release to stage A5b, so no write releases the twin's body and the refusal
@@ -291,6 +308,8 @@ for (const [name, shape, entry, owner] of [
   ["a Call writing the name a held task beside it reads while its called process waits", callOutputBesideHeld([], [], true),
     "Call output while the called instance waits", "FLOW-SEMANTICS-SPEC"],
   ["a writer after the Inclusive join of a conditioned writer and a User Task", workAfterInclusiveJoin, "work after a join", "#162"],
+  ["a Conditional boundary opened once beside a write that can only make it true", openedBesideWriter(1, "go"), "value-blind Conditional",
+    "FLOW-SEMANTICS-SPEC"],
   ["a non-interrupting Event Sub-Process on an equality its own body's literal never meets", equalityHandlerWrites, "value-blind Conditional",
     "FLOW-SEMANTICS-SPEC"],
 ] as const) {
@@ -383,7 +402,7 @@ test("schedule oracle: which of two failing branches runs first decides an admit
 });
 
 /** Holds `drawn` to the gate policy: no admitted race, and at least `least` of them checked, some racing, each of `codes` met. */
-function holdNoAdmittedRace(t: TestContext, drawn: readonly Shape[], least: number, expected: readonly string[]): void {
+function holdNoAdmittedRace(t: TestContext, drawn: readonly Shape[], least: number, expected: readonly string[], bounds: Bounds = generatedBounds): void {
   const tally = new Map<string, number>();
   const failures: string[] = [];
   const codes = new Map<string | null, number>();
@@ -393,7 +412,7 @@ function holdNoAdmittedRace(t: TestContext, drawn: readonly Shape[], least: numb
     const admission = admissionOf(programOf(shape.json));
     const { code } = admission;
     if (code !== null && !checkedCodes.includes(code)) continue;
-    const verdict = checkModel(shape.json, generatedBounds);
+    const verdict = checkModel(shape.json, bounds);
     const { action, allowlisted } = classify(shape.json, admission, verdict);
     checked += 1;
     codes.set(code, (codes.get(code) ?? 0) + 1);
@@ -433,6 +452,14 @@ const undoneCount = 24;
 
 test(`schedule oracle: ${String(undoneCount)} shapes of seed ${String(undoneSeed)} that end a compensating Event Sub-Process hold no admitted race`, (t) => {
   holdNoAdmittedRace(t, undoneShapes(undoneSeed, undoneCount), undoneCount / 2, ["flow.concurrentInterference"]);
+});
+
+/** The fast lane's shapes that open a Conditional subscription beside a write: a fixed seed, so a failure replays. */
+const openedSeed = 2;
+const openedCount = 16;
+
+test(`schedule oracle: ${String(openedCount)} shapes of seed ${String(openedSeed)} that open a Conditional beside a write hold no admitted race`, (t) => {
+  holdNoAdmittedRace(t, openedShapes(openedSeed, openedCount), openedCount / 2, ["flow.concurrentWrite"], openedBounds);
 });
 
 /** The joins `J…` of the longest run of firings with no other unit between them, in the order they fired. */

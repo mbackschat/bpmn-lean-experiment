@@ -3,8 +3,9 @@
  * unit makes and the opening or end of a Conditional subscription that a concurrent unit makes are ordered by nothing
  * BPMN states (Table 13.1, §13.3.1, §13.3.4, Tables 10.86, 10.89, 10.90), so a model whose result depends on that order
  * is refused with `flow.concurrentWrite`, and so are two open occurrences of one subscription whose holders' completions
- * write after one broadcast (#194); a write that can only make the condition true before an opening, a holder that
- * outlives its descendant writer, two wakes below one shared Scope or Call, a holder's own boundary, and a holder that
+ * write after one broadcast (#194), and so is a write that can only make the condition true, whose order against the
+ * opening decides the unit that fires it; a write of a name the condition does not read, a holder that outlives its
+ * descendant writer, two wakes below one shared Scope or Call, a holder's own boundary, and a holder that
  * runs once or whose twin occurrences write nothing stay admitted.
  */
 import assert from "node:assert/strict";
@@ -15,6 +16,7 @@ import {
   literalValue, mapping, model, refusalOf, scope, signal, signalThrow, start, text, throwing, userWork, variable,
   writer,
 } from "./admission-refusal-support.ts";
+import { openedBesideWriter } from "./a5-pairing-witnesses.ts";
 import { output } from "./decision-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -236,6 +238,9 @@ const oneHolderTwice = (twice = true): Json => model([
   flow("th", "TH", "E3")])(program(["k", "x"]));
 
 const refused: ReadonlyArray<readonly [string, () => Json]> = [
+  ["a write that can only make true the boundaries a Sub-Process entered twice opens", () => openedBesideWriter(2, "go")(program(["go"]))],
+  // One opener races in no order: refused since admission does not tell whether the firing's path runs twice.
+  ["a write that can only make an opening boundary's condition true", () => openingPair({ isPresent: { name: "go2" } }, "go2", true)],
   ["two completing Sub-Processes, boundary on A, write on B, A's flow first", () => closingPair("A", "B", true)],
   ["two completing Sub-Processes, boundary on A, write on B, B's flow first", () => closingPair("A", "B", false)],
   ["two completing Sub-Processes, boundary on B, write on A, B's flow first", () => closingPair("B", "A", true)],
@@ -261,7 +266,7 @@ for (const [description, build] of refused) {
 }
 
 const admitted: ReadonlyArray<readonly [string, () => Json]> = [
-  ["a write that can only make an opening boundary's condition true", () => openingPair({ isPresent: { name: "go2" } }, "go2", true)],
+  ["a write of a name the boundaries a Sub-Process entered twice opens do not read", () => openedBesideWriter(2, "other")(program(["go", "other"]))],
   ["a holder outliving the fork whose branch writes", nestedCascade],
   ["two Signal wakes inside one Sub-Process with an output mapping and its own boundary", twoWakesInOne],
   ["a holder's own boundary against its own output", ownBoundary],
