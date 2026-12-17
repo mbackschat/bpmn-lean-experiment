@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_CompensationThrowInput"
+  targetNamespace="urn:bpmn-lean:scenarios:activity-local-scope">
+  <bpmn:process id="Process_Booking" isExecutable="true">
+    <bpmn:startEvent id="Start_Booking" />
+    <bpmn:userTask id="Reserve" name="Reserve" />
+    <bpmn:boundaryEvent id="Boundary_Reserve" attachedToRef="Reserve">
+      <bpmn:compensateEventDefinition id="CompensateDefinition_Reserve" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="Release" name="Release" isForCompensation="true">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="seen">${who}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:intermediateThrowEvent id="Undo">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="who">throw</camunda:inputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:compensateEventDefinition id="CompensateDefinition_Undo" />
+    </bpmn:intermediateThrowEvent>
+    <bpmn:userTask id="Conclude" name="Conclude" />
+    <bpmn:endEvent id="End_Booking" />
+    <bpmn:sequenceFlow id="Flow_Reserve" sourceRef="Start_Booking" targetRef="Reserve" />
+    <bpmn:sequenceFlow id="Flow_Undo" sourceRef="Reserve" targetRef="Undo" />
+    <bpmn:sequenceFlow id="Flow_Conclude" sourceRef="Undo" targetRef="Conclude" />
+    <bpmn:sequenceFlow id="Flow_End" sourceRef="Conclude" targetRef="End_Booking" />
+    <bpmn:association id="Association_Release" associationDirection="One" sourceRef="Boundary_Reserve" targetRef="Release" />
+  </bpmn:process>
+</bpmn:definitions>
