@@ -1123,10 +1123,10 @@ theorem formed_of {precedes : Compensable → Compensable → Prop} {s t : State
     (retained : RetainedPresent t) (keyed : RunsKeyed t)
     (numbers : CompletionsApart t.slots.compensation)
     (runs : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs ∨ Good precedes run)
-    (triggers : TriggersApart t) (recordsKeyed : RecordsKeyed t) (children : RunningChildren t) :
+    (triggers : TriggersApart t) (recordsKeyed : RecordsKeyed t) (children : RunningChildren t) (filled : RecordsFilled t) :
     Formed precedes t := by
   refine ⟨claims_of_apart numbers, retained, fun run inside => ?_, numbers, fun run inside => ?_,
-    formed.readied.of_runs runs, keyed, triggers, recordsKeyed, children⟩
+    formed.readied.of_runs runs, keyed, triggers, recordsKeyed, children, filled⟩
   · rcases runs run inside with old | good
     · exact formed.unfinished run old
     · exact good.1

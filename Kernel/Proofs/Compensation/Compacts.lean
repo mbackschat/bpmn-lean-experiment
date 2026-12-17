@@ -21,7 +21,7 @@ run, which stands in its context, and the renaming is injective only against a s
 namespace Kernel.Proofs.Compensation
 
 open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step
-open Kernel.Laws.Compensation (ClaimsApart Ready claimed)
+open Kernel.Laws.Compensation (ClaimsApart Ready claimed Filled)
 
 /-- A list's members each with a permuted image give a permuted image of the whole list. -/
 theorem flatMap_perm_of {α β : Type} {f g : α → List β} :
@@ -82,9 +82,45 @@ theorem completionsIn_rename {records : List Compensable}
   simp only [completionsIn, List.flatMap_map, List.map_flatMap]
   exact flatMap_perm_of fun record inside => completionsOf_rename (apart record inside)
 
+/-- A record renamed by a renaming that keeps its kept records' positions apart keeps a record in every group. -/
+theorem filled_rename {record : Compensable}
+    (apart : ∀ a b, a ∈ record.children → b ∈ record.children → r a = r b → a = b) (filled : Filled record) :
+    Filled (renameCompensable r record) := by
+  have values : ∀ child, child ∈ (renameCompensable r record).children.values ↔
+      ∃ old ∈ record.children.values, renameChild r old = child := fun child => by
+    rw [renameCompensable_eq, renameRecords_eq, (values_rekey_perm (f := renameChild r) apart).mem_iff, List.mem_map]
+  refine ⟨fun group => ?_, fun child inside group => ?_⟩
+  · obtain ⟨child, inside, direct⟩ := filled.1 (by rwa [renameCompensable_eq] at group)
+    exact ⟨_, (values _).mpr ⟨child, inside, rfl⟩, by simp [renameChild_eq, direct]⟩
+  · obtain ⟨old, member, rfl⟩ := (values child).mp inside
+    obtain ⟨inner, kept, keyed⟩ := filled.2 old member (by rwa [renameChild_eq] at group)
+    exact ⟨_, (values _).mpr ⟨inner, kept, rfl⟩, by simp [renameChild_eq, keyed]⟩
+
 /-- A commit's renaming keeps whether a run ends as a group's nested run. -/
 theorem endsGroup_rename (onEnd : RunEnd) : endsGroup (renameRunEnd r onEnd) = endsGroup onEnd := by
   cases onEnd <;> simp [endsGroup]
+
+/-- A renamed run runs the contexts it ran, renamed, whichever of them the renaming would merge. -/
+theorem renamedRun_runs {run : CompensationRun} {context : ScopeOccurrenceId} (active : context ∈ run.running.keys) :
+    renameScope r context ∈ (renamedRun r run).running.keys := by
+  have step : ∀ (entries : List (ScopeOccurrenceId × Compensable)) (held : TreeMap ScopeOccurrenceId Compensable compare),
+      (renameScope r context ∈ held ∨ context ∈ entries.map (·.1)) →
+      renameScope r context ∈ entries.foldl (fun held entry =>
+        held.insert (renameScope r entry.1) (renameCompensable r entry.2)) held := by
+    intro entries
+    induction entries with
+    | nil => exact fun _ which => which.elim id fun none => by cases none
+    | cons entry rest ih =>
+      intro held which
+      refine ih _ ?_
+      rcases which with old | inside
+      · exact .inl (Std.ExtTreeMap.mem_insert.mpr (.inr old))
+      · rcases List.mem_cons.mp inside with rfl | later
+        · exact .inl Std.ExtTreeMap.mem_insert_self
+        · exact .inr later
+  rw [Std.ExtTreeMap.mem_keys]
+  simp only [Std.ExtTreeMap.foldl_eq_foldl_toList]
+  exact step _ _ (.inr (by rwa [Std.ExtTreeMap.map_fst_toList_eq_keys]))
 
 end Renamed
 
@@ -278,7 +314,20 @@ theorem orderJournal_formed {precedes precedes' : Compensable → Compensable �
   have slotsNamed : ∀ (issue : Issue) (slot : ActivationSlot), (ordered log state).issued[issue]? = some (.activation slot) →
       NameTabled (ordered log state) slot.processInstance := fun issue slot inside =>
     NameTabled.grow (s := state) (t := ordered log state) (fun _ _ found => found) (formed.issued.slots issue slot inside)
-  refine ⟨?claims, ?retained, ?unfinished, apartAfter, ?settled, ?readied, ?keyed, ?triggers, ?recordsKeyed, ?children⟩
+  refine ⟨?claims, ?retained, ?unfinished, apartAfter, ?settled, ?readied, ?keyed, ?triggers, ?recordsKeyed, ?children, ?filled⟩
+  case filled =>
+    refine ⟨fun record member => ?_, fun run' member record inside => ?_⟩
+    · obtain ⟨k, found⟩ := Keyed.mem_values_iff.mp member
+      obtain ⟨old, y, yFound, more⟩ := compact_retained_of ran moved found
+      obtain ⟨-, rfl⟩ := more
+      have yIn := Keyed.mem_values_iff.mpr ⟨old, yFound⟩
+      exact filled_rename (childrenApart y (retainedTabled y yIn)) (held.filled.1 y yIn)
+    · obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
+      obtain ⟨k, found⟩ := Keyed.mem_values_iff.mp inside
+      obtain ⟨old, y, yFound, more⟩ := renamedRun_pending found
+      obtain ⟨-, rfl⟩ := more
+      have yIn := Keyed.mem_values_iff.mpr ⟨old, yFound⟩
+      exact filled_rename (childrenApart y (pendingTabled run runIn y yIn)) (held.filled.2 run runIn y yIn)
   case children =>
     -- A renamed context is a child of its run's renamed scope occurrence: the renaming maps a key's segments one by one.
     intro run' member context running
@@ -449,6 +498,23 @@ theorem orderJournal_formed {precedes precedes' : Compensable → Compensable �
           formed.activations rfl slotsNamed
           (formed.covered.runTriggers run runIn)
           (formed.occurrencesCounted old oldIn) same)
+
+/-- A commit keeps every group's context held: it renames the runs and the contexts they hold alike. -/
+theorem orderJournal_groupsHeld (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = []) (held : GroupsHeld state)
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) : GroupsHeld after := by
+  have facts := ordered_facts log formed counted batches
+  have runsPerm := compact_runs_perm (orderJournal_spec formed counted batches made)
+    (ordered_moved (schedule := schedule) (log := log) formed counted batches)
+    (runs_renamed_apart facts.counted (ordered_activations formed.activations) facts.issued facts.rooted
+      (ordered_covered formed.issued formed.settled formed.covered formed.triggers formed.activations
+        ⟨facts.quietSignals, facts.quietTokens⟩))
+  intro next inside grouped
+  obtain ⟨run, member, rfl⟩ := List.mem_map.mp (runsPerm.mem_iff.mp inside)
+  rw [endsGroup_rename] at grouped
+  rcases held run member grouped with opened | ⟨owner, ownerIn, running⟩
+  · cases opened
+  · exact .inr ⟨_, runsPerm.mem_iff.mpr (List.mem_map_of_mem ownerIn), renamedRun_runs running⟩
 
 end Formed
 

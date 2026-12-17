@@ -30,7 +30,7 @@ open Kernel.Laws.State (WellFormed scopeIds Counted triggerKey)
 open Kernel.Step (RunLog)
 open Kernel.Laws.Step (commitRenaming ordered)
 open Kernel.Laws.Compensation (claimed)
-open Kernel.Proofs.Frame (FrameAlongside OccursAlongside StepAlongside ClosureAlongside Alongside Unmoved)
+open Kernel.Proofs.Frame (FrameAlongside OccursAlongside StepAlongside ClosureAlongside Alongside Unmoved Clause)
 
 /-! ## Carrying the relation -/
 
@@ -157,7 +157,9 @@ theorem Formed.shrink {precedes : Compensable → Compensable → Prop} {s t : S
     completed.nodup formed.completions, fun run member => formed.settled run (runs.subset member), fun run member => formed.readied run (runs.subset member),
     formed.keyed.sublist (runs.map _), ?_,
     ⟨retained.keyed formed.recordsKeyed.1, fun run member => formed.recordsKeyed.2 run (runs.subset member)⟩,
-    fun run member => formed.children run (runs.subset member)⟩
+    fun run member => formed.children run (runs.subset member),
+    ⟨fun record member => formed.filled.1 record (subValues retained member),
+      fun run member => formed.filled.2 run (runs.subset member)⟩⟩
   · refine ⟨((Laws.State.Fewer.of_sublist ((runs.filter _).map _)).append queued).nodup formed.triggers.apart,
       fun run member grouped held =>
       formed.triggers.grouped run (runs.subset member) grouped (queued.subset held), fun trigger member => ?_,
@@ -543,7 +545,7 @@ theorem Formed.append {precedes : Compensable → Compensable → Prop} {s : Sta
   refine ⟨formed.claims, formed.retained, formed.unfinished, formed.completions, formed.settled,
     formed.readied, formed.keyed, ⟨?_, fun run member grouped inHeld => ?_, fun trigger member => ?_,
       fun origin inside => ?_, fun o inside unbegun trigger member => ?_⟩,
-    formed.recordsKeyed, formed.children⟩
+    formed.recordsKeyed, formed.children, formed.filled⟩
   · unfold heldTriggers
     rw [queued, ← List.append_assoc]
     refine List.nodup_append.mpr ⟨formed.triggers.apart, by cases queuedTrigger s held <;> simp, ?_⟩
@@ -871,5 +873,92 @@ theorem formed_occursAlongside (program : Program) (precedes : Compensable → C
     rw [Laws.State.enterCalled_eq s program call variables definition businessKey] at fresh ⊢
     exact kept.enter (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ }) well rfl fresh
       rfl rfl rfl rfl rfl rfl (.insert_insert well.issuer rfl)
+
+/-! ## The groups' contexts held -/
+
+theorem HeldBut.same {opening : List ScopeOccurrenceId} {s t : State} (held : HeldBut opening s)
+    (runs : t.slots.compensation.runs = s.slots.compensation.runs) : HeldBut opening t := by
+  unfold HeldBut at held ⊢
+  rw [runs]
+  exact held
+
+/-- Every standing context a run holds is a child of the run's scope occurrence: what `WellFormed` (`RunPlaced`) and
+`Tame` say of a state. -/
+def RunsHoldChildren (s : State) : Prop :=
+  ∀ run ∈ s.slots.compensation.runs, ∀ context ∈ run.running.keys, ∀ entry ∈ s.scopes,
+    entry.id = context → entry.parent = some run.scope
+
+/-- Removing the runs of a scope occurrence and those inside it keeps every group's context held: the run that holds a
+standing context runs in the context's parent, so it goes only with the context. -/
+theorem GroupsHeld.removed {s t : State} {scope : ScopeOccurrenceId} (held : GroupsHeld s) (children : RunsHoldChildren s)
+    (standing : GroupsStanding s) (keyed : Laws.State.ScopesKeyed s.scopeMap)
+    (runs : ∀ run, run ∈ t.slots.compensation.runs ↔ run ∈ s.slots.compensation.runs ∧ run.scope ∉ s.inside scope) :
+    GroupsHeld t := fun run inside grouped => by
+  obtain ⟨member, outside⟩ := (runs run).mp inside
+  rcases held run member grouped with opened | ⟨owner, ownerIn, running⟩
+  · cases opened
+  refine .inr ⟨owner, (runs owner).mpr ⟨ownerIn, fun within => outside ?_⟩, running⟩
+  obtain ⟨entry, entered, named⟩ := List.mem_map.mp (standing run member grouped)
+  obtain ⟨segment, child⟩ := Laws.State.ScopeOccurrenceId.parent?_eq_some.mp
+    (show run.scope.parent? = some owner.scope from named ▸ children owner ownerIn run.scope running entry entered named)
+  rw [Laws.State.mem_inside] at within ⊢
+  refine .inr ((Laws.State.mem_nestedKeys_scopes keyed _ _).mpr ⟨entry, entered, named, ?_⟩)
+  rw [child, Laws.State.below_cons]
+  rcases within with same | nested
+  · simp [same]
+  · obtain ⟨_, _, _, below⟩ := (Laws.State.mem_nestedKeys_scopes keyed _ _).mp nested
+    simp [below]
+
+/-- Leaving a scope occurrence keeps every group's context held. -/
+theorem GroupsHeld.leaveScope (le : Issue → Issue → Bool) {s : State} (held : GroupsHeld s) (children : RunsHoldChildren s)
+    (standing : GroupsStanding s) (keyed : Laws.State.ScopesKeyed s.scopeMap) (scope : ScopeOccurrenceId) :
+    GroupsHeld (s.leaveScope le scope) :=
+  held.removed (scope := scope) children standing keyed fun run => by
+    rw [(Laws.State.leaveScope_compensation (le := le) keyed scope).1, List.mem_filter]
+    simp [Laws.State.mem_subtree_inside]
+
+/-- Clearing a scope occurrence keeps every group's context held. -/
+theorem GroupsHeld.clearInside (le : Issue → Issue → Bool) {s : State} (held : GroupsHeld s) (children : RunsHoldChildren s)
+    (standing : GroupsStanding s) (keyed : Laws.State.ScopesKeyed s.scopeMap) (scope : ScopeOccurrenceId)
+    (keep : List OccurrenceId) : GroupsHeld (s.clearInside le scope keep) :=
+  held.removed (scope := scope) children standing keyed fun run => by
+    rw [Laws.State.clearInside_runs, List.mem_filter]
+    simp [Laws.State.mem_subtree_inside]
+
+/-- `WellFormed` says where a standing context's run runs and that a run stands, which `GroupsHeld.removed` reads. -/
+theorem runsHoldChildren_of {program : Program} {s : State} (well : WellFormed program s) : RunsHoldChildren s :=
+  fun run inside context running => (well.settled.runsPlaced run inside context running).2
+
+theorem groupsStanding_of {program : Program} {s : State} (well : WellFormed program s) : GroupsStanding s :=
+  fun run inside _ => well.covered.runsStanding run inside
+
+theorem groupsHeld_transfers : Proofs.Frame.Transfers [.compensation] GroupsHeld := fun _ _ agree held =>
+  held.same (congrArg (·.runs) (agree .compensation (by decide +kernel)))
+
+/-- `GroupsHeld` reads the compensation slot alone, so of the state operations only the removals move it, and no hook of
+another feature owes it anything beyond them (`groupsHeld_alongside`, `groupsHeld_occurs`). -/
+theorem groupsHeld_frame (program : Program) : FrameAlongside program GroupsHeld :=
+  .derive [.compensation] groupsHeld_transfers
+    (leaveScope := .given fun le _ scope well _ _ held =>
+      held.leaveScope le (runsHoldChildren_of well) (groupsStanding_of well) well.distinct.scopesKeyed scope)
+    (clearInside := .given fun le _ scope keep well _ _ held =>
+      held.clearInside le (runsHoldChildren_of well) (groupsStanding_of well) well.distinct.scopesKeyed scope keep)
+
+theorem groupsHeld_alongside (program : Program) : Alongside program GroupsHeld :=
+  { groupsHeld_frame program with
+    instanceBegin := fun _ _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held
+    defer := fun _ _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held
+    leaveInstance := fun le _ _ scope well _ _ _ held =>
+      held.leaveScope le (runsHoldChildren_of well) (groupsStanding_of well) well.distinct.scopesKeyed scope
+    runs := fun _ _ _ _ _ held => held }
+
+theorem groupsHeld_occurs (program : Program) : OccursAlongside program GroupsHeld where
+  reserve s element scope role continuation _ _ _ _ held :=
+    held.same (by rw [(Laws.State.reserve_reserves s element scope role continuation).slots])
+  occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  enterCalled _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.enterCalled_eq _ _ _ _ _]; exact held
 
 end Kernel.Proofs.Compensation

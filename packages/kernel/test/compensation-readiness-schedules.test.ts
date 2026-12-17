@@ -128,7 +128,7 @@ test("R3: a handler waiting for one other begins in that one's completion, which
 
 /**
  * The last command's readiness transitions, each as the elements it ended: under `orderInvariant` a run's end is
- * readiness work of its own run (`ending?`), also when a group's nested run ending resumes it, so the nested run's end,
+ * readiness work of its own run (`endsRun`), also when a group's nested run ending resumes it, so the nested run's end,
  * which ends nothing, and the outer run's, which completes the thrower `E`, are two units.
  */
 const readinessEnds = (state: State): string[][] => state.journal

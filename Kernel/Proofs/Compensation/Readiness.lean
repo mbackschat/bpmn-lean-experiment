@@ -13,18 +13,16 @@ public section
 namespace Kernel.Proofs.Compensation
 
 open Kernel
-open Kernel.Laws.Compensation (RunsOps Follows ready_spec handlerCompleted_spec holdEnd_keeps runs_keep unhold_keeps
+open Kernel.Laws.Compensation (RunsOps Follows ready_spec handlerCompleted_spec runs_keep unhold_keeps
   isRun_iff unhold_eq put_resumes putRun_pending held_pending)
 
-/-- `Hooks.handlerCompleted` keeps what a release keeps (`ReleaseKeeps`) of a context that stands, also when it leaves
-the context and queues the run's end instead (`holdEnd`, DC30). -/
+/-- `Hooks.handlerCompleted` keeps what a release keeps (`ReleaseKeeps`) of a context that stands. -/
 theorem handlerCompleted_keep {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
     (ops : RunsOps ctx.program inv settled) {occurrence : Occurrence} {state after : State} (holds : inv state)
     (stands : occurrence.scope ∈ state.scopes.map (·.id))
     (ran : Feature.Compensation.handlerCompleted ctx occurrence state = .ok after) : inv after ∧ Follows settled state after := by
-  rcases handlerCompleted_spec ran with ⟨owner, found, rfl⟩ | released
-  · exact holdEnd_keeps ops ctx holds stands found
-  · exact (runs_keep ops _).2.1 _ _ _ holds stands released
+  obtain ⟨_, found, released⟩ := handlerCompleted_spec ran
+  exact (runs_keep ops _).2.1 _ _ _ _ holds stands found released
 
 /-- `Signal.compensationReady` keeps `inv` and follows when the run's scope occurrence stands: a join's readiness
 begins the join as `BeginKeeps` keeps, the run's end keeps what an advance keeps (`AdvanceKeeps`). -/
@@ -34,7 +32,7 @@ theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → 
     (ran : Feature.Compensation.ready ctx scope trigger ordinal state = .ok after) :
     inv after ∧ Follows settled state after := by
   rcases ready_spec ran with ⟨owner, _, ended⟩ | ⟨owner, completion, record, rest⟩
-  · obtain ⟨context, _, _, advanced⟩ := ended
+  · obtain ⟨_, context, _, ⟨_, advanced⟩⟩ := ended
     have trimmed := unhold_keeps ops context owner holds
     obtain ⟨kept, follows, -⟩ := (runs_keep ops _).1 _ _ _ _ trimmed.1
       (by rw [unhold_eq, Laws.State.unholdRun_eq]; exact stands) advanced

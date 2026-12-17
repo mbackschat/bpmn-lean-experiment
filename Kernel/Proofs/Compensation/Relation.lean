@@ -18,7 +18,7 @@ namespace Kernel.Proofs.Compensation
 
 open Kernel
 open Kernel.Laws.State (scopeIds Counted triggerKey)
-open Kernel.Laws.Compensation (ClaimsApart Advances Ready)
+open Kernel.Laws.Compensation (ClaimsApart Advances Ready Filled)
 
 /-! ## The lane relation -/
 
@@ -123,9 +123,7 @@ was issued by its counter (`Laws.State.Counted`), as `WellFormed` keeps every ru
 an occurrence begun afresh later is no thrower of one (`TriggersApart.heldCounted`); and a queued Cancel raise's scope
 occurrence was issued, so no scope occurrence entered later makes it name a trigger (`queuedTrigger`). No trigger names an unbegun reservation: a throw's trigger is its begun occurrence's key,
 which no other occurrence carries (`Laws.State.Distinct.keys`), and a reservation made later is numbered above every
-counted activation; so a thrower `Step` begins, a reservation or a fresh issue, takes a key no held trigger has. A
-group's nested run is tied to no outer run: a drop by scope occurrence (`Compensation.dropWithin`) may take its outer
-run and leave it. -/
+counted activation; so a thrower `Step` begins, a reservation or a fresh issue, takes a key no held trigger has. -/
 structure TriggersApart (s : State) : Prop where
   apart : (heldTriggers s).Nodup
   grouped : ∀ run ∈ s.slots.compensation.runs, endsGroup run.onEnd = true → run.trigger ∉ queuedTriggers s
@@ -158,6 +156,26 @@ the run, and the commit renames two children of one standing key apart (`Laws.St
 def RunningChildren (s : State) : Prop :=
   ∀ run ∈ s.slots.compensation.runs, ∀ context ∈ run.running.keys, ∃ segment, context.segments = segment :: run.scope.segments
 
+/-- No retained or pending group is empty: `Compensation.completed` retains a group only around a record
+(`Laws.Compensation.Retains`), and `Compensation.beginHandler` hands each begun group the records keyed below it. So a
+group's nested run begins with a record pending, and never ends in the advance that begins it, before the run whose
+handler began it holds its context. -/
+def RecordsFilled (s : State) : Prop :=
+  (∀ record ∈ s.slots.compensation.retained.values, Filled record) ∧
+    ∀ run ∈ s.slots.compensation.runs, ∀ record ∈ run.pending.values, Filled record
+
+/-- Some run holds the context of every group's nested run, but of those in `opening`, whose groups are beginning: the
+run whose handlers begin takes their contexts only once all have begun (`Compensation.advance`). -/
+def HeldBut (opening : List ScopeOccurrenceId) (s : State) : Prop :=
+  ∀ run ∈ s.slots.compensation.runs, endsGroup run.onEnd = true →
+    run.scope ∈ opening ∨ ∃ owner ∈ s.slots.compensation.runs, run.scope ∈ owner.running.keys
+
+/-- Some run holds the context of every group's nested run, so the nested run's end finds the run to go on with
+(`Compensation.advance`). It stands apart from `Formed`: the end of a run `Compensation.holdEnd` deferred takes a
+context off the run without leaving it, and that no group runs there is what the queue says of the work
+(`Kernel.Proofs.Compensation.Roots`' `Fits`), not the slot, so `ReadinessFits` carries it. -/
+def GroupsHeld (s : State) : Prop := HeldBut [] s
+
 /-- The lane relation: no record is claimed twice (`ClaimsApart`), every retained record lies in a present scope
 occurrence and no finished run is left, the P0 slot invariant, and its inductive strengthening, which the kernel keeps
 by construction (root decision D2, 2026-11-15): completion positions apart, runs settled under `precedes`, their readied joins unblocked
@@ -173,7 +191,7 @@ two claimed records equal; without `RunsSettled` and `RunsKeyed` a run no hook t
 second run of one key would be advanced in its place, without `RunsReadied` a readiness unit could find its join
 blocked; without `TriggersApart` a
 compensation could take a key a run holds, whose advance then finds the old run and loses the new one; without `RecordsKeyed` a readied join's key could name a record of another
-completion. -/
+completion; without `RecordsFilled` a group's nested run could end before any run holds its context. -/
 structure Formed (precedes : Compensable → Compensable → Prop) (s : State) : Prop where
   claims : ClaimsApart s.slots.compensation
   retained : RetainedPresent s
@@ -185,6 +203,7 @@ structure Formed (precedes : Compensable → Compensable → Prop) (s : State) :
   triggers : TriggersApart s
   recordsKeyed : RecordsKeyed s
   children : RunningChildren s
+  filled : RecordsFilled s
 
 /-! ## Non-vacuity of the lane relation's strengthening
 
@@ -310,5 +329,22 @@ theorem reserved_trigger_rejected : ¬ TriggersApart reservedRaise := fun apart 
       simp [queuedTriggers, Laws.State.allSignals, reservedRaise, holdingState, Laws.Step.triggersOf_raise, Laws.State.isCancel_cancel,
         queuedTrigger, scopeIds]))
     rfl
+
+/-- A group that keeps no record breaks `RecordsFilled`. -/
+theorem empty_group_rejected :
+    ¬ RecordsFilled (holdingState { runMap := (∅ : RunMap).put { pendingRun with
+        pending := (∅ : Records Compensable).insert recordA.completion { recordA with handler := none } } } []) := fun filled => by
+  obtain ⟨child, inside, -⟩ := (filled.2 { pendingRun with
+      pending := (∅ : Records Compensable).insert recordA.completion { recordA with handler := none } }
+    (by simp [holdingState]) { recordA with handler := none }
+    (by simp [Laws.State.Keyed.values_eq, Laws.State.Keyed.values_single])).1 rfl
+  simp [recordA, Laws.State.Keyed.empty_values] at inside
+
+/-- A group's nested run whose context no run holds breaks `GroupsHeld`. -/
+theorem unheld_group_rejected : ¬ GroupsHeld (holdingState { runMap := (∅ : RunMap).put groupRun } []) := fun held => by
+  rcases held groupRun (by simp [holdingState]) (by simp [groupRun, endsGroup]) with opening | ⟨owner, inside, holds⟩
+  · cases opening
+  · obtain rfl : owner = groupRun := by simpa [holdingState] using inside
+    simp [groupRun, pendingRun] at holds
 
 end Kernel.Proofs.Compensation

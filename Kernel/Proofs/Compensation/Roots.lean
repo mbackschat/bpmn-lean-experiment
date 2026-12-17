@@ -86,13 +86,16 @@ def KeyedApart (s : State) (key : RunKey) : Prop :=
     (∀ o ∈ s.occurrences, o.begun = false → triggerKey key.trigger ≠ Laws.State.key s o) ∧ ScopeIssued s key.scope
 
 /-- **The queued readiness work fits its run** (#196 L1b): the work of a run that stands lands (`Fits`, Q1), no key and
-ordinal is queued twice (Q2), and every queued key is apart from the runs to come (`KeyedApart`, Q3). Without Q1 a
-readiness unit would refuse; without Q2 the second of two works would find its join begun; without Q3 the work of a
-dropped run would land in a new run of its key. -/
+ordinal is queued twice (Q2), every queued key is apart from the runs to come (`KeyedApart`, Q3), and every group's
+context is held (`GroupsHeld`, Q4). Without Q1 a readiness unit would refuse; without Q2 the second of two works would
+find its join begun; without Q3 the work of a dropped run would land in a new run of its key; without Q4 a group's nested
+run would end with no run to go on (`compensation-run-missing`). Q4 stands here since it rests on Q1: the unit that ends
+a run lets go of the context the run holds, which only Q1 says is left. -/
 structure ReadinessFits (s : State) : Prop where
   fits : ∀ work ∈ readied s, ∀ run ∈ s.slots.compensation.runs, run.key = work.1 → Fits s run work.2
   apart : (readied s).Nodup
   keyed : ∀ work ∈ readied s, KeyedApart s work.1
+  held : GroupsHeld s
 
 /-- `WellFormed` with the queued readiness work fitting beside it. -/
 def ReadiedInv (program : Program) (s : State) : Prop := WellFormed program s ∧ ReadinessFits s
@@ -117,16 +120,17 @@ theorem queuedTriggers_sub {s t : State} (scopes : ∀ x ∈ scopeIds t, x ∈ s
   exact List.mem_filterMap.mpr ⟨held, triggers held member, queuedTrigger_back scopes named⟩
 
 /-- `ReadinessFits` carries over to a state whose scope occurrences stood before in the same process instance, whose
-issues and counts grew, whose runs it had and whose queue is fewer, and which makes no reservation but at a fresh
-activation (`ReservesFresh`). -/
+issues and counts grew, whose runs it had, the groups' contexts still held, and whose queue is fewer, and which makes no
+reservation but at a fresh activation (`ReservesFresh`). -/
 theorem ReadinessFits.shrink {s t : State} (fits : ReadinessFits s)
     (scopes : ∀ x ∈ scopeIds t, x ∈ scopeIds s ∧ t.instanceOf x = s.instanceOf x) (grows : ScopeGrows s t)
     (counted : ∀ key, Counted s key → Counted t key)
     (runs : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs)
-    (signals : Fewer (allSignals t) (allSignals s)) (reserves : ReservesFresh s t) : ReadinessFits t := by
+    (held : GroupsHeld t) (signals : Fewer (allSignals t) (allSignals s)) (reserves : ReservesFresh s t) :
+    ReadinessFits t := by
   have fewer := readied_fewer signals
   have queued := queuedTriggers_sub scopes (Laws.Step.triggersOf_fewer signals).subset
-  refine ⟨fun work member run inside keyed => ?_, fewer.nodup fits.apart, fun work member => ?_⟩
+  refine ⟨fun work member run inside keyed => ?_, fewer.nodup fits.apart, fun work member => ?_, held⟩
   · exact (fits.fits work (fewer.subset member) run (runs run inside) keyed).shrink (fun x inside => (scopes x inside).1)
       grows
   · obtain ⟨unqueued, countedBefore, unreserved, issued⟩ := fits.keyed work (fewer.subset member)
@@ -150,7 +154,7 @@ theorem ReadinessFits.same {s t : State} (fits : ReadinessFits s) (scopeMap : t.
   have ids : scopeIds t = scopeIds s := by rw [scopeIds, Laws.State.scopes_congr scopeMap]; rfl
   exact fits.shrink (fun x present => ⟨ids ▸ present, Laws.State.instanceOf_congr scopeMap instanceId x⟩)
     (.of_same ids ordinals table) (fun _ held => Laws.State.Counted.congr activations table held)
-    (fun run inside => runs ▸ inside) signals (.same occurrences scopeMap instanceId)
+    (fun run inside => runs ▸ inside) (fits.held.same runs) signals (.same occurrences scopeMap instanceId)
 
 /-- Queuing a signal that names no readiness work and carries no trigger keeps `ReadinessFits`. -/
 theorem ReadinessFits.signal {s : State} (fits : ReadinessFits s) (signal : Signal)
@@ -162,7 +166,7 @@ theorem ReadinessFits.signal {s : State} (fits : ReadinessFits s) (signal : Sign
     simp [quiet, readied]
   have queued : queuedTriggers { s with batchSignals := s.batchSignals ++ [signal] } = queuedTriggers s :=
     queuedTriggers_congr rfl rfl (by rw [Laws.State.allSignals_append, Laws.Step.triggersOf_append, triggers, List.append_nil])
-  refine ⟨fun work member run inside keyed => ?_, same ▸ fits.apart, fun work member => ?_⟩
+  refine ⟨fun work member run inside keyed => ?_, same ▸ fits.apart, fun work member => ?_, fits.held.same rfl⟩
   · rw [same] at member
     exact fits.fits work member run inside keyed
   · rw [same] at member
@@ -170,10 +174,10 @@ theorem ReadinessFits.signal {s : State} (fits : ReadinessFits s) (signal : Sign
     exact ⟨queued ▸ unqueued, counted, fun o inside unbegun => by rw [key_signals]; exact unreserved o inside unbegun,
       issued⟩
 
-/-- A queue with no readiness work fits. -/
-theorem ReadinessFits.quiet {s : State} (quiet : allSignals s = []) : ReadinessFits s := by
+/-- A queue with no readiness work fits where the groups' contexts are held. -/
+theorem ReadinessFits.quiet {s : State} (quiet : allSignals s = []) (held : GroupsHeld s) : ReadinessFits s := by
   have none_ : readied s = [] := by rw [readied, quiet]; rfl
-  exact ⟨fun _ member => by simp [none_] at member, none_ ▸ List.nodup_nil, fun _ member => by simp [none_] at member⟩
+  exact ⟨fun _ member => by simp [none_] at member, none_ ▸ List.nodup_nil, fun _ member => by simp [none_] at member, held⟩
 
 /-- Leaving a scope occurrence that stands keeps `ReadinessFits`: the runs that stay are some of the runs, and every
 scope occurrence that stays keeps its process instance. -/
@@ -187,7 +191,9 @@ theorem ReadinessFits.leaveScope (le : Issue → Issue → Bool) {program : Prog
     exact List.mem_map.mpr ⟨entry, ((left.scopes entry).mp member).1, rfl⟩
   refine fits.shrink (fun x inside => ⟨kept x inside, left.instances x inside⟩) left.scopeGrows
     (fun _ held => Laws.State.Counted.congr left.activations (.of_eq left.issued) held)
-    (fun run inside => by rw [runs] at inside; exact (List.mem_filter.mp inside).1) (by rw [left.signals]; exact .refl _)
+    (fun run inside => by rw [runs] at inside; exact (List.mem_filter.mp inside).1)
+    (fits.held.leaveScope le (runsHoldChildren_of well) (groupsStanding_of well)
+      well.distinct.scopesKeyed scope) (by rw [left.signals]; exact .refl _)
     (.sub (fun o inside => ((left.occurrences o).mp inside).1) fun o inside => ?_)
   obtain ⟨was, outside⟩ := (left.occurrences o).mp inside
   obtain ⟨entry, member, named⟩ := List.mem_map.mp (well.owned.occurrenceScopes o was)
@@ -208,7 +214,9 @@ theorem ReadinessFits.clearInside (le : Issue → Issue → Bool) {program : Pro
     (fun _ held => Laws.State.Counted.congr cleared.activations (.of_eq cleared.issued) held)
     (fun run inside => by
       rw [Laws.State.clearInside_runs] at inside
-      exact (List.mem_filter.mp inside).1) (by rw [cleared.signals]; exact .refl _)
+      exact (List.mem_filter.mp inside).1)
+    (fits.held.clearInside le (runsHoldChildren_of well) (groupsStanding_of well)
+      well.distinct.scopesKeyed scope keep) (by rw [cleared.signals]; exact .refl _)
     (.sub (fun o inside => ((cleared.occurrences o).mp inside).1) fun o inside => ?_)
   obtain ⟨was, outside⟩ := (cleared.occurrences o).mp inside
   obtain ⟨entry, member, named⟩ := List.mem_map.mp (well.owned.occurrenceScopes o was)
@@ -272,7 +280,7 @@ theorem ReadinessFits.reserve {program : Program} {s : State} (fits : ReadinessF
   refine fits.shrink (fun x present => ⟨by rwa [scopeIds, made.scopes] at present, made.instances x⟩)
     (.of_same (congrArg (List.map ScopeOccurrence.id) made.scopes) made.scopeOrdinals (made.table well.issuer))
     (fun _ held => (made.activated well.activations).counted well.issuer held) (fun run inside => by rwa [made.slots] at inside)
-    (by rw [made.signals]; exact .refl _) (fun o inside unbegun => ?_)
+    (fits.held.same (by rw [made.slots])) (by rw [made.signals]; exact .refl _) (fun o inside unbegun => ?_)
   rcases made.mem_occurrences inside with old | fresh
   · exact .inl ⟨o, old, unbegun, by simp [Laws.State.key, made.instances]⟩
   · subst fresh
@@ -292,7 +300,7 @@ theorem ReadinessFits.begin {program : Program} {s : State} (fits : ReadinessFit
     · exact fun _ held => issued.activated.counted well.issuer held
   refine fits.shrink (fun x present => ⟨by rwa [scopeIds, begins.scopes] at present, begins.instances x⟩)
     (.of_same (congrArg (List.map ScopeOccurrence.id) begins.scopes) begins.scopeOrdinals (begins.table well.issuer))
-    counters (fun run inside => by rwa [begins.slots] at inside) (by rw [begins.signals]; exact .refl _)
+    counters (fun run inside => by rwa [begins.slots] at inside) (fits.held.same (by rw [begins.slots])) (by rw [begins.signals]; exact .refl _)
     (fun o inside unbegun => ?_)
   rcases begins.mem_occurrences inside with old | begun
   · exact .inl ⟨o, old, unbegun, by simp [Laws.State.key, begins.instances]⟩
@@ -352,14 +360,14 @@ theorem bodyPhases_readied (phases : Laws.Step.BodyPhases WellFormed) : Laws.Ste
     ⟨⟨reserved.1, holds.2.reserve holds.1 element scope⟩, reserved.2⟩
   cancel _ le _ id holds _ := ⟨Laws.State.cancel_wellFormed holds.1 id, holds.2.cancelOccurrence le holds.1⟩
 
-/-- Ordering the journal leaves nothing queued, so the queued readiness work fits. -/
+/-- Ordering the journal leaves nothing queued, so the queued readiness work fits, and the groups' contexts held. -/
 theorem orderJournal_readied {program : Program} {schedule : BranchSchedule} {start state : State} {log : Step.RunLog}
     {after : State} (formed : WellFormed program state) (counted : Laws.State.CountersFrom start state)
-    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = []) (held : GroupsHeld state)
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) : ReadinessFits after :=
   have facts := Laws.Step.ordered_facts log formed counted batches
   .quiet (Laws.Step.compact_quiet (Laws.Step.orderJournal_spec formed counted batches made)
-    ⟨facts.quietSignals, facts.quietTokens⟩).1
+    ⟨facts.quietSignals, facts.quietTokens⟩).1 (orderJournal_groupsHeld formed counted batches held made)
 
 /-- `Step`'s phases keep the pair beside `WellFormed`: the body's by `bodyPhases_readied`, journalling, moving the
 batches, which keeps the queued work up to its order, and moving the issuer touching nothing else it reads, and the
@@ -379,7 +387,7 @@ theorem phases_readied (phases : Laws.Step.Phases WellFormed) : Laws.Step.Phases
     unreport := fun _ _ holds => ⟨phases.unreport _ _ holds.1, holds.2.same⟩
     runOrder := fun _ start _ log holds counted batches keys after made =>
       ⟨phases.runOrder _ start _ log holds.1 counted batches keys after made,
-        orderJournal_readied holds.1 counted batches made⟩ }
+        orderJournal_readied holds.1 counted batches holds.2.held made⟩ }
 
 /-- The completion pipeline's own phases keep the pair: starting a reservation begins it under its key, closing its
 items, removing its record and journalling its end shorten what the relation reads. -/
@@ -393,7 +401,8 @@ theorem pipelinePhases_readied (pipeline : Laws.Step.PipelinePhases WellFormed) 
         refine holds.2.shrink (fun x present => ⟨by rwa [scopeIds, starts.scopes] at present, starts.instances x⟩)
           (.of_same (congrArg (List.map ScopeOccurrence.id) starts.scopes) starts.scopeOrdinals (.of_eq starts.issued))
           (fun _ held => Laws.State.Counted.congr starts.activations (.of_eq starts.issued) held)
-          (fun run inside => by rwa [starts.slots] at inside) (by rw [starts.signals]; exact .refl _)
+          (fun run inside => by rwa [starts.slots] at inside) (holds.2.held.same (by rw [starts.slots]))
+          (by rw [starts.signals]; exact .refl _)
           (fun o inside unbegun => ?_)
         rcases starts.mem_occurrences inside with was | made
         · exact .inl ⟨o, was, unbegun, by simp [Laws.State.key, starts.instances]⟩
@@ -416,15 +425,17 @@ registered hooks discharge with the feature bodies (K5b): the substance lies in 
 `Compensation.advance` queues the work of the joins it readies (`marked`), `Compensation.holdEnd` queues the run's end,
 `Compensation.ready` takes one work off (its contract field reads the queue it was taken from, `Laws.State.Popped`),
 `Compensation.dropWithin` drops runs whose work stays, and a new run, of a queued trigger or a fresh context, takes no
-queued key (`KeyedApart`). Apart from `HookContract`, so the registered hooks' contract of `WellFormed` stands
+queued key (`KeyedApart`). The groups' contexts (Q4) only the compensation hooks move beyond the state operations, and
+each is proved to keep them held (`Kernel.Proofs.Compensation.runs_held`, `Compensation.ready` from Q1); another feature's
+hooks keep them by the frame every property beside `WellFormed` has (`groupsHeld_alongside`, `groupsHeld_occurs`). Apart from `HookContract`, so the registered hooks' contract of `WellFormed` stands
 unchanged. -/
 structure ReadinessHooks (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) : Prop where
   contract : Laws.Step.HookContract hooks hookWrites ReadiedInv
 
-/-- A start's fresh instance queues no readiness work. -/
+/-- A start's fresh instance queues no readiness work and holds no run. -/
 theorem initial_readied (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     ReadinessFits (State.initial instanceId variables businessKey) :=
-  .quiet (by rw [Laws.State.initial_eq]; rfl)
+  .quiet (by rw [Laws.State.initial_eq]; rfl) fun run inside => by simp [Laws.State.initial_eq] at inside
 
 /-! ## What a readiness unit finds -/
 

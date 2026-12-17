@@ -131,11 +131,11 @@ def AdvanceKept (precedes : Compensable → Compensable → Prop) (ctx : Ctx) (f
     Feature.Compensation.advance ctx scope trigger s fuel = .ok t →
     AdvanceFormed precedes scope trigger s t
 
-/-- What `Compensation.release` keeps at `fuel`, of a context that stands. -/
+/-- What `Compensation.release` keeps at `fuel`, of a context that stands, from the run found holding it. -/
 def ReleaseKept (precedes : Compensable → Compensable → Prop) (ctx : Ctx) (fuel : Nat) : Prop :=
-  ∀ context s t, Tame s → RunsReadied precedes s → context ∈ scopeIds s → FreeRuns s →
-    Feature.Compensation.release ctx context s fuel = .ok t →
-    ReleaseFormed precedes s t
+  ∀ context owner s t, Tame s → RunsReadied precedes s → context ∈ scopeIds s → FreeRuns s →
+    s.slots.compensation.holder? context = some owner →
+      Feature.Compensation.release ctx context owner s fuel = .ok t → ReleaseFormed precedes s t
 
 /-- What `Compensation.beginHandler` keeps at `fuel`, in a scope occurrence that stands, for a trigger a run of the
 state holds. -/
@@ -228,6 +228,55 @@ theorem mem_adding_free {retained : Records Compensable} (keyed : Laws.State.Key
       · obtain rfl := Laws.Compensation.same_of_nodup_map nodup inside new same
         exact Laws.State.Keyed.mem_values_iff.mpr ⟨_, found⟩
 
+/-- What the advance of a group's nested run, just stored in a context entered afresh, starts from (`AdvanceKept`'s
+premises), and that no run holds the context yet. -/
+theorem grouped_advances {precedes : Compensable → Compensable → Prop} {element : ElementId} {scope : ScopeOccurrenceId}
+    {s : State} {locals : List (String × Value)} {record : Compensable} {run : CompensationRun} (tame : Tame s)
+    (readied : RunsReadied precedes s) (stands : scope ∈ scopeIds s) (free : Free s [record])
+    (placed : run.scope = (s.enterScope element scope locals none).2) (idle : run.running = ∅)
+    (unreadied : run.readied = ∅) (pendingKeyed : Laws.State.Keyed.KeyedOn (·.completion) run.pending)
+    (within : Laws.State.Fewer run.pending.values (Feature.Compensation.begunChildren record run.scope)) :
+    Tame (withRun (s.enterScope element scope locals none).1 run) ∧
+      RunsReadied precedes (withRun (s.enterScope element scope locals none).1 run) ∧
+      run.scope ∈ scopeIds (withRun (s.enterScope element scope locals none).1 run) ∧
+      AdvanceFree (withRun (s.enterScope element scope locals none).1 run) run.scope run.trigger ∧
+      Laws.Compensation.Unheld (withRun (s.enterScope element scope locals none).1 run) run.scope := by
+  obtain ⟨-, slots, -⟩ := entered_eq s element scope locals
+  obtain ⟨unissued, -, -⟩ := entered_fresh tame element stands locals
+  rw [← placed] at unissued
+  have keys : ∀ other ∈ s.slots.compensation.runs, other.scope ≠ run.scope := fun other inside same => by
+    have issued := tame.runsIssued other inside
+    rw [same] at issued
+    exact unissued issued
+  have retainedSame : (withRun (s.enterScope element scope locals none).1 run).slots.compensation.retained =
+      s.slots.compensation.retained := by
+    simp only [withRun, stored, Laws.State.putRun_retained, slots]
+  have unheld : Laws.Compensation.Unheld (withRun (s.enterScope element scope locals none).1 run) run.scope :=
+    fun other inside running => by
+      simp only [withRun, stored, slots, Laws.State.putRun_runs] at inside
+      rcases Laws.State.mem_put_or inside with old | same
+      · exact unissued (tame.running other old _ running)
+      · rw [same, idle] at running
+        simp at running
+  have pendingWithin : ∀ n ∈ completionsIn run.pending.values, n ∈ childrenCompletions [record] := fun n inside =>
+    begunChildren_within record run.scope ((Fewer.flatMap completionsOf within).subset inside)
+  refine ⟨tame_withRun tame element stands locals placed idle pendingKeyed, fun other inside => ?_,
+    (entered_scopeIds tame element stands locals _).mpr (.inr placed), ?_, unheld⟩
+  · simp only [withRun, stored, slots, Laws.State.putRun_runs] at inside
+    rcases Laws.State.mem_put_or inside with old | same
+    · exact readied other old
+    · rw [same]
+      exact fun _ none => by rw [unreadied] at none; simp at none
+  · refine ⟨fun other inside keyed => ?_, .inl unheld⟩
+    simp only [withRun, stored, slots, Laws.State.putRun_runs] at inside
+    rcases Laws.State.mem_put_or inside with old | same
+    · exact absurd keyed.1 (keys other old)
+    · rw [same]
+      refine ⟨List.Nodup.sublist (childrenCompletions_sublist _)
+        ((Fewer.flatMap completionsOf within).nodup (begunChildren_nodup run.scope free.1)), fun other member held => ?_⟩
+      rw [retainedSame] at member
+      exact free.2 other member (pendingWithin _ ((childrenCompletions_sublist _).subset held))
+
 /-- A group's nested run, begun in a context entered afresh with some of the record's begun children pending, keeps
 what `BeginKept` says, given what its advance keeps. -/
 theorem begin_grouped {precedes : Compensable → Compensable → Prop} {ctx : Ctx} {less : Nat}
@@ -259,33 +308,11 @@ theorem begin_grouped {precedes : Compensable → Compensable → Prop} {ctx : C
   have retainedSame : (withRun (s.enterScope element scope locals none).1 run).slots.compensation.retained =
       s.slots.compensation.retained := by
     simp only [withRun, stored, Laws.State.putRun_retained, slots]
-  have unheld : Laws.Compensation.Unheld (withRun (s.enterScope element scope locals none).1 run) run.scope :=
-    fun other inside running => by
-      simp only [withRun, stored, slots, Laws.State.putRun_runs] at inside
-      rcases Laws.State.mem_put_or inside with old | same
-      · exact unissued (tame.running other old _ running)
-      · rw [same, idle] at running
-        simp at running
   have pendingWithin : ∀ n ∈ completionsIn run.pending.values, n ∈ childrenCompletions [record] := fun n inside =>
     begunChildren_within record run.scope ((Fewer.flatMap completionsOf within).subset inside)
-  have nestedFree : AdvanceFree (withRun (s.enterScope element scope locals none).1 run) run.scope run.trigger := by
-    refine ⟨fun other inside keyed => ?_, .inl unheld⟩
-    simp only [withRun, stored, slots, Laws.State.putRun_runs] at inside
-    rcases Laws.State.mem_put_or inside with old | same
-    · exact absurd keyed.1 (keys other old)
-    · rw [same]
-      refine ⟨List.Nodup.sublist (childrenCompletions_sublist _)
-        ((Fewer.flatMap completionsOf within).nodup (begunChildren_nodup run.scope free.1)), fun other member held => ?_⟩
-      rw [retainedSame] at member
-      exact free.2 other member (pendingWithin _ ((childrenCompletions_sublist _).subset held))
-  have post := advances _ _ _ _ (tame_withRun tame element stands locals placed idle pendingKeyed)
-    (fun other inside => by
-      simp only [withRun, stored, slots, Laws.State.putRun_runs] at inside
-      rcases Laws.State.mem_put_or inside with old | same
-      · exact readied other old
-      · rw [same]
-        exact fun _ none => by rw [unreadied] at none; simp at none)
-    ((entered_scopeIds tame element stands locals _).mpr (.inr placed)) nestedFree nested
+  obtain ⟨tameNested, readiedNested, standsNested, ⟨nestedFree, unheld⟩⟩ :=
+    grouped_advances tame readied stands free placed idle unreadied pendingKeyed within
+  have post := advances _ _ _ _ tameNested readiedNested standsNested nestedFree nested
   have direct := post.direct (.inr unheld)
   refine ⟨post.tame, (moves_withRun tame element stands locals (by simp [grouped, endsGroup]) source).trans
       post.moves, fun n => ?_, fun other inside => ?_, fun other inside => ?_, fun context' inside => ?_,
@@ -854,32 +881,9 @@ theorem advance_formed {precedes : Compensable → Compensable → Prop} {ctx : 
       exact advanceFormed_filtered (last.tame tameEnded) (movesEnded.trans last.moves)
         (fun n => by rw [last.slots]; exact countedEnded n) (by rw [last.slots]; exact runsEnded)
         (by rw [last.slots]; exact retainedEnded) ((quieted_scopes last).trans scopesEnded)
-    · rcases resumedGroup resumed with ⟨owner, ends, rfl⟩ | ⟨-, released⟩
-      · obtain ⟨member, holding⟩ := Laws.Compensation.Holds.of_holder? (Laws.Compensation.ending_found ends).1
-        have ownerIn := (left owner member).1
-        have never : ¬ Laws.Compensation.Unheld s scope := fun unheld => unheld owner ownerIn (Laws.Compensation.holds_iff_keys.mp holding)
-        have quieted : Quieted (ended.leaveScope ctx.positionLe scope)
-            (Feature.Compensation.holdEnd ctx scope owner ended) :=
-          .inr ⟨_, ⟨fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ same => Signal.noConfusion same⟩,
-            Laws.Compensation.holdEnd_eq⟩
-        have sub : ∀ other ∈ (Feature.Compensation.holdEnd ctx scope owner ended).slots.compensation.runs,
-            other ∈ ended.slots.compensation.runs := fun other inside =>
-          (left_runs (le := ctx.positionLe) ended scope).subset (by rw [quieted.slots] at inside; exact inside)
-        refine ⟨quieted.tame (tame_left tameEnded scope), (movesEnded.trans (moves_left tameEnded.scopesKeyed scope)).trans quieted.moves,
-          fun n => ?_, fun other inside => .inl (left other (sub other inside)), fun unheld => absurd unheld never,
-          fun next inside keyed => absurd keyed (left next (sub next inside)).2,
-          fun next inside _ => .inr ⟨next, (left next (sub next inside)).1, rfl, rfl, .inl rfl⟩,
-          fun unresumed => ?_, fun unheld => absurd unheld never⟩
-        · rw [quieted.slots]
-          exact Nat.le_trans (counted_left ended scope n) (countedEnded n)
-        · rcases unresumed with unresumed | unheld
-          · have ungrouped := unresumed run first.mem first.1
-            rw [resumed] at ungrouped
-            cases ungrouped
-          · exact absurd unheld never
+    · obtain ⟨owner, found, released⟩ := resumedGroup resumed
       have never : ¬ Laws.Compensation.Unheld s scope := fun unheld => by
-        obtain ⟨_, owner, _, rest⟩ := Laws.Compensation.release_spec released
-        obtain ⟨held, holding⟩ := Laws.Compensation.Holds.of_holder? rest.1
+        obtain ⟨held, holding⟩ := Laws.Compensation.Holds.of_holder? found
         rw [runsEnded, List.mem_filter] at held
         exact absurd (Laws.Compensation.holds_iff_keys.mp holding) (unheld owner held.1)
       have freeEnded : FreeRuns ended := fun other inside => by
@@ -887,8 +891,8 @@ theorem advance_formed {precedes : Compensable → Compensable → Prop} {ctx : 
         · exact absurd unheld never
         · exact (freeRuns other (left other inside).1).of_retained fun record member => by
             rw [retainedEnded] at member; exact member
-      have post := releases _ _ _ tameEnded (fun other inside => readied other (left other inside).1)
-        (by unfold scopeIds; rw [scopesEnded]; exact stands) freeEnded released
+      have post := releases _ _ _ _ tameEnded (fun other inside => readied other (left other inside).1)
+        (by unfold scopeIds; rw [scopesEnded]; exact stands) freeEnded found released
       have below : Laws.State.ScopeIssued s scope := first.1.1 ▸ tame.runsIssued run first.mem
       refine ⟨post.tame, movesEnded.trans post.moves, fun n => Nat.le_trans (post.counted n) (countedEnded n),
         fun other inside => ?_, fun unheld => absurd unheld never, fun next inside keyed => ?_,
@@ -928,6 +932,24 @@ theorem advance_formed {precedes : Compensable → Compensable → Prop} {ctx : 
     rw [Laws.State.Keyed.values_eq, Laws.State.Keyed.values_filter_val, ← Laws.State.Keyed.values_eq]
     exact (List.Perm.append_left _ perm).trans (List.perm_append_comm.trans (List.filter_append_perm _ _))
 
+/-- Taking a context off one run's handlers trims the runs. -/
+theorem unhold_trims (owner : CompensationRun) (context : ScopeOccurrenceId) :
+    Trims fun candidate => if Feature.Compensation.isRun owner.scope owner.trigger candidate then
+      { candidate with running := candidate.running.erase context } else candidate :=
+  ⟨fun run => by split <;> rfl, fun run => by split <;> rfl, fun run => by split <;> rfl,
+    fun run => by split <;> rfl, fun run => by split <;> rfl,
+    fun run => by split <;> first | exact Laws.State.Keyed.Sub.erase _ _ | exact Laws.State.Keyed.Sub.refl _⟩
+
+/-- A trim keeps what an advance starts from. -/
+theorem trimmed_advances {precedes : Compensable → Compensable → Prop} {f : CompensationRun → CompensationRun} (trims : Trims f)
+    {holders : Holders × TreeMap RunKey Unit compare} {u : State} (tame : Tame u) (readied : RunsReadied precedes u)
+    (free : FreeRuns u) : Tame (mapped u f holders) ∧ RunsReadied precedes (mapped u f holders) ∧ FreeRuns (mapped u f holders) := by
+  refine ⟨tame_mapped tame trims, fun run inside => ?_, fun run inside => ?_⟩ <;>
+    rw [mapped_runs u trims] at inside <;> obtain ⟨source, member, rfl⟩ := List.mem_map.mp inside
+  · exact trims.readied (readied source member)
+  · rw [trims.samePending]
+    exact free source member
+
 /-- The map `Compensation.unhold` takes the context off with is the list view's trim of the run holding it. -/
 theorem unhold_mapped (u : State) (owner : CompensationRun) (context : ScopeOccurrenceId) :
     stored u (u.slots.compensation.unholdContext owner.key context) =
@@ -958,19 +980,9 @@ theorem mapped_formed {precedes : Compensable → Compensable → Prop} {ctx : C
       if Feature.Compensation.isRun owner.scope owner.trigger candidate then
         { candidate with running := candidate.running.erase context } else candidate) holders) less = .ok t) :
     ReleaseFormed precedes s t := by
-  have trims : Trims fun candidate => if Feature.Compensation.isRun owner.scope owner.trigger candidate then
-      { candidate with running := candidate.running.erase context } else candidate :=
-    ⟨fun run => by split <;> rfl, fun run => by split <;> rfl, fun run => by split <;> rfl,
-      fun run => by split <;> rfl, fun run => by split <;> rfl,
-      fun run => by split <;> first | exact Laws.State.Keyed.Sub.erase _ _ | exact Laws.State.Keyed.Sub.refl _⟩
-  have post := advances _ _ _ _ (tame_mapped tame trims) (fun run inside => by
-      rw [mapped_runs u trims] at inside
-      obtain ⟨source, member, rfl⟩ := List.mem_map.mp inside
-      exact trims.readied (readied source member)) ownerStands (.of_freeRuns fun run inside => by
-        rw [mapped_runs u trims] at inside
-        obtain ⟨source, member, rfl⟩ := List.mem_map.mp inside
-        rw [trims.samePending]
-        exact free source member) advanced
+  have trims := unhold_trims owner context
+  obtain ⟨tameMapped, readiedMapped, freeMapped⟩ := trimmed_advances trims (holders := holders) tame readied free
+  have post := advances _ _ _ _ tameMapped readiedMapped ownerStands (.of_freeRuns freeMapped) advanced
   refine ⟨post.tame, (moves.trans (moves_mapped u trims)).trans post.moves,
     fun n => Nat.le_trans (post.counted n) (Nat.le_trans (counted_mapped u trims n) (counted n)), fun run inside => ?_,
     fun next inside => ?_⟩
@@ -1015,14 +1027,23 @@ theorem mapped_formed {precedes : Compensable → Compensable → Prop} {ctx : C
 /-- `Compensation.release` keeps what `ReleaseKept` says, given what the advance it runs keeps. -/
 theorem release_formed {precedes : Compensable → Compensable → Prop} {ctx : Ctx} {less : Nat}
     (advances : AdvanceKept precedes ctx less) {context : ScopeOccurrenceId} {s t : State} (tame : Tame s)
-    (readied : RunsReadied precedes s) (stands : context ∈ scopeIds s) (free : FreeRuns s)
-    (ran : Feature.Compensation.release ctx context s (less + 1) = .ok t) : ReleaseFormed precedes s t := by
-  obtain ⟨less', owner, same, rest⟩ := Laws.Compensation.release_spec ran
-  have advanced := rest.2
+    (readied : RunsReadied precedes s) (stands : context ∈ scopeIds s) (free : FreeRuns s) {owner : CompensationRun}
+    (found : s.slots.compensation.holder? context = some owner)
+    (ran : Feature.Compensation.release ctx context owner s (less + 1) = .ok t) : ReleaseFormed precedes s t := by
+  obtain ⟨less', same, ⟨-, rfl⟩ | advanced⟩ := Laws.Compensation.release_spec ran
+  · have quieted : Quieted (s.leaveScope ctx.positionLe context) (Feature.Compensation.holdEnd ctx context owner s) :=
+      .inr ⟨_, ⟨fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ same => Signal.noConfusion same⟩,
+        Laws.Compensation.holdEnd_eq⟩
+    have sub : ∀ run ∈ (Feature.Compensation.holdEnd ctx context owner s).slots.compensation.runs,
+        run ∈ s.slots.compensation.runs := fun run inside =>
+      (left_runs (le := ctx.positionLe) s context).subset (by rw [quieted.slots] at inside; exact inside)
+    exact ⟨quieted.tame (tame_left tame context), (moves_left tame.scopesKeyed context).trans quieted.moves,
+      fun n => by rw [quieted.slots]; exact counted_left s context n, fun run inside => .inl (sub run inside),
+      fun next inside => .inr ⟨next, sub next inside, rfl, rfl, .inl rfl⟩⟩
   obtain ⟨entry, entered, named⟩ := List.mem_map.mp stands
   have ownerStands : owner.scope ∈ scopeIds (s.leaveScope ctx.positionLe context) :=
-    left_parent tame.scopesKeyed tame.parents entered named (tame.runningIn owner (Laws.Compensation.Holds.of_holder? rest.1).1 context
-      (Laws.Compensation.holds_iff_keys.mp (Laws.Compensation.Holds.of_holder? rest.1).2) entry entered named)
+    left_parent tame.scopesKeyed tame.parents entered named (tame.runningIn owner (Laws.Compensation.Holds.of_holder? found).1 context
+      (Laws.Compensation.holds_iff_keys.mp (Laws.Compensation.Holds.of_holder? found).2) entry entered named)
   obtain rfl : less' = less := (Nat.succ.inj same).symm
   rw [unholdRun_stored, unhold_mapped] at advanced
   exact mapped_formed advances (tame_left tame context)
@@ -1069,22 +1090,44 @@ theorem release_found {ctx : Ctx} {s : State} {context : ScopeOccurrenceId} {own
   simp only [Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not]
   exact fun below => inside.2 (inside.1.2 (same ▸ below))
 
+/-- What the advance a release runs starts from (`AdvanceKept`'s premises): the context left and taken off `owner`, the run
+that held it, whose scope occurrence is the context's parent and so stays. -/
+theorem release_advances {precedes : Compensable → Compensable → Prop} {ctx : Ctx} {context : ScopeOccurrenceId} {s : State}
+    {owner : CompensationRun} (tame : Tame s) (readied : RunsReadied precedes s) (stands : context ∈ scopeIds s)
+    (free : FreeRuns s) (found : s.slots.compensation.holder? context = some owner) :
+    Tame ((s.leaveScope ctx.positionLe context).unholdRun owner.key context) ∧
+      RunsReadied precedes ((s.leaveScope ctx.positionLe context).unholdRun owner.key context) ∧
+      owner.scope ∈ scopeIds ((s.leaveScope ctx.positionLe context).unholdRun owner.key context) ∧
+      AdvanceFree ((s.leaveScope ctx.positionLe context).unholdRun owner.key context) owner.scope owner.trigger := by
+  obtain ⟨entry, entered, named⟩ := List.mem_map.mp stands
+  have held := Laws.Compensation.Holds.of_holder? found
+  have ownerStands : owner.scope ∈ scopeIds (s.leaveScope ctx.positionLe context) :=
+    left_parent tame.scopesKeyed tame.parents entered named
+      (tame.runningIn owner held.1 context (Laws.Compensation.holds_iff_keys.mp held.2) entry entered named)
+  rw [unholdRun_stored, unhold_mapped]
+  obtain ⟨tameMapped, readiedMapped, freeMapped⟩ := trimmed_advances (precedes := precedes) (unhold_trims owner context)
+    (holders := _) (tame_left tame context)
+    (fun run inside => readied run ((left_runs (le := ctx.positionLe) s context).subset inside))
+    fun run inside => (free run ((left_runs (le := ctx.positionLe) s context).subset inside)).of_retained
+      fun record member => subValues (left_retained s context) member
+  exact ⟨tameMapped, readiedMapped, ownerStands, .of_freeRuns freeMapped⟩
+
 /-- What every advance, release and begin keeps, at every fuel. -/
 theorem runs_form {precedes : Compensable → Compensable → Prop} {ctx : Ctx}
     (orders : ∀ record other, Feature.Compensation.precedes ctx record other = true ↔ precedes record other) :
     ∀ fuel, AdvanceKept precedes ctx fuel ∧ ReleaseKept precedes ctx fuel ∧ BeginKept precedes ctx fuel
   | 0 => by
-    refine ⟨fun _ _ _ _ _ _ _ _ ran => ?_, fun _ _ _ _ _ _ _ ran => ?_, fun _ _ _ _ _ _ _ _ _ _ _ ran => ?_⟩
+    refine ⟨fun _ _ _ _ _ _ _ _ ran => ?_, fun _ _ _ _ _ _ _ _ _ ran => ?_, fun _ _ _ _ _ _ _ _ _ _ _ ran => ?_⟩
     · obtain ⟨_, _, same, _⟩ := Laws.Compensation.advance_spec ran
       exact absurd same (by omega)
-    · obtain ⟨_, _, same, _⟩ := Laws.Compensation.release_spec ran
+    · obtain ⟨_, same, _⟩ := Laws.Compensation.release_spec ran
       exact absurd same (by omega)
     · obtain ⟨_, _, _, ⟨_, same, _⟩⟩ := Laws.Compensation.beginHandler_spec ran
       exact absurd same (by omega)
   | less + 1 =>
     have ⟨advances, releases, begins⟩ := runs_form orders less
     ⟨fun _ _ _ _ tame readied stands free ran => advance_formed orders begins releases tame readied stands free ran,
-      fun _ _ _ tame readied stands free ran => release_formed advances tame readied stands free ran,
+      fun _ _ _ _ tame readied stands free found ran => release_formed advances tame readied stands free found ran,
       fun _ _ _ _ _ _ tame readied stands source free ran =>
         begin_formed advances tame readied stands source free ran⟩
 
