@@ -106,6 +106,7 @@ def orderClasses : List OrderClass := [
   ⟨(·.implicitCompensation == .everySubProcess), unclaimed⟩,
   ⟨(·.errorExitCompensation == .compensatesContained), unclaimed⟩,
   ⟨(·.multiInstanceCompensation == .perInstance), unclaimed⟩,
+  ⟨(·.cancelledInstanceCompensation == .compensable), unclaimed⟩,
   ⟨(·.transactionMethods == .compatibilityAsCompensate), unclaimed⟩,
   ⟨(·.compensationReferenceScope == .eventSubProcessParent), unclaimed⟩,
   ⟨(·.abnormalScopeEnd == .completesNormally), none⟩,

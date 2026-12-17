@@ -91,8 +91,8 @@ def callRules : List CallRule :=
 begin pipeline `Kernel.Step.Begin` call (guard 17). Each must have a caller there, so a renamed hook fails rather than leaving its rule empty. -/
 def pipelineHooks : List Name :=
   [`Kernel.Hooks.leave, `Kernel.Hooks.writeOutputs, `Kernel.Hooks.completed, `Kernel.Hooks.outflow,
-   `Kernel.Hooks.instanceCompleted, `Kernel.Hooks.handlerCompleted, `Kernel.Hooks.handlerEnded,
-   `Kernel.Hooks.completeScope,
+   `Kernel.Hooks.instanceCompleted, `Kernel.Hooks.instanceEnded, `Kernel.Hooks.handlerCompleted,
+   `Kernel.Hooks.handlerEnded, `Kernel.Hooks.completeScope,
    `Kernel.Hooks.completeCall, `Kernel.Hooks.completeBody, `Kernel.Hooks.cancelled, `Kernel.Hooks.written]
 
 /-- The structures whose fields a structure update is read for, `State` first: a written field is named by its
@@ -118,6 +118,7 @@ def fieldWriters : List (Name × List Name) :=
   let lifecycle := [`Kernel.State, `Kernel.Step]
   summarizedFields.map (·, lifecycle) ++
   [(`Kernel.State.activations, lifecycle), (`Kernel.State.variables, [`Kernel.State]), (`Kernel.State.writes, lifecycle),
+   (`Kernel.State.handledError, [`Kernel.State]),
    (`Kernel.State.draft, [`Kernel.State, `Kernel.Step, `Kernel.Hooks]), (`Kernel.State.owners, [`Kernel.State]),
    (`Kernel.State.attached, [`Kernel.State]), (`Kernel.State.elements, [`Kernel.State]),
    (`Kernel.State.reachIn, lifecycle), (`Kernel.Compensations.resumes, [`Kernel.State]),
@@ -134,7 +135,11 @@ def budgets : List (Name × Nat) := [
   (`Kernel.Population.Command, 2), -- owner decision 2026-12-09 (O-J-5): the sites measured when it became guarded
   (`Kernel.JobPhase, 5), -- owner decision 2026-12-11: the sites measured when it became guarded
   (`Kernel.Token, 4), -- owner decision 2026-12-11: the sites measured when it became guarded
+  (`Kernel.DeferredAction, 1), -- root decision 2026-12-17: the sites measured when it became guarded
   (`Kernel.ItemSite, 6), -- owner decision 2026-12-11: the sites measured when it became guarded
+  (`Kernel.InstanceStatus, 2), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.Iteration, 4), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.Resume, 2), -- root decision 2026-12-17: the sites measured when it became guarded
   (`Kernel.TakeOrder, 1), -- owner decision 2026-12-12: the sites measured when it became guarded
   (`Kernel.BranchSchedule, 35), -- owner decision 2026-12-12: the sites measured when it became guarded
   -- The JUEL types (M2), measured 2026-11-10; each is its TypeScript budget plus the derived `Repr` instance that
@@ -756,6 +761,7 @@ structure Hooks where
   leave : State → State := id
   writeOutputs : State → State := id
   instanceCompleted : State → State := id
+  instanceEnded : State → State := id
   handlerCompleted : State → State := id
   handlerEnded : State → State := id
   completeScope : State → State := id
@@ -784,8 +790,8 @@ def storeRun (state : State) : State :=
 end State
 namespace Step
 def complete (hooks : Hooks) (state : State) : State :=
-  hooks.handlerEnded (hooks.handlerCompleted (hooks.instanceCompleted (hooks.writeOutputs (hooks.leave
-    (hooks.completed (hooks.outflow state))))))
+  hooks.handlerEnded (hooks.handlerCompleted (hooks.instanceEnded (hooks.instanceCompleted (hooks.writeOutputs
+    (hooks.leave (hooks.completed (hooks.outflow state)))))))
 def idle (hooks : Hooks) (state : State) : State :=
   hooks.written (hooks.cancelled (hooks.completeBody (hooks.completeCall (hooks.completeScope state))))
 def lifecycle (state : State) : State :=

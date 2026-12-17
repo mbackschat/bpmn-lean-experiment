@@ -40,16 +40,15 @@ structure StartKeeps (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) (au
 kept busy (`Step.idleSeed`): one idle once they are unmarked was idle before or among them (`busyUnmark_idle`). -/
 theorem ordered_tracked {log : RunLog} {state : State} (keyed : Laws.State.ScopesKeyed state.scopeMap)
     (tracked : Laws.State.IdleTracked state) : Laws.State.IdleTracked (ordered log state) := by
-  intro entry member root idle
+  intro entry member framed root idle
   have unmarked : (busyUnmark state.busyCount
       ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))).getD entry.id 0 = 0 := by
     simpa [Laws.State.idle_def] using idle
   have candidate : entry.id ∈ idleCandidates state := by
     rw [Laws.Step.idleCandidates_def]
-    refine List.mem_filter.mpr ⟨?_, Std.ExtTreeMap.mem_iff_contains.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr
-      (by rw [(Laws.State.mem_scopeList_keyed keyed).mp member]; rfl))⟩
+    refine List.mem_filter.mpr ⟨?_, by rw [(Laws.State.mem_scopeList_keyed keyed).mp member]; simp [framed]⟩
     rcases Laws.State.busyUnmark_idle (marked := []) (by rw [Laws.State.busyMark_nil]; exact unmarked) with before | dropped
-    · obtain ⟨unit, reported⟩ := tracked entry member root (by simpa [Laws.State.idle_def] using before)
+    · obtain ⟨unit, reported⟩ := tracked entry member framed root (by simpa [Laws.State.idle_def] using before)
       exact List.mem_append_left _ (mem_idleReportedScopes reported)
     · exact List.mem_append_right _ dropped
   dsimp only [ordered]

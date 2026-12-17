@@ -67,8 +67,8 @@ structure SnapshotFixed (before after : MultiInstanceRun) : Prop where
   scope : after.scope = before.scope
   element : after.element = before.element
   occurrence : after.occurrence = before.occurrence
-  filledStays : ∀ (index : Nat) (output : Option Value), before.instances[index]? = some (.completed output) →
-    after.instances[index]? = some (.completed output)
+  endedStays : ∀ (index : Nat) (how : Laws.State.InstanceEnd), before.instances[index]? = some how.slot →
+    after.instances[index]? = some how.slot
 
 /-- The body occurrence is present under the body role; every running instance has a scope occurrence of its own,
 directly below the body's, and no two slots share one (§13.3.7; CIB makes each instance a scope under the body). -/
@@ -265,7 +265,8 @@ def filledCount (run : MultiInstanceRun) : Nat :=
   (run.instances.filter fun
     | .completed _ => true
     | .waiting => false
-    | .active _ => false).length
+    | .active _ => false
+    | .terminated => false).length
 
 /-- The number of a body's active instances as CIB counts them: never below 1 in sequential mode
 (`SequentialMultiInstanceActivityBehavior:38-45`), the unfilled slots in parallel mode
@@ -298,11 +299,11 @@ def BeginsInOrder (facts : List StartedFact) (processInstance : InstanceName) (e
 
 /-! ## Slot shapes -/
 
-/-- A sequential body runs one instance at a time: the slots before the running one are filled, those after it wait
-(§13.3.7, Table 10.29). -/
+/-- A sequential body runs one instance at a time: the slots before the running one ended, completed or terminated, and
+those after it wait (§13.3.7, Table 10.29). -/
 def SequentialSlots (run : MultiInstanceRun) : Prop :=
-  ∃ filled current waiting, run.instances = filled ++ current ++ waiting ∧
-    (∀ slot ∈ filled, ∃ output, slot = .completed output) ∧ current.length ≤ 1 ∧
+  ∃ ended current waiting, run.instances = ended ++ current ++ waiting ∧
+    (∀ slot ∈ ended, ∃ how : Laws.State.InstanceEnd, slot = how.slot) ∧ current.length ≤ 1 ∧
     (∀ slot ∈ current, ∃ scope, slot = .active scope) ∧ ∀ slot ∈ waiting, slot = .waiting
 
 /-- A parallel body generates every instance together, so no slot waits; when each begins is the branch schedule's. -/

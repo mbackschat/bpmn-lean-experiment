@@ -230,10 +230,11 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
   called root. -/
   enter : ∀ state element locals occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
     element = occurrence.element →
-    inv (state.enterScope element occurrence.scope locals (some occurrence.id)).1 ∧
-      (state.enterScope element occurrence.scope locals (some occurrence.id)).1.occurrences = state.occurrences ∧
-      ∀ root ∈ (state.enterScope element occurrence.scope locals (some occurrence.id)).1.scopes,
-        root.calledInstance.isSome → root ∈ state.scopes
+    inv (state.enterScope element occurrence.scope locals (some occurrence.id) true).1 ∧
+      (state.enterScope element occurrence.scope locals (some occurrence.id) true).1.occurrences = state.occurrences ∧
+      (∀ root ∈ (state.enterScope element occurrence.scope locals (some occurrence.id) true).1.scopes,
+        root.calledInstance.isSome → root ∈ state.scopes) ∧
+      Laws.State.StagesKept state (state.enterScope element occurrence.scope locals (some occurrence.id) true).1
   /-- An Activity's User Task item for a begun occurrence that stands, of an element the program declares no start
   Event, numbered under its element's counter; it keeps the occurrences. -/
   openUserTask : ∀ state (detail : UserTaskDetail) occurrence, inv state → occurrence ∈ state.occurrences →
@@ -470,14 +471,12 @@ theorem cancelIncidentProcess_keeps {inv : State → Prop} (ops : WorkOps progra
   cases ran
   exact ops.cancel _ holds
 
-/-- A raising Activity's Error-path leave (`Feature.Work.mappedErrorOutputs`) writes through `write`, outward only, and
-then queues the Activity's raised completion: whatever those keep, it keeps. -/
+/-- What a raising Activity's Error path writes (`Feature.Work.mappedErrorOutputs`) goes through `write`, outward only:
+whatever those writes keep, it keeps. -/
 theorem mappedErrorOutputs_keeps {motive : State → Prop}
     {write : Ctx → ScopeOccurrenceId → List (String × Value) → WriteRule → State → Outcome} {ctx : Ctx} {origin : Origin}
     {installed : List (String × Value)} {state after : State}
     (writes : ∀ scope values state after, motive state → write ctx scope values .outward state = .ok after → motive after)
-    (complete : ∀ state host, origin.host = some host → motive state →
-      motive (state.signal (.complete host .raised [] .outward)))
     (holds : motive state) (ran : Feature.Work.mappedErrorOutputs write ctx origin installed state = .ok after) :
     motive after := by
   unfold Feature.Work.mappedErrorOutputs at ran
@@ -486,9 +485,7 @@ theorem mappedErrorOutputs_keeps {motive : State → Prop}
   | some host =>
     simp only [hosted, bind, Except.bind] at ran
     repeat' split at ran
-    all_goals first | (simp at ran; done) | cases ran
-    all_goals first | exact complete _ _ hosted (writes _ _ _ _ holds ‹_›) |
-      exact complete _ _ hosted (writes _ _ _ _ (writes _ _ _ _ holds ‹_›) ‹_›)
+    all_goals first | (simp at ran; done) | exact writes _ _ _ _ holds ran | exact writes _ _ _ _ (writes _ _ _ _ holds ‹_›) ran
 
 /-- `Hooks.triggerActivity` keeps `inv` for an open item: a delivery completes the Receive Task its item waits for. -/
 theorem triggerActivity_keeps {inv : State → Prop} (ops : WorkOps program inv) {hooks : Feature.Work.WorkHooks} {ctx : Ctx}
@@ -550,8 +547,23 @@ theorem enterLocal_keeps {inv : State → Prop} (ops : WorkOps program inv) {hea
     exact ⟨ops.bind _ _ _ holds member, by rw [same.occurrences]; exact member, fun _ inside _ => by rw [same.scopes] at inside; exact inside⟩
   split
   · exact ⟨holds, member, fun _ inside _ => inside⟩
-  · obtain ⟨entered, same, called⟩ := ops.enter state header.id inputs occurrence holds member begun named
+  · obtain ⟨entered, same, called, _⟩ := ops.enter state header.id inputs occurrence holds member begun named
     exact ⟨entered, same ▸ member, called⟩
+
+/-- An Event's frame with its inputs keeps `inv`, its begun occurrence and what a throw's trigger reads. -/
+theorem enterEvent_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.program inv) {header : Header} {payload : EventPayload}
+    {occurrence : Occurrence} {state after : State} (holds : inv state) (member : occurrence ∈ state.occurrences)
+    (begun : occurrence.begun = true) (named : header.id = occurrence.element)
+    (ran : Feature.Work.enterEvent ctx header payload occurrence state = .ok after) :
+    inv after ∧ occurrence ∈ after.occurrences ∧ Laws.State.StagesKept state after := by
+  unfold Feature.Work.enterEvent at ran
+  obtain ⟨inputs, _, ran⟩ := ok_bind ran
+  cases ran
+  unfold Feature.Work.enterInputs
+  split
+  · exact ⟨holds, member, .refl _⟩
+  · obtain ⟨entered, same, _, kept⟩ := ops.enter state header.id inputs occurrence holds member begun named
+    exact ⟨entered, same ▸ member, kept⟩
 
 /-- The job a crossing numbers changes only the issue table, so it keeps the occurrences. -/
 theorem crossJob_occurrences (program : Program) (state : State) (occurrence : Occurrence) :
@@ -780,7 +792,7 @@ the called root. -/
 which it owns. -/
 theorem enterInputs_eq (framed : Bool) (header : Header) (inputs : List (String × Value)) (occurrence : Occurrence) (state : State) :
     Feature.Work.enterInputs framed header inputs occurrence state =
-      if inputs.isEmpty && !framed then state else (state.enterScope header.id occurrence.scope inputs (some occurrence.id)).1 := by
+      if inputs.isEmpty && !framed then state else (state.enterScope header.id occurrence.scope inputs (some occurrence.id) true).1 := by
   unfold Feature.Work.enterInputs; rfl
 
 /-- The work record that names a Call is that Call's. -/

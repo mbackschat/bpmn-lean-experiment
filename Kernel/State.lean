@@ -29,7 +29,22 @@ inductive InstanceStatus where
   | completed
   | cancelled
   | failed
-  deriving DecidableEq
+  /-- The process ended abnormally without a failure: "the entire Process is abnormally terminated" (BPMN 2.0.2
+  §13.5.6), or an interrupting Event Sub-Process no Error began ended it (§13.5.4, §13.2; CIB-INT-0007). -/
+  | terminated
+
+/-- Whether the instance still takes inputs: every other status is final. -/
+def InstanceStatus.isRunning : InstanceStatus → Bool
+  | .running => true
+  | .completed | .cancelled | .failed | .terminated => false
+
+/-- The status's published name. -/
+def InstanceStatus.statusName : InstanceStatus → String
+  | .running => "running"
+  | .completed => "completed"
+  | .cancelled => "cancelled"
+  | .failed => "failed"
+  | .terminated => "terminated"
 
 /-- Where writes land (`Kernel.Feature.Data`). -/
 inductive WriteRule where
@@ -38,20 +53,6 @@ inductive WriteRule where
   | outward
   /-- The writing scope's own variables, the rule of one Multi-Instance instance's output. -/
   | own
-
-/-- Every write logs, same-value updates and entry writes included (PC-CONDITION-01, PC-CONDITION-04). -/
-structure WriteEvent where
-  scope : ScopeOccurrenceId
-  name : String
-  kind : VariableEvent
-
-/-- What fired a subscription. -/
-inductive Fired where
-  -- guard-exception(3): what a firing carried, handed to the one owner of `Trigger`; it adds no dispatch of its own.
-  | timer (logicalTimeMs : Nat)
-  | message (delivery : DeliveryInput)
-  | signal (firing : SignalFiring)
-  | condition (write : Option WriteEvent)
 
 /-- Guarded type: `Kernel.Step` owns matching on it. The cross-feature protocol: a feature that needs another
 feature's mechanism enqueues a signal, and `Step` hands it to the owning hook before any token moves. -/
@@ -174,6 +175,10 @@ structure State where
   slots : FeatureSlots := {}
   /-- Present exactly when `status` is `failed`. -/
   failure : Option InstanceFailure := none
+  /-- The Error that began the interrupting Event Sub-Process the root scope occurrence ends with, where its end ends the
+  instance (`Ctx.endsInstance`): the instance fails with it once the handler completes, which may be in a later input.
+  Written with the clearing of the root (`State.handling`), so it belongs to the handler that stands. -/
+  handledError : Option InstanceFailure := none
   /-- The occurrence facts of a committed input, its transitions in run order (`Step.orderJournal`); empty while the
   closure runs. -/
   journal : List Transition := []
@@ -271,6 +276,9 @@ cancellation order reads their order (`State.clearInside`). -/
 abbrev occurrences (state : State) : List Occurrence := occurrenceList state.occurrenceMap
 
 def root : ScopeOccurrenceId := .ofSegments []
+
+/-- Record the Error that began the handler the root now ends with, or that none did: the one writer of `handledError`. -/
+def handling (state : State) (failure : Option InstanceFailure) : State := { state with handledError := failure }
 
 /-- The reach reports once a writer changes the reach entries of `scopes` and the occurrence records `ids`
 (`State.reporting`): the scopes, and the scope occurrence of each record. A record of an occurrence that is not parked is
@@ -518,10 +526,11 @@ def recordEnd (state : State) (key : OccurrenceKey) (terminal : Terminal) : Stat
 
 /-- Begin what `request` names: its reservation, placed in the request's scope and re-keyed there when its key leads
 with another scope occurrence (DC26), or a fresh occurrence numbered under `role`. A reservation keeps its activation,
-so an armed subscription's number is its occurrence's number. -/
+so an armed subscription's number is its occurrence's number. Its published parent is looked up from the scope occurrence
+it is published in, a compensation handler's being its continuation's (`Continuation.home?`). -/
 def beginOccurrence (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
     State × Occurrence :=
-  let parent := state.parentKey request.scope
+  let parent := state.parentKey (request.continuation.home?.getD request.scope)
   let reservedOccurrence := request.reserved.bind state.occurrence?
   let (state, occurrence) :=
     match reservedOccurrence with
@@ -649,22 +658,22 @@ def closeItem (state : State) (id : ItemKey) : State :=
       idled := idleReport state.idled state.issuing ((state.openItems[id]?).toList.flatMap OpenItem.busy) }
 
 /-- Enter a new scope occurrence of `element` inside `parent`, with the given local variables (`Variables.ofBindings`). The scope
-belongs to `occurrence`, when it has one. -/
+belongs to `occurrence`, when it has one, and is its frame where `frame` says so (`ScopeOccurrence.frame`). -/
 def enterScope (state : State) (element : ElementId) (parent : ScopeOccurrenceId)
-    (locals : List (String × Value)) (occurrence : Option OccurrenceId) : State × ScopeOccurrenceId :=
+    (locals : List (String × Value)) (occurrence : Option OccurrenceId) (frame : Bool := false) : State × ScopeOccurrenceId :=
   let (state, ordinal) := state.issue (.scope { parent, element })
   let id := parent.child element ordinal
   let (state, position) := state.issuePosition
   let left := state.calledAt id
   ({ state with
-      scopeMap := state.scopeMap.insert id { id, element := some element, position, occurrence }
+      scopeMap := state.scopeMap.insert id { id, element := some element, position, occurrence, frame }
       owners := ownersPut (ownersDrop state.owners id ((state.scopeMap[id]?).bind (·.occurrence))) id occurrence
       variables := state.variables.insert id (Variables.ofBindings locals)
       busyCount := busyUnmark (busyMark state.busyCount id.parent?.toList)
         ((state.scopeMap[id]?).toList.filterMap (·.parent))
-      reachIn := reachUnmark (reachMark state.reachIn ({ id, element := some element, position, occurrence } : ScopeOccurrence).elementReach)
+      reachIn := reachUnmark (reachMark state.reachIn ({ id, element := some element, position, occurrence, frame } : ScopeOccurrence).elementReach)
         ((state.scopeMap[id]?).toList.flatMap ScopeOccurrence.elementReach)
-      reporting := state.reachReported ((({ id, element := some element, position, occurrence } : ScopeOccurrence).elementReach ++
+      reporting := state.reachReported ((({ id, element := some element, position, occurrence, frame } : ScopeOccurrence).elementReach ++
         (state.scopeMap[id]?).toList.flatMap ScopeOccurrence.elementReach).map (·.1))
       calledIn := countUnmark state.calledIn left
       leftInstances := leftRecord state.leftInstances left
@@ -714,6 +723,25 @@ def visible (state : State) (program : Program) (scope : ScopeOccurrenceId) : Li
     | _ :: rest, scope, segments =>
       state.frame program scope ++
         if state.calledRoot scope then [] else if state.stands scope then go rest (scope.up segments) rfl else []
+  go scope.segments scope rfl
+
+/-- Whether the scope occurrence `entry` is an Event's frame (R-16), which holds the Event's locals and is no level of the
+process: nothing but a compensation run a throw started lies in one. -/
+def eventFrame (program : Program) (entry : ScopeOccurrence) : Bool :=
+  entry.calledInstance.isNone && ((entry.element.bind program.element?).bind (·.event?)).isSome
+
+/-- The scope occurrence a compensation handler begun in a context below `scope` is published in: the nearest from
+`scope` outward that is neither an Event's frame nor without an occurrence of its own, as a context is. CIB reads a
+handler's parent activity instance past the throwing execution (`DefaultHistoryEventProducer.java:104-105`,
+`CompensationBehavior#getParentActivityInstanceId`), though the handler runs below it and reads its locals. -/
+def publishedIn (state : State) (program : Program) (scope : ScopeOccurrenceId) : ScopeOccurrenceId :=
+  let rec go : (segments : List ScopeSegment) → (scope : ScopeOccurrenceId) → scope.segments = segments →
+      ScopeOccurrenceId
+    | [], scope, _ => scope
+    | _ :: rest, scope, segments =>
+      let passed := (state.scopeOf? scope).any fun entry =>
+        entry.calledInstance.isNone && (entry.occurrence.isNone || eventFrame program entry)
+      if passed && state.stands (scope.up segments) then go rest (scope.up segments) rfl else scope
   go scope.segments scope rfl
 
 end State

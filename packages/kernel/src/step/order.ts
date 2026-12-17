@@ -8,14 +8,13 @@
  * key order, which reads no log. Every choice picks the least entry under a strict total order that ends in the unit key
  * itself, so no choice reads the iteration order of a unit-keyed map (KD7).
  */
-import { assertNever, BranchSchedule, elementActivity, programElement } from "../il/types.js";
+import { assertNever, BranchSchedule } from "../il/types.js";
 import { type Ctx, unranked } from "../hooks.js";
 import {
-  breadthUnitKey, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, idle, occurrenceOf, root, scopeList, freshIssue, type Issue, type IssueTable, occurrenceIdParts, orderedEntries, orderedErase, orderedGet,
+  breadthUnitKey, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, idle, root, scopeList, freshIssue, type Issue, type IssueTable, occurrenceIdParts, orderedEntries, orderedErase, orderedGet,
   orderedGetD, orderedHas, orderedInsert, orderedMaxKey, orderedMinKey, orderedSize, type OrderedMap, type Parked,
   parkedReported, positionUnit, type Signal, type State, type Token, tokenUnit, type UnitKey, compareParkedPlace, type ParkedIndex,
   type ParkedPlace, placeOfArrival, type ScopeOccurrence,
-  activationRoleIsElement,
 } from "../state.js";
 import { oneAtATime, type SlotKey } from "./offer.js";
 
@@ -309,26 +308,17 @@ export function enabledUnits(state: State, batch: UnitKey | null, idleScopes: re
   return [...tokens, ...idleScopes.map((scope): Enabled => ({ tag: EnabledTag.Idle, scope }))];
 }
 
-/** Lean's `activityLocal`: an Activity's local-variable scope occurrence, owned by an Activity that is no Multi-Instance body and calls no instance. */
-export function activityLocal(ctx: Ctx, state: State, scope: ScopeOccurrence): boolean {
-  if (scope.calledInstance !== null || scope.occurrence === null) return false;
-  const occurrence = occurrenceOf(state, scope.occurrence);
-  if (occurrence === null) return false;
-  const element = programElement(ctx.program, occurrence.element);
-  return element !== null && elementActivity(element) !== null && activationRoleIsElement(occurrence.role);
-}
-
 /**
  * Lean's `idleChecks`: the scope occurrences an idle check may complete through their owners, idle by the busy index
- * (`idle`), other than the root and no Activity's local scope occurrence. Each check is enabled only once no signal is
+ * (`idle`), other than the root and no frame (`ScopeOccurrence.frame`). Each check is enabled only once no signal is
  * queued (`enabledUnits`; `settle` reads idle checks only then), so no queued signal names the scope occurrence or one
  * inside it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep). It passes
  * over every scope occurrence, which only a `choose` schedule reads (`chosenUnit` asks it lazily); the kernel's own order
  * reads the idle index (`idleIndexed`).
  */
-export function idleChecks(ctx: Ctx, state: State): readonly ScopeOccurrence[] {
+export function idleChecks(state: State): readonly ScopeOccurrence[] {
   return scopeList(state.scopes).filter((scope) =>
-    compareScopeOccurrenceId(scope.id, root) !== 0 && idle(state, scope.id) && !activityLocal(ctx, state, scope));
+    compareScopeOccurrenceId(scope.id, root) !== 0 && idle(state, scope.id) && !scope.frame);
 }
 
 /**

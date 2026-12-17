@@ -188,7 +188,7 @@ def observationOf (program : Program) (state : State) (view : Host.View) : Excep
   let scopes ← Publish.publishedScopes program state
   let waits := (view.openWaits.map renderWait).mergeSort PublishedWait.canonicalLe
   let fields : List (String × Json) := [("kind", "state"), ("instanceId", Json.str state.instanceId),
-    ("status", Json.str (Publish.statusName view.status)), ("logicalTimeMs", toJson state.logicalTimeMs),
+    ("status", Json.str view.status.statusName), ("logicalTimeMs", toJson state.logicalTimeMs),
     ("variables", Codec.bindingsToJson (Publish.variables state)),
     ("scopes", Json.arr (scopes.map scopeJson).toArray),
     ("openWaits", Json.arr (waits.map (·.json)).toArray)]
@@ -374,7 +374,7 @@ def addressJson (address : Host.WaitAddress) : Json :=
 
 /-- `addresses` appears only when an open wait has one; the scenario contract's `waitJson` stays as it is. -/
 def hostViewJson (view : Host.View) : Json :=
-  Json.mkObj ([("status", Json.str (Publish.statusName view.status)),
+  Json.mkObj ([("status", Json.str view.status.statusName),
     ("openWaits", Json.arr (view.openWaits.map waitJson).toArray),
     ("journal", Json.arr (view.journal.map transitionJson).toArray)] ++
     (view.failure.map fun failure => ("failure", failureViewJson failure)).toList ++ broadcastsJson view.broadcasts ++

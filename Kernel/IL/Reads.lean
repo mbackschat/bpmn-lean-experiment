@@ -141,13 +141,17 @@ def armingReads (trigger : Trigger) : NameSet :=
   valuesRead ((view.timer.map (·.schedule.value)).toList ++ (view.message.bind (·.name)).toList ++
     (view.signal.bind (·.name)).toList)
 
-/-- What `element` reads when it begins: its input mappings, every name for a Multi-Instance definition, whose count,
+/-- What an Event's input mappings read, which its frame's entry evaluates (`Kernel.Feature.Work.enterEvent`). -/
+def eventInputReads (element : Element) : NameSet :=
+  (element.event?.map fun (_, payload) => mappingReads payload.envelope.inputs).getD {}
+
+/-- What `element` reads when it begins: its input mappings (an Event's `eventInputReads`), every name for a Multi-Instance definition, whose count,
 collection and condition it evaluates then or later in the closure, what its work reads (`workReads`) and what its throw
 reads (`throwReads`). What the subscriptions its begin opens evaluate is `armingReads`'s. -/
 def beginReads (program : Program) (element : Element) : NameSet :=
   ((element.envelope?.map fun envelope =>
     (mappingReads envelope.inputs).union { all := envelope.multiInstance.isSome }).getD {}).union
-      ((workReads program element).union (throwReads element))
+      ((workReads program element).union ((throwReads element).union (eventInputReads element)))
 
 /-- The value copies a Call maps into its called instance, none for other work: the extraction admission, `releaseReads`
 and the laws share; `Feature.Work.Call.invoke` maps the same set, `copiedMappings work.inputs`. -/

@@ -17,6 +17,7 @@ const nonDefault: Json = {
   implicitCompensation: "everySubProcess",
   errorExitCompensation: "compensatesContained",
   multiInstanceCompensation: "perInstance",
+  cancelledInstanceCompensation: "compensable",
   transactionMethods: "compatibilityAsCompensate",
   compensationReferenceScope: "eventSubProcessParent",
 };

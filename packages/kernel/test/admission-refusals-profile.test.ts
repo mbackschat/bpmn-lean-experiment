@@ -134,6 +134,7 @@ const unclaimed: Json = {
   technicalFailure: "incident", continuationFailure: "incident", conditionOrder: "beforeOutputs", messageCorrelation: "apiCriteria",
   deliveryVariables: "installs", multiInstanceFinalBody: "modeSpecific", multiInstanceOutputs: "none",
   implicitCompensation: "everySubProcess", errorExitCompensation: "compensatesContained", multiInstanceCompensation: "perInstance",
+  cancelledInstanceCompensation: "compensable",
   transactionMethods: "compatibilityAsCompensate", compensationReferenceScope: "eventSubProcessParent",
   compensationHandlerFailure: "propagatesFromHandler", errorCatchVariables: "eventScope",
   multiInstanceBinding: "loopReferences", localValues: "activityLocals", outputContext: "activityScope",

@@ -118,7 +118,22 @@
         "raiseError",
         "raiseEscalation",
         "suspend",
-        "activate"
+        "activate",
+        "modify"
+      ]
+    },
+    "modifyInstruction": {
+      "enum": [
+        "start",
+        "cancel",
+        "cancelAll"
+      ]
+    },
+    "placementSite": {
+      "enum": [
+        "before",
+        "after",
+        "flow"
       ]
     },
     "effectOutcome": {
@@ -146,7 +161,8 @@
         "running",
         "completed",
         "cancelled",
-        "failed"
+        "failed",
+        "terminated"
       ]
     },
     "failure": {
@@ -160,7 +176,7 @@
     "scopeRole": {
       "enum": [
         "processInstance",
-        "activity",
+        "element",
         "multiInstanceBody",
         "multiInstanceInstance",
         "multiInstanceInstanceJob",
@@ -282,6 +298,12 @@
           "enum": [
             "perSubProcessInstance",
             "perInstance"
+          ]
+        },
+        "cancelledInstanceCompensation": {
+          "enum": [
+            "notCompensable",
+            "compensable"
           ]
         },
         "transactionMethods": {

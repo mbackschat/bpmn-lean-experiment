@@ -134,6 +134,20 @@ export enum MultiInstanceCompensation {
   PerInstance = "perInstance",
 }
 
+/**
+ * Whether a Multi-Instance Activity that ended while instances it had begun still ran, cancelling them, can be
+ * compensated.
+ */
+export enum CancelledInstanceCompensation {
+  /**
+   * BPMN 2.0.2 §13.3.7: "The MI Activity is compensated only if all its instances have completed successfully", its
+   * instances being the ones it began (Table 10.30). It retains nothing, nor does anything inside it.
+   */
+  NotCompensable = "notCompensable",
+  /** CIB-INT-0048: CIB compensates what the completed instances retained (`AbstractBpmnActivityBehavior.java:69-74`). */
+  Compensable = "compensable",
+}
+
 /** Which BPMN `transactionMethod` values a Transaction runs. */
 export enum TransactionMethods {
   /** `##Compensate` alone. */
@@ -548,7 +562,10 @@ export enum SignalNames {
 
 /** What a Signal carries besides its address. */
 export enum SignalPayload {
-  /** BPMN 2.0.2 §10.5.1: a Signal is a broadcast trigger and carries no data to its catchers. */
+  /**
+   * No variables. BPMN 2.0.2 §10.5.1 moves a Signal's data only through a throw's Data Input and a catch's Data
+   * Output, which admission refuses (`throw.signal.dataInput`, `event.outputs`).
+   */
   None = "none",
   /**
    * CIB installs a Signal's variables into the receiving scope and the instance a Signal start creates
@@ -725,6 +742,7 @@ export interface ProfileOptions {
   readonly implicitCompensation: ImplicitCompensation;
   readonly errorExitCompensation: ErrorExitCompensation;
   readonly multiInstanceCompensation: MultiInstanceCompensation;
+  readonly cancelledInstanceCompensation: CancelledInstanceCompensation;
   readonly transactionMethods: TransactionMethods;
   readonly compensationReferenceScope: CompensationReferenceScope;
   readonly abnormalScopeEnd: AbnormalScopeEnd;

@@ -86,7 +86,7 @@ if (baseUrl === undefined) {
     );
   });
 
-  for (const terminal of ["completed", "cancelled", "failed"] as const) {
+  for (const terminal of ["completed", "cancelled", "failed", "terminated"] as const) {
     test(`retains a ${terminal} Process as a candidate until both final projections are complete`, async () => {
       await resetOperateDatabase(runtime);
       await insertProcess(runtime, "closed", "closed");
@@ -261,7 +261,7 @@ async function insertExecution(
 async function markFinalExecution(
   runtime: PostgresqlRuntime,
   processInstanceId: string,
-  terminal: "completed" | "cancelled" | "failed",
+  terminal: "completed" | "cancelled" | "failed" | "terminated",
 ): Promise<void> {
   await runtime.query({
     text: `

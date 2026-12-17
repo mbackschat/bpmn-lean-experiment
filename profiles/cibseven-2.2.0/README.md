@@ -15,6 +15,7 @@ The [profile artifact](profile.json) is the CIB Seven 2.2.0 compatibility profil
 | `rootOutputsRerun` | `rollsBack` | `CIB-LIM-0006` |
 | `compensationHandlerFailure` | `propagatesFromHandler` | `CIB-INT-0038` |
 | `implicitCompensation` | `everySubProcess` | `CIB-INT-0036` |
+| `cancelledInstanceCompensation` | `compensable` | `CIB-INT-0048` |
 | `errorCatchVariables` | `eventScope` | `CIB-EXT-0028` |
 | `multiInstanceBinding` | `loopReferences` | `CIB-INT-0014` |
 | `multiInstanceFinalBody` | `modeSpecific` | `CIB-INT-0009` |

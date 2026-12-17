@@ -47,6 +47,9 @@ structure Reading where
   catchesError : Subscription → Option String → Bool := fun _ _ => false
   /-- Whether an element's run raises an Escalation, after which its thrower goes on unless the catcher interrupts it. -/
   escalates : Element → Bool := fun _ => false
+  /-- Each Compensation throw and Cancel End with the handlers it may begin (`handlersBegun`), read once per admission
+  check. -/
+  begins : List (ElementId × List ElementId) := []
 
 /-- One step of a closure walk: an element a token begins, one that completes, a boundary that fires, an element a raise
 passes, which writes its outputs (`interruptedOutputs`, a Call's raised outputs) and goes no further, or the release of a
@@ -696,9 +699,38 @@ def removesChecked (program : Program) (withdrawal : Withdrawal) (id : ElementId
       let held := origins.map fun origin => (chainOf program origin).map (regionHolds program withdrawal origin)
       if held.all (·.isSome) then some (held.any (·.getD false)) else none
 
-/-- Whether `withdrawal` may remove `id`: it does, or `removesChecked` cannot settle it. -/
-def mayRemove (program : Program) (withdrawal : Withdrawal) (id : ElementId) : Bool :=
-  (removesChecked program withdrawal id).getD true
+/-- Whether `id` is one of `handlers`, lies in one, or lies in a called process a Call in one calls; a set that is not
+closed counts as holding it. -/
+def beneath (program : Program) (handlers : List ElementId) (id : ElementId) : Bool :=
+  !handlers.isEmpty && (program.element? id).any fun element =>
+    ((originsOf program element).map fun origins => origins.any fun origin =>
+      ((chainOf program origin).map fun chain => (origin :: chain).any (handlers.contains ·.header.id)).getD true).getD true
+
+/-- Whether `withdrawal`, whose removed throws may have begun `handlers` (`handlersEnded`), may remove `id`: its region
+holds it, or `removesChecked` cannot settle that, or such a handler does. Another throw may have begun the handler, so
+this answers more than the run removes; where a removal excuses a conflict, `surelyRemoves` is asked. -/
+def mayRemove (program : Program) (withdrawal : Withdrawal) (handlers : List ElementId) (id : ElementId) : Bool :=
+  (removesChecked program withdrawal id).getD true || beneath program handlers id
+
+/-- Each Compensation throw and Cancel End of the program with the handlers it may begin (`handlersOf`):
+`Reading.begins`. -/
+def handlersBegun (reading : Reading) (program : Program) : List (ElementId × List ElementId) :=
+  (program.elements.filter reading.compensates).map fun thrower =>
+    (thrower.header.id, (handlersOf reading program thrower).map (·.header.id))
+
+/-- The handlers the throws `withdrawal` may remove may have begun, with those begun by the throws in such a handler: a
+throw's handlers run below it (COMPENSATION-SEMANTICS-SPEC I2), also where they are declared outside its Event
+Sub-Process, so its removal ends them. Each round that adds a handler takes a throw more; once every throw's round has
+passed, every handler is given. -/
+def handlersEnded (reading : Reading) (program : Program) (withdrawal : Withdrawal) : List ElementId :=
+  go reading.begins.length []
+where
+  go : Nat → List ElementId → List ElementId
+    | 0, _ => reading.begins.flatMap (·.2)
+    | fuel + 1, found =>
+      let fresh := ((reading.begins.filter (mayRemove program withdrawal found ·.1)).flatMap (·.2)).filter
+        (!found.contains ·)
+      if fresh.isEmpty then found else go fuel (found ++ fresh.eraseDups)
 
 /-- Whether `withdrawal` surely removes `id`: `removesChecked` settles that it does. -/
 def surelyRemoves (program : Program) (withdrawal : Withdrawal) (id : ElementId) : Bool :=
@@ -733,14 +765,16 @@ def heldSubscriptions (program : Program) (opening : Bool) (element : Element) :
 
 /-- The names of the Conditional subscriptions that `withdrawals` end by removing what carries them: a boundary's host,
 a catch, an Event Sub-Process. -/
-def endedBy (program : Program) (withdrawals : List Withdrawal) : NameSet :=
+def endedBy (reading : Reading) (program : Program) (withdrawals : List Withdrawal) : NameSet :=
   if withdrawals.isEmpty then {}
-  else program.elements.foldl (fun found element =>
-    if withdrawals.any (mayRemove program · element.header.id) then
-      let own := ((element.envelope?.map (·.boundaries)).getD []).map (·.subscription) ++
-        (element.event?.bind (·.2.catch?)).toList ++ ((element.scope?).bind fun (_, payload) => payload.kind.start?).toList
-      found.union (subscriptionNames program false (own.filter conditional))
-    else found) {}
+  else
+    let removals := withdrawals.map fun withdrawal => (withdrawal, handlersEnded reading program withdrawal)
+    program.elements.foldl (fun found element =>
+      if removals.any (fun (withdrawal, handlers) => mayRemove program withdrawal handlers element.header.id) then
+        let own := ((element.envelope?.map (·.boundaries)).getD []).map (·.subscription) ++
+          (element.event?.bind (·.2.catch?)).toList ++ ((element.scope?).bind fun (_, payload) => payload.kind.start?).toList
+        found.union (subscriptionNames program false (own.filter conditional))
+      else found) {}
 
 /-- A visit's identity: its kind and the element or boundary it visits. -/
 def visitKey : Visit → Nat × ElementId
@@ -844,7 +878,7 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
           | .fires _ => {}
           | .passes _ => {}
           | .released _ => {}
-        let removed := endedBy program (found.withdraws.take (found.withdraws.length - withdrawn))
+        let removed := endedBy reading program (found.withdraws.take (found.withdraws.length - withdrawn))
         let found := { found with footprint := found.footprint.union { reads := lifetime.union removed } }
         let arms := !armed && (!found.footprint.writes.names.isEmpty || found.footprint.writes.all)
         let next := next ++ ((releases found).filter fun entry => !before.contains (visitKey entry)).map (·, [])

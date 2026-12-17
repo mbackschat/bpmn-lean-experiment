@@ -3,6 +3,7 @@ module
 public import Kernel.Proofs.Frame.Derived
 public import Kernel.Proofs.Frame.Both
 public import Kernel.Laws.State.RemovalIssuer
+public import Kernel.Laws.Step.Covers
 
 /-! # Proofs: `Step`'s phases beside `WellFormed`
 
@@ -200,6 +201,96 @@ theorem countersFrom_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFor
     exact holds.2.same rfl rfl rfl⟩
 
 end Counters
+
+/-! ## No deferred action under an order-invariant schedule
+
+`Laws.Step.NoDeferred` reads the queued tokens alone, so the state operations that write those discharge it and no
+feature does: emitting flows and deferring begins queue neither a deferred action, and every other one only drops
+tokens. -/
+
+section Deferred
+
+open Kernel.Laws.Step (NoDeferred)
+
+variable (program : Program)
+
+/-- What `NoDeferred` reads: the queued tokens that are no deferred begin. -/
+def deferredReads : List Clause := [.unbegun]
+
+theorem noDeferred_transfers : Transfers deferredReads (NoDeferred program) :=
+  fun _ _ agree held => held.shrink (agree .unbegun (by decide +kernel))
+
+theorem noDeferred_frame : FrameAlongside program (NoDeferred program) :=
+  .derive deferredReads (noDeferred_transfers program)
+    (emit := .given fun s occurrence flows _ _ _ held schedule scope action inside => by
+      rw [Laws.State.allQueuedTokens_emit] at inside
+      exact (List.mem_append.mp inside).elim (held schedule scope action) (Laws.State.deferred_not_mem_flows action flows _))
+    (leaveScope := .given fun le s scope formed present _ held =>
+      held.shrink fun token inside _ => ((Laws.State.leaveScope_left (le := le) formed present).tokens token).mp inside |>.1)
+    (clearInside := .given fun le s scope keep _ _ _ held =>
+      held.shrink fun _ inside _ => (Laws.State.allQueuedTokens_clearInside (le := le) s scope keep).subset inside)
+
+theorem noDeferred_stores : StoresAlongside program (NoDeferred program) :=
+  { noDeferred_frame program with storeRuns := fun _ _ _ _ _ held _ _ => held }
+
+theorem noDeferred_alongside : Alongside program (NoDeferred program) :=
+  { noDeferred_frame program with
+    instanceBegin := fun _ _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held
+    defer := fun s requests _ _ _ held schedule scope action inside => by
+      rw [Laws.State.allQueuedTokens_deferBegins] at inside
+      exact (List.mem_append.mp inside).elim (held schedule scope action) fun begun =>
+        Laws.State.deferred_not_mem_begins action requests (List.mem_reverse.mp begun)
+    leaveInstance := fun le s _ scope formed _ _ present held =>
+      held.shrink fun token inside _ => ((Laws.State.leaveScope_left (le := le) formed present).tokens token).mp inside |>.1
+    runs := fun _ _ _ _ _ held => held }
+
+theorem noDeferred_occurs : OccursAlongside program (NoDeferred program) where
+  reserve s element scope role continuation _ _ _ _ held :=
+    held.shrink fun _ inside _ => (Laws.State.reserve_reserves s element scope role continuation).tokens ▸ inside
+  occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  enterCalled _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.enterCalled_eq _ _ _ _ _]; exact held
+
+theorem noDeferred_step : StepAlongside program (NoDeferred program) :=
+  { noDeferred_frame program with
+    dequeue := fun _ _ _ _ held => held
+    unqueue := fun _ _ _ held => held
+    untoken := fun _ _ _ _ held => held.shrink fun token inside _ => Laws.State.allQueuedTokens_untoken token inside
+    begin := fun s request role sourceType formed _ _ _ _ held => held.shrink fun _ inside _ =>
+      (Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).tokens
+        ▸ inside
+    cancel := fun le s id formed held => (noDeferred_frame program).cancelOccurrence le
+      (fun _ _ _ _ kept => by rw [Laws.State.withoutRecord_eq]; exact kept) (fun _ _ _ kept => kept) formed held
+    journal := fun _ _ _ _ held _ _ _ => held
+    queueBatch := fun s unit grouped _ _ held => held.shrink fun _ inside _ =>
+      (Laws.State.allQueuedTokens_queueBatch s unit grouped).subset inside
+    runOrder := fun start s log formed _ counted batches _ after made _ scope action inside => by
+      have facts := Laws.Step.ordered_facts log formed counted batches
+      rw [(Laws.Step.compact_quiet (Laws.Step.orderJournal_spec formed counted batches made)
+        ⟨facts.quietSignals, facts.quietTokens⟩).2] at inside
+      cases inside }
+
+/-- The completion pipeline keeps `NoDeferred` beside `WellFormed`. -/
+theorem noDeferred_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
+    Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ NoDeferred program s where
+  startReserved _ s occurrence sourceType holds member unnamed := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+    rw [Laws.State.closeOwnItems_def]
+    cases begun : occurrence.begun
+    · exact holds.2.shrink fun _ inside _ => (Laws.State.startReserved_starts s sourceType begun).tokens ▸ inside
+    · rw [Laws.State.startReserved_begun s sourceType begun]
+      exact holds.2
+  removeOccurrence program le _ occurrence holds member free :=
+    have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
+    ⟨⟨removed.1, (noDeferred_frame program).removeOccurrence le
+      (fun _ _ _ _ kept => by rw [Laws.State.withoutRecord_eq]; exact kept) holds.1 holds.2⟩, removed.2⟩
+  recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, by
+    rw [Laws.State.recordEnd_eq]
+    exact holds.2⟩
+
+end Deferred
 
 /-! ## The transitions and the issuer a body starts from (DC12)
 

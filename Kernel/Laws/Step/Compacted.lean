@@ -924,32 +924,23 @@ theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (c
     resumed := fun run member occurrence leave resume => by
       obtain ⟨old, inside, rfl⟩ := compact_runs_of ran moved member
       obtain ⟨original, was, same⟩ := Option.map_eq_some_iff.mp ((renamedRun_resume _ _).symm.trans resume)
-      cases original with
-      | complete a l =>
-        simp only [renameResume_complete, Resume.complete.injEq] at same
-        obtain ⟨rfl, rfl⟩ := same
-        exact renamedSettled (settled.resumed old inside a l was)
-      | occur => simp at same
+      obtain ⟨a, rfl, rfl⟩ := renameResume_completes.mp same
+      exact renamedSettled (settled.resumed old inside a leave was)
     queued := fun _ _ _ _ _ _ queued => by rw [quiet.1] at queued; cases queued
     placed := fun run member scope active => by
       obtain ⟨old, inside, rfl⟩ := compact_bodies ran member
       rw [renamedBody_instances] at active
       obtain ⟨iteration, was, same⟩ := List.mem_map.mp active
-      cases iteration with
-      | active original =>
-        simp only [renameIteration_active, Iteration.active.injEq] at same
-        subst same
-        obtain ⟨xi, below⟩ := settled.placed old inside original was
-        obtain ⟨issuedAfter, parented⟩ := placedBelow xi fun entry member named => (below entry member named).1
-        have entered := compact_entered ran counted rooted xi fun entry member named => (below entry member named).2
-        exact ⟨issuedAfter, fun entry member named => ⟨parented entry member named, entered entry member named⟩⟩
-      | waiting => simp at same
-      | completed => simp at same
+      obtain ⟨original, rfl, rfl⟩ := renameIteration_activeOf same
+      obtain ⟨xi, below⟩ := settled.placed old inside original was
+      obtain ⟨issuedAfter, parented⟩ := placedBelow xi fun entry member named => (below entry member named).1
+      have entered := compact_entered ran counted rooted xi fun entry member named => (below entry member named).2
+      exact ⟨issuedAfter, fun entry member named => ⟨parented entry member named, entered entry member named⟩⟩
     coherent := fun run member => by
       obtain ⟨old, inside, rfl⟩ := compact_bodies ran member
       have coherent := settled.coherent old inside
       exact rename_coherent coherent _ _ (renameIteration_waiting _) (renameIteration_active _)
-        (renameIteration_completed _) rfl rfl rfl rfl fun x i listed => by
+        (renameIteration_ended _) rfl rfl rfl rfl rfl fun x i listed => by
           have member : Iteration.active x ∈ old.instances := List.mem_iff_getElem?.mpr ⟨i, by
             rw [coherent.getElem?]; exact (coherent.running x i).mpr listed⟩
           obtain ⟨xi, _⟩ := settled.placed old inside x member

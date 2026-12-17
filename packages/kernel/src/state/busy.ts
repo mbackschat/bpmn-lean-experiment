@@ -76,7 +76,8 @@ export function idleReportedScopes(reports: OrderedMap<UnitKey, OrderedMap<Scope
 
 /**
  * Lean's `idleSeed`, the seed unit's set (`State.idleSeed`): a committed state's idle scope occurrences, `scopes` other
- * than the root that `count` holds idle.
+ * than the root that `count` holds idle. Its callers leave out the frames (`ScopeOccurrence.frame`): every waiting
+ * occurrence's is idle, so each input would pass over all of them.
  */
 export function idleSeedOf(count: OrderedMap<ScopeOccurrenceId, number>, scopes: readonly ScopeOccurrenceId[]): OrderedMap<ScopeOccurrenceId, true> {
   return scopes.reduce<OrderedMap<ScopeOccurrenceId, true>>((seed, scope) => scope === rootScope || orderedGet(count, scope, compareScopeOccurrenceId) !== undefined

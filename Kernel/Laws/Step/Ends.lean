@@ -365,15 +365,17 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
 
 /-! ### The draft a micro-step leaves -/
 
-/-- A moved token's micro-step is its arrival's or its deferred begin's. -/
+/-- A moved token's micro-step is its arrival's, its deferred begin's or its deferred action's. -/
 theorem moveToken_microStep {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {token : Token} {state after : State}
     (ran : moveToken hooks ctx unit token state = .ok after) :
     ∃ cause element owner body, microStep hooks ctx unit cause element owner body state = .ok after := by
   cases token with
   | flow => exact ⟨_, _, _, _, moveToken_flow ran⟩
   | begin => exact ⟨_, _, _, _, moveToken_begin ran⟩
+  | deferred => exact ⟨_, _, _, _, moveToken_deferred ran⟩
 
-/-- Every closure micro-step is a micro-step: a moved token's is its arrival's or its deferred begin's. -/
+/-- Every closure micro-step is a micro-step: a moved token's is its arrival's, its deferred
+begin's or its deferred action's. -/
 theorem ClosureStep.microStep {hooks : Hooks} {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after : State}
     (step : ClosureStep hooks ctx log unit state after) :
     ∃ cause element owner body start,

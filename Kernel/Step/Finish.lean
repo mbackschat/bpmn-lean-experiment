@@ -35,7 +35,7 @@ def finishOf? (ctx : Ctx) (state : State) (work : SignalWork) : Option MultiInst
   | .declarationDepthFirst => none
   | .orderInvariant =>
     match work.completion, work.acts with
-    | true, [body] => state.slots.multiInstanceMap[body]?.map (·.toRun body)
+    | true, [body] => state.slots.multiInstanceMap[body]?.map (·.asRun body)
     | _, _ => none
 
 /-- Whether the running micro-step is a join firing offered under `BranchSchedule.orderInvariant`, a unit whose key

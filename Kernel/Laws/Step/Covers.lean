@@ -264,10 +264,10 @@ theorem body_standing (rooted : Rooted u) (covered : RenameCovered u) {k : Occur
 /-- A record's running scope occurrence was issued (`SlotsSettled.placed`), through its coherent instances. -/
 theorem active_issued (settled : SlotsSettled u) {k : OccurrenceId} {v : MultiInstanceRecord}
     (found : u.slots.multiInstanceMap[k]? = some v) {x : ScopeOccurrenceId} (kept : x ∈ v.active) : ScopeIssued u x := by
-  have run : v.toRun k ∈ u.slots.multiInstances := by
+  have run : v.asRun k ∈ u.slots.multiInstances := by
     rw [multiInstances_eq, mem_multiInstanceList]; simpa only [run_occurrence, record_run] using found
   have coherent := settled.coherent _ run
-  obtain ⟨i, held⟩ := coherent.compact x (by simpa only [toRun_active] using kept)
+  obtain ⟨i, held⟩ := coherent.compact x (by simpa only [asRun_active] using kept)
   have slot := (coherent.running x i).mpr held
   rw [← coherent.getElem?] at slot
   exact (settled.placed _ run x (List.mem_of_getElem? slot)).1
@@ -631,13 +631,13 @@ theorem modifyFolds_getElem? {κ β : Type} (g : β → β) (i : Nat) :
 
 /-- **A coherent record's instances moved at its found running-scope entries are its instances renamed whole**
 (`State.renameRecordAt`), when the renaming fixes every running scope occurrence the found ones leave out. -/
-theorem iterationsMoved_eq {r : Issue → Issue} {v : MultiInstanceRecord} {k : OccurrenceId} (coherent : Coherent (v.toRun k))
+theorem iterationsMoved_eq {r : Issue → Issue} {v : MultiInstanceRecord} {k : OccurrenceId} (coherent : Coherent (v.asRun k))
     {moved : List (ScopeOccurrenceId × TreeMap Nat Unit compare)} {T : ScopeOccurrenceId → Prop} (on : FoundOn T moved v.active)
     (fixes : ∀ x ∈ v.active, ¬ T x → renameScope r x = x) :
     moved.foldl (fun iterations entry => entry.2.foldl (fun iterations item _ => iterations.modify item (renameIteration r))
       iterations) v.iterations = v.iterations.map fun _ => renameIteration r := by
   have running : ∀ x i, v.iterations[i]? = some (.active x) ↔ i ∈ v.active.getD x ∅ := by
-    simpa only [toRun_iterations, toRun_active] using coherent.running
+    simpa only [asRun_iterations, asRun_active] using coherent.running
   have runs : ∀ {e}, e ∈ moved → ∀ j, j ∈ e.2 → v.iterations[j]? = some (.active e.1) := fun inside j held => by
     rw [running, Std.ExtTreeMap.getD_eq_getD_getElem?, ((on.mem _).mp inside).2]; exact held
   have apart : moved.Pairwise (fun a b => ∀ j, j ∈ a.2 → j ∉ b.2) :=
@@ -654,8 +654,9 @@ theorem iterationsMoved_eq {r : Issue → Issue} {v : MultiInstanceRecord} {k : 
   cases found : v.iterations[i]? with
   | none => simp
   | some slot =>
-    cases slot with
-    | active x =>
+    cases runs_ : slot.runningIn? with
+    | some x =>
+      obtain rfl := runningIn?_eq.mp runs_
       have held := (running x i).mp found
       have kept := mem_of_mem_activeGetD held
       by_cases t : T x
@@ -666,8 +667,7 @@ theorem iterationsMoved_eq {r : Issue → Issue} {v : MultiInstanceRecord} {k : 
           exact t (this ▸ ((on.mem e).mp member).1)
         rw [ite_eq_right none]
         simp only [Option.map_some, renameIteration_active, fixes x kept t]
-    | waiting => split <;> simp [renameIteration_waiting]
-    | completed output => split <;> simp [renameIteration_completed]
+    | none => split <;> simp [renameIteration_idle runs_]
 
 /-- The record a body keeps, renamed at the scope occurrences the closure issued. -/
 theorem covers_records (settled : SlotsSettled u) :
@@ -679,7 +679,7 @@ theorem covers_records (settled : SlotsSettled u) :
     fun x _ there fresh =>
       issued_listed (active_issued settled found (Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by rw [there]; rfl))) fresh
   obtain ⟨T, on, outside⟩ := touchedFound_on (touchedScopes u.issued).length listed (touchedScopes_nodup _)
-  have run : v.toRun k ∈ u.slots.multiInstances := by
+  have run : v.asRun k ∈ u.slots.multiInstances := by
     rw [multiInstances_eq, mem_multiInstanceList]; simpa only [run_occurrence, record_run] using found
   have coherent := settled.coherent _ run
   have fixes : ∀ x ∈ v.active, ¬ T x → renameScope (commitRenaming schedule start log u) x = x := by
@@ -695,7 +695,7 @@ theorem covers_bodies (counted : CountersFrom start u) (issued : IssuedBelow u) 
     TouchedCovers (fun k v => (renameId (commitRenaming schedule start log u) k, renamedRecord (commitRenaming schedule start log u) v))
       (fun body => body.ordinal.isFresh || u.slots.touchedBodies.contains body) (bodyKeys u) u.slots.multiInstanceMap := by
   have run : ∀ {k : OccurrenceId} {v : MultiInstanceRecord}, u.slots.multiInstanceMap[k]? = some v →
-      v.toRun k ∈ u.slots.multiInstances := fun found => by
+      v.asRun k ∈ u.slots.multiInstances := fun found => by
     rw [multiInstances_eq, mem_multiInstanceList]; simpa only [run_occurrence, record_run] using found
   have bodyIssued : ∀ {k : OccurrenceId} {v : MultiInstanceRecord}, u.slots.multiInstanceMap[k]? = some v → OccurrenceIssued u k := fun found => by
     simpa only [run_occurrence] using (settled.bodies _ (run found)).1
@@ -707,7 +707,7 @@ theorem covers_bodies (counted : CountersFrom start u) (issued : IssuedBelow u) 
     have coherent := settled.coherent _ (run found)
     have fixes : ∀ x ∈ v.active, ¬ False → renameScope (commitRenaming schedule start log u) x = x := by
       intro x kept _
-      obtain ⟨i, held⟩ := coherent.compact x (by simpa only [toRun_active] using kept)
+      obtain ⟨i, held⟩ := coherent.compact x (by simpa only [asRun_active] using kept)
       have slot := (coherent.running x i).mpr held
       rw [← coherent.getElem?] at slot
       exact issued_fixed ((settled.placed _ (run found) x (List.mem_of_getElem? slot)).1) (activeFresh x kept)
@@ -904,7 +904,7 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
   have bodies : ∀ (k : OccurrenceId) v, t.slots.multiInstanceMap[k]? = some v → v.scope ∈ standingKeys t ∧
       ∀ entry ∈ t.scopes, entry.id = v.scope → entry.parent = some k.scope ∧ entry.occurrence = some k :=
       fun k v found => by
-    have run : v.toRun k ∈ t.slots.multiInstances := by
+    have run : v.asRun k ∈ t.slots.multiInstances := by
       rw [multiInstances_eq, mem_multiInstanceList]; simpa only [run_occurrence, record_run] using found
     obtain ⟨old, held, same⟩ := compact_bodies ran run
     have scope : v.scope = renameScope (commitRenaming schedule start log u) old.scope := by
@@ -915,8 +915,8 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
       have moved := congrArg MultiInstanceRun.occurrence same
       rw [run_occurrence] at moved
       exact moved.symm
-    obtain ⟨standing, link⟩ := covered.bodies old.occurrence old.toRecord (mem_multiInstanceList.mp held)
-    have recorded : old.toRecord.scope = old.scope := by
+    obtain ⟨standing, link⟩ := covered.bodies old.occurrence old.asRecord (mem_multiInstanceList.mp held)
+    have recorded : old.asRecord.scope = old.scope := by
       have moved := congrArg MultiInstanceRun.scope (run_record old)
       rw [run_eq] at moved
       exact moved

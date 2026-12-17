@@ -105,6 +105,7 @@ function renameIteration(rename: Rename, iteration: Iteration): Iteration {
       return { ...iteration, scope: renameScope(rename, iteration.scope) };
     case IterationTag.Waiting:
     case IterationTag.Completed:
+    case IterationTag.Terminated:
       return iteration;
   }
   return assertNever(iteration);
@@ -319,7 +320,7 @@ export function recountBusy(state: State): State {
   const scopes = scopeList(state.scopes);
   return {
     ...state, busyCount, reachIn: reachMark(null, reachEntries(state)),
-    calledIn: countMark(null, calledNames(scopes), compareInstanceName), idleSeed: idleSeedOf(busyCount, scopes.map((entry) => entry.id)),
+    calledIn: countMark(null, calledNames(scopes), compareInstanceName), idleSeed: idleSeedOf(busyCount, scopes.filter((entry) => !entry.frame).map((entry) => entry.id)),
   };
 }
 
@@ -535,6 +536,7 @@ function renameState(
     journal: state.journal.map((transition) => renameTransition(rename, transition)),
     intents: state.intents.map((intent) => ({ ...intent, origin: renameName(rename, intent.origin) })),
     failure: state.failure === null ? null : renameFailure(rename, state.failure),
+    handledError: state.handledError === null ? null : renameFailure(rename, state.handledError),
   });
   return {
     ...renamed, refs: refsOf(renamed), owners: ownersOf(renamed.scopes), attached: itemsOf(openItemAttachedTo, renamed.openItems, compareOccurrenceId),
@@ -632,6 +634,7 @@ export function renameTouched(
     journal: state.journal.map((transition) => renameTransition(rename, transition)),
     intents: state.intents.map((intent) => ({ ...intent, origin: renameName(rename, intent.origin) })),
     failure: state.failure === null ? null : renameFailure(rename, state.failure),
+    handledError: state.handledError === null ? null : renameFailure(rename, state.handledError),
     busyCount: busyUnmark(busyMark(state.busyCount, touchedBusy(renamed)), touchedBusy(old)),
     reachIn: reachUnmark(reachMark(state.reachIn, touchedReach(renamed)), touchedReach(old)),
     calledIn: countUnmark(countMark(state.calledIn, calledNames(renamed.scopes), compareInstanceName), calledNames(old.scopes), compareInstanceName),

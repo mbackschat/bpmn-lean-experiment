@@ -9,7 +9,7 @@
  * and `multiInstanceCompensation` are refused likewise only for the programs their alternative would change.
  */
 import {
-  AbnormalScopeEnd, BranchSchedule, BusinessRuleTask, CallBindingTime, CalledElementResolution, CollectionRead,
+  AbnormalScopeEnd, BranchSchedule, BusinessRuleTask, CallBindingTime, CalledElementResolution, CancelledInstanceCompensation, CollectionRead,
   CompensationHandlerFailureTag, CompensationOrder, CompensationReferenceScope, ConditionOrder, ConditionalRetrigger,
   ConditionalStart, ConfiguredTask, ContinuationFailure, DeliveryVariables, DeploymentErrors, ErrorCatchVariables,
   ErrorExitCompensation, ErrorPathOutputs, Evaluator, HandlerEscalation, ImplicitCompensation, InclusiveJoinReach,
@@ -111,6 +111,7 @@ const orderClasses: readonly OrderClass[] = [
   { selects: (selected) => selected.implicitCompensation === ImplicitCompensation.EverySubProcess, needs: unclaimed },
   { selects: (selected) => selected.errorExitCompensation === ErrorExitCompensation.CompensatesContained, needs: unclaimed },
   { selects: (selected) => selected.multiInstanceCompensation === MultiInstanceCompensation.PerInstance, needs: unclaimed },
+  { selects: (selected) => selected.cancelledInstanceCompensation === CancelledInstanceCompensation.Compensable, needs: unclaimed },
   { selects: (selected) => selected.transactionMethods === TransactionMethods.CompatibilityAsCompensate, needs: unclaimed },
   { selects: (selected) => selected.compensationReferenceScope === CompensationReferenceScope.EventSubProcessParent,
     needs: unclaimed },

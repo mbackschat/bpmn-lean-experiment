@@ -229,8 +229,8 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
   issued s holds := ops.issued s holds.1
   keyed s holds := ops.keyed s holds.1
   slotScopesIssued s holds := ops.slotScopesIssued s holds.1
-  record le s run index scope output results holds member slot stands fits := by
-    have recorded := ops.record le s run index scope output results holds.1 member slot stands fits
+  record le s run index scope how results holds member slot stands fits := by
+    have recorded := ops.record le s run index scope how results holds.1 member slot stands fits
     have parentOf := fun entry inside named =>
       ((holds.1.settled.placed run member _ (List.mem_of_getElem? slot)).2 entry inside named).1
     obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands
@@ -341,6 +341,8 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
   begin s request holds stands inner flows owned nodup admitted anchored :=
     ⟨ops.begin s request holds.1 stands inner flows owned nodup admitted (anchored.mono fun _ => And.left),
       side.signalBegin _ _ holds.1 (.flows flows owned) anchored holds.2⟩
+  endInstance s status failure holds recorded := ⟨ops.endInstance s status failure holds.1 recorded, side.signal holds.2 _⟩
+  handling s handledError holds := ⟨ops.handling s handledError holds.1, side.frame s _ .same holds.2⟩
   signalScopes := ops.signalScopes
 
 /-- A clearing keeps no scope occurrence and no instance entry it did not have. -/
@@ -357,6 +359,8 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
     Laws.Propagation.PropagationOps program fun s => WellFormed program s ∧ rel s where
   complete s occurrence leave writes rule holds member begun unnamed :=
     ⟨ops.complete s occurrence leave writes rule holds.1 member begun unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
+  hostLeave s host holds settled :=
+    ⟨ops.hostLeave s host holds.1 settled, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete fun _ => nofun)⟩
   raise s raised occurrence holds member begun raises :=
     ⟨ops.raise s raised occurrence holds.1 member begun (raises.imp fun _ => And.left),
       occurs.raise s raised occurrence holds.1 raises holds.2⟩
@@ -379,8 +383,8 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
   signalOccurrences := ops.signalOccurrences
   signalItems := ops.signalItems
   signalFrame := ops.signalFrame
-  begin s element scope holds stands anchored :=
-    ⟨ops.begin s element scope holds.1 stands (anchored.mono fun _ => And.left), side.signalBegin _ _ holds.1
+  begin s element scope handled holds stands anchored :=
+    ⟨ops.begin s element scope handled holds.1 stands (anchored.mono fun _ => And.left), side.signalBegin _ _ holds.1
       (.fresh rfl rfl) ⟨anchored, fun _ _ none => (by cases none), fun _ none => by cases none⟩ holds.2⟩
   cancel s id holds := ⟨ops.cancel s id holds.1, side.signal holds.2 _⟩
   withdrawHeld s scope holds := ⟨ops.withdrawHeld s scope holds.1, side.withdrawHeld holds.2 scope⟩
@@ -388,7 +392,7 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
     ⟨ops.occur s element scope leave writes rule holds.1 bounded (anchored.mono fun _ => And.left),
       occurs.occur _ _ _ _ _ _ holds.1 (.inl bounded) anchored holds.2⟩
   write s scope writes rule holds := ⟨ops.write s scope writes rule holds.1, side.signal holds.2 _⟩
-  fail s failure holds := ⟨ops.fail s failure holds.1, side.signal holds.2 _⟩
+  endInstance s status failure holds recorded := ⟨ops.endInstance s status failure holds.1 recorded, side.signal holds.2 _⟩
   disarm s host holds :=
     have disarmed := ops.disarm s host holds.1
     ⟨⟨disarmed.1, side.disarm s host holds.1 holds.2⟩, disarmed.2⟩
@@ -700,10 +704,10 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
           (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
             (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by
               cases same; cases inside) (side.closeItem holds.2 item.id))⟩
-  jobHandler s item run holds member site parented :=
+  jobHandler s item run home holds member site parented published :=
     have completed := ops.closeComplete s item (.flows []) [] holds.1 member (Laws.State.job_unstaged site)
       fun _ same _ inside => by cases same; cases inside
-    ⟨ops.jobHandler s item run holds.1 member site parented,
+    ⟨ops.jobHandler s item run home holds.1 member site parented published,
       side.signalBegin _ _ completed (.handler rfl rfl)
         ⟨item_anchored holds.1 member (fun _ inside => by
             rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact inside) (.inl rfl),
@@ -762,10 +766,10 @@ theorem compensationKeeps_frame {rel : Program → State → Prop} (ops : Proofs
 
 /-- The feature records of `WellFormed` and a property beside it that `Alongside` and `StoresAlongside` gather, from
 those of `WellFormed`. -/
-theorem registeredOps_alongside {rel : State → Prop} (ops : Proofs.Step.RegisteredOps WellFormed)
-    (side : ∀ program, Alongside program rel) (stores : ∀ program, StoresAlongside program rel)
-    (occurs : ∀ program, OccursAlongside program rel) :
-    Proofs.Step.RegisteredOps fun program s => WellFormed program s ∧ rel s :=
+theorem registeredOps_alongside {rel : Program → State → Prop} (ops : Proofs.Step.RegisteredOps WellFormed)
+    (side : ∀ program, Alongside program (rel program)) (stores : ∀ program, StoresAlongside program (rel program))
+    (occurs : ∀ program, OccursAlongside program (rel program)) :
+    Proofs.Step.RegisteredOps fun program s => WellFormed program s ∧ rel program s :=
   { featureOps_frame ops.toFeatureOps (fun program => (side program).toFrameAlongside) occurs with
     multiInstance := fun _ => multiInstanceOps_alongside (side _) (occurs _).instances (ops.multiInstance _)
     compensation := fun _ => compensationOps_alongside (stores _) (ops.compensation _)
@@ -1061,8 +1065,12 @@ theorem registered_terminateClears {ctx : Ctx} {header : Header} {payload : Even
     Laws.Scopes.TerminateClears true occurrence.scope occurrence.id state after := fun _ => by
   rw [Laws.Registry.hooks_arriveThrow, Laws.Propagation.arriveThrow_terminate] at ran
   cases ran
-  exact Laws.Scopes.clearsInside_signal
-    (Laws.Scopes.clearInside_clears formed (formed.owned.occurrenceScopes occurrence member) _) _
+  have left := Laws.Scopes.clearsInside_signal
+    (Laws.Scopes.clearInside_clears (le := ctx.positionLe) formed (formed.owned.occurrenceScopes occurrence member) [occurrence.id])
+    (.complete occurrence.id (.flows []) [] .outward)
+  split
+  · exact Laws.Scopes.clearsInside_signal left _
+  · exact left
 
 /-- `Laws.Scopes.InterruptingStart` of the registered hooks: an Event Sub-Process entered as an occurrence of a
 well-formed state, in a context reading its start as the registered hooks do (every Step context,

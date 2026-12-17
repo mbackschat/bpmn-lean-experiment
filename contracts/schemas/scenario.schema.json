@@ -1052,6 +1052,145 @@
               "const": "activate"
             }
           }
+        },
+        {
+          "description": "CIB's `RuntimeService.createProcessInstanceModification`, addressed to a process instance: its instructions run in order, each to its waits. The kernel refuses it as unsupported (`instance-modification`) whatever its instructions, and one addressed to an occurrence as rejected `command-subject-occurrence`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "instructions"
+          ],
+          "properties": {
+            "kind": {
+              "const": "modify"
+            },
+            "instructions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/modifyInstruction"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "modifyInstruction": {
+      "oneOf": [
+        {
+          "description": "CIB's `startBeforeActivity`, `startAfterActivity` and `startTransition`, below the occurrence `ancestor` where one is named; `variables` and `localVariables` are set on the started work's path outward and on it alone.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "site"
+          ],
+          "properties": {
+            "kind": {
+              "const": "start"
+            },
+            "site": {
+              "$ref": "#/$defs/placementSite"
+            },
+            "ancestor": {
+              "$ref": "#/$defs/occurrenceId"
+            },
+            "variables": {
+              "$ref": "#/$defs/bindings"
+            },
+            "localVariables": {
+              "$ref": "#/$defs/bindings"
+            }
+          }
+        },
+        {
+          "description": "CIB's `cancelActivityInstance` and `cancelTransitionInstance`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "occurrence"
+          ],
+          "properties": {
+            "kind": {
+              "const": "cancel"
+            },
+            "occurrence": {
+              "$ref": "#/$defs/occurrenceId"
+            }
+          }
+        },
+        {
+          "description": "CIB's `cancelAllForActivity`: every occurrence of the element when the instruction runs, or, under `current`, every one from before the command.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "elementId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "cancelAll"
+            },
+            "elementId": {
+              "$ref": "#/$defs/nonEmptyString"
+            },
+            "current": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "placementSite": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "elementId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "before"
+            },
+            "elementId": {
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "elementId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "after"
+            },
+            "elementId": {
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "flowId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "flow"
+            },
+            "flowId": {
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
         }
       ]
     },

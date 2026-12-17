@@ -63,13 +63,13 @@ import {
   type State,
   type Transition,
   type UserTaskDetail,
-  type WaitView, instanceFacts, instanceText, nameRef, roleRank, spelledRole,
+  type WaitView, instanceFacts, instanceStatusName, instanceText, nameRef, roleRank, spelledRole,
 } from "./state.js";
 import { step, stepUnder } from "./step.js";
 import { defaultSchedule, type Schedule } from "./step/order.js";
 export { type Schedule, ScheduleTag } from "./step/order.js";
 export { ShapeTag, elementShape, type Shape } from "./il/codec.js";
-import { publishedScopes, scopeRoleName, statusName, variables, type PublishedScope } from "./publish.js";
+import { publishedScopes, scopeRoleName, variables, type PublishedScope } from "./publish.js";
 import {
   definitionCapabilities,
   hostRequirements,
@@ -307,7 +307,7 @@ function observationOf(program: Program, state: State, view: View): Result<JsonV
   return committed({
     kind: "state",
     instanceId: state.instanceId,
-    status: statusName(view.status),
+    status: instanceStatusName(view.status),
     logicalTimeMs: state.logicalTimeMs,
     variables: bindingsToJson(variables(state)),
     scopes: scopes.value.map(scopeJson),
@@ -587,7 +587,7 @@ function addressJson(address: WaitAddress): JsonValue {
 /** `addresses` appears only when an open wait has one; the scenario contract's `waitJson` stays as it is. */
 export function hostViewJson(view: View): JsonValue {
   return {
-    status: statusName(view.status),
+    status: instanceStatusName(view.status),
     openWaits: view.openWaits.map(waitJson),
     journal: view.journal.map(transitionJson),
     ...(view.failure === null ? {} : { failure: failureViewJson(view.failure) }),

@@ -72,7 +72,7 @@ def beginsOf (signals : List Signal) : List BeginRequest :=
 def deferredOf (tokens : List Token) : List BeginRequest :=
   tokens.filterMap fun
     | .begin request => some request
-    | .flow _ _ => none
+    | .flow _ _ | .deferred _ _ => none
 
 /-- A request's `begin` signal is queued exactly when the request is among the queued begins. -/
 theorem mem_beginsOf {signals : List Signal} {request : BeginRequest} :
@@ -221,8 +221,7 @@ def PendingIn (rel : State → Prop) (element : ElementId) : Prop :=
 def occursOf (signals : List Signal) : List ElementId :=
   signals.filterMap fun
     | .occur element _ _ _ _ => some element
-    | .compensate _ _ _ _ (some (.occur element _ _)) => some element
-    | .compensate _ _ _ _ (some (.complete _ _)) | .compensate _ _ _ _ none
+    | .compensate _ _ _ _ resume => resume.bind Resume.occurs?
     | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
     | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
 
@@ -241,9 +240,9 @@ theorem mem_occursOf {signals : List Signal} {element : ElementId} :
     cases signal with
     | occur => cases made; exact .inl ⟨_, _, _, _, member⟩
     | compensate scope activity trigger leave resume =>
-      rcases resume with _ | ⟨_, _⟩ | ⟨_, _, _⟩
-      all_goals first | cases made | skip
-      exact .inr ⟨_, _, _, _, _, _, member⟩
+      obtain ⟨waiting, held, reserved⟩ := Option.bind_eq_some_iff.mp made
+      obtain ⟨_, _, resumes⟩ := Laws.State.occurs?_eq.mp reserved
+      exact .inr ⟨_, _, _, _, _, _, resumes ▸ held ▸ member⟩
     | _ => cases made
   · rintro (queued | resumed)
     · obtain ⟨_, _, _, rest⟩ := queued
@@ -335,27 +334,6 @@ theorem looping_unstarted {program : Program} {element : ElementId}
   | none => rfl
   | some found' => cases found' <;> simp_all [Laws.IL.envelope?_activity, Laws.IL.envelope?_scope, Laws.IL.envelope?_event,
       Laws.IL.envelope?_gateway, Laws.IL.envelope?_start, Laws.IL.start?_activity, Laws.IL.start?_scope]
-
-/-- The flow tokens of `tokens`, each with its scope occurrence, in stack order. -/
-def flowsOf (tokens : List Token) : List (FlowId × ScopeOccurrenceId) :=
-  tokens.filterMap fun
-    | .flow flow scope => some (flow, scope)
-    | .begin _ => none
-
-/-- A flow token is on the stack exactly when its flow and scope occurrence are among `flowsOf`. -/
-theorem mem_flowsOf {tokens : List Token} {flow : FlowId} {scope : ScopeOccurrenceId} :
-    (flow, scope) ∈ flowsOf tokens ↔ Token.flow flow scope ∈ tokens := by
-  simp only [flowsOf, List.mem_filterMap]
-  constructor
-  · rintro ⟨token, member, made⟩
-    cases token with
-    | flow => cases made; exact member
-    | begin => cases made
-  · exact fun member => ⟨_, member, rfl⟩
-
-/-- Stacking tokens adds the flow tokens among them. -/
-theorem flowsOf_append (tokens more : List Token) : flowsOf (tokens ++ more) = flowsOf tokens ++ flowsOf more :=
-  List.filterMap_append
 
 /-- An Event carries its element's header and no envelope. -/
 theorem event?_bare {element : Element} {header : Header} {payload : EventPayload}
@@ -816,6 +794,12 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   arriveGateway : ∀ ctx header payload occurrence state after, inv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true → Laws.Flow.GatewayOf ctx.program state occurrence header payload →
     hooks.arriveGateway ctx header payload occurrence state = .ok after → inv ctx.program after
+  /-- An Event's frame, entered by its begin's entry for the occurrence just begun, which stands after it: what a throw's
+  trigger reads is kept (`Laws.State.StagesKept`). -/
+  enterEvent : ∀ ctx header payload occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
+    occurrence.begun = true → header.id = occurrence.element →
+    hooks.enterEvent ctx header payload occurrence state = .ok after →
+    inv ctx.program after ∧ occurrence ∈ after.occurrences ∧ Laws.State.StagesKept state after
   /-- A catch Event's own item, opened by its begin's entry for the occurrence just begun, which stands after it. -/
   openCatch : ∀ ctx subscription occurrence state after, inv ctx.program state →
     occurrence ∈ state.occurrences →
@@ -909,6 +893,8 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   instanceCompleted : ∀ ctx body occurrence writes state after, inv ctx.program state →
     ScopeStands state occurrence.scope →
     hooks.instanceCompleted ctx body occurrence writes state = .ok after → inv ctx.program after
+  instanceEnded : ∀ ctx body occurrence state after, inv ctx.program state → ScopeStands state occurrence.scope →
+    hooks.instanceEnded ctx body occurrence state = .ok after → inv ctx.program after
   handlerCompleted : ∀ ctx occurrence state after, inv ctx.program state → ScopeStands state occurrence.scope →
     hooks.handlerCompleted ctx occurrence state = .ok after → inv ctx.program after
   handlerEnded : ∀ ctx occurrence state after, inv ctx.program state → ScopeStands state occurrence.scope →

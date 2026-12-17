@@ -167,9 +167,9 @@ structure MultiInstanceKeeps (inv : Program → State → Prop) : Prop where
   completeBody : ∀ ctx header envelope loop occurrence state after, inv ctx.program state →
     occurrence ∈ state.occurrences →
     Feature.MultiInstance.completeBody ctx header envelope loop occurrence state = .ok after → inv ctx.program after
-  instanceCompleted : ∀ ctx body occurrence writes state after, inv ctx.program state →
-    occurrence.scope ∈ Laws.State.scopeIds state →
-    Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after → inv ctx.program after
+  /-- An instance completed, stood its `asyncAfter` job or was raised away: both hooks did one of these. -/
+  instanceLeft : ∀ ctx body scope state after, inv ctx.program state → scope ∈ Laws.State.scopeIds state →
+    Laws.MultiInstance.InstanceLeft ctx body scope state after → inv ctx.program after
 
 /-- The registered Multi-Instance hooks keep an invariant their feature record is filled for. -/
 theorem multiInstanceKeeps_of
@@ -181,7 +181,7 @@ theorem multiInstanceKeeps_of
     Proofs.MultiInstance.behaveBody_keeps (ops _) looping entry holds member begun frame.scopes
       (congrArg (·.multiInstances) frame.slots) unrun ran
   completeBody _ _ _ _ _ _ _ holds _ ran := MultiInstance.completeBody_keeps (ops _) holds ran
-  instanceCompleted _ _ _ _ _ _ holds stands ran := Proofs.MultiInstance.instanceCompleted_keeps (ops _) holds stands ran
+  instanceLeft _ _ _ _ _ holds stands left := Proofs.MultiInstance.instanceLeft_keeps (ops _) holds stands left
 
 /-- What the registered compensation hooks keep of `inv`, under what `Laws.Step.HookContract` gives each, and what the
 drop a raise's search takes keeps (`Laws.Propagation.SearchHooks.dropRuns`): an invariant that reads the compensation
@@ -375,7 +375,7 @@ theorem handlerEnded_keeps {inv : State → Prop} {settled : State → Occurrenc
     (ops : Laws.Compensation.RunsOps ctx.program inv settled) {occurrence : Occurrence} {state after : State} (holds : inv state)
     (stands : occurrence.scope ∈ state.scopes.map (·.id))
     (ran : Feature.Compensation.handlerEnded ctx occurrence state = .ok after) : inv after := by
-  rcases Laws.Compensation.handlerEnded_spec ran with ⟨-, -, released⟩ | ⟨-, rfl⟩
+  rcases Laws.Compensation.handlerEnded_spec ran with ⟨-, released⟩ | ⟨-, rfl⟩
   · exact handlerCompleted_keeps ops holds stands released
   · exact holds
 
@@ -493,11 +493,6 @@ theorem compensationKeeps_of (compensation : ∀ program, Laws.Compensation.Comp
     obtain ⟨entry, inside, named⟩ := stands
     exact handlerEnded_keeps (runs _) holds (List.mem_map.mpr ⟨entry, inside, named⟩) ran
 
-/-- An Error-path completion carries no trigger. -/
-theorem untriggered_complete (id : OccurrenceId) (leave : Leave) (writes : List (String × Value)) (rule : WriteRule) :
-    Laws.State.Untriggered (.complete id leave writes rule) :=
-  ⟨fun _ _ _ _ _ => nofun, fun _ _ => nofun⟩
-
 /-- What a variable write changes, it changes alone, so a raise's search reads the same. -/
 theorem steady_of_same {before after : State} (same : Laws.State.SameButVariables before after) :
     Laws.State.Steady before after :=
@@ -510,8 +505,8 @@ theorem steady_of_same {before after : State} (same : Laws.State.SameButVariable
     ⟨[], by simp [same.signals], by simp⟩, .of_eq same.issued⟩
 
 /-- The hooks the registered raise's search takes keep `inv` and what the search reads
-(`Laws.Propagation.SearchHooks`): Data's writes change only variables, Work's Error-path leave then completes its
-settled host, and Compensation's drop keeps what `CompensationKeeps.dropWithin` says. -/
+(`Laws.Propagation.SearchHooks`): Data's writes, Work's Error-path ones among them, change only variables, and
+Compensation's drop keeps what `CompensationKeeps.dropWithin` says. -/
 theorem registeredSearch (ops : FeatureOps inv) (compensation : CompensationKeeps inv) (facts : Laws.Step.StateFacts)
     (ctx : Ctx)
     {propagation : Feature.Propagation.PropagationHooks}
@@ -533,21 +528,13 @@ theorem registeredSearch (ops : FeatureOps inv) (compensation : CompensationKeep
       Laws.Data.writeOutputs_induction (fun t => t.slots.instances = state.slots.instances)
         (fun s target name value same =>
           (congrArg (·.instances) (Laws.State.setVariable_same s target name value).slots).trans same) rfl ran⟩
-  { mappedErrorOutputs := fun origin _ state _ holds settled ran => by
+  { mappedErrorOutputs := fun origin _ state _ holds ran => by
       rw [mapped] at ran
       refine Laws.Work.mappedErrorOutputs_keeps (motive := fun s => inv ctx.program s ∧ Laws.State.Steady state s ∧
           s.slots.instances = state.slots.instances)
-        (fun _ _ _ _ ⟨kept, steady, instances⟩ wrote => ?_) (fun _ host named ⟨kept, steady, instances⟩ => ?_)
-        ⟨holds, .refl _, rfl⟩ ran
-      · obtain ⟨written, more, moreInstances⟩ := outward _ _ _ _ kept wrote
-        exact ⟨written, steady.trans more, moreInstances.trans instances⟩
-      · refine ⟨(ops.join _).complete _ _ _ _ _ kept ((settled.steady steady) host named)
-          (fun _ same => by cases same), steady.trans ?_, by rw [Laws.State.signal_eq]; exact instances⟩
-        rw [Laws.State.signal_eq]
-        exact ⟨rfl, rfl, .refl _, rfl, fun request named => named.elim (fun named =>
-          .inl ((List.mem_append.mp (Laws.State.allSignals_append _ _ ▸ named)).resolve_right (by simp))) .inr,
-          Laws.State.instanceOf_congr rfl rfl, rfl, fun _ => id, ⟨[_], Laws.State.allSignals_append _ _,
-          fun signal inside => List.mem_singleton.mp inside ▸ untriggered_complete _ _ _ _⟩, .of_eq rfl⟩
+        (fun _ _ _ _ ⟨kept, steady, instances⟩ wrote => ?_) ⟨holds, .refl _, rfl⟩ ran
+      obtain ⟨written, more, moreInstances⟩ := outward _ _ _ _ kept wrote
+      exact ⟨written, steady.trans more, moreInstances.trans instances⟩
     writeCaught := fun _ _ _ _ holds ran => outward _ _ _ _ holds (caught _ _ _ ▸ ran)
     callOutputs := fun _ _ _ holds ran => by
       rw [call] at ran
@@ -566,9 +553,13 @@ theorem raise_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagat
     (settled : Laws.Propagation.HostSettled origin state) (thrown : Laws.Propagation.Thrown ctx.program origin state)
     (popped : Laws.State.Popped inv (.raise raised origin) state)
     (ran : Feature.Propagation.raise hooks ctx raised origin state = .ok after) : inv after := by
-  rcases Laws.Propagation.raise_spec ran with ⟨boundary, writes, left, rest⟩ | searched
-  · obtain ⟨⟨-, inside⟩, leaves, rfl⟩ := rest
-    obtain ⟨kept, steady, instances⟩ := search.mappedErrorOutputs _ _ _ _ holds settled leaves
+  rcases Laws.Propagation.raise_spec ran with ⟨boundary, writes, host, rest⟩ | searched
+  · obtain ⟨written, ⟨hosted, inside⟩, wrote, rfl⟩ := rest
+    obtain ⟨kept, steady, instances⟩ := search.mappedErrorOutputs _ _ _ _ holds wrote
+    obtain ⟨kept, leaving, leavingInstances⟩ :=
+      Laws.Propagation.raisedLeave_keeps ops kept ((settled.steady steady) host hosted)
+    have steady := steady.trans leaving
+    have instances := leavingInstances.trans instances
     obtain ⟨queue, _, queued, rest₁⟩ := popped
     obtain ⟨heads, shape⟩ := rest₁
     have scopes : state.scopes = queue.scopes := by rw [shape]
@@ -670,6 +661,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   arriveGateway _ _ _ _ _ _ holds member begun named ran := by
     rw [Laws.Registry.hooks_arriveGateway] at ran
     exact Laws.Flow.arriveGateway_keeps (ops.join _) holds member begun named ran
+  enterEvent _ _ _ _ _ _ holds member begun named ran := by
+    rw [Laws.Registry.hooks_enterEvent] at ran
+    exact Laws.Work.enterEvent_keeps (ops.work _) holds member begun named ran
   openCatch _ _ _ _ _ holds member begun unstarted role reservable caught ran := by
     rw [Laws.Registry.hooks_openCatch] at ran
     exact Laws.Subscriptions.openCatch_keeps (ops.subscriptions _) holds member begun unstarted role reservable caught ran
@@ -745,7 +739,13 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   instanceCompleted _ _ _ _ _ _ holds stands ran := by
     rw [Laws.Registry.hooks_instanceCompleted] at ran
     obtain ⟨entry, inside, named⟩ := stands
-    exact multiInstance.instanceCompleted _ _ _ _ _ _ holds (List.mem_map.mpr ⟨entry, inside, named⟩) ran
+    exact multiInstance.instanceLeft _ _ _ _ _ holds (List.mem_map.mpr ⟨entry, inside, named⟩)
+      (Laws.MultiInstance.instanceCompleted_left ran)
+  instanceEnded _ _ _ _ _ holds stands ran := by
+    rw [Laws.Registry.hooks_instanceEnded] at ran
+    obtain ⟨entry, inside, named⟩ := stands
+    exact multiInstance.instanceLeft _ _ _ _ _ holds (List.mem_map.mpr ⟨entry, inside, named⟩)
+      (Laws.MultiInstance.instanceEnded_left ran)
   handlerCompleted _ _ _ _ holds stands ran := by
     rw [Laws.Registry.hooks_handlerCompleted] at ran
     exact compensation.handlerCompleted _ _ _ _ holds stands ran

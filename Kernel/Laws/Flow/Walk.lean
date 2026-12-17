@@ -326,7 +326,9 @@ structure Region where
   inclusive : Bool
   everything : Bool := false
 
-/-- `region` removes the element `id`: it lies in the region, or in a called process a Call in it calls. -/
+/-- `region` removes the element `id`: it lies in the region, or in a called process a Call in it calls. This is what a
+removal surely ends, so it is what excuses a conflict (`Preempts`, `Contested`, `Clears`); what a removal may end besides,
+the handlers of a Compensation throw in the region, makes one (`MayRemove`). -/
 inductive Removes (program : Program) (region : Region) : ElementId → Prop where
   | everything {id : ElementId} : region.everything = true → Removes program region id
   | host {id : ElementId} {element : Element} : region.root = some id → region.inclusive = true →
@@ -411,6 +413,23 @@ def HandlersOf (program : Program) (thrower handler : Element) : Prop :=
   Handler handler ∧ ∃ level held, HandlerLevel program thrower level held ∧ DeclaredIn program held handler ∧
     ∃ id subject, SubjectOf program handler id ∧ program.element? id = some subject ∧
       HandedUp program level subject.header.parent
+
+/-- `region` may remove the element `id`: it removes it (`Removes`), or `id` is a handler a Compensation throw or Cancel
+End the region may remove may have begun, lies in one, or lies in a called process a Call in one calls. A throw's handlers
+run below it (COMPENSATION-SEMANTICS-SPEC I2), also where they are declared outside it, as those of a throw in an Event
+Sub-Process are, so the region ends them with the throw. Another throw may have begun the handler, or none, so this
+over-approximates and only makes a conflict (`Interferes`, `Lifetime.removes`), never excuses one. It also counts a
+handler that an interrupting Event Sub-Process ends beside the Signal that resumes a catch in it, though that removal, a
+queued signal, runs before the catch's token moves: no race, refused as the same catch in the region itself is. -/
+inductive MayRemove (program : Program) (region : Region) : ElementId → Prop where
+  | removes {id : ElementId} : Removes program region id → MayRemove program region id
+  | begun {id : ElementId} {thrower handler element : Element} : thrower ∈ program.elements → Compensates thrower →
+      HandlersOf program thrower handler → MayRemove program region thrower.header.id →
+      program.element? id = some element → (id = handler.header.id ∨ Within program id handler.header.id) →
+      MayRemove program region id
+  | called {id : ElementId} {element call : Element} {process : CalledProcess} : program.element? id = some element →
+      program.processOf element.header = some process → call ∈ program.elements → Calls program call process →
+      MayRemove program region call.header.id → MayRemove program region id
 
 /-- An Activity or Scope whose record a run of `element` may compensate. -/
 def Compensated (program : Program) (element : Element) (subject : ElementId) : Prop :=
@@ -668,7 +687,7 @@ inductive Lifetime (program : Program) (walk : Walk) (chain : List ElementId) : 
       Held program false element subscription → subscription.trigger.condition? = some trigger →
       Lifetime program walk chain (.completes element) (conditionNames program.options.conditionalRetrigger false trigger)
   | removes {visit : Visit} {region : Region} {id : ElementId} {element : Element} {subscription : Subscription}
-      {trigger : ConditionTrigger} : VisitWithdraws program walk chain visit region → Removes program region id →
+      {trigger : ConditionTrigger} : VisitWithdraws program walk chain visit region → MayRemove program region id →
       program.element? id = some element → Carries element subscription → subscription.trigger.condition? = some trigger →
       Lifetime program walk chain visit (conditionNames program.options.conditionalRetrigger false trigger)
 
@@ -873,6 +892,6 @@ theorem Contends.mono {used declared : Use} {own other : Handling} (thing : decl
 /-- `own` acts on `other`'s work or on a thing both act on: it may remove a region reaching it, or uses a thing `other`
 opens, ends or takes, the conflict `flow.concurrentInterference` refuses. -/
 def Interferes (program : Program) (own other : Account) : Prop :=
-  (∃ region id, own.withdraws region ∧ other.exposed id ∧ Removes program region id) ∨ ∃ used, own.uses used ∧ Contends used other.toHandling
+  (∃ region id, own.withdraws region ∧ other.exposed id ∧ MayRemove program region id) ∨ ∃ used, own.uses used ∧ Contends used other.toHandling
 
 end Kernel.Laws.Flow

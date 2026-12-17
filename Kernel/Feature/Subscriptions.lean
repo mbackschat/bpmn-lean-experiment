@@ -396,7 +396,8 @@ def fireBoundary (hooks : SubscriptionsHooks) (ctx : Ctx) (boundary : Boundary) 
     .ok (boundary.fire none reserved item.scope values state)
 
 /-- A catch Event fired; an Event-Based Gateway arm (`ItemSite.arm`) also completes its `gateway`, which disarms the other
-arms. -/
+arms. CIB sets the values on the catch's own execution (`EventHandlerImpl.java:56-58`), so one of a name the catch's
+frame holds (R-16) is that local and ends with the catch; the others are written outward. -/
 def fireCatch (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscription) (gateway : Option OccurrenceId)
     (item : OpenItem) (fired : Fired) (state : State) : Outcome := do
   let (state, values) ← admitFiring hooks ctx subscription item fired state
@@ -404,7 +405,9 @@ def fireCatch (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscript
   let state := match gateway with
     | some gateway => (state.disarm gateway).signal (.complete gateway (.flows []) [] .outward)
     | none => state
-  .ok (state.signal (.complete item.id.occurrence .outgoing values .outward))
+  let held := ((state.localScope? item.id.occurrence).map state.ownVariables).getD []
+  let outward := values.filter fun (name, _) => !held.any (·.1 == name)
+  .ok (state.signal (.complete item.id.occurrence .outgoing outward .outward))
 
 /-- An Event Sub-Process start fired: an interrupting start closes and at once withdraws the boundaries of the
 Sub-Process it interrupts (`State.withdrawHost`, CIB-INT-0044) and every item inside its scope occurrence, so a later
@@ -475,7 +478,8 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
     | some run, some segment =>
       if segment.element == item.element then
         .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
-          (.begin { element := item.element, scope := item.scope, continuation := .compensation run }))
+          (.begin { element := item.element, scope := item.scope
+                    continuation := .compensation (state.publishedIn ctx.program run) }))
       else .error (.semanticFailure .invariant "job-handler-elsewhere")
     | _, _ => .error (.semanticFailure .invariant "job-handler-without-run")
 
@@ -556,9 +560,12 @@ def trigger (hooks : SubscriptionsHooks) (ctx : Ctx) (item : OpenItem) (fired : 
   -- A timeout's Timer stands at its User Task, whose firings `Step.fireItem` hands to `Hooks.triggerActivity`.
   | .timeout _ _ => .error (.semanticFailure .invariant "trigger-without-subscription")
 
-/-- `Hooks.openCatch`: the catch Event's occurrence waits on its subscription, its item opened and not yet evaluated. -/
+/-- `Hooks.openCatch`: the catch Event's occurrence waits on its subscription, its item opened and not yet evaluated. What
+the subscription needs reads the catch's frame where the begin entered it first, which it does for a Timer alone
+(`Step.eventEntry`). -/
 def openCatch (ctx : Ctx) (subscription : Subscription) (occurrence : Occurrence) (state : State) : Outcome := do
-  match ← waitKind ctx { values := state.evalContext ctx.program occurrence.scope } subscription with
+  let inside := state.ownScope occurrence.id occurrence.scope
+  match ← waitKind ctx { values := state.evalContext ctx.program inside } subscription with
   | some kind => .ok (state.openItem kind occurrence)
   -- Admission refuses every trigger reaching here (`event.catch.error`, `.escalation`, `.compensation`, `.cancel`); the
   -- code names the first.

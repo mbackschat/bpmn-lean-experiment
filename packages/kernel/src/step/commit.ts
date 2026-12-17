@@ -16,7 +16,7 @@ import {
   type InstanceName, type ActivationSlot, type ScopeOccurrenceId, type State, type Transition, type UnitKey, compareIssue, compareOccurrenceId,
   compareScopeSlot, type FreshIssue, freshIssue, type Issue, type ClaimSlot, ClaimSlotTag, compareClaimSlot,
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
-  ActivationRole, IterationTag, iterationList, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
+  ActivationRole, iterationList, runningIn, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
   stands, reachUnmark, tokenReach, idleReportedScopes, idleSeedOf, orderedGet,
   occurrenceOf, compareOccurrenceKey,
   compareActivationSlot, compareInstanceName, sameInstanceName, type ReportList, unitRoot, UnitRootTag, root, parkedList,
@@ -57,7 +57,7 @@ function continuationRekey(
     case ContinuationTag.MultiInstance:
       return { ...continuation, body: occurrence(continuation.body) };
     case ContinuationTag.Compensation:
-      return { ...continuation, run: scope(continuation.run) };
+      return { ...continuation, home: scope(continuation.home) };
   }
   return assertNever(continuation);
 }
@@ -235,8 +235,7 @@ function instanceItem(state: State, issue: Issue, slot: ActivationSlot): readonl
       if (body === null) return null;
       const run = lookupRun(state.slots.multiInstances, body);
       if (run === null) return null;
-      const item = iterationList(run).findIndex((iteration) =>
-        iteration.tag === IterationTag.Active && compareScopeOccurrenceId(iteration.scope, occurrence.scope) === 0);
+      const item = iterationList(run).findIndex((iteration) => runningIn(iteration) === occurrence.scope);
       return item < 0 ? null : [body, item] as const;
     }
   }
@@ -474,11 +473,11 @@ export function boundIdentities(bound: number, state: State): Outcome {
 /**
  * Lean's `idleCandidates`: the scope occurrences a settled closure may leave idle, those `state` reports under any unit
  * (the seed unit's in `idleSeed`) and those its queued tokens, which the commit drops (`dropped`), kept busy; the ones
- * standing.
+ * standing that are no frame (`idleSeedOf`).
  */
 function idleCandidates(state: State, dropped: readonly ScopeOccurrenceId[]): ScopeOccurrenceId[] {
   return [...orderedEntries(state.idleSeed).map(([scope]) => scope), ...idleReportedScopes(state.idled), ...dropped]
-    .filter((scope) => orderedGet(state.scopes, scope, compareScopeOccurrenceId) !== undefined);
+    .filter((scope) => orderedGet(state.scopes, scope, compareScopeOccurrenceId)?.frame === false);
 }
 
 /**

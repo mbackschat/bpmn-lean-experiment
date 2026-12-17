@@ -9,8 +9,8 @@ public import Kernel.Laws.Step.Signals
 /-! # Proofs of the Compensation lane: the Cancel and failure statements
 
 `CancelCompensatesFirst` and `HandlerFailure` for any hooks record that registers Propagation's arrival, raise and
-Compensation's failure, over search hooks whose Call output pass and catcher writes change only variables, whose
-Error-path leave queues only completions and whose drop queues nothing (`RaiseRegistered`). The registry's record is one
+Compensation's failure, over search hooks whose Call output pass and catcher writes change only variables and whose
+Error-path writes and drop queue nothing (`RaiseRegistered`). The registry's record is one
 such; which of its fields the record reads is `Kernel.Laws.Registry`'s to state, so the module that reads that registry
 discharges `RaiseRegistered` and nothing here imports it. Nothing executable imports this module.
 -/
@@ -33,7 +33,8 @@ theorem raise_cancel {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks} 
     (ran : Feature.Propagation.raise hooks ctx .cancel origin state = .ok after) :
     ∃ passed, Laws.State.Steady state passed ∧ motive passed ∧ Laws.Propagation.CancelTaken ctx origin passed after := by
   rcases Laws.Propagation.raise_spec ran with ⟨_, _, _, rest⟩ | searched
-  · exact absurd rest.1.1 (by simp [hostless])
+  · obtain ⟨_, ⟨hosted, _⟩, _⟩ := rest
+    simp [hostless] at hosted
   · exact Laws.Propagation.searchScopes_cancel passes unstarted facts.cancel _ _ _ _ _ holds searched
 
 /-- What a raise queues (`Feature.Propagation.raise`): signals `quiet` admits, and a compensation handler's failure only
@@ -49,9 +50,9 @@ theorem raise_queues {quiet : Signal → Prop} {ctx : Ctx} {hooks : Feature.Prop
     Laws.Propagation.Appends (fun signal => quiet signal ∨ Laws.Propagation.HandlerFailed ctx hooks motive origin signal)
       state after := by
   rcases Laws.Propagation.raise_spec ran with ⟨_, _, _, rest⟩ | searched
-  · obtain ⟨-, leaves, rfl⟩ := rest
-    exact ((calm.mappedErrorOutputs _ _ _ _ leaves).trans (Laws.Propagation.fire_quiet facts steps _ _ _ _ _)).mono
-      fun _ => Or.inl
+  · obtain ⟨_, -, leaves, rfl⟩ := rest
+    exact (((calm.mappedErrorOutputs _ _ _ _ leaves).trans (Laws.Propagation.raisedLeave_quiet facts steps _ _)).trans
+      (Laws.Propagation.fire_quiet facts steps _ _ _ _ _)).mono fun _ => Or.inl
   · exact Laws.Propagation.searchScopes_queues facts steps calm passes _ _ _ _ _ holds searched
 
 /-- What `hooks` registers for a raise: Propagation's arrival at a throw and search over `propagation`, Compensation's
@@ -73,7 +74,7 @@ structure RaiseRegistered (hooks : Hooks) (propagation : Feature.Propagation.Pro
     Laws.State.allSignals after = Laws.State.allSignals state
   mappedErrorOutputs : ∀ ctx origin installed state after,
     propagation.mappedErrorOutputs ctx origin installed state = .ok after →
-      Laws.Propagation.Appends (fun signal => ∃ id leave writes rule, signal = .complete id leave writes rule) state after
+      Laws.State.allSignals after = Laws.State.allSignals state
   dropRuns : ∀ ctx scope state, Laws.State.allSignals (propagation.dropRuns ctx scope state) = Laws.State.allSignals state
 
 /-- The state operations' facts a raise's search reads. -/
@@ -102,10 +103,7 @@ theorem notHandlerFailure_hooks {hooks : Hooks} {propagation : Feature.Propagati
     (registered : RaiseRegistered hooks propagation) (ctx : Ctx) :
     Laws.Propagation.QuietHooks ctx NotHandlerFailure propagation where
   mappedErrorOutputs origin installed state after ran :=
-    (registered.mappedErrorOutputs ctx origin installed state after ran).mono fun _ completes => by
-      obtain ⟨id, leave, writes, completion⟩ := completes
-      obtain ⟨rule, named⟩ := completion
-      exact named ▸ notHandlerFailure_steps.complete id leave writes rule
+    .same (registered.mappedErrorOutputs ctx origin installed state after ran)
   writeCaught scope writes state after ran := .same (registered.writeCaught ctx scope writes state after ran)
   callOutputs root state after ran := .same (registered.callOutputs ctx root state after ran).2.2.1
   dropRuns := registered.dropRuns ctx
@@ -199,7 +197,7 @@ theorem handlerFailure_of {hooks : Hooks} {propagation : Feature.Propagation.Pro
       Laws.Propagation.searchScopes_stops found role (by rw [fails]; nofun)⟩
   · obtain ⟨left, related, leaves, stopped⟩ := Laws.Propagation.exhausted_handler ran
     obtain ⟨named, rfl⟩ := stopped
-    obtain ⟨new, listed, -⟩ := Laws.Propagation.hostLeaves_quiet (notHandlerFailure_hooks registered ctx) leaves
+    obtain ⟨new, listed, -⟩ := Laws.Propagation.hostLeaves_quiet raiseFacts notHandlerFailure_steps (notHandlerFailure_hooks registered ctx) leaves
     obtain ⟨run, holds⟩ := names (failure := { code, message, occurrence := Feature.Propagation.throwerRef left origin, related }) named
     exact ⟨new, _, run, by simp only [Queues, Laws.State.signal_eq, Laws.State.allSignals_append, listed, List.append_assoc],
       rfl, rfl, holds⟩

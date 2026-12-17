@@ -63,10 +63,11 @@ theorem continueAfter_keeps {src : Program → State → Prop} (contract : HookC
     (holds : inv ctx.program state) (stands : ScopeStands state occurrence.scope)
     (continues : Laws.Flow.LeavesFrom (src ctx.program) ctx.program state occurrence leave)
     (ran : continueAfter hooks ctx occurrence leave writes state = .ok after) : inv ctx.program after := by
-  rcases continueAfter_ok ran with same | ⟨unraised, flowed⟩ | ⟨_, done⟩ | done | ended
+  rcases continueAfter_ok ran with same | ⟨unraised, flowed⟩ | ⟨_, done⟩ | ⟨_, ended⟩ | done | ended
   · exact same ▸ holds
   · exact contract.outflow _ _ _ _ _ holds stands unraised continues flowed
   · exact contract.instanceCompleted _ _ _ _ _ _ holds stands done
+  · exact contract.instanceEnded _ _ _ _ _ holds stands ended
   · exact contract.handlerCompleted _ _ _ _ holds stands done
   · exact contract.handlerEnded _ _ _ _ holds stands ended
 
@@ -327,28 +328,42 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
     exact afterEntry_keeps contract phases holds member begun standing (fun _ none_ => by cases none_) (untimed_keeps _)
       (fun _ _ armedHolds frame arrived => contract.arriveGateway _ _ _ _ _ _ armedHolds
         (frame.occurrences _ member) begun ⟨element, gateway, .inl found⟩ arrived) staged
-  | atCatch reservable caught isCatch ran =>
+  | atCatch named reservable caught isCatch ran =>
     obtain ⟨_, _, entering, stages⟩ := runStages_ok ran
-    obtain ⟨opening, rfl⟩ := eventEntry_catch isCatch entering
-    obtain ⟨openedHolds, stands, scopes⟩ :=
-      contract.openCatch _ _ _ _ _ holds member begun unstarted role reservable caught opening
+    obtain ⟨⟨between, order⟩, rfl⟩ := eventEntry_catch isCatch entering
+    obtain ⟨entry, inside, entryNamed⟩ := standing
+    have present : occurrence.scope ∈ Laws.State.scopeIds state := List.mem_map.mpr ⟨entry, inside, entryNamed⟩
+    -- Either order keeps `inv`, the occurrence and its scope occurrence standing.
+    obtain ⟨enteredHolds, stands, still⟩ : inv ctx.program _ ∧ occurrence ∈ _ ∧ occurrence.scope ∈ Laws.State.scopeIds _ := by
+      rcases order with ⟨entered, opening⟩ | ⟨opening, entered⟩
+      · obtain ⟨framed, framedStands, kept⟩ := contract.enterEvent _ _ _ _ _ _ holds member begun named entered
+        obtain ⟨opened, openedStands, scopes⟩ :=
+          contract.openCatch _ _ _ _ _ framed framedStands begun unstarted role reservable caught opening
+        exact ⟨opened, openedStands, by rw [Laws.State.scopeIds, scopes]; exact kept.stand _ present⟩
+      · obtain ⟨opened, openedStands, scopes⟩ :=
+          contract.openCatch _ _ _ _ _ holds member begun unstarted role reservable caught opening
+        obtain ⟨framed, framedStands, kept⟩ := contract.enterEvent _ _ _ _ _ _ opened openedStands begun named entered
+        exact ⟨framed, framedStands, kept.stand _ (by rw [Laws.State.scopeIds, scopes]; exact present)⟩
     rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
     · cases absent
     cases proceeding
-    obtain ⟨entry, inside, entryNamed⟩ := standing
-    exact afterEntry_keeps contract phases openedHolds stands begun ⟨entry, scopes ▸ inside, entryNamed⟩
+    exact afterEntry_keeps contract phases enteredHolds stands begun (List.mem_map.mp still)
       (fun _ none_ => by cases none_) (untimed_keeps _)
       (fun _ _ armedHolds _ behaved => contract.behaveCatch _ _ _ _ armedHolds behaved) staged
   | atThrow named event isThrow ran =>
     obtain ⟨_, _, entering, stages⟩ := runStages_ok ran
-    rw [eventEntry_throw isThrow] at entering
-    cases entering
+    obtain ⟨entered, rfl⟩ := eventEntry_throw isThrow entering
+    obtain ⟨enteredHolds, stands, kept⟩ := contract.enterEvent _ _ _ _ _ _ holds member begun named entered
     rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
     · cases absent
     cases proceeding
-    exact afterEntry_keeps contract phases holds member begun standing (fun _ none_ => by cases none_) (untimed_keeps _)
-      (fun _ _ armedHolds frame thrown => contract.arriveThrow _ _ _ _ _ _ _ armedHolds (frame.occurrences _ member)
-        begun unstarted role named event ((begunFrom role).stages frame.kept (frame.occurrences _ member)) thrown) staged
+    obtain ⟨entry, inside, entryNamed⟩ := standing
+    exact afterEntry_keeps contract phases enteredHolds stands begun
+      (List.mem_map.mp (kept.stand _ (List.mem_map.mpr ⟨entry, inside, entryNamed⟩))) (fun _ none_ => by cases none_)
+      (untimed_keeps _)
+      (fun _ _ armedHolds frame thrown => contract.arriveThrow _ _ _ _ _ _ _ armedHolds (frame.occurrences _ stands)
+        begun unstarted role named event (((begunFrom role).stages kept stands).stages frame.kept (frame.occurrences _ stands))
+        thrown) staged
   | atLink named isLink ran =>
     obtain ⟨_, _, entering, stages⟩ := runStages_ok ran
     rw [eventEntry_link isLink] at entering
@@ -900,6 +915,9 @@ theorem moveToken_concludes {side : Program → State → Prop} (contract : Hook
           (.inr ⟨queue, sideHeld, .inr taken.free, dispatchBegin_stands dispatched⟩) (dispatchBegin_ok dispatched)⟩)
       (moveToken_begin ran)
     exact ⟨mid, _, _, _, kept, concluded⟩
+  | deferred scope action =>
+    obtain ⟨_, _, ran⟩ := (microStep_ok (moveToken_deferred ran)).2.2
+    exact absurd ran.1 runDeferred_refused
 
 /-- A moved token's micro-step runs a unit the closure has not run and that is not the seed's (`Step.microStep`, DC4). -/
 theorem moveToken_fresh {ctx : Ctx} {unit : UnitKey} {token : Token} {state after : State}
@@ -908,6 +926,7 @@ theorem moveToken_fresh {ctx : Ctx} {unit : UnitKey} {token : Token} {state afte
   cases token with
   | flow => exact ⟨(microStep_ok (moveToken_flow ran)).1, (microStep_ok (moveToken_flow ran)).2.1⟩
   | begin => exact ⟨(microStep_ok (moveToken_begin ran)).1, (microStep_ok (moveToken_begin ran)).2.1⟩
+  | deferred => exact ⟨(microStep_ok (moveToken_deferred ran)).1, (microStep_ok (moveToken_deferred ran)).2.1⟩
 
 /-- **`Step.settle`'s micro-step is one under any pick**: its signal is the head in breadth-first key order, which is
 queued, its token the next by the run log, which is queued, and its idle check, offer and completion are ones `FireStep`
@@ -1000,7 +1019,8 @@ theorem fireStep_concludes {side : Program → State → Prop} (contract : HookC
     obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline (fun next ended => by
       simp only [Except.ok.injEq] at ended
       subst ended
-      exact ⟨phases.endInstance _ _ _ _ _ holds (by simp), sidePhases.endInstance _ _ _ _ _ sideHolds (by simp)⟩) ran
+      exact ⟨phases.endInstance _ _ _ _ _ holds (by simp [Laws.State.completed_ne_failed]),
+        sidePhases.endInstance _ _ _ _ _ sideHolds (by simp [Laws.State.completed_ne_failed])⟩) ran
     exact ⟨mid, _, _, _, kept, concluded⟩
 
 /-- A closure micro-step concludes, under its unit, from a state that keeps `inv` and a side invariant under the unit as
@@ -1118,7 +1138,8 @@ theorem orderJournal_occurPending {schedule : BranchSchedule} {program : Program
   obtain ⟨at_, leave, resumed⟩ := resume
   obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
   rw [Laws.State.renamedRun_resume] at resumed
-  rcases was : run.resume with _ | (⟨_, _⟩ | ⟨element', scope', leave'⟩) <;> simp [was] at resumed
-  exact .inr (.inr ⟨run, runIn, scope', leave', by rw [was, resumed.1]⟩)
+  obtain ⟨old, was, renamed⟩ := Option.map_eq_some_iff.mp resumed
+  obtain ⟨scope, rfl, -⟩ := Laws.State.renameResume_occurs.mp renamed
+  exact .inr (.inr ⟨run, runIn, scope, leave, was⟩)
 
 end Kernel.Laws.Step

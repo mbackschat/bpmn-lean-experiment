@@ -10,7 +10,7 @@ import {
   DeliveryTriggerTag,
   FailureTag,
   InputTag,
-  InstanceStatus,
+  instanceStatusIsRunning,
   SignalReach,
   StartTriggerTag,
   instanceOf, instanceText,
@@ -146,7 +146,7 @@ export function signalReceiversOf(
   address: SignalAddress,
   emitter: string | null,
 ): readonly OccurrenceRef[] {
-  if (state.status !== InstanceStatus.Running || emitter === state.instanceId) return [];
+  if (!instanceStatusIsRunning(state.status) || emitter === state.instanceId) return [];
   const waiting = itemList(state.openItems).flatMap((item) => {
     const signal = openKindView(item.kind).signal;
     if (signal === null || !signalAddressMatches(address, signal.address)) return [];
@@ -164,7 +164,7 @@ export function signalReceiversOf(
  * delivery asks after its one target, which the order of the others cannot change.
  */
 export function isSignalReceiver(program: Program, state: State, address: SignalAddress, target: OccurrenceRef): boolean {
-  return state.status === InstanceStatus.Running && itemList(state.openItems).some((item) => {
+  return instanceStatusIsRunning(state.status) && itemList(state.openItems).some((item) => {
     const signal = openKindView(item.kind).signal;
     return signal !== null && signalAddressMatches(address, signal.address) && sameOccurrence(occurrence(program, state, item), target);
   });

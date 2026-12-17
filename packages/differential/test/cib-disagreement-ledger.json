@@ -610,7 +610,7 @@
     "evidence": "scenarios/open-rows/compensation-handler-failures/failing-handler-first.cibseven-evidence.json",
     "firstDifference": "trace[6].openWaits.length",
     "owners": [
-      "CIB-LIM-0042"
+      "CIB-LIM-0180"
     ]
   },
   {
@@ -624,14 +624,14 @@
     "evidence": "scenarios/open-rows/compensation-handler-failures/one-fails-uncaught.cibseven-evidence.json",
     "firstDifference": "trace[6].openWaits.length",
     "owners": [
-      "CIB-LIM-0042"
+      "CIB-LIM-0180"
     ]
   },
   {
     "evidence": "scenarios/open-rows/compensation-handler-failures/single-task-handler-uncaught.cibseven-evidence.json",
     "firstDifference": "trace[4].openWaits.length",
     "owners": [
-      "CIB-LIM-0042"
+      "CIB-LIM-0180"
     ]
   },
   {

@@ -71,7 +71,7 @@ the unit keys that ran. A round ends where the instance stops running, as `Step.
 def fireRound (hooks : Hooks) (ctx : Ctx) : List SlotKey → State → Except Failure (List UnitKey × State)
   | [], state => .ok ([], state)
   | slot :: slots, state =>
-    if state.status != .running then .ok ([], state)
+    if !state.status.isRunning then .ok ([], state)
     else do
       let (key, after) ← Step.fireJoin hooks ctx slot state
       let (keys, last) ← fireRound hooks ctx slots { after with reporting := [] }
@@ -90,7 +90,7 @@ enters again after every unit but the instance's completion, which it returns as
 states are `settle`'s own, field by field, which `SettleRuns` needs. -/
 def fire (hooks : Hooks) (ctx : Ctx) (draining : Option UnitKey) (unit : ClosureUnit) (state : State) :
     Option (Except Failure (List UnitKey × State)) :=
-  let enabled := Step.enabledUnits state draining (Step.idleChecks ctx state)
+  let enabled := Step.enabledUnits state draining (Step.idleChecks state)
   match unit with
   | .round =>
     if enabled.isEmpty then
@@ -443,9 +443,9 @@ theorem fireRound_nil {hooks : Hooks} {ctx : Ctx} {slots : List SlotKey} {s afte
 once none is enabled, the round of the joins ready there or the instance's completion. -/
 theorem fire_cases {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {unit : ClosureUnit} {s after : State}
     {keys : List UnitKey} (fired : fire hooks ctx d unit s = some (.ok (keys, after))) :
-    (∃ e ∈ Step.enabledUnits s d (Step.idleChecks ctx s), unit.names e = true ∧
+    (∃ e ∈ Step.enabledUnits s d (Step.idleChecks s), unit.names e = true ∧
       ∃ key left, keys = [key] ∧ Step.runEnabled hooks ctx e s = .ok (key, left) ∧ after = { left with reporting := [] }) ∨
-    ((Step.enabledUnits s d (Step.idleChecks ctx s)).isEmpty = true ∧
+    ((Step.enabledUnits s d (Step.idleChecks s)).isEmpty = true ∧
       ((∃ slots, Step.readyJoins hooks ctx s = .ok slots ∧ fireRound hooks ctx slots s = .ok (keys, after)) ∨
         keys = [.ofRoot (.idle [])] ∧ Step.microStep hooks ctx (.ofRoot (.idle [])) (.idle State.root) none State.root
           (fun state => .ok (Step.endInstance ctx.positionLe .completed none state)) s = .ok after)) := by
@@ -544,7 +544,7 @@ theorem fire_pending {waits : Work → Bool} {hooks : Hooks} (obligations : Wait
     (establishes : ∀ key ∈ keys, Establishes waits ctx.program s key unit.draining after) :
     (Pending waits ctx.program after unit.draining ∧ Quiet after) ∧
       ∀ k o, CompletionAt s k o → WaitingTask waits ctx.program s o → k ∉ keys → HoldsItem after o := by
-  have none_ : (Step.enabledUnits s d (Step.idleChecks ctx s)).isEmpty = true → ∀ k o, ¬ CompletionAt s k o :=
+  have none_ : (Step.enabledUnits s d (Step.idleChecks s)).isEmpty = true → ∀ k o, ¬ CompletionAt s k o :=
     fun empty k _ ⟨_, _, _, found⟩ => by rw [unsignalled_of_empty empty k] at found; cases found
   rcases fire_cases fired with ⟨e, enabled, named, committed⟩ | ⟨empty, ⟨slots, ready, ran⟩ | ⟨ended, stepped⟩⟩
   · obtain ⟨key, left, one, ranTo⟩ := committed

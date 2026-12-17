@@ -28,29 +28,46 @@ export enum ContinuationTag {
   Flow = "flow",
   /** One instance of the Multi-Instance body occurrence `body`. */
   MultiInstance = "multiInstance",
-  /** A compensation handler of the run in that scope occurrence. */
+  /**
+   * A compensation handler, published in the scope occurrence `home` (`publishedIn`), which its context lies in but need
+   * not be the context's parent.
+   */
   Compensation = "compensation",
 }
 
 export type Continuation =
   | { readonly tag: ContinuationTag.Flow }
   | { readonly tag: ContinuationTag.MultiInstance; readonly body: OccurrenceId }
-  | { readonly tag: ContinuationTag.Compensation; readonly run: ScopeOccurrenceId };
+  | { readonly tag: ContinuationTag.Compensation; readonly home: ScopeOccurrenceId };
 
 export const flowContinuation: Continuation = { tag: ContinuationTag.Flow };
 
-/**
- * Lean's `Continuation.body?`: the Multi-Instance body occurrence an instance's occurrence completes into, else `null`:
- * the type's one reader outside `step.ts`, kept beside the type (guard 1). */
-export function continuationBody(continuation: Continuation): OccurrenceId | null {
+/** What each continuation names: the type's one dispatch outside `step.ts` and the commit, kept beside the type (guard 1). */
+function continuationView(
+  continuation: Continuation,
+): { readonly body: OccurrenceId | null; readonly home: ScopeOccurrenceId | null } {
   switch (continuation.tag) {
-    case ContinuationTag.MultiInstance:
-      return continuation.body;
     case ContinuationTag.Flow:
+      return { body: null, home: null };
+    case ContinuationTag.MultiInstance:
+      return { body: continuation.body, home: null };
     case ContinuationTag.Compensation:
-      return null;
+      return { body: null, home: continuation.home };
   }
   return assertNever(continuation);
+}
+
+/** Lean's `Continuation.body?`: the Multi-Instance body occurrence an instance's occurrence completes into, else `null`. */
+export function continuationBody(continuation: Continuation): OccurrenceId | null {
+  return continuationView(continuation).body;
+}
+
+/**
+ * Lean's `Continuation.home?`: the scope occurrence a compensation handler is published in, `null` for any other
+ * continuation, whose occurrence is published where it begins.
+ */
+export function continuationHome(continuation: Continuation): ScopeOccurrenceId | null {
+  return continuationView(continuation).home;
 }
 
 /**
@@ -101,6 +118,11 @@ export interface ScopeOccurrence {
   readonly position: Issue;
   readonly occurrence: OccurrenceId | null;
   readonly calledInstance: InstanceName | null;
+  /**
+   * Whether it is a frame: its occurrence's local variables and nothing else (`enterInputs` in `feature/work.ts`). It ends
+   * with that occurrence, so it is idle while the occurrence waits and no idle check completes it (`idleChecks`).
+   */
+  readonly frame: boolean;
 }
 
 /**

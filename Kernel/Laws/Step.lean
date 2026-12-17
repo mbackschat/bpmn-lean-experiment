@@ -3,6 +3,7 @@ module
 public import Kernel.Step
 public import Kernel.Laws.Hooks
 public import Kernel.Laws.Step.Context
+public import Kernel.Laws.Step.Deferred
 public import Kernel.Laws.Step.Release
 public import Kernel.Laws.Step.Commit.Derived
 public import Kernel.Laws.Step.Jobs
@@ -147,8 +148,8 @@ theorem settle_entry {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {log : RunLog
     split at ran
     · simp at ran
     split at ran
-    · cases ran; exact .inl ⟨rfl, .inl (by simpa using ‹(state.status != .running) = true›)⟩
-    have running : state.status = .running := by simpa using ‹¬(state.status != .running) = true›
+    · cases ran; exact .inl ⟨rfl, .inl (by simpa using ‹(!state.status.isRunning) = true›)⟩
+    have running : state.status = .running := by simpa using ‹¬(!state.status.isRunning) = true›
     split at ran
     · obtain ⟨⟨unit, mid⟩, fired, ran⟩ := bind_ok ran
       exact .inr ⟨unit, mid, closureStep_join running fired, .inr ⟨_, _, _, rfl, ran, .inl ⟨_, .inl rfl, fired⟩⟩⟩
@@ -213,7 +214,7 @@ theorem settle_error {hooks : Hooks} {ctx : Ctx} {failure : Failure} : ∀ {fuel
     · cases ran; exact .inl rfl
     split at ran
     · cases ran
-    have running : state.status = .running := by simpa using ‹¬(state.status != .running) = true›
+    have running : state.status = .running := by simpa using ‹¬(!state.status.isRunning) = true›
     split at ran
     · rcases bind_error ran with fails | ⟨⟨unit, mid⟩, fired, ran⟩
       · exact .inr (stops running (.join (.inl rfl) fails))
@@ -405,7 +406,7 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
     · rfl
     split
     · rfl
-    have running : state.status = .running := by simpa using ‹¬(state.status != .running) = true›
+    have running : state.status = .running := by simpa using ‹¬(!state.status.isRunning) = true›
     rw [agree _ _ _ _ _ _ holds]
     split
     · exact bind_congr_ok fun (unit, after) ran =>
@@ -475,6 +476,12 @@ theorem moveToken_begin {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {request : 
     (ran : moveToken hooks ctx unit (.begin request) state = .ok after) :
     microStep hooks ctx unit (.signal (signalName (.begin request))) none State.root
       (dispatchSignal hooks ctx (.begin request)) state = .ok after := by
+  simpa [moveToken] using ran
+
+/-- A committed move of a deferred action is one micro-step whose body runs it (`Step.runDeferred`). -/
+theorem moveToken_deferred {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {scope : ScopeOccurrenceId} {action : DeferredAction}
+    {state after : State} (ran : moveToken hooks ctx unit (.deferred scope action) state = .ok after) :
+    microStep hooks ctx unit (.signal "deferred") none scope (fun _ => runDeferred action) state = .ok after := by
   simpa [moveToken] using ran
 
 /-- A queued signal runs its work unless what it names is gone (`Step.SignalWork.perform`). -/
@@ -556,6 +563,7 @@ theorem runEnabled_microStep {hooks : Hooks} {ctx : Ctx} {enabled : Enabled} {st
     cases token with
     | flow => exact ⟨_, _, _, _, _, moveToken_flow moved⟩
     | begin => exact ⟨_, _, _, _, _, moveToken_begin moved⟩
+    | deferred => exact ⟨_, _, _, _, _, moveToken_deferred moved⟩
   | idle scope => exact ⟨_, _, _, _, _, (runEnabled_idle ran).2⟩
 
 /-- The work of a `begin` signal is its begin. -/
@@ -670,7 +678,7 @@ theorem onRunning_eq {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Optio
       (match before with
       | none => .error (.rejected "instance-not-started")
       | some state =>
-        if state.status != .running then .error (.rejected "instance-not-running")
+        if !state.status.isRunning then .error (.rejected "instance-not-running")
         else do
           let (tag, at?, _) := inputHead input
           let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder }
@@ -916,14 +924,14 @@ theorem settle_unbatched (queued : ∀ (state : State) unit grouped, Unbatched (
     round state after unbatched ran
 
 /-- How a completed occurrence goes on (`Step.continueAfter`): by its continuation's hook, or, raised away, not at all
-unless it was a compensation handler: a raised Multi-Instance instance's body is left to its catcher's interruption, not
-continued by `Hooks.instanceCompleted` (an instance's abnormal end is register row R-12). The outflow never takes a raised leave, so `Feature.Flow.outflow`'s
+unless it was a Multi-Instance instance (`Hooks.instanceEnded`) or a compensation handler. The outflow never takes a raised leave, so `Feature.Flow.outflow`'s
 `outflow-of-raised-occurrence` failure is unreachable, though the code keeps the check. -/
 theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {leave : Leave}
     {writes : List (String × Value)} {state after : State}
     (ran : continueAfter hooks ctx occurrence leave writes state = .ok after) :
     after = state ∨ (leave ≠ .raised ∧ hooks.outflow ctx occurrence leave state = .ok after) ∨
       (∃ body, hooks.instanceCompleted ctx body occurrence writes state = .ok after) ∨
+      (∃ body, hooks.instanceEnded ctx body occurrence state = .ok after) ∨
       hooks.handlerCompleted ctx occurrence state = .ok after ∨
         hooks.handlerEnded ctx occurrence state = .ok after := by
   unfold continueAfter at ran
@@ -933,8 +941,9 @@ theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {
     | exact .inl (Except.ok.inj ran).symm
     | exact .inr (.inl ⟨nofun, ran⟩)
     | exact .inr (.inr (.inl ⟨_, ran⟩))
-    | exact .inr (.inr (.inr (.inl ran)))
-    | exact .inr (.inr (.inr (.inr ran)))
+    | exact .inr (.inr (.inr (.inl ⟨_, ran⟩)))
+    | exact .inr (.inr (.inr (.inr (.inl ran))))
+    | exact .inr (.inr (.inr (.inr (.inr ran))))
 
 /-- The completion pipeline (`Step.complete`): a committed completion found its occurrence; its reservation, if it
 is one, starts, its own items close, `Hooks.leave` disarms what hangs on it, `Hooks.select` resolves how it leaves,
@@ -1162,13 +1171,13 @@ theorem leastPosition_eq (le : Issue → Issue → Bool) (scopes : List ScopeOcc
 complete. -/
 theorem idleScope?_eq {ctx : Ctx} {state : State} :
     idleScope? ctx state = leastPosition ctx.positionLe (state.scopes.filter fun scope =>
-      scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope) := by
+      scope.id != State.root && state.idle scope.id && !scope.frame) := by
   unfold idleScope?
   rw [idleChecks_eq]
   split
   · next rooted =>
     have empty : (state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id &&
-        !activityLocal ctx state scope) = [] :=
+        !scope.frame) = [] :=
       List.filter_eq_nil_iff.mpr fun scope member => by
         simp only [Bool.not_eq_true', List.any_eq_false] at rooted
         simp [rooted scope member]
@@ -1179,7 +1188,7 @@ theorem idleScope?_eq {ctx : Ctx} {state : State} :
 /-- `Step.idleIndexed` restated: the idle index's read under the reader `idleScope?` applies. -/
 theorem idleIndexed_eq {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {state : State} :
     idleIndexed ctx log idle state = idle.pick ctx.program.options.branchSchedule log state fun entry =>
-      !activityLocal ctx state entry := by
+      !entry.frame := by
   simp only [idleIndexed]
 
 theorem idleScope_mem {ctx : Ctx} {state : State} {scope : ScopeOccurrence}
@@ -1190,16 +1199,13 @@ theorem idleScope_mem {ctx : Ctx} {state : State} {scope : ScopeOccurrence}
   · rw [idleChecks_eq] at idle
     exact (List.mem_filter.mp (leastPosition_mem idle)).1
 
-/-- The idle check reads no context but the program: a context of the same program finds no idle scope occurrence
-where another found none. -/
-theorem idleScope?_program {ctx ctx' : Ctx} {state : State}
-    (same : ctx'.program = ctx.program) (found : idleScope? ctx state = none) : idleScope? ctx' state = none := by
+/-- The idle check's context only orders what it finds: any other finds no idle scope occurrence where one found none. -/
+theorem idleScope?_none {ctx ctx' : Ctx} {state : State}
+    (found : idleScope? ctx state = none) : idleScope? ctx' state = none := by
   have nil : ∀ {l : List ScopeOccurrence} {le}, l.mergeSort le = [] ↔ l = [] := by
     intro l le; rw [← List.length_eq_zero_iff, List.length_mergeSort, List.length_eq_zero_iff]
   rw [idleScope?_eq, leastPosition_eq, List.head?_eq_none_iff, nil] at found ⊢
-  rw [← found]
-  refine List.filter_congr fun scope _ => ?_
-  simp only [activityLocal_program same]
+  exact found
 
 /-- The idle scope occurrence the closure completes has no child scope occurrence, since a parent is busy
 (`StateFacts.parentBusy`) in every state the busy index counts (`Laws.State.idle_busyScopes`): a nested Call's root

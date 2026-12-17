@@ -4,8 +4,8 @@
  * What a throw Event does when its occurrence arrives (`Hooks.arriveThrow`), the half of `feature/propagation.ts` that
  * owns matching on `Throw`. A none End Event consumes its token; a none intermediate throw passes it on. A Terminate End
  * Event clears the scope occurrence it ends in, which `step.ts` then completes: inside a Sub-Process the Sub-Process
- * completes normally and its parent continues, at the process level the instance completes (BPMN 2.0.2 §13.5.6). An
- * Error or Cancel End Event consumes its token and an Escalation throw stands; each queues a `Signal.raise`, which
+ * completes normally and its parent continues, at the process level the instance ends, terminated where its root's
+ * abnormal end ends it (`ctxEndsInstance`) and else completed (BPMN 2.0.2 §13.5.6). An Error or Cancel End Event consumes its token and an Escalation throw stands; each queues a `Signal.raise`, which
  * `feature/propagation.ts#raise` takes, so a throw never searches for a catcher itself. A Compensation throw hands its
  * scope occurrence to `feature/compensation.ts` through `Signal.compensate`; a Signal throw delivers its broadcast; a
  * Message throw opens its effect item.
@@ -35,6 +35,7 @@ import {
   DeliveryTriggerTag,
   FailureTag,
   FiredTag,
+  InstanceStatus,
   RaisedTag,
   ResumeTag,
   SemanticCause,
@@ -52,6 +53,7 @@ import {
   leaveOutgoing,
   openItem,
   openKindView,
+  ownScope,
   OpenKindTag,
   semanticFailure,
   signal,
@@ -76,7 +78,7 @@ import {
   requested,
 } from "../../state.js";
 import {
-  EvaluationTag, clearInside, crossed, ctxEvaluateBusinessKey, nameWithinBound, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
+  EvaluationTag, clearInside, crossed, ctxEndsInstance, ctxEvaluateBusinessKey, nameWithinBound, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
   type Ctx,
 } from "../../hooks.js";
 
@@ -102,8 +104,10 @@ export function throwerRef(state: State, origin: Origin): OccurrenceName {
 
 /**
  * A Compensation throw compensates the Activities retained in its scope occurrence, or only its `activityRef`'s, and
- * continues once all handlers have completed; only the synchronous form is implemented (`throw.compensation.asynchronous`
- * at admission).
+ * continues once all handlers have completed. The run lies in the throw's own frame (R-16), so a handler reads the throw's
+ * inputs and a write of such a name ends with the throw, as CIB's compensating executions are the throwing one's children
+ * (`CompensationUtil.java:55-76`); only the synchronous form is implemented (`throw.compensation.asynchronous` at
+ * admission).
  */
 function throwCompensation(header: Header, payload: EventPayload, thrown: CompensationThrow, occurrence: Occurrence, state: State): Outcome {
   if (!thrown.waitForCompletion) return failed(FailureTag.Unsupported, "throw-compensation-asynchronous");
@@ -112,7 +116,7 @@ function throwCompensation(header: Header, payload: EventPayload, thrown: Compen
   });
   return committed(signal(state, {
     tag: SignalTag.Compensate,
-    scope: occurrence.scope,
+    scope: ownScope(state, occurrence.id, occurrence.scope),
     activity: thrown.activity,
     trigger: triggered,
     leave: null,
@@ -259,10 +263,11 @@ function thrownFiring(address: SignalAddress, variables: readonly Binding[]): Si
  * the job each lies, and the branch schedule runs the crossed side first when it is declared first (CIB-LIM-0139).
  */
 function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origin: Origin, occurrence: Occurrence, state: State): Outcome {
-  const context = evalContext(state, ctx.program, occurrence.scope);
+  const inside = ownScope(state, occurrence.id, occurrence.scope);
+  const context = evalContext(state, ctx.program, inside);
   const businessKey = ctxEvaluateBusinessKey(ctx, context, "signal-business-key-type", record.businessKey);
   if (!businessKey.ok) return failedWith(businessKey.failure);
-  const variables = signalPayload(ctx, context, visible(state, ctx.program, occurrence.scope), record);
+  const variables = signalPayload(ctx, context, visible(state, ctx.program, inside), record);
   if (!variables.ok) return failedWith(variables.failure);
   const address = thrownAddress(ctx, context, record);
   if (!address.ok) return failedWith(address.failure);
@@ -314,9 +319,13 @@ export function arriveThrow(ctx: Ctx, header: Header, payload: EventPayload, thr
   switch (thrown.tag) {
     case ThrowTag.None:
       return committed(leave(state));
-    case ThrowTag.Terminate:
-      return committed(signal(clearInside(state, ctxPositionLe(ctx, state), occurrence.scope, [occurrence.id]),
-        completeSignal(occurrence.id, leaveFlows([]), [], WriteRule.Outward)));
+    case ThrowTag.Terminate: {
+      const left = signal(clearInside(state, ctxPositionLe(ctx, state), occurrence.scope, [occurrence.id]),
+        completeSignal(occurrence.id, leaveFlows([]), [], WriteRule.Outward));
+      return committed(ctxEndsInstance(ctx, occurrence.scope)
+        ? signal(left, { tag: SignalTag.EndInstance, status: InstanceStatus.Terminated, failure: null })
+        : left);
+    }
     case ThrowTag.Error: {
       const code = thrown.payload.code;
       if (code === null) return failed(FailureTag.Unsupported, "throw-error-without-code");

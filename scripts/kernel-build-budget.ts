@@ -482,8 +482,10 @@ function measureTypeScript(): Finding[] {
     ...run("./node_modules/.bin/tsc", ["-p", "packages/kernel/tsconfig.json", "--noEmit"], "kernel type check", budgetSeconds.typeCheck),
     ...kernelTestGroupFindings(readdirSync(path.join(repositoryRoot, "packages/kernel/test"))),
     // Node expands the glob itself; a file list here would be a census guard 14 forbids.
+    // One process for a group: a process per file loads the kernel again for each, 38 s of the suite's 52 s on 2026-12-17.
+    // No kernel test keeps state another file reads; the pairing lane still runs the files in processes of their own.
     ...kernelTestGroups.flatMap(({ label, suffix, limit }) =>
-      run("node", ["--import", "./scripts/deep-assert-budget.ts", "--test", "--test-concurrency=1", `packages/kernel/test/*${suffix}`], label, limit)),
+      run("node", ["--import", "./scripts/deep-assert-budget.ts", "--test", "--test-isolation=none", `packages/kernel/test/*${suffix}`], label, limit)),
   ];
 }
 

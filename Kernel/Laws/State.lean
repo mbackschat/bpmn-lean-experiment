@@ -42,6 +42,21 @@ open Kernel
 `Kernel.State`'s readers keep their bodies hidden from every importer; these are their equations, and what follows from
 them is proved here or above this module. -/
 
+@[simp] theorem isRunning_iff {status : InstanceStatus} : status.isRunning = true ↔ status = .running := by
+  cases status <;> simp [InstanceStatus.isRunning]
+
+@[simp] theorem isRunning_eq_false {status : InstanceStatus} : status.isRunning = false ↔ status ≠ .running := by
+  rw [Ne, ← isRunning_iff, Bool.not_eq_true]
+
+theorem running_ne_failed : InstanceStatus.running ≠ .failed := nofun
+theorem completed_ne_failed : InstanceStatus.completed ≠ .failed := nofun
+theorem cancelled_ne_failed : InstanceStatus.cancelled ≠ .failed := nofun
+theorem terminated_ne_failed : InstanceStatus.terminated ≠ .failed := nofun
+
+theorem handling_eq (state : State) (failure : Option InstanceFailure) :
+    state.handling failure = { state with handledError := failure } := by
+  unfold State.handling; rfl
+
 theorem reachReported_def (state : State) (scopes : List ScopeOccurrenceId) (ids : List OccurrenceId) :
     state.reachReported scopes ids =
       if state.slots.parkedMap.isEmpty then state.reporting else scopes ++ ids.map (·.scope) ++ state.reporting := by
@@ -416,6 +431,31 @@ theorem parentKey_owners {s t : State} (scopes : t.scopeMap = s.scopeMap) (named
         simp only [lookups, keyed, ih]
   simp [State.parentKey, go]
 
+/-- An Event's frame calls no instance. -/
+theorem eventFrame_uncalled {program : Program} {entry : ScopeOccurrence} (frame : State.eventFrame program entry = true) :
+    entry.calledInstance = none :=
+  Option.isNone_iff_eq_none.mp (Bool.and_eq_true_iff.mp (by simpa only [State.eventFrame] using frame)).1
+
+/-- A compensation handler is published where its run lies or in a scope occurrence that stands. -/
+theorem publishedIn_from (state : State) (program : Program) (scope : ScopeOccurrenceId) :
+    state.publishedIn program scope = scope ∨ state.stands (state.publishedIn program scope) = true := by
+  have go : ∀ segments (scope : ScopeOccurrenceId) (same : scope.segments = segments),
+      State.publishedIn.go state program segments scope same = scope ∨
+        state.stands (State.publishedIn.go state program segments scope same) = true := by
+    intro segments
+    induction segments with
+    | nil => intro scope same; exact .inl (by simp [State.publishedIn.go])
+    | cons segment rest ih =>
+      intro scope same
+      simp only [State.publishedIn.go]
+      split
+      · rename_i climbs
+        rcases ih (scope.up same) rfl with stays | stands
+        · exact .inr (by rw [stays]; exact (Bool.and_eq_true_iff.mp climbs).2)
+        · exact .inr stands
+      · exact .inl rfl
+  exact go scope.segments scope rfl
+
 /-- `State.instanceOf` as a function of the two fields it reads, so a simp normal form (`instanceOf_in`) compares two
 states' readings by those fields alone. -/
 def instanceOfIn (scopes : ScopeMap) (named : String) (x : ScopeOccurrenceId) : InstanceName :=
@@ -609,7 +649,7 @@ theorem beginOccurrence_eq {s : State} {request : BeginRequest} (fresh : request
           busyCount := s.busyPut begun, idled := s.idlePut begun, reporting := s.reachReported [] [begun.id]
           refs := (s.refsErase s.refs begun.id).insert (s.keyOf begun) begun.id
           draft := { s.draft with started := s.draft.started ++
-            [{ occurrence := s.keyOf begun, parent := s.parentKey request.scope, sourceType }] } },
+            [{ occurrence := s.keyOf begun, parent := s.parentKey (request.continuation.home?.getD request.scope), sourceType }] } },
         begun) := by
   simp [State.beginOccurrence, fresh, State.activate, State.issueOccurrence, State.issue, State.recordStart, State.busyPut,
     State.keyOf, State.idlePut, State.reachReported, State.refsErase, instanceOf_in]
@@ -772,24 +812,24 @@ theorem openSubscription_item_mem (state : State) (kind : OpenKind) (element : E
 
 /-- A scope occurrence is entered below its parent as the running unit's next issue, which the issue table records
 under its slot, then takes the unit's following issue as its order position (DC25), with its locals as one variable set. -/
-theorem enterScope_eq (state : State) (element : ElementId) (parent : ScopeOccurrenceId)
+theorem enterScope_eq {frame : Bool} (state : State) (element : ElementId) (parent : ScopeOccurrenceId)
     (locals : List (String × Value)) (occurrence : Option OccurrenceId) :
-    state.enterScope element parent locals occurrence =
+    state.enterScope element parent locals occurrence frame =
       ({ state with
           issueNext := state.issueNext + 1 + 1
           issued := (state.issued.insert (.fresh state.issuing state.issueNext) (.scope { parent, element })).insert
             (.fresh state.issuing (state.issueNext + 1)) .position
           scopeMap := state.scopeMap.insert (parent.child element (.fresh state.issuing state.issueNext))
             { id := parent.child element (.fresh state.issuing state.issueNext), element := some element,
-               position := .fresh state.issuing (state.issueNext + 1), occurrence }
+               position := .fresh state.issuing (state.issueNext + 1), occurrence, frame }
           owners := ownersPut (ownersDrop state.owners (parent.child element (.fresh state.issuing state.issueNext))
             (ownerIn state.scopeMap (parent.child element (.fresh state.issuing state.issueNext))))
             (parent.child element (.fresh state.issuing state.issueNext)) occurrence
           variables := state.variables.insert (parent.child element (.fresh state.issuing state.issueNext)) (Variables.ofBindings locals),
           busyCount := busyUnmark (busyMark state.busyCount (parent.child element (.fresh state.issuing state.issueNext)).parent?.toList) ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)),
           idled := idleReport state.idled state.issuing (parent.child element (.fresh state.issuing state.issueNext) :: (state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)),
-          reachIn := reachUnmark (reachMark state.reachIn ({ id := parent.child element (.fresh state.issuing state.issueNext), element := some element, position := .fresh state.issuing (state.issueNext + 1), occurrence } : ScopeOccurrence).elementReach)
-            ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach), reporting := state.reachReported ((({ id := parent.child element (.fresh state.issuing state.issueNext), element := some element, position := .fresh state.issuing (state.issueNext + 1), occurrence } : ScopeOccurrence).elementReach ++ (state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach).map (·.1)),
+          reachIn := reachUnmark (reachMark state.reachIn ({ id := parent.child element (.fresh state.issuing state.issueNext), element := some element, position := .fresh state.issuing (state.issueNext + 1), occurrence, frame } : ScopeOccurrence).elementReach)
+            ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach), reporting := state.reachReported ((({ id := parent.child element (.fresh state.issuing state.issueNext), element := some element, position := .fresh state.issuing (state.issueNext + 1), occurrence, frame } : ScopeOccurrence).elementReach ++ (state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach).map (·.1)),
           calledIn := countUnmark state.calledIn (state.calledAt (parent.child element (.fresh state.issuing state.issueNext))), leftInstances := leftRecord state.leftInstances (state.calledAt (parent.child element (.fresh state.issuing state.issueNext))) },
         parent.child element (.fresh state.issuing state.issueNext)) := by
   simp only [State.enterScope, State.issuePosition, State.issue, ownerIn, State.calledAt, State.reachReported] <;> rfl

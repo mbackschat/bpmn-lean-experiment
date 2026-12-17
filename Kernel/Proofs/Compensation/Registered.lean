@@ -101,7 +101,7 @@ theorem handlerEnded_formed (hooks : Hooks) {ctx : Ctx}
     (stands : Laws.Step.ScopeStands s occurrence.scope) (after : WellFormed ctx.program t)
     (ran : Feature.Compensation.handlerEnded ctx occurrence s = .ok t) :
     Formed (DependsIn hooks footprintReads footprintWrites ctx.program) t := by
-  rcases Laws.Compensation.handlerEnded_spec ran with ⟨_, _, completed⟩ | ⟨_, rfl⟩
+  rcases Laws.Compensation.handlerEnded_spec ran with ⟨_, completed⟩ | ⟨_, rfl⟩
   · exact handlerCompleted_formed hooks before formed stands after completed
   · exact formed
 
@@ -389,13 +389,10 @@ theorem advance_ended {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
       | some occurrence => exact .inr ⟨_, Laws.Step.untriggered_cancel occurrence, rfl⟩
     subst droppedEq
     have ungrouped := (idle run first).2.2
-    rcases resumed : run.onEnd with (_ | ⟨occurrence, leave⟩ | ⟨element, at_, leave⟩) | _
+    rcases resumed : run.onEnd with (_ | resume) | _
     · rw [resumedNone resumed, quieted.slots]
       exact ⟨rfl, Laws.Compensation.runList_erase_isRun _ _ _⟩
-    · have last : Quieted ended t := .inr ⟨_, Laws.Step.untriggered_complete _ _ _ _, resumedComplete _ _ resumed⟩
-      rw [last.slots, quieted.slots]
-      exact ⟨rfl, Laws.Compensation.runList_erase_isRun _ _ _⟩
-    · have last : Quieted ended t := .inr ⟨_, Laws.Step.untriggered_occur _ _ _ _ _, resumedOccur _ _ _ resumed⟩
+    · have last : Quieted ended t := .inr (Laws.Compensation.resumed_untriggered resumedComplete resumedOccur resumed)
       rw [last.slots, quieted.slots]
       exact ⟨rfl, Laws.Compensation.runList_erase_isRun _ _ _⟩
     · rw [resumed] at ungrouped
@@ -724,7 +721,7 @@ theorem stepQueries_inputCtx (hooks : Hooks) (program : Program) (before : Optio
 /-- A hooks record registers a raise (`RaiseRegistered`) when it registers Propagation's arrival and search,
 Compensation's failure, Scopes' Event Sub-Process start and Subscriptions' catch, a Cancel caught only by a Cancel trigger
 (`Laws.Subscriptions.catches_cancel`), over search hooks of Data's writes, which change only variables, Work's
-Error-path leave, which queues only its host's completion, and Compensation's drop, which changes only the slot. -/
+Error-path writes, which go through them, and Compensation's drop, which changes only the slot. -/
 theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.PropagationHooks}
     (arriveThrow : hooks.arriveThrow = Feature.Propagation.arriveThrow)
     (raise : hooks.raise = Feature.Propagation.raise propagation)
@@ -763,11 +760,10 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
       (caught ctx scope writes ▸ ran)
   mappedErrorOutputs _ _ _ state _ ran := by
     rw [mapped] at ran
-    exact Laws.Work.mappedErrorOutputs_keeps (motive := Laws.Propagation.Appends _ state)
-      (fun _ _ _ _ held wrote => held.trans (.same (Laws.Data.writeOutputs_induction
-        (motive := fun t => Laws.State.allSignals t = _) (fun s target name value same =>
-          (Laws.State.setVariable_same s target name value).signals.trans same) rfl wrote)))
-      (fun _ host _ held => held.signal raiseFacts ⟨host, .raised, [], .outward, rfl⟩) (.refl _) ran
+    exact Laws.Work.mappedErrorOutputs_keeps (motive := fun t => Laws.State.allSignals t = Laws.State.allSignals state)
+      (fun _ _ _ _ held wrote => Laws.Data.writeOutputs_induction
+        (motive := fun t => Laws.State.allSignals t = Laws.State.allSignals state) (fun s target name value same =>
+          (Laws.State.setVariable_same s target name value).signals.trans same) held wrote) rfl ran
   dropRuns ctx scope state := by
     rw [drop, Laws.Compensation.dropWithin_spec, Laws.State.dropRuns_eq]
     rfl

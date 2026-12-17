@@ -44,7 +44,7 @@ def _root_.Kernel.Continuation.rekey (occurrence : OccurrenceId → OccurrenceId
     (scope : ScopeOccurrenceId → ScopeOccurrenceId) : Continuation → Continuation
   | .flow => .flow
   | .multiInstance body => .multiInstance (occurrence body)
-  | .compensation run => .compensation (scope run)
+  | .compensation home => .compensation (scope home)
 
 /-- The renaming an assignment defines: an assigned fresh issue's committed ordinal, every other issue itself. -/
 def renameBy (assigned : TreeMap Issue Nat compare) (issue : Issue) : Issue :=
@@ -116,9 +116,7 @@ def instanceItem? (state : State) (claim : Issue × ActivationSlot) : Option (Oc
   | .multiInstanceBody | .job => none
   | .element => ((state.refs[claimKey claim]?).bind state.occurrence?).bind fun occurrence =>
     occurrence.continuation.body?.bind fun body => (state.slots.multiInstanceMap[body]?).bind fun record =>
-      (record.instances.findIdx? fun
-        | .active scope => scope == occurrence.scope
-        | .waiting | .completed _ => false).map (body, ·)
+      (record.instances.findIdx? (·.runningIn? == some occurrence.scope)).map (body, ·)
 
 /-- An activation's claim, `none` for every other slot's. -/
 def activationClaim? (claim : Issue × ClaimSlot) : Option (Issue × ActivationSlot) :=
@@ -304,10 +302,10 @@ def boundIdentities (bound : Nat) (state : State) : Outcome :=
   else .ok state
 
 /-- The scope occurrences a settled closure may leave idle: those `state` reports under any unit and those its queued
-tokens, which the commit drops, kept busy; the ones standing. -/
+tokens, which the commit drops, kept busy; the ones standing that are no frame (`idleSeed`). -/
 def idleCandidates (state : State) : List ScopeOccurrenceId :=
   (idleReportedScopes state.idled ++ (state.allTokens.take state.queuedTokens.size).map (·.busyScope)).filter
-    state.scopeMap.contains
+    fun scope => (state.scopeMap[scope]?).any (!·.frame)
 
 /-- The scope occurrences a commit leaves the next closure's offer queue (`State.offerSeed`), before its renaming, none
 while nothing is parked: those of the arrivals the renaming may move (`touchedArrivals`), or every parked arrival's when

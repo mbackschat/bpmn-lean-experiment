@@ -52,8 +52,8 @@ const callRules: readonly CallRule[] = [
 
 /** The completion pipeline, idle completion and the lifecycle notifications: only `Step` and its begin pipeline
  * `step/begin` call these hooks, as `pipelineHooks` in scripts/kernel-effects.lean admits `Kernel.Step.Begin`. */
-const pipelineHooks = new Set(["leave", "writeOutputs", "completed", "outflow", "instanceCompleted", "handlerCompleted", "handlerEnded",
-  "completeScope", "completeCall", "completeBody", "cancelled", "written"]);
+const pipelineHooks = new Set(["leave", "writeOutputs", "completed", "outflow", "instanceCompleted", "instanceEnded",
+  "handlerCompleted", "handlerEnded", "completeScope", "completeCall", "completeBody", "cancelled", "written"]);
 
 const stateFieldWriters: Readonly<Record<string, readonly string[]>> = {
   activations: ["state", "step"],

@@ -12,6 +12,7 @@ public import Kernel.Step.OfferQueue
 public import Kernel.Step.Finish
 public import Kernel.Step.Context
 public import Kernel.Step.Release
+public import Kernel.Step.Deferred
 public import Kernel.Step.Begin
 
 /-! # Step
@@ -35,7 +36,7 @@ How a micro-step's draft becomes a journalled transition is `Kernel.Step.Commit`
 input's outcome where CIB runs the work in a job is `Kernel.Step.Jobs`; what becomes of a queued signal whose target an
 interruption removed is `Kernel.Step.Stale`; what an input states besides its payload, and the transitions of a command
 and an effect result, are `Kernel.Step.Inputs`; which parked joins a quiescent closure fires is `Kernel.Step.Offer`; the
-context a hook reads is `Kernel.Step.Context`; the counter a begun occurrence numbers on and the feature it is handed
+context a hook reads is `Kernel.Step.Context`; what a deferred action does is `Kernel.Step.Deferred`; the counter a begun occurrence numbers on and the feature it is handed
 to are `Kernel.Step.Begin`.
 -/
 
@@ -58,8 +59,9 @@ def signalName : Signal → String
   | .compensationReady _ _ _ => "compensationReady"
   | .release _ => "release"
 
-/-- What follows an occurrence that left: its continuation, or, for one raised away, only a compensation run, which
-learns that its handler ended without completing (`Hooks.handlerEnded`). -/
+/-- What follows an occurrence that left: its continuation, or, for one raised away, only a Multi-Instance body or a
+compensation run, which learns that its instance or handler ended without completing (`Hooks.instanceEnded`,
+`Hooks.handlerEnded`). -/
 def continueAfter (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (writes : List (String × Value))
     (state : State) : Outcome :=
   let raised := match leave with
@@ -67,16 +69,18 @@ def continueAfter (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave :
     | .outgoing | .flows _ => false
   match occurrence.continuation with
   | .flow => if raised then .ok state else hooks.outflow ctx occurrence leave state
-  | .multiInstance body => if raised then .ok state else hooks.instanceCompleted ctx body occurrence writes state
+  | .multiInstance body =>
+    if raised then hooks.instanceEnded ctx body occurrence state
+    else hooks.instanceCompleted ctx body occurrence writes state
   | .compensation _ =>
     if raised then hooks.handlerEnded ctx occurrence state else hooks.handlerCompleted ctx occurrence state
 
 /-- The one completion pipeline: disarm, write, retain, continue, remove and journal, in that order. The occurrence's
 record and owned scope go before its continuation runs, so that a continuation leaving its instance or handler scope
 does not cancel the occurrence that just completed. An occurrence raised away gets no retention, outflow or
-continuation, only a compensation run's notice (`continueAfter`). A completion naming an occurrence that is gone is an
-invariant failure (`queued-work-occurrence-gone`, as `Step.gone` refuses it first), never dropped, and no admitted
-schedule reaches it (a 2026-11-11 probe catching one throw at interrupting Signal boundaries on a Sub-Process and on a
+continuation, only a body's or a compensation run's notice (`continueAfter`). A completion naming an occurrence that is
+gone is an invariant failure (`queued-work-occurrence-gone`, as `Step.gone` refuses it first), never dropped, and no
+admitted schedule reaches it (a 2026-11-11 probe catching one throw at interrupting Signal boundaries on a Sub-Process and on a
 task inside it did not): signals run first in, first out, and an interrupting firing withdraws the items inside at once,
 so a thrower's completion runs before any cancellation its receivers queue. The kernel thus completes a thrower its receiver then
 removes, where CIB leaves it only after its receivers ran (`ThrowSignalEventActivityBehavior#execute`); the order
@@ -219,7 +223,7 @@ def beginRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (trigger : StartTr
   | none => begin hooks ctx { element := start, scope := State.root, trigger } state
 
 /-- Move one token in its own micro-step: route a flow token to the element at the end of its flow; dispatch a deferred
-begin as the `begin` signal it was, with that signal's journal cause. -/
+begin as the `begin` signal it was, with that signal's journal cause; run a deferred action (`runDeferred`). -/
 def moveToken (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (token : Token) (state : State) : Outcome :=
   match token with
   | .flow flow scope =>
@@ -227,6 +231,8 @@ def moveToken (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (token : Token) (stat
   | .begin request =>
     let next := Signal.begin request
     microStep hooks ctx unit (.signal (signalName next)) none State.root (dispatchSignal hooks ctx next) state
+  | .deferred scope action =>
+    microStep hooks ctx unit (.signal "deferred") none scope (fun _ => runDeferred action) state
 
 /-- Complete an idle scope occurrence through the occurrence that owns it: a Scope's by its hook, a called instance's
 root by its Call Activity's, a Multi-Instance body by its feature. -/
@@ -266,7 +272,7 @@ def leastPosition (le : Issue → Issue → Bool) (scopes : List ScopeOccurrence
 through its owner. -/
 def idleScope? (ctx : Ctx) (state : State) : Option ScopeOccurrence :=
   if !state.scopes.any (·.id != State.root) then none
-  else leastPosition ctx.positionLe (idleChecks ctx state)
+  else leastPosition ctx.positionLe (idleChecks state)
 
 /-- The token the closure moves next, and the rest: the oldest under `BranchSchedule.orderInvariant`, whose admitted
 models no order changes (`flow.concurrentWrite`); the newest under `declarationDepthFirst` (CIB-OP-0016), where `Flow`
@@ -304,7 +310,7 @@ def settle (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → List SlotKey
   | fuel + 1, work, log, round, entered =>
     let state := { entered with reporting := [] }
     if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): so does its size
-    else if state.status != .running then .ok (state, log)
+    else if !state.status.isRunning then .ok (state, log)
     else
       let work := work - state.entryCount
       -- every unit's body orders the closure's pending positions by the units `log` records (DC13)
@@ -371,7 +377,7 @@ def settleUnder (hooks : Hooks) (ctx : Ctx) (schedule : Schedule) :
   | batch, fuel + 1, work, log, round, entered =>
     let state := { entered with reporting := [] }
     if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): so does its size
-    else if state.status != .running then .ok (state, log)
+    else if !state.status.isRunning then .ok (state, log)
     else
       let work := work - state.entryCount
       let body := settleCtx ctx log state
@@ -380,7 +386,7 @@ def settleUnder (hooks : Hooks) (ctx : Ctx) (schedule : Schedule) :
         let (unit, after) ← fireJoin hooks body slot state
         settleUnder hooks ctx schedule none fuel work (log.record unit) round after
       | [] =>
-      match chosenUnit ctx.program.options.branchSchedule schedule (fuel + 1) batch state (idleChecks ctx state) with
+      match chosenUnit ctx.program.options.branchSchedule schedule (fuel + 1) batch state (idleChecks state) with
       | some enabled => do
         let (unit, after) ← runEnabled hooks body enabled state
         settleUnder hooks ctx schedule enabled.batch? fuel work (log.record unit) [] after
@@ -421,7 +427,7 @@ def settleUnder (hooks : Hooks) (ctx : Ctx) (schedule : Schedule) :
 scope occurrence `idleScope?` would take, and the index without the places it dropped. -/
 def idleIndexed (ctx : Ctx) (log : RunLog) (idle : IdleRanked)
     (state : State) : Option ScopeOccurrence × IdleRanked :=
-  idle.pick ctx.program.options.branchSchedule log state fun entry => !activityLocal ctx state entry
+  idle.pick ctx.program.options.branchSchedule log state fun entry => !entry.frame
 
 /-- `nextToken` read off the token schedule index `queue` (DC21): the token it places first, last under
 `declarationDepthFirst`, and the index without the places of tokens gone it skipped; whether an idle scope occurrence
@@ -450,7 +456,7 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
   | 0, _, _, _, _, _, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
   | fuel + 1, work, log, round, queue, idle, runs, offers, state =>
     if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): so does its size
-    else if state.status != .running then .ok (state, log)
+    else if !state.status.isRunning then .ok (state, log)
     else
       let work := work - state.entryCount
       let schedule := ctx.program.options.branchSchedule
@@ -536,7 +542,7 @@ def onRunning (hooks : Hooks) (ctx : Ctx) (input : Input) (before : Option State
   match before with
   | none => .error (.rejected "instance-not-started")
   | some state =>
-    if state.status != .running then .error (.rejected "instance-not-running")
+    if !state.status.isRunning then .error (.rejected "instance-not-running")
     else do
       let (tag, at?, _) := inputHead input
       let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder }

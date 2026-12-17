@@ -48,7 +48,7 @@ theorem hooks_arriveStart : Registry.hooks.arriveStart = Feature.Starts.arriveSt
 theorem hooks_arriveThrow : Registry.hooks.arriveThrow = Feature.Propagation.arriveThrow := by
   simp only [Registry.hooks]
 
-/-- Propagation searches for a catcher with Work's Error-path leave, Data's outward writes of the catch variables and of
+/-- Propagation searches for a catcher with Work's Error-path writes, Data's outward writes of the catch variables and of
 a Call's raised outputs, Compensation's drop of the runs an interrupting catcher removes and its record of the handler
 running in a context. -/
 theorem hooks_raise : Registry.hooks.raise = Feature.Propagation.raise
@@ -150,6 +150,10 @@ theorem hooks_handlerCompleted : Registry.hooks.handlerCompleted = Feature.Compe
 theorem hooks_handlerEnded : Registry.hooks.handlerEnded = Feature.Compensation.handlerEnded := by
   simp only [Registry.hooks]
 
+/-- Work enters every Event's frame. -/
+theorem hooks_enterEvent : Registry.hooks.enterEvent = Feature.Work.enterEvent := by
+  simp only [Registry.hooks]
+
 /-- Subscriptions opens every catch Event's own item. -/
 theorem hooks_openCatch : Registry.hooks.openCatch = Feature.Subscriptions.openCatch := by
   simp only [Registry.hooks]
@@ -196,6 +200,10 @@ theorem hooks_behaveBody : Registry.hooks.behaveBody = Feature.MultiInstance.beh
 
 /-- Multi-Instance records every instance's completion. -/
 theorem hooks_instanceCompleted : Registry.hooks.instanceCompleted = Feature.MultiInstance.instanceCompleted := by
+  simp only [Registry.hooks]
+
+/-- Multi-Instance counts an instance raised away. -/
+theorem hooks_instanceEnded : Registry.hooks.instanceEnded = Feature.MultiInstance.instanceEnded := by
   simp only [Registry.hooks]
 
 /-- Data applies every write. -/

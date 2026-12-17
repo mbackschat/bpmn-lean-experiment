@@ -94,14 +94,14 @@ writes (`KeptBut`) are apart (`Kernel.Proofs.Frame.Derived`). -/
 inductive Clause where
   | scopeMap | scopeOrdinals | occurrences | occurrenceOrdinals | itemOrdinals | table | nextOrder | activations
   | journal | transitions | issuing | started | ended | instanceId | multiInstances | compensation | begins | triggers
-  | resumes | deferred | queuedSignals | queuedTokens | outboxes | pending | instances | flows | parked | placings
+  | resumes | deferred | queuedSignals | queuedTokens | outboxes | pending | instances | unbegun | parked | placings
   | idle | parkedStep | reachStep
   deriving DecidableEq
 
 /-- What `t` keeps of `s` under one clause: the draft's start and end facts (not its Ready list, which `State.hold`
 writes), the queued begins in queue order (`Laws.Step.beginsOf`, `Laws.Step.deferredOf`), the queued triggers
 (`Laws.Step.triggersOf`) and the queued compensations' resumes (`Laws.Step.resumesOf`) as equalities; no reservation
-pending (`Laws.Step.OccurPending`), flow token (`Laws.Step.flowsOf`), join wait or queued signal that places work
+pending (`Laws.Step.OccurPending`), queued token but a deferred begin, join wait or queued signal that places work
 (`Laws.Step.placing`) that `s` lacks; the issue table growing, and the busy index, the parked arrivals and the reach
 index changed only as their writers report. -/
 def Clause.Holds : Clause → State → State → Prop
@@ -130,8 +130,8 @@ def Clause.Holds : Clause → State → State → Prop
   | .outboxes, s, t => t.outboxes = s.outboxes
   | .pending, s, t => ∀ element, Laws.Step.OccurPending t element → Laws.Step.OccurPending s element
   | .instances, s, t => t.slots.instances = s.slots.instances
-  | .flows, s, t => ∀ token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens t),
-      token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens s)
+  | .unbegun, s, t => ∀ token ∈ Laws.State.allQueuedTokens t,
+      (∀ request, token ≠ .begin request) → token ∈ Laws.State.allQueuedTokens s
   | .parked, s, t => ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked
   | .placings, s, t => ∀ signal ∈ Laws.State.allSignals t, Laws.Step.placing signal = true →
       signal ∈ Laws.State.allSignals s
@@ -175,8 +175,8 @@ theorem Unmoved.outboxes {s t : State} (moved : Unmoved s t) : t.outboxes = s.ou
 theorem Unmoved.pending {s t : State} (moved : Unmoved s t) :
     ∀ element, Laws.Step.OccurPending t element → Laws.Step.OccurPending s element := moved .pending
 theorem Unmoved.instances {s t : State} (moved : Unmoved s t) : t.slots.instances = s.slots.instances := moved .instances
-theorem Unmoved.flows {s t : State} (moved : Unmoved s t) : ∀ token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens t),
-    token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens s) := moved .flows
+theorem Unmoved.unbegun {s t : State} (moved : Unmoved s t) : ∀ token ∈ Laws.State.allQueuedTokens t,
+    (∀ request, token ≠ .begin request) → token ∈ Laws.State.allQueuedTokens s := moved .unbegun
 theorem Unmoved.parked {s t : State} (moved : Unmoved s t) : ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked :=
   moved .parked
 theorem Unmoved.placings {s t : State} (moved : Unmoved s t) : ∀ signal ∈ Laws.State.allSignals t,
@@ -209,7 +209,8 @@ theorem Unmoved.same {s t : State} (scopeMap : t.scopeMap = s.scopeMap := by exa
     (outboxes : t.outboxes = s.outboxes := by exact rfl)
     (pending : ∀ element, Laws.Step.OccurPending t element → Laws.Step.OccurPending s element :=
       by exact fun _ held => held) (instances : t.slots.instances = s.slots.instances := by exact rfl)
-    (flows : ∀ token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens t), token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens s) := by exact fun _ held => held)
+    (unbegun : ∀ token ∈ Laws.State.allQueuedTokens t, (∀ request, token ≠ .begin request) →
+      token ∈ Laws.State.allQueuedTokens s := by exact fun _ held _ => held)
     (parked : ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked := by exact fun _ held => held)
     (placings : ∀ signal ∈ Laws.State.allSignals t, Laws.Step.placing signal = true → signal ∈ Laws.State.allSignals s :=
       by exact fun _ held _ => held) (idle : Laws.State.IdleStep s t := by exact .same rfl rfl)
@@ -221,7 +222,7 @@ theorem Unmoved.same {s t : State} (scopeMap : t.scopeMap = s.scopeMap := by exa
   | .started => started | .ended => ended | .instanceId => instanceId | .multiInstances => multiInstances
   | .compensation => compensation | .begins => begins | .triggers => triggers | .resumes => resumes
   | .deferred => deferred | .queuedSignals => queuedSignals | .queuedTokens => queuedTokens | .outboxes => outboxes
-  | .pending => pending | .instances => instances | .flows => flows | .parked => parked | .placings => placings
+  | .pending => pending | .instances => instances | .unbegun => unbegun | .parked => parked | .placings => placings
   | .idle => idle | .parkedStep => parkedStep | .reachStep => reachStep
 
 theorem Unmoved.scopes {s t : State} (moved : Unmoved s t) : t.scopes = s.scopes := Laws.State.scopes_congr moved.scopeMap
@@ -389,9 +390,9 @@ structure FrameAlongside (program : Program) (rel : State → Prop) (srel : Stat
     rel (s.signal (.begin request))
   /-- Entering, below a scope occurrence that stands, a scope occurrence of an element anchored where it is entered
   (`Laws.Flow.Anchored`). -/
-  enterScope : ∀ s element parent locals owner, WellFormed program s → parent ∈ Laws.State.scopeIds s →
+  enterScope : ∀ {frame} s element parent locals owner, WellFormed program s → parent ∈ Laws.State.scopeIds s →
     Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element parent → rel s →
-    rel (s.enterScope element parent locals owner).1
+    rel (s.enterScope element parent locals owner frame).1
   /-- The reservation a `Signal.occur` taken off a queue that kept `rel` asks for (`Laws.State.Popped`). -/
   reserve : ∀ s element scope, WellFormed program s → Laws.Step.ScopeStands s scope → Laws.Step.PendingIn rel element →
     (∃ leave writes rule, Laws.State.Popped (fun t => WellFormed program t ∧ rel t)

@@ -76,6 +76,7 @@ import {
   JobPhaseTag,
   type JobDetail,
   leaveOutgoing,
+  localScope,
   messageChannelEquals,
   occurrenceOf,
   openItem,
@@ -85,7 +86,9 @@ import {
   type WaitView,
   openSubscription,
   ownScope,
+  ownVariables,
   optionalChannelEquals,
+  publishedIn,
   raisedIsCancel,
   root,
   signal,
@@ -728,7 +731,11 @@ function fireBoundary(
   return committed(boundaryFire(boundary, null, reserved, item.scope, values, after));
 }
 
-/** A catch Event fired; an Event-Based Gateway arm (`ItemSiteTag.Arm`) also completes its `gateway`, which disarms the other arms. */
+/**
+ * A catch Event fired; an Event-Based Gateway arm (`ItemSiteTag.Arm`) also completes its `gateway`, which disarms the other
+ * arms. CIB sets the values on the catch's own execution (`EventHandlerImpl.java:56-58`), so one of a name the catch's frame
+ * holds (R-16) is that local and ends with the catch; the others are written outward.
+ */
 function fireCatch(
   hooks: SubscriptionsHooks, ctx: Ctx, subscription: Subscription, gateway: OccurrenceId | null, item: OpenItem, fired: Fired,
   state: State,
@@ -740,7 +747,10 @@ function fireCatch(
   const disarmed = gateway === null
     ? closed
     : signal(disarm(closed, gateway), completeSignal(gateway, leaveFlows([]), [], WriteRule.Outward));
-  return committed(signal(disarmed, completeSignal(item.id.occurrence, leaveOutgoing, values, WriteRule.Outward)));
+  const frame = localScope(state, item.id.occurrence);
+  const held = frame === null ? [] : ownVariables(state, frame).map(([name]) => name);
+  const outward = values.filter(([name]) => !held.includes(name));
+  return committed(signal(disarmed, completeSignal(item.id.occurrence, leaveOutgoing, outward, WriteRule.Outward)));
 }
 
 /**
@@ -834,7 +844,7 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
       const completed = signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward));
       return committed(signal(completed, {
         tag: SignalTag.Begin,
-        request: beginRequest({ element: item.element, scope: item.scope, continuation: { tag: ContinuationTag.Compensation, run: head[1] } }),
+        request: beginRequest({ element: item.element, scope: item.scope, continuation: { tag: ContinuationTag.Compensation, home: publishedIn(state, ctx.program, head[1]) } }),
       }));
     }
   }
@@ -950,9 +960,13 @@ export function trigger(hooks: SubscriptionsHooks, ctx: Ctx, item: OpenItem, fir
   return assertNever(site);
 }
 
-/** `Hooks.openCatch`: the catch Event's occurrence waits on its subscription, its item opened and not yet evaluated. */
+/**
+ * `Hooks.openCatch`: the catch Event's occurrence waits on its subscription, its item opened and not yet evaluated. What the
+ * subscription needs reads the catch's frame where the begin entered it first, which it does for a Timer alone (`eventEntry`
+ * in `step/begin.ts`).
+ */
 export function openCatch(ctx: Ctx, subscription: Subscription, occurrence: Occurrence, state: State): Outcome {
-  const values = evalContext(state, ctx.program, occurrence.scope);
+  const values = evalContext(state, ctx.program, ownScope(state, occurrence.id, occurrence.scope));
   const kind = waitKind(ctx, { values, names: values, repeats: false }, subscription);
   if (!kind.ok) return failedWith(kind.failure);
   // Admission refuses every trigger reaching `null` here (`event.catch.error`, `.escalation`, `.compensation`, `.cancel`);

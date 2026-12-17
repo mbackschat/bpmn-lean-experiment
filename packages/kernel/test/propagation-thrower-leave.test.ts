@@ -169,3 +169,20 @@ test("a Call's input parameter, which would hold a local named like its boundary
   assert.equal(refusalOf(program), null);
   assert.equal(refusalOf(withLocal), "activity.inputMappings");
 });
+
+/** The elements each micro-step of the last command cancelled, for the micro-steps that cancelled any. */
+const cancelledTogether = (state: ReturnType<typeof failed>): string[][] => state.journal
+  .map((transition) => transition.ended.filter(([, terminal]) => terminal === "cancelled").map(([occurrence]) => occurrence.element).sort())
+  .filter((elements) => elements.length > 0);
+
+test("a raising task inside what its catcher interrupts is cancelled with it, with no leave of its own", () => {
+  assert.deepEqual(cancelledTogether(failed(nested({ taskOutputs: [mapping("label", text("mapped"))] }), "PT", "FAIL")), [["PT", "T"]]);
+});
+
+test("a raising task whose own boundary catches leaves by itself", () => {
+  const json = withFlows(append(task(activity("T", serviceWork(), {
+    outputs: [mapping("seen", variable("result"))], boundaries: [boundary("B", errorTrigger({ code: "FAIL" }))],
+  }))(base()),
+    activity("W", userWork())), flow("fb", "B", "W"), flow("fw", "W", "E"));
+  assert.deepEqual(cancelledTogether(failed(withOptions(json, cib), "T", "FAIL")), [["T"]]);
+});

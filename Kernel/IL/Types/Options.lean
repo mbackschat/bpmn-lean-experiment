@@ -128,6 +128,16 @@ inductive MultiInstanceCompensation where
   | perInstance
   deriving DecidableEq
 
+/-- Whether a Multi-Instance Activity that ended while instances it had begun still ran, cancelling them, can be
+compensated. -/
+inductive CancelledInstanceCompensation where
+  /-- BPMN 2.0.2 §13.3.7: "The MI Activity is compensated only if all its instances have completed successfully", its
+  instances being the ones it began (Table 10.30). It retains nothing, nor does anything inside it. -/
+  | notCompensable
+  /-- CIB-INT-0048: CIB compensates what the completed instances retained (`AbstractBpmnActivityBehavior.java:69-74`). -/
+  | compensable
+  deriving DecidableEq
+
 /-- Which BPMN `transactionMethod` values a Transaction runs. -/
 inductive TransactionMethods where
   /-- `##Compensate` alone. -/
@@ -368,7 +378,8 @@ inductive SignalNames where
 
 /-- What a Signal carries besides its address. -/
 inductive SignalPayload where
-  /-- BPMN 2.0.2 §10.5.1: a Signal is a broadcast trigger and carries no data to its catchers. -/
+  /-- No variables. BPMN 2.0.2 §10.5.1 moves a Signal's data only through a throw's Data Input and a catch's Data Output,
+  which admission refuses (`throw.signal.dataInput`, `event.outputs`). -/
   | none
   /-- CIB installs a Signal's variables into the receiving scope and the instance a Signal start creates
   (`EventHandlerImpl.java:56-58`, `SignalEventHandler.java:56-57`, `SignalEventReceivedCmd.java:179`). -/
@@ -620,6 +631,7 @@ structure ProfileOptions where
   implicitCompensation : ImplicitCompensation := .refused
   errorExitCompensation : ErrorExitCompensation := .drops
   multiInstanceCompensation : MultiInstanceCompensation := .perSubProcessInstance
+  cancelledInstanceCompensation : CancelledInstanceCompensation := .notCompensable
   transactionMethods : TransactionMethods := .compensateOnly
   compensationReferenceScope : CompensationReferenceScope := .visible
   abnormalScopeEnd : AbnormalScopeEnd := .withoutOutflow

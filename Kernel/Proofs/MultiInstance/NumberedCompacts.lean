@@ -66,7 +66,7 @@ theorem instance_tagged (formed : WellFormed program state) (owns : SlotsOwned s
     (claims := issueOrder .orderInvariant log (ordered log state)) (claim := (o.activation, slotOf (key state o)))
     (issueOrder_mem.mpr (pending_tabled formed oIn pending))
   refine ⟨p, at_.trans ?_⟩
-  rw [instanceItem?_of (state := ordered log state) (o := o) (record := run.toRecord) (by simp only [key]; exact oRole)
+  rw [instanceItem?_of (state := ordered log state) (o := o) (record := run.asRecord) (by simp only [key]; exact oRole)
     (by
       have lookup : (ordered log state).occurrence? = state.occurrence? := funext fun id => by
         rw [occurrence?_def, occurrence?_def]

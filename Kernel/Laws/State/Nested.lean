@@ -439,16 +439,16 @@ theorem enter_nests {s t : State} (formed : WellFormed program s) (nests : Nests
 
 /-- **Entering a scope occurrence of `element`** (`State.enterScope`) below a standing one in which work of the element
 is placed. -/
-theorem enterScope_nests {s : State} (formed : WellFormed program s) (nests : Nests program s) {element : ElementId}
+theorem enterScope_nests {frame : Bool} {s : State} (formed : WellFormed program s) (nests : Nests program s) {element : ElementId}
     {parent : ScopeOccurrenceId} (stands : parent ∈ scopeIds s) (known : (program.element? element).isSome = true)
     (placed : ∀ holder ∈ s.scopes, holder.id = parent → PlacedIn program holder element)
     (occursIssued : ∀ element scope leave writes rule, Signal.occur element scope leave writes rule ∈ allSignals s →
       ScopeIssued s scope) (locals : List (String × Value)) (owner : Option OccurrenceId) :
-    Nests program (s.enterScope element parent locals owner).1 := by
+    Nests program (s.enterScope element parent locals owner frame).1 := by
   rw [enterScope_eq]
   refine enter_nests (entry :=
       { id := parent.child element (.fresh s.issuing s.issueNext), element := some element
-        position := .fresh s.issuing (s.issueNext + 1), occurrence := owner }) formed nests rfl
+        position := .fresh s.issuing (s.issueNext + 1), occurrence := owner, frame }) formed nests rfl
     (entered_unissued parent element formed.issuer.next) rfl rfl rfl ?_ ?_ occursIssued
   · intro up linked
     simp only [ScopeOccurrence.parent, ScopeOccurrenceId.parent?_child, Option.some.injEq] at linked

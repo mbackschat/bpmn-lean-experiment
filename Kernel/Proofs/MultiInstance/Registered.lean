@@ -86,7 +86,7 @@ theorem enterBody_placed {program : Program} {occurrence : Occurrence} {state : 
         { scope := (state.enterScope element occurrence.scope [] (some occurrence.id)).2, element,
           occurrence := occurrence.id, members, strings,
           iterations := Iteration.slotsOf (List.replicate count .waiting) } := by
-  have entered := (runsFramed_frameAlongside program).enterScope state element occurrence.scope []
+  have entered := (runsFramed_frameAlongside program).enterScope (frame := false) state element occurrence.scope []
     (some occurrence.id) formed (formed.owned.occurrenceScopes occurrence member)
     (named ▸ Laws.Flow.Anchored.occurrence member) framed
   have none : ∀ (run : MultiInstanceRun), run.iterations = Iteration.slotsOf (List.replicate count .waiting) →
@@ -166,28 +166,28 @@ theorem completeBody_framed {ctx : Ctx} {header : Header} {envelope : Envelope} 
   rw [same]
   exact framed.carry (.equal (by rw [frame]) (by rw [frame]) (by rw [frame]))
 
-/-- `Hooks.instanceCompleted` keeps the invariant for an instance in a scope occurrence that stands: it records the
-instance's slot, leaving its scope occurrence (`leftWith_framed`), writes the body's counters or not, then completes the
-body or begins or stages its next instances (`generate_framed`). -/
-theorem instanceCompleted_framed {ctx : Ctx} {body : OccurrenceId} {occurrence : Occurrence} {writes : List (String × Value)}
+/-- `Hooks.instanceCompleted` and `Hooks.instanceEnded` keep the invariant for an instance in a scope occurrence that
+stands: they record the instance's slot, leaving its scope occurrence (`leftWith_framed`), write the body's counters or
+not, then complete the body or begin or stage its next instances (`generate_framed`). -/
+theorem instanceLeft_framed {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId}
     {state after : State} (formed : WellFormed ctx.program state) (framed : RunsFramed ctx.program state)
-    (stands : occurrence.scope ∈ scopeIds state)
-    (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after) :
+    (stands : scope ∈ scopeIds state)
+    (ended : Laws.MultiInstance.InstanceLeft ctx body scope state after) :
     RunsFramed ctx.program after := by
   have ops := Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program
-  rcases Laws.MultiInstance.instanceCompleted_spec ran with ⟨run, loop, index, found⟩ | ⟨run, loop, index, stood⟩
+  rcases ended with ⟨run, loop, index, found⟩ | ⟨run, loop, index, stood⟩
   rotate_left
   · obtain ⟨writes', rfl⟩ := stood.stood
     have member := Laws.MultiInstance.found_mem stood.found
     have set := setRun_framed framed.keyed (fun other inside _ => framed.framed other inside)
       ((framed.framed run member).awaiting index writes')
-    obtain ⟨-, grown, -, frame⟩ := stand_moves run index occurrence.scope writes' state
+    obtain ⟨-, grown, -, frame⟩ := stand_moves run index scope writes' state
     refine set.carry (.grow (fun entry inside => .inl ?_) (fun entry inside => ?_) (by rw [frame.2])
       fun o present => grown o ?_)
     · rw [frame.1] at inside; rwa [Laws.MultiInstance.setRun_eq]
     · rw [frame.1]; rwa [Laws.MultiInstance.setRun_eq] at inside
     · rwa [Laws.MultiInstance.setRun_eq] at present
-  obtain ⟨output, done⟩ := found
+  obtain ⟨how, done⟩ := found
   obtain ⟨results, counted, left, ended⟩ := done.ends
   have member := Laws.MultiInstance.found_mem done.found
   have coherent := formed.settled.coherent run member
@@ -197,13 +197,13 @@ theorem instanceCompleted_framed {ctx : Ctx} {body : OccurrenceId} {occurrence :
       (done.slot coherent) done.fits
     rcases left with rfl | ⟨target, counts, rule, rfl⟩
     · exact leftFramed
-    · have same := Laws.State.signal_eq (Laws.MultiInstance.leftWith ctx.positionLe state occurrence.scope
-        (Laws.MultiInstance.recorded run index output results)) (.write target counts rule)
+    · have same := Laws.State.signal_eq (Laws.MultiInstance.leftWith ctx.positionLe state scope
+        (Laws.MultiInstance.recorded run index how results)) (.write target counts rule)
       exact leftFramed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]))
   have recordedFramed := countedFramed.framed _ present
   rcases ended with rfl | ⟨items, rfl⟩
   · obtain ⟨written, same, _⟩ := Laws.MultiInstance.finish_spec ctx loop
-      (Laws.MultiInstance.recorded run index output results) counted
+      (Laws.MultiInstance.recorded run index how results) counted
     rw [same]
     exact countedFramed.carry (.equal (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])
       (by rw [Laws.State.signal_eq]))
@@ -231,9 +231,9 @@ theorem multiInstanceKeeps_framed : Proofs.Step.MultiInstanceKeeps Framed where
   completeBody ctx header envelope loop occurrence state after holds member ran :=
     ⟨(Proofs.Step.multiInstanceKeeps_of Proofs.Step.registeredOps_wellFormed.multiInstance).completeBody ctx header
       envelope loop occurrence state after holds.1 member ran, completeBody_framed holds.2 ran⟩
-  instanceCompleted ctx body occurrence writes state after holds stands ran :=
-    ⟨(Proofs.Step.multiInstanceKeeps_of Proofs.Step.registeredOps_wellFormed.multiInstance).instanceCompleted ctx body
-      occurrence writes state after holds.1 stands ran, instanceCompleted_framed holds.1 holds.2 stands ran⟩
+  instanceLeft ctx body scope state after holds stands left :=
+    ⟨(Proofs.Step.multiInstanceKeeps_of Proofs.Step.registeredOps_wellFormed.multiInstance).instanceLeft ctx body
+      scope state after holds.1 stands left, instanceLeft_framed holds.1 holds.2 stands left⟩
 
 /-- The registered hooks keep `Framed`. -/
 theorem framed_contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Framed :=
@@ -620,7 +620,7 @@ theorem composed_pipelinePhases {below : Issue → Issue → Prop} : Laws.Step.P
         (continued.recordEnd _ s key terminal ⟨holds.1, holds.2.2⟩).2⟩ }
 
 /-- The registered Multi-Instance hooks issue no fewer keys than their before-state (`grown_alongside`), which
-`Continued` reads through them (`enterBody_continued`, `behaveBody_continued`, `instanceCompleted_continued`). -/
+`Continued` reads through them (`enterBody_continued`, `behaveBody_continued`, `instanceLeft_continued`). -/
 theorem grown_keeps (s0 : State) :
     Proofs.Step.MultiInstanceKeeps fun program s => WellFormed program s ∧ Laws.State.OccurrenceGrows s0 s :=
   Proofs.Step.multiInstanceKeeps_of fun program =>
@@ -672,17 +672,16 @@ theorem multiInstanceKeeps_composed {below : Issue → Issue → Prop}
     have framed := multiInstanceKeeps_framed.completeBody ctx header envelope loop occurrence state after
       ⟨holds.1, holds.2.1.1⟩ member ran
     ⟨framed.1, ⟨framed.2, fun apart => numbered_completeBody (holds.2.1.2 apart) ran⟩, completeBody_continued holds.2.2 ran⟩
-  instanceCompleted ctx body occurrence writes state after holds stands ran :=
-    have framed := multiInstanceKeeps_framed.instanceCompleted ctx body occurrence writes state after
-      ⟨holds.1, holds.2.1.1⟩ stands ran
-    ⟨framed.1, ⟨framed.2, fun apart => numbered_instanceCompleted
+  instanceLeft ctx body scope state after holds stands left :=
+    have framed := multiInstanceKeeps_framed.instanceLeft ctx body scope state after ⟨holds.1, holds.2.1.1⟩ stands left
+    ⟨framed.1, ⟨framed.2, fun apart => numbered_instanceLeft
       (Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program) holds.1 holds.2.1.1.owns (holds.2.1.2 apart) stands
       (fun _ _ _ _ member slot fits => (leftWith_framed holds.1 holds.2.1.1 member slot fits).owns)
       (fun run member loop looped parallel => ((holds.2.1.1.framed run member).shaped loop looped).2.1 parallel)
-      fresh ran⟩,
-      instanceCompleted_continued Proofs.Step.registeredOps_wellFormed.multiInstance holds.1 holds.2.2
-        ((grown_keeps state).instanceCompleted ctx body occurrence writes state after ⟨holds.1, fun _ issued => issued⟩
-          stands ran).2 stands ran⟩
+      fresh left⟩,
+      instanceLeft_continued Proofs.Step.registeredOps_wellFormed.multiInstance holds.1 holds.2.2
+        ((grown_keeps state).instanceLeft ctx body scope state after ⟨holds.1, fun _ issued => issued⟩
+          stands left).2 stands left⟩
 
 /-- The registered hooks keep `Composed`, for a relation `below` that orders the issuer's fresh activations by index. -/
 theorem composed_contract {below : Issue → Issue → Prop}
@@ -836,9 +835,9 @@ theorem multiInstanceKeeps_both {A B : Program → State → Prop}
   completeBody ctx header envelope loop occurrence state after holds member ran :=
     have left := a.completeBody ctx header envelope loop occurrence state after ⟨holds.1, holds.2.1⟩ member ran
     ⟨left.1, left.2, (b.completeBody ctx header envelope loop occurrence state after ⟨holds.1, holds.2.2⟩ member ran).2⟩
-  instanceCompleted ctx body occurrence writes state after holds stands ran :=
-    have left := a.instanceCompleted ctx body occurrence writes state after ⟨holds.1, holds.2.1⟩ stands ran
-    ⟨left.1, left.2, (b.instanceCompleted ctx body occurrence writes state after ⟨holds.1, holds.2.2⟩ stands ran).2⟩
+  instanceLeft ctx body scope state after holds stands left :=
+    have first := a.instanceLeft ctx body scope state after ⟨holds.1, holds.2.1⟩ stands left
+    ⟨first.1, first.2, (b.instanceLeft ctx body scope state after ⟨holds.1, holds.2.2⟩ stands left).2⟩
 
 /-- The registered hooks keep `Sided`. -/
 theorem sided_contract (T : TreeMap UnitKey Transition compare) (log : RunLog) (unit : UnitKey) :
@@ -1139,12 +1138,11 @@ theorem since_multiInstanceKeeps (b : State) : Proofs.Step.MultiInstanceKeeps (S
       member ran
     ⟨first.1, ⟨first.2, completeBody_snapshots holds.2.1.2 ran⟩, (multiInstanceKeeps_framed.completeBody ctx header
       envelope loop occurrence state after ⟨holds.1, holds.2.2⟩ member ran).2⟩
-  instanceCompleted ctx body occurrence writes state after holds stands ran :=
-    have first := (unstarted_keeps b).instanceCompleted ctx body occurrence writes state after ⟨holds.1, holds.2.1.1⟩
-      stands ran
-    ⟨first.1, ⟨first.2, instanceCompleted_snapshots Proofs.Step.registeredOps_wellFormed.multiInstance
-      holds.1 holds.2.1.2 stands ran⟩, (multiInstanceKeeps_framed.instanceCompleted ctx body occurrence writes state
-        after ⟨holds.1, holds.2.2⟩ stands ran).2⟩
+  instanceLeft ctx body scope state after holds stands left :=
+    have first := (unstarted_keeps b).instanceLeft ctx body scope state after ⟨holds.1, holds.2.1.1⟩ stands left
+    ⟨first.1, ⟨first.2, instanceLeft_snapshots Proofs.Step.registeredOps_wellFormed.multiInstance
+      holds.1 holds.2.1.2 stands left⟩, (multiInstanceKeeps_framed.instanceLeft ctx body scope state after
+        ⟨holds.1, holds.2.2⟩ stands left).2⟩
 
 /-! ### Through an input -/
 

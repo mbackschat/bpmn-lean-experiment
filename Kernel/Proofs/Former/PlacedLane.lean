@@ -146,8 +146,7 @@ theorem PlacedLane.frame {program : Program} {s t : State} (moved : Proofs.Frame
   · intro run member
     exact held.resumes run (moved.compensation ▸ member)
   · intro flow scope target member ends
-    exact place (held.tokens flow scope target (Laws.Step.mem_flowsOf.mp (moved.flows _
-      (Laws.Step.mem_flowsOf.mpr member))) ends)
+    exact place (held.tokens flow scope target (moved.unbegun _ member (Laws.State.flow_ne_begin _ _)) ends)
   · intro request queued stands
     have old : Queued s request := by
       rcases queued with signalled | deferred
@@ -668,7 +667,7 @@ def misplacedRun : MultiInstanceRun :=
 theorem misplaced_run_rejected :
     ¬ PlacedLane { program with elements := [] } { placedState definition with
         slots := { (placedState definition).slots with
-          multiInstanceMap := (∅ : MultiInstanceMap).insert misplacedRun.occurrence misplacedRun.toRecord } } :=
+          multiInstanceMap := (∅ : MultiInstanceMap).insert misplacedRun.occurrence misplacedRun.asRecord } } :=
   fun lane => placed_misplaced (definition := definition)
     (lane.runs _ (Laws.State.mem_multiInstanceList_single.mpr rfl) (placed_present definition))
     (placed_calledRoot (definition := definition) rfl) (by simp [placedState])

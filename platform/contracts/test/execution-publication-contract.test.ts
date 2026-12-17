@@ -325,14 +325,14 @@ test("carries the current state only on the page that reaches the head, and may 
 });
 
 test("keeps the current state exact: kind, instance, status and the failure only when failed", () => {
-  for (const status of ["running", "completed", "cancelled"]) {
+  for (const status of ["running", "completed", "cancelled", "terminated"]) {
     const page = pageWithState({ ...runningState, status });
     assert.deepEqual(decodePage(page), page);
   }
   const failed = pageWithState({ ...completedState, status: "failed", failure: instanceFailure });
   assert.deepEqual(decodePage(failed), failed);
 
-  for (const status of ["running", "completed", "cancelled"]) {
+  for (const status of ["running", "completed", "cancelled", "terminated"]) {
     rejectPage(pageWithState({ ...completedState, status, failure: instanceFailure }), /public fields/u);
   }
   rejectPage(pageWithState({ ...completedState, status: "failed", failure: "failed" }), /must be an object/u);

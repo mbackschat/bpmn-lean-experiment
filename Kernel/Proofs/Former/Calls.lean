@@ -612,17 +612,17 @@ theorem instanceOf_grown {entry : ScopeOccurrence} (formed : WellFormed under s)
   · rw [orphan] at linked; cases linked
 
 /-- Entering a scope occurrence, which calls no instance, keeps the lane invariant. -/
-theorem CallsFormed.entered (formed : WellFormed under s) (holds : CallsFormed program s) (element : ElementId)
+theorem CallsFormed.entered {frame : Bool} (formed : WellFormed under s) (holds : CallsFormed program s) (element : ElementId)
     (parent : ScopeOccurrenceId) (locals : List (String × Value)) (owner : Option OccurrenceId) :
-    CallsFormed program (s.enterScope element parent locals owner).1 := by
-  have scopes := (Laws.State.enterScope_eq s element parent locals owner ▸ rfl :
-    (s.enterScope element parent locals owner).1.scopeMap =
+    CallsFormed program (s.enterScope element parent locals owner frame).1 := by
+  have scopes := (Laws.State.enterScope_eq s element parent locals owner (frame := frame) ▸ rfl :
+    (s.enterScope element parent locals owner frame).1.scopeMap =
       s.scopeMap.insert (parent.child element (.fresh s.issuing s.issueNext))
         { id := parent.child element (.fresh s.issuing s.issueNext), element := some element,
-          position := .fresh s.issuing (s.issueNext + 1), occurrence := owner })
-  have occurrences : (s.enterScope element parent locals owner).1.occurrences = s.occurrences := by
+          position := .fresh s.issuing (s.issueNext + 1), occurrence := owner, frame })
+  have occurrences : (s.enterScope element parent locals owner frame).1.occurrences = s.occurrences := by
     rw [Laws.State.enterScope_eq]
-  have named : (s.enterScope element parent locals owner).1.instanceId = s.instanceId := by
+  have named : (s.enterScope element parent locals owner frame).1.instanceId = s.instanceId := by
     rw [Laws.State.enterScope_eq]
   refine holds.carry (fun root member called => ?_) fun _ _ _ call inside _ => ?_
   · rw [Laws.State.scopes_eq, scopes] at member
@@ -630,7 +630,7 @@ theorem CallsFormed.entered (formed : WellFormed under s) (holds : CallsFormed p
     · exact old
     · rw [new] at called; cases called
   · rw [occurrences] at inside
-    exact .same inside (instanceOf_grown (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) formed scopes
+    exact .same inside (instanceOf_grown (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ }) formed scopes
       (Laws.State.scopes_fresh formed) rfl named
       (formed.owned.occurrenceScopes call inside))
 
@@ -689,7 +689,7 @@ theorem CallsFormed.enterCalled (formed : WellFormed under s) (holds : CallsForm
     CallsFormed program (s.enterCalled program call variables definition businessKey).1 := by
   have stays : ∀ {x}, x ∈ scopeIds s → (s.enterCalled program call variables definition businessKey).1.instanceOf x = s.instanceOf x :=
     fun present => instanceOf_grown (t := (s.enterCalled program call variables definition businessKey).1)
-      (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) formed
+      (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ }) formed
       (by rw [Laws.State.enterCalled_eq]) (Laws.State.scopes_fresh formed) rfl (by rw [Laws.State.enterCalled_eq]) present
   rw [Laws.State.enterCalled_eq _ _ _ _ _] at stays ⊢
   have only : ∀ other ∈ s.occurrences, other.id = call.id → other = call := fun other inside same =>

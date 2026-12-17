@@ -65,7 +65,7 @@ instance's own), then arming order: none unless the instance is running, and non
 host asks it of each instance a delivery may reach. -/
 def signalReceiversOf (program : Program) (state : State) (address : SignalAddress)
     (emitter : Option String) : List OccurrenceRef :=
-  if state.status != .running || emitter == some state.instanceId then [] else
+  if !state.status.isRunning || emitter == some state.instanceId then [] else
     let waiting := ((itemList state.openItems).filter fun item => item.kind.view.signal.any (address.matches ·.address)).map
       fun item => ((state.instanceOf item.scope).text, item.position, occurrence program state item)
     let ordered := waiting.mergeSort fun (leftInstance, leftItem, _) (rightInstance, rightItem, _) =>
@@ -76,7 +76,7 @@ def signalReceiversOf (program : Program) (state : State) (address : SignalAddre
 /-- Whether `target` is one of `signalReceiversOf program state address none`, read without linearizing them: a
 delivery asks after its one target, which the order of the others cannot change. -/
 def isSignalReceiver (program : Program) (state : State) (address : SignalAddress) (target : OccurrenceRef) : Bool :=
-  state.status == .running && (itemList state.openItems).any fun item =>
+  state.status.isRunning && (itemList state.openItems).any fun item =>
     item.kind.view.signal.any (address.matches ·.address) && occurrence program state item == target
 
 /-- The root Signal starts of `program`, deployed as `deploymentId`, that a delivery of `address` carrying `variables`

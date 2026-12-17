@@ -341,7 +341,9 @@ theorem beginHandler_spec {ctx : Ctx} {trigger : OccurrenceName} {scope : ScopeO
             ((entered.retain [] (Feature.Compensation.begunChildren record context)).openHandlerJob
               (entered.retain [] (Feature.Compensation.begunChildren record context)).logicalTimeMs handler context).1
           else (entered.retain [] (Feature.Compensation.begunChildren record context)).signal
-            (.begin { element := handler, scope := context, continuation := .compensation scope })) := by
+            (.begin { element := handler, scope := context,
+                      continuation := .compensation ((entered.retain [] (Feature.Compensation.begunChildren record context)).publishedIn
+                        ctx.program scope) })) := by
   cases fuel with
   | zero => simp only [Feature.Compensation.beginHandler, reduceCtorEq] at ran
   | succ less =>
@@ -614,25 +616,18 @@ theorem ready_blocked {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
   simp only [Feature.Compensation.ready, found, joined, pending, readied, blocked,
     Bool.not_true, Bool.false_eq_true, ite_false, ite_true]
 
-/-- A committed `Hooks.handlerEnded` released the handler's context when the handler failure policy is
-`propagatesFromHandler` and the running-context index finds a run holding it (`Compensations.held`, read as the runs by
-`held_any`), and changed nothing otherwise. -/
+/-- A committed `Hooks.handlerEnded` released the handler's context when the running-context index finds a run holding it
+(`Compensations.held`, read as the runs by `held_any`), and changed nothing otherwise. -/
 theorem handlerEnded_spec {ctx : Ctx} {occurrence : Occurrence} {state after : State}
     (ran : Feature.Compensation.handlerEnded ctx occurrence state = .ok after) :
-    (ctx.program.options.compensationHandlerFailure = .propagatesFromHandler ∧
-        state.slots.compensation.held occurrence.scope = true ∧
+    (state.slots.compensation.held occurrence.scope = true ∧
         Feature.Compensation.handlerCompleted ctx occurrence state = .ok after) ∨
-      (¬ (ctx.program.options.compensationHandlerFailure = .propagatesFromHandler ∧
-          state.slots.compensation.held occurrence.scope = true) ∧ after = state) := by
+      (state.slots.compensation.held occurrence.scope ≠ true ∧ after = state) := by
   unfold Feature.Compensation.handlerEnded at ran
   split at ran
-  · rename_i policy
-    split at ran
-    · exact .inl ⟨policy, ‹_›, ran⟩
-    · cases ran
-      exact .inr ⟨fun ⟨_, held⟩ => ‹¬ _› held, rfl⟩
-  all_goals cases ran
-  all_goals exact .inr ⟨fun ⟨chosen, _⟩ => (by simp_all only [reduceCtorEq]), rfl⟩
+  · exact .inl ⟨‹_›, ran⟩
+  · cases ran
+    exact .inr ⟨‹_›, rfl⟩
 
 /-- `Hooks.dropRuns` drops the runs whose scope occurrence lies in `scope`'s subtree and changes nothing else. -/
 theorem dropWithin_spec (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) :
@@ -650,7 +645,7 @@ theorem visibleScopes_mem {ctx : Ctx} {state : State} {scope x : ScopeOccurrence
   · exact .inr ⟨entry, (Laws.State.scopeOf?_some found).1, (Laws.State.scopeOf?_some found).2⟩
 
 /-- Every scope occurrence a throw in `scope` sees lies in its process instance: it climbs only out of Event
-Sub-Processes, whose scope occurrences call no instance. -/
+Sub-Processes and the throw's frame, whose scope occurrences call no instance. -/
 theorem visibleScopes_linked {ctx : Ctx} {state : State} {scope at_ : ScopeOccurrenceId}
     (seen : at_ ∈ Feature.Compensation.visibleScopes ctx state scope) : InstanceLinked ctx.program state at_ scope := by
   unfold Feature.Compensation.visibleScopes at seen
@@ -679,13 +674,14 @@ theorem visibleScopes_linked {ctx : Ctx} {state : State} {scope at_ : ScopeOccur
         exact .refl _
       have member := (Laws.State.scopeOf?_some found).1
       have named : entry.id = id := (Laws.State.scopeOf?_some found).2
-      simp only [Bool.and_eq_true, Option.any_eq_true] at climbing
-      obtain ⟨-, payload, scopeOf, -⟩ := climbing
-      rcases elementOf : entry.element with _ | element
-      · simp only [elementOf, Option.bind_none, reduceCtorEq] at scopeOf
-      have uncalled : Uncalled ctx.program state entry :=
-        .inr (.inl ⟨element, elementOf, by simp only [elementOf, Option.bind_some] at scopeOf; simp only [scopeOf,
+      simp only [Bool.and_eq_true, Bool.or_eq_true, Option.any_eq_true, Option.any_some] at climbing
+      have uncalled : Uncalled ctx.program state entry := by
+        rcases climbing.2 with ⟨payload, scopeOf, -⟩ | frame
+        · rcases elementOf : entry.element with _ | element
+          · simp only [elementOf, Option.bind_none, reduceCtorEq] at scopeOf
+          exact .inr (.inl ⟨element, elementOf, by simp only [elementOf, Option.bind_some] at scopeOf; simp only [scopeOf,
             Option.isSome_some]⟩)
+        · exact .inl (Laws.State.eventFrame_uncalled frame)
       exact (climbs parent deeper).trans (named ▸ (InstanceLinked.parent entry parent member parentOf uncalled).symm)
     · simp only [List.mem_singleton] at seen
       rw [seen]
@@ -727,6 +723,8 @@ theorem placement_from {ctx : Ctx} {occurrence : Occurrence} {state : State} {ha
       exact .inr ⟨entry, found, by simp only [parent, found, State.ScopeOccurrence.parent_eq, Option.bind_some,
           Option.getD_some], element, isScope⟩
     · cases placed
+  split at placed
+  · cases placed
   · split at placed <;> cases placed
     · exact ⟨.inl rfl, fun _ none => by cases none⟩
     · exact ⟨.inl rfl, handled⟩
@@ -812,6 +810,20 @@ theorem completed_spec {ctx : Ctx} {occurrence : Occurrence} {state after : Stat
         case stored => rfl
         case retains => exact Retains.record kept rfl
         all_goals rfl
+
+/-- A loop's body whose end cancels instances (`Laws.State.Coherent.cancelsInstances_iff`) changes nothing under
+`CancelledInstanceCompensation.notCompensable` (BPMN 2.0.2 §13.3.7): no record of its own, and its instances' records
+stay in the scope occurrence it owns, which goes with it. -/
+theorem completed_cancelled {ctx : Ctx} {occurrence : Occurrence} {state : State} {record : MultiInstanceRecord}
+    (standards : ctx.program.options.cancelledInstanceCompensation = .notCompensable)
+    (body : Feature.Compensation.isInstance ctx occurrence state = false)
+    (run : state.slots.multiInstanceMap[occurrence.id]? = some record) (cancels : record.cancelsInstances = true) :
+    Feature.Compensation.completed ctx occurrence state = .ok state := by
+  have cancelled : Feature.Compensation.cancelledInstances ctx occurrence state = true := by
+    simp [Feature.Compensation.cancelledInstances, standards, run, cancels]
+  have none : Feature.Compensation.placement ctx occurrence state = none := by
+    simp [Feature.Compensation.placement, body, cancelled]
+  simp [Feature.Compensation.completed, none]
 
 /-- What `Hooks.completed` writes (KD2′): an issued position and the retained records. -/
 def completedWrites : List Laws.State.Part := Laws.State.Writes.issue ++ Laws.State.Writes.retain

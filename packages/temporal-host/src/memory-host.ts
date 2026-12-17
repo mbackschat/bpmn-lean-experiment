@@ -55,7 +55,7 @@ import { Route, type HostView, type JsonValue, type KernelPort, type PopulationP
 import { initialCursor, openLog, readPage, type PublicationLog, type PublicationPage } from "./publication.js";
 import type { PopulationHost, ProcessDescription, ProcessHost, StartRequest } from "./process-port.js";
 
-/** The kernel's status name for an instance that has not ended (`Kernel.Publish.statusName`). */
+/** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
 const running = "running";
 
 interface Chain<P, S> {

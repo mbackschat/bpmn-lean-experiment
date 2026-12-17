@@ -367,28 +367,28 @@ theorem entered_slots {m : Std.ExtTreeMap Issue ClaimSlot compare} {k k' issue :
   · cases bad
 
 /-- Entering a scope occurrence under a fresh issuer grows the issue table by the issuer's next issue (DC12). -/
-theorem enterScope_table {s : State} (fresh : IssuerFresh s) (element : ElementId) (parent : ScopeOccurrenceId)
-    (locals : List (String × Value)) (owner : Option OccurrenceId) : TableGrows s (s.enterScope element parent locals owner).1 :=
+theorem enterScope_table {frame : Bool} {s : State} (fresh : IssuerFresh s) (element : ElementId) (parent : ScopeOccurrenceId)
+    (locals : List (String × Value)) (owner : Option OccurrenceId) : TableGrows s (s.enterScope element parent locals owner frame).1 :=
   .insert_insert (first := .scope { parent, element }) (second := .position) fresh (by simp [enterScope_eq])
 
 /-- Entering a scope occurrence below one that stands, owned, if at all, by a begun occurrence running there, keeps a
 state well-formed. -/
-theorem enterScope_wellFormed {s : State} (formed : WellFormed program s) (element : ElementId) {parent : ScopeOccurrenceId}
+theorem enterScope_wellFormed {frame : Bool} {s : State} (formed : WellFormed program s) (element : ElementId) {parent : ScopeOccurrenceId}
     (stands : parent ∈ scopeIds s) (locals : List (String × Value)) {owner : Option OccurrenceId}
     (ownerBegun : ∀ id, owner = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
       occurrence.scope = parent) :
-    WellFormed program (s.enterScope element parent locals owner).1 := by
-  have ⟨grows, entered⟩ := ScopeGrows.enter (element := element) (t := (s.enterScope element parent locals owner).1)
+    WellFormed program (s.enterScope element parent locals owner frame).1 := by
+  have ⟨grows, entered⟩ := ScopeGrows.enter (element := element) (t := (s.enterScope element parent locals owner frame).1)
     stands formed.issuer.next (keys_insert (by rw [enterScope_eq]) rfl) (by simp [enterScope_eq])
     (enterScope_table formed.issuer element parent locals owner)
     (by rw [enterScope_eq]; exact getElem?_insert_insert_first _ _ _ _ _)
-  have table := enterScope_table formed.issuer element parent locals owner
-  have busy := enterScope_busy formed.busy formed.distinct.scopesKeyed element parent locals owner
-  have reach := enterScope_reach formed.reach formed.distinct.scopesKeyed element parent locals owner
-  have owners := enterScope_owners formed.owners element parent locals owner
-  have called := enterScope_called formed.called formed.distinct.scopesKeyed element parent locals owner
+  have table := enterScope_table (frame := frame) formed.issuer element parent locals owner
+  have busy := enterScope_busy (frame := frame) formed.busy formed.distinct.scopesKeyed element parent locals owner
+  have reach := enterScope_reach (frame := frame) formed.reach formed.distinct.scopesKeyed element parent locals owner
+  have owners := enterScope_owners (frame := frame) formed.owners element parent locals owner
+  have called := enterScope_called (frame := frame) formed.called formed.distinct.scopesKeyed element parent locals owner
   rw [enterScope_eq] at grows entered table busy reach owners called ⊢
-  exact Enters.wellFormed (entry := { id := parent.child element (.fresh s.issuing s.issueNext), element := some element, position := .fresh s.issuing (s.issueNext + 1), occurrence := owner }) formed {
+  exact Enters.wellFormed (entry := { id := parent.child element (.fresh s.issuing s.issueNext), element := some element, position := .fresh s.issuing (s.issueNext + 1), occurrence := owner, frame }) formed {
       unissued := entered_unissued parent element formed.issuer.next, freshId := by simp, scopeGrows := grows, entered, table,
       issuer := fun fresh => fresh.issue_issue rfl rfl rfl rfl, occurrenceOrdinals := rfl, scopeMap := rfl,
       positionTabled := fun _ _ fresh => by obtain ⟨rfl, rfl⟩ := Issue.fresh.inj fresh; simp,
@@ -404,11 +404,11 @@ theorem WellFormed.historic {s : State} (formed : WellFormed program s) : Histor
 
 /-- Entering below a scope occurrence that stands takes a key no history of the state held, and every history grows
 into one that holds it. -/
-theorem enterScope_fresh {s : State} (historic : Historic s) (fresh : IssuerFresh s) (element : ElementId)
+theorem enterScope_fresh {frame : Bool} {s : State} (historic : Historic s) (fresh : IssuerFresh s) (element : ElementId)
     {parent : ScopeOccurrenceId} (stands : parent ∈ scopeIds s) (locals : List (String × Value))
     (owner : Option OccurrenceId) :
-    ScopeFresh s (s.enterScope element parent locals owner).1 (s.enterScope element parent locals owner).2 := by
-  have ⟨grows, entered⟩ := ScopeGrows.enter (element := element) (t := (s.enterScope element parent locals owner).1)
+    ScopeFresh s (s.enterScope element parent locals owner frame).1 (s.enterScope element parent locals owner frame).2 := by
+  have ⟨grows, entered⟩ := ScopeGrows.enter (element := element) (t := (s.enterScope element parent locals owner frame).1)
     stands fresh.next (keys_insert (by rw [enterScope_eq]) rfl) (by simp [enterScope_eq])
     (enterScope_table fresh element parent locals owner) (by rw [enterScope_eq]; exact getElem?_insert_insert_first _ _ _ _ _)
   rw [enterScope_eq] at grows entered ⊢
@@ -424,10 +424,10 @@ theorem scopes_fresh {s : State} (formed : WellFormed program s) {parent : Scope
 /-- **Multiplicity of an entered scope occurrence** (K0.14): entering one under the running unit's next issue adds one
 scope occurrence and one variable set: no scope occurrence holds that key (`scopes_fresh`), so no variable set does
 (`Owned.variableScopes`). -/
-theorem enterScope_size {s : State} (formed : WellFormed program s) (element : ElementId) (parent : ScopeOccurrenceId)
+theorem enterScope_size {frame : Bool} {s : State} (formed : WellFormed program s) (element : ElementId) (parent : ScopeOccurrenceId)
     (locals : List (String × Value)) (occurrence : Option OccurrenceId) :
-    (s.enterScope element parent locals occurrence).1.scopeMap.size = s.scopeMap.size + 1 ∧
-      (s.enterScope element parent locals occurrence).1.variables.size = s.variables.size + 1 := by
+    (s.enterScope element parent locals occurrence frame).1.scopeMap.size = s.scopeMap.size + 1 ∧
+      (s.enterScope element parent locals occurrence frame).1.variables.size = s.variables.size + 1 := by
   have fresh := scopes_fresh formed (parent := parent) (element := element)
   have absent : s.scopeMap[parent.child element (.fresh s.issuing s.issueNext)]? = none := by
     cases found : s.scopeMap[parent.child element (.fresh s.issuing s.issueNext)]? with
@@ -525,7 +525,7 @@ theorem localsCalled_apart {s : State} (formed : WellFormed program s) (called :
         (s.enterScope call.element call.scope locals (some call.id)).2 ∧
       WellFormed program
         ((s.enterScope call.element call.scope locals (some call.id)).1.enterCalled called call variables definition businessKey).1 := by
-  have first := enterScope_wellFormed formed call.element (formed.owned.occurrenceScopes call member) locals
+  have first := enterScope_wellFormed (frame := false) formed call.element (formed.owned.occurrenceScopes call member) locals
     (owner := some call.id) fun id named => ⟨call, member, Option.some.inj named, begun, rfl⟩
   have kept : call ∈ (s.enterScope call.element call.scope locals (some call.id)).1.occurrences := by
     rw [enterScope_eq]; exact member
@@ -536,10 +536,10 @@ theorem localsCalled_apart {s : State} (formed : WellFormed program s) (called :
 
 /-- Entering a scope occurrence below one that stands issues no fewer occurrence keys: the scope occurrence key it takes
 was never issued, and the occurrence counters stay. -/
-theorem enterScope_occurrenceGrows {s : State} (historic : Historic s) (fresh : IssuerFresh s) (element : ElementId)
+theorem enterScope_occurrenceGrows {frame : Bool} {s : State} (historic : Historic s) (fresh : IssuerFresh s) (element : ElementId)
     {parent : ScopeOccurrenceId} (stands : parent ∈ scopeIds s) (locals : List (String × Value))
-    (owner : Option OccurrenceId) : OccurrenceGrows s (s.enterScope element parent locals owner).1 := by
-  obtain ⟨unissued, _, grows⟩ := enterScope_fresh historic fresh element stands locals owner
+    (owner : Option OccurrenceId) : OccurrenceGrows s (s.enterScope element parent locals owner frame).1 := by
+  obtain ⟨unissued, _, grows⟩ := enterScope_fresh (frame := frame) historic fresh element stands locals owner
   refine .enter grows (fun x standing => ?_) (by rw [enterScope_eq])
     (.insert_insert (first := .scope { parent, element }) (second := .position) fresh (by rw [enterScope_eq]))
   rw [enterScope_eq] at standing unissued
@@ -589,7 +589,7 @@ occurrence key never issued, and queues nothing. -/
 theorem Settled.enter {s : State} {id : OccurrenceId} (settled : Settled s id) (historic : Historic s)
     (fresh : IssuerFresh s) (element : ElementId) {parent : ScopeOccurrenceId} (stands : parent ∈ scopeIds s)
     (locals : List (String × Value)) (owner : Option OccurrenceId) : Settled (s.enterScope element parent locals owner).1 id := by
-  have issued := enterScope_occurrenceGrows historic fresh element stands locals owner
+  have issued := enterScope_occurrenceGrows (frame := false) historic fresh element stands locals owner
   rw [enterScope_eq] at issued ⊢
   exact settled.transport issued (fun _ member _ => .inl member) fun _ queued => queued
 

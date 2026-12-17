@@ -27,7 +27,7 @@ open Kernel
 
 /-- A part of `State`: a field of `State` but `slots`, or a field of `FeatureSlots`, named as the field is. -/
 inductive Part where
-  | instanceId | status | scopeMap | occurrenceMap | batchTokens | queuedTokens | variables | openItems | itemOrdinals | scopeOrdinals | occurrenceOrdinals | issuing | issueNext | issued | activations | completionBase | nextOrder | logicalTimeMs | batchSignals | queuedSignals | writes | batchIntents | outboxes | failure | journal | intents | transitions | offerRounds | draft | busyCount | idled | tokensIn | owners | attached | elements | reachIn | reporting | offerSeed | calledIn | leftInstances | refs | parkedMap | parkedIndex | parkedBy | heldMap | multiInstanceMap | touchedBodies | compensation | instances
+  | instanceId | status | scopeMap | occurrenceMap | batchTokens | queuedTokens | variables | openItems | itemOrdinals | scopeOrdinals | occurrenceOrdinals | issuing | issueNext | issued | activations | completionBase | nextOrder | logicalTimeMs | batchSignals | queuedSignals | writes | batchIntents | outboxes | failure | handledError | journal | intents | transitions | offerRounds | draft | busyCount | idled | tokensIn | owners | attached | elements | reachIn | reporting | offerSeed | calledIn | leftInstances | refs | parkedMap | parkedIndex | parkedBy | heldMap | multiInstanceMap | touchedBodies | compensation | instances
   deriving DecidableEq, Repr
 
 /-- `t` agrees with `s` on the part `p`. -/
@@ -56,6 +56,7 @@ def Part.Agree : Part → State → State → Prop
   | .batchIntents, s, t => t.batchIntents = s.batchIntents
   | .outboxes, s, t => t.outboxes = s.outboxes
   | .failure, s, t => t.failure = s.failure
+  | .handledError, s, t => t.handledError = s.handledError
   | .journal, s, t => t.journal = s.journal
   | .intents, s, t => t.intents = s.intents
   | .transitions, s, t => t.transitions = s.transitions
@@ -114,6 +115,7 @@ theorem Part.ext_of_agree {s t : State} (agree : ∀ p : Part, p.Agree s t) : t 
   have batchIntents := agree .batchIntents
   have outboxes := agree .outboxes
   have failure := agree .failure
+  have handledError := agree .handledError
   have journal := agree .journal
   have intents := agree .intents
   have transitions := agree .transitions
@@ -179,9 +181,9 @@ def signal : List Part := [.batchSignals]
 def issue : List Part := [.issueNext, .issued]
 def setVariable : List Part := [.writes, .variables]
 /-- Read off `Laws.State.SameButVariables`, which states the signal queues only together (`allSignals`) and leaves the
-intents, the completion base, the clock, the offer seed and the left instances unstated, so they count as written. -/
+intents, the handled Error, the completion base, the clock, the offer seed and the left instances unstated, so they count as written. -/
 def removeVariable : List Part :=
-  [.writes, .variables, .batchSignals, .queuedSignals, .batchIntents, .intents, .completionBase, .logicalTimeMs,
+  [.writes, .variables, .batchSignals, .queuedSignals, .batchIntents, .intents, .handledError, .completionBase, .logicalTimeMs,
     .offerSeed, .leftInstances]
 def startReserved : List Part := [.occurrenceMap, .busyCount, .idled, .reporting, .draft]
 def closeOwnItems : List Part := [.openItems, .attached, .elements, .busyCount, .reachIn, .reporting, .idled]
@@ -192,10 +194,10 @@ def emit : List Part := [.batchTokens, .busyCount, .reachIn, .reporting]
 def park : List Part := [.parkedMap, .parkedIndex, .parkedBy, .busyCount, .idled, .reachIn, .reporting]
 def enterScope : List Part :=
   [.issueNext, .issued, .scopeMap, .owners, .variables, .busyCount, .idled, .reachIn, .reporting, .calledIn, .leftInstances]
-/-- Read off `Laws.State.Reserves`, which leaves the write log, the intents, the completion base, the clock, the offer
-seed, the left instances and the reference index unstated, so they count as written. -/
+/-- Read off `Laws.State.Reserves`, which leaves the write log, the intents, the handled Error, the completion base, the
+clock, the offer seed, the left instances and the reference index unstated, so they count as written. -/
 def reserve : List Part :=
-  [.occurrenceMap, .reporting, .issueNext, .issued, .writes, .batchIntents, .intents, .completionBase, .logicalTimeMs,
+  [.occurrenceMap, .reporting, .issueNext, .issued, .writes, .batchIntents, .intents, .handledError, .completionBase, .logicalTimeMs,
     .offerSeed, .leftInstances, .refs]
 def clearInside : List Part :=
   [.batchTokens, .queuedTokens, .tokensIn, .openItems, .attached, .elements, .itemOrdinals, .occurrenceMap, .refs,

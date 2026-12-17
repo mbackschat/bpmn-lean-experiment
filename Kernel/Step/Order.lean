@@ -225,20 +225,14 @@ def firstBreadth (queued : TreeMap UnitKey Signal compare) : Option (UnitKey × 
   -- Linear in the queued signals, once per micro-step: priced debt in docs/PLAN.md#k0-landing-ledger.
   least (fun a b => UnitKey.breadth.val a b == .lt) queued.toList
 
-/-- An Activity's local-variable scope occurrence: owned by an Activity that is no Multi-Instance body and calls no
-instance. -/
-def activityLocal (ctx : Ctx) (state : State) (scope : ScopeOccurrence) : Bool :=
-  scope.calledInstance.isNone && (scope.occurrence.bind state.occurrence?).any fun occurrence =>
-    (ctx.program.element? occurrence.element).any (·.activity?.isSome) && occurrence.role == .element
-
 /-- The scope occurrences an idle check may complete through their owners: idle by the busy index (`State.idle`), other
-than the root and no Activity's local scope occurrence. Each check is enabled only once no signal is queued
+than the root and no frame (`ScopeOccurrence.frame`). Each check is enabled only once no signal is queued
 (`enabledUnits`; `settle` reads idle checks only then), so no queued signal names the scope occurrence or one inside
 it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep). It passes over every
 scope occurrence, which only a `choose` schedule and the law's `idleScope?` read; the kernel's closure reads the idle
 index (`settleIndexed`). -/
-def idleChecks (ctx : Ctx) (state : State) : List ScopeOccurrence :=
-  state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope
+def idleChecks (state : State) : List ScopeOccurrence :=
+  state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id && !scope.frame
 
 /-- Which enabled unit a closure runs next (KD3, K3). `default` is the kernel's order, the only schedule a host runs;
 `choose pick` picks, under `BranchSchedule.orderInvariant` only, among the units `enabledUnits` lists, and among the joins

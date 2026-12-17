@@ -37,7 +37,7 @@ def Clause.parts : Clause → List Part
   | .triggers => [.queuedSignals, .batchSignals] | .resumes => [.queuedSignals, .batchSignals]
   | .deferred => [.batchTokens] | .queuedSignals => [.queuedSignals] | .queuedTokens => [.queuedTokens]
   | .outboxes => [.outboxes] | .pending => [.queuedSignals, .batchSignals, .compensation] | .instances => [.instances]
-  | .flows => [.queuedTokens, .batchTokens] | .parked => [.parkedMap] | .placings => [.queuedSignals, .batchSignals]
+  | .unbegun => [.queuedTokens, .batchTokens] | .parked => [.parkedMap] | .placings => [.queuedSignals, .batchSignals]
   | .idle => [.busyCount, .idled] | .parkedStep => [.parkedMap, .parkedBy]
   | .reachStep => [.reachIn, .occurrenceMap, .reporting, .compensation]
 
@@ -60,7 +60,7 @@ theorem Clause.holds_of_agree {s t : State} : ∀ c : Clause, (∀ p ∈ c.parts
     exact fun _ pending => by
       unfold Laws.Step.OccurPending Laws.State.allSignals at pending ⊢
       rwa [a.1, a.2.1, a.2.2] at pending
-  case flows => exact fun _ inside => by unfold Laws.State.allQueuedTokens at inside ⊢; rwa [a.1, a.2] at inside
+  case unbegun => exact fun _ inside _ => by unfold Laws.State.allQueuedTokens at inside ⊢; rwa [a.1, a.2] at inside
   case parked => exact fun _ inside => by rwa [FeatureSlots.parked, a] at inside
   case placings => exact fun _ member _ => by unfold Laws.State.allSignals at member ⊢; rwa [a.1, a.2] at member
   case idle => exact .same a.1 a.2
@@ -96,7 +96,7 @@ macro_rules
 def Clause.all : List Clause :=
   [.scopeMap, .scopeOrdinals, .occurrences, .occurrenceOrdinals, .itemOrdinals, .table, .nextOrder, .activations,
     .journal, .transitions, .issuing, .started, .ended, .instanceId, .multiInstances, .compensation, .begins, .triggers,
-    .resumes, .deferred, .queuedSignals, .queuedTokens, .outboxes, .pending, .instances, .flows, .parked, .placings,
+    .resumes, .deferred, .queuedSignals, .queuedTokens, .outboxes, .pending, .instances, .unbegun, .parked, .placings,
     .idle, .parkedStep, .reachStep]
 
 theorem Clause.mem_all : ∀ c : Clause, c ∈ Clause.all := by
@@ -106,7 +106,7 @@ theorem Clause.mem_all : ∀ c : Clause, c ∈ Clause.all := by
 index's report), which an operation writing one of its parts may still keep. -/
 def Clause.relational : Clause → Bool
   | .table | .started | .ended | .occurrences | .multiInstances | .begins | .triggers | .resumes | .deferred | .pending
-  | .flows | .parked | .placings | .idle | .parkedStep | .reachStep => true
+  | .unbegun | .parked | .placings | .idle | .parkedStep | .reachStep => true
   | _ => false
 
 /-- The clauses a change writing the parts `writes` may write: those over a written part, but the relational ones of
@@ -260,9 +260,9 @@ theorem park_keptBut (s : State) (waiting : Parked) : KeptBut WriteSet.park s (s
     case idle => exact .unmark rfl rfl fun _ inside => inside
     case reachStep => exact .shift _ _ rfl rfl rfl
 
-theorem enterScope_keptBut {program : Program} {s : State} (formed : WellFormed program s) (element : ElementId)
+theorem enterScope_keptBut {frame : Bool} {program : Program} {s : State} (formed : WellFormed program s) (element : ElementId)
     (parent : ScopeOccurrenceId) (locals : List (String × Value)) (owner : Option OccurrenceId) :
-    KeptBut WriteSet.enterScope s (s.enterScope element parent locals owner).1 :=
+    KeptBut WriteSet.enterScope s (s.enterScope element parent locals owner frame).1 :=
   KeptBut.ofOutside (Laws.State.enterScope_keptOutside s element parent locals owner) <| by
     kept_cases
     all_goals rw [Laws.State.enterScope_eq]
@@ -342,9 +342,9 @@ theorem FrameAlongside.derive {program : Program} {rel srel : State → Prop} (r
     (signalBegin : Fill reads WriteSet.signalBegin (∀ s request, WellFormed program s → BeginFits s request →
       Laws.Flow.BeginAnchored (fun t => WellFormed program t ∧ rel t) program s request → rel s →
       rel (s.signal (.begin request))) := by exact .derived (by decide +kernel))
-    (enterScope : Fill reads WriteSet.enterScope (∀ s element parent locals owner, WellFormed program s →
+    (enterScope : Fill reads WriteSet.enterScope (∀ {frame} s element parent locals owner, WellFormed program s →
       parent ∈ Laws.State.scopeIds s → Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element parent →
-      rel s → rel (s.enterScope element parent locals owner).1) := by exact .derived (by decide +kernel))
+      rel s → rel (s.enterScope element parent locals owner frame).1) := by exact .derived (by decide +kernel))
     (reserve : Fill reads WriteSet.reserve (∀ s element scope, WellFormed program s → Laws.Step.ScopeStands s scope →
       Laws.Step.PendingIn rel element → (∃ leave writes rule, Laws.State.Popped (fun t => WellFormed program t ∧ rel t)
         (.occur element scope leave writes rule) s) → rel s → rel (s.reserve element scope).1) :=

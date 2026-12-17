@@ -27,7 +27,7 @@
  * account.
  */
 import {
-  CompensationHandlerFailureTag,
+  CancelledInstanceCompensation,
   ImplicitCompensation,
   BranchSchedule,
   assertNever,
@@ -58,11 +58,13 @@ import {
   compensationsRestoredIn,
   completeSignal,
   enterScope,
+  eventFrame,
   openHandlerJob,
   failed,
   idle,
   instanceOf,
   keyOf,
+  publishedIn,
   issuePosition,
   compareIssue,
   orderedErase,
@@ -103,6 +105,8 @@ import {
   activationRoleIsBody,
   activationRoleIsElement,
   activationRoleIsJob,
+  cancelsInstances,
+  lookupRun,
 } from "../state.js";
 import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, inside, leaveScope, type Ctx } from "../hooks.js";
 import { dropRuns, eraseRun, retain, startRun, storeRun, unholdRun } from "../state/summarized.js";
@@ -124,12 +128,32 @@ function isInstance(ctx: Ctx, occurrence: Occurrence, state: State): boolean {
 }
 
 /**
+ * Whether `occurrence` is the body of a loop that may not be compensated, since its end cancels instances it began
+ * (BPMN 2.0.2 §13.3.7; CIB-INT-0048). Its run still stands: the pipeline removes it with the occurrence, after
+ * `Hooks.completed`.
+ */
+function cancelledInstances(ctx: Ctx, occurrence: Occurrence, state: State): boolean {
+  const selected = ctx.program.options.cancelledInstanceCompensation;
+  switch (selected) {
+    case CancelledInstanceCompensation.NotCompensable: {
+      const run = lookupRun(state.slots.multiInstances, occurrence.id);
+      return run !== null && cancelsInstances(run);
+    }
+    case CancelledInstanceCompensation.Compensable:
+      return false;
+  }
+  return assertNever(selected);
+}
+
+/**
  * Where a completion retains its record, and with which handler (D6, I9): an instance of a Multi-Instance Activity
  * completes in its own iteration scope occurrence, which `MultiInstance.instanceCompleted` leaves, so a Sub-Process
  * instance's record goes to that occurrence's parent, the body's instance-holding `MultiInstanceRun.scope`, and a Task
  * or Call instance retains none (`null`), since §13.5.5 compensates a Multi-Instance Activity "only once", by its body's
  * record; a completed Multi-Instance Sub-Process body retains the group of its instance records without the handler,
- * which they carry (§10.7.2: compensation "individually triggers compensation for all instances").
+ * which they carry (§10.7.2: compensation "individually triggers compensation for all instances"). A body that ends
+ * while instances it began still run retains none under `NotCompensable` (`cancelledInstances`), so its instances'
+ * records go with the scope occurrence it owns.
  */
 function placement(ctx: Ctx, occurrence: Occurrence, state: State): readonly [ElementId | null, ScopeOccurrenceId] | null {
   const element = programElement(ctx.program, occurrence.element);
@@ -144,6 +168,7 @@ function placement(ctx: Ctx, occurrence: Occurrence, state: State): readonly [El
     if (!isScope) return null;
     return [handler, scopeOccurrenceParent(scopeOf(state, occurrence.scope)) ?? occurrence.scope];
   }
+  if (cancelledInstances(ctx, occurrence, state)) return null;
   if (looping && isScope) return [null, occurrence.scope];
   return [handler, occurrence.scope];
 }
@@ -381,7 +406,9 @@ function beginHandler(
   if (programStandsHandler(ctx.program, handler)) return committed([openHandlerJob(stored, stored.logicalTimeMs, handler, context)[0], context]);
   return committed([signal(stored, {
     tag: SignalTag.Begin,
-    request: beginRequest({ element: handler, scope: context, continuation: { tag: ContinuationTag.Compensation, run: scope } }),
+    request: beginRequest({
+      element: handler, scope: context, continuation: { tag: ContinuationTag.Compensation, home: publishedIn(stored, ctx.program, scope) },
+    }),
   }), context]);
 }
 
@@ -480,9 +507,10 @@ function release(ctx: Ctx, context: ScopeOccurrenceId, state: State, fuel: numbe
 /**
  * The scope occurrences whose records a throw in `scope` sees (I2, D15): the Activities "visible" from it, those at its
  * own level or, from a Compensation Event Sub-Process, in the Sub-Process containing it (BPMN 2.0.2 Tables 10.88 and
- * 10.89). The walk goes outward from `scope` through Event Sub-Process occurrences up to and including the first scope
- * occurrence of another kind, as CIB's does (`CompensationUtil.java:184-206`); a compensation handler's context ends
- * it, included, since `beginHandler` moved the records of the handler's subject there.
+ * 10.89). The walk goes outward from `scope` through the throw's own frame (`eventFrame`), which is no level of the process,
+ * and Event Sub-Process occurrences up to and including the first scope occurrence of another kind, as CIB's does
+ * (`CompensationUtil.java:184-206`); a compensation handler's context ends it, included, since `beginHandler` moved the
+ * records of the handler's subject there.
  */
 function visibleScopes(ctx: Ctx, state: State, scope: ScopeOccurrenceId): ScopeOccurrenceId[] {
   const go = (fuel: number, id: ScopeOccurrenceId): ScopeOccurrenceId[] => {
@@ -493,7 +521,8 @@ function visibleScopes(ctx: Ctx, state: State, scope: ScopeOccurrenceId): ScopeO
     const eventSubProcess = payload !== null && ctx.eventStart(payload[1]) !== null;
     const parent = scopeOccurrenceParent(entry);
     if (parent === null) return [id];
-    return ctx.scopeRole(state, id) !== ScopeRole.CompensationHandler && eventSubProcess ? [id, ...go(fuel - 1, parent)] : [id];
+    const passed = eventSubProcess || (entry !== null && eventFrame(ctx.program, entry));
+    return ctx.scopeRole(state, id) !== ScopeRole.CompensationHandler && passed ? [id, ...go(fuel - 1, parent)] : [id];
   };
   return go(orderedSize(state.scopes) + 1, scope);
 }
@@ -596,24 +625,14 @@ export function runningRecord(_ctx: Ctx, context: ScopeOccurrenceId, state: Stat
 }
 
 /**
- * `Hooks.handlerEnded`: a handler left without completing, raised away by an event. Under `PropagatesFromHandler` (I11)
- * the run goes on as `handlerCompleted` does unless the catcher interrupts a scope occurrence holding it, which drops the
- * run when the catch is decided (`dropWithin`), before the handler's leave arrives here; with no catcher, or one that
- * does not interrupt, the run goes on. Under `FailsInstance` the failure that follows ends the instance, so nothing
- * changes.
+ * `Hooks.handlerEnded`: a handler left without completing, raised away by an event. It has reached a final state (BPMN
+ * 2.0.2 §13.3.2) and its record is consumed, so under every profile the run goes on as `handlerCompleted` does (I11),
+ * unless a catcher that interrupts a scope occurrence holding the run dropped it when the catch was decided
+ * (`dropWithin`). A handler whose Error ends the instance never arrives here: it goes with the instance
+ * (`Propagation.hostLeaves`).
  */
 export function handlerEnded(ctx: Ctx, occurrence: Occurrence, state: State): Outcome {
-  const failure = ctx.program.options.compensationHandlerFailure;
-  switch (failure.tag) {
-    case CompensationHandlerFailureTag.PropagatesFromHandler:
-      return compensationsHeld(state.slots.compensation, occurrence.scope)
-        ? handlerCompleted(ctx, occurrence, state)
-        : committed(state);
-    case CompensationHandlerFailureTag.FailsInstance:
-    case CompensationHandlerFailureTag.Selected:
-      return committed(state);
-  }
-  return assertNever(failure);
+  return compensationsHeld(state.slots.compensation, occurrence.scope) ? handlerCompleted(ctx, occurrence, state) : committed(state);
 }
 
 /**

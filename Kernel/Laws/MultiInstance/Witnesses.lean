@@ -93,7 +93,7 @@ def entered : State :=
     occurrenceMap := enteredOccurrences
     variables := ((∅ : TreeMap ScopeOccurrenceId Variables compare).insert firstScope (Variables.ofBindings firstLocals)).insert
       secondScope (Variables.ofBindings secondLocals)
-    slots := { multiInstanceMap := (∅ : MultiInstanceMap).insert running.occurrence running.toRecord } }
+    slots := { multiInstanceMap := (∅ : MultiInstanceMap).insert running.occurrence running.asRecord } }
 
 theorem entered_second : entered.variables[secondScope]? = some (Variables.ofBindings secondLocals) :=
   Std.ExtTreeMap.getElem?_insert_self
@@ -295,7 +295,8 @@ theorem later_item_first_rejected : ¬ BeginsInOrder [startOf 2, startOf 1] (.na
 
 theorem sequential_shape :
     SequentialSlots { running with iterations := Iteration.slotsOf [.completed (some (.string "a")), .active secondScope, .waiting] } :=
-  ⟨[.completed (some (.string "a"))], [.active secondScope], [.waiting], Laws.State.instances_slotsOf _ _, by simp, by simp, by simp, by simp⟩
+  ⟨[.completed (some (.string "a"))], [.active secondScope], [.waiting], Laws.State.instances_slotsOf _ _,
+    fun _ inside => ⟨.completed (some (.string "a")), List.mem_singleton.mp inside⟩, by simp, by simp, by simp⟩
 
 /-- Two running instances break the sequential shape. -/
 theorem two_running_rejected : ¬ SequentialSlots running := by
@@ -312,8 +313,8 @@ theorem two_running_rejected : ¬ SequentialSlots running := by
   | slot :: _, _ =>
     simp [running] at split
     obtain ⟨rfl, _⟩ := split
-    obtain ⟨_, impossible⟩ := done (.active firstScope) (by simp)
-    simp at impossible
+    obtain ⟨how, impossible⟩ := done (.active firstScope) (by simp)
+    exact how.slot_ne_active _ impossible.symm
 
 theorem parallel_shape : ParallelSlots running := by
   simp [ParallelSlots, running]

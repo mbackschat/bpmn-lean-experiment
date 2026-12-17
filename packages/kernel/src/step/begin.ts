@@ -14,7 +14,7 @@
  * (`Hooks.writeOutputs`, `Hooks.written`, guard 17).
  */
 import {
-  ElementTag, EventRoleTag, assertNever, elementEnvelope, elementHeader, programElement, programSourceType,
+  ElementTag, EventRoleTag, assertNever, elementEnvelope, elementHeader, programElement, programSourceType, triggerTimer,
   type ActivityPayload, type Element, type Envelope, type EventPayload, type GatewayPayload, type Header, type MultiInstance, type Program,
   type ScopePayload, type StartPayload,
 } from "../il/types.js";
@@ -191,17 +191,30 @@ function bodyEntry(
       { boundaries: envelope.boundaries.length > 0 })]);
 }
 
-/** The entry of an Event occurrence: a catch opens its own item (D5), a throw and a Link open nothing. */
+/**
+ * The entry of an Event occurrence: a catch opens its own item (D5), a throw opens nothing, and both enter their frame with
+ * their inputs (`Hooks.enterEvent`, R-16). A throw acts after it, and a Timer takes its time from it; any other catch
+ * subscribes first, so its name reads outside the frame, as CIB declares an event scope's subscriptions before it runs the
+ * input mapping and its Timers after (`PvmExecutionImpl.java:1304-1318`). A Link has neither.
+ */
 function eventEntry(hooks: Hooks, ctx: Ctx, header: Header, payload: EventPayload, occurrence: Occurrence, state: State): Entered {
   const role = payload.role;
   switch (role.tag) {
     case EventRoleTag.Catch: {
-      const opened = hooks.openCatch(ctx, role.subscription, occurrence, state);
-      if (!opened.ok) return failedWith(opened.failure);
-      return committed([opened.value, proceeds((current) => hooks.behaveCatch(ctx, occurrence, current))]);
+      const enter = (current: State): Outcome => hooks.enterEvent(ctx, header, payload, occurrence, current);
+      const open = (current: State): Outcome => hooks.openCatch(ctx, role.subscription, occurrence, current);
+      const [first, second] = triggerTimer(role.subscription.trigger) === null ? [open, enter] : [enter, open];
+      const between = first(state);
+      if (!between.ok) return failedWith(between.failure);
+      const entered = second(between.value);
+      if (!entered.ok) return failedWith(entered.failure);
+      return committed([entered.value, proceeds((current) => hooks.behaveCatch(ctx, occurrence, current))]);
     }
-    case EventRoleTag.Throw:
-      return committed([state, proceeds((current) => hooks.arriveThrow(ctx, header, payload, role.record, occurrence, current))]);
+    case EventRoleTag.Throw: {
+      const entered = hooks.enterEvent(ctx, header, payload, occurrence, state);
+      if (!entered.ok) return failedWith(entered.failure);
+      return committed([entered.value, proceeds((current) => hooks.arriveThrow(ctx, header, payload, role.record, occurrence, current))]);
+    }
     case EventRoleTag.LinkCatch:
     case EventRoleTag.LinkThrow:
       return committed([state, proceeds((current) => hooks.arriveLink(ctx, header, payload, occurrence, current))]);
@@ -270,5 +283,5 @@ export function begin(hooks: Hooks, ctx: Ctx, request: BeginRequest, state: Stat
   const missing = requireScope(state, request.scope);
   if (missing !== null) return missing;
   const [begun, occurrence] = beginOccurrence(state, request, roleOf(ctx.program, request), sourceType);
-  return deferred(ctx.program, begun, dispatch(hooks, ctx, occurrence, { inner: request.inner }, request.trigger, request.writes, begun));
+  return deferred(ctx.program, begun, dispatch(hooks, ctx, occurrence, { inner: request.inner, handled: request.handled }, request.trigger, request.writes, begun));
 }

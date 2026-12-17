@@ -84,6 +84,7 @@ def stateRows : List Field := [
   ordered ``Kernel.State.outboxes "each unit's intents in the order that unit made them, keyed by the unit (DC4)",
   content ``Kernel.State.slots,
   content ``Kernel.State.failure,
+  content ``Kernel.State.handledError,
   ordered ``Kernel.State.journal "a committed input's transitions in run order, fixed at commit (`Step.orderJournal`)",
   ordered ``Kernel.State.intents "a committed input's broadcast intents in run order, fixed at commit (`Step.orderJournal`)",
   content ``Kernel.State.transitions,
@@ -114,6 +115,7 @@ def entryRows : List Field := [
   content ``Kernel.ScopeOccurrence.position,
   content ``Kernel.ScopeOccurrence.occurrence,
   content ``Kernel.ScopeOccurrence.calledInstance,
+  content ``Kernel.ScopeOccurrence.frame,
   -- `Occurrence`
   content ``Kernel.Occurrence.id,
   content ``Kernel.Occurrence.element,
@@ -204,6 +206,8 @@ def slotRows : List Field := [
     slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with begun := 0 } } }⟩,
   ⟨``Kernel.MultiInstanceRecord.completed, .index [``Kernel.MultiInstanceRecord.iterations] fun state => { state with
     slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with completed := 0 } } }⟩,
+  ⟨``Kernel.MultiInstanceRecord.terminated, .index [``Kernel.MultiInstanceRecord.iterations] fun state => { state with
+    slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with terminated := 0 } } }⟩,
   ⟨``Kernel.MultiInstanceRecord.active, .index [``Kernel.MultiInstanceRecord.iterations] fun state => { state with
     slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with active := ∅ } } }⟩,
   ordered ``Kernel.MultiInstanceRecord.results "the result names one sequential body's instances left, one instance after another",

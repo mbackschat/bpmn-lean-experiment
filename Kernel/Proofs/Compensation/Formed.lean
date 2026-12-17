@@ -383,10 +383,10 @@ theorem formed_frameAlongside (precedes : Compensable → Compensable → Prop) 
   park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.same rfl rfl rfl rfl (.refl _)
   raise _ _ _ _ cancel _ kept := kept.signal _ (by rw [Laws.Step.triggersOf_raise, cancel]; rfl)
   signalBegin _ _ _ _ _ kept := kept.signal _
-  enterScope s element parent locals owner well stands _ kept := by
-    have fresh := Laws.State.enterScope_fresh well.historic well.issuer element stands locals owner
+  enterScope {frame} s element parent locals owner well stands _ kept := by
+    have fresh := Laws.State.enterScope_fresh (frame := frame) well.historic well.issuer element stands locals owner
     rw [Laws.State.enterScope_eq] at fresh ⊢
-    exact kept.enter (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) well rfl fresh
+    exact kept.enter (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ }) well rfl fresh
       rfl rfl rfl rfl rfl rfl (.insert_insert well.issuer rfl)
   reserve s element scope well _ _ _ kept := kept.reserve well element scope
   leaveScope le _ _ well present _ kept := kept.leaveScope le well present
@@ -869,7 +869,7 @@ theorem formed_occursAlongside (program : Program) (precedes : Compensable → C
     have fresh := Laws.State.enterCalled_fresh well program (well.owned.occurrenceScopes call member) variables
       definition businessKey
     rw [Laws.State.enterCalled_eq s program call variables definition businessKey] at fresh ⊢
-    exact kept.enter (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) well rfl fresh
+    exact kept.enter (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ }) well rfl fresh
       rfl rfl rfl rfl rfl rfl (.insert_insert well.issuer rfl)
 
 end Kernel.Proofs.Compensation

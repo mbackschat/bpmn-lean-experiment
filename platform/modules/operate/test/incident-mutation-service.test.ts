@@ -22,7 +22,7 @@ import { decodeIncidentActionResult } from "@bpmn-lean/platform-contracts";
 
 for (const actionIndex of [0, 1] as const) {
   for (const matches of [true, false]) {
-    test(`recovers late failed closure for action ${actionIndex} with matching identity ${matches}`, async () => {
+    for (const status of ["failed", "terminated"] as const) test(`recovers late ${status} closure for action ${actionIndex} with matching identity ${matches}`, async () => {
       await withStore(async ({ processRepository, actionRepository, databaseFile }) => {
         const published = incidentPublication("instance", true);
         const interaction = published.interactions[actionIndex]!;
@@ -40,7 +40,7 @@ for (const actionIndex of [0, 1] as const) {
             commandId: stimulus.commandId,
             receipt: {
               processInstanceId: matches ? "instance" : "another-instance",
-              status: "failed",
+              status,
             },
           }));
           const result = await service(processRepository, reopened, gateway).submitAuthorized(
@@ -50,7 +50,7 @@ for (const actionIndex of [0, 1] as const) {
           if (result.kind !== "result") assert.fail("expected retained action result");
           const expected = matches ? {
             state: "rejected", actionId: "late-action", interaction,
-            engineResult: { kind: "processClosed", status: "failed" },
+            engineResult: { kind: "processClosed", status },
           } : { state: "indeterminate", actionId: "late-action", interaction };
           assert.deepEqual(result.result, expected);
           assert.deepEqual((await reopened.get("late-action"))?.result, expected);

@@ -3,12 +3,14 @@
  * name and the start triggers and deliveries they carry, and the Signal broadcasts an instance hands the host to deliver to
  * the population. Part of `state.ts`, which re-exports it.
  */
-import { type Bounds, type ElementId, type Value } from "../il/types.js";
+import { type Bounds, type ElementId, type FlowId, type Value } from "../il/types.js";
 import { instanceText, issueNumber, type NamedRole, type OccurrenceName, roleMember, spelledRole } from "./key.js";
 import { type Binding, InputTag, type Issuer, type MessageChannel, type SignalAddress } from "./wait.js";
 import { type Answers } from "./request.js";
 /** Re-exported for `token.ts`, as Lean's `Kernel.State.Token` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
+/** Re-exported for `fired.ts`, as Lean's `Kernel.State.Fired` sees `Kernel.State.Key` only through `Kernel.State.Input`. */
+export type { ScopeOccurrenceId } from "./key.js";
 
 /**
  * The public identity of an occurrence: its process instance, the element, its activation number and the counter that
@@ -152,7 +154,37 @@ export enum CommandActionTag {
   RaiseEscalation = "raiseEscalation",
   Suspend = "suspend",
   Activate = "activate",
+  Modify = "modify",
 }
+
+export enum PlacementSiteTag { Before = "before", After = "after", Flow = "flow" }
+
+/**
+ * Where a modification or a deferred token places a begin: before an element, which enters it; after one, on its one
+ * outgoing flow; or on a flow.
+ */
+export type PlacementSite =
+  | { readonly tag: PlacementSiteTag.Before; readonly element: ElementId }
+  | { readonly tag: PlacementSiteTag.After; readonly element: ElementId }
+  | { readonly tag: PlacementSiteTag.Flow; readonly flow: FlowId };
+
+export enum ModifyInstructionTag { Start = "start", Cancel = "cancel", CancelAll = "cancelAll" }
+
+/**
+ * One instruction of a modification (`CommandActionTag.Modify`). `Start` is CIB's `startBeforeActivity`,
+ * `startAfterActivity` and `startTransition` with the ancestor instance they may name, its `variables` and `locals` what
+ * `setVariables` and `setVariablesLocal` set on it. `Cancel` is `cancelActivityInstance` and `cancelTransitionInstance`,
+ * whose job's occurrence carries the job's role. `CancelAll` is `cancelAllForActivity`: the occurrences there when the
+ * instruction runs, those that earlier instructions started included, or under `current` the ones from before the
+ * command, which only the modification of many instances asks for (`ProcessInstanceModificationCmd.java:114-134`).
+ */
+export type ModifyInstruction =
+  | {
+      readonly tag: ModifyInstructionTag.Start; readonly site: PlacementSite; readonly ancestor: OccurrenceRef | null;
+      readonly variables: readonly Binding[]; readonly locals: readonly Binding[];
+    }
+  | { readonly tag: ModifyInstructionTag.Cancel; readonly occurrence: OccurrenceRef }
+  | { readonly tag: ModifyInstructionTag.CancelAll; readonly element: ElementId; readonly current: boolean };
 
 /**
  * An incident command names the incident's `generation` (`IncidentDetail.generation`) beside its occurrence, so a command
@@ -169,6 +201,9 @@ export enum CommandActionTag {
  * `suspend` and `activate` are CIB's suspension of a process instance or a job and its reverse
  * (`RuntimeService#suspendProcessInstanceById`, `ManagementService#suspendJobById`), which `SuspensionState` records;
  * `command` refuses both until the owner scopes suspension's behaviour (O-S-2, recommended for P2).
+ *
+ * `modify` is CIB's modification of a process instance (`RuntimeService#createProcessInstanceModification`), its
+ * instructions run in order, each to its waits; `command` refuses it until they run (R-N1).
  */
 export type CommandAction =
   | { readonly tag: CommandActionTag.CompleteUserTask; readonly values: readonly Binding[] }
@@ -179,7 +214,8 @@ export type CommandAction =
   | { readonly tag: CommandActionTag.RaiseError; readonly code: string; readonly message: string | null; readonly variables: readonly Binding[] }
   | { readonly tag: CommandActionTag.RaiseEscalation; readonly code: string; readonly variables: readonly Binding[] }
   | { readonly tag: CommandActionTag.Suspend }
-  | { readonly tag: CommandActionTag.Activate };
+  | { readonly tag: CommandActionTag.Activate }
+  | { readonly tag: CommandActionTag.Modify; readonly instructions: readonly ModifyInstruction[] };
 
 export enum CommandSubjectTag {
   ProcessInstance = "processInstance",
@@ -189,7 +225,8 @@ export enum CommandSubjectTag {
 /**
  * What a command addresses: a process instance, as CIB's runtime calls name one by its process instance's ID, or one
  * occurrence by its public identity, as they name an execution, task or job. Only the variable and suspension commands
- * act on an instance, and `command` refuses that form until its stage; every other action names an occurrence.
+ * and a modification, which names nothing else, act on an instance, and `command` refuses that form until its stage;
+ * every other action names an occurrence.
  */
 export type CommandSubject =
   | { readonly tag: CommandSubjectTag.ProcessInstance; readonly processInstanceId: string }

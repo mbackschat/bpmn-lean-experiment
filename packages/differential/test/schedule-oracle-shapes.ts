@@ -396,6 +396,86 @@ function roundShape(pick: (options: number, round: number) => number, tag: strin
 }
 
 /**
+ * `count` distinct models of `seed` in which an Event Sub-Process `V` that compensates may end before its handlers do.
+ * `A`, compensable by `H`, leads to an Escalation that starts `V` without interrupting, then to the User Task `B`, a step
+ * that throws the Signal or writes, and a tail. `V` compensates `A`, or the process does after `B`, and ends at a Terminate
+ * End behind a catch or by an interrupting Event Sub-Process of its own, on the Signal or a condition; `H`, a Sub-Process,
+ * holds catches, User Tasks, writers and throws of the Signal. `H` is declared beside `V`, not in it, and runs below the
+ * throw that began it.
+ */
+export function undoneShapes(seed: number, count: number, attempts = count * 20): Shape[] {
+  const seen = new Set<string>();
+  const found: Shape[] = [];
+  for (let drawn = 0; drawn < attempts && found.length < count; drawn += 1) {
+    const shape = undoneShape(seededPick(seed * 65_537 + drawn));
+    if (seen.has(shape.tag)) continue;
+    seen.add(shape.tag);
+    found.push(shape);
+  }
+  return found;
+}
+
+function undoneShape(pick: (options: number, round: number) => number): Shape {
+  const rand = (options: number): number => pick(options, 0);
+  const name = (): string => ["a", "b"][rand(2)]!;
+  const elements: Json[] = [];
+  const flows: Json[] = [];
+  let counter = 0;
+  const lead = (from: string, to: string): void => { flows.push(flow(`q${String((counter += 1))}`, from, to)); };
+  const trigger = (): readonly [Json, string] => {
+    if (rand(3) > 0) return [signal(), "Sig"];
+    const on = name(); const equals = rand(2) === 0;
+    return [conditionOn(on, equals), `${on}${equals ? "=" : "?"}`];
+  };
+  /** One step `id` in `parent`, a `catches` one too, with its tag. */
+  const step = (id: string, parent: string | null, catches: boolean): string => {
+    switch (rand(catches ? 5 : 3)) {
+      case 0: elements.push(activity(id, userWork(), {}, parent)); return "U";
+      case 1: elements.push(throwing(id, signalThrow, parent)); return "SigThrow";
+      case 2: { const m = name(); const [written, inner] = writer(id, m, id, parent); elements.push(...written); flows.push(...inner); return `W(${m})`; }
+      default: { const [on, tag] = trigger(); elements.push(catchEvent(id, on, [], parent)); return `C(${tag})`; }
+    }
+  };
+  /** `from`, then the steps `ids` in `parent`, then `to`. */
+  const path = (from: string, ids: readonly string[], to: string, parent: string | null, catches: boolean): string => {
+    const tags = ids.map((id) => step(id, parent, catches));
+    for (const [index, id] of [...ids, to].entries()) lead([from, ...ids][index]!, id);
+    return tags.join("->");
+  };
+  const ids = (prefix: string, most: number): string[] => Array.from({ length: 1 + rand(most) }, (_, at) => `${prefix}${String(at)}`);
+
+  elements.push(start("S"), activity("A", userWork(), { compensationHandlers: ["H"], boundaries: [boundary("Ab", compensationTrigger, { interrupting: false })] }),
+    throwing("X", raiseEscalation), activity("B", userWork()), end("E"));
+  lead("S", "A"); lead("A", "X"); lead("X", "B");
+  const elsewhere = rand(4) === 0;
+  if (elsewhere) { elements.push(throwing("CT", compensateAll)); lead("B", "CT"); }
+  const tail = path(elsewhere ? "CT" : "B", ids("T", 2), "E", null, false);
+
+  elements.push(scope("H", "embedded", {}, { incoming: [], outgoing: [], forCompensation: true }), start("Hs", null, [], "H"), end("He", "none", "H"));
+  const handler = path("Hs", ids("Hb", 2), "He", "H", true);
+
+  const started = escalationTrigger({ code: "X" });
+  elements.push(scope("V", eventSubProcess(started, false), {}, { incoming: [], outgoing: [] }), start("Vs", started, [], "V"), end("Ve", "none", "V"));
+  const work = elsewhere ? activity("Vw", userWork(), {}, "V") : throwing("Vw", compensateAll, "V");
+  const [on, onTag] = trigger();
+  const terminates = rand(2) === 0;
+  elements.push(work);
+  lead("Vw", "Ve");
+  if (terminates) {
+    elements.push(gateway("G", "parallel", {}, "V"), catchEvent("K", on, [], "V"), end("Kt", terminateThrow, "V"));
+    lead("Vs", "G"); lead("G", "Vw"); lead("G", "K"); lead("K", "Kt");
+  } else {
+    elements.push(scope("I", eventSubProcess(on, true), {}, { incoming: [], outgoing: [] }, "V"), start("Is", on, [], "I"), end("Ie", "none", "I"));
+    lead("Vs", "Vw"); lead("Is", "Ie");
+  }
+  const program = declaringAll({ ...base(), elements, flows });
+  return {
+    json: wired(withOptions(program, { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" })), nodes: elements.length,
+    tag: `undone V${elsewhere ? "" : "(Comp)"}{${terminates ? "Term" : "int"} ${onTag}}, ${elsewhere ? "Comp->" : ""}${tail}, H{${handler}}`,
+  };
+}
+
+/**
  * The first `count` distinct shapes of `seed` within `maxNodes` top-level flow nodes, drawn in order; `attempts` bounds
  * the draws, since a seed may repeat tags.
  */

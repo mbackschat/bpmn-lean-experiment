@@ -26,6 +26,7 @@ import {
   eventPayloadCatch,
   programBoundary,
   RootOutputsRerun,
+  AbnormalScopeEnd,
   elementParameters,
   programElement,
   programPublicId, programPublicNamed,
@@ -68,7 +69,8 @@ import {
   committed,
   failed,
   failedWith,
-  instanceOf, instanceRoot, instanceText,
+  instanceOf, instanceRoot, instanceText, root,
+  type InstanceFailure,
   keyOf,
   keyed,
   leaveFlows,
@@ -126,7 +128,7 @@ import { putHeld } from "./state/summarized.js";
 export { offerCounted, rekindItem, takeToken } from "./state/summarized.js";
 export { behind, crossed, stateCrossJob } from "./state/crossing.js";
 import { crossed } from "./state/crossing.js";
-export { heldWithin, inSubtree, inside, itemKeysWithin, ownItems } from "./state/tree.js";
+export { heldWithin, inSubtree, inside, insideHas, itemKeysWithin, ownItems } from "./state/tree.js";
 import { ownItems } from "./state/tree.js";
 
 /**
@@ -713,6 +715,22 @@ export function ctxLastPath(ctx: Ctx, state: State, scope: ScopeOccurrenceId, id
 }
 
 /**
+ * Whether an abnormal end of `scope`, by a Terminate End there or by an interrupting Event Sub-Process of it, ends the
+ * process instance abnormally (CIB-INT-0007): the instance's own root under `AbnormalScopeEnd.WithoutOutflow`, since
+ * "the entire Process is abnormally terminated" (BPMN 2.0.2 §13.5.6, §13.5.4). CIB completes the instance.
+ */
+export function ctxEndsInstance(ctx: Ctx, scope: ScopeOccurrenceId): boolean {
+  const selected = ctx.program.options.abnormalScopeEnd;
+  switch (selected) {
+    case AbnormalScopeEnd.WithoutOutflow:
+      return scope === root;
+    case AbnormalScopeEnd.CompletesNormally:
+      return false;
+  }
+  return assertNever(selected);
+}
+
+/**
  * Whether the flow node `element`, which leaves by no flow as the occurrence `id` in `scope`, ends its instance by a
  * command CIB rolls back (`RootOutputsRerun.RollsBack`, CIB-LIM-0006): it carries output parameters
  * (`elementParameters`), it runs directly in its instance's root, a called one included, and its path is the last there
@@ -989,10 +1007,11 @@ export function boundaryFire(
 
 /**
  * What a Scope begins with besides its evaluated inputs. `inner` is the reservation of an Event Sub-Process's start
- * Event, when a subscription triggered it.
+ * Event, when a subscription triggered it, and `handled` the Error that began it, when one did.
  */
 export interface ScopeEntry {
   readonly inner: OccurrenceId | null;
+  readonly handled: InstanceFailure | null;
 }
 
 /** The default of every lifecycle hook: the mechanism is not registered, a wiring defect `registry.ts#hooks` excludes. */
@@ -1043,6 +1062,8 @@ export interface Hooks {
    * (`step/offer.ts#offerParked`), which is no begin.
    */
   readonly arriveGateway: (ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence, state: State) => Outcome;
+  /** Work: a catching or throwing Event's frame with its inputs (R-16), or the state unchanged where it has none. */
+  readonly enterEvent: (ctx: Ctx, header: Header, payload: EventPayload, occurrence: Occurrence, state: State) => Outcome;
   /** Subscriptions: a catch Event's own opening (R-69's stage 2, D5): its subscription's item, unevaluated. */
   readonly openCatch: (ctx: Ctx, subscription: Subscription, occurrence: Occurrence, state: State) => Outcome;
   /**
@@ -1139,6 +1160,8 @@ export interface Hooks {
   readonly standBefore: (ctx: Ctx, element: ElementId, incoming: FlowId | null, scope: ScopeOccurrenceId, state: State) => Outcome;
   /** MultiInstance: one instance of the body occurrence completed. */
   readonly instanceCompleted: (ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, writes: readonly Binding[], state: State) => Outcome;
+  /** MultiInstance: one instance of the body occurrence left without completing, raised away from a body that stays. */
+  readonly instanceEnded: (ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, state: State) => Outcome;
   /** Compensation: a compensation handler's occurrence completed. */
   readonly handlerCompleted: (ctx: Ctx, occurrence: Occurrence, state: State) => Outcome;
   /** Compensation: a compensation handler's occurrence left without completing, raised by an event. */
@@ -1191,6 +1214,7 @@ export const defaultHooks: Hooks = {
   enterSubProcess: () => semanticFailure(SemanticCause.Invariant, "scope"),
   behaveSubProcess: () => refuse("scope"),
   arriveGateway: () => refuse("gateway"),
+  enterEvent: () => refuse("event"),
   openCatch: () => refuse("catchEvent"),
   behaveCatch: () => refuse("catchEvent"),
   arriveThrow: () => refuse("throwEvent"),
@@ -1220,6 +1244,7 @@ export const defaultHooks: Hooks = {
   outflow: () => refuse("outflow"),
   standBefore: () => refuse("standBefore"),
   instanceCompleted: () => refuse("instanceCompleted"),
+  instanceEnded: () => refuse("instanceEnded"),
   handlerCompleted: () => refuse("handlerCompleted"),
   handlerEnded: () => refuse("handlerEnded"),
   cancelled: (_ctx, _occurrence, state) => committed(state),

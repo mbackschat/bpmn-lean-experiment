@@ -406,15 +406,16 @@ theorem renameState_tracked (covers : RenameCovers r p c s) (keyed : ScopesKeyed
   case true =>
     obtain ⟨renamed, made⟩ := renameState_recounted r p c bulk
     rw [made]
-    intro entry member notRoot idle
+    intro entry member framed notRoot idle
     simp only [Laws.State.idleSeed_def]
-    refine ⟨.ofRoot .seed, mem_idleReport.mpr (.inr ⟨rfl, List.mem_filter.mpr ⟨List.mem_map_of_mem member, ?_⟩, notRoot⟩)⟩
+    refine ⟨.ofRoot .seed, mem_idleReport.mpr (.inr ⟨rfl, List.mem_filter.mpr ⟨List.mem_map_of_mem
+      (List.mem_filter.mpr ⟨member, by simp [framed]⟩), ?_⟩, notRoot⟩)⟩
     simpa [Laws.State.idle_def] using idle
   obtain ⟨-, -, -, ⟨-, -, -, idled, -⟩⟩ := renameState_indexes r p c bulk
   have busy := renameState_busy covers counted
   obtain ⟨scopes, -⟩ := covers.moved
   obtain ⟨scopeMap, -⟩ := renameState_maps r p c s
-  intro entry member notRoot idle
+  intro entry member framed notRoot idle
   obtain ⟨k', at_⟩ := mem_scopeList.mp member
   rw [scopeMap, moveAll_getElem? scopes.apart] at at_
   obtain ⟨⟨k, v⟩, found, moved⟩ := at_
@@ -427,7 +428,7 @@ theorem renameState_tracked (covers : RenameCovers r p c s) (keyed : ScopesKeyed
   have sIdle : s.idle v.id = true := by
     simp only [Laws.State.idle_def, beq_iff_eq]; rw [counted v.id]; omega
   have vNotRoot : v.id ≠ State.root := fun h => notRoot (by rw [renameScopeOccurrence_id, h, root, Laws.State.root_eq])
-  obtain ⟨unit, reported⟩ := tracked v (mem_scopeList.mpr ⟨k, found⟩) vNotRoot sIdle
+  obtain ⟨unit, reported⟩ := tracked v (mem_scopeList.mpr ⟨k, found⟩) (renameScopeOccurrence_frame r v ▸ framed) vNotRoot sIdle
   obtain rfl := seeded unit v.id reported
   rw [idled, renameScopeOccurrence_id]
   refine ⟨.ofRoot .seed, mem_renameIdled reported ?_⟩

@@ -112,15 +112,38 @@ def startTriggerFromJson (json : Json) : Except String StartTrigger := do
   | "condition" => fields json ["kind"]; pure .condition
   | other => throw s!"unknown start trigger kind {other}"
 
-/-- A variable command's optional `local`: absent is `false`. -/
-def localFlag (json : Json) : Except String Bool :=
-  match optionalField json "local" with
+/-- The Boolean at `field`: absent is `false`. -/
+def optionalFlag (json : Json) (field : String) : Except String Bool :=
+  match optionalField json field with
   | none => pure false
   | some flag => flag.getBool?
 
 /-- Optional bindings at `field`: absent is `[]`. -/
 def optionalBindings (json : Json) (field : String) : Except String (List (String × Value)) :=
   if (optionalField json field).isSome then bindingsAt json field else pure []
+
+def placementSiteFromJson (json : Json) : Except String PlacementSite := do
+  match ← kindOf json with
+  | "before" => fields json ["kind", "elementId"]; pure (.before ⟨← json.getObjValAs? String "elementId"⟩)
+  | "after" => fields json ["kind", "elementId"]; pure (.after ⟨← json.getObjValAs? String "elementId"⟩)
+  | "flow" => fields json ["kind", "flowId"]; pure (.flow ⟨← json.getObjValAs? String "flowId"⟩)
+  | other => throw s!"unknown placement site kind {other}"
+
+/-- A modification's instruction; a start's `ancestor`, `variables` and `localVariables` and a cancellation's `current`
+are optional, absent as none, `[]`, `[]` and `false`. -/
+def modifyInstructionFromJson (json : Json) : Except String ModifyInstruction := do
+  match ← kindOf json with
+  | "start" =>
+    fields json ["kind", "site"] ["ancestor", "variables", "localVariables"]
+    pure (.start (← placementSiteFromJson (← json.getObjVal? "site")) (← (optionalField json "ancestor").mapM occurrenceFromJson)
+      (← optionalBindings json "variables") (← optionalBindings json "localVariables"))
+  | "cancel" =>
+    fields json ["kind", "occurrence"]
+    pure (.cancel (← occurrenceFromJson (← json.getObjVal? "occurrence")))
+  | "cancelAll" =>
+    fields json ["kind", "elementId"] ["current"]
+    pure (.cancelAll ⟨← json.getObjValAs? String "elementId"⟩ (← optionalFlag json "current"))
+  | other => throw s!"unknown modification instruction kind {other}"
 
 def commandActionFromJson (json : Json) : Except String CommandAction := do
   match ← kindOf json with
@@ -137,10 +160,10 @@ def commandActionFromJson (json : Json) : Except String CommandAction := do
     pure (.cancelIncidentProcess (← json.getObjValAs? Nat "generation"))
   | "setVariables" =>
     fields json ["kind", "values"] ["local"]
-    pure (.setVariables (← bindingsAt json "values") (← localFlag json))
+    pure (.setVariables (← bindingsAt json "values") (← optionalFlag json "local"))
   | "removeVariables" =>
     fields json ["kind", "names"] ["local"]
-    pure (.removeVariables (← json.getObjValAs? (List String) "names") (← localFlag json))
+    pure (.removeVariables (← json.getObjValAs? (List String) "names") (← optionalFlag json "local"))
   | "raiseError" =>
     fields json ["kind", "code"] ["message", "variables"]
     pure (.raiseError (← json.getObjValAs? String "code") (← optionalString json "message")
@@ -150,6 +173,9 @@ def commandActionFromJson (json : Json) : Except String CommandAction := do
     pure (.raiseEscalation (← json.getObjValAs? String "code") (← optionalBindings json "variables"))
   | "suspend" => fields json ["kind"]; pure .suspend
   | "activate" => fields json ["kind"]; pure .activate
+  | "modify" =>
+    fields json ["kind", "instructions"]
+    pure (.modify (← (← (← json.getObjVal? "instructions").getArr?).toList.mapM modifyInstructionFromJson))
   | other => throw s!"unknown command action kind {other}"
 
 /-- A command's subject: its `occurrence` or its `processInstanceId`, exactly one. -/

@@ -179,8 +179,8 @@ theorem orderJournal_shaped {formedProgram : Program} (formed : WellFormed forme
     (counted : CountersFrom start state) (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
     (shaped : ∀ run ∈ state.slots.multiInstances, ∀ loop : MultiInstance,
       ((program.element? run.element).bind (·.envelope?)).bind (·.multiInstance) = some loop →
-      (loop.mode = .sequential → ∃ filled current waiting, run.instances = filled ++ current ++ waiting ∧
-        (∀ slot ∈ filled, ∃ output, slot = .completed output) ∧ current.length ≤ 1 ∧
+      (loop.mode = .sequential → ∃ ended current waiting, run.instances = ended ++ current ++ waiting ∧
+        (∀ slot ∈ ended, ∃ how : InstanceEnd, slot = how.slot) ∧ current.length ≤ 1 ∧
         (∀ slot ∈ current, ∃ scope, slot = .active scope) ∧ ∀ slot ∈ waiting, slot = .waiting) ∧
       (loop.mode = .parallel → ∀ slot ∈ run.instances, slot ≠ .waiting) ∧
       ∀ output, Iteration.completed output ∈ run.instances → (loop.outputDataItem.isSome → output.isSome) ∧
@@ -188,8 +188,8 @@ theorem orderJournal_shaped {formedProgram : Program} (formed : WellFormed forme
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
     ∀ run ∈ after.slots.multiInstances, ∀ loop : MultiInstance,
       ((program.element? run.element).bind (·.envelope?)).bind (·.multiInstance) = some loop →
-      (loop.mode = .sequential → ∃ filled current waiting, run.instances = filled ++ current ++ waiting ∧
-        (∀ slot ∈ filled, ∃ output, slot = .completed output) ∧ current.length ≤ 1 ∧
+      (loop.mode = .sequential → ∃ ended current waiting, run.instances = ended ++ current ++ waiting ∧
+        (∀ slot ∈ ended, ∃ how : InstanceEnd, slot = how.slot) ∧ current.length ≤ 1 ∧
         (∀ slot ∈ current, ∃ scope, slot = .active scope) ∧ ∀ slot ∈ waiting, slot = .waiting) ∧
       (loop.mode = .parallel → ∀ slot ∈ run.instances, slot ≠ .waiting) ∧
       ∀ output, Iteration.completed output ∈ run.instances → (loop.outputDataItem.isSome → output.isSome) ∧
@@ -199,20 +199,20 @@ theorem orderJournal_shaped {formedProgram : Program} (formed : WellFormed forme
   obtain ⟨old, inside, rfl⟩ := compact_bodies ran member
   obtain ⟨sequential, parallel, outputs⟩ := shaped old inside loop looped
   refine ⟨fun mode => ?_, fun mode slot slotIn waiting => ?_, fun output completed => ?_⟩
-  · obtain ⟨filled, current, waiting, shape⟩ := sequential mode
+  · obtain ⟨ended, current, waiting, shape⟩ := sequential mode
     have split := shape.1
     have done := shape.2.1
     have single := shape.2.2.1
     have running := shape.2.2.2.1
     have pending := shape.2.2.2.2
-    refine ⟨filled.map (renameIteration (commitRenaming schedule start log (ordered log state))),
+    refine ⟨ended.map (renameIteration (commitRenaming schedule start log (ordered log state))),
       current.map (renameIteration (commitRenaming schedule start log (ordered log state))),
       waiting.map (renameIteration (commitRenaming schedule start log (ordered log state))),
       by rw [renamedBody_instances, split]; simp, fun slot slotIn => ?_, by simpa using single, fun slot slotIn => ?_,
       fun slot slotIn => ?_⟩
     · obtain ⟨original, originalIn, rfl⟩ := List.mem_map.mp slotIn
-      obtain ⟨output, rfl⟩ := done original originalIn
-      exact ⟨output, by simp⟩
+      obtain ⟨how, rfl⟩ := done original originalIn
+      exact ⟨how, renameIteration_ended _ how⟩
     · obtain ⟨original, originalIn, rfl⟩ := List.mem_map.mp slotIn
       obtain ⟨scope, rfl⟩ := running original originalIn
       exact ⟨renameScope (commitRenaming schedule start log (ordered log state)) scope, by simp⟩
@@ -278,16 +278,16 @@ theorem orderJournal_snapshots {programBefore : Program} {b : State} (formedBefo
     (fixed : ∀ earlier ∈ b.slots.multiInstances, ∀ run ∈ state.slots.multiInstances, run.occurrence = earlier.occurrence →
       (run.members, run.strings) = (earlier.members, earlier.strings) ∧ run.instances.length = earlier.instances.length ∧ run.scope = earlier.scope ∧
       run.element = earlier.element ∧ run.occurrence = earlier.occurrence ∧
-      ∀ (index : Nat) (output : Option Value), earlier.instances[index]? = some (.completed output) →
-        run.instances[index]? = some (.completed output))
+      ∀ (index : Nat) (how : InstanceEnd), earlier.instances[index]? = some how.slot →
+        run.instances[index]? = some how.slot)
     (generated : ∀ run ∈ state.slots.multiInstances, (∀ earlier ∈ b.slots.multiInstances, earlier.occurrence ≠ run.occurrence) →
       0 < run.instances.length)
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
     (∀ earlier ∈ b.slots.multiInstances, ∀ run ∈ after.slots.multiInstances, run.occurrence = earlier.occurrence →
       (run.members, run.strings) = (earlier.members, earlier.strings) ∧ run.instances.length = earlier.instances.length ∧ run.scope = earlier.scope ∧
       run.element = earlier.element ∧ run.occurrence = earlier.occurrence ∧
-      ∀ (index : Nat) (output : Option Value), earlier.instances[index]? = some (.completed output) →
-        run.instances[index]? = some (.completed output)) ∧
+      ∀ (index : Nat) (how : InstanceEnd), earlier.instances[index]? = some how.slot →
+        run.instances[index]? = some how.slot) ∧
     (∀ run ∈ after.slots.multiInstances, (∀ earlier ∈ b.slots.multiInstances, earlier.occurrence ≠ run.occurrence) →
       0 < run.instances.length) := by
   have ran := orderJournal_spec formed counted batches made
@@ -309,9 +309,9 @@ theorem orderJournal_snapshots {programBefore : Program} {b : State} (formedBefo
       scope_fixed committed.issued ((historic_of formedBefore.issued formedBefore.rooted).issued_key
         (bodyScopes earlier member)) (renameBy_fixes _)
     refine ⟨kept.1, by simpa using kept.2.1, by change renameScope _ old.scope = _; rw [kept.2.2.1, scopeFixed], kept.2.2.2.1,
-      named, fun index output filled => ?_⟩
-    rw [renamedBody_instances, List.getElem?_map, stays index output filled]
-    simp
+      named, fun index how ended => ?_⟩
+    rw [renamedBody_instances, List.getElem?_map, stays index how ended]
+    simp [renameIteration_ended]
   · obtain ⟨old, oldIn, rfl⟩ := compact_bodies ran runIn
     have count := generated old oldIn fun earlier member same => fresh earlier member (by
       change earlier.occurrence = renameId _ old.occurrence

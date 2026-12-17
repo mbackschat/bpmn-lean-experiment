@@ -24,7 +24,7 @@ is enabled, so its batch drains or none does; a scope occurrence is known by its
 a unit key no queued signal has; and the instance's completion stops it. -/
 structure Picks (hooks : Hooks) (ctx : Ctx) (d : Option UnitKey) (s : State) : Prop where
   signal : ∀ unit next, Step.firstBreadth s.queuedSignals = some (unit, next) →
-    .signal unit next (Step.batchOf unit) ∈ Step.enabledUnits s d (Step.idleChecks ctx s)
+    .signal unit next (Step.batchOf unit) ∈ Step.enabledUnits s d (Step.idleChecks s)
   scopes : Laws.State.ScopesKeyed s.scopeMap
   joins : ∀ slot key after, Step.fireJoin hooks ctx slot s = .ok (key, after) → s.queuedSignals[key]? = none
   completes : ∀ after, Step.microStep hooks ctx (.ofRoot (.idle [])) (.idle State.root) none State.root
@@ -44,12 +44,12 @@ theorem unsignalled_key {s : State} (unsignalled : Step.firstBreadth s.queuedSig
 /-- An enabled unit a closure unit names, and no other enabled unit does, runs as `Step.runEnabled` runs it. -/
 theorem fire_of_enabled {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {unit : ClosureUnit} {s left : State}
     {key : UnitKey} {e : Step.Enabled} (layer : unit ≠ .round ∧ unit ≠ .finish)
-    (member : e ∈ Step.enabledUnits s d (Step.idleChecks ctx s)) (named : unit.names e = true)
-    (sole : ∀ e' ∈ Step.enabledUnits s d (Step.idleChecks ctx s), unit.names e' = true → e' = e)
+    (member : e ∈ Step.enabledUnits s d (Step.idleChecks s)) (named : unit.names e = true)
+    (sole : ∀ e' ∈ Step.enabledUnits s d (Step.idleChecks s), unit.names e' = true → e' = e)
     (ran : Step.runEnabled hooks ctx e s = .ok (key, left)) :
     fire hooks ctx d unit s = some (.ok ([key], { left with reporting := [] })) := by
-  have found : (Step.enabledUnits s d (Step.idleChecks ctx s)).find? unit.names = some e := by
-    cases got : (Step.enabledUnits s d (Step.idleChecks ctx s)).find? unit.names with
+  have found : (Step.enabledUnits s d (Step.idleChecks s)).find? unit.names = some e := by
+    cases got : (Step.enabledUnits s d (Step.idleChecks s)).find? unit.names with
     | none => exact absurd named (List.find?_eq_none.mp got e member)
     | some e' => rw [sole e' (List.mem_of_find?_eq_some got) (List.find?_some got)]
   cases unit with
@@ -74,7 +74,7 @@ enabled. -/
 theorem enabled_rested {ctx : Ctx} {s : State} {d : Option UnitKey} {log : Step.RunLog}
     (ordered : ctx.program.options.branchSchedule = .orderInvariant)
     (unsignalled : Step.firstBreadth s.queuedSignals = none) (untokened : Step.nextToken ctx log s = none)
-    (unidle : Step.idleScope? ctx s = none) : Step.enabledUnits s d (Step.idleChecks ctx s) = [] := by
+    (unidle : Step.idleScope? ctx s = none) : Step.enabledUnits s d (Step.idleChecks s) = [] := by
   rw [Laws.Step.nextToken_orderInvariant ordered] at untokened
   rw [Laws.Step.idleScope?_eq, Laws.Step.leastPosition_eq, List.head?_eq_none_iff, ← List.length_eq_zero_iff,
     List.length_mergeSort, List.length_eq_zero_iff, ← Laws.Step.idleChecks_eq] at unidle
@@ -125,7 +125,7 @@ theorem fire_of_picked {hooks : Hooks} {ctx : Ctx} (ordered : ctx.program.option
   | idle scope =>
     obtain ⟨unsignalled, _, idle⟩ := picked
     rw [fixed] at idle
-    have checked : scope ∈ Step.idleChecks ctx s := by
+    have checked : scope ∈ Step.idleChecks s := by
       rw [Laws.Step.idleScope?_eq, ← Laws.Step.idleChecks_eq] at idle
       exact Laws.Step.leastPosition_mem idle
     refine ⟨.idle scope.id, by simp [ClosureUnit.draining, drains, unsignalled_key unsignalled],
@@ -137,7 +137,7 @@ theorem fire_of_picked {hooks : Hooks} {ctx : Ctx} (ordered : ctx.program.option
       cases e' with
       | signal | token => cases named
       | idle other =>
-        have standing : ∀ {x}, x ∈ Step.idleChecks ctx s → x ∈ s.scopes := fun member => by
+        have standing : ∀ {x}, x ∈ Step.idleChecks s → x ∈ s.scopes := fun member => by
           rw [Laws.Step.idleChecks_eq] at member; exact (List.mem_filter.mp member).1
         have same : scope.id = other.id := by simpa [ClosureUnit.names] using named
         have found := Laws.State.scopeOf?_of_mem picks.scopes (standing inside)
@@ -176,7 +176,7 @@ theorem settle_round {hooks : Hooks} {ctx : Ctx} (fixed : ∀ log s, Step.settle
           obtain ⟨keys, mid, left, rest⟩ := settle_round fixed kept (by simp) (kept _ _ _ _ _ holds running fired) again
           refine ⟨key :: keys, mid, ?_, rest.imp id (And.imp_right (And.imp_right
             (Exists.imp fun _ => Exists.imp fun _ => And.imp_left Nat.le_succ_of_le)))⟩
-          simp only [fireRound, running, bne_self_eq_false, Bool.false_eq_true, ite_false, fired, left, bind, Except.bind,
+          simp only [fireRound, Laws.State.isRunning_iff.mpr running, Bool.not_true, Bool.false_eq_true, ite_false, fired, left, bind, Except.bind,
             pure, Except.pure]
         · cases none_
       · cases none_
@@ -218,7 +218,7 @@ theorem settle_runs {hooks : Hooks} {program : Program} {input : Input} {ctx : C
     rcases Laws.Step.settle_entry emptied.symm ran with ⟨stays, stopped | ⟨_, quiet, busy⟩⟩ | ⟨key, left, stepped, after⟩
     · subst stays; exact ⟨d, .refl _ _ _, .inl stopped⟩
     · subst stays
-      refine ⟨d, .refl _ _ _, (Decidable.em (state.status = .running)).elim (fun running => .inr fun unit => ?_) .inl⟩
+      refine ⟨d, .refl _ _ _, (Classical.em (state.status = .running)).elim (fun running => .inr fun unit => ?_) .inl⟩
       obtain ⟨unsignalled, untokened, unidle, refused⟩ := quiet
       rw [fixed] at unidle refused
       have rested := enabled_rested (d := none) ordered unsignalled untokened unidle
@@ -256,7 +256,7 @@ theorem settle_runs {hooks : Hooks} {program : Program} {input : Input} {ctx : C
           have fired : fire hooks ctx d .round state = some (.ok (key :: keys, mid)) := by
             dsimp only [fire]
             rw [enabled_rested ordered unsignalled untokened unidle, ready]
-            simp only [List.isEmpty_nil, ↓reduceIte, fireRound, running, bne_self_eq_false, Bool.false_eq_true, joined,
+            simp only [List.isEmpty_nil, ↓reduceIte, fireRound, Laws.State.isRunning_iff.mpr running, Bool.not_true, Bool.false_eq_true, joined,
               later, bind, Except.bind, pure, Except.pure]
           rcases rest with ⟨stopped, left_⟩ | ⟨clean, held, fuel', later⟩
           · subst left_

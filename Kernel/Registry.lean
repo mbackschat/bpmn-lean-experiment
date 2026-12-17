@@ -34,7 +34,7 @@ def startsHooks : Feature.Starts.StartsHooks :=
 def subscriptionsHooks : Feature.Subscriptions.SubscriptionsHooks :=
   { correlationAccepts := Feature.Correlation.correlationAccepts }
 
-/-- What Propagation's catcher search reaches of the others: Work's Error-path leave, Data's outward writes of the catch
+/-- What Propagation's catcher search reaches of the others: Work's Error-path writes, Data's outward writes of the catch
 variables and of a Call's raised outputs, Compensation's drop of the runs an interrupting catcher removes its record
 of the handler running in a context and what that handler's failure names. -/
 def propagationHooks : Feature.Propagation.PropagationHooks :=
@@ -62,7 +62,7 @@ def hooks : Hooks :=
     enterBody := Feature.MultiInstance.enterBody, behaveBody := Feature.MultiInstance.behaveBody
     enterSubProcess := Feature.Scopes.enterSubProcess, behaveSubProcess := Feature.Scopes.behaveSubProcess
     opensArms := Feature.Flow.opensArms, arriveGateway := Feature.Flow.arriveGateway
-    arriveLink := Feature.Flow.arriveLink
+    arriveLink := Feature.Flow.arriveLink, enterEvent := Feature.Work.enterEvent
     openCatch := Feature.Subscriptions.openCatch, behaveCatch := Feature.Subscriptions.behaveCatch
     arriveThrow := Feature.Propagation.arriveThrow
     completeScope := Feature.Scopes.completeScope
@@ -90,6 +90,7 @@ def hooks : Hooks :=
     outflow := Feature.Flow.outflow
     standBefore := Feature.Flow.standBefore
     instanceCompleted := Feature.MultiInstance.instanceCompleted
+    instanceEnded := Feature.MultiInstance.instanceEnded
     handlerCompleted := Feature.Compensation.handlerCompleted
     handlerEnded := Feature.Compensation.handlerEnded
     -- The evaluators read no issuer: admission refuses JUEL's readers of it (`expression.juel.engineContext`,

@@ -1,15 +1,15 @@
 /**
  * Publish, transcribed from `Kernel/Publish.lean`: what the public state observation of the canonical result reads from
- * runtime state besides `host.ts`'s view, the status name, the instance root's variables and every other variable scope
- * with its variables, each in name order, so that variables keep their scope. The open waits and the failure come from
- * `hostView`, which `run.ts` renders. Every sort is Lean's stable `List.mergeSort` with Lean's `String` order.
+ * runtime state besides `host.ts`'s view and the status's name (`instanceStatusName`): the instance root's
+ * variables and every other variable scope with its variables, each in name order, so that variables keep their scope.
+ * The open waits and the failure come from `hostView`, which `run.ts` renders. Every sort is Lean's stable
+ * `List.mergeSort` with Lean's `String` order.
  */
 import { assertNever, compareStrings, mergeSort, programPublicId, type ElementId, type Program } from "./il/types.js";
 import {
   ActivationRole,
   committed,
   compensationsRestoredIn,
-  InstanceStatus,
   instanceOf, instanceText,
   occurrenceOf,
   root,
@@ -30,28 +30,14 @@ import {
   continuationBody,
 } from "./state.js";
 
-export function statusName(status: InstanceStatus): string {
-  switch (status) {
-    case InstanceStatus.Running:
-      return "running";
-    case InstanceStatus.Completed:
-      return "completed";
-    case InstanceStatus.Cancelled:
-      return "cancelled";
-    case InstanceStatus.Failed:
-      return "failed";
-  }
-  return assertNever(status);
-}
-
 /** The instance root's variables, in name order (`ownVariables`). */
 export function variables(state: State): readonly Binding[] {
   return ownVariables(state, root);
 }
 
 /**
- * What a published variable scope is. A scope is named by the occurrence it belongs to: `activity` is an Activity
- * occurrence's own scope (a Sub-Process's, or an Activity's local variables), `multiInstanceBody` a Multi-Instance
+ * What a published variable scope is. A scope is named by the occurrence it belongs to: `element` is an occurrence's own
+ * scope (a Sub-Process's, or an Activity's or Event's local variables), `multiInstanceBody` a Multi-Instance
  * body's; a `multiInstanceInstance` has no occurrence of its own and is named by the instance occurrence it hosts. A
  * restored compensation context, a handler's or a group's, is named by the subject occurrence whose snapshot it restores
  * (its record's `occurrence`): `compensationContext` for an Activity's or a Multi-Instance instance's,
@@ -60,7 +46,7 @@ export function variables(state: State): readonly Binding[] {
  */
 export enum ScopeRole {
   ProcessInstance = "processInstance",
-  Activity = "activity",
+  Element = "element",
   MultiInstanceBody = "multiInstanceBody",
   MultiInstanceInstance = "multiInstanceInstance",
   /** A Multi-Instance instance's scope occurrence once the instance completed and while its `asyncAfter` job stands
@@ -74,8 +60,8 @@ export function scopeRoleName(role: ScopeRole): string {
   switch (role) {
     case ScopeRole.ProcessInstance:
       return "processInstance";
-    case ScopeRole.Activity:
-      return "activity";
+    case ScopeRole.Element:
+      return "element";
     case ScopeRole.MultiInstanceBody:
       return "multiInstanceBody";
     case ScopeRole.MultiInstanceInstance:
@@ -94,7 +80,7 @@ function scopeRoleRank(role: ScopeRole): number {
   switch (role) {
     case ScopeRole.ProcessInstance:
       return 0;
-    case ScopeRole.Activity:
+    case ScopeRole.Element:
       return 1;
     case ScopeRole.MultiInstanceBody:
       return 2;
@@ -196,7 +182,7 @@ function publishedScope(state: State, scope: ScopeOccurrence, here: readonly Occ
       processInstanceId,
       element: owner.element,
       activation: issueNumber(owner.activation),
-      role: activationRoleIsBody(owner.role) ? ScopeRole.MultiInstanceBody : ScopeRole.Activity,
+      role: activationRoleIsBody(owner.role) ? ScopeRole.MultiInstanceBody : ScopeRole.Element,
       variables: entries,
     });
   }

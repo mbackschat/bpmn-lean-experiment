@@ -43,6 +43,7 @@ const everyOption: Json = {
   multiInstanceFinalBody: "modeSpecific", multiInstanceOutputs: "none", compensationOrder: "allAtOnce",
   compensationHandlerFailure: { selected: { code: "E1" } }, implicitCompensation: "everySubProcess",
   errorExitCompensation: "compensatesContained", multiInstanceCompensation: "perInstance",
+  cancelledInstanceCompensation: "compensable",
   transactionMethods: "compatibilityAsCompensate", compensationReferenceScope: "eventSubProcessParent",
   abnormalScopeEnd: "completesNormally", unhandledError: "endsThrowingPath", rootOutputsRerun: "rollsBack",
   errorCatchVariables: "eventScope",

@@ -223,7 +223,7 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
     offerSeed := s.offerSeed.map (renameScope r)
     journal := s.journal.map (renameTransition r)
     intents := s.intents.map fun intent => { intent with origin := renameName r intent.origin }
-    failure := s.failure.map (renameFailure r)
+    failure := s.failure.map (renameFailure r), handledError := s.handledError.map (renameFailure r)
     busyCount := (renameState r p c s).busyCount, owners := (renameState r p c s).owners
     attached := (renameState r p c s).attached, elements := (renameState r p c s).elements
     reachIn := (renameState r p c s).reachIn, calledIn := (renameState r p c s).calledIn
@@ -252,6 +252,7 @@ theorem renameState_frame (r p : Issue → Issue) (c : Continuation → Continua
     variables := (renameState r p c s).variables, openItems := (renameState r p c s).openItems
     slots := (renameState r p c s).slots, offerSeed := (renameState r p c s).offerSeed, journal := (renameState r p c s).journal
     intents := (renameState r p c s).intents, failure := (renameState r p c s).failure
+    handledError := (renameState r p c s).handledError
     busyCount := (renameState r p c s).busyCount, owners := (renameState r p c s).owners
     attached := (renameState r p c s).attached, elements := (renameState r p c s).elements
     reachIn := (renameState r p c s).reachIn, calledIn := (renameState r p c s).calledIn
@@ -396,6 +397,43 @@ theorem renameCompensable_eq (r : Issue → Issue) (record : Compensable) :
     renameResume r (.occur element scope leave) = .occur element (renameScope r scope) leave := by
   simp only [renameResume]
 
+/-- A resume renamed to complete an occurrence completed one, renamed. -/
+theorem renameResume_completes {r : Issue → Issue} {resume : Resume} {occurrence : OccurrenceId} {leave : Leave} :
+    renameResume r resume = .complete occurrence leave ↔ ∃ old, resume = .complete old leave ∧ renameId r old = occurrence := by
+  constructor
+  · intro same
+    cases resume with
+    | complete old left =>
+      rw [renameResume_complete] at same
+      obtain ⟨rfl, rfl⟩ := Resume.complete.inj same
+      exact ⟨old, rfl, rfl⟩
+    | occur => rw [renameResume_occur] at same; cases same
+  · rintro ⟨old, rfl, rfl⟩
+    exact renameResume_complete r old leave
+
+/-- A resume renamed to begin a fresh occurrence began one of the same element, in the scope occurrence renamed. -/
+theorem renameResume_occurs {r : Issue → Issue} {resume : Resume} {element : ElementId} {scope : ScopeOccurrenceId} {leave : Leave} :
+    renameResume r resume = .occur element scope leave ↔ ∃ old, resume = .occur element old leave ∧ renameScope r old = scope := by
+  constructor
+  · intro same
+    cases resume with
+    | complete => rw [renameResume_complete] at same; cases same
+    | occur named old left =>
+      rw [renameResume_occur] at same
+      obtain ⟨rfl, rfl, rfl⟩ := Resume.occur.inj same
+      exact ⟨old, rfl, rfl⟩
+  · rintro ⟨old, rfl, rfl⟩
+    exact renameResume_occur r element old leave
+
+/-- A renaming that fixes the occurrence or the scope occurrence a resume names fixes the resume. -/
+theorem renameResume_fixed {r : Issue → Issue} {resume : Resume}
+    (completes : ∀ occurrence leave, resume = .complete occurrence leave → renameId r occurrence = occurrence)
+    (occurs : ∀ element scope leave, resume = .occur element scope leave → renameScope r scope = scope) :
+    renameResume r resume = resume := by
+  cases resume with
+  | complete occurrence leave => rw [renameResume_complete, completes occurrence leave rfl]
+  | occur element scope leave => rw [renameResume_occur, occurs element scope leave rfl]
+
 @[simp] theorem renameRunEnd_resume (r : Issue → Issue) (waiting : Option Resume) :
     renameRunEnd r (.resume waiting) = .resume (waiting.map (renameResume r)) := by
   simp only [renameRunEnd]
@@ -417,6 +455,15 @@ theorem renameCompensable_eq (r : Issue → Issue) (record : Compensable) :
 @[simp] theorem renameIteration_completed (r : Issue → Issue) (output : Option Value) :
     renameIteration r (.completed output) = .completed output := by
   simp only [renameIteration]
+
+@[simp] theorem renameIteration_terminated (r : Issue → Issue) : renameIteration r .terminated = .terminated := by
+  simp only [renameIteration]
+
+/-- A renaming leaves the slot of an instance that ended as it is. -/
+theorem renameIteration_ended (r : Issue → Issue) (how : InstanceEnd) : renameIteration r how.slot = how.slot := by
+  cases how
+  · exact renameIteration_completed r _
+  · exact renameIteration_terminated r
 
 @[simp] theorem renameCause_idle (r : Issue → Issue) (scope : ScopeOccurrenceId) :
     renameCause r (.idle scope) = .idle (renameScope r scope) := by
@@ -500,6 +547,11 @@ theorem renameIteration_activeOf {r : Issue → Issue} {iteration : Iteration} {
     (same : renameIteration r iteration = .active scope) : ∃ old, iteration = .active old ∧ scope = renameScope r old := by
   cases iteration <;> simp_all
 
+/-- A slot that runs nowhere names no scope occurrence, so a renaming leaves it as it is. -/
+theorem renameIteration_idle {r : Issue → Issue} {iteration : Iteration} (idle : iteration.runningIn? = none) :
+    renameIteration r iteration = iteration := by
+  cases iteration <;> simp_all [runningIn?_active]
+
 /-- An active slot of a renamed body is an active slot of the body, renamed. -/
 theorem renamed_slot {r : Issue → Issue} {run : MultiInstanceRun} {index : Nat} {scope : ScopeOccurrenceId}
     (active : (renamedBody r run).instances[index]? = some (.active scope)) :
@@ -524,7 +576,7 @@ theorem renameSlots_bodies_of {r : Issue → Issue} {slots : FeatureSlots} {run 
     ∃ old, old ∈ slots.multiInstances ∧ renamedBody r old = run := by
   rw [multiInstances_eq, renameSlots_eq, mem_multiInstanceList] at member
   obtain ⟨k, v, found, renamed⟩ := Keyed.rekey_getElem? member
-  refine ⟨v.toRun k, mem_multiInstanceList.mpr (by simpa only [run_occurrence, record_run] using found), ?_⟩
+  refine ⟨v.asRun k, mem_multiInstanceList.mpr (by simpa only [run_occurrence, record_run] using found), ?_⟩
   rw [← run_record run, ← renamed.1, ← renamed.2]
   simp only [run_eq]
 
@@ -1119,7 +1171,7 @@ theorem renameState_recounted (r p : Issue → Issue) (c : Continuation → Cont
                      attached := itemsOf (·.attachedTo) renamed.openItems, elements := itemsOf (·.byElement) renamed.openItems
                      reachIn := reachMark ∅ renamed.reachEntries
                      calledIn := countMark ∅ (renamed.scopes.filterMap (·.calledInstance))
-                     idled := idleSeed (busyMark ∅ renamed.busyScopes) (renamed.scopes.map (·.id))
+                     idled := idleSeed (busyMark ∅ renamed.busyScopes) ((renamed.scopes.filter (!·.frame)).map (·.id))
                      refs := renamed.refsOf } := by
   refine ⟨renamedContent r p c s, ?_⟩
   show renameState r p c s = recountIndexes (renamedContent r p c s)
@@ -1179,6 +1231,10 @@ theorem renameOpenItem_eq (r : Issue → Issue) (item : OpenItem) :
 theorem renameScopeOccurrence_id (r : Issue → Issue) (scope : ScopeOccurrence) :
     (renameScopeOccurrence r scope).id = renameScope r scope.id := by
   unfold renameScopeOccurrence; rfl
+
+theorem renameScopeOccurrence_frame (r : Issue → Issue) (scope : ScopeOccurrence) :
+    (renameScopeOccurrence r scope).frame = scope.frame := by
+  rw [renameScopeOccurrence_eq]
 
 theorem renameId_scope (r : Issue → Issue) (id : OccurrenceId) : (renameId r id).scope = renameScope r id.scope := by
   unfold renameId; rfl

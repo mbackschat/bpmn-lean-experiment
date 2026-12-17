@@ -159,6 +159,7 @@ public import Kernel.Laws.State.Key
 public import Kernel.Laws.State.KeyOrder
 public import Kernel.Laws.State.Keyed
 public import Kernel.Laws.State.Map
+public import Kernel.Laws.State.MultiInstanceRun
 public import Kernel.Laws.State.Nested
 public import Kernel.Laws.State.Occurrence
 public import Kernel.Laws.State.Owners
@@ -220,6 +221,7 @@ public import Kernel.Laws.Step.CompactedKeys
 public import Kernel.Laws.Step.Context
 public import Kernel.Laws.Step.Contract
 public import Kernel.Laws.Step.Covers
+public import Kernel.Laws.Step.Deferred
 public import Kernel.Laws.Step.Elements
 public import Kernel.Laws.Step.Ends
 public import Kernel.Laws.Step.EndsFrames
@@ -387,6 +389,7 @@ public import Kernel.State.Called
 public import Kernel.State.Criteria
 public import Kernel.State.Crossing
 public import Kernel.State.Failure
+public import Kernel.State.Fired
 public import Kernel.State.Input
 public import Kernel.State.Issue
 public import Kernel.State.Items
@@ -394,6 +397,7 @@ public import Kernel.State.Journal
 public import Kernel.State.Key
 public import Kernel.State.KeyOrder
 public import Kernel.State.Map
+public import Kernel.State.MultiInstanceRun
 public import Kernel.State.Occurrence
 public import Kernel.State.ParkedOrder
 public import Kernel.State.Raise
@@ -414,6 +418,7 @@ public import Kernel.Step
 public import Kernel.Step.Begin
 public import Kernel.Step.Commit
 public import Kernel.Step.Context
+public import Kernel.Step.Deferred
 public import Kernel.Step.Finish
 public import Kernel.Step.Idle
 public import Kernel.Step.Inputs

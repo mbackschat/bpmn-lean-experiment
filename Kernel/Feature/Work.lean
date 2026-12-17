@@ -195,13 +195,13 @@ def userTaskDetail (ctx : Ctx) (context : EvalContext) (task : UserWork) (inputs
       formKey := task.form.key.bind ValueSource.literal?, formFields := task.form.fields
       dueDate := dueDate, followUpDate := followUpDate, priority := priority, inputs := inputs, description := description }
 
-/-- Enter the Activity's frame, a scope occurrence of its own holding its inputs (CIB-EXT-0015): where it has inputs, and
-where `framed` says it has one without any (`Program.framesElement`). The completion pipeline disposes of it with the
-Activity. -/
+/-- Enter an Activity's or Event's frame, a scope occurrence of its own holding its inputs (CIB-EXT-0015): where it has
+inputs, and where `framed` says it has one without any (`Program.framesElement`). The completion pipeline disposes of it
+with the occurrence. -/
 def enterInputs (framed : Bool) (header : Header) (inputs : List (String × Value)) (occurrence : Occurrence) (state : State) :
     State :=
   if inputs.isEmpty && !framed then state
-  else (state.enterScope header.id occurrence.scope inputs (some occurrence.id)).1
+  else (state.enterScope header.id occurrence.scope inputs (some occurrence.id) (frame := true)).1
 
 /-- Whether an instance of a looping Activity is its own frame (R-49, clause 3): its scope occurrence holds its locals beside
 its item, so the completion condition reads them (CIB-EXT-0018) and a submission naming one stays with the instance. CIB
@@ -261,6 +261,13 @@ def enterActivity (ctx : Ctx) (header : Header) (payload : ActivityPayload) (occ
     | .ok (state.hold occurrence, none)
   if payload.work.call?.any (Call.inputsUnavailable ctx · occurrence state) then .ok (state.hold occurrence, none) else
   .ok (enterLocal ctx.program header payload inputs occurrence state, some inputs)
+
+/-- `Hooks.enterEvent`: an Event's frame with its inputs (R-16), which read the enclosing scope occurrence as an
+Activity's do. An Event has no InputSet to wait for, so a source without a value fails the command
+(`Ctx.requireMappings`). -/
+def enterEvent (ctx : Ctx) (header : Header) (payload : EventPayload) (occurrence : Occurrence) (state : State) : Outcome := do
+  let inputs ← ctx.requireMappings (state.evalContext ctx.program occurrence.scope) payload.envelope.inputs
+  .ok (enterInputs (ctx.program.framesElement (.event header payload)) header inputs occurrence state)
 
 /-- Open the item an Activity of a waiting kind waits on (`Laws.Work.Waits`). -/
 def openWork (kind : OpenKind) (occurrence : Occurrence) (state : State) : State :=
@@ -393,14 +400,7 @@ def completeUserTask (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item 
       let written ← completionOutputs ctx state.logicalTimeMs .outputSet payload.envelope.outputs (outputScope ctx state item) [] values
       .ok (state.signal (.complete item.id.occurrence .outgoing written .outward))
 
-/-- What an effect result value no output mapping consumes becomes: the OutputSet's, so refused, or a local of the
-Activity, as the profile says (CIB-EXT-0015). A throw Event's effect keeps the OutputSet reading until an Event has a
-frame (R-16). -/
-def unconsumed (ctx : Ctx) : Option Envelope → LocalValues
-  | none => .outputSet
-  | some _ => ctx.program.options.localValues
-
-/-- Where the local values of an Activity's occurrence live (`localPlace`). -/
+/-- Where the local values of an Activity's or throw Event's occurrence live (`localPlace`). -/
 inductive LocalPlace where
   /-- The scope occurrence of the loop instance itself (`instanceFrames`). -/
   | instance
@@ -465,7 +465,7 @@ def effectCompletion (place : LocalPlace) (rule : LocalValues) (occurrence : Occ
   | .enclosing, _ => outward
   | .besidePath, _ => outward
 
-/-- How an Activity that raised a business Error leaves, once the search for its catcher has decided:
+/-- What an Activity that raised a business Error writes as it leaves, once the search for its catcher has decided:
 `Kernel.Feature.Propagation` calls it through `PropagationHooks` with the values `installed` through the Activity's
 frame, its own boundary's catch variables, or none when the search went on outward and any catch variables are already
 written. Under `ErrorPathOutputs.mapped` CIB sets those on the task's execution before `deleteCascade` destroys it and
@@ -474,7 +474,8 @@ runs its output parameters (`BpmnExceptionHandler.java:146-154`, `PvmAtomicOpera
 local or a result value the delegate set with `setVariableLocal`, is that local and ends with the Activity; any other
 is written outward from the frame first, so an output of its name is written after it. The outputs read the result
 `origin.patch` as a completion's do (`completionOutputs`). Both writes apply at once through `write` (`Data.writeOutputs`),
-so that the interrupted host's outputs the search evaluates next read them; the Activity's removal is queued as raised. -/
+so that the interrupted host's outputs the search evaluates next read them; the Activity's removal is Propagation's to
+queue (`hostLeaves`). -/
 def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Value) → WriteRule → State → Outcome)
     (ctx : Ctx) (origin : Origin) (installed : List (String × Value)) (state : State) : Outcome := do
   let some host := origin.host | .error (.semanticFailure .invariant "error-exit-without-host")
@@ -485,11 +486,10 @@ def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Va
   let mappings := (envelope.map (·.outputs)).getD []
   let frameReads := activityScope ctx state host origin.scope
   let written ← match ctx.program.options.errorPathOutputs with
-    | .mapped => completionOutputs ctx state.logicalTimeMs (unconsumed ctx envelope) mappings frameReads installed origin.patch
+    | .mapped => completionOutputs ctx state.logicalTimeMs ctx.program.options.localValues mappings frameReads installed origin.patch
     | .none => .ok []
   let state ← if outward.isEmpty then .ok state else write ctx (frame.getD origin.scope) outward .outward state
-  let state ← write ctx origin.scope written .outward state
-  .ok (state.signal (.complete host .raised [] .outward))
+  write ctx origin.scope written .outward state
 
 /-- An effect's result patch is the work's own result, the names `Work.results` gives (a Script Task's result variable),
 which is written to the nearest scope holding each name before the Activity leaves, as `execution.setVariable` does
@@ -500,11 +500,12 @@ meaning (§13.3.3 defines only a fault) and refuses unless the profile opens an 
 the effect's own even where a job's run reached it, whose run CIB fails (CIB-EXT-0049). An unsupported result ends the
 input as `unsupported` with the host's code. -/
 def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state : State) : Outcome :=
-  -- A throw Event's effect has no envelope and so no output mappings (PC-MESSAGE-09).
+  -- A throw Event's effect has no envelope and so no output mappings (PC-MESSAGE-09): every result value it returns is a
+  -- local of the throw, or the OutputSet's and so refused, as the profile says for an Activity's (CIB-EXT-0015, R-16).
   let envelope := (ctx.program.element? item.element).bind (·.envelope?)
   let mappings := (envelope.map (·.outputs)).getD []
   let activity := ((ctx.program.element? item.element).bind (·.activity?)).map (·.2)
-  let rule := unconsumed ctx envelope
+  let rule := ctx.program.options.localValues
   let place := localPlace ctx item.element item.id.occurrence item.scope state
   let locals (values : List (String × Value)) := if rule == .outputSet then [] else values
   match outcome with

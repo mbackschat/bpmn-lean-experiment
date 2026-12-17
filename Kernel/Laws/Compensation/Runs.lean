@@ -121,14 +121,14 @@ structure RunsOps (program : Program) (inv : State → Prop) (settled : State �
     Laws.Flow.ResumedBy inv state element scope leave →
     inv (state.signal (.occur element scope leave writes rule)) ∧
     ∀ other, settled state other → settled (state.signal (.occur element scope leave writes rule)) other
-  /-- A handler's begin in its context, entered for it without calling an instance, below the run's scope occurrence,
-  which stands. -/
-  begin : ∀ state handler context scope, inv state → context ∈ state.scopes.map (·.id) →
+  /-- A handler's begin in its context, entered for it without calling an instance, published in a scope occurrence that
+  stands (`State.publishedIn`). -/
+  begin : ∀ state handler context home, inv state → context ∈ state.scopes.map (·.id) →
     (∃ entry ∈ state.scopes, entry.id = context ∧ entry.element = some handler ∧ entry.calledInstance = none) →
-    scope ∈ state.scopes.map (·.id) →
-    inv (state.signal (.begin { element := handler, scope := context, continuation := .compensation scope })) ∧
+    home ∈ state.scopes.map (·.id) →
+    inv (state.signal (.begin { element := handler, scope := context, continuation := .compensation home })) ∧
       ∀ other, settled state other →
-        settled (state.signal (.begin { element := handler, scope := context, continuation := .compensation scope })) other
+        settled (state.signal (.begin { element := handler, scope := context, continuation := .compensation home })) other
   /-- A Compensation Event Sub-Process's `asyncBefore` job (R-07) stood in its handler's context in place of the
   handler's begin: the context entered for the handler without calling an instance, under the handler's child key of
   the run's scope occurrence. It issues no fewer occurrence and scope keys. -/
@@ -583,24 +583,44 @@ theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId �
         slots := { (state.enterScope handler scope locals none).1.slots with compensation }, reporting }.logicalTimeMs handler (state.enterScope handler scope locals none).2).1
       else { (state.enterScope handler scope locals none).1 with
         slots := { (state.enterScope handler scope locals none).1.slots with compensation }, reporting }.signal (.begin
-        { element := handler, scope := (state.enterScope handler scope locals none).2, continuation := .compensation scope }))
+        { element := handler, scope := (state.enterScope handler scope locals none).2
+          continuation := .compensation (State.publishedIn { (state.enterScope handler scope locals none).1 with
+            slots := { (state.enterScope handler scope locals none).1.slots with compensation }, reporting } program scope) }))
       (state.enterScope handler scope locals none).2 :=
   entered_keeps ops holds stands handler anchor compensation runs provenance indexed retainedIndexed counted triggered
     tabled committed reported (fun s => if program.standsHandler handler then
         (s.openHandlerJob s.logicalTimeMs handler (state.enterScope handler scope locals none).2).1
       else s.signal (.begin
-        { element := handler, scope := (state.enterScope handler scope locals none).2, continuation := .compensation scope }))
+        { element := handler, scope := (state.enterScope handler scope locals none).2
+          continuation := .compensation (s.publishedIn program scope) }))
     (fun s held standsIn entry standsScope => by
       split
       · next stood =>
         have kept := ops.stand s handler _ scope s.logicalTimeMs held standsIn entry
           ⟨_, by rw [Laws.State.enterScope_eq]⟩ stood
         exact ⟨kept.1, kept.2.2.2, kept.2.1, kept.2.2.1⟩
-      · have begun := ops.begin s handler _ scope held standsIn entry standsScope
+      · have published : s.publishedIn program scope ∈ s.scopes.map (·.id) := by
+          rcases Laws.State.publishedIn_from s program scope with same | stood
+          · rw [same]; exact standsScope
+          · exact List.mem_map.mpr (Laws.State.mem_of_stands stood)
+        have begun := ops.begin s handler _ _ held standsIn entry published
         exact ⟨begun.1, begun.2, (ops.signalled s _).2.1, ops.signalGrows s _⟩)
     fun s => by
       split
       · exact Laws.State.openHandlerJob_shape s _ handler _
       · exact ⟨(ops.signalled s _).1, (ops.signalled s _).2.2⟩
+
+/-- What a run whose handlers have completed queues to resume its thrower (`advance_spec`) triggers no compensation,
+whichever way it resumes. -/
+theorem resumed_untriggered {onEnd : RunEnd} {ended after : State}
+    (completes : ∀ occurrence leave, onEnd = .resume (some (.complete occurrence leave)) →
+      after = ended.signal (.complete occurrence leave [] .outward))
+    (occurs : ∀ element at_ leave, onEnd = .resume (some (.occur element at_ leave)) →
+      after = ended.signal (.occur element at_ leave [] .outward))
+    {resume : Resume} (resumed : onEnd = .resume (some resume)) :
+    ∃ signal, Laws.State.Untriggered signal ∧ after = ended.signal signal := by
+  cases resume with
+  | complete occurrence leave => exact ⟨_, Laws.Step.untriggered_complete _ _ _ _, completes _ _ resumed⟩
+  | occur element at_ leave => exact ⟨_, Laws.Step.untriggered_occur _ _ _ _ _, occurs _ _ _ resumed⟩
 
 end Kernel.Laws.Compensation

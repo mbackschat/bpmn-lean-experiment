@@ -51,13 +51,23 @@ occurrence, the one `Iteration.active` names, holding its item and, under `cibLo
 def isInstance (ctx : Ctx) (occurrence : Occurrence) (state : State) : Bool :=
   ctx.runsAsInstance state occurrence.element occurrence.scope
 
+/-- Whether `occurrence` is the body of a loop that may not be compensated, since its end cancels instances it began
+(BPMN 2.0.2 §13.3.7; CIB-INT-0048). Its run still stands: the pipeline removes it with the occurrence, after
+`Hooks.completed`. -/
+def cancelledInstances (ctx : Ctx) (occurrence : Occurrence) (state : State) : Bool :=
+  match ctx.program.options.cancelledInstanceCompensation with
+  | .notCompensable => (state.slots.multiInstanceMap[occurrence.id]?).any (·.cancelsInstances)
+  | .compensable => false
+
 /-- Where a completion retains its record, and with which handler (D6, I9): an instance of a Multi-Instance Activity
 completes in its own iteration scope occurrence, which `MultiInstance.instanceCompleted` leaves, so a Sub-Process
 instance's record goes to that occurrence's parent, the body's instance-holding `MultiInstanceRun.scope`, and a Task or
 Call instance retains none (`none`), since §13.5.5 compensates a Multi-Instance Activity "only once", by its body's
 record; a completed Multi-Instance Sub-Process body retains the group of its instance records without the handler,
-which they carry (§10.7.2: compensation "individually triggers compensation for all instances"). A job's anchor retains
-none: it stands for no activity instance, and its element's own completion retained the record already. -/
+which they carry (§10.7.2: compensation "individually triggers compensation for all instances"). A body that ends while
+instances it began still run retains none under `CancelledInstanceCompensation.notCompensable` (`cancelledInstances`), so
+its instances' records go with the scope occurrence it owns. A job's anchor retains none: it stands for no activity
+instance, and its element's own completion retained the record already. -/
 def placement (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option (Option ElementId × ScopeOccurrenceId) :=
   let element := ctx.program.element? occurrence.element
   -- Admission admits at most one handler (`compensation.handlerCount`).
@@ -68,6 +78,7 @@ def placement (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option (Op
   else if isInstance ctx occurrence state then
     if isScope then some (handler, ((state.scopeOf? occurrence.scope).bind (·.parent)).getD occurrence.scope)
     else none
+  else if cancelledInstances ctx occurrence state then none
   else if looping && isScope then some (none, occurrence.scope)
   else some (handler, occurrence.scope)
 
@@ -250,7 +261,7 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
           -- compensating execution holds it before the Event Sub-Process's scope exists; the job's run begins the
           -- handler there (`Feature.Subscriptions.fireJob`).
           .ok (if ctx.program.standsHandler handler then (state.openHandlerJob state.logicalTimeMs handler context).1
-            else state.signal (.begin { element := handler, scope := context, continuation := .compensation scope }), context)
+            else state.signal (.begin { element := handler, scope := context, continuation := .compensation (state.publishedIn ctx.program scope) }), context)
 
 /-- Start every pending handler of the run `trigger` started in `scope` that no pending or running handler of that run
 succeeds, but a join whose readiness is queued, and queue the readiness of every join that may now start
@@ -315,9 +326,10 @@ end
 
 /-- The scope occurrences whose records a throw in `scope` sees (I2, D15): the Activities "visible" from it, those at
 its own level or, from a Compensation Event Sub-Process, in the Sub-Process containing it (BPMN 2.0.2 Tables 10.88 and
-10.89). The walk goes outward from `scope` through Event Sub-Process occurrences up to and including the first scope
-occurrence of another kind, as CIB's does (`CompensationUtil.java:184-206`); a compensation handler's context ends it,
-included, since `beginHandler` moved the records of the handler's subject there. -/
+10.89). The walk goes outward from `scope` through the throw's own frame (`State.eventFrame`), which is no level of the
+process, and Event Sub-Process occurrences up to and including the first scope occurrence of another kind, as CIB's does
+(`CompensationUtil.java:184-206`); a compensation handler's context ends it, included, since `beginHandler` moved the
+records of the handler's subject there. -/
 def visibleScopes (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : List ScopeOccurrenceId :=
   let rec go : Nat → ScopeOccurrenceId → List ScopeOccurrenceId
     | 0, _ => []
@@ -327,7 +339,9 @@ def visibleScopes (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : List
         fun (_, payload) => (ctx.eventStart payload).isSome
       match entry.bind (·.parent) with
       | some parent =>
-        if ctx.scopeRole state id != .compensationHandler && eventSubProcess then id :: go fuel parent else [id]
+        if ctx.scopeRole state id != .compensationHandler &&
+            (eventSubProcess || entry.any (State.eventFrame ctx.program)) then id :: go fuel parent
+        else [id]
       | none => [id]
   go (state.scopeMap.size + 1) scope
 
@@ -402,18 +416,12 @@ children name as the group's context. -/
 def runningRecord (_ : Ctx) (context : ScopeOccurrenceId) (state : State) : Option Compensable :=
   state.slots.compensation.restoredIn? context
 
-/-- `Hooks.handlerEnded`: a handler left without completing, raised away by an event. Under `propagatesFromHandler`
-(I11) the run goes on as `handlerCompleted` does unless the catcher interrupts a scope occurrence holding it, which drops
-the run when the catch is decided (`dropWithin`), before the handler's leave arrives here; with no catcher, or one that
-does not interrupt, the run goes on. Under `failsInstance` the failure that follows ends the instance, so nothing
-changes. -/
+/-- `Hooks.handlerEnded`: a handler left without completing, raised away by an event. It has reached a final state
+(BPMN 2.0.2 §13.3.2) and its record is consumed, so under every profile the run goes on as `handlerCompleted` does (I11),
+unless a catcher that interrupts a scope occurrence holding the run dropped it when the catch was decided (`dropWithin`).
+A handler whose Error ends the instance never arrives here: it goes with the instance (`Propagation.hostLeaves`). -/
 def handlerEnded (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
-  match ctx.program.options.compensationHandlerFailure with
-  | .propagatesFromHandler =>
-    if state.slots.compensation.held occurrence.scope then
-      handlerCompleted ctx occurrence state
-    else .ok state
-  | .failsInstance | .selected _ => .ok state
+  if state.slots.compensation.held occurrence.scope then handlerCompleted ctx occurrence state else .ok state
 
 /-- What an Error raised at `origin`, an effect's reported Error or an Error End Event inside a handler Sub-Process,
 names in the failure of its instance when it leaves the handler context `context` uncaught (COMPH-FAIL-01,

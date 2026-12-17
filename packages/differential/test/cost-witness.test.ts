@@ -46,6 +46,11 @@
  * process root, and the probe completes a Sub-Process; answering any one of the three by a pass over every record, as the
  * kernel did before the index, measured 1.65, and the kernel before the index 1.92, against 1.00 (2026-12-10).
  *
+ * A frame, a waiting occurrence's local variables, is idle as long as the occurrence waits, so the idle reports a commit
+ * leaves the next closure leave the frames out (`idleSeedOf`). The witness (`frames`) holds N waiting User Tasks with an
+ * input parameter, and the probe completes another task; starting the closure's idle index from every idle scope
+ * occurrence, as the kernel did before, measured 2.22 per doubling, 149,407 operations against 812 at 1,024 (2026-12-17).
+ *
  * Not witnessed: the Multi-Instance run lookup (`lookupRun`). A scan in its place adds one pass over the runs to each
  * lookup, and a probe that looks a run up completes a Multi-Instance instance, whose micro-steps carry about 5,000
  * operations of their own, so the mutant grows 1.25, 1.34 and 1.48 from 1,024, 2,048 and 4,096 runs to twice as many,

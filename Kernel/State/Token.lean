@@ -1,14 +1,16 @@
 module
 
-public import Kernel.State.Input
+public import Kernel.State.Fired
+public import Kernel.State.Items
 public import Kernel.State.Occurrence
+public import Kernel.State.Raise
 public import Kernel.State.Reach
 
 /-! # Kernel runtime state: the token stack's entries
 
-The entries of a closure's queued work (`State.queuedTokens`, `State.batchTokens`): a token on a sequence flow, or a
-deferred begin and the request it carries, with the scope occurrence each keeps busy, the reach position it holds and
-the flow it arrives on.
+The entries of a closure's queued work (`State.queuedTokens`, `State.batchTokens`): a token on a sequence flow, a
+deferred begin and the request it carries, or a deferred action, with the scope occurrence each keeps busy, the reach
+position it holds and the flow it arrives on.
 -/
 
 public section
@@ -17,8 +19,8 @@ namespace Kernel
 
 /-- What `Step.begin` starts: `reserved` names a subscription's reservation to begin instead of a fresh occurrence;
 for an Event Sub-Process, `writes` are the values the start writes outward from the new occurrence (mapped Data Outputs,
-then delivered variables; `Step.writeStart`) and `inner` the reservation of its start Event; `trigger` is what fired a
-start Event. -/
+then delivered variables; `Step.writeStart`), `inner` the reservation of its start Event and `handled` the Error that
+began it; `trigger` is what fired a start Event. -/
 structure BeginRequest where
   element : ElementId
   scope : ScopeOccurrenceId
@@ -27,28 +29,49 @@ structure BeginRequest where
   reserved : Option OccurrenceId := none
   writes : List (String × Value) := []
   inner : Option OccurrenceId := none
+  handled : Option InstanceFailure := none
   trigger : StartTrigger := .none
 
+/-- What a deferred cancel removes: one occurrence, or every one of an element, named when the cancel runs. -/
+inductive CancelTarget where
+  | occurrence (occurrence : OccurrenceId)
+  | element (element : ElementId)
+
+/-- Guarded type: `Kernel.Step` owns matching on it. Work a deferred token does when the closure reaches it: fire the
+open item `item`, after re-reading its condition where `recheck` asks; cancel; or place a begin at `site` with its
+variables (`ModifyInstruction.start`), below the occurrence `ancestor` where one is named, whose scope occurrence is
+found only then, since the work before it may enter or remove one. -/
+inductive DeferredAction where
+  | fire (item : ItemKey) (fired : Fired) (recheck : Bool)
+  | cancel (target : CancelTarget)
+  | place (site : PlacementSite) (ancestor : Option OccurrenceName) (variables locals : List (String × Value))
+
 /-- One entry of a closure's queued work (`State.queuedTokens`, `State.batchTokens`), which `Kernel.Step` owns matching on: a
-token on a sequence flow inside a scope occurrence, or a deferred begin, the request of a `begin` signal queued as a
-token, which `Kernel.Step` dispatches as that signal, with its journal cause, when the closure reaches it. -/
+token on a sequence flow inside a scope occurrence, a deferred begin, the request of a `begin` signal queued as a
+token, which `Kernel.Step` dispatches as that signal, with its journal cause, when the closure reaches it, or a deferred
+action, which no flow brings. -/
 inductive Token where
   | flow (flow : FlowId) (scope : ScopeOccurrenceId)
   | begin (request : BeginRequest)
+  | deferred (scope : ScopeOccurrenceId) (action : DeferredAction)
 
-/-- A flow token is a position of its flow in its scope occurrence; a deferred begin is none. -/
+/-- A flow token is a position of its flow in its scope occurrence; a deferred begin or action is none. -/
 def Token.flowReach : Token → List (ScopeOccurrenceId × ReachKey)
   | .flow sequenceFlow scope => [(scope, .flow sequenceFlow)]
   | .begin _ => []
+  | .deferred _ _ => []
 
-/-- The scope occurrence an entry keeps busy: a flow token's own, a deferred begin's the one its request begins in. -/
+/-- The scope occurrence an entry keeps busy: a flow token's or a deferred action's own, a deferred begin's the one its
+request begins in. -/
 def Token.busyScope : Token → ScopeOccurrenceId
   | .flow _ scope => scope
   | .begin request => request.scope
+  | .deferred scope _ => scope
 
-/-- The flow a token arrives on; a deferred begin arrives on none. -/
+/-- The flow a token arrives on; a deferred begin or action arrives on none. -/
 def Token.arrivalFlow? : Token → Option FlowId
   | .flow sequenceFlow _ => some sequenceFlow
   | .begin _ => none
+  | .deferred _ _ => none
 
 end Kernel

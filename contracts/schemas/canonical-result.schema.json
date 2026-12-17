@@ -155,7 +155,8 @@
             "running",
             "completed",
             "cancelled",
-            "failed"
+            "failed",
+            "terminated"
           ]
         },
         "logicalTimeMs": {
@@ -1238,7 +1239,7 @@
             },
             "role": {
               "enum": [
-                "activity",
+                "element",
                 "multiInstanceBody",
                 "multiInstanceInstance",
                 "multiInstanceInstanceJob",

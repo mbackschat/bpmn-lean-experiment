@@ -50,8 +50,8 @@ def startPayload (hooks : StartsHooks) (ctx : Ctx) (nowMs : Nat) (subscription :
   | true, none => .ok []
 
 /-- `Hooks.startValues`: what a start's trigger writes, with the state at the trigger's logical time. A Signal start's
-variables are its start values only under `SignalPayload.variables`; under `none` a Signal carries no data (BPMN 2.0.2
-§10.5.1), so variables are rejected. -/
+variables are its start values only under `SignalPayload.variables`; under `none` they are rejected, since BPMN
+installs no variables by name (2.0.2 §10.5.1). -/
 def startValues (hooks : StartsHooks) (ctx : Ctx) (payload : StartPayload) (trigger : StartTrigger) (state : State) :
     Except Failure (State × List (String × Value)) :=
   match trigger, payload.subscription with

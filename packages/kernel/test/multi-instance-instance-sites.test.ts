@@ -98,7 +98,7 @@ function reads(json: Json, stimuli: Json[]): unknown[] {
     if (entry["kind"] !== "state") return [];
     return [(entry["scopes"] as Json[]).flatMap((published) => {
       const scope = published["scope"] as Json;
-      if (scope["role"] !== "activity" || scope["elementId"] !== "C") return [];
+      if (scope["role"] !== "element" || scope["elementId"] !== "C") return [];
       const value = (name: string): string =>
         String(((published["variables"] as Json[]).find((variable) => variable["name"] === name)?.["value"] as Json | undefined)?.["value"]);
       return [`${String(scope["activation"])}: ${value("i")} ${value("n")} ${value("c")}`];

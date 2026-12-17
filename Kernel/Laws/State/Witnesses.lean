@@ -296,9 +296,9 @@ def timerRun : MultiInstanceRun := { instanceRun processRoot with occurrence := 
 /-- The unbegun reservation `timerKey` as a Multi-Instance body breaks `SlotsSettled`, as it does as what a compensation run, or
 a queued one, completes once it ends, and as the host a queued raise leaves. -/
 theorem reserved_body_rejected (kind : OpenKind) :
-    ¬ SlotsSettled { reservedState kind with slots := { multiInstanceMap := (∅ : MultiInstanceMap).insert timerKey timerRun.toRecord } } :=
+    ¬ SlotsSettled { reservedState kind with slots := { multiInstanceMap := (∅ : MultiInstanceMap).insert timerKey timerRun.asRecord } } :=
   fun settled => by
-    have member : timerRun ∈ multiInstanceList ((∅ : MultiInstanceMap).insert timerKey timerRun.toRecord) :=
+    have member : timerRun ∈ multiInstanceList ((∅ : MultiInstanceMap).insert timerKey timerRun.asRecord) :=
       mem_multiInstanceList.mpr (by simp [timerRun])
     have := (settled.bodies _ member).2.1 reservation (by simp [reservedState, timerRun]) rfl
     simp [reservation] at this

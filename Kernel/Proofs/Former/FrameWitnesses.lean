@@ -188,7 +188,7 @@ def freshEntry : ScopeOccurrence :=
 under the process root. -/
 theorem unissued_enter_rejected :
     ¬ PlacedLane (topCalled program definition) (pendingFresh.enterScope ⟨"Y"⟩ State.root [] none).1 := fun lane => by
-  have entered := Laws.State.enterScope_eq pendingFresh ⟨"Y"⟩ State.root [] none
+  have entered := Laws.State.enterScope_eq (frame := false) pendingFresh ⟨"Y"⟩ State.root [] none
   have before : Laws.State.ScopesKeyed pendingFresh.scopeMap :=
     Laws.State.scopesKeyed_insert_at Laws.State.scopesKeyed_empty rfl
   have keyed : Laws.State.ScopesKeyed (pendingFresh.enterScope ⟨"Y"⟩ State.root [] none).1.scopeMap := by
@@ -362,7 +362,7 @@ def leftRunRecord : MultiInstanceRun :=
     strings := false, iterations := ∅ }
 
 /-- `leftRunRecord` alone. -/
-def leftRuns : MultiInstanceMap := (∅ : MultiInstanceMap).insert leftRunRecord.occurrence leftRunRecord.toRecord
+def leftRuns : MultiInstanceMap := (∅ : MultiInstanceMap).insert leftRunRecord.occurrence leftRunRecord.asRecord
 
 /-- The process root and `leftRunRecord`, whose `leftKey` was issued and left. -/
 def leftRun : State :=

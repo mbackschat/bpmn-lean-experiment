@@ -141,6 +141,9 @@ theorem faithful (program : Program) : Laws.Admission.Flow.Faithful (reading pro
   interrupts _ := interrupts_read
   writes element := by simp only [reading]
   boundaryWrites boundary := by simp only [reading]
+  begins := by
+    unfold reading
+    exact (Laws.Admission.Flow.handlersBegun_begins _ program _).symm
 
 /-- **KD4 on admitted programs.** The closure walk's answer, when the checker accepts it, holds every visit the law's
 walk reaches from its starts, on every program admission admits: the checker's soundness

@@ -73,6 +73,7 @@ def renameIteration : Iteration → Iteration
   | .active scope => .active (renameScope r scope)
   | .waiting => .waiting
   | .completed output => .completed output
+  | .terminated => .terminated
 
 /-- A compensation run renamed by `r`. -/
 def renameRun (run : CompensationRun) : CompensationRun :=
@@ -335,7 +336,7 @@ def recountIndexes (renamed : State) : State :=
                  attached := itemsOf (·.attachedTo) renamed.openItems, elements := itemsOf (·.byElement) renamed.openItems
                  reachIn := reachMark ∅ renamed.reachEntries, calledIn := countMark ∅ (renamed.scopes.filterMap (·.calledInstance))
                  refs := renamed.refsOf
-                 idled := idleSeed counted (renamed.scopes.map (·.id)) }
+                 idled := idleSeed counted ((renamed.scopes.filter (!·.frame)).map (·.id)) }
 
 /-- `state` with every identity but its indexes' renamed by `r`, every family walked: `renameState`'s content. -/
 def renamedContent (position : Issue → Issue) (continuation : Continuation → Continuation) (state : State) : State :=
@@ -362,7 +363,7 @@ def renamedContent (position : Issue → Issue) (continuation : Continuation →
     offerSeed := state.offerSeed.map (renameScope r)
     journal := state.journal.map (renameTransition r)
     intents := state.intents.map fun intent => { intent with origin := renameName r intent.origin }
-    failure := state.failure.map (renameFailure r) }
+    failure := state.failure.map (renameFailure r), handledError := state.handledError.map (renameFailure r) }
 
 /-- `r` applied to every identity a committed state holds, every family walked: the specification the commit's
 renaming (`renameTouched`) meets wherever the renaming fixes every untouched entry (`Laws.Step.compact_eq_spec`). Its
@@ -440,7 +441,7 @@ def renameTouched (position : Issue → Issue) (continuation : Continuation → 
     offerSeed := state.offerSeed.map (renameScope r)
     journal := state.journal.map (renameTransition r)
     intents := state.intents.map fun intent => { intent with origin := renameName r intent.origin }
-    failure := state.failure.map (renameFailure r) }
+    failure := state.failure.map (renameFailure r), handledError := state.handledError.map (renameFailure r) }
   renameIndexes r found.countedEntries moved.countedEntries state renamed
 
 end Rename

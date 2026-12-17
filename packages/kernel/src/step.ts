@@ -29,7 +29,7 @@ import {
 } from "./il/types.js";
 import {
   CauseTag, ContinuationTag, FailureTag, FiredTag, InputTag,
-  InstanceStatus, LeaveTag, SignalTag, Terminal, TokenTag, WriteRule, beginOccurrence, beginRequest,
+  InstanceStatus, instanceStatusIsRunning, LeaveTag, SignalTag, Terminal, TokenTag, WriteRule, beginOccurrence, beginRequest,
   queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
   type Binding, type Cause, type Fired, type Input, type Token,
   type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
@@ -44,9 +44,10 @@ import {
 } from "./hooks.js";
 import { boundIdentities, journalDraft, orderJournal } from "./step/commit.js";
 import {
-  activityLocal, batchOf, chosenUnit, defaultSchedule, drawnRound, type Enabled, EnabledTag, emptyRunLog, idleChecks, firstBreadth, rereadRuns, runRecord, type RunLog,
+  batchOf, chosenUnit, defaultSchedule, drawnRound, type Enabled, EnabledTag, emptyRunLog, idleChecks, firstBreadth, rereadRuns, runRecord, type RunLog,
   type Schedule, seededRuns, type TokenQueue, tokenQueueNext, tokenQueueOf, tokenQueueRan, unitCtx,
 } from "./step/order.js";
+import { runDeferred } from "./step/deferred.js";
 import { deferred, effectContinuation, jobFailure, jobRun } from "./step/jobs.js";
 import { advanceClock, admitHeadThen, command, deliverEffectResult, startVariables } from "./step/inputs.js";
 import { perform, requireScope, type SignalRun } from "./step/stale.js";
@@ -64,8 +65,9 @@ export function signalName(next: Signal): string {
 }
 
 /**
- * What follows an occurrence that left: its continuation, or, for one raised away, only a compensation run, which learns
- * that its handler ended without completing (`Hooks.handlerEnded`).
+ * What follows an occurrence that left: its continuation, or, for one raised away, only a Multi-Instance body or a
+ * compensation run, which learns that its instance or handler ended without completing (`Hooks.instanceEnded`,
+ * `Hooks.handlerEnded`).
  */
 function continueAfter(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Leave, writes: readonly Binding[], state: State): Outcome {
   const raised = leave.tag === LeaveTag.Raised;
@@ -74,7 +76,8 @@ function continueAfter(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Le
     case ContinuationTag.Flow:
       return raised ? committed(state) : hooks.outflow(ctx, occurrence, leave, state);
     case ContinuationTag.MultiInstance:
-      return raised ? committed(state) : hooks.instanceCompleted(ctx, continuation.body, occurrence, writes, state);
+      return raised ? hooks.instanceEnded(ctx, continuation.body, occurrence, state)
+        : hooks.instanceCompleted(ctx, continuation.body, occurrence, writes, state);
     case ContinuationTag.Compensation:
       return raised ? hooks.handlerEnded(ctx, occurrence, state) : hooks.handlerCompleted(ctx, occurrence, state);
   }
@@ -85,9 +88,9 @@ function continueAfter(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Le
  * The one completion pipeline: disarm, write, retain, continue, remove and journal, in that order. The occurrence's
  * record and owned scope go before its continuation runs, so that a continuation leaving its instance or handler scope
  * does not cancel the occurrence that just completed. An occurrence raised away gets no retention, outflow or
- * continuation, only a compensation run's notice (`continueAfter`). A completion naming an occurrence that is gone is an
- * invariant failure (`queued-work-occurrence-gone`, as `gone` refuses it first), never dropped, and no admitted schedule
- * reaches it (a 2026-11-11 probe catching one throw at interrupting Signal boundaries on a Sub-Process and on a task
+ * continuation, only a body's or a compensation run's notice (`continueAfter`). A completion naming an occurrence that
+ * is gone is an invariant failure (`queued-work-occurrence-gone`, as `gone` refuses it first), never dropped, and no
+ * admitted schedule reaches it (a 2026-11-11 probe catching one throw at interrupting Signal boundaries on a Sub-Process and on a task
  * inside it did not): signals run first in, first out, and an interrupting firing withdraws the items inside at once, so a
  * thrower's completion runs before any cancellation its receivers queue. The kernel thus completes a thrower its
  * receiver then removes, where CIB leaves it only after its receivers ran (`ThrowSignalEventActivityBehavior#execute`);
@@ -298,7 +301,7 @@ function arrive(hooks: Hooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, 
 
 /**
  * Move one token in its own micro-step: route a flow token to the element at the end of its flow; dispatch a deferred
- * begin as the `begin` signal it was, with that signal's journal cause.
+ * begin as the `begin` signal it was, with that signal's journal cause; run a deferred action (`runDeferred`).
  */
 function moveToken(hooks: Hooks, ctx: Ctx, unit: UnitKey, token: Token, state: State): Outcome {
   switch (token.tag) {
@@ -309,6 +312,8 @@ function moveToken(hooks: Hooks, ctx: Ctx, unit: UnitKey, token: Token, state: S
       const next: Signal = { tag: SignalTag.Begin, request: token.request };
       return microStep(hooks, ctx, unit, { tag: CauseTag.Signal, name: signalName(next) }, null, root, dispatchSignal(hooks, ctx, next), state);
     }
+    case TokenTag.Deferred:
+      return microStep(hooks, ctx, unit, { tag: CauseTag.Signal, name: "deferred" }, null, token.scope, () => runDeferred(token.action), state);
   }
   return assertNever(token);
 }
@@ -377,7 +382,7 @@ function nextIndexed(
 function idleIndexed(
   ctx: Ctx, log: RunLog, idleIndex: IdleRanked, state: State,
 ): readonly [ScopeOccurrence | undefined, IdleRanked] {
-  return idleRankedPick(ctx.program.options.branchSchedule, idleIndex, log, state, (entry) => !activityLocal(ctx, state, entry));
+  return idleRankedPick(ctx.program.options.branchSchedule, idleIndex, log, state, (entry) => !entry.frame);
 }
 
 /** Run the unit `enabled` names under its key, or `null` for an idle scope occurrence the issue table gives no idle key. */
@@ -440,12 +445,12 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
     work -= entryCount(state);
     if (work < 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only(capacity CIB-LIM-0016): so does its size
     const schedule = ctx.program.options.branchSchedule;
-    if (state.status !== InstanceStatus.Running) return orderJournal(schedule, opening, state, log);
+    if (!instanceStatusIsRunning(state.status)) return orderJournal(schedule, opening, state, log);
     // every unit's body orders the closure's pending positions by the units `log` records (DC13)
     const body = unitCtx(ctx, log, runs);
     const firing = round.length > 0;
     // The unit to run before a round and the finish: a `choose` schedule's pick, or the kernel's own order.
-    const chosen: Enabled | undefined = firing ? undefined : chosenUnit(ctx.program.options.branchSchedule, choice, fuel, batch, state, () => idleChecks(ctx, state));
+    const chosen: Enabled | undefined = firing ? undefined : chosenUnit(ctx.program.options.branchSchedule, choice, fuel, batch, state, () => idleChecks(state));
     let next: Enabled | undefined = chosen;
     if (next === undefined && !firing) {
       const signalled = firstBreadth(state.queuedSignals);
@@ -515,7 +520,7 @@ function onRunning(
   transition: (state: State) => Outcome, choice: Schedule,
 ): Outcome {
   if (before === null) return failed(FailureTag.Rejected, "instance-not-started");
-  if (before.status !== InstanceStatus.Running) return failed(FailureTag.Rejected, "instance-not-running");
+  if (!instanceStatusIsRunning(before.status)) return failed(FailureTag.Rejected, "instance-not-running");
   const advanced = advanceClock(atMs, {
     ...before, journal: [], intents: [], transitions: null, offerRounds: null, outboxes: null, draft: emptyDraft, writes: [],
     completionBase: before.nextOrder,

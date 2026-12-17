@@ -158,21 +158,21 @@ theorem snapshotFixed_trans {first second third : MultiInstanceRun} (one : Snaps
     (two : SnapshotFixed second third) : SnapshotFixed first third :=
   ⟨two.collection.trans one.collection, two.count.trans one.count, two.scope.trans one.scope,
     two.element.trans one.element, two.occurrence.trans one.occurrence,
-    fun index output filled => two.filledStays index output (one.filledStays index output filled)⟩
+    fun index how ended => two.endedStays index how (one.endedStays index how ended)⟩
 
-/-- Recording an active instance's output keeps the body's snapshot. -/
-theorem recorded_fixed {run : MultiInstanceRun} {index : Nat} {scope : ScopeOccurrenceId} {output : Option Value}
-    (results : List String) (slot : run.instances[index]? = some (.active scope)) :
-    SnapshotFixed run (recorded run index output results) := by
-  have view : (recorded run index output results).instances = run.instances.set index (.completed output) :=
-    (Laws.MultiInstance.recorded_instances run index output results).trans (Laws.State.fill_instances_of slot output)
-  refine ⟨rfl, by rw [view, List.length_set], rfl, rfl, rfl, fun other filled completed => ?_⟩
+/-- Recording an active instance's end keeps the body's snapshot. -/
+theorem recorded_fixed {run : MultiInstanceRun} {index : Nat} {scope : ScopeOccurrenceId}
+    {how : Laws.State.InstanceEnd} (results : List String) (slot : run.instances[index]? = some (.active scope)) :
+    SnapshotFixed run (recorded run index how results) := by
+  have view : (recorded run index how results).instances = run.instances.set index how.slot :=
+    (Laws.MultiInstance.recorded_instances run index how results).trans (Laws.State.endedBy_instances_of slot how)
+  refine ⟨rfl, by rw [view, List.length_set], rfl, rfl, rfl, fun other earlier ended => ?_⟩
   by_cases same : index = other
   · subst same
-    rw [slot] at completed
-    cases completed
+    rw [slot] at ended
+    exact absurd (Option.some.inj ended).symm (earlier.slot_ne_active _)
   · rw [view, List.getElem?_set_ne same]
-    exact completed
+    exact ended
 
 /-! ### The state operations -/
 
