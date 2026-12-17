@@ -870,6 +870,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/conditional-catch/own-input-against-process-value.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0177"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/conditional-esp/handler-writes-bounded-chain.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -2657,6 +2664,55 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/signal-throw-expression/throw-own-input-name.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0177"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/start-before-job/esp-conditional.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/start-before-job/esp-interrupting.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/start-before-job/esp-non-interrupting.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/start-before-job/message-start-variables.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/start-before-job/none-start-variables.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/start-before-job/none-start.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/start-forms/not-initial.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -2724,6 +2780,13 @@
     "firstDifference": "trace[2].openWaits.length",
     "owners": [
       "CIB-EXT-0038"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/timer-data-derived/catch-own-input-duration.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0177"
     ]
   },
   {
