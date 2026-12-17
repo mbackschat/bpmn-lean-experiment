@@ -154,6 +154,19 @@ const twoBatches = (thrown: string) => model(
     catchEvent("C1", hears("One"), [], "M"), throwing("T", throws(thrown), "M"), catchEvent("C2", hears("Two"), [], "M"), ...ends("M", "ME1", "ME2"), end("E")],
   along("S>M MS>G G>C1 G>C2 C1>T T>ME1 C2>ME2 M>E"));
 
+/**
+ * `S` forks into `A` and `B`, each catching `Sig` at `CA` and `CB` and then throwing it at `TA` and `TB`, beside a third
+ * catch `CT` of it. Before: `CT` stands behind the join of two more branches, so the broadcast that resumes `CA` and `CB`
+ * takes it too and neither throw finds it. After: `CT` follows a third resumed catch `CC`, so it opens beside the throws,
+ * and whether one finds it depends on the order. `dead` adds a loop no token reaches, whose flow into `A` spoils the search
+ * for the block the two branches form.
+ */
+const thirdCatch = (opens: "before" | "after", dead = false) => model(
+  [start("S"), throwing("A", "none"), throwing("B", "none"), catchEvent("CA", signal()), catchEvent("CB", signal()), throwing("TA", signalThrow), throwing("TB", signalThrow),
+    end("E"), catchEvent("CT", signal()), ...(opens === "before" ? [gateway("J", "parallel")] : [catchEvent("CC", signal())]),
+    ...(dead ? [gateway("D", { exclusive: { candidates: ["D_D"], default: "D_A" } })] : [])],
+  along(`S>A S>B A>CA B>CB CA>TA CB>TB TA>E ${opens === "before" ? "A>J B>J J>CT" : "S>CC CC>CT"}${dead ? " D>D>flag D>A" : ""}`));
+
 const interference = "flow.concurrentInterference";
 const rows: readonly Row[] = [
   { code: interference, description: "two Compensation throws over one standing record", mutate: oneRecord(compensateAll), control: oneRecord("none") },
@@ -170,6 +183,8 @@ const rows: readonly Row[] = [
   { code: interference, description: "a Compensation throw beside the end of a standing compensable Sub-Process", mutate: recordLeft(true), control: recordLeft(false) },
   { code: interference, description: "a Compensation throw beside the end of a standing Sub-Process that hands a record up", mutate: recordHandedUp(true), control: recordHandedUp(false) },
   { code: "flow.concurrentWrite", description: "two tokens at one catch, one reading what the other writes", mutate: openTwice(true), control: openTwice(false) },
+  { code: interference, description: "two throws of the Signal that woke them beside a catch of it opened since", mutate: thirdCatch("after"), control: thirdCatch("before") },
+  { code: interference, description: "the same with a loop no token reaches", mutate: thirdCatch("after", true), control: thirdCatch("before", true) },
   { code: "multiInstance.concurrentInstances", description: "one Signal's batch of loop instances throwing the Signal of another", mutate: twoBatches("Two"), control: twoBatches("Three") },
 ];
 refusalTests("standing work", rows);

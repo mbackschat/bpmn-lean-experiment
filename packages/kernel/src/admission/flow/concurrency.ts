@@ -10,6 +10,7 @@
  */
 import {
   BranchSchedule,
+  SignalNames,
   assertNever,
   definitionRefEquals,
   elementActivity,
@@ -32,11 +33,14 @@ import {
   programSiblings,
   programTarget,
   scopeKindStart,
+  triggerView,
   type Element,
   type ElementId,
   type Flow,
   type FlowId,
   type Program,
+  type SignalTrigger,
+  type Subscription,
   workCall,
 } from "../../il/types.js";
 import { QueuingMechanism, QueuingSite, joined, queuedAt, queuingMechanisms, races, type NameSet } from "../../il/footprint.js";
@@ -76,6 +80,7 @@ import {
   subjectsOf,
   surelyRemoves,
   takesSubscription,
+  thrownSignal,
   toComplete,
   toEnter,
   toRelease,
@@ -130,15 +135,45 @@ function contends(program: Program, use: Use, other: Closure): boolean {
 }
 
 /**
- * `unit`, which the broadcast that resumed `batch` starts, with what that broadcast took standing no longer: it resumes
- * every open subscription to its Signal before any token moves, so a later throw of the unit takes a catch, its
- * Event-Based Gateway or an interrupted host of the batch only where a unit begins it again.
+ * Whether a broadcast of `thrown` surely resumes an open subscription to `caught`, where `sameSignal` asks whether it may:
+ * both name one `signalRef`. Two Signals that name none, or whose name an expression states (`SignalNames.Addresses`),
+ * may be one Signal or two.
  */
-function startedBy(reading: Reading, program: Program, batch: readonly Visit[], unit: Closure): Closure {
-  const gone = new Set(batch.filter((visit) => visit.tag !== VisitTag.Enters && takesSubscription(reading, visit))
-    .flatMap((visit) => anchors(program, visit)));
-  return { ...unit, uses: unit.uses.map((use) => use.tag !== UseTag.Compensates && gone.has(use.id) ? { ...use, takes: false } : use) };
+function surelyHeard(program: Program, thrown: SignalTrigger, caught: SignalTrigger): boolean {
+  switch (program.options.signalNames) {
+    case SignalNames.Identifier: {
+      const [ref, other] = [thrown.signalRef, caught.signalRef];
+      return ref !== null && other !== null && ref.namespace === other.namespace && ref.localName === other.localName;
+    }
+    case SignalNames.Addresses:
+      return false;
+  }
+  return assertNever(program.options.signalNames);
 }
+
+/**
+ * What a broadcast of `signal` leaves standing no longer: the catch, its Event-Based Gateway or the interrupted host of
+ * every subscription in the program that surely hears it (`surelyHeard`), called instances included, since the broadcast
+ * resumes them all before any token moves (BPMN 2.0.2 §10.5.1). An Event Sub-Process start leaves the Scope it hangs on
+ * standing, and a boundary that does not interrupt its host.
+ */
+function takenBy(reading: Reading, program: Program, signal: SignalTrigger | null): ReadonlySet<ElementId> {
+  if (signal === null) return new Set();
+  const heard = (subscription: Subscription): boolean => {
+    const caught = triggerView(subscription.trigger).signal;
+    return caught !== null && surelyHeard(program, signal, caught);
+  };
+  return new Set(program.elements.flatMap((element) => catching(heard, element))
+    .filter((visit) => visit.tag !== VisitTag.Enters && takesSubscription(reading, visit)).flatMap((visit) => anchors(program, visit)));
+}
+
+/**
+ * `unit`, which a broadcast starts that took `taken` (`takenBy`): a later throw of the unit takes one of those only where a
+ * unit of this closure opened it again, which is that unit's own conflict with the throw (`contends`), so against another
+ * throw the use takes nothing.
+ */
+const startedBy = (taken: ReadonlySet<ElementId>, unit: Closure): Closure =>
+  ({ ...unit, uses: unit.uses.map((use) => use.tag !== UseTag.Compensates && taken.has(use.id) ? { ...use, takes: false } : use) });
 
 /** Whether `root`'s interior, across Call boundaries, holds `id`, or may (`mayRemove`). */
 const encompasses = (program: Program, root: ElementId, id: ElementId): boolean =>
@@ -175,10 +210,11 @@ function conflict(program: Program, own: Closure, other: Closure): string | null
 function branchesAgainst(reading: Reading, program: Program, walk: Walk, own: Closure, others: readonly Closure[]): string | null {
   const found = firstOf(others, (other) => conflict(program, own, other));
   if (found !== null || own.wakes.length === 0) return found;
-  return firstOf(others, (other) => firstOf(broadcasts(program, [...own.wakes, ...other.wakes]), (batch) => {
+  return firstOf(others, (other) => firstOf(broadcasts(program, [...own.wakes, ...other.wakes]), ([signal, batch]) => {
     const [ours, theirs] = [own.wakes.filter((visit) => batch.includes(visit)), other.wakes.filter((visit) => batch.includes(visit))];
     if (ours.length === 0 || theirs.length === 0) return null;
-    const wake = (visits: readonly Visit[]): Closure => startedBy(reading, program, batch, checkedWalk(reading, program, walk, visits));
+    const taken = takenBy(reading, program, signal);
+    const wake = (visits: readonly Visit[]): Closure => startedBy(taken, checkedWalk(reading, program, walk, visits));
     return conflict(program, wake(ours), wake(theirs));
   }));
 }
@@ -556,11 +592,11 @@ const openTwice = (reading: Reading, program: Program) => (id: ElementId): boole
  * other may read before or after. A looping Activity's boundary hangs on its body and a Scope's Event Sub-Process start
  * on the Scope, so only a catch and a host that runs no loop wait twice there.
  */
-function againstItself(reading: Reading, program: Program, visit: Visit, batch: readonly Visit[]): string | null {
+function againstItself(reading: Reading, program: Program, visit: Visit, taken: ReadonlySet<ElementId>): string | null {
   const anchor = anchorOf(program, visit);
   const apart = openTwice(reading, program);
   const shared = sharedBy(program, anchor, anchor).filter((id) => !apart(id));
-  const wake = startedBy(reading, program, batch, checkedWalk(reading, program, stoppingAt(null, shared), [visit]));
+  const wake = startedBy(taken, checkedWalk(reading, program, stoppingAt(null, shared), [visit]));
   const together = anchor !== null && visit.tag !== VisitTag.Enters && arrivesTwice(program, anchor, true);
   return (together ? conflict(program, wake, wake) : null) ?? againstHolders(program, holders(reading, program, visit), apart, wake);
 }
@@ -570,13 +606,13 @@ const pathOf = (reading: Reading, program: Program, visit: Visit, other: Element
   checkedWalk(reading, program, stoppingAt(join, sharedBy(program, anchorOf(program, visit), other)), [visit]);
 
 /**
- * Two resumptions against each other, of the broadcast `batch` or of one write, which makes no batch: their paths stop at
- * the join closing a block that holds them apart (`joinBetween`, #163).
+ * Two resumptions against each other, of the broadcast that took `taken` or of one write, which takes nothing: their paths
+ * stop at the join closing a block that holds them apart (`joinBetween`, #163).
  */
-function pairConflict(reading: Reading, program: Program, left: Visit, right: Visit, batch: readonly Visit[]): string | null {
+function pairConflict(reading: Reading, program: Program, left: Visit, right: Visit, taken: ReadonlySet<ElementId>): string | null {
   const join = joinBetween(program, left, right);
   const path = (visit: Visit, other: Visit): Closure =>
-    startedBy(reading, program, batch, pathOf(reading, program, visit, anchorOf(program, other), join));
+    startedBy(taken, pathOf(reading, program, visit, anchorOf(program, other), join));
   return conflict(program, path(left, right), path(right, left));
 }
 
@@ -612,21 +648,22 @@ function signalFanOut(reading: Reading, program: Program, element: Element): str
   if (wakes.length === 0) return null;
   const settled = (around: Element | null): boolean => around === null || enclosingAcross(program, around) !== null;
   if (![element, ...wakes.map((visit) => anchorOf(program, visit))].every(settled)) return "flow.concurrentInterference";
-  const own = startedBy(reading, program, wakes, continuation(reading, program, element));
+  const taken = takenBy(reading, program, thrownSignal(element));
+  const own = startedBy(taken, continuation(reading, program, element));
   const pairs = (visits: readonly Visit[]): string | null => {
     for (const [index, visit] of visits.entries()) {
       for (const other of visits.slice(index + 1)) {
         if (withdrawsHostBoundary(reading, program, visit, other) || withdrawsHostBoundary(reading, program, other, visit)) {
           return "flow.concurrentInterference";
         }
-        const found = pairConflict(reading, program, visit, other, wakes);
+        const found = pairConflict(reading, program, visit, other, taken);
         if (found !== null) return found;
       }
     }
     return null;
   };
-  return firstOf(wakes.filter((visit) => !preempts(reading, program, visit, element)), (visit) => conflict(program, own, startedBy(reading, program, wakes, pathOf(reading, program, visit, element)))) ??
-    pairs(wakes) ?? firstOf(wakes, (visit) => againstItself(reading, program, visit, wakes));
+  return firstOf(wakes.filter((visit) => !preempts(reading, program, visit, element)), (visit) => conflict(program, own, startedBy(taken, pathOf(reading, program, visit, element)))) ??
+    pairs(wakes) ?? firstOf(wakes, (visit) => againstItself(reading, program, visit, taken));
 }
 
 /**
@@ -741,7 +778,7 @@ function armingFanOut(reading: Reading, program: Program, element: Element): str
   if (found !== null) return found;
   for (const [index, visit] of fired.entries()) {
     const found = firstOf(fired.slice(index + 1).filter((other) => !contested(reading, program, visit, other)),
-      (other) => pairConflict(reading, program, visit, other, []));
+      (other) => pairConflict(reading, program, visit, other, new Set()));
     if (found !== null) return found;
   }
   return null;
@@ -885,9 +922,9 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
     visitKey(left) !== visitKey(right) && !contested(reading, program, left, right);
   const owned = [...catching(conditional, element), ...(mayHold(program, element) ? [toRelease(element)] : [])];
   const wakes = [...conditionalCatches(program), ...releasable(program)];
-  const rivals = (): string | null => firstOf(owned, (visit) => againstItself(reading, program, visit, []) ??
+  const rivals = (): string | null => firstOf(owned, (visit) => againstItself(reading, program, visit, new Set()) ??
     firstOf(wakes.filter((other) => together(visit)(other) && !pendingApart(reading, program, visit, other)),
-      (other) => pairConflict(reading, program, visit, other, [])));
+      (other) => pairConflict(reading, program, visit, other, new Set())));
   return own() ?? fired() ?? rivals();
 }
 
@@ -1105,7 +1142,7 @@ export function instanceClosure(reading: Reading, program: Program, element: Ele
     // A broadcast resumes every instance's subscription in one closure, which completes the idle instances in scope
     // order (`step.ts` `settle`), so an instance completing there meets the completion condition in an order no input
     // states.
-    const woken = broadcasts(program, closure.wakes).map((batch) => startedBy(reading, program, batch, walk(batch)));
+    const woken = broadcasts(program, closure.wakes).map(([signal, batch]) => startedBy(takenBy(reading, program, signal), walk(batch)));
     // A walk the checker did not accept may miss where an instance ends, so it counts as completing.
     const ends = (walked: Closure): boolean => !walked.checked || walked.ends;
     return { races: [closure, ...woken].some(conflicts), completes: [closure, ...woken].some(ends) };

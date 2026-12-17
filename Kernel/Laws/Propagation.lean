@@ -118,6 +118,46 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
   | cancel => cases ran; rw [named]; exact ops.raise _ _ _ complete left begun ⟨state, begunFrom, .inr ⟨_, rfl⟩⟩
   | unlisted _ => cases ran
 
+/-- **A Signal throw reaches every open subscription to its Signal in its State**: one address, under
+`SignalNames.identifier` the thrown `signalRef`, and a queued firing of each open item that waits for it, in whichever
+called instance it stands; the throw itself closes and opens none. What a firing then takes is
+`Laws.Subscriptions.trigger_takes`'s, and no token moves before the queued firings ran (CIB-LIM-0061). Admission counts
+on it where it takes a broadcast to leave no such subscription standing (`Laws.Flow.Taken`). -/
+theorem throwSignal_reaches {ctx : Ctx} {payload : EventPayload} {record : SignalThrow} {origin : Origin}
+    {occurrence : Occurrence} {state after : State}
+    (ran : Feature.Propagation.throwSignal ctx payload record origin occurrence state = .ok after) :
+    ∃ address variables,
+      (ctx.program.options.signalNames = .identifier → ∃ ref, record.signalRef = some ref ∧ address = .qualified ref) ∧
+      after.openItems = state.openItems ∧
+      ∀ item ∈ itemList state.openItems, item.kind.view.signal.any (address.matches ·.address) = true →
+        Signal.fire item.id (.signal (Feature.Propagation.thrownFiring address variables)) ∈ after.batchSignals := by
+  unfold Feature.Propagation.throwSignal at ran
+  obtain ⟨businessKey, -, ran⟩ := Laws.ok_bind ran
+  obtain ⟨variables, -, ran⟩ := Laws.ok_bind ran
+  obtain ⟨address, named, ran⟩ := Laws.ok_bind ran
+  have queued : ∀ (items : List OpenItem) (s : State) (made : OpenItem → Signal),
+      items.foldl (fun state item => state.signal (made item)) s = { s with batchSignals := s.batchSignals ++ items.map made } := by
+    intro items
+    induction items with
+    | nil => exact fun s made => by rw [List.map_nil, List.append_nil]; rfl
+    | cons first rest ih =>
+      intro s made
+      rw [List.foldl_cons, ih, Laws.State.signal_eq]
+      simp only [List.map_cons, List.append_assoc, List.singleton_append]
+  split at ran
+  · cases ran
+  · obtain ⟨issuer, -, ran⟩ := Laws.ok_bind ran
+    cases ran
+    refine ⟨address, variables, fun identified => ?_, by rw [queued, Laws.State.signal_eq], fun item member waits => ?_⟩
+    · unfold Feature.Propagation.thrownAddress at named
+      rw [identified] at named
+      split at named <;> first | (cases named; done) | skip
+      all_goals simp_all
+    · rw [queued, Laws.State.signal_eq]
+      refine List.mem_append_left _ (List.mem_append_right _ (List.mem_map.mpr ⟨item, ?_, rfl⟩))
+      unfold Feature.Propagation.ownReceivers
+      exact List.mem_mergeSort.mpr (List.mem_filter.mpr ⟨member, waits⟩)
+
 /-! ### The search -/
 
 /-- An Escalation's thrower leaves once the search has decided: the occurrence it finds has begun. -/

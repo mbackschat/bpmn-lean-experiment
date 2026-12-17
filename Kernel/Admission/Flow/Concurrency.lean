@@ -49,13 +49,31 @@ def contends (program : Program) (use : Use) (other : Closure) : Bool :=
     | .writes => false
     | .compensates => other.completed.any fun id => id == use.id || encompasses program id use.id
 
-/-- `unit`, which the broadcast that resumed `batch` starts, with what that broadcast took standing no longer: it resumes
-every open subscription to its Signal before any token moves, so a later throw of the unit takes a catch, its Event-Based
-Gateway or an interrupted host of the batch only where a unit begins it again. -/
-def startedBy (reading : Reading) (program : Program) (batch : List Visit) (unit : Closure) : Closure :=
-  let gone := (batch.filter fun visit => !(visit matches .enters _) && takesSubscription reading visit).flatMap (anchors program)
+/-- Whether a broadcast of `thrown` surely resumes an open subscription to `caught`, where `sameSignal` asks whether it
+may: both name one `signalRef`. Two Signals that name none, or whose name an expression states (`SignalNames.addresses`),
+may be one Signal or two. -/
+def surelyHeard (program : Program) (thrown caught : SignalTrigger) : Bool :=
+  match program.options.signalNames with
+  | .identifier => thrown.signalRef.isSome && thrown.signalRef == caught.signalRef
+  | .addresses => false
+
+/-- What a broadcast of `signal` leaves standing no longer: the catch, its Event-Based Gateway or the interrupted host of
+every subscription in the program that surely hears it (`surelyHeard`), called instances included, since the broadcast
+resumes them all before any token moves (BPMN 2.0.2 §10.5.1). An Event Sub-Process start leaves the Scope it hangs on
+standing, and a boundary that does not interrupt its host. -/
+def takenBy (reading : Reading) (program : Program) : Option SignalTrigger → List ElementId
+  | none => []
+  | some signal =>
+    ((program.elements.flatMap (catching fun subscription =>
+        (triggerView subscription.trigger).signal.any (surelyHeard program signal))).filter fun visit =>
+      !(visit matches .enters _) && takesSubscription reading visit).flatMap (anchors program)
+
+/-- `unit`, which a broadcast starts that took `taken` (`takenBy`): a later throw of the unit takes one of those only
+where a unit of this closure opened it again, which is that unit's own conflict with the throw (`contends`), so against
+another throw the use takes nothing. -/
+def startedBy (taken : List ElementId) (unit : Closure) : Closure :=
   { unit with uses := unit.uses.map fun use =>
-      if use.tag != .compensates && gone.contains use.id then { use with takes := false } else use }
+      if use.tag != .compensates && taken.contains use.id then { use with takes := false } else use }
 
 /-- Whether `own` acts on work of `other` or on a thing both act on, so their order decides what is left: it removes a
 region holding an element `other` begins outside the called instances its own Calls start (`exposed`) or a standing thing
@@ -82,10 +100,11 @@ this closure opened them; both as `walk` goes, which stops at the join closing t
 def branchesAgainst (reading : Reading) (program : Program) (walk : Walk) (own : Closure) (others : List Closure) :
     Option String :=
   others.findSome? (conflict program own) <|> others.findSome? fun other =>
-    (broadcasts program (own.wakes ++ other.wakes)).findSome? fun batch =>
+    (broadcasts program (own.wakes ++ other.wakes)).findSome? fun (signal, batch) =>
       let joins (visit : Visit) : Bool := batch.any (visitKey · == visitKey visit)
       let (ours, theirs) := (own.wakes.filter joins, other.wakes.filter joins)
-      let wake (visits : List Visit) : Closure := startedBy reading program batch (checkedWalk reading program walk visits)
+      let taken := takenBy reading program (some signal)
+      let wake (visits : List Visit) : Closure := startedBy taken (checkedWalk reading program walk visits)
       if ours.isEmpty || theirs.isEmpty then none else conflict program (wake ours) (wake theirs)
 
 /-! ## Fan-outs of one element's run
@@ -372,20 +391,20 @@ completes only after both. Two tokens that wait at one anchor in one occurrence 
 twice with nothing to tell them apart, so it is held against itself as a pair (`conflict`): what one writes, the other may
 read before or after. A looping Activity's boundary hangs on its body and a Scope's Event Sub-Process start on the Scope,
 so only a catch and a host that runs no loop wait twice there. -/
-def againstItself (reading : Reading) (program : Program) (visit : Visit) (batch : List Visit) : Option String :=
+def againstItself (reading : Reading) (program : Program) (visit : Visit) (taken : List ElementId) : Option String :=
   let anchor := anchorOf program visit
   let shared := (sharedBy program anchor anchor).filter (!openTwice reading program ·)
-  let wake := startedBy reading program batch (checkedWalk reading program (stoppingAt none shared) [visit])
+  let wake := startedBy taken (checkedWalk reading program (stoppingAt none shared) [visit])
   let together := !(visit matches .enters _) && anchor.any (arrivesTwice program · true)
   (if together then conflict program wake wake else none) <|>
     againstHolders program (holders reading program visit) (openTwice reading program) wake
 
-/-- Two resumptions against each other, of the broadcast `batch` or of one write, which makes no batch: their paths stop
-at the join closing a block that holds them apart (`joinBetween`, #163). -/
-def pairConflict (reading : Reading) (program : Program) (left right : Visit) (batch : List Visit) : Option String :=
+/-- Two resumptions against each other, of the broadcast that took `taken` or of one write, which takes nothing: their
+paths stop at the join closing a block that holds them apart (`joinBetween`, #163). -/
+def pairConflict (reading : Reading) (program : Program) (left right : Visit) (taken : List ElementId) :
+    Option String :=
   let join := joinBetween program left right
-  let path (visit other : Visit) : Closure :=
-    startedBy reading program batch (pathOf reading program visit (anchorOf program other) join)
+  let path (visit other : Visit) : Closure := startedBy taken (pathOf reading program visit (anchorOf program other) join)
   conflict program (path left right) (path right left)
 
 /-- What a token leaving `element` runs next in its closure, through every join: its flows and, ascending, the
@@ -418,16 +437,17 @@ def signalFanOut (reading : Reading) (program : Program) (element : Element) : O
   else if !(settled (some element) && wakes.all fun visit => settled (anchorOf program visit)) then
     some "flow.concurrentInterference"
   else
-    let own := startedBy reading program wakes (continuation reading program element)
+    let taken := takenBy reading program (thrownSignal element)
+    let own := startedBy taken (continuation reading program element)
     let rec pairs : List Visit → Option String
       | [] => none
       | visit :: rest => rest.findSome? (fun other =>
           if withdrawsHostBoundary reading program visit other || withdrawsHostBoundary reading program other visit then
             some "flow.concurrentInterference"
-          else pairConflict reading program visit other wakes) <|> pairs rest
+          else pairConflict reading program visit other taken) <|> pairs rest
     (wakes.filter (!preempts reading program · element)).findSome? (fun visit =>
-        conflict program own (startedBy reading program wakes (pathOf reading program visit (some element)))) <|>
-      pairs wakes <|> wakes.findSome? (againstItself reading program · wakes)
+        conflict program own (startedBy taken (pathOf reading program visit (some element)))) <|>
+      pairs wakes <|> wakes.findSome? (againstItself reading program · taken)
 
 /-- Under `BranchSchedule.orderInvariant`, an Escalation thrower's continuation may not conflict with what a catcher
 that does not interrupt it runs: BPMN 2.0.2 §10.5.1 continues the thrower, an End Event's Scope included, while the
@@ -562,7 +582,8 @@ def instanceClosure (reading : Reading) (program : Program) (element : Element) 
     let closure := walk ((program.enteredChildren header.id).map Visit.enters)
     -- A broadcast resumes every instance's subscription in one closure, which completes the idle instances in scope
     -- order (`Step.settle`), so an instance completing there meets the completion condition in an order no input states.
-    let woken := (broadcasts program closure.wakes).map fun batch => startedBy reading program batch (walk batch)
+    let woken := (broadcasts program closure.wakes).map fun (signal, batch) =>
+      startedBy (takenBy reading program (some signal)) (walk batch)
     -- A walk the checker did not accept may miss where an instance ends, so it counts as completing.
     let ends (closure : Closure) : Bool := !closure.checked || closure.ends
     { races := conflicts closure || woken.any conflicts, completes := ends closure || woken.any ends }

@@ -1656,4 +1656,185 @@ theorem waitKind_reads (declared : Declared ctx) {values names : EvalContext} {o
 
 end Reads
 
+/-! ## What a firing takes
+
+What stands no longer once a subscription fired (`trigger_takes`): an intermediate catch's item, an Event-Based Gateway
+with every arm of it, and an interrupted host with every boundary on it, at once and not only when the host's queued
+cancellation runs. With `Laws.Propagation.throwSignal_reaches`, that a throw fires every open receiver of its State, this
+is the kernel's side of what admission takes a Signal broadcast to leave standing (`Laws.Flow.Taken`). -/
+
+/-- Every item open in `after` was open in `before`. -/
+def ItemsWithin (before after : State) : Prop :=
+  ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems
+
+theorem ItemsWithin.trans {one two three : State} (first : ItemsWithin one two) (second : ItemsWithin two three) :
+    ItemsWithin one three := fun item inside => first item (second item inside)
+
+theorem itemsWithin_signal (s : State) (signal : Signal) : ItemsWithin s (s.signal signal) := fun _ inside => by
+  rwa [Laws.State.signal_eq] at inside
+
+theorem itemsWithin_withdrawInside (s : State) (scope : ScopeOccurrenceId) : ItemsWithin s (s.withdrawInside scope) :=
+  fun item inside => by
+    rw [Laws.State.withdrawInside_eq] at inside
+    simp only [Laws.State.mem_itemList, Std.ExtTreeMap.getElem?_filter', Option.filter_eq_some_iff] at inside ⊢
+    obtain ⟨key, found, -⟩ := inside
+    exact ⟨key, found⟩
+
+theorem itemsWithin_withdrawHeld (s : State) (scope : ScopeOccurrenceId) : ItemsWithin s (s.withdrawHeld scope) :=
+  fun item inside => by rw [Laws.State.withdrawHeld_def, Laws.State.dropHeld_eq] at inside; exact inside
+
+theorem itemsWithin_withdrawHeldOf (s : State) (id : OccurrenceId) : ItemsWithin s (s.withdrawHeldOf id) :=
+  fun item inside => by
+    rw [Laws.State.withdrawHeldOf_def] at inside
+    generalize s.ownedBy id = scopes at inside
+    induction scopes generalizing s with
+    | nil => exact inside
+    | cons first rest ih => exact itemsWithin_withdrawHeld s first.id item (ih _ inside)
+
+theorem itemsWithin_withdrawHost (s : State) (scope : ScopeOccurrenceId) : ItemsWithin s (s.withdrawHost scope) := by
+  rcases Laws.State.withdrawHost_cases s scope with same | ⟨host, same⟩ <;> rw [same]
+  · exact fun _ inside => inside
+  · exact fun _ inside => Laws.State.disarm_items s host inside
+
+/-- Closing one item, or all of one occurrence, keeps the ranges keyed: it only drops items. -/
+theorem rangeKeyed_closeItem {s : State} (ready : Laws.State.RangeKeyed s) (id : ItemKey) :
+    Laws.State.RangeKeyed (s.closeItem id) := by
+  rw [Laws.State.closeItem_eq]
+  exact ⟨ready.scopes, ready.occurrences, ready.occurrenceScopes, Laws.State.keyedBy_erase ready.items id,
+    fun item inside => ready.itemScopes item ((Laws.State.mem_itemList_erase ready.items).mp inside).1, ready.held⟩
+
+theorem rangeKeyed_closeOwnItems {s : State} (ready : Laws.State.RangeKeyed s) (id : OccurrenceId) :
+    Laws.State.RangeKeyed (s.closeOwnItems id) := by
+  rw [Laws.State.closeOwnItems_eq _ _ ready.items]
+  exact ⟨ready.scopes, ready.occurrences, ready.occurrenceScopes, Laws.State.keyedBy_filter ready.items _,
+    fun item inside => ready.itemScopes item ((Laws.State.mem_itemList_filter ready.items).mp inside).1, ready.held⟩
+
+/-- Withdrawing an occurrence leaves no item attached to it. -/
+theorem withdrawOccurrence_items {s : State} (ready : Laws.State.RangeKeyed s) (indexed : Laws.State.AttachedIndexed s)
+    (id : OccurrenceId) :
+    ∀ item ∈ itemList (s.withdrawOccurrence id).openItems,
+      item ∈ itemList s.openItems ∧ item.attachedTo ≠ some id := by
+  have inner : ∀ (scopes : List ScopeOccurrence) (t : State),
+      ItemsWithin t (scopes.foldl (fun t entry => t.withdrawInside entry.id) t) := by
+    intro scopes
+    induction scopes with
+    | nil => exact fun _ _ inside => inside
+    | cons first rest ih => exact fun t => (itemsWithin_withdrawInside t first.id).trans (ih _)
+  intro item inside
+  rw [Laws.State.withdrawOccurrence_def] at inside
+  have left := inner _ _ item inside
+  rw [Laws.State.disarm_eq (rangeKeyed_closeOwnItems ready id) (Laws.State.closeOwnItems_attached ready.items indexed id),
+    Laws.State.mem_itemList_filter_val] at left
+  exact ⟨(Laws.State.closeOwnItems_facts s id ready.items).2.2.1 item left.1, by simpa only [bne_iff_ne] using left.2⟩
+
+/-- A fired subscription its firing leaves standing: a boundary that does not interrupt its host and the start of an
+Event Sub-Process that does not interrupt its Scope (BPMN 2.0.2 §13.5.3, §13.5.4). -/
+def StaysOpen (ctx : Ctx) (item : OpenItem) : Prop :=
+  (∃ host found, item.site = .boundary host ∧ ctx.program.boundary? item.element = some found ∧ found.2.interrupting = false) ∨
+    (item.site = .start ∧ ∃ eventSubProcess element header payload subscription,
+      ((ctx.program.element? item.element).bind (·.start?)).bind (·.1.parent) = some eventSubProcess ∧
+        ctx.program.element? eventSubProcess = some element ∧ element.scope? = some (header, payload) ∧
+        ctx.eventStart payload = some (subscription, false))
+
+/-- **A firing takes its subscription at once**, with everything attached where it is attached, a gateway's other arms or
+an interrupted host's other boundaries, unless it leaves the subscription standing (`StaysOpen`). It opens nothing. -/
+theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx} {item : OpenItem} {fired : Fired}
+    {state after : State} (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
+    (unjobbed : item.kind.view.job = none) (ran : Feature.Subscriptions.trigger hooks ctx item fired state = .ok after) :
+    StaysOpen ctx item ∨ ∀ left ∈ itemList after.openItems, left ∈ itemList state.openItems ∧ left.id ≠ item.id ∧
+      ∀ host, item.attachedTo = some host → left.attachedTo ≠ some host := by
+  have closing := fun left => (Laws.State.mem_itemList_erase formed.distinct.items (key := item.id) (item := left)).mp
+  have ready := rangeKeyed_closeItem formed.rangeKeyed item.id
+  have indexed := Laws.State.closeItem_attached formed.attached item.id
+  have unattached (site : item.attachedTo = none) : ∀ host, item.attachedTo = some host → ∀ left : OpenItem, left.attachedTo ≠ some host :=
+    fun _ same => by rw [site] at same; cases same
+  unfold Feature.Subscriptions.trigger at ran
+  split at ran
+  · cases ran
+  dsimp only at ran
+  split at ran
+  · rw [unjobbed] at ran; cases ran
+  · rw [unjobbed] at ran; cases ran
+  · rename_i host sited
+    split at ran
+    · rename_i found boundary located
+      unfold Feature.Subscriptions.fireBoundary at ran
+      obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
+      cases admitFiring_state admission
+      dsimp only at ran
+      split at ran
+      · split at ran
+        · cases ran
+        · cases ran
+          refine .inr fun left inside => ?_
+          rw [Laws.Hooks.fire_eq] at inside
+          have kept := itemsWithin_signal _ _ left inside
+          have kept : left ∈ itemList (((state.closeItem item.id).withdrawOccurrence host).withdrawHeldOf host).openItems := by
+            rw [ite_eq_left ‹boundary.interrupting = true›] at kept
+            exact itemsWithin_signal _ (.cancel host) left kept
+          have gone := withdrawOccurrence_items ready indexed host left (itemsWithin_withdrawHeldOf _ host left kept)
+          have := gone.1
+          rw [Laws.State.closeItem_eq] at this
+          refine ⟨(closing left this).1, (closing left this).2, fun other same => ?_⟩
+          rw [Laws.State.openItem_attachedTo_def, sited] at same
+          obtain rfl : host = other := by simpa using same
+          exact gone.2
+      · exact .inl (.inl ⟨host, _, sited, located, Bool.eq_false_iff.mpr ‹¬ boundary.interrupting = true›⟩)
+    · cases ran
+  · rename_i gateway sited
+    split at ran
+    · unfold Feature.Subscriptions.fireCatch at ran
+      obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
+      cases admitFiring_state admission
+      cases ran
+      refine .inr fun left inside => ?_
+      have kept := itemsWithin_signal _ _ left (itemsWithin_signal _ _ left inside)
+      rw [Laws.State.disarm_eq ready indexed, Laws.State.mem_itemList_filter_val] at kept
+      have was := kept.1
+      rw [Laws.State.closeItem_eq] at was
+      refine ⟨(closing left was).1, (closing left was).2, fun other same => ?_⟩
+      rw [Laws.State.openItem_attachedTo_def, sited] at same
+      obtain rfl : gateway = other := by simpa using same
+      simpa only [bne_iff_ne] using kept.2
+    · cases ran
+  · rename_i sited
+    split at ran
+    · unfold Feature.Subscriptions.fireCatch at ran
+      obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
+      cases admitFiring_state admission
+      cases ran
+      refine .inr fun left inside => ?_
+      have was := itemsWithin_signal _ _ left inside
+      rw [Laws.State.closeItem_eq] at was
+      exact ⟨(closing left was).1, (closing left was).2, fun host same =>
+        unattached (by rw [Laws.State.openItem_attachedTo_def, sited]; simp) host same left⟩
+    · cases ran
+  · rename_i sited
+    split at ran
+    · rename_i eventSubProcess parented
+      unfold Feature.Subscriptions.fireEventStart at ran
+      dsimp only at ran
+      split at ran
+      · cases ran
+      · rename_i subscription interrupting starts
+        obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
+        cases admitFiring_state admission
+        dsimp only at ran
+        split at ran
+        · cases ran
+          refine .inr fun left inside => ?_
+          have was := itemsWithin_withdrawHost _ _ left (itemsWithin_withdrawInside _ _ left
+            (itemsWithin_withdrawHeld _ _ left (itemsWithin_signal _ _ left inside)))
+          rw [Laws.State.closeItem_eq] at was
+          exact ⟨(closing left was).1, (closing left was).2, fun host same =>
+            unattached (by rw [Laws.State.openItem_attachedTo_def, sited]; simp) host same left⟩
+        · rename_i stays
+          obtain ⟨⟨header, payload⟩, inScope, started⟩ := Option.bind_eq_some_iff.mp starts
+          obtain ⟨element, located, inScope⟩ := Option.bind_eq_some_iff.mp inScope
+          rw [Bool.not_eq_true] at stays
+          exact .inl (.inr ⟨sited, eventSubProcess, element, header, payload, subscription,
+            parented, located, inScope, stays ▸ started⟩)
+    · cases ran
+  · cases ran
+
 end Kernel.Laws.Subscriptions

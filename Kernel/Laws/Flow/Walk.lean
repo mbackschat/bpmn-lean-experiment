@@ -122,6 +122,13 @@ theorem sameSignal_equivalence (program : Program) : Equivalence (SameSignal pro
 def Hears (program : Program) (signal : SignalTrigger) (subscription : Subscription) : Prop :=
   ∃ caught, (triggerView subscription.trigger).signal = some caught ∧ SameSignal program signal caught
 
+/-- A subscription every broadcast of `signal` resumes where it is open: both name one `signalRef`. Under
+`SignalNames.addresses` an expression may name either Signal, and two that name none need not be one
+(`Kernel.Admission.Flow.Concurrency.surelyHeard`). -/
+def SurelyHears (program : Program) (signal : SignalTrigger) (subscription : Subscription) : Prop :=
+  program.options.signalNames = .identifier ∧ ∃ caught reference, (triggerView subscription.trigger).signal = some caught ∧
+    signal.signalRef = some reference ∧ caught.signalRef = some reference
+
 def Conditional (subscription : Subscription) : Prop := subscription.trigger.condition?.isSome = true
 
 /-- A raise the element's run may make in its closure: a Service, Send or Call work's, a thrown Error, Escalation or

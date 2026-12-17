@@ -262,10 +262,14 @@ def sameSignal (program : Program) (left right : SignalTrigger) : Bool :=
   | .identifier => left.signalRef == right.signalRef
   | .addresses => true
 
+/-- The Signal a run of `element` throws. -/
+def thrownSignal (element : Element) : Option SignalTrigger :=
+  (element.event?.bind (·.2.throw?)).bind fun thrown => (throwView thrown).signal
+
 /-- The Signal subscriptions a Signal throw of `element` may resume, any of the program to its Signal (BPMN 2.0.2 §10.5.1,
 `sameSignal`). -/
 def signalsCaught (program : Program) (element : Element) : List Visit :=
-  match (element.event?.bind (·.2.throw?)).bind fun thrown => (throwView thrown).signal with
+  match thrownSignal element with
   | some signal => program.elements.flatMap (catching fun subscription =>
       (triggerView subscription.trigger).signal.any (sameSignal program signal))
   | none => []
@@ -416,15 +420,16 @@ def visitSubscription : Visit → Option Subscription
   | .passes _ => none
   | .released _ => none
 
-/-- The batches of `wakes`, resumptions of Signal subscriptions: for each Signal they catch, all one broadcast of it resumes
-(`sameSignal`). -/
-def broadcasts (program : Program) (wakes : List Visit) : List (List Visit) :=
+/-- The batches of `wakes`, resumptions of Signal subscriptions: each Signal they catch with all one broadcast of it
+resumes (`sameSignal`). -/
+def broadcasts (program : Program) (wakes : List Visit) : List (SignalTrigger × List Visit) :=
   let caught (visit : Visit) : Option SignalTrigger := (visitSubscription visit).bind fun subscription =>
     (triggerView subscription.trigger).signal
   let rec distinct : List SignalTrigger → List SignalTrigger
     | [] => []
     | signal :: rest => signal :: (distinct rest).filter (!sameSignal program signal ·)
-  (distinct (wakes.filterMap caught)).map fun signal => wakes.filter fun visit => (caught visit).any (sameSignal program signal)
+  (distinct (wakes.filterMap caught)).map fun signal =>
+    (signal, wakes.filter fun visit => (caught visit).any (sameSignal program signal))
 
 /-- Whether a write of `written` may make true the Conditional subscription `visit` resumes: under
 `ConditionalRetrigger.edge` only a write of a name its condition reads can turn it true (BPMN 2.0.2 Tables 10.89, 10.90);

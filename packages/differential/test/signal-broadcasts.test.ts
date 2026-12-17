@@ -24,7 +24,7 @@ const batchesOf = (names: readonly (string | null)[]): (string | null)[][] => {
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   const wakes = decoded.value.elements.flatMap((element) => catching(signalled, element));
   assert.equal(wakes.length, names.length);
-  return broadcasts(decoded.value, wakes).map((batch) => batch.map((visit) => names[wakes.indexOf(visit)] ?? null));
+  return broadcasts(decoded.value, wakes).map(([, batch]) => batch.map((visit) => names[wakes.indexOf(visit)] ?? null));
 };
 
 test("a batch holds the subscriptions to one Signal, in whatever order they are listed", () => {

@@ -52,11 +52,11 @@ structure Occurrences (program : Program) where
   apart : ∀ visit n m, n ≠ m → open_ visit n → open_ visit m → ¬ together visit n m → ∃ holder, Holder program visit holder
 
 open Classical in
-/-- A resumption's path against a second open occurrence of its own subscription, which `batch`'s broadcast resumes: the
+/-- A resumption's path against a second open occurrence of its own subscription, which the broadcast that took `taken` resumes: the
 whole path when one anchor holds both (`itselfPath`), else in another occurrence of a holder (`itselfAt`). -/
-noncomputable def twinArm (program : Program) (batch : Visit → Prop) (occurrences : Occurrences program) (visit : Visit)
+noncomputable def twinArm (program : Program) (taken : Thing → Prop) (occurrences : Occurrences program) (visit : Visit)
     (n m : Nat) : Account :=
-  if occurrences.together visit n m then itselfPath program batch visit else itselfAt program batch visit
+  if occurrences.together visit n m then itselfPath program taken visit else itselfAt program taken visit
 
 /-! ## split -/
 
@@ -151,9 +151,9 @@ open Classical in
 noncomputable def signalArms (program : Program) (thrower : Element) (cross : Visit → Visit → Option ElementId)
     (occurrences : Occurrences program) : Tag → Tag → Account
   | .continuation, _ =>
-    ((continuationOf program thrower).account program).startedBy program (SignalWake program thrower)
+    ((continuationOf program thrower).account program).startedBy (TakenBy program thrower)
   | .resumed visit n, .resumed other m =>
-    if visit = other then twinArm program (SignalWake program thrower) occurrences visit n m
+    if visit = other then twinArm program (TakenBy program thrower) occurrences visit n m
     else signalPath program thrower visit (Around program other) (cross visit other)
   | .resumed visit _, _ => signalPath program thrower visit (Encloses program thrower.header.id)
   | _, _ => Account.none

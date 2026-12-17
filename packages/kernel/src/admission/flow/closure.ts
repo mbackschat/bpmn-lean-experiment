@@ -363,11 +363,16 @@ function caughtSignal(visit: Visit): SignalTrigger | null {
   return subscription === null ? null : triggerView(subscription.trigger).signal;
 }
 
-/** The Signal subscriptions a Signal throw of `element` may resume, any of the program to its Signal (BPMN 2.0.2 §10.5.1, `sameSignal`). */
-export function signalsCaught(program: Program, element: Element): Visit[] {
+/** The Signal a run of `element` throws. */
+export function thrownSignal(element: Element): SignalTrigger | null {
   const event = elementEvent(element);
   const thrown = event === null ? null : eventPayloadThrow(event[1]);
-  const signal = thrown === null ? null : throwView(thrown).signal;
+  return thrown === null ? null : throwView(thrown).signal;
+}
+
+/** The Signal subscriptions a Signal throw of `element` may resume, any of the program to its Signal (BPMN 2.0.2 §10.5.1, `sameSignal`). */
+export function signalsCaught(program: Program, element: Element): Visit[] {
+  const signal = thrownSignal(element);
   if (signal === null) return [];
   return program.elements.flatMap((other) => catching((subscription) => {
     const caught = triggerView(subscription.trigger).signal;
@@ -375,14 +380,14 @@ export function signalsCaught(program: Program, element: Element): Visit[] {
   }, other));
 }
 
-/** The batches of `wakes`, resumptions of Signal subscriptions: for each Signal they catch, all one broadcast of it resumes (`sameSignal`). */
-export function broadcasts(program: Program, wakes: readonly Visit[]): Visit[][] {
+/** The batches of `wakes`, resumptions of Signal subscriptions: each Signal they catch with all one broadcast of it resumes (`sameSignal`). */
+export function broadcasts(program: Program, wakes: readonly Visit[]): (readonly [SignalTrigger, Visit[]])[] {
   const signals = wakes.flatMap((visit) => caughtSignal(visit) ?? []);
   return signals.filter((signal, at) => signals.findIndex((first) => sameSignal(program, first, signal)) === at)
-    .map((signal) => wakes.filter((visit) => {
+    .map((signal) => [signal, wakes.filter((visit) => {
       const caught = caughtSignal(visit);
       return caught !== null && sameSignal(program, signal, caught);
-    }));
+    })]);
 }
 
 export const conditional = (subscription: Subscription): boolean => triggerCondition(subscription.trigger) !== null;

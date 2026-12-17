@@ -247,19 +247,25 @@ def Broadcast (program : Program) (signal : SignalTrigger) (visit : Visit) : Pro
 def wake (program : Program) (unit : WorkUnit) (signal : SignalTrigger) : WorkUnit :=
   { walk := unit.walk, start := fun visit => Wakes program unit visit ∧ Broadcast program signal visit }
 
-/-- A thing the broadcast that resumed `batch` took, so that it stands no longer: a catch, the Event-Based Gateway it is an
-arm of, or an interrupted host. -/
-def Taken (program : Program) (batch : Visit → Prop) (thing : Thing) : Prop :=
-  ∃ visit id, batch visit ∧ (∀ element, visit ≠ .enters element) ∧ TakesSubscription visit ∧ Anchors program visit id ∧
-    thing = .subscriptions id
+/-- A thing a broadcast of `signal` leaves standing no longer: the catch, the Event-Based Gateway or the interrupted host
+of any subscription in the program that surely hears it, called instances included, since the broadcast resumes them all
+before any token moves (§10.5.1; `Kernel.Admission.Flow.Concurrency.takenBy`). It leaves the Scope of an Event Sub-Process
+start standing. -/
+def Taken (program : Program) (signal : SignalTrigger) (thing : Thing) : Prop :=
+  ∃ visit id, ProgramCatching program (SurelyHears program signal) visit ∧ (∀ element, visit ≠ .enters element) ∧
+    TakesSubscription visit ∧ Anchors program visit id ∧ thing = .subscriptions id
 
-/-- `account` of a unit the broadcast that resumed `batch` starts: the broadcast resumes every open subscription to its
-Signal before any token moves, so a later use takes what the batch took only where a unit opens it again
-(`Kernel.Admission.Flow.Concurrency.startedBy`). -/
-def Account.startedBy (program : Program) (batch : Visit → Prop) (account : Account) : Account :=
+/-- A thing the broadcast of `thrower`'s Signal throw leaves standing no longer. -/
+def TakenBy (program : Program) (thrower : Element) (thing : Thing) : Prop :=
+  ∃ thrown signal, Thrown thrower thrown ∧ (throwView thrown).signal = some signal ∧ Taken program signal thing
+
+/-- `account` of a unit a broadcast starts that took the things `taken`: a later throw of the unit takes one of those only
+where a unit of this closure opened it again, which is that unit's own conflict with the throw (`Contends`), so against
+another throw the use takes nothing (`Kernel.Admission.Flow.Concurrency.startedBy`). -/
+def Account.startedBy (taken : Thing → Prop) (account : Account) : Account :=
   { account with
     uses := fun used => ∃ was, account.uses was ∧ used.thing = was.thing ∧ used.named = was.named ∧
-      (used.takes = true ↔ was.takes = true ∧ ¬ Taken program batch was.thing) }
+      (used.takes = true ↔ was.takes = true ∧ ¬ taken was.thing) }
 
 /-- `account` of a unit against a second occurrence of the same work that the elements `held` hold apart: a removal reaches
 the other only through one of them, and its uses meet the other's work only where an element of `held` that is `apart` is
@@ -336,16 +342,16 @@ def HeldTwice (program : Program) (id : ElementId) : Prop :=
     ∃ process, Calls program holder process ∧ ∃ first ∈ program.elements, ∃ second ∈ program.elements,
       first.header.id ≠ second.header.id ∧ Calls program first process ∧ Calls program second process)
 
-/-- The path of a resumption of `visit` that `batch`'s broadcast starts, against a second open occurrence of its own
+/-- The path of a resumption of `visit` that the broadcast that took `taken` starts, against a second open occurrence of its own
 subscription: it ascends into the completions of the Scopes and Calls that may hold the two occurrences apart (`HeldTwice`,
 #194); one holding both completes only after both. -/
-def itselfPath (program : Program) (batch : Visit → Prop) (visit : Visit) : Account :=
+def itselfPath (program : Program) (taken : Thing → Prop) (visit : Visit) : Account :=
   (({ walk := stoppingAt none fun id => Around program visit id ∧ ¬ HeldTwice program id, start := (· = visit) } :
-    WorkUnit).account program).startedBy program batch
+    WorkUnit).account program).startedBy taken
 
 /-- A resumption against a second open occurrence of its own subscription in another occurrence of a holder. -/
-def itselfAt (program : Program) (batch : Visit → Prop) (visit : Visit) : Account :=
-  (itselfPath program batch visit).twin program (Holder program visit) (HeldTwice program)
+def itselfAt (program : Program) (taken : Thing → Prop) (visit : Visit) : Account :=
+  (itselfPath program taken visit).twin program (Holder program visit) (HeldTwice program)
 
 /-- `subject` may complete twice in one closure, so its records there have no order and their handlers run together
 (COMPENSATION-SEMANTICS-SPEC I1 (d), DC15 (c); `Kernel.Admission.Flow.Concurrency.completesTwice`): it completes
@@ -662,10 +668,9 @@ def Leaving (program : Program) (source : ElementId) (flow : FlowId) : Prop :=
 open to one Signal, which a later broadcast starts together in the order this closure opened them. -/
 inductive PathPair (program : Program) (own other : WorkUnit) : Account → Account → Prop where
   | paths : PathPair program own other (own.account program) (other.account program)
-  | wakes {signal : SignalTrigger} {batch : Visit → Prop} :
-      (∀ visit, batch visit ↔ (wake program own signal).start visit ∨ (wake program other signal).start visit) →
-      PathPair program own other (((wake program own signal).account program).startedBy program batch)
-        (((wake program other signal).account program).startedBy program batch)
+  | wakes (signal : SignalTrigger) :
+      PathPair program own other (((wake program own signal).account program).startedBy (Taken program signal))
+        (((wake program other signal).account program).startedBy (Taken program signal))
 
 /-- A parallel body's instance against another, in the closure that begins them and in the one where a broadcast
 resumes them. -/
@@ -676,7 +681,7 @@ inductive InstancePair (program : Program) (body : Element) (loop : MultiInstanc
       InstancePair program body loop account account
   | woken {header : Header} {payload : ScopePayload} {signal : SignalTrigger} {unit : WorkUnit} {account : Account} :
       body.scope? = some (header, payload) → unit = wake program (enteredFrom program header.id) signal →
-      account = instances program body loop (Ends program unit) ((unit.account program).startedBy program unit.start) →
+      account = instances program body loop (Ends program unit) ((unit.account program).startedBy (Taken program signal)) →
       InstancePair program body loop account account
   | task : body.scope? = none → ¬ AwaitsStimulus body →
       InstancePair program body loop (taskInstances program body loop) (taskInstances program body loop)
@@ -688,7 +693,7 @@ def SignalWake (program : Program) (thrower : Element) (visit : Visit) : Prop :=
 /-- The path of the resumption `visit` a throw of `thrower` makes, beside a unit the elements `other` enclose. -/
 def signalPath (program : Program) (thrower : Element) (visit : Visit) (other : ElementId → Prop)
     (join : Option ElementId := none) : Account :=
-  ((pathOf program visit other join).account program).startedBy program (SignalWake program thrower)
+  ((pathOf program visit other join).account program).startedBy (TakenBy program thrower)
 
 /-- The units a Signal throw starts together: its continuation and each resumption whose first visit does not remove
 it, two resumptions, each ascending below the Scopes and Calls it shares with the other unit (`pathOf`) and, anchored in
@@ -697,18 +702,18 @@ subscription, in another occurrence of a holder or at one anchor (`TwiceThere`).
 inductive SignalPair (program : Program) (thrower : Element) : Account → Account → Prop where
   | continuation {visit : Visit} : SignalWake program thrower visit → ¬ Preempts program visit thrower →
       SignalPair program thrower
-        (((continuationOf program thrower).account program).startedBy program (SignalWake program thrower))
+        (((continuationOf program thrower).account program).startedBy (TakenBy program thrower))
         (signalPath program thrower visit (Encloses program thrower.header.id))
   | resumed {visit other : Visit} {join : Option ElementId} : SignalWake program thrower visit →
       SignalWake program thrower other → visit ≠ other → Parted program visit other join →
       SignalPair program thrower (signalPath program thrower visit (Around program other) join)
         (signalPath program thrower other (Around program visit) join)
   | itself {visit : Visit} {holder : ElementId} : SignalWake program thrower visit → Holder program visit holder →
-      SignalPair program thrower (itselfAt program (SignalWake program thrower) visit)
-        (itselfAt program (SignalWake program thrower) visit)
+      SignalPair program thrower (itselfAt program (TakenBy program thrower) visit)
+        (itselfAt program (TakenBy program thrower) visit)
   | together {visit : Visit} : SignalWake program thrower visit → TwiceThere program visit →
-      SignalPair program thrower (itselfPath program (SignalWake program thrower) visit)
-        (itselfPath program (SignalWake program thrower) visit)
+      SignalPair program thrower (itselfPath program (TakenBy program thrower) visit)
+        (itselfPath program (TakenBy program thrower) visit)
 
 /-- A catcher of a raise that does not interrupt the thrower: a non-interrupting boundary or Event Sub-Process. -/
 def NonInterrupting : Visit → Prop

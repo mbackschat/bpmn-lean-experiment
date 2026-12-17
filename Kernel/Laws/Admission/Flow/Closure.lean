@@ -437,7 +437,8 @@ theorem catches_eq {visit : Laws.Flow.Visit} {signal : SignalTrigger} (catches :
 /-- **Each resumption of a Signal subscription is in a batch**, `broadcasts` leaving none out. -/
 theorem broadcasts_covers {program : Program} {wakes : List Kernel.Admission.Flow.Visit} {visit : Laws.Flow.Visit}
     {signal : SignalTrigger} (member : ofLaw visit ∈ wakes) (waits : Catches visit signal) :
-    ∃ batch ∈ Kernel.Admission.Flow.broadcasts program wakes, ofLaw visit ∈ batch := by
+    ∃ batch ∈ Kernel.Admission.Flow.broadcasts program wakes,
+      ofLaw visit ∈ batch.2 ∧ Laws.Flow.SameSignal program batch.1 signal := by
   have covers : ∀ {signals : List SignalTrigger} {signal : SignalTrigger}, signal ∈ signals →
       ∃ first ∈ Kernel.Admission.Flow.broadcasts.distinct program signals, Laws.Flow.SameSignal program first signal := by
     intro signals
@@ -459,16 +460,17 @@ theorem broadcasts_covers {program : Program} {wakes : List Kernel.Admission.Flo
   obtain ⟨first, inside, same⟩ := covers (List.mem_filterMap (f := fun visit =>
     (Kernel.Admission.Flow.visitSubscription visit).bind fun subscription => (triggerView subscription.trigger).signal).mpr
       ⟨_, member, catches_eq waits⟩)
-  refine ⟨_, List.mem_map.mpr ⟨first, inside, rfl⟩, List.mem_filter.mpr ⟨member, ?_⟩⟩
+  refine ⟨_, List.mem_map.mpr ⟨first, inside, rfl⟩, List.mem_filter.mpr ⟨member, ?_⟩, same⟩
   simp only [catches_eq waits, Option.any_some, sameSignal_of same]
 
 /-- **A batch holds every resumption of its Signal**: one whose Signal is another member's is in it, by
 `sameSignal_equivalence` and not by what admission refuses elsewhere. -/
-theorem broadcasts_closed {program : Program} {wakes batch : List Kernel.Admission.Flow.Visit}
+theorem broadcasts_closed {program : Program} {wakes : List Kernel.Admission.Flow.Visit}
+    {batch : SignalTrigger × List Kernel.Admission.Flow.Visit}
     (made : batch ∈ Kernel.Admission.Flow.broadcasts program wakes) {visit other : Laws.Flow.Visit}
-    {signal signal' : SignalTrigger} (inside : ofLaw visit ∈ batch) (waits : Catches visit signal)
+    {signal signal' : SignalTrigger} (inside : ofLaw visit ∈ batch.2) (waits : Catches visit signal)
     (member : ofLaw other ∈ wakes) (waits' : Catches other signal') (same : Laws.Flow.SameSignal program signal signal') :
-    ofLaw other ∈ batch := by
+    ofLaw other ∈ batch.2 := by
   unfold Kernel.Admission.Flow.broadcasts at made
   obtain ⟨first, _, rfl⟩ := List.mem_map.mp made
   have held := (List.mem_filter.mp inside).2
@@ -481,7 +483,7 @@ theorem broadcasts_closed {program : Program} {wakes batch : List Kernel.Admissi
 theorem signalsCaught_mem {program : Program} {element : Element} {visit : Laws.Flow.Visit}
     (caught : Laws.Flow.SignalCaught program element visit) : ofLaw visit ∈ Kernel.Admission.Flow.signalsCaught program element := by
   obtain ⟨thrown, signal, ⟨header, payload, has, throwing⟩, ⟨signals, host, member, holds⟩⟩ := caught
-  unfold Kernel.Admission.Flow.signalsCaught
+  unfold Kernel.Admission.Flow.signalsCaught Kernel.Admission.Flow.thrownSignal
   simp only [has, Option.bind_some, throwing, signals]
   refine List.mem_flatMap.mpr ⟨host, member, ?_⟩
   have hears {subscription : Subscription} (hears : Laws.Flow.Hears program signal subscription) :
