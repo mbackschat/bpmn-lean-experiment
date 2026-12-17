@@ -17,13 +17,14 @@ namespace Kernel.Proofs.Cancellation
 
 open Kernel
 
-/-- A draft without the firings it records as dropped, the one thing of it Subscriptions writes (`State.recordDropped`). -/
-abbrev undropped (draft : Draft) : Draft := { draft with dropped := [] }
+/-- A draft without the two facts Subscriptions writes: the firings it dropped (`State.recordDropped`) and the items it
+opened (`State.putItem`). -/
+abbrev untraced (draft : Draft) : Draft := { draft with dropped := [], opened := [] }
 
-/-- What a micro-step journals: its draft, but for the dropped firings (`undropped`), the transitions of the units that
+/-- What a micro-step journals: its draft, but for the dropped firings and the opened items (`untraced`), the transitions of the units that
 ran and the writes it logged. -/
 abbrev journalOf (s : State) : Draft × TreeMap UnitKey Transition compare × List WriteEvent :=
-  (undropped s.draft, s.transitions, s.writes)
+  (untraced s.draft, s.transitions, s.writes)
 
 private theorem signal_journal (s : State) (signal : Signal) : journalOf (s.signal signal) = journalOf s := by
   rw [Laws.State.signal_eq]
@@ -40,7 +41,7 @@ private theorem withdrawInside_journal (s : State) (scope : ScopeOccurrenceId) :
 private theorem withdrawOccurrence_journal (s : State) (id : OccurrenceId) : journalOf (s.withdrawOccurrence id) = journalOf s := by
   have kept := Laws.State.withdrawAll_kept (s.ownedBy id) ((s.closeOwnItems id).disarm id)
   rw [Laws.State.withdrawOccurrence_def]
-  exact Prod.ext (congrArg undropped <| kept.draft.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def]))
+  exact Prod.ext (congrArg untraced <| kept.draft.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def]))
     (Prod.ext (kept.transitions.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def]))
       (kept.writes.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def])))
 
@@ -51,14 +52,15 @@ private theorem withdrawHeldOf_journal (s : State) (id : OccurrenceId) : journal
   Laws.State.withdrawHeldOf_induction (fun t => journalOf t = journalOf s)
     (fun t scope same => (withdrawHeld_journal t scope).trans same) s id rfl
 
-/-- Opening a subscription keeps the draft: its reservation journals nothing (`Laws.State.Reserves`). -/
+/-- Opening a subscription journals the item alone: its reservation journals nothing (`Laws.State.Reserves`). -/
 private theorem openSubscription_journal (s : State) (kind : OpenKind)
     (element : ElementId) (scope : ScopeOccurrenceId) (site : ItemSite) :
     journalOf (s.openSubscription kind element scope site).1 = journalOf s := by
   rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
-  exact Prod.ext (congrArg undropped (Laws.State.reserve_reserves s element scope site.role).draft)
-    (Prod.ext (Laws.State.reserve_reserves s element scope site.role).transitions
-      (Laws.State.reserve_reserves s element scope site.role).writes)
+  have reserves := Laws.State.reserve_reserves s element scope site.role
+  refine Prod.ext ?_ (Prod.ext reserves.transitions reserves.writes)
+  show untraced (s.reserve element scope site.role).1.draft = untraced s.draft
+  rw [reserves.draft]
 
 /-- Subscriptions' operations keep whatever holds of the draft, the transitions and the write log: they queue firings and completions, open, close,
 withdraw and rekind items and disarm hosts, and a subscription reserves its occurrence, which journals nothing. -/
@@ -105,9 +107,9 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
   jobBegin s _ _ same _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
   jobHandler s _ _ _ same _ _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
 
-/-- Subscriptions' operations keep whatever holds of the draft but for the dropped firings. -/
+/-- Subscriptions' operations keep whatever holds of the draft but for the dropped firings and the opened items. -/
 theorem subscriptionsOps_draft (program : Program) (keeps : Draft → Prop) :
-    Laws.Subscriptions.SubscriptionsOps program fun s => keeps (undropped s.draft) :=
+    Laws.Subscriptions.SubscriptionsOps program fun s => keeps (untraced s.draft) :=
   subscriptionsOps_journal program fun journal => keeps journal.1
 
 /-- Subscriptions' operations keep the transitions. -/

@@ -68,22 +68,22 @@ theorem rejected_effectContinuation {ctx : Ctx} {data : EffectInput} {run : Effe
   split <;> simp_all
 
 /-- A committed job firing committed its run's outcome or its failure (`Step.jobRun`). -/
-theorem jobRun_ok {failure : ContinuationFailure} {outcome : Outcome} {fail : Unit → Outcome} {after : State}
-    (ran : jobRun failure outcome fail = .ok after) : outcome = .ok after ∨ fail () = .ok after := by
+theorem jobRun_ok {failure : ContinuationFailure} {outcome : Outcome} {fail : String → Outcome} {after : State}
+    (ran : jobRun failure outcome fail = .ok after) : outcome = .ok after ∨ ∃ code, fail code = .ok after := by
   unfold jobRun at ran
-  split at ran <;> simp_all
+  split at ran <;> first | exact .inr ⟨_, ran⟩ | exact .inl ran
 
-theorem rejected_jobRun {failure : ContinuationFailure} {outcome : Outcome} {fail : Unit → Outcome}
+theorem rejected_jobRun {failure : ContinuationFailure} {outcome : Outcome} {fail : String → Outcome}
     (rejected : ∃ code, outcome = .error (.rejected code)) : ∃ code, jobRun failure outcome fail = .error (.rejected code) := by
   obtain ⟨code, same⟩ := rejected
   exact ⟨code, by subst same; cases failure <;> rfl⟩
 
 /-- A committed job failure set the retries of the open job or Timer item the firing addresses (`Hooks.setJobRetries`). -/
-theorem jobFailure_ok {hooks : Hooks} {ctx : Ctx} {data : TimerInput} {state after : State}
-    (ran : jobFailure hooks ctx data state = .ok after) :
-    ∃ item retries dueMs, ((∃ job, itemDetail? ctx state data.occurrence (·.job) = some (item, job)) ∨
+theorem jobFailure_ok {hooks : Hooks} {ctx : Ctx} {data : TimerInput} {code : String} {state after : State}
+    (ran : jobFailure hooks ctx data code state = .ok after) :
+    ∃ item retries failed, ((∃ job, itemDetail? ctx state data.occurrence (·.job) = some (item, job)) ∨
       ∃ timer, itemDetail? ctx state data.occurrence (·.timer) = some (item, timer)) ∧
-      hooks.setJobRetries ctx item retries dueMs state = .ok after := by
+      hooks.setJobRetries ctx item retries failed state = .ok after := by
   unfold jobFailure at ran
   split at ran
   · dsimp only at ran

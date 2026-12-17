@@ -619,7 +619,7 @@ theorem bumpItem_wellFormed {s : State} (formed : WellFormed program s) (occurre
 occurrence and hanging, if at all, on a begun occurrence there, keeps a state well-formed when nothing queued begins
 what it waits for, an item already waiting for that occurrence waits for a begun one, and the item, attached or of a
 start Event, waits for an unbegun one. -/
-theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : OpenItem}
+theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : OpenItem} {occurrence : Occurrence}
     (fresh : ∀ other ∈ itemList s.openItems, other.id ≠ item.id) (issued : ItemIssued s item.id)
     (waits : ∃ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence ∧ occurrence.element = item.element ∧
       occurrence.scope = item.scope)
@@ -644,18 +644,18 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     (committed : item.id.ordinal.isFresh = false → item.position.isFresh = false ∧
       ∀ host, item.attachedTo = some host → host.ordinal.isFresh = false)
     (unfired : ∀ fired, Signal.fire item.id fired ∉ allSignals s) :
-    WellFormed program (s.putItem item) := by
-  have members : ∀ found ∈ itemList (s.putItem item).openItems,
+    WellFormed program (s.putItem item occurrence) := by
+  have members : ∀ found ∈ itemList (s.putItem item occurrence).openItems,
       found ∈ itemList s.openItems ∨ found = item := fun found inside => by
     rw [putItem_eq] at inside
     exact ((mem_itemList_insert_fresh formed.distinct.items fun old member => fresh old (member)).mp
       (inside)).imp_left id
-  have instances : ∀ x, State.instanceOf (s.putItem item) x = s.instanceOf x :=
+  have instances : ∀ x, State.instanceOf (s.putItem item occurrence) x = s.instanceOf x :=
     instanceOf_congr (by rw [putItem_eq]) (by rw [putItem_eq])
-  have keys : key (s.putItem item) = key s := funext fun _ => key_congr (instances _)
+  have keys : key (s.putItem item occurrence) = key s := funext fun _ => key_congr (instances _)
   -- An item sharing what another waits for, either attached, makes that occurrence begun, so no reservation.
-  have shared : ∀ first ∈ itemList (s.putItem item).openItems,
-      ∀ second ∈ itemList (s.putItem item).openItems, first ≠ second →
+  have shared : ∀ first ∈ itemList (s.putItem item occurrence).openItems,
+      ∀ second ∈ itemList (s.putItem item occurrence).openItems, first ≠ second →
       first.id.occurrence = second.id.occurrence → ∀ occurrence ∈ s.occurrences, occurrence.id = first.id.occurrence →
         occurrence.begun = false → first.attachedTo.isSome = true → False := by
     intro first firstIn second secondIn differ same occurrence present named unbegun attached
@@ -665,8 +665,8 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     · simp [apart first firstOld same occurrence present (named.trans same)] at unbegun
     · simp [apart second secondOld same.symm occurrence present named] at unbegun
     · exact differ rfl
-  have busy := putItem_busy formed.busy formed.distinct.items item
-  have reach := putItem_reach formed.reach formed.distinct.items item
+  have busy := putItem_busy formed.busy formed.distinct.items item occurrence
+  have reach := putItem_reach formed.reach formed.distinct.items item occurrence
   rw [putItem_eq] at members instances keys shared busy reach ⊢
   refine ⟨?issued, ?distinct, formed.startedOnce, formed.activations.congr rfl,
     by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations, ?owned, ?rooted,

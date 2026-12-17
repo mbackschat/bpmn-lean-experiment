@@ -973,14 +973,14 @@ theorem endsInv_sourced (ops : Proofs.Step.RegisteredOps WellFormed) (b : State)
 
 /-! ## The draft the registered hooks leave -/
 
-/-- The registered hooks keep whatever holds of the draft, but for the firings it records as dropped (`undropped`), when
-told of a cancellation, which no feature hears, or of variable writes, which Subscriptions offers to Conditional items by
+/-- The registered hooks keep whatever holds of the draft, but for the dropped firings and the opened items
+(`untraced`), when told of a cancellation, which no feature hears, or of variable writes, which Subscriptions offers to Conditional items by
 queueing the firings they decide and recording the others (`Laws.Subscriptions`). -/
 theorem registered_keeps (keeps : Draft → Prop) :
-    (∀ ctx occurrence state after, keeps (undropped state.draft) → Registry.hooks.cancelled ctx occurrence state = .ok after →
-      keeps (undropped after.draft)) ∧
-    ∀ ctx writes state after, keeps (undropped state.draft) → Registry.hooks.written ctx writes state = .ok after →
-      keeps (undropped after.draft) :=
+    (∀ ctx occurrence state after, keeps (untraced state.draft) → Registry.hooks.cancelled ctx occurrence state = .ok after →
+      keeps (untraced after.draft)) ∧
+    ∀ ctx writes state after, keeps (untraced state.draft) → Registry.hooks.written ctx writes state = .ok after →
+      keeps (untraced after.draft) :=
   ⟨fun _ _ _ _ kept ran => by
     rw [Laws.Registry.hooks_cancelled] at ran
     cases ran

@@ -652,9 +652,10 @@ def issueItem (state : State) (occurrence : OccurrenceId) (role : ItemRole) : St
   let (state, ordinal) := state.issue (.item occurrence)
   (state, { occurrence, role, ordinal })
 
-/-- Add `item` under its own key. -/
-def putItem (state : State) (item : OpenItem) : State :=
+/-- Add `item`, an item of `occurrence`, under its own key, and journal that it opened. -/
+def putItem (state : State) (item : OpenItem) (occurrence : Occurrence) : State :=
   { state with
+      draft := { state.draft with opened := state.draft.opened ++ [{ occurrence := state.keyOf occurrence, kind := item.kind }] }
       openItems := state.openItems.insert item.id item
       attached := itemsPut (itemsDrop state.attached item.id ((state.openItems[item.id]?).bind (·.attachedTo))) item.id
         item.attachedTo
@@ -670,7 +671,7 @@ def putItem (state : State) (item : OpenItem) : State :=
 def openItemKey (state : State) (kind : OpenKind) (occurrence : Occurrence) : State × ItemKey :=
   let (state, position) := state.issuePosition
   let (state, id) := state.issueItem occurrence.id .wait
-  (state.putItem { id, position, kind, element := occurrence.element, scope := occurrence.scope }, id)
+  (state.putItem { id, position, kind, element := occurrence.element, scope := occurrence.scope } occurrence, id)
 
 /-- An item waiting for the begun `occurrence`. -/
 def openItem (state : State) (kind : OpenKind) (occurrence : Occurrence) : State :=
@@ -684,7 +685,7 @@ def openSubscription (state : State) (kind : OpenKind) (element : ElementId) (sc
   let (state, position) := state.issuePosition
   let (state, id) := state.issueItem occurrence.id .subscription
   let item : OpenItem := { id, position, kind, element, scope, site }
-  (state.putItem item, item)
+  (state.putItem item occurrence, item)
 
 /-- A Multi-Instance instance staged at its generation behind its `asyncBefore` job (R-01): a fresh reservation of
 `element` on its own counter in the instance's scope occurrence, continuing into the body `body`, and its job at the
@@ -696,7 +697,7 @@ def openInstanceJob (state : State) (dueMs : Nat) (element : ElementId) (scope :
   let (state, position) := state.issuePosition
   let (state, id) := state.issueItem held.id .subscription
   let item : OpenItem := { id, position, kind := .job { phase := .staged, dueMs }, element, scope, site := .staged }
-  (state.putItem item, item)
+  (state.putItem item held, item)
 
 /-- A Multi-Instance instance's `asyncAfter` job (R-04), opened once the instance completed: a fresh reservation of
 `element` on its job counter in the instance's scope occurrence `scope`, continuing into the body `body`, and its job at
@@ -709,7 +710,7 @@ def openInstanceAfterJob (state : State) (dueMs : Nat) (element : ElementId) (sc
   let (state, id) := state.issueItem anchor.id .subscription
   let item : OpenItem :=
     { id, position, kind := .job { phase := .counted, dueMs }, element, scope, site := .job }
-  (state.putItem item, item)
+  (state.putItem item anchor, item)
 
 /-- A Compensation Event Sub-Process's `asyncBefore` job (R-07), stood in its handler context `context`, the scope
 occurrence `Feature.Compensation.beginHandler` entered for the handler `element` below the run's scope occurrence: a

@@ -141,8 +141,8 @@ theorem closeOwnItems_busy {s : State} (counted : BusyCounted s) (keyed : KeyedB
   simp only [bne] at *
   omega
 
-theorem putItem_busy {s : State} (counted : BusyCounted s) (keyed : KeyedBy s.openItems) (item : OpenItem) :
-    BusyCounted (s.putItem item) := by
+theorem putItem_busy {s : State} (counted : BusyCounted s) (keyed : KeyedBy s.openItems) (item : OpenItem) (occurrence : Occurrence) :
+    BusyCounted (s.putItem item occurrence) := by
   refine counted.shift item.busy ((s.openItems[item.id]?).toList.flatMap OpenItem.busy) (by rw [putItem_eq]) fun x => ?_
   have := count_flatMap_insert (key := OpenItem.id) keyed (k := item.id) (new := item) rfl OpenItem.busy x
   rw [busyScopes_count, busyScopes_count, putItem_eq]

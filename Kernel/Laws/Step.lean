@@ -658,7 +658,7 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
           match timerItem? ctx state data.occurrence with
           | none => .error (.rejected "unknown-timer")
           | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
-        jobRun ctx.program.options.continuationFailure fired fun _ => onRunning hooks ctx input before (jobFailure hooks ctx data)
+        jobRun ctx.program.options.continuationFailure fired fun code => onRunning hooks ctx input before (jobFailure hooks ctx data code)
       | .effectResult data =>
         let ctx := withTakeOrder ctx before .declared (effectResumed? ctx · data)
         effectContinuation ctx data fun data =>

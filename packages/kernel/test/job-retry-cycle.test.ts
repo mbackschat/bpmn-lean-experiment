@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { decodeProgram, runScenario, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
+import { decodeProgram, runScenario, runStimuli, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import { activity, base, eventEnvelope, serviceWork, task, withOptions, wired } from "./admission-refusal-support.ts";
@@ -99,6 +99,16 @@ test("an element without a retry cycle reads the profile's default, and without 
   assert.deepEqual(firings(timerProgram([""], "PT1S"), [fire("f1", 2000)]), [["f1", "committed", 3000]]);
   assert.deepEqual(firings(timerProgram([]), [fire("f1", 2000), fire("f2", 2000), fire("f3", 2000)]), [
     ["f1", "committed", 2000], ["f2", "committed", 2000], ["f3", "committed", ["incident", 2000]],
+  ]);
+});
+
+test("a failed run leaves its code and time on its Timer, which a later failure replaces and a retry of its incident keeps", () => {
+  const decoded = decodeProgram(timerProgram(["PT10S"]));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const retry = { kind: "command", commandId: "retry", occurrence: timer, action: { kind: "retryIncident", generation: 1 } };
+  const run = runStimuli(decoded.value, [{ kind: "start", commandId: "start", instanceId: "I", variables: [] }, fire("f1", 2000), fire("f2", 12000), retry]) as Json;
+  assert.deepEqual((run["hostViews"] as Json[]).map((view) => (view["openWaits"] as Json[])[0]?.["lastFailure"]), [
+    undefined, { code: "activity-no-outgoing-flow", atMs: 2000 }, { code: "activity-no-outgoing-flow", atMs: 12000 }, { code: "activity-no-outgoing-flow", atMs: 12000 },
   ]);
 });
 

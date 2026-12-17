@@ -103,8 +103,8 @@ theorem closeOwnItems_reach {s : State} (counted : ReachCounted s) (keyed : Keye
   simp only [bne] at *
   omega
 
-theorem putItem_reach {s : State} (counted : ReachCounted s) (keyed : KeyedBy s.openItems) (item : OpenItem) :
-    ReachCounted (s.putItem item) := by
+theorem putItem_reach {s : State} (counted : ReachCounted s) (keyed : KeyedBy s.openItems) (item : OpenItem) (occurrence : Occurrence) :
+    ReachCounted (s.putItem item occurrence) := by
   refine counted.shift item.elementReach ((s.openItems[item.id]?).toList.flatMap OpenItem.elementReach) (by rw [putItem_eq]) fun x => ?_
   have := count_flatMap_insert (key := OpenItem.id) keyed (k := item.id) (new := item) rfl OpenItem.elementReach x
   rw [reachEntries_count, reachEntries_count, putItem_eq]

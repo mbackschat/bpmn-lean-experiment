@@ -76,6 +76,7 @@ import {
   definitionCapabilities,
   hostRequirements,
   hostView,
+  publishedOpened,
   publishedWrites,
   refusesSignalVariables,
   rootStarts,
@@ -235,9 +236,15 @@ interface PublishedWait {
   readonly json: JsonValue;
 }
 
-function renderWait(wait: OpenWait): PublishedWait {
+/** A wait's detail kind and its rendered detail. */
+function detailJson(view: WaitView): readonly [string, JsonValue] {
   // Every view sets exactly one detail field, so the empty fallback never renders.
-  const [kind, fields] = detail(wait.view) ?? ["", {}];
+  const [kind, fields] = detail(view) ?? ["", {}];
+  return [kind, { kind, ...fields }];
+}
+
+function renderWait(wait: OpenWait): PublishedWait {
+  const [kind, shown] = detailJson(wait.view);
   return {
     id: wait.id,
     kind,
@@ -245,7 +252,7 @@ function renderWait(wait: OpenWait): PublishedWait {
       id: referenceJson(wait.id),
       definition: nullable(wait.definition, definitionRefJson),
       input: nullable(wait.view.input, jsonString),
-      detail: { kind, ...fields },
+      detail: shown,
     },
   };
 }
@@ -397,10 +404,10 @@ export function runConditionalStartVerdict(program: Program, input: StartInput):
 type RunStimulus = readonly [string, Input, TimerFiring | null];
 
 /**
- * A committed input as a run shows it: what a host reads (`View`) and the input's variable writes, which the host does not
- * (`publishedWrites`).
+ * A committed input as a run shows it: what a host reads (`View`), and the input's variable writes and opened items, which it
+ * does not (`publishedWrites`, `publishedOpened`).
  */
-type RunView = Readonly<{ view: View; writes: readonly WriteFact[] }>;
+type RunView = Readonly<{ view: View; writes: readonly WriteFact[]; opened: readonly (readonly [OccurrenceKey, WaitView])[] }>;
 
 /**
  * `runStep`, then the committed state's observation and host view, whose failure (`observationOf`) fails the input as the
@@ -413,7 +420,9 @@ function observedStep(
   if (!stepped.ok) return stepped;
   const view = hostView(program, stepped.value);
   const observed = observationOf(program, stepped.value, view);
-  return observed.ok ? committed([stepped.value, observed.value, { view, writes: publishedWrites(program, stepped.value) }] as const) : observed;
+  if (!observed.ok) return observed;
+  const shown = { view, writes: publishedWrites(program, stepped.value), opened: publishedOpened(program, stepped.value) };
+  return committed([stepped.value, observed.value, shown] as const);
 }
 
 /**
@@ -585,8 +594,10 @@ function transitionJson(transition: Transition): JsonValue {
   };
 }
 
+/** `lastFailure` is a failed job's or Timer's, which the state observation leaves out (CIB-LIM-0131). */
 function waitJson(wait: OpenWait): JsonValue {
   const view = wait.view;
+  const failure = (view.job ?? view.timer)?.lastFailure;
   const period = view.recurrence === null ? null : periodMs(view.recurrence);
   const incident = openIncident(view);
   return {
@@ -597,6 +608,7 @@ function waitJson(wait: OpenWait): JsonValue {
     ...(period === null ? {} : { period }),
     ...(view.channel === null ? {} : { channel: channelToJson(view.channel) }),
     ...(view.criteria.length === 0 ? {} : { criteria: [...view.criteria] }),
+    ...(failure === undefined ? {} : { lastFailure: { ...failure } }),
     ...(view.effect === null ? {} : {
       effect: {
         protocol: view.effect.protocol,
@@ -649,10 +661,15 @@ export function hostViewJson(view: View): JsonValue {
   };
 }
 
-/** Lean's `runViewJson`: `hostViewJson` with the input's `writes` beside it, absent when it made none. */
-function runViewJson({ view, writes }: RunView): JsonValue {
-  const shown = hostViewJson(view) as Record<string, JsonValue>;
-  return writes.length === 0 ? shown : { ...shown, writes: writes.map(writeJson) };
+/** Lean's `runViewJson`: `hostViewJson` with the input's `writes` and `opened` items beside it, each absent when it made none. */
+function runViewJson({ view, writes, opened }: RunView): JsonValue {
+  return {
+    ...hostViewJson(view) as Record<string, JsonValue>,
+    ...(writes.length === 0 ? {} : { writes: writes.map(writeJson) }),
+    ...(opened.length === 0 ? {} : {
+      opened: opened.map(([occurrence, wait]) => ({ occurrence: keyJson(occurrence), detail: detailJson(wait)[1] })),
+    }),
+  };
 }
 
 function requirementsJson(requirements: Requirements): JsonValue {

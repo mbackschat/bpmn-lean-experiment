@@ -268,9 +268,9 @@ theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {inp
         · rename_i found
           rw [timerItem?_eq] at found
           exact ⟨_, _, .inl (item?_orElse3_mem found), transition⟩))
-    rcases jobRun_ok ran with ran | ran
+    rcases jobRun_ok ran with ran | ⟨_, ran⟩
     · exact .inr ⟨_, _, fires, ran⟩
-    · exact .inr ⟨_, _, .inr (.inr (.inl ⟨_, rfl⟩)), ran⟩
+    · exact .inr ⟨_, _, .inr (.inr (.inl ⟨_, _, rfl⟩)), ran⟩
   · obtain ⟨reported, ran⟩ := effectContinuation_ok ran
     exact .inr ⟨_, _, .inr (.inl ⟨reported, rfl⟩), ran⟩
   · simp at ran

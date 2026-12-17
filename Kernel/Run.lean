@@ -23,8 +23,8 @@ A state observation's open waits are `Kernel.Host.hostView`'s, in the schema's c
 element, activation, then detail kind, so the order an implementation opens them in is never published.
 
 `kernelRun --host-view <program.json> <scenario.json>` prints `{result, hostRequirements, definitionCapabilities,
-hostViews}`, one host view per committed input, with the input's variable writes beside it (`runViewJson`), which the host
-does not read.
+hostViews}`, one host view per committed input, with the input's variable writes and opened items beside it (`runViewJson`),
+which the host does not read.
 
 `kernelRun --population <digests.json> <program.json>... <population-scenario.json>` prints the
 [engine-population result](../contracts/schemas/engine-population-result.schema.json) for a
@@ -141,13 +141,18 @@ structure PublishedWait where
   kind : String
   json : Json
 
-def renderWait (wait : Host.OpenWait) : PublishedWait :=
+/-- A wait's detail kind and its rendered detail. -/
+def detailJson (view : WaitView) : String × Json :=
   -- Every view sets exactly one detail field, so the empty fallback never renders.
-  let (kind, fields) := (detail wait.view).getD ("", [])
+  let (kind, fields) := (detail view).getD ("", [])
+  (kind, Json.mkObj (("kind", Json.str kind) :: fields))
+
+def renderWait (wait : Host.OpenWait) : PublishedWait :=
+  let (kind, shown) := detailJson wait.view
   { id := wait.id, kind
     json := Json.mkObj [("id", referenceJson wait.id), ("definition", nullable wait.definition definitionRefJson),
       ("input", nullable wait.view.input fun tag => Json.str (inputTagName tag)),
-      ("detail", Json.mkObj (("kind", Json.str kind) :: fields))] }
+      ("detail", shown)] }
 
 /-- The schema's canonical order: process instance, element (both in `String` order), activation, role (the element's
 own counter, which the wire spells by absence, first), detail kind. -/
@@ -242,11 +247,12 @@ def runConditionalStartVerdict (program : Program) (input : StartInput) : Except
 /-- A scenario stimulus: its command identifier, its input and the Timer firing it states. -/
 abbrev RunStimulus := String × Input × Option Codec.TimerFiring
 
-/-- A committed input as a run shows it: what a host reads (`Host.View`) and the input's variable writes, which the host
-does not (`Host.publishedWrites`). -/
+/-- A committed input as a run shows it: what a host reads (`Host.View`), and the input's variable writes and opened
+items, which it does not (`Host.publishedWrites`, `Host.publishedOpened`). -/
 structure RunView where
   view : Host.View
   writes : List WriteFact
+  opened : List (OccurrenceKey × WaitView)
 
 /-- `runStep`, then the committed state's observation and host view, whose failure (`observationOf`) fails the input as
 the step's would. -/
@@ -254,7 +260,7 @@ def observedStep (program : Program) (state : Option State) (input : Input) (fir
     Except Failure (State × Json × RunView) := do
   let next ← runStep program state input firing
   let view := Host.hostView program next
-  .ok (next, ← observationOf program next view, { view, writes := Host.publishedWrites program next })
+  .ok (next, ← observationOf program next view, { view, writes := Host.publishedWrites program next, opened := Host.publishedOpened program next })
 
 /-- The trace after deployment, the scenario outcome and every committed input's host view; `shown` is the observation
 of the state reached so far, which a rejected input repeats. One pass yields the trace and the views, so a host-view
@@ -366,6 +372,7 @@ def transitionJson (transition : Transition) : Json :=
     (if transition.dropped.isEmpty then [] else [("dropped", Json.arr (transition.dropped.map fun fact =>
       Json.mkObj [("occurrence", keyJson fact.occurrence), ("interruptedBy", keyJson fact.interruptedBy)]).toArray)]))
 
+/-- `lastFailure` is a failed job's or Timer's, which the state observation leaves out (CIB-LIM-0131). -/
 def waitJson (wait : Host.OpenWait) : Json :=
   let view := wait.view
   let optional {α : Type} (name : String) (value : Option α) (encode : α → Json) : List (String × Json) :=
@@ -377,6 +384,8 @@ def waitJson (wait : Host.OpenWait) : Json :=
     optional "period" (view.recurrence.bind Timer.periodMs?) toJson ++
     optional "channel" view.channel Codec.channelToJson ++
     (if view.criteria.isEmpty then [] else [("criteria", Json.arr (view.criteria.map Json.str).toArray)]) ++
+    optional "lastFailure" ((view.job.bind (·.lastFailure)) <|> (view.timer.bind (·.lastFailure))) (fun failure => Json.mkObj
+      [("code", Json.str failure.code), ("atMs", toJson failure.atMs)]) ++
     optional "effect" view.effect (fun effect => Json.mkObj [("protocol", Json.str effect.protocol),
       ("operation", Json.str effect.operation), ("arguments", Codec.bindingsToJson effect.arguments),
       ("failures", toJson effect.failures), ("retries", nullable effect.retries toJson),
@@ -408,10 +417,12 @@ def hostViewJson (view : Host.View) : Json :=
     (view.failure.map fun failure => ("failure", failureViewJson failure)).toList ++ broadcastsJson view.broadcasts ++
     (if view.addresses.isEmpty then [] else [("addresses", Json.arr (view.addresses.map addressJson).toArray)]))
 
-/-- `hostViewJson` with the input's `writes` beside it, absent when it made none. -/
+/-- `hostViewJson` with the input's `writes` and `opened` items beside it, each absent when it made none. -/
 def runViewJson (shown : RunView) : Json :=
   let view := hostViewJson shown.view
-  if shown.writes.isEmpty then view else view.setObjVal! "writes" (Json.arr (shown.writes.map writeJson).toArray)
+  let view := if shown.writes.isEmpty then view else view.setObjVal! "writes" (Json.arr (shown.writes.map writeJson).toArray)
+  if shown.opened.isEmpty then view else view.setObjVal! "opened" (Json.arr (shown.opened.map fun (occurrence, opened) =>
+    Json.mkObj [("occurrence", keyJson occurrence), ("detail", (detailJson opened).2)]).toArray)
 
 def requirementsJson (requirements : Host.Requirements) : Json :=
   Json.mkObj [("timers", toJson requirements.timers), ("messages", toJson requirements.messages),

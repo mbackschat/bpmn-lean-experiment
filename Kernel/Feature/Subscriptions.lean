@@ -484,28 +484,31 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
     | _, _ => .error (.semanticFailure .invariant "job-handler-without-run")
 
 /-- `Hooks.setJobRetries`: the job or Timer item keeps waiting with `retries` left, CIB's `JobEntity#setRetries`
-(`JobEntity.java:312-330`), due at `dueMs` when a retry cycle moved it (`failedRun`; a Timer's deadline is its job's due
-date): a fall to none opens its incident, as its next generation (`JobDetail.failures`,
+(`JobEntity.java:312-330`); a run that failed (`failed`) leaves its failure on it, and is due again where a retry cycle
+moved it (`failedRun`; a Timer's deadline is its job's due date): a fall to none opens its incident, as its next generation (`JobDetail.failures`,
 `TimerDetail.failures`), whose cancellation the profile fixes now, as an effect incident's (`Feature.Work.effectResult`);
 a rise above none resolves it, and nothing holds a job's open (`JobDetail.incidentHeld`). A cycle Timer's first failure
 also arms its next occurrence (`TimerDetail.followUp`), at the Timer's own site. -/
-def setJobRetries (ctx : Ctx) (item : OpenItem) (retries : Nat) (dueMs : Option Nat) (state : State) : Outcome :=
+def setJobRetries (ctx : Ctx) (item : OpenItem) (retries : Nat) (failed : Option FailedRun) (state : State) : Outcome :=
+  let dueMs := failed.bind (·.dueMs)
   match item.kind.view.job, item.kind.view.timer with
   | some job, _ =>
     let opens := retries == 0 && job.retries != some 0
     .ok (state.rekindItem item.id (.job { job with
       retries := some retries, dueMs := dueMs.getD job.dueMs, incidentHeld := false
+      lastFailure := (failed.map (·.failure)) <|> job.lastFailure
       failures := if opens then job.failures + 1 else job.failures
       cancellable := if opens then ctx.program.options.incidentProcessCancellation else job.cancellable }))
   | none, some timer =>
     let opens := retries == 0 && timer.retries != some 0
-    let failed : OpenKind := .timer { timer with
+    let waiting : OpenKind := .timer { timer with
       deadlineMs := dueMs.getD timer.deadlineMs, retries := some retries
+      lastFailure := (failed.map (·.failure)) <|> timer.lastFailure
       failures := if opens then timer.failures + 1 else timer.failures
       cancellable := if opens then ctx.program.options.incidentProcessCancellation else timer.cancellable }
     match timer.followUp with
-    | none => .ok (state.rekindItem item.id failed)
-    | some next => .ok ((state.openSubscription (.timer next) item.element item.scope item.site).1.rekindItem item.id failed)
+    | none => .ok (state.rekindItem item.id waiting)
+    | some next => .ok ((state.openSubscription (.timer next) item.element item.scope item.site).1.rekindItem item.id waiting)
   | none, none => .error (.semanticFailure .invariant "job-retries-without-job")
 
 /-- Whether the item is a job, an asynchronous continuation's or a Timer's, without retries left. CIB's job executor

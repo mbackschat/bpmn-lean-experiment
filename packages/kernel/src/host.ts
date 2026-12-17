@@ -344,8 +344,8 @@ function publicKey(program: Program, key: OccurrenceKey): OccurrenceKey {
 }
 
 /**
- * `transition` as a host publishes it, with the facts `publicJournal` kept of it and without its variable writes, which
- * `publishedWrites` gives apart.
+ * `transition` as a host publishes it, with the facts `publicJournal` kept of it and without its variable writes and its
+ * opened items, which `publishedWrites` and `publishedOpened` give apart.
  */
 function publicTransition(
   program: Program, transition: Transition, started: Transition["started"], ended: Transition["ended"], ready: Transition["ready"],
@@ -465,6 +465,17 @@ function publicJournal(program: Program, journal: readonly Transition[]): Transi
 export function publishedWrites(program: Program, state: State): WriteFact[] {
   return state.journal.flatMap((transition) =>
     writeFacts(transition).map((fact) => mapWriteFact(fact, (key) => publicKey(program, key), (scope) => scope, (name) => name)));
+}
+
+/**
+ * Lean's `Host.publishedOpened`: the open items the last input added, in run order, each with its occurrence and its view
+ * as it opened, the ones it also closed and a job's anchor included, whose role publication otherwise leaves out
+ * (`publicFact`). Apart from `View` as `publishedWrites`, and for its reason: each would add its wait's detail, inputs
+ * included, to the publication batch.
+ */
+export function publishedOpened(program: Program, state: State): (readonly [OccurrenceKey, WaitView])[] {
+  return state.journal.flatMap((transition) => (transition.opened ?? []).map((fact) =>
+    [publicKey(program, fact.occurrence), publicJob(program, fact.occurrence.element, openKindView(fact.kind))] as const));
 }
 
 export function hostView(program: Program, state: State): View {

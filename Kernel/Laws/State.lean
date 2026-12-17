@@ -729,7 +729,8 @@ theorem openItem_eq (state : State) (kind : OpenKind) (occurrence : Occurrence) 
         issued := (state.issued.insert (.fresh state.issuing state.issueNext) .position).insert
           (.fresh state.issuing (state.issueNext + 1)) (.item occurrence.id) }
       { id := ⟨occurrence.id, .wait, .fresh state.issuing (state.issueNext + 1)⟩,
-        position := .fresh state.issuing state.issueNext, kind, element := occurrence.element, scope := occurrence.scope } := by
+        position := .fresh state.issuing state.issueNext, kind, element := occurrence.element, scope := occurrence.scope }
+      occurrence := by
   simp only [State.openItem, State.openItemKey, State.issuePosition, State.issueItem, State.issue]
 
 /-- `State.openItemKey`'s state is `State.openItem`'s. -/
@@ -751,7 +752,8 @@ theorem openSubscription_eq (state : State) (kind : OpenKind) (element : Element
         { id := ⟨(state.reserve element scope site.role).2.id, .subscription,
             .fresh (state.reserve element scope site.role).1.issuing ((state.reserve element scope site.role).1.issueNext + 1)⟩,
           position := .fresh (state.reserve element scope site.role).1.issuing (state.reserve element scope site.role).1.issueNext, kind,
-          element, scope, site } := by
+          element, scope, site }
+        (state.reserve element scope site.role).2 := by
   simp only [State.openSubscription, State.issuePosition, State.issueItem, State.issue]
 
 /-- `State.openInstanceJob`'s full record: a reservation continuing into `body`, and its staged instance's job. -/
@@ -771,7 +773,8 @@ theorem openInstanceJob_eq (state : State) (dueMs : Nat) (element : ElementId) (
               ((state.reserve element scope .element (.multiInstance body)).1.issueNext + 1)⟩,
           position := .fresh (state.reserve element scope .element (.multiInstance body)).1.issuing
             (state.reserve element scope .element (.multiInstance body)).1.issueNext,
-          kind := .job { phase := .staged, dueMs }, element, scope, site := .staged } := by
+          kind := .job { phase := .staged, dueMs }, element, scope, site := .staged }
+        (state.reserve element scope .element (.multiInstance body)).2 := by
   simp only [State.openInstanceJob, State.issuePosition, State.issueItem, State.issue]
 
 /-- `State.openInstanceAfterJob`'s full record: a job-counter reservation continuing into `body`, and the instance's
@@ -792,7 +795,8 @@ theorem openInstanceAfterJob_eq (state : State) (dueMs : Nat) (element : Element
               ((state.reserve element scope .job (.multiInstance body)).1.issueNext + 1)⟩,
           position := .fresh (state.reserve element scope .job (.multiInstance body)).1.issuing
             (state.reserve element scope .job (.multiInstance body)).1.issueNext,
-          kind := .job { phase := .counted, dueMs }, element, scope, site := .job } := by
+          kind := .job { phase := .counted, dueMs }, element, scope, site := .job }
+        (state.reserve element scope .job (.multiInstance body)).2 := by
   simp only [State.openInstanceAfterJob, State.issuePosition, State.issueItem, State.issue]
 
 /-- `State.openHandlerJob` is a subscription in the `handler` phase on the handler's job counter in its context (R-07). -/
@@ -908,7 +912,8 @@ theorem emit_eq (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId
       busyCount := busyMark state.busyCount ((flows.map (Token.flow · scope)).map (·.busyScope)), reachIn := reachMark state.reachIn ((flows.map (Token.flow · scope)).flatMap Token.flowReach), reporting := state.reachReported (((flows.map (Token.flow · scope)).flatMap Token.flowReach).map (·.1)) } := by
   simp only [State.emit]
 
-theorem putItem_eq (state : State) (item : OpenItem) : state.putItem item = { state with
+theorem putItem_eq (state : State) (item : OpenItem) (occurrence : Occurrence) : state.putItem item occurrence = { state with
+      draft := { state.draft with opened := state.draft.opened ++ [{ occurrence := state.keyOf occurrence, kind := item.kind }] }
       openItems := state.openItems.insert item.id item
       attached := itemsPut (itemsDrop state.attached item.id ((state.openItems[item.id]?).bind (·.attachedTo))) item.id
         item.attachedTo

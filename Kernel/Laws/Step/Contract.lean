@@ -842,8 +842,8 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     item.kind.view.incident = some detail → hooks.retryIncident ctx item detail state = .ok after → inv ctx.program after
   cancelIncidentProcess : ∀ ctx state after, inv ctx.program state →
     hooks.cancelIncidentProcess ctx state = .ok after → inv ctx.program after
-  setJobRetries : ∀ ctx item retries dueMs state after, inv ctx.program state → item ∈ itemList state.openItems →
-    hooks.setJobRetries ctx item retries dueMs state = .ok after → inv ctx.program after
+  setJobRetries : ∀ ctx item retries failed state after, inv ctx.program state → item ∈ itemList state.openItems →
+    hooks.setJobRetries ctx item retries failed state = .ok after → inv ctx.program after
   triggerActivity : ∀ ctx header payload item fired state after, inv ctx.program state → item ∈ itemList state.openItems →
     (ctx.program.element? item.element).bind (·.activity?) = some (header, payload) → hooks.triggerActivity ctx header payload item fired state = .ok after → inv ctx.program after
   /-- A firing `Step.fireItem` hands on; a job's only as its input's first work (R-01), which `Step.step`'s `timerFire`

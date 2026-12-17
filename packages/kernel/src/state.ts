@@ -21,7 +21,7 @@ export {
   type Binding, type ConditionalWaitDetail, type EffectDetail, type IncidentDetail, InputTag, type Issuer, type MessageChannel,
   messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, optionalChannelEquals,
   type SendDescriptor, type SignalAddress, SignalAddressTag, signalAddressMatches, type SignalWaitDetail, type TimerDetail,
-  type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, jobIncidentOpen, jobSuspension, openIncident, timerFollowUp, timerIncidentOpen,
+  type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type FailedRun, type JobDetail, type JobFailure, jobIncidentOpen, jobSuspension, openIncident, timerFollowUp, timerIncidentOpen,
   type StoredSuspension, SuspensionState, suspensionOf, type JobPhase, JobPhaseTag, jobPhaseMapFlows, jobPhaseView,
 } from "./state/wait.js";
 import { type BroadcastIntent, type DeliveryInput, noStartTrigger, type SignalFiring, type StartTrigger } from "./state/input.js";
@@ -58,13 +58,13 @@ export {
 };
 import {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition, type WriteSource, WriteSourceTag,
-  mapDropped, mapWriteFact, type DroppedFact, type ScopeName, ScopeNameTag, type WriteFact,
+  mapDropped, mapOpened, mapWriteFact, type DroppedFact, type OpenedFact, type ScopeName, ScopeNameTag, type WriteFact,
 } from "./state/journal.js";
 import { type Draft, draftTransition, emptyDraft } from "./state/draft.js";
 export { type Draft, draftTransition, emptyDraft };
 export {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition, type WriteSource, WriteSourceTag,
-  mapDropped, mapWriteFact, type DroppedFact, type ScopeName, ScopeNameTag, type WriteFact,
+  mapDropped, mapOpened, mapWriteFact, type DroppedFact, type OpenedFact, type ScopeName, ScopeNameTag, type WriteFact,
 };
 export {
   type ActiveIndex, activeMerge, cancelsInstances, insertRun, instanceRunning, type Iteration, iterationList, IterationTag, lookupRun, multiInstanceList,
@@ -940,21 +940,22 @@ export function issueItem(state: State, occurrence: OccurrenceId, role: ItemRole
   return [issued, { occurrence, role, ordinal }];
 }
 
-/** Add `item` under its own key, replacing an item with that key. */
-export function putItem(state: State, item: OpenItem): State {
+/** Add `item`, an item of `occurrence`, under its own key, replacing an item with that key, and journal that it opened. */
+export function putItem(state: State, item: OpenItem, occurrence: Occurrence): State {
   const held = itemAt(state.openItems, item.id);
   const replaced = held === undefined ? [] : openItemBusy(held);
   const idled = idleReport(state.idled, issuerUnit(state), replaced);
   const indexes = itemIndexesMoved(state, item.id, held, item);
   const reporting = reachReported(state, () => [...openItemReach(item), ...openItemReach(held)].map(([at]) => at));
-  return { ...state, openItems: insertItem(state.openItems, item), ...indexes, busyCount: busyUnmark(busyMark(state.busyCount, openItemBusy(item)), replaced), idled, reporting };
+  const draft = { ...state.draft, opened: [...(state.draft.opened ?? []), { occurrence: keyOf(state, occurrence), kind: item.kind }] };
+  return { ...state, draft, openItems: insertItem(state.openItems, item), ...indexes, busyCount: busyUnmark(busyMark(state.busyCount, openItemBusy(item)), replaced), idled, reporting };
 }
 
 /** An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. */
 export function openItemKey(state: State, kind: OpenKind, occurrence: Occurrence): readonly [State, ItemKey] {
   const [positioned, position] = issuePosition(state);
   const [issued, id] = issueItem(positioned, occurrence.id, ItemRole.Wait);
-  return [putItem(issued, { id, position, kind, element: occurrence.element, scope: occurrence.scope, site: waitSite }), id];
+  return [putItem(issued, { id, position, kind, element: occurrence.element, scope: occurrence.scope, site: waitSite }, occurrence), id];
 }
 
 /** An item waiting for the begun `occurrence`. */
@@ -977,7 +978,7 @@ export function openSubscription(
   const [positioned, position] = issuePosition(reserved);
   const [issued, id] = issueItem(positioned, occurrence.id, ItemRole.Subscription);
   const item: OpenItem = { id, position, kind, element, scope, site };
-  return [putItem(issued, item), item];
+  return [putItem(issued, item, occurrence), item];
 }
 
 /**
@@ -994,7 +995,7 @@ export function openInstanceJob(
   const [issued, id] = issueItem(positioned, held.id, ItemRole.Subscription);
   const detail = { phase: { tag: JobPhaseTag.Staged } as const, dueMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
   const item: OpenItem = { id, position, kind: { tag: OpenKindTag.Job, detail }, element, scope, site: { tag: ItemSiteTag.Staged } };
-  return [putItem(issued, item), item];
+  return [putItem(issued, item, held), item];
 }
 
 /**
@@ -1012,7 +1013,7 @@ export function openInstanceAfterJob(
   const [issued, id] = issueItem(positioned, anchor.id, ItemRole.Subscription);
   const detail = { phase: { tag: JobPhaseTag.Counted } as const, dueMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
   const item: OpenItem = { id, position, kind: { tag: OpenKindTag.Job, detail }, element, scope, site: { tag: ItemSiteTag.Job } };
-  return [putItem(issued, item), item];
+  return [putItem(issued, item, anchor), item];
 }
 
 /**

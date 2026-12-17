@@ -63,28 +63,27 @@ export function effectContinuation(ctx: Ctx, data: EffectInput, run: (data: Effe
  * Lean's `jobRun`: `outcome` of a firing of an asynchronous continuation's job (PLAN:J design D) or of a Timer, which CIB
  * fires in a job too (`TimerEntity` is a `JobEntity`), which `fail` fails instead under `ContinuationFailure.Incident`
  * when the run rolls back or fails with a `model` cause: CIB's job executor rolls the job's command back and lowers its
- * retries in a command of its own (`FailedJobListener`, `DefaultJobRetryCmd.java:82-91`). Under `RolledBack` the firing
- * is `rolledBack`, the job or Timer still open at its due time, CIB's later retries outside the claim (PC-TIMER-03).
+ * retries in a command of its own (`FailedJobListener`, `DefaultJobRetryCmd.java:82-91`), keeping the failure, whose
+ * code `fail` takes. Under `RolledBack` the firing is `rolledBack`, the job or Timer still open at its due time, CIB's later retries outside the claim (PC-TIMER-03).
  */
-export function jobRun(failure: ContinuationFailure, outcome: Outcome, fail: () => Outcome): Outcome {
+export function jobRun(failure: ContinuationFailure, outcome: Outcome, fail: (code: string) => Outcome): Outcome {
   if (outcome.ok || failure !== ContinuationFailure.Incident) return outcome;
   const reason = outcome.failure;
-  const fails = reason.tag === FailureTag.RolledBack ||
-    (reason.tag === FailureTag.SemanticFailure && reason.cause === SemanticCause.Model);
-  return fails ? fail() : outcome;
+  if (reason.tag === FailureTag.RolledBack) return fail(reason.code);
+  return reason.tag === FailureTag.SemanticFailure && reason.cause === SemanticCause.Model ? fail(reason.code) : outcome;
 }
 
 /**
  * The transition that fails the job or Timer item a firing addresses (`Hooks.setJobRetries`): the retries and due time
  * its element's retry cycle gives a failed run (`failedRun`), without one a retry fewer, so its third failure opens its
- * incident (`jobIncidentOpen`, `timerIncidentOpen`).
+ * incident (`jobIncidentOpen`, `timerIncidentOpen`), and the failure `code` of the run at the input's time.
  */
-export function jobFailure(hooks: Hooks, ctx: Ctx, data: TimerInput, state: State): Outcome {
+export function jobFailure(hooks: Hooks, ctx: Ctx, data: TimerInput, code: string, state: State): Outcome {
   const fail = (item: OpenItem, retries: number | null): Outcome => {
     const run = failedRun(ctx.program.options.defaultJobRetries, retryCycleOf(ctx.program, item), retries, state.logicalTimeMs);
     // dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
     if (run === null) return failed(FailureTag.Unsupported, "job-retry-due");
-    return hooks.setJobRetries(ctx, item, run[0], run[1], state);
+    return hooks.setJobRetries(ctx, item, run[0], { dueMs: run[1], failure: { code, atMs: state.logicalTimeMs } }, state);
   };
   const job = itemDetailOf(ctx, state, data.occurrence, (view) => view.job);
   if (job !== null) return fail(job[0], job[1].retries);

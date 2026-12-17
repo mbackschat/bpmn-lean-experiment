@@ -552,7 +552,7 @@ theorem transition_keeps (contract : HookContract hooks hookWrites inv) (phases 
     {transition : State → Outcome} (runs : RunsTransition hooks ctx transition) {state after : State}
     (holds : inv ctx.program state) (first : Laws.State.InputStart state) (ran : transition state = .ok after) :
     inv ctx.program after := by
-  rcases runs with ⟨data, same⟩ | ⟨data, same⟩ | ⟨data, same⟩ | fires
+  rcases runs with ⟨data, same⟩ | ⟨data, same⟩ | ⟨data, _, same⟩ | fires
   · subst same
     cases command_ok ran with
     | completeUserTask open_ task activity ran => exact contract.completeUserTask _ _ _ _ _ _ _ holds open_ task activity ran

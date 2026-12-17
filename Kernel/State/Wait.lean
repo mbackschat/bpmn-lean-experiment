@@ -82,6 +82,20 @@ inductive SuspensionState where
   | suspended
   deriving DecidableEq
 
+/-- What a failed run left on its job or Timer: the failure's stable code, in place of CIB's exception message, and the
+logical time of the run. CIB keeps the message on the job, also while retries are left, and freezes it on the
+`failedJob` incident it opens at none (`JobEntity.java:381-383`); both read it here, since nothing but a failed run
+changes it. Stored and unpublished (CIB-LIM-0131). -/
+structure JobFailure where
+  code : String
+  atMs : Nat
+
+/-- A failed run as it lowers a job's or a Timer's retries (`Step.jobFailure`): the time its retry cycle moved the next
+run to, `none` without a cycle, and its failure. -/
+structure FailedRun where
+  dueMs : Option Nat
+  failure : JobFailure
+
 /-- A Timer, which CIB fires in a job of its own (`TimerEntity` is a `JobEntity`), so a firing that fails fails that job
 (`Step.jobRun`): `retries` the executions left once one failed (`none` before the first failure, CIB's default of three
 then counting down, `Feature.Subscriptions.setJobRetries`), `failures` its incidents, `suspension` whether its job is
@@ -99,6 +113,8 @@ structure TimerDetail where
   admission admits a priority (`job.priority`, S15). -/
   priority : Option Int := none
   cancellable : Bool := false
+  /-- The last failed run's failure, `none` before the first. -/
+  lastFailure : Option JobFailure := none
 
 /-- A failed Timer's incident is open while it has no retries left, as a job's is (`JobDetail.incidentOpen`). -/
 def TimerDetail.incidentOpen (timer : TimerDetail) : Bool := timer.retries == some 0
@@ -254,6 +270,8 @@ structure JobDetail where
   priority : Option Int := none
   cancellable : Bool := false
   incidentHeld : Bool := false
+  /-- The last failed run's failure, `none` before the first. -/
+  lastFailure : Option JobFailure := none
 
 /-- Whether a job's incident is open (owner decision 2026-12-09, K2 option d): CIB opens a failed job's incident when
 its retries reach zero and resolves it when they rise above zero (`JobEntity.java:319-329`), and an operator's raise by

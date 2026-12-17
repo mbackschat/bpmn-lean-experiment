@@ -201,7 +201,8 @@ The one decision of every filter of the published journal. -/
 def publicFact (program : Program) (key : OccurrenceKey) : Bool :=
   program.publishesOccurrences key.element && key.role.published
 
-/-- `transition` as a host publishes it: without its variable writes, which `publishedWrites` gives apart. -/
+/-- `transition` as a host publishes it: without its variable writes and its opened items, which
+`publishedWrites` and `publishedOpened` give apart. -/
 def publicTransition (program : Program) (transition : Transition) : Transition :=
   { transition with
     element := transition.element.map program.publicId
@@ -212,7 +213,8 @@ def publicTransition (program : Program) (transition : Transition) : Transition 
     activated := (transition.activated.filter (publicFact program)).map (publicKey program)
     instances := transition.instances.map fun fact => { fact with caller := fact.caller.map (publicKey program) }
     writes := []
-    dropped := transition.dropped.map (·.map (publicKey program)) }
+    dropped := transition.dropped.map (·.map (publicKey program))
+    opened := [] }
 
 /-- The variable writes of the last input in run order, by public element identifiers. Apart from `View`, since a host
 reads a view after every input and publishes no write yet: five values at the value bound written in one input, or a
@@ -269,6 +271,13 @@ def openWait (program : Program) (state : State) (definitions : TreeMap ScopeOcc
                               role := ((state.occurrence? item.id.occurrence).map (·.role)).getD .element }
     definition := (definitions.get? (state.instanceRoot item.scope)).join
     view := publicJob program item.element (currentInputs state item item.kind.view) }
+
+/-- The open items the last input added, in run order, each with its occurrence and its view as it opened, the ones it
+also closed and a job's anchor included, whose role publication otherwise leaves out (`publicFact`). Apart from `View` as
+`publishedWrites`, and for its reason: each would add its wait's detail, inputs included, to the publication batch. -/
+def publishedOpened (program : Program) (state : State) : List (OccurrenceKey × WaitView) :=
+  (state.journal.flatMap (·.opened)).map fun fact =>
+    (publicKey program fact.occurrence, publicJob program fact.occurrence.element fact.kind.view)
 
 /-- The journal as published: no fact of an occurrence publication does not carry (`publicFact`), and no transition
 acting on an element that publishes no occurrences once nothing is left in it. -/

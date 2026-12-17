@@ -6,7 +6,7 @@
  */
 import { assertNever, type DefinitionRef, type ElementId, type FlowId, type Value, type VariableEvent } from "../il/types.js";
 import { type InstanceName, type OccurrenceKey, type ScopeOccurrenceId } from "./slots.js";
-import { type InputTag } from "./wait.js";
+import { type InputTag, type OpenKind } from "./wait.js";
 /** Re-exported for `draft.ts`, as Lean's `Kernel.State.Draft` sees the keys only through the modules it imports. */
 export { type OccurrenceKey, type ScopeOccurrenceId };
 
@@ -141,12 +141,32 @@ export function mapDropped(facts: { readonly dropped?: readonly DroppedFact[] },
 }
 
 /**
+ * Lean's `OpenedFact`: an open item a micro-step added, as it opened: `occurrence` is the one it waits for or whose
+ * reservation it holds, and `kind` its detail. Of a wait that opens and closes in one closure nothing else tells, since no
+ * committed state holds it; CIB writes a task, job-log or incident row for it all the same
+ * (`DefaultHistoryEventProducer.java:1042-1166`). Its end is the occurrence's ended fact, or the started fact of a
+ * subscription that fired.
+ */
+export interface OpenedFact {
+  readonly occurrence: OccurrenceKey;
+  readonly kind: OpenKind;
+}
+
+/** Lean's `OpenedFact.map`: `facts` with each occurrence mapped, absent when the record omits them. */
+export function mapOpened(facts: { readonly opened?: readonly OpenedFact[] }, key: (key: OccurrenceKey) => OccurrenceKey): {
+  readonly opened?: readonly OpenedFact[];
+} {
+  return facts.opened === undefined ? {}
+    : { opened: facts.opened.map((fact) => ({ occurrence: key(fact.occurrence), kind: fact.kind })) };
+}
+
+/**
  * One micro-step's occurrence facts. `ready` names the occurrences the micro-step leaves in BPMN's Ready state (BPMN
  * 2.0.2 §13.3.2, Fig. 13.2): begun, their InputSet unavailable (§10.4.2); `hooks.ts#hold` is its only writer.
  * `activated` names the held occurrences the micro-step moves from Ready to Active, their InputSet available at their
  * release; `step/release.ts#recordActivation` is its only writer. `writes` are the micro-step's variable writes in order,
  * the ones a scope's entry makes included (`state.ts#recordWrites`). `dropped` are the firings the micro-step consumed
- * without their work.
+ * without their work, and `opened` the open items it added (`state.ts#putItem`).
  */
 export interface Transition {
   readonly cause: Cause;
@@ -162,6 +182,8 @@ export interface Transition {
   readonly writes?: readonly WriteFact[];
   /** Absent when empty, as `instances`. */
   readonly dropped?: readonly DroppedFact[];
+  /** Absent when empty, as `instances`. */
+  readonly opened?: readonly OpenedFact[];
 }
 
 /** Lean's `Transition.instances` and `Draft.instances`: the process-instance records, which the record omits when empty. */

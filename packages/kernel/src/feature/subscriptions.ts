@@ -74,6 +74,7 @@ import {
   initial,
   leaveFlows,
   JobPhaseTag,
+  type FailedRun,
   type JobDetail,
   leaveOutgoing,
   localScope,
@@ -855,13 +856,15 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
 
 /**
  * Lean's `setJobRetries` (`Hooks.setJobRetries`): the job or Timer item keeps waiting with `retries` left, CIB's
- * `JobEntity#setRetries` (`JobEntity.java:312-330`), due at `dueMs` when a retry cycle moved it (`failedRun`; a Timer's
- * deadline is its job's due date): a fall to none opens its incident, as its next generation
+ * `JobEntity#setRetries` (`JobEntity.java:312-330`); a run that failed (`failed`) leaves its failure on it, and is due again
+ * where a retry cycle moved it (`failedRun`; a Timer's deadline is its job's due date): a fall to none opens its incident, as its next generation
  * (`failures`), whose cancellation the profile fixes now, as an effect incident's (`effectResult` in `feature/work.ts`);
  * a rise above none resolves it, and nothing holds a job's open (`incidentHeld`). A cycle Timer's first failure also
  * arms its next occurrence (`timerFollowUp`), at the Timer's own site.
  */
-export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, dueMs: number | null, state: State): Outcome {
+export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, failed: FailedRun | null, state: State): Outcome {
+  const dueMs = failed?.dueMs ?? null;
+  const left = failed === null ? {} : { lastFailure: failed.failure };
   const view = openKindView(item.kind);
   const job = view.job;
   if (job !== null) {
@@ -870,6 +873,7 @@ export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, dueMs: 
       tag: OpenKindTag.Job,
       detail: {
         ...job,
+        ...left,
         retries,
         dueMs: dueMs ?? job.dueMs,
         incidentHeld: false,
@@ -881,10 +885,11 @@ export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, dueMs: 
   const timer = view.timer;
   if (timer === null) return semanticFailure(SemanticCause.Invariant, "job-retries-without-job");
   const opens = retries === 0 && timer.retries !== 0;
-  const failed: OpenKind = {
+  const waiting: OpenKind = {
     tag: OpenKindTag.Timer,
     detail: {
       ...timer,
+      ...left,
       deadlineMs: dueMs ?? timer.deadlineMs,
       retries,
       failures: opens ? timer.failures + 1 : timer.failures,
@@ -892,9 +897,9 @@ export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, dueMs: 
     },
   };
   const next = timerFollowUp(timer);
-  if (next === null) return committed(rekindItem(state, item.id, failed));
+  if (next === null) return committed(rekindItem(state, item.id, waiting));
   const armed = openSubscription(state, { tag: OpenKindTag.Timer, detail: next }, item.element, item.scope, item.site)[0];
-  return committed(rekindItem(armed, item.id, failed));
+  return committed(rekindItem(armed, item.id, waiting));
 }
 
 /**

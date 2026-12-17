@@ -1,6 +1,7 @@
 module
 
 public import Kernel.State.Raise
+public import Kernel.State.Wait
 
 /-! # The occurrence journal
 
@@ -106,12 +107,24 @@ structure DroppedFact where
 def DroppedFact.map (key : OccurrenceKey → OccurrenceKey) (fact : DroppedFact) : DroppedFact :=
   { occurrence := key fact.occurrence, interruptedBy := key fact.interruptedBy }
 
+/-- An open item a micro-step added, as it opened: `occurrence` is the one it waits for or whose reservation it holds, and
+`kind` its detail. Of a wait that opens and closes in one closure nothing else tells, since no committed state holds it;
+CIB writes a task, job-log or incident row for it all the same (`DefaultHistoryEventProducer.java:1042-1166`). Its end is
+the occurrence's ended fact, or the started fact of a subscription that fired. -/
+structure OpenedFact where
+  occurrence : OccurrenceKey
+  kind : OpenKind
+
+/-- `fact` with its occurrence mapped. -/
+def OpenedFact.map (key : OccurrenceKey → OccurrenceKey) (fact : OpenedFact) : OpenedFact :=
+  { fact with occurrence := key fact.occurrence }
+
 /-- One micro-step's occurrence facts. `ready` names the occurrences the micro-step leaves in BPMN's Ready state
 ([BPMN 2.0.2 §13.3.2](../../docs/reference/bpmn-2.0.2/README.md), Fig. 13.2): begun, their InputSet unavailable
 (§10.4.2); `State.hold` is its only writer. `activated` names the held occurrences the micro-step moves from Ready to Active,
 their InputSet available at their release; `Step.recordActivation` is its only writer. `writes` are the micro-step's
 variable writes in order, the ones a scope's entry makes included (`State.recordWrites`). `dropped` are the firings the
-micro-step consumed without their work. -/
+micro-step consumed without their work, and `opened` the open items it added (`State.putItem`). -/
 structure Transition where
   cause : Cause
   element : Option ElementId
@@ -123,5 +136,6 @@ structure Transition where
   instances : List InstanceFact := []
   writes : List WriteFact := []
   dropped : List DroppedFact := []
+  opened : List OpenedFact := []
 
 end Kernel

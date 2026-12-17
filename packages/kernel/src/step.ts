@@ -595,8 +595,8 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
           ? failed(FailureTag.Rejected, "unknown-timer")
           : fireItem(hooks, resumed, item, { tag: FiredTag.Timer, logicalTimeMs: data.logicalTimeMs }, state);
       }, choice);
-      return jobRun(resumed.program.options.continuationFailure, fired, () =>
-        onRunning(hooks, resumed, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, resumed, data, state), choice));
+      return jobRun(resumed.program.options.continuationFailure, fired, (code) =>
+        onRunning(hooks, resumed, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, resumed, data, code, state), choice));
     }
     case InputTag.EffectResult: {
       const resumed = withTakeOrder(ctx, before, TakeOrder.Declared, (state) => effectResumed(ctx, state, input.payload));

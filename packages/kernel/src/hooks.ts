@@ -85,6 +85,7 @@ import {
   type DeliveryTrigger,
   type EffectOutcome,
   type EvalContext,
+  type FailedRun,
   type Fired,
   type Leave,
   type MessageChannel,
@@ -911,7 +912,7 @@ export interface Hooks {
    * Subscriptions: set the retries of the open job or Timer item, which a failed run lowers (`step/jobs.ts#jobFailure`)
    * and a retry of its incident raises (`step/inputs.ts`).
    */
-  readonly setJobRetries: (ctx: Ctx, item: OpenItem, retries: number, dueMs: number | null, state: State) => Outcome;
+  readonly setJobRetries: (ctx: Ctx, item: OpenItem, retries: number, failed: FailedRun | null, state: State) => Outcome;
   /** Work: a message or timer subscription an Activity opened itself (a Receive Task) fired. */
   readonly triggerActivity: (
     ctx: Ctx, header: Header, payload: ActivityPayload, item: OpenItem, fired: Fired, state: State) => Outcome;

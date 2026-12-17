@@ -31,24 +31,27 @@ def deferred (program : Program) (state : State) (outcome : Outcome) : Outcome :
 /-- `outcome` of a firing of an asynchronous continuation's job (PLAN:J design D) or of a Timer, which CIB fires in a
 job too (`TimerEntity` is a `JobEntity`), which `fail` fails instead under `ContinuationFailure.incident` when the run
 rolls back or fails with a `model` cause: CIB's job executor rolls the job's command back and lowers its retries in a
-command of its own (`FailedJobListener`, `DefaultJobRetryCmd.java:82-91`). Under `.rolledBack` the firing is
+command of its own (`FailedJobListener`, `DefaultJobRetryCmd.java:82-91`), keeping the failure, whose
+code `fail` takes. Under `.rolledBack` the firing is
 `rolledBack`, the job or Timer still open at its due time, CIB's later retries outside the claim (PC-TIMER-03). -/
-def jobRun (failure : ContinuationFailure) (outcome : Outcome) (fail : Unit → Outcome) : Outcome :=
+def jobRun (failure : ContinuationFailure) (outcome : Outcome) (fail : String → Outcome) : Outcome :=
   match outcome, failure with
-  | .error (.rolledBack _), .incident | .error (.semanticFailure .model _), .incident => fail ()
+  | .error (.rolledBack code), .incident | .error (.semanticFailure .model code), .incident => fail code
   | .error (.rolledBack _), .rolledBack | .error (.semanticFailure .model _), .rolledBack
     | .error (.semanticFailure .invariant _), _ | .error (.rejected _ _), _ | .error (.unsupported _), _
     | .error (.request _), _ | .ok _, _ => outcome
 
 /-- The transition that fails the job or Timer item a firing addresses (`Hooks.setJobRetries`): the retries and due
 time its element's retry cycle gives a failed run (`failedRun`), without one a retry fewer, so its third failure opens
-its incident (`JobDetail.incidentOpen`, `TimerDetail.incidentOpen`). -/
-def jobFailure (hooks : Hooks) (ctx : Ctx) (data : TimerInput) (state : State) : Outcome :=
+its incident (`JobDetail.incidentOpen`, `TimerDetail.incidentOpen`), and the failure `code` of the run at the input's
+time. -/
+def jobFailure (hooks : Hooks) (ctx : Ctx) (data : TimerInput) (code : String) (state : State) : Outcome :=
   let fail (item : OpenItem) (retries : Option Nat) : Outcome :=
     match failedRun ctx.program.options.defaultJobRetries (retryCycleOf ctx.program item) retries state.logicalTimeMs with
     -- dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
     | none => .error (.unsupported "job-retry-due")
-    | some (left, dueMs) => hooks.setJobRetries ctx item left dueMs state
+    | some (left, dueMs) =>
+      hooks.setJobRetries ctx item left (some { dueMs, failure := { code, atMs := state.logicalTimeMs } }) state
   match itemDetail? ctx state data.occurrence (·.job), itemDetail? ctx state data.occurrence (·.timer) with
   | some (item, job), _ => fail item job.retries
   | none, some (item, timer) => fail item timer.retries

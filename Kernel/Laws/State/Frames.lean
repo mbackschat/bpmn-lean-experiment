@@ -142,7 +142,8 @@ theorem RenameCovered.reitem {s : State} (covered : RenameCovered s) {items : Op
     fun _ _ => id
   committed := covered.committed
 
-/-- An item added under a fresh key whose fresh order position is tabled keeps `RenameCovered`; `State.putItem` changes the item indexes beside the items. -/
+/-- An item added under a fresh key whose fresh order position is tabled keeps `RenameCovered`; `State.putItem` changes the item indexes and
+the draft beside the items. -/
 theorem RenameCovered.putItem {s : State} (covered : RenameCovered s) (keyed : KeyedBy s.openItems) {item : OpenItem}
     (fresh : ∀ other ∈ itemList s.openItems, other.id ≠ item.id)
     (positioned : ∀ unit index, item.position = .fresh unit index → s.issued[Issue.fresh unit index]? = some .position)
@@ -150,6 +151,7 @@ theorem RenameCovered.putItem {s : State} (covered : RenameCovered s) (keyed : K
       ∀ host, item.attachedTo = some host → host.ordinal.isFresh = false)
     {t : State} (same : t = { s with
       openItems := s.openItems.insert item.id item
+      draft := t.draft
       busyCount := t.busyCount
       idled := t.idled
       attached := t.attached

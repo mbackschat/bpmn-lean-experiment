@@ -98,6 +98,20 @@ export interface ConditionalWaitDetail {
 }
 
 /**
+ * Lean's `JobFailure`: what a failed run left on its job or Timer: the failure's stable code, in place of CIB's exception
+ * message, and the logical time of the run. CIB keeps the message on the job, also while retries are left, and freezes it
+ * on the `failedJob` incident it opens at none (`JobEntity.java:381-383`); both read it here, since nothing but a failed
+ * run changes it. Stored and unpublished (CIB-LIM-0131).
+ */
+export interface JobFailure { readonly code: string; readonly atMs: number; }
+
+/**
+ * Lean's `FailedRun`: a failed run as it lowers a job's or a Timer's retries (`step/jobs.ts#jobFailure`): the time its
+ * retry cycle moved the next run to, `null` without a cycle, and its failure.
+ */
+export interface FailedRun { readonly dueMs: number | null; readonly failure: JobFailure; }
+
+/**
  * A Timer, which CIB fires in a job of its own (`TimerEntity` is a `JobEntity`), so a firing that fails fails that job
  * (`step/jobs.ts#jobRun`): `retries` the executions left once one failed (`null` before the first failure, CIB's default
  * of three then counting down, `setJobRetries` in `feature/subscriptions.ts`), `failures` its incidents, `suspension`
@@ -118,6 +132,8 @@ export interface TimerDetail {
    */
   readonly priority?: string;
   readonly cancellable: boolean;
+  /** The last failed run's failure, absent before the first. */
+  readonly lastFailure?: JobFailure;
 }
 
 /** Lean's `TimerDetail.incidentOpen`: a failed Timer's incident is open while it has no retries left, as a job's is. */
@@ -306,6 +322,8 @@ export interface JobDetail {
   readonly priority?: string;
   readonly cancellable: boolean;
   readonly incidentHeld: boolean;
+  /** The last failed run's failure, absent before the first. */
+  readonly lastFailure?: JobFailure;
 }
 
 /**
