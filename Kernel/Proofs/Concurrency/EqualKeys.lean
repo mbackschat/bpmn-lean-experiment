@@ -43,11 +43,13 @@ theorem batch_below (key : UnitKey) : Below (batchOf key) key := by
     · next path => cases found; exact ⟨rfl, [_], path.symm⟩
   · exact .refl _
 
-/-- **What two items held clear of each other say of their keys**: neither key lies below the other; and a signal that ends a group comes live
+/-- **What two items held clear of each other say of their keys**: neither key lies below the other; a group an earlier closure opened, which
+a burst wakes, outlives the burst; and a signal that ends a group comes live
 only when nothing its opener queued beside it is held. -/
 structure Sown (ctx : Ctx) (G : Option UnitKey → Groups) (rule : Rule ctx.program) (first : RunLog) (start : State) : Prop where
   sprung : ∀ {d log s g unit keys after p key}, Derived Registry.hooks ctx rule none first start (rule.start start) d log s g → fire Registry.hooks ctx d unit s = some (.ok (keys, after)) →
-    itemOf unit = some p → ¬ (G d).Held s (.signal key) → (G unit.draining).Held after (.signal key) → ∃ own step, KeyOf p own ∧ key = own.push step
+    itemOf unit = some p → ¬ (G d).Held s (.signal key) → (G unit.draining).Held after (.signal key) → (∃ own step, KeyOf p own ∧ key = own.push step) ∨
+      ∀ {own d0 log0 s0 g0}, Trail ctx rule own d0 log0 s0 g0 d log s g → own p → ¬ Comes ctx rule own d0 log0 s0 g0 (.signal key)
   antichain : ∀ {d log s g x y key key'}, Derived Registry.hooks ctx rule none first start (rule.start start) d log s g → (G d).Held s x → (G d).Held s y → (G d).Clear s x y →
     KeyOf x key → KeyOf y key' → ¬ Below key key'
   last : ∀ {d log s g x0 own y key key'}, Derived Registry.hooks ctx rule none first start (rule.start start) d log s g → Bursts s x0 own → Comes ctx rule own d log s g (.signal key) → ¬ Active s (.signal key) →
@@ -58,21 +60,24 @@ theorem Sown.below {fans : Fans ctx.program} {begin_ : State → Lineage ctx.pro
     (turns : Turns ctx G cover fans begin_ rest first start) (sown : Sown ctx G (gathered fans begin_ rest) first start) (keyed : Keys ctx G (gathered fans begin_ rest) first start)
     (pre : Derived Registry.hooks ctx (gathered fans begin_ rest) none first start (begin_ start) d log s g) (bursts : Bursts s x0 own)
     (active0 : Active s x0) {d' log' ga} (trail : Trail ctx (gathered fans begin_ rest) own d log s g d' log' a ga) :
-    ∀ x, own x → (G d').Held a x → ∀ key, KeyOf x key → ∃ above, (KeyOf (home (G d) s x0 x) above ∧ Below above key) ∧
+    ∀ x, Comes ctx (gathered fans begin_ rest) own d log s g x → (G d').Held a x → ∀ key, KeyOf x key → ∃ above, (KeyOf (home (G d) s x0 x) above ∧ Below above key) ∧
       ((home (G d) s x0 x = x ∧ (G d).Held s x) ∨ Below above (batchOf key)) := by
   induction trail with
-  | refl => exact fun x inside held key is => ⟨key, ⟨(home_self bursts held inside).symm ▸ is, .refl _⟩, .inl ⟨home_self bursts held inside, held⟩⟩
+  | refl => exact fun x ⟨inside, _⟩ held key is => ⟨key, ⟨(home_self bursts held inside).symm ▸ is, .refl _⟩, .inl ⟨home_self bursts held inside, held⟩⟩
   | @snoc d' log' a ga unit keys after p trail running fired named mine ih =>
-    intro x inside held key is
+    intro x comes held key is
+    obtain ⟨inside, _⟩ := id comes
     by_cases was : (G d').Held a x
-    · exact ih x inside was key is
+    · exact ih x comes was key is
     · have notHeld : ¬ (G d).Held s x := fun before => keyed.once pre trail fired named before was held
       rcases bursts.inside inside with rfl | ⟨k, rfl⟩
       · exact absurd (.inl active0) notHeld
       · cases (show k = key from is)
         have derived := trail.derived pre
-        obtain ⟨above, step, keyedP, same⟩ := sown.sprung derived fired named was held
-        obtain ⟨top, ⟨isTop, below⟩, _⟩ := ih p mine (.inl (turns.turn derived running fired named).consumed.1) above keyedP
+        rcases sown.sprung derived fired named was held with ⟨above, step, keyedP, same⟩ | woken
+        case inr => exact absurd comes (woken trail mine)
+        obtain ⟨top, ⟨isTop, below⟩, _⟩ := have active := (turns.turn derived running fired named).consumed.1
+          ih p ⟨mine, _, _, _, _, trail, active⟩ (.inl active) above keyedP
         have batch : batchOf key = above := by rw [same]; unfold batchOf; rw [Laws.State.UnitKey.parent?_push]
         rw [home_child keyed pre bursts active0 trail fired named mine was held inside]
         exact ⟨top, ⟨isTop, below.trans (batch ▸ batch_below key)⟩, .inr (batch ▸ below)⟩
@@ -86,8 +91,8 @@ theorem Sown.strangers {fans : Fans ctx.program} {begin_ : State → Lineage ctx
     Strangers (sideOf ctx (gathered fans begin_ rest) own d log s g spot) (sideOf ctx (gathered fans begin_ rest) own' d log s g fun y x => (spot x y).swap) := by
   let One := Comes ctx (gathered fans begin_ rest) own d log s g
   let Other := Comes ctx (gathered fans begin_ rest) own' d log s g
-  have placed := fun {x key} (comes : One x) (is : KeyOf x key) => let ⟨inside, _, _, _, _, trail, active⟩ := comes; sown.below turns keyed pre bursts active0 trail x inside (.inl active) key is
-  have placed' := fun {y key} (comes : Other y) (is : KeyOf y key) => let ⟨inside, _, _, _, _, trail, active⟩ := comes; sown.below turns keyed pre bursts' active0' trail y inside (.inl active) key is
+  have placed := fun {x key} (comes : One x) (is : KeyOf x key) => let ⟨_, _, _, _, _, trail, active⟩ := comes; sown.below turns keyed pre bursts active0 trail x comes (.inl active) key is
+  have placed' := fun {y key} (comes : Other y) (is : KeyOf y key) => let ⟨_, _, _, _, _, trail, active⟩ := comes; sown.below turns keyed pre bursts' active0' trail y comes (.inl active) key is
   -- Neither home lies below the other, so no key lies below both.
   have never : ∀ {x y kx ky}, One x → Other y → KeyOf (home (G d) s x0 x) kx → KeyOf (home (G d) s y0 y) ky → ¬ Below kx ky ∧ ¬ Below ky kx :=
     fun comes comes' is is' => ⟨sown.antichain pre (home_held active0 _) (home_held active0' _) (clear _ _ comes comes') is is',
@@ -188,5 +193,34 @@ theorem supplied_of_sown {inv : State → Prop} {ι : Type} {K : ι → Cover} {
   cases otherBurst.unique bursts'
   exact sown.strangers turns keyed pre bursts bursts' (active_of_enabled enabled) (active_of_enabled enabled') foes
     (turns.clears lawful fit kinds sorted keyed rivals held pre bursts bursts' (active_of_enabled enabled) (active_of_enabled enabled') foes)
+
+/-- **Two bursts end no one group, nor one in the other's**, where a burst that ends a group starts in it: the group outlives whatever of the other
+burst stands in it. -/
+theorem rivals_of_starts {inv : State → Prop} {ι : Type} {K : ι → Cover} {fans : Fans ctx.program} {begin_ : State → Lineage ctx.program} {rest : ClosureUnit → State → State → Lineage ctx.program → Lineage ctx.program}
+    (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit ctx.program s) (kinds : ∀ i, UnitKind ctx inv (K i)) (sorted : Sorted K)
+    (turns : Turns ctx G (Covering K) fans begin_ rest first start) (keyed : Keys ctx G (gathered fans begin_ rest) first start)
+    (holds : ∀ {d' log' a ga}, Derived Registry.hooks ctx (gathered fans begin_ rest) none first start (begin_ start) d' log' a ga → inv a)
+    (nested : ∀ {d s x y z}, (G d).within s x y → (G d).within s y z → (G d).within s x z)
+    (starts : ∀ {d log s g x0 x own}, Derived Registry.hooks ctx (gathered fans begin_ rest) none first start (begin_ start) d log s g → Bursts s x0 own → Active s x0 →
+      Comes ctx (gathered fans begin_ rest) own d log s g x → (G d).owed s (home (G d) s x0 x) →
+      (G d).within s (home (G d) s x0 x) x0 ∧ Comes ctx (gathered fans begin_ rest) own d log s g (home (G d) s x0 x)) :
+    Rivals ctx G (gathered fans begin_ rest) first start := by
+  intro d log s g x0 y0 x y own own' pre bursts bursts' active0 active0' foes comes comes' owed owed'
+  obtain ⟨inside, ends⟩ := starts pre bursts active0 comes owed
+  obtain ⟨inside', ends'⟩ := starts pre bursts' active0' comes' owed'
+  -- A group that a burst ends does not hold what stands beside the burst.
+  have outside : ∀ {x0 y0 z own own'}, Bursts s x0 own → Bursts s y0 own' → Active s x0 → Active s y0 → (∀ x y, own x → own' y → Active s x → Active s y → x ≠ y ∧ ¬ Mates s x y) →
+      (G d).owed s z → Comes ctx (gathered fans begin_ rest) own d log s g z → ¬ (G d).within s z y0 := by
+    rintro x0 y0 z own own' bursts bursts' active0 active0' foes owed ⟨mine, _, _, _, _, trail, active⟩ within
+    have stands := trail.beside lawful fit kinds sorted turns keyed holds pre bursts active0 active0'
+      (fun mine => (foes _ _ mine bursts'.begins active0' active0').1 rfl) fun _ mine mates => (foes _ _ mine bursts'.begins mates.1 active0').2 mates
+    exact (stands.2.2 z (.inr owed) (.inl active) ((turns.grouped (trail.derived pre)).clear active stands.1.1 fun same => by
+      subst same
+      exact (foes _ _ mine bursts'.begins active0' active0').1 rfl)).2.1 within
+  have foes' : ∀ y x, own' y → own x → Active s y → Active s x → y ≠ x ∧ ¬ Mates s y x := fun y x inY inX activeY activeX =>
+    ⟨Ne.symm (foes x y inX inY activeX activeY).1, fun mates => (foes x y inX inY activeX activeY).2 mates.symm⟩
+  have far := outside bursts bursts' active0 active0' foes owed ends
+  have far' := outside bursts' bursts active0' active0 foes' owed' ends'
+  exact ⟨fun same => far (same ▸ inside'), fun within => far (nested within inside'), fun within => far' (nested within inside)⟩
 
 end Kernel.Proofs.Concurrency.Equal
