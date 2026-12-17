@@ -106,7 +106,7 @@ theorem throw_turn (unmarked : Unmarked ctx.program) (unoffered : Unoffered Regi
     (at_ : Settled ctx.program s) (queued : s.queuedTokens[u]? = some (.flow f σ)) (ran : tokenUnit Registry.hooks ctx u (.flow f σ) s = .ok t)
     (visitOf : OpenItem → Visit) (fan : FanOut ctx.program) (grouped : Grouped G s) :
     ∃ heard : Heard, let visits := heard.receivers.map visitOf; ∀ said : Broadcast (ctx := ctx) G cover s t u (Thrown u out σ visits t) fan (fun y => thrownTag visits (placeOf u visits y)),
-      (∀ y new, fans.ext d' (.token u) s t y = [⟨fan, u, _, said.tags y new⟩]) → fans.own d' (.token u) s t = [⟨fan, u, .continuation, said.continues⟩] →
+      (∀ y new, fans.ext d' (.token u) s t y = [⟨fan, u, _, said.tags y new⟩]) → fans.own d' (.token u) s t [⟨fan, u, .continuation, said.continues⟩] →
       Turn G cover fans d' (.token u) s t (.token u) := by
   obtain ⟨heard, spent, lives⟩ := throw_thrown unmarked unoffered absorbs plain typed at_ queued ran visitOf
   refine ⟨heard, ?_⟩
@@ -124,26 +124,25 @@ theorem throw_turn (unmarked : Unmarked ctx.program) (unoffered : Unoffered Regi
   refine Fanned.turn (New := Thrown u out σ visits t) (branch := branch) (own := own') grouped {
     consumed := ⟨⟨_, queued⟩, fun held => held.elim spent said.gone⟩
     lives := fun y held => Classical.byCases .inl fun new => .inr ((lives y (said.opens y held new)).resolve_left fun was => new (.inl was))
-    queued := fun y new => ⟨live new, said.ended y new⟩
     stays := said.stays
     kept := said.kept
     clear := said.clear
     mates := fun z _ _ ⟨_, _, _, ⟨_, same, _⟩, _⟩ => by cases same
-    ext := fun y new => by rw [branched new]; exact ext y new
+    born := fun y new => ⟨.inl (live new), .inl ⟨live new, said.ended y new, by rw [branched new]; exact ext y new⟩⟩
     silent := own
     siblings := fun x y new new' apart => ?_
-    arms := fun x y new new' apart => by rw [branched new, branched new']; exact said.arms x y new new' apart
-    lies := said.lies
+    arms := fun x y new new' apart => by rw [branched new, branched new']; exact .inl ⟨live new, said.arms x y new new' apart.1⟩
+    lies := fun x account new covered => .inl ⟨live new, said.lies x account new covered⟩
     leaves := fun x z new owed held inside outside => ?_ }
   · rw [branched new, branched new']
-    refine ⟨⟨rfl, rfl, fun same => apart (thrown_unique new new' (tag_unique (thrown_place new) (thrown_place new') same))⟩, fun _ => ⟨live new, live new', ?_⟩⟩
+    refine ⟨⟨rfl, rfl, fun same => apart.1 (thrown_unique new new' (tag_unique (thrown_place new) (thrown_place new') same))⟩, fun _ => ⟨live new, live new', ?_⟩⟩
     rcases new with ⟨some_, i, _, _, rfl, _⟩ | ⟨none_, rfl, _⟩ <;> rcases new' with ⟨some', j, _, _, rfl, _⟩ | ⟨none', rfl, _⟩
     · exact ⟨u, ⟨_, rfl, batchOf_signalUnit u i⟩, ⟨_, rfl, batchOf_signalUnit u j⟩⟩
     · exact absurd none' some_
     · exact absurd none_ some'
-    · exact absurd rfl apart
+    · exact absurd rfl apart.1
   · obtain ⟨unordered, covers⟩ := said.spares x z new owed held inside outside
     rw [branched new]
-    exact ⟨⟨⟨rfl, rfl, fun same => outside (said.remains z owed held inside x new same.symm)⟩, fun ordered => ordered.elim unordered.1 unordered.2⟩, covers⟩
+    exact ⟨⟨⟨rfl, rfl, fun same => outside (said.remains z owed held inside x new same.symm)⟩, fun ordered => ordered.elim unordered.1 unordered.2⟩, covers.1, .inl ⟨live new, covers.2⟩⟩
 
 end Kernel.Proofs.Concurrency.Equal

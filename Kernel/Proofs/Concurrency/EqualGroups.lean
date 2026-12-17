@@ -29,7 +29,8 @@ def Ends : Item → Prop
 /-- What the mechanisms say of one unit: the branch each item it queues is, and the branch the unit's own place goes on with, queued or not. -/
 structure Fans (program : Program) where
   ext : Option UnitKey → ClosureUnit → State → State → Item → List (Branch program)
-  own : Option UnitKey → ClosureUnit → State → State → List (Branch program)
+  own : Option UnitKey → ClosureUnit → State → State → List (Branch program) → Prop
+  goes : ∀ d unit s after, ∃ tail, own d unit s after tail
 
 /-- **The rule**: an item a unit queues takes its parent's lineages and its branch; whatever is not live, and what ends a group when it
 becomes live, takes every lineage recorded. -/
@@ -40,7 +41,7 @@ def gathered {program : Program} (fans : Fans program) (start : State → Lineag
     keep := fun _ l => l.length
     ext := fans.ext d unit s after
     rerooted := fun y => ¬ (Active after y ∧ (Active s y ∨ ¬ Ends y))
-    roots := fun _ l => (∃ y, g y l) ∨ ∃ p lp, itemOf unit = some p ∧ g p lp ∧ l = lp ++ fans.own d unit s after }
+    roots := fun _ l => (∃ y, g y l) ∨ ∃ p lp tail, (itemOf unit = some p ∧ g p lp) ∧ fans.own d unit s after tail ∧ l = lp ++ tail }
   rest := rest
 
 /-! ## Groups -/
@@ -101,7 +102,7 @@ structure Partings (G : Groups) (cover : State → Laws.Flow.Account → Item �
 /-- What a unit's step adds to its own lineages for an item it leaves behind. -/
 inductive Tail (fans : Fans ctx.program) (d : Option UnitKey) (unit : ClosureUnit) (s after : State) (x : Item) : List (Branch ctx.program) → Prop where
   | queued : Active after x → ¬ Active s x → ¬ Ends x → Tail fans d unit s after x (fans.ext d unit s after x)
-  | ended : ¬ (Active after x ∧ (Active s x ∨ ¬ Ends x)) → Tail fans d unit s after x (fans.own d unit s after)
+  | ended {tail : List (Branch ctx.program)} : ¬ (Active after x ∧ (Active s x ∨ ¬ Ends x)) → fans.own d unit s after tail → Tail fans d unit s after x tail
 
 /-- Two items part at the fan-out of the step that left them. -/
 def Forked (G : Groups) (cover : State → Laws.Flow.Account → Item → Prop) (fans : Fans ctx.program) (d : Option UnitKey) (unit : ClosureUnit) (s after : State) (x y : Item) : Prop :=
@@ -135,7 +136,7 @@ theorem tail_next (named : itemOf unit = some p) {t lp : List (Branch ctx.progra
   rw [next_gathered named]
   cases tail with
   | queued active fresh not => exact .inr (.inl ⟨fun re => re ⟨active, .inr not⟩, ⟨active, fresh, not⟩, lp, inParent, by simp [gathered]⟩)
-  | ended re => exact .inl ⟨re, .inr ⟨p, lp, named, inParent, rfl⟩⟩
+  | ended re goes => exact .inl ⟨re, .inr ⟨p, lp, _, ⟨named, inParent⟩, goes, rfl⟩⟩
 
 /-- What the ghost held and holds keeps its lineages. -/
 theorem kept_next (named : itemOf unit = some p) (grouped : Grouped G s) (held : G.Held s x) {l : List (Branch ctx.program)} (inX : g x l) :
@@ -148,7 +149,7 @@ theorem kept_next (named : itemOf unit = some p) (grouped : Grouped G s) (held :
 
 theorem new_tail (grouped : Grouped G after) (new : ¬ G.Held s x) (held : G.Held after x) : ∃ t, Tail fans d unit s after x t := by
   by_cases ends : Ends x
-  · exact ⟨_, .ended fun ⟨_, either⟩ => either.elim (fun was => new (.inl was)) fun not => not ends⟩
+  · exact (fans.goes d unit s after).imp fun _ goes => .ended (fun ⟨_, either⟩ => either.elim (fun was => new (.inl was)) fun not => not ends) goes
   · exact ⟨_, .queued (held.resolve_right fun owed => ends (grouped.ends x owed)) (fun was => new (.inl was)) ends⟩
 
 /-- A new item stands wherever the unit stood. -/
@@ -192,7 +193,8 @@ theorem Partings.carried (partings : Partings G cover s g) (grouped : Grouped G 
     · by_cases live : Active s x
       · obtain ⟨l, inX⟩ := partings.rooted x live
         exact ⟨l, kept_next named grouped was inX⟩
-      · exact ⟨_, tail_next named (.ended fun both => both.2.elim live fun not => not (grouped.ends x (was.resolve_left live))) inParent⟩
+      · obtain ⟨_, goes⟩ := fans.goes d unit s after
+        exact ⟨_, tail_next named (.ended (fun both => both.2.elim live fun not => not (grouped.ends x (was.resolve_left live))) goes) inParent⟩
     · obtain ⟨t, tail⟩ := new_tail (fans := fans) (d := d) (unit := unit) grouped' was (.inl active)
       exact ⟨_, tail_next named tail inParent⟩
   · by_cases wasX : G.Held s x <;> by_cases wasY : G.Held s y

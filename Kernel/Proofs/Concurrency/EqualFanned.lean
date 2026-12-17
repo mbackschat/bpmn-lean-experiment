@@ -20,24 +20,29 @@ variable {ctx : Ctx} {G : Groups} {cover : State → Laws.Flow.Account → Item 
 
 /-! ## A fan-out -/
 
-/-- **What a unit that queues the items `New` owes**: each its branch, two of them siblings whose accounts against each other cover them; and where
-one leaves a group the unit ran in, the unit's own place, which stays, parts from it. -/
+/-- **What a unit that leaves the items `New` owes**, a group it opens among them: each its branch, two of them, neither in the other, siblings whose
+accounts against each other cover them; and where one leaves a group the unit ran in, the unit's own place, which stays, parts from it. -/
 structure Fanned (G : Groups) (cover : State → Laws.Flow.Account → Item → Prop) (fans : Fans ctx.program) (d : Option UnitKey) (unit : ClosureUnit)
     (s after : State) (p : Item) (New : Item → Prop) (branch : Item → Branch ctx.program) (own : Branch ctx.program) : Prop where
   consumed : Active s p ∧ ¬ G.Held after p
   lives : ∀ y, G.Held after y → G.Held s y ∨ New y
-  queued : ∀ y, New y → Active after y ∧ ¬ Ends y
   stays : ∀ y, Active s y → G.Held after y → ¬ Ends y ∨ (∃ key, y = .signal key) → Active after y
   kept : ∀ y account, G.Held s y → G.Held after y → G.Covers cover s account y → G.Covers cover after account y
   clear : ∀ x y, G.Held s x → G.Held s y → G.Held after x → G.Held after y → G.Clear after x y → G.Clear s x y
   mates : ∀ z (a b : Branch ctx.program), Mates s p z → a.Sibling b → a.Ordered b → cover s (a.against b) p → cover s (b.against a) z → ¬ G.Held after z
-  ext : ∀ y, New y → fans.ext d unit s after y = [branch y]
-  silent : fans.own d unit s after = [own]
-  siblings : ∀ x y, New x → New y → x ≠ y → (branch x).Sibling (branch y) ∧ ((branch x).Ordered (branch y) → Mates after x y)
-  arms : ∀ x y, New x → New y → x ≠ y → cover after ((branch x).against (branch y)) x
-  lies : ∀ x account, New x → cover s account p → cover after account x
+  born : ∀ y, New y → G.Held after y ∧ ((Active after y ∧ ¬ Ends y ∧ fans.ext d unit s after y = [branch y]) ∨ (Ends y ∧ fans.own d unit s after [branch y]))
+  silent : fans.own d unit s after [own]
+  siblings : ∀ x y, New x → New y → G.Clear after x y → (branch x).Sibling (branch y) ∧ ((branch x).Ordered (branch y) → Mates after x y)
+  arms : ∀ x y, New x → New y → G.Clear after x y → G.Covers cover after ((branch x).against (branch y)) x
+  lies : ∀ x account, New x → cover s account p → G.Covers cover after account x
   leaves : ∀ x z, New x → G.owed s z → G.Held after z → G.within s z p → ¬ G.within after z x →
-    (own.Sibling (branch x) ∧ ¬ own.Ordered (branch x)) ∧ G.Covers cover after (own.against (branch x)) z ∧ cover after ((branch x).against own) x
+    (own.Sibling (branch x) ∧ ¬ own.Ordered (branch x)) ∧ G.Covers cover after (own.against (branch x)) z ∧ G.Covers cover after ((branch x).against own) x
+
+theorem Fanned.tail {New : Item → Prop} {branch : Item → Branch ctx.program} {own : Branch ctx.program} (fanned : Fanned G cover fans d unit s after p New branch own)
+    (born : New x) (new : ¬ G.Held s x) : Tail fans d unit s after x [branch x] := by
+  rcases (fanned.born x born).2 with ⟨active, unended, ext⟩ | ⟨ends, goes⟩
+  · rw [← ext]; exact .queued active (fun was => new (.inl was)) unended
+  · exact .ended (fun both => both.2.elim (fun was => new (.inl was)) fun not => not ends) goes
 
 /-- **A fan-out's unit owes the ghost no more.** -/
 theorem Fanned.turn {New : Item → Prop} {branch : Item → Branch ctx.program} {own : Branch ctx.program} (grouped : Grouped G s)
@@ -49,29 +54,24 @@ theorem Fanned.turn {New : Item → Prop} {branch : Item → Branch ctx.program}
   mates := fanned.mates
   lies x account new held covered := by
     have born := (fanned.lives x held).resolve_left new
-    exact .inl ⟨(fanned.queued x born).1, fanned.lies x account born covered⟩
+    exact fanned.lies x account born covered
   outside x z new held was stays clear := by
     have born := (fanned.lives x held).resolve_left new
-    obtain ⟨active, unended⟩ := fanned.queued x born
     have holds : ¬ G.within s p z := grouped.done p z fanned.consumed.1 was
     by_cases inside : G.within s z p
     · have rests : ¬ Active s z := fun active => grouped.done z p active (.inl fanned.consumed.1) inside
       have owed := was.resolve_left rests
       obtain ⟨⟨sibling, unordered⟩, coverZ, coverX⟩ := fanned.leaves x z born owed stays inside clear.2.2
       have ends := grouped.ends z owed
-      refine .inr ⟨ends, rests, branch x, own, [], [], ?_, ?_, sibling.symm, fun ordered => absurd ordered (sibling.unordered unordered), .inl ⟨active, coverX⟩, coverZ⟩
-      · rw [← fanned.ext x born]; exact .queued active (fun was => new (.inl was)) unended
-      · rw [← fanned.silent]; exact .ended fun both => both.2.elim rests fun not => not ends
+      refine .inr ⟨ends, rests, branch x, own, [], [], ?_, ?_, sibling.symm, fun ordered => absurd ordered (sibling.unordered unordered), coverX, coverZ⟩
+      · exact fanned.tail born new
+      · exact .ended (fun both => both.2.elim rests fun not => not ends) fanned.silent
     · exact .inl ⟨fun same => fanned.consumed.2 (same ▸ stays), holds, inside⟩
   forks x y new held new' held' clear := by
     have born := (fanned.lives x held).resolve_left new
     have born' := (fanned.lives y held').resolve_left new'
-    obtain ⟨active, unended⟩ := fanned.queued x born
-    obtain ⟨active', unended'⟩ := fanned.queued y born'
-    obtain ⟨sibling, mates⟩ := fanned.siblings x y born born' clear.1
-    refine ⟨branch x, branch y, [], [], ?_, ?_, sibling, mates, .inl ⟨active, fanned.arms x y born born' clear.1⟩, .inl ⟨active', fanned.arms y x born' born (Ne.symm clear.1)⟩⟩
-    · rw [← fanned.ext x born]; exact .queued active (fun was => new (.inl was)) unended
-    · rw [← fanned.ext y born']; exact .queued active' (fun was => new' (.inl was)) unended'
+    obtain ⟨sibling, mates⟩ := fanned.siblings x y born born' clear
+    refine ⟨branch x, branch y, [], [], fanned.tail born new, fanned.tail born' new', sibling, mates, fanned.arms x y born born' clear, fanned.arms y x born' born clear.symm⟩
 
 /-! ## A group and its members -/
 

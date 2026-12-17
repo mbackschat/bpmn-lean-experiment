@@ -438,7 +438,8 @@ open Classical in
 /-- The two tokens the split queues are its two branches; nothing else fans out here. -/
 noncomputable def fans' : Fans ctx'.program where
   ext _ unit _ _ y := if unit = .token key0 then (if y = .token keyC then [branchC closes] else if y = .token keyD then [branchD closes] else []) else []
-  own _ _ _ _ := []
+  own _ _ _ _ tail := tail = []
+  goes _ _ _ _ := ⟨[], rfl⟩
 
 /-- No group stands: the closure enters no Scope and begins no instance or compensation. -/
 def groupless : Groups := { owed := fun _ _ => False, within := fun _ _ _ => False, covers := fun _ _ _ => False }
