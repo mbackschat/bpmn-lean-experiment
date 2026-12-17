@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Proofs.Concurrency.EqualUnits
+public import Kernel.Proofs.Concurrency.EqualRuns
 import all Kernel.State
 import all Kernel.Step.Commit
 import all Kernel.Feature.Work
@@ -158,26 +159,71 @@ theorem throw_owed_beside (declared : Declared ctx) (unmarked : Unmarked ctx.pro
     (fun at_ queued ran => throw_settled unmarked unoffered at_ absorbs queued plain typed ran)
     fun _ _ ran _ _ outside _ => throw_confined unmarked unoffered absorbs plain typed at_ queued ran (outside _ (.inl rfl))
 
-/-- A throw exposes where its token stands and each open item its Signal reaches that waits at its own element: its account's use of
-that item stands there. -/
+/-! ## What the throw's account exposes of its receivers -/
+
+/-- The element `id` is neither a Scope nor an Activity. -/
+def Leaf (program : Program) (id : ElementId) : Prop :=
+  ∀ element, program.element? id = some element → element.scope? = none ∧ element.activity? = none
+
+/-- What an account removes whole is a Scope or an Activity: a boundary's host, or a looping Activity. -/
+def RootsWhole (program : Program) (account : Laws.Flow.Account) : Prop :=
+  ∀ region root, account.withdraws region → region.inclusive = true → region.root = some root → ¬ Leaf program root
+
+/-- The account exposes each place of the work: at its own element, or where an Event waits there for another element it
+exposes, such as a boundary's host or the Event Sub-Process a start begins. -/
+def ExposesWaits (program : Program) (s : State) (account : Laws.Flow.Account) (effect : Bridge.Effect) : Prop :=
+  ∀ place, effect.places place → ∃ id, account.exposed id ∧ (program.element? id).isSome = true ∧ ∃ holder ∈ s.scopes, holder.id = place.scope ∧
+    ((id = place.element ∧ PlacedIn program holder id) ∨ (Leaf program place.element ∧ LiesIn program holder id ∧
+      ∀ outer ∈ s.scopes, Laws.State.Within s place.scope outer.id → outer.element ≠ some id))
+
+/-- `exposed_apart`, for work that also waits for an element beside its own. -/
+theorem waits_apart {program : Program} (il : Laws.IL.ILNested program) {s : State} (nested : NestedKey program s) (formed : WellFormed program s)
+    {own other : Laws.Flow.Account} {effect effect' : Bridge.Effect} (whole : RootsWhole program own) (exposes : ExposesWaits program s other effect') :
+    Bridge.ExposedApart program (Removal.RunRemoves program s) own other effect effect' :=
+  fun _ _ place withdraws _ bounded places reached => by
+    obtain ⟨id, exposed, known, holder, held, at_, ⟨rfl, placed⟩ | ⟨leaf, lies, inner⟩⟩ := exposes place places
+    · exact ⟨_, exposed, Removal.removes_of_run il nested formed.distinct bounded held at_ placed known reached⟩
+    · refine ⟨id, exposed, ?_⟩
+      rcases bounded with everything | within
+      · exact .everything everything
+      rcases within place reached with ⟨inclusive, rooted⟩ | ⟨anchor, anchored⟩
+      · exact (whole _ _ withdraws inclusive rooted leaf).elim
+      · exact (Removal.covered_within il nested formed.distinct anchored.member anchored.anchors anchored.within rfl holder held at_ id lies known).resolve_right
+          fun ⟨_, named⟩ => inner anchor anchored.member anchored.within named
+
+/-- What the visit a throw makes to a receiver exposes: the element the receiver's subscription hangs on, or the Event Sub-Process
+the visit begins. -/
+inductive Exposing (program : Program) : Laws.Flow.Visit → ElementId → Prop where
+  | anchor {visit : Laws.Flow.Visit} {id : ElementId} : Laws.Flow.Anchors program visit id → Exposing program visit id
+  | begun {element : Element} : Exposing program (.enters element) element.header.id
+
+/-- **A throw's account exposes where its token stands and every open item its Signal reaches**, whatever it waits at. Where an item
+stands is one fact of the item and its subscription. -/
 theorem throw_exposes {unit : Laws.Flow.WorkUnit} {g : FlowId} {e : ElementId} {header : Header} {payload : EventPayload} {record : SignalThrow}
     {out : FlowId} (plain : PlainThrow ctx g e header payload record out) (shared : Laws.Flow.Shared ctx.program unit (.enters (.event header payload)))
     (runs : ¬ Laws.Flow.Stops unit.walk (.event header payload)) {v : UnitKey} {τ : ScopeOccurrenceId} {s : State} (formed : WellFormed ctx.program s)
     (nests : Nests ctx.program s) (queued : s.queuedTokens[v]? = some (.flow g τ))
-    (sited : ∀ (address : SignalAddress) (key : ItemKey) item, s.openItems[key]? = some item → Waits address item = true →
-      item.site = .wait ∧ Addressed ctx.program item ∧ (ctx.program.element? item.element).isSome = true ∧
-        ∃ holder ∈ s.scopes, holder.id = item.scope ∧ PlacedIn ctx.program holder item.element) :
-    Exposes ctx.program s (unit.account ctx.program) (throwEffect ctx τ e (beginReads ctx.program (.event header payload)) record s) := fun place places => by
+    (sited : ∀ (address : SignalAddress) (key : ItemKey) item, Feature.Propagation.thrownAddress ctx (s.evalContext ctx.program τ) record = .ok address →
+      s.openItems[key]? = some item → Waits address item = true → ∃ visit id, Laws.Flow.SignalCaught ctx.program (.event header payload) visit ∧
+        Exposing ctx.program visit id ∧ (ctx.program.element? id).isSome = true ∧ ∃ holder ∈ s.scopes, holder.id = item.scope ∧
+          ((id = item.element ∧ PlacedIn ctx.program holder id) ∨ (Leaf ctx.program item.element ∧ LiesIn ctx.program holder id ∧
+            ∀ outer ∈ s.scopes, Laws.State.Within s item.scope outer.id → outer.element ≠ some id))) :
+    ExposesWaits ctx.program s (unit.account ctx.program) (throwEffect ctx τ e (beginReads ctx.program (.event header payload)) record s) := fun place places => by
+  classical
   rcases places with rfl | ⟨address, key, item, addressed, found, waits, rfl⟩
-  · exact token_exposes plain.target plain.found shared formed nests queued (effect := catchEffect τ e {}) (fun _ h => h) _ rfl
-  · obtain ⟨site, named, known, placed⟩ := sited address key item found waits
-    obtain ⟨used, uses, thing, _⟩ := (throw_sound (bounded := fun _ _ => True) plain.role shared runs τ e s).uses { thing := .subscriptions item.element, takes := false }
-      ⟨rfl, rfl, address, item, _, addressed, waits, named, .wait site, rfl⟩
-    exact ⟨.inr ⟨used, uses, by rw [thing]; rfl⟩, known, placed⟩
+  · obtain ⟨exposed, known, holder, held, at_, placed⟩ :=
+      token_exposes plain.target plain.found shared formed nests queued (effect := catchEffect τ e {}) (fun _ h => h) _ rfl
+    exact ⟨_, exposed, known, holder, held, at_, .inl ⟨rfl, placed⟩⟩
+  · obtain ⟨visit, id, caught, exposing, known, where_⟩ := sited address key item addressed found waits
+    refine ⟨id, ?_, known, where_⟩
+    have acts : Laws.Flow.Acts ctx.program unit (.event header payload) := .inr ⟨⟨_, shared⟩, runs⟩
+    cases exposing with
+    | anchor anchors => exact .inr ⟨{ thing := .subscriptions id, takes := decide (Laws.Flow.TakesSubscription visit) }, .signals acts caught anchors decide_eq_true_iff, rfl⟩
+    | begun => exact .inl ⟨_, rfl, resumed_walked acts caught⟩
 
 /-- **A Terminate End and a Signal throw that begin concurrently commute on the registered hooks, from the admission law**, though the
 throw reads every open item and the Terminate End removes some: the law has no throw reach a subscription within what a concurrent unit
-removes. `exposes` is the throw's own: each item it reaches is one its account's uses stand at. -/
+removes. `exposes` is the throw's own (`throw_exposes`), `whole` the program's. -/
 theorem terminate_throw_commute (declared : Declared ctx) (law : Laws.Flow.Apart ctx.program) (unmarked : Unmarked ctx.program)
     (unconditional : ∀ id, Feature.Subscriptions.conditionOf? ctx id = none) (il : Laws.IL.ILNested ctx.program) {mechanism : QueuingMechanism}
     {unit unit' : Laws.Flow.WorkUnit} (concurrent : Laws.Flow.Concurrent ctx.program mechanism (unit.account ctx.program) (unit'.account ctx.program))
@@ -190,7 +236,7 @@ theorem terminate_throw_commute (declared : Declared ctx) (law : Laws.Flow.Apart
     (distinct : p.tokenUnit i ≠ q.tokenUnit j) {σ τ : ScopeOccurrenceId} (queued : s.queuedTokens[p.tokenUnit i]? = some (.flow f σ))
     (queued' : s.queuedTokens[q.tokenUnit j]? = some (.flow g τ)) {entry : ScopeOccurrence} (found : s.scopeMap[σ]? = some entry)
     (anchors : Removal.Anchors ctx.program (terminated header) entry)
-    (exposes : Exposes ctx.program s (unit'.account ctx.program) (throwEffect ctx τ e (beginReads ctx.program (.event header' payload')) record s))
+    (whole : RootsWhole ctx.program (unit.account ctx.program)) (exposes : ExposesWaits ctx.program s (unit'.account ctx.program) (throwEffect ctx τ e (beginReads ctx.program (.event header' payload')) record s))
     (ran : tokenUnit Registry.hooks ctx (p.tokenUnit i) (.flow f σ) s = .ok t) (ran' : tokenUnit Registry.hooks ctx (q.tokenUnit j) (.flow g τ) s = .ok t') :
     (t.queuedTokens[q.tokenUnit j]? = some (.flow g τ) ∧ t'.queuedTokens[p.tokenUnit i]? = some (.flow f σ)) ∧
       ∃ x, tokenUnit Registry.hooks ctx (q.tokenUnit j) (.flow g τ) t = .ok x ∧ tokenUnit Registry.hooks ctx (p.tokenUnit i) (.flow f σ) t' = .ok x := by
@@ -204,6 +250,6 @@ theorem terminate_throw_commute (declared : Declared ctx) (law : Laws.Flow.Apart
     (throw_owed_beside declared unmarked unoffered unseeded' (absorbs_token ctx q j) throws typedE at_ fresh' queued' unnested)
     (fun _ => trivial) (fun _ => trivial) (fun _ h => (idle h).elim)
     (terminate_sound terminates.role walked at_.formed d found anchors) (throw_sound throws.role walked' runs τ e s)
-    (exposed_apart il nested at_.formed exposes) (fun _ _ _ _ removes => removes.elim) ran ran'
+    (waits_apart il nested at_.formed whole exposes) (fun _ _ _ _ removes => removes.elim) ran ran'
 
 end Kernel.Proofs.Concurrency.Equal
