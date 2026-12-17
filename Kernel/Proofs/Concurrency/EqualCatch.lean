@@ -182,11 +182,7 @@ theorem catch_told {ctx : Ctx} {v : UnitKey} {g : FlowId} {e : ElementId} {τ : 
         refine ⟨.completes (.event header payload), signal, ⟨_, Laws.IL.element?_mem plain.found,
           .caught (Laws.IL.event?_event header payload) (Laws.IL.catch?_catch plain.role) declared⟩, named, fun id hangs => ?_⟩
         have named : (Element.event header payload).header.id = e := Laws.IL.element?_header plain.found
-        cases hangs with
-        | wait => exact .inl (element.trans named.symm)
-        | boundary at_ => rw [site] at at_; cases at_
-        | arm at_ => rw [site] at at_; cases at_
-        | start at_ => rw [site] at at_; cases at_
+        exact .inl (((HangsOn.wait (program := ctx.program) site).unique hangs).symm.trans (element.trans named.symm))
       · have := HangsOn.wait (program := ctx.program) site
         rwa [element] at this
   reads c read := by
