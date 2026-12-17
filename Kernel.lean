@@ -290,6 +290,7 @@ public import Kernel.Proofs.Compensation.Triggers
 public import Kernel.Proofs.Concurrency
 public import Kernel.Proofs.Concurrency.Bridge
 public import Kernel.Proofs.Concurrency.Closure
+public import Kernel.Proofs.Concurrency.EqualAnchors
 public import Kernel.Proofs.Concurrency.EqualApart
 public import Kernel.Proofs.Concurrency.EqualAt
 public import Kernel.Proofs.Concurrency.EqualBegin
