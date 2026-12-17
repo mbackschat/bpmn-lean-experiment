@@ -133,7 +133,9 @@ const listWriters = (reversed: boolean): Model => (program) => {
 
 test("schedule oracle: two writers leaving a list in opposite orders race in data, and a list is ordered data", () => {
   const same = judged(declared(listWriters(false)), fixedBounds);
-  assert.equal(same.verdict.tier, RaceTier.None, same.verdict.racing ?? "");
+  assert.equal(same.code, "flow.concurrentWrite");
+  // The list is the same either way, but the writer that runs first creates the variable and the other updates it.
+  assert.equal(same.verdict.tier, RaceTier.Journal);
   const reversed = judged(declared(listWriters(true)), fixedBounds);
   assert.equal(reversed.code, "flow.concurrentWrite");
   assert.equal(reversed.verdict.tier, RaceTier.Data);

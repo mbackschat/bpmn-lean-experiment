@@ -2,9 +2,9 @@
  * The schedule oracle's observation keys (`schedule-oracle.ts`) beside K3's `scheduleDisagreement`
  * (`schedule-agreement.ts`), on one table of two orders' committed states. Both compare a state observation and a host
  * view; the order of a list is data, so a list a model's variables hold differs in either comparator when it is
- * reordered, and only two paths are excused by design: the journal, a multiset of whole entries, and the population's
- * broadcast intents (issue #216). The comparators differ in exactly one row: a pure permutation of the intents is the
- * oracle's `listOrder`, which fails no lane, and a disagreement of the sweep, which excuses only the journal.
+ * reordered, and only two paths are excused by design: the facts in run order (the journal and an input's writes, opened
+ * items and decisions), multisets of whole entries, and the population's broadcast intents (issue #216). The comparators differ in exactly one row: a pure permutation of the intents is the
+ * oracle's `listOrder`, which fails no lane, and a disagreement of the sweep, which excuses only those facts.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -26,6 +26,9 @@ type Parts = Readonly<{
   journal?: readonly Json[];
   openWaits?: readonly Json[];
   intents?: readonly Json[];
+  writes?: readonly Json[];
+  opened?: readonly Json[];
+  decisions?: readonly Json[];
 }>;
 
 const text = (value: string): Json => ({ kind: "string", value });
@@ -38,10 +41,10 @@ const canonical = (waits: readonly Json[]): Json[] => {
   return [...waits].sort((left, right) => (elementOf(left) < elementOf(right) ? -1 : elementOf(left) > elementOf(right) ? 1 : 0));
 };
 
-const observed = ({ variables = [], scopes = [], journal = [], openWaits = [], intents = [] }: Parts): Observed => {
+const observed = ({ variables = [], scopes = [], journal = [], openWaits = [], intents = [], ...facts }: Parts): Observed => {
   const broadcasts = intents.length === 0 ? {} : { broadcasts: intents };
   return {
-    view: { status: "running", openWaits, journal, ...broadcasts },
+    view: { status: "running", openWaits, journal, ...facts, ...broadcasts },
     state: { kind: "state", instanceId: "I", status: "running", logicalTimeMs: 0, variables, scopes, openWaits: canonical(openWaits), ...broadcasts },
   };
 };
@@ -74,6 +77,11 @@ const pairs: ReadonlyArray<readonly [name: string, first: Observed, second: Obse
   ["open waits the host view lists in another order", observed({ openWaits: [wait("U1"), wait("U2")] }), observed({ openWaits: [wait("U2"), wait("U1")] }),
     RaceTier.Data, Action.Fail, "host view 0"],
   ["a reordered journal", observed({ journal: [...entries] }), observed({ journal: [...entries].reverse() }), RaceTier.None, Action.Agree, null],
+  ...(["writes", "opened", "decisions"] as const).flatMap((name) => [
+    [`reordered ${name}`, observed({ [name]: [key("a"), key("b")] }), observed({ [name]: [key("b"), key("a")] }), RaceTier.None, Action.Agree, null],
+    [`changed ${name}`, observed({ [name]: [key("a"), key("b")] }), observed({ [name]: [key("a"), key("a")] }),
+      RaceTier.Journal, Action.Fail, `host view 0 ${name}`],
+  ] as const),
   ["a duplicated journal entry", observed({ journal: [entries[0], entries[1]] }), observed({ journal: [entries[0], entries[1], entries[1]] }),
     RaceTier.Journal, Action.Fail, "host view 0 journal"],
   ["a journal entry whose own list is reordered", observed({ journal: [entry("c", ["c", "d"])] }), observed({ journal: [entry("c", ["d", "c"])] }),

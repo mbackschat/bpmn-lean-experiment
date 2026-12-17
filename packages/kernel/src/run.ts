@@ -413,6 +413,13 @@ type RunView = Readonly<{
   view: View; writes: readonly WriteFact[]; opened: readonly (readonly [OccurrenceKey, WaitView])[]; decisions: readonly DecisionFact[];
 }>;
 
+/** What a run shows of the committed `state`, whose host view is `view`. */
+export function runViewOf(program: Program, state: State, view: View): RunView {
+  return {
+    view, writes: publishedWrites(program, state), opened: publishedOpened(program, state), decisions: publishedDecisions(program, state),
+  };
+}
+
 /**
  * `runStep`, then the committed state's observation and host view, whose failure (`observationOf`) fails the input as the
  * step's would.
@@ -425,11 +432,7 @@ function observedStep(
   const view = hostView(program, stepped.value);
   const observed = observationOf(program, stepped.value, view);
   if (!observed.ok) return observed;
-  const shown = {
-    view, writes: publishedWrites(program, stepped.value), opened: publishedOpened(program, stepped.value),
-    decisions: publishedDecisions(program, stepped.value),
-  };
-  return committed([stepped.value, observed.value, shown] as const);
+  return committed([stepped.value, observed.value, runViewOf(program, stepped.value, view)] as const);
 }
 
 /**
@@ -689,7 +692,7 @@ function decisionJson(fact: DecisionFact): JsonValue {
  * Lean's `runViewJson`: `hostViewJson` with the input's `writes`, `opened` items and `decisions` beside it, each absent when
  * it made none.
  */
-function runViewJson({ view, writes, opened, decisions }: RunView): JsonValue {
+export function runViewJson({ view, writes, opened, decisions }: RunView): JsonValue {
   return {
     ...hostViewJson(view) as Record<string, JsonValue>,
     ...(writes.length === 0 ? {} : { writes: writes.map(writeJson) }),

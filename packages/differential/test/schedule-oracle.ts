@@ -32,7 +32,9 @@
  */
 import { decodeProgram, DeliveryTriggerTag, encodeState, firingStimulusFromJson, HaltTag, hostView, hostViewJson, InputTag, observationJson, SignalReach } from "@bpmn-lean/kernel";
 import type { Input, Outcome, Program, State, TimerFiring } from "@bpmn-lean/kernel";
-import { runStepScheduled, ScheduleTag, type Schedule } from "@bpmn-lean/kernel/testing";
+import { runStepScheduled, runViewJson, runViewOf, ScheduleTag, type Schedule } from "@bpmn-lean/kernel/testing";
+
+import { splitFacts } from "./schedule-agreement.ts";
 
 type Json = Record<string, unknown>;
 export type Stimulus = Json;
@@ -45,8 +47,9 @@ export const higherTier = (a: RaceTier, b: RaceTier): RaceTier => (tierRank[a] >
 
 /**
  * One input's observation, as the three keys the tiers compare. Every list keeps its order and multiplicity, a variable's
- * typed list and a nested one included, but two paths whose order is excluded by design: the journal, always a multiset
- * of whole entries, and the population's broadcast intents ([#216]), a multiset of whole intents in `unordered` and in
+ * typed list and a nested one included, but two paths whose order is excluded by design: the facts in run order
+ * (`splitFacts`: the journal and an input's writes, opened items and decisions), always multisets of whole entries, and
+ * the population's broadcast intents ([#216]), a multiset of whole intents in `unordered` and in
  * their order in `exact`. `data` is the data alone.
  *
  * [#216]: https://github.com/mbackschat/bpmn-lean-experiment/issues/216
@@ -57,18 +60,19 @@ export type Keys = Readonly<{ exact: string; unordered: string; data: string }>;
 const multisetOf = (entries: readonly unknown[]): string[] => entries.map((entry) => JSON.stringify(entry)).sort();
 
 /**
- * The keys of a committed state: `view` is its `hostViewJson`, `observed` its `observationJson` and `durable` the text of
+ * The keys of a committed state: `view` is its `runViewJson`, `observed` its `observationJson` and `durable` the text of
  * its `encodeState`, which holds neither the journal nor the intents.
  */
 export function keysOfView(view: Json, observed: ReturnType<typeof observationJson>, durable: string): Keys {
-  const { journal, openWaits, status, failure, broadcasts, ...rest } = view;
+  const [facts, shown] = splitFacts(view);
+  const { openWaits, status, failure, broadcasts, ...rest } = shown;
   const data = observed.ok
     ? { status, failure, openWaits, variables: (observed.value as Json).variables, scopes: (observed.value as Json).scopes }
     : { status, failure, openWaits, observationFailed: observed.failure };
   const whole = (intents: (broadcasts: readonly unknown[]) => readonly unknown[]): string => JSON.stringify({
     data,
     rest: { ...rest, ...(broadcasts === undefined ? {} : { broadcasts: intents(broadcasts as unknown[]) }) },
-    journal: multisetOf(journal as unknown[]),
+    facts,
     durable,
   });
   return { exact: whole((intents) => intents), unordered: whole(multisetOf), data: JSON.stringify(data) };
@@ -81,7 +85,8 @@ function keysOf(program: Program, outcome: Outcome): Keys {
     const text = JSON.stringify({ failed });
     return { exact: text, unordered: text, data: text };
   }
-  return keysOfView(hostViewJson(hostView(program, outcome.value)) as Json, observationJson(program, outcome.value), durableText(outcome.value));
+  const shown = runViewOf(program, outcome.value, hostView(program, outcome.value));
+  return keysOfView(runViewJson(shown) as Json, observationJson(program, outcome.value), durableText(outcome.value));
 }
 
 /** A committed state's `encodeState` as text; a Decimal's coefficient is a `bigint`, which JSON has no form for. */
