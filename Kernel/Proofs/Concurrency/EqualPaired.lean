@@ -55,22 +55,22 @@ def Comes (ctx : Ctx) (rule : Rule ctx.program) (own : Item → Prop) (d : Optio
 
 /-- **What one burst owes a family of spots**: its items start there, an item born keeps its parent's and is not cut back beyond it, and
 a re-rooted one is there. -/
-structure Spots (ctx : Ctx) (rule : Rule ctx.program) (cover : State → Laws.Flow.Account → Item → Prop) (own : Item → Prop) (d : Option UnitKey) (log : RunLog)
+structure Spots (ctx : Ctx) (rule : Rule ctx.program) (first : RunLog) (start : State) (cover : State → Laws.Flow.Account → Item → Prop) (own : Item → Prop) (d : Option UnitKey) (log : RunLog)
     (s : State) (g : Lineage ctx.program) (spot : Item → Spot ctx.program) : Prop where
   starts : ∀ item, own item → Active s item → At (cover s) g item (spot item)
-  born : ∀ {d' log' a ga unit keys after parent item}, Trail ctx rule own d log s g d' log' a ga → a.status = .running →
+  born : ∀ {d' log' a ga unit keys after parent item}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Trail ctx rule own d log s g d' log' a ga → a.status = .running →
     fire Registry.hooks ctx d' unit a = some (.ok (keys, after)) → itemOf unit = some parent → own parent → own item → Active after item →
     ¬ (rule.birth d' unit a after ga).rerooted item → (rule.birth d' unit a after ga).born item →
     spot item = spot parent ∧ ∀ rest, ga parent ((spot parent).common ++ (spot parent).a :: rest) →
       (spot parent).common.length < (rule.birth d' unit a after ga).keep item ((spot parent).common ++ (spot parent).a :: rest)
-  rooted : ∀ {d' log' a ga unit keys after parent item}, Trail ctx rule own d log s g d' log' a ga → a.status = .running →
+  rooted : ∀ {d' log' a ga unit keys after parent item}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Trail ctx rule own d log s g d' log' a ga → a.status = .running →
     fire Registry.hooks ctx d' unit a = some (.ok (keys, after)) → itemOf unit = some parent → own parent → own item → Active after item →
     (rule.birth d' unit a after ga).rerooted item → At (cover after) (rule.next d' unit a after ga) item (spot item)
 
 /-- **Every item of a burst is at its spot**, at every state of it. -/
 theorem Trail.at_spot (steps : Steps Registry.hooks ctx cover rule first start) (started : StartHolds ctx cover rule start)
     (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g) {spot : Item → Spot ctx.program}
-    (spots : Spots ctx rule cover own d log s g spot) {d' log' a ga} (trail : Trail ctx rule own d log s g d' log' a ga) :
+    (spots : Spots ctx rule first start cover own d log s g spot) {d' log' a ga} (trail : Trail ctx rule own d log s g d' log' a ga) :
     ∀ item, own item → Active a item → At (cover a) ga item (spot item) := by
   induction trail with
   | refl => exact spots.starts
@@ -80,9 +80,9 @@ theorem Trail.at_spot (steps : Steps Registry.hooks ctx cover rule first start) 
     have valid := steps.births _ _ _ _ _ _ _ _ derived running fired named (holds_derived steps started derived)
     have next : rule.next d' unit a after ga = (rule.birth d' unit a after ga).lineage ga parent := by simp [Rule.next, named]
     by_cases rooted : (rule.birth d' unit a after ga).rerooted item
-    · exact spots.rooted trail running fired named mine owned active rooted
+    · exact spots.rooted (trail.derived pre) trail running fired named mine owned active rooted
     by_cases born : (rule.birth d' unit a after ga).born item
-    · obtain ⟨same, below⟩ := spots.born trail running fired named mine owned active rooted born
+    · obtain ⟨same, below⟩ := spots.born (trail.derived pre) trail running fired named mine owned active rooted born
       obtain ⟨rest, inParent, covered⟩ := ih parent mine valid.consumed.1
       have deep := below rest inParent
       rw [same]
@@ -108,14 +108,14 @@ theorem keeps_below {birth : Birth ctx.program Item} {live live' : Item → Prop
   valid.kept item _ standing _ _ _ _ _ _ active rooted born inParent stands survives beyond rfl rfl sibling
 
 /-- **The pair of two bursts**, as K5b's rule places it: each pair its spot, two siblings the fan-out leaves unordered, each burst owing it. -/
-structure Spotted (ctx : Ctx) (rule : Rule ctx.program) (cover : State → Laws.Flow.Account → Item → Prop) (own own' : Item → Prop) (d : Option UnitKey)
+structure Spotted (ctx : Ctx) (rule : Rule ctx.program) (first : RunLog) (start : State) (cover : State → Laws.Flow.Account → Item → Prop) (own own' : Item → Prop) (d : Option UnitKey)
     (log : RunLog) (s : State) (g : Lineage ctx.program) (spot : Item → Item → Spot ctx.program) : Prop where
   free : ∀ x y, Comes ctx rule own d log s g x → Comes ctx rule own' d log s g y → (spot x y).a.Sibling (spot x y).b ∧ ¬ (spot x y).a.Ordered (spot x y).b
-  one : ∀ y, Comes ctx rule own' d log s g y → Spots ctx rule cover own d log s g fun x => spot x y
-  other : ∀ x, Comes ctx rule own d log s g x → Spots ctx rule cover own' d log s g fun y => (spot x y).swap
+  one : ∀ y, Comes ctx rule own' d log s g y → Spots ctx rule first start cover own d log s g fun x => spot x y
+  other : ∀ x, Comes ctx rule own d log s g x → Spots ctx rule first start cover own' d log s g fun y => (spot x y).swap
 
-theorem Spotted.symm {own own' : Item → Prop} {spot : Item → Item → Spot ctx.program} (spotted : Spotted ctx rule cover own own' d log s g spot) :
-    Spotted ctx rule cover own' own d log s g fun y x => (spot x y).swap where
+theorem Spotted.symm {own own' : Item → Prop} {spot : Item → Item → Spot ctx.program} (spotted : Spotted ctx rule first start cover own own' d log s g spot) :
+    Spotted ctx rule first start cover own' own d log s g fun y x => (spot x y).swap where
   free y x comes comes' := ⟨(spotted.free x y comes' comes).1.symm, (spotted.free x y comes' comes).1.unordered (spotted.free x y comes' comes).2⟩
   one := spotted.other
   other := spotted.one
@@ -124,14 +124,14 @@ theorem Spotted.symm {own own' : Item → Prop} {spot : Item → Item → Spot c
 def Spot.account {program : Program} (spot : Spot program) : Laws.Flow.Account := spot.a.against spot.b
 
 /-- **Any two items of two bursts lie in two accounts of one fan-out**, though no state holds the two. -/
-theorem Spotted.beside {own own' : Item → Prop} {spot : Item → Item → Spot ctx.program} (spotted : Spotted ctx rule cover own own' d log s g spot) {x y : Item}
+theorem Spotted.beside {own own' : Item → Prop} {spot : Item → Item → Spot ctx.program} (spotted : Spotted ctx rule first start cover own own' d log s g spot) {x y : Item}
     (comes : Comes ctx rule own d log s g x) (comes' : Comes ctx rule own' d log s g y) : Beside' ctx.program (spot x y).account (spot x y).swap.account :=
   ⟨_, Branch.concurrent (spotted.free x y comes comes').1 (spotted.free x y comes comes').2⟩
 
 /-- Each item of the one burst lies in its account against each of the other's, where it is. -/
 theorem Spotted.lies (steps : Steps Registry.hooks ctx cover rule first start) (started : StartHolds ctx cover rule start)
     (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g) {own own' : Item → Prop} {spot : Item → Item → Spot ctx.program}
-    (spotted : Spotted ctx rule cover own own' d log s g spot) {d' log' a ga} (trail : Trail ctx rule own d log s g d' log' a ga) {x y : Item} (owned : own x)
+    (spotted : Spotted ctx rule first start cover own own' d log s g spot) {d' log' a ga} (trail : Trail ctx rule own d log s g d' log' a ga) {x y : Item} (owned : own x)
     (active : Active a x) (comes : Comes ctx rule own' d log s g y) : cover a (spot x y).account x := by
   obtain ⟨_, _, covered⟩ := trail.at_spot steps started pre (spotted.one y comes) x owned active
   exact covered
@@ -215,14 +215,15 @@ theorem burst_all {one : State → Act → Prop} {b m : State} {us : List Act} (
     · cases List.mem_singleton.mp last; exact ⟨_, own⟩
 
 /-- What a burst runs, the ghost's derivation runs. -/
-theorem trail_of_goes (distinct : ∀ {d' log' a ga}, Trail ctx rule own d log s g d' log' a ga → Distinct a) {us : List Act} {a : State} (goes : Goes (reg ctx) d s us a)
+theorem trail_of_goes (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g)
+    (distinct : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Distinct a) {us : List Act} {a : State} (goes : Goes (reg ctx) d s us a)
     (within : ∀ u ∈ us, ∃ work, u = .unit work ∧ own (itemAt work)) : ∃ log' ga, Trail ctx rule own d log s g (after (reg ctx) d us) log' a ga := by
   induction goes with
   | nil => exact ⟨_, _, .refl⟩
   | snoc _ enabled ran ih =>
     obtain ⟨log', ga, trail⟩ := ih fun u member => within u (List.mem_append_left _ member)
     obtain ⟨work, rfl, owned⟩ := within _ (List.mem_append_right _ List.mem_cons_self)
-    obtain ⟨unit, keys, fired, drains, named⟩ := fire_of_act (ctx := ctx) (act := .unit work) (distinct trail) enabled ran
+    obtain ⟨unit, keys, fired, drains, named⟩ := fire_of_act (ctx := ctx) (act := .unit work) (distinct (trail.derived pre)) enabled ran
     rw [Confluent.after_snoc]
     exact ⟨_, _, drains ▸ trail.snoc enabled.1 fired (named work rfl) owned⟩
 
@@ -230,7 +231,7 @@ theorem trail_of_goes (distinct : ∀ {d' log' a ga}, Trail ctx rule own d log s
 theorem bursting_of_spots (steps : Steps Registry.hooks ctx (Covering K) rule first start) (started : StartHolds ctx (Covering K) rule start) (sorted : Sorted K)
     (kinds : ∀ i, UnitKind ctx inv (K i)) (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g)
     (distinct : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Distinct a)
-    {own own' : Item → Prop} {spot : Item → Item → Spot ctx.program} (spotted : Spotted ctx rule (Covering K) own own' d log s g spot) {work : Enabled} {x y : Item}
+    {own own' : Item → Prop} {spot : Item → Item → Spot ctx.program} (spotted : Spotted ctx rule first start (Covering K) own own' d log s g spot) {work : Enabled} {x y : Item}
     (runs : itemAt work = x) (bursts : Bursts s x own) (enabled : actEnabled Registry.hooks ctx d (.unit work) s) (comes : Comes ctx rule own' d log s g y)
     (foreign : ∀ {vs b us m u t}, Goes (reg ctx) d s vs b →
       Confluent.Burst (reg ctx) ((sideOf ctx rule own' d log s g fun y x => (spot x y).swap).Mine K (sideOf ctx rule own d log s g spot)) s vs b →
@@ -249,7 +250,7 @@ theorem bursting_of_spots (steps : Steps Registry.hooks ctx (Covering K) rule fi
   have trails : ∀ {us a}, Goes (reg ctx) d s us a →
       Confluent.Burst (reg ctx) ((sideOf ctx rule own d log s g spot).Mine K (sideOf ctx rule own' d log s g fun y x => (spot x y).swap)) s us a →
       ∃ log' ga, Trail ctx rule own d log s g (after (reg ctx) d us) log' a ga := fun goes burst =>
-    trail_of_goes (fun trail => distinct (trail.derived pre)) goes fun u member => by
+    trail_of_goes pre distinct goes fun u member => by
       obtain ⟨_, _, work, _, rfl, _, ⟨inside, _⟩, _⟩ := burst_all burst u member
       exact ⟨work, rfl, inside.1⟩
   have signalled : ∀ {d' log' a ga k signal}, Trail ctx rule own d log s g d' log' a ga → a.queuedSignals[k]? = some signal → own (.signal k) →
@@ -321,11 +322,11 @@ theorem Trail.stands (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit c
     (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g)
     (holds : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → inv a)
     (free : spot.a.Sibling spot.b ∧ ¬ spot.a.Ordered spot.b)
-    (spares : ∀ {d' log' a ga unit keys after parent}, Trail ctx rule own d log s g d' log' a ga → fire Registry.hooks ctx d' unit a = some (.ok (keys, after)) →
+    (spares : ∀ {d' log' a ga unit keys after parent}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Trail ctx rule own d log s g d' log' a ga → fire Registry.hooks ctx d' unit a = some (.ok (keys, after)) →
       itemOf unit = some parent → own parent → Active a y → Active after y → (rule.birth d' unit a after ga).Survives y)
     (apart : ∀ {a : State} {work work' key key'}, inv a → Ready work a → Ready work' a → own (itemAt work) → itemAt work' = y → Keyed work key → Keyed work' key' → key ≠ key')
     (begins : ∀ item, own item → Active s item → At (Covering K s) g item spot) (there : Active s y ∧ At (Covering K s) g y spot.swap)
-    (grouped : ∀ {d' log' a ga unit keys after parent item}, Trail ctx rule own d log s g d' log' a ga → fire Registry.hooks ctx d' unit a = some (.ok (keys, after)) →
+    (grouped : ∀ {d' log' a ga unit keys after parent item}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Trail ctx rule own d log s g d' log' a ga → fire Registry.hooks ctx d' unit a = some (.ok (keys, after)) →
       itemOf unit = some parent → own parent → own item → Active after item → (rule.birth d' unit a after ga).rerooted item → At (Covering K a) ga parent spot →
       At (Covering K after) (rule.next d' unit a after ga) item spot)
     {d' log' a ga} (trail : Trail ctx rule own d log s g d' log' a ga) :
@@ -345,10 +346,10 @@ theorem Trail.stands (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit c
     have distinct := apart at_ ((kinds i).ready lies) ((kinds j).ready lies') (same ▸ mine) same' ((kinds i).keyed lies) ((kinds j).keyed lies')
     obtain ⟨stands, _⟩ := kinds_commute lawful fit (kinds i) (kinds j) ⟨_, Branch.concurrent free.1 free.2⟩ at_ lies lies' distinct ran
     have active' : Active after y := same' ▸ active_of_ready ((kinds j).ready (stands _ lies'))
-    have survives := spares trail fired named mine stood active'
+    have survives := spares (trail.derived pre) trail fired named mine stood active'
     refine ⟨⟨active', rest', next ▸ Birth.lineage_survives survives beyond, j, work', key', same', stands _ lies'⟩, fun item owned active => ?_⟩
     by_cases rooted : (rule.birth d' unit a after ga).rerooted item
-    · exact grouped trail fired named mine owned active rooted ⟨rest, inParent, i, work, key, same, lies⟩
+    · exact grouped (trail.derived pre) trail fired named mine owned active rooted ⟨rest, inParent, i, work, key, same, lies⟩
     by_cases born : (rule.birth d' unit a after ga).born item
     · obtain ⟨l, inItem, parts, covered⟩ := valid.bornAt active rooted born active' survives inParent beyond
         ⟨free.1, spot.common, ⟨rest, rfl⟩, rest', rfl⟩ ⟨i, work, key, same, lies⟩
@@ -369,27 +370,33 @@ theorem spots_of_standing (lawful : Lawful ctx.program) (fit : ∀ s, inv s → 
     (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g)
     (holds : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → inv a)
     (free : spot.a.Sibling spot.b ∧ ¬ spot.a.Ordered spot.b)
-    (spares : ∀ {d' log' a ga unit keys after parent}, Trail ctx rule own d log s g d' log' a ga → fire Registry.hooks ctx d' unit a = some (.ok (keys, after)) →
+    (spares : ∀ {d' log' a ga unit keys after parent}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Trail ctx rule own d log s g d' log' a ga → fire Registry.hooks ctx d' unit a = some (.ok (keys, after)) →
       itemOf unit = some parent → own parent → Active a y → Active after y → (rule.birth d' unit a after ga).Survives y)
     (apart : ∀ {a : State} {work work' key key'}, inv a → Ready work a → Ready work' a → own (itemAt work) → itemAt work' = y → Keyed work key → Keyed work' key' → key ≠ key')
     (begins : ∀ item, own item → Active s item → At (Covering K s) g item spot) (there : Active s y ∧ At (Covering K s) g y spot.swap)
-    (grouped : ∀ {d' log' a ga unit keys after parent item}, Trail ctx rule own d log s g d' log' a ga → fire Registry.hooks ctx d' unit a = some (.ok (keys, after)) →
+    (grouped : ∀ {d' log' a ga unit keys after parent item}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Trail ctx rule own d log s g d' log' a ga → fire Registry.hooks ctx d' unit a = some (.ok (keys, after)) →
       itemOf unit = some parent → own parent → own item → Active after item → (rule.birth d' unit a after ga).rerooted item → At (Covering K a) ga parent spot →
-      At (Covering K after) (rule.next d' unit a after ga) item spot) : Spots ctx rule (Covering K) own d log s g fun _ => spot where
+      At (Covering K after) (rule.next d' unit a after ga) item spot) : Spots ctx rule first start (Covering K) own d log s g fun _ => spot where
   starts := begins
-  rooted trail running fired named mine owned active rooted := by
+  rooted _ trail running fired named mine owned active rooted := by
     have derived := trail.derived pre
     have valid := steps.births _ _ _ _ _ _ _ _ derived running fired named (holds_derived steps started derived)
-    exact grouped trail fired named mine owned active rooted
+    exact grouped (trail.derived pre) trail fired named mine owned active rooted
       ((trail.stands lawful fit kinds steps started pre holds free spares apart begins there grouped).2 _ mine valid.consumed.1)
-  born trail running fired named mine owned active rooted born := by
+  born _ trail running fired named mine owned active rooted born := by
     refine ⟨rfl, fun rest inParent => ?_⟩
     have derived := trail.derived pre
     have valid := steps.births _ _ _ _ _ _ _ _ derived running fired named (holds_derived steps started derived)
     have before := trail.stands lawful fit kinds steps started pre holds free spares apart begins there grouped
     have after_ := (trail.snoc running fired named mine).stands lawful fit kinds steps started pre holds free spares apart begins there grouped
     obtain ⟨⟨stood, _, beyond, _⟩, _⟩ := before
-    exact keeps_below valid free.1 active rooted born after_.1.1 (spares trail fired named mine stood after_.1.1) beyond rest inParent
+    exact keeps_below valid free.1 active rooted born after_.1.1 (spares (trail.derived pre) trail fired named mine stood after_.1.1) beyond rest inParent
+
+/-- Two bursts that each stay at the one spot where their first items part. -/
+theorem spotted_of_standing {cover : State → Laws.Flow.Account → Item → Prop} {own' : Item → Prop} (free : spot.a.Sibling spot.b ∧ ¬ spot.a.Ordered spot.b)
+    (one : Spots ctx rule first start cover own d log s g fun _ => spot) (other : Spots ctx rule first start cover own' d log s g fun _ => spot.swap) :
+    Spotted ctx rule first start cover own own' d log s g fun _ _ => spot :=
+  ⟨fun _ _ _ _ => free, fun _ _ => one, fun _ _ => other⟩
 
 end Standing
 
@@ -425,7 +432,7 @@ theorem spotted_batches (steps : Steps Registry.hooks ctx cover rule first start
     (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g) {one other : UnitKey} (distinct : one ≠ other)
     (free : ∀ x y lx ly (a b : Branch ctx.program), InBatch one x → InBatch other y → Active s x → Active s y → g x lx → g y ly → Parts lx ly a b → ¬ a.Ordered b)
     (some_ : ∃ x y, (InBatch one x ∧ Active s x) ∧ InBatch other y ∧ Active s y) :
-    ∃ spot, Spotted ctx rule cover (InBatch one) (InBatch other) d log s g spot := by
+    ∃ spot, Spotted ctx rule first start cover (InBatch one) (InBatch other) d log s g spot := by
   have holds := holds_derived steps started pre
   have each : ∀ x y, ∃ spot : Option (Spot ctx.program), (InBatch one x ∧ Active s x) → (InBatch other y ∧ Active s y) →
       ∃ found, spot = some found ∧ At (cover s) g x found ∧ At (cover s) g y found.swap ∧ found.a.Sibling found.b ∧ ¬ found.a.Ordered found.b := by
@@ -465,10 +472,10 @@ theorem spotted_batches (steps : Steps Registry.hooks ctx cover rule first start
     exact batched derived fired named active new _ _ queued (same.trans same'.symm)
   refine ⟨fun x y inX inY => (all x y (comes inX) (comes inY) _ rfl).2.2, fun y inY => ⟨fun x inX active => (all x y ⟨inX, active⟩ (comes inY) _ rfl).1, ?_, ?_⟩,
     fun x inX => ⟨fun y inY active => (all x y (comes inX) ⟨inY, active⟩ _ rfl).2.1, ?_, ?_⟩⟩
-  · exact fun trail running fired named mine owned active _ born => (never trail running fired named mine owned active (.inr born)).elim
-  · exact fun trail running fired named mine owned active rooted => (never trail running fired named mine owned active (.inl rooted)).elim
-  · exact fun trail running fired named mine owned active _ born => (never trail running fired named mine owned active (.inr born)).elim
-  · exact fun trail running fired named mine owned active rooted => (never trail running fired named mine owned active (.inl rooted)).elim
+  · exact fun _ trail running fired named mine owned active _ born => (never trail running fired named mine owned active (.inr born)).elim
+  · exact fun _ trail running fired named mine owned active rooted => (never trail running fired named mine owned active (.inl rooted)).elim
+  · exact fun _ trail running fired named mine owned active _ born => (never trail running fired named mine owned active (.inr born)).elim
+  · exact fun _ trail running fired named mine owned active rooted => (never trail running fired named mine owned active (.inl rooted)).elim
 
 /-! ## The schedules of one closure, off the ghost -/
 
@@ -520,7 +527,7 @@ theorem active_of_enabled {work : Enabled} (enabled : actEnabled Registry.hooks 
 theorem pairing_of_spotted (steps : Steps Registry.hooks ctx (Covering K) rule first start) (started : StartHolds ctx (Covering K) rule start) (sorted : Sorted K)
     (fit : ∀ s, inv s → Fit ctx.program s) (kinds : ∀ i, UnitKind ctx inv (K i)) (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g)
     (distinct : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Distinct a)
-    {own own' : Item → Prop} {spot : Item → Item → Spot ctx.program} (spotted : Spotted ctx rule (Covering K) own own' d log s g spot) {work work' : Enabled}
+    {own own' : Item → Prop} {spot : Item → Item → Spot ctx.program} (spotted : Spotted ctx rule first start (Covering K) own own' d log s g spot) {work work' : Enabled}
     {x y : Item} (runs : itemAt work = x) (runs' : itemAt work' = y) (bursts : Bursts s x own) (bursts' : Bursts s y own')
     (enabled : actEnabled Registry.hooks ctx d (.unit work) s) (enabled' : actEnabled Registry.hooks ctx d (.unit work') s)
     (strangers : Strangers (sideOf ctx rule own d log s g spot) (sideOf ctx rule own' d log s g fun y x => (spot x y).swap)) :
@@ -558,7 +565,7 @@ theorem supplied_of_ghost (fit : ∀ s, inv s → Fit ctx.program s) (kinds : �
       ∀ x y lx ly (a b : Branch ctx.program), InBatch one x → InBatch other y → Active s x → Active s y → g x lx → g y ly → Parts lx ly a b → ¬ a.Ordered b)
     (drains : ∀ {d log' s g work work'}, Derived Registry.hooks ctx rule none log { start with reporting := [] } (rule.start { start with reporting := [] }) d log' s g →
       (∀ k : UnitKey, s.queuedSignals[k]? = none) → work ≠ work' → actEnabled Registry.hooks ctx d (.unit work) s → actEnabled Registry.hooks ctx d (.unit work') s →
-      ∃ spot, Spotted ctx rule (Covering K) (fun other => other = itemAt work ∨ ∃ key, other = .signal key) (fun other => other = itemAt work' ∨ ∃ key, other = .signal key) d log' s g spot)
+      ∃ spot, Spotted ctx rule log { start with reporting := [] } (Covering K) (fun other => other = itemAt work ∨ ∃ key, other = .signal key) (fun other => other = itemAt work' ∨ ∃ key, other = .signal key) d log' s g spot)
     (strangers : ∀ {d log' s g own own' spot work work'}, Derived Registry.hooks ctx rule none log { start with reporting := [] } (rule.start { start with reporting := [] }) d log' s g →
       work ≠ work' → actEnabled Registry.hooks ctx d (.unit work) s → actEnabled Registry.hooks ctx d (.unit work') s → Bursts s (itemAt work) own → Bursts s (itemAt work') own' →
       Strangers (sideOf ctx rule own d log' s g spot) (sideOf ctx rule own' d log' s g fun y x => (spot x y).swap)) :
