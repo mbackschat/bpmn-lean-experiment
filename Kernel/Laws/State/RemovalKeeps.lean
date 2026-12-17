@@ -594,6 +594,7 @@ structure ItemsWithdrawn (before after : State) : Prop where
   transitions : after.transitions = before.transitions
   offerRounds : after.offerRounds = before.offerRounds := by rfl
   draft : after.draft = before.draft
+  writes : after.writes = before.writes
 
 theorem ItemsWithdrawn.trans {a b c : State} (first : ItemsWithdrawn a b) (second : ItemsWithdrawn b c) :
     ItemsWithdrawn a c where
@@ -613,9 +614,10 @@ theorem ItemsWithdrawn.trans {a b c : State} (first : ItemsWithdrawn a b) (secon
   transitions := second.transitions.trans first.transitions
   offerRounds := second.offerRounds.trans first.offerRounds
   draft := second.draft.trans first.draft
+  writes := second.writes.trans first.writes
 
 theorem ItemsWithdrawn.refl (t : State) : ItemsWithdrawn t t :=
-  ⟨fun _ inside => inside, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨fun _ inside => inside, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem ItemsWithdrawn.scopes {before after : State} (kept : ItemsWithdrawn before after) : after.scopes = before.scopes :=
   scopes_congr kept.scopeMap
@@ -634,7 +636,7 @@ theorem ItemsWithdrawn.allQueuedTokens {before after : State} (kept : ItemsWithd
 
 theorem withdrawInside_withdrawn (t : State) (scope : ScopeOccurrenceId) : ItemsWithdrawn t (t.withdrawInside scope) := by
   rw [withdrawInside_eq]
-  refine ⟨fun _ inside => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨fun _ inside => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   obtain ⟨k, found⟩ := mem_itemList.mp inside
   exact mem_itemList.mpr ⟨k, ItemsSub.filter _ _ k _ found⟩
 

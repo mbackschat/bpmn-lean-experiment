@@ -7,6 +7,9 @@ public import Kernel.Laws.Flow.Rules
 public import Kernel.Laws.Flow.Sources
 public import Kernel.Laws.Flow.Reach
 public import Kernel.Laws.State.Reached
+import Kernel.Laws.Except
+import Kernel.Laws.Hooks
+import Kernel.Laws.State.Chain
 import Kernel.Laws.State.Summarized
 import Kernel.Laws.State.ParkedIndex
 import all Kernel.Feature.Flow
@@ -920,5 +923,249 @@ theorem arriveGateway_refused_congr {ctx ctx' : Ctx} {header : Header} {payload 
     simp only [kind] at ran ⊢
     cases ran
     rfl
+
+section Turn
+
+open Kernel.Laws.State
+
+/-! ## A round's turns (DC16)
+
+A round fires every join ready at one rest, each in its turn, on the state the earlier firings left. Two laws of the
+Gateway hook carry readiness there. `join_turn` is what one firing changes: it consumes arrivals of its own join slot and
+queues completions, and moves nothing else a parked join's offer reads (`Laws.State.JoinsFired`). `fires_after` is that
+another join which fires at rest fires after such changes: an incoming flow of it is filled as it was, since an arrival
+on that flow waits at the flow's target (`Laws.State.ParkedTargets`), which is the gateway listing it
+(`Laws.IL.IncomingEnds`), so it was not consumed; the positions only lose entries, and the reach is monotone in them
+(`reaches_iff`); and its conditions read the same variables at the same time, since no signal runs between two firings.
+So its flows are chosen alike in its turn, and a condition that fails in a turn fails at rest already. -/
+
+/-- `State.leastParked` reads an arrival on the flow it is asked. -/
+theorem leastParked_flow {s : State} {scope : ScopeOccurrenceId} {element : ElementId} {flow : FlowId} {w : Parked}
+    (found : s.leastParked scope element flow = some w) : w.flow = flow := by
+  rw [leastParked_def] at found
+  obtain ⟨p, first, made⟩ := Option.map_eq_some_iff.mp found
+  subst made
+  exact (first?_some (Option.filter_eq_some_iff.mp first).1).2.1.2.2
+
+/-- Under `orderInvariant` a firing consumes arrivals on the incoming flows it lists. -/
+theorem consumed_incoming {ctx : Ctx} {state : State} {incoming : List FlowId} {scope : ScopeOccurrenceId} {waiting : Parked}
+    (invariant : ctx.program.options.branchSchedule = .orderInvariant)
+    (member : waiting ∈ Feature.Flow.consumed ctx state incoming scope) :
+    waiting.flow ∈ incoming ∧ waiting.occurrence.scope = scope := by
+  refine ⟨?_, (consumed_scope member).2⟩
+  unfold Feature.Flow.consumed at member
+  obtain ⟨flow, listed, found⟩ := List.mem_filterMap.mp member
+  obtain ⟨element, _, least⟩ := Option.bind_eq_some_iff.mp found
+  simp only [invariant] at least
+  rw [leastParked_flow least]
+  exact listed
+
+/-- Queuing a completion changes nothing a parked join's offer reads. -/
+theorem signalComplete_fired (fired : SlotKey → Prop) (s : State) (id : OccurrenceId) (leave : Leave) :
+    JoinsFired fired s (Feature.Flow.signalComplete s id leave) ∧
+      QueuesCompletions s (Feature.Flow.signalComplete s id leave) := by
+  simp only [Feature.Flow.signalComplete, signal_eq]
+  exact ⟨.same rfl rfl rfl rfl rfl rfl, ⟨rfl, rfl, rfl, rfl, _, rfl, fun signal inside => by
+    rw [List.mem_singleton.mp inside]; exact ⟨_, _, _, _, rfl⟩⟩⟩
+
+/-- **What a join's firing changes** (DC16): an offer of a parked arrival, under `orderInvariant`, consumes arrivals of
+its own join slot, where every flow it lists leads to it, and queues completions; a refusal changes nothing. -/
+theorem join_changes {ctx : Ctx} {occurrence : Occurrence} {incoming : List FlowId} {gateway : ElementId} {s r : State}
+    {ready : State → Bool} {flows : State → Except Failure (List FlowId)}
+    (invariant : ctx.program.options.branchSchedule = .orderInvariant) (positive : ReachPositive s.reachIn)
+    (targets : ParkedTargets ctx.program s.slots.parkedMap)
+    (ends : ∀ flow ∈ incoming, ctx.program.target? flow = some gateway)
+    (parked : s.slots.parkedMap.contains occurrence.id = true)
+    (ran : Feature.Flow.join ctx occurrence incoming s ready flows = .ok r) :
+    JoinsFired (· = { scope := occurrence.scope, element := gateway }) s r ∧ QueuesCompletions s r := by
+  unfold Feature.Flow.join at ran
+  split at ran
+  rotate_left
+  · cases ran
+  split at ran
+  · obtain ⟨selected, _, made⟩ := ok_bind ran
+    cases made
+    exact signalComplete_fired _ _ _ _
+  simp only [parked, Bool.not_true, Bool.false_and, Bool.false_eq_true, ite_false, Bool.false_or, ite_true] at ran
+  split at ran
+  · cases ran
+    exact ⟨.same rfl rfl rfl rfl rfl rfl, .refl _⟩
+  obtain ⟨selected, _, made⟩ := ok_bind ran
+  cases made
+  rw [completeAll_eq]
+  generalize consumedIs : Feature.Flow.consumed ctx s incoming occurrence.scope = consumed
+  have own : ∀ w ∈ consumed, w ∈ s.slots.parked → joinSlotOf w = { scope := occurrence.scope, element := gateway } := by
+    intro w inside here
+    rw [← consumedIs] at inside
+    obtain ⟨listed, scope⟩ := consumed_incoming invariant inside
+    have target := (targets w here).target
+    rw [ends _ listed] at target
+    simp only [joinSlotOf, scope, Option.some.inj target]
+  have taken := unpark_fired positive own
+  refine ⟨?_, ?_⟩
+  · simp only [Feature.Flow.signalComplete, signal_eq]
+    exact ⟨taken.scopes, taken.records, taken.variables, taken.time, taken.resumes, taken.parked, taken.kept, taken.reach,
+      taken.reachKept⟩
+  simp only [Feature.Flow.signalComplete, signal_eq, unpark_eq]
+  refine ⟨rfl, rfl, rfl, rfl, _, List.append_assoc .., fun signal inside => ?_⟩
+  rcases List.mem_append.mp inside with other | last
+  · obtain ⟨id, _, rfl⟩ := List.mem_map.mp other
+    exact ⟨_, _, _, _, rfl⟩
+  · rw [List.mem_singleton.mp last]; exact ⟨_, _, _, _, rfl⟩
+
+/-- **What an offer of a parked arrival changes** (`join_changes`), for the Gateway hook: an Exclusive Gateway only
+completes, and an Event-Based one changes nothing. -/
+theorem join_turn {ctx : Ctx} {header : Header} {payload : GatewayPayload} {occurrence : Occurrence} {s r : State}
+    {arms : Bool} (invariant : ctx.program.options.branchSchedule = .orderInvariant) (positive : ReachPositive s.reachIn)
+    (targets : ParkedTargets ctx.program s.slots.parkedMap)
+    (ends : ∀ flow ∈ payload.incoming, ctx.program.target? flow = some header.id)
+    (parked : s.slots.parkedMap.contains occurrence.id = true)
+    (ran : Feature.Flow.arriveGateway ctx header payload occurrence s = .ok (r, arms)) :
+    JoinsFired (· = { scope := occurrence.scope, element := header.id }) s r ∧ QueuesCompletions s r := by
+  unfold Feature.Flow.arriveGateway at ran
+  split at ran
+  · replace ran := (mapFalse_ok ran).1
+    unfold Feature.Flow.exclusive at ran
+    obtain ⟨chosen, _, ran⟩ := ok_bind ran
+    split at ran
+    · cases ran; exact signalComplete_fired _ _ _ _
+    · cases ran
+  · exact join_changes invariant positive targets ends parked (mapFalse_ok ran).1
+  · exact join_changes invariant positive targets ends parked (mapFalse_ok ran).1
+  · cases ran
+    exact ⟨.same rfl rfl rfl rfl rfl rfl, .refl _⟩
+
+section After
+
+variable {ctx : Ctx} {fired : SlotKey → Prop} {s t : State} {scope : ScopeOccurrenceId} {gateway : ElementId}
+
+/-- The flows a join slot that did not fire has filled are those it had. -/
+theorem filled_after (change : JoinsFired fired s t) (apart : ¬ fired { scope, element := gateway })
+    (targets : ParkedTargets ctx.program s.slots.parkedMap) {incoming : List FlowId}
+    (ends : ∀ flow ∈ incoming, ctx.program.target? flow = some gateway) :
+    Feature.Flow.filled t incoming scope = Feature.Flow.filled s incoming scope := by
+  unfold Feature.Flow.filled
+  refine List.filter_congr fun flow listed => ?_
+  rw [Bool.eq_iff_iff, ← Std.ExtTreeMap.mem_iff_contains, ← Std.ExtTreeMap.mem_iff_contains]
+  refine ⟨change.reach scope _, fun held => ?_⟩
+  rcases change.reachKept scope _ held with stays | ⟨w, here, went, ⟨inScope, same⟩⟩
+  · exact stays
+  · cases same
+    have target := (targets w here).target
+    rw [ends _ listed] at target
+    exact absurd (by rw [← inScope, Option.some.inj target]; exact went) apart
+
+/-- Conditions read after such changes what they read before. -/
+theorem evalContext_after (change : JoinsFired fired s t) (scope : ScopeOccurrenceId) :
+    t.evalContext ctx.program scope = s.evalContext ctx.program scope := by
+  rw [Laws.Hooks.evalContext_eq, Laws.Hooks.evalContext_eq, visible_congr change.scopes change.variables, change.time]
+
+end After
+
+/-- A join that fired for a parked arrival fires for one of the same gateway in a state where it is still ready and
+chooses its flows alike. -/
+theorem join_again {ctx : Ctx} {occurrence occurrence' : Occurrence} {incoming : List FlowId} {s t r : State}
+    {ready ready' : State → Bool} {flows flows' : State → Except Failure (List FlowId)}
+    (parkedS : s.slots.parkedMap.contains occurrence.id = true) (parkedT : t.slots.parkedMap.contains occurrence'.id = true)
+    (arrived : occurrence'.incoming.isSome = true) (still : ready s = true → ready' t = true)
+    (alike : flows' t = flows s) (alikeAfter : ∀ c c', flows' (t.unpark c') = flows (s.unpark c))
+    (ran : Feature.Flow.join ctx occurrence incoming s ready flows = .ok r) (fires : r.batchSignals ≠ s.batchSignals) :
+    ∃ r', Feature.Flow.join ctx occurrence' incoming t ready' flows' = .ok r' ∧ r'.batchSignals ≠ t.batchSignals := by
+  obtain ⟨flow', arrives⟩ := Option.isSome_iff_exists.mp arrived
+  have longer : ∀ {u v : State}, u.batchSignals.length < v.batchSignals.length → v.batchSignals ≠ u.batchSignals :=
+    fun lt same => by rw [same] at lt; omega
+  unfold Feature.Flow.join at ran ⊢
+  simp only [arrives]
+  split at ran
+  rotate_left
+  · cases ran
+  split at ran
+  · rename_i short
+    obtain ⟨selected, chosen, made⟩ := ok_bind ran
+    rw [ite_eq_left short, alike, chosen]
+    exact ⟨_, rfl, longer (by rw [signalComplete_length]; omega)⟩
+  rename_i several
+  rw [ite_eq_right several]
+  simp only [parkedS, parkedT, Bool.not_true, Bool.false_and, Bool.false_eq_true, ite_false, Bool.false_or, ite_true] at ran ⊢
+  split at ran
+  · cases ran; exact absurd rfl fires
+  rename_i isReady
+  obtain ⟨selected, chosen, _⟩ := ok_bind ran
+  have readyT : ready' t = true := still (by simpa using isReady)
+  simp only [readyT, Bool.not_true, Bool.false_eq_true, ite_false]
+  rw [alikeAfter (Feature.Flow.consumed ctx s incoming occurrence.scope), chosen]
+  refine ⟨_, rfl, longer ?_⟩
+  rw [signalComplete_length, completeAll_eq]
+  simp only [List.length_append, unpark_batchSignals]
+  omega
+
+/-- **A gateway that fires at rest fires in its turn**: an offer that queued a signal in `s` queues one in every `t`
+other joins' firings left (`JoinsFired`), for an arrival of the same join slot still parked there. Its conditions read
+alike, so a turn's offer fails on no condition an offer at rest passed. -/
+theorem fires_after {ctx : Ctx} {fired : SlotKey → Prop} {header : Header} {payload : GatewayPayload}
+    {occurrence occurrence' : Occurrence} {s t r : State} {arms : Bool} (change : JoinsFired fired s t)
+    (apart : ¬ fired { scope := occurrence.scope, element := header.id })
+    (targets : ParkedTargets ctx.program s.slots.parkedMap)
+    (ends : ∀ flow ∈ payload.incoming, ctx.program.target? flow = some header.id)
+    (parkedS : s.slots.parkedMap.contains occurrence.id = true) (parkedT : t.slots.parkedMap.contains occurrence'.id = true)
+    (beside : occurrence'.scope = occurrence.scope) (arrived : occurrence'.incoming.isSome = true)
+    (ran : Feature.Flow.arriveGateway ctx header payload occurrence s = .ok (r, arms))
+    (fires : r.batchSignals ≠ s.batchSignals) :
+    ∃ r', Feature.Flow.arriveGateway ctx header payload occurrence' t = .ok (r', arms) ∧
+      r'.batchSignals ≠ t.batchSignals := by
+  have reads := evalContext_after (ctx := ctx) change occurrence.scope
+  have unparked : ∀ (u : State) c, (u.unpark c).evalContext ctx.program occurrence.scope = u.evalContext ctx.program occurrence.scope :=
+    fun u c => by
+      have scopes : (u.unpark c).scopeMap = u.scopeMap := by rw [unpark_eq]
+      have variables : (u.unpark c).variables = u.variables := by rw [unpark_eq]
+      have time : (u.unpark c).logicalTimeMs = u.logicalTimeMs := by rw [unpark_eq]
+      rw [Laws.Hooks.evalContext_eq, Laws.Hooks.evalContext_eq, visible_congr scopes variables, time]
+  have full := filled_after change apart targets ends
+  unfold Feature.Flow.arriveGateway at ran ⊢
+  cases kind : payload.kind with
+  | exclusive candidates default =>
+    simp only [kind] at ran ⊢
+    obtain rfl := (mapFalse_ok ran).2
+    replace ran := (mapFalse_ok ran).1
+    unfold Feature.Flow.exclusive at ran ⊢
+    rw [beside, reads]
+    obtain ⟨chosen, first, ran⟩ := ok_bind ran
+    simp only [first, bind, Except.bind]
+    split at ran
+    · refine ⟨_, mapFalse_eq rfl, fun same => ?_⟩
+      have grows := signalComplete_length t occurrence'.id (.flows [‹FlowId›])
+      rw [same] at grows
+      omega
+    · cases ran
+  | parallel =>
+    simp only [kind, beside] at ran ⊢
+    obtain rfl := (mapFalse_ok ran).2
+    replace ran := (mapFalse_ok ran).1
+    obtain ⟨r', made, grows⟩ := join_again parkedS parkedT arrived
+      (ready' := fun parked => (Feature.Flow.filled parked payload.incoming occurrence.scope).length == payload.incoming.length)
+      (flows' := fun _ => .ok payload.outgoing) (fun ready => by simp only [full]; exact ready) rfl (fun _ _ => rfl) ran fires
+    exact ⟨r', mapFalse_eq made, grows⟩
+  | inclusive candidates default =>
+    simp only [kind, beside] at ran ⊢
+    obtain rfl := (mapFalse_ok ran).2
+    replace ran := (mapFalse_ok ran).1
+    obtain ⟨r', made, grows⟩ := join_again parkedS parkedT arrived
+      (ready' := fun parked =>
+        let empty := payload.incoming.filter (!(Feature.Flow.filled parked payload.incoming occurrence.scope).contains ·)
+        !Feature.Flow.reaches ctx header.id empty (Feature.Flow.positions ctx parked header.id occurrence.scope))
+      (flows' := Feature.Flow.inclusiveFlows ctx candidates default payload.outgoing occurrence.scope)
+      (fun ready => by
+        simp only [Bool.not_eq_true'] at ready ⊢
+        rw [full]
+        exact unreached_mono (positions_after change) ready)
+      (by unfold Feature.Flow.inclusiveFlows; rw [reads])
+      (fun _ _ => by unfold Feature.Flow.inclusiveFlows; rw [unparked, unparked, reads]) ran fires
+    exact ⟨r', mapFalse_eq made, grows⟩
+  | eventBased instantiation =>
+    simp only [kind] at ran
+    cases ran
+    exact absurd rfl fires
+
+end Turn
 
 end Kernel.Laws.Flow

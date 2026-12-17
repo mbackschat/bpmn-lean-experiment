@@ -126,6 +126,11 @@ theorem offerKeys_def (ctx : Ctx) (state : State) : offerKeys ctx state =
   unfold offerKeys
   rfl
 
+/-- Under `orderInvariant` the joins are offered in key order. -/
+theorem offerKeys_invariant {ctx : Ctx} (invariant : ctx.program.options.branchSchedule = .orderInvariant) (state : State) :
+    offerKeys ctx state = joinSlots state := by
+  rw [offerKeys_def, invariant]
+
 /-- A join slot that holds no arrival offers nothing. -/
 theorem offerSlot_none {hooks : Hooks} {ctx : Ctx} {state : State} {slot : SlotKey} (picked : slotPick ctx state slot = none) :
     offerSlot hooks ctx state slot = .ok none := by
@@ -170,6 +175,10 @@ theorem roundOf_cons_some {x : α} {fired : β} (rest : List α) (all : alone = 
   cases roundOf false offer rest <;> rfl
 
 end Round
+
+/-- A round of more than one join runs only under `orderInvariant`. -/
+theorem oneAtATime_false {schedule : BranchSchedule} (all : oneAtATime schedule = false) : schedule = .orderInvariant := by
+  cases schedule <;> simp_all [oneAtATime]
 
 theorem readyJoins_def (hooks : Hooks) (ctx : Ctx) (state : State) :
     readyJoins hooks ctx state = roundOf (oneAtATime ctx.program.options.branchSchedule) (offerSlot hooks ctx state) (offerKeys ctx state) := by
@@ -289,6 +298,52 @@ theorem offerParked_failed {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked} 
     cases arrived : hooks.arriveGateway ctx header payload occurrence { s with issuing := unit, issueNext := 0 } with
     | error e => simp only [arrived, bind, Except.bind, Except.error.injEq] at stopped; rw [stopped]
     | ok offered => simp only [arrived, bind, Except.bind, reduceCtorEq] at stopped
+
+/-- The gateway hook's run an offer of the parked arrival `w` is: of the gateway its flow leads to, for its record, as
+the offer's unit. -/
+structure OfferRan (hooks : Hooks) (ctx : Ctx) (s : State) (w : Parked) (header : Header) (payload : GatewayPayload)
+    (o : Occurrence) (unit : UnitKey) (r : State) (arms : Bool) : Prop where
+  gateway : ∃ element, (ctx.program.target? w.flow).bind ctx.program.element? = some element ∧
+    element.gateway? = some (header, payload)
+  found : s.occurrence? w.occurrence = some o
+  keyed : UnitKey.offerUnit? o.id (offerRound s o.id) = some unit
+  ran : hooks.arriveGateway ctx header payload o { s with issuing := unit, issueNext := 0 } = .ok (r, arms)
+
+/-- An offer that fires is a run of the gateway's hook that queued a signal. -/
+theorem offerParked_ran {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked} {gateway : ElementId}
+    {scope : ScopeOccurrenceId} {occurrence : OccurrenceId} {offered : State}
+    (offers : offerParked hooks ctx s w [w] = .ok (some (gateway, scope, occurrence, offered))) :
+    ∃ header payload o unit arms, OfferRan hooks ctx s w header payload o unit offered arms ∧ o.id = occurrence ∧
+      offered.batchSignals.isEmpty = false := by
+  unfold offerParked at offers
+  split at offers
+  · cases offers
+  rename_i element targeted
+  simp only [slotOffer_single, Option.bind_some] at offers
+  split at offers
+  · rename_i header payload o isGateway found
+    split at offers
+    rotate_left
+    · cases offers
+    rename_i unit keyed
+    obtain ⟨⟨r, arms⟩, ran, made⟩ := bind_ok offers
+    dsimp only at made
+    split at made
+    · cases made
+    · rename_i grew
+      cases made
+      exact ⟨header, payload, o, unit, arms, ⟨⟨element, targeted, isGateway⟩, found, keyed, ran⟩, rfl, by simpa using grew⟩
+  · cases offers
+
+/-- A run of the gateway's hook that queued a signal is an offer that fires. -/
+theorem offerParked_fires {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked} {header : Header} {payload : GatewayPayload}
+    {o : Occurrence} {unit : UnitKey} {r : State} {arms : Bool} (offer : OfferRan hooks ctx s w header payload o unit r arms)
+    (grew : r.batchSignals.isEmpty = false) :
+    offerParked hooks ctx s w [w] = .ok (some (header.id, w.occurrence.scope, o.id, r)) := by
+  obtain ⟨element, targeted, isGateway⟩ := offer.gateway
+  unfold offerParked
+  simp only [targeted, isGateway, slotOffer_single, Option.bind_some, offer.found, offer.keyed, offer.ran, bind, Except.bind,
+    grew, Bool.false_eq_true, ite_false]
 
 /-- An offer `offerParked` refused in `s` finds the arrival's occurrence record there. -/
 theorem offerParked_found {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked}

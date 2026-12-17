@@ -3,6 +3,7 @@ module
 public import Kernel.AdmissionRegistry
 public import Kernel.Laws.Admission.Flow
 public import Kernel.Laws.Admission.Profile
+public import Kernel.Laws.IL.Entered
 public import Kernel.Laws.IL.Nested
 public import Kernel.Laws.IL.Placed
 public import Kernel.Laws.State.Crossing
@@ -88,6 +89,12 @@ theorem membership_of_admit {program : Program} (admitted : AdmissionRegistry.ad
 theorem canonical_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
     Laws.Admission.Flow.Canonical program :=
   Laws.Admission.Flow.canonical_of_references (references_of_admit admitted)
+
+/-- **An admitted program's incoming flows lead to the element that lists them**, the model premise of a join round's
+turns (`Kernel.Proofs.Step.reaches_ready_in_turn`). -/
+theorem incomingEnds_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Laws.IL.IncomingEnds program := fun _ _ found _ =>
+  Laws.Admission.Flow.incoming_of_references (references_of_admit admitted) found
 
 /-- **The reading bridges.** The closure walk's `reading` states what the law states of every guarded type it reads, each
 field by the bridge of the admission that owns it: Work's and Propagation's raises, Subscriptions' catches and

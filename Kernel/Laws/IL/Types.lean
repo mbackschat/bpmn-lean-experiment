@@ -185,6 +185,11 @@ theorem gateway?_event (header : Header) (payload : EventPayload) :
 theorem gateway?_start (header : Header) (payload : StartPayload) :
     (Element.start header payload).gateway? = none := by simp only [Element.gateway?]
 
+/-- A gateway's incoming flows are its payload's. -/
+theorem incoming_gateway (header : Header) (payload : GatewayPayload) :
+    (Element.gateway header payload).incoming = payload.incoming := by
+  simp only [Element.incoming]
+
 /-- A gateway's outgoing flows are its payload's. -/
 theorem outgoing_gateway (header : Header) (payload : GatewayPayload) :
     (Element.gateway header payload).outgoing = payload.outgoing := by
@@ -551,6 +556,12 @@ theorem siblings_child {program : Program} {parent : ElementId} {element : Eleme
 theorem source?_flow? (program : Program) (flow : FlowId) :
     program.source? flow = (program.flow? flow).map (·.source) := by
   unfold Program.source? Program.flow?
+  rfl
+
+/-- A flow's target is its declaration's. -/
+theorem target?_flow? (program : Program) (flow : FlowId) :
+    program.target? flow = (program.flow? flow).map (·.target) := by
+  unfold Program.target? Program.flow?
   rfl
 
 /-- An element on a level (`Program.siblings`) is one of the program's elements. -/

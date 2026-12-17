@@ -92,6 +92,7 @@ public import Kernel.Laws.Flow.Witnesses
 public import Kernel.Laws.Hooks
 public import Kernel.Laws.Hooks.Refs
 public import Kernel.Laws.IL
+public import Kernel.Laws.IL.Entered
 public import Kernel.Laws.IL.Nested
 public import Kernel.Laws.IL.Placed
 public import Kernel.Laws.IL.Reads
@@ -149,6 +150,7 @@ public import Kernel.Laws.State.Issuer
 public import Kernel.Laws.State.ItemIndex
 public import Kernel.Laws.State.Items
 public import Kernel.Laws.State.Iterations
+public import Kernel.Laws.State.JoinsFired
 public import Kernel.Laws.State.Keeps
 public import Kernel.Laws.State.Key
 public import Kernel.Laws.State.KeyOrder
@@ -246,6 +248,7 @@ public import Kernel.Laws.Step.Settled
 public import Kernel.Laws.Step.Signals
 public import Kernel.Laws.Step.Stale
 public import Kernel.Laws.Step.Triggers
+public import Kernel.Laws.Step.Turn
 public import Kernel.Laws.Step.Waiting
 public import Kernel.Laws.Subscriptions
 public import Kernel.Laws.Subscriptions.Placed
@@ -286,6 +289,7 @@ public import Kernel.Proofs.Concurrency.Idle
 public import Kernel.Proofs.Concurrency.Join
 public import Kernel.Proofs.Concurrency.Paired
 public import Kernel.Proofs.Concurrency.Removal
+public import Kernel.Proofs.Concurrency.Rounds
 public import Kernel.Proofs.Concurrency.Settles
 public import Kernel.Proofs.Former
 public import Kernel.Proofs.Former.Calls

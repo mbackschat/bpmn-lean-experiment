@@ -51,6 +51,7 @@ structure Reserves (before after : State) (element : ElementId) (scope : ScopeOc
   issuing : after.issuing = before.issuing
   nextOrder : after.nextOrder = before.nextOrder := by rfl
   draft : after.draft = before.draft
+  writes : after.writes = before.writes := by rfl
   status : after.status = before.status
   failure : after.failure = before.failure
   slots : after.slots = before.slots

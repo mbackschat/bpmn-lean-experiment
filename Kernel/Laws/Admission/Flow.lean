@@ -779,6 +779,15 @@ theorem outgoing_of_references {program : Program} (admitted : Kernel.Admission.
   simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at listed
   rw [Laws.IL.source?_flow?, listed.1.2 flow out, Laws.IL.element?_header found]
 
+/-- Every flow an element lists as incoming leads to it. -/
+theorem incoming_of_references {program : Program} (admitted : Kernel.Admission.Flow.references program = [])
+    {id : ElementId} {element : Element} (found : program.element? id = some element) {flow : FlowId}
+    (enters : flow ∈ element.incoming) : program.target? flow = some id := by
+  have listed := (references_checks admitted).2.1 element (Laws.IL.element?_mem found)
+  unfold Kernel.Admission.Flow.listReference at listed
+  simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at listed
+  rw [Laws.IL.target?_flow?, listed.1.1.2 flow enters, Laws.IL.element?_header found]
+
 /-- The default flow an element's envelope names is one of its outgoing flows (DC18). -/
 theorem defaultFlow_of_references {program : Program} (admitted : Kernel.Admission.Flow.references program = [])
     {element : Element} (member : element ∈ program.elements) {envelope : Envelope}

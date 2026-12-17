@@ -132,6 +132,45 @@ theorem bucketsAbove_sorted {m : ParkedIndex} {inside : ParkedPlace → Bool} (t
       · simp only [List.Pairwise.nil, List.not_mem_nil, Std.ExtTreeMap.isSome_getElem?_eq_contains,
           Std.ExtTreeMap.contains_iff_mem, false_implies, implies_true, and_self]
 
+/-- **A walk from a bucket's bound lists each bucket's first place.** -/
+theorem bucketsAbove_first {m : ParkedIndex} {inside : ParkedPlace → Bool} (tagged : Tagged m) :
+    ∀ (n tag : Nat) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId), tag = 0 ∨ tag = 3 →
+      ∀ p ∈ m.bucketsAbove inside n (ParkedPlace.bucketEdge tag scope element flow), ∀ q, (m[q]?).isSome = true →
+        InBucket q p.scope p.element p.flow → compare p q ≠ .gt := by
+  intro n
+  induction n with
+  | zero => intro _ _ _ _ _ p listed; rw [Laws.State.bucketsAbove_zero] at listed; cases listed
+  | succ n ih =>
+    intro tag scope element flow edge p listed q member bucket
+    simp only [Laws.State.bucketsAbove_succ] at listed
+    cases got : m.getKeyGT? (ParkedPlace.bucketEdge tag scope element flow) with
+    | none => rw [got] at listed; cases listed
+    | some k =>
+      obtain ⟨kMember, above, nearest⟩ := Range.getKeyGT?_some got
+      rw [got] at listed
+      simp only at listed
+      split at listed
+      · rcases List.mem_cons.mp listed with rfl | later
+        · cases order : compare (ParkedPlace.bucketEdge tag scope element flow) q with
+          | lt => exact nearest q member order
+          | eq | gt =>
+            exfalso
+            have low : compare q (ParkedPlace.bucketEdge tag scope element flow) ≠ .gt := by
+              rw [Std.OrientedCmp.eq_swap (cmp := compare), order]; simp [Ordering.swap]
+            have own := sandwich bucket ⟨rfl, rfl, rfl⟩ low (by rw [above]; simp)
+            obtain ⟨scopes, elements, flows⟩ := own
+            rw [bucketEdge_scope] at scopes
+            rw [bucketEdge_element] at elements
+            rw [bucketEdge_flow] at flows
+            rw [scopes, elements, flows] at order above
+            rcases edge with rfl | rfl
+            · rw [bound_lt bucket (tagged q member).1] at order
+              cases order
+            · rw [Std.OrientedCmp.eq_swap (cmp := compare), lt_top (p := p) ⟨rfl, rfl, rfl⟩ (tagged p kMember).2] at above
+              cases above
+        · exact ih 3 _ _ _ (.inr rfl) p later q member bucket
+      · cases listed
+
 /-- **A walk with fuel for the places above its cursor finds the bucket of every place it admits up to it.** -/
 theorem bucketsAbove_complete {m : ParkedIndex} {inside : ParkedPlace → Bool} (tagged : Tagged m) :
     ∀ (n : Nat) (c : ParkedPlace), placesAbove m c ≤ n → ∀ k, (m[k]?).isSome = true → compare c k = .lt →

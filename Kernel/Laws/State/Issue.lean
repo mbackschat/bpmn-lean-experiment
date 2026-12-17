@@ -189,6 +189,16 @@ theorem offerUnit_isSome (occurrence : OccurrenceId) (round round' : Nat) :
   unfold UnitKey.offerUnit?
   cases occurrence.ordinal <;> simp
 
+/-- An offer unit's last step, or its root, is the offer. -/
+theorem offerUnit_shape {occurrence : OccurrenceId} {round : Nat} {unit : UnitKey}
+    (keyed : UnitKey.offerUnit? occurrence round = some unit) :
+    (∃ (parent : UnitKey) (index : Nat), unit = parent.push (.offer index round)) ∨ ∃ name, unit = .ofRoot (.offer name round) := by
+  unfold UnitKey.offerUnit? at keyed
+  split at keyed
+  · cases keyed; exact .inl ⟨_, _, rfl⟩
+  · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp keyed
+    exact .inr ⟨_, rfl⟩
+
 /-- A scope occurrence key has a committed path exactly when every segment of it is committed. -/
 theorem committedScope_isSome (scope : ScopeOccurrenceId) :
     scope.committedScope.isSome = true ↔ ∀ segment ∈ scope.segments, segment.ordinal.isFresh = false := by

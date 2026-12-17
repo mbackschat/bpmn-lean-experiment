@@ -4,6 +4,7 @@ public import Kernel.Feature.Flow.Reach
 public import Kernel.Laws.IL.Types
 public import Kernel.Laws.State.Tokens
 public import Kernel.Laws.State.Reached
+public import Kernel.Laws.State.JoinsFired
 import all Kernel.Feature.Flow.Reach
 
 /-! # Laws of flow: the reach search and the reach indexes' positions
@@ -481,5 +482,35 @@ theorem positions_congr {ctx ctx' : Ctx} {s t : State} {gateway : ElementId} {sc
   cases key <;> simp only [Feature.Flow.reachFlows, Feature.Flow.positionFlows, reachNext_congr program,
     successors_congr program, program]
 
+
+/-! ## The reach after a round's earlier firings (DC16) -/
+
+section Turn
+
+open Kernel.Laws.State
+
+variable {ctx : Ctx} {fired : SlotKey → Prop} {s t : State} {scope : ScopeOccurrenceId} {gateway : ElementId}
+
+/-- The positions after such changes are among those before. -/
+theorem positions_after (change : JoinsFired fired s t) :
+    ∀ flow ∈ Feature.Flow.positions ctx t gateway scope, flow ∈ Feature.Flow.positions ctx s gateway scope := by
+  unfold Feature.Flow.positions
+  intro flow member
+  obtain ⟨key, held, leaves⟩ := List.mem_flatMap.mp member
+  refine List.mem_flatMap.mpr ⟨key, ?_, leaves⟩
+  rcases List.mem_append.mp held with reach | resume
+  · exact List.mem_append_left _ (Std.ExtTreeMap.mem_keys.mpr (change.reach scope key (Std.ExtTreeMap.mem_keys.mp reach)))
+  · exact List.mem_append_right _ (change.resumes ▸ resume)
+
+/-- **The reach is monotone**: what no position of a set reaches, none of a smaller one does. -/
+theorem unreached_mono {targets start start' : List FlowId} (sub : ∀ flow ∈ start', flow ∈ start)
+    (unreached : Feature.Flow.reaches ctx gateway targets start = false) :
+    Feature.Flow.reaches ctx gateway targets start' = false := by
+  rw [Bool.eq_false_iff] at unreached ⊢
+  intro reached
+  obtain ⟨flow, inside, leads⟩ := reaches_iff.mp reached
+  exact unreached (reaches_iff.mpr ⟨flow, sub flow inside, leads⟩)
+
+end Turn
 
 end Kernel.Laws.Flow

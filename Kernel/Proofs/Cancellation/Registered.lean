@@ -975,6 +975,19 @@ theorem registered_transitions (transitions : TreeMap UnitKey Transition compare
     rw [Laws.Registry.hooks_written] at ran
     exact Laws.Subscriptions.offerWrites_keeps (subscriptionsOps_transitions ctx.program transitions) kept ran⟩
 
+/-- The registered hooks log no write when told of a cancellation or of variable writes. -/
+theorem registered_writes (log : List WriteEvent) :
+    (∀ ctx occurrence state after, state.writes = log → Registry.hooks.cancelled ctx occurrence state = .ok after →
+      after.writes = log) ∧
+    ∀ ctx writes state after, state.writes = log → Registry.hooks.written ctx writes state = .ok after →
+      after.writes = log :=
+  ⟨fun _ _ _ _ kept ran => by
+    rw [Laws.Registry.hooks_cancelled] at ran
+    cases ran
+    exact kept, fun ctx _ _ _ kept ran => by
+    rw [Laws.Registry.hooks_written] at ran
+    exact Laws.Subscriptions.offerWrites_keeps (subscriptionsOps_writes ctx.program log) kept ran⟩
+
 /-- The registered hooks journal no end when told of a cancellation or of variable writes (`registered_keeps`), so
 each micro-step leaves the draft without end facts (`Laws.Step.microStep_drafts`). -/
 theorem registered_quiet :

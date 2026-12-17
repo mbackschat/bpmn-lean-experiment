@@ -4,9 +4,9 @@ public import Kernel.Laws.Subscriptions
 public import Kernel.Laws.State.Fire
 public import Kernel.Laws.State.Removal
 
-/-! # Proofs: the draft and transitions Subscriptions' operations leave
+/-! # Proofs: the draft, transitions and write log Subscriptions' operations leave
 
-What a micro-step journals is its draft and the transitions of the units that ran (`journalOf`); Subscriptions'
+What a micro-step journals is its draft, the transitions of the units that ran and the write log (`journalOf`); Subscriptions'
 operations keep whatever holds of them, which `Kernel.Proofs.Cancellation.Registered` reads for the registered hooks.
 Nothing executable imports this module.
 -/
@@ -17,8 +17,8 @@ namespace Kernel.Proofs.Cancellation
 
 open Kernel
 
-/-- What a micro-step journals: its draft and the transitions of the units that ran. -/
-abbrev journalOf (s : State) : Draft × TreeMap UnitKey Transition compare := (s.draft, s.transitions)
+/-- What a micro-step journals: its draft, the transitions of the units that ran and the writes it logged. -/
+abbrev journalOf (s : State) : Draft × TreeMap UnitKey Transition compare × List WriteEvent := (s.draft, s.transitions, s.writes)
 
 private theorem signal_journal (s : State) (signal : Signal) : journalOf (s.signal signal) = journalOf s := by
   rw [Laws.State.signal_eq]
@@ -36,7 +36,8 @@ private theorem withdrawOccurrence_journal (s : State) (id : OccurrenceId) : jou
   have kept := Laws.State.withdrawAll_kept (s.ownedBy id) ((s.closeOwnItems id).disarm id)
   rw [Laws.State.withdrawOccurrence_def]
   exact Prod.ext (kept.draft.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def]))
-    (kept.transitions.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def]))
+    (Prod.ext (kept.transitions.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def]))
+      (kept.writes.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def])))
 
 private theorem withdrawHeld_journal (s : State) (scope : ScopeOccurrenceId) : journalOf (s.withdrawHeld scope) = journalOf s := by
   rw [Laws.State.withdrawHeld_eq]
@@ -51,11 +52,12 @@ private theorem openSubscription_journal (s : State) (kind : OpenKind)
     journalOf (s.openSubscription kind element scope site).1 = journalOf s := by
   rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
   exact Prod.ext (Laws.State.reserve_reserves s element scope site.role).draft
-    (Laws.State.reserve_reserves s element scope site.role).transitions
+    (Prod.ext (Laws.State.reserve_reserves s element scope site.role).transitions
+      (Laws.State.reserve_reserves s element scope site.role).writes)
 
-/-- Subscriptions' operations keep whatever holds of the draft and the transitions: they queue firings and completions, open, close,
+/-- Subscriptions' operations keep whatever holds of the draft, the transitions and the write log: they queue firings and completions, open, close,
 withdraw and rekind items and disarm hosts, and a subscription reserves its occurrence, which journals nothing. -/
-theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap UnitKey Transition compare → Prop) :
+theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap UnitKey Transition compare × List WriteEvent → Prop) :
     Laws.Subscriptions.SubscriptionsOps program fun s => keeps (journalOf s) where
   fire s _ _ same _ := by rw [signal_journal]; exact same
   rekindJob _ _ _ same _ _ := by rw [Laws.State.rekindItem_eq]; exact same
@@ -105,6 +107,11 @@ theorem subscriptionsOps_draft (program : Program) (keeps : Draft → Prop) :
 /-- Subscriptions' operations keep the transitions. -/
 theorem subscriptionsOps_transitions (program : Program) (transitions : TreeMap UnitKey Transition compare) :
     Laws.Subscriptions.SubscriptionsOps program fun s => s.transitions = transitions :=
-  subscriptionsOps_journal program fun journal => journal.2 = transitions
+  subscriptionsOps_journal program fun journal => journal.2.1 = transitions
+
+/-- Subscriptions' operations log no write. -/
+theorem subscriptionsOps_writes (program : Program) (writes : List WriteEvent) :
+    Laws.Subscriptions.SubscriptionsOps program fun s => s.writes = writes :=
+  subscriptionsOps_journal program fun journal => journal.2.2 = writes
 
 end Kernel.Proofs.Cancellation

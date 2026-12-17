@@ -68,10 +68,7 @@ abbrev Unreported (state : State) : Prop := state.reporting = []
 
 /-- Emptying the reach reports of a state that reports nothing leaves it. -/
 theorem unreported_eq {state : State} (unreported : Unreported state) : { state with reporting := [] } = state := by
-  cases state
-  change _ = [] at unreported
-  subst unreported
-  rfl
+  cases state; cases (unreported : _ = []); rfl
 
 /-- A state settles as it does with its reach reports emptied, which `Step.settle` empties first. -/
 theorem settle_unreport {hooks : Hooks} {ctx : Ctx} (fuel work : Nat) (log : RunLog) (round : List SlotKey) (state : State) :
@@ -732,12 +729,6 @@ theorem microStep_of {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause
   simp only [microStep, fresh, notSeed, Bool.false_or, Bool.false_eq_true, ite_false, bind, Except.bind, ran,
     deferred_pass, absorbs, concludes]
 
-/-- A body that enqueued no signal leaves nothing to absorb. -/
-theorem absorb_quiet {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State}
-    (none_ : state.batchSignals.drop before = []) : absorb hooks ctx before state = .ok state := by
-  unfold absorb
-  rw [none_]
-
 /-- A body that enqueued no lone signal, two or more included, leaves nothing to absorb. -/
 theorem absorb_unsole {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State}
     (several : ∀ sole, state.batchSignals.drop before ≠ [sole]) : absorb hooks ctx before state = .ok state := by
@@ -745,6 +736,16 @@ theorem absorb_unsole {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State}
   split
   · rename_i sole same; exact absurd same (several sole)
   · rfl
+
+/-- A body that enqueued no signal leaves nothing to absorb. -/
+theorem absorb_quiet {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State}
+    (none_ : state.batchSignals.drop before = []) : absorb hooks ctx before state = .ok state := absorb_unsole (by simp [none_])
+
+/-- An offered join firing leaves its completions queued, a lone one included (DC22). -/
+theorem absorb_offered {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State} (firing : offerFiring ctx state = true) :
+    absorb hooks ctx before state = .ok state := by
+  unfold absorb
+  split <;> simp [firing]
 
 /-- A transition that cancelled nothing, under hooks whose notification of its writes changes nothing, is its
 journalled draft with the batches queued under its unit and the issuer reset (`conclude_ok`, forward). -/

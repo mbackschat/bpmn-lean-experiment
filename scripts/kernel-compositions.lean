@@ -539,6 +539,22 @@ theorem recordedIssuer_of_admit {ctx : Ctx} (admitted : AdmissionRegistry.admit 
     ctx.recordedIssuer state (behind ctx.program key) = .ok ctx.issuer :=
   Laws.Hooks.recordedIssuer_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant Laws.Step.marks_of_event) state key
 
+/-! ## `Laws.IL.IncomingEnds`, from `Laws.AdmissionRegistry.incomingEnds_of_admit`
+
+The model premise of a join round's turns: a flow a gateway lists as incoming leads to it, so a firing takes no arrival of
+another join slot (DC16). -/
+
+/-- `Proofs.Step.reaches_ready_in_turn` on an admitted program. -/
+theorem reaches_ready_in_turn {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none) {d d' : Option UnitKey}
+    {log log' : Step.RunLog} {start state mid : State} {slots earlier later : List SlotKey} {slot : SlotKey}
+    {keys : List UnitKey} (reach : Proofs.Concurrency.Reaches Registry.hooks ctx d log start d' log' state)
+    (holds : Laws.State.WellFormed ctx.program start) (between : Laws.Step.Between start) (drained : Laws.Step.Drained start)
+    (ready : Step.readyJoins Registry.hooks ctx state = .ok slots) (split : slots = earlier ++ slot :: later)
+    (ran : Proofs.Concurrency.fireRound Registry.hooks ctx earlier state = .ok (keys, mid)) :
+    ∃ found, Step.offerSlot Registry.hooks ctx mid slot = .ok (some found) :=
+  Proofs.Step.reaches_ready_in_turn (Laws.AdmissionRegistry.incomingEnds_of_admit admitted) reach holds between drained
+    ready split ran
+
 end KernelCompositions
 
 /-! ## The population check's seeds
@@ -687,7 +703,7 @@ error: KernelMirrorSeed.Kind.waiting: no alternative of KernelMirrorSeed.unmatch
   removes_of_run
   declaredIn_admitted
   refOccurrences_complete candidates_complete itemDetail?_none_scan itemDetail?_isSome_scan itemDetail?_eq_scan
-  deferred_of_admit recordedIssuer_of_admit
+  deferred_of_admit recordedIssuer_of_admit reaches_ready_in_turn
 
 -- The laws under `Laws.AdmissionRegistry` that no proof takes as a premise: each holds of every admitted program, or
 -- for the raw-flag bridge KD7's scan requires (`interrupts_iff_startInterrupts`) of every element, and is stated for

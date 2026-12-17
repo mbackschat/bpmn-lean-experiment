@@ -18,7 +18,7 @@ public import Kernel.Proofs.Former
 public import Kernel.Proofs.Former.Values
 public import Kernel.Proofs.Former.Calls
 public import Kernel.Proofs.Former.PlacedFrame
-public import Kernel.Proofs.Concurrency
+public import Kernel.Proofs.Concurrency.Rounds
 public import Kernel.Laws.Step.Bodied
 public import Kernel.Laws.Step.Held
 public import Kernel.Laws.Step.Nested
@@ -817,9 +817,9 @@ The closure relation runs any enabled unit where `Step.settle` runs one (`Concur
 phases hold whichever unit runs holds at every state it reaches (`Concurrency.reaches_carries`). The registered phases
 give `WellFormed` there, and the pairs beside it of the parked arrivals, of the running bodies, of the held entries and
 of the scope tree's nesting (`reaches_nested`, which the commit keeps, `step_nested`) from their hooks' obligations, as `Laws.Step.settle_parked` and `Laws.Step.settle_bodied` give them over `Step.settle`'s order. Where the
-parked arrivals' pair holds, a round fails only as a gateway's hook or a firing's micro-step does, or at a join that no
-longer fires in its turn, with none of `Step.offerParked`'s invariant failures (`fire_round_failed`,
-`reaches_round_failed`). -/
+parked arrivals' pair holds, a join ready at rest is ready in its turn (`registered_ready_in_turn`), so a round fails only
+as a gateway's hook or a firing's micro-step does, with none of `Step.fireJoin`'s or `Step.offerParked`'s invariant failures
+(`reaches_round_failed`). -/
 
 /-- `WellFormed` holds at every state the closure relation reaches under the registered hooks. -/
 theorem reaches_wellFormed {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
@@ -894,100 +894,80 @@ theorem step_nested (contract : Laws.Step.HookContract Registry.hooks Proofs.Ste
     (fun instanceId variables businessKey => ⟨initial_wellFormed program instanceId variables businessKey,
       Laws.State.initial_nests (program := program) instanceId variables businessKey⟩) held ran
 
-/-- How a join of a round fails in `state`: as its gateway's hook does on a parked arrival, or as the firing's micro-step
-does, or because its slot does not fire there (`Step.fireJoin`). -/
-def JoinFails (hooks : Hooks) (ctx : Ctx) (state : State) (failure : Failure) : Prop :=
-  (∃ p ∈ state.slots.parked, ∃ header payload occurrence unit, state.occurrence? p.occurrence = some occurrence ∧
-    UnitKey.offerUnit? occurrence.id (Step.offerRound state occurrence.id) = some unit ∧
-    hooks.arriveGateway ctx header payload occurrence { state with issuing := unit, issueNext := 0 } = .error failure) ∨
-  (∃ key gateway scope offered,
-    Step.microStep hooks ctx key (.idle scope) (some gateway) scope (fun _ => .ok offered) state = .error failure) ∨
-  ∃ slot, Step.offerSlot hooks ctx state slot = .ok none ∧ failure = .semanticFailure .invariant "ready-join-refused"
+/-- The registered hooks' notices note no cancellation and log no write, and a notice of no write changes nothing. -/
+theorem registered_notices : Laws.Step.NoticesDrained Registry.hooks where
+  cancelled ctx occurrence state _ ran :=
+    ⟨(Cancellation.registered_keeps (·.cancelled = state.draft.cancelled)).1 ctx occurrence state _ (by simp) ran,
+      (Cancellation.registered_writes state.writes).1 ctx occurrence state _ (by simp) ran⟩
+  written ctx writes state _ ran :=
+    ⟨(Cancellation.registered_keeps (·.cancelled = state.draft.cancelled)).2 ctx writes state _ (by simp) ran,
+      (Cancellation.registered_writes state.writes).2 ctx writes state _ (by simp) ran⟩
+  unwritten ctx state := by rw [Laws.Registry.hooks_written]; exact Laws.Subscriptions.offerWrites_nil ctx state
 
-/-- Where DC23's pair holds, a join slot's offer fails only as its gateway's hook does. -/
-theorem offerSlot_failed {hooks : Hooks} {ctx : Ctx} {state : State} {slot : SlotKey} {failure : Failure}
-    (holds : Laws.Step.ParkedInv ctx.program state) (failed : Step.offerSlot hooks ctx state slot = .error failure) :
-    JoinFails hooks ctx state failure := by
-  cases picked : Step.slotPick ctx state slot with
-  | none => rw [Laws.Step.offerSlot_none picked] at failed; cases failed
-  | some waiting =>
-    rw [Laws.Step.offerSlot_some picked] at failed
-    rw [Laws.Step.slotPick_def] at picked
-    have parked := Laws.Step.mem_slotCandidates (Laws.Step.slotOffer_mem picked)
-    exact .inl ⟨waiting, parked, Laws.Step.offerParked_hookFailed holds parked (by simp) failed⟩
+/-- Flow's gateway hook gives a round its turns (`Laws.Flow.join_turn`, `Laws.Flow.fires_after`). -/
+theorem registered_turns : Laws.Step.JoinTurns Registry.hooks where
+  change invariant positive targets ends parked ran := by
+    rw [Laws.Registry.hooks_arriveGateway] at ran
+    exact Laws.Flow.join_turn invariant positive targets ends parked ran
+  again change apart targets ends parkedS parkedT beside arrived ran fires := by
+    rw [Laws.Registry.hooks_arriveGateway] at ran ⊢
+    exact Laws.Flow.fires_after change apart targets ends parkedS parkedT beside arrived ran fires
 
-/-- **A join of a round fails in its turn only as `JoinFails` says**, where DC23's pair holds: its offer is keyed. -/
-theorem fireJoin_failed {hooks : Hooks} {ctx : Ctx} {state : State} {slot : SlotKey} {failure : Failure}
-    (holds : Laws.Step.ParkedInv ctx.program state) (failed : Step.fireJoin hooks ctx slot state = .error failure) :
-    JoinFails hooks ctx state failure := by
-  rcases Laws.Step.fireJoin_error failed with stopped | refused | ⟨gateway, scope, occurrence, rest⟩
-  · exact offerSlot_failed holds stopped
-  · exact .inr (.inr ⟨slot, refused⟩)
-  · obtain ⟨offered, fires, unkeyed | ⟨key, stepped⟩⟩ := rest
-    · have keyed := Laws.Step.offerSlot_keyed fires
-      rw [unkeyed] at keyed
-      cases keyed
-    · exact .inr (.inl ⟨key, gateway, scope, offered, stepped⟩)
+/-- What the firings of a round keep beside DC23's pair under the registered hooks. -/
+theorem registered_fireJoin_keeps (parks : Laws.Step.ParkedHooks Registry.hooks Proofs.Step.registeredWrites) {ctx : Ctx}
+    {slot : SlotKey} {s left : State} {key : UnitKey} (held : Laws.Step.ParkedInv ctx.program s ∧ Laws.Step.Between s)
+    (fired : Step.fireJoin Registry.hooks ctx slot s = .ok (key, left)) :
+    Laws.Step.ParkedInv ctx.program { left with reporting := [] } ∧ Laws.Step.Between { left with reporting := [] } := by
+  have closurePhases := (Laws.Step.phases_parked phases).toClosurePhases
+  have carried := Laws.Step.fireStep_carries parks.contract closurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_parkedSound parks bodyPhases pipelinePhases Proofs.State.stateFacts) registered_framing
+    (fun _ _ held => held.1) held.1 held.2 (Laws.Step.fireStep_join (pick := .free) fired)
+  exact ⟨closurePhases.unreport _ _ carried.1, carried.2.untabled, carried.2.seed, carried.2.seeded⟩
 
-/-- **A round of the closure relation fails only as one of its joins does** (`JoinFails`), at rest or at a state the
-round's firings reached, from an invariant each firing keeps and under which DC23's pair holds. -/
-theorem fire_round_failed {hooks : Hooks} {ctx : Ctx} {draining : Option UnitKey} {state : State} {failure : Failure}
-    {inv : State → Prop} (parked : ∀ s, inv s → Laws.Step.ParkedInv ctx.program s)
-    (kept : ∀ slot s key left, inv s → Step.fireJoin hooks ctx slot s = .ok (key, left) → inv { left with reporting := [] })
-    (holds : inv state) (fired : Concurrency.fire hooks ctx draining .round state = some (.error failure)) :
-    ∃ mid, inv mid ∧ JoinFails hooks ctx mid failure := by
-  have round : ∀ {slots : List SlotKey} {s : State}, inv s → Concurrency.fireRound hooks ctx slots s = .error failure →
-      ∃ mid, inv mid ∧ JoinFails hooks ctx mid failure := by
-    intro slots
-    induction slots with
-    | nil => intro s _ ran; cases ran
-    | cons slot slots ih =>
-      intro s holds ran
-      unfold Concurrency.fireRound at ran
-      split at ran
-      · cases ran
-      · cases first : Step.fireJoin hooks ctx slot s with
-        | error =>
-          rw [first] at ran
-          cases ran
-          exact ⟨s, holds, fireJoin_failed (parked s holds) first⟩
-        | ok ranFirst =>
-          rw [first] at ran
-          cases later : Concurrency.fireRound hooks ctx slots { ranFirst.2 with reporting := [] } with
-          | error =>
-            simp only [bind, Except.bind, later] at ran
-            cases ran
-            exact ih (kept _ _ _ _ holds first) later
-          | ok => simp only [bind, Except.bind, later] at ran; cases ran
-  dsimp only [Concurrency.fire] at fired
-  split at fired
-  · split at fired
-    · rename_i stopped
-      cases fired
-      rw [Laws.Step.readyJoins_def] at stopped
-      obtain ⟨_, _, failed⟩ := Laws.Step.roundOf_error stopped
-      exact ⟨state, holds, offerSlot_failed (parked state holds) failed⟩
-    · cases fired
-    · exact round holds (Option.some.inj fired)
-  · cases fired
+/-- **Under the registered hooks a join ready at rest is ready in its turn** (DC16), from a well-formed state between two
+micro-steps: every join of its round fires at the state the round's earlier firings left, so `Step.fireJoin` never finds a
+join of a round refused. -/
+theorem registered_ready_in_turn {ctx : Ctx} (ends : Laws.IL.IncomingEnds ctx.program) {state mid : State}
+    {slots earlier later : List SlotKey} {slot : SlotKey} {keys : List UnitKey}
+    (holds : Laws.State.WellFormed ctx.program state) (between : Laws.Step.Between state) (drained : Laws.Step.Drained state)
+    (ready : Step.readyJoins Registry.hooks ctx state = .ok slots) (split : slots = earlier ++ slot :: later)
+    (ran : Concurrency.fireRound Registry.hooks ctx earlier state = .ok (keys, mid)) :
+    ∃ found, Step.offerSlot Registry.hooks ctx mid slot = .ok (some found) := by
+  have contract := registered_contract registeredOps_wellFormed Proofs.State.stateFacts
+  refine Concurrency.ready_in_turn registered_turns registered_notices ends
+    (inv := fun s => Laws.State.WellFormed ctx.program s ∧ Laws.Step.Between s) (fun _ held => held.1)
+    (fun slot s key left held fired => ?_) ⟨holds, between⟩ drained ready split ran
+  have carried := Laws.Step.fireStep_carries contract phases.toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_keeps contract bodyPhases pipelinePhases Proofs.State.stateFacts) registered_framing
+    (fun _ _ held => held) held.1 held.2 (Laws.Step.fireStep_join (pick := .free) fired)
+  exact ⟨phases.toClosurePhases.unreport _ _ carried.1, carried.2.untabled, carried.2.seed, carried.2.seeded⟩
+
+/-- `registered_ready_in_turn` at every state the closure relation reaches from a well-formed, drained one between two
+micro-steps, as an attempted input leaves it (`Concurrency.opensAttempt_drained`). -/
+theorem reaches_ready_in_turn {ctx : Ctx} (ends : Laws.IL.IncomingEnds ctx.program) {d d' : Option UnitKey}
+    {log log' : Step.RunLog} {start state mid : State} {slots earlier later : List SlotKey} {slot : SlotKey}
+    {keys : List UnitKey} (reach : Concurrency.Reaches Registry.hooks ctx d log start d' log' state)
+    (holds : Laws.State.WellFormed ctx.program start) (between : Laws.Step.Between start) (drained : Laws.Step.Drained start)
+    (ready : Step.readyJoins Registry.hooks ctx state = .ok slots) (split : slots = earlier ++ slot :: later)
+    (ran : Concurrency.fireRound Registry.hooks ctx earlier state = .ok (keys, mid)) :
+    ∃ found, Step.offerSlot Registry.hooks ctx mid slot = .ok (some found) :=
+  have reached := reaches_wellFormed reach holds between
+  registered_ready_in_turn ends reached.1 reached.2 (Concurrency.reaches_drained registered_notices reach drained)
+    ready split ran
 
 /-- **Under the registered hooks, a round fails only as one of its joins does at every state the closure relation
-reaches** from DC23's pair, given the hooks' obligations (`Laws.Step.ParkedHooks`): the pair holds there
-(`reaches_parked`) and at every state the round's firings reach. -/
-theorem reaches_round_failed (parks : Laws.Step.ParkedHooks Registry.hooks Proofs.Step.registeredWrites) {ctx : Ctx} {d d' : Option UnitKey}
-    {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
-    (holds : Laws.Step.ParkedInv ctx.program state) (between : Laws.Step.Between state) {failure : Failure}
+reaches** from DC23's pair and a drained state, given the hooks' obligations (`Laws.Step.ParkedHooks`): the pair holds
+there (`reaches_parked`) and at every state the round's firings reach. -/
+theorem reaches_round_failed (parks : Laws.Step.ParkedHooks Registry.hooks Proofs.Step.registeredWrites) {ctx : Ctx}
+    (ends : Laws.IL.IncomingEnds ctx.program) {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
+    (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after) (holds : Laws.Step.ParkedInv ctx.program state)
+    (between : Laws.Step.Between state) (drained : Laws.Step.Drained state) {failure : Failure}
     (fired : Concurrency.fire Registry.hooks ctx d' .round after = some (.error failure)) :
-    ∃ mid, Laws.Step.ParkedInv ctx.program mid ∧ JoinFails Registry.hooks ctx mid failure := by
-  have closurePhases := (Laws.Step.phases_parked phases).toClosurePhases
-  obtain ⟨mid, held, fails⟩ := fire_round_failed
+    ∃ mid, Laws.Step.ParkedInv ctx.program mid ∧ Concurrency.JoinFails Registry.hooks ctx mid failure := by
+  obtain ⟨mid, held, fails⟩ := Concurrency.fire_round_failed registered_turns registered_notices ends
     (inv := fun s => Laws.Step.ParkedInv ctx.program s ∧ Laws.Step.Between s) (fun _ held => held.1)
-    (fun slot s key left held fired => by
-      have carried := Laws.Step.fireStep_carries parks.contract closurePhases Proofs.State.stateFacts
-        (Laws.Step.complete_parkedSound parks bodyPhases pipelinePhases Proofs.State.stateFacts) registered_framing
-        (fun _ _ held => held.1) held.1 held.2 (Laws.Step.fireStep_join (pick := .free) fired)
-      exact ⟨closurePhases.unreport _ _ carried.1, carried.2.untabled, carried.2.seed, carried.2.seeded⟩)
-    (reaches_parked parks reach holds between) fired
+    (fun _ _ _ _ held fired => registered_fireJoin_keeps parks held fired) (reaches_parked parks reach holds between)
+    (Concurrency.reaches_drained registered_notices reach drained) fired
   exact ⟨mid, held.1, fails⟩
 
 /-! ## The cancellation lane
