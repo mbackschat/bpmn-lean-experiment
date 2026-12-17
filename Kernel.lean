@@ -62,8 +62,11 @@ public import Kernel.IL.Types.Reference
 public import Kernel.IL.Types.Work
 public import Kernel.Laws.Admission.Data
 public import Kernel.Laws.Admission.Flow
+public import Kernel.Laws.Admission.Flow.Branches
 public import Kernel.Laws.Admission.Flow.Closure
 public import Kernel.Laws.Admission.Flow.Concurrency
+public import Kernel.Laws.Admission.Flow.Covered
+public import Kernel.Laws.Admission.Flow.Covers
 public import Kernel.Laws.Admission.Flow.Level
 public import Kernel.Laws.Admission.Flow.Seated
 public import Kernel.Laws.Admission.MultiInstance

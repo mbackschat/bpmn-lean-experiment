@@ -191,6 +191,34 @@ theorem NamesWithin.races {own other more wider : Footprint} (reads : NamesWithi
   exact Bool.or_eq_true_iff.mpr ((Bool.or_eq_true_iff.mp races).imp
     (met writes (.union otherReads.left otherWrites.right)) (met otherWrites reads))
 
+/-- Two footprints that race do in either order. -/
+theorem races_symm {own other : Footprint} (races : own.races other = true) : other.races own = true := by
+  have parts : ∀ {left one two : NameSet}, left.meets (one.union two) = true → left.meets one = true ∨ left.meets two = true := by
+    intro left one two meets
+    have empty : ∀ first second : List String, (first ++ second).isEmpty = (first.isEmpty && second.isEmpty) :=
+      fun first _ => by cases first <;> rfl
+    unfold NameSet.meets NameSet.union at *
+    simp only [empty, Bool.not_and, Bool.or_eq_true, Bool.and_eq_true, List.any_eq_true,
+      List.contains_iff_mem, List.mem_append] at meets ⊢
+    rcases meets with (⟨every, (one | two) | (one | two)⟩ | ⟨one | two, some⟩) | ⟨name, held, one | two⟩
+    · exact .inl (.inl (.inl ⟨every, .inl one⟩))
+    · exact .inr (.inl (.inl ⟨every, .inl two⟩))
+    · exact .inl (.inl (.inl ⟨every, .inr one⟩))
+    · exact .inr (.inl (.inl ⟨every, .inr two⟩))
+    · exact .inl (.inl (.inr ⟨one, some⟩))
+    · exact .inr (.inl (.inr ⟨two, some⟩))
+    · exact .inl (.inr ⟨name, held, one⟩)
+    · exact .inr (.inr ⟨name, held, two⟩)
+  have wider : ∀ {left part whole : NameSet}, NamesWithin part whole → left.meets part = true → left.meets whole = true :=
+    fun within meets => NameSet.meets_mono within.1 within.2 meets
+  unfold Footprint.races at races ⊢
+  refine Bool.or_eq_true_iff.mpr ?_
+  rcases Bool.or_eq_true_iff.mp races with writes | reads
+  · rcases parts writes with read | written
+    · exact .inr read
+    · exact .inl (wider (NamesWithin.refl _).right (NameSet.meets_comm ▸ written))
+  · exact .inl (wider (NamesWithin.refl _).left reads)
+
 /-- What a mapping list reads holds exactly the names some mapping's source reads (`mappingReads`). -/
 theorem mappingReads_holds_iff {mappings : List Mapping} {name : String} :
     ((mappingReads mappings).all = true ∨ name ∈ (mappingReads mappings).names) ↔

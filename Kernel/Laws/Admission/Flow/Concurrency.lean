@@ -137,7 +137,7 @@ structure Covers (program : Program) (account : Laws.Flow.Account) (closure : Ke
 theorem races_sound {program : Program} {own other : Laws.Flow.Account} {ours theirs : Kernel.Admission.Flow.Closure}
     (covered : Covers program own ours) (covers : Covers program other theirs) (races : Laws.Flow.Races own other) :
     ours.footprint.races theirs.footprint = true := by
-  obtain ⟨one, two, mine, yours, races⟩ := races
+  obtain ⟨one, two, mine, ⟨yours, races⟩⟩ := races
   obtain ⟨reads, writes⟩ := covered.footprint one mine
   obtain ⟨otherReads, otherWrites⟩ := covers.footprint two yours
   exact NamesWithin.races reads writes otherReads otherWrites races

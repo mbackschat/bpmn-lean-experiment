@@ -30,6 +30,13 @@ theorem mayRunNone_of {loop : MultiInstance}
     all_goals rfl
   all_goals rfl
 
+/-- A loop the reading says may run no instance may (`Laws.Flow.MayRunNone`). -/
+theorem of_mayRunNone {loop : MultiInstance} (none : mayRunNone loop = true) :
+    ∀ count carrier, loop.count = .cardinality (.literal (.int count carrier)) → count ≤ 0 := by
+  intro count carrier counted
+  unfold Kernel.Admission.MultiInstance.mayRunNone at none
+  simpa only [counted, decide_eq_true_eq] using none
+
 /-- A sequential loop, and under `declarationDepthFirst` any, may begin its next instance as one completes. -/
 theorem beginsNext_of {options : ProfileOptions} {loop : MultiInstance}
     (next : loop.mode ≠ .parallel ∨ options.branchSchedule = .declarationDepthFirst) :
@@ -40,6 +47,12 @@ theorem beginsNext_of {options : ProfileOptions} {loop : MultiInstance}
     | sequential => rfl
     | parallel => exact absurd mode sequential
   · simp only [depthFirst, Bool.or_true]
+
+/-- Only a sequential loop or the depth-first schedule begins another instance on a completion. -/
+theorem of_beginsNext {options : ProfileOptions} {loop : MultiInstance} (next : beginsNext options loop = true) :
+    loop.mode ≠ .parallel ∨ options.branchSchedule = .declarationDepthFirst := by
+  unfold Kernel.Admission.MultiInstance.beginsNext Kernel.Admission.MultiInstance.runsAtOnce at next
+  cases mode : loop.mode <;> cases schedule : options.branchSchedule <;> simp_all
 
 /-- Under `MultiInstanceCounters.cibLocals` a loop `activityLoop` admits names no item `loopCounter`
 (`multiInstance.itemNamedLikeCounter`), whatever its work submits. -/

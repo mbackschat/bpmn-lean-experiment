@@ -353,6 +353,17 @@ theorem runsThrough_of {reading : Reading} {program : Program} (faithful : Faith
   · have picked : subscription.trigger.condition?.isSome = true := picked
     simp only [has, Option.bind_some, caught, Option.any_some, Kernel.Admission.Flow.conditional, picked, Bool.or_true]
 
+/-- What the walk runs through, the law does, where the reading's empty loops are the law's. -/
+theorem of_runsThrough {reading : Reading} {element : Element}
+    (empty : reading.mayRunNone element = true → Laws.Flow.MayRunNone element) (through : runsThrough reading element = true) :
+    Laws.Flow.RunsThrough element := by
+  unfold Kernel.Admission.Flow.runsThrough at through
+  rcases Bool.or_eq_true_iff.mp through with none | listens
+  · exact .inl (empty none)
+  · obtain ⟨subscription, listens, conditioned⟩ := (Option.any_eq_true _ _).mp listens
+    obtain ⟨⟨header, payload⟩, has, listens⟩ := Option.bind_eq_some_iff.mp listens
+    exact .inr ⟨header, payload, subscription, has, listens, conditioned⟩
+
 /-- Where the law's walk does not stop at `element`, admission's does not either. -/
 theorem stop_false {reading : Reading} {program : Program} (faithful : Faithful reading program)
     {walk : Kernel.Admission.Flow.Walk} {element : Element} (going : ¬ Laws.Flow.Stops (lawWalk walk) element) :
@@ -517,6 +528,13 @@ theorem leavingOn_boundary {program : Program} {id : ElementId} {host : Element}
   rw [none, found]
   rfl
 
+/-- Nothing leaves an identifier that names neither an element nor a boundary. -/
+theorem leavingOn_absent {program : Program} {id : ElementId} (none : program.element? id = none)
+    (absent : program.boundary? id = .none) : leavingOn program id = [] := by
+  unfold Kernel.Admission.Flow.leavingOn
+  rw [none, absent]
+  rfl
+
 /-- A fired boundary's tokens enter the targets of its flows. -/
 theorem firedAlong_eq {program : Program} {boundary : Boundary} {chain : List ElementId} :
     firedAlong program boundary chain = (flowTargets program boundary.outgoing).map (.enters ·, chain) := by
@@ -631,6 +649,11 @@ theorem declaredIn_mem {program : Program} :
 theorem callersOf_of {program : Program} {element : Element} {process : CalledProcess}
     (processed : program.processOf element.header = some process) : callersOf program element = callers program process := by
   simp only [Kernel.Admission.Flow.callersOf, processed, Option.map_some, Option.getD_some]
+
+/-- An element of the root process has no caller. -/
+theorem callersOf_root {program : Program} {element : Element} (root : program.processOf element.header = none) :
+    callersOf program element = [] := by
+  simp only [Kernel.Admission.Flow.callersOf, root, Option.map_none, Option.getD_none]
 
 theorem callersOf_mem {program : Program} {element member : Element} (inside : member ∈ callersOf program element) :
     member ∈ program.elements := by
@@ -837,6 +860,11 @@ theorem anchors_mem {program : Program} {visit : Laws.Flow.Visit} {id : ElementI
       exact List.mem_map.mpr ⟨call, calls_callers member calls, rfl⟩
   | passes _ => cases anchored
   | released _ => cases anchored
+
+/-- A boundary takes its subscription where it interrupts its host. -/
+theorem takesSubscription_fires {reading : Reading} {boundary : Boundary} :
+    Kernel.Admission.Flow.takesSubscription reading (.fires boundary) = boundary.interrupting := by
+  simp only [Kernel.Admission.Flow.takesSubscription]
 
 /-- A resumption the law says takes its subscription, admission's does. -/
 theorem takesSubscription_of {reading : Reading} {program : Program} (faithful : Faithful reading program)
@@ -1170,69 +1198,6 @@ theorem countP_lt {α : Type} {weaker stronger : α → Bool} :
       cases weak : weaker head
       · cases strong : stronger head <;> simp only [Bool.false_eq_true, ite_false, ite_true] <;> omega
       · simp only [mono head List.mem_cons_self weak, ite_true]
-        omega
-
-/-- `reaches` at a given fuel: its search from the same start along the same flows, the law's handle on the fuel the
-executable search keeps inside (`reaches_eq`). -/
-def reachesAt (program : Program) (fuel : Nat) (sources : List ElementId) (target : ElementId) : Bool :=
-  Kernel.Admission.Flow.reaches.go program target fuel [] ((sources.flatMap (leavingOn program)).filterMap program.target?)
-
-theorem reaches_eq {program : Program} {sources : List ElementId} {target : ElementId} :
-    Kernel.Admission.Flow.reaches program sources target =
-      reachesAt program (program.elements.length + 1) sources target := by
-  unfold Kernel.Admission.Flow.reaches reachesAt
-  rfl
-
-private theorem reachesGo_step {program : Program} (resolve : TargetsResolve program) {target : ElementId} :
-    ∀ {fuel : Nat} {seen next : List ElementId}, (∀ id ∈ next, ∃ element ∈ program.elements, element.header.id = id) →
-      program.elements.countP (fun element => !seen.contains element.header.id) < fuel →
-      Kernel.Admission.Flow.reaches.go program target (fuel + 1) seen next =
-        Kernel.Admission.Flow.reaches.go program target fuel seen next := by
-  intro fuel
-  induction fuel with
-  | zero => intro _ _ _ short; omega
-  | succ smaller ih =>
-    intro seen next resolved short
-    rw [Kernel.Admission.Flow.reaches.go, Kernel.Admission.Flow.reaches.go]
-    congr 1
-    cases empty : ((next.filter (!seen.contains ·)).eraseDups).isEmpty with
-    | true => rfl
-    | false =>
-      simp only [Bool.not_false, Bool.true_and]
-      obtain ⟨id, inside⟩ := List.exists_mem_of_ne_nil _ (List.isEmpty_eq_false_iff.mp empty)
-      have kept := List.mem_filter.mp (List.mem_eraseDups.mp inside)
-      obtain ⟨element, seated, named⟩ := resolved id kept.1
-      refine ih (fun read held => ?_) ?_
-      · obtain ⟨_, _, located⟩ := List.mem_filterMap.mp held
-        exact target?_resolves resolve located
-      · have unseen : seen.contains element.header.id = false := by
-          simpa only [named, Bool.not_eq_eq_eq_not, Bool.not_true] using kept.2
-        have lt := countP_lt (list := program.elements)
-          (weaker := fun other => !(seen ++ (next.filter (!seen.contains ·)).eraseDups).contains other.header.id)
-          (stronger := fun other => !seen.contains other.header.id)
-          (fun other _ held => by simp_all) seated (by simp only [unseen, Bool.not_false])
-          (by simp only [List.contains_append, named, List.contains_iff_mem.mpr inside, Bool.or_true, Bool.not_true])
-        omega
-
-/-- On a program whose flows' targets resolve, `reaches`' search gives at every fuel above the element count the
-answer `reaches` gives (`reaches_eq`): the fuel it is given never cuts the search short. -/
-theorem reaches_settled {program : Program} (resolve : TargetsResolve program) {sources : List ElementId}
-    {target : ElementId} :
-    ∀ {more : Nat}, program.elements.length + 1 ≤ more →
-      reachesAt program more sources target = Kernel.Admission.Flow.reaches program sources target := by
-  intro more bound
-  rw [reaches_eq]
-  induction more with
-  | zero => omega
-  | succ fewer ih =>
-    rcases Nat.lt_or_ge fewer (program.elements.length + 1) with short | long
-    · have equal : program.elements.length + 1 = fewer + 1 := by omega
-      rw [equal]
-    · rw [← ih long]
-      refine reachesGo_step resolve (fun id held => ?_) ?_
-      · obtain ⟨_, _, located⟩ := List.mem_filterMap.mp held
-        exact target?_resolves resolve located
-      · simp only [List.contains_nil, Bool.not_false, List.countP_true]
         omega
 
 /-- `raisedCodes`' fuel cut, read as an Error of any code, never answers: each step into a called process adds a

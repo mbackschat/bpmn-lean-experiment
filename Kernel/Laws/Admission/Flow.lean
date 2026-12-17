@@ -396,6 +396,33 @@ theorem routing_waits {element : Element} (waits : Laws.Flow.WaitsGateway elemen
   obtain ⟨header, payload, instantiation, ⟨gateway, kind⟩⟩ := waits
   simp only [gateway, Option.any_some, Kernel.Admission.Flow.routing, kind, Laws.IL.routes_eventBased]
 
+/-- A Gateway `routing` reads as waiting is an Event-Based one. -/
+theorem waits_of_routing {element : Element}
+    (waits : (element.gateway?.any fun (_, payload) => (routing payload).waits) = true) : Laws.Flow.WaitsGateway element := by
+  obtain ⟨⟨header, payload⟩, gateway, waits⟩ := (Option.any_eq_true _ _).mp waits
+  unfold Kernel.Admission.Flow.routing at waits
+  cases kind : payload.kind with
+  | eventBased instantiation => exact ⟨header, payload, instantiation, gateway, kind⟩
+  | exclusive candidates default => simp only [kind, Laws.IL.routes_exclusive, Bool.false_eq_true] at waits
+  | inclusive candidates default => simp only [kind, Laws.IL.routes_inclusive, Bool.false_eq_true] at waits
+  | parallel => simp only [kind, Laws.IL.routes_parallel, Bool.false_eq_true] at waits
+
+/-- Admission's walk and the law's stop at the same elements for an input. -/
+theorem awaitsStimulus_iff {element : Element} :
+    Kernel.Admission.Flow.awaitsStimulus element = true ↔ Laws.Flow.AwaitsStimulus element := by
+  unfold Kernel.Admission.Flow.awaitsStimulus Laws.Flow.AwaitsStimulus
+  rw [Bool.or_eq_true, waitsForInput_iff, or_assoc]
+  exact or_congr_right (or_congr_right ⟨waits_of_routing, routing_waits⟩)
+
+theorem routing_parallel {payload : GatewayPayload} (parallel : payload.kind = .parallel) :
+    (routing payload).concurrent = true ∧ (routing payload).conditional.isNone = true := by
+  simp only [Kernel.Admission.Flow.routing, parallel, Laws.IL.routes_parallel, Option.isNone_none, and_self]
+
+theorem routing_inclusive {payload : GatewayPayload} {candidates : List FlowId} {default : Option FlowId}
+    (inclusive : payload.kind = .inclusive candidates default) :
+    (routing payload).concurrent = true ∧ (routing payload).conditional.isSome = true := by
+  simp only [Kernel.Admission.Flow.routing, inclusive, Laws.IL.routes_inclusive, Option.isSome_some, and_self]
+
 /-- A Gateway `routing` reads as concurrent is a Parallel or Inclusive one. -/
 theorem forking_of_concurrent {payload : GatewayPayload} (concurrent : (routing payload).concurrent = true) :
     Laws.Flow.Forking payload.kind := by
@@ -805,6 +832,46 @@ theorem incoming_of_references {program : Program} (admitted : Kernel.Admission.
   unfold Kernel.Admission.Flow.listReference at listed
   simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at listed
   rw [Laws.IL.target?_flow?, listed.1.1.2 flow enters, Laws.IL.element?_header found]
+
+/-- Every flow leaves its source by the source's own list. -/
+theorem leaving_of_references {program : Program} (admitted : Kernel.Admission.Flow.references program = []) {flow : Flow}
+    (member : flow ∈ program.flows) : flow.id ∈ Kernel.Admission.Flow.leaving program flow.source := by
+  have joined := (references_checks admitted).1 flow member
+  unfold Kernel.Admission.Flow.flowReference at joined
+  split at joined
+  · simp only [Bool.and_eq_true, List.contains_iff_mem] at joined
+    exact joined.1.2
+  · cases joined
+
+/-- `leaving` lists an element's own flows or a boundary's (`Laws.Flow.Leaving`). -/
+theorem leaving_iff {program : Program} {source : ElementId} {flow : FlowId} :
+    flow ∈ Kernel.Admission.Flow.leaving program source ↔
+      (∃ element, program.element? source = some element ∧ flow ∈ element.outgoing) ∨
+        (program.element? source = none ∧
+          ∃ host boundary, program.boundary? source = some (host, boundary) ∧ flow ∈ boundary.outgoing) := by
+  unfold Kernel.Admission.Flow.leaving
+  cases found : program.element? source with
+  | some element => simp
+  | none =>
+    cases held : program.boundary? source with
+    | some pair =>
+      obtain ⟨host, boundary⟩ := pair
+      simp only [Option.map_some, Option.getD_some, reduceCtorEq, false_and, exists_false, true_and, false_or,
+        Option.some.injEq, Prod.mk.injEq]
+      exact ⟨fun held => ⟨host, boundary, ⟨rfl, rfl⟩, held⟩, fun ⟨_, _, ⟨⟨rfl, rfl⟩, held⟩⟩ => held⟩
+    | none => simp
+
+/-- A Gateway is no Event and carries no boundary. -/
+theorem bare_of_gateway {element : Element} (gateway : element.gateway?.isSome = true) :
+    element.event? = none ∧ element.envelope? = none := by
+  cases element <;> simp_all [Laws.IL.gateway?_activity, Laws.IL.gateway?_scope, Laws.IL.gateway?_event,
+    Laws.IL.gateway?_start, Laws.IL.event?_gateway, Laws.IL.envelope?_gateway]
+
+/-- A Gateway's incoming flows are its payload's. -/
+theorem incoming_of_gateway {element : Element} {header : Header} {payload : GatewayPayload}
+    (gateway : element.gateway? = some (header, payload)) : element.incoming = payload.incoming := by
+  cases element <;> simp_all [Laws.IL.gateway?_gateway, Laws.IL.gateway?_activity, Laws.IL.gateway?_scope,
+    Laws.IL.gateway?_event, Laws.IL.gateway?_start, Laws.IL.incoming_gateway]
 
 /-- The default flow an element's envelope names is one of its outgoing flows (DC18). -/
 theorem defaultFlow_of_references {program : Program} (admitted : Kernel.Admission.Flow.references program = [])

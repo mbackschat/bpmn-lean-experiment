@@ -45,6 +45,12 @@ theorem scope?_some {element : Element} {header : Header} {payload : ScopePayloa
   cases element <;> simp_all [Laws.IL.scope?_scope, Laws.IL.scope?_activity, Laws.IL.scope?_event,
     Laws.IL.scope?_gateway, Laws.IL.scope?_start]
 
+/-- An element that reads as an Activity is that Activity. -/
+theorem activity?_some {element : Element} {header : Header} {payload : ActivityPayload}
+    (typed : element.activity? = some (header, payload)) : element = .activity header payload := by
+  cases element <;> simp_all [Laws.IL.activity?_activity, Laws.IL.activity?_scope, Laws.IL.activity?_event,
+    Laws.IL.activity?_gateway, Laws.IL.activity?_start]
+
 /-- An element that reads as a start Event is that start Event. -/
 theorem start?_some {element : Element} {header : Header} {payload : StartPayload}
     (typed : element.start? = some (header, payload)) : element = .start header payload := by

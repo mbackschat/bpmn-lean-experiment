@@ -2,6 +2,7 @@ module
 
 public import Kernel.AdmissionRegistry
 public import Kernel.Laws.Admission.Flow
+public import Kernel.Laws.Admission.Flow.Branches
 public import Kernel.Laws.Admission.Profile
 public import Kernel.Laws.IL.Entered
 public import Kernel.Laws.IL.Nested
@@ -612,5 +613,94 @@ theorem eventSubProcessesHeld_of_admit {program : Program} (admitted : Admission
   have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
   obtain ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any passed
   exact Laws.Admission.Work.eventSubProcessesHeld_of_deferredPosition positioned looping
+
+/-! ## What a checked closure covers -/
+
+/-- Admission's readings are exact where a removal turns on what does not hold (`Laws.Admission.Flow.Exact`): the Errors
+a run raises, what a catch takes and which loops begin a next instance. -/
+theorem exact (program : Program) : Laws.Admission.Flow.Exact (reading program) program where
+  thrown := by
+    rintro element record ⟨header, payload, has, throws⟩
+    simp only [reading, has, Option.bind_some, throws, Option.map_some, Laws.Admission.Propagation.throwReading_errorCode,
+      Option.orElse_eq_orElse, Option.orElse_eq_or, Option.some_or]
+  work := by
+    rintro element work ⟨header, payload, has, rfl⟩ kind
+    have quiet : element.event? = none := by
+      cases event : element.event? with
+      | none => rfl
+      | some _ => rw [Laws.IL.activity?_of_event event] at has; cases has
+    have raises := Laws.Admission.Work.traits_raises (kind.imp id .inl)
+    simp only [reading, quiet, Option.bind_none, has, Option.map_some, Option.any_some, raises, ite_true,
+      Option.orElse_eq_orElse, Option.orElse_eq_or, Option.none_or]
+  catches _ _ := Laws.Admission.Subscriptions.catchesError_of
+  next := by
+    intro element next
+    obtain ⟨loop, looped, next⟩ := (Option.any_eq_true _ _).mp next
+    exact ⟨loop, looped, Laws.Admission.MultiInstance.of_beginsNext next⟩
+  interrupts := by
+    intro element interrupting
+    obtain ⟨⟨header, payload⟩, has, read⟩ := (Option.any_eq_true _ _).mp interrupting
+    obtain ⟨_, made, read⟩ := (Option.any_eq_true _ _).mp read
+    obtain ⟨⟨start, declared⟩, kind, rfl⟩ := Option.map_eq_some_iff.mp made
+    exact interrupts_iff_startInterrupts.mpr ⟨header, payload, start, ⟨declared, has, kind, read⟩⟩
+  mayRunNone := by
+    intro element none
+    obtain ⟨loop, looped, none⟩ := (Option.any_eq_true _ _).mp none
+    exact ⟨loop, looped, Laws.Admission.MultiInstance.of_mayRunNone none⟩
+  escalates := by
+    rintro element ⟨record, header, payload, has, throws⟩
+    simp only [reading, has, Option.bind_some, throws, Option.map_some, Option.any_some,
+      Laws.Admission.Propagation.throwReading_escalates]
+
+/-- **An admitted program gives the walk's account all it reads** (`Laws.Admission.Flow.Grounded`), so
+`Laws.Admission.Flow.checkedWalk_covers` holds of every closure admission compares. `headed`, `activities` and
+`called` hold of every element and work (`Laws.Step.scope?_header`, `Laws.Step.activity?_some`, `Laws.Work.work_call`);
+they are premises for the reason above. -/
+theorem grounded_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (headed : Laws.Admission.Flow.ScopesHeaded program)
+    (activities : ∀ {element : Element} {header : Header} {payload : ActivityPayload},
+      element.activity? = some (header, payload) → element = .activity header payload)
+    (called : ∀ {work : Work} {call : CallWork}, work.call? = some call → work = .call call) :
+    Laws.Admission.Flow.Grounded (reading program) program where
+  canonical := canonical_of_admit admitted
+  faithful := faithful program
+  errors := exact program
+  headed := headed
+  ended := chainEnds_of_admit admitted
+  single := by
+    intro element member work working call calls first one second two
+    obtain ⟨header, payload, has, same⟩ := working
+    subst same
+    have shape := activities has
+    subst shape
+    rw [Laws.IL.header_activity] at one two
+    exact Laws.Admission.Work.callsOne_of_call
+      (Laws.Admission.Work.call_of_activity (work_of_activity (element_of_admit admitted member)) (called calls)) one two
+
+/-! ## Order invariance, by mechanism
+
+Each clause of `Laws.Flow.Apart` an admitted program satisfies, under `BranchSchedule.orderInvariant`, the one schedule it
+speaks of. -/
+
+/-- An admitted program's flows passed `concurrentBranches`. -/
+theorem branches_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {entry : Flow}
+    (member : entry ∈ program.flows) :
+    Admission.Flow.Concurrency.concurrentBranches (reading program) program entry = none := by
+  have passed := findings_nil_of_admit admitted .flows (by simp [Check.sequence])
+  have none := List.filterMap_eq_nil_iff.mp passed entry member
+  simp only [Option.map_eq_none_iff] at none
+  unfold AdmissionRegistry.flow at none
+  simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at none
+  exact none.2.2.2.2
+
+/-- **The branches of every split of an admitted program are apart** (`Laws.Flow.Apart`, `QueuingMechanism.split`). -/
+theorem split_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .split left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | split member forks leaves distinct closing pair =>
+    exact Laws.Admission.Flow.branches_apart grounded (references_of_admit admitted) scheduled
+      (branches_of_admit admitted member) forks leaves distinct closing pair
 
 end Kernel.Laws.AdmissionRegistry

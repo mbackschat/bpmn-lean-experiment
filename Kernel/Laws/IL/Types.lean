@@ -227,6 +227,37 @@ theorem gateway?_event (header : Header) (payload : EventPayload) :
 theorem gateway?_start (header : Header) (payload : StartPayload) :
     (Element.start header payload).gateway? = none := by simp only [Element.gateway?]
 
+/-- An element waits for an input where its work is a User, Service or Receive Task's or a script an external worker
+delivers, or where it is a catching Event. -/
+theorem waitsForInput_iff {element : Element} : element.waitsForInput = true ↔
+    (∃ header payload, element.activity? = some (header, payload) ∧
+      (payload.work.isUser = true ∨ payload.work.isService = true ∨ payload.work.receive?.isSome = true ∨
+        ∃ script, payload.work.reader? = some (.inl script))) ∨
+    ∃ header payload subscription, element.event? = some (header, payload) ∧ payload.catch? = some subscription := by
+  unfold Element.waitsForInput
+  refine Bool.or_eq_true_iff.trans (or_congr ⟨fun waits => ?_, ?_⟩ ⟨fun waits => ?_, ?_⟩)
+  · obtain ⟨⟨header, payload⟩, has, waits⟩ := (Option.any_eq_true _ _).mp waits
+    refine ⟨header, payload, has, ?_⟩
+    rcases Bool.or_eq_true_iff.mp waits with waits | reads
+    · rcases Bool.or_eq_true_iff.mp waits with waits | receives
+      · exact (Bool.or_eq_true_iff.mp waits).imp id .inl
+      · exact .inr (.inr (.inl receives))
+    · obtain ⟨script | rule, read, left⟩ := (Option.any_eq_true _ _).mp reads
+      · exact .inr (.inr (.inr ⟨script, read⟩))
+      · cases left
+  · rintro ⟨header, payload, has, waits⟩
+    refine (Option.any_eq_true _ _).mpr ⟨_, has, ?_⟩
+    rcases waits with user | service | receive | ⟨script, reads⟩
+    · simp only [user, Bool.true_or]
+    · simp only [service, Bool.true_or, Bool.or_true]
+    · simp only [receive, Bool.true_or, Bool.or_true]
+    · simp only [reads, Option.any_some, Sum.isLeft_inl, Bool.or_true]
+  · obtain ⟨⟨header, payload⟩, has, listens⟩ := (Option.any_eq_true _ _).mp waits
+    obtain ⟨subscription, listens⟩ := Option.isSome_iff_exists.mp listens
+    exact ⟨header, payload, subscription, has, listens⟩
+  · rintro ⟨header, payload, subscription, ⟨has, listens⟩⟩
+    exact (Option.any_eq_true _ _).mpr ⟨_, has, by simp only [listens, Option.isSome_some]⟩
+
 /-- A gateway's incoming flows are its payload's. -/
 theorem incoming_gateway (header : Header) (payload : GatewayPayload) :
     (Element.gateway header payload).incoming = payload.incoming := by
