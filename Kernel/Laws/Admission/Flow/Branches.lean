@@ -17,9 +17,10 @@ namespace Kernel.Laws.Admission.Flow
 
 open Kernel Kernel.Laws.IL
 open Kernel.Admission.Flow (Reading Closure ancestors awaitsStimulus checkedWalk closureWalk opened runsThrough callers callersOf
-  originsOf chainOf routing)
+  originsOf chainOf routing handler reaches mayRemove)
 open Kernel.Admission.Flow.Concurrency (conflict startedBy takenBy surelyHeard sharedBy enclosingAcross arrivesTwice runsTwice
-  levelOnce heldBeside branchesAgainst concurrentBranches)
+  levelOnce heldBeside branchesAgainst concurrentBranches concurrentLevel solitary runsOnce heldTwice openTwice meetsSibling
+  againstHolders encompasses)
 
 /-! ## What may be open twice -/
 
@@ -35,9 +36,20 @@ theorem reaches_arrives {program : Program} (resolve : TargetsResolve program) {
     simp only [has, Option.map_some, Option.getD_some]
     exact List.mem_map.mpr ⟨boundary, inside, rfl⟩
 
-/-- Two tokens the law lets arrive at `element` in one occurrence of its level, `arrivesTwice` finds. -/
-theorem arrivesTwice_of {program : Program} (resolve : TargetsResolve program) {element : Element}
-    (twice : Laws.Flow.ArrivesTwice program (fun _ => False) element) : arrivesTwice program element = true := by
+/-- Two tokens the law lets arrive at `element` in one occurrence of its level but for the blocks `closed` begins,
+`arrivesTwice` finds, where the blocks it passes over are among them. -/
+theorem arrivesTwice_joined {program : Program} (resolve : TargetsResolve program) {element : Element} {joined : Bool}
+    {closed : ElementId → Prop} (twice : Laws.Flow.ArrivesTwice program closed element)
+    (splits : joined = true → ∀ source, (Kernel.Admission.Flow.Level.sourceBlock program source).isSome = true → closed source)
+    (entries : joined = true → ∀ source scope, program.element? source = some scope →
+      (Kernel.Admission.Flow.Level.entryBlock program scope).isSome = true → closed source) :
+    arrivesTwice program element joined = true := by
+  have parted : ∀ {source : ElementId}, ¬ closed source →
+      (!(joined && (Kernel.Admission.Flow.Level.sourceBlock program source).isSome)) = true := by
+    intro source open_
+    refine Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun both => ?_
+    obtain ⟨on, found⟩ := Bool.and_eq_true_iff.mp both
+    exact open_ (splits on source found)
   have leads {flow : FlowId} (leads : Laws.Flow.LeadsTo program flow element.header.id) :
       ((program.target? flow).bind program.element?).any (fun source => source.header.id == element.header.id ||
         Kernel.Admission.Flow.reaches program (source.header.id :: ((source.envelope?.map (·.boundaries)).getD []).map (·.id))
@@ -45,11 +57,11 @@ theorem arrivesTwice_of {program : Program} (resolve : TargetsResolve program) {
     obtain ⟨target, ⟨next, located, found⟩, arrives⟩ := leads
     simp only [located, Option.bind_some, found, Option.any_some, reaches_arrives resolve arrives]
   unfold Kernel.Admission.Flow.Concurrency.arrivesTwice
-  simp only [Bool.false_and, Bool.not_false, Bool.and_true, Bool.or_eq_true, decide_eq_true_eq]
-  rcases twice with ⟨_, first, inFirst, ⟨second, inSecond, distinct, ⟨begunFirst, begunSecond, arrivesFirst, arrivesSecond⟩⟩⟩ |
-    ⟨other, inOther, ⟨forks, _, flowA, inA, ⟨flowB, inB, apart, ⟨leadsA, leadsB⟩⟩⟩ |
+  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+  rcases twice with ⟨open_, first, inFirst, ⟨second, inSecond, distinct, ⟨begunFirst, begunSecond, arrivesFirst, arrivesSecond⟩⟩⟩ |
+    ⟨other, inOther, ⟨forks, open_, flowA, inA, ⟨flowB, inB, apart, ⟨leadsA, leadsB⟩⟩⟩ |
       ⟨envelope, boundary, ⟨has, inside, ⟨continues, flow, inFlow, leadsTo⟩ |
-        ⟨_, flowA, inA, ⟨flowB, inB, apart, ⟨leadsA, leadsB⟩⟩⟩⟩⟩⟩
+        ⟨open_, flowA, inA, ⟨flowB, inB, apart, ⟨leadsA, leadsB⟩⟩⟩⟩⟩⟩
   · have begins : ∀ {child : Element}, child ∈ program.siblings element.header →
         child.start?.isSome = true ∨ ((program.siblings element.header).any (·.start?.isSome) = false ∧
           child.beginsImplicitly = true) →
@@ -62,9 +74,14 @@ theorem arrivesTwice_of {program : Program} (resolve : TargetsResolve program) {
         exact List.mem_filter.mpr ⟨inside, started⟩
       · rw [ite_eq_right (by simp only [none, Bool.false_eq_true, not_false_eq_true])]
         exact List.mem_filter.mpr ⟨inside, implicit⟩
-    exact .inl (two_le_length (List.mem_filter.mpr ⟨begins inFirst begunFirst, reaches_arrives resolve arrivesFirst⟩)
+    refine .inl ⟨two_le_length (List.mem_filter.mpr ⟨begins inFirst begunFirst, reaches_arrives resolve arrivesFirst⟩)
       (List.mem_filter.mpr ⟨begins inSecond begunSecond, reaches_arrives resolve arrivesSecond⟩)
-      (fun same => distinct (same ▸ rfl)))
+      (fun same => distinct (same ▸ rfl)), Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun both => ?_⟩
+    obtain ⟨on, found⟩ := Bool.and_eq_true_iff.mp both
+    obtain ⟨block, found⟩ := Option.isSome_iff_exists.mp found
+    obtain ⟨scope, named, found⟩ := Option.bind_eq_some_iff.mp found
+    obtain ⟨parent, above, located⟩ := Option.bind_eq_some_iff.mp named
+    exact open_ parent above (entries on parent scope located (Option.isSome_iff_exists.mpr ⟨block, found⟩))
   · refine .inr (List.any_eq_true.mpr ⟨other, inOther, Bool.or_eq_true_iff.mpr (.inl ?_)⟩)
     have concurrent : (other.gateway?.all fun (_, payload) => (routing payload).concurrent) = true := by
       cases gateway : other.gateway? with
@@ -72,8 +89,8 @@ theorem arrivesTwice_of {program : Program} (resolve : TargetsResolve program) {
       | some found =>
         obtain ⟨header, payload⟩ := found
         simpa only [Option.all_some] using concurrent_of_forking (forks header payload gateway)
-    simp only [concurrent, Bool.true_and, decide_eq_true_eq]
-    exact two_le_length (List.mem_filter.mpr ⟨inA, leads leadsA⟩) (List.mem_filter.mpr ⟨inB, leads leadsB⟩) apart
+    simp only [concurrent, Bool.true_and, Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨two_le_length (List.mem_filter.mpr ⟨inA, leads leadsA⟩) (List.mem_filter.mpr ⟨inB, leads leadsB⟩) apart, parted open_⟩
   · refine .inr (List.any_eq_true.mpr ⟨other, inOther, Bool.or_eq_true_iff.mpr (.inr ?_)⟩)
     simp only [has, Option.map_some, Option.getD_some]
     refine List.any_eq_true.mpr ⟨boundary, inside, Bool.or_eq_true_iff.mpr (.inl ?_)⟩
@@ -82,8 +99,23 @@ theorem arrivesTwice_of {program : Program} (resolve : TargetsResolve program) {
   · refine .inr (List.any_eq_true.mpr ⟨other, inOther, Bool.or_eq_true_iff.mpr (.inr ?_)⟩)
     simp only [has, Option.map_some, Option.getD_some]
     refine List.any_eq_true.mpr ⟨boundary, inside, Bool.or_eq_true_iff.mpr (.inr ?_)⟩
-    simp only [decide_eq_true_eq]
-    exact two_le_length (List.mem_filter.mpr ⟨inA, leads leadsA⟩) (List.mem_filter.mpr ⟨inB, leads leadsB⟩) apart
+    simp only [Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨two_le_length (List.mem_filter.mpr ⟨inA, leads leadsA⟩) (List.mem_filter.mpr ⟨inB, leads leadsB⟩) apart, parted open_⟩
+
+/-- Two tokens the law lets arrive at `element` in one occurrence of its level, `arrivesTwice` finds. -/
+theorem arrivesTwice_of {program : Program} (resolve : TargetsResolve program) {element : Element}
+    (twice : Laws.Flow.ArrivesTwice program (fun _ => False) element) : arrivesTwice program element = true :=
+  arrivesTwice_joined resolve twice (fun off => nomatch off) (fun off => nomatch off)
+
+/-- Two tokens the law lets wait at `element` at once, `arrivesTwice` finds past the blocks admission recognizes, each of
+which is a block of the law's. -/
+theorem waitsTwice_of {program : Program} (resolve : TargetsResolve program) {element : Element}
+    (twice : Laws.Flow.WaitsTwice program element) : arrivesTwice program element true = true := by
+  refine arrivesTwice_joined resolve twice (fun _ source found => ?_) (fun _ source scope located found => ?_)
+  · obtain ⟨⟨join, regions⟩, found⟩ := Option.isSome_iff_exists.mp found
+    exact .inl ⟨join, regions, sourceBlock_sound found⟩
+  · obtain ⟨⟨join, regions⟩, found⟩ := Option.isSome_iff_exists.mp found
+    exact .inr ⟨scope, join, regions, located, entryBlock_sound found⟩
 
 /-- What the law says may be open twice at once, `runsTwice` finds at any fuel. -/
 theorem runsTwice_of {reading : Reading} {program : Program} (resolve : TargetsResolve program)
@@ -485,6 +517,167 @@ theorem stoppingAt_halts {reading : Reading} {program : Program} (canonical : Ca
     · exact .inl (halts (by simp only [named, Option.any_some, beq_self_eq_true, Bool.or_true]))
     · cases unique canonical inside seated same
       exact .inr (bare_of_gateway gateway)
+
+/-! ## Levels that hold one token at a time -/
+
+/-- A level the law says may hold two tokens at once, `concurrentLevel` finds. -/
+theorem concurrentLevel_of {reading : Reading} {program : Program} (faithful : Faithful reading program)
+    (errors : Exact reading program) {alongFlows : Bool} {level : List Element}
+    (concurrent : Laws.Flow.ConcurrentLevel alongFlows level) : concurrentLevel reading alongFlows level = true := by
+  unfold Kernel.Admission.Flow.Concurrency.concurrentLevel
+  simp only [Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, Bool.not_eq_true']
+  rcases concurrent with starts | ⟨none, implicit⟩ | ⟨element, inside, holds⟩
+  · exact .inl (.inl starts)
+  · exact .inl (.inr ⟨none, implicit⟩)
+  · refine .inr (List.any_eq_true.mpr ⟨element, inside, ?_⟩)
+    simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq]
+    rcases holds with compensated | ⟨header, payload, gateway, ⟨forks, many⟩⟩ | ⟨none, many⟩ |
+      ⟨envelope, boundary, has, ⟨listed, leaves⟩⟩ | ⟨⟨subscription, header, payload, ⟨has, starts⟩⟩, notInterrupts, flows⟩
+    · exact .inl (.inl (.inl (.inl compensated)))
+    · refine .inl (.inl (.inl (.inr ?_)))
+      simp only [gateway, Option.any_some, concurrent_of_forking forks, decide_eq_true many, Bool.and_self]
+    · exact .inl (.inl (.inr ⟨by rw [none]; rfl, many⟩))
+    · refine .inl (.inr ?_)
+      simp only [has, Option.map_some, Option.getD_some]
+      refine List.any_eq_true.mpr ⟨boundary, listed, ?_⟩
+      simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq]
+      refine leaves.imp (fun ⟨quiet, flows⟩ => ⟨quiet, Bool.eq_false_iff.mpr fun both => ?_⟩) id
+      obtain ⟨along, empty⟩ := Bool.and_eq_true_iff.mp both
+      exact flows ⟨along, List.isEmpty_iff.mp empty⟩
+    · refine .inr ⟨⟨?_, Bool.eq_false_iff.mpr fun interrupting => notInterrupts (errors.interrupts _ interrupting)⟩,
+        Bool.eq_false_iff.mpr fun both => ?_⟩
+      · simp only [has, Option.bind_some, starts, Option.isSome_some]
+      · obtain ⟨along, handles⟩ := Bool.and_eq_true_iff.mp both
+        exact flows ⟨along, handler_sound faithful handles⟩
+
+/-- An element's Scopes, as the searches of the excuses walk them. -/
+theorem ancestors_of {program : Program} (canonical : Canonical program) (ended : ChainsEnd program) {element scope : Element}
+    (seated : element ∈ program.elements) (around : Laws.Flow.Ancestor program element scope) :
+    scope ∈ ancestors program program.elements.length element.header.parent := by
+  obtain ⟨chain, chained⟩ := Option.isSome_iff_exists.mp (chainOf_settled ended seated)
+  exact (chainOf_eq chained).1 ▸ ancestor_chain canonical seated chained around
+
+/-- **Where admission finds a level solitary, the law does.** -/
+theorem solitary_sound {reading : Reading} {program : Program} (ground : Grounded reading program) {element : Element}
+    (seated : element ∈ program.elements) (alone : solitary reading program element = true) :
+    Laws.Flow.Solitary program element := by
+  unfold Kernel.Admission.Flow.Concurrency.solitary at alone
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at alone
+  obtain ⟨⟨root, level⟩, scopes⟩ := alone
+  refine ⟨_, ancestors_top ground.canonical ground.ended seated, root, fun concurrent => ?_, fun scope around => ?_⟩
+  · rw [concurrentLevel_of ground.faithful ground.errors concurrent] at level
+    cases level
+  · have holds := List.all_eq_true.mp scopes scope (ancestors_of ground.canonical ground.ended seated around)
+    simp only [Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none] at holds
+    refine ⟨holds.1, fun concurrent => ?_⟩
+    rw [concurrentLevel_of ground.faithful ground.errors concurrent] at holds
+    cases holds.2
+
+/-- **Where admission finds an element runs once along one token's path, the law does.** -/
+theorem runsOnce_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {element : Element} (seated : element ∈ program.elements)
+    (once : runsOnce reading program element = true) : Laws.Flow.RunsOnce program element := by
+  unfold Kernel.Admission.Flow.Concurrency.runsOnce at once
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at once
+  obtain ⟨⟨root, level⟩, scopes⟩ := once
+  refine ⟨_, ancestors_top ground.canonical ground.ended seated, root, fun concurrent => ?_, fun scope around => ?_⟩
+  · rw [concurrentLevel_of ground.faithful ground.errors concurrent] at level
+    cases level
+  · have holds := List.all_eq_true.mp scopes scope (ancestors_of ground.canonical ground.ended seated around)
+    simp only [Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none] at holds
+    obtain ⟨⟨⟨loopless, notHandler⟩, left⟩, quiet⟩ := holds
+    refine ⟨loopless, fun handles => ?_, ⟨fun goes => ?_, fun envelope boundary has listed goes => ?_, fun concurrent => ?_⟩⟩
+    · rw [handler_of ground.faithful handles] at notHandler; cases notHandler
+    · rw [reaches_of resolve List.mem_cons_self goes] at left; cases left
+    · rw [reaches_of resolve (List.mem_cons_of_mem _ (by
+        simp only [has, Option.map_some, Option.getD_some]
+        exact List.mem_map.mpr ⟨boundary, listed, rfl⟩)) goes] at left
+      cases left
+    · rw [concurrentLevel_of ground.faithful ground.errors concurrent] at quiet; cases quiet
+
+/-! ## What may be open twice, and a path against a second occurrence of itself -/
+
+/-- A Scope or Call the law says may be open twice, `openTwice` finds. -/
+theorem openTwice_of {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {id : ElementId} (twice : Laws.Flow.HeldTwice program id) :
+    openTwice reading program id = true := by
+  obtain ⟨holder, located, either⟩ := twice
+  unfold Kernel.Admission.Flow.Concurrency.openTwice Kernel.Admission.Flow.Concurrency.heldTwice
+  rw [located, Option.any_some]
+  refine Bool.or_eq_true_iff.mpr (either.imp (fun twice => runsTwice_of resolve ground.faithful ground.errors twice _) ?_)
+  rintro ⟨process, calls, first, ⟨seated, second, seated', ⟨distinct, one, two⟩⟩⟩
+  obtain ⟨header, payload, work, ⟨has, isCall, bound, ⟨boundIn, same⟩⟩⟩ := calls
+  simp only [has, Option.bind_some, isCall, Option.map_some, Option.getD_some]
+  refine List.any_eq_true.mpr ⟨bound, boundIn, decide_eq_true ?_⟩
+  have alike : ∀ {call : Element}, Laws.Flow.Calls program call process → Laws.Flow.Calls program call bound :=
+    fun ⟨header, payload, work, ⟨has, isCall, other, ⟨otherIn, equal⟩⟩⟩ =>
+      ⟨header, payload, work, ⟨has, isCall, other, ⟨otherIn, equal.trans same.symm⟩⟩⟩
+  exact two_le_length (calls_callers seated (alike one)) (calls_callers seated' (alike two)) fun same => distinct (same ▸ rfl)
+
+/-- **A path and a second occurrence of it are apart** where no write of it races itself, it removes no holder, and at a
+holder open twice it meets no sibling. -/
+theorem twin_free {reading : Reading} {program : Program} (ground : Grounded reading program) {account : Laws.Flow.Account}
+    {closure : Closure} (covers : Covers program account closure) {held apart : ElementId → Prop}
+    (quiet : closure.footprint.races closure.footprint = false)
+    (stays : ∀ holder, held holder → closure.withdraws.any (mayRemove program · holder) = false)
+    (meets : ∀ holder, held holder → apart holder → meetsSibling program holder closure = false) :
+    Freed program (account.twin program held apart) (account.twin program held apart) := by
+  have keeps : ¬ Laws.Flow.Interferes program (account.twin program held apart) (account.twin program held apart) := by
+    rintro (⟨region, id, withdraws, ⟨holds, removes⟩⟩ | ⟨used, ⟨uses, holder, holds, ⟨twice, outside⟩⟩, contends⟩)
+    · obtain ⟨withdrawal, inside, rfl⟩ := covers.withdraws region withdraws
+      have removed : closure.withdraws.any (mayRemove program · id) = true :=
+        List.any_eq_true.mpr ⟨withdrawal, inside, mayRemove_of_removes ground.canonical removes⟩
+      rw [stays id holds] at removed
+      cases removed
+    · obtain ⟨use, inside, thing, ⟨named, takes⟩⟩ := covers.uses used uses
+      have conflicts := contends_sound ground.canonical covers thing named takes
+        (contends.mono (own := (account.twin program held apart).toHandling) (other := account.toHandling) rfl rfl id
+          (fun _ => id) (fun _ => id) fun found twin => ⟨found, twin.1, rfl, id⟩)
+      have clear := meets holder holds twice
+      unfold Kernel.Admission.Flow.Concurrency.meetsSibling at clear
+      refine absurd (List.any_eq_true.mpr ⟨use, inside, Bool.and_eq_true_iff.mpr ⟨?_, conflicts⟩⟩)
+        (Bool.eq_false_iff.mp (Bool.or_eq_false_iff.mp clear).2)
+      refine Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun own => ?_
+      obtain ⟨compensates, within⟩ := Bool.and_eq_true_iff.mp own
+      refine outside use.id ?_ (removes_of_may ground.canonical ground.ended within)
+      rw [← thing]
+      simp only [useOf, beq_iff_eq.mp compensates, ite_true]
+  refine ⟨fun races => ?_, keeps, keeps⟩
+  have clash := races_sound covers covers races
+  rw [quiet] at clash
+  cases clash
+
+/-- `twin_free` from the check `againstHolders`, whose holders hold the law's. -/
+theorem againstHolders_free {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {account : Laws.Flow.Account} {closure : Closure} {holders : List ElementId}
+    (free : againstHolders program holders (openTwice reading program) closure = none)
+    (covers : closure.checked = true → Covers program account closure) {held : ElementId → Prop}
+    (listed : ∀ holder, held holder → holder ∈ holders) (some_ : ∃ holder, held holder) :
+    Freed program (account.twin program held (Laws.Flow.HeldTwice program))
+      (account.twin program held (Laws.Flow.HeldTwice program)) := by
+  unfold Kernel.Admission.Flow.Concurrency.againstHolders at free
+  split at free
+  · rename_i empty
+    obtain ⟨holder, holds⟩ := some_
+    rw [List.isEmpty_iff.mp empty] at listed
+    cases listed holder holds
+  · split at free
+    · cases free
+    · rename_i checked
+      split at free
+      · cases free
+      · rename_i quiet
+        split at free
+        · cases free
+        · rename_i apart
+          simp only [Bool.or_eq_true, not_or] at apart
+          refine twin_free ground (covers (by simpa only [Bool.not_eq_true', Bool.not_eq_false] using checked))
+            (Bool.eq_false_iff.mpr quiet) (fun holder holds => Bool.eq_false_iff.mpr fun removed => apart.1 ?_)
+            (fun holder holds twice => Bool.eq_false_iff.mpr fun meets => apart.2 ?_)
+          · obtain ⟨withdrawal, inside, may⟩ := List.any_eq_true.mp removed
+            exact List.any_eq_true.mpr ⟨withdrawal, inside, List.any_eq_true.mpr ⟨holder, listed holder holds, may⟩⟩
+          · exact List.any_eq_true.mpr ⟨holder, listed holder holds,
+              Bool.and_eq_true_iff.mpr ⟨openTwice_of resolve ground twice, meets⟩⟩
 
 /-! ## The split -/
 

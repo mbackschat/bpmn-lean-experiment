@@ -732,6 +732,31 @@ theorem entered_of_admit {program : Program} (admitted : AdmissionRegistry.admit
     exact Laws.Admission.Flow.entered_apart grounded (references_of_admit admitted) member has
       (fanOuts_of_admit admitted scheduled member).entered first second distinct closing pair
 
+/-- What a pair of resumptions needs of an admitted program. -/
+theorem placed_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Laws.Admission.Flow.Placed program :=
+  ⟨references_of_admit admitted, levelled_of_admit admitted⟩
+
+/-- **The units every Signal throw of an admitted program starts are apart** (`QueuingMechanism.signalled`). -/
+theorem signalled_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .signalled left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | signalled member _ pair =>
+    exact (Laws.Admission.Flow.signalled_apart grounded (placed_of_admit admitted) member
+      (fanOuts_of_admit admitted scheduled member).signalled).1 pair
+
+/-- **No Signal throw of an admitted program resumes an Event Sub-Process whose entry withdraws a boundary it fires too**:
+the second clause of `Laws.Flow.Apart`. -/
+theorem withdrawn_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {thrower : Element} (member : thrower ∈ program.elements)
+    (visit other : Laws.Flow.Visit) (wakes : Laws.Flow.SignalWake program thrower visit)
+    (wakes' : Laws.Flow.SignalWake program thrower other) : ¬ Laws.Flow.WithdrawsBoundary program visit other :=
+  (Laws.Admission.Flow.signalled_apart grounded (placed_of_admit admitted) member
+    (fanOuts_of_admit admitted scheduled member).signalled).2 visit other wakes wakes'
+
 /-- **The instances of every parallel loop of an admitted program are apart** (`QueuingMechanism.instances`). -/
 theorem instances_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
     (grounded : Laws.Admission.Flow.Grounded (reading program) program)

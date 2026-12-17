@@ -971,4 +971,52 @@ theorem reaches_of {program : Program} (resolve : TargetsResolve program) {sourc
   unfold reachesAt
   exact reachesGo_of (length := length) (by omega) start way
 
+/-! ## A removal admission lists, the law has -/
+
+theorem interruption_sound {program : Program} {boundary : Boundary} {withdrawal : Kernel.Admission.Flow.Withdrawal}
+    (listed : withdrawal ∈ Kernel.Admission.Flow.interruption program boundary) :
+    Laws.Flow.Interruption program boundary (regionOf withdrawal) := by
+  unfold Kernel.Admission.Flow.interruption at listed
+  split at listed
+  · rename_i interrupting
+    obtain ⟨⟨host, record⟩, located, rfl⟩ := Option.map_eq_some_iff.mp (Option.mem_toList.mp listed)
+    exact ⟨interrupting, host, record, located, rfl⟩
+  · cases listed
+
+theorem removal_sound {reading : Reading} {element : Element}
+    (interrupts : reading.interrupts element = true → Laws.Flow.Interrupts element)
+    {withdrawal : Kernel.Admission.Flow.Withdrawal} (listed : withdrawal ∈ Kernel.Admission.Flow.removal reading element) :
+    Laws.Flow.Removal element (regionOf withdrawal) := by
+  unfold Kernel.Admission.Flow.removal at listed
+  split at listed
+  · rename_i either
+    cases List.mem_singleton.mp listed
+    refine ⟨(Bool.or_eq_true_iff.mp either).imp interrupts fun ends => ?_, rfl⟩
+    obtain ⟨thrown, has, ends⟩ := (Option.any_eq_true _ _).mp ends
+    obtain ⟨⟨header, payload⟩, typed, throws⟩ := Option.bind_eq_some_iff.mp has
+    exact ⟨thrown, ⟨header, payload, typed, throws⟩, ends⟩
+  · cases listed
+
+theorem mayRemove_of_surely {program : Program} {withdrawal : Kernel.Admission.Flow.Withdrawal} {id : ElementId}
+    (removes : Kernel.Admission.Flow.surelyRemoves program withdrawal id = true) :
+    Kernel.Admission.Flow.mayRemove program withdrawal id = true := by
+  unfold Kernel.Admission.Flow.surelyRemoves at removes
+  unfold Kernel.Admission.Flow.mayRemove
+  cases settled : Kernel.Admission.Flow.removesChecked program withdrawal id with
+  | none => rfl
+  | some answer => simpa only [settled, Option.getD_some] using removes
+
+/-- The Signal admission reads a throw throws is the law's. -/
+theorem thrownSignal_iff {element : Element} {signal : SignalTrigger} :
+    Kernel.Admission.Flow.thrownSignal element = some signal ↔
+      ∃ thrown, Laws.Flow.Thrown element thrown ∧ (throwView thrown).signal = some signal := by
+  unfold Kernel.Admission.Flow.thrownSignal
+  constructor
+  · intro found
+    obtain ⟨thrown, has, signals⟩ := Option.bind_eq_some_iff.mp found
+    obtain ⟨⟨header, payload⟩, typed, throws⟩ := Option.bind_eq_some_iff.mp has
+    exact ⟨thrown, ⟨header, payload, typed, throws⟩, signals⟩
+  · rintro ⟨thrown, ⟨header, payload, typed, throws⟩, signals⟩
+    simp only [typed, Option.bind_some, throws, signals]
+
 end Kernel.Laws.Admission.Flow
