@@ -723,6 +723,7 @@ test("every User Task assignment and date attribute the BPMN sets is populated",
     followUpDate: { expression: { body: { variable: { name: "later" } } } },
     priority: { literal: { value: "7" } },
     description: null,
+    timeouts: [],
   });
 });
 
