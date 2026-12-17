@@ -1878,7 +1878,6 @@ theorem waitingAt_signal {ctx : Ctx} {subscription : Subscription} {scope : Scop
     (opens : waitingAt ctx subscription scope state = .ok kind) {detail : SignalWaitDetail} (waits : kind.view.signal = some detail) :
     ∃ signal, (triggerView subscription.trigger).signal = some signal ∧
       (ctx.program.options.signalNames = .identifier → signal.signalRef.map SignalAddress.qualified = some detail.address) := by
-  obtain rfl := Laws.State.signal_of_view waits
   unfold waitingAt Feature.Subscriptions.waitKind at opens
   cases trigger : subscription.trigger with
   | signal payload =>
@@ -1887,12 +1886,12 @@ theorem waitingAt_signal {ctx : Ctx} {subscription : Subscription} {scope : Scop
     simp only [Feature.Subscriptions.signalAddress, named, bind, Except.bind, pure, Except.pure] at opens
     cases ref : payload.signalRef with
     | none => simp only [ref] at opens; cases opens
-    | some text => simp only [ref] at opens; cases opens; rfl
+    | some text => simp only [ref] at opens; cases opens; rw [Laws.State.signal_view] at waits; cases waits; rfl
   | timer payload =>
     simp only [trigger, Functor.map, Except.map, bind, Except.bind, Function.comp_def] at opens
     cases made : Feature.Subscriptions.timerDetail ctx { values := state.evalContext ctx.program scope } payload with
     | error e => simp only [made] at opens; cases opens
-    | ok timer => simp only [made] at opens; cases opens
+    | ok timer => simp only [made] at opens; cases opens; rw [Laws.State.timer_unsignalled] at waits; cases waits
   | message payload =>
     simp only [trigger, bind, Except.bind, pure, Except.pure] at opens
     cases made : Feature.Subscriptions.resolveName ctx (state.evalContext ctx.program scope) payload.name with
@@ -1901,7 +1900,8 @@ theorem waitingAt_signal {ctx : Ctx} {subscription : Subscription} {scope : Scop
       simp only [made] at opens
       by_cases many : payload.correlation.length > 1
       · simp only [many, ite_true, throw, throwThe, MonadExceptOf.throw] at opens; cases opens
-      · simp only [many, ite_false] at opens; cases opens
-  | condition | error | escalation | compensation | cancel | unlisted => simp only [trigger, bind, Except.bind] at opens; cases opens
+      · simp only [many, ite_false] at opens; cases opens; rw [Laws.State.message_unsignalled] at waits; cases waits
+  | condition => simp only [trigger, bind, Except.bind] at opens; cases opens; rw [Laws.State.conditional_unsignalled] at waits; cases waits
+  | error | escalation | compensation | cancel | unlisted => simp only [trigger, bind, Except.bind] at opens; cases opens
 
 end Kernel.Laws.Subscriptions

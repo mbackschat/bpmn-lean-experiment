@@ -193,11 +193,16 @@ theorem job_unworked (detail : JobDetail) : (OpenKind.job detail).view.userTask 
 @[simp] theorem incident_untimed (detail : IncidentDetail) : (OpenKind.incident detail).view.timer = none := by
   simp [OpenKind.view]
 
-/-- What a Conditional's view reads is the Conditional. -/
-theorem signal_of_view {kind : OpenKind} {detail : SignalWaitDetail} (waits : kind.view.signal = some detail) : kind = .signal detail := by
-  unfold OpenKind.view at waits
-  split at waits <;> first | (cases waits; rfl) | cases waits | (split at waits <;> cases waits)
+/-- What a Signal wait's view reads is the Signal; no other wait a catch opens is one. -/
+theorem signal_view (detail : SignalWaitDetail) : (OpenKind.signal detail).view.signal = some detail := by rfl
 
+theorem timer_unsignalled (detail : TimerDetail) : (OpenKind.timer detail).view.signal = none := by unfold OpenKind.view; dsimp only; split <;> rfl
+
+theorem message_unsignalled (detail : MessageWaitDetail) : (OpenKind.message detail).view.signal = none := by rfl
+
+theorem conditional_unsignalled (detail : ConditionalWaitDetail) : (OpenKind.conditional detail).view.signal = none := by rfl
+
+/-- What a Conditional's view reads is the Conditional. -/
 theorem conditional_view (detail : ConditionalWaitDetail) : (OpenKind.conditional detail).view.conditional = some detail := by
   simp [OpenKind.view]
 
