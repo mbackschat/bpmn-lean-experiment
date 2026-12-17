@@ -184,28 +184,29 @@ def sameValue : Value → Value → Bool
 def sameEntries (left right : List (String × Value)) : Bool :=
   left.length == right.length && (left.zip right).all fun (l, r) => l.1 == r.1 && sameValue l.2 r.2
 
-/-- Item 5: the hit policy over every matching rule's entry map, in rule order. -/
-def applyHitPolicy (table : DecisionTable) (results : List (List (String × Value))) :
-    Except Failure (List (List (String × Value))) :=
+/-- Item 5: the hit policy over every matching rule's entry map, in rule order, each beside its rule's id. -/
+def applyHitPolicy (table : DecisionTable) (results : List (String × List (String × Value))) :
+    Except Failure (List (String × List (String × Value))) :=
   match table.aggregation, table.hitPolicy, results with
   | some _, _, _ => .error (.unsupported "decision-hit-policy")
   | none, .unique, _ :: _ :: _ => .error failed
   | none, .unique, _ => .ok results
   | none, .first, first :: _ => .ok [first]
   | none, .first, [] => .ok []
-  | none, .any, first :: rest => if rest.all (sameEntries first) then .ok [first] else .error failed
+  | none, .any, first :: rest => if rest.all (sameEntries first.2 ·.2) then .ok [first] else .error failed
   | none, .any, [] => .ok []
   | none, .ruleOrder, _ => .ok results
   | none, .collect, _ => .ok results
   | none, .priority, _ => .error (.unsupported "decision-hit-policy")
   | none, .outputOrder, _ => .error (.unsupported "decision-hit-policy")
 
-/-- The selected entry maps of `table` against the variables visible from the task's scope occurrence. -/
+/-- The evaluation of `table` against the variables visible from the task's scope occurrence: its converted input values,
+and the entry maps of the selected rules, each beside its rule's id. -/
 def tableResults (table : DecisionTable) (variables : List (String × Value)) :
-    Except Failure (List (List (String × Value))) := do
+    Except Failure (List Value × List (String × List (String × Value))) := do
   let values ← table.inputs.mapM (readInput variables)
   let matching ← table.rules.filterM (ruleMatches values)
-  applyHitPolicy table (← matching.mapM (ruleEntries table.outputs))
+  .ok (values, ← applyHitPolicy table (← matching.mapM fun rule => do .ok (rule.id, ← ruleEntries table.outputs rule)))
 
 /-- A Map value in the Data semantics' key order; CIB's entry maps are `HashMap`s, whose order is no fact. -/
 def entryMap (entries : List (String × Value)) : Value :=
@@ -227,19 +228,22 @@ def mapResult (mapping : DecisionResultMapping) (results : List (List (String ×
   | .resultList, _ => .ok (.list (results.map entryMap))
 
 /-- The writes a Business Rule Task's decision makes: `(resultVariable, mapped value)`, or none without a result
-variable, since CIB applies no mapper then and its `decisionResult` is transient (`DecisionEvaluationUtil.java:79-87`).
+variable, since CIB applies no mapper then and its `decisionResult` is transient (`DecisionEvaluationUtil.java:79-87`);
+and the evaluation itself, which CIB records in its history either way.
 The mapped value lies in the value domain as every variable value does; CIB stores one of any size (CIB-LIM-0140). -/
 def runDecision (program : Program) (work : RuleWork) (variables : List (String × Value)) :
-    Except Failure (List (String × Value)) := do
+    Except Failure (List (String × Value) × DecisionEvaluation) := do
   let some key := work.decision.literal? | .error (.unsupported "work-rule-decision-expression")
   let some decision := program.decision? key | .error (.unsupported "work-rule-decision-missing")
   let .table table := decision.logic | .error (.unsupported "decision-logic")
-  let results ← tableResults table variables
+  let (inputs, selected) ← tableResults table variables
+  let evaluation := { decision := decision.id, inputs
+                      matched := selected.map fun (ruleId, entries) => { ruleId, outputs := entries.map (·.2) } }
   match work.resultVariable with
-  | none => .ok []
+  | none => .ok ([], evaluation)
   | some name =>
-    let mapped ← mapResult work.resultMapping results
-    if inValueDomain program.options.bounds mapped then .ok [(name, mapped)]
+    let mapped ← mapResult work.resultMapping (selected.map (·.2))
+    if inValueDomain program.options.bounds mapped then .ok ([(name, mapped)], evaluation)
     -- dynamic-only(capacity CIB-LIM-0140): how many rules match, and so the mapped result's size, depends on the run's data.
     else .error (.unsupported "decision-result-outside-domain")
 

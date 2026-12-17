@@ -868,6 +868,10 @@ theorem recordDropped_eq (state : State) (facts : List DroppedFact) :
     state.recordDropped facts = { state with draft := { state.draft with dropped := state.draft.dropped ++ facts } } := by
   simp only [State.recordDropped]
 
+theorem recordDecision_eq (state : State) (fact : DecisionFact) :
+    state.recordDecision fact = { state with draft := { state.draft with decisions := state.draft.decisions ++ [fact] } } := by
+  simp only [State.recordDecision]
+
 theorem recordEnd_eq (state : State) (key : OccurrenceKey) (terminal : Terminal) :
     state.recordEnd key terminal = { state with draft := { state.draft with ended := state.draft.ended ++ [(key, terminal)] } } := by
   simp only [State.recordEnd]

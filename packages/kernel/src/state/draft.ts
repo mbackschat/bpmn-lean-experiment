@@ -6,7 +6,7 @@
 import { type ElementId } from "../il/types.js";
 import { type Occurrence } from "./busy.js";
 import {
-  type Cause, type DroppedFact, type InstanceFact, type OpenedFact, type WriteFact, type OccurrenceKey, type ScopeOccurrenceId, type StartedFact, type Terminal, type Transition,
+  type Cause, type DecisionFact, type DroppedFact, type InstanceFact, type OpenedFact, type WriteFact, type OccurrenceKey, type ScopeOccurrenceId, type StartedFact, type Terminal, type Transition,
 } from "./journal.js";
 
 /**
@@ -27,6 +27,8 @@ export interface Draft {
   readonly dropped?: readonly DroppedFact[];
   /** Absent when empty, as `instances`. */
   readonly opened?: readonly OpenedFact[];
+  /** Absent when empty, as `instances`. */
+  readonly decisions?: readonly DecisionFact[];
   /**
    * How many of the micro-step's writes (`State.writes`, the first ones) a begin already offered to the open Conditional
    * items before it opened its own (`step/begin.ts#offerBegun`), so `step.ts#conclude` offers only the rest: a write is
@@ -47,5 +49,6 @@ export function draftTransition(draft: Draft, cause: Cause, element: ElementId |
     ...(draft.instances === undefined ? {} : { instances: draft.instances }),
     ...(draft.writes === undefined ? {} : { writes: draft.writes }),
     ...(draft.dropped === undefined ? {} : { dropped: draft.dropped }),
-    ...(draft.opened === undefined ? {} : { opened: draft.opened }) };
+    ...(draft.opened === undefined ? {} : { opened: draft.opened }),
+    ...(draft.decisions === undefined ? {} : { decisions: draft.decisions }) };
 }

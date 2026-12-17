@@ -84,7 +84,6 @@ structure DecisionOutput where
   typeRef : Option TypeRef
 
 structure DecisionRule where
-  -- guard-exception(19): evaluation tests entries only; CIB reports the id in decision history, outside the boundary.
   id : String
   inputs : List InputEntry
   outputs : List OutputEntry

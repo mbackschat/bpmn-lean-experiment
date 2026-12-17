@@ -191,6 +191,8 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
       { element := item.element, scope := item.scope, thrower := item.id.occurrence, host := some item.id.occurrence,
         patch := patch, activation := owner.activation }))
   cancel : ∀ state, inv state → inv (state.signal (.endInstance .cancelled none))
+  /-- Journalling a decision's evaluation (`State.recordDecision`). -/
+  decide : ∀ state fact, inv state → inv (state.recordDecision fact)
   /-- What the open item under `id` waits for replaced (`State.rekindItem`) by an effect, only for an item that waits for
   an effect or an incident. Each rekind and opener field is stated over one kind's payload (opener reshape P, owner
   2026-12-11), so a clause indexed by kind holds of what it opens by that kind alone (`Laws.State.Sited`). -/
@@ -616,8 +618,10 @@ theorem evaluateDecision_keeps {inv : State → Prop} (ops : WorkOps program inv
   repeat' split at ran
   all_goals cases ran
   all_goals first
-    | exact ops.completeBegun _ _ _ _ _ holds member begun fun _ same => by cases same
-    | exact ops.completeBegun _ _ _ _ _ (ops.write _ _ _ _ holds) (by rw [(ops.kept _ _).1]; exact member) begun fun _ same => by cases same
+    | exact ops.completeBegun _ _ _ _ _ (ops.decide _ _ holds) (by rw [Laws.State.recordDecision_eq]; exact member) begun
+        fun _ same => by cases same
+    | exact ops.completeBegun _ _ _ _ _ (ops.write _ _ _ _ (ops.decide _ _ holds))
+        (by rw [(ops.kept _ _).1, Laws.State.recordDecision_eq]; exact member) begun fun _ same => by cases same
 
 /-- A begun Call entering its called root and beginning its none start keeps `inv`. -/
 theorem called_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurrence : Occurrence} {state : State}

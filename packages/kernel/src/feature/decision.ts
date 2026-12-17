@@ -49,7 +49,7 @@ import {
   type UnaryTest,
 } from "../il/types/decision.js";
 import { inValueDomain } from "../hooks.js";
-import { FailureTag, committed, failed, type Binding, type Result } from "../state.js";
+import { FailureTag, committed, failed, type Binding, type DecisionEvaluation, type Result } from "../state.js";
 
 type Entries = readonly Binding[];
 
@@ -484,8 +484,11 @@ const sameEntries = (left: Entries, right: Entries): boolean =>
     return other !== undefined && other[0] === name && sameValue(value, other[1]);
   });
 
-/** Item 5: the hit policy over every matching rule's entry map, in rule order. */
-function applyHitPolicy(table: DecisionTable, results: readonly Entries[]): Result<readonly Entries[]> {
+/** A matching rule's id and its entry map. */
+type Matched = readonly [string, Entries];
+
+/** Item 5: the hit policy over every matching rule's entry map, in rule order, each beside its rule's id. */
+function applyHitPolicy(table: DecisionTable, results: readonly Matched[]): Result<readonly Matched[]> {
   if (table.aggregation !== null) return failed(FailureTag.Unsupported, "decision-hit-policy");
   const [first, ...rest] = results;
   switch (table.hitPolicy) {
@@ -495,7 +498,7 @@ function applyHitPolicy(table: DecisionTable, results: readonly Entries[]): Resu
       return committed(first === undefined ? [] : [first]);
     case HitPolicy.Any:
       if (first === undefined) return committed([]);
-      return rest.every((entries) => sameEntries(first, entries)) ? committed([first]) : decisionFailed();
+      return rest.every((other) => sameEntries(first[1], other[1])) ? committed([first]) : decisionFailed();
     case HitPolicy.RuleOrder:
     case HitPolicy.Collect:
       return committed(results);
@@ -506,8 +509,11 @@ function applyHitPolicy(table: DecisionTable, results: readonly Entries[]): Resu
   return assertNever(table.hitPolicy);
 }
 
-/** The selected entry maps of `table` against the variables visible from the task's scope occurrence. */
-function tableResults(table: DecisionTable, variables: Entries): Result<readonly Entries[]> {
+/**
+ * The evaluation of `table` against the variables visible from the task's scope occurrence: its converted input values, and
+ * the entry maps of the selected rules, each beside its rule's id.
+ */
+function tableResults(table: DecisionTable, variables: Entries): Result<readonly [readonly Value[], readonly Matched[]]> {
   const values: Value[] = [];
   for (const input of table.inputs) {
     const value = readInput(variables, input);
@@ -520,13 +526,14 @@ function tableResults(table: DecisionTable, variables: Entries): Result<readonly
     if (!matched.ok) return matched;
     if (matched.value) matching.push(rule);
   }
-  const results: Entries[] = [];
+  const results: Matched[] = [];
   for (const rule of matching) {
     const entries = ruleEntries(table.outputs, rule);
     if (!entries.ok) return entries;
-    results.push(entries.value);
+    results.push([rule.id, entries.value]);
   }
-  return applyHitPolicy(table, results);
+  const selected = applyHitPolicy(table, results);
+  return selected.ok ? committed([values, selected.value] as const) : selected;
 }
 
 /** A Map value in the Data semantics' key order; CIB's entry maps are `HashMap`s, whose order is no fact. */
@@ -559,21 +566,26 @@ function mapResult(mapping: DecisionResultMapping, results: readonly Entries[]):
 
 /**
  * The writes a Business Rule Task's decision makes: `(resultVariable, mapped value)`, or none without a result
- * variable, since CIB applies no mapper then and its `decisionResult` is transient (`DecisionEvaluationUtil.java:79-87`).
+ * variable, since CIB applies no mapper then and its `decisionResult` is transient (`DecisionEvaluationUtil.java:79-87`);
+ * and the evaluation itself, which CIB records in its history either way.
  * The mapped value lies in the value domain as every variable value does; CIB stores one of any size (CIB-LIM-0140).
  */
-export function runDecision(program: Program, work: RuleWork, variables: Entries): Result<Entries> {
+export function runDecision(program: Program, work: RuleWork, variables: Entries): Result<readonly [Entries, DecisionEvaluation]> {
   if (work.decision.tag !== ValueSourceTag.Literal) return failed(FailureTag.Unsupported, "work-rule-decision-expression");
   const decision = programDecision(program, work.decision.value);
   if (decision === null) return failed(FailureTag.Unsupported, "work-rule-decision-missing");
   if (decision.logic.tag !== DecisionLogicTag.Table) return failed(FailureTag.Unsupported, "decision-logic");
   const results = tableResults(decision.logic.value, variables);
   if (!results.ok) return results;
-  if (work.resultVariable === null) return committed([]);
-  const mapped = mapResult(work.resultMapping, results.value);
+  const [inputs, selected] = results.value;
+  const evaluation: DecisionEvaluation = {
+    decision: decision.id, inputs, matched: selected.map(([ruleId, entries]) => ({ ruleId, outputs: entries.map(([, value]) => value) })),
+  };
+  if (work.resultVariable === null) return committed([[], evaluation] as const);
+  const mapped = mapResult(work.resultMapping, selected.map(([, entries]) => entries));
   if (!mapped.ok) return mapped;
   return inValueDomain(program.options.bounds, mapped.value)
-    ? committed([[work.resultVariable, mapped.value]])
+    ? committed([[[work.resultVariable, mapped.value]], evaluation] as const)
     // dynamic-only(capacity CIB-LIM-0140): how many rules match, and so the mapped result's size, depends on the run's data.
     : failed(FailureTag.Unsupported, "decision-result-outside-domain");
 }

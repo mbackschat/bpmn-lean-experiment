@@ -58,13 +58,13 @@ export {
 };
 import {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition, type WriteSource, WriteSourceTag,
-  mapDropped, mapOpened, mapWriteFact, type DroppedFact, type OpenedFact, type ScopeName, ScopeNameTag, type WriteFact,
+  mapDecisions, mapDropped, mapOpened, mapWriteFact, type DecisionEvaluation, type DecisionFact, type DroppedFact, type OpenedFact, type ScopeName, ScopeNameTag, type WriteFact,
 } from "./state/journal.js";
 import { type Draft, draftTransition, emptyDraft } from "./state/draft.js";
 export { type Draft, draftTransition, emptyDraft };
 export {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition, type WriteSource, WriteSourceTag,
-  mapDropped, mapOpened, mapWriteFact, type DroppedFact, type OpenedFact, type ScopeName, ScopeNameTag, type WriteFact,
+  mapDecisions, mapDropped, mapOpened, mapWriteFact, type DecisionEvaluation, type DecisionFact, type DroppedFact, type OpenedFact, type ScopeName, ScopeNameTag, type WriteFact,
 };
 export {
   type ActiveIndex, activeMerge, cancelsInstances, insertRun, instanceRunning, type Iteration, iterationList, IterationTag, lookupRun, multiInstanceList,
@@ -810,6 +810,11 @@ export function recordWrites(state: State, facts: readonly WriteFact[]): State {
 /** Lean's `State.recordDropped`: the running micro-step's dropped firings `facts`, a plain edit of the draft. */
 export function recordDropped(state: State, facts: readonly DroppedFact[]): State {
   return facts.length === 0 ? state : { ...state, draft: { ...state.draft, dropped: [...(state.draft.dropped ?? []), ...facts] } };
+}
+
+/** Lean's `State.recordDecision`: the running micro-step's decision `fact`, a plain edit of the draft. */
+export function recordDecision(state: State, fact: DecisionFact): State {
+  return { ...state, draft: { ...state.draft, decisions: [...(state.draft.decisions ?? []), fact] } };
 }
 
 /**

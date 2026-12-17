@@ -64,6 +64,7 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
   raise _ _ _ code message patch formed member effect found :=
     effectRaise_wellFormed formed member effect (.error code message) (Laws.State.isCancel_error _ _) patch found
   cancel _ formed := queue_wellFormed formed (by simp [Queueable, Laws.State.cancelled_ne_failed])
+  decide _ fact formed := Laws.State.recordDecision_wellFormed formed fact
   rekindEffect _ id detail formed only := Laws.State.rekindItem_wellFormed formed id (.effect detail)
     (fun item member same waits => by rcases only item member same with work | work <;> simp [waits.1, waits.2] at work)
     (fun item member same =>

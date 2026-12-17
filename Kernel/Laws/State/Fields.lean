@@ -166,6 +166,7 @@ def journalRows : List Field := [
   ordered ``Kernel.Transition.writes "one unit's facts in the order it produced them",
   ordered ``Kernel.Transition.dropped "one unit's facts in the order it produced them",
   ordered ``Kernel.Transition.opened "one unit's facts in the order it produced them",
+  ordered ``Kernel.Transition.decisions "one unit's facts in the order it produced them",
   -- `Draft`
   ordered ``Kernel.Draft.started "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.ended "the running unit's facts in the order it produces them",
@@ -176,7 +177,11 @@ def journalRows : List Field := [
   ordered ``Kernel.Draft.writes "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.dropped "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.opened "the running unit's facts in the order it produces them",
-  content ``Kernel.Draft.offered,
+  ordered ``Kernel.Draft.decisions "the running unit's facts in the order it produces them",
+  content ``Kernel.Draft.offered]
+
+/-- The rows of the facts a transition lists. -/
+def factRows : List Field := [
   -- `StartedFact`
   content ``Kernel.StartedFact.occurrence,
   content ``Kernel.StartedFact.parent,
@@ -197,7 +202,17 @@ def journalRows : List Field := [
   content ``Kernel.DroppedFact.interruptedBy,
   -- `OpenedFact`
   content ``Kernel.OpenedFact.occurrence,
-  content ``Kernel.OpenedFact.kind]
+  content ``Kernel.OpenedFact.kind,
+  -- `DecisionFact`
+  content ``Kernel.DecisionFact.occurrence,
+  content ``Kernel.DecisionFact.evaluation,
+  ordered ``Kernel.DecisionFact.required "the decisions a decision requires, in the order the definition lists them",
+  content ``Kernel.DecisionEvaluation.decision,
+  ordered ``Kernel.DecisionEvaluation.inputs "the table's input clauses in the definition's order",
+  ordered ``Kernel.DecisionEvaluation.matched "the table's rules in the definition's order",
+  content ``Kernel.DecisionEvaluation.collectResult,
+  content ``Kernel.MatchedRule.ruleId,
+  ordered ``Kernel.MatchedRule.outputs "the table's output clauses in the definition's order"]
 
 /-- The rows of the feature slots. -/
 def slotRows : List Field := [
@@ -279,7 +294,7 @@ def compensationRows : List Field := [
 
 /-- The table, kept in blocks under guard 6's literal bound; rows follow each structure's field order. -/
 def fields : List Field :=
-  stateRows ++ entryRows ++ journalRows ++ slotRows ++ compensationRows
+  stateRows ++ entryRows ++ journalRows ++ factRows ++ slotRows ++ compensationRows
 
 /-- The content projection: the state with every index the table lists erased (DC29), which KD2′'s `Frame` and every
 law over several fields compare, so no law reads an index as content. -/

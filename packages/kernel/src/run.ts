@@ -64,7 +64,7 @@ import {
   type State,
   type Transition,
   type UserTaskDetail,
-  type ScopeName, ScopeNameTag, type WriteFact, type WriteSource, WriteSourceTag,
+  type DecisionEvaluation, type DecisionFact, type ScopeName, ScopeNameTag, type WriteFact, type WriteSource, WriteSourceTag,
   type WaitView, instanceFacts, instanceStatusName, instanceText, nameRef, roleRank, spelledRole,
 } from "./state.js";
 import { step, stepUnder } from "./step.js";
@@ -76,6 +76,7 @@ import {
   definitionCapabilities,
   hostRequirements,
   hostView,
+  publishedDecisions,
   publishedOpened,
   publishedWrites,
   refusesSignalVariables,
@@ -404,10 +405,12 @@ export function runConditionalStartVerdict(program: Program, input: StartInput):
 type RunStimulus = readonly [string, Input, TimerFiring | null];
 
 /**
- * A committed input as a run shows it: what a host reads (`View`), and the input's variable writes and opened items, which it
- * does not (`publishedWrites`, `publishedOpened`).
+ * A committed input as a run shows it: what a host reads (`View`), and the input's variable writes, opened items and
+ * decisions, which it does not (`publishedWrites`, `publishedOpened`, `publishedDecisions`).
  */
-type RunView = Readonly<{ view: View; writes: readonly WriteFact[]; opened: readonly (readonly [OccurrenceKey, WaitView])[] }>;
+type RunView = Readonly<{
+  view: View; writes: readonly WriteFact[]; opened: readonly (readonly [OccurrenceKey, WaitView])[]; decisions: readonly DecisionFact[];
+}>;
 
 /**
  * `runStep`, then the committed state's observation and host view, whose failure (`observationOf`) fails the input as the
@@ -421,7 +424,10 @@ function observedStep(
   const view = hostView(program, stepped.value);
   const observed = observationOf(program, stepped.value, view);
   if (!observed.ok) return observed;
-  const shown = { view, writes: publishedWrites(program, stepped.value), opened: publishedOpened(program, stepped.value) };
+  const shown = {
+    view, writes: publishedWrites(program, stepped.value), opened: publishedOpened(program, stepped.value),
+    decisions: publishedDecisions(program, stepped.value),
+  };
   return committed([stepped.value, observed.value, shown] as const);
 }
 
@@ -661,14 +667,35 @@ export function hostViewJson(view: View): JsonValue {
   };
 }
 
-/** Lean's `runViewJson`: `hostViewJson` with the input's `writes` and `opened` items beside it, each absent when it made none. */
-function runViewJson({ view, writes, opened }: RunView): JsonValue {
+function evaluationJson(evaluation: DecisionEvaluation): JsonValue {
+  return {
+    decision: evaluation.decision,
+    inputs: evaluation.inputs.map(valueCodec.encode),
+    matched: evaluation.matched.map((rule) => ({ ruleId: rule.ruleId, outputs: rule.outputs.map(valueCodec.encode) })),
+    ...(evaluation.collectResult === undefined ? {} : { collectResult: valueCodec.encode(evaluation.collectResult) }),
+  };
+}
+
+function decisionJson(fact: DecisionFact): JsonValue {
+  return {
+    occurrence: keyJson(fact.occurrence),
+    evaluation: evaluationJson(fact.evaluation),
+    ...(fact.required === undefined ? {} : { required: fact.required.map(evaluationJson) }),
+  };
+}
+
+/**
+ * Lean's `runViewJson`: `hostViewJson` with the input's `writes`, `opened` items and `decisions` beside it, each absent when
+ * it made none.
+ */
+function runViewJson({ view, writes, opened, decisions }: RunView): JsonValue {
   return {
     ...hostViewJson(view) as Record<string, JsonValue>,
     ...(writes.length === 0 ? {} : { writes: writes.map(writeJson) }),
     ...(opened.length === 0 ? {} : {
       opened: opened.map(([occurrence, wait]) => ({ occurrence: keyJson(occurrence), detail: detailJson(wait)[1] })),
     }),
+    ...(decisions.length === 0 ? {} : { decisions: decisions.map(decisionJson) }),
   };
 }
 

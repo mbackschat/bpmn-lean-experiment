@@ -201,8 +201,8 @@ The one decision of every filter of the published journal. -/
 def publicFact (program : Program) (key : OccurrenceKey) : Bool :=
   program.publishesOccurrences key.element && key.role.published
 
-/-- `transition` as a host publishes it: without its variable writes and its opened items, which
-`publishedWrites` and `publishedOpened` give apart. -/
+/-- `transition` as a host publishes it: without its variable writes, its opened items and its decisions, which
+`publishedWrites`, `publishedOpened` and `publishedDecisions` give apart. -/
 def publicTransition (program : Program) (transition : Transition) : Transition :=
   { transition with
     element := transition.element.map program.publicId
@@ -214,7 +214,8 @@ def publicTransition (program : Program) (transition : Transition) : Transition 
     instances := transition.instances.map fun fact => { fact with caller := fact.caller.map (publicKey program) }
     writes := []
     dropped := transition.dropped.map (·.map (publicKey program))
-    opened := [] }
+    opened := []
+    decisions := [] }
 
 /-- The variable writes of the last input in run order, by public element identifiers. Apart from `View`, since a host
 reads a view after every input and publishes no write yet: five values at the value bound written in one input, or a
@@ -278,6 +279,11 @@ also closed and a job's anchor included, whose role publication otherwise leaves
 def publishedOpened (program : Program) (state : State) : List (OccurrenceKey × WaitView) :=
   (state.journal.flatMap (·.opened)).map fun fact =>
     (publicKey program fact.occurrence, publicJob program fact.occurrence.element fact.kind.view)
+
+/-- The decisions the last input evaluated, in run order, by public element identifiers. Apart from `View` as
+`publishedWrites`, and for its reason: each would add its inputs and outputs to the publication batch. -/
+def publishedDecisions (program : Program) (state : State) : List DecisionFact :=
+  (state.journal.flatMap (·.decisions)).map (·.map (publicKey program))
 
 /-- The journal as published: no fact of an occurrence publication does not carry (`publicFact`), and no transition
 acting on an element that publishes no occurrences once nothing is left in it. -/

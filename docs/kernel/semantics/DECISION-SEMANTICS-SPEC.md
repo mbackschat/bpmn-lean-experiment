@@ -146,6 +146,8 @@ Tests are three-valued (true, false or null), and a rule matches only when every
 
 So `not("a")` matches a null input, and `not(< 5)` does not. The witnesses fix both before code.
 
+Each evaluation is a journal fact of the transition that begins the task (`Transition.decisions`, CIB's historic decision instance): the converted inputs in clause order and the rules the hit policy selected, each with its converted outputs in clause order. A task with no result variable has one too; an evaluation that fails leaves none, since its input rolls back. The kernel's run output carries the fact and the published host batch does not yet ([R-33](../CONFORMANCE-RISK-REGISTER.md)).
+
 ### 6. Result
 
 - The selected rules become a list of entry maps from output name to value, in output declaration order.

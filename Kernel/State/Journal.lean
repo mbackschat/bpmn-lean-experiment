@@ -119,12 +119,43 @@ structure OpenedFact where
 def OpenedFact.map (key : OccurrenceKey → OccurrenceKey) (fact : OpenedFact) : OpenedFact :=
   { fact with occurrence := key fact.occurrence }
 
+/-- A rule a decision table's hit policy selected: its `id` as the definition carries it, and its output entries, each
+converted by its output's `typeRef`, in output-clause order (CIB's `HistoricDecisionOutputInstance` per entry,
+`DefaultDmnHistoryEventProducer.java:277-305`, whose `ruleOrder` is the rule's place in `matched`). -/
+structure MatchedRule where
+  ruleId : String
+  outputs : List Value
+
+/-- What one evaluation of the decision `decision` read and selected, before any result mapping: each input clause's
+converted value in clause order, and the rules the hit policy selected, in rule order: CIB applies the hit policy before
+its history listener reads them (`DecisionTableEvaluationHandler.java:84-92`). Clauses are named by position, since the
+definition names them. `collectResult` is a COLLECT aggregation's value, `none` while admission refuses an aggregation
+(`decision.hitPolicy`). -/
+structure DecisionEvaluation where
+  decision : String
+  inputs : List Value
+  matched : List MatchedRule
+  collectResult : Option Value := none
+
+/-- A decision the occurrence `occurrence` evaluated, CIB's `HistoricDecisionInstance` of its activity instance, and the
+evaluations of the decisions it requires, empty while admission refuses a requirement (`decision.requirements`). An
+evaluation that fails rolls back with its command and leaves none, as CIB's history does. -/
+structure DecisionFact where
+  occurrence : OccurrenceKey
+  evaluation : DecisionEvaluation
+  required : List DecisionEvaluation := []
+
+/-- `fact` with its occurrence mapped. -/
+def DecisionFact.map (key : OccurrenceKey → OccurrenceKey) (fact : DecisionFact) : DecisionFact :=
+  { fact with occurrence := key fact.occurrence }
+
 /-- One micro-step's occurrence facts. `ready` names the occurrences the micro-step leaves in BPMN's Ready state
 ([BPMN 2.0.2 §13.3.2](../../docs/reference/bpmn-2.0.2/README.md), Fig. 13.2): begun, their InputSet unavailable
 (§10.4.2); `State.hold` is its only writer. `activated` names the held occurrences the micro-step moves from Ready to Active,
 their InputSet available at their release; `Step.recordActivation` is its only writer. `writes` are the micro-step's
 variable writes in order, the ones a scope's entry makes included (`State.recordWrites`). `dropped` are the firings the
-micro-step consumed without their work, and `opened` the open items it added (`State.putItem`). -/
+micro-step consumed without their work, `opened` the open items it added (`State.putItem`), and `decisions` the decisions it
+evaluated (`State.recordDecision`). -/
 structure Transition where
   cause : Cause
   element : Option ElementId
@@ -137,5 +168,6 @@ structure Transition where
   writes : List WriteFact := []
   dropped : List DroppedFact := []
   opened : List OpenedFact := []
+  decisions : List DecisionFact := []
 
 end Kernel

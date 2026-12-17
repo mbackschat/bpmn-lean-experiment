@@ -23,11 +23,11 @@ namespace Kernel.Feature.Work
 
 /-- The sub-features Work joins through its own hooks record, since features never import each other
 (ARCHITECTURE-SPEC "Modules and build shape"); `Kernel.Registry` fills it. `runDecision` is `Kernel.Feature.Decision.runDecision`:
-the writes a decision task makes against the variables visible from its scope occurrence. `criteriaHold` is
+the writes a decision task makes against the variables visible from its scope occurrence, and its evaluation. `criteriaHold` is
 `Kernel.Feature.Correlation.criteriaHold`: whether a delivery's API criteria hold for a Receive Task waiting in a scope
 occurrence (CIB-EXT-0025). -/
 structure WorkHooks where
-  runDecision : Program → RuleWork → List (String × Value) → Except Failure (List (String × Value)) :=
+  runDecision : Program → RuleWork → List (String × Value) → Except Failure (List (String × Value) × DecisionEvaluation) :=
     fun _ _ _ => .error (.semanticFailure .invariant "work-rule") -- a registry without the hook
   criteriaHold : State → ScopeOccurrenceId → List CorrelationMatch → Except Failure Bool :=
     fun _ _ _ => .error (.semanticFailure .invariant "work-criteria") -- a registry without the hook
@@ -239,7 +239,8 @@ the result where that write left it, behind an earlier output's write of its nam
 def evaluateDecision (hooks : WorkHooks) (ctx : Ctx) (payload : ActivityPayload) (work : RuleWork) (occurrence : Occurrence)
     (state : State) : Outcome := do
   let scope := state.ownScope occurrence.id occurrence.scope
-  let writes ← hooks.runDecision ctx.program work (state.evalContext ctx.program scope).variables
+  let (writes, evaluation) ← hooks.runDecision ctx.program work (state.evalContext ctx.program scope).variables
+  let state := state.recordDecision { occurrence := state.keyOf occurrence, evaluation }
   let written ← completionOutputs ctx state.logicalTimeMs .activityLocals payload.envelope.outputs
     (activityScope ctx state occurrence.id occurrence.scope) writes []
   let result := if writes.isEmpty then state

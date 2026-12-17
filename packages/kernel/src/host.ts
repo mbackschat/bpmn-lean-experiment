@@ -53,6 +53,8 @@ import {
   ActivationRole,
   instanceOf, instanceText,
   instanceRoot,
+  type DecisionFact,
+  mapDecisions,
   mapDropped,
   mapWriteFact,
   messageChannelEquals,
@@ -344,8 +346,8 @@ function publicKey(program: Program, key: OccurrenceKey): OccurrenceKey {
 }
 
 /**
- * `transition` as a host publishes it, with the facts `publicJournal` kept of it and without its variable writes and its
- * opened items, which `publishedWrites` and `publishedOpened` give apart.
+ * `transition` as a host publishes it, with the facts `publicJournal` kept of it and without its variable writes, its opened
+ * items and its decisions, which `publishedWrites`, `publishedOpened` and `publishedDecisions` give apart.
  */
 function publicTransition(
   program: Program, transition: Transition, started: Transition["started"], ended: Transition["ended"], ready: Transition["ready"],
@@ -476,6 +478,14 @@ export function publishedWrites(program: Program, state: State): WriteFact[] {
 export function publishedOpened(program: Program, state: State): (readonly [OccurrenceKey, WaitView])[] {
   return state.journal.flatMap((transition) => (transition.opened ?? []).map((fact) =>
     [publicKey(program, fact.occurrence), publicJob(program, fact.occurrence.element, openKindView(fact.kind))] as const));
+}
+
+/**
+ * Lean's `Host.publishedDecisions`: the decisions the last input evaluated, in run order, by public element identifiers.
+ * Apart from `View` as `publishedWrites`, and for its reason: each would add its inputs and outputs to the publication batch.
+ */
+export function publishedDecisions(program: Program, state: State): DecisionFact[] {
+  return state.journal.flatMap((transition) => mapDecisions(transition, (key) => publicKey(program, key)).decisions ?? []);
 }
 
 export function hostView(program: Program, state: State): View {

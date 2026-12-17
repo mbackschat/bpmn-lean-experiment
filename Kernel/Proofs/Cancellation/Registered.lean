@@ -83,6 +83,7 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
       (Laws.State.isCancel_error _ _) ((holds.1.owned.itemOccurrences item member).imp fun _ ⟨inside, _, rest⟩ =>
         ⟨inside, rest⟩) holds.2⟩
   cancel s holds := ⟨ops.cancel s holds.1, side.signal holds.2 _⟩
+  decide s fact holds := ⟨ops.decide s fact holds.1, by rw [Laws.State.recordDecision_eq]; exact side.frame s _ .same holds.2⟩
   rekindEffect s id detail holds keep :=
     ⟨ops.rekindEffect s id detail holds.1 keep, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
   rekindIncident s id detail holds keep :=

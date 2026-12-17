@@ -24,6 +24,7 @@ structure Draft where
   writes : List WriteFact := []
   dropped : List DroppedFact := []
   opened : List OpenedFact := []
+  decisions : List DecisionFact := []
   /-- How many of the micro-step's writes (`State.writes`, the first ones) a begin already offered to the open
   Conditional items before it opened its own (`Step.offerBegun`), so `Step.conclude` offers only the rest: a write is
   offered only to the items open when it was made. -/
@@ -34,6 +35,6 @@ occurrence `owner`. `cancelled` and `offered` serve the running micro-step alone
 def Draft.transition (draft : Draft) (cause : Cause) (element : Option ElementId) (owner : ScopeOccurrenceId) : Transition :=
   { cause, element, owner, started := draft.started, ended := draft.ended, ready := draft.ready, activated := draft.activated
     instances := draft.instances, writes := draft.writes, dropped := draft.dropped
-    opened := draft.opened }
+    opened := draft.opened, decisions := draft.decisions }
 
 end Kernel

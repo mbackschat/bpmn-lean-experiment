@@ -117,6 +117,7 @@ import {
   semanticFailure,
   type OccurrenceId, ownVariables, insertVariableIfNew, type Variables, variableList, keyOf,
   requested,
+  recordDecision, type DecisionEvaluation,
 } from "../state.js";
 import {
   EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxLastPath, ctxOutputReads, ctxRecordedIssuer, ctxRequireMappings, deliveryTriggerChannel, evalContext, hold,
@@ -504,10 +505,10 @@ function enterLocal(program: Program, header: Header, payload: ActivityPayload, 
 /**
  * The sub-features Work joins through its own hooks record, since features never import each other (ARCHITECTURE-SPEC
  * "Modules and build shape"); `registry.ts` fills it. `runDecision` is `feature/decision.ts` `runDecision`: the writes a decision
- * task makes against the variables visible from its scope occurrence.
+ * task makes against the variables visible from its scope occurrence, and its evaluation.
  */
 export interface WorkHooks {
-  readonly runDecision: (program: Program, work: RuleWork, variables: readonly Binding[]) => Result<readonly Binding[]>;
+  readonly runDecision: (program: Program, work: RuleWork, variables: readonly Binding[]) => Result<readonly [readonly Binding[], DecisionEvaluation]>;
   readonly criteriaHold: (state: State, scope: ScopeOccurrenceId, criteria: readonly CorrelationMatch[]) => Result<boolean>;
   /** `feature/subscriptions/delivery.ts#payloadBindings`: what a Message payload writes through the outputs that read it. */
   readonly payloadBindings: (ctx: Ctx, nowMs: number, outputs: readonly Mapping[], payload: Value) => Result<readonly Binding[]>;
@@ -642,15 +643,17 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
  * (`ctxOutputReads`), and a result no output reads is no error.
  */
 function evaluateDecision(hooks: WorkHooks, ctx: Ctx, payload: ActivityPayload, work: RuleWork, occurrence: Occurrence,
-  state: State): Outcome {
-  const scope = ownScope(state, occurrence.id, occurrence.scope);
-  const writes = hooks.runDecision(ctx.program, work, evalContext(state, ctx.program, scope).variables);
-  if (!writes.ok) return writes;
-  const written = completionOutputs(ctx, state.logicalTimeMs, LocalValues.ActivityLocals, payload.envelope.outputs, activityScope(ctx, state, occurrence.id, occurrence.scope), writes.value, []);
+  begun: State): Outcome {
+  const scope = ownScope(begun, occurrence.id, occurrence.scope);
+  const decided = hooks.runDecision(ctx.program, work, evalContext(begun, ctx.program, scope).variables);
+  if (!decided.ok) return decided;
+  const [writes, evaluation] = decided.value;
+  const state = recordDecision(begun, { occurrence: keyOf(begun, occurrence), evaluation });
+  const written = completionOutputs(ctx, state.logicalTimeMs, LocalValues.ActivityLocals, payload.envelope.outputs, activityScope(ctx, state, occurrence.id, occurrence.scope), writes, []);
   if (!written.ok) return failedWith(written.failure);
   const source: WriteSource = { tag: WriteSourceTag.Occurrence, key: keyOf(state, occurrence) };
-  const result = writes.value.length === 0 ? state
-    : signal(state, { tag: SignalTag.Write, scope, writes: writes.value, writer: { rule: WriteRule.Outward, source } });
+  const result = writes.length === 0 ? state
+    : signal(state, { tag: SignalTag.Write, scope, writes, writer: { rule: WriteRule.Outward, source } });
   return committed(signal(result, completeSignal(occurrence.id, leaveOutgoing, written.value, WriteRule.Outward)));
 }
 

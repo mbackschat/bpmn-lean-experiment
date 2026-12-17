@@ -558,6 +558,10 @@ def recordWrites (state : State) (facts : List WriteFact) : State :=
 def recordDropped (state : State) (facts : List DroppedFact) : State :=
   { state with draft := { state.draft with dropped := state.draft.dropped ++ facts } }
 
+/-- The running micro-step's decision `fact`, a plain edit of the draft (`Laws.State.recordDecision_eq`). -/
+def recordDecision (state : State) (fact : DecisionFact) : State :=
+  { state with draft := { state.draft with decisions := state.draft.decisions ++ [fact] } }
+
 /-- The journal fact that `source` sets `name` in `scope`'s own variables to `value`, or removes it where `value` is
 `none`; recorded before the write itself, whose kind it reads off the variables held. -/
 abbrev recordWrite (state : State) (scope : ScopeOccurrenceId) (name : String) (value : Option Value) (source : WriteSource) :

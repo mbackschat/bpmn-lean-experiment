@@ -161,12 +161,56 @@ export function mapOpened(facts: { readonly opened?: readonly OpenedFact[] }, ke
 }
 
 /**
+ * Lean's `MatchedRule`: a rule a decision table's hit policy selected: its `id` as the definition carries it, and its output
+ * entries, each converted by its output's `typeRef`, in output-clause order (CIB's `HistoricDecisionOutputInstance` per
+ * entry, `DefaultDmnHistoryEventProducer.java:277-305`, whose `ruleOrder` is the rule's place in `matched`).
+ */
+export interface MatchedRule {
+  readonly ruleId: string;
+  readonly outputs: readonly Value[];
+}
+
+/**
+ * Lean's `DecisionEvaluation`: what one evaluation of the decision `decision` read and selected, before any result mapping:
+ * each input clause's converted value in clause order, and the rules the hit policy selected, in rule order: CIB applies the
+ * hit policy before its history listener reads them (`DecisionTableEvaluationHandler.java:84-92`). Clauses are named by
+ * position, since the definition names them. `collectResult` is a COLLECT aggregation's value, absent while admission
+ * refuses an aggregation (`decision.hitPolicy`).
+ */
+export interface DecisionEvaluation {
+  readonly decision: string;
+  readonly inputs: readonly Value[];
+  readonly matched: readonly MatchedRule[];
+  readonly collectResult?: Value;
+}
+
+/**
+ * Lean's `DecisionFact`: a decision the occurrence `occurrence` evaluated, CIB's `HistoricDecisionInstance` of its activity
+ * instance, and the evaluations of the decisions it requires, absent while admission refuses a requirement
+ * (`decision.requirements`). An evaluation that fails rolls back with its command and leaves none, as CIB's history does.
+ */
+export interface DecisionFact {
+  readonly occurrence: OccurrenceKey;
+  readonly evaluation: DecisionEvaluation;
+  readonly required?: readonly DecisionEvaluation[];
+}
+
+/** Lean's `DecisionFact.map`: `facts` with each occurrence mapped, absent when the record omits them. */
+export function mapDecisions(facts: { readonly decisions?: readonly DecisionFact[] }, key: (key: OccurrenceKey) => OccurrenceKey): {
+  readonly decisions?: readonly DecisionFact[];
+} {
+  return facts.decisions === undefined ? {}
+    : { decisions: facts.decisions.map((fact) => ({ ...fact, occurrence: key(fact.occurrence) })) };
+}
+
+/**
  * One micro-step's occurrence facts. `ready` names the occurrences the micro-step leaves in BPMN's Ready state (BPMN
  * 2.0.2 §13.3.2, Fig. 13.2): begun, their InputSet unavailable (§10.4.2); `hooks.ts#hold` is its only writer.
  * `activated` names the held occurrences the micro-step moves from Ready to Active, their InputSet available at their
  * release; `step/release.ts#recordActivation` is its only writer. `writes` are the micro-step's variable writes in order,
  * the ones a scope's entry makes included (`state.ts#recordWrites`). `dropped` are the firings the micro-step consumed
- * without their work, and `opened` the open items it added (`state.ts#putItem`).
+ * without their work, `opened` the open items it added (`state.ts#putItem`), and `decisions` the decisions it evaluated
+ * (`state.ts#recordDecision`).
  */
 export interface Transition {
   readonly cause: Cause;
@@ -184,6 +228,8 @@ export interface Transition {
   readonly dropped?: readonly DroppedFact[];
   /** Absent when empty, as `instances`. */
   readonly opened?: readonly OpenedFact[];
+  /** Absent when empty, as `instances`. */
+  readonly decisions?: readonly DecisionFact[];
 }
 
 /** Lean's `Transition.instances` and `Draft.instances`: the process-instance records, which the record omits when empty. */

@@ -247,12 +247,13 @@ def runConditionalStartVerdict (program : Program) (input : StartInput) : Except
 /-- A scenario stimulus: its command identifier, its input and the Timer firing it states. -/
 abbrev RunStimulus := String × Input × Option Codec.TimerFiring
 
-/-- A committed input as a run shows it: what a host reads (`Host.View`), and the input's variable writes and opened
-items, which it does not (`Host.publishedWrites`, `Host.publishedOpened`). -/
+/-- A committed input as a run shows it: what a host reads (`Host.View`), and the input's variable writes, opened
+items and decisions, which it does not (`Host.publishedWrites`, `Host.publishedOpened`, `Host.publishedDecisions`). -/
 structure RunView where
   view : Host.View
   writes : List WriteFact
   opened : List (OccurrenceKey × WaitView)
+  decisions : List DecisionFact
 
 /-- `runStep`, then the committed state's observation and host view, whose failure (`observationOf`) fails the input as
 the step's would. -/
@@ -260,7 +261,9 @@ def observedStep (program : Program) (state : Option State) (input : Input) (fir
     Except Failure (State × Json × RunView) := do
   let next ← runStep program state input firing
   let view := Host.hostView program next
-  .ok (next, ← observationOf program next view, { view, writes := Host.publishedWrites program next, opened := Host.publishedOpened program next })
+  .ok (next, ← observationOf program next view,
+    { view, writes := Host.publishedWrites program next, opened := Host.publishedOpened program next
+      decisions := Host.publishedDecisions program next })
 
 /-- The trace after deployment, the scenario outcome and every committed input's host view; `shown` is the observation
 of the state reached so far, which a rejected input repeats. One pass yields the trace and the views, so a host-view
@@ -417,12 +420,24 @@ def hostViewJson (view : Host.View) : Json :=
     (view.failure.map fun failure => ("failure", failureViewJson failure)).toList ++ broadcastsJson view.broadcasts ++
     (if view.addresses.isEmpty then [] else [("addresses", Json.arr (view.addresses.map addressJson).toArray)]))
 
-/-- `hostViewJson` with the input's `writes` and `opened` items beside it, each absent when it made none. -/
+def evaluationJson (evaluation : DecisionEvaluation) : Json :=
+  Json.mkObj ([("decision", Json.str evaluation.decision),
+    ("inputs", Json.arr (evaluation.inputs.map Codec.valueToJson).toArray),
+    ("matched", Json.arr (evaluation.matched.map fun rule => Json.mkObj [("ruleId", Json.str rule.ruleId),
+      ("outputs", Json.arr (rule.outputs.map Codec.valueToJson).toArray)]).toArray)] ++
+    (evaluation.collectResult.map fun value => ("collectResult", Codec.valueToJson value)).toList)
+
+def decisionJson (fact : DecisionFact) : Json :=
+  Json.mkObj ([("occurrence", keyJson fact.occurrence), ("evaluation", evaluationJson fact.evaluation)] ++
+    (if fact.required.isEmpty then [] else [("required", Json.arr (fact.required.map evaluationJson).toArray)]))
+
+/-- `hostViewJson` with the input's `writes`, `opened` items and `decisions` beside it, each absent when it made none. -/
 def runViewJson (shown : RunView) : Json :=
   let view := hostViewJson shown.view
   let view := if shown.writes.isEmpty then view else view.setObjVal! "writes" (Json.arr (shown.writes.map writeJson).toArray)
-  if shown.opened.isEmpty then view else view.setObjVal! "opened" (Json.arr (shown.opened.map fun (occurrence, opened) =>
+  let view := if shown.opened.isEmpty then view else view.setObjVal! "opened" (Json.arr (shown.opened.map fun (occurrence, opened) =>
     Json.mkObj [("occurrence", keyJson occurrence), ("detail", (detailJson opened).2)]).toArray)
+  if shown.decisions.isEmpty then view else view.setObjVal! "decisions" (Json.arr (shown.decisions.map decisionJson).toArray)
 
 def requirementsJson (requirements : Host.Requirements) : Json :=
   Json.mkObj [("timers", toJson requirements.timers), ("messages", toJson requirements.messages),
