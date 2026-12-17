@@ -95,11 +95,23 @@ def WriteFact.map (key : OccurrenceKey → OccurrenceKey) (scope : ScopeOccurren
     (name : InstanceName → InstanceName) (fact : WriteFact) : WriteFact :=
   { fact with scope := fact.scope.map key name, source := fact.source.map key scope name }
 
+/-- A firing whose work an interruption of the same evaluation removed before it began (`OvertakenFiring.dropped`): the
+subscription's event occurred and was consumed, its continuation was cancelled. `occurrence` is the subscription's, which
+its open wait published and no started fact follows, and `interruptedBy` the interrupting firing's. -/
+structure DroppedFact where
+  occurrence : OccurrenceKey
+  interruptedBy : OccurrenceKey
+
+/-- `fact` with both occurrences mapped. -/
+def DroppedFact.map (key : OccurrenceKey → OccurrenceKey) (fact : DroppedFact) : DroppedFact :=
+  { occurrence := key fact.occurrence, interruptedBy := key fact.interruptedBy }
+
 /-- One micro-step's occurrence facts. `ready` names the occurrences the micro-step leaves in BPMN's Ready state
 ([BPMN 2.0.2 §13.3.2](../../docs/reference/bpmn-2.0.2/README.md), Fig. 13.2): begun, their InputSet unavailable
 (§10.4.2); `State.hold` is its only writer. `activated` names the held occurrences the micro-step moves from Ready to Active,
 their InputSet available at their release; `Step.recordActivation` is its only writer. `writes` are the micro-step's
-variable writes in order, the ones a scope's entry makes included (`State.recordWrites`). -/
+variable writes in order, the ones a scope's entry makes included (`State.recordWrites`). `dropped` are the firings the
+micro-step consumed without their work. -/
 structure Transition where
   cause : Cause
   element : Option ElementId
@@ -110,5 +122,6 @@ structure Transition where
   activated : List OccurrenceKey := []
   instances : List InstanceFact := []
   writes : List WriteFact := []
+  dropped : List DroppedFact := []
 
 end Kernel

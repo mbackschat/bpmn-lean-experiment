@@ -426,6 +426,12 @@
             "eachWrite"
           ]
         },
+        "overtakenFiring": {
+          "enum": [
+            "refused",
+            "dropped"
+          ]
+        },
         "malformedTimer": {
           "enum": [
             "refused",
@@ -796,6 +802,7 @@
         "profile.multiInstanceCounters.cibLocals.orderInvariant",
         "profile.multiInstanceCounters.none",
         "profile.multiInstanceInputFailure.hold",
+        "profile.overtakenFiring.dropped",
         "profile.raisedCallOutputs.atCalledRoot.orderInvariant",
         "profile.rootOutputsRerun.rollsBack.orderInvariant",
         "profile.signalNames.addresses.orderInvariant",

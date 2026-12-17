@@ -100,6 +100,12 @@ export interface InstanceView {
   readonly caller: OccurrenceKey | null;
 }
 
+/** One firing an interruption overtook (`Kernel.DroppedFact`): consumed, its work cancelled before it began. */
+export interface DroppedView {
+  readonly occurrence: OccurrenceKey;
+  readonly interruptedBy: OccurrenceKey;
+}
+
 export interface EndedView {
   readonly occurrence: OccurrenceKey;
   readonly terminal: string;
@@ -108,7 +114,8 @@ export interface EndedView {
 /**
  * One micro-step's occurrence facts (`Kernel.Run.transitionJson`); `ready`, absent when empty, names the occurrences the
  * micro-step leaves in BPMN's Ready state (held, PD2), `activated`, absent when empty, those it moves from Ready to
- * Active (released, BPMN 2.0.2 §10.4.2), and `instances`, absent when empty, the process instances it began.
+ * Active (released, BPMN 2.0.2 §10.4.2), `instances`, absent when empty, the process instances it began, and `dropped`,
+ * absent when empty, the firings it consumed without their work.
  */
 export interface TransitionView {
   readonly cause: CauseView;
@@ -118,6 +125,7 @@ export interface TransitionView {
   readonly ready?: readonly OccurrenceKey[];
   readonly activated?: readonly OccurrenceKey[];
   readonly instances?: readonly InstanceView[];
+  readonly dropped?: readonly DroppedView[];
 }
 
 /** One open wait's address (`Kernel.Run.addressJson`): its Message channel and literal name, or its Signal address. */

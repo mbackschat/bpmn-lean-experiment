@@ -122,11 +122,31 @@ export function mapWriteFact(fact: WriteFact, key: (key: OccurrenceKey) => Occur
 }
 
 /**
+ * Lean's `DroppedFact`: a firing whose work an interruption of the same evaluation removed before it began
+ * (`OvertakenFiring.Dropped`): the subscription's event occurred and was consumed, its continuation was cancelled.
+ * `occurrence` is the subscription's, which its open wait published and no started fact follows, and `interruptedBy`
+ * the interrupting firing's.
+ */
+export interface DroppedFact {
+  readonly occurrence: OccurrenceKey;
+  readonly interruptedBy: OccurrenceKey;
+}
+
+/** Lean's `DroppedFact.map`: `facts` with both occurrences mapped, absent when the record omits them. */
+export function mapDropped(facts: { readonly dropped?: readonly DroppedFact[] }, key: (key: OccurrenceKey) => OccurrenceKey): {
+  readonly dropped?: readonly DroppedFact[];
+} {
+  return facts.dropped === undefined ? {}
+    : { dropped: facts.dropped.map((fact) => ({ occurrence: key(fact.occurrence), interruptedBy: key(fact.interruptedBy) })) };
+}
+
+/**
  * One micro-step's occurrence facts. `ready` names the occurrences the micro-step leaves in BPMN's Ready state (BPMN
  * 2.0.2 §13.3.2, Fig. 13.2): begun, their InputSet unavailable (§10.4.2); `hooks.ts#hold` is its only writer.
  * `activated` names the held occurrences the micro-step moves from Ready to Active, their InputSet available at their
  * release; `step/release.ts#recordActivation` is its only writer. `writes` are the micro-step's variable writes in order,
- * the ones a scope's entry makes included (`state.ts#recordWrites`).
+ * the ones a scope's entry makes included (`state.ts#recordWrites`). `dropped` are the firings the micro-step consumed
+ * without their work.
  */
 export interface Transition {
   readonly cause: Cause;
@@ -140,6 +160,8 @@ export interface Transition {
   readonly instances?: readonly InstanceFact[];
   /** Absent when empty, as `instances`; read through `writeFacts`. */
   readonly writes?: readonly WriteFact[];
+  /** Absent when empty, as `instances`. */
+  readonly dropped?: readonly DroppedFact[];
 }
 
 /** Lean's `Transition.instances` and `Draft.instances`: the process-instance records, which the record omits when empty. */

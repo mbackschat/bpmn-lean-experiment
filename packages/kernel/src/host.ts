@@ -53,6 +53,7 @@ import {
   ActivationRole,
   instanceOf, instanceText,
   instanceRoot,
+  mapDropped,
   mapWriteFact,
   messageChannelEquals,
   occurrenceOf,
@@ -362,6 +363,7 @@ function publicTransition(
     ...(transition.instances === undefined ? {} : {
       instances: transition.instances.map((fact) => ({ ...fact, caller: fact.caller === null ? null : publicKey(program, fact.caller) })),
     }),
+    ...mapDropped(transition, (key) => publicKey(program, key)),
   };
 }
 

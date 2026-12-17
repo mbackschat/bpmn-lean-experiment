@@ -127,6 +127,7 @@ def orderClasses : List OrderClass := [
   ⟨(·.inclusiveJoinReach == .outgoingOnly), some (.declarationDepthFirst, "profile.inclusiveJoinReach.outgoingOnly.orderInvariant")⟩,
   ⟨(match ·.branchSchedule with | .orderInvariant => false | .declarationDepthFirst => true), none⟩,
   ⟨(·.conditionalRetrigger == .eachWrite), unclaimed⟩,
+  ⟨(·.overtakenFiring == .dropped), unclaimed⟩,
   ⟨(·.malformedTimer == .rollsBackArming), unclaimed⟩,
   ⟨(·.messageNames == .addresses), some (.declarationDepthFirst, "profile.messageNames.addresses.orderInvariant")⟩,
   ⟨(·.scopeStart == .required), unclaimed⟩,
@@ -173,6 +174,7 @@ def options (reach : Reach) (selected : ProfileOptions) : Option String :=
   (if selected.callBindingTime == .invocation then some "profile.callBindingTime.invocation" else none) <|>
   (if selected.timerZone.isSome then some "profile.timerZone" else none) <|>
   (if reach.abnormalScope && selected.abnormalScopeEnd == .withoutOutflow then some "profile.abnormalScopeEnd.withoutOutflow" else none) <|>
+  (if selected.overtakenFiring == .dropped then some "profile.overtakenFiring.dropped" else none) <|>
   (if selected.handlerEscalation == .reentersHandler then some "profile.handlerEscalation.reentersHandler" else none) <|>
   (if reach.defaultRetryCycleOutside then some "profile.defaultRetryCycle" else none) <|>
   multiInstance reach.loops selected <|>

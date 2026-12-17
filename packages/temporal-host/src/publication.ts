@@ -11,7 +11,7 @@
  * the Run's first is told it is a gap.
  */
 import { canonicalBytes, chainCapacity } from "./capacity.js";
-import type { CauseView, EndedView, InstanceView, OccurrenceKey, StartedView, TransitionView } from "./port.js";
+import type { CauseView, DroppedView, EndedView, InstanceView, OccurrenceKey, StartedView, TransitionView } from "./port.js";
 
 /**
  * Where numbering stands, and the source type each published element began with: a micro-step can act on an element
@@ -31,7 +31,7 @@ export interface ExecutionTransition {
   readonly sourceType: string | null;
 }
 
-/** `ready`, `activated` and `instances` are absent when the micro-step has none, as the kernel's journal omits them. */
+/** `ready`, `activated`, `instances` and `dropped` are absent when the micro-step has none, as the kernel's journal omits them. */
 export interface OccurrenceTransition {
   readonly revision: number;
   readonly started: readonly StartedView[];
@@ -39,6 +39,7 @@ export interface OccurrenceTransition {
   readonly ready?: readonly OccurrenceKey[];
   readonly activated?: readonly OccurrenceKey[];
   readonly instances?: readonly InstanceView[];
+  readonly dropped?: readonly DroppedView[];
 }
 
 export interface Batch<T> {
@@ -106,12 +107,13 @@ export function appendJournal(log: PublicationLog, commandId: string, journal: r
     const ready = transition.ready ?? [];
     const activated = transition.activated ?? [];
     const instances = transition.instances ?? [];
+    const dropped = transition.dropped ?? [];
     if (transition.started.length > 0 || transition.ended.length > 0 || ready.length > 0 || activated.length > 0 ||
-        instances.length > 0) {
+        instances.length > 0 || dropped.length > 0) {
       occurrences.push({
         revision, started: transition.started, ended: transition.ended,
         ...(ready.length === 0 ? {} : { ready }), ...(activated.length === 0 ? {} : { activated }),
-        ...(instances.length === 0 ? {} : { instances }),
+        ...(instances.length === 0 ? {} : { instances }), ...(dropped.length === 0 ? {} : { dropped }),
       });
     }
   });

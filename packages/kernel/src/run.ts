@@ -579,6 +579,9 @@ function transitionJson(transition: Transition): JsonValue {
         businessKey: nullable(fact.businessKey, jsonString), caller: nullable(fact.caller, keyJson),
       })),
     }),
+    ...(transition.dropped === undefined ? {} : {
+      dropped: transition.dropped.map((fact) => ({ occurrence: keyJson(fact.occurrence), interruptedBy: keyJson(fact.interruptedBy) })),
+    }),
   };
 }
 

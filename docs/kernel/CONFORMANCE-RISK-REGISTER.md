@@ -40,7 +40,7 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,181 | 346 | 988 | 690 |
 
-Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 374 admission codes, 146 resolve to Verdicts rows, 69 to Out rows and 159 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 375 admission codes, 147 resolve to Verdicts rows, 69 to Out rows and 159 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
@@ -68,7 +68,7 @@ Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to V
 | Verdicts R-11 | 0 | 0 | 0 | 1 | 0 |
 | Verdicts R-12 | 0 | 0 | 0 | 1 | 0 |
 | Verdicts R-13 | 0 | 0 | 0 | 1 | 0 |
-| Verdicts R-14 | 0 | 0 | 0 | 0 | 0 |
+| Verdicts R-14 | 0 | 0 | 0 | 1 | 0 |
 | Verdicts R-15 | 0 | 0 | 0 | 0 | 0 |
 | Verdicts R-16 | 0 | 0 | 0 | 2 | 0 |
 | Verdicts R-17 | 0 | 0 | 4 | 2 | 0 |
@@ -144,7 +144,7 @@ Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to V
 | stage P1 | 68 | 0 | 0 | - | - |
 | stage P2 | 109 | 0 | 0 | - | - |
 
-Verdicts rows no ledger row or admission code reaches: R-02, R-05, R-14, R-15, R-N6, R-24, R-25, R-26, R-46, R-48, R-65, R-66, R-67, R-69, R-71, R-72.
+Verdicts rows no ledger row or admission code reaches: R-02, R-05, R-15, R-N6, R-24, R-25, R-26, R-46, R-48, R-65, R-66, R-67, R-69, R-71, R-72.
 <!-- end of the generated inventory -->
 
 The first pass (2026-12-10) also joined the items to `BPMN20.cmof` and graded each item's risk (none, local, touching K5b's proved families, new state); no data file kept those grades, so the dispositions above replace them, and an item's risk is read from its family's row.
@@ -277,6 +277,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `profile.abnormalScopeEnd.withoutOutflow` | R-10, R-11, R-12 |
 | `profile.callBindingTime.invocation` | R-30 |
 | `profile.compensationHandlerFailure.selected` | R-13 |
+| `profile.overtakenFiring.dropped` | R-14: the standards drop |
 | `profile.compensationOrder.allAtOnce`, `profile.handlerEscalation.reentersHandler`, `profile.multiInstanceCompensation.perInstance` | R-O5: CIB-DEV-0011, CIB-DEV-0015 and CIB-DEV-0012 |
 | `profile.errorExitCompensation.compensatesContained` | R-22 |
 | `profile.branchSchedule.orderInvariant`, `profile.inclusiveJoinReach.outgoingOnly.orderInvariant`, `profile.messageNames.addresses.orderInvariant`, `profile.multiInstanceCounters.cibLocals.orderInvariant`, `profile.raisedCallOutputs.atCalledRoot.orderInvariant`, `profile.rootOutputsRerun.rollsBack.orderInvariant`, `profile.signalNames.addresses.orderInvariant`, `profile.unhandledError.endsThrowingPath.orderInvariant` | R-21 |

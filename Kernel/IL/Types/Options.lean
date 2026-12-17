@@ -339,6 +339,17 @@ inductive ConditionalRetrigger where
   | eachWrite
   deriving DecidableEq
 
+/-- What a firing does whose work an interruption of the same evaluation removes before that work begins. BPMN 2.0.2
+orders no simultaneous triggers (§13.4.4) and times no token on a Sequence Flow (§13.3), so the interruption may come
+before the work. -/
+inductive OvertakenFiring where
+  /-- The input is refused (`interrupted-before-wait`): CIB runs the first firing to its wait first (CIB-LIM-0055). -/
+  | refused
+  /-- The firing occurred and is consumed, and its continuation is cancelled before it begins, which the journal says
+  (`Transition.dropped`). Admission refuses the selection (`profile.overtakenFiring.dropped`). -/
+  | dropped
+  deriving DecidableEq
+
 /-- What a literal Timer value the pinned parser cannot read does. -/
 inductive MalformedTimer where
   /-- BPMN 2.0.2 Table 10.101: the value MUST conform to ISO 8601, so such a model is refused at admission. -/
@@ -653,6 +664,7 @@ structure ProfileOptions where
   inclusiveJoinReach : InclusiveJoinReach := .withBoundaries
   branchSchedule : BranchSchedule := .orderInvariant
   conditionalRetrigger : ConditionalRetrigger := .edge
+  overtakenFiring : OvertakenFiring := .refused
   malformedTimer : MalformedTimer := .refused
   messageNames : MessageNames := .description
   scopeStart : ScopeStart := .implicit

@@ -53,6 +53,15 @@ test("a held occurrence's Ready list is carried into its occurrence transition, 
   ]);
 });
 
+test("a dropped firing is carried into its occurrence transition, on a step that starts nothing", () => {
+  const boundary = { processInstanceId: views.instance, elementId: "Boundary_Probe", activation: 1, role: "element" };
+  const dropped = [{ occurrence: boundary, interruptedBy: { ...boundary, elementId: "Boundary_Stop" } }];
+  const log = publication.appendJournal(publication.openLog(publication.initialCursor), "update", [
+    { cause: { kind: "signal", signal: "write" }, element: null, started: [], ended: [], dropped },
+  ]);
+  assert.deepEqual(log.occurrences[0]!.transitions, [{ revision: 1, started: [], ended: [], dropped }]);
+});
+
 test("a released occurrence's activated list is carried into its occurrence transition, even on a step that starts nothing", () => {
   const task = { processInstanceId: views.instance, elementId: "Task_Probe", activation: 1, role: "element" };
   const log = publication.appendJournal(publication.openLog(publication.initialCursor), "update", [

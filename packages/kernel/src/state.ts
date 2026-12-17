@@ -58,13 +58,13 @@ export {
 };
 import {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition, type WriteSource, WriteSourceTag,
-  mapWriteFact, type ScopeName, ScopeNameTag, type WriteFact,
+  mapDropped, mapWriteFact, type DroppedFact, type ScopeName, ScopeNameTag, type WriteFact,
 } from "./state/journal.js";
 import { type Draft, draftTransition, emptyDraft } from "./state/draft.js";
 export { type Draft, draftTransition, emptyDraft };
 export {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition, type WriteSource, WriteSourceTag,
-  mapWriteFact, type ScopeName, ScopeNameTag, type WriteFact,
+  mapDropped, mapWriteFact, type DroppedFact, type ScopeName, ScopeNameTag, type WriteFact,
 };
 export {
   type ActiveIndex, activeMerge, cancelsInstances, insertRun, instanceRunning, type Iteration, iterationList, IterationTag, lookupRun, multiInstanceList,

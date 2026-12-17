@@ -211,7 +211,8 @@ def publicTransition (program : Program) (transition : Transition) : Transition 
     ready := transition.ready.map (publicKey program)
     activated := (transition.activated.filter (publicFact program)).map (publicKey program)
     instances := transition.instances.map fun fact => { fact with caller := fact.caller.map (publicKey program) }
-    writes := [] }
+    writes := []
+    dropped := transition.dropped.map (·.map (publicKey program)) }
 
 /-- The variable writes of the last input in run order, by public element identifiers. Apart from `View`, since a host
 reads a view after every input and publishes no write yet: five values at the value bound written in one input, or a

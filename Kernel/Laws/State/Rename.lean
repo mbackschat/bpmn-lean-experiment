@@ -488,7 +488,8 @@ theorem renameTransition_eq (r : Issue → Issue) (transition : Transition) :
       activated := transition.activated.map (renameKey r)
       instances := transition.instances.map fun fact =>
         { fact with processInstanceId := fact.processInstanceId.rename r, caller := fact.caller.map (renameKey r) }
-      writes := transition.writes.map (·.map (renameKey r) (renameScope r) (·.rename r)) } := by
+      writes := transition.writes.map (·.map (renameKey r) (renameScope r) (·.rename r))
+      dropped := transition.dropped.map (·.map (renameKey r)) } := by
   unfold renameTransition; rfl
 
 theorem renameSlots_eq (r : Issue → Issue) (slots : FeatureSlots) : renameSlots r slots =

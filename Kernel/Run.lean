@@ -362,7 +362,9 @@ def transitionJson (transition : Transition) : Json :=
     (if transition.activated.isEmpty then [] else [("activated", Json.arr (transition.activated.map keyJson).toArray)]) ++
     (if transition.instances.isEmpty then [] else [("instances", Json.arr (transition.instances.map fun fact =>
       Json.mkObj [("processInstanceId", Json.str fact.processInstanceId.text), ("definition", nullable fact.definition toJson),
-        ("businessKey", nullable fact.businessKey Json.str), ("caller", nullable fact.caller keyJson)]).toArray)]))
+        ("businessKey", nullable fact.businessKey Json.str), ("caller", nullable fact.caller keyJson)]).toArray)]) ++
+    (if transition.dropped.isEmpty then [] else [("dropped", Json.arr (transition.dropped.map fun fact =>
+      Json.mkObj [("occurrence", keyJson fact.occurrence), ("interruptedBy", keyJson fact.interruptedBy)]).toArray)]))
 
 def waitJson (wait : Host.OpenWait) : Json :=
   let view := wait.view

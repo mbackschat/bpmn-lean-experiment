@@ -58,6 +58,8 @@ test("validates the strict request, page, and five closed result arms", async ()
     ({ ...validPage, batches: [{ ...first, transitions: [{ revision: 1, started: [{ occurrence, parent, sourceType: "task" }], ended: [] }] }] });
   const begun = (instances: unknown) =>
     ({ ...validPage, batches: [{ ...first, transitions: [{ revision: 1, started: [], ended: [], instances }] }] });
+  const overtaken = (dropped: unknown) =>
+    ({ ...validPage, batches: [{ ...first, transitions: [{ revision: 1, started: [], ended: [], dropped }] }] });
   const definitionRef = {
     key: "Called", namespace: null, version: 1, versionTag: null, deployment: 0, tenant: null, sourceSha256: "b".repeat(64),
   };
@@ -70,6 +72,7 @@ test("validates the strict request, page, and five closed result arms", async ()
     released([occurrence]),
     nested({ ...occurrence, elementId: "SubProcess_1" }),
     begun([called]),
+    overtaken([{ occurrence, interruptedBy: { ...occurrence, elementId: "Boundary_1" } }]),
     { kind: "available", page: validPage },
     { kind: "notFound" },
     { kind: "unavailable" },
@@ -89,6 +92,8 @@ test("validates the strict request, page, and five closed result arms", async ()
     { ...validPage, batches: [{ ...first, transitions: [{ revision: 1, started: [{ occurrence, sourceType: "task" }], ended: [] }] }] },
     nested({ ...occurrence, owner: 0 }),
     begun([]),
+    overtaken([]),
+    overtaken([{ occurrence }]),
     begun([{ ...called, owner: 0 }]),
     begun([{ ...called, definition: { ...definitionRef, profile: "x" } }]),
     begun([{ ...called, definition: { key: "Called" } }]),

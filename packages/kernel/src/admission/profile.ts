@@ -15,7 +15,7 @@ import {
   ErrorExitCompensation, ErrorPathOutputs, Evaluator, HandlerEscalation, ImplicitCompensation, InclusiveJoinReach,
   MalformedTimer, MessageCorrelation, MessageNames, MessageThrowForms, MultiInstanceBinding, MultiInstanceCompensation,
   MultiInstanceCount, MultiInstanceCounters, MultiInstanceFinalBody, MultiInstanceInputFailure, MultiInstanceOutputs,
-  LocalValues, OutputContext, RaisedCallOutputs, ScopeStart, ScriptTask, SignalDelivery, SignalNames, SignalPayload,
+  LocalValues, OutputContext, OvertakenFiring, RaisedCallOutputs, ScopeStart, ScriptTask, SignalDelivery, SignalNames, SignalPayload,
   SubmissionRule, TaskDescription, TechnicalFailure, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow,
   GatewayFlows, ImplementationKeys, CalledBusinessKey, StartForm, Initiator, StructuredParameters, TransactionMethods, UndeclaredWrite, UnhandledError, RootOutputsRerun, assertNever,
   type CompensationHandlerFailure, type ProfileOptions,
@@ -145,6 +145,7 @@ const orderClasses: readonly OrderClass[] = [
     return assertNever(selected.branchSchedule);
   }, needs: null },
   { selects: (selected) => selected.conditionalRetrigger === ConditionalRetrigger.EachWrite, needs: unclaimed },
+  { selects: (selected) => selected.overtakenFiring === OvertakenFiring.Dropped, needs: unclaimed },
   { selects: (selected) => selected.malformedTimer === MalformedTimer.RollsBackArming, needs: unclaimed },
   { selects: (selected) => selected.messageNames === MessageNames.Addresses,
     needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: "profile.messageNames.addresses.orderInvariant" } },
@@ -198,6 +199,7 @@ export function options(reach: Reach, selected: ProfileOptions): string | null {
   if (selected.callBindingTime === CallBindingTime.Invocation) return "profile.callBindingTime.invocation";
   if (selected.timerZone !== null) return "profile.timerZone";
   if (reach.abnormalScope && selected.abnormalScopeEnd === AbnormalScopeEnd.WithoutOutflow) return "profile.abnormalScopeEnd.withoutOutflow";
+  if (selected.overtakenFiring === OvertakenFiring.Dropped) return "profile.overtakenFiring.dropped";
   if (selected.handlerEscalation === HandlerEscalation.ReentersHandler) return "profile.handlerEscalation.reentersHandler";
   if (reach.defaultRetryCycleOutside) return "profile.defaultRetryCycle";
   const loops = multiInstance(reach.loops, selected);
