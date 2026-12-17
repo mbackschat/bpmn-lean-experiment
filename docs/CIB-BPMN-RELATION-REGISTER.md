@@ -295,13 +295,13 @@ An Activity or Gateway whose `asyncAfter` job stands for one chosen outgoing flo
 
 ### CIB-DEV-0017 — a default flow on a looping Activity fails its first instance completion in CIB
 
-**Status:** Deviation candidate from the pinned source and the hosted evidence of Verify run 49931668624, awaiting the owner review the evidence threshold requires; selected by no profile, since under every profile the kernel takes a looping Activity's outgoing flows, its default included, once the loop completes
+**Status:** Deviation candidate from the pinned source and the hosted evidence of Verify runs 49931668624 and 49946981217, awaiting the owner review the evidence threshold requires; selected by no profile, since under every profile the kernel takes a looping Activity's outgoing flows, its default included, once the loop completes
 
 BPMN 2.0.2 lets any Activity name a default Sequence Flow (Table 10.3, §13.3.1), and a looping Activity leaves once, when the loop completes (§13.3.7). Pinned CIB Seven `2.2.0` moves the outgoing Sequence Flows of a looping Activity to its Multi-Instance body but keeps the `default` property on the inner Activity (`BpmnParse.java:1911`), and an inner instance that completes runs the ordinary leaving behavior first (`BpmnActivityBehavior.java:81-118`): it has no outgoing transition, finds the property, finds no transition of that id and throws `missingDefaultFlowException`. The command that completes the first instance rolls back, so the loop can never complete.
 
 **Classification rationale:** The failure depends on where the parser stored a property, not on a reading of BPMN, whose default flow the body never sees; no profile selects it.
 
-**Evidence:** The pinned source above; the retained answer of `sequential-item-condition` in [activity-local-scope](../scenarios/open-rows/activity-local-scope/README.md), which rolls back the completion of the first instance, before any outgoing condition is read; that model also reads the item, which the kernel refuses (CIB-LIM-0175), so `sequential-default-flow` there separates the default flow alone and its hosted answer is owed.
+**Evidence:** The pinned source above; three retained answers in [activity-local-scope](../scenarios/open-rows/activity-local-scope/README.md). `sequential-default-flow`, whose condition reads a Process variable, rolls back the completion of the first instance, so the default flow alone fails it. `sequential-item-condition` fails the same way and also reads the item, and `sequential-item-without-default`, the same model without the default flow, completes the loop and leaves.
 
 **Boundary:** A looping Activity that names a default Sequence Flow, in both modes. This entry owns the disagreement of `sequential-default-flow`.
 
@@ -2583,7 +2583,7 @@ BPMN 2.0.2 lets an Event Sub-Process carry loop characteristics (it inherits the
 
 BPMN 2.0.2 gives the `inputDataItem` and the Activity's inputs to each instance (Tables 10.29 and 10.30, §13.3.7), and the outgoing Sequence Flows are taken once, after the loop has completed, when no instance is left. CIB Seven `2.2.0` evaluates their conditions on the Multi-Instance body's execution as it leaves (`MultiInstanceActivityBehavior.java:171-176`, `FlowNodeActivityBehavior.java:55-56`): a sequential body still holds the last instance's `loopCounter`, item and inputs, since every instance ran on it, and a parallel body holds only its three counters. So the same condition reads the last instance in one mode and fails in the other. The kernel reproduces neither: under `MultiInstanceBinding.loopReferences` it refuses a condition on an outgoing Sequence Flow of a looping Activity that reads a counter name, the item's name or the target of one of its own input mappings, as `multiInstance.outflowReadsInstance`, in both modes, even where the Process holds a variable of that name.
 
-**Evidence:** The pinned sources above; the kernel tests `packages/kernel/test/multi-instance-own-inputs.test.ts`; the refusal witnesses `sequential-item-condition` and `sequential-item-without-default` in [activity-local-scope](../scenarios/open-rows/activity-local-scope/README.md), the first failing in CIB for its default flow (CIB-DEV-0017) and the hosted answer of the second owed.
+**Evidence:** The pinned sources above; the kernel tests `packages/kernel/test/multi-instance-own-inputs.test.ts`; the refusal witnesses `sequential-item-condition` and `sequential-item-without-default` in [activity-local-scope](../scenarios/open-rows/activity-local-scope/README.md), the first failing in CIB for its default flow (CIB-DEV-0017), the second completing both instances and leaving on the item the last one held.
 
 **Boundary:** Outgoing conditions of a looping Activity under `loopReferences`. Under `dataAssociations` own inputs are refused (`multiInstance.mappings`) and this refusal adds nothing.
 

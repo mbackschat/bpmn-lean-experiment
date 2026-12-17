@@ -164,7 +164,21 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/activity-local-scope/sequential-default-flow.cibseven-evidence.json",
+    "firstDifference": "trace[3].outcome",
+    "owners": [
+      "CIB-DEV-0017"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/activity-local-scope/sequential-item-condition.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0175"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/activity-local-scope/sequential-item-without-default.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0175"
