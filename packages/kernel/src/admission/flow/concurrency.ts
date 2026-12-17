@@ -15,14 +15,12 @@ import {
   elementActivity,
   elementBeginsImplicitly,
   elementEnvelope,
-  elementEvent,
   elementGateway,
   elementHeader,
   elementIsCompensationActivity,
   elementOutgoing,
   elementScope,
   elementStart,
-  eventPayloadThrow,
   firstOf,
   programBoundary,
   programCalledProcessFor,
@@ -34,7 +32,6 @@ import {
   programSiblings,
   programTarget,
   scopeKindStart,
-  throwView,
   type Element,
   type ElementId,
   type Flow,
@@ -49,12 +46,14 @@ import {
   anchors,
   ancestors,
   beyond,
+  broadcasts,
   calledEntry,
   calledLevel,
   calledStarts,
   callers,
   callersOf,
   catching,
+  UseTag,
   chainOf,
   conditional,
   conditionalCatches,
@@ -72,16 +71,20 @@ import {
   releasable,
   removal,
   runsThrough,
-  signalled,
+  signalsCaught,
   startingSubProcesses,
   subjectsOf,
   surelyRemoves,
+  takesSubscription,
+  toComplete,
   toEnter,
   toRelease,
   visitKey,
+  usesOf,
   writeWakes,
   type Closure,
   type Reading,
+  type Use,
   type Visit,
   type Walk,
   type Withdrawal,
@@ -92,28 +95,64 @@ import { catchersChecked, checkedWalk } from "./check.js";
 
 /**
  * A unit's walk to its next wait, passing every join (#162) except `join`, the Parallel join closing the block the unit
- * is a branch of or holds its resumption in two regions of (#163, `closingJoin`).
+ * is a branch of or holds its resumption in two regions of (#163, `closingJoin`). It ascends into the completion of
+ * every Scope and Call but `shared`, those enclosing both units compared (`enclosingAcross`), which complete only after
+ * both: a unit may resume the last wait of a Scope that stood before the closure, which then completes beside the other.
  */
-const stoppingAt = (join: ElementId | null, ascends = false, ascendsInto: (id: ElementId) => boolean = () => true, mayWait?: Walk["mayWait"]): Walk =>
-  ({ stop: (element) => awaitsStimulus(element) || (join !== null && elementHeader(element).id === join), ascends, ascendsInto, ...(mayWait === undefined ? {} : { mayWait }) });
-
-/** The closure a token on `start` runs in: the work it reaches, stopping where it waits and at `join`. */
-const branchClosure = (reading: Reading, program: Program, join: ElementId | null, start: FlowId, mayWait: Walk["mayWait"]): Closure =>
-  checkedWalk(reading, program, stoppingAt(join, false, () => true, mayWait), flowTargets(program, [start]).map(toEnter));
-
-/** The closure the resumptions in `wakes` run in, which one Signal broadcast may start together, stopping at `join`. */
-const wakeClosure = (reading: Reading, program: Program, join: ElementId | null, wakes: readonly Visit[]): Closure =>
-  checkedWalk(reading, program, stoppingAt(join), wakes);
+const stoppingAt = (join: ElementId | null, shared: readonly ElementId[]): Walk =>
+  ({ stop: (element) => awaitsStimulus(element) || (join !== null && elementHeader(element).id === join), ascends: true,
+    ascendsInto: (id) => !shared.includes(id) });
 
 /**
- * Whether `own` acts on work `other` begins or completes, so their order decides what is left: it removes a region
- * holding an element `other` begins outside the called instances its own Calls start (`exposed`), resumes a Signal
- * subscription `other` opens, or compensates an Activity `other` completes. A removal that ends a Conditional
- * subscription against `other`'s write is a race, not this (`closureWalk`).
+ * Whether `use` and what `other` does to the same standing thing leave a different result in each order. The table, over
+ * the subscriptions that hang on an element and an Activity's compensation records alike: a use conflicts with the
+ * thing's opening, with its ending and, when either of the two takes it, with another use. Beginning an element opens
+ * what hangs on it, and completing the Activity or Scope it hangs on ends it; completing an Activity opens its record, as
+ * completing a Scope around it does, which hands the record up (BPMN 2.0.2 §13.5.5). Two openings, two endings and an
+ * opening beside an ending never conflict, since neither unit acts on what the other leaves. A write against a
+ * Conditional subscription's opening or ending is a race of names instead (`races`, `closureWalk`), since the condition
+ * still holds for a subscription that opens after the write. The ending by removal is `interferes`'.
+ */
+function contends(program: Program, use: Use, other: Closure): boolean {
+  const records = use.tag === UseTag.Compensates;
+  if (other.uses.some((found) => (found.tag === UseTag.Compensates) === records && found.id === use.id && (found.takes || use.takes))) return true;
+  switch (use.tag) {
+    case UseTag.Signals: {
+      const held = programElement(program, use.id);
+      return other.begun.includes(use.id) || (held !== null && elementEnvelope(held) !== null && other.completed.includes(use.id));
+    }
+    case UseTag.Writes:
+      return false;
+    case UseTag.Compensates:
+      return other.completed.some((id) => id === use.id || holds(program, id, use.id));
+  }
+  return assertNever(use.tag);
+}
+
+/**
+ * `unit`, which the broadcast that resumed `batch` starts, with what that broadcast took standing no longer: it resumes
+ * every open subscription to its Signal before any token moves, so a later throw of the unit takes a catch, its
+ * Event-Based Gateway or an interrupted host of the batch only where a unit begins it again.
+ */
+function startedBy(reading: Reading, program: Program, batch: readonly Visit[], unit: Closure): Closure {
+  const gone = new Set(batch.filter((visit) => visit.tag !== VisitTag.Enters && takesSubscription(reading, visit))
+    .flatMap((visit) => anchors(program, visit)));
+  return { ...unit, uses: unit.uses.map((use) => use.tag !== UseTag.Compensates && gone.has(use.id) ? { ...use, takes: false } : use) };
+}
+
+/** Whether `root`'s interior, across Call boundaries, holds `id`, or may (`mayRemove`). */
+const holds = (program: Program, root: ElementId, id: ElementId): boolean =>
+  mayRemove(program, { source: root, root, inclusive: false, everything: false }, id);
+
+/**
+ * Whether `own` acts on work of `other` or on a thing both act on, so their order decides what is left: it removes a
+ * region holding an element `other` begins outside the called instances its own Calls start (`exposed`) or a standing
+ * thing `other` uses, or uses a standing thing `other` opens, ends or takes (`contends`). A removal that ends a
+ * Conditional subscription against `other`'s write is a race, not this (`closureWalk`).
  */
 function interferes(program: Program, own: Closure, other: Closure): boolean {
-  return own.withdraws.some((withdrawal) => other.exposed.some((id) => mayRemove(program, withdrawal, id))) ||
-    own.resumes.some((id) => other.begun.includes(id)) || own.compensates.some((id) => other.completed.includes(id));
+  return own.withdraws.some((withdrawal) => other.exposed.some((id) => mayRemove(program, withdrawal, id)) ||
+    other.uses.some((use) => mayRemove(program, withdrawal, use.id))) || own.uses.some((use) => contends(program, use, other));
 }
 
 /**
@@ -131,14 +170,17 @@ function conflict(program: Program, own: Closure, other: Closure): string | null
 /**
  * The first conflict (`conflict`) of `own` with one of `others`, branches one closure begins together, in that closure
  * or in the one a later Signal broadcast starts by resuming a subscription each left open, which it resumes in the order
- * this closure opened them; both stop at `join`, the join closing the block they are the branches of.
+ * this closure opened them; both as `walk` goes, which stops at the join closing the block they are the branches of.
  */
-function branchesAgainst(reading: Reading, program: Program, join: ElementId | null, own: Closure, others: readonly Closure[]): string | null {
+function branchesAgainst(reading: Reading, program: Program, walk: Walk, own: Closure, others: readonly Closure[]): string | null {
   const found = firstOf(others, (other) => conflict(program, own, other));
   if (found !== null || own.wakes.length === 0) return found;
-  const ownWake = wakeClosure(reading, program, join, own.wakes);
-  return firstOf(others.filter((other) => other.wakes.length > 0),
-    (other) => conflict(program, ownWake, wakeClosure(reading, program, join, other.wakes)));
+  return firstOf(others, (other) => firstOf(broadcasts(program, [...own.wakes, ...other.wakes]), (batch) => {
+    const [ours, theirs] = [own.wakes.filter((visit) => batch.includes(visit)), other.wakes.filter((visit) => batch.includes(visit))];
+    if (ours.length === 0 || theirs.length === 0) return null;
+    const wake = (visits: readonly Visit[]): Closure => startedBy(reading, program, batch, checkedWalk(reading, program, walk, visits));
+    return conflict(program, wake(ours), wake(theirs));
+  }));
 }
 
 /**
@@ -169,11 +211,11 @@ export function concurrentBranches(reading: Reading, program: Program, flow: Flo
       const source = programElement(program, flow.source);
       const gateway = source === null ? null : elementGateway(source);
       if (gateway !== null && !routing(gateway[1]).concurrent) return null;
-      const join = sourceBlock(program, flow.source)?.[0] ?? null;
+      const origin = source ?? programBoundary(program, flow.source)?.[0] ?? null;
+      const walk = stoppingAt(sourceBlock(program, flow.source)?.[0] ?? null, sharedBy(program, origin, origin));
       const mayWait = heldBeside(reading, program, flow.source);
-      const own = branchClosure(reading, program, join, flow.id, mayWait);
-      const others = leaving(program, flow.source).filter((other) => other !== flow.id).map((other) => branchClosure(reading, program, join, other, mayWait));
-      return branchesAgainst(reading, program, join, own, others);
+      const branch = (start: FlowId): Closure => checkedWalk(reading, program, { ...walk, mayWait }, flowTargets(program, [start]).map(toEnter));
+      return branchesAgainst(reading, program, walk, branch(flow.id), leaving(program, flow.source).filter((other) => other !== flow.id).map(branch));
     }
   }
   return assertNever(program.options.branchSchedule);
@@ -230,6 +272,17 @@ function enclosingAcross(program: Program, element: Element): ElementId[] | null
   if (chains.some((chain) => chain === null)) return null;
   return origins.flatMap((origin, index) => [...(chains[index] ?? []).map((scope) => elementHeader(scope).id),
     ...callersOf(program, origin).map((call) => elementHeader(call).id)]);
+}
+
+/**
+ * The Scopes and Calls enclosing both `left` and `right` (`enclosingAcross`), which complete only after everything in
+ * them, so after a unit that starts at either. None where an element is unknown or a set is not closed, so that a walk
+ * ascends further rather than miss a completion.
+ */
+function sharedBy(program: Program, left: Element | null, right: Element | null): ElementId[] {
+  const enclosing = (element: Element | null): ElementId[] => element === null ? [] : enclosingAcross(program, element) ?? [];
+  const other = enclosing(right);
+  return enclosing(left).filter((id) => other.includes(id));
 }
 
 /**
@@ -397,14 +450,24 @@ function preempts(reading: Reading, program: Program, visit: Visit, element: Ele
 }
 
 /**
- * A path against a second occurrence of itself that the elements `held` tell apart: one occurrence's path may not write
- * a name, nor remove an element holding the other occurrence.
+ * Whether one occurrence of a path meets another in occurrences of `holder` of their own: it may remove the holder, or
+ * act on a standing thing as the other does (`contends`), but for the records in the holder, each occurrence's own.
  */
-function againstHolders(program: Program, held: readonly ElementId[], wake: Closure): string | null {
+const meetsSibling = (program: Program, holder: ElementId, path: Closure): boolean =>
+  path.withdraws.some((withdrawal) => mayRemove(program, withdrawal, holder)) ||
+  path.uses.some((use) => !(use.tag === UseTag.Compensates && holds(program, holder, use.id)) && contends(program, use, path));
+
+/**
+ * A path against a second occurrence of itself that the elements `held` tell apart: one occurrence's path may not write
+ * a name, nor remove an element holding the other occurrence, nor meet it at a standing thing where a holder is `twice`
+ * open at once (`meetsSibling`).
+ */
+function againstHolders(program: Program, held: readonly ElementId[], twice: (id: ElementId) => boolean, wake: Closure): string | null {
   if (held.length === 0) return null;
   if (!wake.checked) return "flow.concurrentInterference";
   if (races(wake.footprint, wake.footprint)) return "flow.concurrentWrite";
-  return wake.withdraws.some((withdrawal) => held.some((id) => mayRemove(program, withdrawal, id)))
+  return wake.withdraws.some((withdrawal) => held.some((id) => mayRemove(program, withdrawal, id))) ||
+    held.some((id) => twice(id) && meetsSibling(program, id, wake))
     ? "flow.concurrentInterference"
     : null;
 }
@@ -414,9 +477,10 @@ function againstHolders(program: Program, held: readonly ElementId[], wake: Clos
  * other may still be open: two flows of one split lead to it, a boundary that does not interrupt, and so may fire beside
  * its host and again, leads to it, a boundary leads to it along two flows, or two of the level's starts or implicitly
  * begun children do (`reaches`, through Activities and boundary flows). One token reaches an element again only after
- * the occurrence it left completed, so a loop without a split adds none.
+ * the occurrence it left completed, so a loop without a split adds none. With `joined`, neither does a split or an entry
+ * whose block a Parallel join closes (`sourceBlock`, `entryBlock`): each region holds one token and the join emits one.
  */
-function arrivesTwice(program: Program, element: Element): boolean {
+function arrivesTwice(program: Program, element: Element, joined = false): boolean {
   const id = elementHeader(element).id;
   const arrives = (source: Element): boolean => elementHeader(source).id === id ||
     leadsTo(program, source, id);
@@ -429,11 +493,15 @@ function arrivesTwice(program: Program, element: Element): boolean {
   const begun = level.some((other) => elementStart(other) !== null)
     ? level.filter((other) => elementStart(other) !== null)
     : level.filter(elementBeginsImplicitly);
-  return begun.filter(arrives).length >= 2 || level.some((other) => {
+  const { parent } = elementHeader(element);
+  const scope = parent === null ? null : programElement(program, parent);
+  const parts = (source: ElementId, flows: readonly FlowId[]): boolean =>
+    flows.filter(leads).length >= 2 && !(joined && sourceBlock(program, source) !== null);
+  return (begun.filter(arrives).length >= 2 && !(joined && scope !== null && entryBlock(program, scope) !== null)) || level.some((other) => {
     const gateway = elementGateway(other);
-    return ((gateway === null || routing(gateway[1]).concurrent) && elementOutgoing(other).filter(leads).length >= 2) ||
+    return ((gateway === null || routing(gateway[1]).concurrent) && parts(elementHeader(other).id, elementOutgoing(other))) ||
       (elementEnvelope(other)?.boundaries ?? []).some((attached) =>
-        (!attached.interrupting && attached.outgoing.some(leads)) || attached.outgoing.filter(leads).length >= 2);
+        (!attached.interrupting && attached.outgoing.some(leads)) || parts(attached.id, attached.outgoing));
   });
 }
 
@@ -473,24 +541,44 @@ function heldTwice(reading: Reading, program: Program, holder: Element): boolean
     programCallerDeployment(program, elementHeader(holder)), work).some((process) => callers(program, process).length >= 2);
 }
 
+/** Whether the Scope or Call `id` may be open twice at once (`heldTwice`). */
+const openTwice = (reading: Reading, program: Program) => (id: ElementId): boolean => {
+  const holder = programElement(program, id);
+  return holder !== null && heldTwice(reading, program, holder);
+};
+
 /**
  * A resumption against itself, when its subscription may be open twice at once (`holders`, `againstHolders`), along a
- * path that ascends into the completions of the Scopes and Calls that may hold the two occurrences apart (`heldTwice`,
- * #194): each such holder may complete in this closure beside the other occurrence's, while one holding both completes
- * only after both, as a pair's ascent stops below what the pair shares (`signalFanOut`).
+ * path that ascends into the completion of every Scope and Call but those that hold both occurrences (`sharedBy`,
+ * `heldTwice`, #194): a holder of one may complete in this closure beside the other occurrence's, while one holding both
+ * completes only after both. Two tokens that wait at one anchor in one occurrence of its level (`arrivesTwice`) run one
+ * path twice with nothing to tell them apart, so it is held against itself as a pair (`conflict`): what one writes, the
+ * other may read before or after. A looping Activity's boundary hangs on its body and a Scope's Event Sub-Process start
+ * on the Scope, so only a catch and a host that runs no loop wait twice there.
  */
-function againstItself(reading: Reading, program: Program, visit: Visit): string | null {
-  const apart = (id: ElementId): boolean => {
-    const holder = programElement(program, id);
-    return holder !== null && heldTwice(reading, program, holder);
-  };
-  return againstHolders(program, holders(reading, program, visit),
-    checkedWalk(reading, program, { stop: awaitsStimulus, ascends: true, ascendsInto: apart }, [visit]));
+function againstItself(reading: Reading, program: Program, visit: Visit, batch: readonly Visit[]): string | null {
+  const anchor = anchorOf(program, visit);
+  const apart = openTwice(reading, program);
+  const shared = sharedBy(program, anchor, anchor).filter((id) => !apart(id));
+  const wake = startedBy(reading, program, batch, checkedWalk(reading, program, stoppingAt(null, shared), [visit]));
+  const together = anchor !== null && visit.tag !== VisitTag.Enters && arrivesTwice(program, anchor, true);
+  return (together ? conflict(program, wake, wake) : null) ?? againstHolders(program, holders(reading, program, visit), apart, wake);
 }
 
-/** The walk of a resumption's or catcher's path: a branch's, stopping where it waits and passing every join. */
-const pathOf = (reading: Reading, program: Program, begun: readonly Visit[]): Closure =>
-  checkedWalk(reading, program, { stop: awaitsStimulus, ascends: false }, begun);
+/** The walk of a resumption's or catcher's path, stopping where it waits and passing every join, beside a unit from `other`. */
+const pathOf = (reading: Reading, program: Program, visit: Visit, other: Element | null, join: ElementId | null = null): Closure =>
+  checkedWalk(reading, program, stoppingAt(join, sharedBy(program, anchorOf(program, visit), other)), [visit]);
+
+/**
+ * Two resumptions against each other, of the broadcast `batch` or of one write, which makes no batch: their paths stop at
+ * the join closing a block that holds them apart (`joinBetween`, #163).
+ */
+function pairConflict(reading: Reading, program: Program, left: Visit, right: Visit, batch: readonly Visit[]): string | null {
+  const join = joinBetween(program, left, right);
+  const path = (visit: Visit, other: Visit): Closure =>
+    startedBy(reading, program, batch, pathOf(reading, program, visit, anchorOf(program, other), join));
+  return conflict(program, path(left, right), path(right, left));
+}
 
 /**
  * What a token leaving `element` runs next in its closure, through every join: its flows and, ascending, the completion
@@ -504,53 +592,41 @@ function continuation(reading: Reading, program: Program, element: Element): Clo
 
 /**
  * Under `BranchSchedule.OrderInvariant`, the work one Signal throw starts in its closure may not conflict (`conflict`):
- * its thrower's continuation and the resumption of every Signal subscription it may resume, any of the program as
- * `admission/flow/closure.ts` `beyond` counts, which the closure runs in arming order, an order no input states (BPMN 2.0.2
- * §10.5.1 lets one Signal reach every catcher; issue #81). A resumption whose first visit removes the thrower
- * (`preempts`) is not held against the continuation: that removal is a queued signal, which runs before any token the
- * thrower's completion emits, whatever the schedule. A resumption that cannot be open while the thrower runs
- * (`closedAt`) is dropped, and one whose subscription may be open twice at once is held against itself (`againstItself`),
- * ascending into the holders that may keep its two occurrences apart.
- * A resumption is compared with the continuation, and two resumptions pairwise, along paths that ascend into the
- * completions of the Scopes and Calls not enclosing both (`enclosingAcross`, `Walk.ascendsInto`): one that holds only one
- * of them may complete in this closure, its completion running beside the other, while one enclosing both completes
+ * its thrower's continuation and the resumption of every Signal subscription it may resume (`signalsCaught`), which the
+ * closure runs in arming order, an order no input states (BPMN 2.0.2 §10.5.1 lets one Signal reach every catcher; issue
+ * #81). A resumption whose first visit removes the thrower (`preempts`) is not held against the continuation: that
+ * removal is a queued signal, which runs before any token the thrower's completion emits, whatever the schedule. A
+ * resumption that cannot be open while the thrower runs (`closedAt`) is dropped, and one whose subscription may be open
+ * twice at once is held against itself (`againstItself`), ascending into the holders that may keep its two occurrences
+ * apart. A resumption is compared with the continuation, and two resumptions pairwise, along paths that ascend into the
+ * completions of the Scopes and Calls not enclosing both (`enclosingAcross`, `Walk.ascendsInto`): one that holds only
+ * one of them may complete in this closure, its completion running beside the other, while one enclosing both completes
  * only after both, so an ascent stops below the least Scope or Call the pair shares, and their shared completion is not
  * held against itself. Two resumptions anchored in distinct regions of a block stop at the join closing it
  * (`joinBetween`, #163). Two resumptions of which one withdraws the other's boundary (`withdrawsHostBoundary`) run in
- * arming order, which decides whether that boundary fires, so the throw refuses with `flow.concurrentInterference`; so it
- * does where the elements around the thrower or a resumption are not settled (`enclosingAcross`).
+ * arming order, which decides whether that boundary fires, so the throw refuses with `flow.concurrentInterference`; so
+ * it does where the elements around the thrower or a resumption are not settled (`enclosingAcross`).
  */
 function signalFanOut(reading: Reading, program: Program, element: Element): string | null {
-  const event = elementEvent(element);
-  const thrown = event === null ? null : eventPayloadThrow(event[1]);
-  if (thrown === null || throwView(thrown).signal === null) return null;
-  const wakes = program.elements.flatMap((other) => catching(signalled, other))
-    .filter((visit) => !closedAt(reading, program, element, visit));
-  const enclosing = (visit: Visit): ElementId[] | null => {
-    const anchor = anchorOf(program, visit);
-    return anchor === null ? [] : enclosingAcross(program, anchor);
-  };
-  const thrower = enclosingAcross(program, element);
-  if (thrower === null || wakes.some((visit) => enclosing(visit) === null)) return "flow.concurrentInterference";
-  const own = continuation(reading, program, element);
-  const around = (visit: Visit): ElementId[] => enclosing(visit) ?? [];
-  const ascending = (visit: Visit, other: readonly ElementId[], join: ElementId | null): Closure => checkedWalk(reading, program,
-    stoppingAt(join, true, (id) => !(around(visit).includes(id) && other.includes(id))), [visit]);
+  const wakes = signalsCaught(program, element).filter((visit) => !closedAt(reading, program, element, visit));
+  if (wakes.length === 0) return null;
+  const settled = (around: Element | null): boolean => around === null || enclosingAcross(program, around) !== null;
+  if (![element, ...wakes.map((visit) => anchorOf(program, visit))].every(settled)) return "flow.concurrentInterference";
+  const own = startedBy(reading, program, wakes, continuation(reading, program, element));
   const pairs = (visits: readonly Visit[]): string | null => {
     for (const [index, visit] of visits.entries()) {
       for (const other of visits.slice(index + 1)) {
         if (withdrawsHostBoundary(reading, program, visit, other) || withdrawsHostBoundary(reading, program, other, visit)) {
           return "flow.concurrentInterference";
         }
-        const join = joinBetween(program, visit, other);
-        const found = conflict(program, ascending(visit, around(other), join), ascending(other, around(visit), join));
+        const found = pairConflict(reading, program, visit, other, wakes);
         if (found !== null) return found;
       }
     }
     return null;
   };
-  return firstOf(wakes.filter((visit) => !preempts(reading, program, visit, element)), (visit) => conflict(program, own, ascending(visit, thrower, null))) ??
-    pairs(wakes) ?? firstOf(wakes, (visit) => againstItself(reading, program, visit));
+  return firstOf(wakes.filter((visit) => !preempts(reading, program, visit, element)), (visit) => conflict(program, own, startedBy(reading, program, wakes, pathOf(reading, program, visit, element)))) ??
+    pairs(wakes) ?? firstOf(wakes, (visit) => againstItself(reading, program, visit, wakes));
 }
 
 /**
@@ -576,7 +652,9 @@ function escalationFanOut(reading: Reading, program: Program, element: Element):
     }
     return assertNever(visit);
   });
-  return beside.length === 0 ? null : conflict(program, continuation(reading, program, element), pathOf(reading, program, beside));
+  if (beside.length === 0) return null;
+  const own = continuation(reading, program, element);
+  return firstOf(beside, (visit) => conflict(program, own, pathOf(reading, program, visit, element)));
 }
 
 /**
@@ -649,23 +727,21 @@ function armedOn(program: Program, element: Element): readonly [Visit[], readonl
  */
 function armingFanOut(reading: Reading, program: Program, element: Element): string | null {
   const [fired, begun] = armedOn(program, element);
-  const paths = fired.map((visit) => [visit, pathOf(reading, program, [visit])] as const);
+  const enclosing = sharedBy(program, element, element);
   const { id } = elementHeader(element);
   const clears = (visit: Visit): boolean => firstWithdrawals(reading, program, visit).some((withdrawal) =>
     (begun.length > 0 ? begun.map((child) => elementHeader(child).id) : [id]).every((child) => surelyRemoves(program, withdrawal, child)));
   const finishes = runsThrough(reading, element) || (begun.length === 0 && !awaitsStimulus(element));
-  const run = checkedWalk(reading, program, { stop: awaitsStimulus, ascends: true, ascendsInto: (into) => into === id },
+  const run = checkedWalk(reading, program, stoppingAt(null, enclosing),
     [...begun.map(toEnter), ...(finishes ? [{ tag: VisitTag.Completes, element } as const] : [])]);
-  const found = firstOf(paths.filter(([visit]) => !clears(visit)),
-    ([visit, path]) => conflict(program, path, visit.tag === VisitTag.Fires ? run : pathOf(reading, program, begun.map(toEnter))));
+  const inner = (): Closure => checkedWalk(reading, program, stoppingAt(null, [id, ...enclosing]), begun.map(toEnter));
+  const found = firstOf(fired.filter((visit) => !clears(visit)), (visit) => visit.tag === VisitTag.Fires
+    ? conflict(program, pathOf(reading, program, visit, element), run)
+    : conflict(program, pathOf(reading, program, visit, begun[0] ?? element), inner()));
   if (found !== null) return found;
-  for (const [index, [visit, path]] of paths.entries()) {
-    const found = firstOf(paths.slice(index + 1).filter(([other]) => !contested(reading, program, visit, other)),
-      ([other, otherPath]) => {
-        const join = joinBetween(program, visit, other);
-        return join === null ? conflict(program, path, otherPath)
-          : conflict(program, checkedWalk(reading, program, stoppingAt(join), [visit]), checkedWalk(reading, program, stoppingAt(join), [other]));
-      });
+  for (const [index, visit] of fired.entries()) {
+    const found = firstOf(fired.slice(index + 1).filter((other) => !contested(reading, program, visit, other)),
+      (other) => pairConflict(reading, program, visit, other, []));
     if (found !== null) return found;
   }
   return null;
@@ -786,7 +862,7 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
   const resumed = (written: NameSet): Array<readonly [Visit, Closure]> =>
     writeWakes(program, written).filter((visit) => visit.tag !== VisitTag.Released ||
       !(closedAt(reading, program, element, visit) || holdsWriter(reading, program, element, visit.element)))
-      .map((visit) => [visit, pathOf(reading, program, [visit])] as const);
+      .map((visit) => [visit, pathOf(reading, program, visit, element)] as const);
   const written = contribution(reading, program, element).footprint.writes;
   const scope = elementScope(element);
   const inside = scope !== null && scopeKindStart(scope[1].kind) !== null ? programEnteredChildren(program, scope[0].id).map(toEnter) : [];
@@ -794,7 +870,7 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
     if (written.names.length === 0 && !written.all) return null;
     const next = resumption(reading, program, element, false);
     const signals = resumption(reading, program, element, true);
-    const begun = pathOf(reading, program, inside);
+    const begun = checkedWalk(reading, program, stoppingAt(null, [elementHeader(element).id, ...sharedBy(program, element, element)]), inside);
     return firstOf(resumed(written), ([visit, wake]) => preempts(reading, program, visit, element)
       ? conflict(program, signals, wake)
       : conflict(program, next, wake) ?? conflict(program, begun, wake));
@@ -809,15 +885,9 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
     visitKey(left) !== visitKey(right) && !contested(reading, program, left, right);
   const owned = [...catching(conditional, element), ...(mayHold(program, element) ? [toRelease(element)] : [])];
   const wakes = [...conditionalCatches(program), ...releasable(program)];
-  const rivals = (): string | null => firstOf(owned, (visit) => {
-    const wake = pathOf(reading, program, [visit]);
-    return againstItself(reading, program, visit) ??
-      firstOf(wakes.filter((other) => together(visit)(other) && !pendingApart(reading, program, visit, other)), (other) => {
-        const join = joinBetween(program, visit, other);
-        return join === null ? conflict(program, wake, pathOf(reading, program, [other]))
-          : conflict(program, checkedWalk(reading, program, stoppingAt(join), [visit]), checkedWalk(reading, program, stoppingAt(join), [other]));
-      });
-  });
+  const rivals = (): string | null => firstOf(owned, (visit) => againstItself(reading, program, visit, []) ??
+    firstOf(wakes.filter((other) => together(visit)(other) && !pendingApart(reading, program, visit, other)),
+      (other) => pairConflict(reading, program, visit, other, [])));
   return own() ?? fired() ?? rivals();
 }
 
@@ -840,18 +910,20 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
  * records of one closure are ordered by the program's structure (`structurallyBefore`). A handler runs once per record,
  * so one that two distinct subjects name is held against itself too, unless their records are ordered (#155), and so is
  * one whose subject may complete twice in one closure (`completesTwice`), whose records there have no order (I1 (d));
- * an Event Sub-Process handler, whose one subject `subjectsOf` lists twice, is not.
+ * an Event Sub-Process handler, whose one subject `subjectsOf` lists twice, is not. The records its subject kept stand in
+ * the context of the one run that begins it (`feature/compensation.ts` `beginHandler`), so no other handler finds them.
  */
 function compensationFanOut(reading: Reading, program: Program, element: Element): string | null {
   if (!reading.compensates(element)) return null;
   const unit = (handlerElement: Element): Closure => {
     const id = elementHeader(handlerElement).id;
-    const begun = checkedWalk(reading, program, { stop: (other) => elementHeader(other).id === id || awaitsStimulus(other), ascends: false },
-      [toEnter(handlerElement)]);
+    const begun = checkedWalk(reading, program, stoppingAt(id, [id, ...sharedBy(program, handlerElement, handlerElement)]), [toEnter(handlerElement)]);
     if (awaitsStimulus(handlerElement)) return begun;
     const run = contribution(reading, program, handlerElement);
-    return { ...begun, footprint: joined(begun.footprint, run.footprint), withdraws: [...run.withdraws, ...begun.withdraws],
-      completed: [id, ...begun.completed] };
+    const all = joined(begun.footprint, run.footprint);
+    const completed = [id, ...begun.completed];
+    const kept = (use: Use): boolean => use.tag === UseTag.Compensates && subjectsOf(program, handlerElement).some((subject) => holds(program, subject, use.id));
+    return { ...begun, footprint: all, withdraws: [...run.withdraws, ...begun.withdraws], completed, uses: usesOf(reading, program, completed, all.writes).filter((use) => !kept(use)) };
   };
   const boundariesOf = (id: ElementId): ElementId[] => {
     const found = programElement(program, id);
@@ -891,10 +963,10 @@ function compensationFanOut(reading: Reading, program: Program, element: Element
 function implicitFanOut(reading: Reading, program: Program, element: Element): string | null {
   const scope = elementScope(element);
   if (scope === null) return null;
-  const join = entryBlock(program, element)?.[0] ?? null;
-  const paths = programEnteredChildren(program, scope[0].id).map((child) => checkedWalk(reading, program, stoppingAt(join), [toEnter(child)]));
+  const walk = stoppingAt(entryBlock(program, element)?.[0] ?? null, [scope[0].id, ...sharedBy(program, element, element)]);
+  const paths = programEnteredChildren(program, scope[0].id).map((child) => checkedWalk(reading, program, walk, [toEnter(child)]));
   for (const [index, own] of paths.entries()) {
-    const found = branchesAgainst(reading, program, join, own, paths.slice(index + 1));
+    const found = branchesAgainst(reading, program, walk, own, paths.slice(index + 1));
     if (found !== null) return found;
   }
   return null;
@@ -957,10 +1029,9 @@ function rejoinFanOut(reading: Reading, program: Program, element: Element): str
   if (!inclusiveJoin(element)) return null;
   const id = elementHeader(element).id;
   const own = continuation(reading, program, element);
-  const visit: Visit = { tag: VisitTag.Completes, element };
   return firstOf(program.elements.filter((other) => offeredBeside(other) && elementHeader(other).id !== id),
     (other) => conflict(program, own, continuation(reading, program, other))) ??
-    againstHolders(program, joinHolders(reading, program, element), pathOf(reading, program, [visit]));
+    againstHolders(program, joinHolders(reading, program, element), openTwice(reading, program), pathOf(reading, program, toComplete(element), element));
 }
 
 /**
@@ -1010,8 +1081,9 @@ export function fanOutConflict(reading: Reading, program: Program, element: Elem
 /**
  * What the instances of a looping element do in the closure that begins them, which
  * `concurrentInstances` (`admission/multi-instance.ts`) reads: `races` when one instance writes a name before it waits,
- * removes the body, or resumes what a sibling instance opens, there or after one broadcast resumes them all, since every
- * instance has the same closure and so meets its own, and `completes` when an instance may complete in either.
+ * removes the body, or acts on a standing thing a sibling instance acts on (`meetsSibling`), there or after one broadcast
+ * resumes them all, since every instance has the same closure and so meets its own, and `completes` when an instance may
+ * complete in either.
  */
 export type InstanceClosure = Readonly<{ races: boolean; completes: boolean }>;
 
@@ -1023,26 +1095,20 @@ export type InstanceClosure = Readonly<{ races: boolean; completes: boolean }>;
  * condition selects and whether a nested Call waits.
  */
 export function instanceClosure(reading: Reading, program: Program, element: Element): InstanceClosure {
-  const walk = (begun: readonly Visit[]): Closure => checkedWalk(reading, program, { stop: awaitsStimulus, ascends: false }, begun);
   const id = elementHeader(element).id;
-  // An instance meets a sibling when it may remove the body, which holds them all, or act on what the sibling opens or
-  // completes.
-  const meetsSibling = (closure: Closure): boolean =>
-    closure.withdraws.some((withdrawal) => mayRemove(program, withdrawal, id)) ||
-    closure.resumes.some((resumedId) => closure.begun.includes(resumedId)) ||
-    closure.compensates.some((subject) => closure.completed.includes(subject));
+  const walk = (begun: readonly Visit[]): Closure => checkedWalk(reading, program, stoppingAt(null, [id, ...sharedBy(program, element, element)]), begun);
   const conflicts = (closure: Closure): boolean =>
-    !closure.checked || races(closure.footprint, closure.footprint) || meetsSibling(closure);
+    !closure.checked || races(closure.footprint, closure.footprint) || meetsSibling(program, id, closure);
   const scope = elementScope(element);
   if (scope !== null) {
     const closure = walk(programEnteredChildren(program, scope[0].id).map(toEnter));
     // A broadcast resumes every instance's subscription in one closure, which completes the idle instances in scope
     // order (`step.ts` `settle`), so an instance completing there meets the completion condition in an order no input
     // states.
-    const woken = closure.wakes.length === 0 ? null : walk(closure.wakes);
+    const woken = broadcasts(program, closure.wakes).map((batch) => startedBy(reading, program, batch, walk(batch)));
     // A walk the checker did not accept may miss where an instance ends, so it counts as completing.
     const ends = (walked: Closure): boolean => !walked.checked || walked.ends;
-    return { races: conflicts(closure) || (woken !== null && conflicts(woken)), completes: ends(closure) || (woken !== null && ends(woken)) };
+    return { races: [closure, ...woken].some(conflicts), completes: [closure, ...woken].some(ends) };
   }
   if (awaitsStimulus(element)) return { races: false, completes: false };
   // The instance's run counts as every path counts a run (`contribution`), its unhandled Error's withdrawal included; a
@@ -1051,7 +1117,7 @@ export function instanceClosure(reading: Reading, program: Program, element: Ele
   const beside = walk([...calledEntry(program, element), ...beyond(reading, program, element, true)]);
   return {
     races: !beside.checked || races(run.footprint, run.footprint) ||
-      meetsSibling({ ...beside, withdraws: [...run.withdraws, ...beside.withdraws] }),
+      meetsSibling(program, id, { ...beside, withdraws: [...run.withdraws, ...beside.withdraws] }),
     completes: true,
   };
 }

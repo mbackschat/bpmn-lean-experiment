@@ -7,6 +7,7 @@
 import {
   ConditionalRetrigger,
   MappingDialect,
+  SignalNames,
   assertNever,
   elementActivity,
   elementIsCompensationActivity,
@@ -46,6 +47,7 @@ import {
   type Header,
   type FlowId,
   type Program,
+  type SignalTrigger,
   type Subscription,
 } from "../../il/types.js";
 import { conditionNames, footprint, joined, type Footprint } from "../../il/footprint.js";
@@ -127,15 +129,27 @@ export type Taken = readonly [Visit, readonly ElementId[]];
 export type Withdrawal = Readonly<{ source: ElementId; root: ElementId | null; inclusive: boolean; everything: boolean }>;
 
 /**
+ * How a unit uses a thing that may stand when its closure begins and that other units use too: a Signal throw resumes a
+ * subscription, a write makes a Conditional one true, a Compensation throw or Cancel End compensates a record.
+ */
+export enum UseTag { Signals = "signals", Writes = "writes", Compensates = "compensates" }
+
+/**
+ * A unit's use of the open subscriptions that hang on the element `id` (`anchors`), or of the compensation records of the
+ * Activity or Scope `id`. `takes` is whether the use ends them, as resuming a catch and firing an interrupting boundary
+ * or Event Sub-Process start do, and as every compensation does.
+ */
+export type Use = Readonly<{ tag: UseTag; id: ElementId; takes: boolean }>;
+
+/**
  * What a walk found: the footprint of the shared names, whether a token may end, every element and boundary it reached
  * (walked through, stopped at or fired), and the names written into scope occurrences of their own; and what it may do
  * to other work in the instance (`interferes`): the elements it begins and completes, the regions it may remove, the
- * elements whose open Signal subscriptions (`resumes`) or compensation records (`compensates`) it may act on, and the
- * resumptions of the Signal subscriptions it leaves open (`wakes`). `taken` are the visits the walk took, each with the
- * called instances it lies in (`Taken`); `exposed` are the elements it begins outside every called instance a Call of the
- * walk started, where another unit's removal may reach them, which `admission/flow/check.ts` `checkedWalk` reads off the
- * checked `taken`; `checked` is whether `walkChecked` accepted `taken` as closed under the walk's rules, which the search
- * alone never sets.
+ * standing things it may act on (`uses`, `usesOf`), and the resumptions of the Signal subscriptions it leaves open
+ * (`wakes`). `taken` are the visits the walk took, each with the called instances it lies in (`Taken`); `exposed` are
+ * the elements it begins outside every called instance a Call of the walk started, where another unit's removal may
+ * reach them, which, as `uses`, `admission/flow/check.ts` `checkedWalk` reads off what the walk found; `checked` is
+ * whether `walkChecked` accepted `taken` as closed under the walk's rules, which the search alone never sets.
  */
 export type Closure = Readonly<{
   footprint: Footprint;
@@ -146,8 +160,7 @@ export type Closure = Readonly<{
   exposed: readonly ElementId[];
   completed: readonly ElementId[];
   withdraws: readonly Withdrawal[];
-  resumes: readonly ElementId[];
-  compensates: readonly ElementId[];
+  uses: readonly Use[];
   wakes: readonly Visit[];
   taken: readonly Taken[];
   checked: boolean;
@@ -289,14 +302,31 @@ export function declaredIn(program: Program, fuel: number, level: readonly Eleme
 }
 
 /**
+ * Whether a throw in `level`, `null` a process level, may find a record the handler `element` runs for: one of a subject
+ * inside `level` that no Scope between them keeps. A Scope retains its own record in its parent once it completed, and
+ * hands the records in it on there unless it has a handler, which then compensates them itself (BPMN 2.0.2 §13.5.5).
+ */
+export function handedTo(program: Program, level: ElementId | null, element: Element): boolean {
+  return subjectsOf(program, element).some((id) => {
+    const subject = programElement(program, id);
+    if (subject === null) return false;
+    const around = ancestors(program, elementHeader(subject).parent);
+    const top = level === null ? around.length : around.findIndex((scope) => elementHeader(scope).id === level);
+    return top >= 0 && around.slice(0, top).every((scope) => (elementEnvelope(scope)?.compensationHandlers.length ?? 0) === 0);
+  });
+}
+
+/**
  * The handlers a Compensation throw or Cancel End may begin: every handler declared under the nearest Scope enclosing it
- * that is no Event Sub-Process, or under its process level. Which records it finds is the run's; any may be there.
+ * that is no Event Sub-Process, or under its process level, whose records may reach it (`handedTo`). Which records it
+ * finds is the run's; any may be there.
  */
 export function handlersOf(reading: Reading, program: Program, thrower: Element): Element[] {
   const enclosing = ancestors(program, elementHeader(thrower).parent);
   const scope = enclosing.find((candidate) => eventSubProcessStart(candidate) === null) ?? null;
   const level = scope === null ? programSiblings(program, elementHeader(enclosing.at(-1) ?? thrower)) : programChildren(program, elementHeader(scope).id);
-  return declaredIn(program, program.elements.length, level).filter((element) => handler(reading, element));
+  const top = scope === null ? null : elementHeader(scope).id;
+  return declaredIn(program, program.elements.length, level).filter((element) => handler(reading, element) && handedTo(program, top, element));
 }
 
 /**
@@ -315,6 +345,44 @@ export function catching(picks: (subscription: Subscription) => boolean, element
 }
 
 export const signalled = (subscription: Subscription): boolean => triggerView(subscription.trigger).signal !== null;
+
+/**
+ * Whether one throw may resume subscriptions to both Signals: they have one address, the `signalRef` under
+ * `SignalNames.Identifier` (PC-SIGNAL-02). Under `SignalNames.Addresses`, whose name may be an expression, and where
+ * either names none, any two may.
+ */
+function sameSignal(program: Program, left: SignalTrigger, right: SignalTrigger): boolean {
+  const [ref, other] = [left.signalRef, right.signalRef];
+  return program.options.signalNames !== SignalNames.Identifier || ref === null || other === null ||
+    (ref.namespace === other.namespace && ref.localName === other.localName);
+}
+
+/** The Signal subscriptions a Signal throw of `element` may resume, any of the program to its Signal (BPMN 2.0.2 §10.5.1, `sameSignal`). */
+export function signalsCaught(program: Program, element: Element): Visit[] {
+  const event = elementEvent(element);
+  const thrown = event === null ? null : eventPayloadThrow(event[1]);
+  const signal = thrown === null ? null : throwView(thrown).signal;
+  if (signal === null) return [];
+  return program.elements.flatMap((other) => catching((subscription) => {
+    const caught = triggerView(subscription.trigger).signal;
+    return caught !== null && sameSignal(program, signal, caught);
+  }, other));
+}
+
+/** `wakes`, resumptions of Signal subscriptions, by the broadcast that may make them: one resumes those to one Signal (`sameSignal`). */
+export function broadcasts(program: Program, wakes: readonly Visit[]): Visit[][] {
+  const groups: { signal: SignalTrigger; visits: Visit[] }[] = [];
+  for (const visit of wakes) {
+    const subscription = visitSubscription(visit);
+    const signal = subscription === null ? null : triggerView(subscription.trigger).signal;
+    if (signal === null) continue;
+    const group = groups.find((found) => sameSignal(program, found.signal, signal));
+    if (group === undefined) groups.push({ signal, visits: [visit] });
+    else group.visits.push(visit);
+  }
+  return groups.map(({ visits }) => visits);
+}
+
 export const conditional = (subscription: Subscription): boolean => triggerCondition(subscription.trigger) !== null;
 
 /** Every Conditional catch, boundary and Event Sub-Process start of the program, which a write may resume. */
@@ -325,8 +393,8 @@ export function conditionalCatches(program: Program): Visit[] {
 /**
  * The visits a token's leaving `element` makes in the same closure beside its flows: the catchers of its raise, the
  * handlers its Compensation throw or Cancel End begins and, when it is a handler that completes, the other handlers of
- * every trigger that may begin it and that trigger's continuation; and every Signal catch a Signal throw resumes in the
- * instance (CIB-OP-0019).
+ * every trigger that may begin it and that trigger's continuation; and every Signal catch a Signal throw may resume in
+ * the instance (`signalsCaught`, CIB-OP-0019).
  */
 export function beyond(reading: Reading, program: Program, element: Element, completes: boolean): Visit[] {
   const raised = reading.raises(element) ? catchers(reading, program, element, program.elements.length + 1) : [];
@@ -342,10 +410,7 @@ export function besides(reading: Reading, program: Program, element: Element, co
         handlersOf(reading, program, thrower).some((other) => elementHeader(other).id === id))
       .flatMap((thrower) => [...handlersOf(reading, program, thrower).map(toEnter), toComplete(thrower)])
     : [];
-  const event = elementEvent(element);
-  const thrown = event === null ? null : eventPayloadThrow(event[1]);
-  const signals = thrown !== null && throwView(thrown).signal !== null ? program.elements.flatMap((other) => catching(signalled, other)) : [];
-  return [...compensated, ...continued, ...signals];
+  return [...compensated, ...continued, ...signalsCaught(program, element)];
 }
 
 /**
@@ -744,6 +809,18 @@ export function removal(reading: Reading, element: Element): Withdrawal[] {
   return reading.interrupts(element) || terminates(element) ? [{ source: header.id, root: header.parent, inclusive: false, everything: false }] : [];
 }
 
+/**
+ * The region completing an instance of `element` may remove: the body of a parallel loop with a completion condition,
+ * which the instance that makes it true ends with every instance still running (BPMN 2.0.2 §13.3.7). Under the loop's
+ * `asyncAfter` a job counts each instance in a closure of its own (R-04); the Activity's marks the body alone.
+ */
+function earlyEnd(reading: Reading, element: Element): Withdrawal[] {
+  const loop = elementEnvelope(element)?.multiInstance ?? null;
+  const id = elementHeader(element).id;
+  return loop !== null && !reading.nextInstance(element) && loop.completionCondition !== null && !loop.asyncAfter
+    ? [{ source: id, root: id, inclusive: true, everything: false }] : [];
+}
+
 /** The region an interrupting boundary's firing removes: its host with everything in it. */
 export function interruption(program: Program, attached: Boundary): Withdrawal[] {
   const found = attached.interrupting ? programBoundary(program, attached.id) : null;
@@ -784,18 +861,6 @@ export function anchors(program: Program, visit: Visit): ElementId[] {
 }
 
 /**
- * The elements whose open Signal subscriptions a Signal throw of `element` resumes: they are open only once the work
- * that opens them began.
- */
-function resumed(program: Program, element: Element): ElementId[] {
-  const event = elementEvent(element);
-  const thrown = event === null ? null : eventPayloadThrow(event[1]);
-  return thrown !== null && throwView(thrown).signal !== null
-    ? program.elements.flatMap((other) => catching(signalled, other)).flatMap((visit) => anchors(program, visit))
-    : [];
-}
-
-/**
  * The Activities and Scopes whose records a handler compensates: the Activities naming it, and a Compensation Event
  * Sub-Process's Scope.
  */
@@ -813,6 +878,41 @@ export function subjectsOf(program: Program, handlerElement: Element): ElementId
  */
 function compensated(reading: Reading, program: Program, element: Element): ElementId[] {
   return reading.compensates(element) ? handlersOf(reading, program, element).flatMap((found) => subjectsOf(program, found)) : [];
+}
+
+/** Whether a resumption ends the subscription it resumes: a catch's, and that of an interrupting boundary or Event Sub-Process start. */
+export function takesSubscription(reading: Reading, visit: Visit): boolean {
+  switch (visit.tag) {
+    case VisitTag.Completes:
+      return true;
+    case VisitTag.Fires:
+      return visit.boundary.interrupting;
+    case VisitTag.Enters:
+      return reading.interrupts(visit.element);
+    case VisitTag.Passes:
+    case VisitTag.Released:
+      return false;
+  }
+  return assertNever(visit);
+}
+
+/**
+ * The standing things a unit that runs the elements `completed` and writes `written` acts on: what hangs on the anchors
+ * of every subscription one of its Signal throws may resume (`signalsCaught`) or its writes may make true
+ * (`mayMakeTrue`), and the records its Compensation throws and Cancel Ends may compensate. What resumed the unit itself
+ * is not its own use: one batch of signals resumes everything a throw or a write wakes before any token moves.
+ */
+export function usesOf(reading: Reading, program: Program, completed: readonly ElementId[], written: NameSet): Use[] {
+  const ran = [...new Set(completed)].flatMap((id) => programElement(program, id) ?? []);
+  const woken = written.all || written.names.length > 0
+    ? conditionalCatches(program).filter((visit) => mayMakeTrue(program, written, visit)) : [];
+  const resumes = (tag: UseTag) => (visit: Visit): Use[] =>
+    anchors(program, visit).map((id) => ({ tag, id, takes: takesSubscription(reading, visit) }));
+  return [
+    ...ran.flatMap((element) => signalsCaught(program, element)).flatMap(resumes(UseTag.Signals)),
+    ...woken.flatMap(resumes(UseTag.Writes)),
+    ...ran.flatMap((element) => compensated(reading, program, element)).map((id): Use => ({ tag: UseTag.Compensates, id, takes: true })),
+  ];
 }
 
 /**
@@ -1027,8 +1127,6 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
   const begunIds: ElementId[] = [];
   const completed: ElementId[] = [];
   const withdraws: Withdrawal[] = [];
-  const resumes: ElementId[] = [];
-  const compensates: ElementId[] = [];
   const wakes: Visit[] = [];
   const taken: Taken[] = [];
   let armed = false;
@@ -1036,11 +1134,6 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     found = joined(found, part.footprint);
     locals.unshift(...part.locals);
     withdraws.unshift(...part.withdraws);
-  };
-  const acts = (element: Element): void => {
-    completed.unshift(elementHeader(element).id);
-    resumes.unshift(...resumed(program, element));
-    compensates.unshift(...compensated(reading, program, element));
   };
   const stopsAt = (element: Element): boolean => walk.stop(element) && !runsThrough(reading, element);
   // Opening or ending a Conditional subscription, by beginning or completing its carrier, reads its condition's names,
@@ -1082,7 +1175,8 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
       case VisitTag.Completes:
         reached.unshift(elementHeader(visit.element).id);
         add(contributionAlong(reading, program, visit.element, chain));
-        acts(visit.element);
+        completed.unshift(elementHeader(visit.element).id);
+        withdraws.unshift(...earlyEnd(reading, visit.element));
         return [...following(visit.element),
           ...(walk.ascends && reading.nextInstance(visit.element) ? [[toEnter(visit.element), chain] as const] : [])];
       case VisitTag.Released:
@@ -1101,7 +1195,7 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
         const scope = elementScope(element);
         const onward = [...continuing(program, element), ...(scope === null ? [] : programEnteredChildren(program, scope[0].id))];
         add(contributionAlong(reading, program, element, chain));
-        acts(element);
+        completed.unshift(elementHeader(element).id);
         ends ||= onward.length === 0;
         return [...entry(element), ...following(element)];
       }
@@ -1132,5 +1226,5 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     armed ||= arms;
   }
   found = joined(found, { reads: wokenReads(program, found.writes), writes: noNames });
-  return { footprint: found, ends, reached, locals, begun: begunIds, exposed: [], completed, withdraws, resumes, compensates, wakes, taken, checked: false };
+  return { footprint: found, ends, reached, locals, begun: begunIds, exposed: [], completed, withdraws, uses: [], wakes, taken, checked: false };
 }

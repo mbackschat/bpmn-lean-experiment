@@ -194,15 +194,16 @@ const handlersReturning = (returns: boolean) => {
 /**
  * The subjects `A → B` inside the Sub-Process `R`, which has no handler, so their records pass to its parent `P` when it
  * completes; the interrupting Signal boundary `CB` of the User Task `C` after `R` enters `R` again when `reenters`. `P`'s
- * handler `HP` throws compensation over every record `P` gathered once `X` compensates `P`.
+ * handler is its Event Sub-Process `HP`, which sees the records `P` gathered (BPMN 2.0.2 §13.5.5) and throws compensation
+ * over them once `X` compensates `P`.
  */
 const handlersInReenteredScope = (reenters: boolean) => {
   const [caught, back] = reenters ? [[], [flow("cb", "CB", "R")]] : [[end("CBE", "none", "P")], [flow("cb", "CB", "CBE")]];
   return model(...joinAll(selfHandled("A", "outcome", "a", "R"), selfHandled("B", "outcome", "b", "R"),
     [[start("S"), scope("P", "embedded", {}, { compensationHandlers: ["HP"] }), start("PS", null, [], "P"), scope("R", "embedded", {}, {}, "P"),
       start("RS", null, [], "R"), end("RE", "none", "R"), activity("C", userWork(), { boundaries: [boundary("CB", signal())] }, "P"),
-      ...caught, end("PE", "none", "P"), scope("HP", "embedded", {}, { forCompensation: true, incoming: [], outgoing: [] }),
-      start("HPS", null, [], "HP"), throwing("HX", compensateAll, "HP"), end("HPE", "none", "HP")],
+      ...caught, end("PE", "none", "P"), scope("HP", eventSubProcess("compensation", true), {}, { incoming: [], outgoing: [], forCompensation: true }, "P"),
+      start("HPS", "compensation", [], "HP"), throwing("HX", compensateAll, "HP"), end("HPE", "none", "HP")],
     [flow("f1", "S", "P"), flow("ps", "PS", "R"), flow("rs", "RS", "A"), flow("ab", "A", "B"), flow("br", "B", "RE"),
       flow("rc", "R", "C"), flow("cp", "C", "PE"), flow("px", "P", "X"), flow("hs", "HPS", "HX"), flow("hx", "HX", "HPE"), ...back]],
     undoAll()));

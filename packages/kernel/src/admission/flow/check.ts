@@ -12,17 +12,14 @@
 import {
   assertNever,
   elementEnvelope,
-  elementEvent,
   elementHeader,
   elementScope,
-  eventPayloadThrow,
   programBoundary,
   programChildren,
   programElement,
   programProcessOf,
   programSiblings,
   scopeKindStart,
-  throwView,
   type Element,
   type ElementId,
   type Program,
@@ -33,24 +30,25 @@ import {
   calledChain,
   calledEntry,
   callersOf,
-  catching,
   chainOf,
   closureWalk,
   conditionalCatches,
   contribution,
   declaredIn,
   entering,
+  handedTo,
   handler,
   holdsId,
   onwardAlong,
   originsOf,
   releasedBy,
   runsThrough,
-  signalled,
+  signalsCaught,
   startingSubProcesses,
   toComplete,
   toEnter,
   toPass,
+  usesOf,
   visitKey,
   type Closure,
   type Reading,
@@ -113,7 +111,9 @@ function handlerLevel(program: Program, thrower: Element, chain: readonly Elemen
 function handlersChecked(reading: Reading, program: Program, thrower: Element): Element[] | null {
   const chain = chainOf(program, thrower);
   if (chain === null) return null;
-  return declaredChecked(program, handlerLevel(program, thrower, chain))?.filter((element) => handler(reading, element)) ?? null;
+  const scope = chain.find((candidate) => !startsEventSubProcess(candidate)) ?? null;
+  const top = scope === null ? null : elementHeader(scope).id;
+  return declaredChecked(program, handlerLevel(program, thrower, chain))?.filter((element) => handler(reading, element) && handedTo(program, top, element)) ?? null;
 }
 
 /**
@@ -164,10 +164,7 @@ function besidesChecked(reading: Reading, program: Program, element: Element): V
       if (holdsId(begun, element)) continued.push(...begun.map(toEnter), toComplete(thrower));
     }
   }
-  const event = elementEvent(element);
-  const thrown = event === null ? null : eventPayloadThrow(event[1]);
-  const signals = thrown !== null && throwView(thrown).signal !== null ? program.elements.flatMap((other) => catching(signalled, other)) : [];
-  return [...handlers.map(toEnter), ...continued, ...signals];
+  return [...handlers.map(toEnter), ...continued, ...signalsCaught(program, element)];
 }
 
 /**
@@ -292,13 +289,15 @@ function entered(visit: Visit): ElementId | null {
 /**
  * The closure walk from `begun`, its answer checked (`walkChecked`): a closure whose `checked` is false is one the search
  * may have cut short, which admission's order checks refuse. Its `exposed` are the elements its checked answer begins
- * outside every called instance a Call of the walk started (`Kernel.Laws.Flow.Shared`).
+ * outside every called instance a Call of the walk started (`Kernel.Laws.Flow.Shared`), its `uses` what the elements it
+ * ran and the names it wrote act on (`usesOf`).
  */
 export function checkedWalk(reading: Reading, program: Program, walk: Walk, begun: readonly Visit[]): Closure {
   const found = closureWalk(reading, program, walk, begun);
   return {
     ...found,
     checked: walkChecked(reading, program, walk, begun, found.taken),
+    uses: usesOf(reading, program, found.completed, found.footprint.writes),
     exposed: found.taken.flatMap(([visit, chain]) => {
       const id = chain.length === 0 ? entered(visit) : null;
       return id === null ? [] : [id];
