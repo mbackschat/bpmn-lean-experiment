@@ -5,9 +5,9 @@ public import Kernel.Proofs.Concurrency.Fans
 
 /-! # Spike: what a fan-out and a group owe the ghost
 
-`Fanned` is what a unit that queues several items owes, whichever mechanism queued them, and `Turn` follows. An open group is covered by the
-accounts that touch it: that cover something live in it, or reach the end of a group open in it. So what a unit owes a group it runs in is
-said of the unit's own step, and no walk is followed to the group's end. -/
+`Fanned` is what a unit that queues several items owes, whichever mechanism queued them, and `Turn` follows. A group is held while some
+schedule still ends it (`standing`), and an account covers it when it reaches its end. An account that touches a group, covering something
+live in it or the end of a group in it, reaches that end (`reaches_end`): a unit answers for its own step, and no proof names the finish. -/
 
 @[expose] public section
 
@@ -21,9 +21,9 @@ variable {ctx : Ctx} {G G' : Groups} {cover : State → Laws.Flow.Account → It
 /-! ## A fan-out -/
 
 /-- **What a unit that leaves the items `New` owes**, a group it opens among them: each its branch, two of them, neither in the other, siblings whose
-accounts against each other cover them; and where one leaves a group the unit ran in, the unit's own place, which stays, parts from it. -/
+accounts against each other cover them; and where one leaves a group the unit ran in, a place that stays in the group parts from it. -/
 structure Fanned (G G' : Groups) (cover : State → Laws.Flow.Account → Item → Prop) (fans : Fans ctx.program) (d : Option UnitKey) (unit : ClosureUnit)
-    (s after : State) (p : Item) (New : Item → Prop) (branch : Item → Branch ctx.program) (own : Branch ctx.program) : Prop where
+    (s after : State) (p : Item) (New : Item → Prop) (branch : Item → Branch ctx.program) : Prop where
   consumed : Active s p ∧ ¬ G'.Held after p
   lives : ∀ y, G'.Held after y → G.Held s y ∨ New y
   stays : ∀ y, Active s y → G'.Held after y → ¬ Ends y ∨ (∃ key, y = .signal key) → Active after y
@@ -31,22 +31,21 @@ structure Fanned (G G' : Groups) (cover : State → Laws.Flow.Account → Item �
   clear : ∀ x y, G.Held s x → G.Held s y → G'.Held after x → G'.Held after y → G'.Clear after x y → G.Clear s x y
   mates : ∀ z (a b : Branch ctx.program), Mates s p z → a.Sibling b → a.Ordered b → cover s (a.against b) p → cover s (b.against a) z → ¬ G'.Held after z
   born : ∀ y, New y → G'.Held after y ∧ ((Active after y ∧ ¬ Ends y ∧ fans.ext d unit s after y = [branch y]) ∨ (Ends y ∧ fans.own d unit s after [branch y]))
-  silent : fans.own d unit s after [own]
   siblings : ∀ x y, New x → New y → G'.Clear after x y → (branch x).Sibling (branch y) ∧ ((branch x).Ordered (branch y) → Mates after x y)
   arms : ∀ x y, New x → New y → G'.Clear after x y → G'.Covers cover after ((branch x).against (branch y)) x
   lies : ∀ x account, New x → cover s account p → G'.Covers cover after account x
-  leaves : ∀ x z, New x → G.owed s z → G'.Held after z → G.within s z p → ¬ G'.within after z x →
-    (own.Sibling (branch x) ∧ ¬ own.Ordered (branch x)) ∧ G'.Covers cover after (own.against (branch x)) z ∧ G'.Covers cover after ((branch x).against own) x
+  leaves : ∀ x z, New x → G.owed s z → G'.Held after z → G.within s z p → ¬ G'.within after z x → ∃ stays, (fans.own d unit s after [stays] ∧ stays.Sibling (branch x) ∧ ¬ stays.Ordered (branch x)) ∧
+    G'.Covers cover after (stays.against (branch x)) z ∧ G'.Covers cover after ((branch x).against stays) x
 
-theorem Fanned.tail {New : Item → Prop} {branch : Item → Branch ctx.program} {own : Branch ctx.program} (fanned : Fanned G G' cover fans d unit s after p New branch own)
+theorem Fanned.tail {New : Item → Prop} {branch : Item → Branch ctx.program} (fanned : Fanned G G' cover fans d unit s after p New branch)
     (born : New x) (new : ¬ G.Held s x) : Tail fans d unit s after x [branch x] := by
   rcases (fanned.born x born).2 with ⟨active, unended, ext⟩ | ⟨ends, goes⟩
   · rw [← ext]; exact .queued active (fun was => new (.inl was)) unended
   · exact .ended (fun both => both.2.elim (fun was => new (.inl was)) fun not => not ends) goes
 
 /-- **A fan-out's unit owes the ghost no more.** -/
-theorem Fanned.turn {New : Item → Prop} {branch : Item → Branch ctx.program} {own : Branch ctx.program} (grouped : Grouped G s)
-    (fanned : Fanned G G' cover fans d unit s after p New branch own) : Turn G G' cover fans d unit s after p where
+theorem Fanned.turn {New : Item → Prop} {branch : Item → Branch ctx.program} (grouped : Grouped G s)
+    (fanned : Fanned G G' cover fans d unit s after p New branch) : Turn G G' cover fans d unit s after p where
   consumed := fanned.consumed
   stays := fanned.stays
   kept := fanned.kept
@@ -61,11 +60,11 @@ theorem Fanned.turn {New : Item → Prop} {branch : Item → Branch ctx.program}
     by_cases inside : G.within s z p
     · have rests : ¬ Active s z := fun active => grouped.done z p active (.inl fanned.consumed.1) inside
       have owed := was.resolve_left rests
-      obtain ⟨⟨sibling, unordered⟩, coverZ, coverX⟩ := fanned.leaves x z born owed stays inside clear.2.2
+      obtain ⟨stays', ⟨goes, sibling, unordered⟩, coverZ, coverX⟩ := fanned.leaves x z born owed stays inside clear.2.2
       have ends := grouped.ends z owed
-      refine .inr ⟨ends, rests, branch x, own, [], [], ?_, ?_, sibling.symm, fun ordered => absurd ordered (sibling.unordered unordered), coverX, coverZ⟩
+      refine .inr ⟨ends, rests, branch x, stays', [], [], ?_, ?_, sibling.symm, fun ordered => absurd ordered (sibling.unordered unordered), coverX, coverZ⟩
       · exact fanned.tail born new
-      · exact .ended (fun both => both.2.elim rests fun not => not ends) fanned.silent
+      · exact .ended (fun both => both.2.elim rests fun not => not ends) goes
     · exact .inl ⟨fun same => fanned.consumed.2 (same ▸ stays), holds, inside⟩
   forks x y new held new' held' clear := by
     have born := (fanned.lives x held).resolve_left new
@@ -75,69 +74,93 @@ theorem Fanned.turn {New : Item → Prop} {branch : Item → Branch ctx.program}
 
 /-! ## A group and its members -/
 
-/-- An account touches the group `z`: it covers something live in it, or reaches the end of a group open in it or of `z` itself. -/
-def Touches (owed : State → Item → Prop) (within : State → Item → Item → Prop) (cover : State → Laws.Flow.Account → Item → Prop) (reaches : Laws.Flow.Account → Item → Prop)
-    (s : State) (account : Laws.Flow.Account) (z : Item) : Prop :=
-  (owed s z ∧ reaches account z) ∨ ∃ y, within s z y ∧ ((Active s y ∧ cover s account y) ∨ (owed s y ∧ reaches account y))
+/-- The closure relation without its log. -/
+inductive Leads (ctx : Ctx) : Option UnitKey → State → Option UnitKey → State → Prop where
+  | refl (d : Option UnitKey) (s : State) : Leads ctx d s d s
+  | step {d d' : Option UnitKey} {s middle after : State} {unit : ClosureUnit} {keys : List UnitKey} : s.status = .running →
+      fire Registry.hooks ctx d unit s = some (.ok (keys, middle)) → Leads ctx unit.draining middle d' after → Leads ctx d s d' after
 
-/-- The groups whose accounts are those that touch them. -/
-def touching (owed : State → Item → Prop) (within : State → Item → Item → Prop) (cover : State → Laws.Flow.Account → Item → Prop)
-    (reaches : Laws.Flow.Account → Item → Prop) : Groups := { owed, within, covers := Touches owed within cover reaches }
+/-- What the groups of a program are read from: which stand open, what lies in one, and which accounts reach the end of one. -/
+structure GroupSites where
+  open_ : State → Item → Prop
+  within : State → Item → Item → Prop
+  reaches : Laws.Flow.Account → Item → Prop
 
-section Member
+variable {S : GroupSites} {d' : Option UnitKey} {b : State} {A : Laws.Flow.Account} {keys : List UnitKey}
 
-variable {owed : State → Item → Prop} {within : State → Item → Item → Prop} {reaches : Laws.Flow.Account → Item → Prop}
+/-- An open group some schedule still ends. -/
+def Coming (S : GroupSites) (ctx : Ctx) (d : Option UnitKey) (s : State) (z : Item) : Prop :=
+  (Ends z ∧ S.open_ s z ∧ ¬ Active s z) ∧ ∃ d' b, Leads ctx d s d' b ∧ Active b z
 
-/-- **What the step of a unit owes the groups it runs in**, each said of the step alone: the unit's account reaches what the unit leaves in the
-innermost group, or that group's end; nothing else in a group goes; a group's end is covered where it is reached; and the last to end in a group
-ends it. -/
-structure Member (owed : State → Item → Prop) (within : State → Item → Item → Prop) (cover : State → Laws.Flow.Account → Item → Prop)
-    (reaches : Laws.Flow.Account → Item → Prop) (s after : State) (p : Item) : Prop where
-  running : ¬ owed s p
-  heirs : ∀ z account, owed after z → within s z p → cover s account p → Touches owed within cover reaches after account z
-  spares : ∀ z y, owed after z → within s z y → y ≠ p → (Active s y ∨ owed s y) → within after z y ∧ (Active after y ∨ owed after y)
-  stands : ∀ y account, y ≠ p → Active s y → Active after y → cover s account y → cover after account y
-  ends : ∀ y account, owed s y → Active after y → reaches account y → cover after account y
-  last : ∀ z y account, owed s z → Active after z → within s z y → (Active s y ∧ cover s account y) ∨ (owed s y ∧ reaches account y) → cover after account z
-  once : ∀ y, Active s y → ¬ Active after y → ¬ owed after y
+/-- The groups held: those that some schedule still ends, covered by the accounts that reach their end. -/
+def standing (S : GroupSites) (ctx : Ctx) (d : Option UnitKey) : Groups := { owed := Coming S ctx d, within := S.within, covers := fun _ => S.reaches }
 
-/-- **The accounts that touch a group touch it until it ends, and cover its end**: the finish of a Multi-Instance body beside each member, the
-completion of a Scope and of a called process, and a compensation's readiness alike. -/
-theorem Member.kept (member : Member owed within cover reaches s after p) (consumed : ¬ Active after p ∧ ¬ owed after p) {y : Item} {account : Laws.Flow.Account}
-    (held : (touching owed within cover reaches).Held s y) (held' : (touching owed within cover reaches).Held after y)
-    (covered : (touching owed within cover reaches).Covers cover s account y) : (touching owed within cover reaches).Covers cover after account y := by
-  have apart : y ≠ p := fun same => held'.elim (fun active => consumed.1 (same ▸ active)) fun owed => consumed.2 (same ▸ owed)
-  have moves : ∀ w, w ≠ p → (Active after w ∨ owed after w) → (Active s w ∧ cover s account w) ∨ (owed s w ∧ reaches account w) → (Active after w ∧ cover after account w) ∨ (owed after w ∧ reaches account w) := by
-    rintro w apart (active | open_) (⟨was, covered⟩ | ⟨was, reached⟩)
-    · exact .inl ⟨active, member.stands w account apart was active covered⟩
-    · exact .inl ⟨active, member.ends w account was active reached⟩
-    · by_cases active : Active after w
-      · exact .inl ⟨active, member.stands w account apart was active covered⟩
-      · exact absurd open_ (member.once w was active)
-    · exact .inr ⟨open_, reached⟩
-  rcases covered with ⟨active, covered⟩ | ⟨rests, touches⟩
-  · rcases moves y apart held' (.inl ⟨active, covered⟩) with now | ⟨open_, _⟩
-    · exact .inl now
-    · by_cases still : Active after y
-      · exact .inl ⟨still, member.stands y account apart active still covered⟩
-      · exact absurd open_ (member.once y active still)
-  · by_cases active : Active after y
-    · refine .inl ⟨active, ?_⟩
-      rcases touches with ⟨open_, reached⟩ | ⟨w, inside, holds⟩
-      · exact member.ends y account open_ active reached
-      · exact member.last y w account (held.resolve_left rests) active inside holds
-    · refine .inr ⟨active, ?_⟩
-      have open_ := held'.resolve_left active
-      rcases touches with ⟨_, reached⟩ | ⟨w, inside, holds⟩
-      · exact .inl ⟨open_, reached⟩
-      · by_cases same : w = p
-        · subst same
-          rcases holds with ⟨_, covered⟩ | ⟨open', reached⟩
-          · exact member.heirs y account open_ inside covered
-          · exact absurd open' member.running
-        · obtain ⟨inside', held⟩ := member.spares y w open_ inside same (holds.imp And.left And.left)
-          exact .inr ⟨w, inside', moves w same held holds⟩
+/-- **A group that ends was coming**: no step brings one back. -/
+theorem Coming.before (running : s.status = .running) (fired : fire Registry.hooks ctx d unit s = some (.ok (keys, after))) (ends : Ends z) (open_ : S.open_ s z) (rests : ¬ Active s z)
+    (held : (standing S ctx unit.draining).Held after z) : Coming S ctx d s z := by
+  refine ⟨⟨ends, open_, rests⟩, ?_⟩
+  rcases held with active | ⟨_, d', b, leads, active⟩
+  · exact ⟨_, _, .step running fired (.refl _ _), active⟩
+  · exact ⟨_, _, .step running fired leads, active⟩
 
-end Member
+/-- The account touches the group `z`: it reaches its end, or covers something live in it or the end of a group in it that is coming. -/
+def Touches (S : GroupSites) (ctx : Ctx) (cover : State → Laws.Flow.Account → Item → Prop) (d : Option UnitKey) (s : State) (A : Laws.Flow.Account) (z : Item) : Prop :=
+  S.reaches A z ∨ ∃ y, S.within s z y ∧ ((Active s y ∧ cover s A y) ∨ (Coming S ctx d s y ∧ S.reaches A y))
+
+/-- **What one unit's step says of an account that touches a group it does not end**: where the unit runs in the account, the account touches the
+group after it; and what else the account covers in the group stays there and covered. -/
+structure Carries (S : GroupSites) (ctx : Ctx) (cover : State → Laws.Flow.Account → Item → Prop) (d : Option UnitKey) (unit : ClosureUnit) (s after : State) (p : Item) (A : Laws.Flow.Account) (z : Item) : Prop where
+  heirs : S.within s z p → cover s A p → Touches S ctx cover unit.draining after A z
+  others : ∀ y, y ≠ p → S.within s z y → Active s y → cover s A y → S.within after z y ∧ Active after y ∧ cover after A y
+  inner : ∀ w, S.within s z w → Coming S ctx d s w → S.reaches A w → S.within after z w ∧ (Coming S ctx unit.draining after w ∨ (Active after w ∧ cover after A w))
+
+theorem Carries.touches (carries : Carries S ctx cover d unit s after p A z) (touches : Touches S ctx cover d s A z) : Touches S ctx cover unit.draining after A z := by
+  rcases touches with reached | ⟨y, inside, ⟨active, covered⟩ | ⟨coming, reached⟩⟩
+  · exact .inl reached
+  · by_cases same : y = p
+    · exact carries.heirs (same ▸ inside) (same ▸ covered)
+    · obtain ⟨inside', active', covered'⟩ := carries.others y same inside active covered
+      exact .inr ⟨y, inside', .inl ⟨active', covered'⟩⟩
+  · obtain ⟨inside', coming' | live⟩ := carries.inner y inside coming reached
+    · exact .inr ⟨y, inside', .inr ⟨coming', reached⟩⟩
+    · exact .inr ⟨y, inside', .inl live⟩
+
+/-- **An account that touches a group that ends reaches its end**: a Multi-Instance body's finish beside each member, a Scope's and a called
+process's completion and a compensation's readiness alike. -/
+theorem reaches_end (leads : Leads ctx d s d' b) (active : Active b z) (grouped : ∀ d1 s1, Leads ctx d s d1 s1 → Grouped (standing S ctx d1) s1)
+    (carries : ∀ {d1 s1 unit keys after}, Leads ctx d s d1 s1 → s1.status = .running → fire Registry.hooks ctx d1 unit s1 = some (.ok (keys, after)) → ¬ Active s1 z →
+      Touches S ctx cover d1 s1 A z → Touches S ctx cover unit.draining after A z)
+    (touches : Touches S ctx cover d s A z) : S.reaches A z := by
+  have ended : ∀ {d1 s1}, Grouped (standing S ctx d1) s1 → Active s1 z → Touches S ctx cover d1 s1 A z → S.reaches A z := by
+    rintro d1 s1 grouped active (reached | ⟨y, inside, held⟩)
+    · exact reached
+    · exact absurd inside (grouped.done z y active (held.imp And.left And.left))
+  induction leads with
+  | refl => exact ended (grouped _ _ (.refl _ _)) active touches
+  | @step d _ s middle _ unit keys running fired _ ih =>
+    by_cases now : Active s z
+    · exact ended (grouped _ _ (.refl _ _)) now touches
+    · exact ih active (fun _ _ leads => grouped _ _ (.step running fired leads)) (fun leads => carries (.step running fired leads))
+        (carries (.refl _ _) running fired now touches)
+
+/-- **What a unit owes a group it leaves is said of its own step**: the place that stays touches the group after it. -/
+theorem leaves_of_touch (held : (standing S ctx d).Held s z) (arrives : Active s z → S.reaches A z → cover s A z)
+    (grouped : ∀ d1 s1, Leads ctx d s d1 s1 → Grouped (standing S ctx d1) s1)
+    (carries : ∀ {d1 s1 unit keys after}, Leads ctx d s d1 s1 → s1.status = .running → fire Registry.hooks ctx d1 unit s1 = some (.ok (keys, after)) → ¬ Active s1 z →
+      Touches S ctx cover d1 s1 A z → Touches S ctx cover unit.draining after A z)
+    (touches : Touches S ctx cover d s A z) : (standing S ctx d).Covers cover s A z := by
+  by_cases active : Active s z
+  · exact .inl ⟨active, arrives active (reaches_end (.refl _ _) active grouped carries touches)⟩
+  · obtain ⟨_, _, _, leads, ends⟩ := held.resolve_left active
+    exact .inr ⟨active, reaches_end leads ends grouped carries touches⟩
+
+/-- What a group's accounts cover they cover until it ends, and its end. -/
+theorem standing_kept (arrives : Active after z → S.reaches A z → cover after A z) (stands : Active s z → cover s A z → Active after z ∧ cover after A z)
+    (covered : (standing S ctx d).Covers cover s A z) : (standing S ctx d').Covers cover after A z := by
+  rcases covered with ⟨active, covered⟩ | ⟨_, reached⟩
+  · exact .inl (stands active covered)
+  · by_cases active : Active after z
+    · exact .inl ⟨active, arrives active reached⟩
+    · exact .inr ⟨active, reached⟩
 
 end Kernel.Proofs.Concurrency.Equal

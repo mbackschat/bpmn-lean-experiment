@@ -121,7 +121,7 @@ theorem throw_turn (unmarked : Unmarked ctx.program) (unoffered : Unoffered Regi
     rintro y (⟨_, i, signal, _, rfl, found⟩ | ⟨_, rfl, found⟩)
     · exact ⟨signal, found⟩
     · exact ⟨_, found⟩
-  refine Fanned.turn (New := Thrown u out σ visits t) (branch := branch) (own := own') grouped {
+  refine Fanned.turn (New := Thrown u out σ visits t) (branch := branch) grouped {
     consumed := ⟨⟨_, queued⟩, fun held => held.elim spent said.gone⟩
     lives := fun y held => Classical.byCases .inl fun new => .inr ((lives y (said.opens y held new)).resolve_left fun was => new (.inl was))
     stays := said.stays
@@ -129,7 +129,6 @@ theorem throw_turn (unmarked : Unmarked ctx.program) (unoffered : Unoffered Regi
     clear := said.clear
     mates := fun z _ _ ⟨_, _, _, ⟨_, same, _⟩, _⟩ => by cases same
     born := fun y new => ⟨.inl (live new), .inl ⟨live new, said.ended y new, by rw [branched new]; exact ext y new⟩⟩
-    silent := own
     siblings := fun x y new new' apart => ?_
     arms := fun x y new new' apart => by rw [branched new, branched new']; exact .inl ⟨live new, said.arms x y new new' apart.1⟩
     lies := fun x account new covered => .inl ⟨live new, said.lies x account new covered⟩
@@ -143,6 +142,6 @@ theorem throw_turn (unmarked : Unmarked ctx.program) (unoffered : Unoffered Regi
     · exact absurd rfl apart.1
   · obtain ⟨unordered, covers⟩ := said.spares x z new owed held inside outside
     rw [branched new]
-    exact ⟨⟨⟨rfl, rfl, fun same => outside (said.remains z owed held inside x new same.symm)⟩, fun ordered => ordered.elim unordered.1 unordered.2⟩, covers.1, .inl ⟨live new, covers.2⟩⟩
+    exact ⟨own', ⟨own, ⟨rfl, rfl, fun same => outside (said.remains z owed held inside x new same.symm)⟩, fun ordered => ordered.elim unordered.1 unordered.2⟩, covers.1, .inl ⟨live new, covers.2⟩⟩
 
 end Kernel.Proofs.Concurrency.Equal
