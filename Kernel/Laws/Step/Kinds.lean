@@ -32,6 +32,11 @@ theorem event?_activity? {element : Element} (typed : element.event?.isSome) : e
   cases element <;> simp_all [Laws.IL.event?_activity, Laws.IL.event?_scope, Laws.IL.event?_gateway, Laws.IL.event?_start,
     Laws.IL.activity?_event]
 
+/-- An Event is no Scope. -/
+theorem event?_scope? {element : Element} (typed : element.event?.isSome) : element.scope? = none := by
+  cases element <;> simp_all [Laws.IL.event?_activity, Laws.IL.event?_scope, Laws.IL.event?_gateway, Laws.IL.event?_start,
+    Laws.IL.scope?_event]
+
 /-- An Event's header is its element's. -/
 theorem event?_header {element : Element} {header : Header} {payload : EventPayload}
     (typed : element.event? = some (header, payload)) : header = element.header := by
