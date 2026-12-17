@@ -425,6 +425,17 @@ theorem writes_sound {reading : Reading} {program : Program} (faithful : Faithfu
 
 /-! ## Soundness -/
 
+/-- A visit with the key of `element`'s beginning begins it. -/
+private theorem entered_of_key {visit : Kernel.Admission.Flow.Visit} {element : Element}
+    (same : visitKey visit = visitKey (ofLaw (.enters element))) : Kernel.Admission.Flow.entered visit = some element.header.id := by
+  rw [ofLaw, visitKey_enters] at same
+  cases visit with
+  | enters begun => rw [visitKey_enters] at same; exact congrArg some (congrArg Prod.snd same)
+  | completes => rw [visitKey_completes] at same; cases congrArg Prod.fst same
+  | fires => rw [visitKey_fires] at same; cases congrArg Prod.fst same
+  | passes => rw [visitKey_passes] at same; cases congrArg Prod.fst same
+  | released => rw [visitKey_released] at same; cases congrArg Prod.fst same
+
 /-- An answer `walkChecked` accepts holds, by identifier and chain, every visit the law's walk reaches from starts among
 `begun`, in whatever called instance (`Laws.Flow.Walked`): by induction, each rule's visit is among the checked
 successors (`walkNext`) of a member, or a Conditional or a release an accepted writing member wakes. `waits` says that
@@ -555,10 +566,7 @@ theorem walkChecked_sound {reading : Reading} {program : Program} (canonical : C
   | @releasesOwn written chain tag found element earlier account hosted holds reads _ reachedEarlier own =>
     refine release (seatedOf earlier) reachedEarlier account hosted holds reads (Bool.or_eq_true_iff.mpr (.inr ?_))
     obtain ⟨member, inside, same, _⟩ := own
-    refine List.any_eq_true.mpr ⟨member, inside, ?_⟩
-    obtain ⟨visit, tag⟩ := member
-    cases visit <;> simp_all [ofLaw, visitKey_enters, visitKey_completes, visitKey_fires, visitKey_passes,
-      visitKey_released, Kernel.Admission.Flow.entered]
+    exact List.any_eq_true.mpr ⟨member, inside, beq_iff_eq.mpr (entered_of_key same)⟩
 
 /-- `checkedWalk`'s answer, when checked, holds every visit the law's walk reaches from its starts. -/
 theorem checkedWalk_sound {reading : Reading} {program : Program} (canonical : Canonical program)
@@ -587,8 +595,7 @@ theorem checkedWalk_exposed_sound {reading : Reading} {program : Program} (canon
   obtain ⟨visit, chain⟩ := member
   simp only at key tagged
   subst tagged
-  cases visit <;> simp_all [ofLaw, visitKey_enters, visitKey_completes, visitKey_fires, visitKey_passes, visitKey_released,
-    Kernel.Admission.Flow.entered]
+  exact entered_of_key key
 
 /-- The resumptions a checked closure lists are the program's own. -/
 theorem checkedWalk_wakes {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk}
