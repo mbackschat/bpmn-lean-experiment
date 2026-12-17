@@ -294,6 +294,7 @@ public import Kernel.Proofs.Concurrency.EqualAnchors
 public import Kernel.Proofs.Concurrency.EqualApart
 public import Kernel.Proofs.Concurrency.EqualAt
 public import Kernel.Proofs.Concurrency.EqualBegin
+public import Kernel.Proofs.Concurrency.EqualBeside
 public import Kernel.Proofs.Concurrency.EqualBound
 public import Kernel.Proofs.Concurrency.EqualCatch
 public import Kernel.Proofs.Concurrency.EqualClear
@@ -311,6 +312,7 @@ public import Kernel.Proofs.Concurrency.EqualNames
 public import Kernel.Proofs.Concurrency.EqualPair
 public import Kernel.Proofs.Concurrency.EqualRead
 public import Kernel.Proofs.Concurrency.EqualReader
+public import Kernel.Proofs.Concurrency.EqualRuns
 public import Kernel.Proofs.Concurrency.EqualScan
 public import Kernel.Proofs.Concurrency.EqualSettled
 public import Kernel.Proofs.Concurrency.EqualTask

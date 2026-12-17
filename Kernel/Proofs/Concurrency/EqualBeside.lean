@@ -158,6 +158,23 @@ theorem throw_owed_beside (declared : Declared ctx) (unmarked : Unmarked ctx.pro
     (fun at_ queued ran => throw_settled unmarked unoffered at_ absorbs queued plain typed ran)
     fun _ _ ran _ _ outside _ => throw_confined unmarked unoffered absorbs plain typed at_ queued ran (outside _ (.inl rfl))
 
+/-- A throw exposes where its token stands and each open item its Signal reaches that waits at its own element: its account's use of
+that item stands there. -/
+theorem throw_exposes {unit : Laws.Flow.WorkUnit} {g : FlowId} {e : ElementId} {header : Header} {payload : EventPayload} {record : SignalThrow}
+    {out : FlowId} (plain : PlainThrow ctx g e header payload record out) (shared : Laws.Flow.Shared ctx.program unit (.enters (.event header payload)))
+    (runs : ¬ Laws.Flow.Stops unit.walk (.event header payload)) {v : UnitKey} {τ : ScopeOccurrenceId} {s : State} (formed : WellFormed ctx.program s)
+    (nests : Nests ctx.program s) (queued : s.queuedTokens[v]? = some (.flow g τ))
+    (sited : ∀ (address : SignalAddress) (key : ItemKey) item, s.openItems[key]? = some item → Waits address item = true →
+      item.site = .wait ∧ Addressed ctx.program item ∧ (ctx.program.element? item.element).isSome = true ∧
+        ∃ holder ∈ s.scopes, holder.id = item.scope ∧ PlacedIn ctx.program holder item.element) :
+    Exposes ctx.program s (unit.account ctx.program) (throwEffect ctx τ e (beginReads ctx.program (.event header payload)) record s) := fun place places => by
+  rcases places with rfl | ⟨address, key, item, addressed, found, waits, rfl⟩
+  · exact token_exposes plain.target plain.found shared formed nests queued (effect := catchEffect τ e {}) (fun _ h => h) _ rfl
+  · obtain ⟨site, named, known, placed⟩ := sited address key item found waits
+    obtain ⟨used, uses, thing, _⟩ := (throw_sound (bounded := fun _ _ => True) plain.role shared runs τ e s).uses { thing := .subscriptions item.element, takes := false }
+      ⟨rfl, rfl, address, item, _, addressed, waits, named, .wait site, rfl⟩
+    exact ⟨.inr ⟨used, uses, by rw [thing]; rfl⟩, known, placed⟩
+
 /-- **A Terminate End and a Signal throw that begin concurrently commute on the registered hooks, from the admission law**, though the
 throw reads every open item and the Terminate End removes some: the law has no throw reach a subscription within what a concurrent unit
 removes. `exposes` is the throw's own: each item it reaches is one its account's uses stand at. -/
