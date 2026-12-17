@@ -97,6 +97,13 @@ def hostLeaves (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (removed
   | some host => (hooks.mappedErrorOutputs ctx origin [] state).map fun written =>
       if removed.any (written.insideHas · origin.scope) then written else raisedLeave host written
 
+/-- The failure an instance ends with that a handler of `raised` ends: an Error's, naming its thrower; any other event's none. -/
+def handledFailure (state : State) (raised : Raised) (origin : Origin) : Option InstanceFailure :=
+  match raised with
+  | .error code message => some { code, message, occurrence := throwerRef state origin }
+  | .escalation _ => none
+  | .cancel => none
+
 /-- An Error no catcher takes. BPMN 2.0.2 Table 10.88 leaves the outcome unspecified, "a common one being termination of
 the Process instance": `failsInstance` ends the instance failed, naming the thrower. `endsThrowingPath` is CIB's
 `execution.end(true)` (`BpmnExceptionHandler#propagateError`, CIB-INT-0013): the thrower's leave, already queued, ends its
@@ -312,7 +319,7 @@ def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origi
       | some ((element, _, interrupting), writes), _, _ =>
         let state := if interrupting then (hooks.dropRuns ctx occurrence.id state).withdrawHeld occurrence.id else state
         let decided ← catchDecided hooks ctx origin occurrence.id writes (if interrupting then some occurrence.id else none) state
-        let begun := decided.signal (.begin { element, scope := occurrence.id })
+        let begun := decided.signal (.begin { element, scope := occurrence.id, handled := handledFailure decided raised origin })
         .ok (if interrupting then begun else throwerLeaves ctx origin begun)
       | none, some (boundary, writes), some parent =>
         leaveOccurrence hooks ctx raised origin occurrence parent boundary writes state

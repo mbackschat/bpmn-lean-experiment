@@ -223,7 +223,7 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
     offerSeed := s.offerSeed.map (renameScope r)
     journal := s.journal.map (renameTransition r)
     intents := s.intents.map fun intent => { intent with origin := renameName r intent.origin }
-    failure := s.failure.map (renameFailure r)
+    failure := s.failure.map (renameFailure r), handledError := s.handledError.map (renameFailure r)
     busyCount := (renameState r p c s).busyCount, owners := (renameState r p c s).owners
     attached := (renameState r p c s).attached, elements := (renameState r p c s).elements
     reachIn := (renameState r p c s).reachIn, calledIn := (renameState r p c s).calledIn
@@ -252,6 +252,7 @@ theorem renameState_frame (r p : Issue → Issue) (c : Continuation → Continua
     variables := (renameState r p c s).variables, openItems := (renameState r p c s).openItems
     slots := (renameState r p c s).slots, offerSeed := (renameState r p c s).offerSeed, journal := (renameState r p c s).journal
     intents := (renameState r p c s).intents, failure := (renameState r p c s).failure
+    handledError := (renameState r p c s).handledError
     busyCount := (renameState r p c s).busyCount, owners := (renameState r p c s).owners
     attached := (renameState r p c s).attached, elements := (renameState r p c s).elements
     reachIn := (renameState r p c s).reachIn, calledIn := (renameState r p c s).calledIn

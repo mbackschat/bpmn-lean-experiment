@@ -416,6 +416,14 @@ local value of an element without a frame (`Feature.Work.localPlace`). -/
 def Ctx.lastPath (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Bool :=
   state.idleWithout ctx.positionLe scope id
 
+/-- Whether an abnormal end of `scope`, by a Terminate End there or by an interrupting Event Sub-Process of it, ends the
+process instance abnormally (CIB-INT-0007): the instance's own root under `AbnormalScopeEnd.withoutOutflow`, since "the
+entire Process is abnormally terminated" (BPMN 2.0.2 §13.5.6, §13.5.4). CIB completes the instance. -/
+def Ctx.endsInstance (ctx : Ctx) (scope : ScopeOccurrenceId) : Bool :=
+  match ctx.program.options.abnormalScopeEnd with
+  | .withoutOutflow => scope == State.root
+  | .completesNormally => false
+
 /-- Whether the flow node `element`, which leaves by no flow as the occurrence `id` in `scope`, ends its instance by a
 command CIB rolls back (`RootOutputsRerun.rollsBack`, CIB-LIM-0006): it carries output parameters
 (`Element.parameters`), it runs directly in its instance's root, a called one included, and its path is the last there
@@ -579,9 +587,10 @@ def Boundary.fire (boundary : Boundary) (host reserved : Option OccurrenceId) (s
     | none => .occur boundary.id scope leave writes .outward
 
 /-- What a Scope begins with besides its evaluated inputs. `inner` is the reservation of an Event Sub-Process's start
-Event, when a subscription triggered it. -/
+Event, when a subscription triggered it, and `handled` the Error that began it, when one did. -/
 structure ScopeEntry where
   inner : Option OccurrenceId := none
+  handled : Option InstanceFailure := none
 
 /-- The default of every lifecycle hook: the mechanism is not registered, a wiring defect `Registry.hooks` excludes. -/
 def refuse {α : Type} (code : String) : α → Outcome := fun _ => .error (.semanticFailure .invariant code)

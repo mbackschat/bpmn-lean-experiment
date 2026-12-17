@@ -400,7 +400,7 @@ function classifyEngineResult(
         return indeterminateResult(binding);
       }
       const status = value.receipt.status;
-      return status === "completed" || status === "cancelled" || status === "failed"
+      return status === "completed" || status === "cancelled" || status === "failed" || status === "terminated"
         ? {
             state: "rejected",
             actionId: binding.actionId,

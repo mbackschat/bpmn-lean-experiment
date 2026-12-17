@@ -4,8 +4,8 @@
  * What a throw Event does when its occurrence arrives (`Hooks.arriveThrow`), the half of `feature/propagation.ts` that
  * owns matching on `Throw`. A none End Event consumes its token; a none intermediate throw passes it on. A Terminate End
  * Event clears the scope occurrence it ends in, which `step.ts` then completes: inside a Sub-Process the Sub-Process
- * completes normally and its parent continues, at the process level the instance completes (BPMN 2.0.2 §13.5.6). An
- * Error or Cancel End Event consumes its token and an Escalation throw stands; each queues a `Signal.raise`, which
+ * completes normally and its parent continues, at the process level the instance ends, terminated where its root's
+ * abnormal end ends it (`ctxEndsInstance`) and else completed (BPMN 2.0.2 §13.5.6). An Error or Cancel End Event consumes its token and an Escalation throw stands; each queues a `Signal.raise`, which
  * `feature/propagation.ts#raise` takes, so a throw never searches for a catcher itself. A Compensation throw hands its
  * scope occurrence to `feature/compensation.ts` through `Signal.compensate`; a Signal throw delivers its broadcast; a
  * Message throw opens its effect item.
@@ -35,6 +35,7 @@ import {
   DeliveryTriggerTag,
   FailureTag,
   FiredTag,
+  InstanceStatus,
   RaisedTag,
   ResumeTag,
   SemanticCause,
@@ -76,7 +77,7 @@ import {
   requested,
 } from "../../state.js";
 import {
-  EvaluationTag, clearInside, crossed, ctxEvaluateBusinessKey, nameWithinBound, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
+  EvaluationTag, clearInside, crossed, ctxEndsInstance, ctxEvaluateBusinessKey, nameWithinBound, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
   type Ctx,
 } from "../../hooks.js";
 
@@ -314,9 +315,13 @@ export function arriveThrow(ctx: Ctx, header: Header, payload: EventPayload, thr
   switch (thrown.tag) {
     case ThrowTag.None:
       return committed(leave(state));
-    case ThrowTag.Terminate:
-      return committed(signal(clearInside(state, ctxPositionLe(ctx, state), occurrence.scope, [occurrence.id]),
-        completeSignal(occurrence.id, leaveFlows([]), [], WriteRule.Outward)));
+    case ThrowTag.Terminate: {
+      const left = signal(clearInside(state, ctxPositionLe(ctx, state), occurrence.scope, [occurrence.id]),
+        completeSignal(occurrence.id, leaveFlows([]), [], WriteRule.Outward));
+      return committed(ctxEndsInstance(ctx, occurrence.scope)
+        ? signal(left, { tag: SignalTag.EndInstance, status: InstanceStatus.Terminated, failure: null })
+        : left);
+    }
     case ThrowTag.Error: {
       const code = thrown.payload.code;
       if (code === null) return failed(FailureTag.Unsupported, "throw-error-without-code");

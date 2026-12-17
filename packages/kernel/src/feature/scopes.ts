@@ -39,6 +39,8 @@ import {
   leaveOutgoing,
   signal,
   visible,
+  handling,
+  InstanceStatus,
   type Occurrence,
   type Outcome,
   type Result,
@@ -49,7 +51,7 @@ import {
   semanticFailure, ownVariables,
 } from "../state.js";
 import {
-  clearInside, ctxEvaluateMappings, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, evalContext, hold, withdrawHost, type Ctx,
+  clearInside, ctxEndsInstance, ctxEvaluateMappings, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, evalContext, hold, withdrawHost, type Ctx,
   type ScopeEntry,
 } from "../hooks.js";
 
@@ -141,7 +143,9 @@ export function behaveSubProcess(
  * reservation. A triggered start's firing withdrew both already (`feature/subscriptions.ts#fireEventStart`); a start a
  * raised Error or Escalation begins (`feature/propagation.ts`) withdraws them here. Whether it interrupts is
  * `Ctx.eventStart`'s reading, never the IL's declared flag, which a Compensation start does not apply
- * (`feature/subscriptions.ts#startInterrupts`).
+ * (`feature/subscriptions.ts#startInterrupts`). Where its end ends the instance (`ctxEndsInstance`), the Error that began
+ * it is recorded with the clearing (`State.handledError`), so a second such begin that clears the first handler replaces
+ * its Error too, whichever was raised first.
  */
 export function enterSubProcess(
   ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence, entry: ScopeEntry, state: State,
@@ -156,7 +160,8 @@ export function enterSubProcess(
       const read = ctx.eventStart(payload);
       if (read === null) return semanticFailure(SemanticCause.Invariant, "event-subprocess-without-start-reading");
       const keep = entry.inner === null ? [occurrence.id] : [occurrence.id, entry.inner];
-      const cleared = read[1] ? clearInside(withdrawHost(state, occurrence.scope), ctxPositionLe(ctx, state), occurrence.scope, keep) : state;
+      const interrupted = read[1] ? clearInside(withdrawHost(state, occurrence.scope), ctxPositionLe(ctx, state), occurrence.scope, keep) : state;
+      const cleared = read[1] && ctxEndsInstance(ctx, occurrence.scope) ? handling(interrupted, entry.handled) : interrupted;
       return enter(ctx, header, payload, occurrence,
         // dynamic-only(mechanism PLAN:A5b): whether a source is set is the run's data; an Event Sub-Process cannot wait in Ready
         () => failed(FailureTag.Unsupported, "event-subprocess-input-unavailable"), cleared);
@@ -165,7 +170,11 @@ export function enterSubProcess(
   return assertNever(kind);
 }
 
-/** An idle Scope's outputs read its own variables, then the parent's chain they are written into (`ctxOutputReads`). */
+/**
+ * An idle Scope's outputs read its own variables, then the parent's chain they are written into (`ctxOutputReads`). An
+ * interrupting Event Sub-Process of the root whose end ends the instance (`ctxEndsInstance`) then ends it: failed with
+ * the Error it handled (`State.handledError`), else terminated (BPMN 2.0.2 §13.5.4, §13.2).
+ */
 export function completeScope(
   ctx: Ctx,
   _header: Header,
@@ -179,5 +188,9 @@ export function completeScope(
   const reads = ctxOutputReads(ctx, state.logicalTimeMs, ownVariables(state, scope.id), [], outer);
   const outputs = ctxRequireMappingsWith(ctx, reads, payload.envelope.outputs);
   if (!outputs.ok) return outputs;
-  return committed(signal(state, completeSignal(owner.id, leaveOutgoing, outputs.value, WriteRule.Outward)));
+  const left = signal(state, completeSignal(owner.id, leaveOutgoing, outputs.value, WriteRule.Outward));
+  if (ctx.eventStart(payload)?.[1] !== true || !ctxEndsInstance(ctx, owner.scope)) return committed(left);
+  const failure = state.handledError;
+  const status = failure === null ? InstanceStatus.Terminated : InstanceStatus.Failed;
+  return committed(signal(left, { tag: SignalTag.EndInstance, status, failure }));
 }

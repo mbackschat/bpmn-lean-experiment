@@ -29,11 +29,14 @@ inductive InstanceStatus where
   | completed
   | cancelled
   | failed
+  /-- The process ended abnormally without a failure: "the entire Process is abnormally terminated" (BPMN 2.0.2
+  §13.5.6), or an interrupting Event Sub-Process no Error began ended it (§13.5.4, §13.2; CIB-INT-0007). -/
+  | terminated
 
 /-- Whether the instance still takes inputs: every other status is final. -/
 def InstanceStatus.isRunning : InstanceStatus → Bool
   | .running => true
-  | .completed | .cancelled | .failed => false
+  | .completed | .cancelled | .failed | .terminated => false
 
 /-- The status's published name. -/
 def InstanceStatus.statusName : InstanceStatus → String
@@ -41,6 +44,7 @@ def InstanceStatus.statusName : InstanceStatus → String
   | .completed => "completed"
   | .cancelled => "cancelled"
   | .failed => "failed"
+  | .terminated => "terminated"
 
 /-- Where writes land (`Kernel.Feature.Data`). -/
 inductive WriteRule where
@@ -185,6 +189,10 @@ structure State where
   slots : FeatureSlots := {}
   /-- Present exactly when `status` is `failed`. -/
   failure : Option InstanceFailure := none
+  /-- The Error that began the interrupting Event Sub-Process the root scope occurrence ends with, where its end ends the
+  instance (`Ctx.endsInstance`): the instance fails with it once the handler completes, which may be in a later input.
+  Written with the clearing of the root (`State.handling`), so it belongs to the handler that stands. -/
+  handledError : Option InstanceFailure := none
   /-- The occurrence facts of a committed input, its transitions in run order (`Step.orderJournal`); empty while the
   closure runs. -/
   journal : List Transition := []
@@ -282,6 +290,9 @@ cancellation order reads their order (`State.clearInside`). -/
 abbrev occurrences (state : State) : List Occurrence := occurrenceList state.occurrenceMap
 
 def root : ScopeOccurrenceId := .ofSegments []
+
+/-- Record the Error that began the handler the root now ends with, or that none did: the one writer of `handledError`. -/
+def handling (state : State) (failure : Option InstanceFailure) : State := { state with handledError := failure }
 
 /-- The reach reports once a writer changes the reach entries of `scopes` and the occurrence records `ids`
 (`State.reporting`): the scopes, and the scope occurrence of each record. A record of an occurrence that is not parked is

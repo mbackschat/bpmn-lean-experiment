@@ -168,6 +168,18 @@ function raisedLeave(host: OccurrenceId, state: State): State {
   return signal(state, completeSignal(host, leaveRaised, [], WriteRule.Outward));
 }
 
+/** The failure an instance ends with that a handler of `raised` ends: an Error's, naming its thrower; any other event's none. */
+function handledFailure(state: State, raised: Raised, origin: Origin): InstanceFailure | null {
+  switch (raised.tag) {
+    case RaisedTag.Error:
+      return { code: raised.code, message: raised.message, occurrence: throwerRef(state, origin), related: [] };
+    case RaisedTag.Escalation:
+    case RaisedTag.Cancel:
+      return null;
+  }
+  return assertNever(raised);
+}
+
 /**
  * An Error no catcher takes. BPMN 2.0.2 Table 10.88 leaves the outcome unspecified, "a common one being termination of
  * the Process instance": `failsInstance` ends the instance failed, naming the thrower. `endsThrowingPath` is CIB's
@@ -496,7 +508,7 @@ function searchScopes(
       const dropped = interrupting ? withdrawHeld(hooks.dropRuns(ctx, occurrence.id, state), occurrence.id) : state;
       const decided = catchDecided(hooks, ctx, origin, occurrence.id, writes, interrupting ? occurrence.id : null, dropped);
       if (!decided.ok) return decided;
-      const begun = signal(decided.value, { tag: SignalTag.Begin, request: beginRequest({ element, scope: occurrence.id }) });
+      const begun = signal(decided.value, { tag: SignalTag.Begin, request: beginRequest({ element, scope: occurrence.id, handled: handledFailure(decided.value, raised, origin) }) });
       return committed(interrupting ? begun : throwerLeaves(ctx, origin, begun));
     }
     const parent = scopeOccurrenceParent(occurrence);

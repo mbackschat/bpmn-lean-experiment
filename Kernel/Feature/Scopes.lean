@@ -72,7 +72,9 @@ its other Event Sub-Process starts included ([BPMN 2.0.2 §13.5.4](../../docs/re
 its own occurrence and its start Event's reservation. A triggered start's firing withdrew both already
 (`Feature.Subscriptions.fireEventStart`); a start a raised Error or Escalation begins (`Feature.Propagation`) withdraws
 them here. Whether it interrupts is `Ctx.eventStart`'s reading, never the IL's declared flag, which a Compensation
-start does not apply (`Feature.Subscriptions.startInterrupts`). -/
+start does not apply (`Feature.Subscriptions.startInterrupts`). Where its end ends the instance (`Ctx.endsInstance`), the
+Error that began it is recorded with the clearing (`State.handledError`), so a second such begin that clears the first
+handler replaces its Error too, whichever was raised first. -/
 def enterSubProcess (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : Occurrence) (entry : ScopeEntry)
     (state : State) : Except Failure (State × Option ScopeOccurrenceId) :=
   match payload.kind with
@@ -86,20 +88,27 @@ def enterSubProcess (ctx : Ctx) (header : Header) (payload : ScopePayload) (occu
       | some (_, interrupting) =>
         let cleared :=
           if interrupting then
-            (state.withdrawHost occurrence.scope).clearInside ctx.positionLe occurrence.scope
+            let cleared := (state.withdrawHost occurrence.scope).clearInside ctx.positionLe occurrence.scope
               (occurrence.id :: entry.inner.toList)
+            if ctx.endsInstance occurrence.scope then cleared.handling entry.handled else cleared
           else state
         enter ctx header payload occurrence
           -- dynamic-only(mechanism PLAN:A5b): whether a source is set is the run's data; an Event Sub-Process cannot wait in Ready
           (.error (.unsupported "event-subprocess-input-unavailable")) cleared
 
 /-- An idle Scope's outputs read its own variables, then the parent's chain they are written into
-(`Ctx.outputReads`). -/
+(`Ctx.outputReads`). An interrupting Event Sub-Process of the root whose end ends the instance (`Ctx.endsInstance`) then
+ends it: failed with the Error it handled (`State.handledError`), else terminated (BPMN 2.0.2 §13.5.4, §13.2). -/
 def completeScope (ctx : Ctx) (_ : Header) (payload : ScopePayload) (scope : ScopeOccurrence) (owner : Occurrence)
     (state : State) : Outcome := do
   let outer := (scope.parent.map (state.visible ctx.program)).getD []
   let reads := ctx.outputReads state.logicalTimeMs (state.ownVariables scope.id) [] outer
   let outputs ← ctx.requireMappingsWith reads payload.envelope.outputs
-  .ok (state.signal (.complete owner.id .outgoing outputs .outward))
+  let left := state.signal (.complete owner.id .outgoing outputs .outward)
+  if (ctx.eventStart payload).any (·.2) && ctx.endsInstance owner.scope then
+    .ok (left.signal (match state.handledError with
+      | some failure => .endInstance .failed (some failure)
+      | none => .endInstance .terminated none))
+  else .ok left
 
 end Kernel.Feature.Scopes

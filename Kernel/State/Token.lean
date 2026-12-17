@@ -2,6 +2,7 @@ module
 
 public import Kernel.State.Input
 public import Kernel.State.Occurrence
+public import Kernel.State.Raise
 public import Kernel.State.Reach
 
 /-! # Kernel runtime state: the token stack's entries
@@ -17,8 +18,8 @@ namespace Kernel
 
 /-- What `Step.begin` starts: `reserved` names a subscription's reservation to begin instead of a fresh occurrence;
 for an Event Sub-Process, `writes` are the values the start writes outward from the new occurrence (mapped Data Outputs,
-then delivered variables; `Step.writeStart`) and `inner` the reservation of its start Event; `trigger` is what fired a
-start Event. -/
+then delivered variables; `Step.writeStart`), `inner` the reservation of its start Event and `handled` the Error that
+began it; `trigger` is what fired a start Event. -/
 structure BeginRequest where
   element : ElementId
   scope : ScopeOccurrenceId
@@ -27,6 +28,7 @@ structure BeginRequest where
   reserved : Option OccurrenceId := none
   writes : List (String × Value) := []
   inner : Option OccurrenceId := none
+  handled : Option InstanceFailure := none
   trigger : StartTrigger := .none
 
 /-- One entry of a closure's queued work (`State.queuedTokens`, `State.batchTokens`), which `Kernel.Step` owns matching on: a

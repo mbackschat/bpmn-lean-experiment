@@ -244,7 +244,8 @@ async function decodeMetricsRead(
     const terminal = snapshot.registration.observation === "closed" &&
       (snapshot.execution.current.state.status === "completed" ||
         snapshot.execution.current.state.status === "cancelled" ||
-        snapshot.execution.current.state.status === "failed") &&
+        snapshot.execution.current.state.status === "failed" ||
+        snapshot.execution.current.state.status === "terminated") &&
       snapshot.occurrence.occurrences.every((occurrence) => occurrence.terminal !== null);
     if (snapshot.registration.observation === "closed" && !terminal) {
       throw new TypeError("closed metrics projection pair is not terminal");

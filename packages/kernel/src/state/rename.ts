@@ -535,6 +535,7 @@ function renameState(
     journal: state.journal.map((transition) => renameTransition(rename, transition)),
     intents: state.intents.map((intent) => ({ ...intent, origin: renameName(rename, intent.origin) })),
     failure: state.failure === null ? null : renameFailure(rename, state.failure),
+    handledError: state.handledError === null ? null : renameFailure(rename, state.handledError),
   });
   return {
     ...renamed, refs: refsOf(renamed), owners: ownersOf(renamed.scopes), attached: itemsOf(openItemAttachedTo, renamed.openItems, compareOccurrenceId),
@@ -632,6 +633,7 @@ export function renameTouched(
     journal: state.journal.map((transition) => renameTransition(rename, transition)),
     intents: state.intents.map((intent) => ({ ...intent, origin: renameName(rename, intent.origin) })),
     failure: state.failure === null ? null : renameFailure(rename, state.failure),
+    handledError: state.handledError === null ? null : renameFailure(rename, state.handledError),
     busyCount: busyUnmark(busyMark(state.busyCount, touchedBusy(renamed)), touchedBusy(old)),
     reachIn: reachUnmark(reachMark(state.reachIn, touchedReach(renamed)), touchedReach(old)),
     calledIn: countUnmark(countMark(state.calledIn, calledNames(renamed.scopes), compareInstanceName), calledNames(old.scopes), compareInstanceName),

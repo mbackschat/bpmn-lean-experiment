@@ -19,7 +19,7 @@ import {
 import type { Json } from "./admission-refusal-support.ts";
 
 const str = (value: string): Json => ({ kind: "string", value });
-const options = { deliveryVariables: "installs", undeclaredWrite: "atInstanceRoot", signalPayload: "variables" };
+const options = { deliveryVariables: "installs", undeclaredWrite: "atInstanceRoot", signalPayload: "variables", abnormalScopeEnd: "completesNormally" };
 
 /** `S -> T -> E`, `S` marked `asyncBefore` and fired by `trigger`, `T` a User Task, beside `handlers`. */
 function started(trigger: Json | null, outputs: Json[] = [], handlers: Json[] = [], marked = true): Program {

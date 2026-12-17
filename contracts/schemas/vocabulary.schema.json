@@ -146,7 +146,8 @@
         "running",
         "completed",
         "cancelled",
-        "failed"
+        "failed",
+        "terminated"
       ]
     },
     "failure": {

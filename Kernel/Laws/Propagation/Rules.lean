@@ -193,8 +193,8 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
   signalFrame : ∀ (state : State) signal, (state.signal signal).scopes = state.scopes ∧
     (state.signal signal).slots.instances = state.slots.instances
   /-- A caught Event Sub-Process's begin, naming no reservation, in a scope occurrence that stands and declares it. -/
-  begin : ∀ state element scope, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
-    Laws.Flow.Anchored inv program state element scope → inv (state.signal (.begin { element, scope }))
+  begin : ∀ state element scope handled, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
+    Laws.Flow.Anchored inv program state element scope → inv (state.signal (.begin { element, scope, handled }))
   /-- The held entries inside a scope occurrence an interrupting catch has decided to remove, withdrawn at once. -/
   withdrawHeld : ∀ state scope, inv state → inv (state.withdrawHeld scope)
   /-- An interrupting boundary's cancellation of its host. -/
@@ -205,9 +205,10 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
     inv (state.signal (.occur element scope leave writes rule))
   /-- An interrupted Scope's output mappings. -/
   write : ∀ state scope writes rule, inv state → inv (state.signal (.write scope writes rule))
-  /-- The failed instance end of an Error no catcher takes, at its instance's root or at a compensation handler's
-  context. -/
-  fail : ∀ state failure, inv state → inv (state.signal (.endInstance .failed (some failure)))
+  /-- An instance end, with a failure exactly when the instance fails: an Error no catcher takes, at its instance's root or
+  at a compensation handler's context, or a Terminate End at the root. -/
+  endInstance : ∀ state status failure, inv state → (failure.isSome = true ↔ status = .failed) →
+    inv (state.signal (.endInstance status failure))
   /-- A rolled-back Transaction's disarmed boundaries, keeping the scope occurrences. -/
   disarm : ∀ state host, inv state → inv (state.disarm host) ∧ (state.disarm host).scopes = state.scopes
   /-- A caught Cancel's rollback: the scope occurrence, which stands, cleared, then its compensation queued, which takes

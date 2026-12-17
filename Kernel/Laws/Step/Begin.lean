@@ -173,7 +173,7 @@ theorem begin_ok {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state nex
     (ran : begin hooks ctx request state = .ok next) :
     ∃ sourceType begun occurrence, ctx.program.sourceType? request.element = some sourceType ∧
       state.beginOccurrence request (roleOf ctx.program request) sourceType = (begun, occurrence) ∧
-      dispatch hooks ctx occurrence { inner := request.inner } request.trigger request.writes begun = .ok next := by
+      dispatch hooks ctx occurrence { inner := request.inner, handled := request.handled } request.trigger request.writes begun = .ok next := by
   unfold begin at ran
   split at ran
   · rename_i sourceType known

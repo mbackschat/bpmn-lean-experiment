@@ -341,6 +341,8 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
   begin s request holds stands inner flows owned nodup admitted anchored :=
     ⟨ops.begin s request holds.1 stands inner flows owned nodup admitted (anchored.mono fun _ => And.left),
       side.signalBegin _ _ holds.1 (.flows flows owned) anchored holds.2⟩
+  endInstance s status failure holds recorded := ⟨ops.endInstance s status failure holds.1 recorded, side.signal holds.2 _⟩
+  handling s handledError holds := ⟨ops.handling s handledError holds.1, side.frame s _ .same holds.2⟩
   signalScopes := ops.signalScopes
 
 /-- A clearing keeps no scope occurrence and no instance entry it did not have. -/
@@ -381,8 +383,8 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
   signalOccurrences := ops.signalOccurrences
   signalItems := ops.signalItems
   signalFrame := ops.signalFrame
-  begin s element scope holds stands anchored :=
-    ⟨ops.begin s element scope holds.1 stands (anchored.mono fun _ => And.left), side.signalBegin _ _ holds.1
+  begin s element scope handled holds stands anchored :=
+    ⟨ops.begin s element scope handled holds.1 stands (anchored.mono fun _ => And.left), side.signalBegin _ _ holds.1
       (.fresh rfl rfl) ⟨anchored, fun _ _ none => (by cases none), fun _ none => by cases none⟩ holds.2⟩
   cancel s id holds := ⟨ops.cancel s id holds.1, side.signal holds.2 _⟩
   withdrawHeld s scope holds := ⟨ops.withdrawHeld s scope holds.1, side.withdrawHeld holds.2 scope⟩
@@ -390,7 +392,7 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
     ⟨ops.occur s element scope leave writes rule holds.1 bounded (anchored.mono fun _ => And.left),
       occurs.occur _ _ _ _ _ _ holds.1 (.inl bounded) anchored holds.2⟩
   write s scope writes rule holds := ⟨ops.write s scope writes rule holds.1, side.signal holds.2 _⟩
-  fail s failure holds := ⟨ops.fail s failure holds.1, side.signal holds.2 _⟩
+  endInstance s status failure holds recorded := ⟨ops.endInstance s status failure holds.1 recorded, side.signal holds.2 _⟩
   disarm s host holds :=
     have disarmed := ops.disarm s host holds.1
     ⟨⟨disarmed.1, side.disarm s host holds.1 holds.2⟩, disarmed.2⟩
@@ -1063,8 +1065,12 @@ theorem registered_terminateClears {ctx : Ctx} {header : Header} {payload : Even
     Laws.Scopes.TerminateClears true occurrence.scope occurrence.id state after := fun _ => by
   rw [Laws.Registry.hooks_arriveThrow, Laws.Propagation.arriveThrow_terminate] at ran
   cases ran
-  exact Laws.Scopes.clearsInside_signal
-    (Laws.Scopes.clearInside_clears formed (formed.owned.occurrenceScopes occurrence member) _) _
+  have left := Laws.Scopes.clearsInside_signal
+    (Laws.Scopes.clearInside_clears (le := ctx.positionLe) formed (formed.owned.occurrenceScopes occurrence member) [occurrence.id])
+    (.complete occurrence.id (.flows []) [] .outward)
+  split
+  · exact Laws.Scopes.clearsInside_signal left _
+  · exact left
 
 /-- `Laws.Scopes.InterruptingStart` of the registered hooks: an Event Sub-Process entered as an occurrence of a
 well-formed state, in a context reading its start as the registered hooks do (every Step context,

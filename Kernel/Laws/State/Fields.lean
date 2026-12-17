@@ -84,6 +84,7 @@ def stateRows : List Field := [
   ordered ``Kernel.State.outboxes "each unit's intents in the order that unit made them, keyed by the unit (DC4)",
   content ``Kernel.State.slots,
   content ``Kernel.State.failure,
+  content ``Kernel.State.handledError,
   ordered ``Kernel.State.journal "a committed input's transitions in run order, fixed at commit (`Step.orderJournal`)",
   ordered ``Kernel.State.intents "a committed input's broadcast intents in run order, fixed at commit (`Step.orderJournal`)",
   content ``Kernel.State.transitions,

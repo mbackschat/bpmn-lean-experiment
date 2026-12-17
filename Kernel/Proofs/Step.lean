@@ -462,6 +462,8 @@ theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program
         (fun _ _ same => by simp at same) (fun _ _ _ _ same => by simp at same)
         (fun _ _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ same => by simp at same))
       (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same
+  endInstance _ _ _ formed recorded := queue_wellFormed formed recorded
+  handling _ handledError formed := Laws.State.handling_wellFormed formed handledError
   signalScopes _ _ := by rw [Laws.State.signal_eq]
 
 /-- An occurrence a throw began is numbered under its element's own counter. -/
@@ -529,14 +531,14 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
   signalOccurrences _ _ := by rw [Laws.State.signal_eq]
   signalItems _ _ := by rw [Laws.State.signal_eq]
   signalFrame _ _ := by rw [Laws.State.signal_eq]; exact ⟨rfl, rfl⟩
-  begin _ _ _ formed stands _ := by
+  begin _ _ _ _ formed stands _ := by
     obtain ⟨entry, inside, named⟩ := stands
     exact bareBegin_wellFormed formed (by simp [Laws.State.names]) (List.mem_map.mpr ⟨entry, inside, named⟩) .flow
   cancel _ _ formed := queue_wellFormed formed trivial
   withdrawHeld _ scope formed := Laws.State.withdrawHeld_wellFormed formed scope
   occur _ _ _ _ _ _ formed _ _ := queue_wellFormed formed trivial
   write _ _ _ _ formed := queue_wellFormed formed trivial
-  fail _ _ formed := queue_wellFormed formed (by simp [Queueable])
+  endInstance _ _ _ formed recorded := queue_wellFormed formed recorded
   disarm _ host formed := ⟨Laws.State.disarm_wellFormed formed host, by rw [Laws.State.disarm_def]⟩
   rollBack le state scope _ _ _ parent _ formed stands host _ rolls _ _ := queue_wellFormed
     (Laws.State.clearAll_wellFormed formed (List.mem_map.mpr stands)) ⟨fun _ same => by

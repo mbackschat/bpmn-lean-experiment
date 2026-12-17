@@ -213,7 +213,7 @@ function decodeRead(
   );
   const terminal = first.observation === "closed" &&
     (first.current_process_status === "completed" || first.current_process_status === "cancelled" ||
-      first.current_process_status === "failed");
+      first.current_process_status === "failed" || first.current_process_status === "terminated");
   if (
     first.status !== ExecutionPublicationProjectionStatus.Healthy ||
     headRevision !== producerHead ||

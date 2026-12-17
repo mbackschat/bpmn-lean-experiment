@@ -190,6 +190,6 @@ def begin (hooks : Hooks) (ctx : Ctx) (request : BeginRequest) (state : State) :
   let some sourceType := ctx.program.sourceType? request.element | .error (.semanticFailure .invariant "begin-without-element")
   requireScope state request.scope
   let (state, occurrence) := state.beginOccurrence request (roleOf ctx.program request) sourceType
-  deferred ctx.program state (dispatch hooks ctx occurrence { inner := request.inner } request.trigger request.writes state)
+  deferred ctx.program state (dispatch hooks ctx occurrence { inner := request.inner, handled := request.handled } request.trigger request.writes state)
 
 end Kernel.Step

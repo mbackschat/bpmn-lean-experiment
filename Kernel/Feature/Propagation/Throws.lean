@@ -7,7 +7,8 @@ public import Kernel.Hooks
 What a throw Event does when its occurrence arrives (`Hooks.arriveThrow`), the half of `Kernel.Feature.Propagation`
 that owns matching on `Throw`. A none End Event consumes its token; a none intermediate throw passes it on. A Terminate
 End Event clears the scope occurrence it ends in, which `Step` then completes: inside a Sub-Process the Sub-Process
-completes normally and its parent continues, at the process level the instance completes
+completes normally and its parent continues, at the process level the instance ends, terminated where its root's
+abnormal end ends it (`Ctx.endsInstance`) and else completed
 ([BPMN 2.0.2 §13.5.6](../../../docs/reference/bpmn-2.0.2/README.md)). An Error or Cancel End Event consumes its token
 and an Escalation throw stands; each queues a `Signal.raise`, which `Kernel.Feature.Propagation.raise` takes, so a throw
 never searches for a catcher itself. A Compensation throw hands its scope occurrence to
@@ -156,8 +157,10 @@ def arriveThrow (ctx : Ctx) (header : Header) (payload : EventPayload) (thrown :
   let leave (state : State) : State := state.signal (.complete occurrence.id (throwLeave payload) [] .outward)
   match thrown with
   | .none => .ok (leave state)
-  | .terminate => .ok ((state.clearInside ctx.positionLe occurrence.scope [occurrence.id]).signal
-      (.complete occurrence.id (.flows []) [] .outward))
+  | .terminate =>
+    let left := (state.clearInside ctx.positionLe occurrence.scope [occurrence.id]).signal
+      (.complete occurrence.id (.flows []) [] .outward)
+    .ok (if ctx.endsInstance occurrence.scope then left.signal (.endInstance .terminated none) else left)
   | .error record =>
     match record.code with
     | none => .error (.unsupported "throw-error-without-code")

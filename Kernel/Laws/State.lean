@@ -51,6 +51,11 @@ them is proved here or above this module. -/
 theorem running_ne_failed : InstanceStatus.running ≠ .failed := nofun
 theorem completed_ne_failed : InstanceStatus.completed ≠ .failed := nofun
 theorem cancelled_ne_failed : InstanceStatus.cancelled ≠ .failed := nofun
+theorem terminated_ne_failed : InstanceStatus.terminated ≠ .failed := nofun
+
+theorem handling_eq (state : State) (failure : Option InstanceFailure) :
+    state.handling failure = { state with handledError := failure } := by
+  unfold State.handling; rfl
 
 theorem reachReported_def (state : State) (scopes : List ScopeOccurrenceId) (ids : List OccurrenceId) :
     state.reachReported scopes ids =

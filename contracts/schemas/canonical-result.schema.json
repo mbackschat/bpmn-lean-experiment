@@ -155,7 +155,8 @@
             "running",
             "completed",
             "cancelled",
-            "failed"
+            "failed",
+            "terminated"
           ]
         },
         "logicalTimeMs": {

@@ -6,13 +6,14 @@
 import { assertNever, type ElementId, type FlowId } from "../il/types.js";
 import { type Binding, noStartTrigger, type StartTrigger } from "./input.js";
 import { type Continuation, flowContinuation, type OccurrenceId, type ScopeOccurrenceId } from "./occurrence.js";
+import type { InstanceFailure } from "./raise.js";
 import { reachKey, ReachKeyTag, type ReachEntry } from "./reach.js";
 
 /**
  * What `Step.begin` starts: `reserved` names a subscription's reservation to begin instead of a fresh occurrence; for an
  * Event Sub-Process, `writes` are the values the start writes outward from the new occurrence (mapped Data Outputs, then
- * delivered variables; `step.ts#writeStart`) and `inner` the reservation of its start Event; `trigger` is what fired a
- * start Event.
+ * delivered variables; `step.ts#writeStart`), `inner` the reservation of its start Event and `handled` the Error that
+ * began it; `trigger` is what fired a start Event.
  */
 export interface BeginRequest {
   readonly element: ElementId;
@@ -22,6 +23,7 @@ export interface BeginRequest {
   readonly reserved: OccurrenceId | null;
   readonly writes: readonly Binding[];
   readonly inner: OccurrenceId | null;
+  readonly handled: InstanceFailure | null;
   readonly trigger: StartTrigger;
 }
 
@@ -67,6 +69,7 @@ export function beginRequest(fields: Pick<BeginRequest, "element" | "scope"> & P
     reserved: null,
     writes: [],
     inner: null,
+    handled: null,
     trigger: noStartTrigger,
     ...fields,
   };

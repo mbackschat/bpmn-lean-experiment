@@ -127,7 +127,7 @@ export {
   semanticFailure,
 };
 
-export enum InstanceStatus { Running = "running", Completed = "completed", Cancelled = "cancelled", Failed = "failed" }
+export enum InstanceStatus { Running = "running", Completed = "completed", Cancelled = "cancelled", Failed = "failed", Terminated = "terminated" }
 
 /** Whether the instance still takes inputs: every other status is final. */
 export function instanceStatusIsRunning(status: InstanceStatus): boolean {
@@ -137,9 +137,15 @@ export function instanceStatusIsRunning(status: InstanceStatus): boolean {
     case InstanceStatus.Completed:
     case InstanceStatus.Cancelled:
     case InstanceStatus.Failed:
+    case InstanceStatus.Terminated:
       return false;
   }
   return assertNever(status);
+}
+
+/** Record the Error that began the handler the root now ends with, or that none did: the one writer of `handledError`. */
+export function handling(state: State, failure: InstanceFailure | null): State {
+  return { ...state, handledError: failure };
 }
 
 /** The status's published name. */
@@ -153,6 +159,8 @@ export function instanceStatusName(status: InstanceStatus): string {
       return "cancelled";
     case InstanceStatus.Failed:
       return "failed";
+    case InstanceStatus.Terminated:
+      return "terminated";
   }
   return assertNever(status);
 }
@@ -342,6 +350,12 @@ export interface State {
   readonly slots: FeatureSlots;
   /** Present exactly when `status` is `failed`. */
   readonly failure: InstanceFailure | null;
+  /**
+   * The Error that began the interrupting Event Sub-Process the root scope occurrence ends with, where its end ends the
+   * instance (`ctxEndsInstance`): the instance fails with it once the handler completes, which may be in a later input.
+   * Written with the clearing of the root (`handling`), so it belongs to the handler that stands.
+   */
+  readonly handledError: InstanceFailure | null;
   /** The occurrence facts of a committed input, in run order (`orderJournal`); empty while the closure runs. */
   readonly journal: readonly Transition[];
   /**
@@ -457,6 +471,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
       instances: orderedInsert(null, root, { businessKey, definition: null }, compareScopeOccurrenceId),
     },
     failure: null,
+    handledError: null,
     journal: [],
     intents: [],
     transitions: null, offerRounds: null,

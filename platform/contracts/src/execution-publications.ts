@@ -87,6 +87,7 @@ export const ProcessStatus = {
   Completed: "completed",
   Cancelled: "cancelled",
   Failed: "failed",
+  Terminated: "terminated",
 } as const;
 
 export type ProcessStatus = typeof ProcessStatus[keyof typeof ProcessStatus];

@@ -80,7 +80,10 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
   | terminate =>
     cases ran
     obtain ⟨cleared, stays⟩ := ops.terminate ctx.positionLe state occurrence holds member begun
-    exact ops.complete _ _ _ _ _ cleared stays begun fun _ same => by cases same; rfl
+    have left := ops.complete _ _ (.flows []) [] .outward cleared stays begun fun _ same => by cases same; rfl
+    split
+    · exact ops.endInstance _ _ _ left (by simp [Laws.State.terminated_ne_failed])
+    · exact left
   | error record =>
     obtain ⟨_ | code, message⟩ := record
     · cases ran
@@ -237,12 +240,12 @@ theorem exhausted_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Prop
   · obtain ⟨left, leaves, ran⟩ := ok_bind ran
     obtain ⟨related, -, ran⟩ := ok_bind ran
     cases ran
-    exact ops.fail _ _ (hostLeaves_keeps ops search holds settled leaves).1
+    exact ops.endInstance _ _ _ (hostLeaves_keeps ops search holds settled leaves).1 (by simp)
   · unfold Feature.Propagation.unhandledError at ran
     split at ran
     · obtain ⟨left, leaves, made⟩ := ok_map ran
       subst made
-      exact ops.fail _ _ (hostLeaves_keeps ops search holds settled leaves).1
+      exact ops.endInstance _ _ _ (hostLeaves_keeps ops search holds settled leaves).1 (by simp)
     · obtain ⟨left, leaves, ran⟩ := ok_bind ran
       split at ran
       · simp at ran
@@ -426,7 +429,7 @@ theorem searchScopes_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
           cases ran
           have chain := (steady.trans dropped.2.1).trans decidedSteady
           have instances := (decidedInstances.trans dropped.2.2).trans passedInstances
-          have begun := ops.begin _ element occurrence.id decidedKept ⟨occurrence, chain.scopes ▸ present, rfl⟩
+          have begun := ops.begin _ element occurrence.id (Feature.Propagation.handledFailure decided raised origin) decidedKept ⟨occurrence, chain.scopes ▸ present, rfl⟩
             (Laws.Flow.Anchored.held holds chain.grows (fun _ inside => chain.scopes ▸ inside)
               (fun _ _ inside => instances ▸ inside) (.inl rfl) (.inl (.inr (.inr (.inl
                 ⟨⟨occurrence, present, rfl⟩, levelCandidates_children (best?_mem handled)⟩)))))
@@ -468,12 +471,13 @@ theorem raise_spec {hooks : Feature.Propagation.PropagationHooks} {ctx : Ctx} {r
 The cancellation lane's (P3) share: what a Terminate End's arrival does, from which
 `Kernel.Proofs.Cancellation.Registered` proves `Laws.Scopes.TerminateClears` of the registered hooks. -/
 
-/-- A Terminate End's arrival clears its scope occurrence, keeping its own occurrence, and then completes it on no
-flow. -/
+/-- A Terminate End's arrival clears its scope occurrence, keeping its own occurrence, then completes it on no flow and,
+where that ends the instance, ends it terminated. -/
 theorem arriveThrow_terminate (ctx : Ctx) (header : Header) (payload : EventPayload) (occurrence : Occurrence)
     (state : State) : Feature.Propagation.arriveThrow ctx header payload .terminate occurrence state =
-      .ok ((state.clearInside ctx.positionLe occurrence.scope [occurrence.id]).signal
-        (.complete occurrence.id (.flows []) [] .outward)) := by
+      let left := (state.clearInside ctx.positionLe occurrence.scope [occurrence.id]).signal
+        (.complete occurrence.id (.flows []) [] .outward)
+      .ok (if ctx.endsInstance occurrence.scope then left.signal (.endInstance .terminated none) else left) := by
   unfold Feature.Propagation.arriveThrow
   rfl
 
@@ -894,7 +898,7 @@ theorem searchScopes_queues {motive : State → Prop} {raised : Raised} {origin 
             split
             · exact .same ((Laws.State.withdrawHeld_allSignals _ _).trans (calm.dropRuns _ _))
             · exact .refl _
-          have begun := (dropped.trans (catchDecided_quiet facts steps calm decision)).signal facts (steps.begin { element, scope := occurrence.id })
+          have begun := (dropped.trans (catchDecided_quiet facts steps calm decision)).signal facts (steps.begin { element, scope := occurrence.id, handled := Feature.Propagation.handledFailure decided raised origin })
           refine lift.trans (Appends.mono (fun _ => Or.inl) ?_)
           split
           · exact begun
