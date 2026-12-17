@@ -482,6 +482,12 @@ export interface Ctx {
    */
   readonly parkedRuns: ParkedIndex;
   /**
+   * `step.ts`: whether `ctxProvisional`'s numbers are the commit's: where the schedule fixes the order of the closure's
+   * units (`oneAtATime` in `step/offer.ts`), no unit yet to run issues an activation before one already issued (`unitCtx`);
+   * not by default. Only `ctxNameFits` reads it.
+   */
+  readonly numbersExact: boolean;
+  /**
    * `step.ts`: the order in which the occurrence named leaves, read in the state its leave runs from (`TakeOrder`), which
    * only `feature/flow.ts` reads. Fixed for the input's closure by `step` from the input and the state the input found
    * (`withTakeOrder` in `step/context.ts`); `Declared` by default, for a start and a cancellation, which CIB runs inside
@@ -670,12 +676,15 @@ export function ctxNameText(ctx: Ctx, state: State, name: InstanceName): string 
 }
 
 /**
- * Lean's `Ctx.nameFits`: whether `ctxNameText` takes at most `bound` UTF-8 bytes. An identifier grows with its numbers,
- * so the one `numberCeiling` gives decides it when that one fits, and the count `ctxProvisional` makes runs only near the
- * bound (`Laws.Hooks.nameFits_eq`).
+ * Lean's `Ctx.nameFits`: whether a name issued in the closure may stand against `bound` UTF-8 bytes while it runs. Where
+ * its numbers are not yet the commit's (`Ctx.numbersExact`) any may: which activations were issued before it depends on
+ * the schedule, so the commit alone judges it (`step/commit.ts` `boundIdentities`). Elsewhere `ctxNameText` must fit: an
+ * identifier grows with its numbers, so the one `numberCeiling` gives decides it when that one fits, and the count
+ * `ctxProvisional` makes runs only near the bound (`Laws.Hooks.nameFits_eq`).
  */
 export function ctxNameFits(ctx: Ctx, state: State, name: InstanceName, bound: number): boolean {
-  return utf8ByteSize(instanceTextWith(name, numberCeiling(state))) <= bound || utf8ByteSize(ctxNameText(ctx, state, name)) <= bound;
+  return !ctx.numbersExact || utf8ByteSize(instanceTextWith(name, numberCeiling(state))) <= bound ||
+    utf8ByteSize(ctxNameText(ctx, state, name)) <= bound;
 }
 
 /**

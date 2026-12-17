@@ -242,13 +242,14 @@ export function scheduledRuns(schedule: BranchSchedule, runs: ParkedIndex): Park
 
 /**
  * Lean's `unitCtx`: `ctx` for a unit of the closure that ran the units `log` records, the settle record `runs` beside it:
- * its unit order (`issuerOrder`), its issues' places in it (`issueRanks`) and, under `declarationDepthFirst`, the record
- * (`scheduledRuns`).
+ * its unit order (`issuerOrder`), its issues' places in it (`issueRanks`), under `declarationDepthFirst` the record
+ * (`scheduledRuns`), and whether a pending activation's number is already the commit's (`oneAtATime`).
  */
 export function unitCtx(ctx: Ctx, log: RunLog, runs: ParkedIndex): Ctx {
   const schedule = ctx.program.options.branchSchedule;
   return {
     ...ctx, issuerOrder: issuerOrder(schedule, log), issueRank: issueRanks(schedule, log), parkedRuns: scheduledRuns(schedule, runs),
+    numbersExact: oneAtATime(schedule),
   };
 }
 

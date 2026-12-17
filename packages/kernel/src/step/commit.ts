@@ -455,18 +455,17 @@ function pruneLeft(state: State): State["activations"] {
 }
 
 /**
- * Lean's `boundIdentities`: refuse a committed state that names a called instance past `Bounds.instanceIdentityBytes`
- * (OD14). A Call refuses such an instance when it invokes it (`invoke`) by the number its activation takes if no unit
- * yet to run issues another of its counter before it, which under `orderInvariant` the commit may raise
- * (`ctxProvisional`); this refuses that rest once the commit has resolved the name. It reads only the names the
- * closure's journal starts an occurrence in that a standing scope occurrence still calls (`calledIn`), each a lookup,
- * and none when the state calls no instance: a called instance the closure entered that still stands began its none
- * start in this closure under its name (`invoke` signals that begin in the root it enters), and every name its start
- * state calls is within the bound, as the commit that made that state, or the host's decode of it, checked.
+ * Lean's `boundIdentities`: refuse a closure that entered a called instance whose name the commit resolves past
+ * `Bounds.instanceIdentityBytes` (OD14), whether the instance still stands or ended in the closure: either way the
+ * journal names it, and no schedule changes the number the commit gives its Call's activation. The journal's started
+ * occurrences give every name entered, since a called instance begins its none start in the closure that enters it
+ * (`invoke` signals that begin in the root it enters); a name the start state calls is within the bound, as the commit
+ * that made that state, or the host's decode of it, checked. The process instance's own name is the host's. Under
+ * `declarationDepthFirst` the Call refused such a name already (`ctxNameFits`).
  */
 export function boundIdentities(bound: number, state: State): Outcome {
-  if (state.calledIn !== null && state.journal.some((transition) => transition.started.some(({ occurrence: { processInstanceId: name } }) =>
-    orderedGetD(state.calledIn, name, compareInstanceName, 0) !== 0 && utf8ByteSize(instanceText(name)) > bound))) {
+  if (state.journal.some((transition) => transition.started.some(({ occurrence: { processInstanceId: name } }) =>
+    !sameInstanceName(name, state.instanceId) && utf8ByteSize(instanceText(name)) > bound))) {
     return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only(capacity): a Call's activation number grows with its closure
   }
   return committed(state);
