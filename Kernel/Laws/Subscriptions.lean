@@ -1864,10 +1864,10 @@ def waitingAt (ctx : Ctx) (subscription : Subscription) (scope : ScopeOccurrence
 /-- `Hooks.openCatch` opens one item, for what the catch waits for. -/
 theorem openCatch_waits {ctx : Ctx} {subscription : Subscription} {occurrence : Occurrence} {state : State} :
     Feature.Subscriptions.openCatch ctx subscription occurrence state =
-      (waitingAt ctx subscription occurrence.scope state).map fun kind => state.openItem kind occurrence := by
+      (waitingAt ctx subscription (state.ownScope occurrence.id occurrence.scope) state).map fun kind => state.openItem kind occurrence := by
   unfold Feature.Subscriptions.openCatch waitingAt
   simp only [bind, Except.bind]
-  cases Feature.Subscriptions.waitKind ctx { values := state.evalContext ctx.program occurrence.scope } subscription with
+  cases Feature.Subscriptions.waitKind ctx { values := state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope) } subscription with
   | error e => rfl
   | ok kind => cases kind <;> rfl
 

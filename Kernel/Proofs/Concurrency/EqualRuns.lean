@@ -58,7 +58,7 @@ theorem apart'_enabled_of {hooks : Hooks} {ctx : Ctx} {rule : Rule ctx.program} 
       Bridge.Sound ctx.program (bounded state) (a.against b) (effect state x))
     (exposed : ExposedPairs hooks ctx bounded effect rule log start) {d : Option UnitKey} {log' : Step.RunLog} {state : State}
     (reach : Concurrency.Reaches hooks ctx none log start d log' state) {x y : Item} (together : Together hooks ctx d state x y)
-    (activeX : Active ctx state x) (activeY : Active ctx state y) : Bridge.Apart' (effect state x) (effect state y) := by
+    (activeX : Active state x) (activeY : Active state y) : Bridge.Apart' (effect state x) (effect state y) := by
   obtain ⟨g, derived⟩ := derived_of_reaches (rule := rule) reach (rule.start start)
   obtain ⟨parting⟩ := (holds_derived steps started derived).parted x y activeX activeY together.1
   have free := unordered _ _ _ _ _ _ _ _ _ _ derived together parting.inLeft parting.inRight parting.parts

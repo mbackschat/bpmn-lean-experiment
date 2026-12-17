@@ -40,14 +40,16 @@ open Kernel.State (atOrBelow below)
 
 variable {le : Issue → Issue → Bool}
 
-/-- A token on `flow` reaches the Terminate End `element`. -/
-structure PlainTerminate (ctx : Ctx) (flow : FlowId) (element : ElementId) (header : Header) (payload : EventPayload) : Prop where
+/-- A token on `flow` reaches the Terminate End `element` in a scope occurrence whose abnormal end leaves the instance running. -/
+structure PlainTerminate (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (element : ElementId) (header : Header) (payload : EventPayload) : Prop where
   target : ctx.program.target? flow = some element
   found : ctx.program.element? element = some (.event header payload)
   role : payload.role = .throw .terminate
   before : (Element.event header payload).jobBefore = false
+  unframed : payload.envelope.inputs = [] ∧ ctx.program.framesElement (.event header payload) = false
   after : (Element.event header payload).jobAfter = false
   outputs : (Element.event header payload).parameters.2 = []
+  runsOn : ctx.endsInstance scope = false
   schedule : ctx.program.options.branchSchedule = .orderInvariant
   order : ctx.program.options.conditionOrder = .afterOutputs
 
@@ -141,7 +143,7 @@ theorem Lone.owns {id : OccurrenceId} {t : State} (lone : Lone id t) : t.ownedBy
     | some entry => simpa [Option.filter] using lone.scopes k entry found
 
 theorem complete_ended {ctx : Ctx} (unmarked : Unmarked ctx.program) {u : UnitKey} {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId}
-    {header : Header} {payload : EventPayload} (plain : PlainTerminate ctx f d header payload) {type_ : String}
+    {header : Header} {payload : EventPayload} (plain : PlainTerminate ctx f σ d header payload) {type_ : String}
     (typed : ctx.program.sourceType? d = some type_) {a : State}
     (found : a.occurrenceMap[(⟨σ, d, .fresh u 0⟩ : OccurrenceId)]? = some (begunTask u f d σ)) (lone : Lone ⟨σ, d, .fresh u 0⟩ a) :
     complete Registry.hooks ctx ⟨σ, d, .fresh u 0⟩ (.flows []) [] .outward a = .ok (endedTask (begunTask u f d σ) a) := by
@@ -156,7 +158,9 @@ theorem complete_ended {ctx : Ctx} (unmarked : Unmarked ctx.program) {u : UnitKe
     · exact .inl rfl
     · split
       · exact .inl rfl
-      · exact .inr rfl
+      · split
+        · exact .inl rfl
+        · exact .inr rfl
   have kept : Feature.Compensation.completed ctx (begunTask u f d σ) a = .ok a := by
     unfold Feature.Compensation.completed
     rcases placed with none_ | some_
@@ -273,7 +277,7 @@ theorem opened_ready {program : Program} {s : State} (formed : WellFormed progra
 theorem tokenUnit_terminate {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (unmarked : Unmarked ctx.program)
     (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey} (unseeded : u ≠ .ofRoot .seed) (fresh : s.transitions.contains u = false) (absorbs : Absorbs ctx u)
     {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload}
-    (plain : PlainTerminate ctx f d header payload) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
+    (plain : PlainTerminate ctx f σ d header payload) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
     (stands : s.stands σ = true) :
     lift (tokenUnit Registry.hooks ctx u (.flow f σ)) s = termRun ctx u f d σ type_ s := by
   have run := at_.running
@@ -304,9 +308,11 @@ theorem tokenUnit_terminate {ctx : Ctx} {s : State} (at_ : Resting ctx.program s
     have opened' : ({ s.takeToken u with issuing := u, issueNext := 0 } : State).beginOccurrence (request d σ f) .element type_ =
         (t, begunTask u f d σ) := opened
     simp only [typed, requireScope, stood, ite_true, role, bind, Except.bind, opened', deferred_unmarked unmarked]
-    simp only [dispatch, runStages, entryOf, plain.found, bodyLoop?, eventEntry, plain.role, Laws.Registry.hooks_arriveThrow,
+    simp only [dispatch, runStages, entryOf, plain.found, bodyLoop?, eventEntry, plain.role, Laws.Registry.hooks_enterEvent,
+      Laws.Work.enterEvent_unframed plain.unframed, Laws.Registry.hooks_arriveThrow,
       bind, Except.bind, List.isEmpty_nil, ite_true, afterEntry, Option.isNone_none, Bool.not_false, Bool.and_self]
-    exact Laws.Propagation.arriveThrow_terminate ctx header payload (begunTask u f d σ) t
+    refine (Laws.Propagation.arriveThrow_terminate ctx header payload (begunTask u f d σ) t).trans ?_
+    simp only [show (begunTask u f d σ).scope = σ from rfl, plain.runsOn, Bool.false_eq_true, ite_false]
   have seed : (u == UnitKey.ofRoot .seed) = false := by simpa using unseeded
   have unrun : (s.takeToken u).transitions.contains u = false := by rw [← fresh]; simp [takeToken_eq]
   have empty : (s.takeToken u).batchSignals.length = 0 := by simp [takeToken_eq, signals]
@@ -442,7 +448,7 @@ theorem opened_clearable {program : Program} {s s' : State} (formed : WellFormed
 the scope occurrence it clears. -/
 theorem terminate_local {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey}
     (unseeded : u ≠ .ofRoot .seed) (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header}
-    {payload : EventPayload} (plain : PlainTerminate ctx f d header payload) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
+    {payload : EventPayload} (plain : PlainTerminate ctx f σ d header payload) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
     {s : State} (at_ : Resting ctx.program s) (fresh : s.transitions.contains u = false) (stands : σ ∈ s.scopeMap) :
     LocalAt (fun t => Resting ctx.program t ∧ SameInside σ s t) (lift (tokenUnit Registry.hooks ctx u (.flow f σ))) ⟨TermReads u σ s, TermWrites u σ s⟩ s := by
   have issuing : s.issuing = .ofRoot .seed := congrArg Prod.fst at_.running
@@ -626,7 +632,7 @@ theorem termRun_indexes {ctx : Ctx} {u : UnitKey} {f : FlowId} {d : ElementId} {
 theorem terminate_settled {ctx : Ctx} {s t : State} (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) (at_ : Settled ctx.program s)
     {u : UnitKey} (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId}
     (queued : s.queuedTokens[u]? = some (.flow f σ)) {d : ElementId} {header : Header} {payload : EventPayload}
-    (plain : PlainTerminate ctx f d header payload) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
+    (plain : PlainTerminate ctx f σ d header payload) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
     (ran : tokenUnit Registry.hooks ctx u (.flow f σ) s = .ok t) : Settled ctx.program t := by
   obtain ⟨formed, between⟩ := tokenUnit_formed at_.formed at_.between queued ran
   obtain ⟨fresh, unseeded⟩ := ran_fresh ran
@@ -716,7 +722,7 @@ theorem terminate_within {program : Program} {s : State} (formed : WellFormed pr
 
 /-- How the unit lies beside another removal: it runs where its token stands, and an Event is no scope occurrence's element. -/
 theorem terminate_beside {ctx : Ctx} {u : UnitKey} {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload}
-    (plain : PlainTerminate ctx f d header payload) {s : State} (formed : WellFormed ctx.program s) (queued : s.queuedTokens[u]? = some (.flow f σ))
+    (plain : PlainTerminate ctx f σ d header payload) {s : State} (formed : WellFormed ctx.program s) (queued : s.queuedTokens[u]? = some (.flow f σ))
     {entry : ScopeOccurrence} (found : s.scopeMap[σ]? = some entry) (anchors : Removal.Anchors ctx.program (terminated header) entry) {W : Cell → Prop} :
     Beside ctx.program u s (terminateEffect σ d entry s) ⟨TermReads u σ s, W⟩ where
   stands _ places := by cases places; exact Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)
@@ -736,7 +742,7 @@ theorem terminate_beside {ctx : Ctx} {u : UnitKey} {f : FlowId} {σ : ScopeOccur
 
 /-- The unit leaves alone what every scope occurrence that lies apart of the one it clears holds. -/
 theorem terminate_confined {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey} (absorbs : Absorbs ctx u)
-    {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload} (plain : PlainTerminate ctx f d header payload)
+    {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload} (plain : PlainTerminate ctx f σ d header payload)
     {type_ : String} (typed : ctx.program.sourceType? d = some type_) {s t : State} (at_ : Settled ctx.program s)
     (queued : s.queuedTokens[u]? = some (.flow f σ)) (ran : tokenUnit Registry.hooks ctx u (.flow f σ) s = .ok t) {base : ScopeOccurrenceId}
     (outside : ¬ Above σ base) (around : ¬ Above base σ) : SameInside base s t := by
@@ -771,7 +777,7 @@ theorem terminate_confined {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffe
 /-- What the Terminate End's unit owes, beside another removal or not. -/
 theorem terminate_owed {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey}
     (unseeded : u ≠ .ofRoot .seed) (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header}
-    {payload : EventPayload} (plain : PlainTerminate ctx f d header payload) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
+    {payload : EventPayload} (plain : PlainTerminate ctx f σ d header payload) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
     {s : State} (at_ : Settled ctx.program s) (fresh : s.transitions.contains u = false) {entry : ScopeOccurrence}
     (found : s.scopeMap[σ]? = some entry) (anchors : Removal.Anchors ctx.program (terminated header) entry) (queued : s.queuedTokens[u]? = some (.flow f σ)) :
     Owed Registry.hooks ctx (.token u (.flow f σ)) u s (terminateEffect σ d entry s) True := by

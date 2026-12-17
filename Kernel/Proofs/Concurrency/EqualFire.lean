@@ -109,7 +109,9 @@ theorem complete_wait {ctx : Ctx} {a : State} (unmarked : Unmarked ctx.program) 
     · exact .inl rfl
     · split
       · exact .inl rfl
-      · exact .inr rfl
+      · split
+        · exact .inl rfl
+        · exact .inr rfl
   have kept : Feature.Compensation.completed ctx occurrence a = .ok a := by
     unfold Feature.Compensation.completed
     rcases placed with none_ | some_
@@ -222,7 +224,7 @@ theorem unitRun_fire {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (unma
       unfold Feature.Subscriptions.admitFiring Feature.Subscriptions.signalVariables
       simp only [waits, delivered, hears, plain.empty.1, plain.empty.2, Bool.not_true, Bool.false_eq_true, ite_false, Option.isSome_none]
       cases ctx.program.options.signalPayload <;> simp [admitValues, bind, Except.bind, pure, Except.pure, Functor.map, Except.map]
-    simp only [Feature.Subscriptions.fireCatch, admitted, bind, Except.bind, shut]
+    simp only [Feature.Subscriptions.fireCatch, admitted, bind, Except.bind, shut, List.filter_nil]
   have absorbed : absorb Registry.hooks ctx 0 (a.signal (.complete item.id.occurrence .outgoing [] .outward)) = .ok (leftTask occurrence out a) := by
     have back : ({ a.signal (.complete item.id.occurrence .outgoing [] .outward) with batchSignals := [] } : State) = a := by rw [signal_eq, ← unbatched']
     have none_ : a.slots.multiInstanceMap[item.id.occurrence]? = none := by rw [slots']; exact waiting.unbodied

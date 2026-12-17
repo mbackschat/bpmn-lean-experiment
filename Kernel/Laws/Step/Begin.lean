@@ -332,10 +332,12 @@ theorem beginActs_eq (request : BeginRequest) :
   unfold beginActs
   rfl
 
-/-- The begin of a catch Event by a token opens its item (`Hooks.openCatch`), then runs its behaviour (`Hooks.behaveCatch`). -/
+/-- The begin by a token of a catch Event that enters no frame opens its item (`Hooks.openCatch`), then runs its behaviour
+(`Hooks.behaveCatch`). -/
 theorem begin_catch {hooks : Hooks} {ctx : Ctx} {element : ElementId} {scope : ScopeOccurrenceId} {flow : FlowId} {header : Header}
     {payload : EventPayload} {subscription : Subscription} {sourceType : String} {state next : State} {occurrence : Occurrence}
     (found : ctx.program.element? element = some (.event header payload)) (role : payload.role = .catch subscription)
+    (unframed : ∀ t, hooks.enterEvent ctx header payload occurrence t = .ok t)
     (typed : ctx.program.sourceType? element = some sourceType) (stands : state.stands scope = true)
     (begun : state.beginOccurrence { element, scope, incoming := some flow } .element sourceType = (next, occurrence)) (same : occurrence.element = element) :
     begin hooks ctx { element, scope, incoming := some flow } state =
@@ -343,7 +345,7 @@ theorem begin_catch {hooks : Hooks} {ctx : Ctx} {element : ElementId} {scope : S
   have counts : roleOf ctx.program { element, scope, incoming := some flow } = .element := by simp [roleOf, found, Laws.IL.envelope?_event]
   unfold begin
   simp only [typed, requireScope_of stands, counts, begun, bind, Except.bind]
-  simp only [dispatch, runStages, entryOf, same, found, bodyLoop?, Laws.IL.envelope?_event, Option.bind_none, ite_self, eventEntry, role, bind, Except.bind, List.isEmpty_nil, ite_true]
+  simp only [dispatch, runStages, entryOf, same, found, bodyLoop?, Laws.IL.envelope?_event, Option.bind_none, ite_self, eventEntry, role, unframed, ite_self, bind, Except.bind, List.isEmpty_nil, ite_true]
   cases hooks.openCatch ctx subscription occurrence next with
   | error e => rfl
   | ok entered => simp only [afterEntry, Option.isNone_none, Bool.not_false, Bool.and_self, ite_true, bind, Except.bind]

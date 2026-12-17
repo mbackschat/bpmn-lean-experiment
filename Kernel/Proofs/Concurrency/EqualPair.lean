@@ -294,12 +294,21 @@ theorem unissued_item {program : Program} {s : State} (formed : WellFormed progr
     · rw [fresh] at ran; cases ran
     · exact absurd (same.trans idle) unseeded
 
+/-- An occurrence that leaves by its flows is published where it begins. -/
+theorem home?_flow : Continuation.flow.home? = none := by rfl
+
 /-- A key no unit has issued owns no scope occurrence. -/
 theorem unowned {program : Program} {s : State} (formed : WellFormed program s) {id : OccurrenceId}
     (absent : s.occurrenceMap[id]? = none) : s.ownedBy id = [] := by
   rw [ownedBy_eq formed.owners, List.filter_eq_nil_iff]
   intro entry member named
   exact ownerless formed absent entry member (by simpa using named)
+
+/-- An occurrence just begun under such a key has no frame: it reads where it stands. -/
+theorem begun_frameless {program : Program} {s t : State} (formed : WellFormed program s) {id : OccurrenceId} {σ : ScopeOccurrenceId}
+    (absent : s.occurrenceMap[id]? = none) (owners : t.owners = s.owners) (scopes : t.scopeMap = s.scopeMap) : t.ownScope id σ = σ := by
+  have none_ : t.ownedBy id = [] := by rw [← unowned formed absent]; simp [State.ownedBy, owners, scopes]
+  simp [State.ownScope, State.localScope?, none_]
 
 /-- The unit of the closure that takes the token queued under `unit` and moves it, its reach reports emptied. -/
 def tokenUnit (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (token : Token) (s : State) : Outcome :=

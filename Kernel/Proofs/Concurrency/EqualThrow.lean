@@ -41,6 +41,7 @@ structure PlainThrow (ctx : Ctx) (flow : FlowId) (element : ElementId) (header :
   role : payload.role = .throw (.signal record)
   placement : payload.placement = .intermediate
   before : (Element.event header payload).jobBefore = false
+  unframed : payload.envelope.inputs = [] ∧ ctx.program.framesElement (.event header payload) = false
   after : (Element.event header payload).jobAfter = false
   outgoing : payload.outgoing = [out]
   flow : ∃ found, ctx.program.flow? out = some found ∧ found.condition = none
@@ -113,7 +114,9 @@ theorem complete_throw {ctx : Ctx} {s : State} (formed : WellFormed ctx.program 
     · exact .inl rfl
     · split
       · exact .inl rfl
-      · exact .inr rfl
+      · split
+        · exact .inl rfl
+        · exact .inr rfl
   have kept : Feature.Compensation.completed ctx (begunTask u f d σ) a = .ok a := by
     unfold Feature.Compensation.completed
     rcases placed with none_ | some_
@@ -184,14 +187,15 @@ theorem batchEnded_at {Holds : State → Prop} {u : UnitKey} {cause : Cause} {el
 /-! ## The unit is its stages -/
 
 theorem throwSignal_heard {ctx : Ctx} (unmarked : Unmarked ctx.program) {payload : EventPayload} (placement : payload.placement = .intermediate)
-    (record : SignalThrow) (origin : Origin) (occurrence : Occurrence) (s : State) (unbatched : s.batchSignals = []) :
+    (record : SignalThrow) (origin : Origin) (occurrence : Occurrence) (s : State) (unbatched : s.batchSignals = [])
+    (own : s.ownScope occurrence.id occurrence.scope = occurrence.scope) :
     throwSignal ctx payload record origin occurrence s = (heardAt ctx record origin occurrence.scope s).map fun found =>
       if found.receivers.isEmpty then (noted occurrence found s).signal (.complete occurrence.id .outgoing [] .outward) else noted occurrence found s := by
   have visible : s.visible ctx.program occurrence.scope = (s.evalContext ctx.program occurrence.scope).variables := by
     simp only [Laws.Hooks.evalContext_eq]
   have leave : throwLeave payload = .outgoing := by simp only [throwLeave, placement]
   unfold throwSignal heardAt
-  simp only [visible, crossed_unmarked unmarked, bind, Except.bind, Bool.false_eq_true, ite_false, leave]
+  simp only [own, visible, crossed_unmarked unmarked, bind, Except.bind, Bool.false_eq_true, ite_false, leave]
   cases ctx.evaluateBusinessKey (s.evalContext ctx.program occurrence.scope) "signal-business-key-type" record.businessKey with
   | error e => rfl
   | ok key =>
@@ -237,6 +241,7 @@ theorem tokenUnit_throw {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (u
   dsimp only at scopes variables clock owners items attached signals' intents' writes' cancelled entered slots found named
   subst named
   have unbatched : t.batchSignals = [] := signals'.trans signals
+  have own : t.ownScope (begunTask u f d σ).id σ = σ := begun_frameless formed absent owners scopes
   have ran : arrive Registry.hooks ctx f σ { s.takeToken u with issuing := u, issueNext := 0 } =
       throwSignal ctx payload record { originOf (begunTask u f d σ) with element := header.id } (begunTask u f d σ) t := by
     unfold arrive
@@ -245,7 +250,8 @@ theorem tokenUnit_throw {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (u
     have opened' : ({ s.takeToken u with issuing := u, issueNext := 0 } : State).beginOccurrence (request d σ f) .element type_ =
         (t, begunTask u f d σ) := opened
     simp only [typed, requireScope, stood, ite_true, role, bind, Except.bind, opened', deferred_unmarked unmarked]
-    simp only [dispatch, runStages, entryOf, plain.found, bodyLoop?, eventEntry, plain.role, Laws.Registry.hooks_arriveThrow,
+    simp only [dispatch, runStages, entryOf, plain.found, bodyLoop?, eventEntry, plain.role, Laws.Registry.hooks_enterEvent,
+      Laws.Work.enterEvent_unframed plain.unframed, Laws.Registry.hooks_arriveThrow,
       bind, Except.bind, List.isEmpty_nil, ite_true, afterEntry, Option.isNone_none, Bool.not_false, Bool.and_self, arriveThrow]
     rfl
   have seed : (u == UnitKey.ofRoot .seed) = false := by simpa using unseeded
@@ -255,7 +261,7 @@ theorem tokenUnit_throw {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (u
   have off : ∀ b : State, b.issuing = t.issuing → offerFiring ctx b = false := fun _ same => absorbs _ (same.trans entered)
   unfold lift tokenUnit moveToken microStep throwRun
   simp only [unrun, seed, Bool.or_self, Bool.false_eq_true, ite_false, bind, Except.bind, deferred_unmarked unmarked, ran, andThen,
-    opened, empty, throwSignal_heard unmarked plain.placement record _ _ t unbatched]
+    opened, empty, throwSignal_heard unmarked plain.placement record _ _ t unbatched own]
   cases heardAt ctx record { originOf (begunTask u f d σ) with element := header.id } σ t with
   | error e => rfl
   | ok heard =>

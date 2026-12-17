@@ -44,7 +44,7 @@ inductive Cell where
   | run (key : RunKey) | retained (issue : Issue) | touchedRun (key : RunKey) | touchedRecord (issue : Issue)
   /-- The running micro-step's own parts: its issuer, its batches, its writes and its draft. -/
   | running
-  | instanceId | status | clock | failure | completionBase | nextOrder | journal | intents | offerSeed
+  | instanceId | status | clock | failure | handledError | completionBase | nextOrder | journal | intents | offerSeed
 
 /-- The running micro-step's own parts. -/
 def runningOf (s : State) := (s.issuing, s.issueNext, s.batchTokens, s.batchSignals, s.batchIntents, s.writes, s.draft)
@@ -87,6 +87,7 @@ def Cell.Agree : Cell → State → State → Prop
   | .status, s, t => t.status = s.status
   | .clock, s, t => t.logicalTimeMs = s.logicalTimeMs
   | .failure, s, t => t.failure = s.failure
+  | .handledError, s, t => t.handledError = s.handledError
   | .completionBase, s, t => t.completionBase = s.completionBase
   | .nextOrder, s, t => t.nextOrder = s.nextOrder
   | .journal, s, t => t.journal = s.journal
@@ -182,6 +183,7 @@ theorem Cell.ext {s t : State} (agree : ∀ c : Cell, c.Agree s t) (gathered : G
   case status => exact agree .status
   case logicalTimeMs => exact agree .clock
   case failure => exact agree .failure
+  case handledError => exact agree .handledError
   case completionBase => exact agree .completionBase
   case nextOrder => exact agree .nextOrder
   case journal => exact agree .journal

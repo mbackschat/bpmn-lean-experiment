@@ -102,10 +102,6 @@ inductive ThrowReads (ctx : Ctx) (record : SignalThrow) (origin : Origin) (occur
       ReceiverReads address s c → ThrowReads ctx record origin occurrence s c
   | instanceId : ThrowReads ctx record origin occurrence s .instanceId
 
-/-- The cells of a Signal throw: it writes its own batches and nothing else. -/
-def throwCells (ctx : Ctx) (record : SignalThrow) (origin : Origin) (occurrence : Occurrence) (s : State) : Footprint :=
-  ⟨ThrowReads ctx record origin occurrence s, (· = .running)⟩
-
 theorem signals_fold (items : List OpenItem) (made : OpenItem → Signal) (s : State) :
     items.foldl (fun state item => state.signal (made item)) s = { s with batchSignals := s.batchSignals ++ items.map made } := by
   induction items generalizing s with
@@ -113,47 +109,6 @@ theorem signals_fold (items : List OpenItem) (made : OpenItem → Signal) (s : S
   | cons item rest ih =>
     rw [List.foldl_cons, ih, signal_eq]
     simp only [List.map_cons, List.append_assoc, List.singleton_append]
-
-/-- **The registered Signal throw is a local step**, for every payload, context and state of a program that crosses no mark
-(every admitted `orderInvariant` program, `Laws.AdmissionRegistry.unmarked_of_admit`): the whole scan included. -/
-theorem throwSignal_local {Holds : State → Prop} (ctx : Ctx) (payload : EventPayload) (record : SignalThrow) (origin : Origin)
-    (occurrence : Occurrence) (invariant : ctx.program.options.branchSchedule = .orderInvariant) (unmarked : Unmarked ctx.program) :
-    Local Holds (fun s => (throwSignal ctx payload record origin occurrence s).map (·, ())) (throwCells ctx record origin occurrence) := by
-  intro s s' _ _ agree
-  have context := evalContext_seen (program := ctx.program) (scope := occurrence.scope) fun c seen => agree c (.evaluated seen)
-  have visible := visible_seen (program := ctx.program) (base := occurrence.scope) fun c seen => agree c (.evaluated (.seen seen))
-  have thrower : throwerRef s' origin = throwerRef s origin := by
-    simp only [throwerRef, instanceOf_seen (fun c seen => agree c (.thrower seen)) (agree _ .instanceId)]
-  have run := agree _ .running
-  simp only [Cell.Agree, runningOf, Prod.mk.injEq] at run
-  obtain ⟨r1, r2, r3, r4, r5, r6, r7⟩ := run
-  have issuers : ctx.recordedIssuer s' record.asynchronous = ctx.recordedIssuer s record.asynchronous := by
-    simp only [Ctx.recordedIssuer, crossed_unmarked unmarked]
-  simp only [throwSignal, context, visible, crossed_unmarked unmarked, thrower, issuers, bind, Except.bind, Bool.and_false,
-    Bool.false_eq_true, ite_false, signals_fold]
-  cases ctx.evaluateBusinessKey (s.evalContext ctx.program occurrence.scope) "signal-business-key-type" record.businessKey with
-  | error e => exact ⟨fun _ _ => ⟨e, rfl⟩, fun _ _ ran => (nomatch ran)⟩
-  | ok businessKey =>
-    cases signalPayload ctx (s.evalContext ctx.program occurrence.scope) (s.visible ctx.program occurrence.scope) record with
-    | error e => exact ⟨fun _ _ => ⟨e, rfl⟩, fun _ _ ran => (nomatch ran)⟩
-    | ok variables =>
-      cases addressed : thrownAddress ctx (s.evalContext ctx.program occurrence.scope) record with
-      | error e => exact ⟨fun _ _ => ⟨e, rfl⟩, fun _ _ ran => (nomatch ran)⟩
-      | ok address =>
-        have receivers := ownReceivers_congr invariant fun c reads => agree c (.receivers addressed reads)
-        simp only [receivers]
-        cases ctx.recordedIssuer s record.asynchronous with
-        | error e => exact ⟨fun _ _ => ⟨e, rfl⟩, fun _ _ ran => (nomatch ran)⟩
-        | ok issuer =>
-          refine ⟨fun _ failed => (nomatch failed), fun t a ran => ?_⟩
-          obtain rfl := congrArg Prod.fst (Except.ok.inj ran)
-          refine ⟨_, rfl, fun c => ?_⟩
-          by_cases own : c = .running
-          · subst own
-            refine ⟨fun _ => ?_, fun h => absurd rfl h⟩
-            simp [Cell.Agree, runningOf, signal_eq, r1, r2, r3, r4, r5, r6, r7]
-          · refine ⟨fun h => absurd h own, fun _ => ?_⟩
-            cases c <;> first | exact absurd rfl own | exact ⟨rfl, rfl⟩
 
 /-! ## Putting an item is local, scans included -/
 

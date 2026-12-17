@@ -296,10 +296,12 @@ def catchUnit : UnitKey := split0.tokenUnit 1
 theorem throwQueued : s1.queuedTokens[throwUnit]? = some (.flow ⟨"t"⟩ State.root) := isFlow_eq (by decide +kernel)
 theorem catchQueued : s1.queuedTokens[catchUnit]? = some (.flow ⟨"c"⟩ State.root) := isFlow_eq (by decide +kernel)
 
+theorem stillRuns {status : InstanceStatus} (runs : status.isRunning = true) : status = .running := by cases status <;> first | rfl | cases runs
+
 /-- The state stands where a run of the closure relation reached it, from the opening a start input attempts. -/
 theorem reached1 : Concurrency.Reaches Registry.hooks (ctxOf throwing) none (RunLog.record {} input0) s0 none
     (recorded (RunLog.record {} input0) (hit _ t1).1) s1 :=
-  .step (by decide +kernel) (hit_ok _ t1) (.refl _ _ _)
+  .step (stillRuns (by decide +kernel)) (hit_ok _ t1) (.refl _ _ _)
 
 theorem opened1 : OpensAttempt Registry.hooks throwing (.start given) (got _ t0) :=
   opens_of (fired := got _ (by decide +kernel : (Registry.hooks.startsFired (ctxOf throwing) given).toOption.isSome = true)) (got_ok _ _)
@@ -353,6 +355,7 @@ theorem throws : PlainThrow (ctxOf throwing) ⟨"t"⟩ ⟨"T"⟩ throwHeader thr
   role := rfl
   placement := rfl
   before := rfl
+  unframed := ⟨rfl, rfl⟩
   after := rfl
   outgoing := rfl
   flow := ⟨_, rfl, rfl⟩
@@ -365,6 +368,7 @@ theorem catches : PlainCatch (ctxOf throwing) ⟨"c"⟩ ⟨"C"⟩ catchHeader ca
   role := rfl
   unconditioned := rfl
   before := rfl
+  unframed := ⟨rfl, rfl⟩
 
 /-- **Every premise of `throw_catch_commute` holds** at a state a run of an admitted program reaches: the theorem, applied. -/
 theorem throw_catch_witness : ∃ t t' x,
@@ -595,7 +599,9 @@ theorem complete_start {s : State} (formed : WellFormed terminating s) {w : Unit
     · exact .inl rfl
     · split
       · exact .inl rfl
-      · exact .inr rfl
+      · split
+        · exact .inl rfl
+        · exact .inr rfl
   have kept : Feature.Compensation.completed ctx2 (begunStart w σ) a = .ok a := by
     unfold Feature.Compensation.completed
     rcases placed with none_ | some_
@@ -695,7 +701,7 @@ theorem signalUnit_start {s : State} (at_ : Resting terminating s) {w : UnitKey}
 /-! ### The states reached -/
 
 theorem fire_token {ctx : Ctx} {d : Option UnitKey} {key : UnitKey} {token : Token} {s after : State}
-    (enabled : ((enabledUnits s d (idleChecks ctx s)).find? (ClosureUnit.token key).names).isSome = true) (queued : s.queuedTokens[key]? = some token)
+    (enabled : ((enabledUnits s d (idleChecks s)).find? (ClosureUnit.token key).names).isSome = true) (queued : s.queuedTokens[key]? = some token)
     (ran : tokenUnit Registry.hooks ctx key token s = .ok after) : fire Registry.hooks ctx d (.token key) s = some (.ok ([key], after)) := by
   obtain ⟨e, found⟩ := Option.isSome_iff_exists.mp enabled
   have member := List.mem_of_find?_eq_some found
@@ -714,7 +720,7 @@ theorem fire_token {ctx : Ctx} {d : Option UnitKey} {key : UnitKey} {token : Tok
     | ok left => rw [moved] at ran; cases ran; rfl
 
 theorem fire_signal {ctx : Ctx} {d : Option UnitKey} {key : UnitKey} {next : Signal} {s after : State}
-    (enabled : ((enabledUnits s d (idleChecks ctx s)).find? (ClosureUnit.signal key).names).isSome = true) (queued : s.queuedSignals[key]? = some next)
+    (enabled : ((enabledUnits s d (idleChecks s)).find? (ClosureUnit.signal key).names).isSome = true) (queued : s.queuedSignals[key]? = some next)
     (ran : microStep Registry.hooks ctx key (.signal (signalName next)) none State.root (dispatchSignal Registry.hooks ctx next)
       { s with queuedSignals := s.queuedSignals.erase key } = .ok after) :
     fire Registry.hooks ctx d (.signal key) s = some (.ok ([key], { after with reporting := [] })) := by
@@ -773,7 +779,7 @@ theorem batchEnded_indexes {s : State} (compact : Compact s) (bound : VarsBound 
     bound.frame (by simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq]) (by simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq])⟩
 
 theorem settled2 : Settled terminating r2 := by
-  have formed := Proofs.Step.reaches_wellFormed (Concurrency.Reaches.step (log := RunLog.record {} input0) (by decide +kernel) fired2 (.refl _ _ _)) settled0.formed settled0.between
+  have formed := Proofs.Step.reaches_wellFormed (Concurrency.Reaches.step (log := RunLog.record {} input0) (stillRuns (by decide +kernel)) fired2 (.refl _ _ _)) settled0.formed settled0.between
   obtain ⟨scopes, variables, _⟩ := openedTask_kept (u := enterUnit) (f := ⟨"t"⟩) (d := ⟨"U"⟩) (σ := State.root) (type_ := "bpmn:SubProcess") r0
   have compact : Compact (enteredBody enterUnit r0) := by
     unfold enteredBody
@@ -805,7 +811,7 @@ theorem fired3 : fire Registry.hooks ctx2 none (.signal beginUnit) r2 = some (.o
 
 theorem reached2 : Concurrency.Reaches Registry.hooks ctx2 none (RunLog.record {} input0) r0 (some (batchOf beginUnit))
     (recorded (recorded (RunLog.record {} input0) [enterUnit]) [beginUnit]) r3 :=
-  .step (by decide +kernel) fired2 (.step (by decide +kernel) fired3 (.refl _ _ _))
+  .step (stillRuns (by decide +kernel)) fired2 (.step (stillRuns (by decide +kernel)) fired3 (.refl _ _ _))
 
 theorem settled3 : Settled terminating r3 := by
   have formed := Proofs.Step.reaches_wellFormed reached2 settled0.formed settled0.between
@@ -844,13 +850,15 @@ theorem catchQueued2 : r3.queuedTokens[catchUnit']? = some (.flow ⟨"c"⟩ Stat
 
 /-! ### The two units there -/
 
-theorem terminates : PlainTerminate ctx2 ⟨"x"⟩ ⟨"X"⟩ terminateHeader terminatePayload where
+theorem terminates : PlainTerminate ctx2 ⟨"x"⟩ σ ⟨"X"⟩ terminateHeader terminatePayload where
   target := rfl
   found := rfl
   role := rfl
   before := rfl
+  unframed := ⟨rfl, rfl⟩
   after := rfl
   outputs := rfl
+  runsOn := by decide +kernel
   schedule := rfl
   order := rfl
 
@@ -860,6 +868,7 @@ theorem catches2 : PlainCatch ctx2 ⟨"c"⟩ ⟨"C"⟩ catchHeader catchPayload 
   role := rfl
   unconditioned := rfl
   before := rfl
+  unframed := ⟨rfl, rfl⟩
 
 theorem stood3 : r3.stands σ = true := stands_of settled3.formed (queued_stands settled3.formed terminateQueued)
 theorem stoodRoot3 : r3.stands State.root = true := stands_of settled3.formed (queued_stands settled3.formed catchQueued2)

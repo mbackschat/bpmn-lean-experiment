@@ -205,6 +205,6 @@ theorem exposed_apart {program : Program} (il : Laws.IL.ILNested program) {s : S
     Bridge.ExposedApart program (Removal.RunRemoves program s) own other effect effect' :=
   fun _ _ place _ _ bounded places reached =>
     let ⟨exposed, known, _, held, at_, placed⟩ := exposes place places
-    ⟨place.element, exposed, Removal.removes_of_run il nested formed.distinct bounded held at_ placed known reached⟩
+    ⟨place.element, exposed, .removes (Removal.removes_of_run il nested formed.distinct bounded held at_ placed known reached)⟩
 
 end Kernel.Proofs.Concurrency.Equal

@@ -182,14 +182,14 @@ theorem waits_apart {program : Program} (il : Laws.IL.ILNested program) {s : Sta
     Bridge.ExposedApart program (Removal.RunRemoves program s) own other effect effect' :=
   fun _ _ place withdraws _ bounded places reached => by
     obtain ⟨id, exposed, known, holder, held, at_, ⟨rfl, placed⟩ | ⟨leaf, lies, inner⟩⟩ := exposes place places
-    · exact ⟨_, exposed, Removal.removes_of_run il nested formed.distinct bounded held at_ placed known reached⟩
+    · exact ⟨_, exposed, .removes (Removal.removes_of_run il nested formed.distinct bounded held at_ placed known reached)⟩
     · refine ⟨id, exposed, ?_⟩
       rcases bounded with everything | within
-      · exact .everything everything
+      · exact .removes (.everything everything)
       rcases within place reached with ⟨inclusive, rooted⟩ | ⟨anchor, anchored⟩
       · exact (whole _ _ withdraws inclusive rooted leaf).elim
-      · exact (Removal.covered_within il nested formed.distinct anchored.member anchored.anchors anchored.within rfl holder held at_ id lies known).resolve_right
-          fun ⟨_, named⟩ => inner anchor anchored.member anchored.within named
+      · exact .removes ((Removal.covered_within il nested formed.distinct anchored.member anchored.anchors anchored.within rfl holder held at_ id lies known).resolve_right
+          fun ⟨_, named⟩ => inner anchor anchored.member anchored.within named)
 
 /-- What the visit a throw makes to a receiver exposes: the element the receiver's subscription hangs on, or the Event Sub-Process
 the visit begins. -/
@@ -227,13 +227,13 @@ removes. `exposes` is the throw's own (`throw_exposes`), `whole` the program's. 
 theorem terminate_throw_commute (declared : Declared ctx) (law : Laws.Flow.Apart ctx.program) (unmarked : Unmarked ctx.program)
     (unconditional : ∀ id, Feature.Subscriptions.conditionOf? ctx id = none) (il : Laws.IL.ILNested ctx.program) {mechanism : QueuingMechanism}
     {unit unit' : Laws.Flow.WorkUnit} (concurrent : Laws.Flow.Concurrent ctx.program mechanism (unit.account ctx.program) (unit'.account ctx.program))
-    {f g : FlowId} {d e : ElementId} {header header' : Header} {payload payload' : EventPayload} {record : SignalThrow} {out : FlowId}
-    (terminates : PlainTerminate ctx f d header payload) (throws : PlainThrow ctx g e header' payload' record out)
+    {f g : FlowId} {σ τ : ScopeOccurrenceId} {d e : ElementId} {header header' : Header} {payload payload' : EventPayload} {record : SignalThrow} {out : FlowId}
+    (terminates : PlainTerminate ctx f σ d header payload) (throws : PlainThrow ctx g e header' payload' record out)
     {chain chain' : List ElementId} (walked : Laws.Flow.Walked ctx.program unit (.enters (.event header payload)) chain)
     (walked' : Laws.Flow.Walked ctx.program unit' (.enters (.event header' payload')) chain') (runs : ¬ Laws.Flow.Stops unit'.walk (.event header' payload'))
     {typeD typeE : String} (typedD : ctx.program.sourceType? d = some typeD) (typedE : ctx.program.sourceType? e = some typeE)
     {s t t' : State} (at_ : Settled ctx.program s) (nested : NestedKey ctx.program s) (unnested : Unnested ctx.program s) {p q : UnitKey} {i j : Nat}
-    (distinct : p.tokenUnit i ≠ q.tokenUnit j) {σ τ : ScopeOccurrenceId} (queued : s.queuedTokens[p.tokenUnit i]? = some (.flow f σ))
+    (distinct : p.tokenUnit i ≠ q.tokenUnit j) (queued : s.queuedTokens[p.tokenUnit i]? = some (.flow f σ))
     (queued' : s.queuedTokens[q.tokenUnit j]? = some (.flow g τ)) {entry : ScopeOccurrence} (found : s.scopeMap[σ]? = some entry)
     (anchors : Removal.Anchors ctx.program (terminated header) entry)
     (whole : RootsWhole ctx.program (unit.account ctx.program)) (exposes : ExposesWaits ctx.program s (unit'.account ctx.program) (throwEffect ctx τ e (beginReads ctx.program (.event header' payload')) record s))

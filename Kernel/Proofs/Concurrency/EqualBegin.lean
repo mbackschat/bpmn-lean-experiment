@@ -151,7 +151,7 @@ theorem openedTask_local {Holds : State → Prop} {u : UnitKey} {f : FlowId} {d 
           [{ occurrence := ⟨t.instanceOf σ, d, .fresh u 1, .element⟩, parent := t.parentKey σ, sourceType := type_ }] } } := by
     intro t none_
     rw [openedTask, beginOccurrence_eq rfl]
-    simp only [request, keyOf_eq, key, inst, parents, State.refsErase, State.idlePut]
+    simp only [request, home?_flow, Option.getD_none, keyOf_eq, key, inst, parents, State.refsErase, State.idlePut]
     simp only [takeToken_eq, none_, Option.toList_none, List.flatMap_nil, Nat.zero_add]
   rw [shape s absent, shape s' absent']
   simp only [place, parent, token]

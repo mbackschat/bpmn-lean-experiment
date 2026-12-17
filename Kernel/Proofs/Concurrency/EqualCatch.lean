@@ -25,10 +25,12 @@ structure PlainCatch (ctx : Ctx) (flow : FlowId) (element : ElementId) (header :
   role : payload.role = .catch subscription
   unconditioned : Feature.Subscriptions.conditionOf? ctx element = none
   before : (Element.event header payload).jobBefore = false
+  unframed : payload.envelope.inputs = [] ∧ ctx.program.framesElement (.event header payload) = false
 
 /-- The hooks that run a catch are the subscriptions feature's. -/
 structure Binds (hooks : Hooks) : Prop where
   opens : hooks.openCatch = Feature.Subscriptions.openCatch
+  enters : hooks.enterEvent = Feature.Work.enterEvent
   behaves : hooks.behaveCatch = Feature.Subscriptions.behaveCatch
 
 /-- The unit: the begin, the item its subscription opens, and the end. -/
@@ -67,27 +69,29 @@ theorem tokenUnit_catch {hooks : Hooks} (binds : Binds hooks) {ctx : Ctx} {s : S
   have absent := absent_record at_.formed (untabled_of at_.formed issuing fresh unseeded) (id := (begunTask v g e τ).id) ⟨0, rfl⟩
   have named := openedTask_eq v g e τ type_ s
   have begun := openedTask_begun at_ (u := v) (f := g) (d := e) (σ := τ) (type_ := type_)
-  have items := (openedTask_kept (u := v) (f := g) (d := e) (σ := τ) (type_ := type_) s).2.2.2.2.1
+  obtain ⟨scopes, _, _, owners, items, _⟩ := openedTask_kept (u := v) (f := g) (d := e) (σ := τ) (type_ := type_) s
+  have own : (openedTask v g e τ type_ s).1.ownScope (begunTask v g e τ).id τ = τ := begun_frameless at_.formed absent owners scopes
+  clear scopes owners
   have stood : ({ s.takeToken v with issuing := v, issueNext := 0 } : State).stands τ = true := by
     rw [← stands]; exact stands_congr (by simp [takeToken_eq])
   generalize opened : openedTask v g e τ type_ s = made at *
   obtain ⟨t, occurrence⟩ := made
-  dsimp only at named begun items
+  dsimp only at named begun items own
   subst named
   have seed : (s.takeToken v).transitions.contains v = false := by rw [← fresh]; simp [takeToken_eq]
   have empty : (s.takeToken v).batchSignals.length = 0 := by simp [takeToken_eq, signals]
   unfold lift tokenUnit catchRun
-  rw [moveToken_begins plain.target plain.found plain.before seed unseeded, begin_catch plain.found plain.role typed stood opened rfl]
+  rw [moveToken_begins plain.target plain.found plain.before seed unseeded, begin_catch plain.found plain.role (fun t => by rw [binds.enters]; exact Laws.Work.enterEvent_unframed plain.unframed) typed stood opened rfl]
   simp only [deferred_unmarked unmarked, binds.opens, binds.behaves, Laws.Subscriptions.openCatch_waits, andThen, opened, empty]
   cases waits : waitingAt ctx subscription τ t with
-  | error e => simp only [begunTask, waits, Except.map, Except.bind]
+  | error refused => simp only [show (begunTask v g e τ).scope = τ from rfl, own, waits, Except.map, Except.bind]
   | ok kind =>
     have quiet : Feature.Subscriptions.behaveCatch ctx (begunTask v g e τ) (t.openItem kind (begunTask v g e τ)) = .ok (t.openItem kind (begunTask v g e τ)) :=
       Laws.Subscriptions.behaveCatch_quiet fun item inside => by
         rw [openItem_own at_.formed absent items kind item inside]; exact plain.unconditioned
     have ended := (begun.openItem kind).toWritten
     have scope : (begunTask v g e τ).scope = τ := rfl
-    simp only [scope, waits, Except.map, Except.bind, quiet, absorb_quiet (show (t.openItem kind (begunTask v g e τ)).batchSignals.drop 0 = [] by rw [ended.signals]; rfl),
+    simp only [scope, own, waits, Except.map, Except.bind, quiet, absorb_quiet (show (t.openItem kind (begunTask v g e τ)).batchSignals.drop 0 = [] by rw [ended.signals]; rfl),
       conclude_written unoffered ended]
 
 /-- What the catch waits for reads the names its subscription's opening evaluates. -/

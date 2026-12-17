@@ -111,7 +111,7 @@ theorem unissued_body {program : Program} {s : State} (formed : WellFormed progr
   cases found : s.slots.multiInstanceMap[(⟨scope, element, .fresh unit index⟩ : OccurrenceId)]? with
   | none => rfl
   | some run =>
-    have settled := formed.settled.bodies (run.toRun _) (by rw [multiInstances_eq, mem_multiInstanceList]; simpa using found)
+    have settled := formed.settled.bodies (run.asRun _) (by rw [multiInstances_eq, mem_multiInstanceList]; simpa using found)
     have tabled := settled.1.2.2.2 unit index (by rw [run_occurrence])
     rcases formed.issuer.ran unit index _ tabled with ran | same
     · rw [fresh] at ran; cases ran

@@ -14,7 +14,7 @@ open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step
 open Kernel.Laws.Hooks (Declared)
 
 /-- The registry runs a catch by the subscriptions feature. -/
-theorem registered_binds : Binds Registry.hooks := ⟨Laws.Registry.hooks_openCatch, Laws.Registry.hooks_behaveCatch⟩
+theorem registered_binds : Binds Registry.hooks := ⟨Laws.Registry.hooks_openCatch, Laws.Registry.hooks_enterEvent, Laws.Registry.hooks_behaveCatch⟩
 
 /-- **A Signal throw and a catch that begin concurrently commute on the registered hooks, from the admission law.** Of an
 `Apart` program, two queued tokens whose units of work the law holds concurrent, the one running into a Signal throw and the other into a catch: each stays enabled after the other, and the two orders end in one
@@ -52,13 +52,13 @@ cleared; neither order makes the other's unit stale, and the two end in one stat
 theorem terminate_catch_commute {ctx : Ctx} (declared : Declared ctx) (law : Laws.Flow.Apart ctx.program) (unmarked : Unmarked ctx.program)
     (unconditional : ∀ id, Feature.Subscriptions.conditionOf? ctx id = none) (il : Laws.IL.ILNested ctx.program) {mechanism : QueuingMechanism}
     {unit unit' : Laws.Flow.WorkUnit} (concurrent : Laws.Flow.Concurrent ctx.program mechanism (unit.account ctx.program) (unit'.account ctx.program))
-    {f g : FlowId} {d e : ElementId} {header header' : Header} {payload payload' : EventPayload} {subscription : Subscription}
-    (terminates : PlainTerminate ctx f d header payload) (catches : PlainCatch ctx g e header' payload' subscription)
+    {f g : FlowId} {σ τ : ScopeOccurrenceId} {d e : ElementId} {header header' : Header} {payload payload' : EventPayload} {subscription : Subscription}
+    (terminates : PlainTerminate ctx f σ d header payload) (catches : PlainCatch ctx g e header' payload' subscription)
     {chain : List ElementId} (walked : Laws.Flow.Walked ctx.program unit (.enters (.event header payload)) chain)
     (shared : Laws.Flow.Shared ctx.program unit' (.enters (.event header' payload')))
     {typeD typeE : String} (typedD : ctx.program.sourceType? d = some typeD) (typedE : ctx.program.sourceType? e = some typeE)
     {s t t' : State} (at_ : Settled ctx.program s) (nests : Nests ctx.program s) {p q : UnitKey} {i j : Nat}
-    (distinct : p.tokenUnit i ≠ q.tokenUnit j) {σ τ : ScopeOccurrenceId} (queued : s.queuedTokens[p.tokenUnit i]? = some (.flow f σ))
+    (distinct : p.tokenUnit i ≠ q.tokenUnit j) (queued : s.queuedTokens[p.tokenUnit i]? = some (.flow f σ))
     (queued' : s.queuedTokens[q.tokenUnit j]? = some (.flow g τ)) {entry : ScopeOccurrence} (found : s.scopeMap[σ]? = some entry)
     (anchors : Removal.Anchors ctx.program (terminated header) entry)
     (ran : tokenUnit Registry.hooks ctx (p.tokenUnit i) (.flow f σ) s = .ok t) (ran' : tokenUnit Registry.hooks ctx (q.tokenUnit j) (.flow g τ) s = .ok t') :
@@ -83,14 +83,14 @@ compensation registry's included, lies within one of them alone. -/
 theorem terminate_terminate_commute {ctx : Ctx} (law : Laws.Flow.Apart ctx.program) (unmarked : Unmarked ctx.program)
     (unconditional : ∀ id, Feature.Subscriptions.conditionOf? ctx id = none) (il : Laws.IL.ILNested ctx.program) {mechanism : QueuingMechanism}
     {unit unit' : Laws.Flow.WorkUnit} (concurrent : Laws.Flow.Concurrent ctx.program mechanism (unit.account ctx.program) (unit'.account ctx.program))
-    {f g : FlowId} {d e : ElementId} {header header' : Header} {payload payload' : EventPayload}
-    (terminates : PlainTerminate ctx f d header payload) (terminates' : PlainTerminate ctx g e header' payload')
+    {f g : FlowId} {σ τ : ScopeOccurrenceId} {d e : ElementId} {header header' : Header} {payload payload' : EventPayload}
+    (terminates : PlainTerminate ctx f σ d header payload) (terminates' : PlainTerminate ctx g τ e header' payload')
     {chain chain' : List ElementId} (walked : Laws.Flow.Walked ctx.program unit (.enters (.event header payload)) chain)
     (walked' : Laws.Flow.Walked ctx.program unit' (.enters (.event header' payload')) chain')
     (shared : Laws.Flow.Shared ctx.program unit (.enters (.event header payload))) (shared' : Laws.Flow.Shared ctx.program unit' (.enters (.event header' payload')))
     {typeD typeE : String} (typedD : ctx.program.sourceType? d = some typeD) (typedE : ctx.program.sourceType? e = some typeE)
     {s t t' : State} (at_ : Settled ctx.program s) (nests : Nests ctx.program s) (called : CalledOnce s) {p q : UnitKey} {i j : Nat}
-    (distinct : p.tokenUnit i ≠ q.tokenUnit j) {σ τ : ScopeOccurrenceId} (queued : s.queuedTokens[p.tokenUnit i]? = some (.flow f σ))
+    (distinct : p.tokenUnit i ≠ q.tokenUnit j) (queued : s.queuedTokens[p.tokenUnit i]? = some (.flow f σ))
     (queued' : s.queuedTokens[q.tokenUnit j]? = some (.flow g τ)) {entry entry' : ScopeOccurrence} (found : s.scopeMap[σ]? = some entry)
     (found' : s.scopeMap[τ]? = some entry') (anchors : Removal.Anchors ctx.program (terminated header) entry)
     (anchors' : Removal.Anchors ctx.program (terminated header') entry')

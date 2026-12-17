@@ -7,6 +7,7 @@ import all Kernel.State.Map
 import all Kernel.State.Busy
 import all Kernel.State.Slots
 import all Kernel.State.Removal
+import all Kernel.State.MultiInstanceRun
 
 /-! # Spike: what clearing writes, and that it is local -/
 

@@ -783,6 +783,8 @@ theorem evaluateMappings_reads (declared : Declared ctx) {mappings : List Mappin
   simp only [Ctx.evaluateMappings, Ctx.evaluateMappingsWith]
   rw [foldlM_congr fun mapping inside made => by rw [each mapping inside]]
 
+theorem requireMappings_nil {ctx : Ctx} {context : EvalContext} : ctx.requireMappings context [] = .ok (lastWrites []) := by rfl
+
 theorem requireMappings_reads (declared : Declared ctx) {mappings : List Mapping}
     (same : SameAt (mappingReads mappings) context.variables variables) :
     ctx.requireMappings { context with variables } mappings = ctx.requireMappings context mappings := by
