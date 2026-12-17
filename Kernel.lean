@@ -197,6 +197,7 @@ public import Kernel.Laws.State.Tokens
 public import Kernel.Laws.State.Touched
 public import Kernel.Laws.State.Transitions
 public import Kernel.Laws.State.Tree
+public import Kernel.Laws.State.Triggers
 public import Kernel.Laws.State.Variables
 public import Kernel.Laws.State.Wait
 public import Kernel.Laws.State.Witnesses

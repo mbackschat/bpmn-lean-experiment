@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.State.Bodied
+public import Kernel.Laws.State.Triggers
 
 /-! # A held occurrence is begun (K5a's held-record creation law)
 

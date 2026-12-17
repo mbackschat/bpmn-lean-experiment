@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.State.Frames
+public import Kernel.Laws.State.Triggers
 
 /-! # Laws of the step function: the queued triggers
 
