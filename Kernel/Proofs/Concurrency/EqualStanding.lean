@@ -1,0 +1,183 @@
+module
+
+public import Kernel.Proofs.Concurrency.EqualFanned
+import all Kernel.State
+import all Kernel.Step.Order
+
+/-! # Spike: one unit beside the groups some schedule still ends
+
+`Step` is what one unit owes, said of its two states alone, and `Step.turn` gives the ghost's obligation for the groups that are coming. A
+Multi-Instance finish beside a member that raises is its case `raise_step`: the raise queues the catcher outside the body and the thrower's
+completion inside it, so the place that stays in the body is the completion's, and nothing is said of how the body ends. -/
+
+@[expose] public section
+
+namespace Kernel.Proofs.Concurrency.Equal
+
+open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step Kernel.Proofs.Concurrency.Ghost Kernel.Proofs.Concurrency.Paired
+
+variable {ctx : Ctx} {S : GroupSites} {cover : State → Laws.Flow.Account → Item → Prop} {s after : State} {x y z p : Item} {fans : Fans ctx.program}
+  {d : Option UnitKey} {unit : ClosureUnit} {keys : List UnitKey} {A : Laws.Flow.Account}
+
+/-- An account that touches the group `z` touches it after every unit that does not end it. -/
+def Carried (S : GroupSites) (ctx : Ctx) (cover : State → Laws.Flow.Account → Item → Prop) (d : Option UnitKey) (s : State) (A : Laws.Flow.Account) (z : Item) : Prop :=
+  ∀ {d1 s1 unit keys after}, Leads ctx d s d1 s1 → s1.status = .running → fire Registry.hooks ctx d1 unit s1 = some (.ok (keys, after)) → ¬ Active s1 z →
+    Touches S ctx cover d1 s1 A z → Touches S ctx cover unit.draining after A z
+
+/-- The account covers the item, or touches the open group and keeps touching it. -/
+def Nears (S : GroupSites) (ctx : Ctx) (cover : State → Laws.Flow.Account → Item → Prop) (d : Option UnitKey) (s : State) (A : Laws.Flow.Account) (x : Item) : Prop :=
+  (Active s x ∧ cover s A x) ∨ (¬ Active s x ∧ Touches S ctx cover d s A x ∧ Carried S ctx cover d s A x)
+
+theorem Nears.covers (nears : Nears S ctx cover d s A x) (held : (standing S ctx d).Held s x) (grouped : ∀ d1 s1, Leads ctx d s d1 s1 → Grouped (standing S ctx d1) s1) :
+    (standing S ctx d).Covers cover s A x := by
+  rcases nears with live | ⟨rests, touches, carried⟩
+  · exact .inl live
+  · exact leaves_of_touch held (fun active => absurd active rests) grouped carried touches
+
+/-- **What one unit owes the ghost, said of its step**: what it leaves, `New`, each with its branch; what stays, covered as it was; and, where
+something leaves a group the unit ran in, the branch of a place that still touches the group. -/
+structure Step (S : GroupSites) (cover : State → Laws.Flow.Account → Item → Prop) (fans : Fans ctx.program) (d : Option UnitKey) (unit : ClosureUnit)
+    (s after : State) (p : Item) (New : Item → Prop) (branch : Item → Branch ctx.program) : Prop where
+  spent : Active s p ∧ ¬ Active after p ∧ ¬ S.open_ after p
+  -- What is live or open after the unit was, or is new; a group's end is not new where the group was open.
+  lives : ∀ y, Active after y → Active s y ∨ (Ends y ∧ S.open_ s y) ∨ New y
+  opens : ∀ z, S.open_ after z → S.open_ s z ∨ New z
+  fresh : ∀ y, New y → (standing S ctx unit.draining).Held after y → (Active after y ∧ ¬ Ends y ∧ fans.ext d unit s after y = [branch y]) ∨ (Ends y ∧ fans.own d unit s after [branch y])
+  over : ∀ z, Active s z → ¬ Active after z → ¬ S.open_ after z
+  -- What stays.
+  covered : ∀ y account, Active s y → Active after y → cover s account y → cover after account y
+  arrives : ∀ z account, S.open_ s z → Active after z → S.reaches account z → cover after account z
+  inside : ∀ x z, S.within s x z → S.within after x z
+  mates : ∀ x z (a b : Branch ctx.program), New x → Mates s p z → a.Sibling b → a.Ordered b → cover s (a.against b) p → cover s (b.against a) z → ¬ (standing S ctx unit.draining).Held after z
+  -- What is new.
+  siblings : ∀ x y, New x → New y → (standing S ctx unit.draining).Clear after x y → (branch x).Sibling (branch y) ∧ ((branch x).Ordered (branch y) → Mates after x y)
+  arms : ∀ x y, New x → New y → (standing S ctx unit.draining).Clear after x y → Nears S ctx cover unit.draining after ((branch x).against (branch y)) x
+  lies : ∀ x account, New x → cover s account p → Nears S ctx cover unit.draining after account x
+  leaves : ∀ x z, New x → Coming S ctx d s z → (standing S ctx unit.draining).Held after z → S.within s z p → ¬ S.within after z x → ∃ stays,
+    (fans.own d unit s after [stays] ∧ stays.Sibling (branch x) ∧ ¬ stays.Ordered (branch x)) ∧
+      Nears S ctx cover unit.draining after (stays.against (branch x)) z ∧ Nears S ctx cover unit.draining after ((branch x).against stays) x
+
+/-- **A unit's step is the ghost's obligation**, whichever groups are open. -/
+theorem Step.turn {New : Item → Prop} {branch : Item → Branch ctx.program} (step : Step S cover fans d unit s after p New branch) (running : s.status = .running)
+    (fired : fire Registry.hooks ctx d unit s = some (.ok (keys, after))) (grouped : ∀ d1 s1, Leads ctx d s d1 s1 → Grouped (standing S ctx d1) s1) :
+    Turn (standing S ctx d) (standing S ctx unit.draining) cover fans d unit s after p := by
+  have later : ∀ d1 s1, Leads ctx unit.draining after d1 s1 → Grouped (standing S ctx d1) s1 := fun _ _ leads => grouped _ _ (.step running fired leads)
+  have before : ∀ {z}, Ends z → S.open_ s z → (standing S ctx unit.draining).Held after z → (standing S ctx d).Held s z := fun {z} ends open_ held =>
+    Classical.byCases .inl fun rests => .inr (.before running fired ends open_ rests held)
+  have lives : ∀ y, (standing S ctx unit.draining).Held after y → (standing S ctx d).Held s y ∨ New y := by
+    rintro y (active | coming)
+    · rcases step.lives y active with was | ⟨ends, open_⟩ | new
+      · exact .inl (.inl was)
+      · exact .inl (before ends open_ (.inl active))
+      · exact .inr new
+    · rcases step.opens y coming.1.2.1 with open_ | new
+      · exact .inl (before coming.1.1 open_ (.inr coming))
+      · exact .inr new
+  have stays : ∀ y, Active s y → (standing S ctx unit.draining).Held after y → Active after y := fun y was held =>
+    Classical.byContradiction fun gone => step.over y was gone (held.resolve_left gone).1.2.1
+  have kept : ∀ y account, (standing S ctx d).Held s y → (standing S ctx unit.draining).Held after y → (standing S ctx d).Covers cover s account y →
+      (standing S ctx unit.draining).Covers cover after account y := by
+    rintro y account was held (⟨active, covered⟩ | ⟨rests, reached⟩)
+    · exact .inl ⟨stays y active held, step.covered y account active (stays y active held) covered⟩
+    · by_cases active : Active after y
+      · exact .inl ⟨active, step.arrives y account (was.resolve_left rests).1.2.1 active reached⟩
+      · exact .inr ⟨active, reached⟩
+  exact Fanned.turn (New := fun y => New y ∧ ¬ (standing S ctx d).Held s y ∧ (standing S ctx unit.draining).Held after y) (branch := branch) (grouped _ _ (.refl _ _)) {
+    consumed := ⟨step.spent.1, fun held => held.elim step.spent.2.1 fun coming => step.spent.2.2 coming.1.2.1⟩
+    lives := fun y held => Classical.byCases .inl fun was => .inr ⟨(lives y held).resolve_left was, was, held⟩
+    stays := fun y was held _ => stays y was held
+    kept := kept
+    clear := fun x y _ _ _ _ clear => ⟨clear.1, fun within => clear.2.1 (step.inside _ _ within), fun within => clear.2.2 (step.inside _ _ within)⟩
+    mates := fun x z a b new => step.mates x z a b ((lives x new.2).resolve_left new.1)
+    born := fun y new => ⟨new.2.2, step.fresh y new.1 new.2.2⟩
+    siblings := fun x y new new' clear => step.siblings x y new.1 new'.1 clear
+    arms := fun x y new new' clear => (step.arms x y new.1 new'.1 clear).covers new.2.2 later
+    lies := fun x account new covered => (step.lies x account new.1 covered).covers new.2.2 later
+    leaves := fun x z new owed held inside outside => by
+      obtain ⟨stays, place, nears, nears'⟩ := step.leaves x z new.1 owed held inside outside
+      exact ⟨stays, place, nears.covers held later, nears'.covers new.2.2 later⟩ }
+
+/-! ## A member that raises, beside the finish of its body -/
+
+/-- **What a raise leaves**: the catcher's signal outside the body, and behind it the thrower's completion where the thrower stood. -/
+structure Raised (S : GroupSites) (cover : State → Laws.Flow.Account → Item → Prop) (fans : Fans ctx.program) (d : Option UnitKey) (s after : State) (u : UnitKey)
+    (fan : FanOut ctx.program) (catcher : Tag) : Prop where
+  spent : Active s (.signal u) ∧ ¬ Active after (.signal u) ∧ ¬ S.open_ after (.signal u)
+  caught : Active after (.signal (u.signalUnit 0))
+  completes : Active after (.signal (u.signalUnit 1))
+  plain : ¬ Ends (.signal (u.signalUnit 0)) ∧ ¬ Ends (.signal (u.signalUnit 1))
+  lives : ∀ y, Active after y → Active s y ∨ y = .signal (u.signalUnit 0) ∨ y = .signal (u.signalUnit 1)
+  opens : ∀ z, S.open_ after z → S.open_ s z
+  over : ∀ z, Active s z → ¬ Active after z → ¬ S.open_ after z
+  covered : ∀ y account, Active s y → Active after y → cover s account y → cover after account y
+  arrives : ∀ z account, S.open_ s z → Active after z → S.reaches account z → cover after account z
+  inside : ∀ x z, S.within s x z → S.within after x z
+  alone : ∀ z, ¬ Mates s (.signal u) z
+  tags : fan.tags .continuation ∧ fan.tags catcher ∧ catcher ≠ .continuation
+  unordered : ¬ fan.ordered .continuation catcher ∧ ¬ fan.ordered catcher .continuation
+  catches : cover after (fan.arm catcher .continuation) (.signal (u.signalUnit 0))
+  continues : cover after (fan.arm .continuation catcher) (.signal (u.signalUnit 1))
+  lies : ∀ account, cover s account (.signal u) → cover after account (.signal (u.signalUnit 0)) ∧ cover after account (.signal (u.signalUnit 1))
+  stands : ∀ z, S.within s z (.signal u) → S.within after z (.signal (u.signalUnit 1))
+  -- The thrower's continuation runs on to the end of each group it stands in.
+  runs : ∀ z, Coming S ctx d s z → S.within s z (.signal u) → Carried S ctx cover (some (batchOf u)) after (fan.arm .continuation catcher) z
+
+theorem raised_apart (u : UnitKey) : Item.signal (u.signalUnit 0) ≠ .signal (u.signalUnit 1) := fun same => by
+  have := congrArg UnitKey.path (Item.signal.inj same)
+  simp [UnitKey.signalUnit, UnitKey.push] at this
+
+open Classical in
+/-- **The birth at a raise beside the finish of every group the thrower stands in**, whichever of them still ends and whenever: the body's finish
+parts from the catcher at the raise, since the thrower's completion lies in the body and covers it until its end. -/
+theorem raise_step {u : UnitKey} {fan : FanOut ctx.program} {catcher : Tag} (raised : Raised S cover fans d s after u fan catcher)
+    (ext : fans.ext d (.signal u) s after (.signal (u.signalUnit 0)) = [⟨fan, u, catcher, raised.tags.2.1⟩] ∧
+      fans.ext d (.signal u) s after (.signal (u.signalUnit 1)) = [⟨fan, u, .continuation, raised.tags.1⟩])
+    (own : fans.own d (.signal u) s after [⟨fan, u, .continuation, raised.tags.1⟩]) :
+    Step S cover fans d (.signal u) s after (.signal u) (fun y => y = .signal (u.signalUnit 0) ∨ y = .signal (u.signalUnit 1))
+      (fun y => if y = .signal (u.signalUnit 0) then ⟨fan, u, catcher, raised.tags.2.1⟩ else ⟨fan, u, .continuation, raised.tags.1⟩) := by
+  have apart := raised_apart u
+  have sibling : Branch.Sibling (program := ctx.program) ⟨fan, u, .continuation, raised.tags.1⟩ ⟨fan, u, catcher, raised.tags.2.1⟩ := ⟨rfl, rfl, Ne.symm raised.tags.2.2⟩
+  have unordered : ¬ Branch.Ordered (program := ctx.program) ⟨fan, u, .continuation, raised.tags.1⟩ ⟨fan, u, catcher, raised.tags.2.1⟩ :=
+    fun ordered => ordered.elim raised.unordered.1 raised.unordered.2
+  exact {
+    spent := raised.spent
+    lives := fun y active => (raised.lives y active).imp id .inr
+    opens := fun z open_ => .inl (raised.opens z open_)
+    fresh := by
+      rintro y (rfl | rfl) _
+      · exact .inl ⟨raised.caught, raised.plain.1, by rw [if_pos rfl]; exact ext.1⟩
+      · exact .inl ⟨raised.completes, raised.plain.2, by rw [if_neg (Ne.symm apart)]; exact ext.2⟩
+    over := raised.over
+    covered := raised.covered
+    arrives := raised.arrives
+    inside := raised.inside
+    mates := fun _ z _ _ _ mates => absurd mates (raised.alone z)
+    siblings := by
+      rintro x y (rfl | rfl) (rfl | rfl) clear
+      · exact absurd rfl clear.1
+      · rw [if_pos rfl, if_neg (Ne.symm apart)]; exact ⟨sibling.symm, fun ordered => absurd ordered (sibling.unordered unordered)⟩
+      · rw [if_pos rfl, if_neg (Ne.symm apart)]; exact ⟨sibling, fun ordered => absurd ordered unordered⟩
+      · exact absurd rfl clear.1
+    arms := by
+      rintro x y (rfl | rfl) (rfl | rfl) clear
+      · exact absurd rfl clear.1
+      · rw [if_pos rfl, if_neg (Ne.symm apart)]; exact .inl ⟨raised.caught, raised.catches⟩
+      · rw [if_pos rfl, if_neg (Ne.symm apart)]; exact .inl ⟨raised.completes, raised.continues⟩
+      · exact absurd rfl clear.1
+    lies := by
+      rintro x account (rfl | rfl) covered
+      · exact .inl ⟨raised.caught, (raised.lies account covered).1⟩
+      · exact .inl ⟨raised.completes, (raised.lies account covered).2⟩
+    leaves := by
+      rintro x z (rfl | rfl) coming held inside outside
+      · rw [if_pos rfl]
+        refine ⟨_, ⟨own, sibling, unordered⟩, ?_, .inl ⟨raised.caught, raised.catches⟩⟩
+        by_cases active : Active after z
+        · rcases raised.lives z active with was | rfl | rfl
+          · exact absurd was coming.1.2.2
+          · exact absurd coming.1.1 raised.plain.1
+          · exact absurd coming.1.1 raised.plain.2
+        · exact .inr ⟨active, .inr ⟨_, raised.stands z inside, .inl ⟨raised.completes, raised.continues⟩⟩, raised.runs z coming inside⟩
+      · exact absurd (raised.stands z inside) outside }
+
+end Kernel.Proofs.Concurrency.Equal
