@@ -13,7 +13,7 @@ const escalation: Json = { escalation: { payload: { code: "X" } } };
 const error: Json = { error: { payload: { code: "X", message: null } } };
 
 /** `levels` called processes below the root, each level calling the next twice in sequence and the last ending with `thrown`. */
-function nested(levels: number, thrown: Json): Json {
+function nested(levels: number, thrown: Json | "none"): Json {
   const elements: Json[] = [];
   const flows: Json[] = [];
   const processes: Json[] = [];
@@ -46,4 +46,9 @@ for (const levels of [8, 16]) {
 test("admission settles twelve levels of doubled Calls, whatever the innermost process raises", () => {
   assert.equal(refusalOf(nested(12, escalation), true), null);
   assert.equal(refusalOf(nested(12, error), true), null);
+});
+
+// The call-cycle check visits each process once; following every way there took over 100 s here (2026-12-17).
+test("admission finds no call cycle in eighteen levels of doubled Calls", () => {
+  assert.equal(refusalOf(nested(18, "none"), true), null);
 });

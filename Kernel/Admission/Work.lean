@@ -376,7 +376,7 @@ once (`seen`), so the search is linear in the carried processes, which also boun
 def callsInto (program : Program) (origin : DefinitionRef) : Nat → List DefinitionRef → List CalledProcess → Bool
   | 0, _, _ => false
   | fuel + 1, seen, frontier =>
-    let fresh := frontier.filter (!seen.contains ·.definition)
+    let fresh := (frontier.filter (!seen.contains ·.definition)).eraseDupsBy (·.definition == ·.definition)
     fresh.any (·.definition == origin) ||
       (!fresh.isEmpty && callsInto program origin fuel (seen ++ fresh.map (·.definition)) (fresh.flatMap (callees program)))
 

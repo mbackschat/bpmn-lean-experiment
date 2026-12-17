@@ -574,7 +574,8 @@ function callees(program: Program, process: CalledProcess): readonly CalledProce
 function callsInto(program: Program, origin: DefinitionRef, fuel: number, seen: readonly DefinitionRef[],
   frontier: readonly CalledProcess[]): boolean {
   if (fuel === 0) return false;
-  const fresh = frontier.filter((process) => !seen.some((definition) => definitionRefEquals(definition, process.definition)));
+  const fresh = frontier.filter((process, index) => !seen.some((definition) => definitionRefEquals(definition, process.definition)) &&
+    frontier.findIndex((other) => definitionRefEquals(other.definition, process.definition)) === index);
   return fresh.some((process) => definitionRefEquals(process.definition, origin)) ||
     (fresh.length > 0 && callsInto(program, origin, fuel - 1, [...seen, ...fresh.map((process) => process.definition)],
       fresh.flatMap((process) => callees(program, process))));
