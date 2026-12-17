@@ -12,7 +12,7 @@ earlier firings left (`Step.fireJoin`). Each firing is a micro-step whose body o
 and queued completions (`JoinTurns.change`), and its conclusion cancels nothing and tells the hooks of no write, so what
 another slot's offer reads is left as the body left it (`microStep_offered`, `fireJoin_changes`). Another slot that fires
 at rest then still holds its arrival (`slotPick_stays`) and fires (`offerSlot_stays`), so `Step.fireJoin`'s
-`ready-join-refused` is unreachable in a round (`Kernel.Proofs.Concurrency.Rounds`). Nothing executable imports this
+`ready-join-refused` is unreachable in a round (`Kernel.Proofs.Concurrency.Loop`). Nothing executable imports this
 module; it reads no hook body.
 -/
 
