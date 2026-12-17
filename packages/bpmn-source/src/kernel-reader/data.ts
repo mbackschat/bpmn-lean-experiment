@@ -283,6 +283,12 @@ export function inputOutputParameters(ctx: ReadContext, element: ElementRecord):
   const named = (localName: string): ElementRecord[] => parameters
     .filter((parameter) => String(parameter.$type).endsWith(`:${localName}`));
   const owner = optionalId(element);
+  // CIB makes the element a variable scope by the block's presence (`BpmnParse.java:4797-4814`), which decides where a
+  // local value of the element lands (R-49) and which only a parameter shows in the IL (CIB-LIM-0179). An Event
+  // Sub-Process's block is its own deployment failure (`scopes.ts`), as a second block is.
+  if (blocks.length === 1 && element.triggeredByEvent !== true && named("inputParameter").length + named("outputParameter").length === 0) {
+    throw new ReadRefusal(ReadRefusalCode.SourceEmptyInputOutput, owner, "camunda:inputOutput without a parameter");
+  }
   return {
     inputs: direction(ctx, owner, named("inputParameter")),
     outputs: direction(ctx, owner, named("outputParameter")),
