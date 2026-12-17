@@ -304,6 +304,7 @@ public import Kernel.Proofs.Concurrency.EqualClear
 public import Kernel.Proofs.Concurrency.EqualClimb
 public import Kernel.Proofs.Concurrency.EqualCompact
 public import Kernel.Proofs.Concurrency.EqualConfined
+public import Kernel.Proofs.Concurrency.EqualConfluent
 public import Kernel.Proofs.Concurrency.EqualEffect
 public import Kernel.Proofs.Concurrency.EqualEntered
 public import Kernel.Proofs.Concurrency.EqualFire
