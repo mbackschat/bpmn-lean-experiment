@@ -25,7 +25,7 @@
     "test": "pnpm run build && pnpm run test:built"
   },
   "dependencies": {
-    "node-pg-migrate": "9.0.0",
+    "node-pg-migrate": "9.0.1",
     "pg": "8.23.1"
   },
   "devDependencies": {
