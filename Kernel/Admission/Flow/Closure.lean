@@ -2,7 +2,6 @@ module
 
 public import Kernel.Admission.Flow
 public import Kernel.IL.Footprint
-public import Kernel.IL.Paths
 
 /-! # The closure walk: the work a token, a firing or a raise reaches before it waits, joins or ends, read by the
 order checks of `Kernel.Admission.Flow.Concurrency` and the registry's `closureReach`, and the visits one write may wake
@@ -126,30 +125,6 @@ def ancestors (program : Program) : Nat → Option ElementId → List Element
     match program.element? id with
     | some element => element :: ancestors program fuel element.header.parent
     | none => []
-
-/-- The flows a token leaving `id`, an element or a boundary Event, goes on along (`Kernel.Laws.Flow.StepsOn`). -/
-def leavingOn (program : Program) (id : ElementId) : List FlowId :=
-  match program.element? id with
-  | some element => onward program element
-  | none => ((program.boundary? id).map (·.2.outgoing)).getD []
-
-/-- The flows a token at `id`, an element or a boundary Event, may leave on next: `leavingOn`'s, and an element's boundary
-Events' flows (`Kernel.Laws.Flow.StepsAround`). -/
-def around (program : Program) (id : ElementId) : List FlowId :=
-  leavingOn program id ++ ((((program.element? id).bind (·.envelope?)).map (·.boundaries)).getD []).flatMap (·.outgoing)
-
-/-- Whether a token leaving one of `sources`, elements or boundary Events, may reach `target` along Sequence Flows, Link
-pairs (`onward`) and the flows of the boundary Events of every element it reaches, through any element. Unlike
-`Kernel.flowReaches`, which ends a path at an Activity because its record carries the order on, this is every place the
-token can go next. A source's own boundary Events are left out: a token has left it. Each round visits only elements
-not visited before, so the element count bounds the walk. -/
-def reaches (program : Program) (sources : List ElementId) (target : ElementId) : Bool :=
-  let rec go : Nat → List ElementId → List ElementId → Bool
-    | 0, _, _ => false
-    | fuel + 1, seen, next =>
-      let fresh := (next.filter (!seen.contains ·)).eraseDups
-      next.contains target || (!fresh.isEmpty && go fuel (seen ++ fresh) ((fresh.flatMap (around program)).filterMap program.target?))
-  go (program.elements.length + 1) [] ((sources.flatMap (leavingOn program)).filterMap program.target?)
 
 /-- The Event Sub-Processes among `level` whose start `starts` takes. -/
 def startingSubProcesses (level : List Element) (starts : Subscription → Bool) : List Element :=
@@ -305,10 +280,6 @@ def beyondAlong (reading : Reading) (program : Program) (element : Element) (cha
   (if reading.raises element then catchersAlong reading program element chain else []) ++
     (beyond.besides reading program element true).map (·, [])
 
-/-- The elements `element`'s outgoing flows and throwing Link lead to. -/
-def continuing (program : Program) (element : Element) : List Element :=
-  flowTargets program (onward program element)
-
 /-- How a walk proceeds: `stop` names the elements that only begin, and `ascends` whether a token ending in a Scope may
 complete it, a called process's end its Calls, and a looping element's instance begin the next (`Reading.nextInstance`). A branch walk does not
 ascend: completing the Scope that holds the split waits for every branch. -/
@@ -405,9 +376,8 @@ def entering (reading : Reading) (program : Program) (element : Element) : List 
       (flowTargets program element.outgoing).flatMap fun arm =>
         if (arm.event?.bind (·.2.catch?)).any conditional then [Visit.completes arm] else []
     else []
-  let nested := ((element.scope?).map fun (header, _) =>
-    (program.enteredChildren header.id).map Visit.enters ++
-      (startingSubProcesses (program.children (some header.id)) conditional).map Visit.enters).getD []
+  let nested := (begunInside program element).map Visit.enters ++ ((element.scope?).map fun (header, _) =>
+    (startingSubProcesses (program.children (some header.id)) conditional).map Visit.enters).getD []
   conditions ++ arms ++ nested ++ (if reading.mayRunNone element then [Visit.completes element] else [])
 
 /-- Whether a stop runs through anyway: a loop that may run no instance, or a Conditional catch whose condition may hold
@@ -862,8 +832,7 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
             if stops then
               ({ found with footprint := found.footprint.union { reads := beginReads program element } }, entry element)
             else
-              let onward := continuing program element ++
-                ((element.scope?).map fun (header, _) => program.enteredChildren header.id).getD []
+              let onward := continuing program element ++ begunInside program element
               ({ ran element (add (contributionAlong reading program element chain) found) with
                   ends := found.ends || onward.isEmpty },
                 entry element ++ following element)

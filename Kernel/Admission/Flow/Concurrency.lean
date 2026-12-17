@@ -669,7 +669,7 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
       fun visit => (visit, pathOf reading program visit (some element))
   let written := (contribution reading program element).footprint.writes
   let inside : List Visit := if ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome then
-      (((element.scope?).map fun (header, _) => program.enteredChildren header.id).getD []).map Visit.enters
+      (begunInside program element).map Visit.enters
     else []
   let own := if written.names.isEmpty && !written.all then none
     else

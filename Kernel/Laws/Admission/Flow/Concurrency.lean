@@ -2276,7 +2276,8 @@ theorem written_apart {reading : Reading} {program : Program} (ground : Grounded
     · rename_i first
       exact absurd (preempts_sound ground first) continues
     · have free := (Option.or_eq_none_iff.mp free).2
-      simp only [has, Option.bind_some, starts, Option.isSome_some, ite_true, Option.map_some, Option.getD_some, ← same] at free
+      simp only [begunInside_eq, has, Option.bind_some, starts, Option.isSome_some, ite_true, Option.map_some, Option.getD_some,
+        ← same] at free
       exact same ▸ conflict_free ground free (checkedWalk_covers ground (body_follows ground seated))
         (path (resumes wakes open_).1)
   | @fired envelope boundary visit has inside writes wakes open_ =>

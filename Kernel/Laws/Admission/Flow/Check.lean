@@ -933,7 +933,7 @@ theorem checkedWalk_ends (ends : Laws.Flow.Ends program unit) : (checkedWalk rea
   obtain ⟨_, _, counted⟩ := walked_counted ground follows checked reached
   refine counted.ends element rfl (stop_false ground.faithful (goes_on follows.within going)) ?_
   unfold endsHere
-  rw [continuing_nil nowhere, List.nil_append]
+  rw [continuing_nil nowhere, List.nil_append, begunInside_eq]
   cases typed : element.scope? with
   | none => rfl
   | some found =>

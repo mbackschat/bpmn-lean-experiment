@@ -1,5 +1,6 @@
 /**
- * Admission of starts, gateways, Links and flow references, transcribed from `Kernel/Admission/Flow.lean`. A refusal
+ * Admission of starts, gateways, Links and flow references, and where a token goes next along those flows, which the order
+ * checks of `admission/flow/closure.ts` and its readers ask, transcribed from `Kernel/Admission/Flow.lean`. A refusal
  * carries a stable code. A start's trigger is admitted by `admission/subscriptions.ts`.
  */
 import {
@@ -23,6 +24,7 @@ import {
   elementHeader,
   elementIncoming,
   elementOutgoing,
+  elementScope,
   elementStart,
   eventPayloadCatch,
   eventPayloadLinkCatch,
@@ -48,6 +50,7 @@ import {
   type Program,
   type StartPayload,
 } from "../il/types.js";
+import { onward, programEnteredChildren } from "../il/paths.js";
 
 function distinct<T>(list: readonly T[]): boolean {
   return distinctCount(list) === list.length;
@@ -458,4 +461,55 @@ export function link(program: Program, header: Header, payload: EventPayload): s
   if (caught === null) return null;
   if (program.elements.filter(catches(caught)).length >= 2) return "link.duplicateCatch";
   return program.options.linkCatchInflow === LinkCatchInflow.Refused && payload.incoming.length > 0 ? "link.catchWithIncoming" : null;
+}
+
+/** The flows a token leaving `id`, an element or a boundary Event, goes on along (`Kernel.Laws.Flow.StepsOn`). */
+export function leavingOn(program: Program, id: ElementId): readonly FlowId[] {
+  const element = programElement(program, id);
+  return element === null ? programBoundary(program, id)?.[1].outgoing ?? [] : onward(program, element);
+}
+
+/**
+ * The flows a token at `id`, an element or a boundary Event, may leave on next: `leavingOn`'s, and an element's boundary
+ * Events' flows (`Kernel.Laws.Flow.StepsAround`).
+ */
+export function around(program: Program, id: ElementId): readonly FlowId[] {
+  const element = programElement(program, id);
+  const attached = element === null ? [] : elementEnvelope(element)?.boundaries ?? [];
+  return [...leavingOn(program, id), ...attached.flatMap((entry) => entry.outgoing)];
+}
+
+/**
+ * Whether a token leaving one of `sources`, elements or boundary Events, may reach `target` along Sequence Flows, Link
+ * pairs (`onward`) and the flows of the boundary Events of every element it reaches, through any element. Unlike
+ * `il/paths.ts` `flowReaches`, which ends a path at an Activity because its record carries the order on, this is every
+ * place the token can go next. A source's own boundary Events are left out: a token has left it. Each round visits only
+ * elements not visited before, so the element count bounds the walk.
+ */
+export function reaches(program: Program, sources: readonly ElementId[], target: ElementId): boolean {
+  const targets = (flows: readonly FlowId[]): ElementId[] => flows.flatMap((flow) => {
+    const reached = programTarget(program, flow);
+    return reached === null ? [] : [reached];
+  });
+  const seen = new Set<ElementId>();
+  let next = targets(sources.flatMap((id) => leavingOn(program, id)));
+  for (let fuel = program.elements.length + 1; fuel > 0; fuel -= 1) {
+    if (next.includes(target)) return true;
+    const fresh = [...new Set(next.filter((id) => !seen.has(id)))];
+    if (fresh.length === 0) return false;
+    for (const id of fresh) seen.add(id);
+    next = targets(fresh.flatMap((id) => around(program, id)));
+  }
+  return false;
+}
+
+/** The elements `element`'s outgoing flows and throwing Link lead to. */
+export function continuing(program: Program, element: Element): readonly Element[] {
+  return flowTargets(program, onward(program, element));
+}
+
+/** The elements a token entering `element` begins inside it: a Scope's entered children, none for any other element. */
+export function begunInside(program: Program, element: Element): readonly Element[] {
+  const scope = elementScope(element);
+  return scope === null ? [] : programEnteredChildren(program, scope[0].id);
 }

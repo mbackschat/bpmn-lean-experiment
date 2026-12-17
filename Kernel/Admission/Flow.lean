@@ -1,8 +1,10 @@
 module
 
+public import Kernel.IL.Paths
 public import Kernel.IL.Types
 
-/-! # Admission of starts, gateways, Links and flow references. A refusal carries a stable code. A start's trigger is
+/-! # Admission of starts, gateways, Links and flow references, and where a token goes next along those flows, which the
+order checks of `Kernel.Admission.Flow.Closure` and its readers ask. A refusal carries a stable code. A start's trigger is
 admitted by `Kernel.Admission.Subscriptions.start`. -/
 
 public section
@@ -311,5 +313,39 @@ def link (program : Program) (header : Header) (payload : EventPayload) : Option
     else if program.options.linkCatchInflow == .refused && !payload.incoming.isEmpty then some "link.catchWithIncoming"
     else none
   | none, none => none
+
+/-! ## Where a token goes next -/
+
+/-- The flows a token leaving `id`, an element or a boundary Event, goes on along (`Kernel.Laws.Flow.StepsOn`). -/
+def leavingOn (program : Program) (id : ElementId) : List FlowId :=
+  match program.element? id with
+  | some element => onward program element
+  | none => ((program.boundary? id).map (·.2.outgoing)).getD []
+
+/-- The flows a token at `id`, an element or a boundary Event, may leave on next: `leavingOn`'s, and an element's boundary
+Events' flows (`Kernel.Laws.Flow.StepsAround`). -/
+def around (program : Program) (id : ElementId) : List FlowId :=
+  leavingOn program id ++ ((((program.element? id).bind (·.envelope?)).map (·.boundaries)).getD []).flatMap (·.outgoing)
+
+/-- Whether a token leaving one of `sources`, elements or boundary Events, may reach `target` along Sequence Flows, Link
+pairs (`onward`) and the flows of the boundary Events of every element it reaches, through any element. Unlike
+`Kernel.flowReaches`, which ends a path at an Activity because its record carries the order on, this is every place the
+token can go next. A source's own boundary Events are left out: a token has left it. Each round visits only elements
+not visited before, so the element count bounds the walk. -/
+def reaches (program : Program) (sources : List ElementId) (target : ElementId) : Bool :=
+  let rec go : Nat → List ElementId → List ElementId → Bool
+    | 0, _, _ => false
+    | fuel + 1, seen, next =>
+      let fresh := (next.filter (!seen.contains ·)).eraseDups
+      next.contains target || (!fresh.isEmpty && go fuel (seen ++ fresh) ((fresh.flatMap (around program)).filterMap program.target?))
+  go (program.elements.length + 1) [] ((sources.flatMap (leavingOn program)).filterMap program.target?)
+
+/-- The elements `element`'s outgoing flows and throwing Link lead to. -/
+def continuing (program : Program) (element : Element) : List Element :=
+  flowTargets program (onward program element)
+
+/-- The elements a token entering `element` begins inside it: a Scope's entered children, none for any other element. -/
+def begunInside (program : Program) (element : Element) : List Element :=
+  ((element.scope?).map fun (header, _) => program.enteredChildren header.id).getD []
 
 end Kernel.Admission.Flow

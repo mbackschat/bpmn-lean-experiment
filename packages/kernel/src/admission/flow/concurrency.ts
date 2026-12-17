@@ -72,7 +72,6 @@ import {
   onwardVisits,
   originsOf,
   queuedBeside,
-  reaches,
   releasable,
   removal,
   removesChecked,
@@ -96,7 +95,7 @@ import {
   type Walk,
   type Withdrawal,
 } from "./closure.js";
-import { awaitsStimulus, flowTargets, leaving, routing } from "../flow.js";
+import { awaitsStimulus, begunInside, flowTargets, leaving, reaches, routing } from "../flow.js";
 import { besideIn, crossJoin, entryBlock, sourceBlock } from "./level.js";
 import { catchersChecked, checkedWalk } from "./check.js";
 
@@ -914,7 +913,7 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
       .map((visit) => [visit, pathOf(reading, program, visit, element)] as const);
   const written = contribution(reading, program, element).footprint.writes;
   const scope = elementScope(element);
-  const inside = scope !== null && scopeKindStart(scope[1].kind) !== null ? programEnteredChildren(program, scope[0].id).map(toEnter) : [];
+  const inside = scope !== null && scopeKindStart(scope[1].kind) !== null ? begunInside(program, element).map(toEnter) : [];
   const own = (): string | null => {
     if (written.names.length === 0 && !written.all) return null;
     const next = resumption(reading, program, element, false);

@@ -31,7 +31,6 @@ import {
   programItemScope,
   programProcessOf,
   programSiblings,
-  programTarget,
   scopeKindStart,
   throwView,
   triggerCondition,
@@ -45,7 +44,6 @@ import {
   type Element,
   type ElementId,
   type Header,
-  type FlowId,
   type Program,
   type SignalTrigger,
   type Subscription,
@@ -55,8 +53,7 @@ import {
   armingReads, beginReads, callInputs, expressionReads, heldLoopReads, mappingReads, meets, multiInstanceItemUnder, noNames, releaseReads, sourceReads,
   union, type NameSet,
 } from "../../il/reads.js";
-import { onward, programEnteredChildren } from "../../il/paths.js";
-import { flowTargets, leaving, routing } from "../flow.js";
+import { begunInside, continuing, flowTargets, leaving, routing } from "../flow.js";
 
 /**
  * What a closure walk reads of an element beyond the IL, filled by `admission-registry.ts` `reading` from the
@@ -179,46 +176,6 @@ export function ancestors(program: Program, parent: ElementId | null): Element[]
     id = elementHeader(element).parent;
   }
   return found;
-}
-
-/** The flows a token leaving `id`, an element or a boundary Event, goes on along (`Kernel.Laws.Flow.StepsOn`). */
-export function leavingOn(program: Program, id: ElementId): readonly FlowId[] {
-  const element = programElement(program, id);
-  return element === null ? programBoundary(program, id)?.[1].outgoing ?? [] : onward(program, element);
-}
-
-/**
- * The flows a token at `id`, an element or a boundary Event, may leave on next: `leavingOn`'s, and an element's boundary
- * Events' flows (`Kernel.Laws.Flow.StepsAround`).
- */
-export function around(program: Program, id: ElementId): readonly FlowId[] {
-  const element = programElement(program, id);
-  const attached = element === null ? [] : elementEnvelope(element)?.boundaries ?? [];
-  return [...leavingOn(program, id), ...attached.flatMap((entry) => entry.outgoing)];
-}
-
-/**
- * Whether a token leaving one of `sources`, elements or boundary Events, may reach `target` along Sequence Flows, Link
- * pairs (`onward`) and the flows of the boundary Events of every element it reaches, through any element. Unlike
- * `il/paths.ts` `flowReaches`, which ends a path at an Activity because its record carries the order on, this is every
- * place the token can go next. A source's own boundary Events are left out: a token has left it. Each round visits only
- * elements not visited before, so the element count bounds the walk.
- */
-export function reaches(program: Program, sources: readonly ElementId[], target: ElementId): boolean {
-  const targets = (flows: readonly FlowId[]): ElementId[] => flows.flatMap((flow) => {
-    const reached = programTarget(program, flow);
-    return reached === null ? [] : [reached];
-  });
-  const seen = new Set<ElementId>();
-  let next = targets(sources.flatMap((id) => leavingOn(program, id)));
-  for (let fuel = program.elements.length + 1; fuel > 0; fuel -= 1) {
-    if (next.includes(target)) return true;
-    const fresh = [...new Set(next.filter((id) => !seen.has(id)))];
-    if (fresh.length === 0) return false;
-    for (const id of fresh) seen.add(id);
-    next = targets(fresh.flatMap((id) => around(program, id)));
-  }
-  return false;
 }
 
 const eventSubProcessStart = (element: Element): Subscription | null => {
@@ -434,11 +391,6 @@ export function beyondAlong(reading: Reading, program: Program, element: Element
   ];
 }
 
-/** The elements `element`'s outgoing flows and throwing Link lead to. */
-function continuing(program: Program, element: Element): readonly Element[] {
-  return flowTargets(program, onward(program, element));
-}
-
 /**
  * How a walk proceeds: `stop` names the elements that only begin, and `ascends` whether a token ending in a Scope may
  * complete it, a called process's end its Calls, and a looping element's instance begin the next (`Reading.nextInstance`).
@@ -575,9 +527,9 @@ export function entering(reading: Reading, program: Program, element: Element): 
     })
     : [];
   const scope = elementScope(element);
-  const nested = scope === null ? [] : [
-    ...programEnteredChildren(program, scope[0].id).map(toEnter),
-    ...startingSubProcesses(programChildren(program, scope[0].id), conditional).map(toEnter),
+  const nested = [
+    ...begunInside(program, element).map(toEnter),
+    ...(scope === null ? [] : startingSubProcesses(programChildren(program, scope[0].id), conditional).map(toEnter)),
   ];
   return [...conditions, ...arms, ...nested, ...(reading.mayRunNone(element) ? [toComplete(element)] : [])];
 }
@@ -1243,11 +1195,9 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
           found = joined(found, { reads: beginReads(program, element), writes: noNames });
           return entry(element);
         }
-        const scope = elementScope(element);
-        const onward = [...continuing(program, element), ...(scope === null ? [] : programEnteredChildren(program, scope[0].id))];
         add(contributionAlong(reading, program, element, chain));
         completed.unshift(elementHeader(element).id);
-        ends ||= onward.length === 0;
+        ends ||= continuing(program, element).length === 0 && begunInside(program, element).length === 0;
         return [...entry(element), ...following(element)];
       }
     }

@@ -36,8 +36,7 @@ import {
   type FlowId,
   type Program,
 } from "../../il/types.js";
-import { routing } from "../flow.js";
-import { around, leavingOn } from "./closure.js";
+import { around, leavingOn, routing } from "../flow.js";
 
 /**
  * Whether `element` begins with its level rather than by a token: a start Event, or without one an element that begins
