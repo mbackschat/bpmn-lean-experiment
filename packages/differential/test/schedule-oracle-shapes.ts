@@ -26,7 +26,7 @@ import {
 } from "../../kernel/test/admission-refusal-support.ts";
 
 import { seededPick } from "./schedule-agreement.ts";
-import { declaringAll } from "./schedule-oracle.ts";
+import { declaringAll, type Bounds } from "./schedule-oracle.ts";
 
 type Json = Record<string, unknown>;
 /** A fragment of a shape; `processes` are the processes its Call Activities call, whose elements `elements` holds. */
@@ -472,6 +472,68 @@ function undoneShape(pick: (options: number, round: number) => number): Shape {
   return {
     json: wired(withOptions(program, { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" })), nodes: elements.length,
     tag: `undone V${elsewhere ? "" : "(Comp)"}{${terminates ? "Term" : "int"} ${onTag}}, ${elsewhere ? "Comp->" : ""}${tail}, H{${handler}}`,
+  };
+}
+
+/** The bounds of one `openedShapes` model: its closures have thousands of orders, and a race shows within the first 120. */
+export const openedBounds: Bounds = { depth: 2, cap: 120, total: 360 };
+
+/**
+ * `count` distinct models of `seed` that open a Conditional subscription beside a write of the name it reads, inside work
+ * one closure begins twice, so the write fires it under the writer's unit or the opener's as the schedule has it: the order
+ * the two firings' work is numbered in is seen only where both lead to one element, which `shapes` never draws. A fork,
+ * behind the User Task `A` at times, leads to the writer `W` and to a Sub-Process `H` entered twice or looping in parallel,
+ * or to two User Tasks; each opens a boundary, interrupting or not, or a catch, whose path leads to the one User Task `V`,
+ * a second command's target. The write meets the condition's name or the other one.
+ */
+export function openedShapes(seed: number, count: number, attempts = count * 20): Shape[] {
+  const seen = new Set<string>();
+  const found: Shape[] = [];
+  for (let drawn = 0; drawn < attempts && found.length < count; drawn += 1) {
+    const shape = openedShape(seededPick(seed * 65_537 + drawn));
+    if (seen.has(shape.tag)) continue;
+    seen.add(shape.tag);
+    found.push(shape);
+  }
+  return found;
+}
+
+function openedShape(pick: (options: number, round: number) => number): Shape {
+  const rand = (options: number): number => pick(options, 0);
+  const reads = ["a", "b"][rand(2)]!;
+  const writes = rand(4) === 0 ? (reads === "a" ? "b" : "a") : reads;
+  const equals = rand(4) === 0;
+  const trigger = conditionOn(reads, equals);
+  const [written, inner] = writer("W", writes, "W");
+  const elements: Json[] = [start("S"), gateway("P", "parallel"), ...written, end("E")];
+  const flows: Json[] = [...inner, flow("w", "W", "E")];
+  const behind = rand(2) === 0;
+  if (behind) { elements.push(activity("A", userWork())); flows.push(flow("s", "S", "A"), flow("sa", "A", "P")); } else flows.push(flow("s", "S", "P"));
+  const kind = rand(4);
+  const interrupting = rand(4) === 0;
+  const around = kind === 3 ? null : "H";
+  /** The opener `id`, then a flow of what it opens into `V`; a User Task's own completion leads to `done`. */
+  const opener = (id: string, done: string): void => {
+    if (kind === 2) { elements.push(catchEvent(id, trigger, [], around)); flows.push(flow(`${id}v`, id, "V")); return; }
+    elements.push(activity(id, userWork(), { boundaries: [boundary(`${id}b`, trigger, { interrupting })] }, around));
+    flows.push(flow(`${id}d`, id, done), flow(`${id}v`, `${id}b`, "V"));
+  };
+  const entries = rand(2) === 0 ? ["pw", "p1", "p2"] : ["p1", "pw", "p2"];
+  const target = (entry: string): string => (entry === "pw" ? "W" : kind === 3 ? `U${entry.slice(1)}` : "H");
+  flows.push(...entries.filter((entry) => kind !== 1 || entry !== "p2").map((entry) => flow(entry, "P", target(entry))));
+  if (kind === 3) { opener("U1", "E"); opener("U2", "E"); } else {
+    elements.push(scope("H", "embedded", {}, kind === 1 ? { multiInstance: loop({ outputDataItem: null }) } : {}), start("Hs", null, [], "H"), end("He", "none", "H"));
+    flows.push(flow("h", "H", "E"), flow("hs", "Hs", "U"));
+    opener("U", "He");
+  }
+  elements.push(activity("V", userWork(), {}, around));
+  flows.push(flow("v", "V", kind === 3 ? "E" : "He"));
+  const program = declaringAll({ ...base(), elements, flows });
+  const opened = `${interrupting ? "int" : "nonint"} ${reads}${equals ? "=" : "?"}`;
+  return {
+    json: wired(withOptions(program, { branchSchedule: "orderInvariant" })), nodes: elements.length,
+    tag: `opened ${behind ? "U->" : ""}W(${writes})${entries[0] === "pw" ? " first" : ""} || ${[`H twice{U(${opened})->V}`, `MI{U(${opened})->V}`,
+      `H twice{C(${reads}${equals ? "=" : "?"})->V}`, `U1, U2(${opened})->V`][kind]!}`,
   };
 }
 
