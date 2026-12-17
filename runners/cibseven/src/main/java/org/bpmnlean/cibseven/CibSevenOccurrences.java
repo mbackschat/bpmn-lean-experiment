@@ -114,7 +114,13 @@ final class CibSevenOccurrences {
       String stableId,
       DefinitionRef definition,
       BpmnModelInstance model,
-      ActivityInstance tree) {}
+      ActivityInstance tree) {
+
+    /** Whether the scenario started this instance: a called instance carries the definition its Call bound. */
+    boolean root() {
+      return definition == null;
+    }
+  }
 
   /** The running root and every running called instance below it, the caller first. */
   List<Instance> running(String engineRootId, String stableRootId) {

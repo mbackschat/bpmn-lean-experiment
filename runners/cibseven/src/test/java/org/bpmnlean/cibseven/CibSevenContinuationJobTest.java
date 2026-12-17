@@ -87,6 +87,54 @@ public class CibSevenContinuationJobTest {
     assertEquals(List.of("Each:1", "Each:2"), names(states.get(1)));
   }
 
+  /**
+   * The root's start Event marked `asyncBefore` leaves its job, a job wait on the start's own job counter with no flow, as
+   * the kernel's start leaves it (`programStandingStart`, R-37); its firing begins the start.
+   */
+  @Test
+  public void publishesARootStartsAsyncBeforeJobAsItsElementsJobWait() throws Exception {
+    var result = run(RESOURCES + "CibSevenContinuationJobTest.root-start.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    var states = states(result);
+    assertEquals(List.of("Started:1"), names(states.getFirst()));
+    var job = waits(result, "Started").getFirst();
+    assertEquals("job", job.get("id").get("role").asText());
+    assertEquals(1L, job.get("id").get("activation").asLong());
+    assertEquals("before", job.get("detail").get("phase").asText());
+    assertEquals(true, job.get("detail").get("flow").isNull());
+    assertEquals(List.of("Work:1"), names(states.get(1)));
+    assertEquals("completed", states.getLast().get("status").asText());
+  }
+
+  /**
+   * An Event Sub-Process's start Event, which the kernel begins without a job, is a mark it crosses: its job runs inside
+   * the delivering command, so the stimulus that names it finds no wait (`event-subprocess-async-payload`).
+   */
+  @Test
+  public void releasesAnEventSubProcessStartsJobInsideTheCommandThatLeftIt() throws Exception {
+    var result = run(
+        "scenarios/open-rows/event-subprocess-async-payload/start-marked.scenario.json",
+        CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    for (var wait : waits(result, "StartEvent_Alert")) {
+      assertEquals("message", wait.get("detail").get("kind").asText());
+    }
+    assertEquals(List.of("Inspect:1", "StartEvent_Alert:1", "Wait:1"), names(states(result).get(1)));
+    var outcomes = new ArrayList<String>();
+    for (var observation : result.get("trace")) {
+      if ("s03-run-StartEvent_Alert-job".equals(observation.path("commandId").asText())) {
+        outcomes.add(observation.get("outcome").asText());
+      }
+    }
+    assertEquals(List.of("rejected"), outcomes);
+  }
+
+  /** A called process's start Event is begun by the Call without a job in the kernel, so its mark is crossed too. */
+  @Test
+  public void releasesACalledStartsJobInsideTheCommandThatLeftIt() throws Exception {
+    var result = run(RESOURCES + "CibSevenContinuationJobTest.called-start.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    assertEquals(List.of("Assess:1"), names(states(result).getFirst()));
+    assertEquals(List.of(), waits(result, "CalleeStarted"));
+  }
+
   /** The start releases each instance's job in creation order, so both instances' User Tasks open in it. */
   @Test
   public void releasesAMultiInstanceInstancesJobsInsideTheCommandThatLeftThem() throws Exception {

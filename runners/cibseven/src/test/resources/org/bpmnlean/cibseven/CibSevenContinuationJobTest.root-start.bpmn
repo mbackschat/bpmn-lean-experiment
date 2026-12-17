@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ContinuationRootStart" targetNamespace="urn:bpmn-lean:runner-test:continuation-root-start">
+  <process id="Process_ContinuationRootStart" isExecutable="true">
+    <startEvent id="Started" camunda:asyncBefore="true" />
+    <userTask id="Work" />
+    <endEvent id="Done" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Work" />
+    <sequenceFlow id="Flow_Work" sourceRef="Work" targetRef="Done" />
+  </process>
+</definitions>
