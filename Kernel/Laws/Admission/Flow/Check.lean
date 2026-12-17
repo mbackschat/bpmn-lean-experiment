@@ -635,6 +635,13 @@ theorem handlersOf_of {reading : Reading} {program : Program} (ground : Grounded
     exact ⟨_, rfl⟩
   exact handlersOf_sound ground.canonical ground.faithful seated checked holds
 
+theorem begins_handlers {reading : Reading} {program : Program} (ground : Grounded reading program) :
+    BeginsHandlers reading program := fun thrower seated compensates => by
+  refine ⟨(Kernel.Admission.Flow.handlersOf reading program thrower).map (·.header.id), ?_,
+    fun handler holds => List.mem_map.mpr ⟨handler, handlersOf_of ground seated holds, rfl⟩⟩
+  rw [ground.faithful.begins]
+  exact handlersBegun_mem seated (ground.faithful.compensates _ compensates)
+
 /-- A catcher the law says a raise may reach, `catchers` lists at the fuel the walk gives it. -/
 theorem catchers_of {reading : Reading} {program : Program} (ground : Grounded reading program) {element : Element}
     (seated : element ∈ program.elements) {visit : Laws.Flow.Visit} (catcher : Laws.Flow.Catcher program element visit) :
@@ -858,7 +865,7 @@ theorem footprint_covered {visit : Laws.Flow.Visit} {chain : List ElementId}
       exact ((subscriptionNames_holds (heldSubscriptions_mem held)).1 _ conditioned).trans counted.lifetime
     | removes removed removes located carries conditioned =>
       obtain ⟨withdrawal, inside, rfl⟩ := withdraws_removed ground seated removed
-      exact (endedBy_holds ground.canonical inside removes located carries conditioned).trans counted.ended
+      exact (endedBy_holds ground.canonical (begins_handlers ground) inside removes located carries conditioned).trans counted.ended
   · obtain ⟨truth, has, conditioned, rfl⟩ := others
     exact (wokenReads_holds (runs ran).2 caught truth has conditioned).trans closureWalk_counts.2
 

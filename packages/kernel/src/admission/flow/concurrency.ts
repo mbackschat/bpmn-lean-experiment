@@ -63,6 +63,7 @@ import {
   conditionalCatches,
   contribution,
   handler,
+  handlersEnded,
   handlersOf,
   holdsInput,
   interruption,
@@ -74,6 +75,7 @@ import {
   reaches,
   releasable,
   removal,
+  removesChecked,
   runsThrough,
   signalsCaught,
   startingSubProcesses,
@@ -175,19 +177,26 @@ function takenBy(reading: Reading, program: Program, signal: SignalTrigger | nul
 const startedBy = (taken: ReadonlySet<ElementId>, unit: Closure): Closure =>
   ({ ...unit, uses: unit.uses.map((use) => use.tag !== UseTag.Compensates && taken.has(use.id) ? { ...use, takes: false } : use) });
 
-/** Whether `root`'s interior, across Call boundaries, holds `id`, or may (`mayRemove`). */
+/**
+ * Whether `root`'s interior, across Call boundaries, holds `id`, or `removesChecked` cannot settle it: where the elements
+ * are declared, which the handlers a throw in `root` begins elsewhere (`mayRemove`) do not change.
+ */
 const encompasses = (program: Program, root: ElementId, id: ElementId): boolean =>
-  mayRemove(program, { source: root, root, inclusive: false, everything: false }, id);
+  removesChecked(program, { source: root, root, inclusive: false, everything: false }, id) ?? true;
 
 /**
  * Whether `own` acts on work of `other` or on a thing both act on, so their order decides what is left: it removes a
  * region holding an element `other` begins outside the called instances its own Calls start (`exposed`) or a standing
- * thing `other` uses, or uses a standing thing `other` opens, ends or takes (`contends`). A removal that ends a
- * Conditional subscription against `other`'s write is a race, not this (`closureWalk`).
+ * thing `other` uses, or ends a compensation handler that may hold one (`handlersEnded`), or uses a standing thing
+ * `other` opens, ends or takes (`contends`). A removal that ends a Conditional subscription against `other`'s write is a
+ * race, not this (`closureWalk`).
  */
-function interferes(program: Program, own: Closure, other: Closure): boolean {
-  return own.withdraws.some((withdrawal) => other.exposed.some((id) => mayRemove(program, withdrawal, id)) ||
-    other.uses.some((use) => mayRemove(program, withdrawal, use.id))) || own.uses.some((use) => contends(program, use, other));
+function interferes(reading: Reading, program: Program, own: Closure, other: Closure): boolean {
+  return own.withdraws.some((withdrawal) => {
+    const handlers = handlersEnded(reading, program, withdrawal);
+    return other.exposed.some((id) => mayRemove(program, withdrawal, handlers, id)) ||
+      other.uses.some((use) => mayRemove(program, withdrawal, handlers, use.id));
+  }) || own.uses.some((use) => contends(program, use, other));
 }
 
 /**
@@ -196,10 +205,10 @@ function interferes(program: Program, own: Closure, other: Closure): boolean {
  * `flow.concurrentWrite`), or work one acts on that the other begins or completes (`flow.concurrentInterference`). A
  * closure the checker did not accept (`checkedWalk`) may hold work its walk missed, so it counts as interfering.
  */
-function conflict(program: Program, own: Closure, other: Closure): string | null {
+function conflict(reading: Reading, program: Program, own: Closure, other: Closure): string | null {
   if (!own.checked || !other.checked) return "flow.concurrentInterference";
   if (races(own.footprint, other.footprint)) return "flow.concurrentWrite";
-  return interferes(program, own, other) || interferes(program, other, own) ? "flow.concurrentInterference" : null;
+  return interferes(reading, program, own, other) || interferes(reading, program, other, own) ? "flow.concurrentInterference" : null;
 }
 
 /**
@@ -208,14 +217,14 @@ function conflict(program: Program, own: Closure, other: Closure): string | null
  * this closure opened them; both as `walk` goes, which stops at the join closing the block they are the branches of.
  */
 function branchesAgainst(reading: Reading, program: Program, walk: Walk, own: Closure, others: readonly Closure[]): string | null {
-  const found = firstOf(others, (other) => conflict(program, own, other));
+  const found = firstOf(others, (other) => conflict(reading, program, own, other));
   if (found !== null || own.wakes.length === 0) return found;
   return firstOf(others, (other) => firstOf(broadcasts(program, [...own.wakes, ...other.wakes]), ([signal, batch]) => {
     const [ours, theirs] = [own.wakes.filter((visit) => batch.includes(visit)), other.wakes.filter((visit) => batch.includes(visit))];
     if (ours.length === 0 || theirs.length === 0) return null;
     const taken = takenBy(reading, program, signal);
     const wake = (visits: readonly Visit[]): Closure => startedBy(taken, checkedWalk(reading, program, walk, visits));
-    return conflict(program, wake(ours), wake(theirs));
+    return conflict(reading, program, wake(ours), wake(theirs));
   }));
 }
 
@@ -489,8 +498,8 @@ function preempts(reading: Reading, program: Program, visit: Visit, element: Ele
  * Whether one occurrence of a path meets another in occurrences of `holder` of their own: it may remove the holder, or
  * act on a standing thing as the other does (`contends`), but for the records in the holder, each occurrence's own.
  */
-const meetsSibling = (program: Program, holder: ElementId, path: Closure): boolean =>
-  path.withdraws.some((withdrawal) => mayRemove(program, withdrawal, holder)) ||
+const meetsSibling = (reading: Reading, program: Program, holder: ElementId, path: Closure): boolean =>
+  path.withdraws.some((withdrawal) => mayRemove(program, withdrawal, handlersEnded(reading, program, withdrawal), holder)) ||
   path.uses.some((use) => !(use.tag === UseTag.Compensates && encompasses(program, holder, use.id)) && contends(program, use, path));
 
 /**
@@ -498,12 +507,15 @@ const meetsSibling = (program: Program, holder: ElementId, path: Closure): boole
  * a name, nor remove an element holding the other occurrence, nor meet it at a standing thing where a holder is `twice`
  * open at once (`meetsSibling`).
  */
-function againstHolders(program: Program, held: readonly ElementId[], twice: (id: ElementId) => boolean, wake: Closure): string | null {
+function againstHolders(reading: Reading, program: Program, held: readonly ElementId[], twice: (id: ElementId) => boolean, wake: Closure): string | null {
   if (held.length === 0) return null;
   if (!wake.checked) return "flow.concurrentInterference";
   if (races(wake.footprint, wake.footprint)) return "flow.concurrentWrite";
-  return wake.withdraws.some((withdrawal) => held.some((id) => mayRemove(program, withdrawal, id))) ||
-    held.some((id) => twice(id) && meetsSibling(program, id, wake))
+  return wake.withdraws.some((withdrawal) => {
+    const handlers = handlersEnded(reading, program, withdrawal);
+    return held.some((id) => mayRemove(program, withdrawal, handlers, id));
+  }) ||
+    held.some((id) => twice(id) && meetsSibling(reading, program, id, wake))
     ? "flow.concurrentInterference"
     : null;
 }
@@ -598,7 +610,7 @@ function againstItself(reading: Reading, program: Program, visit: Visit, taken: 
   const shared = sharedBy(program, anchor, anchor).filter((id) => !apart(id));
   const wake = startedBy(taken, checkedWalk(reading, program, stoppingAt(null, shared), [visit]));
   const together = anchor !== null && visit.tag !== VisitTag.Enters && arrivesTwice(program, anchor, true);
-  return (together ? conflict(program, wake, wake) : null) ?? againstHolders(program, holders(reading, program, visit), apart, wake);
+  return (together ? conflict(reading, program, wake, wake) : null) ?? againstHolders(reading, program, holders(reading, program, visit), apart, wake);
 }
 
 /** The walk of a resumption's or catcher's path, stopping where it waits and passing every join, beside a unit from `other`. */
@@ -613,7 +625,7 @@ function pairConflict(reading: Reading, program: Program, left: Visit, right: Vi
   const join = joinBetween(program, left, right);
   const path = (visit: Visit, other: Visit): Closure =>
     startedBy(taken, pathOf(reading, program, visit, anchorOf(program, other), join));
-  return conflict(program, path(left, right), path(right, left));
+  return conflict(reading, program, path(left, right), path(right, left));
 }
 
 /**
@@ -662,7 +674,7 @@ function signalFanOut(reading: Reading, program: Program, element: Element): str
     }
     return null;
   };
-  return firstOf(wakes.filter((visit) => !preempts(reading, program, visit, element)), (visit) => conflict(program, own, startedBy(taken, pathOf(reading, program, visit, element)))) ??
+  return firstOf(wakes.filter((visit) => !preempts(reading, program, visit, element)), (visit) => conflict(reading, program, own, startedBy(taken, pathOf(reading, program, visit, element)))) ??
     pairs(wakes) ?? firstOf(wakes, (visit) => againstItself(reading, program, visit, taken));
 }
 
@@ -691,7 +703,7 @@ function escalationFanOut(reading: Reading, program: Program, element: Element):
   });
   if (beside.length === 0) return null;
   const own = continuation(reading, program, element);
-  return firstOf(beside, (visit) => conflict(program, own, pathOf(reading, program, visit, element)));
+  return firstOf(beside, (visit) => conflict(reading, program, own, pathOf(reading, program, visit, element)));
 }
 
 /**
@@ -773,8 +785,8 @@ function armingFanOut(reading: Reading, program: Program, element: Element): str
     [...begun.map(toEnter), ...(finishes ? [{ tag: VisitTag.Completes, element } as const] : [])]);
   const inner = (): Closure => checkedWalk(reading, program, stoppingAt(null, [id, ...enclosing]), begun.map(toEnter));
   const found = firstOf(fired.filter((visit) => !clears(visit)), (visit) => visit.tag === VisitTag.Fires
-    ? conflict(program, pathOf(reading, program, visit, element), run)
-    : conflict(program, pathOf(reading, program, visit, begun[0] ?? element), inner()));
+    ? conflict(reading, program, pathOf(reading, program, visit, element), run)
+    : conflict(reading, program, pathOf(reading, program, visit, begun[0] ?? element), inner()));
   if (found !== null) return found;
   for (const [index, visit] of fired.entries()) {
     const found = firstOf(fired.slice(index + 1).filter((other) => !contested(reading, program, visit, other)),
@@ -909,14 +921,14 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
     const signals = resumption(reading, program, element, true);
     const begun = checkedWalk(reading, program, stoppingAt(null, [elementHeader(element).id, ...sharedBy(program, element, element)]), inside);
     return firstOf(resumed(written), ([visit, wake]) => preempts(reading, program, visit, element)
-      ? conflict(program, signals, wake)
-      : conflict(program, next, wake) ?? conflict(program, begun, wake));
+      ? conflict(reading, program, signals, wake)
+      : conflict(reading, program, next, wake) ?? conflict(reading, program, begun, wake));
   };
   const fired = (): string | null => firstOf(elementEnvelope(element)?.boundaries ?? [], (attached) => {
     const names = reading.fires(attached);
     if (names.length === 0) return null;
     const next = checkedWalk(reading, program, { stop: awaitsStimulus, ascends: true }, flowTargets(program, attached.outgoing).map(toEnter));
-    return firstOf(resumed({ names, all: false }), ([, wake]) => conflict(program, next, wake));
+    return firstOf(resumed({ names, all: false }), ([, wake]) => conflict(reading, program, next, wake));
   });
   const together = (left: Visit) => (right: Visit): boolean =>
     visitKey(left) !== visitKey(right) && !contested(reading, program, left, right);
@@ -984,7 +996,7 @@ function compensationFanOut(reading: Reading, program: Program, element: Element
   for (const [index, handlerElement] of handlers.entries()) {
     const against = [...(handlesTwice(reading, program, handlerElement) ? [handlerElement] : []), ...handlers.slice(index + 1)];
     const found = firstOf(against.filter((other) => !ordered(handlerElement, other)),
-      (other) => conflict(program, unit(handlerElement), unit(other)));
+      (other) => conflict(reading, program, unit(handlerElement), unit(other)));
     if (found !== null) return found;
   }
   return null;
@@ -1067,8 +1079,8 @@ function rejoinFanOut(reading: Reading, program: Program, element: Element): str
   const id = elementHeader(element).id;
   const own = continuation(reading, program, element);
   return firstOf(program.elements.filter((other) => offeredBeside(other) && elementHeader(other).id !== id),
-    (other) => conflict(program, own, continuation(reading, program, other))) ??
-    againstHolders(program, joinHolders(reading, program, element), openTwice(reading, program), pathOf(reading, program, toComplete(element), element));
+    (other) => conflict(reading, program, own, continuation(reading, program, other))) ??
+    againstHolders(reading, program, joinHolders(reading, program, element), openTwice(reading, program), pathOf(reading, program, toComplete(element), element));
 }
 
 /**
@@ -1135,7 +1147,7 @@ export function instanceClosure(reading: Reading, program: Program, element: Ele
   const id = elementHeader(element).id;
   const walk = (begun: readonly Visit[]): Closure => checkedWalk(reading, program, stoppingAt(null, [id, ...sharedBy(program, element, element)]), begun);
   const conflicts = (closure: Closure): boolean =>
-    !closure.checked || races(closure.footprint, closure.footprint) || meetsSibling(program, id, closure);
+    !closure.checked || races(closure.footprint, closure.footprint) || meetsSibling(reading, program, id, closure);
   const scope = elementScope(element);
   if (scope !== null) {
     const closure = walk(programEnteredChildren(program, scope[0].id).map(toEnter));
@@ -1154,7 +1166,7 @@ export function instanceClosure(reading: Reading, program: Program, element: Ele
   const beside = walk([...calledEntry(program, element), ...beyond(reading, program, element, true)]);
   return {
     races: !beside.checked || races(run.footprint, run.footprint) ||
-      meetsSibling(program, id, { ...beside, withdraws: [...run.withdraws, ...beside.withdraws] }),
+      meetsSibling(reading, program, id, { ...beside, withdraws: [...run.withdraws, ...beside.withdraws] }),
     completes: true,
   };
 }
