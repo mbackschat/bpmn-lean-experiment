@@ -460,15 +460,10 @@ theorem instanceItem?_of {state : State} {issue : Issue} {slot : ActivationSlot}
     instanceItem? state (issue, slot) = some (body, k) := by
   unfold instanceItem?
   simp only [role, found, Option.bind_some, on, Continuation.body?_multiInstance, run]
-  rw [findIdx?_of at_ (by simp) fun j y held hit => ?_]
+  rw [findIdx?_of at_ (by simp only [Laws.State.runningIn?_active, BEq.rfl]) fun j y held hit => ?_]
   · rfl
-  · cases y with
-    | waiting => simp at hit
-    | completed _ => simp at hit
-    | active scope =>
-      simp only [beq_iff_eq] at hit
-      subst hit
-      exact own j held
+  · obtain rfl := Laws.State.runningIn?_eq.mp (beq_iff_eq.mp hit)
+    exact own j held
 
 /-- Under `orderInvariant` every activation claim stands in the tagging with its instance item. -/
 theorem taggedActivations_at {state : State} {claims : List (Issue × ClaimSlot)} {claim : Issue × ActivationSlot}

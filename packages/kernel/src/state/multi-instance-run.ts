@@ -174,8 +174,8 @@ export function runBeginAt(run: MultiInstanceRun, index: number, scope: ScopeOcc
   };
 }
 
-/** The scope occurrence an instance runs in, `null` for one waiting or completed. */
-function runningIn(slot: Iteration): ScopeOccurrenceId | null {
+/** Lean's `Iteration.runningIn?`: the scope occurrence an instance runs in, `null` for one that does not run. */
+export function runningIn(slot: Iteration): ScopeOccurrenceId | null {
   switch (slot.tag) {
     case IterationTag.Active:
       return slot.scope;
@@ -199,7 +199,7 @@ function isFilled(slot: Iteration): boolean {
 }
 
 /** Whether an instance began. */
-function started(slot: Iteration): boolean {
+export function started(slot: Iteration): boolean {
   switch (slot.tag) {
     case IterationTag.Active:
     case IterationTag.Completed:

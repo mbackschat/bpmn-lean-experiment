@@ -501,6 +501,11 @@ theorem renameIteration_activeOf {r : Issue → Issue} {iteration : Iteration} {
     (same : renameIteration r iteration = .active scope) : ∃ old, iteration = .active old ∧ scope = renameScope r old := by
   cases iteration <;> simp_all
 
+/-- A slot that runs nowhere names no scope occurrence, so a renaming leaves it as it is. -/
+theorem renameIteration_idle {r : Issue → Issue} {iteration : Iteration} (idle : iteration.runningIn? = none) :
+    renameIteration r iteration = iteration := by
+  cases iteration <;> simp_all [runningIn?_active]
+
 /-- An active slot of a renamed body is an active slot of the body, renamed. -/
 theorem renamed_slot {r : Issue → Issue} {run : MultiInstanceRun} {index : Nat} {scope : ScopeOccurrenceId}
     (active : (renamedBody r run).instances[index]? = some (.active scope)) :

@@ -165,13 +165,9 @@ def WritesCollection (program : Program) (loop : MultiInstance) (run : MultiInst
 
 /-- The slot an instance's completion finds active in its scope occurrence. -/
 theorem slot_found {run : MultiInstanceRun} {scope : ScopeOccurrenceId} {index : Nat}
-    (found : run.instances.findIdx? (fun
-      | .active active => active == scope
-      | .waiting => false
-      | .completed _ => false) = some index) : run.instances[index]? = some (.active scope) := by
+    (found : run.instances.findIdx? (·.runningIn? == some scope) = some index) : run.instances[index]? = some (.active scope) := by
   obtain ⟨bound, matched, _⟩ := List.findIdx?_eq_some_iff_getElem.mp found
   rw [List.getElem?_eq_getElem bound]
-  generalize run.instances[index] = slot at matched
-  cases slot <;> simp_all
+  rw [Laws.State.runningIn?_eq.mp (beq_iff_eq.mp matched)]
 
 end Kernel.Laws.MultiInstance

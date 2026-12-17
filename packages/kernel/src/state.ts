@@ -34,7 +34,7 @@ export {
 import {
   type ActiveIndex, activeMerge, cancelsInstances, insertRun, instanceRunning, type Iteration, iterationList, IterationTag, lookupRun, multiInstanceList,
   type MultiInstanceMap, multiInstanceMapOf, type MultiInstanceRun, runActiveIndex, runAwait, runAwaiting, runAwaitingList, runAwaitingOf, runBeginAt, runFill,
-  runIndexes, waitingFor,
+  runIndexes, runningIn, started, waitingFor,
 } from "./state/multi-instance-run.js";
 import {
   type Compensable, type CompensableChild, type Records, recordsOfSorted, joinsList, joinsOfList, runningOfSorted, instancesList, instancesOfList, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
@@ -59,7 +59,7 @@ export {
 export {
   type ActiveIndex, activeMerge, cancelsInstances, insertRun, instanceRunning, type Iteration, iterationList, IterationTag, lookupRun, multiInstanceList,
   type MultiInstanceMap, multiInstanceMapOf, type MultiInstanceRun, runActiveIndex, runAwait, runAwaiting, runAwaitingList, runAwaitingOf, runBeginAt, runFill,
-  runIndexes, waitingFor,
+  runIndexes, runningIn, started, waitingFor,
 };
 export {
   type Compensable, type CompensableChild, type Records, recordsOfSorted, joinsList, joinsOfList, runningOfSorted, instancesList, instancesOfList, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,

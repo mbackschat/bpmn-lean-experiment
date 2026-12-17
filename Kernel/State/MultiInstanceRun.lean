@@ -20,6 +20,12 @@ inductive Iteration where
   | active (scope : ScopeOccurrenceId)
   | completed (output : Option Value)
 
+/-- The scope occurrence an instance runs in, `none` for one that does not run. -/
+def Iteration.runningIn? : Iteration → Option ScopeOccurrenceId
+  | .active scope => some scope
+  | .waiting => none
+  | .completed _ => none
+
 /-- The running-scope index's shape (`MultiInstanceRun.active`): under each scope occurrence an instance runs in, the
 items running there, as `OwnerIndex` keeps the scope occurrences under each owner; no scope occurrence keeps an empty
 set. -/

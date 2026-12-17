@@ -334,11 +334,11 @@ theorem anchorsAwait_runOrder {program : Program} {start s after : State} {log :
   rw [coherent.activeIndex_eq] at indexed
   rw [← indexed]
   refine findIdx?_congr fun slot inside => ?_
-  cases slot with
-  | waiting => simp only [Function.comp_apply, Laws.State.renameIteration_waiting]
-  | completed output => simp only [Function.comp_apply, Laws.State.renameIteration_completed]
-  | active scope =>
-    simp only [Function.comp_apply, Laws.State.renameIteration_active]
+  cases runs : slot.runningIn? with
+  | none => simp only [Function.comp_apply, Laws.State.renameIteration_idle runs, runs, Option.none_beq_some]
+  | some scope =>
+    cases Laws.State.runningIn?_eq.mp runs
+    simp only [Function.comp_apply, Laws.State.renameIteration_active, Laws.State.runningIn?_active, Option.some_beq_some]
     have issued : Laws.State.ScopeIssued (Laws.Step.ordered log s) scope :=
       (formed.settled.placed run inRuns scope inside).1
     refine Bool.eq_iff_iff.mpr ⟨fun same => beq_iff_eq.mpr (Laws.Step.renameScope_apart facts.counted facts.rooted issued

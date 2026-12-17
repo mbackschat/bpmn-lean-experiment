@@ -68,6 +68,8 @@ def owners : List (Name × List Name) := [
   (`Kernel.ItemSite, [`Kernel.State, `Kernel.Feature.Subscriptions, `Kernel.Laws.State, `Kernel.Laws.Subscriptions,
     `Kernel.Proofs.Step]),
   (`Kernel.InstanceStatus, [`Kernel.Laws.State]),
+  (`Kernel.Iteration, [`Kernel.State, `Kernel.Feature.MultiInstance, `Kernel.Laws.State, `Kernel.Laws.MultiInstance,
+    `Kernel.Proofs.MultiInstance]),
   (`Kernel.TakeOrder, [`Kernel.Feature.Flow]),
   (`Kernel.BranchSchedule, [`Kernel.Step, `Kernel.Feature.Flow, `Kernel.Feature.Compensation, `Kernel.Feature.MultiInstance,
     `Kernel.Feature.Propagation.Throws, `Kernel.Admission.Flow.Concurrency, `Kernel.Admission.Flow.Order,

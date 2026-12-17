@@ -770,41 +770,28 @@ theorem rename_coherent {run next : MultiInstanceRun} (coherent : Coherent run) 
 /-- Whether some instance of a coherent run runs in `scope`, read off the running-scope index (`Step.scopeRole`), is
 whether one of its list view does, the list reader the index replaced. -/
 theorem Coherent.contains_eq {run : MultiInstanceRun} (coherent : Coherent run) (scope : ScopeOccurrenceId) :
-    run.active.contains scope = run.instances.any (fun
-      | .active held => held == scope
-      | .waiting => false
-      | .completed _ => false) := by
+    run.active.contains scope = run.instances.any (·.runningIn? == some scope) := by
   apply Bool.eq_iff_iff.mpr
   rw [Std.ExtTreeMap.contains_iff_mem, List.any_eq_true]
   constructor
   · intro member
     obtain ⟨index, listed⟩ := coherent.compact scope member
-    refine ⟨.active scope, List.mem_iff_getElem?.mpr ⟨index, ?_⟩, by simp only [BEq.rfl]⟩
+    refine ⟨.active scope, List.mem_iff_getElem?.mpr ⟨index, ?_⟩, beq_iff_eq.mpr (runningIn?_active scope)⟩
     rw [coherent.getElem?]
     exact (coherent.running scope index).mpr listed
   · rintro ⟨slot, inside, holds⟩
-    cases slot with
-    | active held =>
-      simp only [beq_iff_eq] at holds
-      subst holds
-      obtain ⟨index, at_⟩ := List.mem_iff_getElem?.mp inside
-      rw [coherent.getElem?] at at_
-      exact mem_of_mem_activeGetD ((coherent.running _ index).mp at_)
-    | waiting => cases holds
-    | completed _ => cases holds
+    obtain rfl := runningIn?_eq.mp (beq_iff_eq.mp holds)
+    obtain ⟨index, at_⟩ := List.mem_iff_getElem?.mp inside
+    rw [coherent.getElem?] at at_
+    exact mem_of_mem_activeGetD ((coherent.running _ index).mp at_)
 
 /-- The item a coherent run's running-scope index reads for `scope` (`MultiInstanceRun.activeIndex`, which
 `MultiInstance.instanceCompleted` completes) is the first instance of its list view running there, the list reader the
 index replaced. -/
 theorem Coherent.activeIndex_eq {run : MultiInstanceRun} (coherent : Coherent run) (scope : ScopeOccurrenceId) :
-    run.activeIndex scope = run.instances.findIdx? (fun
-      | .active held => held == scope
-      | .waiting => false
-      | .completed _ => false) := by
-  have holds : ∀ slot : Iteration, (match slot with
-      | .active held => held == scope
-      | .waiting => false
-      | .completed _ => false) = true ↔ slot = .active scope := fun slot => by cases slot <;> simp
+    run.activeIndex scope = run.instances.findIdx? (·.runningIn? == some scope) := by
+  have holds : ∀ slot : Iteration, (slot.runningIn? == some scope) = true ↔ slot = .active scope := fun slot => by
+    rw [beq_iff_eq, runningIn?_eq]
   rw [activeIndex_def]
   cases least : (run.active.getD scope ∅).minKey? with
   | none =>

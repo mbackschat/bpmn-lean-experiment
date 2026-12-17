@@ -111,20 +111,14 @@ theorem scopeRole_eq {state : State} (coherent : ∀ run ∈ state.slots.multiIn
       let ownedByInstance := (((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?).any fun owner =>
         owner.continuation.body?.isSome
       if state.slots.compensation.held scope then .compensationHandler
-      else if ownedByInstance || state.slots.multiInstances.any (fun run => run.instances.any fun
-          | .active held => held == scope
-          | .waiting => false
-          | .completed _ => false) then .multiInstanceInstance
+      else if ownedByInstance || state.slots.multiInstances.any (fun run => run.instances.any (·.runningIn? == some scope)) then .multiInstanceInstance
       else .ordinary := by
   have same : Kernel.instanceRunning (fun body => (state.scopeOf? body).bind (·.occurrence))
       state.slots.multiInstanceMap scope =
-      state.slots.multiInstances.any (fun run => run.instances.any fun
-        | .active held => held == scope
-        | .waiting => false
-        | .completed _ => false) := by
+      state.slots.multiInstances.any (fun run => run.instances.any (·.runningIn? == some scope)) := by
     rw [Laws.State.instanceRunning_eq coherent owned scope, Bool.eq_iff_iff, List.any_eq_true, List.any_eq_true]
     exact exists_congr fun run => and_congr_right fun member => by
-      rw [(coherent run member).contains_eq scope]; exact Iff.rfl
+      rw [(coherent run member).contains_eq scope]
   unfold Step.scopeRole
   rw [same]
 

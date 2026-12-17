@@ -6,9 +6,9 @@
  * host adds only the JSON mapping (`wire-codec.ts`), so a change of a State field is made here and nowhere else.
  */
 import {
-  IterationTag, instancesList, instancesOfList, heldList, heldMapOf, itemList, itemOrdinalsOf, joinsList, joinsOfList, multiInstanceList,
+  instancesList, instancesOfList, heldList, heldMapOf, itemList, itemOrdinalsOf, joinsList, joinsOfList, multiInstanceList,
   multiInstanceMapOf, occurrenceList, occurrenceMapOf, openItemsOf, orderedEntries, orderedValues, parkedList, parkedMapOf, recordsOfSorted,
-  runAwaitingList, runAwaitingOf, runIndexes, runList, runMapOf, runningOfSorted, scopeList, scopeMapOf, slotOrdinalsOf, variableList, variableSetOf, variablesList,
+  runAwaitingList, runAwaitingOf, runIndexes, runList, runMapOf, runningIn, runningOfSorted, scopeList, scopeMapOf, slotOrdinalsOf, started, variableList, variableSetOf, variablesList,
   variablesMapOf, iterationList,
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, type FeatureSlots, type Held, type Issue, type Iteration,
   type InstanceData, type MultiInstanceRun, type Occurrence, type OpenItem, type Parked, type ScopeOccurrence, type State, type Binding as KernelBinding,
@@ -218,12 +218,11 @@ export function decodeState(program: Program, wire: WireState): State {
   // instance runs in a child of the body's scope occurrence (`under`, which `instanceRunning`'s key range reads) and the
   // waiting instances are the last ones (`waiting`, where the next begin starts).
   rangeKeyed("slots.multiInstances.instances", wire.slots.multiInstances.every((run) =>
-    run.instances.every((iteration, index) =>
-      (iteration.tag !== IterationTag.Active || scopeParent(iteration.scope) === run.scope)
-      && (iteration.tag === IterationTag.Waiting || index === 0 || run.instances[index - 1]!.tag !== IterationTag.Waiting))));
+    run.instances.map(runningIn).every((scope) => scope === null || scopeParent(scope) === run.scope)
+    && run.instances.every((iteration, index) => !started(iteration) || index === 0 || started(run.instances[index - 1]!))));
   // An instance keeps writes only while it runs, until its `asyncAfter` job counts it (`Laws.State.Coherent.awaits`).
   rangeKeyed("slots.multiInstances.awaiting", wire.slots.multiInstances.every((run) =>
-    (run.awaiting ?? []).every(([index]) => run.instances[index]?.tag === IterationTag.Active)));
+    (run.awaiting ?? []).every(([index]) => index < run.instances.length && runningIn(run.instances[index]!) !== null)));
   const compensation = {
     ...wire.slots.compensation,
     retained: wireKeyed("slots.compensation.retained", recordsOfSorted(wire.slots.compensation.retained.map((record) => [record.completion, stateRecord(record)] as const))),

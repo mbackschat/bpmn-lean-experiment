@@ -747,8 +747,8 @@ theorem activeIndex_agree {a b : MultiInstanceRun} (ca : Laws.State.Coherent a) 
       have iff := agree j
       rw [left, right, Option.some.injEq, Option.some.injEq] at iff
       simp only [Option.map_some, Option.some.injEq]
-      cases first <;> cases second <;> simp_all
-      exact Bool.eq_iff_iff.mpr (by simpa only [beq_iff_eq] using iff)
+      rw [Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq, Laws.State.runningIn?_eq, Laws.State.runningIn?_eq]
+      exact iff
 
 /-- Recording the instance at `index`, which runs in `scope`, keeps the item the running-scope index reads in any other
 scope occurrence. -/

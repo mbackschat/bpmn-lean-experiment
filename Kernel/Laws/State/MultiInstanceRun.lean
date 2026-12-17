@@ -17,6 +17,17 @@ namespace Kernel.Laws.State
 
 open Kernel
 
+theorem runningIn?_active (scope : ScopeOccurrenceId) : (Iteration.active scope).runningIn? = some scope := by
+  unfold Iteration.runningIn?; rfl
+
+/-- The instance running in `scope` is the one whose owner query (`Iteration.runningIn?`) names it. -/
+theorem runningIn?_eq {slot : Iteration} {scope : ScopeOccurrenceId} : slot.runningIn? = some scope ↔ slot = .active scope := by
+  unfold Iteration.runningIn?
+  cases slot <;> simp
+
+theorem active_ne_completed {scope : ScopeOccurrenceId} {output : Option Value} :
+    Iteration.active scope ≠ .completed output := nofun
+
 /-! ## The Multi-Instance map -/
 
 @[simp] theorem record_run (record : MultiInstanceRecord) (occurrence : OccurrenceId) :

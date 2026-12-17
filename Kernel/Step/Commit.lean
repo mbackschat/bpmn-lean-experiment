@@ -116,9 +116,7 @@ def instanceItem? (state : State) (claim : Issue × ActivationSlot) : Option (Oc
   | .multiInstanceBody | .job => none
   | .element => ((state.refs[claimKey claim]?).bind state.occurrence?).bind fun occurrence =>
     occurrence.continuation.body?.bind fun body => (state.slots.multiInstanceMap[body]?).bind fun record =>
-      (record.instances.findIdx? fun
-        | .active scope => scope == occurrence.scope
-        | .waiting | .completed _ => false).map (body, ·)
+      (record.instances.findIdx? (·.runningIn? == some occurrence.scope)).map (body, ·)
 
 /-- An activation's claim, `none` for every other slot's. -/
 def activationClaim? (claim : Issue × ClaimSlot) : Option (Issue × ActivationSlot) :=

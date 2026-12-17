@@ -654,8 +654,9 @@ theorem iterationsMoved_eq {r : Issue → Issue} {v : MultiInstanceRecord} {k : 
   cases found : v.iterations[i]? with
   | none => simp
   | some slot =>
-    cases slot with
-    | active x =>
+    cases runs_ : slot.runningIn? with
+    | some x =>
+      obtain rfl := runningIn?_eq.mp runs_
       have held := (running x i).mp found
       have kept := mem_of_mem_activeGetD held
       by_cases t : T x
@@ -666,8 +667,7 @@ theorem iterationsMoved_eq {r : Issue → Issue} {v : MultiInstanceRecord} {k : 
           exact t (this ▸ ((on.mem e).mp member).1)
         rw [ite_eq_right none]
         simp only [Option.map_some, renameIteration_active, fixes x kept t]
-    | waiting => split <;> simp [renameIteration_waiting]
-    | completed output => split <;> simp [renameIteration_completed]
+    | none => split <;> simp [renameIteration_idle runs_]
 
 /-- The record a body keeps, renamed at the scope occurrences the closure issued. -/
 theorem covers_records (settled : SlotsSettled u) :

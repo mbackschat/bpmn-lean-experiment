@@ -935,16 +935,11 @@ theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (c
       obtain ⟨old, inside, rfl⟩ := compact_bodies ran member
       rw [renamedBody_instances] at active
       obtain ⟨iteration, was, same⟩ := List.mem_map.mp active
-      cases iteration with
-      | active original =>
-        simp only [renameIteration_active, Iteration.active.injEq] at same
-        subst same
-        obtain ⟨xi, below⟩ := settled.placed old inside original was
-        obtain ⟨issuedAfter, parented⟩ := placedBelow xi fun entry member named => (below entry member named).1
-        have entered := compact_entered ran counted rooted xi fun entry member named => (below entry member named).2
-        exact ⟨issuedAfter, fun entry member named => ⟨parented entry member named, entered entry member named⟩⟩
-      | waiting => simp at same
-      | completed => simp at same
+      obtain ⟨original, rfl, rfl⟩ := renameIteration_activeOf same
+      obtain ⟨xi, below⟩ := settled.placed old inside original was
+      obtain ⟨issuedAfter, parented⟩ := placedBelow xi fun entry member named => (below entry member named).1
+      have entered := compact_entered ran counted rooted xi fun entry member named => (below entry member named).2
+      exact ⟨issuedAfter, fun entry member named => ⟨parented entry member named, entered entry member named⟩⟩
     coherent := fun run member => by
       obtain ⟨old, inside, rfl⟩ := compact_bodies ran member
       have coherent := settled.coherent old inside

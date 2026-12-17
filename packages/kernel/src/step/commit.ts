@@ -16,7 +16,7 @@ import {
   type InstanceName, type ActivationSlot, type ScopeOccurrenceId, type State, type Transition, type UnitKey, compareIssue, compareOccurrenceId,
   compareScopeSlot, type FreshIssue, freshIssue, type Issue, type ClaimSlot, ClaimSlotTag, compareClaimSlot,
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
-  ActivationRole, IterationTag, iterationList, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
+  ActivationRole, iterationList, runningIn, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
   stands, reachUnmark, tokenReach, idleReportedScopes, idleSeedOf, orderedGet,
   occurrenceOf, compareOccurrenceKey,
   compareActivationSlot, compareInstanceName, sameInstanceName, type ReportList, unitRoot, UnitRootTag, root, parkedList,
@@ -235,8 +235,7 @@ function instanceItem(state: State, issue: Issue, slot: ActivationSlot): readonl
       if (body === null) return null;
       const run = lookupRun(state.slots.multiInstances, body);
       if (run === null) return null;
-      const item = iterationList(run).findIndex((iteration) =>
-        iteration.tag === IterationTag.Active && compareScopeOccurrenceId(iteration.scope, occurrence.scope) === 0);
+      const item = iterationList(run).findIndex((iteration) => runningIn(iteration) === occurrence.scope);
       return item < 0 ? null : [body, item] as const;
     }
   }
