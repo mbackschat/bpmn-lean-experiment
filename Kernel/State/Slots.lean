@@ -168,6 +168,11 @@ def MultiInstanceRun.fill (run : MultiInstanceRun) (index : Nat) (output : Optio
 def MultiInstanceRun.activeIndex (run : MultiInstanceRun) (scope : ScopeOccurrenceId) : Option Nat :=
   (run.active.getD scope ∅).minKey?
 
+/-- Whether the loop began an instance that has not completed: one still running, or one whose `asyncAfter` job stands,
+which the loop's end cancels. The begun and completed counts say so, without a walk over the instances. -/
+abbrev MultiInstanceRecord.cancelsInstances (record : MultiInstanceRecord) : Bool :=
+  record.completed != record.begun
+
 /-- The run of the body occurrence `occurrence` whose record is `record`. -/
 def MultiInstanceRecord.toRun (record : MultiInstanceRecord) (occurrence : OccurrenceId) : MultiInstanceRun :=
   { scope := record.scope, element := record.element, occurrence, members := record.members, strings := record.strings

@@ -134,6 +134,20 @@ export enum MultiInstanceCompensation {
   PerInstance = "perInstance",
 }
 
+/**
+ * Whether a Multi-Instance Activity that ended while instances it had begun still ran, cancelling them, can be
+ * compensated.
+ */
+export enum CancelledInstanceCompensation {
+  /**
+   * BPMN 2.0.2 §13.3.7: "The MI Activity is compensated only if all its instances have completed successfully", its
+   * instances being the ones it began (Table 10.30). It retains nothing, nor does anything inside it.
+   */
+  NotCompensable = "notCompensable",
+  /** CIB-INT-0048: CIB compensates what the completed instances retained (`AbstractBpmnActivityBehavior.java:69-74`). */
+  Compensable = "compensable",
+}
+
 /** Which BPMN `transactionMethod` values a Transaction runs. */
 export enum TransactionMethods {
   /** `##Compensate` alone. */
@@ -725,6 +739,7 @@ export interface ProfileOptions {
   readonly implicitCompensation: ImplicitCompensation;
   readonly errorExitCompensation: ErrorExitCompensation;
   readonly multiInstanceCompensation: MultiInstanceCompensation;
+  readonly cancelledInstanceCompensation: CancelledInstanceCompensation;
   readonly transactionMethods: TransactionMethods;
   readonly compensationReferenceScope: CompensationReferenceScope;
   readonly abnormalScopeEnd: AbnormalScopeEnd;

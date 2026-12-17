@@ -128,6 +128,16 @@ inductive MultiInstanceCompensation where
   | perInstance
   deriving DecidableEq
 
+/-- Whether a Multi-Instance Activity that ended while instances it had begun still ran, cancelling them, can be
+compensated. -/
+inductive CancelledInstanceCompensation where
+  /-- BPMN 2.0.2 §13.3.7: "The MI Activity is compensated only if all its instances have completed successfully", its
+  instances being the ones it began (Table 10.30). It retains nothing, nor does anything inside it. -/
+  | notCompensable
+  /-- CIB-INT-0048: CIB compensates what the completed instances retained (`AbstractBpmnActivityBehavior.java:69-74`). -/
+  | compensable
+  deriving DecidableEq
+
 /-- Which BPMN `transactionMethod` values a Transaction runs. -/
 inductive TransactionMethods where
   /-- `##Compensate` alone. -/
@@ -620,6 +630,7 @@ structure ProfileOptions where
   implicitCompensation : ImplicitCompensation := .refused
   errorExitCompensation : ErrorExitCompensation := .drops
   multiInstanceCompensation : MultiInstanceCompensation := .perSubProcessInstance
+  cancelledInstanceCompensation : CancelledInstanceCompensation := .notCompensable
   transactionMethods : TransactionMethods := .compensateOnly
   compensationReferenceScope : CompensationReferenceScope := .visible
   abnormalScopeEnd : AbnormalScopeEnd := .withoutOutflow

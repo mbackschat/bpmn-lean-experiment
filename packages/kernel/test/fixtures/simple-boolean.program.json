@@ -43,6 +43,7 @@
     "implicitCompensation": "refused",
     "errorExitCompensation": "drops",
     "multiInstanceCompensation": "perSubProcessInstance",
+    "cancelledInstanceCompensation": "notCompensable",
     "transactionMethods": "compensateOnly",
     "compensationReferenceScope": "visible",
     "abnormalScopeEnd": "withoutOutflow",

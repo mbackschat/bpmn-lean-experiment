@@ -104,6 +104,7 @@ One enumerated field per decision point the kernel branches on, each defaulting 
 | `implicitCompensation` | `refused`, `everySubProcess` |
 | `errorExitCompensation` | `drops`, `compensatesContained` |
 | `multiInstanceCompensation` | `perSubProcessInstance`, `perInstance` |
+| `cancelledInstanceCompensation` | `notCompensable`, `compensable` |
 | `transactionMethods` | `compensateOnly`, `compatibilityAsCompensate` |
 | `compensationReferenceScope` | `visible`, `eventSubProcessParent` |
 | `abnormalScopeEnd` | `withoutOutflow`, `completesNormally` |

@@ -27,6 +27,7 @@
  * account.
  */
 import {
+  CancelledInstanceCompensation,
   CompensationHandlerFailureTag,
   ImplicitCompensation,
   BranchSchedule,
@@ -103,6 +104,8 @@ import {
   activationRoleIsBody,
   activationRoleIsElement,
   activationRoleIsJob,
+  cancelsInstances,
+  lookupRun,
 } from "../state.js";
 import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, inside, leaveScope, type Ctx } from "../hooks.js";
 import { dropRuns, eraseRun, retain, startRun, storeRun, unholdRun } from "../state/summarized.js";
@@ -124,12 +127,32 @@ function isInstance(ctx: Ctx, occurrence: Occurrence, state: State): boolean {
 }
 
 /**
+ * Whether `occurrence` is the body of a loop that may not be compensated, since its end cancels instances it began
+ * (BPMN 2.0.2 §13.3.7; CIB-INT-0048). Its run still stands: the pipeline removes it with the occurrence, after
+ * `Hooks.completed`.
+ */
+function cancelledInstances(ctx: Ctx, occurrence: Occurrence, state: State): boolean {
+  const selected = ctx.program.options.cancelledInstanceCompensation;
+  switch (selected) {
+    case CancelledInstanceCompensation.NotCompensable: {
+      const run = lookupRun(state.slots.multiInstances, occurrence.id);
+      return run !== null && cancelsInstances(run);
+    }
+    case CancelledInstanceCompensation.Compensable:
+      return false;
+  }
+  return assertNever(selected);
+}
+
+/**
  * Where a completion retains its record, and with which handler (D6, I9): an instance of a Multi-Instance Activity
  * completes in its own iteration scope occurrence, which `MultiInstance.instanceCompleted` leaves, so a Sub-Process
  * instance's record goes to that occurrence's parent, the body's instance-holding `MultiInstanceRun.scope`, and a Task
  * or Call instance retains none (`null`), since §13.5.5 compensates a Multi-Instance Activity "only once", by its body's
  * record; a completed Multi-Instance Sub-Process body retains the group of its instance records without the handler,
- * which they carry (§10.7.2: compensation "individually triggers compensation for all instances").
+ * which they carry (§10.7.2: compensation "individually triggers compensation for all instances"). A body that ends
+ * while instances it began still run retains none under `NotCompensable` (`cancelledInstances`), so its instances'
+ * records go with the scope occurrence it owns.
  */
 function placement(ctx: Ctx, occurrence: Occurrence, state: State): readonly [ElementId | null, ScopeOccurrenceId] | null {
   const element = programElement(ctx.program, occurrence.element);
@@ -144,6 +167,7 @@ function placement(ctx: Ctx, occurrence: Occurrence, state: State): readonly [El
     if (!isScope) return null;
     return [handler, scopeOccurrenceParent(scopeOf(state, occurrence.scope)) ?? occurrence.scope];
   }
+  if (cancelledInstances(ctx, occurrence, state)) return null;
   if (looping && isScope) return [null, occurrence.scope];
   return [handler, occurrence.scope];
 }

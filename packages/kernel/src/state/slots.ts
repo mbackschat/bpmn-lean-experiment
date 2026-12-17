@@ -993,6 +993,14 @@ export function runFill(run: MultiInstanceRun, index: number, output: Value | nu
 }
 
 /**
+ * Lean's `MultiInstanceRecord.cancelsInstances`: whether the loop began an instance that has not completed, one still
+ * running or one whose `asyncAfter` job stands, which the loop's end cancels.
+ */
+export function cancelsInstances(run: MultiInstanceRun): boolean {
+  return run.completed !== run.begun;
+}
+
+/**
  * The instances `iterations` in item order with the run's indexes rebuilt over them, as the state decode reads a run:
  * the codec writes the list view alone, as it writes no other index.
  */

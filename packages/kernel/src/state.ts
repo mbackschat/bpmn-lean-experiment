@@ -37,7 +37,7 @@ import {
   compensationsDropRetainedIn, compensationsRetainedWithin, retainedOf, retainedReindex, type RetainedIndex,
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
-  type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, runAwait, runAwaiting, runAwaitingList, runAwaitingOf, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
+  type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, insertRun, lookupRun, cancelsInstances, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, runAwait, runAwaiting, runAwaitingList, runAwaitingOf, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, instanceRunning, multiInstanceList,
   multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 } from "./state/slots.js";
@@ -57,7 +57,7 @@ export {
   compensationsDropRetainedIn, compensationsRetainedWithin, retainedOf, retainedReindex, type RetainedIndex,
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
-  type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, runAwait, runAwaiting, runAwaitingList, runAwaitingOf, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
+  type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, insertRun, lookupRun, cancelsInstances, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, runAwait, runAwaiting, runAwaitingList, runAwaitingOf, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, instanceRunning, multiInstanceList,
   multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 };

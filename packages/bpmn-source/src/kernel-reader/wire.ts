@@ -108,6 +108,7 @@ export type KernelProfileOptions = Readonly<{
   implicitCompensation: "refused" | "everySubProcess";
   errorExitCompensation: "drops" | "compensatesContained";
   multiInstanceCompensation: "perSubProcessInstance" | "perInstance";
+  cancelledInstanceCompensation: "notCompensable" | "compensable";
   transactionMethods: "compensateOnly" | "compatibilityAsCompensate";
   compensationReferenceScope: "visible" | "eventSubProcessParent";
   abnormalScopeEnd: "withoutOutflow" | "completesNormally";
@@ -352,6 +353,7 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     implicitCompensation: selects("CIB-INT-0036") ? "everySubProcess" : "refused",
     errorExitCompensation: "drops",
     multiInstanceCompensation: "perSubProcessInstance",
+    cancelledInstanceCompensation: selects("CIB-INT-0048") ? "compensable" : "notCompensable",
     transactionMethods: selects("CIB-INT-0039") ? "compatibilityAsCompensate" : "compensateOnly",
     compensationReferenceScope: selects("CIB-EXT-0047") ? "eventSubProcessParent" : "visible",
     abnormalScopeEnd: selects("CIB-INT-0007") ? "completesNormally" : "withoutOutflow",

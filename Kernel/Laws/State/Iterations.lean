@@ -471,6 +471,16 @@ theorem Coherent.idle {run : MultiInstanceRun} (coherent : Coherent run) :
       | completed _ => simp only [Iteration.isRunning, Bool.false_eq_true, not_false_eq_true]
     rw [empty]; rfl
 
+/-- A coherent run's end cancels instances (`MultiInstanceRecord.cancelsInstances`) exactly when one is still running. -/
+theorem Coherent.cancelsInstances_iff {record : MultiInstanceRecord} {occurrence : OccurrenceId}
+    (coherent : Coherent (record.toRun occurrence)) :
+    record.cancelsInstances = true ↔ ∃ scope, Iteration.active scope ∈ (record.toRun occurrence).instances := by
+  have idle := coherent.idle
+  rw [show (record.toRun occurrence).begun = record.begun by rw [run_eq],
+    show (record.toRun occurrence).completed = record.completed by rw [run_eq]] at idle
+  rw [bne_iff_ne, Ne, eq_comm, ← Classical.not_forall_not]
+  exact not_congr idle
+
 /-- The instances of a body just entered, every one waiting. -/
 theorem waitingFor_eq (count : Nat) : Iteration.waitingFor count = Iteration.slotsOf (List.replicate count .waiting) :=
   Std.ExtTreeMap.ext_getElem? fun i => by

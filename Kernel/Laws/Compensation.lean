@@ -727,6 +727,8 @@ theorem placement_from {ctx : Ctx} {occurrence : Occurrence} {state : State} {ha
       exact .inr ⟨entry, found, by simp only [parent, found, State.ScopeOccurrence.parent_eq, Option.bind_some,
           Option.getD_some], element, isScope⟩
     · cases placed
+  split at placed
+  · cases placed
   · split at placed <;> cases placed
     · exact ⟨.inl rfl, fun _ none => by cases none⟩
     · exact ⟨.inl rfl, handled⟩
@@ -812,6 +814,20 @@ theorem completed_spec {ctx : Ctx} {occurrence : Occurrence} {state after : Stat
         case stored => rfl
         case retains => exact Retains.record kept rfl
         all_goals rfl
+
+/-- A loop's body whose end cancels instances (`Laws.State.Coherent.cancelsInstances_iff`) changes nothing under
+`CancelledInstanceCompensation.notCompensable` (BPMN 2.0.2 §13.3.7): no record of its own, and its instances' records
+stay in the scope occurrence it owns, which goes with it. -/
+theorem completed_cancelled {ctx : Ctx} {occurrence : Occurrence} {state : State} {record : MultiInstanceRecord}
+    (standards : ctx.program.options.cancelledInstanceCompensation = .notCompensable)
+    (body : Feature.Compensation.isInstance ctx occurrence state = false)
+    (run : state.slots.multiInstanceMap[occurrence.id]? = some record) (cancels : record.cancelsInstances = true) :
+    Feature.Compensation.completed ctx occurrence state = .ok state := by
+  have cancelled : Feature.Compensation.cancelledInstances ctx occurrence state = true := by
+    simp [Feature.Compensation.cancelledInstances, standards, run, cancels]
+  have none : Feature.Compensation.placement ctx occurrence state = none := by
+    simp [Feature.Compensation.placement, body, cancelled]
+  simp [Feature.Compensation.completed, none]
 
 /-- What `Hooks.completed` writes (KD2′): an issued position and the retained records. -/
 def completedWrites : List Laws.State.Part := Laws.State.Writes.issue ++ Laws.State.Writes.retain

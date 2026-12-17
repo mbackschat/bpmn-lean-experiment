@@ -51,13 +51,23 @@ occurrence, the one `Iteration.active` names, holding its item and, under `cibLo
 def isInstance (ctx : Ctx) (occurrence : Occurrence) (state : State) : Bool :=
   ctx.runsAsInstance state occurrence.element occurrence.scope
 
+/-- Whether `occurrence` is the body of a loop that may not be compensated, since its end cancels instances it began
+(BPMN 2.0.2 §13.3.7; CIB-INT-0048). Its run still stands: the pipeline removes it with the occurrence, after
+`Hooks.completed`. -/
+def cancelledInstances (ctx : Ctx) (occurrence : Occurrence) (state : State) : Bool :=
+  match ctx.program.options.cancelledInstanceCompensation with
+  | .notCompensable => (state.slots.multiInstanceMap[occurrence.id]?).any (·.cancelsInstances)
+  | .compensable => false
+
 /-- Where a completion retains its record, and with which handler (D6, I9): an instance of a Multi-Instance Activity
 completes in its own iteration scope occurrence, which `MultiInstance.instanceCompleted` leaves, so a Sub-Process
 instance's record goes to that occurrence's parent, the body's instance-holding `MultiInstanceRun.scope`, and a Task or
 Call instance retains none (`none`), since §13.5.5 compensates a Multi-Instance Activity "only once", by its body's
 record; a completed Multi-Instance Sub-Process body retains the group of its instance records without the handler,
-which they carry (§10.7.2: compensation "individually triggers compensation for all instances"). A job's anchor retains
-none: it stands for no activity instance, and its element's own completion retained the record already. -/
+which they carry (§10.7.2: compensation "individually triggers compensation for all instances"). A body that ends while
+instances it began still run retains none under `CancelledInstanceCompensation.notCompensable` (`cancelledInstances`), so
+its instances' records go with the scope occurrence it owns. A job's anchor retains none: it stands for no activity
+instance, and its element's own completion retained the record already. -/
 def placement (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option (Option ElementId × ScopeOccurrenceId) :=
   let element := ctx.program.element? occurrence.element
   -- Admission admits at most one handler (`compensation.handlerCount`).
@@ -68,6 +78,7 @@ def placement (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option (Op
   else if isInstance ctx occurrence state then
     if isScope then some (handler, ((state.scopeOf? occurrence.scope).bind (·.parent)).getD occurrence.scope)
     else none
+  else if cancelledInstances ctx occurrence state then none
   else if looping && isScope then some (none, occurrence.scope)
   else some (handler, occurrence.scope)
 

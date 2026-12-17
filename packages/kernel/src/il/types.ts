@@ -36,7 +36,7 @@ export {
 } from "./types/multi-instance.js";
 export {
   AbnormalScopeEnd, CallBindingTime, type CompensationHandlerFailure, CompensationHandlerFailureTag, CompensationOrder,
-  ImplicitCompensation, ErrorExitCompensation, MultiInstanceCompensation, TransactionMethods, CompensationReferenceScope,
+  ImplicitCompensation, ErrorExitCompensation, MultiInstanceCompensation, CancelledInstanceCompensation, TransactionMethods, CompensationReferenceScope,
   ConditionOrder, ContinuationFailure, DeliveryVariables, ErrorPathOutputs, Evaluator, MessageCorrelation, RaisedCallOutputs,
   MultiInstanceFinalBody, MultiInstanceOutputs, type ProfileOptions, SubmissionRule, TechnicalFailure, UndeclaredWrite,
   UnhandledError, RootOutputsRerun, ErrorCatchVariables,

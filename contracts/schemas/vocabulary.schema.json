@@ -284,6 +284,12 @@
             "perInstance"
           ]
         },
+        "cancelledInstanceCompensation": {
+          "enum": [
+            "notCompensable",
+            "compensable"
+          ]
+        },
         "transactionMethods": {
           "enum": [
             "compensateOnly",
