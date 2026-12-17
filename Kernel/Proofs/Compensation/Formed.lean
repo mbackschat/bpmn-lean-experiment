@@ -736,14 +736,7 @@ theorem queuedTriggers_stages {s t : State} (kept : Laws.State.StagesKept s t)
     (held : trigger ∈ queuedTriggers t) : trigger ∈ queuedTriggers s := by
   unfold queuedTriggers at held ⊢
   obtain ⟨source, inside, carried⟩ := List.mem_filterMap.mp held
-  have stood : source ∈ Laws.Step.triggersOf (Laws.State.allSignals s) := by
-    obtain ⟨signal, queued, carries⟩ := List.mem_filterMap.mp inside
-    rcases kept.signals signal queued with old | quiet
-    · exact List.mem_filterMap.mpr ⟨signal, old, carries⟩
-    · have none_ := Laws.Step.triggersOf_untriggered (signals := [signal]) (fun _ one => List.mem_singleton.mp one ▸ quiet)
-      have : source ∈ Laws.Step.triggersOf [signal] := List.mem_filterMap.mpr ⟨signal, List.mem_cons_self, carries⟩
-      rw [none_] at this
-      cases this
+  have stood := Laws.Step.triggersOf_kept kept.signals source inside
   refine List.mem_filterMap.mpr ⟨source, stood, ?_⟩
   cases source with
   | inl trigger => exact carried

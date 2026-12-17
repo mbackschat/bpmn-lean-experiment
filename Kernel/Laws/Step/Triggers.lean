@@ -183,6 +183,18 @@ theorem triggersOf_untriggered {signals : List Signal} (quiet : ∀ signal ∈ s
   | begin | complete | write | remove | occur | cancel | fire | endInstance
   | compensationReady | release => rfl
 
+/-- A queue that adds to another only signals that carry no trigger carries no trigger the other does not. -/
+theorem triggersOf_kept {signals before : List Signal}
+    (kept : ∀ signal ∈ signals, signal ∈ before ∨ Laws.State.Untriggered signal) :
+    ∀ trigger ∈ triggersOf signals, trigger ∈ triggersOf before := fun trigger inside => by
+  have ⟨signal, member, carries⟩ := List.mem_filterMap.mp inside
+  rcases kept signal member with old | quiet
+  · exact List.mem_filterMap.mpr ⟨signal, old, carries⟩
+  · have silent := triggersOf_untriggered (signals := [signal]) fun _ one => List.mem_singleton.mp one ▸ quiet
+    have present : trigger ∈ triggersOf [signal] := List.mem_filterMap.mpr ⟨signal, List.mem_cons_self, carries⟩
+    rw [silent] at present
+    cases present
+
 /-- The signals a compensation run's begin and end queue, and an instance's end, carry no trigger: a handler's begin,
 a cancellation, a completion and an occurrence. -/
 theorem untriggered_begin (request : BeginRequest) : Laws.State.Untriggered (.begin request) :=
