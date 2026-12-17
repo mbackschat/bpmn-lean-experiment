@@ -8,7 +8,8 @@
  * instance waits, the work after an Inclusive join, a value-blind equality), and two refusals the narrowed entries "work
  * after a join" and "held body release" must not explain; one row pins the failures the order still chooses between; a seeded row shows
  * the gate fails F7, the loop-item under-refusal of the uncorrected A5 design; and a fixed seed's generated shapes must
- * hold no admitted race. The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
+ * hold no admitted race, nor must the joins of one round commit two results when the order they fire in is drawn (DC16).
+ * The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -22,10 +23,11 @@ import {
   bodyBesideWriters, boundariesInLine, boundaryOfHeld, conditionalsInLine, disjointConditions, heldBeforeConditional, loopItemRedeclared,
   whenPresent,
 } from "../../kernel/test/a5-pairing-witnesses.ts";
-import { FailureTag } from "@bpmn-lean/kernel";
+import { arrivalBesideRound, jobReachesJoin, writeBesideCondition } from "../../kernel/test/join-round-witnesses.ts";
+import { FailureTag, type Program } from "@bpmn-lean/kernel";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
-import { checkModel, declaringAll, outcomeUnder, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus } from "./schedule-oracle.ts";
-import { shapes } from "./schedule-oracle-shapes.ts";
+import { checkModel, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus } from "./schedule-oracle.ts";
+import { roundShapes, shapes } from "./schedule-oracle-shapes.ts";
 
 type Json = Record<string, unknown>;
 type Model = (program: Json) => Json;
@@ -413,4 +415,68 @@ test(`schedule oracle: ${String(generatedCount)} shapes of seed ${String(generat
   assert.ok(races > 0, "no generated shape raced in any order");
   for (const code of checkedCodes) assert.ok((codes.get(code) ?? 0) > 0, `no generated shape was refused with ${code}`);
   assert.deepEqual(failures, []);
+});
+
+/** The joins `J…` of the longest run of firings with no other unit between them, in the order they fired. */
+function longestRound(program: Program, stimuli: readonly Stimulus[], pick: (options: number) => number): readonly string[] {
+  const outcome = outcomeUnder(program, stimuli, pick);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  let longest: string[] = [];
+  let fired: string[] = [];
+  for (const { cause, element } of outcome.value.journal) {
+    fired = cause.tag === "idle" && element !== null && element.startsWith("J") ? [...fired, element] : [];
+    if (fired.length > longest.length) longest = fired;
+  }
+  return longest;
+}
+
+const firstOption = (): number => 0;
+const lastOption = (options: number): number => options - 1;
+const startBare: Stimulus = { kind: "start", instanceId: "I", variables: [] };
+const completed = (elementId: string): Stimulus => ({ kind: "command", occurrence: at(elementId), action: { kind: "completeUserTask", values: [] } });
+const jobRan = (elementId: string): Stimulus => ({ kind: "timerFire", occurrence: { ...at(elementId), role: "job" }, logicalTimeMs: 0 });
+
+const rounds: ReadonlyArray<readonly [string, Model, readonly Stimulus[]]> = [
+  ["one leads to a write the other's condition reads", writeBesideCondition("J1", "J2"), [startBare, completed("A"), completed("U")]],
+  ["one leads a job to the other", jobReachesJoin("J1", "J2"), [startBare, jobRan("J1"), completed("U")]],
+  ["one leads a second arrival to the other", arrivalBesideRound("J1", "J2"), [startBare]],
+];
+
+for (const [name, shape, stimuli] of rounds) {
+  test(`schedule oracle: two joins ready at one rest fire in either order and commit alike: ${name}`, () => {
+    const program = programOf(declared(shape));
+    assert.equal(admissionOf(program).code, null);
+    const { tier, truncated } = everyOrder(program, stimuli, fixedBounds.cap);
+    assert.equal(tier, RaceTier.None);
+    assert.equal(truncated, false);
+    assert.deepEqual(longestRound(program, stimuli, firstOption), ["J1", "J2"]);
+    assert.deepEqual(longestRound(program, stimuli, lastOption), ["J2", "J1"]);
+  });
+}
+
+/**
+ * The fast lane's generated rounds: a fixed seed, so a failure replays, and one whose shapes race where each join drains
+ * before the next fires (7 of the 24 admitted, 2026-12-17).
+ */
+const roundSeed = 2;
+const roundCount = 40;
+const roundCap = 120;
+
+test(`schedule oracle: the rounds of ${String(roundCount)} shapes of seed ${String(roundSeed)} commit alike in every order of their firings`, (t) => {
+  const stimuli = [startBare, completed("U")];
+  const races: string[] = [];
+  let checked = 0;
+  let drawn = 0;
+  for (const shape of roundShapes(roundSeed, roundCount)) {
+    const program = programOf(shape.json);
+    if (admissionOf(program).code !== null) continue;
+    checked += 1;
+    if (longestRound(program, stimuli, firstOption).length > 1) drawn += 1;
+    const { tier } = everyOrder(program, stimuli, roundCap);
+    if (tier === RaceTier.Data || tier === RaceTier.Journal) races.push(`${shape.tag}: ${tier} race`);
+  }
+  t.diagnostic(`${String(checked)} admitted shapes, ${String(drawn)} with a round of two joins or more`);
+  assert.deepEqual(races, []);
+  // Shapes whose joins never stand ready together would pass vacuously.
+  assert.ok(drawn >= 10, `only ${String(drawn)} shapes drew a round of two joins`);
 });

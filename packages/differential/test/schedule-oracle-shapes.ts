@@ -338,6 +338,64 @@ function generator(seed: number): () => Shape {
 }
 
 /**
+ * `count` models of `seed` whose joins are ready together at one rest. Two to four joins each hold an arrival from the
+ * start (a few hold two) while the User Task `U` stands before the Exclusive choice `X`, which may reach every
+ * join; completed with no variable set, `U` leaves toward the End and every Inclusive join is ready at once, a Parallel one
+ * once each of its flows is filled. The joins' tails end, wait, write, branch on what another tail writes, or lead on to
+ * a later join, through the merge `M` to the last, which holds an arrival from the start through `M` too, so the drain of
+ * one join can change what another reads or consumes. No tail leads back, so every closure ends without the step bound.
+ */
+export function roundShapes(seed: number, count: number): Shape[] {
+  return Array.from({ length: count }, (_, index) => roundShape(seededPick(seed * 65_537 + index), `round ${String(seed)}.${String(index)}`));
+}
+
+function roundShape(pick: (options: number, round: number) => number, tag: string): Shape {
+  const rand = (options: number): number => pick(options, 0);
+  let counter = 0;
+  const fresh = (prefix: string): string => `${prefix}${String((counter += 1))}`;
+  const joins = Array.from({ length: 2 + rand(3) }, (_, index) => `J${String(index)}`);
+  const elements: Json[] = [start("S"), activity("U", userWork()), end("E")];
+  const flows: Json[] = [flow("su", "S", "U"), flow("u", "U", "X")];
+  const reached = joins.map((join) => {
+    for (let arrivals = rand(4) === 0 ? 2 : 1; arrivals > 0; arrivals -= 1) flows.push(flow(fresh("f"), "S", join));
+    const id = fresh("x");
+    flows.push(flow(id, "X", join, flowConditionOn(["a", "b"][rand(2)]!, false)));
+    return id;
+  });
+  flows.push(flow("xe", "X", "E"));
+  elements.push(gateway("X", exclusive(reached, "xe")), gateway("M", exclusive([], merged)));
+  flows.push(flow("sm", "S", "M"), flow("me", "M", joins.at(-1)!));
+  for (const [index, join] of joins.entries()) {
+    const later = joins.slice(index + 1);
+    const conditional = rand(3) === 0;
+    const heads: string[] = [];
+    for (let tail = 0; tail < (conditional ? 2 : 1); tail += 1) {
+      let from = join;
+      const lead = (to: string): void => {
+        const id = fresh("t");
+        flows.push(flow(id, from, to, conditional && tail === 0 && from === join ? flowConditionOn(["o1", "o2"][rand(2)]!, false) : null));
+        if (from === join) heads.push(id);
+        from = to;
+      };
+      for (let steps = rand(3); steps > 0; steps -= 1) {
+        const id = fresh("N");
+        const kind = rand(4);
+        if (kind === 0) {
+          const [written, inner] = writer(id, ["o1", "o2"][rand(2)]!, id);
+          elements.push(...written);
+          flows.push(...inner);
+        } else elements.push(activity(id, kind === 1 ? userWork() : "manual"));
+        lead(id);
+      }
+      lead(later.length === 0 ? "E" : index === 0 && tail === 0 ? "M" : ["E", "M", "M", later[rand(later.length)]!][rand(4)]!);
+    }
+    elements.push(gateway(join, conditional ? inclusive([heads[0]!], heads[1]!) : rand(4) === 0 ? "parallel" : inclusive([], null)));
+  }
+  const program = declaringAll({ ...base(), elements: withMergeDefaults(elements, flows), flows });
+  return { json: wired(withOptions(program, { branchSchedule: "orderInvariant" })), tag, nodes: elements.length };
+}
+
+/**
  * The first `count` distinct shapes of `seed` within `maxNodes` top-level flow nodes, drawn in order; `attempts` bounds
  * the draws, since a seed may repeat tags.
  */
