@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.Admission.Flow.Covered
+public import Kernel.Laws.Admission.Flow.Check
 public import Kernel.Laws.Admission.Flow.Level
 
 /-! # Two blocks that part one pair of places close at one join

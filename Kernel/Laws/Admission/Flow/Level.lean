@@ -1,8 +1,7 @@
 module
 
 public import Kernel.Admission.Flow.Level
-public import Kernel.Laws.Admission.Flow
-public import Kernel.Laws.Flow.Concurrent
+public import Kernel.Laws.Admission.Flow.Closure
 import all Kernel.Admission.Flow.Level
 
 /-! # Laws of one level's tokens: the blocks and the concurrency admission finds are the law's
@@ -52,22 +51,6 @@ theorem disjoint_sound : ∀ {sets : List (List ElementId)}, disjoint sets = tru
     cases this
 
 /-! ## Steps and closed sets -/
-
-theorem stepsOn_mem {program : Program} {id : ElementId} {flow : FlowId}
-    (steps : Laws.Flow.StepsOn program id flow) : flow ∈ leavingOn program id := by
-  rcases steps with ⟨element, found, onward⟩ | ⟨none, host, ⟨boundary, found, outgoing⟩⟩
-  · rw [leavingOn_eq found]
-    exact mem_onward_iff.mpr onward
-  · rw [leavingOn_boundary none found]
-    exact outgoing
-
-theorem stepsAround_mem {program : Program} {id : ElementId} {flow : FlowId}
-    (steps : Laws.Flow.StepsAround program id flow) : flow ∈ around program id := by
-  rw [around_eq]
-  rcases steps with steps | ⟨element, envelope, boundary, ⟨found, has, inside, outgoing⟩⟩
-  · exact List.mem_append_left _ (stepsOn_mem steps)
-  · simp only [found, has, Option.bind_some, Option.map_some, Option.getD_some]
-    exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨boundary, inside, outgoing⟩)
 
 /-- A step around from a member of a set `closedIn` accepts targets a member or one of `stops`. -/
 theorem closedIn_sound {program : Program} {stops set : List ElementId} (closed : closedIn program stops set = true)

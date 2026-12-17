@@ -144,4 +144,17 @@ theorem reaches_seated {program : Program} {unit : Laws.Flow.WorkUnit}
   let ⟨_, walked⟩ := reached
   walked_seated started walked
 
+/-- What a write wakes lies in the program. -/
+theorem writeWakes_seated {program : Program} {written : NameSet} {visit : Laws.Flow.Visit}
+    (wakes : Laws.Flow.WriteWakes program written visit) : Seated program visit := by
+  cases wakes with
+  | conditional caught _ => exact programCatching_seated caught
+  | release seated _ _ => exact seated
+
+theorem owns_seated {program : Program} {element : Element} (seated : element ∈ program.elements) {visit : Laws.Flow.Visit}
+    (owns : Laws.Flow.Owns program element visit) : Seated program visit := by
+  cases owns with
+  | conditional caught => exact catching_seated seated caught
+  | release _ => exact seated
+
 end Kernel.Laws.Admission.Flow

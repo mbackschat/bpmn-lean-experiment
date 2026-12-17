@@ -351,9 +351,4 @@ theorem transits_element {program : Program} {id : ElementId} (crosses : transit
   obtain ⟨⟨header, payload⟩, has, placed⟩ := (Option.any_eq_true _ _).mp event
   exact ⟨header, payload, has, by simpa using placed⟩
 
-/-- Every mechanism but a split's and a loop's queues at an element. -/
-theorem queuedAt_element {mechanism : QueuingMechanism} (notSplit : mechanism ≠ .split) (notInstances : mechanism ≠ .instances) :
-    mechanism.queuedAt = .element := by
-  cases mechanism <;> first | rfl | exact absurd rfl notSplit | exact absurd rfl notInstances
-
 end Kernel.Laws.IL

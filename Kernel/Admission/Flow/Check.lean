@@ -8,7 +8,7 @@ public import Kernel.Admission.Flow.Closure
 `catchers`), answer what was found when it runs out. `walkChecked` accepts the visits the search took only when they
 hold every visit the walk began with and every visit one of them leads to by the rules of `Kernel.Laws.Flow.Walked`,
 each looked up by its identifier and the called instances it lies in (`Taken`), so a search cut short fails the check and admission refuses
-(`Kernel.Laws.Admission.Flow` proves the check sound by induction on `Walked`, with no fuel or termination argument).
+(`Kernel.Laws.Admission.Flow.Check` proves the check sound by induction on `Walked`, with no fuel or termination argument).
 Where a rule recurses, through the Scopes enclosing an element, the elements declared under a level, or the Calls a
 raise passes outward from a called process, the checker takes a candidate list from a search and checks it closed under
 the rule's one step, refusing when it is not.

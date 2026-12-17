@@ -62,14 +62,11 @@ public import Kernel.IL.Types.Reference
 public import Kernel.IL.Types.Work
 public import Kernel.Laws.Admission.Data
 public import Kernel.Laws.Admission.Flow
-public import Kernel.Laws.Admission.Flow.Branches
+public import Kernel.Laws.Admission.Flow.Check
 public import Kernel.Laws.Admission.Flow.Closure
 public import Kernel.Laws.Admission.Flow.Concurrency
-public import Kernel.Laws.Admission.Flow.Covered
-public import Kernel.Laws.Admission.Flow.Covers
 public import Kernel.Laws.Admission.Flow.Crossing
 public import Kernel.Laws.Admission.Flow.Level
-public import Kernel.Laws.Admission.Flow.Mechanisms
 public import Kernel.Laws.Admission.Flow.Seated
 public import Kernel.Laws.Admission.MultiInstance
 public import Kernel.Laws.Admission.Profile

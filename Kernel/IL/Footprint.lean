@@ -167,7 +167,8 @@ inductive QueuingSite where
   | element
   deriving DecidableEq
 
-def QueuingMechanism.queuedAt : QueuingMechanism → QueuingSite
+/-- An abbreviation, so that a law reads one mechanism's site by `rfl`. -/
+abbrev QueuingMechanism.queuedAt : QueuingMechanism → QueuingSite
   | .split => .flow
   | .instances => .loop
   | .entered => .element

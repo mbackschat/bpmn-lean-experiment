@@ -1,9 +1,7 @@
 module
 
 public import Kernel.AdmissionRegistry
-public import Kernel.Laws.Admission.Flow
-public import Kernel.Laws.Admission.Flow.Crossing
-public import Kernel.Laws.Admission.Flow.Mechanisms
+public import Kernel.Laws.Admission.Flow.Concurrency
 public import Kernel.Laws.Admission.Profile
 public import Kernel.Laws.IL.Entered
 public import Kernel.Laws.IL.Nested
