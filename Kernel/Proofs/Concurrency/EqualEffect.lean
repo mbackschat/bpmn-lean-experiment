@@ -1,0 +1,311 @@
+module
+
+public import Kernel.Proofs.Concurrency.Bridge
+public import Kernel.Proofs.Concurrency.EqualSettled
+public import Kernel.Proofs.Concurrency.EqualClear
+import all Kernel.State
+import all Kernel.State.Items
+
+/-! # Spike: from `Apart'` to footprints apart, once for every pair of units
+
+`Bridge.Effect` says what a unit does in the law's vocabulary, a `Footprint` which cells of the state it touches.
+`Told unit s effect footprint` is what one unit owes to join them: every cell it touches is its own, or the effect tells of
+it. `told_apart` turns `Apart'` of two effects into the two footprints apart, for any two units; nothing here names a
+feature. -/
+
+@[expose] public section
+
+namespace Kernel.Proofs.Concurrency.Equal
+
+open Kernel Kernel.Laws.State Kernel.Proofs.Concurrency.Bridge
+open Kernel.Laws.Flow (Thing Use Contends)
+
+/-- The element the subscription of `item` hangs on, which the law's `Thing` names it by (`Laws.Flow.Anchors`): the waiting
+element, a boundary's host, an arm's gateway. An Event Sub-Process start hangs on the element whose entry opened it, which
+`opener` names. -/
+inductive HangsOn (program : Program) (item : OpenItem) : ElementId → Prop where
+  | wait : item.site = .wait → HangsOn program item item.element
+  | boundary {host : OccurrenceId} : item.site = .boundary host → HangsOn program item host.element
+  | arm {gateway : OccurrenceId} : item.site = .arm gateway → HangsOn program item gateway.element
+  | start {id : ElementId} {element : Element} : item.site = .start → program.element? item.element = some element →
+      (∃ scope parent, element.header.parent = some scope ∧ program.element? scope = some parent ∧ parent.header.parent = some id) → HangsOn program item id
+
+/-- `item` waits for what the text of its element names: a Signal's item is opened by a subscription that hears the Signal
+of its address and hangs where that subscription's visit anchors. Each unit that opens an item owes it of that item. -/
+def Addressed (program : Program) (item : OpenItem) : Prop :=
+  ∀ detail, item.kind.view.signal = some detail → ∃ visit signal,
+    Laws.Flow.ProgramCatching program (fun subscription => (triggerView subscription.trigger).signal = some signal) visit ∧
+      (program.options.signalNames = .identifier → signal.signalRef.map SignalAddress.qualified = some detail.address) ∧
+      ∀ id, HangsOn program item id → Laws.Flow.Anchors program visit id
+
+/-- The element `entry` is an occurrence of is a Scope or an Activity, as every scope occurrence below a process is. -/
+def Interior (program : Program) (entry : ScopeOccurrence) : Prop :=
+  ∀ id, entry.element = some id → ∃ element, program.element? id = some element ∧ (element.scope?.isSome = true ∨ element.activity?.isSome = true)
+
+/-- The effect removes all that stands within `base` but `base`'s own element. -/
+def Reaches (program : Program) (s : State) (effect : Effect) (base : ScopeOccurrenceId) : Prop :=
+  ∃ entry removed, s.scopeMap[base]? = some entry ∧ Interior program entry ∧ effect.removes removed ∧
+    ∀ place : Place, place.scope ∈ s.scopeMap → Above place.scope base → entry.element ≠ some place.element → removed place
+
+/-- The cells a unit writes, as its effect tells: its own, a name, the scans an item it opened or an occurrence it held
+enters, and what stands in a scope occurrence it removes the work of. -/
+inductive Wrote (program : Program) (unit : UnitKey) (s : State) (effect : Effect) : Cell → Prop where
+  | own {c} : Owns unit c → Wrote program unit s effect c
+  | binding {base scope name} : base ∈ s.scopeMap → Above base scope → effect.writes (scope, name) → Wrote program unit s effect (.binding scope name)
+  | opened {item : OpenItem} {p} : Addressed program item → (∃ id, HangsOn program item id ∧ effect.opens (.subscriptions id)) →
+      p item = true → Wrote program unit s effect (.itemsWhere p)
+  | removed {base c} : Reaches program s effect base → c ≠ .idled s.issuing → c ≠ .parkedBy s.issuing → Clears base s c → Wrote program unit s effect c
+
+/-- The cells a unit reads, as its effect tells: its own, what no unit of a closure writes, the place its work lies at with
+what names it, a name, a scan of the items whose openings its uses cover, and what it removes. -/
+inductive Read (program : Program) (unit : UnitKey) (s : State) (effect : Effect) : Cell → Prop where
+  | own {c} : Owns unit c → Read program unit s effect c
+  | clock : Read program unit s effect .clock
+  | placed {place : Place} {c} : effect.places place → place.scope ∈ s.scopeMap → Placed s place.scope c → Read program unit s effect c
+  | binding {base scope name} : base ∈ s.scopeMap → Above base scope → effect.reads (scope, name) → Read program unit s effect (.binding scope name)
+  | scanned {p} : (∀ item, p item = true → Addressed program item → ∀ id, HangsOn program item id →
+      ∃ used, effect.uses used ∧ used.thing = .subscriptions id ∧ used.named = false) → Read program unit s effect (.itemsWhere p)
+  | removing {base c} : Reaches program s effect base → ¬ c.Scan → c ≠ .idled s.issuing → c ≠ .parkedBy s.issuing → Clears base s c →
+      Read program unit s effect c
+
+/-- **What one unit owes**: its effect tells of every cell its footprint touches. -/
+structure Told (program : Program) (unit : UnitKey) (s : State) (effect : Effect) (footprint : Footprint) : Prop where
+  writes : ∀ c, footprint.writes c → Wrote program unit s effect c
+  reads : ∀ c, footprint.reads c → Read program unit s effect c
+
+/-- **What a unit owes to run beside a removal**: its effect places its token, the names and the items it touches, in
+scope occurrences that stand, and none of its work is of an element a scope occurrence around it is an occurrence of. -/
+structure Beside (program : Program) (unit : UnitKey) (s : State) (effect : Effect) (footprint : Footprint) : Prop where
+  stands : ∀ place, effect.places place → place.scope ∈ s.scopeMap
+  seat : ∀ token, s.queuedTokens[unit]? = some token → ∃ place, effect.places place ∧ place.scope = token.busyScope
+  named : ∀ cell, effect.reads cell ∨ effect.writes cell → ∃ place, effect.places place ∧ Above place.scope cell.1
+  seen : ∀ p (key : ItemKey) item, footprint.reads (.itemsWhere p) → s.openItems[key]? = some item → p item = true →
+    ∃ place, effect.places place ∧ place.scope = key.occurrence.scope
+  outside : ∀ place, effect.places place → ∀ x entry, Above place.scope x → s.scopeMap[x]? = some entry → Interior program entry →
+    entry.element ≠ some place.element
+
+/-- No work of `other` lies within a scope occurrence `own` removes the work of. -/
+theorem beside_clear {program : Program} {s : State} {own other : Effect} {v : UnitKey} {G : Footprint} (beside : Beside program v s other G)
+    (withdraws : ∀ removed place, ¬ (own.removes removed ∧ other.places place ∧ removed place)) {base : ScopeOccurrenceId}
+    (reaches : Reaches program s own base) {place : Place} (places : other.places place) : ¬ Above place.scope base := fun above => by
+  obtain ⟨entry, removed, stands, interior, removes, all⟩ := reaches
+  exact withdraws removed place ⟨removes, places, all place (beside.stands place places) above (beside.outside place places base entry above stands interior)⟩
+
+theorem above_of {base x : ScopeOccurrenceId} (inside : State.atOrBelow base x = true) : Above x base := atOrBelow_suffix.mp inside
+theorem above_of_below {base x : ScopeOccurrenceId} (inside : State.below base.segments x.segments = true) : Above x base := above_of (atOrBelow_below inside)
+
+/-- **What a unit that has not run owns, no removal of work its token lies outside of clears.** -/
+theorem clears_unowned {program : Program} {s : State} (formed : WellFormed program s) (idle : s.issuing = .ofRoot .seed) {v : UnitKey}
+    (fresh : s.transitions.contains v = false ∧ v ≠ .ofRoot .seed) {base : ScopeOccurrenceId} {c : Cell} (clears : Clears base s c)
+    (shared : c ≠ .running) (seated : ∀ token, s.queuedTokens[v]? = some token → ¬ Above token.busyScope base) (owned : Owns v c) : False := by
+  have untabled := untabled_of formed idle fresh.1 fresh.2
+  have standing : ∀ {x : ScopeOccurrenceId} {entry}, s.scopeMap[x]? = some entry → x ∈ s.scopeMap := fun found =>
+    Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)
+  cases clears with
+  | running => exact shared rfl
+  | idled => cases owned; exact fresh.2 idle
+  | reported => cases owned; exact fresh.2 idle
+  | scope _ found => cases owned with | scope own => exact above_untabled formed untabled (standing found) (List.suffix_refl _) own
+  | binding _ _ found => cases owned with | binding _ own => exact above_untabled formed untabled (standing found) (List.suffix_refl _) own
+  | bound _ found => cases owned with | bound own => exact above_untabled formed untabled (standing found) (List.suffix_refl _) own
+  | owners _ found named =>
+    cases owned with
+    | owners own =>
+      obtain ⟨occurrence, member, rfl, _⟩ := formed.owned.scopeOwners _ (by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩) _ named
+      obtain ⟨key, stands⟩ := mem_occurrenceList.mp member
+      exact record_untabled formed untabled stands (by rw [← formed.distinct.occurrencesKeyed _ _ stands]; exact own)
+  | record _ found => cases owned with | record own => exact record_untabled formed untabled found own
+  | itemOrdinal _ found => cases owned with | itemOrdinal own => exact record_untabled formed untabled found own
+  | ref _ found =>
+    cases owned with
+    | ref own =>
+      obtain ⟨index, same⟩ := own
+      obtain ⟨slot, tabled⟩ := formed.covered.activations _ (mem_occurrenceList.mpr ⟨_, found⟩) v index same
+      rw [untabled index] at tabled
+      cases tabled
+  | item _ found =>
+    cases owned with
+    | item own =>
+      obtain ⟨index, same⟩ := own
+      have tabled := (formed.issued.items _ (mem_itemList.mpr ⟨_, found⟩)).2.2 v index (by rw [formed.distinct.items _ _ found]; exact same)
+      rw [untabled index] at tabled
+      cases tabled
+  | attached _ found named =>
+    cases owned with
+    | attached own =>
+      obtain ⟨occurrence, member, rfl, _⟩ := formed.owned.attachments _ (mem_itemList.mpr ⟨_, found⟩) _ named
+      obtain ⟨key, stands⟩ := mem_occurrenceList.mp member
+      exact record_untabled formed untabled stands (by rw [← formed.distinct.occurrencesKeyed _ _ stands]; exact own)
+  | token within found =>
+    cases owned with
+    | taken => exact seated _ found (above_of within)
+    | token index => exact (formed.queues.absent fresh.1 fresh.2).1 index (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl))
+  | held _ found =>
+    cases owned with
+    | held own =>
+      obtain ⟨index, same⟩ := own
+      have tabled := (formed.covered.held _ _ found).2.2.2.2.2 v index same
+      rw [untabled index] at tabled
+      cases tabled
+  | _ => cases owned
+
+/-- What names a place no removal around it clears. -/
+theorem clears_unplaced {program : Program} {s : State} (formed : WellFormed program s) {base τ : ScopeOccurrenceId} {c : Cell}
+    (clears : Clears base s c) (placed : Placed s τ c) : Above τ base := by
+  have up : ∀ {x : ScopeOccurrenceId} {entry : ScopeOccurrence} {o : OccurrenceId} {owner : Occurrence}, s.scopeMap[x]? = some entry →
+      entry.occurrence = some o → s.occurrenceMap[o]? = some owner → Above x owner.scope := fun found owned stands => by
+    have keyed := formed.distinct.occurrencesKeyed _ _ stands
+    have linked := formed.ownedBelow _ (by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩) _ (mem_occurrenceList.mpr ⟨_, stands⟩) (by rw [owned, keyed])
+    rw [ScopeOccurrence.parent_eq, formed.distinct.scopesKeyed _ _ found] at linked
+    obtain ⟨_, same⟩ := ScopeOccurrenceId.parent?_eq_some.mp linked
+    unfold Above
+    rw [same]
+    exact List.suffix_cons _ _
+  cases placed with
+  | scope above => cases clears with | scope inside _ => exact (above_of_below inside).trans above
+  | owner above found owned =>
+    cases clears with
+    | record within stands =>
+      have keyed := formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, stands⟩)
+      rw [formed.distinct.occurrencesKeyed _ _ stands] at keyed
+      rw [keyed] at within
+      exact ((above_of within).trans (up found owned stands)).trans above
+  | home above found owned stands at_ =>
+    cases clears with | scope inside _ => exact (((above_of_below inside).trans at_).trans (up found owned stands)).trans above
+  | instanceId => cases clears
+
+/-- A cell one unit writes is none an effect apart from its own reads. -/
+theorem wrote_unread {program : Program} {s : State} (formed : WellFormed program s) (idle : s.issuing = .ofRoot .seed) {u v : UnitKey}
+    (unrelated : Unrelated u v) (freshU : s.transitions.contains u = false ∧ u ≠ .ofRoot .seed)
+    (freshV : s.transitions.contains v = false ∧ v ≠ .ofRoot .seed) {own other : Effect} {F G : Footprint}
+    (footprint : ∀ cell, ¬ (own.writes cell ∧ other.reads cell))
+    (handling : ∀ used, other.uses used → ¬ Contends used own.toHandling)
+    (withdraws : ∀ removed place, ¬ (own.removes removed ∧ other.places place ∧ removed place))
+    (withdraws' : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
+    (besideV : (∃ base, Reaches program s own base) → Beside program v s other G) (besideU : (∃ base, Reaches program s other base) → Beside program u s own F)
+    (one : ∀ base base', Reaches program s own base → ¬ Reaches program s other base')
+    {c : Cell} (shared : c ≠ .running) (reads : G.reads c) (wrote : Wrote program u s own c) (read : Read program v s other c) : False := by
+  have newU := untabled_of formed idle freshU.1 freshU.2
+  have newV := untabled_of formed idle freshV.1 freshV.2
+  cases wrote with
+  | own owned =>
+    cases read with
+    | own owned' => exact shared (owns_apart unrelated owned owned')
+    | clock => cases owned
+    | placed _ stands placed => exact placed_unowned formed newU stands placed owned
+    | binding stands above _ => exact above_unowned formed newU stands above (.inr (.inl ⟨_, rfl⟩)) owned
+    | scanned => cases owned
+    | removing reaches _ _ _ clears =>
+      have beside := besideU ⟨_, reaches⟩
+      refine clears_unowned formed idle freshU clears shared (fun token queued => ?_) owned
+      obtain ⟨place, places, same⟩ := beside.seat token queued
+      exact same ▸ beside_clear beside withdraws' reaches places
+  | binding stands above writes =>
+    cases read with
+    | own owned' => exact above_unowned formed newV stands above (.inr (.inl ⟨_, rfl⟩)) owned'
+    | placed _ _ placed => cases placed
+    | binding _ _ reads => exact footprint _ ⟨writes, reads⟩
+    | removing reaches _ _ _ clears =>
+      have beside := besideU ⟨_, reaches⟩
+      obtain ⟨place, places, above⟩ := beside.named _ (.inr writes)
+      cases clears with
+      | binding _ inside _ => exact beside_clear beside withdraws' reaches places ((above_of_below inside).trans above)
+  | opened addressed opens hit =>
+    obtain ⟨id, hangs, opens⟩ := opens
+    cases read with
+    | own owned' => cases owned'
+    | placed _ _ placed => cases placed
+    | scanned covers =>
+      obtain ⟨used, uses, thing, unnamed⟩ := covers _ hit addressed id hangs
+      exact handling used uses (.inr ⟨unnamed, .inl (thing ▸ opens)⟩)
+    | removing _ keyed => exact keyed trivial
+  | removed reaches _ _ clears =>
+    have beside := besideV ⟨_, reaches⟩
+    cases read with
+    | own owned =>
+      refine clears_unowned formed idle freshV clears shared (fun token queued => ?_) owned
+      obtain ⟨place, places, same⟩ := beside.seat token queued
+      exact same ▸ beside_clear beside withdraws reaches places
+    | clock => cases clears
+    | placed places _ placed => exact beside_clear beside withdraws reaches places (clears_unplaced formed clears placed)
+    | binding _ _ names =>
+      obtain ⟨place, places, above⟩ := beside.named _ (.inl names)
+      cases clears with
+      | binding _ inside _ => exact beside_clear beside withdraws reaches places ((above_of_below inside).trans above)
+    | scanned =>
+      cases clears with
+      | itemsWhere within found hit =>
+        obtain ⟨place, places, same⟩ := beside.seen _ _ _ reads found hit
+        exact beside_clear beside withdraws reaches places (same ▸ above_of within)
+    | removing reaches' => exact one _ _ reaches reaches'
+
+/-- A keyed cell one unit writes is none an effect apart from its own writes. -/
+theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed program s) (idle : s.issuing = .ofRoot .seed) {u v : UnitKey}
+    (unrelated : Unrelated u v) (freshU : s.transitions.contains u = false ∧ u ≠ .ofRoot .seed)
+    (freshV : s.transitions.contains v = false ∧ v ≠ .ofRoot .seed) {own other : Effect} {F G : Footprint}
+    (footprint : ∀ cell, ¬ (own.writes cell ∧ other.writes cell))
+    (withdraws : ∀ removed place, ¬ (own.removes removed ∧ other.places place ∧ removed place))
+    (withdraws' : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
+    (besideV : (∃ base, Reaches program s own base) → Beside program v s other G) (besideU : (∃ base, Reaches program s other base) → Beside program u s own F)
+    (one : ∀ base base', Reaches program s own base → ¬ Reaches program s other base')
+    {c : Cell} (shared : c ≠ .running) (keyed : ¬ c.Scan) (wrote : Wrote program u s own c) (wrote' : Wrote program v s other c) : False := by
+  have newU := untabled_of formed idle freshU.1 freshU.2
+  have newV := untabled_of formed idle freshV.1 freshV.2
+  cases wrote with
+  | own owned =>
+    cases wrote' with
+    | own owned' => exact shared (owns_apart unrelated owned owned')
+    | binding stands above _ => exact above_unowned formed newU stands above (.inr (.inl ⟨_, rfl⟩)) owned
+    | opened => cases owned
+    | removed reaches _ _ clears =>
+      have beside := besideU ⟨_, reaches⟩
+      refine clears_unowned formed idle freshU clears shared (fun token queued => ?_) owned
+      obtain ⟨place, places, same⟩ := beside.seat token queued
+      exact same ▸ beside_clear beside withdraws' reaches places
+  | binding stands above writes =>
+    cases wrote' with
+    | own owned' => exact above_unowned formed newV stands above (.inr (.inl ⟨_, rfl⟩)) owned'
+    | binding _ _ writes' => exact footprint _ ⟨writes, writes'⟩
+    | removed reaches _ _ clears =>
+      have beside := besideU ⟨_, reaches⟩
+      obtain ⟨place, places, above⟩ := beside.named _ (.inr writes)
+      cases clears with
+      | binding _ inside _ => exact beside_clear beside withdraws' reaches places ((above_of_below inside).trans above)
+  | opened => exact keyed trivial
+  | removed reaches _ _ clears =>
+    have beside := besideV ⟨_, reaches⟩
+    cases wrote' with
+    | own owned =>
+      refine clears_unowned formed idle freshV clears shared (fun token queued => ?_) owned
+      obtain ⟨place, places, same⟩ := beside.seat token queued
+      exact same ▸ beside_clear beside withdraws reaches places
+    | binding _ _ writes =>
+      obtain ⟨place, places, above⟩ := beside.named _ (.inr writes)
+      cases clears with
+      | binding _ inside _ => exact beside_clear beside withdraws reaches places ((above_of_below inside).trans above)
+    | opened => exact keyed trivial
+    | removed reaches' => exact one _ _ reaches reaches'
+
+/-- **Effects apart, footprints apart**: for any two units, what the diamond's premise says of their effects keeps every cell
+one writes out of what the other touches. A unit that removes asks the other how it lies beside a removal (`Beside`); two
+that both remove are not covered (`one`), since both write the compensation registry. -/
+theorem told_apart {program : Program} {s : State} (formed : WellFormed program s) (idle : s.issuing = .ofRoot .seed) {u v : UnitKey}
+    (unrelated : Unrelated u v) (freshU : s.transitions.contains u = false ∧ u ≠ .ofRoot .seed)
+    (freshV : s.transitions.contains v = false ∧ v ≠ .ofRoot .seed) {own other : Effect} (apart : Apart' own other) {F G : Footprint}
+    (told : Told program u s own F) (told' : Told program v s other G)
+    (besideU : (∃ base, Reaches program s other base) → Beside program u s own F) (besideV : (∃ base, Reaches program s own base) → Beside program v s other G)
+    (one : ∀ base base', Reaches program s own base → ¬ Reaches program s other base') :
+    (∀ c, F.writes c → c ≠ .running → ¬ G.reads c ∧ (¬ c.Scan → ¬ G.writes c)) ∧
+      ∀ c, G.writes c → c ≠ .running → ¬ F.reads c := by
+  have back : Unrelated v u := ⟨unrelated.1.symm, fun index => ⟨(unrelated.2 index).2.2.1, (unrelated.2 index).2.2.2, (unrelated.2 index).1, (unrelated.2 index).2.1⟩⟩
+  have out := fun removed place => (apart.withdraws removed place).1
+  have out' := fun removed place => (apart.withdraws removed place).2
+  refine ⟨fun c writes shared => ⟨fun reads => ?_, fun keyed writes' => ?_⟩, fun c writes shared reads => ?_⟩
+  · exact wrote_unread formed idle unrelated freshU freshV (fun cell both => (apart.footprint cell).1 ⟨both.1, .inl both.2⟩) apart.handling.2
+      out out' besideV besideU one shared reads (told.writes c writes) (told'.reads c reads)
+  · exact wrote_unwritten formed idle unrelated freshU freshV (fun cell both => (apart.footprint cell).1 ⟨both.1, .inr both.2⟩) out out' besideV besideU one
+      shared keyed (told.writes c writes) (told'.writes c writes')
+  · exact wrote_unread formed idle back freshV freshU (fun cell both => (apart.footprint cell).2 ⟨both.1, both.2⟩) apart.handling.1 out' out besideU besideV
+      (fun _ _ reaches reaches' => one _ _ reaches' reaches) shared reads (told'.writes c writes) (told.reads c reads)
+
+end Kernel.Proofs.Concurrency.Equal
