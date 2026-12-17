@@ -1,0 +1,75 @@
+{
+  "kind": "scenario",
+  "id": "listener-begin-writes-timeout-listener-duration",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "listener-begin-writes-timeout-listener-timer",
+    "relativePath": "scenarios/open-rows/listener-begin-writes/timeout-listener-timer.bpmn",
+    "sha256": "de5c625df7f96f64a3e941a075451084dafb7ce61bb0a13900828bf81f55b751",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "limit",
+          "value": {
+            "kind": "string",
+            "value": "PT15S"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s02-fire-Host_Work-at-5000",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Host_Work",
+        "activation": 1
+      },
+      "logicalTimeMs": 5000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s03-fire-Host_Work-at-15000",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Host_Work",
+        "activation": 1
+      },
+      "logicalTimeMs": 15000
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-Host_Work",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Host_Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3",
+      "BPMN 2.0.2 §10.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/ExecutionEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/operation/AbstractEventAtomicOperation.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/TimerDeclarationImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/TimerTaskListenerJobHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

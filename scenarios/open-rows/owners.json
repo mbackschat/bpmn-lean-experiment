@@ -193,6 +193,10 @@
   "effect-host-double-marks": [
     "PC-AUTO-03"
   ],
+  "end-listener-order": [
+    "PC-DATA-06",
+    "PC-SCOPE-07"
+  ],
   "error-ancestor-search": [
     "PC-ERROR-01"
   ],
@@ -408,6 +412,17 @@
   "link-event-compositions": [
     "PC-BASIC-02",
     "PC-BASIC-03"
+  ],
+  "listener-begin-writes": [
+    "PC-MESSAGE-01",
+    "PC-TIMER-03"
+  ],
+  "listener-conditional-interrupts": [
+    "PC-CONDITION-04"
+  ],
+  "listener-raises": [
+    "PC-ERROR-01",
+    "PC-TIMER-06"
   ],
   "manual-task-split-merge": [
     "PC-HUM-05"
