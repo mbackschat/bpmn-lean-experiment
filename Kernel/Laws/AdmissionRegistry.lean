@@ -747,6 +747,17 @@ theorem escalated_of_admit {program : Program} (admitted : AdmissionRegistry.adm
     exact Laws.Admission.Flow.escalated_apart grounded member
       (fanOuts_of_admit admitted scheduled member).escalated escalates catcher continues
 
+/-- **The handlers every Compensation throw of an admitted program begins together are apart**
+(`QueuingMechanism.compensating`). -/
+theorem compensating_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .compensating left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | compensating member compensates one two twice unordered =>
+    exact Laws.Admission.Flow.compensating_apart (Laws.Admission.Flow.references_resolve (references_of_admit admitted)) grounded member
+      (fanOuts_of_admit admitted scheduled member).compensating compensates one two twice unordered
+
 /-- **The joins one round of an admitted program fires go on apart** (`QueuingMechanism.rejoined`). -/
 theorem rejoined_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
     (grounded : Laws.Admission.Flow.Grounded (reading program) program)

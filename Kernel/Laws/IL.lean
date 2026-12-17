@@ -306,6 +306,51 @@ theorem beginReads_within {program : Program} {element : Element} :
   unfold footprint
   exact (NamesWithin.refl _).left.left
 
+/-- The flows `flowReaches` follows from an element or a boundary Event. -/
+@[expose] def flowsFrom (program : Program) (id : ElementId) : List FlowId :=
+  match program.element? id with
+  | some element => onward program element
+  | none => ((program.boundary? id).map (·.2.outgoing)).getD []
+
+/-- What `flowReaches` finds, a step leads to from a point `reached` holds of, where `reached` holds of its sources and goes
+on along every step to an element that transits only. -/
+theorem flowReaches_from {program : Program} {sources : List ElementId} {target : ElementId} {reached : ElementId → Prop}
+    (starts : ∀ source ∈ sources, reached source)
+    (goes : ∀ source flow next, reached source → flow ∈ flowsFrom program source → program.target? flow = some next →
+      transits program next = true → reached next)
+    (found : flowReaches program sources target = true) :
+    ∃ source flow, reached source ∧ flow ∈ flowsFrom program source ∧ program.target? flow = some target := by
+  unfold flowReaches at found
+  suffices search : ∀ (fuel : Nat) (seen frontier : List ElementId), (∀ source ∈ frontier, reached source) →
+      flowReaches.go program target (flowsFrom program) fuel seen frontier = true →
+        ∃ source flow, reached source ∧ flow ∈ flowsFrom program source ∧ program.target? flow = some target from
+    search _ _ _ starts found
+  intro fuel
+  induction fuel with
+  | zero => intro _ _ _ found; simp only [flowReaches.go, Bool.false_eq_true] at found
+  | succ fuel ih =>
+    intro seen frontier held found
+    simp only [flowReaches.go, Bool.or_eq_true, Bool.and_eq_true] at found
+    rcases found with here | ⟨_, further⟩
+    · obtain ⟨flow, leaves, leads⟩ := List.mem_filterMap.mp (List.contains_iff_mem.mp here)
+      obtain ⟨source, inside, leaves⟩ := List.mem_flatMap.mp leaves
+      exact ⟨source, flow, held source inside, leaves, leads⟩
+    · refine ih _ _ (fun next fresh => ?_) further
+      obtain ⟨stepped, kept⟩ := List.mem_filter.mp (List.mem_eraseDups.mp fresh)
+      obtain ⟨flow, leaves, leads⟩ := List.mem_filterMap.mp stepped
+      obtain ⟨source, inside, leaves⟩ := List.mem_flatMap.mp leaves
+      exact goes source flow next (held source inside) leaves leads (Bool.and_eq_true_iff.mp kept).1
+
+/-- What `transits` reads of an element. -/
+theorem transits_element {program : Program} {id : ElementId} (crosses : transits program id = true) :
+    ∃ element, program.element? id = some element ∧ (element.gateway?.isSome = true ∨
+      ∃ header payload, element.event? = some (header, payload) ∧ payload.placement = .intermediate) := by
+  unfold transits at crosses
+  obtain ⟨element, located, either⟩ := (Option.any_eq_true _ _).mp crosses
+  refine ⟨element, located, (Bool.or_eq_true_iff.mp either).imp (fun gate => gate) fun event => ?_⟩
+  obtain ⟨⟨header, payload⟩, has, placed⟩ := (Option.any_eq_true _ _).mp event
+  exact ⟨header, payload, has, by simpa using placed⟩
+
 /-- Every mechanism but a split's and a loop's queues at an element. -/
 theorem queuedAt_element {mechanism : QueuingMechanism} (notSplit : mechanism ≠ .split) (notInstances : mechanism ≠ .instances) :
     mechanism.queuedAt = .element := by

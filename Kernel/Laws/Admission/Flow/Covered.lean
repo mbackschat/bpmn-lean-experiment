@@ -876,168 +876,6 @@ theorem run_counted {reading : Reading} {program : Program} (faithful : Faithful
       simp only [goes, Bool.false_eq_true, ite_false, runs]
       exact ⟨.refl _, .refl _⟩
 
-/-- What an element the checked walk runs makes beside its own way is settled: the checker refuses an answer where it is
-not. -/
-theorem besides_checked {reading : Reading} {program : Program} (ground : Grounded reading program)
-    {walk : Kernel.Admission.Flow.Walk} {begun : List Kernel.Admission.Flow.Visit}
-    (checked : (checkedWalk reading program walk begun).checked = true) {element : Element}
-    (seated : element ∈ program.elements) {visit : Laws.Flow.Visit} {chain : List ElementId}
-    (taken : (ofLaw visit, chain) ∈ (closureWalk reading program walk begun).taken)
-    (ran : visit = .completes element ∨ (visit = .enters element ∧ stopsAt reading walk element = false)) :
-    (besidesChecked reading program element).isSome = true := by
-  have checked : Kernel.Admission.Flow.walkChecked reading program walk begun
-    (closureWalk reading program walk begun).taken = true := checked
-  simp only [Kernel.Admission.Flow.walkChecked, Bool.and_eq_true, List.all_eq_true] at checked
-  have closing := checked.1.1.2 _ taken
-  have beside : ∀ {beside : List Kernel.Admission.Flow.Taken},
-      Kernel.Admission.Flow.beyondAlongChecked reading program element chain = some beside →
-        (besidesChecked reading program element).isSome = true := fun made => by
-    unfold Kernel.Admission.Flow.beyondAlongChecked at made
-    obtain ⟨_, _, rest⟩ := Option.bind_eq_some_iff.mp made
-    obtain ⟨_, besides, _⟩ := Option.map_eq_some_iff.mp rest
-    rw [besides]; rfl
-  have own : Seated program visit := by rcases ran with rfl | ⟨rfl, _⟩ <;> exact seated
-  simp only [canonicalVisit_of_key ground.canonical own rfl, Option.bind_some] at closing
-  obtain ⟨following, next, _⟩ := (Option.any_eq_true _ _).mp closing
-  rcases ran with rfl | ⟨rfl, goes⟩
-  · simp only [ofLaw, Kernel.Admission.Flow.walkNext] at next
-    obtain ⟨_, made, _⟩ := Option.map_eq_some_iff.mp next
-    exact beside made
-  · have goes : (walk.stop element && !Kernel.Admission.Flow.runsThrough reading element) = false := goes
-    simp only [ofLaw, Kernel.Admission.Flow.walkNext, goes, Bool.false_eq_true, ite_false] at next
-    obtain ⟨_, made, _⟩ := Option.map_eq_some_iff.mp next
-    exact beside made
-
-section
-variable {reading : Reading} {program : Program} (ground : Grounded reading program) {unit : Laws.Flow.WorkUnit}
-  {walk : Kernel.Admission.Flow.Walk} {begun : List Kernel.Admission.Flow.Visit} (follows : Follows program unit walk begun)
-  (checked : (checkedWalk reading program walk begun).checked = true)
-include ground follows checked
-
-/-- Every visit the law's unit reaches, the checked walk took and counted, with its chain. -/
-theorem walked_counted {visit : Laws.Flow.Visit} {chain : List ElementId}
-    (reached : Laws.Flow.Walked program unit visit chain) :
-    Seated program visit ∧ (ofLaw visit, chain) ∈ (closureWalk reading program walk begun).taken ∧
-      Counted reading program walk (closureWalk reading program walk begun) (ofLaw visit) chain := by
-  have wide := walked_widen follows.within reached
-  have seated : Seated program visit := walked_seated (fun visit begins => (follows.started visit begins).1) reached
-  obtain ⟨member, inside, key, tagged⟩ := walkChecked_sound ground.canonical ground.faithful checked
-    (unit := { unit with walk := lawWalk walk }) rfl follows.waits
-    (fun visit begins => ⟨(follows.started visit begins).1, _, (follows.started visit begins).2, rfl⟩) wide
-  have same := owned_unique ground.canonical ((closureWalk_owns follows.owned).1 member inside) seated key
-  have taken : (ofLaw visit, chain) ∈ (closureWalk reading program walk begun).taken := by
-    obtain ⟨_, _⟩ := member
-    cases same; cases tagged; exact inside
-  exact ⟨seated, taken, closureWalk_counts.1 _ taken⟩
-
-theorem footprint_covered {visit : Laws.Flow.Visit} {chain : List ElementId}
-    (reached : Laws.Flow.Walked program unit visit chain) {found : Footprint}
-    (account : Laws.Flow.VisitFootprint program unit.walk chain visit found) :
-    NamesWithin found.reads (checkedWalk reading program walk begun).footprint.reads ∧
-      NamesWithin found.writes (checkedWalk reading program walk begun).footprint.writes := by
-  obtain ⟨seated, _, counted⟩ := walked_counted ground follows checked reached
-  show NamesWithin _ (closureWalk reading program walk begun).footprint.reads ∧
-    NamesWithin _ (closureWalk reading program walk begun).footprint.writes
-  have runs : ∀ {run : Footprint}, Laws.Flow.VisitRun program (lawWalk walk) visit run →
-      NamesWithin run.reads (closureWalk reading program walk begun).footprint.reads ∧
-        NamesWithin run.writes (closureWalk reading program walk begun).footprint.writes := fun run =>
-    let ⟨reads, writes⟩ := run_counted ground.faithful run
-    ⟨reads.trans counted.reads, writes.trans counted.writes⟩
-  obtain ⟨wider, account, reads, writes⟩ := account_widen follows.within account
-  suffices held : NamesWithin wider.reads (closureWalk reading program walk begun).footprint.reads ∧
-      NamesWithin wider.writes (closureWalk reading program walk begun).footprint.writes from
-    ⟨reads.trans held.1, writes.trans held.2⟩
-  rcases account with run | ⟨names, read, rfl⟩
-  · exact runs run
-  refine ⟨?_, .empty _⟩
-  rcases read with lifetime | ⟨run, wakes, subscription, ⟨trigger, ran, caught, others⟩⟩
-  · cases lifetime with
-    | opens held conditioned =>
-      exact (((subscriptionNames_holds (heldSubscriptions_mem held)).1 _ conditioned).left).trans counted.lifetime
-    | evaluates held =>
-      exact (((subscriptionNames_holds (heldSubscriptions_mem held)).2 rfl).left).trans counted.lifetime
-    | @runsThrough element _ _ going held conditioned =>
-      have goes : stopsAt reading walk element = false := stop_false ground.faithful going
-      have lifetime := counted.lifetime
-      simp only [ofLaw, lifetimeNames, goes, Bool.false_eq_true, ite_false] at lifetime
-      exact (((subscriptionNames_holds (heldSubscriptions_mem held)).1 _ conditioned).right).trans lifetime
-    | completes held conditioned =>
-      exact ((subscriptionNames_holds (heldSubscriptions_mem held)).1 _ conditioned).trans counted.lifetime
-    | removes removed removes located carries conditioned =>
-      obtain ⟨withdrawal, inside, rfl⟩ := withdraws_removed ground seated removed
-      exact (endedBy_holds ground.canonical inside removes located carries conditioned).trans counted.ended
-  · obtain ⟨truth, has, conditioned, rfl⟩ := others
-    exact (wokenReads_holds (runs ran).2 caught truth has conditioned).trans closureWalk_counts.2
-
-/-- **A checked closure covers the account of its unit.** -/
-theorem checkedWalk_covers : Covers program (unit.account program) (checkedWalk reading program walk begun) := by
-  have acts : ∀ {element : Element}, Laws.Flow.Acts program unit element → element ∈ program.elements ∧
-      element.header.id ∈ (closureWalk reading program walk begun).completed ∧
-        (besidesChecked reading program element).isSome = true := by
-    rintro element (⟨chain, reached⟩ | ⟨⟨chain, reached⟩, going⟩)
-    · obtain ⟨seated, taken, counted⟩ := walked_counted ground follows checked reached
-      exact ⟨seated, counted.completed element (.inl rfl), besides_checked ground checked seated taken (.inl rfl)⟩
-    · obtain ⟨seated, taken, counted⟩ := walked_counted ground follows checked reached
-      have goes : stopsAt reading walk element = false := stop_false ground.faithful (goes_on follows.within going)
-      exact ⟨seated, counted.completed element (.inr ⟨rfl, goes⟩), besides_checked ground checked seated taken (.inr ⟨rfl, goes⟩)⟩
-  have uses : ∀ used, unit.uses program used → ∃ use ∈ (checkedWalk reading program walk begun).uses,
-      (useOf use).thing = used.thing ∧ (useOf use).named = used.named ∧ (used.takes = true → use.takes = true) := by
-    intro used uses
-    refine usesOf_sound ground.faithful routing_waits (acts := Laws.Flow.Acts program unit) (names := Laws.Flow.Writing program unit)
-      (fun element act => ⟨ground.canonical.element element (acts act).1, (acts act).2.1⟩) ?_ ?_ uses
-    · rintro names ⟨visit, chain, found, reached, account, rfl⟩
-      exact (footprint_covered ground follows checked reached account).2
-    · intro element found act compensates handles
-      obtain ⟨seated, _, beside⟩ := acts act
-      obtain ⟨_, made⟩ := Option.isSome_iff_exists.mp beside
-      simp only [Kernel.Admission.Flow.besidesChecked, ground.faithful.compensates element compensates, ite_true] at made
-      obtain ⟨_, handlers, _⟩ := Option.bind_eq_some_iff.mp made
-      obtain ⟨_, checkedHandlers, _⟩ := Option.map_eq_some_iff.mp handlers
-      exact handlersOf_sound ground.canonical ground.faithful seated checkedHandlers handles
-  exact {
-    footprint := fun found ⟨visit, chain, reached, account⟩ => footprint_covered ground follows checked reached account
-    withdraws := fun region ⟨visit, chain, reached, removed⟩ => by
-      obtain ⟨seated, _, counted⟩ := walked_counted ground follows checked reached
-      obtain ⟨withdrawal, inside, same⟩ := withdraws_removed ground seated (withdraws_widen follows.within removed)
-      exact ⟨withdrawal, counted.removed withdrawal inside, same⟩
-    exposed := fun id exposed => by
-      rcases exposed with ⟨element, rfl, shared⟩ | ⟨used, acted, rfl⟩
-      · exact .inl (checkedWalk_exposed_sound ground.canonical ground.faithful checked
-          (unit := { unit with walk := lawWalk walk }) rfl follows.waits
-          (fun visit begins => ⟨(follows.started visit begins).1, _, (follows.started visit begins).2, rfl⟩)
-          (walked_widen follows.within shared))
-      · obtain ⟨use, inside, thing, _⟩ := uses used acted
-        refine .inr ⟨use, inside, ?_⟩
-        rw [← thing]
-        simp only [useOf]
-        split <;> rfl
-    uses
-    opened := fun id ⟨element, same, chain, reached⟩ => by
-      obtain ⟨_, _, counted⟩ := walked_counted ground follows checked reached
-      exact same ▸ (counted.begun element rfl).1
-    recorded := fun id ⟨element, act, records⟩ => ⟨element.header.id, (acts act).2.1, records⟩
-    ended := fun id ⟨element, same, hosts, act⟩ => by
-      subst same
-      exact ⟨(acts act).2.1, by simp only [ground.canonical.element element (acts act).1, Option.any_some, hosts]⟩
-    kept := fun _ none => none }
-
-/-- A unit a token of which may end, the checked closure says so (`InstanceClosure.completes`). -/
-theorem checkedWalk_ends (ends : Laws.Flow.Ends program unit) : (checkedWalk reading program walk begun).ends = true := by
-  obtain ⟨element, ⟨chain, reached⟩, going, ⟨nowhere, childless⟩⟩ := ends
-  obtain ⟨_, _, counted⟩ := walked_counted ground follows checked reached
-  refine counted.ends element rfl (stop_false ground.faithful (goes_on follows.within going)) ?_
-  unfold endsHere
-  rw [continuing_nil nowhere, List.nil_append]
-  cases typed : element.scope? with
-  | none => rfl
-  | some found =>
-    obtain ⟨header, payload⟩ := found
-    simp only [Option.map_some, Option.getD_some, List.isEmpty_iff]
-    exact List.eq_nil_iff_forall_not_mem.mpr fun child inside =>
-      childless header payload child typed (enteredChildren_iff.mp inside)
-
-end
-
 /-! ## What a completion makes beside itself, listed before any walk checks it
 
 A check begins a walk from what one completion makes (`beyond`), which the walk's checker does not hold to the law. On an
@@ -1254,5 +1092,136 @@ theorem beyond_of {reading : Reading} {program : Program} (ground : Grounded rea
     simp only [handler_of ground.faithful isHandler, Bool.and_self, ite_true]
     exact fellows isHandler member compensates ownHolds same (List.mem_append_right _ List.mem_cons_self)
   | signalled caught => exact List.mem_append_right _ (signalsCaught_mem caught)
+
+/-! ## The account of a unit -/
+
+section
+variable {reading : Reading} {program : Program} (ground : Grounded reading program) {unit : Laws.Flow.WorkUnit}
+  {walk : Kernel.Admission.Flow.Walk} {begun : List Kernel.Admission.Flow.Visit} (follows : Follows program unit walk begun)
+  (checked : (checkedWalk reading program walk begun).checked = true)
+include ground follows checked
+
+/-- Every visit the law's unit reaches, the checked walk took and counted, with its chain. -/
+theorem walked_counted {visit : Laws.Flow.Visit} {chain : List ElementId}
+    (reached : Laws.Flow.Walked program unit visit chain) :
+    Seated program visit ∧ (ofLaw visit, chain) ∈ (closureWalk reading program walk begun).taken ∧
+      Counted reading program walk (closureWalk reading program walk begun) (ofLaw visit) chain := by
+  have wide := walked_widen follows.within reached
+  have seated : Seated program visit := walked_seated (fun visit begins => (follows.started visit begins).1) reached
+  obtain ⟨member, inside, key, tagged⟩ := walkChecked_sound ground.canonical ground.faithful checked
+    (unit := { unit with walk := lawWalk walk }) rfl follows.waits
+    (fun visit begins => ⟨(follows.started visit begins).1, _, (follows.started visit begins).2, rfl⟩) wide
+  have same := owned_unique ground.canonical ((closureWalk_owns follows.owned).1 member inside) seated key
+  have taken : (ofLaw visit, chain) ∈ (closureWalk reading program walk begun).taken := by
+    obtain ⟨_, _⟩ := member
+    cases same; cases tagged; exact inside
+  exact ⟨seated, taken, closureWalk_counts.1 _ taken⟩
+
+theorem footprint_covered {visit : Laws.Flow.Visit} {chain : List ElementId}
+    (reached : Laws.Flow.Walked program unit visit chain) {found : Footprint}
+    (account : Laws.Flow.VisitFootprint program unit.walk chain visit found) :
+    NamesWithin found.reads (checkedWalk reading program walk begun).footprint.reads ∧
+      NamesWithin found.writes (checkedWalk reading program walk begun).footprint.writes := by
+  obtain ⟨seated, _, counted⟩ := walked_counted ground follows checked reached
+  show NamesWithin _ (closureWalk reading program walk begun).footprint.reads ∧
+    NamesWithin _ (closureWalk reading program walk begun).footprint.writes
+  have runs : ∀ {run : Footprint}, Laws.Flow.VisitRun program (lawWalk walk) visit run →
+      NamesWithin run.reads (closureWalk reading program walk begun).footprint.reads ∧
+        NamesWithin run.writes (closureWalk reading program walk begun).footprint.writes := fun run =>
+    let ⟨reads, writes⟩ := run_counted ground.faithful run
+    ⟨reads.trans counted.reads, writes.trans counted.writes⟩
+  obtain ⟨wider, account, reads, writes⟩ := account_widen follows.within account
+  suffices held : NamesWithin wider.reads (closureWalk reading program walk begun).footprint.reads ∧
+      NamesWithin wider.writes (closureWalk reading program walk begun).footprint.writes from
+    ⟨reads.trans held.1, writes.trans held.2⟩
+  rcases account with run | ⟨names, read, rfl⟩
+  · exact runs run
+  refine ⟨?_, .empty _⟩
+  rcases read with lifetime | ⟨run, wakes, subscription, ⟨trigger, ran, caught, others⟩⟩
+  · cases lifetime with
+    | opens held conditioned =>
+      exact (((subscriptionNames_holds (heldSubscriptions_mem held)).1 _ conditioned).left).trans counted.lifetime
+    | evaluates held =>
+      exact (((subscriptionNames_holds (heldSubscriptions_mem held)).2 rfl).left).trans counted.lifetime
+    | @runsThrough element _ _ going held conditioned =>
+      have goes : stopsAt reading walk element = false := stop_false ground.faithful going
+      have lifetime := counted.lifetime
+      simp only [ofLaw, lifetimeNames, goes, Bool.false_eq_true, ite_false] at lifetime
+      exact (((subscriptionNames_holds (heldSubscriptions_mem held)).1 _ conditioned).right).trans lifetime
+    | completes held conditioned =>
+      exact ((subscriptionNames_holds (heldSubscriptions_mem held)).1 _ conditioned).trans counted.lifetime
+    | removes removed removes located carries conditioned =>
+      obtain ⟨withdrawal, inside, rfl⟩ := withdraws_removed ground seated removed
+      exact (endedBy_holds ground.canonical inside removes located carries conditioned).trans counted.ended
+  · obtain ⟨truth, has, conditioned, rfl⟩ := others
+    exact (wokenReads_holds (runs ran).2 caught truth has conditioned).trans closureWalk_counts.2
+
+/-- What the unit runs, the checked walk completed. -/
+theorem acts_counted {element : Element} (act : Laws.Flow.Acts program unit element) :
+    element ∈ program.elements ∧ element.header.id ∈ (checkedWalk reading program walk begun).completed := by
+  rcases act with ⟨chain, reached⟩ | ⟨⟨chain, reached⟩, going⟩ <;>
+    obtain ⟨seated, _, counted⟩ := walked_counted ground follows checked reached
+  · exact ⟨seated, counted.completed element (.inl rfl)⟩
+  · exact ⟨seated, counted.completed element
+      (.inr ⟨rfl, stop_false ground.faithful (goes_on follows.within going)⟩)⟩
+
+/-- What the unit begins outside every called instance of its own, the checked walk exposes. -/
+theorem shared_counted {element : Element} (shared : Laws.Flow.Shared program unit (.enters element)) :
+    element.header.id ∈ (checkedWalk reading program walk begun).exposed :=
+  checkedWalk_exposed_sound ground.canonical ground.faithful checked (unit := { unit with walk := lawWalk walk }) rfl follows.waits
+    (fun visit begins => ⟨(follows.started visit begins).1, _, (follows.started visit begins).2, rfl⟩)
+    (walked_widen follows.within shared)
+
+/-- **A checked closure covers the account of its unit.** -/
+theorem checkedWalk_covers : Covers program (unit.account program) (checkedWalk reading program walk begun) := by
+  have acts {element : Element} := acts_counted ground follows checked (element := element)
+  have uses : ∀ used, unit.uses program used → ∃ use ∈ (checkedWalk reading program walk begun).uses,
+      (useOf use).thing = used.thing ∧ (useOf use).named = used.named ∧ (used.takes = true → use.takes = true) := by
+    intro used uses
+    refine usesOf_sound ground.faithful routing_waits (acts := Laws.Flow.Acts program unit) (names := Laws.Flow.Writing program unit)
+      (fun element act => ⟨ground.canonical.element element (acts act).1, (acts act).2⟩) ?_ ?_ uses
+    · rintro names ⟨visit, chain, found, reached, account, rfl⟩
+      exact (footprint_covered ground follows checked reached account).2
+    · exact fun element found act _ handles => handlersOf_of ground (acts act).1 handles
+  exact {
+    footprint := fun found ⟨visit, chain, reached, account⟩ => footprint_covered ground follows checked reached account
+    withdraws := fun region ⟨visit, chain, reached, removed⟩ => by
+      obtain ⟨seated, _, counted⟩ := walked_counted ground follows checked reached
+      obtain ⟨withdrawal, inside, same⟩ := withdraws_removed ground seated (withdraws_widen follows.within removed)
+      exact ⟨withdrawal, counted.removed withdrawal inside, same⟩
+    exposed := fun id exposed => by
+      rcases exposed with ⟨element, rfl, shared⟩ | ⟨used, acted, rfl⟩
+      · exact .inl (shared_counted ground follows checked shared)
+      · obtain ⟨use, inside, thing, _⟩ := uses used acted
+        refine .inr ⟨use, inside, ?_⟩
+        rw [← thing]
+        simp only [useOf]
+        split <;> rfl
+    uses
+    opened := fun id ⟨element, same, chain, reached⟩ => by
+      obtain ⟨_, _, counted⟩ := walked_counted ground follows checked reached
+      exact same ▸ (counted.begun element rfl).1
+    recorded := fun id ⟨element, act, records⟩ => ⟨element.header.id, (acts act).2, records⟩
+    ended := fun id ⟨element, same, hosts, act⟩ => by
+      subst same
+      exact ⟨(acts act).2, by simp only [ground.canonical.element element (acts act).1, Option.any_some, hosts]⟩
+    kept := fun _ none => none }
+
+/-- A unit a token of which may end, the checked closure says so (`InstanceClosure.completes`). -/
+theorem checkedWalk_ends (ends : Laws.Flow.Ends program unit) : (checkedWalk reading program walk begun).ends = true := by
+  obtain ⟨element, ⟨chain, reached⟩, going, ⟨nowhere, childless⟩⟩ := ends
+  obtain ⟨_, _, counted⟩ := walked_counted ground follows checked reached
+  refine counted.ends element rfl (stop_false ground.faithful (goes_on follows.within going)) ?_
+  unfold endsHere
+  rw [continuing_nil nowhere, List.nil_append]
+  cases typed : element.scope? with
+  | none => rfl
+  | some found =>
+    obtain ⟨header, payload⟩ := found
+    simp only [Option.map_some, Option.getD_some, List.isEmpty_iff]
+    exact List.eq_nil_iff_forall_not_mem.mpr fun child inside =>
+      childless header payload child typed (enteredChildren_iff.mp inside)
+
+end
 
 end Kernel.Laws.Admission.Flow

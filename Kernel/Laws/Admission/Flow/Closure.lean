@@ -326,6 +326,19 @@ theorem subjectsOf_mem {program : Program} {found : Element} {id : ElementId} (s
   · refine List.mem_append_right _ ?_
     simp only [plain, parent, Bool.false_eq_true, ite_false, Option.toList_some, List.mem_singleton]
 
+/-- `subjectsOf` lists only the law's subjects. -/
+theorem subjectsOf_subject {program : Program} {found : Element} {id : ElementId}
+    (inside : id ∈ Kernel.Admission.Flow.subjectsOf program found) : Laws.Flow.SubjectOf program found id := by
+  unfold Kernel.Admission.Flow.subjectsOf at inside
+  rcases List.mem_append.mp inside with named | around
+  · obtain ⟨element, kept, rfl⟩ := List.mem_map.mp named
+    obtain ⟨member, names⟩ := List.mem_filter.mp kept
+    exact .inl ⟨element, member, List.contains_iff_mem.mp names, rfl⟩
+  · split at around
+    · cases around
+    · rename_i plain
+      exact .inr ⟨Bool.eq_false_iff.mpr plain, Option.mem_toList.mp around⟩
+
 theorem handedUp_of {program : Program} {level parent : Option ElementId} (handed : Laws.Flow.HandedUp program level parent) :
     ∀ fuel, Kernel.Admission.Flow.handedUp program level fuel parent = true := by
   induction handed with

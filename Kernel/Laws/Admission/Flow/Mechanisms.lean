@@ -21,7 +21,7 @@ open Kernel.Admission.Flow (Reading Closure ancestors callers routing handler re
 open Kernel.Admission.Flow.Concurrency (conflict sharedBy anchorOf branchesAgainst implicitFanOut escalationFanOut rejoinFanOut
   continuation inclusiveJoin offeredBeside signalFanOut writeFanOut compensationFanOut armingFanOut fanOutConflict
   concurrentLevel solitary runsOnce heldTwice openTwice meetsSibling againstHolders encompasses
-  instanceClosure)
+  instanceClosure takenBy)
 open Kernel.Admission.Flow.Level (entryBlock)
 
 /-! ## Levels that hold one token at a time -/
@@ -454,26 +454,103 @@ theorem instance_free {reading : Reading} {program : Program} (ground : Grounded
   · rintro _ rfl _
     exact meets
 
+/-- The walk of `instanceClosure`, below the Scopes and Calls around the body. -/
+theorem body_within {reading : Reading} {program : Program} (ground : Grounded reading program) {body : Element}
+    (seated : body ∈ program.elements) :
+    WalkWithin (Laws.Flow.stoppingAt none (Laws.Flow.AtOrAbove program body.header.id))
+        (Kernel.Admission.Flow.Concurrency.stoppingAt none (body.header.id :: sharedBy program (some body) (some body))) ∧
+      HaltsWith reading program (Laws.Flow.stoppingAt none (Laws.Flow.AtOrAbove program body.header.id))
+        (Kernel.Admission.Flow.Concurrency.stoppingAt none (body.header.id :: sharedBy program (some body) (some body))) := by
+  refine ⟨stoppingAt_within (fun _ none => none) fun id inside => ?_,
+    stoppingAt_halts ground.canonical ground.errors fun _ none => nomatch none⟩
+  rcases List.mem_cons.mp inside with rfl | shared
+  · exact .inl rfl
+  · obtain ⟨element, named, encloses⟩ := (sharedBy_encloses ground.canonical ground.ended shared).1
+    cases named
+    exact .inr (encloses seated)
+
+/-- The children a body's instance begins, as `instanceClosure` walks them. -/
+theorem body_follows {reading : Reading} {program : Program} (ground : Grounded reading program) {body : Element}
+    (seated : body ∈ program.elements) :
+    Follows program (Laws.Flow.enteredFrom program body.header.id)
+      (Kernel.Admission.Flow.Concurrency.stoppingAt none (body.header.id :: sharedBy program (some body) (some body)))
+      ((program.enteredChildren body.header.id).map .enters) where
+  within := (body_within ground seated).1
+  waits _ _ _ := rfl
+  started := by
+    rintro _ ⟨child, entered, rfl⟩
+    exact ⟨mem_children entered.1, List.mem_map.mpr ⟨child, enteredChildren_iff.mpr entered, rfl⟩⟩
+  owned visit inside := by
+    obtain ⟨child, held, rfl⟩ := List.mem_map.mp inside
+    exact .enters (mem_children (enteredChildren_iff.mp held).1)
+
+/-- What a broadcast of `signal` resumes of a unit, one batch of its checked closure's resumptions follows, and took no
+more than the law says. -/
+theorem broadcast_follows {reading : Reading} {program : Program} (ground : Grounded reading program)
+    {unit : Laws.Flow.WorkUnit} {walk : Kernel.Admission.Flow.Walk} {begun : List Kernel.Admission.Flow.Visit}
+    (follows : Follows program unit walk begun) (waits : ∀ element, walk.mayWait element = true)
+    (halts : HaltsWith reading program unit.walk walk) (checked : (checkedWalk reading program walk begun).checked = true)
+    {signal : SignalTrigger} (some_ : ¬ ∀ visit, ¬ (Laws.Flow.wake program unit signal).start visit) :
+    ∃ batch ∈ Kernel.Admission.Flow.broadcasts program (checkedWalk reading program walk begun).wakes,
+      Follows program (Laws.Flow.wake program unit signal) walk batch.2 ∧
+        ∀ id ∈ takenBy reading program (some batch.1), Laws.Flow.Taken program signal (.subscriptions id) := by
+  obtain ⟨one, woken, subscription, ⟨caught, _, signals, same⟩⟩ := Classical.not_forall_not.mp some_
+  have listed := (wakes_listed ground follows checked halts woken).2
+  obtain ⟨batch, batched, inside, alike⟩ := broadcasts_covers (program := program) listed ⟨subscription, caught, signals⟩
+  have equal := Laws.Flow.sameSignal_equivalence program
+  refine ⟨batch, batched, ⟨follows.within, fun element _ _ => waits element, ?_, fun visit inside =>
+    checkedWalk_wakes follows.owned visit (broadcasts_within batched visit inside)⟩,
+    fun _ => takenBy_taken (equal.trans alike (equal.symm same))⟩
+  rintro visit ⟨woken', subscription', caught', ⟨_, signals', same'⟩⟩
+  obtain ⟨seated, member⟩ := wakes_listed ground follows checked halts woken'
+  exact ⟨seated, broadcasts_closed batched inside ⟨subscription, caught, signals⟩ member ⟨subscription', caught', signals'⟩
+    (equal.trans (equal.symm same) same')⟩
+
+/-- A unit a token of which may end, a closure the checker accepted says so. -/
+theorem ended_of {reading : Reading} {program : Program} (ground : Grounded reading program) {unit : Laws.Flow.WorkUnit}
+    {walk : Kernel.Admission.Flow.Walk} {begun : List Kernel.Admission.Flow.Visit} (follows : Follows program unit walk begun)
+    (ends : Laws.Flow.Ends program unit) :
+    (!(checkedWalk reading program walk begun).checked || (checkedWalk reading program walk begun).ends) = true := by
+  cases checked : (checkedWalk reading program walk begun).checked with
+  | false => rfl
+  | true => exact checkedWalk_ends ground follows checked ends
+
+/-- A Sub-Process instance that may complete in the closure beginning it, or in one a broadcast resumes it in,
+`instanceClosure` says so. -/
+theorem instance_completes {reading : Reading} {program : Program} (ground : Grounded reading program) {body : Element}
+    (seated : body ∈ program.elements) {header : Header} {payload : ScopePayload} (typed : body.scope? = some (header, payload))
+    (ends : Laws.Flow.Ends program (Laws.Flow.enteredFrom program header.id) ∨
+      ∃ signal, Laws.Flow.Ends program (Laws.Flow.wake program (Laws.Flow.enteredFrom program header.id) signal)) :
+    (instanceClosure reading program body).completes = true := by
+  cases ground.headed body seated header payload typed
+  have follows := body_follows ground seated
+  unfold Kernel.Admission.Flow.Concurrency.instanceClosure
+  simp only [typed]
+  refine Bool.or_eq_true_iff.mpr ?_
+  rcases ends with ends | ⟨signal, ends⟩
+  · exact .inl (ended_of ground follows ends)
+  · cases checked : (checkedWalk reading program (Kernel.Admission.Flow.Concurrency.stoppingAt none
+        (body.header.id :: sharedBy program (some body) (some body)))
+        ((program.enteredChildren body.header.id).map .enters)).checked with
+    | false => exact .inl rfl
+    | true =>
+      have some_ : ¬ ∀ visit, ¬ (Laws.Flow.wake program (Laws.Flow.enteredFrom program body.header.id) signal).start visit :=
+        fun idle => by
+          obtain ⟨_, ⟨_, reached⟩, _⟩ := ends
+          exact idle_still idle reached
+      obtain ⟨batch, batched, follows', _⟩ := broadcast_follows ground follows (fun _ => rfl) (body_within ground seated).2 checked some_
+      exact .inr (List.any_eq_true.mpr ⟨_, List.mem_map.mpr ⟨batch, batched, rfl⟩, ended_of ground follows' ends⟩)
+
 /-- **A parallel body's instances are apart** where `instanceClosure` finds no race, in the closure that begins them and in
 the one a broadcast resumes them in (BPMN 2.0.2 §13.3.7). -/
 theorem instances_apart {reading : Reading} {program : Program} (ground : Grounded reading program) {body : Element}
     (seated : body ∈ program.elements) {loop : MultiInstance} (quiet : (instanceClosure reading program body).races = false)
     (lasts : ¬ (loop.completionCondition.isSome = true ∧ (instanceClosure reading program body).completes = true))
     {left right : Laws.Flow.Account} (pair : Laws.Flow.InstancePair program body loop left right) : Freed program left right := by
-  have within : WalkWithin (Laws.Flow.stoppingAt none (Laws.Flow.AtOrAbove program body.header.id))
-      (Kernel.Admission.Flow.Concurrency.stoppingAt none (body.header.id :: sharedBy program (some body) (some body))) :=
-    stoppingAt_within (fun _ none => none) fun id inside => by
-      rcases List.mem_cons.mp inside with rfl | shared
-      · exact .inl rfl
-      · obtain ⟨element, named, encloses⟩ := (sharedBy_encloses ground.canonical ground.ended shared).1
-        cases named
-        exact .inr (encloses seated)
-  have halts : HaltsWith reading program (Laws.Flow.stoppingAt none (Laws.Flow.AtOrAbove program body.header.id))
-      (Kernel.Admission.Flow.Concurrency.stoppingAt none (body.header.id :: sharedBy program (some body) (some body))) :=
-    stoppingAt_halts ground.canonical ground.errors fun _ none => nomatch none
-  unfold Kernel.Admission.Flow.Concurrency.instanceClosure at quiet lasts
+  have within := (body_within ground seated).1
   cases typed : body.scope? with
   | none =>
+    unfold Kernel.Admission.Flow.Concurrency.instanceClosure at quiet lasts
     cases pair with
     | entered has => rw [typed] at has; cases has
     | woken has => rw [typed] at has; cases has
@@ -512,58 +589,363 @@ theorem instances_apart {reading : Reading} {program : Program} (ground : Ground
   | some found =>
     obtain ⟨header, payload⟩ := found
     cases ground.headed body seated header payload typed
-    simp only [typed] at quiet lasts
+    have follows := body_follows ground seated
+    have completes := instance_completes ground seated typed
+    unfold Kernel.Admission.Flow.Concurrency.instanceClosure at quiet
+    simp only [typed] at quiet
     obtain ⟨began, resumed⟩ := Bool.or_eq_false_iff.mp quiet
-    have follows : Follows program (Laws.Flow.enteredFrom program body.header.id) _ ((program.enteredChildren body.header.id).map .enters) :=
-      { within := within, waits := fun _ _ _ => rfl
-        started := by
-          rintro _ ⟨child, entered, rfl⟩
-          exact ⟨mem_children entered.1, List.mem_map.mpr ⟨child, enteredChildren_iff.mpr entered, rfl⟩⟩
-        owned := fun visit inside => by
-          obtain ⟨child, held, rfl⟩ := List.mem_map.mp inside
-          exact .enters (mem_children (enteredChildren_iff.mp held).1) }
-    have ended : ∀ {unit : Laws.Flow.WorkUnit} {walk : Kernel.Admission.Flow.Walk} {begun : List Kernel.Admission.Flow.Visit},
-        Follows program unit walk begun → Laws.Flow.Ends program unit →
-          (!(checkedWalk reading program walk begun).checked || (checkedWalk reading program walk begun).ends) = true := by
-      intro unit walk begun follows ends
-      cases checked : (checkedWalk reading program walk begun).checked with
-      | false => rfl
-      | true => exact checkedWalk_ends ground follows checked ends
     cases pair with
     | task bare => rw [typed] at bare; cases bare
     | entered has made =>
       cases typed.symm.trans has
       rw [made]
       exact instance_free ground began (checkedWalk_covers ground follows) fun ⟨conditioned, ends⟩ =>
-        lasts ⟨conditioned, Bool.or_eq_true_iff.mpr (.inl (ended follows ends))⟩
+        lasts ⟨conditioned, completes (.inl ends)⟩
     | @woken _ _ signal unit _ has woken made =>
       cases typed.symm.trans has
       subst woken
       rw [made]
-      have opens : (checkedWalk reading program _ _).checked = true :=
-        (Bool.not_eq_false' _).mp (Bool.or_eq_false_iff.mp (Bool.or_eq_false_iff.mp began).1).1
+      have lasts' : ¬ (loop.completionCondition.isSome = true ∧
+          Laws.Flow.Ends program (Laws.Flow.wake program (Laws.Flow.enteredFrom program body.header.id) signal)) :=
+        fun ⟨conditioned, ends⟩ => lasts ⟨conditioned, completes (.inr ⟨signal, ends⟩)⟩
       by_cases idle : ∀ visit, ¬ (Laws.Flow.wake program (Laws.Flow.enteredFrom program body.header.id) signal).start visit
-      · refine instance_free ground (closure := { checked := true }) ?_ (fun _ => idle_covers idle) fun ⟨_, ends⟩ => ?_
-        · simp only [Bool.not_true, empty_races, Kernel.Admission.Flow.Concurrency.meetsSibling, List.any_nil, Bool.or_self]
-        · obtain ⟨_, ⟨_, reached⟩, _⟩ := ends
-          exact idle_still idle reached
-      obtain ⟨one, woken, subscription, ⟨caught, _, signals, same'⟩⟩ := Classical.not_forall_not.mp idle
-      have listed := (wakes_listed ground follows opens halts woken).2
-      obtain ⟨batch, batched, inside, alike⟩ := broadcasts_covers (program := program) listed ⟨subscription, caught, signals⟩
-      have equal := Laws.Flow.sameSignal_equivalence program
-      have follows' : Follows program (Laws.Flow.wake program (Laws.Flow.enteredFrom program body.header.id) signal) _ batch.2 :=
-        { within := within, waits := fun _ _ _ => rfl
-          started := by
-            rintro visit ⟨woken', subscription', caught', ⟨_, signals', same''⟩⟩
-            obtain ⟨seated, member⟩ := wakes_listed ground follows opens halts woken'
-            exact ⟨seated, broadcasts_closed batched inside ⟨subscription, caught, signals⟩ member
-              ⟨subscription', caught', signals'⟩ (equal.trans (equal.symm same') same'')⟩
-          owned := fun visit inside => checkedWalk_wakes follows.owned visit (broadcasts_within batched visit inside) }
+      · refine instance_free ground (closure := { checked := true }) ?_ (fun _ => idle_covers idle) lasts'
+        simp only [Bool.not_true, empty_races, Kernel.Admission.Flow.Concurrency.meetsSibling, List.any_nil, Bool.or_self]
+      obtain ⟨batch, batched, follows', took⟩ := broadcast_follows ground follows (fun _ => rfl) (body_within ground seated).2
+        ((Bool.not_eq_false' _).mp (Bool.or_eq_false_iff.mp (Bool.or_eq_false_iff.mp began).1).1) idle
       rw [List.any_map] at resumed
-      refine instance_free ground (Bool.eq_false_iff.mpr (List.any_eq_false.mp resumed batch batched))
-        (fun checked => startedBy_covers (fun _ => takenBy_taken (equal.trans alike (equal.symm same')))
-          (checkedWalk_covers ground follows' checked)) fun ⟨conditioned, ends⟩ => ?_
-      exact lasts ⟨conditioned, Bool.or_eq_true_iff.mpr (.inr (List.any_eq_true.mpr
-        ⟨_, List.mem_map.mpr ⟨batch, batched, rfl⟩, ended follows' ends⟩))⟩
+      exact instance_free ground (Bool.eq_false_iff.mpr (List.any_eq_false.mp resumed batch batched))
+        (fun checked => startedBy_covers took (checkedWalk_covers ground follows' checked)) lasts'
+
+/-! ## The handlers one throw begins -/
+
+/-- What `flowReaches` finds, a path of the law leads to from one of its sources. -/
+theorem flowReaches_path {program : Program} {sources : List ElementId} {target : ElementId}
+    (found : flowReaches program sources target = true) : ∃ source ∈ sources, Laws.Flow.TransitPath program source target := by
+  have steps : ∀ {id : ElementId} {flow : FlowId}, flow ∈ flowsFrom program id → Laws.Flow.StepsOn program id flow := by
+    intro id flow leaves
+    unfold flowsFrom at leaves
+    cases located : program.element? id with
+    | some element =>
+      rw [located] at leaves
+      exact .inl ⟨element, located, mem_onward_iff.mp leaves⟩
+    | none =>
+      rw [located] at leaves
+      cases held : program.boundary? id with
+      | none => rw [held] at leaves; cases leaves
+      | some pair => rw [held] at leaves; exact .inr ⟨located, pair.1, pair.2, held, leaves⟩
+  obtain ⟨_, _, ⟨source, listed, extends_⟩, ⟨leaves, leads⟩⟩ := flowReaches_from
+    (reached := fun id => ∃ source ∈ sources, ∀ target, Laws.Flow.TransitPath program id target →
+      Laws.Flow.TransitPath program source target)
+    (fun source listed => ⟨source, listed, fun _ => id⟩)
+    (fun _ _ _ ⟨source, listed, extends_⟩ leaves leads passes => ⟨source, listed, fun target path =>
+      extends_ target (.through (steps leaves) leads (transits_element passes) path)⟩) found
+  exact ⟨source, listed, extends_ target (.direct (steps leaves) leads)⟩
+
+/-- A subject the law says may complete twice in one closure, `completesTwice` finds. -/
+theorem completesTwice_of {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {subject : ElementId} (twice : Laws.Flow.CompletesTwice program subject) :
+    (program.element? subject).any (Kernel.Admission.Flow.Concurrency.completesTwice reading program) = true := by
+  obtain ⟨element, located, either⟩ := twice
+  have seated := element?_mem located
+  rw [located, Option.any_some]
+  unfold Kernel.Admission.Flow.Concurrency.completesTwice
+  refine Bool.or_eq_true_iff.mpr (either.imp (fun ⟨runs, crowded⟩ => ?_) fun ⟨header, payload, loop, ⟨typed, looped, ends⟩⟩ => ?_)
+  · rw [Bool.and_eq_true, Bool.not_eq_true', Bool.not_eq_true']
+    exact ⟨Bool.eq_false_iff.mpr fun waits => runs (awaitsStimulus_iff.mp waits),
+      Bool.eq_false_iff.mpr fun once => crowded (runsOnce_sound resolve ground seated once)⟩
+  · simp only [typed, looped, Option.isSome_some, Bool.true_and]
+    exact instance_completes ground seated typed ends
+
+/-- A unit and the run of one element beside it, that run's uses without those `outside` leaves to it: the closure that adds
+the run's contribution covers both. -/
+theorem ran_covers {reading : Reading} {program : Program} (ground : Grounded reading program) {unit : Laws.Flow.WorkUnit}
+    {walk : Kernel.Admission.Flow.Walk} {begun : List Kernel.Admission.Flow.Visit} (follows : Follows program unit walk begun)
+    (checked : (checkedWalk reading program walk begun).checked = true) {element : Element} (seated : element ∈ program.elements)
+    {runs : Prop} {own : Laws.Flow.Use → Prop} {kept : Kernel.Admission.Flow.Use → Bool}
+    (leaves : ∀ used use, (useOf use).thing = used.thing → own used → kept use = true)
+    {account : Laws.Flow.Account} {closure : Closure}
+    (made : account =
+      { unit.account program with
+        footprint := fun found => (unit.account program).footprint found ∨ (runs ∧ found = Laws.Flow.runFootprint program element)
+        withdraws := fun region => (unit.account program).withdraws region ∨ (runs ∧ Laws.Flow.Unhandled program element region)
+        opens := fun thing => (unit.account program).opens thing ∨
+          (runs ∧ ∃ id, thing = .records id ∧ Laws.Flow.Records program element id)
+        uses := fun used => Laws.Flow.Uses program (fun other => Laws.Flow.Acts program unit other ∨ (runs ∧ other = element))
+          (fun names => Laws.Flow.Writing program unit names ∨
+            (runs ∧ names = (Laws.Flow.runFootprint program element).writes)) used ∧ own used
+        ends := fun thing => (unit.account program).ends thing ∨
+          (runs ∧ thing = .subscriptions element.header.id ∧ element.envelope?.isSome = true)
+        exposed := fun id => (∃ other, other.header.id = id ∧ Laws.Flow.Shared program unit (.enters other)) ∨
+          ∃ used, (Laws.Flow.Uses program (fun other => Laws.Flow.Acts program unit other ∨ (runs ∧ other = element))
+            (fun names => Laws.Flow.Writing program unit names ∨
+              (runs ∧ names = (Laws.Flow.runFootprint program element).writes)) used ∧ own used) ∧ used.thing.host = id })
+    (counted : closure =
+      { checkedWalk reading program walk begun with
+        footprint := (checkedWalk reading program walk begun).footprint.union
+          (Kernel.Admission.Flow.contribution reading program element).footprint
+        completed := element.header.id :: (checkedWalk reading program walk begun).completed
+        withdraws := (Kernel.Admission.Flow.contribution reading program element).withdraws ++
+          (checkedWalk reading program walk begun).withdraws
+        uses := (Kernel.Admission.Flow.usesOf reading program
+          (element.header.id :: (checkedWalk reading program walk begun).completed)
+          ((checkedWalk reading program walk begun).footprint.union
+            (Kernel.Admission.Flow.contribution reading program element).footprint).writes).filter kept }) :
+    Covers program account closure := by
+  subst made counted
+  have covers := checkedWalk_covers ground follows checked
+  have ran {other : Element} (act : Laws.Flow.Acts program unit other ∨ (runs ∧ other = element)) :
+      other ∈ program.elements ∧
+        other.header.id ∈ element.header.id :: (checkedWalk reading program walk begun).completed := by
+    rcases act with act | ⟨_, rfl⟩
+    · obtain ⟨inside, done⟩ := acts_counted ground follows checked act
+      exact ⟨inside, List.mem_cons_of_mem _ done⟩
+    · exact ⟨seated, List.mem_cons_self⟩
+  have uses {used : Laws.Flow.Use} (uses : Laws.Flow.Uses program (fun other => Laws.Flow.Acts program unit other ∨ (runs ∧ other = element))
+      (fun names => Laws.Flow.Writing program unit names ∨
+        (runs ∧ names = (Laws.Flow.runFootprint program element).writes)) used) (owned : own used) :
+      ∃ use ∈ (Kernel.Admission.Flow.usesOf reading program
+          (element.header.id :: (checkedWalk reading program walk begun).completed)
+          ((checkedWalk reading program walk begun).footprint.union
+            (Kernel.Admission.Flow.contribution reading program element).footprint).writes).filter kept,
+        (useOf use).thing = used.thing ∧ (useOf use).named = used.named ∧ (used.takes = true → use.takes = true) := by
+    obtain ⟨use, listed, thing, rest⟩ := usesOf_sound ground.faithful routing_waits
+      (completed := element.header.id :: (checkedWalk reading program walk begun).completed)
+      (written := ((checkedWalk reading program walk begun).footprint.union
+        (Kernel.Admission.Flow.contribution reading program element).footprint).writes)
+      (fun other act => ⟨ground.canonical.element other (ran act).1, (ran act).2⟩)
+      (by
+        rintro names (⟨visit, chain, found, ⟨reached, account, rfl⟩⟩ | ⟨_, rfl⟩)
+        · exact (footprint_covered ground follows checked reached account).2.trans (footprint_left _ _).2
+        · rw [← contribution_run ground.faithful]
+          exact (footprint_right _ _).2)
+      (fun other found act _ handles => handlersOf_of ground (ran act).1 handles) uses
+    exact ⟨use, List.mem_filter.mpr ⟨listed, leaves used use thing owned⟩, thing, rest⟩
+  exact {
+    footprint := fun found printed => by
+      rcases printed with printed | ⟨_, rfl⟩
+      · obtain ⟨reads, writes⟩ := covers.footprint found printed
+        exact ⟨reads.trans (footprint_left _ _).1, writes.trans (footprint_left _ _).2⟩
+      · rw [← contribution_run ground.faithful]
+        exact footprint_right _ _
+    withdraws := fun region removed => by
+      rcases removed with removed | ⟨_, unhandled⟩
+      · obtain ⟨withdrawal, inside, same⟩ := covers.withdraws region removed
+        exact ⟨withdrawal, List.mem_append_right _ inside, same⟩
+      · obtain ⟨withdrawal, inside, same⟩ := unhandled_counted ground seated unhandled
+        exact ⟨withdrawal, List.mem_append_left _ inside, same⟩
+    exposed := fun id exposed => by
+      rcases exposed with ⟨other, rfl, shared⟩ | ⟨used, ⟨acted, owned⟩, rfl⟩
+      · exact .inl (shared_counted ground follows checked shared)
+      · obtain ⟨use, inside, thing, _⟩ := uses acted owned
+        refine .inr ⟨use, inside, ?_⟩
+        rw [← thing]
+        simp only [useOf]
+        split <;> rfl
+    uses := fun _ ⟨acted, owned⟩ => uses acted owned
+    opened := fun id opens => covers.opened id (opens.resolve_right fun ⟨_, _, same, _⟩ => nomatch same)
+    recorded := fun id opens => by
+      rcases opens with ⟨other, act, records⟩ | ⟨runs, _, same, records⟩
+      · exact ⟨other.header.id, (ran (.inl act)).2, records⟩
+      · cases same
+        exact ⟨element.header.id, List.mem_cons_self, records⟩
+    ended := fun id ends => by
+      rcases ends with ends | ⟨_, same, hosts⟩
+      · obtain ⟨done, hosts⟩ := covers.ended id ends
+        exact ⟨List.mem_cons_of_mem _ done, hosts⟩
+      · cases same
+        exact ⟨List.mem_cons_self, by simp only [ground.canonical.element element seated, Option.any_some, hosts]⟩
+    kept := fun id ends => ends.elim (covers.kept id) fun ⟨_, same, _⟩ => nomatch same }
+
+/-- The run of one handler, `compensationFanOut`'s unit covers. -/
+theorem handler_covers {reading : Reading} {program : Program} (ground : Grounded reading program) {element : Element}
+    (seated : element ∈ program.elements) {begun : Closure}
+    (made : begun = checkedWalk reading program (Kernel.Admission.Flow.Concurrency.stoppingAt (some element.header.id)
+      (element.header.id :: sharedBy program (some element) (some element))) [.enters element])
+    (checked : begun.checked = true) :
+    Covers program (Laws.Flow.handlerAccount program element)
+      (if awaitsStimulus element then begun
+      else
+        { begun with
+          footprint := begun.footprint.union (Kernel.Admission.Flow.contribution reading program element).footprint
+          completed := element.header.id :: begun.completed
+          withdraws := (Kernel.Admission.Flow.contribution reading program element).withdraws ++ begun.withdraws
+          uses := (Kernel.Admission.Flow.usesOf reading program (element.header.id :: begun.completed)
+              (begun.footprint.union (Kernel.Admission.Flow.contribution reading program element).footprint).writes).filter fun use =>
+            !(use.tag == .compensates && (Kernel.Admission.Flow.subjectsOf program element).any (encompasses program · use.id)) }) := by
+  subst made
+  have follows : Follows program { walk := Laws.Flow.stoppingAt (some element.header.id) (Laws.Flow.AtOrAbove program element.header.id)
+                                   start := (· = .enters element) }
+      (Kernel.Admission.Flow.Concurrency.stoppingAt (some element.header.id)
+        (element.header.id :: sharedBy program (some element) (some element))) [.enters element] :=
+    { within := stoppingAt_within (fun _ => id) fun id inside => by
+        rcases List.mem_cons.mp inside with rfl | shared
+        · exact .inl rfl
+        · obtain ⟨other, named, encloses⟩ := (sharedBy_encloses ground.canonical ground.ended shared).1
+          cases named
+          exact .inr (encloses seated)
+      waits := fun _ _ _ => rfl
+      started := by rintro _ rfl; exact ⟨seated, List.mem_cons_self⟩
+      owned := fun _ inside => List.mem_singleton.mp inside ▸ .enters seated }
+  have covers := checkedWalk_covers ground follows checked
+  split
+  · rename_i waits
+    have idle : ¬ ¬ Laws.Flow.AwaitsStimulus element := fun runs => runs (awaitsStimulus_iff.mp waits)
+    have own : ∀ used, (Laws.Flow.handlerAccount program element).uses used →
+        (Laws.Flow.WorkUnit.uses program { walk := Laws.Flow.stoppingAt (some element.header.id) (Laws.Flow.AtOrAbove program element.header.id)
+                                           start := (· = .enters element) }) used := fun used ⟨uses, _⟩ => by
+      cases uses with
+      | signals act caught anchored takes => exact .signals (act.resolve_right fun runs => idle runs.1) caught anchored takes
+      | writes wrote some_ caught truth anchored takes =>
+        exact .writes (wrote.resolve_right fun runs => idle runs.1) some_ caught truth anchored takes
+      | compensates act compensated => exact .compensates (act.resolve_right fun runs => idle runs.1) compensated
+    exact {
+      footprint := fun found printed => covers.footprint found (printed.resolve_right fun runs => idle runs.1)
+      withdraws := fun region removed => covers.withdraws region (removed.resolve_right fun runs => idle runs.1)
+      exposed := fun id exposed => covers.exposed id (exposed.imp (fun begins => begins) fun ⟨used, uses, same⟩ =>
+        ⟨used, own used uses, same⟩)
+      uses := fun used uses => covers.uses used (own used uses)
+      opened := fun id opens => covers.opened id (opens.resolve_right fun runs => idle runs.1)
+      recorded := fun id opens => covers.recorded id (opens.resolve_right fun runs => idle runs.1)
+      ended := fun id ends => covers.ended id (ends.resolve_right fun runs => idle runs.1)
+      kept := fun id ends => covers.kept id (ends.resolve_right fun runs => idle runs.1) }
+  · refine ran_covers ground follows checked seated (runs := ¬ Laws.Flow.AwaitsStimulus element) ?_ rfl rfl
+    intro used use thing outside
+    refine Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun kept => ?_
+    obtain ⟨compensates, within⟩ := Bool.and_eq_true_iff.mp kept
+    obtain ⟨subject, names, around⟩ := List.any_eq_true.mp within
+    refine outside use.id subject ?_ (subjectsOf_subject names) (removes_of_may ground.canonical ground.ended around)
+    rw [← thing]
+    simp only [useOf, beq_iff_eq.mp compensates, ite_true]
+
+/-- Two distinct subjects a handler names, or one that may complete twice, `handlesTwice` finds. -/
+theorem handlesTwice_of {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {handler : Element}
+    (twice : (∃ subject, Laws.Flow.SubjectOf program handler subject ∧ ∃ other, Laws.Flow.SubjectOf program handler other ∧ subject ≠ other) ∨
+      ∃ subject, Laws.Flow.SubjectOf program handler subject ∧ Laws.Flow.CompletesTwice program subject) :
+    Kernel.Admission.Flow.Concurrency.handlesTwice reading program handler = true := by
+  unfold Kernel.Admission.Flow.Concurrency.handlesTwice
+  rw [Bool.or_eq_true]
+  rcases twice with ⟨subject, one, other, ⟨two, distinct⟩⟩ | ⟨subject, one, twice⟩
+  · have first := List.mem_eraseDups.mpr (subjectsOf_mem one)
+    have second := List.mem_eraseDups.mpr (subjectsOf_mem two)
+    refine .inl (decide_eq_true ?_)
+    cases listed : (Kernel.Admission.Flow.subjectsOf program handler).eraseDups with
+    | nil => rw [listed] at first; cases first
+    | cons head rest =>
+      cases rest with
+      | nil =>
+        rw [listed] at first second
+        exact absurd ((List.mem_singleton.mp first).trans (List.mem_singleton.mp second).symm) distinct
+      | cons _ _ => simp only [List.length_cons]; omega
+  · exact .inr (List.any_eq_true.mpr ⟨subject, subjectsOf_mem one, completesTwice_of resolve ground twice⟩)
+
+/-- Two subjects `joined` orders, the law orders: from a boundary Event of the first, or because the second follows it. -/
+theorem joined_ordered {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {first second : ElementId}
+    (joined : (flowReaches program ((((program.element? first).bind (·.envelope?)).map (·.boundaries.map (·.id))).getD []) second ||
+      (flowReaches program [first] second && (flowReaches program [second] first ||
+        (!reaches program [second] first && (program.element? first).any (runsOnce reading program))))) = true) :
+    Laws.Flow.BoundaryLeads program first second ∨ Laws.Flow.Follows program first second := by
+  have from_ : ∀ {source target : ElementId}, flowReaches program [source] target = true → Laws.Flow.TransitPath program source target :=
+    fun found => by
+      obtain ⟨_, listed, path⟩ := flowReaches_path found
+      exact List.mem_singleton.mp listed ▸ path
+  simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at joined
+  rcases joined with bounded | ⟨leads, back⟩
+  · obtain ⟨source, listed, path⟩ := flowReaches_path bounded
+    cases located : program.element? first with
+    | none => rw [located] at listed; cases listed
+    | some host =>
+      cases has : host.envelope? with
+      | none => simp only [located, Option.bind_some, has, Option.map_none, Option.getD_none] at listed; cases listed
+      | some envelope =>
+        simp only [located, Option.bind_some, has, Option.map_some, Option.getD_some] at listed
+        obtain ⟨boundary, inside, rfl⟩ := List.mem_map.mp listed
+        exact .inl ⟨host, envelope, boundary, located, has, inside, path⟩
+  · refine .inr ⟨from_ leads, back.imp from_ fun ⟨never, once⟩ => ?_⟩
+    obtain ⟨element, located, once⟩ := (Option.any_eq_true _ _).mp once
+    have stays : ¬ Laws.Flow.Goes program second first := fun goes => by
+      rw [reaches_of resolve List.mem_cons_self goes] at never
+      cases never
+    exact ⟨stays, element, located, runsOnce_sound resolve ground (element?_mem located) once⟩
+
+/-- Two handlers whose subjects `compensationFanOut` orders, pair by pair, the law orders. -/
+theorem handlers_ordered {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {left right : Element} {joined : ElementId → ElementId → Bool}
+    (joins : ∀ first second, joined first second = true →
+      Laws.Flow.BoundaryLeads program first second ∨ Laws.Flow.Follows program first second)
+    (ordered : ((Kernel.Admission.Flow.subjectsOf program left).all fun first =>
+      (Kernel.Admission.Flow.subjectsOf program right).all fun second =>
+        (first == second && !(program.element? first).any (Kernel.Admission.Flow.Concurrency.completesTwice reading program)) ||
+          joined first second || joined second first) = true) : Laws.Flow.Ordered program left right := by
+  intro first second one two
+  have each := List.all_eq_true.mp (List.all_eq_true.mp ordered first (subjectsOf_mem one)) second (subjectsOf_mem two)
+  rcases Bool.or_eq_true_iff.mp each with each | back
+  · rcases Bool.or_eq_true_iff.mp each with same | forth
+    · obtain ⟨same, once⟩ := Bool.and_eq_true_iff.mp same
+      exact .inl ⟨beq_iff_eq.mp same, fun twice => by rw [completesTwice_of resolve ground twice] at once; cases once⟩
+    · exact .inr ((joins _ _ forth).elim .inl fun follows => .inr (.inr (.inl follows)))
+  · exact .inr ((joins _ _ back).elim (fun leads => .inr (.inl leads)) fun follows => .inr (.inr (.inr follows)))
+
+theorem ordered_symm {program : Program} {left right : Element} (ordered : Laws.Flow.Ordered program left right) :
+    Laws.Flow.Ordered program right left := by
+  intro first second one two
+  rcases ordered second first two one with ⟨rfl, once⟩ | one | two | three | four
+  · exact .inl ⟨rfl, once⟩
+  · exact .inr (.inr (.inl one))
+  · exact .inr (.inl two)
+  · exact .inr (.inr (.inr (.inr three)))
+  · exact .inr (.inr (.inr (.inl four)))
+
+/-- What `compensationFanOut` compares: every two handlers of its list it leaves unordered, and each that runs twice and is
+unordered against itself. -/
+private theorem handlerPairs_free {reading : Reading} {program : Program} {unit : Element → Closure} {ordered : Element → Element → Bool} :
+    ∀ {list : List Element}, Kernel.Admission.Flow.Concurrency.compensationFanOut.pairs reading program unit ordered list = none →
+      (list.Pairwise fun own other => ordered own other = false → conflict program (unit own) (unit other) = none) ∧
+        ∀ own ∈ list, Kernel.Admission.Flow.Concurrency.handlesTwice reading program own = true → ordered own own = false →
+          conflict program (unit own) (unit own) = none
+  | [], _ => ⟨.nil, fun _ inside => nomatch inside⟩
+  | own :: rest, free => by
+    unfold Kernel.Admission.Flow.Concurrency.compensationFanOut.pairs at free
+    simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff, List.findSome?_eq_none_iff, List.mem_filter,
+      List.mem_append, Bool.not_eq_true'] at free
+    obtain ⟨against, later⟩ := free
+    obtain ⟨between, itself⟩ := handlerPairs_free later
+    refine ⟨.cons (fun other inside unordered => against other ⟨.inr inside, unordered⟩) between, fun other inside twice unordered => ?_⟩
+    rcases List.mem_cons.mp inside with rfl | inside
+    · exact against other ⟨.inl (by rw [ite_eq_left twice]; exact List.mem_cons_self), unordered⟩
+    · exact itself other inside twice unordered
+
+/-- **The handlers one Compensation throw or Cancel End begins together are apart** where `compensationFanOut` frees them
+(BPMN 2.0.2 §13.5.5). -/
+theorem compensating_apart {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {thrower first second : Element} (seated : thrower ∈ program.elements)
+    (free : compensationFanOut reading program thrower = none) (compensates : Laws.Flow.Compensates thrower)
+    (one : Laws.Flow.HandlersOf program thrower first) (two : Laws.Flow.HandlersOf program thrower second)
+    (twice : Laws.Flow.TwoRuns program first second) (unordered : ¬ Laws.Flow.Ordered program first second) :
+    Freed program (Laws.Flow.handlerAccount program first) (Laws.Flow.handlerAccount program second) := by
+  unfold Kernel.Admission.Flow.Concurrency.compensationFanOut at free
+  simp only [ground.faithful.compensates thrower compensates, Bool.not_true, Bool.false_eq_true, ite_false] at free
+  obtain ⟨between, itself⟩ := handlerPairs_free free
+  have listed : ∀ {handler : Element}, Laws.Flow.HandlersOf program thrower handler →
+      handler ∈ Kernel.Admission.Flow.handlersOf reading program thrower := fun holds => handlersOf_of ground seated holds
+  have joins := fun first second => joined_ordered resolve ground (first := first) (second := second)
+  by_cases same : first.header.id = second.header.id
+  · obtain ⟨rfl, again⟩ := twice.resolve_left fun distinct => distinct same
+    have covers := handler_covers ground (handlersOf_seated one) rfl
+    exact conflict_free ground.canonical (itself first (listed one) (handlesTwice_of resolve ground again)
+      (Bool.eq_false_iff.mpr fun ordered => unordered (handlers_ordered resolve ground joins ordered)))
+      (fun checked => covers (by split at checked <;> exact checked)) fun checked => covers (by split at checked <;> exact checked)
+  · have ours := handler_covers ground (handlersOf_seated one) rfl
+    have theirs := handler_covers ground (handlersOf_seated two) rfl
+    rcases either_of_pairwise between (listed one) (listed two) fun equal => same (equal ▸ rfl) with free | free
+    · exact conflict_free ground.canonical
+        (free (Bool.eq_false_iff.mpr fun ordered => unordered (handlers_ordered resolve ground joins ordered)))
+        (fun checked => ours (by split at checked <;> exact checked)) fun checked => theirs (by split at checked <;> exact checked)
+    · exact (conflict_free ground.canonical
+        (free (Bool.eq_false_iff.mpr fun ordered => unordered (ordered_symm (handlers_ordered resolve ground joins ordered))))
+        (fun checked => theirs (by split at checked <;> exact checked))
+        fun checked => ours (by split at checked <;> exact checked)).symm
 
 end Kernel.Laws.Admission.Flow
