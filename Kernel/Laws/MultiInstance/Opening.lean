@@ -27,7 +27,8 @@ theorem waiting_mem {instances : List Iteration} {index : Nat} :
       match slot with
       | .waiting => some index
       | .active _ => none
-      | .completed _ => none) ↔ instances[index]? = some .waiting := by
+      | .completed _ => none
+      | .terminated => none) ↔ instances[index]? = some .waiting := by
   constructor
   · intro member
     obtain ⟨⟨slot, at_⟩, inside, picked⟩ := List.mem_filterMap.mp member
@@ -44,7 +45,8 @@ theorem waiting_ordered (instances : List Iteration) :
       match slot with
       | .waiting => some index
       | .active _ => none
-      | .completed _ => none).Pairwise (· < ·) := by
+      | .completed _ => none
+      | .terminated => none).Pairwise (· < ·) := by
   refine List.Pairwise.filterMap (R := fun a b : Iteration × Nat => a.2 < b.2) _ ?_ ?_
   · intro first second lower one picked two picked'
     obtain ⟨slot, at_⟩ := first
@@ -83,11 +85,11 @@ and for a sequential one none while an instance runs (`opening_running`), else t
 whose indexes agree with its instances (`MultiInstanceRun.Indexed`). -/
 
 /-- What `MultiInstance.opening` reads of a run's indexes, stated over its instances' list view: the waiting instances
-are those from the begun count on, and an instance runs exactly when fewer completed than began. A coherent run has them
+are those from the begun count on, and an instance runs exactly when fewer ended than began. A coherent run has them
 (`Laws.MultiInstance.Coherent.indexed`). -/
 structure _root_.Kernel.MultiInstanceRun.Indexed (run : MultiInstanceRun) : Prop where
   waiting : ∀ index, run.instances[index]? = some .waiting ↔ run.begun ≤ index ∧ index < run.iterations.size
-  running : run.completed < run.begun ↔ ∃ scope, Iteration.active scope ∈ run.instances
+  running : run.completed + run.terminated < run.begun ↔ ∃ scope, Iteration.active scope ∈ run.instances
 
 /-- The instances `MultiInstance.opening` names, in increasing index order. -/
 theorem opening_ordered (mode : MultiInstanceMode) (run : MultiInstanceRun) :
@@ -138,7 +140,7 @@ theorem opening_idle {run : MultiInstanceRun} (indexed : run.Indexed)
     (idle : ∀ scope, Iteration.active scope ∉ run.instances) {index : Nat} :
     index ∈ Feature.MultiInstance.opening .sequential run ↔
       run.instances[index]? = some .waiting ∧ ∀ earlier < index, run.instances[earlier]? ≠ some .waiting := by
-  have quiet : ¬ run.completed < run.begun := fun busy =>
+  have quiet : ¬ run.completed + run.terminated < run.begun := fun busy =>
     let ⟨scope, active⟩ := indexed.running.mp busy; idle scope active
   unfold Feature.MultiInstance.opening
   dsimp only
@@ -183,7 +185,7 @@ theorem Coherent.indexed {run : MultiInstanceRun} (coherent : Coherent run) : ru
       have := coherent.idle.mpr fun scope member => none ⟨scope, member⟩
       omega
     · rintro ⟨scope, member⟩
-      have : run.begun ≠ run.completed := fun same => coherent.idle.mp same scope member
+      have : run.begun ≠ run.completed + run.terminated := fun same => coherent.idle.mp same scope member
       omega
 
 /-- `MultiInstance.opening` names a run of instances from the begun count on, within the instances. -/

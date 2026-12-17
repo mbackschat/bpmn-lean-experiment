@@ -449,12 +449,12 @@ theorem opens_fixed {s : State} {base next : MultiInstanceRun} {loop : MultiInst
       read next = read base := fun read keeps => by rw [opens.kept]; exact keeps _ _ _
   refine ⟨field (fun run => (run.members, run.strings)) fun _ _ _ => rfl, opens.length, field (·.scope) fun _ _ _ => rfl,
     field (·.element) fun _ _ _ => rfl,
-    field (·.occurrence) fun _ _ _ => rfl, fun index output filled => ?_⟩
+    field (·.occurrence) fun _ _ _ => rfl, fun index how ended => ?_⟩
   by_cases named : index ∈ Feature.MultiInstance.opening loop.mode base
-  · rw [opens.waits index named] at filled
-    cases filled
+  · rw [opens.waits index named] at ended
+    exact absurd (Option.some.inj ended).symm how.slot_ne_waiting
   · rw [opens.unopened index named]
-    exact filled
+    exact ended
 
 open Kernel.Laws.MultiInstance (SnapshotFixed) in
 /-- Setting a body's record that keeps the snapshot of a body of `b` it is keyed by, or has a slot, keeps
@@ -494,12 +494,12 @@ theorem sinceFramed_stepAlongside {programBefore : Program} {b : State} (formedB
         held.1.1.begun made
       have snapshots := orderJournal_snapshots formedBefore committed bodyScopes formed counted batches keys bodies
         held.1.1.below (fun earlier member run inside same => let fixed := held.1.2.fixed earlier member run inside same
-          ⟨fixed.collection, fixed.count, fixed.scope, fixed.element, fixed.occurrence, fixed.filledStays⟩)
+          ⟨fixed.collection, fixed.count, fixed.scope, fixed.element, fixed.occurrence, fixed.endedStays⟩)
         held.1.2.generated made
       ⟨⟨⟨unstarted.1, unstarted.2.1, unstarted.2.2⟩, ⟨fun earlier member run inside same =>
           let kept := snapshots.1 earlier member run inside same
           { collection := kept.1, count := kept.2.1, scope := kept.2.2.1, element := kept.2.2.2.1,
-            occurrence := kept.2.2.2.2.1, filledStays := kept.2.2.2.2.2 }, snapshots.2⟩⟩,
+            occurrence := kept.2.2.2.2.1, endedStays := kept.2.2.2.2.2 }, snapshots.2⟩⟩,
         (runsFramed_stepAlongside program).runOrder start s log formed held.2 counted batches keys after made⟩ }
 
 end Kernel.Proofs.MultiInstance

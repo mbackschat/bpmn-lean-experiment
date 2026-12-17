@@ -11,15 +11,17 @@ import {
 } from "./reach.js";
 
 /**
- * One instance of a Multi-Instance Activity: waiting to start, running in its instance scope occurrence, or completed
- * with the value its output data item received, `null` for a loop without one.
+ * One instance of a Multi-Instance Activity: waiting to start, running in its instance scope occurrence, completed with
+ * the value its output data item received, `null` for a loop without one, or terminated, ended without completing
+ * (`numberOfTerminatedInstances`, BPMN 2.0.2 Table 10.30).
  */
-export enum IterationTag { Waiting = "waiting", Active = "active", Completed = "completed" }
+export enum IterationTag { Waiting = "waiting", Active = "active", Completed = "completed", Terminated = "terminated" }
 
 export type Iteration =
   | { readonly tag: IterationTag.Waiting }
   | { readonly tag: IterationTag.Active; readonly scope: ScopeOccurrenceId }
-  | { readonly tag: IterationTag.Completed; readonly output: Value | null };
+  | { readonly tag: IterationTag.Completed; readonly output: Value | null }
+  | { readonly tag: IterationTag.Terminated };
 
 /** The writes an instance keeps until its `asyncAfter` job counts it (Lean's `List (String × Value)`). */
 type KeptWrites = readonly (readonly [string, Value])[];
@@ -28,11 +30,11 @@ type KeptWrites = readonly (readonly [string, Value])[];
  * A running Multi-Instance Activity: the scope occurrence it holds its instances in, its element and body occurrence,
  * the input collection's members as evaluated once on entry, indexed by item (probe P11), and whether it is a String
  * List, whose instances submit Strings and whose output collection is one, and one instance per item, keyed by the
- * item's index, with three indexes over them (DC21): how many began, how many completed and the items running in each
- * scope occurrence. The running-scope index is exact in every state, as in Lean (`Laws.State.Coherent.running`): a set
+ * item's index, with four indexes over them (DC21): how many began, how many completed, how many were terminated and the
+ * items running in each scope occurrence. The running-scope index is exact in every state, as in Lean (`Laws.State.Coherent.running`): a set
  * of items per scope occurrence, so two instances running in one scope occurrence, which the commit's renaming may
- * merge, both stay indexed. Only `runBeginAt`, `runFill` and the commit's renaming (`activeMerge`) write the instances
- * and their indexes.
+ * merge, both stay indexed. Only `runBeginAt`, `runFill`, `runTerminate` and the commit's renaming (`activeMerge`) write
+ * the instances and their indexes.
  */
 export interface MultiInstanceRun {
   readonly scope: ScopeOccurrenceId;
@@ -46,6 +48,8 @@ export interface MultiInstanceRun {
   readonly begun: number;
   /** Index of `iterations`: how many instances completed. */
   readonly completed: number;
+  /** Index of `iterations`: how many instances were terminated. */
+  readonly terminated: number;
   /** Index of `iterations`: the items running in each scope occurrence. */
   readonly active: ActiveIndex;
   /**
@@ -56,7 +60,7 @@ export interface MultiInstanceRun {
   /**
    * The completion writes of each instance whose `asyncAfter` job stands (R-04), by item: kept from the instance's
    * completion to its job's run, which counts the instance with them (`instanceCompleted` in
-   * `feature/multi-instance.ts`); `runFill` drops an item's. Absent is none, never an empty map (`runAwaiting`).
+   * `feature/multi-instance.ts`); `runFill` and `runTerminate` drop an item's. Absent is none, never an empty map (`runAwaiting`).
    */
   readonly awaiting?: OrderedMap<number, KeptWrites>;
 }
@@ -181,6 +185,7 @@ export function runningIn(slot: Iteration): ScopeOccurrenceId | null {
       return slot.scope;
     case IterationTag.Waiting:
     case IterationTag.Completed:
+    case IterationTag.Terminated:
       return null;
   }
   return assertNever(slot);
@@ -193,9 +198,15 @@ function isFilled(slot: Iteration): boolean {
       return true;
     case IterationTag.Waiting:
     case IterationTag.Active:
+    case IterationTag.Terminated:
       return false;
   }
   return assertNever(slot);
+}
+
+/** Whether an instance was terminated: it began, and neither completed nor runs. */
+function isTerminated(slot: Iteration): boolean {
+  return started(slot) && !isFilled(slot) && runningIn(slot) === null;
 }
 
 /** Whether an instance began. */
@@ -203,6 +214,7 @@ export function started(slot: Iteration): boolean {
   switch (slot.tag) {
     case IterationTag.Active:
     case IterationTag.Completed:
+    case IterationTag.Terminated:
       return true;
     case IterationTag.Waiting:
       return false;
@@ -239,21 +251,37 @@ export function runAwaitingOf(entries: readonly (readonly [number, KeptWrites])[
 }
 
 /**
- * Lean's `MultiInstanceRun.fill`: the run with its instance `index` completed with `output`, counted, no longer listed
- * by the running-scope index under the scope occurrence it ran in, and no longer awaiting its `asyncAfter` job (R-04).
+ * Lean's `MultiInstanceRun.endSlot`: the run with its instance `index` ended as `slot`, no longer listed by the
+ * running-scope index under the scope occurrence it ran in, and no longer awaiting its `asyncAfter` job (R-04).
  */
-export function runFill(run: MultiInstanceRun, index: number, output: Value | null): MultiInstanceRun {
-  const slot = orderedGet(run.iterations, index, compareItem);
-  const scope = slot === undefined ? null : runningIn(slot);
+function runEndSlot(run: MultiInstanceRun, index: number, slot: Iteration): MultiInstanceRun {
+  const was = orderedGet(run.iterations, index, compareItem);
+  const scope = was === undefined ? null : runningIn(was);
   return withAwaiting({
-    ...run, iterations: orderedInsert(run.iterations, index, { tag: IterationTag.Completed, output }, compareItem),
-    completed: run.completed + 1, active: scope === null ? run.active : activeDrop(run.active, scope, index),
+    ...run, iterations: orderedInsert(run.iterations, index, slot, compareItem),
+    active: scope === null ? run.active : activeDrop(run.active, scope, index),
   }, orderedErase(run.awaiting ?? null, index, compareItem));
 }
 
+/** Lean's `MultiInstanceRun.fill`: the run with its instance `index` completed with `output`, counted (`runEndSlot`). */
+export function runFill(run: MultiInstanceRun, index: number, output: Value | null): MultiInstanceRun {
+  return { ...runEndSlot(run, index, { tag: IterationTag.Completed, output }), completed: run.completed + 1 };
+}
+
+/** Lean's `MultiInstanceRun.terminate`: the run with its instance `index` terminated, counted (`runEndSlot`). */
+export function runTerminate(run: MultiInstanceRun, index: number): MultiInstanceRun {
+  return { ...runEndSlot(run, index, { tag: IterationTag.Terminated }), terminated: run.terminated + 1 };
+}
+
+/** Lean's `MultiInstanceRun.allEnded`: whether every instance completed or was terminated. */
+export function runAllEnded(run: MultiInstanceRun): boolean {
+  return run.completed + run.terminated === orderedSize(run.iterations);
+}
+
 /**
- * Lean's `MultiInstanceRecord.cancelsInstances`: whether the loop began an instance that has not completed, one still
- * running or one whose `asyncAfter` job stands, which the loop's end cancels.
+ * Lean's `MultiInstanceRecord.cancelsInstances`: whether the loop began an instance that has not completed, so is not
+ * compensable (BPMN 2.0.2 §13.3.7): one still running or one whose `asyncAfter` job stands, which the loop's end
+ * cancels, or one that was terminated.
  */
 export function cancelsInstances(run: MultiInstanceRun): boolean {
   return run.completed !== run.begun;
@@ -263,7 +291,7 @@ export function cancelsInstances(run: MultiInstanceRun): boolean {
  * The instances `iterations` in item order with the run's indexes rebuilt over them, as the state decode reads a run:
  * the codec writes the list view alone, as it writes no other index.
  */
-export function runIndexes(iterations: readonly Iteration[]): Pick<MultiInstanceRun, "iterations" | "begun" | "completed" | "active"> {
+export function runIndexes(iterations: readonly Iteration[]): Pick<MultiInstanceRun, "iterations" | "begun" | "completed" | "terminated" | "active"> {
   let active: ActiveIndex = null;
   iterations.forEach((iteration, index) => {
     const scope = runningIn(iteration);
@@ -271,7 +299,8 @@ export function runIndexes(iterations: readonly Iteration[]): Pick<MultiInstance
   });
   return {
     iterations: orderedOfSorted(iterations.map((iteration, index) => [index, iteration] as const)),
-    begun: iterations.filter(started).length, completed: iterations.filter(isFilled).length, active,
+    begun: iterations.filter(started).length, completed: iterations.filter(isFilled).length,
+    terminated: iterations.filter(isTerminated).length, active,
   };
 }
 

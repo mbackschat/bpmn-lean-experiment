@@ -89,6 +89,7 @@ export const hooks: Hooks = {
   outflow: Flow.outflow,
   standBefore: Flow.standBefore,
   instanceCompleted: MultiInstance.instanceCompleted,
+  instanceEnded: MultiInstance.instanceEnded,
   handlerCompleted: Compensation.handlerCompleted,
   handlerEnded: Compensation.handlerEnded,
   // The evaluators read no issuer: admission refuses JUEL's readers of it (`expression.juel.engineContext`,

@@ -202,6 +202,10 @@ theorem hooks_behaveBody : Registry.hooks.behaveBody = Feature.MultiInstance.beh
 theorem hooks_instanceCompleted : Registry.hooks.instanceCompleted = Feature.MultiInstance.instanceCompleted := by
   simp only [Registry.hooks]
 
+/-- Multi-Instance counts an instance raised away. -/
+theorem hooks_instanceEnded : Registry.hooks.instanceEnded = Feature.MultiInstance.instanceEnded := by
+  simp only [Registry.hooks]
+
 /-- Data applies every write. -/
 theorem hooks_writeOutputs : Registry.hooks.writeOutputs = Feature.Data.writeOutputs := by
   simp only [Registry.hooks]

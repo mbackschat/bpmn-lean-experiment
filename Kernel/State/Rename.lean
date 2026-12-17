@@ -73,6 +73,7 @@ def renameIteration : Iteration → Iteration
   | .active scope => .active (renameScope r scope)
   | .waiting => .waiting
   | .completed output => .completed output
+  | .terminated => .terminated
 
 /-- A compensation run renamed by `r`. -/
 def renameRun (run : CompensationRun) : CompensationRun :=

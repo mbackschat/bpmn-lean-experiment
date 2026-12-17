@@ -93,14 +93,44 @@ theorem beginAt_begun (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccur
     (run.beginAt index scope).begun = run.begun + 1 := by
   rw [beginAt_def]
 
-theorem fill_def (run : MultiInstanceRun) (index : Nat) (output : Option Value) :
-    run.fill index output =
-      { run with iterations := run.iterations.insert index (.completed output), completed := run.completed + 1,
+/-- How an instance ended: completed with the value its output data item received, or terminated. A law over both
+ways states once what `MultiInstanceRun.fill` and `MultiInstanceRun.terminate` do alike. -/
+inductive InstanceEnd where
+  | completed (output : Option Value)
+  | terminated
+
+/-- The slot an instance ended this way leaves. -/
+def InstanceEnd.slot : InstanceEnd → Iteration
+  | .completed output => .completed output
+  | .terminated => .terminated
+
+/-- `run` with its instance `index` ended as `how` says. -/
+def endedBy (run : MultiInstanceRun) (index : Nat) : InstanceEnd → MultiInstanceRun
+  | .completed output => run.fill index output
+  | .terminated => run.terminate index
+
+theorem InstanceEnd.slot_ne_active (how : InstanceEnd) (scope : ScopeOccurrenceId) : how.slot ≠ .active scope := by
+  cases how <;> exact nofun
+
+theorem InstanceEnd.slot_ne_waiting (how : InstanceEnd) : how.slot ≠ .waiting := by
+  cases how <;> exact nofun
+
+/-- An ended instance's run, by its fields: the two ways differ in the slot they leave and the count they raise. -/
+theorem endedBy_def (run : MultiInstanceRun) (index : Nat) (how : InstanceEnd) :
+    endedBy run index how =
+      { run with iterations := run.iterations.insert index how.slot,
+                 completed := match how with | .completed _ => run.completed + 1 | .terminated => run.completed
+                 terminated := match how with | .completed _ => run.terminated | .terminated => run.terminated + 1
                  active := match run.iterations[index]? with
                    | some (.active scope) => activeDrop run.active scope index
-                   | some .waiting | some (.completed _) | none => run.active
+                   | some .waiting | some (.completed _) | some .terminated | none => run.active
                  awaiting := run.awaiting.erase index } := by
-  unfold MultiInstanceRun.fill; rfl
+  cases how <;>
+    simp only [endedBy, InstanceEnd.slot, MultiInstanceRun.fill, MultiInstanceRun.terminate, MultiInstanceRun.endSlot] <;> rfl
+
+theorem allEnded_iff (run : MultiInstanceRun) :
+    run.allEnded = true ↔ run.completed + run.terminated = run.iterations.size := by
+  unfold MultiInstanceRun.allEnded; exact beq_iff_eq
 
 theorem instanceRunning_def (owner : ScopeOccurrenceId → Option OccurrenceId) (runs : MultiInstanceMap)
     (scope : ScopeOccurrenceId) :
@@ -112,8 +142,8 @@ theorem instanceRunning_def (owner : ScopeOccurrenceId → Option OccurrenceId) 
 /-- A record's run, field by field. -/
 theorem run_eq (record : MultiInstanceRecord) (occurrence : OccurrenceId) : record.asRun occurrence =
     { scope := record.scope, element := record.element, occurrence, members := record.members, strings := record.strings
-      iterations := record.iterations, begun := record.begun, completed := record.completed, active := record.active
-      results := record.results, awaiting := record.awaiting } := by
+      iterations := record.iterations, begun := record.begun, completed := record.completed, terminated := record.terminated
+      active := record.active, results := record.results, awaiting := record.awaiting } := by
   simp only [MultiInstanceRecord.asRun]
 
 @[simp] theorem run_occurrence (record : MultiInstanceRecord) (occurrence : OccurrenceId) :

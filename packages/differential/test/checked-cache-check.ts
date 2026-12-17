@@ -397,6 +397,11 @@ export const indexRows: readonly IndexRow[] = [
     law: (state) => runWeights(state.slots.multiInstances, (run) => [[keyText(run.occurrence), kernel.runIndexes(kernel.iterationList(run)).completed]]),
   },
   {
+    lean: "Kernel.MultiInstanceRecord.terminated", read: (state) => state.slots.multiInstances,
+    index: (runs) => runWeights(runs, (run) => [[keyText(run.occurrence), run.terminated]]),
+    law: (state) => runWeights(state.slots.multiInstances, (run) => [[keyText(run.occurrence), kernel.runIndexes(kernel.iterationList(run)).terminated]]),
+  },
+  {
     lean: "Kernel.MultiInstanceRecord.active", read: (state) => state.slots.multiInstances,
     index: (runs) => runWeights(runs, (run) => activeTuples(run.occurrence, run.active)),
     law: (state) => runWeights(state.slots.multiInstances, (run) => activeTuples(run.occurrence, kernel.runIndexes(kernel.iterationList(run)).active)),

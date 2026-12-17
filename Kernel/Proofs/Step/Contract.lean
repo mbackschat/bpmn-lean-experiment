@@ -167,9 +167,9 @@ structure MultiInstanceKeeps (inv : Program → State → Prop) : Prop where
   completeBody : ∀ ctx header envelope loop occurrence state after, inv ctx.program state →
     occurrence ∈ state.occurrences →
     Feature.MultiInstance.completeBody ctx header envelope loop occurrence state = .ok after → inv ctx.program after
-  instanceCompleted : ∀ ctx body occurrence writes state after, inv ctx.program state →
-    occurrence.scope ∈ Laws.State.scopeIds state →
-    Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after → inv ctx.program after
+  /-- An instance completed, stood its `asyncAfter` job or was raised away: both hooks did one of these. -/
+  instanceLeft : ∀ ctx body scope state after, inv ctx.program state → scope ∈ Laws.State.scopeIds state →
+    Laws.MultiInstance.InstanceLeft ctx body scope state after → inv ctx.program after
 
 /-- The registered Multi-Instance hooks keep an invariant their feature record is filled for. -/
 theorem multiInstanceKeeps_of
@@ -181,7 +181,7 @@ theorem multiInstanceKeeps_of
     Proofs.MultiInstance.behaveBody_keeps (ops _) looping entry holds member begun frame.scopes
       (congrArg (·.multiInstances) frame.slots) unrun ran
   completeBody _ _ _ _ _ _ _ holds _ ran := MultiInstance.completeBody_keeps (ops _) holds ran
-  instanceCompleted _ _ _ _ _ _ holds stands ran := Proofs.MultiInstance.instanceCompleted_keeps (ops _) holds stands ran
+  instanceLeft _ _ _ _ _ holds stands left := Proofs.MultiInstance.instanceLeft_keeps (ops _) holds stands left
 
 /-- What the registered compensation hooks keep of `inv`, under what `Laws.Step.HookContract` gives each, and what the
 drop a raise's search takes keeps (`Laws.Propagation.SearchHooks.dropRuns`): an invariant that reads the compensation
@@ -739,7 +739,13 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   instanceCompleted _ _ _ _ _ _ holds stands ran := by
     rw [Laws.Registry.hooks_instanceCompleted] at ran
     obtain ⟨entry, inside, named⟩ := stands
-    exact multiInstance.instanceCompleted _ _ _ _ _ _ holds (List.mem_map.mpr ⟨entry, inside, named⟩) ran
+    exact multiInstance.instanceLeft _ _ _ _ _ holds (List.mem_map.mpr ⟨entry, inside, named⟩)
+      (Laws.MultiInstance.instanceCompleted_left ran)
+  instanceEnded _ _ _ _ _ holds stands ran := by
+    rw [Laws.Registry.hooks_instanceEnded] at ran
+    obtain ⟨entry, inside, named⟩ := stands
+    exact multiInstance.instanceLeft _ _ _ _ _ holds (List.mem_map.mpr ⟨entry, inside, named⟩)
+      (Laws.MultiInstance.instanceEnded_left ran)
   handlerCompleted _ _ _ _ holds stands ran := by
     rw [Laws.Registry.hooks_handlerCompleted] at ran
     exact compensation.handlerCompleted _ _ _ _ holds stands ran

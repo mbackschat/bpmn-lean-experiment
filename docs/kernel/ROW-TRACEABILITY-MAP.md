@@ -54,6 +54,7 @@ Each cell is a comma-separated token list; `-` means empty. A token is a Lean na
 | `L.completed` | `hooks.completed`, retention | design |
 | `L.outflow` | `hooks.outflow` | design |
 | `L.instanceCompleted` | `hooks.instanceCompleted` | design |
+| `L.instanceEnded` | `hooks.instanceEnded` | design |
 | `L.handlerCompleted` | `hooks.handlerCompleted` | design |
 | `L.cancelled` | `hooks.cancelled` | design |
 | `L.completeScope` | `hooks.completeScope` | design |

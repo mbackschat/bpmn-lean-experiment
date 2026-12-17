@@ -387,14 +387,16 @@ theorem registered_countersEnteredOnArrival {ctx : Ctx} (admitted : AdmissionReg
     (Laws.AdmissionRegistry.itemApart_of_admit admitted Laws.Step.envelope?_some cib element loop looped) entry formed
     member frame ran
 
-/-- `Proofs.Step.registered_countersEntered`'s instance completion on an admitted program under `cibLocals`. -/
-theorem registered_countersEnteredOnCompletion {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
-    {body : OccurrenceId} {occurrence : Occurrence} {writes : List (String × Value)} {state after : State}
+/-- `Proofs.Step.registered_countersEntered`'s instance completion and termination on an admitted program under
+`cibLocals`. -/
+theorem registered_countersEnteredOnEnd {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
+    {body : OccurrenceId} {occurrence : Occurrence} {state after : State}
     (formed : Laws.State.WellFormed ctx.program state) (stands : occurrence.scope ∈ Laws.State.scopeIds state)
     (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
-    (ran : Registry.hooks.instanceCompleted ctx body occurrence writes state = .ok after) :
+    (ran : (∃ writes, Registry.hooks.instanceCompleted ctx body occurrence writes state = .ok after) ∨
+      Registry.hooks.instanceEnded ctx body occurrence state = .ok after) :
     Laws.MultiInstance.SlotsCounted state after :=
-  Proofs.Step.registered_countersEntered.2 ctx body occurrence writes state after formed stands cib
+  Proofs.Step.registered_countersEntered.2 ctx body occurrence state after formed stands cib
     (Laws.AdmissionRegistry.itemApart_of_admit admitted Laws.Step.envelope?_some cib) ran
 
 /-! ## `Proofs.MultiInstance.OutputsNamed`, from `Laws.AdmissionRegistry.outputsNamed_of_admit` and
@@ -716,7 +718,7 @@ error: KernelMirrorSeed.Kind.waiting: no alternative of KernelMirrorSeed.unmatch
   registered_placed registered_placedAtStart registered_placedInPopulation registered_calledIdentityUnique
   registered_runsFormed registered_runsFormedAtStart registered_runsFormedInPopulation registered_runsShaped
   registered_beginOrder
-  registered_countersEnteredOnArrival registered_countersEnteredOnCompletion
+  registered_countersEnteredOnArrival registered_countersEnteredOnEnd
   registered_collectsOnBodyCompletion registered_collectsOnInstanceCompletion
   registered_cancelRaised
   removes_of_run

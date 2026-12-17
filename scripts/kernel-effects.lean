@@ -91,8 +91,8 @@ def callRules : List CallRule :=
 begin pipeline `Kernel.Step.Begin` call (guard 17). Each must have a caller there, so a renamed hook fails rather than leaving its rule empty. -/
 def pipelineHooks : List Name :=
   [`Kernel.Hooks.leave, `Kernel.Hooks.writeOutputs, `Kernel.Hooks.completed, `Kernel.Hooks.outflow,
-   `Kernel.Hooks.instanceCompleted, `Kernel.Hooks.handlerCompleted, `Kernel.Hooks.handlerEnded,
-   `Kernel.Hooks.completeScope,
+   `Kernel.Hooks.instanceCompleted, `Kernel.Hooks.instanceEnded, `Kernel.Hooks.handlerCompleted,
+   `Kernel.Hooks.handlerEnded, `Kernel.Hooks.completeScope,
    `Kernel.Hooks.completeCall, `Kernel.Hooks.completeBody, `Kernel.Hooks.cancelled, `Kernel.Hooks.written]
 
 /-- The structures whose fields a structure update is read for, `State` first: a written field is named by its
@@ -759,6 +759,7 @@ structure Hooks where
   leave : State → State := id
   writeOutputs : State → State := id
   instanceCompleted : State → State := id
+  instanceEnded : State → State := id
   handlerCompleted : State → State := id
   handlerEnded : State → State := id
   completeScope : State → State := id
@@ -787,8 +788,8 @@ def storeRun (state : State) : State :=
 end State
 namespace Step
 def complete (hooks : Hooks) (state : State) : State :=
-  hooks.handlerEnded (hooks.handlerCompleted (hooks.instanceCompleted (hooks.writeOutputs (hooks.leave
-    (hooks.completed (hooks.outflow state))))))
+  hooks.handlerEnded (hooks.handlerCompleted (hooks.instanceEnded (hooks.instanceCompleted (hooks.writeOutputs
+    (hooks.leave (hooks.completed (hooks.outflow state)))))))
 def idle (hooks : Hooks) (state : State) : State :=
   hooks.written (hooks.cancelled (hooks.completeBody (hooks.completeCall (hooks.completeScope state))))
 def lifecycle (state : State) : State :=

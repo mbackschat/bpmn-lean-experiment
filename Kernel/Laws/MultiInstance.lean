@@ -355,14 +355,14 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
       program.stagesInstances request.element = false) →
     (∀ request ∈ requests, Laws.Flow.BeginAnchored inv program state request) →
     inv (state.deferBegins requests) ∧ ∀ id, settled state id → settled (state.deferBegins requests) id
-  /-- An instance's completion recorded: its scope occurrence left and its slot filled with an output that fits,
-  which keeps the body's occurrence settled, its scope occurrence standing and its instances placed. -/
-  record : ∀ le state run index scope output results, inv state → run ∈ state.slots.multiInstances →
-    run.instances[index]? = some (.active scope) → scope ∈ Laws.State.scopeIds state → OutputFits program run output →
-    inv (leftWith le state scope (recorded run index output results)) ∧
-      settled (leftWith le state scope (recorded run index output results)) run.occurrence ∧
-      run.scope ∈ Laws.State.scopeIds (leftWith le state scope (recorded run index output results)) ∧
-      Laws.State.Placed (leftWith le state scope (recorded run index output results)) (recorded run index output results)
+  /-- An instance's end recorded: its scope occurrence left and its slot ended, completed with an output that fits or
+  terminated, which keeps the body's occurrence settled, its scope occurrence standing and its instances placed. -/
+  record : ∀ le state run index scope how results, inv state → run ∈ state.slots.multiInstances →
+    run.instances[index]? = some (.active scope) → scope ∈ Laws.State.scopeIds state → OutputFits program run how →
+    inv (leftWith le state scope (recorded run index how results)) ∧
+      settled (leftWith le state scope (recorded run index how results)) run.occurrence ∧
+      run.scope ∈ Laws.State.scopeIds (leftWith le state scope (recorded run index how results)) ∧
+      Laws.State.Placed (leftWith le state scope (recorded run index how results)) (recorded run index how results)
   /-- A body's slot record set once its instances are entered: `next` opens `base`, which, unless every slot of it
   waits, is the body's record already held and opens by its element's loop, and which is any record held under the
   body's key; its element is anchored at its scope occurrence. -/
@@ -1217,7 +1217,10 @@ theorem behaveBody_spec {ctx : Ctx} {header : Header} {envelope : Envelope} {loo
 /-- What an instance submits fits the loop of its body's element and the input collection. -/
 theorem submitted_fits {ctx : Ctx} {run : MultiInstanceRun} {loop : MultiInstance} {writes : List (String × Value)}
     {output : Option Value} (looped : Feature.MultiInstance.loopOf? ctx run = some loop)
-    (ran : Feature.MultiInstance.submitted loop run writes = .ok output) : OutputFits ctx.program run output := by
+    (ran : Feature.MultiInstance.submitted loop run writes = .ok output) :
+    OutputFits ctx.program run (.completed output) := by
+  intro _ same
+  obtain rfl := Laws.State.InstanceEnd.completed.inj same
   unfold Feature.MultiInstance.submitted at ran
   constructor
   · intro other linked named
@@ -1238,27 +1241,28 @@ theorem submitted_fits {ctx : Ctx} {run : MultiInstanceRun} {loop : MultiInstanc
       all_goals cases ran
     · cases ran
 
-/-- What a committed `Hooks.instanceCompleted` did for the instance in `scope`: it found the body's record `run` and
-its loop, the slot `index` active in `scope`, an output that fits and the counters held (its `intact` check), recorded
-the slot (`recorded`), leaving `scope`, wrote the body's counters or not, and completed the body or began the next
-instances, completing it whenever the slot it recorded was the body's last unfilled one (`exhausts`). -/
-structure Completes (ctx : Ctx) (body : OccurrenceId) (scope : ScopeOccurrenceId) (state after : State) (run : MultiInstanceRun)
-    (loop : MultiInstance) (index : Nat) (output : Option Value) : Prop where
+/-- What a committed `Hooks.instanceCompleted` or `Hooks.instanceEnded` did for the instance in `scope`, which ended as
+`how` says: it found the body's record `run` and its loop, the slot `index` active in `scope` and, for an instance that
+completed, an output that fits and the counters held (its `intact` check), recorded the slot (`recorded`), leaving
+`scope`, wrote the body's counters or not, and completed the body or began the next instances, completing it whenever the
+slot it recorded was the body's last one still to end (`exhausts`). -/
+structure EndsInstance (ctx : Ctx) (body : OccurrenceId) (scope : ScopeOccurrenceId) (state after : State) (run : MultiInstanceRun)
+    (loop : MultiInstance) (index : Nat) (how : Laws.State.InstanceEnd) : Prop where
   found : Feature.MultiInstance.runOf? state body = some run
   looped : LoopOf ctx.program run.element loop
-  /-- The running-scope index reads the slot (`MultiInstanceRun.activeIndex`, `Completes.slot`). -/
+  /-- The running-scope index reads the slot (`MultiInstanceRun.activeIndex`, `EndsInstance.slot`). -/
   named : run.activeIndex scope = some index
-  fits : OutputFits ctx.program run output
-  intact : Feature.MultiInstance.holdsCounts ctx (state.ownVariables run.scope)
+  fits : OutputFits ctx.program run how
+  intact : (∃ output, how = .completed output) → Feature.MultiInstance.holdsCounts ctx (state.ownVariables run.scope)
       (Feature.MultiInstance.bodyCounts loop run.iterations.size run.completed) = true ∧
     Feature.MultiInstance.holdsCounts ctx (state.ownVariables scope) (Feature.MultiInstance.instanceCounts index) = true
-  ends : ∃ results counted, Counted ctx.positionLe state scope (recorded run index output results) counted ∧
-    (after = Feature.MultiInstance.finish ctx loop (recorded run index output results) counted ∨
-      ∃ items, after = Feature.MultiInstance.generate ctx loop items (recorded run index output results) counted)
-  /-- Read off the counts (`Completes.exhausted`). -/
-  exhausts : (run.fill index output).completed = (run.fill index output).iterations.size →
-    ∃ results counted, Counted ctx.positionLe state scope (recorded run index output results) counted ∧
-      after = Feature.MultiInstance.finish ctx loop (recorded run index output results) counted
+  ends : ∃ results counted, Counted ctx.positionLe state scope (recorded run index how results) counted ∧
+    (after = Feature.MultiInstance.finish ctx loop (recorded run index how results) counted ∨
+      ∃ items, after = Feature.MultiInstance.generate ctx loop items (recorded run index how results) counted)
+  /-- Read off the counts (`EndsInstance.exhausted`). -/
+  exhausts : (Laws.State.endedBy run index how).allEnded = true →
+    ∃ results counted, Counted ctx.positionLe state scope (recorded run index how results) counted ∧
+      after = Feature.MultiInstance.finish ctx loop (recorded run index how results) counted
 
 /-- Slots each filled are all filled, as `MultiInstance.instanceCompleted` reads its exhaustion. -/
 theorem filled_all {slots : List Iteration} (filled : ∀ slot ∈ slots, ∃ output, slot = .completed output) :
@@ -1295,13 +1299,13 @@ theorem found_occurrence {state : State} {body : OccurrenceId} {run : MultiInsta
   exact Laws.State.run_occurrence record body
 
 /-- A committed `MultiInstance.countInstance` of the slot `index` the running-scope index reads for `scope`, in the
-body's record `run` with its loop, did what `Completes` says. -/
+body's record `run` with its loop, did what `EndsInstance` says. -/
 theorem count_completes {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
     {state after : State} {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat}
     (found : Feature.MultiInstance.runOf? state body = some run) (looped : Feature.MultiInstance.loopOf? ctx run = some loop)
     (indexed : run.activeIndex scope = some index)
     (ran : Feature.MultiInstance.countInstance ctx loop run index scope writes state = .ok after) :
-    ∃ output, Completes ctx body scope state after run loop index output := by
+    ∃ output, EndsInstance ctx body scope state after run loop index (.completed output) := by
   unfold Feature.MultiInstance.countInstance at ran
   simp only [bind, Except.bind] at ran
   split at ran
@@ -1312,9 +1316,9 @@ theorem count_completes {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurren
   rename_i passed
   simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at passed
   refine ⟨output, found, looped, indexed, submitted_fits looped submittedOk,
-    Bool.and_eq_true _ _ ▸ passed.2, ?ends, fun filled => ?exhausts⟩
+    fun _ => Bool.and_eq_true _ _ ▸ passed.2, ?ends, fun filled => ?exhausts⟩
   case ends =>
-    simp only [recorded_eq]
+    simp only [recorded_eq, Laws.State.endedBy]
     repeat' split at ran
     -- The split's hypothesis on the body's counter locals says which `Counted` case holds: a wrong guess fails only
     -- after unfolding both outcomes, about 0.3 s a goal (2026-12-02, profiled).
@@ -1327,13 +1331,13 @@ theorem count_completes {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurren
       | (cases ran
          first | exact ⟨_, _, .inr ⟨_, _, _, rfl⟩, .inl rfl⟩ | exact ⟨_, _, .inr ⟨_, _, _, rfl⟩, .inr ⟨_, rfl⟩⟩)
   case exhausts =>
-    simp only [recorded_eq]
+    simp only [recorded_eq, Laws.State.endedBy]
     repeat' split at ran
     all_goals first
       | (cases ran; done)
       | (cases ran; exact ⟨_, _, .inl rfl, rfl⟩)
       | (cases ran; exact ⟨_, _, .inr ⟨_, _, _, rfl⟩, rfl⟩)
-      | simp_all
+      | simp_all [Laws.State.endedBy]
 
 /-- What a committed `Hooks.instanceCompleted` did when the instance in `scope` stood its `asyncAfter` job (R-04): it
 found the body's record `run` and its loop and the slot `index` active in `scope`, and stood the job
@@ -1353,11 +1357,11 @@ theorem stand_eq (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrence
   unfold Feature.MultiInstance.stand
   rfl
 
-/-- A committed `Hooks.instanceCompleted` counted its instance (`Completes`), at once or, for an `asyncAfter` job's
+/-- A committed `Hooks.instanceCompleted` counted its instance (`EndsInstance`), at once or, for an `asyncAfter` job's
 anchor (R-04), with the writes the slot kept, or stood the instance's `asyncAfter` job (`Stands`). -/
 theorem instanceCompleted_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : Occurrence} {writes : List (String × Value)}
     {state after : State} (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after) :
-    (∃ run loop index output, Completes ctx body occurrence.scope state after run loop index output) ∨
+    (∃ run loop index output, EndsInstance ctx body occurrence.scope state after run loop index (.completed output)) ∨
       ∃ run loop index, Stands ctx body occurrence.scope state after run loop index := by
   unfold Feature.MultiInstance.instanceCompleted at ran
   cases found : Feature.MultiInstance.runOf? state body with
@@ -1388,6 +1392,61 @@ theorem instanceCompleted_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : O
       simp only [kept] at ran
       exact .inl ⟨run, loop, index, count_completes found looped indexed ran⟩
 
+/-- What a committed `Hooks.instanceCompleted` or `Hooks.instanceEnded` did: it ended the instance (`EndsInstance`) or
+stood its `asyncAfter` job (`Stands`). What both hooks keep is stated of it, once. -/
+def InstanceLeft (ctx : Ctx) (body : OccurrenceId) (scope : ScopeOccurrenceId) (state after : State) : Prop :=
+  (∃ run loop index how, EndsInstance ctx body scope state after run loop index how) ∨
+    ∃ run loop index, Stands ctx body scope state after run loop index
+
+theorem instanceCompleted_left {ctx : Ctx} {body : OccurrenceId} {occurrence : Occurrence} {writes : List (String × Value)}
+    {state after : State} (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after) :
+    InstanceLeft ctx body occurrence.scope state after :=
+  (instanceCompleted_spec ran).imp
+    (fun ⟨run, loop, index, found⟩ => let ⟨output, done⟩ := found; ⟨run, loop, index, .completed output, done⟩) id
+
+/-- A committed `Hooks.instanceEnded` terminated its instance. -/
+theorem instanceEnded_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : Occurrence} {state after : State}
+    (ran : Feature.MultiInstance.instanceEnded ctx body occurrence state = .ok after) :
+    ∃ run loop index, EndsInstance ctx body occurrence.scope state after run loop index .terminated := by
+  unfold Feature.MultiInstance.instanceEnded at ran
+  cases found : Feature.MultiInstance.runOf? state body with
+  | none => rw [found] at ran; cases ran
+  | some run =>
+  rw [found] at ran
+  dsimp only at ran
+  cases looped : Feature.MultiInstance.loopOf? ctx run with
+  | none => rw [looped] at ran; cases ran
+  | some loop =>
+  rw [looped] at ran
+  dsimp only at ran
+  split at ran
+  rotate_left
+  · cases ran
+  rename_i index indexed
+  have recordedRun : recorded run index .terminated run.results = run.terminate index := by
+    rw [recorded, show run.terminate index = Laws.State.endedBy run index .terminated from rfl, Laws.State.endedBy_def]
+  refine ⟨run, loop, index, found, looped, indexed, nofun, nofun, ?_, fun all => ?_⟩
+  all_goals refine ⟨run.results, _, .inl rfl, ?_⟩
+  · rw [recordedRun]
+    split at ran
+    · cases ran
+      exact .inl rfl
+    · simp only [bind, Except.bind] at ran
+      split at ran
+      · cases ran
+      · cases ran
+        exact .inr ⟨_, rfl⟩
+  · rw [recordedRun]
+    rw [ite_eq_left (show (run.terminate index).allEnded = true from all)] at ran
+    cases ran
+    rfl
+
+theorem instanceEnded_left {ctx : Ctx} {body : OccurrenceId} {occurrence : Occurrence} {state after : State}
+    (ran : Feature.MultiInstance.instanceEnded ctx body occurrence state = .ok after) :
+    InstanceLeft ctx body occurrence.scope state after :=
+  let ⟨run, loop, index, done⟩ := instanceEnded_spec ran
+  .inl ⟨run, loop, index, .terminated, done⟩
+
 /-- An `asyncAfter` job's anchor (R-04) whose instance awaits it, as `stand` leaves it (`stand_awaits`), counts the
 instance with the writes its record kept beside its activation, never failing as `instance-anchor-not-awaiting`. `State.openInstanceAfterJob`
 is the one opener that sets a body continuation on the job role, and only `stand` calls it, after keeping the writes.
@@ -1406,52 +1465,53 @@ theorem instanceCompleted_awaited {ctx : Ctx} {body : OccurrenceId} {occurrence 
 
 /-- The slot of a coherent body's run that its running-scope index reads for a completing instance is active in that
 instance's scope occurrence. -/
-theorem Completes.slot {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId} {state after : State}
-    {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat} {output : Option Value}
-    (done : Completes ctx body scope state after run loop index output) (coherent : Laws.State.Coherent run) :
+theorem EndsInstance.slot {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId} {state after : State}
+    {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat} {how : Laws.State.InstanceEnd}
+    (done : EndsInstance ctx body scope state after run loop index how) (coherent : Laws.State.Coherent run) :
     run.instances[index]? = some (.active scope) :=
   coherent.slot_of done.named
 
-/-- A completing instance of a coherent body's run that fills the body's last unfilled slot completes the body. -/
-theorem Completes.exhausted {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId} {state after : State}
-    {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat} {output : Option Value}
-    (done : Completes ctx body scope state after run loop index output) (coherent : Laws.State.Coherent run)
-    (filled : ∀ slot ∈ run.instances.set index (.completed output), ∃ filled, slot = .completed filled) :
-    ∃ results counted, Counted ctx.positionLe state scope (recorded run index output results) counted ∧
-      after = Feature.MultiInstance.finish ctx loop (recorded run index output results) counted := by
+/-- An ending instance of a coherent body's run whose slot is the body's last one still to end completes the body. -/
+theorem EndsInstance.exhausted {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId} {state after : State}
+    {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat} {how : Laws.State.InstanceEnd}
+    (done : EndsInstance ctx body scope state after run loop index how) (coherent : Laws.State.Coherent run)
+    (ended : ∀ slot ∈ run.instances.set index how.slot, ∃ other : Laws.State.InstanceEnd, slot = other.slot) :
+    ∃ results counted, Counted ctx.positionLe state scope (recorded run index how results) counted ∧
+      after = Feature.MultiInstance.finish ctx loop (recorded run index how results) counted := by
   have held := coherent.held_of done.named
   have below : index < run.iterations.size :=
     (coherent.dense index).mp (Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp only [held, Option.isSome_some]))
-  exact done.exhausts ((Laws.State.Coherent.full (Laws.State.fill_coherent coherent held output)).mpr
-    (by rw [Laws.State.fill_instances coherent below]; exact filled))
+  exact done.exhausts ((Laws.State.Coherent.full (Laws.State.endedBy_coherent coherent held how)).mpr
+    (by rw [Laws.State.endedBy_instances coherent below]; exact ended))
 
-/-- The run a completing instance of a coherent body's run records lists that instance completed. -/
-theorem Completes.recorded_instances {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId} {state after : State}
-    {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat} {output : Option Value}
-    (done : Completes ctx body scope state after run loop index output) (coherent : Laws.State.Coherent run)
-    (results : List String) : (recorded run index output results).instances = run.instances.set index (.completed output) := by
+/-- The run an ending instance of a coherent body's run records lists that instance ended. -/
+theorem EndsInstance.recorded_instances {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId} {state after : State}
+    {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat} {how : Laws.State.InstanceEnd}
+    (done : EndsInstance ctx body scope state after run loop index how) (coherent : Laws.State.Coherent run)
+    (results : List String) : (recorded run index how results).instances = run.instances.set index how.slot := by
   have held := coherent.held_of done.named
   have below : index < run.iterations.size :=
     (coherent.dense index).mp (Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp only [held, Option.isSome_some]))
-  exact (Laws.State.instances_congr (run := recorded run index output results) (other := run.fill index output) rfl).trans
-    (Laws.State.fill_instances coherent below output)
+  exact (Laws.State.instances_congr (run := recorded run index how results) (other := Laws.State.endedBy run index how) rfl).trans
+    (Laws.State.endedBy_instances coherent below how)
 
-/-- A run `fill` leaves coherent is coherent with any result names recorded. -/
-theorem coherent_recorded {run : MultiInstanceRun} {index : Nat} {output : Option Value}
-    (filled : Laws.State.Coherent (run.fill index output)) (results : List String) :
-    Laws.State.Coherent (recorded run index output results) := by
+/-- A run `endedBy` leaves coherent is coherent with any result names recorded. -/
+theorem coherent_recorded {run : MultiInstanceRun} {index : Nat} {how : Laws.State.InstanceEnd}
+    (ended : Laws.State.Coherent (Laws.State.endedBy run index how)) (results : List String) :
+    Laws.State.Coherent (recorded run index how results) := by
   rw [recorded_eq]
-  have view : ({ run.fill index output with results } : MultiInstanceRun).instances = (run.fill index output).instances :=
+  have view : ({ Laws.State.endedBy run index how with results } : MultiInstanceRun).instances =
+      (Laws.State.endedBy run index how).instances :=
     Laws.State.instances_congr rfl
-  exact ⟨filled.dense, filled.waiting, filled.running, filled.compact, view ▸ filled.counted, view ▸ filled.begun,
-    filled.under, filled.awaits⟩
+  exact ⟨ended.dense, ended.waiting, ended.running, ended.compact, view ▸ ended.counted, view ▸ ended.ended,
+    view ▸ ended.begun, ended.under, ended.awaits⟩
 
-/-- The run a completing instance of a coherent body's run records is coherent. -/
-theorem Completes.recorded_coherent {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId} {state after : State}
-    {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat} {output : Option Value}
-    (done : Completes ctx body scope state after run loop index output) (coherent : Laws.State.Coherent run)
-    (results : List String) : Laws.State.Coherent (recorded run index output results) := by
-  exact coherent_recorded (Laws.State.fill_coherent coherent (coherent.held_of done.named) output) results
+/-- The run an ending instance of a coherent body's run records is coherent. -/
+theorem EndsInstance.recorded_coherent {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId} {state after : State}
+    {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat} {how : Laws.State.InstanceEnd}
+    (done : EndsInstance ctx body scope state after run loop index how) (coherent : Laws.State.Coherent run)
+    (results : List String) : Laws.State.Coherent (recorded run index how results) := by
+  exact coherent_recorded (Laws.State.endedBy_coherent coherent (coherent.held_of done.named) how) results
 
 /-! ## The output collection
 

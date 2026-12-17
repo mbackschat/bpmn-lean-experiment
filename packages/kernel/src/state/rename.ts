@@ -105,6 +105,7 @@ function renameIteration(rename: Rename, iteration: Iteration): Iteration {
       return { ...iteration, scope: renameScope(rename, iteration.scope) };
     case IterationTag.Waiting:
     case IterationTag.Completed:
+    case IterationTag.Terminated:
       return iteration;
   }
   return assertNever(iteration);

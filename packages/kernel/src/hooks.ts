@@ -1160,6 +1160,8 @@ export interface Hooks {
   readonly standBefore: (ctx: Ctx, element: ElementId, incoming: FlowId | null, scope: ScopeOccurrenceId, state: State) => Outcome;
   /** MultiInstance: one instance of the body occurrence completed. */
   readonly instanceCompleted: (ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, writes: readonly Binding[], state: State) => Outcome;
+  /** MultiInstance: one instance of the body occurrence left without completing, raised away from a body that stays. */
+  readonly instanceEnded: (ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, state: State) => Outcome;
   /** Compensation: a compensation handler's occurrence completed. */
   readonly handlerCompleted: (ctx: Ctx, occurrence: Occurrence, state: State) => Outcome;
   /** Compensation: a compensation handler's occurrence left without completing, raised by an event. */
@@ -1242,6 +1244,7 @@ export const defaultHooks: Hooks = {
   outflow: () => refuse("outflow"),
   standBefore: () => refuse("standBefore"),
   instanceCompleted: () => refuse("instanceCompleted"),
+  instanceEnded: () => refuse("instanceEnded"),
   handlerCompleted: () => refuse("handlerCompleted"),
   handlerEnded: () => refuse("handlerEnded"),
   cancelled: (_ctx, _occurrence, state) => committed(state),

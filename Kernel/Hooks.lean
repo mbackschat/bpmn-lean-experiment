@@ -714,6 +714,8 @@ structure Hooks where
   /-- MultiInstance: one instance of the body occurrence completed. -/
   instanceCompleted : Ctx → OccurrenceId → Occurrence → List (String × Value) → State → Outcome :=
     fun _ _ _ _ => refuse "instanceCompleted"
+  /-- MultiInstance: one instance of the body occurrence left without completing, raised away from a body that stays. -/
+  instanceEnded : Ctx → OccurrenceId → Occurrence → State → Outcome := fun _ _ _ => refuse "instanceEnded"
   /-- Compensation: a compensation handler's occurrence completed. -/
   handlerCompleted : Ctx → Occurrence → State → Outcome :=
     fun _ _ => refuse "handlerCompleted"

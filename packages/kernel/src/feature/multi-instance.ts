@@ -75,7 +75,7 @@ import {
   type State,
   SemanticCause,
   semanticFailure, type OccurrenceId, ownVariables, insertRun, lookupRun, iterationList, orderedSize, orderedInsert, compareOccurrenceId,
-  runActiveIndex, runAwait, runAwaiting, runFill, runBeginAt, waitingFor,
+  runActiveIndex, runAllEnded, runAwait, runAwaiting, runFill, runTerminate, runBeginAt, waitingFor,
   requested,
   openInstanceJob,
   openInstanceAfterJob,
@@ -93,6 +93,7 @@ function slotFilled(slot: Iteration): boolean {
       return true;
     case IterationTag.Waiting:
     case IterationTag.Active:
+    case IterationTag.Terminated:
       return false;
   }
   return assertNever(slot);
@@ -104,6 +105,7 @@ function output(slot: Iteration): Value | null {
       return slot.output;
     case IterationTag.Waiting:
     case IterationTag.Active:
+    case IterationTag.Terminated:
       return null;
   }
   return assertNever(slot);
@@ -501,7 +503,7 @@ export function behaveBody(
     return committed(signal(state, completeSignal(occurrence.id, leaveOutgoing, written(ctx, loop, strings, []), WriteRule.Outward)));
   }
   const run: MultiInstanceRun = {
-    scope, element: header.id, occurrence: occurrence.id, members: items, strings, iterations: waitingFor(count), begun: 0, completed: 0, active: null,
+    scope, element: header.id, occurrence: occurrence.id, members: items, strings, iterations: waitingFor(count), begun: 0, completed: 0, terminated: 0, active: null,
   };
   return committed(generate(ctx, loop, items, run, bindLocals(state, scope, counterLocals(ctx, bodyCounts(loop, count, 0)))));
 }
@@ -722,7 +724,7 @@ function countInstance(ctx: Ctx, loop: MultiInstance, found: MultiInstanceRun, i
   // read of a counter is typed (`MultiInstanceActivityBehavior:200-204`); the kernel decides no other value there.
   if (shadows || !intact) return failed(FailureTag.Unsupported, "multiInstance.resultShadowsInstance");
   const completed = runFill(found, index, value.value);
-  const exhausted = completed.completed === orderedSize(completed.iterations);
+  const exhausted = runAllEnded(completed);
   const stop = exhausted && !evaluatesFinalCondition(ctx, loop) ? committed(false) : stops(ctx, loop, completed, index, scope, results, state);
   if (!stop.ok) return stop;
   const kept = sequential(loop.mode) ? [...new Set([...(found.results ?? []), ...results])] : [];
@@ -769,4 +771,25 @@ export function instanceCompleted(ctx: Ctx, body: OccurrenceId, occurrence: Occu
   }
   if (loop.asyncAfter) return committed(stand(found, index, occurrence.scope, writes, state));
   return countInstance(ctx, loop, found, index, occurrence.scope, writes, state);
+}
+
+/**
+ * `Hooks.instanceEnded`: an instance left without completing, raised away from a body that stays. It has reached a final
+ * state, so it is counted terminated (BPMN 2.0.2 Table 10.30) and the body finishes or begins its next instance as after
+ * a completed one; the completion condition is evaluated only "every time an instance completes" (§13.3.7), and a
+ * terminated instance has no output.
+ */
+export function instanceEnded(ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, state: State): Outcome {
+  const found = runOf(state, body);
+  if (found === null) return semanticFailure(SemanticCause.Invariant, "instance-without-multi-instance");
+  const loop = loopOf(ctx, found);
+  if (loop === null) return semanticFailure(SemanticCause.Invariant, "instance-without-loop");
+  const index = runActiveIndex(found, occurrence.scope);
+  if (index === null) return semanticFailure(SemanticCause.Invariant, "instance-without-slot");
+  const run = runTerminate(found, index);
+  const left = setRun(leaveScope(state, ctxPositionLe(ctx, state), occurrence.scope), run);
+  if (runAllEnded(run)) return committed(finish(ctx, loop, run, left));
+  const items = nextItems(ctx, loop, run, index + 1, occurrence.scope, [], state);
+  if (!items.ok) return items;
+  return committed(generate(ctx, loop, items.value, run, left));
 }

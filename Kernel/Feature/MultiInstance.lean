@@ -19,7 +19,8 @@ and [sequential](../../docs/kernel/semantics/MULTI-INSTANCE-SEMANTICS-SPEC.md) M
 an instance's completion submits exactly its output data item, which fills the instance's slot whatever the
 completion order; the output collection, in item order, is written only when every slot is filled (`PMI-FINISH-01`);
 a completion condition that holds before then closes the Activity, ending the remaining instances, with no output
-collection (`PMI-EARLY-01`); an empty collection completes at once with an empty output collection. An interrupting
+collection (`PMI-EARLY-01`); an instance terminated ends without an output, so the output collection stays unwritten
+(R-12); an empty collection completes at once with an empty output collection. An interrupting
 boundary leaves the occurrence with every instance in it and writes nothing (`PMI-TIMER-01`).
 -/
 
@@ -31,11 +32,13 @@ def slotFilled : Iteration → Bool
   | .completed _ => true
   | .waiting => false
   | .active _ => false
+  | .terminated => false
 
 def output? : Iteration → Option Value
   | .completed output => output
   | .waiting => none
   | .active _ => none
+  | .terminated => none
 
 /-- The collection a loop reads under the profile's binding (`MultiInstance.collectionUnder`, which the release of a held
 body reads too). -/
@@ -414,7 +417,7 @@ def countInstance (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (i
   -- read of a counter is typed (`MultiInstanceActivityBehavior:200-204`); the kernel decides no other value there.
   if shadows || !intact then .error (.unsupported "multiInstance.resultShadowsInstance")
   let run := run.fill index output
-  let exhausted := run.completed == run.iterations.size
+  let exhausted := run.allEnded
   let stop ← if exhausted && !evaluatesFinalCondition ctx loop then .ok false
     else stops ctx loop run index scope results state
   let run := { run with results := if loop.mode == .sequential then (run.results ++ results).eraseDups else [] }
@@ -454,5 +457,21 @@ def instanceCompleted (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence
     countInstance ctx loop run index occurrence.scope kept state
   else if loop.asyncAfter then .ok (stand run index occurrence.scope writes state)
   else countInstance ctx loop run index occurrence.scope writes state
+
+/-- `Hooks.instanceEnded`: an instance left without completing, raised away from a body that stays. It has reached a
+final state, so it is counted terminated (BPMN 2.0.2 Table 10.30) and the body finishes or begins its next instance as
+after a completed one; the completion condition is evaluated only "every time an instance completes" (§13.3.7), and a
+terminated instance has no output. -/
+def instanceEnded (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence) (state : State) : Outcome := do
+  let some run := runOf? state body | .error (.semanticFailure .invariant "instance-without-multi-instance")
+  let some loop := loopOf? ctx run | .error (.semanticFailure .invariant "instance-without-loop")
+  let some index := run.activeIndex occurrence.scope
+    | .error (.semanticFailure .invariant "instance-without-slot")
+  let run := run.terminate index
+  let left := setRun (state.leaveScope ctx.positionLe occurrence.scope) run
+  if run.allEnded then .ok (finish ctx loop run left)
+  else
+    let items ← nextItems ctx loop run (index + 1) occurrence.scope [] state
+    .ok (generate ctx loop items run left)
 
 end Kernel.Feature.MultiInstance

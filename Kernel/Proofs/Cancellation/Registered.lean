@@ -229,8 +229,8 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
   issued s holds := ops.issued s holds.1
   keyed s holds := ops.keyed s holds.1
   slotScopesIssued s holds := ops.slotScopesIssued s holds.1
-  record le s run index scope output results holds member slot stands fits := by
-    have recorded := ops.record le s run index scope output results holds.1 member slot stands fits
+  record le s run index scope how results holds member slot stands fits := by
+    have recorded := ops.record le s run index scope how results holds.1 member slot stands fits
     have parentOf := fun entry inside named =>
       ((holds.1.settled.placed run member _ (List.mem_of_getElem? slot)).2 entry inside named).1
     obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands

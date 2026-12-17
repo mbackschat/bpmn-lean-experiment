@@ -71,10 +71,14 @@ const mutants: Readonly<Record<string, Mutant>> = {
   },
   "Kernel.MultiInstanceRecord.completed": {
     module: /\/packages\/kernel\/dist\/state\/multi-instance-run\.js$/u, writer: "runFill",
-    from: "completed: run.completed + 1,", to: "completed: run.completed,",
+    from: "completed: run.completed + 1 }", to: "completed: run.completed }",
+  },
+  "Kernel.MultiInstanceRecord.terminated": {
+    module: /\/packages\/kernel\/dist\/state\/multi-instance-run\.js$/u, writer: "runTerminate",
+    from: "terminated: run.terminated + 1 }", to: "terminated: run.terminated }",
   },
   "Kernel.MultiInstanceRecord.active": {
-    module: /\/packages\/kernel\/dist\/state\/multi-instance-run\.js$/u, writer: "runFill",
+    module: /\/packages\/kernel\/dist\/state\/multi-instance-run\.js$/u, writer: "runEndSlot",
     from: "active: scope === null ? run.active : activeDrop(run.active, scope, index),", to: "active: run.active,",
   },
   "Kernel.Compensations.holders": {

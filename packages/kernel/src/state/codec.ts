@@ -59,7 +59,7 @@ type WireChild = Omit<CompensableChild, "snapshot"> & { readonly snapshot: reado
  * ordinal, and `readied` as completions. A committed state holds committed completions only, plain numbers.
  */
 /** A Multi-Instance run as the codec writes it: its instances as their list view, without the indexes over them. */
-type WireMultiInstanceRun = Omit<MultiInstanceRun, "iterations" | "begun" | "completed" | "active" | "awaiting"> & {
+type WireMultiInstanceRun = Omit<MultiInstanceRun, "iterations" | "begun" | "completed" | "terminated" | "active" | "awaiting"> & {
   readonly instances: readonly Iteration[];
   /** The kept writes' list view in item order (`runAwaitingList`), absent when the run keeps none. */
   readonly awaiting?: readonly (readonly [number, readonly KernelBinding[]])[];
@@ -89,7 +89,7 @@ function wireRun(run: CompensationRun): WireRun {
 
 /** A Multi-Instance run as the codec writes it: its instances' list view in the place the instances held, no index. */
 function wireMultiInstanceRun(whole: MultiInstanceRun): WireMultiInstanceRun {
-  const { iterations, begun: _begun, completed: _completed, active: _active, results, awaiting, ...run } = whole;
+  const { iterations, begun: _begun, completed: _completed, terminated: _terminated, active: _active, results, awaiting, ...run } = whole;
   return {
     ...run, instances: iterationList({ iterations }), ...(results === undefined ? {} : { results }),
     ...(awaiting === undefined ? {} : { awaiting: runAwaitingList(whole) }),

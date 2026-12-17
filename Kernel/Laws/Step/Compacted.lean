@@ -944,7 +944,7 @@ theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (c
       obtain ⟨old, inside, rfl⟩ := compact_bodies ran member
       have coherent := settled.coherent old inside
       exact rename_coherent coherent _ _ (renameIteration_waiting _) (renameIteration_active _)
-        (renameIteration_completed _) rfl rfl rfl rfl fun x i listed => by
+        (renameIteration_ended _) rfl rfl rfl rfl rfl fun x i listed => by
           have member : Iteration.active x ∈ old.instances := List.mem_iff_getElem?.mpr ⟨i, by
             rw [coherent.getElem?]; exact (coherent.running x i).mpr listed⟩
           obtain ⟨xi, _⟩ := settled.placed old inside x member

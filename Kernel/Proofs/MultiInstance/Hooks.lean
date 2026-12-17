@@ -5,11 +5,11 @@ public import Kernel.Proofs.MultiInstance.Records
 
 /-! # Proofs: what Multi-Instance's hooks keep and enter
 
-What `Hooks.enterBody`, `Hooks.behaveBody` and `Hooks.instanceCompleted` keep, enter, queue and read, derived through the
+What `Hooks.enterBody`, `Hooks.behaveBody`, `Hooks.instanceCompleted` and `Hooks.instanceEnded` keep, enter, queue and read, derived through the
 operations record `Laws.MultiInstance.MultiInstanceOps` from what `Laws.MultiInstance` proves each does
 (`enterBody_spec`, `behaveBody_spec`, `instanceCompleted_spec`, `beginInstances_spec`, `finish_spec`): the invariant they keep,
 each instance they enter anew holding its `loopCounter` (`SlotsCounted`), the signals an instance's completion queues
-(`instanceCompleted_queues`), the output collection its completion of the last instance writes
+(`instanceLeft_queues`), the output collection its completion of the last instance writes
 (`instanceCompleted_collects`) and the counters it found held. Nothing here sees a feature body. Nothing executable imports
 this module.
 -/
@@ -21,8 +21,8 @@ namespace Kernel.Proofs.MultiInstance
 variable {le : Issue → Issue → Bool}
 
 open Kernel
-open Kernel.Laws.MultiInstance (MultiInstanceOps Entering Begun SlotsCounted Completes Stands Awaits recorded leftWith
-  setRun_eq beginInstances_spec enterBody_spec behaveBody_spec instanceCompleted_spec finish_spec LoopOf)
+open Kernel.Laws.MultiInstance (MultiInstanceOps Entering Begun SlotsCounted EndsInstance Stands Awaits recorded leftWith
+  setRun_eq beginInstances_spec enterBody_spec behaveBody_spec instanceCompleted_spec InstanceLeft finish_spec LoopOf)
 
 variable {program : Program} {inv : State → Prop} {settled : State → OccurrenceId → Prop}
 
@@ -179,7 +179,7 @@ theorem behaveBody_entering {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv 
     exact List.mem_map.mpr ⟨found, inside, named⟩
   obtain ⟨bound, carry⟩ := ops.bind state _ locals holds present
   have member' : occurrence ∈ (state.bindLocals (begunState.enterScope header.id occurrence.scope [] (some occurrence.id)).2 locals).occurrences := by rw [same.occurrences]; exact member
-  refine ⟨?_, Laws.State.waiting_coherent waiting rfl rfl rfl rfl rfl, waiting, ?_⟩
+  refine ⟨?_, Laws.State.waiting_coherent waiting rfl rfl rfl rfl rfl rfl, waiting, ?_⟩
   · exact Entering.view (⟨bound, carry _ (ops.begun _ _ holds member begun), List.mem_map.mpr ⟨found, inside, named⟩,
       idle _ _, fun _ absent => (by cases absent), .inr ⟨found, inside, named, element, uncalled, parent, owned⟩⟩ :
       Entering inv settled
@@ -224,16 +224,16 @@ theorem signal_position (state : State) (signal : Signal) : (state.signal signal
 leaves a state where the recorded body keeps what it keeps while it enters, recorded, taking no position. -/
 theorem counted_entering {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {body : OccurrenceId}
     {scope : ScopeOccurrenceId} {state after counted : State} {run : MultiInstanceRun} {loop : MultiInstance}
-    {index : Nat} {output : Option Value} {results : List String} (holds : inv state)
-    (stands : scope ∈ Laws.State.scopeIds state) (done : Completes ctx body scope state after run loop index output)
-    (left : Laws.MultiInstance.Counted le state scope (recorded run index output results) counted) :
-    Entering inv settled (recorded run index output results) counted (recorded run index output results).instances [] ∧
-      counted.nextOrder = state.nextOrder ∧ recorded run index output results ∈ counted.slots.multiInstances := by
-  obtain ⟨kept, carried, standing, placed⟩ := ops.record le state run index scope output results holds
+    {index : Nat} {how : Laws.State.InstanceEnd} {results : List String} (holds : inv state)
+    (stands : scope ∈ Laws.State.scopeIds state) (done : EndsInstance ctx body scope state after run loop index how)
+    (left : Laws.MultiInstance.Counted le state scope (recorded run index how results) counted) :
+    Entering inv settled (recorded run index how results) counted (recorded run index how results).instances [] ∧
+      counted.nextOrder = state.nextOrder ∧ recorded run index how results ∈ counted.slots.multiInstances := by
+  obtain ⟨kept, carried, standing, placed⟩ := ops.record le state run index scope how results holds
     (Laws.MultiInstance.found_mem done.found) (done.slot (ops.coherent _ _ holds (Laws.MultiInstance.found_mem done.found)))
     stands done.fits
-  have base : Entering inv settled (recorded run index output results)
-      (leftWith le state scope (recorded run index output results)) (recorded run index output results).instances [] :=
+  have base : Entering inv settled (recorded run index how results)
+      (leftWith le state scope (recorded run index how results)) (recorded run index how results).instances [] :=
     ⟨kept, carried, standing, placed.of_instances Laws.State.instances_mk_slotsOf rfl, fun _ none => (by cases none),
       .inl (setRun_mem _ _)⟩
   refine ⟨?_, ?_, ?_⟩ <;> rcases left with rfl | ⟨target, written, rule, rfl⟩
@@ -245,16 +245,16 @@ theorem counted_entering {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv set
   · rw [Laws.State.signal_eq]
     exact setRun_mem _ _
 
-/-- What `counted_entering` leaves, for the state a committed `Hooks.instanceCompleted` recorded its instance in. -/
-theorem instanceCompleted_entering {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {body : OccurrenceId}
+/-- What `counted_entering` leaves, for the state an ended instance was recorded in. -/
+theorem endsInstance_entering {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {body : OccurrenceId}
     {scope : ScopeOccurrenceId} {state after : State} {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat}
-    {output : Option Value} (holds : inv state) (stands : scope ∈ Laws.State.scopeIds state)
-    (done : Completes ctx body scope state after run loop index output) :
-    ∃ results counted, Entering inv settled (recorded run index output results) counted
-        (recorded run index output results).instances [] ∧ counted.nextOrder = state.nextOrder ∧
-      recorded run index output results ∈ counted.slots.multiInstances ∧
-      (after = Feature.MultiInstance.finish ctx loop (recorded run index output results) counted ∨
-        ∃ items, after = Feature.MultiInstance.generate ctx loop items (recorded run index output results)
+    {how : Laws.State.InstanceEnd} (holds : inv state) (stands : scope ∈ Laws.State.scopeIds state)
+    (done : EndsInstance ctx body scope state after run loop index how) :
+    ∃ results counted, Entering inv settled (recorded run index how results) counted
+        (recorded run index how results).instances [] ∧ counted.nextOrder = state.nextOrder ∧
+      recorded run index how results ∈ counted.slots.multiInstances ∧
+      (after = Feature.MultiInstance.finish ctx loop (recorded run index how results) counted ∨
+        ∃ items, after = Feature.MultiInstance.generate ctx loop items (recorded run index how results)
           counted) := by
   obtain ⟨results, counted, left, ended⟩ := done.ends
   obtain ⟨entering, issue, present⟩ := counted_entering ops holds stands done left
@@ -302,7 +302,8 @@ theorem awaiting_coherent {run : MultiInstanceRun} (coherent : Laws.State.Cohere
     (writes : List (String × Value)) :
     Laws.State.Coherent { run with awaiting := run.awaiting.insert index writes } :=
   ⟨coherent.dense, coherent.waiting, coherent.running, coherent.compact,
-    by rw [awaiting_instances]; exact coherent.counted, by rw [awaiting_instances]; exact coherent.begun, coherent.under,
+    by rw [awaiting_instances]; exact coherent.counted, by rw [awaiting_instances]; exact coherent.ended,
+    by rw [awaiting_instances]; exact coherent.begun, coherent.under,
     fun i kept => by
       rcases Std.ExtTreeMap.mem_insert.mp kept with same | kept
       · exact ⟨scope, Std.LawfulEqCmp.eq_of_compare same ▸ running⟩
@@ -349,21 +350,20 @@ theorem counted_stored {state counted : State} {scope : ScopeOccurrenceId} {next
   · exact absurd same apart
   · exact named
 
-/-- `Hooks.instanceCompleted` keeps `inv` for an instance in a scope occurrence that stands: it records its slot,
-leaving its scope occurrence, then completes the body or begins the next instances, or stands the instance's
-`asyncAfter` job (R-04). -/
-theorem instanceCompleted_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {body : OccurrenceId}
-    {occurrence : Occurrence} {writes : List (String × Value)} {state after : State} (holds : inv state)
-    (stands : occurrence.scope ∈ Laws.State.scopeIds state)
-    (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after) : inv after := by
-  rcases instanceCompleted_spec ran with ⟨run, loop, index, found⟩ | ⟨run, loop, index, stood⟩
+/-- `Hooks.instanceCompleted` and `Hooks.instanceEnded` keep `inv` for an instance in a scope occurrence that stands:
+they record its slot, leaving its scope occurrence, then complete the body or begin the next instances, or stand the
+instance's `asyncAfter` job (R-04). -/
+theorem instanceLeft_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {body : OccurrenceId}
+    {scope : ScopeOccurrenceId} {state after : State} (holds : inv state) (stands : scope ∈ Laws.State.scopeIds state)
+    (left : InstanceLeft ctx body scope state after) : inv after := by
+  rcases left with ⟨run, loop, index, found⟩ | ⟨run, loop, index, stood⟩
   rotate_left
   · obtain ⟨kept, rfl⟩ := stood.stood
     have member := Laws.MultiInstance.found_mem stood.found
     have slot := (ops.coherent _ _ holds member).slot_of stood.named
-    exact (ops.standAfter state run index occurrence.scope kept holds member stood.named stands
+    exact (ops.standAfter state run index scope kept holds member stood.named stands
       (stand_anchored (ops.placed _ _ holds member) slot stands)).2.1
-  obtain ⟨output, done⟩ := found
+  obtain ⟨how, done⟩ := found
   obtain ⟨_, _, left, ended⟩ := done.ends
   obtain ⟨entering, _, present⟩ := counted_entering ops holds stands done left
   rcases ended with rfl | ⟨items, rfl⟩
@@ -470,17 +470,15 @@ theorem behaveBody_counted {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv s
       simp only [Laws.State.instances_mk_slotsOf] at active
       cases entered.waiting _ active) cib apart
 
-/-- Under `cibLocals` and loops whose item locals are not named `loopCounter`, `Hooks.instanceCompleted` enters each
-next instance holding its counter. -/
-theorem instanceCompleted_counted {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {body : OccurrenceId}
-    {occurrence : Occurrence} {writes : List (String × Value)} {state after : State} (holds : inv state)
-    (stands : occurrence.scope ∈ Laws.State.scopeIds state)
+/-- Under `cibLocals` and loops whose item locals are not named `loopCounter`, `Hooks.instanceCompleted` and
+`Hooks.instanceEnded` enter each next instance holding its counter. -/
+theorem instanceLeft_counted {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {body : OccurrenceId}
+    {scope : ScopeOccurrenceId} {state after : State} (holds : inv state) (stands : scope ∈ Laws.State.scopeIds state)
     (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
     (apart : ∀ element loop, Laws.MultiInstance.LoopOf ctx.program element loop →
       Feature.MultiInstance.itemName ctx loop ≠ some "loopCounter")
-    (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after) :
-    SlotsCounted state after := by
-  rcases instanceCompleted_spec ran with ⟨run, loop, index, found⟩ | ⟨run, loop, index, stood⟩
+    (left : InstanceLeft ctx body scope state after) : SlotsCounted state after := by
+  rcases left with ⟨run, loop, index, found⟩ | ⟨run, loop, index, stood⟩
   rotate_left
   · obtain ⟨kept, rfl⟩ := stood.stood
     refine nothingCounted fun other member scope active => ?_
@@ -489,15 +487,15 @@ theorem instanceCompleted_counted {ctx : Ctx} (ops : MultiInstanceOps ctx.progra
     · rw [Laws.State.instances_congr (run := { run with awaiting := run.awaiting.insert index kept }) (other := run) rfl]
         at active
       exact (ops.placed state run holds (Laws.MultiInstance.found_mem stood.found) scope active).1
-  obtain ⟨output, done⟩ := found
+  obtain ⟨how, done⟩ := found
   obtain ⟨results, counted, left, ended⟩ := done.ends
   obtain ⟨entering, -⟩ := counted_entering ops holds stands done left
   have coherent := ops.coherent _ _ holds (Laws.MultiInstance.found_mem done.found)
-  have recordedIssued : ∀ scope, Iteration.active scope ∈ (recorded run index output results).instances →
+  have recordedIssued : ∀ scope, Iteration.active scope ∈ (recorded run index how results).instances →
       Laws.State.ScopeIssued state scope := fun scope active => by
     rw [done.recorded_instances coherent results] at active
     exact (ops.placed state run holds (Laws.MultiInstance.found_mem done.found) scope
-      ((List.mem_or_eq_of_mem_set active).resolve_right (by simp))).1
+      ((List.mem_or_eq_of_mem_set active).resolve_right fun eq => how.slot_ne_active _ eq.symm)).1
   have earlier : ∀ other ∈ counted.slots.multiInstances, ∀ scope, Iteration.active scope ∈ other.instances →
       Laws.State.ScopeIssued state scope := fun other member scope active => by
     rcases counted_bodies left member with old | rfl
@@ -505,7 +503,7 @@ theorem instanceCompleted_counted {ctx : Ctx} (ops : MultiInstanceOps ctx.progra
     · exact recordedIssued scope active
   rcases ended with rfl | ⟨items, rfl⟩
   · refine nothingCounted fun other member scope active => earlier other ?_ scope active
-    obtain ⟨_, same, _⟩ := Laws.MultiInstance.finish_spec ctx loop (recorded run index output results) counted
+    obtain ⟨_, same, _⟩ := Laws.MultiInstance.finish_spec ctx loop (recorded run index how results) counted
     rwa [same, Laws.State.signal_eq] at member
   · exact generate_counted ops (done.recorded_coherent coherent _) entering earlier
       recordedIssued cib (apart _ _ done.looped)
@@ -518,18 +516,22 @@ theorem leftWith_signals (state : State) (scope : ScopeOccurrenceId) (next : Mul
   rw [leftWith, setRun_eq]
   exact Laws.State.allSignals_leaveScope state scope
 
-/-- A body's slot record whose filled slots fit its loop still does once one slot is filled with an output that fits. -/
+/-- A body's slot record whose filled slots fit its loop still does once one slot ended, filled with an output that fits
+or terminated. -/
 theorem recorded_fits {program : Program} {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat}
-    {output : Option Value} {results : List String} (fits : Laws.MultiInstance.OutputsFit run loop)
-    (fresh : Laws.MultiInstance.OutputFits program run output) (looped : LoopOf program run.element loop)
-    (view : (recorded run index output results).instances = run.instances.set index (.completed output)) :
-    Laws.MultiInstance.OutputsFit (recorded run index output results) loop := by
+    {how : Laws.State.InstanceEnd} {results : List String} (fits : Laws.MultiInstance.OutputsFit run loop)
+    (fresh : Laws.MultiInstance.OutputFits program run how) (looped : LoopOf program run.element loop)
+    (view : (recorded run index how results).instances = run.instances.set index how.slot) :
+    Laws.MultiInstance.OutputsFit (recorded run index how results) loop := by
   intro filled member
   rw [view] at member
   rcases List.mem_or_eq_of_mem_set member with old | new
   · exact fits filled old
-  · obtain rfl := Iteration.completed.inj new
-    exact ⟨fresh.1 loop looped, fresh.2⟩
+  · cases how with
+    | terminated => cases new
+    | completed output =>
+      obtain rfl := Iteration.completed.inj new
+      exact ⟨(fresh _ rfl).1 loop looped, (fresh _ rfl).2⟩
 
 /-- What an instance's completion queues before it completes or continues its body: writes of its body's counters,
 over the slot record `leftWith` sets (`Laws.MultiInstance.Counted`). -/
@@ -543,31 +545,31 @@ theorem counted_signals {state counted : State} {scope : ScopeOccurrenceId} {nex
   · exact ⟨[.write target counts rule], by rw [Laws.State.signal_eq, Laws.State.allSignals_append, leftWith_signals],
       fun _ inside => ⟨target, counts, rule, List.mem_singleton.mp inside⟩, by rw [Laws.State.signal_eq]⟩
 
-/-- What a committed `Hooks.instanceCompleted` newly queues: writes of its body's counters, begins of its next
+/-- What a committed `Hooks.instanceCompleted` or `Hooks.instanceEnded` newly queues: writes of its body's counters, begins of its next
 instances, or its body's completion, which writes what `Laws.MultiInstance.WritesCollection` allows of the slot record
 it recorded, the one record of the body the after-state holds; nothing when it stood the instance's `asyncAfter` job
 (R-04). -/
-theorem instanceCompleted_queues {ctx : Ctx} {body : OccurrenceId} {occurrence : Occurrence} {writes : List (String × Value)}
-    {state after : State} (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after) :
-    (∃ run loop index output, Completes ctx body occurrence.scope state after run loop index output ∧
+theorem instanceLeft_queues {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId} {state after : State}
+    (left : InstanceLeft ctx body scope state after) :
+    (∃ run loop index how, EndsInstance ctx body scope state after run loop index how ∧
       ∃ results new, Laws.State.allSignals after = Laws.State.allSignals state ++ new ∧ ∀ signal ∈ new,
         (∃ target counts rule, signal = .write target counts rule) ∨ (∃ request, signal = .begin request) ∨
         ∃ written, signal = .complete body .outgoing written .outward ∧
-          Laws.MultiInstance.WritesCollection ctx.program loop (recorded run index output results) written ∧
-          ∀ other ∈ after.slots.multiInstances, other.occurrence = body → other = recorded run index output results) ∨
+          Laws.MultiInstance.WritesCollection ctx.program loop (recorded run index how results) written ∧
+          ∀ other ∈ after.slots.multiInstances, other.occurrence = body → other = recorded run index how results) ∨
       Laws.State.allSignals after = Laws.State.allSignals state := by
-  rcases instanceCompleted_spec ran with ⟨run, loop, index, found⟩ | ⟨run, loop, index, stood⟩
+  rcases left with ⟨run, loop, index, found⟩ | ⟨run, loop, index, stood⟩
   rotate_left
   · obtain ⟨kept, rfl⟩ := stood.stood
     exact .inr (stand_signals _ _ _ _ _)
-  obtain ⟨output, done⟩ := found
-  refine .inl ⟨run, loop, index, output, done, ?_⟩
+  obtain ⟨how, done⟩ := found
+  refine .inl ⟨run, loop, index, how, done, ?_⟩
   obtain ⟨results, counted, left, ended⟩ := done.ends
   obtain rfl := Laws.MultiInstance.found_occurrence done.found
   obtain ⟨counts, queued, counters, slots⟩ := counted_signals left
   refine ⟨results, ?_⟩
   rcases ended with rfl | ⟨items, rfl⟩
-  · obtain ⟨written, same, collects⟩ := finish_spec ctx loop (recorded run index output results) counted
+  · obtain ⟨written, same, collects⟩ := finish_spec ctx loop (recorded run index how results) counted
     refine ⟨counts ++ [.complete run.occurrence .outgoing written .outward], ?_, fun signal inside => ?_⟩
     · rw [same, Laws.State.signal_eq, Laws.State.allSignals_append, queued, List.append_assoc]
       rfl
@@ -581,7 +583,7 @@ theorem instanceCompleted_queues {ctx : Ctx} {body : OccurrenceId} {occurrence :
         · exact absurd named differs
         · exact same
   · obtain ⟨begins, same, kept, _⟩ := Laws.MultiInstance.generate_signals ctx loop items
-      (recorded run index output results) counted
+      (recorded run index how results) counted
     refine ⟨counts ++ begins.map .begin, ?_, fun signal inside => ?_⟩
     · rw [← List.append_assoc, ← queued]
       simp only [Laws.State.allSignals, same, kept, List.append_assoc]
@@ -627,10 +629,11 @@ theorem instanceCompleted_collects {ctx : Ctx} {body : OccurrenceId} {occurrence
         exact ⟨output, (Option.some.inj at').symm⟩
       · rw [List.getElem?_set_ne (Ne.symm same)] at at'
         exact others position filled at' same
-  obtain ⟨results, counted, left, finished⟩ := done.exhausted coherent filled
+  obtain ⟨results, counted, left, finished⟩ := done.exhausted coherent fun slot inside =>
+    let ⟨output, eq⟩ := filled slot inside; ⟨.completed output, eq⟩
   obtain ⟨counts, queued, -, -⟩ := counted_signals left
   obtain ⟨written, value, same, present⟩ :=
-    Laws.MultiInstance.finish_collects ctx (recorded found at_ output results) counted aggregates named
+    Laws.MultiInstance.finish_collects ctx (recorded found at_ (.completed output) results) counted aggregates named
       (by rw [done.recorded_instances coherent results]; exact filled)
   subst finished
   refine ⟨counts ++ [.complete found.occurrence .outgoing written .outward], ?_, written, value,
@@ -663,7 +666,7 @@ theorem instanceCompleted_countersHeld {ctx : Ctx} {body : OccurrenceId} {occurr
   obtain rfl := Laws.MultiInstance.runOf?_keyed keyed done.found member owns
   obtain rfl : other = loop := Option.some.inj ((done.looped : _ = some other).symm.trans looped)
   obtain rfl := owned.ownScopes at_ index occurrence.scope (done.slot coherent) slot
-  obtain ⟨bodyHeld, instanceHeld⟩ := done.intact
+  obtain ⟨bodyHeld, instanceHeld⟩ := done.intact ⟨_, rfl⟩
   obtain ⟨instanceCounts, bodyCounts⟩ := Laws.MultiInstance.counts_eq other found at_ coherent
   rw [instanceCounts] at instanceHeld
   rw [bodyCounts] at bodyHeld

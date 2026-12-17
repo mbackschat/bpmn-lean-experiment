@@ -13,18 +13,21 @@ public section
 
 namespace Kernel
 
-/-- One instance of a Multi-Instance Activity: waiting to start, running in its instance scope occurrence, or
-completed with the value its output data item received, `none` for a loop without one. -/
+/-- One instance of a Multi-Instance Activity: waiting to start, running in its instance scope occurrence, completed
+with the value its output data item received, `none` for a loop without one, or terminated, ended without completing
+(`numberOfTerminatedInstances`, BPMN 2.0.2 Table 10.30). -/
 inductive Iteration where
   | waiting
   | active (scope : ScopeOccurrenceId)
   | completed (output : Option Value)
+  | terminated
 
 /-- The scope occurrence an instance runs in, `none` for one that does not run. -/
 def Iteration.runningIn? : Iteration → Option ScopeOccurrenceId
   | .active scope => some scope
   | .waiting => none
   | .completed _ => none
+  | .terminated => none
 
 /-- The running-scope index's shape (`MultiInstanceRun.active`): under each scope occurrence an instance runs in, the
 items running there, as `OwnerIndex` keeps the scope occurrences under each owner; no scope occurrence keeps an empty
@@ -47,13 +50,13 @@ def activeMerge (index : ActiveIndex) (scope : ScopeOccurrenceId) (items : TreeM
 
 /-- A running Multi-Instance Activity (`Kernel.Feature.MultiInstance`): the scope occurrence it holds its instances
 in, its element and body occurrence, the input collection's members as evaluated once on entry and its form, and one
-instance per item, keyed by the item's index, with three indexes over them (DC21): how many began, how many completed and
-the items running in each scope occurrence. Instances begin in item order and never wait again, so the waiting ones are
+instance per item, keyed by the item's index, with four indexes over them (DC21): how many began, how many completed, how
+many were terminated and the items running in each scope occurrence. Instances begin in item order and never wait again, so the waiting ones are
 those from the begun count on. The running-scope index is exact in every state, reachable or not
 (`Laws.State.Coherent.running`): it keeps a set of items per scope occurrence, so two instances running in one scope
 occurrence, which the commit's renaming may merge (it keeps only standing ones apart), both stay indexed. Only
-`MultiInstanceRun.beginAt`, `MultiInstanceRun.fill` and the commit's renaming (`activeMerge`) write the instances and
-their indexes. -/
+`MultiInstanceRun.beginAt`, `MultiInstanceRun.fill`, `MultiInstanceRun.terminate` and the commit's renaming
+(`activeMerge`) write the instances and their indexes. -/
 structure MultiInstanceRun where
   scope : ScopeOccurrenceId
   element : ElementId
@@ -71,6 +74,8 @@ structure MultiInstanceRun where
   begun : Nat := 0
   /-- Index of `iterations`: how many instances completed. -/
   completed : Nat := 0
+  /-- Index of `iterations`: how many instances were terminated. -/
+  terminated : Nat := 0
   /-- Index of `iterations`: the items running in each scope occurrence. -/
   active : ActiveIndex := ∅
   /-- The effect-result names earlier sequential instances left, which CIB keeps on the body until it ends
@@ -78,7 +83,7 @@ structure MultiInstanceRun where
   results : List String := []
   /-- Each instance whose `asyncAfter` job stands (R-04), by item: its completion writes, kept from the instance's
   completion to its job's run, which counts the instance with them (`Feature.MultiInstance.instanceCompleted`). Values
-  only, no identity, so the commit renames nothing here; `fill` drops an item's. -/
+  only, no identity, so the commit renames nothing here; `fill` and `terminate` drop an item's. -/
   awaiting : TreeMap Nat (List (String × Value)) compare := ∅
 
 /-- A running Multi-Instance Activity's record under its body occurrence's key (`MultiInstanceMap`): the
@@ -95,6 +100,8 @@ structure MultiInstanceRecord where
   begun : Nat := 0
   /-- Index of `iterations` (`MultiInstanceRun.completed`). -/
   completed : Nat := 0
+  /-- Index of `iterations` (`MultiInstanceRun.terminated`). -/
+  terminated : Nat := 0
   /-- Index of `iterations` (`MultiInstanceRun.active`). -/
   active : ActiveIndex := ∅
   /-- The effect-result names earlier sequential instances left (`MultiInstanceRun.results`). -/
@@ -122,38 +129,50 @@ def MultiInstanceRun.beginAt (run : MultiInstanceRun) (index : Nat) (scope : Sco
     iterations := run.iterations.insert index (.active scope), begun := run.begun + 1
     active := activeAdd run.active scope index }
 
-/-- The run with its instance `index` completed with `output`, counted, no longer listed by the
-running-scope index under the scope occurrence it ran in, and no longer awaiting its `asyncAfter` job (R-04). -/
-def MultiInstanceRun.fill (run : MultiInstanceRun) (index : Nat) (output : Option Value) :
-    MultiInstanceRun :=
+/-- The run with its instance `index` ended as `slot`, no longer listed by the running-scope index under the scope
+occurrence it ran in, and no longer awaiting its `asyncAfter` job (R-04). -/
+def MultiInstanceRun.endSlot (run : MultiInstanceRun) (index : Nat) (slot : Iteration) : MultiInstanceRun :=
   { run with
-    iterations := run.iterations.insert index (.completed output), completed := run.completed + 1
+    iterations := run.iterations.insert index slot
     active := match run.iterations[index]? with
       | some (.active scope) => activeDrop run.active scope index
-      | some .waiting | some (.completed _) | none => run.active
+      | some .waiting | some (.completed _) | some .terminated | none => run.active
     awaiting := run.awaiting.erase index }
+
+/-- The run with its instance `index` completed with `output`, counted (`endSlot`). -/
+def MultiInstanceRun.fill (run : MultiInstanceRun) (index : Nat) (output : Option Value) : MultiInstanceRun :=
+  { run.endSlot index (.completed output) with completed := run.completed + 1 }
+
+/-- The run with its instance `index` terminated, counted (`endSlot`). -/
+def MultiInstanceRun.terminate (run : MultiInstanceRun) (index : Nat) : MultiInstanceRun :=
+  { run.endSlot index .terminated with terminated := run.terminated + 1 }
+
+/-- Whether every instance completed or was terminated. -/
+def MultiInstanceRun.allEnded (run : MultiInstanceRun) : Bool :=
+  run.completed + run.terminated == run.iterations.size
 
 /-- The first item in item order running in the scope occurrence `scope`, the least of the index's set there: what
 `Laws.State.activeIndex_eq` reads as the first instance of the list view running there. -/
 def MultiInstanceRun.activeIndex (run : MultiInstanceRun) (scope : ScopeOccurrenceId) : Option Nat :=
   (run.active.getD scope ∅).minKey?
 
-/-- Whether the loop began an instance that has not completed: one still running, or one whose `asyncAfter` job stands,
-which the loop's end cancels. The begun and completed counts say so, without a walk over the instances. -/
+/-- Whether the loop began an instance that has not completed, so is not compensable (BPMN 2.0.2 §13.3.7): one still
+running or one whose `asyncAfter` job stands, which the loop's end cancels, or one that was terminated. The begun and
+completed counts say so, without a walk over the instances. -/
 abbrev MultiInstanceRecord.cancelsInstances (record : MultiInstanceRecord) : Bool :=
   record.completed != record.begun
 
 /-- The run of the body occurrence `occurrence` whose record is `record`. -/
 def MultiInstanceRecord.asRun (record : MultiInstanceRecord) (occurrence : OccurrenceId) : MultiInstanceRun :=
   { scope := record.scope, element := record.element, occurrence, members := record.members, strings := record.strings
-    iterations := record.iterations, begun := record.begun, completed := record.completed, active := record.active
-    results := record.results, awaiting := record.awaiting }
+    iterations := record.iterations, begun := record.begun, completed := record.completed, terminated := record.terminated
+    active := record.active, results := record.results, awaiting := record.awaiting }
 
 /-- A run's record under its body occurrence's key. -/
 def MultiInstanceRun.asRecord (run : MultiInstanceRun) : MultiInstanceRecord :=
   { scope := run.scope, element := run.element, members := run.members, strings := run.strings
-    iterations := run.iterations, begun := run.begun, completed := run.completed, active := run.active
-    results := run.results, awaiting := run.awaiting }
+    iterations := run.iterations, begun := run.begun, completed := run.completed, terminated := run.terminated
+    active := run.active, results := run.results, awaiting := run.awaiting }
 
 /-- The running Multi-Instance Activities, each its record under its body occurrence's key (DC21). Every reader looks
 a run up by its body occurrence (`MultiInstance.runOf?`, `Step.finishOf?`), filters or searches all of them; none

@@ -419,6 +419,15 @@ theorem renameCompensable_eq (r : Issue → Issue) (record : Compensable) :
     renameIteration r (.completed output) = .completed output := by
   simp only [renameIteration]
 
+@[simp] theorem renameIteration_terminated (r : Issue → Issue) : renameIteration r .terminated = .terminated := by
+  simp only [renameIteration]
+
+/-- A renaming leaves the slot of an instance that ended as it is. -/
+theorem renameIteration_ended (r : Issue → Issue) (how : InstanceEnd) : renameIteration r how.slot = how.slot := by
+  cases how
+  · exact renameIteration_completed r _
+  · exact renameIteration_terminated r
+
 @[simp] theorem renameCause_idle (r : Issue → Issue) (scope : ScopeOccurrenceId) :
     renameCause r (.idle scope) = .idle (renameScope r scope) := by
   simp only [renameCause]

@@ -90,6 +90,7 @@ def hooks : Hooks :=
     outflow := Feature.Flow.outflow
     standBefore := Feature.Flow.standBefore
     instanceCompleted := Feature.MultiInstance.instanceCompleted
+    instanceEnded := Feature.MultiInstance.instanceEnded
     handlerCompleted := Feature.Compensation.handlerCompleted
     handlerEnded := Feature.Compensation.handlerEnded
     -- The evaluators read no issuer: admission refuses JUEL's readers of it (`expression.juel.engineContext`,

@@ -174,8 +174,9 @@ def OutputsNamed (program : Program) (loop : MultiInstance) : Prop :=
 /-- Under `MultiInstanceCounters.cibLocals` each instance's scope occurrence is entered holding its zero-based
 `loopCounter` (CIB-INT-0018, `MultiInstanceActivityBehavior:76-78`): stated of `Hooks.behaveBody`, which enters a
 body's first instances, its counters bound, in the scope occurrence `Hooks.enterBody` answered, on the state R-69's
-opening of its boundaries left, and of `Hooks.instanceCompleted`, which enters a sequential body's next one or, under
-`declarationDepthFirst`, a parallel body's next deferred one, for every slot whose scope occurrence the hook issued
+opening of its boundaries left, and of `Hooks.instanceCompleted` and `Hooks.instanceEnded`, which enter a sequential
+body's next one or, under `declarationDepthFirst`, a parallel body's next deferred one, for every slot whose scope
+occurrence the hook issued
 (`SlotsCounted`). It replaces a state clause, which a write admission cannot see breaks (`CountersRead`). Each hook
 is taken where `Step` calls it (`Laws.Step.HookContract`): on a begun occurrence of the state for its own element, and
 for an instance whose scope occurrence stands. -/
@@ -186,11 +187,12 @@ def CountersEntered (hooks : Hooks) : Prop :=
       hooks.enterBody ctx header envelope loop occurrence begun = .ok (entered, some scope) →
       WellFormed ctx.program state → occurrence ∈ state.occurrences → Laws.Step.BeginFrame entered state →
       hooks.behaveBody ctx header envelope loop occurrence scope state = .ok after → SlotsCounted state after) ∧
-    ∀ (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence) (writes : List (String × Value)) (state after : State),
+    ∀ (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence) (state after : State),
       WellFormed ctx.program state → occurrence.scope ∈ scopeIds state →
       ctx.program.options.multiInstanceCounters = .cibLocals →
       (∀ element loop, LoopOf ctx.program element loop → ItemApart loop) →
-      hooks.instanceCompleted ctx body occurrence writes state = .ok after → SlotsCounted state after
+      ((∃ writes, hooks.instanceCompleted ctx body occurrence writes state = .ok after) ∨
+        hooks.instanceEnded ctx body occurrence state = .ok after) → SlotsCounted state after
 
 /-- Under `MultiInstanceCounters.cibLocals` a committed instance completion found CIB's counters held: its instance's
 `loopCounter` and its body's counts (`CountersHeld`), which `Hooks.instanceCompleted` checks before it reads them, failing

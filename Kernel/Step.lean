@@ -58,8 +58,9 @@ def signalName : Signal → String
   | .compensationReady _ _ _ => "compensationReady"
   | .release _ => "release"
 
-/-- What follows an occurrence that left: its continuation, or, for one raised away, only a compensation run, which
-learns that its handler ended without completing (`Hooks.handlerEnded`). -/
+/-- What follows an occurrence that left: its continuation, or, for one raised away, only a Multi-Instance body or a
+compensation run, which learns that its instance or handler ended without completing (`Hooks.instanceEnded`,
+`Hooks.handlerEnded`). -/
 def continueAfter (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (writes : List (String × Value))
     (state : State) : Outcome :=
   let raised := match leave with
@@ -67,16 +68,18 @@ def continueAfter (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave :
     | .outgoing | .flows _ => false
   match occurrence.continuation with
   | .flow => if raised then .ok state else hooks.outflow ctx occurrence leave state
-  | .multiInstance body => if raised then .ok state else hooks.instanceCompleted ctx body occurrence writes state
+  | .multiInstance body =>
+    if raised then hooks.instanceEnded ctx body occurrence state
+    else hooks.instanceCompleted ctx body occurrence writes state
   | .compensation _ =>
     if raised then hooks.handlerEnded ctx occurrence state else hooks.handlerCompleted ctx occurrence state
 
 /-- The one completion pipeline: disarm, write, retain, continue, remove and journal, in that order. The occurrence's
 record and owned scope go before its continuation runs, so that a continuation leaving its instance or handler scope
 does not cancel the occurrence that just completed. An occurrence raised away gets no retention, outflow or
-continuation, only a compensation run's notice (`continueAfter`). A completion naming an occurrence that is gone is an
-invariant failure (`queued-work-occurrence-gone`, as `Step.gone` refuses it first), never dropped, and no admitted
-schedule reaches it (a 2026-11-11 probe catching one throw at interrupting Signal boundaries on a Sub-Process and on a
+continuation, only a body's or a compensation run's notice (`continueAfter`). A completion naming an occurrence that is
+gone is an invariant failure (`queued-work-occurrence-gone`, as `Step.gone` refuses it first), never dropped, and no
+admitted schedule reaches it (a 2026-11-11 probe catching one throw at interrupting Signal boundaries on a Sub-Process and on a
 task inside it did not): signals run first in, first out, and an interrupting firing withdraws the items inside at once,
 so a thrower's completion runs before any cancellation its receivers queue. The kernel thus completes a thrower its receiver then
 removes, where CIB leaves it only after its receivers ran (`ThrowSignalEventActivityBehavior#execute`); the order

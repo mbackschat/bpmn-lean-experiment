@@ -915,6 +915,8 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   instanceCompleted : ∀ ctx body occurrence writes state after, inv ctx.program state →
     ScopeStands state occurrence.scope →
     hooks.instanceCompleted ctx body occurrence writes state = .ok after → inv ctx.program after
+  instanceEnded : ∀ ctx body occurrence state after, inv ctx.program state → ScopeStands state occurrence.scope →
+    hooks.instanceEnded ctx body occurrence state = .ok after → inv ctx.program after
   handlerCompleted : ∀ ctx occurrence state after, inv ctx.program state → ScopeStands state occurrence.scope →
     hooks.handlerCompleted ctx occurrence state = .ok after → inv ctx.program after
   handlerEnded : ∀ ctx occurrence state after, inv ctx.program state → ScopeStands state occurrence.scope →

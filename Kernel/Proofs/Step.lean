@@ -390,7 +390,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
         obtain ⟨_, same, body⟩ := (bare request member).2.2.1
         rw [same]; exact .multiInstance body.1,
     fun _ settled => settled.defer fun request member => (bare request member).1⟩
-  record le state run index scope output results formed member slot stands _ := by
+  record le state run index scope how results formed member slot stands _ := by
     obtain ⟨below, parentOf⟩ := formed.settled.placed run member _ (List.mem_of_getElem? slot)
     obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands
     subst named
@@ -399,26 +399,26 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
       (formed.settled.bodies run member).transport frame.occurrenceGrows
         (fun _ present _ => .inl (frame.occurrencesSublist.subset present))
         (fun _ queued => queued.shrink (fun _ member => frame.signals ▸ member) (fun _ member => frame.tokensSublist.subset member))
-    have view : (Laws.MultiInstance.recorded run index output results).instances =
-        run.instances.set index (.completed output) :=
-      (Laws.MultiInstance.recorded_instances run index output results).trans (Laws.State.fill_instances_of slot output)
-    have placed : Laws.State.Placed (state.leaveScope le entry.id) (Laws.MultiInstance.recorded run index output results) :=
+    have view : (Laws.MultiInstance.recorded run index how results).instances =
+        run.instances.set index how.slot :=
+      (Laws.MultiInstance.recorded_instances run index how results).trans (Laws.State.endedBy_instances_of slot how)
+    have placed : Laws.State.Placed (state.leaveScope le entry.id) (Laws.MultiInstance.recorded run index how results) :=
       fun inner active => (formed.settled.placed run member).transport (Laws.State.leaveScope_grows formed.distinct.scopesKeyed entry.id)
         (fun _ present => .inl (frame.scopesSubset present)) inner
-        ((List.mem_or_eq_of_mem_set (view ▸ active)).resolve_right Laws.State.active_ne_completed)
+        ((List.mem_or_eq_of_mem_set (view ▸ active)).resolve_right fun ended => how.slot_ne_active _ ended.symm)
     have coherent := formed.settled.coherent run member
-    have filled := Laws.State.fill_coherent coherent (by rw [← coherent.getElem?]; exact slot) output
-    have kept := Proofs.MultiInstance.settled_setRun (next := Laws.MultiInstance.recorded run index output results)
+    have filled := Laws.State.endedBy_coherent coherent (by rw [← coherent.getElem?]; exact slot) how
+    have kept := Proofs.MultiInstance.settled_setRun (next := Laws.MultiInstance.recorded run index how results)
       left.settled body placed (Laws.MultiInstance.coherent_recorded filled results)
       ((formed.settled.apart run member).shrink frame.slots.runs
         (fun _ _ _ _ stands => by
           obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands
           exact List.mem_map.mpr ⟨entry, frame.scopesSubset inside, named⟩)
-        fun _ active => (List.mem_or_eq_of_mem_set (view ▸ active)).resolve_right Laws.State.active_ne_completed)
+        fun _ active => (List.mem_or_eq_of_mem_set (view ▸ active)).resolve_right fun ended => how.slot_ne_active _ ended.symm)
     have parented : ∃ body ∈ (state.leaveScope le entry.id).scopes,
-        body.id = (Laws.MultiInstance.recorded run index output results).scope ∧
-        body.parent = some (Laws.MultiInstance.recorded run index output results).occurrence.scope ∧
-          body.occurrence = some (Laws.MultiInstance.recorded run index output results).occurrence := by
+        body.id = (Laws.MultiInstance.recorded run index how results).scope ∧
+        body.parent = some (Laws.MultiInstance.recorded run index how results).occurrence.scope ∧
+          body.occurrence = some (Laws.MultiInstance.recorded run index how results).occurrence := by
       obtain ⟨old, oldIn, oldNamed, oldParent⟩ := bodyLinked formed member
       obtain ⟨body, bodyIn, bodyNamed⟩ := List.mem_map.mp standing
       refine ⟨body, bodyIn, bodyNamed, ?_⟩
@@ -917,15 +917,16 @@ which this module fills for `Laws.State.WellFormed`. -/
 /-- Under `cibLocals` the registered hooks enter each instance holding its `loopCounter`. -/
 theorem registered_countersEntered : MultiInstance.CountersEntered Registry.hooks := by
   refine ⟨fun ctx _ _ loop _ _ _ _ _ _ begun cib apart entry formed member frame ran => ?_,
-    fun ctx _ _ _ state _ formed stands cib apart ran => ?_⟩
+    fun ctx _ _ state _ formed stands cib apart ran => ?_⟩
   · rw [Laws.Registry.hooks_behaveBody] at ran
     rw [Laws.Registry.hooks_enterBody] at entry
     exact MultiInstance.behaveBody_counted multiInstanceOps entry formed member begun frame.scopes
       (congrArg (·.multiInstances) frame.slots) cib (Laws.MultiInstance.itemName_ne apart.1 apart.2.1 apart.2.2) ran
-  · rw [Laws.Registry.hooks_instanceCompleted] at ran
-    exact MultiInstance.instanceCompleted_counted multiInstanceOps formed stands cib
+  · rw [Laws.Registry.hooks_instanceCompleted, Laws.Registry.hooks_instanceEnded] at ran
+    exact MultiInstance.instanceLeft_counted multiInstanceOps formed stands cib
       (fun _ _ looped => Laws.MultiInstance.itemName_ne (apart _ _ looped).1 (apart _ _ looped).2.1
-        (apart _ _ looped).2.2) ran
+        (apart _ _ looped).2.2)
+      (ran.elim (fun ⟨_, ran⟩ => Laws.MultiInstance.instanceCompleted_left ran) Laws.MultiInstance.instanceEnded_left)
 
 /-- A committed registered instance completion found CIB's counters held under `cibLocals`. -/
 theorem registered_countersRead : MultiInstance.CountersRead Registry.hooks :=
@@ -937,7 +938,7 @@ theorem registered_countersRead : MultiInstance.CountersRead Registry.hooks :=
 /-! ## The Multi-Instance output collection
 
 What the registered `Hooks.completeBody` and `Hooks.instanceCompleted` queue is a body's completion writing what
-`Laws.MultiInstance.WritesCollection` allows (`Laws.MultiInstance.finish_spec`, `MultiInstance.instanceCompleted_queues`),
+`Laws.MultiInstance.WritesCollection` allows (`Laws.MultiInstance.finish_spec`, `MultiInstance.instanceLeft_queues`),
 the write of its counters, or the begins of its next instances; telling them apart is a `Signal` discrimination, made
 here. -/
 
@@ -973,10 +974,10 @@ theorem registered_collectsOnCompletion : MultiInstance.CollectsOnCompletion Reg
       exact collectsWritten writes named collection ((formed.formed found member).shaped loop looped).2.2.1 value present
     · cases same
   · rw [Laws.Registry.hooks_instanceCompleted] at ran
-    rcases MultiInstance.instanceCompleted_queues ran with ⟨found, other, index, rest⟩ | stood
+    rcases MultiInstance.instanceLeft_queues (Laws.MultiInstance.instanceCompleted_left ran) with ⟨found, other, index, rest⟩ | stood
     rotate_left
     · exact ⟨[], by rw [Laws.State.Queues, stood, List.append_nil], fun _ _ _ _ inside => absurd inside List.not_mem_nil⟩
-    obtain ⟨output, done, _, queues⟩ := rest
+    obtain ⟨how, done, _, queues⟩ := rest
     obtain ⟨new, queued, each⟩ := queues
     refine ⟨new, queued, fun _ _ _ _ inside value present => ?_⟩
     rcases each _ inside with ⟨_, _, _, same⟩ | ⟨_, same⟩ | ⟨_, same, writes, only⟩
@@ -1014,7 +1015,7 @@ writing the output collection. -/
 theorem registered_stopsUncollected : MultiInstance.StopsUncollected Registry.hooks := by
   intro _ _ _ _ _ _ run _ name ran member owns unfilled _ _
   rw [Laws.Registry.hooks_instanceCompleted] at ran
-  rcases MultiInstance.instanceCompleted_queues ran with ⟨_, _, _, rest⟩ | stood
+  rcases MultiInstance.instanceLeft_queues (Laws.MultiInstance.instanceCompleted_left ran) with ⟨_, _, _, rest⟩ | stood
   rotate_left
   · exact ⟨[], by rw [Laws.State.Queues, stood, List.append_nil], fun _ _ _ _ inside => absurd inside List.not_mem_nil⟩
   obtain ⟨_, _, _, queues⟩ := rest
