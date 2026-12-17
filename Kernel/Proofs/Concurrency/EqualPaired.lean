@@ -472,15 +472,37 @@ theorem spotted_batches (steps : Steps Registry.hooks ctx cover rule first start
 
 /-! ## The schedules of one closure, off the ghost -/
 
-/-- **What is left to the keys of two bursts**: no unit of the one queues or removes a signal of the other's batches, wherever in the
-grid it runs, and the two share no key and no batch. It names neither a kind nor an account. -/
-structure Strangers (ctx : Ctx) (inv : State → Prop) (K : ι → Cover) (d : Option UnitKey) (s : State) (one other : Side') : Prop where
+/-- **What is left to the keys of two bursts**: the two share no key and no batch, and no unit of the one queued a batch of the other's or
+stands in one. It names neither a state nor a kind. -/
+structure Strangers (one other : Side') : Prop where
   keys : ∀ k, one.keys k → ¬ other.keys k
   batches : ∀ k, one.batches k → ¬ other.batches k
-  first : ∀ {vs b us m u t}, Goes (reg ctx) d s vs b → Confluent.Burst (reg ctx) (other.Mine K one) s vs b → Confluent.Burst (reg ctx) (one.Mine K other) b us m →
-    inv m → one.Mine K other m u → actRun Registry.hooks ctx u m = some t → ∀ k, other.batches (batchOf k) → t.queuedSignals[k]? = m.queuedSignals[k]?
-  second : ∀ {vs b us m u t}, Goes (reg ctx) d s vs b → Confluent.Burst (reg ctx) (one.Mine K other) s vs b → Confluent.Burst (reg ctx) (other.Mine K one) b us m →
-    inv m → other.Mine K one m u → actRun Registry.hooks ctx u m = some t → ∀ k, one.batches (batchOf k) → t.queuedSignals[k]? = m.queuedSignals[k]?
+  first : ∀ k, one.keys k → ¬ other.batches k ∧ ¬ other.batches (batchOf k)
+  second : ∀ k, other.keys k → ¬ one.batches k ∧ ¬ one.batches (batchOf k)
+
+/-- **A unit touches its own signal and those it queues, and no other**: no new duty, its effect tells every cell it writes. -/
+theorem Owing.signals {s t : State} {work : Enabled} {key : UnitKey} {effect : Bridge.Effect} {F : Footprint} {K : Cover} (fit : Fit ctx.program s)
+    (owing : Owing ctx inv K s work key effect F) (ran : unitRun Registry.hooks ctx work s = .ok t) {k : UnitKey} (other : k ≠ key) (batch : batchOf k ≠ key) :
+    t.queuedSignals[k]? = s.queuedSignals[k]? := by
+  obtain ⟨_, _, kept⟩ := owing.local_ s ⟨fit.settled.toResting, fun base _ => .refl base s⟩ (fun c _ => .refl c s) _ () (lift_ok.mpr ran)
+  refine ((kept (.signal k)).2 fun writes => ?_).1
+  cases owing.told.writes _ writes with
+  | own owned =>
+    cases owned with
+    | taking => exact other rfl
+    | signal index => exact batch (batchOf_signalUnit key index)
+  | taken _ _ held => cases held
+  | removed _ _ _ clears => cases clears
+
+/-- So no unit of one burst touches a batch of the other. -/
+theorem foreign_of_strangers (fit : ∀ s, inv s → Fit ctx.program s) (kinds : ∀ i, UnitKind ctx inv (K i)) {one other : Side'} (filled : ∃ k, other.items k)
+    (apart : ∀ k, one.keys k → ¬ other.batches k ∧ ¬ other.batches (batchOf k)) {m t : State} {u : Act} (at_ : inv m) (mine : one.Mine K other m u)
+    (ran : actRun Registry.hooks ctx u m = some t) (k : UnitKey) (theirs : other.batches (batchOf k)) : t.queuedSignals[k]? = m.queuedSignals[k]? := by
+  obtain ⟨i, work, key, rfl, lies, ⟨_, inK⟩, _⟩ := mine
+  obtain ⟨_, filled⟩ := filled
+  obtain ⟨_, _, owing⟩ := (kinds i).owes at_ (lies _ filled)
+  obtain ⟨one, two⟩ := apart key inK
+  exact owing.signals (fit m at_) (toOption_some ran) (fun same => two (same ▸ theirs)) fun same => one (same ▸ theirs)
 
 theorem Bursts.begins {x : Item} (bursts : Bursts s x own) : own x := by
   cases bursts with
@@ -496,18 +518,20 @@ theorem active_of_enabled {work : Enabled} (enabled : actEnabled Registry.hooks 
 
 /-- **The pairing of two units enabled together, off the ghost**: each pair of the two bursts at its spot. -/
 theorem pairing_of_spotted (steps : Steps Registry.hooks ctx (Covering K) rule first start) (started : StartHolds ctx (Covering K) rule start) (sorted : Sorted K)
-    (kinds : ∀ i, UnitKind ctx inv (K i)) (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g)
+    (fit : ∀ s, inv s → Fit ctx.program s) (kinds : ∀ i, UnitKind ctx inv (K i)) (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g)
     (distinct : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Distinct a)
     {own own' : Item → Prop} {spot : Item → Item → Spot ctx.program} (spotted : Spotted ctx rule (Covering K) own own' d log s g spot) {work work' : Enabled}
     {x y : Item} (runs : itemAt work = x) (runs' : itemAt work' = y) (bursts : Bursts s x own) (bursts' : Bursts s y own')
     (enabled : actEnabled Registry.hooks ctx d (.unit work) s) (enabled' : actEnabled Registry.hooks ctx d (.unit work') s)
-    (strangers : Strangers ctx inv K d s (sideOf ctx rule own d log s g spot) (sideOf ctx rule own' d log s g fun y x => (spot x y).swap)) :
+    (strangers : Strangers (sideOf ctx rule own d log s g spot) (sideOf ctx rule own' d log s g fun y x => (spot x y).swap)) :
     Pairing ctx inv K d s (.unit work) (.unit work') := by
   have comes : Comes ctx rule own d log s g x := ⟨bursts.begins, _, _, _, _, .refl, runs ▸ active_of_enabled enabled⟩
   have comes' : Comes ctx rule own' d log s g y := ⟨bursts'.begins, _, _, _, _, .refl, runs' ▸ active_of_enabled enabled'⟩
   exact ⟨_, _, ⟨fun _ _ one other => spotted.beside one other, strangers.keys, strangers.batches⟩,
-    bursting_of_spots steps started sorted kinds pre distinct spotted runs bursts enabled comes' strangers.first,
-    bursting_of_spots steps started sorted kinds pre distinct spotted.symm runs' bursts' enabled' comes strangers.second⟩
+    bursting_of_spots steps started sorted kinds pre distinct spotted runs bursts enabled comes'
+      fun _ _ _ at_ mine ran k theirs => foreign_of_strangers fit kinds ⟨_, comes'⟩ strangers.first at_ mine ran k theirs,
+    bursting_of_spots steps started sorted kinds pre distinct spotted.symm runs' bursts' enabled' comes
+      fun _ _ _ at_ mine ran k theirs => foreign_of_strangers fit kinds ⟨_, comes⟩ strangers.second at_ mine ran k theirs⟩
 
 /-- Two signals enabled together are the heads of two batches. -/
 theorem heads_apart {k k' batch batch' : UnitKey} {signal signal' : Signal} (one : actEnabled Registry.hooks ctx d (.unit (.signal k signal batch)) s)
@@ -537,7 +561,7 @@ theorem supplied_of_ghost (fit : ∀ s, inv s → Fit ctx.program s) (kinds : �
       ∃ spot, Spotted ctx rule (Covering K) (fun other => other = itemAt work ∨ ∃ key, other = .signal key) (fun other => other = itemAt work' ∨ ∃ key, other = .signal key) d log' s g spot)
     (strangers : ∀ {d log' s g own own' spot work work'}, Derived Registry.hooks ctx rule none log { start with reporting := [] } (rule.start { start with reporting := [] }) d log' s g →
       work ≠ work' → actEnabled Registry.hooks ctx d (.unit work) s → actEnabled Registry.hooks ctx d (.unit work') s → Bursts s (itemAt work) own → Bursts s (itemAt work') own' →
-      Strangers ctx inv K d s (sideOf ctx rule own d log' s g spot) (sideOf ctx rule own' d log' s g fun y x => (spot x y).swap)) :
+      Strangers (sideOf ctx rule own d log' s g spot) (sideOf ctx rule own' d log' s g fun y x => (spot x y).swap)) :
     Supplied ctx log start := by
   refine ⟨inv, ι, K, fit, kinds, holds, fun d s work work' ⟨log', reach⟩ enabled enabled' apart => ?_⟩
   obtain ⟨g, pre⟩ := derived_of_reaches (rule := rule) reach (rule.start _)
@@ -545,7 +569,7 @@ theorem supplied_of_ghost (fit : ∀ s, inv s → Fit ctx.program s) (kinds : �
     fun derived => (fit _ (holds _ _ ⟨_, derived.reaches⟩)).settled.formed.distinct
   by_cases quiet : ∀ k : UnitKey, s.queuedSignals[k]? = none
   · obtain ⟨spot, spotted⟩ := drains pre quiet apart enabled enabled'
-    exact pairing_of_spotted steps started sorted kinds pre distinct spotted rfl rfl (.drain quiet) (.drain quiet) enabled enabled'
+    exact pairing_of_spotted steps started sorted fit kinds pre distinct spotted rfl rfl (.drain quiet) (.drain quiet) enabled enabled'
       (strangers pre apart enabled enabled' (.drain quiet) (.drain quiet))
   · have signal_ : ∀ {work}, actEnabled Registry.hooks ctx d (.unit work) s → ∃ k signal batch, work = .signal k signal batch := by
       intro work enabled
@@ -567,7 +591,7 @@ theorem supplied_of_ghost (fit : ∀ s, inv s → Fit ctx.program s) (kinds : �
     have batches := heads_apart enabled enabled' keys
     obtain ⟨spot, spotted⟩ := spotted_batches steps started batched pre batches (free pre batches ⟨_, _, _, enabled, rfl⟩ ⟨_, _, _, enabled', rfl⟩)
       ⟨_, _, ⟨⟨k, rfl, rfl⟩, _, queued⟩, ⟨k', rfl, rfl⟩, _, queued'⟩
-    exact pairing_of_spotted steps started sorted kinds pre distinct spotted rfl rfl (.batch queued) (.batch queued') enabled enabled'
+    exact pairing_of_spotted steps started sorted fit kinds pre distinct spotted rfl rfl (.batch queued) (.batch queued') enabled enabled'
       (strangers pre apart enabled enabled' (.batch queued) (.batch queued'))
 
 end Kernel.Proofs.Concurrency.Equal
