@@ -22,7 +22,7 @@ const envelope = (incoming: string[], outgoing: string[], over: Json = {}): Json
   defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, ...over,
 });
 const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null },
-  dueDate: null, followUpDate: null, priority: null, description: null } } };
+  dueDate: null, followUpDate: null, priority: null, description: null, timeouts: [] } } };
 
 /** `Start → S → End`; `S` loops over `items` and runs `Inner → Review → InnerEnd`. */
 function program(mode: string, kind: Json | string = "embedded", loop: Json = {}, options: Json = {}): Json {

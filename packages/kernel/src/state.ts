@@ -21,7 +21,7 @@ export {
   type Binding, type ConditionalWaitDetail, type EffectDetail, type IncidentDetail, InputTag, type Issuer, type MessageChannel,
   messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, optionalChannelEquals,
   type SendDescriptor, type SignalAddress, SignalAddressTag, signalAddressMatches, type SignalWaitDetail, type TimerDetail,
-  type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, jobIncidentOpen, jobSuspension, openIncident, timerIncidentOpen,
+  type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, jobIncidentOpen, jobSuspension, openIncident, timerFollowUp, timerIncidentOpen,
   type StoredSuspension, SuspensionState, suspensionOf, type JobPhase, JobPhaseTag, jobPhaseMapFlows, jobPhaseView,
 } from "./state/wait.js";
 import { type BroadcastIntent, type DeliveryInput, noStartTrigger, type SignalFiring, type StartTrigger } from "./state/input.js";
@@ -95,7 +95,7 @@ export {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, inOpenOrder, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
   type ItemSite, waitSite,
 };
-export { openItemAttachedTo, openItemPassive, siteHost, siteMapHost, sitePassive, siteRole, ItemSiteTag } from "./state/items.js";
+export { openItemAttachedTo, openItemPassive, siteHost, siteMapHost, sitePassive, siteRole, siteView, type SiteView, ItemSiteTag } from "./state/items.js";
 export { orderedFilter, orderedFind, orderedGetD, orderedInsertIfNew, orderedMapValues, orderedModify, orderedSelect, orderedValues, orderedMaxKey, orderedMinKey };
 // The closure's unit keys and keyed maps reach the step through this hub, as `Kernel.State` re-exports them (guard 15).
 export {

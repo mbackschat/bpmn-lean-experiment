@@ -35,6 +35,12 @@ structure FormMetadata where
 def FormMetadata.declaresForm (form : FormMetadata) : Bool :=
   form.key.isSome || !form.fields.isEmpty || form.ref.isSome
 
+/-- A `camunda:taskListener` of event `timeout`: its mandatory identifier and Timer (`BpmnParse.java:3095-3110`). Its body is
+a listener's, which R-18 owns. -/
+structure TaskTimeout where
+  id : String
+  trigger : TimerTrigger
+
 /-- The name, assignee, candidates, dates and priority are values CIB creates an expression from
 (`BpmnParse.java:2829-2831`, `:2946-2990`) and evaluates when the task opens (`TaskDecorator#decorate`): a literal is
 read as written, an expression only under `Evaluator.juel` (the Task fields level). Each candidate entry is one entry of
@@ -51,6 +57,7 @@ structure UserWork where
   /-- The task's `documentation` as CIB joins it (`BpmnParse#parseDocumentation`: each text trimmed, a blank line
   between); what it means is the profile's `TaskDescription`. -/
   description : Option ValueSource := none
+  timeouts : List TaskTimeout := []
 
 /-- `instantiate` marks a Receive Task that instantiates its Process (BPMN 2.0.2 §10.3.3, Table 10.10).
 `dataOutputs` are the Data Outputs of its `ioSpecification` and `outputSets` counts its OutputSets; a Receive Task

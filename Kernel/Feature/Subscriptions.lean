@@ -134,6 +134,10 @@ def timerDetail (ctx : Ctx) (arming : Arming) (trigger : TimerTrigger) : Except 
     -- dynamic-only(via Code.dynamic): an evaluated lexeme's code is the run-time twin of its admission refusal
     else .error (.unsupported code.dynamic)
 
+/-- The Timer of a User Task's timeout listener, which may repeat (`TimerDeclarationImpl.java`, R-N4). -/
+def timeoutDetail (ctx : Ctx) (context : EvalContext) (trigger : TimerTrigger) : Except Failure TimerDetail :=
+  timerDetail ctx { values := context, repeats := true } trigger
+
 /-- The item a subscription opens, or `none` for a trigger that propagation delivers. -/
 def waitKind (ctx : Ctx) (arming : Arming) (subscription : Subscription) : Except Failure (Option OpenKind) :=
   match subscription.trigger with
@@ -417,19 +421,8 @@ def admitFiring (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscri
   -- Only `Conditions.fireAll` fires a Conditional item, once its predicate held and its contest is resolved.
   | .condition _ => if view.conditional.isSome then .ok (state, []) else .error (.rejected "not-a-conditional-subscription")
 
-/-- A cycle Timer's next occurrence (`Timer.successor`: one period, or the next Cron match, after the deadline it fired
-at, never after the firing's own time), `none` once its count is spent or for a Timer that failed before, whose first
-failure armed it already, as CIB arms the next cycle's job when a cycle's job first fails
-(`RepeatingFailedJobListener.java:57-70`) and marks the failed one so its later run arms none (`TimerEntity.java:85-86`). -/
-def followUp (timer : TimerDetail) : Option TimerDetail :=
-  match timer.retries, timer.recurrence with
-  | none, some recurrence =>
-    (Timer.successor timer.deadlineMs recurrence).map fun (next, followed) =>
-      { deadlineMs := next, recurrence := some { recurrence with remaining := followed.remaining } }
-  | some _, _ | none, none => none
-
 /-- What remains of a fired subscription that does not interrupt: a Message subscription stays open with the same
-identity, a cycle Timer opens its next occurrence (`followUp`) keeping its attachment, and any other Timer closes. The
+identity, a cycle Timer opens its next occurrence (`TimerDetail.followUp`) keeping its attachment, and any other Timer closes. The
 result is the reservation the firing may begin, `none` when the item stays open, whose identity then remains the
 subscription's. -/
 def afterFiring (state : State) (item : OpenItem) : State × Option OccurrenceId :=
@@ -437,7 +430,7 @@ def afterFiring (state : State) (item : OpenItem) : State × Option OccurrenceId
   | none => (state, none)
   | some timer =>
     let closed := state.closeItem item.id
-    match followUp timer with
+    match timer.followUp with
     | none => (closed, some item.id.occurrence)
     | some next =>
       ((closed.openSubscription (.timer next) item.element item.scope item.site).1, some item.id.occurrence)
@@ -546,7 +539,7 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
 date): a fall to none opens its incident, as its next generation (`JobDetail.failures`,
 `TimerDetail.failures`), whose cancellation the profile fixes now, as an effect incident's (`Feature.Work.effectResult`);
 a rise above none resolves it, and nothing holds a job's open (`JobDetail.incidentHeld`). A cycle Timer's first failure
-also arms its next occurrence (`followUp`), on the subscription the Timer's element is, a boundary or a start Event. -/
+also arms its next occurrence (`TimerDetail.followUp`), at the Timer's own site. -/
 def setJobRetries (ctx : Ctx) (item : OpenItem) (retries : Nat) (dueMs : Option Nat) (state : State) : Outcome :=
   match item.kind.view.job, item.kind.view.timer with
   | some job, _ =>
@@ -561,14 +554,9 @@ def setJobRetries (ctx : Ctx) (item : OpenItem) (retries : Nat) (dueMs : Option 
       deadlineMs := dueMs.getD timer.deadlineMs, retries := some retries
       failures := if opens then timer.failures + 1 else timer.failures
       cancellable := if opens then ctx.program.options.incidentProcessCancellation else timer.cancellable }
-    match followUp timer with
+    match timer.followUp with
     | none => .ok (state.rekindItem item.id failed)
-    | some next =>
-      match ctx.program.boundary? item.element, (ctx.program.element? item.element).bind (·.start?) with
-      | none, none => .error (.semanticFailure .invariant "timer-follow-up-without-subscription")
-      | some _, _ | none, some _ =>
-        .ok ((state.openSubscription (.timer next) item.element item.scope item.site).1.rekindItem
-          item.id failed)
+    | some next => .ok ((state.openSubscription (.timer next) item.element item.scope item.site).1.rekindItem item.id failed)
   | none, none => .error (.semanticFailure .invariant "job-retries-without-job")
 
 /-- Whether the item is a job, an asynchronous continuation's or a Timer's, without retries left. CIB's job executor
@@ -620,6 +608,8 @@ def trigger (hooks : SubscriptionsHooks) (ctx : Ctx) (item : OpenItem) (fired : 
     match element.bind (·.start?) |>.bind fun (header, _) => header.parent with
     | some eventSubProcess => fireEventStart hooks ctx eventSubProcess item fired state
     | none => .error (.semanticFailure .invariant "trigger-without-subscription")
+  -- A timeout's Timer stands at its User Task, whose firings `Step.fireItem` hands to `Hooks.triggerActivity`.
+  | .timeout _ _ => .error (.semanticFailure .invariant "trigger-without-subscription")
 
 /-- `Hooks.arriveCatch`: the catch Event's occurrence waits on its subscription. -/
 def arriveCatch (ctx : Ctx) (_ : Header) (_ : EventPayload) (subscription : Subscription) (occurrence : Occurrence)

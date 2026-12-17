@@ -157,6 +157,7 @@ import {
   type Subscription,
   type Throw,
   type TimerSchedule,
+  type TimerTrigger,
   type TransactionMethod,
   type Trigger,
   type ResourceExpression,
@@ -326,8 +327,10 @@ const itemDecl = struct<ItemDecl>("ItemDecl", {
 
 const qName = struct<QName>("QName", { namespace: option(string), localName: string });
 
+const timerTrigger = struct<TimerTrigger>("TimerTrigger", { schedule: timerSchedule, exclusive: option(bool) });
+
 const trigger = inductive<Trigger>("Trigger", {
-  [TriggerTag.Timer]: { payload: struct("TimerTrigger", { schedule: timerSchedule, exclusive: option(bool) }) },
+  [TriggerTag.Timer]: { payload: timerTrigger },
   [TriggerTag.Message]: { payload: messageTrigger },
   [TriggerTag.Signal]: { payload: struct("SignalTrigger", { signalRef: option(qName), name: option(valueSource) }) },
   [TriggerTag.Condition]: {
@@ -447,6 +450,7 @@ const work = inductive<Work>("Work", {
       followUpDate: option(valueSource),
       priority: option(valueSource),
       description: option(valueSource),
+      timeouts: list(struct("TaskTimeout", { id: string, trigger: timerTrigger })),
     }),
   },
   [WorkTag.Receive]: {

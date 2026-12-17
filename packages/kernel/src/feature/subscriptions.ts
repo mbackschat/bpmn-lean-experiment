@@ -82,6 +82,7 @@ import {
   occurrenceOf,
   openItemKey,
   openKindView,
+  timerFollowUp,
   timerIncidentOpen,
   type WaitView,
   openSubscription,
@@ -121,7 +122,7 @@ import {
 import {
   EvaluationTag, admitValues, attachedItems, boundaryFire, deliveryTriggerChannel, evalContext,
   messageTriggerChannel, ctxPositionLe, disarm, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
-  ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, nameWithinBound, successor,
+  ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, nameWithinBound,
 } from "../hooks.js";
 import {
   armed, conditionOf, evaluateItem, fireAll, predicateHolds, region, resolveContests, withdrawal, withdrawalRemoves,
@@ -343,6 +344,11 @@ function timerDetail(ctx: Ctx, arming: Arming, trigger: TimerTrigger): Result<Ti
         : failed(FailureTag.Unsupported, dynamicCode(classified.code));
   }
   return assertNever(classified);
+}
+
+/** Lean's `timeoutDetail`: the Timer of a User Task's timeout listener, which may repeat (`TimerDeclarationImpl.java`, R-N4). */
+export function timeoutDetail(ctx: Ctx, context: EvalContext, trigger: TimerTrigger): Result<TimerDetail> {
+  return timerDetail(ctx, { values: context, names: context, repeats: true }, trigger);
 }
 
 /** The item a subscription opens, or `null` for a trigger that propagation delivers. */
@@ -756,25 +762,8 @@ function admitFiring(hooks: SubscriptionsHooks, ctx: Ctx, subscription: Subscrip
 }
 
 /**
- * Lean's `followUp`: a cycle Timer's next occurrence (`il/timer.ts#successor`: one period, or the next Cron match, after
- * the deadline it fired at, never after the firing's own time), `null` once its count is spent or for a Timer that
- * failed before, whose first failure armed it already, as CIB arms the next cycle's job when a cycle's job first fails
- * (`RepeatingFailedJobListener.java:57-70`) and marks the failed one so its later run arms none
- * (`TimerEntity.java:85-86`).
- */
-function followUp(timer: TimerDetail): TimerDetail | null {
-  const recurrence = timer.recurrence;
-  if (timer.retries !== null || recurrence === null) return null;
-  const followed = successor(timer.deadlineMs, recurrence);
-  return followed === null ? null : {
-    deadlineMs: followed[0], recurrence: { ...recurrence, remaining: followed[1].remaining }, retries: null, failures: 0,
-    cancellable: false,
-  };
-}
-
-/**
  * What remains of a fired subscription that does not interrupt: a Message subscription stays open with the same
- * identity, a cycle Timer opens its next occurrence (`followUp`) keeping its attachment, and any other Timer closes. The
+ * identity, a cycle Timer opens its next occurrence (`timerFollowUp`) keeping its attachment, and any other Timer closes. The
  * result is the reservation the firing may begin, `null` when the item stays open, whose identity then remains the
  * subscription's.
  */
@@ -782,7 +771,7 @@ function afterFiring(state: State, item: OpenItem): readonly [State, OccurrenceI
   const timer = openKindView(item.kind).timer;
   if (timer === null) return [state, null];
   const closed = closeItem(state, item.id);
-  const next = followUp(timer);
+  const next = timerFollowUp(timer);
   if (next === null) return [closed, item.id.occurrence];
   const kind: OpenKind = { tag: OpenKindTag.Timer, detail: next };
   return [openSubscription(closed, kind, item.element, item.scope, item.site)[0], item.id.occurrence];
@@ -927,7 +916,7 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
  * deadline is its job's due date): a fall to none opens its incident, as its next generation
  * (`failures`), whose cancellation the profile fixes now, as an effect incident's (`effectResult` in `feature/work.ts`);
  * a rise above none resolves it, and nothing holds a job's open (`incidentHeld`). A cycle Timer's first failure also
- * arms its next occurrence (`followUp`), on the subscription the Timer's element is, a boundary or a start Event.
+ * arms its next occurrence (`timerFollowUp`), at the Timer's own site.
  */
 export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, dueMs: number | null, state: State): Outcome {
   const view = openKindView(item.kind);
@@ -959,12 +948,8 @@ export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, dueMs: 
       cancellable: opens ? ctx.program.options.incidentProcessCancellation : timer.cancellable,
     },
   };
-  const next = followUp(timer);
+  const next = timerFollowUp(timer);
   if (next === null) return committed(rekindItem(state, item.id, failed));
-  const element = programElement(ctx.program, item.element);
-  if (programBoundary(ctx.program, item.element) === null && (element === null || elementStart(element) === null)) {
-    return semanticFailure(SemanticCause.Invariant, "timer-follow-up-without-subscription");
-  }
   const armed = openSubscription(state, { tag: OpenKindTag.Timer, detail: next }, item.element, item.scope, item.site)[0];
   return committed(rekindItem(armed, item.id, failed));
 }
@@ -1027,6 +1012,9 @@ export function trigger(hooks: SubscriptionsHooks, ctx: Ctx, item: OpenItem, fir
       if (eventSubProcess === null) return semanticFailure(SemanticCause.Invariant, "trigger-without-subscription");
       return fireEventStart(hooks, ctx, eventSubProcess, item, fired, state);
     }
+    // A timeout's Timer stands at its User Task, whose firings `fireItem` hands to `triggerActivity`.
+    case ItemSiteTag.Timeout:
+      return semanticFailure(SemanticCause.Invariant, "trigger-without-subscription");
   }
   return assertNever(site);
 }

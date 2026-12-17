@@ -940,7 +940,8 @@
         "work.user.formKey",
         "work.user.formRef",
         "work.user.name",
-        "work.user.priority"
+        "work.user.priority",
+        "work.user.timeoutListener"
       ]
     }
   }

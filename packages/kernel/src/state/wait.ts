@@ -4,6 +4,7 @@
  * re-exports it.
  */
 import { assertNever, type FlowId, type QName, type TimerRecurrence, type Value } from "../il/types.js";
+import { successor } from "../il/timer.js";
 
 export type Binding = readonly [string, Value];
 
@@ -103,7 +104,7 @@ export interface ConditionalWaitDetail {
  * whether its job is suspended, absent when active, as a job's (`suspensionOf`), and `cancellable` fixed when its incident
  * opens, as a job's (`JobDetail`). A failed Timer stays this item, at its deadline,
  * and its incident is read from it (`timerIncidentOpen`). A cycle's next occurrence is armed once per Timer
- * (`followUp` in `feature/subscriptions.ts`): by its first failure, or else by its firing.
+ * (`timerFollowUp`): by its first failure, or else by its firing.
  */
 export interface TimerDetail {
   readonly deadlineMs: number;
@@ -122,6 +123,23 @@ export interface TimerDetail {
 /** Lean's `TimerDetail.incidentOpen`: a failed Timer's incident is open while it has no retries left, as a job's is. */
 export function timerIncidentOpen(timer: TimerDetail): boolean {
   return timer.retries === 0;
+}
+
+/**
+ * Lean's `TimerDetail.followUp`: a cycle Timer's next occurrence (`il/timer.ts#successor`: one period, or the next Cron match, after
+ * the deadline it fired at, never after the firing's own time), `null` once its count is spent or for a Timer that
+ * failed before, whose first failure armed it already, as CIB arms the next cycle's job when a cycle's job first fails
+ * (`RepeatingFailedJobListener.java:57-70`) and marks the failed one so its later run arms none
+ * (`TimerEntity.java:85-86`).
+ */
+export function timerFollowUp(timer: TimerDetail): TimerDetail | null {
+  const recurrence = timer.recurrence;
+  if (timer.retries !== null || recurrence === null) return null;
+  const followed = successor(timer.deadlineMs, recurrence);
+  return followed === null ? null : {
+    deadlineMs: followed[0], recurrence: { ...recurrence, remaining: followed[1].remaining }, retries: null, failures: 0,
+    cancellable: false,
+  };
 }
 
 /** What a Send Task's or throwing Message's effect addresses (PC-AUTO-04, PC-MESSAGE-09). */

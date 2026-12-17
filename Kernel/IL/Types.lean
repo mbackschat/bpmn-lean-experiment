@@ -36,28 +36,6 @@ structure FlowId where
 
 /-! ## Subscriptions -/
 
-inductive CycleDialect where
-  | iso8601
-  | cron
-  deriving DecidableEq
-
-inductive TimerSchedule where
-  | duration (value : ValueSource)
-  | date (value : ValueSource)
-  | cycle (value : ValueSource) (dialect : CycleDialect)
-
-/-- The value a schedule of any family is read from. -/
-def TimerSchedule.value : TimerSchedule → ValueSource
-  | .duration value => value
-  | .date value => value
-  | .cycle value _ => value
-
-/-- `exclusive` is the definition's `camunda:exclusive`, `none` when absent (`BpmnParse.java:3602`); admission refuses
-it (`job.exclusive`). -/
-structure TimerTrigger where
-  schedule : TimerSchedule
-  exclusive : Option Bool := none
-
 /-- `signalRef` is the Signal the event references, `none` when the model names none; `name` is that Signal's `name`
 (BPMN 2.0.2 Table 10.100), `none` when it has none. -/
 structure SignalTrigger where

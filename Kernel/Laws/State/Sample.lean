@@ -41,7 +41,8 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
     (unstarted : ∀ item ∈ itemList (sample kind).openItems, ((program.element? item.element).bind (·.start?)).isSome = false)
     (sited : ∀ item ∈ itemList (sample kind).openItems, Sited program kind item.element) (unjobbed : kind.view.job = none)
     (fits : ∀ item ∈ itemList (sample kind).openItems, Subscribed kind →
-      ((program.element? item.element).bind (·.activity?)).isSome = true ∨ Declares program .wait item.element) :
+      ((program.element? item.element).bind (·.activity?)).isSome = true ∨ Declares program .wait item.element)
+    (timed : kind.view.timer.isSome = true → ∀ item ∈ itemList (sample kind).openItems, Laws.IL.Reservable program item.element) :
     WellFormed program (sample kind) where
   issued := ⟨fun occurrence member => by
       simp only [sample, occurrences_eq, mem_sampleOccurrences] at member
@@ -131,7 +132,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
         simp [innerItem, outerItem]), List.mem_cons, List.not_mem_nil, or_false] at member
       rcases member with rfl | rfl <;> rfl
     exact ⟨same ▸ sited item member, fun job found => (by rw [same, unjobbed] at found; cases found),
-      fun _ => by rw [waits, role_wait], by rw [waits]; exact ⟨same ▸ unjobbed, fun subscribed => fits item member (same ▸ subscribed)⟩⟩
+      fun timer => by rw [waits]; exact .inl ⟨role_wait, timed (same ▸ timer) item member⟩, by rw [waits]; exact ⟨same ▸ unjobbed, fun subscribed => fits item member (same ▸ subscribed)⟩⟩
   stagedItems := fun occurrence member holds => by
     simp only [sample, occurrences_eq, mem_sampleOccurrences] at member
     rcases member with rfl | rfl | rfl <;> exact (not_stagedInstance_flow (by rfl) holds).elim

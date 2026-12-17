@@ -1073,12 +1073,12 @@ theorem fireItem_ok {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired
   · exact .inr ran
   split at ran <;> first | exact .inl ⟨_, _, ‹_›, ran⟩ | exact .inr ran
 
-/-- A fired item that holds no job and stands off an Activity goes to `Hooks.trigger`. -/
-theorem fireItem_trigger {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired} {state : State}
-    (unjobbed : item.kind.view.job = none) (unactive : (ctx.program.element? item.element).bind (·.activity?) = none) :
-    fireItem hooks ctx item fired state = hooks.trigger ctx item fired state := by
-  unfold fireItem
-  simp [unjobbed, unactive]
+/-- `Step.fireItem` restated: a job's item goes to `Hooks.trigger`, an Activity's other item back to its Activity. -/
+theorem fireItem_eq {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired} {state : State} :
+    fireItem hooks ctx item fired state = if item.kind.view.job.isSome then hooks.trigger ctx item fired state else
+      ((ctx.program.element? item.element).bind (·.activity?)).elim (hooks.trigger ctx item fired state)
+        fun found => hooks.triggerActivity ctx found.1 found.2 item fired state := by
+  unfold fireItem; rcases (ctx.program.element? item.element).bind (·.activity?) with _ | ⟨_, _⟩ <;> rfl
 
 /-- A queued firing fires the item open under its key: it names no target `stale` or `gone` reads. -/
 theorem dispatchSignal_fire {hooks : Hooks} {ctx : Ctx} {key : ItemKey} {fired : Fired} {state : State} {item : OpenItem}

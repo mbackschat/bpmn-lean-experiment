@@ -2,7 +2,9 @@ module
 
 public import Kernel.IL.Types
 public import Kernel.Laws.IL.Sites
+import Kernel.Laws.IL.Types.Work
 import all Kernel.IL.Types
+import all Kernel.IL.Types.Message
 
 /-! # Laws of the IL's types: what `Kernel.IL.Types`' queries return
 
@@ -233,6 +235,22 @@ theorem effect?_unlisted (form : UnlistedThrow) : (Throw.unlisted form).effect? 
 What a reservation's element (`State.reserve`) may be, for the records that require it of a feature's reservations
 (`Kernel.Proofs.Frame.OccursAlongside`): a boundary's identifier, or a catching element's that carries no envelope, so
 that no reservation `Step` begins is a throw Event's. The predicates are `Kernel.Laws.IL.Sites`'. -/
+
+/-- The timeout listeners of an Activity whose work is a User Task are the task's. -/
+theorem timeouts_user {program : Program} {element : ElementId} {header : Header} {payload : ActivityPayload} {task : UserWork}
+    (activity : (program.element? element).bind (·.activity?) = some (header, payload)) (user : payload.work = .user task) :
+    timeoutsOf program element = task.timeouts := by
+  unfold timeoutsOf
+  rw [activity]
+  simp [user, user?_user]
+
+/-- An element with a timeout listener is an Activity. -/
+theorem TimesOut.activity {program : Program} {element : ElementId} (timesOut : TimesOut program element) :
+    ((program.element? element).bind (·.activity?)).isSome = true := by
+  unfold TimesOut timeoutsOf at timesOut
+  cases found : (program.element? element).bind (·.activity?) with
+  | none => simp [found] at timesOut
+  | some _ => rfl
 
 /-- Whether a program stands an element's handler job reads the element's own `Element.standsHandler` (R-07). -/
 theorem standsHandler_program (program : Program) (id : ElementId) :

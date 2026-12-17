@@ -58,7 +58,7 @@ import {
 import { retryCycle, retryDue, type RetryCycle } from "./il/timer.js";
 // The Timer lexemes reach the features through this hub, as Lean's `Kernel.Hooks` imports `Kernel.IL.Timer` publicly,
 // so `il/timer.ts` keeps five direct importers (guard 15).
-export { ClassifiedTag, TimerKind, armAt, classify, dynamicCode, successor } from "./il/timer.js";
+export { ClassifiedTag, TimerKind, armAt, classify, dynamicCode, resolve, type Resolved } from "./il/timer.js";
 import {
   DeliveryTriggerTag,
   FailureTag,
@@ -112,7 +112,7 @@ import {
   compareClaimSlot, compareIssue, compareIssuePlace, freshIssue, type InstanceName, instanceTextWith, orderedEntries, orderedGet,
   scopeOf, type ActivationSlot, orderedSize, compareOccurrenceId, compareOccurrenceKey, inOpenOrder, ActivationRole, requested,
   spelledRole,
-  activationRoleIsElement, activationRoleSharesCounter, siteRole,
+  activationRoleIsElement, activationRoleSharesCounter, siteRole, siteView,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
@@ -573,9 +573,12 @@ export function lowered(defaultRetries: number, retries: number | null): number 
  * looping element stands only its body's jobs there (`elementJobBefore`, `elementJobAfter`). An absent or empty text reads the
  * profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics
  * carry none, gets no cycle at all, not even the default, as CIB sets one only on an asynchronous activity
- * (`DefaultFailedJobParseListener.java:161-179`). `null` is CIB's standard strategy, also for a text outside the subset.
+ * (`DefaultFailedJobParseListener.java:161-179`). Nor does a User Task's timeout listener's Timer, whatever its task
+ * carries: CIB looks a cycle up for the handler types it lists only, which omit `timer-task-listener`
+ * (`DefaultJobRetryCmd.java:47-53,63-67,126-142`). `null` is CIB's standard strategy, also for a text outside the subset.
  */
 export function retryCycleOf(program: Program, item: OpenItem): RetryCycle | null {
+  if (siteView(item.site).listener !== null) return null;
   // `null`: CIB parses no cycle for the element.
   const texts = ((): readonly string[] | null => {
     const boundary = programBoundary(program, item.element);

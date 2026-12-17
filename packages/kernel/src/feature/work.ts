@@ -44,6 +44,8 @@ import {
   type MultiInstance,
   type Program,
   type RuleWork,
+  type TaskTimeout,
+  type TimerTrigger,
   type UserWork,
   type Value,
   type ValueSource,
@@ -57,6 +59,7 @@ import {
   FailureTag,
   FiredTag,
   InstanceStatus,
+  ItemSiteTag,
   OpenKindTag,
   RaisedTag,
   SignalTag,
@@ -64,16 +67,19 @@ import {
   committed,
   completeSignal,
   bindLocals,
+  closeItem,
   enterScope,
   failed,
   failedWith,
   IncidentSubjectTag,
+  leaveFlows,
   leaveOutgoing,
   leaveRaised,
   localScope,
   occurrenceOf,
   openItem,
   openKindView,
+  openSubscription,
   optionalChannelEquals,
   ownScope,
   signal,
@@ -94,6 +100,9 @@ import {
   type ScopeOccurrence,
   type ScopeOccurrenceId,
   type State,
+  type TimerDetail,
+  timerFollowUp,
+  timerIncidentOpen,
   type UserTaskDetail,
   SemanticCause,
   semanticFailure,
@@ -126,6 +135,38 @@ export function scriptSnapshot(program: Program, state: State, scope: ScopeOccur
 /** Open the item an Activity of a waiting kind waits on (Lean's `Laws.Work.Waits`). */
 function openWork(kind: OpenKind, occurrence: Occurrence, state: State): State {
   return openItem(state, kind, occurrence);
+}
+
+/**
+ * Lean's `openTimeouts`: the Timers of a User Task's timeout listeners (R-N4), each on the task's job counter and hanging on
+ * the task, opened as the task is, in declaration order (`ExecutionEntity.java:418-424`).
+ */
+function openTimeouts(hooks: WorkHooks, ctx: Ctx, occurrence: Occurrence, timeouts: readonly TaskTimeout[], state: State): Outcome {
+  let opened = state;
+  for (const timeout of timeouts) {
+    const context = evalContext(opened, ctx.program, ownScope(opened, occurrence.id, occurrence.scope));
+    const detail = hooks.timeoutDetail(ctx, context, timeout.trigger);
+    if (!detail.ok) return failedWith(detail.failure);
+    const site = { tag: ItemSiteTag.Timeout, task: occurrence.id, listener: timeout.id } as const;
+    opened = openSubscription(opened, { tag: OpenKindTag.Timer, detail: detail.value }, occurrence.element, occurrence.scope, site)[0];
+  }
+  return committed(opened);
+}
+
+/**
+ * Lean's `fireTimeout`: a timeout listener's Timer ran (R-N4): its item closes and its anchor completes by no flow, a
+ * repeating one opening its next occurrence first; the task keeps waiting (`TimerTaskListenerJobHandler.java:38-54`). One
+ * without retries left is refused first, as `retriesExhausted` in `feature/subscriptions.ts` refuses any other Timer. The
+ * listener's body is R-18's.
+ */
+function fireTimeout(item: OpenItem, timer: TimerDetail, logicalTimeMs: number, state: State): Outcome {
+  if (timerIncidentOpen(timer)) return failed(FailureTag.Rejected, "job-retries-exhausted");
+  if (logicalTimeMs !== timer.deadlineMs || timer.deadlineMs > state.logicalTimeMs) return failed(FailureTag.Rejected, "timer-not-due");
+  const closed = closeItem(state, item.id);
+  const next = timerFollowUp(timer);
+  const armed = next === null ? closed
+    : openSubscription(closed, { tag: OpenKindTag.Timer, detail: next }, item.element, item.scope, item.site)[0];
+  return committed(signal(armed, completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward)));
 }
 
 /**
@@ -446,12 +487,15 @@ export interface WorkHooks {
   readonly criteriaHold: (state: State, scope: ScopeOccurrenceId, criteria: readonly CorrelationMatch[]) => Result<boolean>;
   /** `feature/subscriptions/delivery.ts#payloadBindings`: what a Message payload writes through the outputs that read it. */
   readonly payloadBindings: (ctx: Ctx, nowMs: number, outputs: readonly Mapping[], payload: Value) => Result<readonly Binding[]>;
+  /** `feature/subscriptions.ts#timeoutDetail`: the Timer a timeout listener arms, its value read in the context given. */
+  readonly timeoutDetail: (ctx: Ctx, context: EvalContext, trigger: TimerTrigger) => Result<TimerDetail>;
 }
 
 export const defaultWorkHooks: WorkHooks = {
   runDecision: () => semanticFailure(SemanticCause.Invariant, "work-rule"), // a registry without the hook
   criteriaHold: () => semanticFailure(SemanticCause.Invariant, "work-criteria"), // a registry without the hook
   payloadBindings: () => semanticFailure(SemanticCause.Invariant, "work-payload"), // a registry without the hook
+  timeoutDetail: () => semanticFailure(SemanticCause.Invariant, "work-timeout"), // a registry without the hook
 };
 
 /**
@@ -510,7 +554,8 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
     case WorkTag.User: {
       const detail = userTaskDetail(ctx, evalContext(entered, ctx.program, ownScope(entered, occurrence.id, occurrence.scope)), work.payload, inputs);
       if (!detail.ok) return failedWith(detail.failure);
-      return committed(openWork({ tag: OpenKindTag.UserTask, detail: detail.value }, occurrence, entered));
+      return openTimeouts(hooks, ctx, occurrence, work.payload.timeouts,
+        openWork({ tag: OpenKindTag.UserTask, detail: detail.value }, occurrence, entered));
     }
     case WorkTag.Receive: {
       if (!begunByToken) return failed(FailureTag.Unsupported, "scope-implicit-start");
@@ -889,7 +934,9 @@ export function cancelIncidentProcess(_ctx: Ctx, state: State): Outcome {
  * criterion: `unsupported` under `ModeledKey`, which does not select one, and checked in the task's own scope under
  * `ApiCriteria` (`WorkHooks.criteriaHold`), as a Message subscription checks it. The delivery's own variables follow the
  * mapped outputs among the completion's writes, as on a catch (CIB-EXT-0025); `Hooks.delivered` admits them only under
- * `DeliveryVariables.Installs`.
+ * `DeliveryVariables.Installs`. A Timer's fire is a timeout listener's (`fireTimeout`): its site stands at an Activity
+ * and holds a Timer, so neither `activity-timer-without-timer` nor `feature/subscriptions.ts#trigger`'s arm at that site
+ * is reachable on either path a fire takes (`Proofs.Step.timerFire_activity`, `Proofs.Step.dispatchFire_activity`).
  */
 export function triggerActivity(
   hooks: WorkHooks,
@@ -901,8 +948,11 @@ export function triggerActivity(
   state: State,
 ): Outcome {
   switch (fired.tag) {
-    case FiredTag.Timer:
-      return semanticFailure(SemanticCause.Invariant, "activity-timer-without-timer");
+    case FiredTag.Timer: {
+      const timer = openKindView(item.kind).timer;
+      return timer === null ? semanticFailure(SemanticCause.Invariant, "activity-timer-without-timer")
+        : fireTimeout(item, timer, fired.logicalTimeMs, state);
+    }
     case FiredTag.Signal:
       return semanticFailure(SemanticCause.Invariant, "activity-signal-without-signal");
     case FiredTag.Condition:

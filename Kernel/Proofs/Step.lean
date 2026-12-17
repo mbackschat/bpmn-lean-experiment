@@ -1172,4 +1172,53 @@ theorem registered_unwritten (ctx : Ctx) (t : State) : Registry.hooks.written ct
   rw [Laws.Registry.hooks_written]
   exact Laws.Subscriptions.offerWrites_nil ctx t
 
+/-! ## A Timer's fire at an Activity
+
+Every way a fire reaches `Step.fireItem`, a Timer input's lookup or a queued firing, hands it a fitted one, and a fitted
+Timer's fire on an Activity's item that is no job runs `Feature.Work.fireTimeout` on the item's Timer. So
+`activity-timer-without-timer`, and `Feature.Subscriptions.trigger`'s arm at a timeout listener's site, are unreachable
+from a well-formed state; the code keeps each check. -/
+
+/-- A fitted Timer's fire on an Activity's item that is no job runs the timeout of the item's own Timer. -/
+theorem fireItem_fireTimeout {ctx : Ctx} {item : OpenItem} {at_ : Nat} {state : State}
+    (unjobbed : item.kind.view.job = none) (active : ((ctx.program.element? item.element).bind (·.activity?)).isSome = true)
+    (fits : Laws.State.FiredFits (.timer at_) item.kind) : ∃ timer, item.kind.view.timer = some timer ∧
+      Step.fireItem Registry.hooks ctx item (.timer at_) state = Feature.Work.fireTimeout item timer at_ state := by
+  obtain ⟨⟨header, payload⟩, activity⟩ := Option.isSome_iff_exists.mp active
+  obtain ⟨timer, found, ran⟩ := Laws.Work.triggerActivity_timer (hooks := Registry.workHooks) (ctx := ctx)
+    (header := header) (payload := payload) (state := state) fits unjobbed
+  exact ⟨timer, found, by rw [Laws.Step.fireItem_activity unjobbed activity, Laws.Registry.hooks_triggerActivity, ran]⟩
+
+/-- What fits an item at a timeout listener's site is a Timer's fire, and runs that timeout, whether the fire runs in the
+well-formed state `held` the item is open in or in the one the closure took the fire off its queue into. -/
+theorem fireItem_timeout {ctx : Ctx} {item : OpenItem} {fired : Fired} {held state : State} {task : OccurrenceId}
+    {listener : String} (formed : Laws.State.WellFormed ctx.program held) (member : item ∈ itemList held.openItems)
+    (site : item.site = .timeout task listener) (fits : Laws.State.FiredFits fired item.kind) :
+    ∃ at_ timer, fired = .timer at_ ∧ item.kind.view.timer = some timer ∧
+      Step.fireItem Registry.hooks ctx item fired state = Feature.Work.fireTimeout item timer at_ state := by
+  obtain ⟨active, isTimer⟩ := Laws.Subscriptions.timeout_activity formed member site
+  have placed := (formed.sited item member).2.2.2
+  rw [site] at placed
+  obtain ⟨at_, timed⟩ := fits_timer (.inr isTimer) fits
+  obtain ⟨timer, found, ran⟩ := fireItem_fireTimeout (state := state) (placed.unjobbed nofun nofun) active (timed ▸ fits)
+  exact ⟨at_, timer, timed, found, timed ▸ ran⟩
+
+/-- `fireItem_fireTimeout` for the item a Timer input names (`Step.timerItem?`). -/
+theorem timerFire_activity {ctx : Ctx} {state : State} {occurrence : OccurrenceRef} {item : OpenItem} {at_ : Nat}
+    (named : Step.timerItem? ctx state occurrence = some item) (unjobbed : item.kind.view.job = none)
+    (active : ((ctx.program.element? item.element).bind (·.activity?)).isSome = true) :
+    ∃ timer, item.kind.view.timer = some timer ∧
+      Step.fireItem Registry.hooks ctx item (.timer at_) state = Feature.Work.fireTimeout item timer at_ state :=
+  fireItem_fireTimeout unjobbed active (timerFire_fits at_ (Laws.Step.timerItem?_eq ▸ named)).2
+
+/-- `fireItem_fireTimeout` for a queued Timer's fire the closure takes off a well-formed queue (`Laws.State.Popped`). -/
+theorem dispatchFire_activity {ctx : Ctx} {key : ItemKey} {at_ : Nat} {state : State} {item : OpenItem}
+    (popped : Laws.State.Popped (Laws.State.WellFormed ctx.program) (.fire key (.timer at_)) state)
+    (found : state.openItems[key]? = some item) (unjobbed : item.kind.view.job = none)
+    (active : ((ctx.program.element? item.element).bind (·.activity?)).isSome = true) :
+    ∃ timer, item.kind.view.timer = some timer ∧
+      Step.dispatchSignal Registry.hooks ctx (.fire key (.timer at_)) state = Feature.Work.fireTimeout item timer at_ state := by
+  rw [Laws.Step.dispatchSignal_fire found]
+  exact fireItem_fireTimeout unjobbed active (Laws.Subscriptions.popped_fire_fits popped found)
+
 end Kernel.Proofs.Step

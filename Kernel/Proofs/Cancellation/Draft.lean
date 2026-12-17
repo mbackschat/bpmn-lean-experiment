@@ -72,7 +72,7 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
   subscribeMessage s _ _ _ _ same _ _ _ _ _ _ := by rw [openSubscription_journal]; exact same
   subscribeSignal s _ _ _ _ same _ _ _ _ _ _ := by rw [openSubscription_journal]; exact same
   subscribeConditional s _ _ _ _ same _ _ _ _ _ _ := by rw [openSubscription_journal]; exact same
-  follow s _ _ _ same _ _ _ _ := by
+  follow s _ _ _ same _ _ := by
     rw [Laws.State.rekindItem_eq, openSubscription_journal]
     exact same
   subscribed s kind element scope site _ := by

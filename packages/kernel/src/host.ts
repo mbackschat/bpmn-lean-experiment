@@ -49,7 +49,6 @@ import {
   type Work,
   programPublishesOccurrences,
 } from "./il/types.js";
-import { resolve, type Resolved } from "./il/timer.js";
 import {
   ActivationRole,
   instanceOf, instanceText,
@@ -76,7 +75,7 @@ import {
   activationRolePublished,
   jobPhaseMapFlows,
 } from "./state.js";
-import { messageTriggerChannel } from "./hooks.js";
+import { messageTriggerChannel, resolve, type Resolved } from "./hooks.js";
 
 // The host records a step's failure and bounds the names it publishes as the kernel does; `Kernel/Host.lean` imports
 // `Hooks` and through it `State` publicly, so these are the host interface's in Lean too.

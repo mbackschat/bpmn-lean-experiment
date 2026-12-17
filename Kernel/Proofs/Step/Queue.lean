@@ -235,6 +235,13 @@ theorem begun_settled {state : State} (formed : Laws.State.WellFormed program st
     rw [Laws.State.nodup_map_eq formed.distinct.occurrences inside member same]
     exact begun, Laws.State.begun_unnamed formed member begun⟩
 
+/-- A fired item's scope occurrence stands, and so does its host, if any, begun there. -/
+theorem fired_hangs {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
+    (member : item ∈ itemList state.openItems) : ∀ id, item.site.host? = some id → ∃ occurrence ∈ (state.closeItem item.id).occurrences,
+      occurrence.id = id ∧ occurrence.begun = true ∧ occurrence.scope = item.scope := by
+  rw [Laws.State.closeItem_eq]
+  exact fun id hung => formed.owned.attachments item member id (by rwa [Laws.State.openItem_attachedTo_def])
+
 /-- What a fired item waited on, completed, keeps `WellFormed` (`Laws.State.Fired`). -/
 theorem fired_complete {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
     (fired : Laws.State.Fired program state item) (unstaged : item.site ≠ .staged) (leave : Leave)

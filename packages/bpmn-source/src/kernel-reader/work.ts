@@ -109,6 +109,9 @@ function userWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     followUpDate: optionalSource(ctx.attribute(element, "followUpDate")),
     priority: optionalSource(ctx.attribute(element, "priority")),
     description: description(element),
+    // None is read until a listener has a body to run (R-18): the source reader refuses a timeout listener's Timer
+    // (`source.containmentCardinality`), and admission any other task listener (`extension.retained`).
+    timeouts: [],
   } });
 }
 

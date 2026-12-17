@@ -611,7 +611,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     (sited : Sited program item.kind item.element ∧ (∀ job, item.kind.view.job = some job → ∀ occurrence ∈ s.occurrences,
       occurrence.id = item.id.occurrence → occurrence.begun = false ∧ occurrence.role = item.site.role ∧
         job.phase.Stands program occurrence.element (jobPlace occurrence)) ∧
-      (item.kind.view.timer.isSome = true → item.site.role = .element) ∧ SiteFits program item.site item.kind item.element)
+      (item.kind.view.timer.isSome = true → TimerStands program item.site item.element) ∧ SiteFits program item.site item.kind item.element)
     (staged : ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → StagedInstance occurrence →
       item.site = .staged)
     (positioned : ∀ unit index, item.position = .fresh unit index → s.issued[Issue.fresh unit index]? = some .position)
@@ -818,7 +818,8 @@ theorem openItem_wellFormed {s : State} (formed : WellFormed program s) (kind : 
     (unstarted : (program.element? occurrence.element).bind (·.start?) = none) (role : occurrence.role = .element)
     (sited : Sited program kind occurrence.element) (unjobbed : kind.view.job = none)
     (fits : Subscribed kind → ((program.element? occurrence.element).bind (·.activity?)).isSome = true ∨
-      Declares program .wait occurrence.element) :
+      Declares program .wait occurrence.element)
+    (timed : kind.view.timer.isSome = true → Laws.IL.Reservable program occurrence.element := by simp) :
     WellFormed program (s.openItem kind occurrence) := by
   rw [openItem_eq]
   have positioned := issue_wellFormed formed .position nofun
@@ -839,7 +840,7 @@ theorem openItem_wellFormed {s : State} (formed : WellFormed program s) (kind : 
     (fun started => by simp [unstarted] at started)
     (fun _ found present same => by rw [nodup_map_eq formed.distinct.occurrences present member same]; exact begun)
     (fun found present same => by rw [nodup_map_eq formed.distinct.occurrences present member same, role]; exact role_wait.symm)
-    ⟨sited, fun _ found => by simp only [unjobbed, reduceCtorEq] at found, fun _ => role_wait, unjobbed, fits⟩
+    ⟨sited, fun _ found => by simp only [unjobbed, reduceCtorEq] at found, fun timer => .inl ⟨role_wait, timed timer⟩, unjobbed, fits⟩
     (fun found present same holds => by
       rw [nodup_map_eq formed.distinct.occurrences present member same] at holds
       simp [StagedInstance, begun] at holds)
@@ -859,7 +860,7 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
       occurrence.scope = scope)
     (waits : AwaitsTrigger kind) (sited : Sited program kind element)
     (jobStands : ∀ job, kind.view.job = some job → job.phase.Stands program element (placeFor site.role .flow scope))
-    (timedRole : kind.view.timer.isSome = true → site.role = .element := by simp)
+    (timedRole : kind.view.timer.isSome = true → TimerStands program site element := by simp)
     (fits : SiteFits program site kind element) :
     WellFormed program (s.openSubscription kind element scope site).1 := by
   rw [openSubscription_eq s kind element scope site]

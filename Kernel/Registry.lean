@@ -23,7 +23,8 @@ namespace Kernel.Registry
 bindings. -/
 def workHooks : Feature.Work.WorkHooks :=
   { runDecision := Feature.Decision.runDecision, criteriaHold := Feature.Correlation.criteriaHold
-    payloadBindings := Feature.Subscriptions.payloadBindings }
+    payloadBindings := Feature.Subscriptions.payloadBindings
+    timeoutDetail := Feature.Subscriptions.timeoutDetail }
 
 /-- What Starts reaches of Subscriptions: whether a trigger fires a start, and a Message payload's bindings. -/
 def startsHooks : Feature.Starts.StartsHooks :=

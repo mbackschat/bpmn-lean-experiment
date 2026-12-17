@@ -43,12 +43,14 @@ export function sameItemKey(left: ItemKey, right: ItemKey): boolean {
 }
 
 /** Lean's `ItemSite` constructors. */
-export enum ItemSiteTag { Wait = "wait", Boundary = "boundary", Arm = "arm", Start = "start", Job = "job", Staged = "staged" }
+export enum ItemSiteTag {
+  Wait = "wait", Boundary = "boundary", Arm = "arm", Start = "start", Job = "job", Staged = "staged", Timeout = "timeout",
+}
 
 /**
  * Lean's `ItemSite`: why an open item stands where it does, chosen by the one opener that makes it (hub classes H5 and H19).
- * A guarded type: its owners switch on it, and every other module reads it through `siteHost`, `sitePassive` and
- * `siteRole`.
+ * A guarded type: its owners switch on it, and every other module reads it through `siteView`, `siteHost`,
+ * `sitePassive` and `siteRole`.
  */
 export type ItemSite =
   | { readonly tag: ItemSiteTag.Wait }
@@ -57,42 +59,56 @@ export type ItemSite =
   | { readonly tag: ItemSiteTag.Start }
   | { readonly tag: ItemSiteTag.Job }
   /** A Multi-Instance instance's job (R-01), on the instance's own reservation on its element's counter (`openInstanceJob`): its run begins that reservation. */
-  | { readonly tag: ItemSiteTag.Staged };
+  | { readonly tag: ItemSiteTag.Staged }
+  /**
+   * The Timer of the timeout listener `listener` on the User Task occurrence `task` (R-N4), on the task's job counter
+   * (`openTimeouts` in `feature/work.ts`): CIB's job of the task's activity, which leaves the task waiting when it runs
+   * (`TimerTaskListenerJobHandler.java:38-54`) and goes with it.
+   */
+  | { readonly tag: ItemSiteTag.Timeout; readonly task: OccurrenceId; readonly listener: string };
 
-/** Lean's `ItemSite.host?`: the occurrence an item hangs on and goes with, a boundary's host or an arm's gateway. */
-export function siteHost(site: ItemSite): OccurrenceId | null {
+/** Lean's `SiteView`: what a site says of its item, read in one place. */
+export interface SiteView {
+  /** The occurrence an item hangs on and goes with: a boundary's host, an arm's gateway, a timeout's task. */
+  readonly host: OccurrenceId | null;
+  /** Whether the item keeps no scope occurrence alive: an Event Sub-Process start's alone. */
+  readonly passive: boolean;
+  /** The counter a subscription's reservation numbers on: a job's or a timeout's on its element's job counter, any other on the element's own. */
+  readonly role: ActivationRole;
+  /** The timeout listener the item's Timer is of. */
+  readonly listener: string | null;
+}
+
+const plainSite: SiteView = { host: null, passive: false, role: ActivationRole.Element, listener: null };
+const startSite: SiteView = { ...plainSite, passive: true };
+const jobSite: SiteView = { ...plainSite, role: ActivationRole.Job };
+
+/** Lean's `ItemSite.siteView`. */
+export function siteView(site: ItemSite): SiteView {
   switch (site.tag) {
-    case ItemSiteTag.Boundary: return site.host;
-    case ItemSiteTag.Arm: return site.gateway;
-    case ItemSiteTag.Wait: case ItemSiteTag.Start: case ItemSiteTag.Job: case ItemSiteTag.Staged: return null;
+    case ItemSiteTag.Boundary: return { ...plainSite, host: site.host };
+    case ItemSiteTag.Arm: return { ...plainSite, host: site.gateway };
+    case ItemSiteTag.Start: return startSite;
+    case ItemSiteTag.Job: return jobSite;
+    case ItemSiteTag.Timeout: return { ...jobSite, host: site.task, listener: site.listener };
+    case ItemSiteTag.Wait: case ItemSiteTag.Staged: return plainSite;
   }
   return assertNever(site);
 }
 
-/** Lean's `ItemSite.passive`: an Event Sub-Process start's item keeps no scope occurrence alive. */
-export function sitePassive(site: ItemSite): boolean {
-  switch (site.tag) {
-    case ItemSiteTag.Start: return true;
-    case ItemSiteTag.Wait: case ItemSiteTag.Boundary: case ItemSiteTag.Arm: case ItemSiteTag.Job: case ItemSiteTag.Staged: return false;
-  }
-  return assertNever(site);
-}
-
-/** Lean's `ItemSite.role`: the counter a subscription's reservation numbers on, a job's on its element's job counter. */
-export function siteRole(site: ItemSite): ActivationRole {
-  switch (site.tag) {
-    case ItemSiteTag.Job: return ActivationRole.Job;
-    case ItemSiteTag.Wait: case ItemSiteTag.Boundary: case ItemSiteTag.Arm: case ItemSiteTag.Start: case ItemSiteTag.Staged:
-      return ActivationRole.Element;
-  }
-  return assertNever(site);
-}
+/** Lean's `ItemSite.host?` (`SiteView.host`). */
+export const siteHost = (site: ItemSite): OccurrenceId | null => siteView(site).host;
+/** Lean's `ItemSite.passive` (`SiteView.passive`). */
+export const sitePassive = (site: ItemSite): boolean => siteView(site).passive;
+/** Lean's `ItemSite.role` (`SiteView.role`). */
+export const siteRole = (site: ItemSite): ActivationRole => siteView(site).role;
 
 /** Lean's `ItemSite.mapHost`: the site with its host renamed by `rename`. */
 export function siteMapHost(site: ItemSite, rename: (id: OccurrenceId) => OccurrenceId): ItemSite {
   switch (site.tag) {
     case ItemSiteTag.Boundary: return { tag: ItemSiteTag.Boundary, host: rename(site.host) };
     case ItemSiteTag.Arm: return { tag: ItemSiteTag.Arm, gateway: rename(site.gateway) };
+    case ItemSiteTag.Timeout: return { tag: ItemSiteTag.Timeout, task: rename(site.task), listener: site.listener };
     case ItemSiteTag.Wait: case ItemSiteTag.Start: case ItemSiteTag.Job: case ItemSiteTag.Staged: return site;
   }
   return assertNever(site);

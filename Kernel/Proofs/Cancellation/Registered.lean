@@ -48,6 +48,26 @@ theorem operations_alongside {rel : Program → State → Prop} (side : ∀ prog
   removeVariable program s target name holds :=
     ⟨ops.removeVariable program s target name holds.1, (side program).removeVariable s target name holds.1 holds.2⟩
 
+/-- Closing an item keeps every occurrence. -/
+private theorem closed_occurrences {s : State} {id : ItemKey} :
+    ∀ occurrence ∈ s.occurrences, occurrence ∈ (s.closeItem id).occurrences :=
+  fun _ inside => by rw [Laws.State.closeItem_eq]; exact inside
+
+/-- An open item's scope occurrence stands once any item is closed, which keeps the scope occurrences. -/
+theorem item_stands {program : Program} {s : State} {item : OpenItem} (formed : WellFormed program s)
+    (member : item ∈ itemList s.openItems) {id : ItemKey} : Laws.Step.ScopeStands (s.closeItem id) item.scope := by
+  rw [Laws.State.closeItem_eq]
+  exact List.mem_map.mp (formed.owned.itemScopes item member)
+
+/-- Work linked to what an open item of a well-formed state waits on is anchored in the item's scope occurrence of
+any state that keeps the item's occurrences: the item's reservation lies there (`Owned.itemOccurrences`). -/
+theorem item_anchored {inv : State → Prop} {program : Program} {s t : State} {item : OpenItem} {element : ElementId}
+    (formed : WellFormed program s) (member : item ∈ itemList s.openItems)
+    (kept : ∀ occurrence ∈ s.occurrences, occurrence ∈ t.occurrences)
+    (linked : Laws.Flow.Linked program item.element element) : Laws.Flow.Anchored inv program t element item.scope := by
+  obtain ⟨occurrence, inside, facts⟩ := formed.owned.itemOccurrences item member
+  exact ⟨item.element, linked, .inl (.inl ⟨occurrence, kept _ inside, facts.2.2, facts.2.1⟩)⟩
+
 theorem workOps_alongside {program : Program} (side : FrameAlongside program rel) (occurs : OccursAlongside program rel)
     (ops : Laws.Work.WorkOps program (WellFormed program)) :
     Laws.Work.WorkOps program fun s => WellFormed program s ∧ rel s where
@@ -85,6 +105,20 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
   openUserTask s detail occurrence holds member begun unstarted role activity :=
     have opened := ops.openUserTask s detail occurrence holds.1 member begun unstarted role activity
     ⟨⟨opened.1, side.openItem holds.2 holds.1.issuer _ occurrence⟩, opened.2⟩
+  openTimeout s detail occurrence listener holds member begun declared :=
+    have opened := ops.openTimeout s detail occurrence listener holds.1 member begun declared
+    ⟨⟨opened.1, side.openTimer occurs holds.1 holds.2 _ _ _ _ (.inr ⟨_, _, rfl⟩)
+      (List.mem_map.mp (holds.1.owned.occurrenceScopes _ member)) (Laws.Flow.Anchored.occurrence member)⟩, opened.2⟩
+  closeTimeout s item holds member timed :=
+    ⟨ops.closeTimeout s item holds.1 member timed, side.signal (side.closeItem holds.2 item.id) _
+      (unplacing := Laws.Step.placing_complete fun _ same => by cases same; rfl)⟩
+  followTimeout s item next holds member timed :=
+    have isTimer : item.kind.view.timer.isSome = true := by obtain ⟨_, found, _⟩ := timed; rw [found]; rfl
+    ⟨ops.followTimeout s item next holds.1 member timed, side.signal (side.openTimer occurs
+      (Laws.State.closeItem_fired holds.1 member).1 (side.closeItem holds.2 item.id) _ _ _ _
+      ((holds.1.sited item member).2.2.1 isTimer) (item_stands holds.1 member)
+      (item_anchored holds.1 member closed_occurrences (.inl rfl))) _
+      (unplacing := Laws.Step.placing_complete fun _ same => by cases same; rfl)⟩
   openMessage s detail occurrence holds member begun unstarted role activity :=
     have opened := ops.openMessage s detail occurrence holds.1 member begun unstarted role activity
     ⟨⟨opened.1, side.openItem holds.2 holds.1.issuer _ occurrence⟩, opened.2⟩
@@ -114,7 +148,7 @@ private theorem openJob_alongside {srel : State → Prop} {program : Program} (s
     (declared : ∃ child ∈ s.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
       host.declares element = true) :
     rel (s.openSubscription (.job detail) element scope .job).1 :=
-  side.openJob occurs holds.1 holds.2 _ element scope
+  side.openJob occurs holds.1 holds.2 _ element scope .job (by simp)
     (by obtain ⟨entry, inside, named⟩ := stands; exact ⟨entry, inside, named⟩) (by
       obtain ⟨child, member, hosted⟩ := declared
       obtain ⟨host, found, declares⟩ := hosted
@@ -420,7 +454,7 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
     have ⟨entry, member, facts⟩ := entered
     ⟨⟨opened.1, by
       rw [Laws.State.openHandlerJob_eq]
-      exact side.openJob occurs holds.1 holds.2 _ handler context ⟨entry, member, facts.1⟩
+      exact side.openJob occurs holds.1 holds.2 _ handler context .job (by simp) ⟨entry, member, facts.1⟩
         ⟨handler, .inl rfl, .inl (.inr (.inl ⟨entry, member, facts.2.1, .inr ⟨facts.1, facts.2.2⟩⟩))⟩⟩, opened.2⟩
   leave le s entry parent holds member link running :=
     have left := ops.leave le s entry parent holds.1 member link running
@@ -462,26 +496,6 @@ private theorem reopened_occurrences {program : Program} {s : State} (formed : W
     refine (reserves.fresh issuer (by rw [reserves.placed, Laws.State.closeItem_eq]; exact stands) ?_).elim
     exact Laws.State.OccurrenceGrows.of_same (s := s) (t := s.closeItem item.id) (by rw [Laws.State.closeItem_eq])
       (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) (.of_eq (by rw [Laws.State.closeItem_eq])) _ below
-
-/-- Closing an item keeps every occurrence. -/
-private theorem closed_occurrences {s : State} {id : ItemKey} :
-    ∀ occurrence ∈ s.occurrences, occurrence ∈ (s.closeItem id).occurrences :=
-  fun _ inside => by rw [Laws.State.closeItem_eq]; exact inside
-
-/-- An open item's scope occurrence stands once any item is closed, which keeps the scope occurrences. -/
-theorem item_stands {program : Program} {s : State} {item : OpenItem} (formed : WellFormed program s)
-    (member : item ∈ itemList s.openItems) {id : ItemKey} : Laws.Step.ScopeStands (s.closeItem id) item.scope := by
-  rw [Laws.State.closeItem_eq]
-  exact List.mem_map.mp (formed.owned.itemScopes item member)
-
-/-- Work linked to what an open item of a well-formed state waits on is anchored in the item's scope occurrence of
-any state that keeps the item's occurrences: the item's reservation lies there (`Owned.itemOccurrences`). -/
-theorem item_anchored {inv : State → Prop} {program : Program} {s t : State} {item : OpenItem} {element : ElementId}
-    (formed : WellFormed program s) (member : item ∈ itemList s.openItems)
-    (kept : ∀ occurrence ∈ s.occurrences, occurrence ∈ t.occurrences)
-    (linked : Laws.Flow.Linked program item.element element) : Laws.Flow.Anchored inv program t element item.scope := by
-  obtain ⟨occurrence, inside, facts⟩ := formed.owned.itemOccurrences item member
-  exact ⟨item.element, linked, .inl (.inl ⟨occurrence, kept _ inside, facts.2.2, facts.2.1⟩)⟩
 
 /-- `item_begins` when only the occurrences in the item's own scope occurrence named by its reservation stay, as an
 interrupting Event Sub-Process start's withdrawal of its host's boundaries keeps them (`disarm_keeps_owned`). -/
@@ -569,13 +583,13 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     ⟨ops.subscribeConditional s detail element scope site holds.1 role stands hangs reservable declared
       (anchored.mono fun _ => And.left),
       side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
-  follow s item next failed holds member timed reservable repeatable :=
-    have role := (holds.1.sited item member).2.2.1 timed
-    ⟨ops.follow s item next failed holds.1 member timed reservable repeatable, by
+  follow s item next failed holds member recurring :=
+    have timed : item.kind.view.timer.isSome = true := by obtain ⟨_, found, _⟩ := recurring; rw [found]; rfl
+    ⟨ops.follow s item next failed holds.1 member recurring, by
       rw [Laws.State.rekindItem_eq]
       refine side.frame _ _ (.same (reachStep := .shift _ _ rfl rfl rfl)) ?_
-      exact side.openSubscription occurs holds.1 holds.2 _ _ _ _ role (List.mem_map.mp (holds.1.owned.itemScopes item member))
-        reservable (item_anchored holds.1 member (fun _ => id) (.inl rfl))⟩
+      exact side.openTimer occurs holds.1 holds.2 _ _ _ _ ((holds.1.sited item member).2.2.1 timed)
+        (List.mem_map.mp (holds.1.owned.itemScopes item member)) (item_anchored holds.1 member (fun _ => id) (.inl rfl))⟩
   subscribed s kind element scope site holds := ops.subscribed s kind element scope site holds.1
   closeComplete s item leave writes holds member unstaged named :=
     ⟨ops.closeComplete s item leave writes holds.1 member unstaged named, side.complete _ _ _ _ _
@@ -651,14 +665,14 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
   reopenBegin s item detail element locals holds member timed site start reservable repeatable linked :=
     have role : item.site.role = .element := by rw [site, Laws.State.role_start]
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired holds.1 member
-    have sited := Laws.State.timer_sited detail reservable fun _ => repeatable
+    have sited := Laws.State.timer_sited detail (.inl reservable) fun _ => repeatable
     ⟨ops.reopenBegin s item detail element locals holds.1 member timed site start reservable repeatable linked,
       side.signalBegin _ _ (Laws.State.openSubscription_fired closed fired (.timer detail) item.element fired.1
           (fun id attached => by
             rw [Laws.State.closeItem_eq]
             exact holds.1.owned.attachments item member id (by rwa [Laws.State.openItem_attachedTo_def]))
           (Laws.State.triggers_await.1 detail) sited.1 sited.2
-          (fun _ => role) (Laws.State.SiteFits.rekindTimer (holds.1.sited item member).2.2.2 timed detail)).1 (.fresh rfl rfl)
+          (fun _ => .inl ⟨role, reservable⟩) (Laws.State.SiteFits.rekindTimer (holds.1.sited item member).2.2.2 timed detail)).1 (.fresh rfl rfl)
         (item_begins holds.1 member (fun _ inside => (ops.subscribed _ _ _ _ _ closed).2.1 _
           (closed_occurrences _ inside)) linked)
         (side.openSubscription occurs closed (side.closeItem holds.2 item.id) _ _ _ _ role

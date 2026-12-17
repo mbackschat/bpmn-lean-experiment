@@ -1190,7 +1190,8 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "timeouts": []
               }
             }
           },

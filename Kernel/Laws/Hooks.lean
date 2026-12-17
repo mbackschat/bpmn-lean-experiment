@@ -792,4 +792,11 @@ theorem evaluateBusinessKey_reads (declared : Declared ctx) {code : String} {key
   | none => rfl
   | some expression => simp only [Ctx.evaluateBusinessKey, declared.expression (same expression rfl)]
 
+/-- **A timeout listener's Timer has no retry cycle** (`DefaultJobRetryCmd.java:47-53`), whatever its User Task carries. -/
+theorem retryCycleOf_timeout {program : Program} {item : OpenItem} {task : OccurrenceId} {listener : String}
+    (site : item.site = .timeout task listener) : retryCycleOf program item = none := by
+  unfold retryCycleOf
+  rw [site, Laws.State.listener_timeout]
+  rfl
+
 end Kernel.Laws.Hooks

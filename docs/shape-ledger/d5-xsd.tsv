@@ -484,9 +484,9 @@ d5	element:tResourceRole/resourceRef	mapped	-	refused: reader.unknownProperty (p
 d5	element:tSequenceFlow/conditionExpression	mapped	-	Kernel/IL/Types.lean Flow.condition	-	subset=exec	packages/bpmn-source/src/kernel-reader/classification.ts:476
 d5	element:tStandardLoopCharacteristics/loopCondition	mapped	-	Kernel/IL/Types.lean StandardLoop.loopCondition (refused activity.standardLoop)	-	subset=nocib	packages/bpmn-source/src/kernel-reader/classification.ts:492
 d5	element:tThrowEvent/eventDefinitionRef	mapped	-	Kernel/IL/Types.lean EventPayload.definitionRefs (refused, CIB-LIM-0008)	-	subset=exec	packages/bpmn-source/src/kernel-reader/classification.ts:522
-d5	element:tTimerEventDefinition/timeCycle	mapped	-	Kernel/IL/Types.lean TimerSchedule.cycle	-	subset=exec	packages/bpmn-source/src/kernel-reader/classification.ts:526
-d5	element:tTimerEventDefinition/timeDate	mapped	-	Kernel/IL/Types.lean TimerSchedule.date	-	subset=exec	packages/bpmn-source/src/kernel-reader/classification.ts:527
-d5	element:tTimerEventDefinition/timeDuration	mapped	-	Kernel/IL/Types.lean TimerSchedule.duration	-	subset=exec	packages/bpmn-source/src/kernel-reader/classification.ts:528
+d5	element:tTimerEventDefinition/timeCycle	mapped	-	Kernel/IL/Types/Message.lean TimerSchedule.cycle	-	subset=exec	packages/bpmn-source/src/kernel-reader/classification.ts:526
+d5	element:tTimerEventDefinition/timeDate	mapped	-	Kernel/IL/Types/Message.lean TimerSchedule.date	-	subset=exec	packages/bpmn-source/src/kernel-reader/classification.ts:527
+d5	element:tTimerEventDefinition/timeDuration	mapped	-	Kernel/IL/Types/Message.lean TimerSchedule.duration	-	subset=exec	packages/bpmn-source/src/kernel-reader/classification.ts:528
 d5	elementRef:tActivity/dataInputAssociation	mapped	-	Kernel/IL/Types.lean Envelope.inputs (Mapping); MultiInstance.associations; CallWork.inputs	-	subset=exec	packages/bpmn-source/src/kernel-reader/classification.ts:64
 d5	elementRef:tActivity/dataOutputAssociation	mapped	-	Kernel/IL/Types.lean Envelope.outputs (Mapping); MultiInstance.associations; CallWork.outputs	-	subset=exec	packages/bpmn-source/src/kernel-reader/classification.ts:65
 d5	elementRef:tActivity/ioSpecification	mapped	-	Kernel/IL/Types/Message.lean ItemDecl (declarations; ReceiveWork.dataOutputs); set structure checked source.dataSets	-	subset=exec; [R-O4]	packages/bpmn-source/src/kernel-reader/classification.ts:67

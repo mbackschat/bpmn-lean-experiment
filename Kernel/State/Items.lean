@@ -77,23 +77,34 @@ inductive ItemSite where
   /-- A Multi-Instance instance's job (R-01), on the instance's own reservation on its element's counter
   (`State.openInstanceJob`): its run begins that reservation. -/
   | staged
+  /-- The Timer of the timeout listener `listener` on the User Task occurrence `task` (R-N4), on the task's job counter
+  (`Feature.Work.openTimeouts`): CIB's job of the task's activity, which leaves the task waiting when it runs
+  (`TimerTaskListenerJobHandler.java:38-54`) and goes with it. -/
+  | timeout (task : OccurrenceId) (listener : String)
 
-/-- The occurrence an item hangs on and goes with: a boundary's host, an arm's gateway. -/
-def ItemSite.host? : ItemSite → Option OccurrenceId
-  | .boundary host => some host
-  | .arm gateway => some gateway
-  | .wait | .start | .job | .staged => none
+/-- What a site says of its item, read in one place. -/
+structure SiteView where
+  /-- The occurrence an item hangs on and goes with: a boundary's host, an arm's gateway, a timeout's task. -/
+  host : Option OccurrenceId := none
+  /-- Whether the item keeps no scope occurrence alive: an Event Sub-Process start's alone. -/
+  passive : Bool := false
+  /-- The counter a subscription's reservation numbers on (`State.openSubscription`): a job's or a timeout's on its
+  element's job counter, any other on the element's own. -/
+  role : ActivationRole := .element
+  /-- The timeout listener the item's Timer is of. -/
+  listener : Option String := none
 
-/-- Whether the item keeps its scope occurrence alive: an Event Sub-Process start's does not. -/
-def ItemSite.passive : ItemSite → Bool
-  | .start => true
-  | .wait | .boundary _ | .arm _ | .job | .staged => false
+def ItemSite.siteView : ItemSite → SiteView
+  | .boundary host => { host := some host }
+  | .arm gateway => { host := some gateway }
+  | .start => { passive := true }
+  | .job => { role := .job }
+  | .timeout task listener => { host := some task, role := .job, listener := some listener }
+  | .wait | .staged => {}
 
-/-- The counter a subscription's reservation numbers on (`State.openSubscription`): a job's on its element's job
-counter, any other on the element's own. -/
-def ItemSite.role : ItemSite → ActivationRole
-  | .job => .job
-  | .wait | .boundary _ | .arm _ | .start | .staged => .element
+def ItemSite.host? (site : ItemSite) : Option OccurrenceId := site.siteView.host
+def ItemSite.passive (site : ItemSite) : Bool := site.siteView.passive
+def ItemSite.role (site : ItemSite) : ActivationRole := site.siteView.role
 
 /-- The site with its host renamed by `f` (`State.Rename`). -/
 def ItemSite.mapHost (f : OccurrenceId → OccurrenceId) : ItemSite → ItemSite
@@ -103,6 +114,7 @@ def ItemSite.mapHost (f : OccurrenceId → OccurrenceId) : ItemSite → ItemSite
   | .start => .start
   | .job => .job
   | .staged => .staged
+  | .timeout task listener => .timeout (f task) listener
 
 /-- One open interaction. `id.occurrence` is the occurrence it waits for, or a subscription's reservation; the public
 identity is the occurrence's activation of `element`. `site` says why it stands there (`ItemSite`). -/

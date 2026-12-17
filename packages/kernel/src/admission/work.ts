@@ -758,7 +758,8 @@ export function startExtensions(options: ProfileOptions, place: InitiatorPlace, 
  * CIB evaluates it (`BpmnParse.java:2829-2831`), and so is the description under `TaskDescription.Published`
  * (CIB-EXT-0050), which is inert otherwise. A literal candidate entry CIB splits into an empty entry, one Java's `trim`
  * left empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold
- * (CIB-EXT-0011).
+ * (CIB-EXT-0011). A timeout listener is refused (`work.user.timeoutListener`): its Timer runs, but a listener has no body
+ * to run yet (R-18).
  */
 function userTask(options: ProfileOptions, reading: (expression: Expression) => string | null, task: UserWork): string | null {
   const always = (): boolean => true;
@@ -793,6 +794,7 @@ function userTask(options: ProfileOptions, reading: (expression: Expression) => 
   if (priority !== null) return priority;
   if (groups !== null) return groups;
   if (description !== null) return description;
+  if (task.timeouts.length > 0) return "work.user.timeoutListener";
   return field("work.user.name", always, task.name);
 }
 

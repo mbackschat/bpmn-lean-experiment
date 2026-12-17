@@ -1,6 +1,7 @@
 module
 
 public import Kernel.State.Key
+public import Kernel.IL.Timer
 
 /-! # Open-wait details
 
@@ -86,7 +87,7 @@ inductive SuspensionState where
 then counting down, `Feature.Subscriptions.setJobRetries`), `failures` its incidents, `suspension` whether its job is
 suspended, as a job's (`JobDetail.suspension`), and `cancellable` fixed when its incident opens, as a
 job's (`JobDetail`). A failed Timer stays this item, at its deadline, and its incident is read from
-it (`TimerDetail.incidentOpen`). A cycle's next occurrence is armed once per Timer (`Feature.Subscriptions.followUp`):
+it (`TimerDetail.incidentOpen`). A cycle's next occurrence is armed once per Timer (`TimerDetail.followUp`):
 by its first failure, or else by its firing. -/
 structure TimerDetail where
   deadlineMs : Nat
@@ -101,6 +102,17 @@ structure TimerDetail where
 
 /-- A failed Timer's incident is open while it has no retries left, as a job's is (`JobDetail.incidentOpen`). -/
 def TimerDetail.incidentOpen (timer : TimerDetail) : Bool := timer.retries == some 0
+
+/-- A cycle Timer's next occurrence (`Timer.successor`: one period, or the next Cron match, after the deadline it fired
+at, never after the firing's own time), `none` once its count is spent or for a Timer that failed before, whose first
+failure armed it already, as CIB arms the next cycle's job when a cycle's job first fails
+(`RepeatingFailedJobListener.java:57-70`) and marks the failed one so its later run arms none (`TimerEntity.java:85-86`). -/
+def TimerDetail.followUp (timer : TimerDetail) : Option TimerDetail :=
+  match timer.retries, timer.recurrence with
+  | none, some recurrence =>
+    (Timer.successor timer.deadlineMs recurrence).map fun (next, followed) =>
+      { deadlineMs := next, recurrence := some { recurrence with remaining := followed.remaining } }
+  | some _, _ | none, none => none
 
 /-- What a Send Task's or throwing Message's effect addresses (PC-AUTO-04, PC-MESSAGE-09). -/
 structure SendDescriptor where

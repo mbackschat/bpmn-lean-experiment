@@ -3,7 +3,7 @@
  * Part of `il/types.ts`, which re-exports it.
  */
 import { assertNever, type Expression, type ValueSource } from "./expression.js";
-import type { CorrelationCriterion, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger } from "./message.js";
+import type { CorrelationCriterion, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger, TimerTrigger } from "./message.js";
 import type { CallBinding, CallWork } from "./reference.js";
 
 /**
@@ -29,6 +29,12 @@ export interface FormMetadata {
 export const formMetadataDeclaresForm = (form: FormMetadata): boolean => form.key !== null || form.fields.length > 0 || form.ref !== null;
 
 /**
+ * A `camunda:taskListener` of event `timeout`: its mandatory identifier and Timer (`BpmnParse.java:3095-3110`). Its body is
+ * a listener's, which R-18 owns.
+ */
+export interface TaskTimeout { readonly id: string; readonly trigger: TimerTrigger; }
+
+/**
  * The name, assignee, candidates, dates and priority are values CIB creates an expression from
  * (`BpmnParse.java:2829-2831`, `:2946-2990`) and evaluates when the task opens (`TaskDecorator#decorate`): a literal is
  * read as written, an expression only under `Evaluator.Juel` (the Task fields level). Each candidate entry is one entry
@@ -48,6 +54,7 @@ export interface UserWork {
    * what it means is the profile's `TaskDescription`.
    */
   readonly description: ValueSource | null;
+  readonly timeouts: readonly TaskTimeout[];
 }
 
 /**

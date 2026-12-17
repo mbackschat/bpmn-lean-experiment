@@ -1,8 +1,20 @@
 /**
- * The correlation, Message and effect records that Triggers, Throws and Work share, transcribed from
+ * The Timer, correlation, Message and effect records that Triggers, Throws and Work share, transcribed from
  * `Kernel/IL/Types/Message.lean`. Part of `il/types.ts`, which re-exports it.
  */
 import type { Expression, ValueSource } from "./expression.js";
+
+export enum CycleDialect { Iso8601 = "iso8601", Cron = "cron" }
+
+export enum TimerScheduleTag { Duration = "duration", Date = "date", Cycle = "cycle" }
+
+export type TimerSchedule =
+  | { readonly tag: TimerScheduleTag.Duration; readonly value: ValueSource }
+  | { readonly tag: TimerScheduleTag.Date; readonly value: ValueSource }
+  | { readonly tag: TimerScheduleTag.Cycle; readonly value: ValueSource; readonly dialect: CycleDialect };
+
+/** `exclusive` is the definition's `camunda:exclusive`, `null` when absent (`BpmnParse.java:3602`); admission refuses it (`job.exclusive`). */
+export interface TimerTrigger { readonly schedule: TimerSchedule; readonly exclusive: boolean | null; }
 
 /**
  * A reference to an ItemDefinition (BPMN 2.0.2 §8.4.10): its identifier and its `isCollection` (Table 8.47, absent read

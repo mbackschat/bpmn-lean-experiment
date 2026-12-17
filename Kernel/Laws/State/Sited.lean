@@ -21,18 +21,22 @@ open Kernel
 continuation's job waits for its job input, as a Timer for its fire, so it awaits a trigger on an unbegun anchor. -/
 def AwaitsTrigger (kind : OpenKind) : Prop := kind.view.effect = none ∧ kind.view.incident = none
 
-/-- Where a repeating Timer may wait: a boundary, or a start Event (`Feature.Subscriptions.Arming.repeats`). -/
+/-- Where a repeating Timer may wait: a boundary, a start Event (`Feature.Subscriptions.Arming.repeats`), or a User Task
+with a timeout listener. -/
 def Repeatable (program : Program) (element : ElementId) : Prop :=
-  Laws.IL.BoundaryOf program element ∨ ∃ start ∈ program.elements, start.header.id = element ∧ start.start?.isSome = true
+  Laws.IL.BoundaryOf program element ∨ (∃ start ∈ program.elements, start.header.id = element ∧ start.start?.isSome = true) ∨
+    Laws.IL.TimesOut program element
 
 /-- Where an item of `kind` stands at `element` (opener reshape P, owner 2026-12-11; hub class H4): a User Task at an
-Activity, a Message at an Activity or a subscription's element, a Signal or Timer at a subscription's element, a
+Activity, a Message at an Activity or a subscription's element, a Signal at a subscription's element, a Timer there
+or at a User Task with a timeout listener (which of them its site says, `TimerStands`), a
 repeating one `Repeatable`, an effect or incident at an Activity or an Event. Where a job stands depends on its anchor too,
 which `ItemsSited` reads (`JobPhase.Stands`). -/
 def Sited (program : Program) (kind : OpenKind) (element : ElementId) : Prop :=
   let activity := ((program.element? element).bind (·.activity?)).isSome = true
   (kind.view.userTask.isSome = true → activity) ∧ (kind.view.channel.isSome = true → activity ∨ Laws.IL.Reservable program element) ∧
-    (kind.view.signal.isSome = true ∨ kind.view.timer.isSome = true → Laws.IL.Reservable program element) ∧
+    (kind.view.signal.isSome = true → Laws.IL.Reservable program element) ∧
+    (kind.view.timer.isSome = true → Laws.IL.Reservable program element ∨ Laws.IL.TimesOut program element) ∧
     (kind.view.effect.isSome = true ∨ kind.view.incident.isSome = true → activity ∨ ((program.element? element).bind (·.event?)).isSome = true) ∧
     ∀ timer, kind.view.timer = some timer → timer.recurrence.isSome = true → Repeatable program element
 
@@ -40,12 +44,12 @@ def Sited (program : Program) (kind : OpenKind) (element : ElementId) : Prop :=
 reads it: a boundary's is a boundary (`Program.boundary?`), an Event-Based Gateway arm's or a catch Event's own wait's
 a catch Event, an Event Sub-Process start's a start Event whose header names a parent. A start is placed among the
 program's elements, since `Feature.Subscriptions.armOpened` finds it among its Event Sub-Process's children, not
-through `Program.element?`. A job's site is no subscription's. -/
+through `Program.element?`. A job's site and a timeout listener's are no subscription's. -/
 def Declares (program : Program) : ItemSite → ElementId → Prop
   | .boundary _, element => (program.boundary? element).isSome = true
   | .arm _, element | .wait, element => (((program.element? element).bind (·.event?)).bind (·.2.catch?)).isSome = true
   | .start, element => ∃ start ∈ program.elements, start.header.id = element ∧ (start.start?.bind (·.1.parent)).isSome = true
-  | .job, _ | .staged, _ => False
+  | .job, _ | .staged, _ | .timeout _ _, _ => False
 
 /-- A kind whose firing a subscription's input names (`Step.fireItem`): a Message's or a Signal's delivery, a Timer's
 fire, a Conditional's firing. A job's fire names a job, which only a job's site holds (`SiteFits`). -/
@@ -107,6 +111,12 @@ def SiteFits (program : Program) (site : ItemSite) (kind : OpenKind) (element : 
   | .boundary host => kind.view.job = none ∧ Declares program (.boundary host) element
   | .arm gateway => kind.view.job = none ∧ Declares program (.arm gateway) element
   | .start => kind.view.job = none ∧ Declares program .start element
+  | .timeout _ listener => (∃ timer, kind = .timer timer) ∧ (Laws.IL.timeoutsOf program element).any (·.id == listener) = true
+
+/-- The counter a Timer's reservation numbers on: its element's own, at a subscription's element, or, for a timeout
+listener's, its User Task's job counter. -/
+def TimerStands (program : Program) (site : ItemSite) (element : ElementId) : Prop :=
+  site.role = .element ∧ Laws.IL.Reservable program element ∨ ∃ task listener, site = .timeout task listener
 
 /-- The element a scope occurrence was entered for, off its key; `none` for the process root's. -/
 def enteredFor (scope : ScopeOccurrenceId) : Option ElementId := scope.segments.head?.map (·.element)
@@ -120,13 +130,13 @@ def placeFor (role : ActivationRole) (continuation : Continuation) (scope : Scop
 def jobPlace (occurrence : Occurrence) : JobPlace := placeFor occurrence.role occurrence.continuation occurrence.scope
 
 /-- Every item stands where its kind says, a job on an unbegun anchor, on the counter its site names, where its phase
-says (`JobPhase.Stands`), which the job's run reads (`Feature.Subscriptions.fireJob`), a Timer on a site numbering on the
-element counter, and every item where its site says (`SiteFits`). -/
+says (`JobPhase.Stands`), which the job's run reads (`Feature.Subscriptions.fireJob`), a Timer where `TimerStands` says,
+and every item where its site says (`SiteFits`). -/
 def ItemsSited (program : Program) (s : State) : Prop :=
   ∀ item ∈ itemList s.openItems, Sited program item.kind item.element ∧ (∀ job, item.kind.view.job = some job →
     ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → occurrence.begun = false ∧
       occurrence.role = item.site.role ∧ job.phase.Stands program occurrence.element (jobPlace occurrence)) ∧
-    (item.kind.view.timer.isSome = true → item.site.role = .element) ∧ SiteFits program item.site item.kind item.element
+    (item.kind.view.timer.isSome = true → TimerStands program item.site item.element) ∧ SiteFits program item.site item.kind item.element
 
 /-- An input's first work (R-01): its unit has queued nothing, journalled nothing and run no other unit, as `Step.step`
 hands a `timerFire` input's item to `Step.fireItem` from the reset state. A job's run, which only such an input makes

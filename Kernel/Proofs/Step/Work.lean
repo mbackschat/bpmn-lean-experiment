@@ -116,6 +116,32 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
     have sited := Laws.State.userTask_sited detail activity
     ⟨Laws.State.openItem_wellFormed formed _ member begun unstarted role sited.1 sited.2 fun _ => .inl activity,
       by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]⟩
+  openTimeout state detail occurrence listener formed member begun declared :=
+    have fits := Laws.State.timeout_fits (task := occurrence.id) detail declared
+    have timesOut := fits.timesOut
+    have sited := Laws.State.timer_sited detail (.inr timesOut) fun _ => .inr (.inr timesOut)
+    ⟨Laws.State.openSubscription_wellFormed formed (.timer detail) occurrence.element
+      (formed.owned.occurrenceScopes occurrence member) (site := .timeout occurrence.id listener)
+      (fun id hung => ⟨occurrence, member, by simpa using hung, begun, rfl⟩) (Laws.State.triggers_await.1 detail) sited.1
+      (jobStands := fun _ found => by rw [sited.2] at found; cases found)
+      (timedRole := fun _ => .inr ⟨_, _, rfl⟩) (fits := fits),
+      by
+        rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
+        exact (Laws.State.reserve_reserves state occurrence.element occurrence.scope _).mem_of member⟩
+  closeTimeout _ _ formed member timed :=
+    have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
+    fired_complete closed fired (Laws.State.timer_unstaged formed member timed) (.flows []) [] .outward
+  followTimeout _ item next formed member timed := by
+    obtain ⟨timer, found, recurs⟩ := timed
+    have isTimer : item.kind.view.timer.isSome = true := by rw [found]; rfl
+    obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
+    obtain ⟨reservable, repeating⟩ := (formed.sited item member).1.timer found
+    have sited := Laws.State.timer_sited next reservable fun _ => repeating recurs
+    obtain ⟨opened, kept⟩ := Laws.State.openSubscription_fired closed fired (.timer next) item.element fired.1
+      (fired_hangs formed member) (Laws.State.triggers_await.1 next) sited.1 sited.2
+      (fun _ => (formed.sited item member).2.2.1 isTimer)
+      (Laws.State.SiteFits.rekindTimer (formed.sited item member).2.2.2 isTimer next)
+    exact fired_complete opened kept (Laws.State.timer_unstaged formed member isTimer) (.flows []) [] .outward
   openMessage _ detail _ formed member begun unstarted role activity :=
     have sited := Laws.State.message_sited detail (.inl activity)
     ⟨Laws.State.openItem_wellFormed formed _ member begun unstarted role sited.1 sited.2 fun _ => .inl activity,

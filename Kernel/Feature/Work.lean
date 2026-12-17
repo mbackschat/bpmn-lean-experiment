@@ -34,6 +34,9 @@ structure WorkHooks where
   /-- `Kernel.Feature.Subscriptions.payloadBindings`: what a Message payload writes through the outputs that read it. -/
   payloadBindings : Ctx → Nat → List Mapping → Value → Except Failure (List (String × Value)) :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "work-payload") -- a registry without the hook
+  /-- `Kernel.Feature.Subscriptions.timerDetail`, of a Timer that may repeat. -/
+  timeoutDetail : Ctx → EvalContext → TimerTrigger → Except Failure TimerDetail :=
+    fun _ _ _ => .error (.semanticFailure .invariant "work-timeout") -- a registry without the hook
 
 /-- The neutral descriptor of a Script Task's effect
 ([script semantics](../../docs/kernel/semantics/SCRIPT-SEMANTICS-SPEC.md), item 3). -/
@@ -253,6 +256,27 @@ def enterActivity (ctx : Ctx) (header : Header) (payload : ActivityPayload) (occ
 def openWork (kind : OpenKind) (occurrence : Occurrence) (state : State) : State :=
   state.openItem kind occurrence
 
+/-- The Timers of a User Task's timeout listeners (R-N4), each on the task's job counter and hanging on the task, opened as
+the task is, in declaration order (`ExecutionEntity.java:418-424`). -/
+def openTimeouts (hooks : WorkHooks) (ctx : Ctx) (occurrence : Occurrence) (timeouts : List TaskTimeout) (state : State) :
+    Outcome :=
+  timeouts.foldlM (init := state) fun state timeout => do
+    let detail ← hooks.timeoutDetail ctx (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope)) timeout.trigger
+    .ok (state.openSubscription (.timer detail) occurrence.element occurrence.scope (.timeout occurrence.id timeout.id)).1
+
+/-- A timeout listener's Timer ran (R-N4): its item closes and its anchor completes by no flow, a repeating one opening its
+next occurrence first; the task keeps waiting (`TimerTaskListenerJobHandler.java:38-54`). One without retries left is
+refused first, as `Feature.Subscriptions.retriesExhausted` refuses any other Timer. The listener's body is R-18's. -/
+def fireTimeout (item : OpenItem) (timer : TimerDetail) (at_ : Nat) (state : State) : Outcome :=
+  if timer.incidentOpen then .error (.rejected "job-retries-exhausted")
+  else if at_ == timer.deadlineMs && timer.deadlineMs ≤ state.logicalTimeMs then
+    let closed := state.closeItem item.id
+    let state := match timer.followUp with
+      | none => closed
+      | some next => (closed.openSubscription (.timer next) item.element item.scope item.site).1
+    .ok (state.signal (.complete item.id.occurrence (.flows []) [] .outward))
+  else .error (.rejected "timer-not-due")
+
 /-- `Hooks.behaveActivity`: what an Activity whose entry `enterActivity` made does, run on the state `state` its begin's
 earlier stages left, from the state `arrived` its begin started from, with the inputs `inputs`; its begin opened its
 boundaries. -/
@@ -273,7 +297,7 @@ def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
   | .manual => .ok (complete state)
   | .user task => do
     let detail ← userTaskDetail ctx (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope)) task inputs
-    .ok (openWork (.userTask detail) occurrence state)
+    openTimeouts hooks ctx occurrence task.timeouts (openWork (.userTask detail) occurrence state)
   | .receive work => do
     if !begunByToken then .error (.unsupported "scope-implicit-start") else
     .ok (openWork (.message { channel := work.message.channel, payload := !work.dataOutputs.isEmpty }) occurrence state)
@@ -489,11 +513,16 @@ task's own scope under `apiCriteria` (`WorkHooks.criteriaHold`), as a Message su
 variables follow the mapped outputs among the completion's writes, as on a catch (CIB-EXT-0025); `Hooks.delivered`
 admits them only under `DeliveryVariables.installs`. A delivery waits for its item (`Laws.State.FiredFits`), so
 `activity-message-without-message` is unreachable from a well-formed state (`Laws.Work.triggerActivity_message`); the
-check stays. -/
+check stays. A Timer's fire is a timeout listener's (`fireTimeout`): its site stands at an Activity and holds a Timer, so
+neither `activity-timer-without-timer` nor `Feature.Subscriptions.trigger`'s arm at that site is reachable on either path
+a fire takes (`Proofs.Step.timerFire_activity`, `Proofs.Step.dispatchFire_activity`). -/
 def triggerActivity (hooks : WorkHooks) (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item : OpenItem)
     (fired : Fired) (state : State) : Outcome :=
   match fired with
-  | .timer _ => .error (.semanticFailure .invariant "activity-timer-without-timer")
+  | .timer at_ =>
+    match item.kind.view.timer with
+    | some timer => fireTimeout item timer at_ state
+    | none => .error (.semanticFailure .invariant "activity-timer-without-timer")
   | .signal _ => .error (.semanticFailure .invariant "activity-signal-without-signal")
   | .condition _ => .error (.semanticFailure .invariant "activity-condition-without-condition")
   | .message delivery =>

@@ -28,7 +28,7 @@ import {
 import type { JobPriorityOverride } from "./types/jobs.js";
 import type { MultiInstance } from "./types/multi-instance.js";
 import { assertNever } from "./types/expression.js";
-import type { EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger } from "./types/message.js";
+import type { EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger, TimerTrigger } from "./types/message.js";
 import { type FormMetadata, type Work, workIsService, workIsUser, workStandsAsJob, workReader, workReceive } from "./types/work.js";
 export { candidateSplit, integerLexeme, isAscii, parseJavaInt, parseJavaLong, signedDigits, taskPriority, utcInstant, withinJavaInt } from "./types/lexical.js";
 export {
@@ -59,13 +59,13 @@ export {
 } from "./types/reference.js";
 export { assertNever };
 export type { CorrelationCriterion, DataStoreRef, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
-export { itemRefEquals } from "./types/message.js";
+export { CycleDialect, itemRefEquals, type TimerSchedule, TimerScheduleTag, type TimerTrigger } from "./types/message.js";
 export {
   JobDefinitionKind, JobSubject, type JobDefinitionKey, type JobPriorityOverride,
 } from "./types/jobs.js";
 export { durationExactMs, RecurrenceRuleTag, type Duration, type RecurrenceInterval, type RecurrenceRule, type TimerRecurrence } from "./types/recurrence.js";
 export {
-  DecisionResultMapping, type DeclaredImplementation, type FormMetadata, type FormRef, ImplementationFamily, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork, type UserWork, type Work,
+  DecisionResultMapping, type DeclaredImplementation, type FormMetadata, type FormRef, ImplementationFamily, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork, type TaskTimeout, type UserWork, type Work,
   WorkTag, formMetadataDeclaresForm, workCall, workIsService, workIsUser, workReceive, workStandsAsScope, workResults, workUser,
 } from "./types/work.js";
 
@@ -151,18 +151,6 @@ export function distinctCount<T>(items: readonly T[]): number { return new Set(i
 
 
 // Subscriptions
-
-export enum CycleDialect { Iso8601 = "iso8601", Cron = "cron" }
-
-export enum TimerScheduleTag { Duration = "duration", Date = "date", Cycle = "cycle" }
-
-export type TimerSchedule =
-  | { readonly tag: TimerScheduleTag.Duration; readonly value: ValueSource }
-  | { readonly tag: TimerScheduleTag.Date; readonly value: ValueSource }
-  | { readonly tag: TimerScheduleTag.Cycle; readonly value: ValueSource; readonly dialect: CycleDialect };
-
-/** `exclusive` is the definition's `camunda:exclusive`, `null` when absent (`BpmnParse.java:3602`); admission refuses it (`job.exclusive`). */
-export interface TimerTrigger { readonly schedule: TimerSchedule; readonly exclusive: boolean | null; }
 
 /**
  * `signalRef` is the Signal the event references, `null` when the model names none; `name` is that Signal's `name`

@@ -4,7 +4,6 @@ public import Kernel.State
 public import Kernel.State.Crossing
 public import Kernel.State.Removal
 public import Kernel.State.Summarized
-public import Kernel.IL.Timer
 
 /-! # Kernel hooks
 
@@ -315,9 +314,11 @@ or where it is an instance's `asyncAfter` job (`JobPhaseView.countsInstance`, R-
 job's anchor numbers on the job counter, and a looping element stands only its body's jobs there (`Element.jobBefore`,
 `Element.jobAfter`). An absent or empty text reads the profile's `defaultRetryCycle`. An Activity without an
 asynchronous mark, or an instance whose loop characteristics carry none, gets no cycle at all, not even the default, as
-CIB sets one only on an asynchronous activity (`DefaultFailedJobParseListener.java:161-179`). `none` is CIB's standard
-strategy, also for a text outside the subset, which admission refuses (`job.retryCycle`). -/
+CIB sets one only on an asynchronous activity (`DefaultFailedJobParseListener.java:161-179`). Nor does a User Task's
+timeout listener's Timer, whatever its task carries: CIB looks a cycle up for the handler types it lists only, which omit
+`timer-task-listener` (`DefaultJobRetryCmd.java:47-53,63-67,126-142`). `none` is CIB's standard strategy, also for a text outside the subset, which admission refuses (`job.retryCycle`). -/
 def retryCycleOf (program : Program) (item : OpenItem) : Option Timer.RetryCycle :=
+  if item.site.siteView.listener.isSome then none else
   -- `none`: CIB parses no cycle for the element.
   let texts : Option (List String) := match program.boundary? item.element with
     | some (_, boundary) => some boundary.envelope.retryCycles

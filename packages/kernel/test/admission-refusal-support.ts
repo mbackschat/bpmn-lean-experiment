@@ -109,7 +109,7 @@ export const userWork = (over: Json = {}): Json => ({
   user: {
     payload: {
       name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null }, dueDate: null,
-      followUpDate: null, priority: null, description: null, ...over,
+      followUpDate: null, priority: null, description: null, timeouts: [], ...over,
     },
   },
 });

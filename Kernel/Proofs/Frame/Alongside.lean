@@ -636,16 +636,28 @@ theorem FrameAlongside.openSubscription {program : Program} (side : FrameAlongsi
 /-- A job is a reservation on its element's job counter, an issue and an added item. -/
 theorem FrameAlongside.openJob {program : Program} {srel : State → Prop} (side : FrameAlongside program rel srel)
     (occurs : OccursAlongside program rel) {s : State} (formed : WellFormed program s) (kept : rel s)
-    (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
+    (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId) (site : ItemSite) (numbered : site.role = .job)
     (stands : Laws.Step.ScopeStands s scope)
     (anchored : Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope) :
-    rel (s.openSubscription kind element scope .job).1 := by
+    rel (s.openSubscription kind element scope site).1 := by
   refine side.frame (s.reserve element scope .job).1 _ ?_
     (occurs.reserve s element scope .job .flow formed stands (.inr (.inl ⟨rfl, rfl⟩)) anchored kept)
-  rw [Laws.State.openSubscription_eq s kind element scope .job, Laws.State.role_job, Laws.State.putItem_eq]
+  rw [Laws.State.openSubscription_eq s kind element scope site, numbered, Laws.State.putItem_eq]
   have fresh := Laws.State.reserve_reserves s element scope .job |>.issuer formed.issuer
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
     (reachStep := .shift _ _ rfl rfl (by simp only [Laws.State.reachReported_def]))
+
+/-- A Timer reserves its subscription's element, or, a timeout listener's, its User Task's job counter. -/
+theorem FrameAlongside.openTimer {program : Program} (side : FrameAlongside program rel)
+    (occurs : OccursAlongside program rel) {s : State} (formed : WellFormed program s) (kept : rel s)
+    (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId) (site : ItemSite)
+    (place : Laws.State.TimerStands program site element)
+    (stands : Laws.Step.ScopeStands s scope)
+    (anchored : Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope) :
+    rel (s.openSubscription kind element scope site).1 := by
+  rcases place with ⟨role, reservable⟩ | ⟨task, listener, rfl⟩
+  · exact side.openSubscription occurs formed kept kind element scope site role stands reservable anchored
+  · exact side.openJob occurs formed kept kind element scope _ (Laws.State.role_timeout ..) stands anchored
 
 /-- What a relation beside `WellFormed` needs to be kept by the reservations Multi-Instance makes
 (`Laws.MultiInstance.InstanceReserved`), whatever their counter; past one, each opener is the frame's, so an opener owes

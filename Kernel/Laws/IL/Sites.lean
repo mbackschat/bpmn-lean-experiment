@@ -31,4 +31,11 @@ Event or a start. -/
   BoundaryOf program element ∨
     ∃ found ∈ program.elements, found.header.id = element ∧ found.envelope? = none ∧ Catches found
 
+/-- The timeout listeners of the User Task `element` (R-N4), none for any other element. -/
+@[expose] def timeoutsOf (program : Program) (element : ElementId) : List TaskTimeout :=
+  (((program.element? element).bind (·.activity?)).bind (·.2.work.user?)).elim [] (·.timeouts)
+
+/-- `element` is a User Task with a timeout listener. -/
+@[expose] def TimesOut (program : Program) (element : ElementId) : Prop := (timeoutsOf program element).isEmpty = false
+
 end Kernel.Laws.IL

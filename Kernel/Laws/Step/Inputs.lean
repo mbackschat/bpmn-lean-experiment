@@ -479,4 +479,21 @@ theorem deliverEffectResult_ok {hooks : Hooks} {ctx : Ctx} {data : EffectInput} 
     · simp at ran
     · exact ⟨_, Laws.Hooks.item?_mem ‹_›, Laws.Hooks.item?_view ‹_›, ran⟩
 
+/-! ## Which hook a fired item goes to -/
+
+/-- A fired item that holds no job and stands off an Activity goes to `Hooks.trigger`. -/
+theorem fireItem_trigger {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired} {state : State}
+    (unjobbed : item.kind.view.job = none) (unactive : (ctx.program.element? item.element).bind (·.activity?) = none) :
+    fireItem hooks ctx item fired state = hooks.trigger ctx item fired state := by
+  rw [fireItem_eq, unjobbed, unactive]
+  rfl
+
+/-- One at an Activity goes to `Hooks.triggerActivity`. -/
+theorem fireItem_activity {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired} {state : State} {header : Header}
+    {payload : ActivityPayload} (unjobbed : item.kind.view.job = none)
+    (active : (ctx.program.element? item.element).bind (·.activity?) = some (header, payload)) :
+    fireItem hooks ctx item fired state = hooks.triggerActivity ctx header payload item fired state := by
+  rw [fireItem_eq, unjobbed, active]
+  rfl
+
 end Kernel.Laws.Step

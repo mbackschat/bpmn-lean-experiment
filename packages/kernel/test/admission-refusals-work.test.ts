@@ -667,6 +667,12 @@ const rows: readonly Row[] = [
     control: user({ form: form({ fields: [["route", "string"]] }) }),
   },
   {
+    code: "work.user.timeoutListener",
+    description: "a User Task with a timeout listener, whose body the kernel cannot run yet",
+    mutate: user({ timeouts: [{ id: "L", trigger: { schedule: { duration: { value: text("PT1H") } }, exclusive: null } }] }),
+    control: user({ timeouts: [] }),
+  },
+  {
     code: "work.user.description",
     description: "under Simple Boolean, a published User Task description that is an expression, which CIB evaluates",
     mutate: (program) => withOptions(user({ description: computed(variable("summary")) })(program), published),

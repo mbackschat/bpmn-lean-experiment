@@ -37,6 +37,15 @@ def Fired (program : Program) (s : State) (item : OpenItem) : Prop :=
 theorem job_unstaged {item : OpenItem} (site : item.site = .job) : item.site ≠ .staged := fun staged =>
   role_element_ne_job (site := item.site) (by rw [staged, role_staged]) (by rw [site, role_job])
 
+/-- A Timer is no staged instance's: the staged site holds only a staged job. -/
+theorem timer_unstaged {s : State} (formed : WellFormed program s) {item : OpenItem} (member : item ∈ itemList s.openItems)
+    (timed : item.kind.view.timer.isSome = true) : item.site ≠ .staged := fun staged => by
+  have fits := (formed.sited item member).2.2.2
+  rw [staged] at fits
+  obtain ⟨job, found, -⟩ := fits
+  rw [found, job_untimed] at timed
+  cases timed
+
 /-- A User Task's, a channel's or an effect's item is no staged instance's (R-01): the staged site holds only a staged
 job. -/
 theorem kind_unstaged {s : State} (formed : WellFormed program s) {item : OpenItem} (member : item ∈ itemList s.openItems)
@@ -260,7 +269,7 @@ theorem openSubscription_fired {s : State} (formed : WellFormed program s) {item
     (hangs : ∀ id, site.host? = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
       occurrence.scope = scope)
     (waits : AwaitsTrigger kind) (sited : Sited program kind element) (unjobbed : kind.view.job = none)
-    (timedRole : kind.view.timer.isSome = true → site.role = .element) (fits : SiteFits program site kind element) :
+    (timedRole : kind.view.timer.isSome = true → TimerStands program site element) (fits : SiteFits program site kind element) :
     WellFormed program (s.openSubscription kind element scope site).1 ∧
       Fired program (s.openSubscription kind element scope site).1 item := by
   refine ⟨openSubscription_wellFormed formed kind element stands hangs waits sited

@@ -9,6 +9,7 @@ import Kernel.Laws.State.Writes
 public import Kernel.Laws.State.Subtree
 public import Kernel.Laws.Except
 import Kernel.Laws.Step.Elements
+import Kernel.Laws.IL.Types.Work
 public import Kernel.Laws.Subscriptions.Placed
 public import Kernel.Laws.Subscriptions.Rules
 public import Kernel.Laws.Subscriptions.Timers
@@ -136,10 +137,10 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
       occurrence.scope = scope) → Laws.IL.Reservable program element → Laws.State.Declares program site element →
     Laws.Flow.Anchored inv program state element scope →
     inv (state.openSubscription (.conditional detail) element scope site).1
-  /-- A cycle Timer's first failure (`Feature.Subscriptions.setJobRetries`): its next occurrence armed beside it, on its
-  element, a boundary or a start Event, in its scope occurrence and on its host, then the failed Timer rekinded. -/
+  /-- A cycle Timer's first failure (`Feature.Subscriptions.setJobRetries`): its next occurrence armed beside it, at its
+  own site, which says where a repeating Timer stands (`Laws.State.ItemsSited`), then the failed Timer rekinded. -/
   follow : ∀ state item (next failed : TimerDetail), inv state → item ∈ itemList state.openItems →
-    item.kind.view.timer.isSome = true → Laws.IL.Reservable program item.element → Laws.State.Repeatable program item.element →
+    (∃ timer, item.kind.view.timer = some timer ∧ timer.recurrence.isSome = true) →
     inv ((state.openSubscription (.timer next) item.element item.scope item.site).1.rekindItem item.id
       (.timer failed))
   /-- Opening a subscription keeps the scope occurrences, every occurrence and the instance entries. -/
@@ -418,23 +419,9 @@ theorem setJobRetries_keeps {inv : State → Prop} {ctx : Ctx} (ops : Subscripti
     · rename_i timer _ found _ _
       cases ran
       exact ops.rekindTimer _ _ _ holds member ⟨timer, found, rfl⟩
-    · have timed : item.kind.view.timer.isSome = true := by rw [‹item.kind.view.timer = some _›]; rfl
-      cases bounded : ctx.program.boundary? item.element with
-      | some _ =>
-        simp only [bounded] at ran
-        cases ran
-        exact ops.follow _ _ _ _ holds member timed (.inl (Laws.IL.boundary?_boundaryOf bounded).1)
-          (.inl (Laws.IL.boundary?_boundaryOf bounded).1)
-      | none =>
-        cases started : (ctx.program.element? item.element).bind (·.start?) with
-        | none => simp [bounded, started] at ran
-        | some _ =>
-          simp only [bounded, started] at ran
-          cases ran
-          obtain ⟨found, located, start⟩ := Option.bind_eq_some_iff.mp started
-          exact ops.follow _ _ _ _ holds member timed (.inr ⟨found, Laws.IL.element?_mem located,
-            Laws.IL.element?_header located, (Laws.Step.start?_bare start).2, .inr (by rw [start]; rfl)⟩)
-            (.inr ⟨found, Laws.IL.element?_mem located, Laws.IL.element?_header located, by rw [start]; rfl⟩)
+    · rename_i timer _ found _ _ follows
+      cases ran
+      exact ops.follow _ _ _ _ holds member ⟨timer, found, Laws.State.followUp_recurs follows⟩
   · cases ran
 
 /-! ## A failed job's incident (R1)
@@ -460,7 +447,7 @@ theorem setJobRetries_incident {ctx : Ctx} {item : OpenItem} {job : JobDetail} {
 
 /-- What `Hooks.setJobRetries` leaves of a Timer: the same Timer at its deadline, or where a retry cycle moved it, with
 `retries` left, whose incident is open exactly at none, the generation counting up exactly where it opens; beside it,
-only a cycle Timer's first failure arms an item, its next occurrence (`Feature.Subscriptions.followUp`), as CIB's `RepeatingFailedJobListener` does. -/
+only a cycle Timer's first failure arms an item, its next occurrence (`TimerDetail.followUp`), as CIB's `RepeatingFailedJobListener` does. -/
 theorem setJobRetries_timer {ctx : Ctx} {item : OpenItem} {timer : TimerDetail} {retries : Nat}
     {dueMs : Option Nat} {state after : State}
     (unjobbed : item.kind.view.job = none) (waits : item.kind.view.timer = some timer)
@@ -469,7 +456,7 @@ theorem setJobRetries_timer {ctx : Ctx} {item : OpenItem} {timer : TimerDetail} 
       next.deadlineMs = dueMs.getD timer.deadlineMs ∧ next.recurrence = timer.recurrence ∧ next.retries = some retries ∧
       next.incidentOpen = (retries == 0) ∧
       next.failures = (if retries == 0 && timer.retries != some 0 then timer.failures + 1 else timer.failures) ∧
-      (armed = state ∨ ∃ following, Feature.Subscriptions.followUp timer = some following ∧
+      (armed = state ∨ ∃ following, timer.followUp = some following ∧
         armed = (state.openSubscription (.timer following) item.element item.scope item.site).1) := by
   unfold Feature.Subscriptions.setJobRetries at ran
   rw [unjobbed, waits] at ran
@@ -478,18 +465,8 @@ theorem setJobRetries_timer {ctx : Ctx} {item : OpenItem} {timer : TimerDetail} 
   · cases ran
     exact ⟨_, _, rfl, rfl, rfl, rfl, by simp [Laws.State.timerIncidentOpen_eq], rfl, .inl rfl⟩
   · rename_i _ following
-    cases bounded : ctx.program.boundary? item.element with
-    | some _ =>
-      simp only [bounded] at ran
-      cases ran
-      exact ⟨_, _, rfl, rfl, rfl, rfl, by simp [Laws.State.timerIncidentOpen_eq], rfl, .inr ⟨_, following, rfl⟩⟩
-    | none =>
-      cases started : (ctx.program.element? item.element).bind (·.start?) with
-      | none => simp [bounded, started] at ran
-      | some _ =>
-        simp only [bounded, started] at ran
-        cases ran
-        exact ⟨_, _, rfl, rfl, rfl, rfl, by simp [Laws.State.timerIncidentOpen_eq], rfl, .inr ⟨_, following, rfl⟩⟩
+    cases ran
+    exact ⟨_, _, rfl, rfl, rfl, rfl, by simp [Laws.State.timerIncidentOpen_eq], rfl, .inr ⟨_, following, rfl⟩⟩
 
 /-- A firing of a job or a Timer without retries is rejected and runs nothing (R3, CIB-LIM-0133). -/
 theorem trigger_withoutRetries {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx} {item : OpenItem}
@@ -687,7 +664,7 @@ theorem startEvent_repeatable {ctx : Ctx} {eventSubProcess start : ElementId}
   unfold Feature.Subscriptions.startEvent? at found
   obtain ⟨child, member, made⟩ := List.exists_of_findSome?_eq_some found
   obtain ⟨⟨header, payload⟩, typed, named⟩ := Option.map_eq_some_iff.mp made
-  exact .inr ⟨child, Laws.IL.mem_children member, (Laws.Step.start?_bare typed).1 ▸ named, by rw [typed]; rfl⟩
+  exact .inr (.inl ⟨child, Laws.IL.mem_children member, (Laws.Step.start?_bare typed).1 ▸ named, by rw [typed]; rfl⟩)
 
 /-- An Event Sub-Process's start Event is a catching element without an envelope. -/
 theorem startEvent_reservable {ctx : Ctx} {eventSubProcess start : ElementId}
@@ -1631,7 +1608,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
           (Laws.Step.start?_bare started).2, .inr (by rw [started]; rfl)⟩
       have repeatable : Laws.State.Repeatable ctx.program item.element := by
         obtain ⟨found, located, started⟩ := Option.bind_eq_some_iff.mp typed
-        exact .inr ⟨found, Laws.IL.element?_mem located, Laws.IL.element?_header located, by rw [started]; rfl⟩
+        exact .inr (.inl ⟨found, Laws.IL.element?_mem located, Laws.IL.element?_header located, by rw [started]; rfl⟩)
       unfold Feature.Subscriptions.fireEventStart at ran
       dsimp only at ran
       split at ran
@@ -1647,6 +1624,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
           · exact ops.closeBegin _ _ _ _ holds member ‹item.site = _› start linked
           · exact ops.reopenBegin _ _ _ _ _ holds member timed ‹item.site = _› start reservable repeatable linked
     · cases ran
+  · cases ran
 
 /-! ## Checks a well-formed state never reaches
 
@@ -1719,39 +1697,15 @@ theorem fireInstance_anchored {program : Program} {state : State} {item : OpenIt
   rw [Laws.State.occurrence?_find formed.distinct.occurrencesKeyed]
   exact List.find?_isSome.mpr ⟨occurrence, present, by simp [named]⟩
 
-/-- A cycle Timer stands where a Timer may repeat (`Laws.State.Repeatable`): a boundary, or a start Event that
-`Program.element?` finds under identifiers the program keeps distinct (`Laws.MultiInstance.IdsUnique.headers`, the model
-premise), so its first failure arms its next occurrence: `timer-follow-up-without-subscription` is unreachable from a
-well-formed state. -/
-theorem setJobRetries_follows {ctx : Ctx} {state : State} {item : OpenItem} {timer next : TimerDetail} {retries : Nat}
-    {dueMs : Option Nat} (formed : Laws.State.WellFormed ctx.program state)
-    (headers : (ctx.program.elements.map (·.header.id)).Nodup) (member : item ∈ itemList state.openItems)
-    (unjobbed : item.kind.view.job = none) (found : item.kind.view.timer = some timer)
-    (follows : Feature.Subscriptions.followUp timer = some next) :
-    ∃ after, Feature.Subscriptions.setJobRetries ctx item retries dueMs state = .ok after := by
-  have recurs : timer.recurrence.isSome = true := by
-    unfold Feature.Subscriptions.followUp at follows
-    split at follows <;> simp_all
-  have repeatable := ((formed.sited item member).1.timer found).2 recurs
-  unfold Feature.Subscriptions.setJobRetries
-  rw [unjobbed, found]
-  dsimp only
-  rw [follows]
-  dsimp only
-  cases bounded : ctx.program.boundary? item.element with
-  | some _ => exact ⟨_, rfl⟩
-  | none =>
-    have started : ((ctx.program.element? item.element).bind (·.start?)).isSome = true := by
-      rcases repeatable with ⟨host, hostIn, envelope, declared⟩ | ⟨start, startIn, named, isStart⟩
-      · obtain ⟨has, boundary, inside, named⟩ := declared
-        have boundaryFound := Laws.IL.boundary?_isSome hostIn has inside
-        simp [named, bounded] at boundaryFound
-      · rw [Laws.IL.element?_unique startIn named fun other otherIn same =>
-          Laws.State.nodup_map_eq headers otherIn startIn (same.trans named.symm)]
-        exact isStart
-    obtain ⟨_, start⟩ := Option.isSome_iff_exists.mp started
-    rw [start]
-    exact ⟨_, rfl⟩
+/-- A timeout listener's Timer stands at an Activity (`SiteFits`), whose firing `Step.fireItem` hands to `Feature.Work`, so
+`trigger`'s arm at that site is unreachable from a well-formed state. -/
+theorem timeout_activity {program : Program} {state : State} {item : OpenItem} {task : OccurrenceId} {listener : String}
+    (formed : Laws.State.WellFormed program state) (member : item ∈ itemList state.openItems) (site : item.site = .timeout task listener) :
+    ((program.element? item.element).bind (·.activity?)).isSome = true ∧ item.kind.view.timer.isSome = true := by
+  have fits := (formed.sited item member).2.2.2
+  rw [site] at fits
+  obtain ⟨timer, kind⟩ := fits.1
+  exact ⟨fits.timesOut.activity, by rw [kind, Laws.State.timer_view]; rfl⟩
 
 /-! ## A fired item's site finds its subscription
 

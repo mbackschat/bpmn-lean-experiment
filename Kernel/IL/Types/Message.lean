@@ -2,15 +2,37 @@ module
 
 public import Kernel.IL.Types.Expression
 
-/-! # Messages and effects
+/-! # Timers, Messages and effects
 
-The correlation, Message and effect records that Triggers, Throws and Work share. Part of `Kernel.IL.Types`, which
+The Timer, correlation, Message and effect records that Triggers, Throws and Work share. Part of `Kernel.IL.Types`, which
 re-exports it.
 -/
 
 public section
 
 namespace Kernel
+
+inductive CycleDialect where
+  | iso8601
+  | cron
+  deriving DecidableEq
+
+inductive TimerSchedule where
+  | duration (value : ValueSource)
+  | date (value : ValueSource)
+  | cycle (value : ValueSource) (dialect : CycleDialect)
+
+/-- The value a schedule of any family is read from. -/
+def TimerSchedule.value : TimerSchedule → ValueSource
+  | .duration value => value
+  | .date value => value
+  | .cycle value _ => value
+
+/-- `exclusive` is the definition's `camunda:exclusive`, `none` when absent (`BpmnParse.java:3602`); admission refuses
+it (`job.exclusive`). -/
+structure TimerTrigger where
+  schedule : TimerSchedule
+  exclusive : Option Bool := none
 
 /-- A reference to an ItemDefinition (BPMN 2.0.2 §8.4.10): its identifier and its `isCollection` (Table 8.47, absent read
 as `false`), resolved where the reference stands, as `MessageTrigger.name` carries its Message's name, so that a
