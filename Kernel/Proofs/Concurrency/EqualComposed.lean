@@ -520,25 +520,27 @@ structure Supplied (ctx : Ctx) (log : RunLog) (start : State) : Prop where
     ∀ d s work work', Reached ctx log start d s → actEnabled Registry.hooks ctx d (.unit work) s → actEnabled Registry.hooks ctx d (.unit work') s →
       work ≠ work' → Pairing ctx inv K d s (.unit work) (.unit work')
 
-/-- **P6 on the registered hooks, of the programs `admitted` holds of**: both halves of `SchedulesAgree`, the renamings the identity. -/
+/-- **P6 on the registered hooks, of the programs `admitted` holds of**, the renamings the identity. -/
 theorem schedulesAgree_of {admitted : Program → Prop} (lawful : ∀ program, admitted program → Laws.Flow.Apart program → Lawful program)
     (supplied : ∀ program input start, admitted program → program.options.branchSchedule = .orderInvariant → OpensAttempt Registry.hooks program input start →
-      Supplied (inputCtx Registry.hooks program none input) (RunLog.record {} (.ofRoot .input)) start)
-    {program : Program} {input : Input} {start : State} (admits : admitted program) (invariant : program.options.branchSchedule = .orderInvariant)
-    (law : Laws.Flow.Apart program) (opens : OpensAttempt Registry.hooks program input start) {committed : State × RunLog}
-    (run : Runs Registry.hooks (inputCtx Registry.hooks program none input) (RunLog.record {} (.ofRoot .input)) start (.ok committed))
-    {outcome : Except Failure (State × RunLog)}
-    (other : Runs Registry.hooks (inputCtx Registry.hooks program none input) (RunLog.record {} (.ofRoot .input)) start outcome) :
-    (∃ last, outcome = .ok last) ∧ ∀ left right, orderJournal program.options.branchSchedule start (.ok committed) = .ok left →
-      orderJournal program.options.branchSchedule start outcome = .ok right →
-      ∃ ids keys, ScopesRenamed start ids ∧ Activations start keys ∧ Alike ids keys left right := by
-  obtain ⟨⟨inv, ι, K, fit, kinds, holds, paired⟩⟩ := supplied program input start admits invariant opens
-  have lawful' : Lawful (inputCtx Registry.hooks program none input).program := by rw [inputCtx_program]; exact lawful program admits law
-  obtain ⟨last, rfl⟩ := schedules_agree lawful' fit kinds holds paired run other
-  refine ⟨⟨_, rfl⟩, fun left right one two => ⟨id, id, ⟨fun _ _ h => h, fun t => ⟨t, rfl⟩, fun _ _ => rfl⟩,
-    ⟨fun _ _ h => h, fun t => ⟨t, rfl⟩, fun _ => ⟨rfl, rfl, rfl⟩, fun _ _ _ _ => rfl⟩, ?_⟩⟩
-  rw [invariant] at one two
-  exact commits_alike one two
+      Supplied (inputCtx Registry.hooks program none input) (RunLog.record {} (.ofRoot .input)) start) : SchedulesAgree admitted Registry.hooks := by
+  have agree : ∀ {program input start} {committed : State × RunLog} {outcome : Except Failure (State × RunLog)}, admitted program → program.options.branchSchedule = .orderInvariant →
+      Laws.Flow.Apart program → OpensAttempt Registry.hooks program input start →
+      Runs Registry.hooks (inputCtx Registry.hooks program none input) (RunLog.record {} (.ofRoot .input)) start (.ok committed) →
+      Runs Registry.hooks (inputCtx Registry.hooks program none input) (RunLog.record {} (.ofRoot .input)) start outcome → ∃ last, outcome = .ok (committed.1, last) := by
+    intro program input start committed outcome admits invariant law opens run other
+    obtain ⟨⟨inv, ι, K, fit, kinds, holds, paired⟩⟩ := supplied program input start admits invariant opens
+    have lawful' : Lawful (inputCtx Registry.hooks program none input).program := by rw [inputCtx_program]; exact lawful program admits law
+    exact schedules_agree lawful' fit kinds holds paired run other
+  refine ⟨fun program input start left right outcome outcome' admits invariant law opens run other one two => ?_,
+    fun program input start committed outcome admits invariant law opens run other => (agree admits invariant law opens run other).imp' (committed.1, ·) fun _ same => same⟩
+  cases outcome with
+  | error failure => cases one
+  | ok committed =>
+    obtain ⟨last, rfl⟩ := agree admits invariant law opens run other
+    refine ⟨id, id, ⟨fun _ _ h => h, fun t => ⟨t, rfl⟩, fun _ _ => rfl⟩, ⟨fun _ _ h => h, fun t => ⟨t, rfl⟩, fun _ => ⟨rfl, rfl, rfl⟩, fun _ _ _ _ => rfl⟩, ?_⟩
+    rw [invariant] at one two
+    exact commits_alike one two
 
 end Schedules
 
