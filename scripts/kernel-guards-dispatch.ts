@@ -69,6 +69,7 @@ export const tsSiteBudget: Readonly<Record<string, number>> = {
   JobPhaseTag: 4, // owner decision 2026-12-11: the sites measured when it became guarded
   TokenTag: 3, // owner decision 2026-12-11: the sites measured when it became guarded
   ItemSiteTag: 6, // owner decision 2026-12-11: the sites measured when it became guarded
+  InstanceStatus: 2, // root decision 2026-12-17: the sites measured when it became guarded
   TakeOrder: 1, // owner decision 2026-12-12: the sites measured when it became guarded
   BranchSchedule: 35, // owner decision 2026-12-12: the sites measured when it became guarded
 };

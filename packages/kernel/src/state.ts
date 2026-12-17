@@ -129,6 +129,34 @@ export {
 
 export enum InstanceStatus { Running = "running", Completed = "completed", Cancelled = "cancelled", Failed = "failed" }
 
+/** Whether the instance still takes inputs: every other status is final. */
+export function instanceStatusIsRunning(status: InstanceStatus): boolean {
+  switch (status) {
+    case InstanceStatus.Running:
+      return true;
+    case InstanceStatus.Completed:
+    case InstanceStatus.Cancelled:
+    case InstanceStatus.Failed:
+      return false;
+  }
+  return assertNever(status);
+}
+
+/** The status's published name. */
+export function instanceStatusName(status: InstanceStatus): string {
+  switch (status) {
+    case InstanceStatus.Running:
+      return "running";
+    case InstanceStatus.Completed:
+      return "completed";
+    case InstanceStatus.Cancelled:
+      return "cancelled";
+    case InstanceStatus.Failed:
+      return "failed";
+  }
+  return assertNever(status);
+}
+
 /** Where writes land (`feature/data.ts`). */
 export enum WriteRule {
   /**

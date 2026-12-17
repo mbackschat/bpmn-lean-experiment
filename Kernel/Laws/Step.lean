@@ -147,8 +147,8 @@ theorem settle_entry {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {log : RunLog
     split at ran
     · simp at ran
     split at ran
-    · cases ran; exact .inl ⟨rfl, .inl (by simpa using ‹(state.status != .running) = true›)⟩
-    have running : state.status = .running := by simpa using ‹¬(state.status != .running) = true›
+    · cases ran; exact .inl ⟨rfl, .inl (by simpa using ‹(!state.status.isRunning) = true›)⟩
+    have running : state.status = .running := by simpa using ‹¬(!state.status.isRunning) = true›
     split at ran
     · obtain ⟨⟨unit, mid⟩, fired, ran⟩ := bind_ok ran
       exact .inr ⟨unit, mid, closureStep_join running fired, .inr ⟨_, _, _, rfl, ran, .inl ⟨_, .inl rfl, fired⟩⟩⟩
@@ -213,7 +213,7 @@ theorem settle_error {hooks : Hooks} {ctx : Ctx} {failure : Failure} : ∀ {fuel
     · cases ran; exact .inl rfl
     split at ran
     · cases ran
-    have running : state.status = .running := by simpa using ‹¬(state.status != .running) = true›
+    have running : state.status = .running := by simpa using ‹¬(!state.status.isRunning) = true›
     split at ran
     · rcases bind_error ran with fails | ⟨⟨unit, mid⟩, fired, ran⟩
       · exact .inr (stops running (.join (.inl rfl) fails))
@@ -405,7 +405,7 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
     · rfl
     split
     · rfl
-    have running : state.status = .running := by simpa using ‹¬(state.status != .running) = true›
+    have running : state.status = .running := by simpa using ‹¬(!state.status.isRunning) = true›
     rw [agree _ _ _ _ _ _ holds]
     split
     · exact bind_congr_ok fun (unit, after) ran =>
@@ -670,7 +670,7 @@ theorem onRunning_eq {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Optio
       (match before with
       | none => .error (.rejected "instance-not-started")
       | some state =>
-        if state.status != .running then .error (.rejected "instance-not-running")
+        if !state.status.isRunning then .error (.rejected "instance-not-running")
         else do
           let (tag, at?, _) := inputHead input
           let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder }

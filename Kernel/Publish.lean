@@ -5,7 +5,7 @@ public import Kernel.State
 /-! # Publish
 
 What the public state observation of the [canonical result](../contracts/schemas/canonical-result.schema.json) reads
-from runtime state besides `Kernel.Host`'s view: the status name, the instance root's variables and every other variable
+from runtime state besides `Kernel.Host`'s view and the status's name (`InstanceStatus.statusName`): the instance root's variables and every other variable
 scope with its variables, each in name order, so that variables keep their scope. The open waits and the failure come
 from `Kernel.Host.hostView`, which `Kernel.Run` renders.
 -/
@@ -13,12 +13,6 @@ from `Kernel.Host.hostView`, which `Kernel.Run` renders.
 public section
 
 namespace Kernel.Publish
-
-def statusName : InstanceStatus → String
-  | .running => "running"
-  | .completed => "completed"
-  | .cancelled => "cancelled"
-  | .failed => "failed"
 
 /-- The instance root's variables, in name order (`State.ownVariables`). -/
 def variables (state : State) : List (String × Value) :=

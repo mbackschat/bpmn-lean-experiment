@@ -1,15 +1,15 @@
 /**
  * Publish, transcribed from `Kernel/Publish.lean`: what the public state observation of the canonical result reads from
- * runtime state besides `host.ts`'s view, the status name, the instance root's variables and every other variable scope
- * with its variables, each in name order, so that variables keep their scope. The open waits and the failure come from
- * `hostView`, which `run.ts` renders. Every sort is Lean's stable `List.mergeSort` with Lean's `String` order.
+ * runtime state besides `host.ts`'s view and the status's name (`instanceStatusName`): the instance root's
+ * variables and every other variable scope with its variables, each in name order, so that variables keep their scope.
+ * The open waits and the failure come from `hostView`, which `run.ts` renders. Every sort is Lean's stable
+ * `List.mergeSort` with Lean's `String` order.
  */
 import { assertNever, compareStrings, mergeSort, programPublicId, type ElementId, type Program } from "./il/types.js";
 import {
   ActivationRole,
   committed,
   compensationsRestoredIn,
-  InstanceStatus,
   instanceOf, instanceText,
   occurrenceOf,
   root,
@@ -29,20 +29,6 @@ import {
   activationRoleIsJob,
   continuationBody,
 } from "./state.js";
-
-export function statusName(status: InstanceStatus): string {
-  switch (status) {
-    case InstanceStatus.Running:
-      return "running";
-    case InstanceStatus.Completed:
-      return "completed";
-    case InstanceStatus.Cancelled:
-      return "cancelled";
-    case InstanceStatus.Failed:
-      return "failed";
-  }
-  return assertNever(status);
-}
 
 /** The instance root's variables, in name order (`ownVariables`). */
 export function variables(state: State): readonly Binding[] {

@@ -29,7 +29,18 @@ inductive InstanceStatus where
   | completed
   | cancelled
   | failed
-  deriving DecidableEq
+
+/-- Whether the instance still takes inputs: every other status is final. -/
+def InstanceStatus.isRunning : InstanceStatus → Bool
+  | .running => true
+  | .completed | .cancelled | .failed => false
+
+/-- The status's published name. -/
+def InstanceStatus.statusName : InstanceStatus → String
+  | .running => "running"
+  | .completed => "completed"
+  | .cancelled => "cancelled"
+  | .failed => "failed"
 
 /-- Where writes land (`Kernel.Feature.Data`). -/
 inductive WriteRule where

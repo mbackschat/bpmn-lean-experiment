@@ -327,7 +327,7 @@ theorem failure_searches_on_rejected : ¬ FailsInstance .failsInstance false (so
 theorem caught_inside_unconstrained : FailsInstance .failsInstance true none begun := fun _ caught => by simp at caught
 
 theorem propagates_from_record : PropagatesFromHandler .propagatesFromHandler false innerRecord (some inner) begun :=
-  fun _ _ => ⟨rfl, by simp [begun]⟩
+  fun _ _ => ⟨rfl, Laws.State.running_ne_failed⟩
 
 /-- Under `propagatesFromHandler`, failing the instance in the handler's context is rejected. -/
 theorem propagates_fails_rejected :

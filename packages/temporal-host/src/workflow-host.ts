@@ -145,7 +145,7 @@ import { packMessageScan, packReceivers } from "./population-scan.js";
 import { initialCursor, openLog, readPage } from "./publication.js";
 import { internStrings } from "./wire-codec.js";
 
-/** The kernel's status name for an instance that has not ended (`Kernel.Publish.statusName`). */
+/** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
 const running = "running";
 
 /** Transport retries only: unbounded, since a CIB-visible failure is a returned result, never an exhausted retry. */

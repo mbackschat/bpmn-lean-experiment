@@ -42,6 +42,16 @@ open Kernel
 `Kernel.State`'s readers keep their bodies hidden from every importer; these are their equations, and what follows from
 them is proved here or above this module. -/
 
+@[simp] theorem isRunning_iff {status : InstanceStatus} : status.isRunning = true ↔ status = .running := by
+  cases status <;> simp [InstanceStatus.isRunning]
+
+@[simp] theorem isRunning_eq_false {status : InstanceStatus} : status.isRunning = false ↔ status ≠ .running := by
+  rw [Ne, ← isRunning_iff, Bool.not_eq_true]
+
+theorem running_ne_failed : InstanceStatus.running ≠ .failed := nofun
+theorem completed_ne_failed : InstanceStatus.completed ≠ .failed := nofun
+theorem cancelled_ne_failed : InstanceStatus.cancelled ≠ .failed := nofun
+
 theorem reachReported_def (state : State) (scopes : List ScopeOccurrenceId) (ids : List OccurrenceId) :
     state.reachReported scopes ids =
       if state.slots.parkedMap.isEmpty then state.reporting else scopes ++ ids.map (·.scope) ++ state.reporting := by

@@ -71,7 +71,7 @@ the unit keys that ran. A round ends where the instance stops running, as `Step.
 def fireRound (hooks : Hooks) (ctx : Ctx) : List SlotKey → State → Except Failure (List UnitKey × State)
   | [], state => .ok ([], state)
   | slot :: slots, state =>
-    if state.status != .running then .ok ([], state)
+    if !state.status.isRunning then .ok ([], state)
     else do
       let (key, after) ← Step.fireJoin hooks ctx slot state
       let (keys, last) ← fireRound hooks ctx slots { after with reporting := [] }

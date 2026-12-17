@@ -1000,7 +1000,8 @@ theorem fireStep_concludes {side : Program → State → Prop} (contract : HookC
     obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline (fun next ended => by
       simp only [Except.ok.injEq] at ended
       subst ended
-      exact ⟨phases.endInstance _ _ _ _ _ holds (by simp), sidePhases.endInstance _ _ _ _ _ sideHolds (by simp)⟩) ran
+      exact ⟨phases.endInstance _ _ _ _ _ holds (by simp [Laws.State.completed_ne_failed]),
+        sidePhases.endInstance _ _ _ _ _ sideHolds (by simp [Laws.State.completed_ne_failed])⟩) ran
     exact ⟨mid, _, _, _, kept, concluded⟩
 
 /-- A closure micro-step concludes, under its unit, from a state that keeps `inv` and a side invariant under the unit as

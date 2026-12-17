@@ -29,7 +29,7 @@ import {
 } from "./il/types.js";
 import {
   CauseTag, ContinuationTag, FailureTag, FiredTag, InputTag,
-  InstanceStatus, LeaveTag, SignalTag, Terminal, TokenTag, WriteRule, beginOccurrence, beginRequest,
+  InstanceStatus, instanceStatusIsRunning, LeaveTag, SignalTag, Terminal, TokenTag, WriteRule, beginOccurrence, beginRequest,
   queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
   type Binding, type Cause, type Fired, type Input, type Token,
   type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
@@ -440,7 +440,7 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
     work -= entryCount(state);
     if (work < 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only(capacity CIB-LIM-0016): so does its size
     const schedule = ctx.program.options.branchSchedule;
-    if (state.status !== InstanceStatus.Running) return orderJournal(schedule, opening, state, log);
+    if (!instanceStatusIsRunning(state.status)) return orderJournal(schedule, opening, state, log);
     // every unit's body orders the closure's pending positions by the units `log` records (DC13)
     const body = unitCtx(ctx, log, runs);
     const firing = round.length > 0;
@@ -515,7 +515,7 @@ function onRunning(
   transition: (state: State) => Outcome, choice: Schedule,
 ): Outcome {
   if (before === null) return failed(FailureTag.Rejected, "instance-not-started");
-  if (before.status !== InstanceStatus.Running) return failed(FailureTag.Rejected, "instance-not-running");
+  if (!instanceStatusIsRunning(before.status)) return failed(FailureTag.Rejected, "instance-not-running");
   const advanced = advanceClock(atMs, {
     ...before, journal: [], intents: [], transitions: null, offerRounds: null, outboxes: null, draft: emptyDraft, writes: [],
     completionBase: before.nextOrder,

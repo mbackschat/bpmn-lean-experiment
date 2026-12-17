@@ -176,7 +176,7 @@ theorem settle_round {hooks : Hooks} {ctx : Ctx} (fixed : ∀ log s, Step.settle
           obtain ⟨keys, mid, left, rest⟩ := settle_round fixed kept (by simp) (kept _ _ _ _ _ holds running fired) again
           refine ⟨key :: keys, mid, ?_, rest.imp id (And.imp_right (And.imp_right
             (Exists.imp fun _ => Exists.imp fun _ => And.imp_left Nat.le_succ_of_le)))⟩
-          simp only [fireRound, running, bne_self_eq_false, Bool.false_eq_true, ite_false, fired, left, bind, Except.bind,
+          simp only [fireRound, Laws.State.isRunning_iff.mpr running, Bool.not_true, Bool.false_eq_true, ite_false, fired, left, bind, Except.bind,
             pure, Except.pure]
         · cases none_
       · cases none_
@@ -218,7 +218,7 @@ theorem settle_runs {hooks : Hooks} {program : Program} {input : Input} {ctx : C
     rcases Laws.Step.settle_entry emptied.symm ran with ⟨stays, stopped | ⟨_, quiet, busy⟩⟩ | ⟨key, left, stepped, after⟩
     · subst stays; exact ⟨d, .refl _ _ _, .inl stopped⟩
     · subst stays
-      refine ⟨d, .refl _ _ _, (Decidable.em (state.status = .running)).elim (fun running => .inr fun unit => ?_) .inl⟩
+      refine ⟨d, .refl _ _ _, (Classical.em (state.status = .running)).elim (fun running => .inr fun unit => ?_) .inl⟩
       obtain ⟨unsignalled, untokened, unidle, refused⟩ := quiet
       rw [fixed] at unidle refused
       have rested := enabled_rested (d := none) ordered unsignalled untokened unidle
@@ -256,7 +256,7 @@ theorem settle_runs {hooks : Hooks} {program : Program} {input : Input} {ctx : C
           have fired : fire hooks ctx d .round state = some (.ok (key :: keys, mid)) := by
             dsimp only [fire]
             rw [enabled_rested ordered unsignalled untokened unidle, ready]
-            simp only [List.isEmpty_nil, ↓reduceIte, fireRound, running, bne_self_eq_false, Bool.false_eq_true, joined,
+            simp only [List.isEmpty_nil, ↓reduceIte, fireRound, Laws.State.isRunning_iff.mpr running, Bool.not_true, Bool.false_eq_true, joined,
               later, bind, Except.bind, pure, Except.pure]
           rcases rest with ⟨stopped, left_⟩ | ⟨clean, held, fuel', later⟩
           · subst left_

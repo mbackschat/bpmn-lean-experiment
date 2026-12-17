@@ -304,7 +304,7 @@ def settle (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → List SlotKey
   | fuel + 1, work, log, round, entered =>
     let state := { entered with reporting := [] }
     if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): so does its size
-    else if state.status != .running then .ok (state, log)
+    else if !state.status.isRunning then .ok (state, log)
     else
       let work := work - state.entryCount
       -- every unit's body orders the closure's pending positions by the units `log` records (DC13)
@@ -371,7 +371,7 @@ def settleUnder (hooks : Hooks) (ctx : Ctx) (schedule : Schedule) :
   | batch, fuel + 1, work, log, round, entered =>
     let state := { entered with reporting := [] }
     if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): so does its size
-    else if state.status != .running then .ok (state, log)
+    else if !state.status.isRunning then .ok (state, log)
     else
       let work := work - state.entryCount
       let body := settleCtx ctx log state
@@ -450,7 +450,7 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
   | 0, _, _, _, _, _, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
   | fuel + 1, work, log, round, queue, idle, runs, offers, state =>
     if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): so does its size
-    else if state.status != .running then .ok (state, log)
+    else if !state.status.isRunning then .ok (state, log)
     else
       let work := work - state.entryCount
       let schedule := ctx.program.options.branchSchedule
@@ -536,7 +536,7 @@ def onRunning (hooks : Hooks) (ctx : Ctx) (input : Input) (before : Option State
   match before with
   | none => .error (.rejected "instance-not-started")
   | some state =>
-    if state.status != .running then .error (.rejected "instance-not-running")
+    if !state.status.isRunning then .error (.rejected "instance-not-running")
     else do
       let (tag, at?, _) := inputHead input
       let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder }
