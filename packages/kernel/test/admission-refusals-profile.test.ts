@@ -136,7 +136,7 @@ const unclaimed: Json = {
   implicitCompensation: "everySubProcess", errorExitCompensation: "compensatesContained", multiInstanceCompensation: "perInstance",
   transactionMethods: "compatibilityAsCompensate", compensationReferenceScope: "eventSubProcessParent",
   compensationHandlerFailure: "propagatesFromHandler", errorCatchVariables: "eventScope",
-  multiInstanceBinding: "loopReferences", effectResultValues: "activityLocals", outputContext: "activityScope",
+  multiInstanceBinding: "loopReferences", localValues: "activityLocals", outputContext: "activityScope",
   multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt", multiInstanceCollection: "sequentialReread",
   businessRuleTask: "decisionTable", scriptTask: "javascript", configuredTask: "refused", conditionalRetrigger: "eachWrite",
   malformedTimer: "rollsBackArming", scopeStart: "required", signalPayload: "variables", signalDelivery: "occurrenceTargeted",

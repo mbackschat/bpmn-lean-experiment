@@ -194,7 +194,7 @@ const cibseven = {
   implicitCompensation: "everySubProcess", errorCatchVariables: "eventScope", multiInstanceBinding: "loopReferences",
   multiInstanceFinalBody: "modeSpecific", multiInstanceOutputs: "none", multiInstanceCounters: "cibLocals",
   multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt", multiInstanceCollection: "sequentialReread",
-  effectResultValues: "activityLocals", outputContext: "activityScope", conditionOrder: "beforeOutputs", evaluator: "juel",
+  localValues: "activityLocals", outputContext: "activityScope", conditionOrder: "beforeOutputs", evaluator: "juel",
   businessRuleTask: "decisionTable", scriptTask: "javascript", configuredTask: "refused", inclusiveJoinReach: "outgoingOnly",
   branchSchedule: "declarationDepthFirst", conditionalRetrigger: "eachWrite", conditionalStart: "submittedContext",
   calledElementResolution: "cibKey", compensationReferenceScope: "eventSubProcessParent", messageThrowForms: "cibForms",

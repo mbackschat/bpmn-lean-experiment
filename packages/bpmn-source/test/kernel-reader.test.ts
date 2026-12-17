@@ -463,7 +463,7 @@ test("the profile options are the full record, each non-default selected by the 
     callBindingTime: "programAssembly",
     timerZone: null,
     multiInstanceBinding: "dataAssociations",
-    effectResultValues: "outputSet",
+    localValues: "outputSet",
     outputContext: "submission",
     multiInstanceCounters: "none",
     multiInstanceInputFailure: "hold",
@@ -535,7 +535,7 @@ test("the profile options are the full record, each non-default selected by the 
     callBindingTime: "programAssembly",
     timerZone: null,
     multiInstanceBinding: "dataAssociations",
-    effectResultValues: "outputSet",
+    localValues: "outputSet",
     outputContext: "submission",
     multiInstanceCounters: "none",
     multiInstanceInputFailure: "hold",
@@ -646,7 +646,7 @@ test("the profile options are the full record, each non-default selected by the 
   assert.equal(kernelProfileOptions(["CIB-LIM-0075"]).deploymentErrors, "cibDeployment");
   assert.equal(kernelProfileOptions(["CIB-INT-0027"]).messageThrowForms, "cibForms");
   assert.equal(kernelProfileOptions(["CIB-INT-0014"]).multiInstanceBinding, "loopReferences");
-  assert.equal(kernelProfileOptions(["CIB-EXT-0015"]).effectResultValues, "activityLocals");
+  assert.equal(kernelProfileOptions(["CIB-EXT-0015"]).localValues, "activityLocals");
   assert.equal(kernelProfileOptions(["CIB-INT-0018"]).multiInstanceCounters, "cibLocals");
   assert.equal(kernelProfileOptions(["CIB-INT-0019"]).multiInstanceInputFailure, "rollback");
   assert.equal(kernelProfileOptions(["CIB-EXT-0033"]).multiInstanceCount, "javaInt");

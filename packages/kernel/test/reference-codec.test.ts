@@ -47,7 +47,7 @@ const everyOption: Json = {
   abnormalScopeEnd: "completesNormally", unhandledError: "endsThrowingPath", rootOutputsRerun: "rollsBack",
   errorCatchVariables: "eventScope",
   callBindingTime: "invocation", timerZone: "Europe/Berlin", multiInstanceBinding: "loopReferences",
-  effectResultValues: "activityLocals", outputContext: "activityScope", multiInstanceCounters: "cibLocals",
+  localValues: "activityLocals", outputContext: "activityScope", multiInstanceCounters: "cibLocals",
   multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt", multiInstanceCollection: "sequentialReread",
   businessRuleTask: "decisionTable", scriptTask: "javascript", configuredTask: "refused",
   inclusiveJoinReach: "outgoingOnly", branchSchedule: "declarationDepthFirst", conditionalRetrigger: "eachWrite",

@@ -94,7 +94,7 @@ function program(shape: Shape = {}): Json {
     ...slice,
     options: {
       ...(slice["options"] as Json), branchSchedule: "declarationDepthFirst", multiInstanceBinding: shape.binding ?? "loopReferences",
-      effectResultValues: shape.resultValues ?? "outputSet",
+      localValues: shape.resultValues ?? "outputSet",
     },
     elements,
     flows,

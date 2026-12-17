@@ -1,5 +1,5 @@
 /**
- * An effect result value no output mapping reads, under `ResultValues.activityLocals` (CIB-EXT-0015). CIB's delegate
+ * An effect result value no output mapping reads, under `LocalValues.activityLocals` (CIB-EXT-0015). CIB's delegate
  * writes every result value as a local of its execution (`CibSevenScriptedEffect#writeLocal`); a task with
  * `camunda:inputOutput` is a scope (`BpmnParse.java:4797-4814`), so that local ends with the task, while on a task
  * without one it lands on the flow execution, which the kernel's OutputSet reading rejects instead. The oracle is the
@@ -17,9 +17,9 @@ import type { Outcome, State } from "@bpmn-lean/kernel";
 import { activity, base, mapping, serviceWork, task, variable, withOptions, wired } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-function resultWithReceipt(envelope: Json, effectResultValues: string): Outcome {
+function resultWithReceipt(envelope: Json, localValues: string): Outcome {
   const decoded = decodeProgram(wired(withOptions(task(activity("T", serviceWork(), envelope))(base()), {
-    effectResultValues, undeclaredWrite: "atInstanceRoot",
+    localValues, undeclaredWrite: "atInstanceRoot",
   })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   let state: State | null = null;

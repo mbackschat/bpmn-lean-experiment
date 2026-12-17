@@ -86,7 +86,7 @@
     "callBindingTime": "programAssembly",
     "timerZone": null,
     "multiInstanceBinding": "dataAssociations",
-    "effectResultValues": "outputSet",
+    "localValues": "outputSet",
     "outputContext": "submission",
     "multiInstanceCounters": "none",
     "multiInstanceInputFailure": "hold",

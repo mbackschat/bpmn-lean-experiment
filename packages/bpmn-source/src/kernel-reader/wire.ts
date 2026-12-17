@@ -117,7 +117,7 @@ export type KernelProfileOptions = Readonly<{
   callBindingTime: "programAssembly" | "invocation";
   timerZone: string | null;
   multiInstanceBinding: "dataAssociations" | "loopReferences";
-  effectResultValues: "outputSet" | "activityLocals";
+  localValues: "outputSet" | "activityLocals";
   outputContext: "submission" | "activityScope";
   multiInstanceCounters: "none" | "cibLocals";
   multiInstanceInputFailure: "hold" | "rollback";
@@ -361,7 +361,7 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     callBindingTime: "programAssembly",
     timerZone: null,
     multiInstanceBinding: selects("CIB-INT-0014") ? "loopReferences" : "dataAssociations",
-    effectResultValues: selects("CIB-EXT-0015") ? "activityLocals" : "outputSet",
+    localValues: selects("CIB-EXT-0015") ? "activityLocals" : "outputSet",
     outputContext: selects("CIB-EXT-0031") ? "activityScope" : "submission",
     multiInstanceCounters: selects("CIB-INT-0018") ? "cibLocals" : "none",
     multiInstanceInputFailure: selects("CIB-INT-0019") ? "rollback" : "hold",

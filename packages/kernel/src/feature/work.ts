@@ -17,7 +17,7 @@ import {
   MappingDialect,
   MessageCorrelation,
   MultiInstanceCounters,
-  ResultValues,
+  LocalValues,
   OutputContext,
   SubmissionRule,
   TaskDescription,
@@ -173,7 +173,7 @@ function fireTimeout(item: OpenItem, timer: TimerDetail, logicalTimeMs: number, 
  * The outputs a completion writes, from the values it submits. The submission must be exactly the Activity's OutputSet
  * (BPMN 2.0.2 §10.4.1): every output mapping evaluates against the submitted values alone, no name is submitted twice,
  * and no submitted value is superfluous (dropping it leaves the outputs evaluable). Anything else is rejected, so a
- * completion never commits a partial or unmediated write. Under `ResultValues.ActivityLocals` a superfluous value is an
+ * completion never commits a partial or unmediated write. Under `LocalValues.ActivityLocals` a superfluous value is an
  * Activity local that ends with the Activity, never written (CIB-EXT-0015). The mappings also read `scope` behind the
  * submitted values (`activityScope`), and `installed`, the values the completion set through the Activity's frame
  * before its outputs run, where that write left them (`ctxOutputReads`); no name is installed twice either.
@@ -181,7 +181,7 @@ function fireTimeout(item: OpenItem, timer: TimerDetail, logicalTimeMs: number, 
 function completionOutputs(
   ctx: Ctx,
   nowMs: number,
-  unconsumed: ResultValues,
+  unconsumed: LocalValues,
   mappings: readonly Mapping[],
   scope: readonly [readonly Binding[], readonly Binding[]],
   installed: readonly Binding[],
@@ -200,9 +200,9 @@ function completionOutputs(
   if (!written.ok) return failedWith(written.failure);
   if (written.value === null) return failed(FailureTag.Rejected, "output-unavailable");
   switch (unconsumed) {
-    case ResultValues.ActivityLocals:
+    case LocalValues.ActivityLocals:
       return committed(written.value);
-    case ResultValues.OutputSet:
+    case LocalValues.OutputSet:
       return names.some((name) => fills(values.filter(([other]) => other !== name)))
         ? failed(FailureTag.Rejected, "undeclared-output")
         : committed(written.value);
@@ -544,7 +544,7 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
     case WorkTag.None: {
       // A plain Task completes with the empty submission; its output parameters, which admission admits only where
       // they read the Task's own scope (`activity.outputMappings`), are written as it leaves (CIB-EXT-0031).
-      const written = completionOutputs(ctx, entered.logicalTimeMs, ResultValues.OutputSet, payload.envelope.outputs,
+      const written = completionOutputs(ctx, entered.logicalTimeMs, LocalValues.OutputSet, payload.envelope.outputs,
         activityScope(ctx, entered, occurrence.id, occurrence.scope), [], []);
       if (!written.ok) return failedWith(written.failure);
       return committed(signal(entered, completeSignal(occurrence.id, leaveOutgoing, written.value, WriteRule.Outward)));
@@ -611,7 +611,7 @@ function evaluateDecision(hooks: WorkHooks, ctx: Ctx, payload: ActivityPayload, 
   const scope = ownScope(state, occurrence.id, occurrence.scope);
   const writes = hooks.runDecision(ctx.program, work, evalContext(state, ctx.program, scope).variables);
   if (!writes.ok) return writes;
-  const written = completionOutputs(ctx, state.logicalTimeMs, ResultValues.ActivityLocals, payload.envelope.outputs, activityScope(ctx, state, occurrence.id, occurrence.scope), writes.value, []);
+  const written = completionOutputs(ctx, state.logicalTimeMs, LocalValues.ActivityLocals, payload.envelope.outputs, activityScope(ctx, state, occurrence.id, occurrence.scope), writes.value, []);
   if (!written.ok) return failedWith(written.failure);
   const result = writes.value.length === 0 ? state : signal(state, { tag: SignalTag.Write, scope, writes: writes.value, rule: WriteRule.Outward });
   return committed(signal(result, completeSignal(occurrence.id, leaveOutgoing, written.value, WriteRule.Outward)));
@@ -693,13 +693,13 @@ export function completeUserTask(
     case SubmissionRule.InstallsVariables: {
       // dynamic-only(extension CIB-LIM-0020): a submission's names are the run's data.
       if (shadowsCounter(ctx, payload.envelope, values)) return failed(FailureTag.Unsupported, "multiInstance.resultShadowsInstance");
-      const written = completionOutputs(ctx, state.logicalTimeMs, ResultValues.ActivityLocals, payload.envelope.outputs, outputScope(ctx, state, item), values, []);
+      const written = completionOutputs(ctx, state.logicalTimeMs, LocalValues.ActivityLocals, payload.envelope.outputs, outputScope(ctx, state, item), values, []);
       if (!written.ok) return failedWith(written.failure);
       const installed = signal(state, { tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: values, rule: WriteRule.Outward });
       return committed(signal(installed, completeSignal(item.id.occurrence, leaveOutgoing, written.value, WriteRule.Outward)));
     }
     case SubmissionRule.OutputSet: {
-      const written = completionOutputs(ctx, state.logicalTimeMs, ResultValues.OutputSet, payload.envelope.outputs, outputScope(ctx, state, item), [], values);
+      const written = completionOutputs(ctx, state.logicalTimeMs, LocalValues.OutputSet, payload.envelope.outputs, outputScope(ctx, state, item), [], values);
       if (!written.ok) return failedWith(written.failure);
       return committed(signal(state, completeSignal(item.id.occurrence, leaveOutgoing, written.value, WriteRule.Outward)));
     }
@@ -740,21 +740,21 @@ function activityScope(ctx: Ctx, state: State, occurrence: OccurrenceId, scope: 
  * non-compensation boundary also makes a CIB task a scope (`BpmnParse.java:3297`); such a task without mappings keeps
  * the OutputSet reading, which no witness separates.
  */
-function unconsumed(ctx: Ctx, envelope: Envelope | null): ResultValues {
-  if (envelope === null) return ResultValues.OutputSet;
+function unconsumed(ctx: Ctx, envelope: Envelope | null): LocalValues {
+  if (envelope === null) return LocalValues.OutputSet;
   const ioParameters = [...envelope.inputs, ...envelope.outputs].some((mapping) => mapping.dialect === MappingDialect.IoParameter);
-  return envelope.multiInstance !== null || ioParameters ? ctx.program.options.effectResultValues : ResultValues.OutputSet;
+  return envelope.multiInstance !== null || ioParameters ? ctx.program.options.localValues : LocalValues.OutputSet;
 }
 
 /**
- * An effect's successful completion. A Multi-Instance instance under `ResultValues.activityLocals` writes its result
+ * An effect's successful completion. A Multi-Instance instance under `LocalValues.activityLocals` writes its result
  * values as locals of its own scope occurrence, which stays until its completion condition has run, so the condition
  * reads them (CIB-EXT-0015; EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result locals); every other completion
  * writes its outputs outward.
  */
-function effectCompletion(envelope: Envelope | null, rule: ResultValues, occurrence: OccurrenceId, written: readonly Binding[],
+function effectCompletion(envelope: Envelope | null, rule: LocalValues, occurrence: OccurrenceId, written: readonly Binding[],
   patch: readonly Binding[]): Signal {
-  return envelope?.multiInstance !== undefined && envelope.multiInstance !== null && rule === ResultValues.ActivityLocals
+  return envelope?.multiInstance !== undefined && envelope.multiInstance !== null && rule === LocalValues.ActivityLocals
     ? completeSignal(occurrence, leaveOutgoing, patch, WriteRule.Own)
     : completeSignal(occurrence, leaveOutgoing, written, WriteRule.Outward);
 }

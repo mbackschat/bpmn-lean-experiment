@@ -52,11 +52,11 @@ def scriptSnapshot (program : Program) (state : State) (scope : ScopeOccurrenceI
 OutputSet ([BPMN 2.0.2 §10.4.1](../../docs/reference/bpmn-2.0.2/README.md)): every output mapping evaluates against
 the submitted values alone, no name is submitted twice, and no submitted value is superfluous (dropping it leaves
 the outputs evaluable). Anything else is rejected, so a completion never commits a partial or unmediated write. Under
-`ResultValues.activityLocals` a superfluous value is an Activity local that ends with the Activity, never written
+`LocalValues.activityLocals` a superfluous value is an Activity local that ends with the Activity, never written
 (CIB-EXT-0015). The mappings also read `scope` behind the submitted values (`activityScope`), and `installed`, the
 values the completion set through the Activity's frame before its outputs run, where that write left them
 (`Ctx.outputReads`); no name is installed twice either. -/
-def completionOutputs (ctx : Ctx) (nowMs : Nat) (unconsumed : ResultValues) (mappings : List Mapping)
+def completionOutputs (ctx : Ctx) (nowMs : Nat) (unconsumed : LocalValues) (mappings : List Mapping)
     (scope : List (String × Value) × List (String × Value)) (installed values : List (String × Value)) :
     Except Failure (List (String × Value)) :=
   let evaluated (variables : List (String × Value)) :=
@@ -389,17 +389,17 @@ execution of its own, which ends with the task: an instance of a Multi-Instance 
 CIB makes no scope the delegate's local reaches the flow execution that continues past it (CIB-EXT-0015). A
 non-compensation boundary also makes a CIB task a scope (`BpmnParse.java:3297`); such a task without mappings keeps the
 OutputSet reading, which no witness separates. -/
-def unconsumed (ctx : Ctx) : Option Envelope → ResultValues
+def unconsumed (ctx : Ctx) : Option Envelope → LocalValues
   | none => .outputSet
   | some envelope =>
     let ioParameters := (envelope.inputs ++ envelope.outputs).any (·.dialect == .ioParameter)
-    if envelope.multiInstance.isSome || ioParameters then ctx.program.options.effectResultValues else .outputSet
+    if envelope.multiInstance.isSome || ioParameters then ctx.program.options.localValues else .outputSet
 
-/-- An effect's successful completion. A Multi-Instance instance under `ResultValues.activityLocals` writes its result
+/-- An effect's successful completion. A Multi-Instance instance under `LocalValues.activityLocals` writes its result
 values as locals of its own scope occurrence, which stays until its completion condition has run, so the condition
 reads them (CIB-EXT-0015; EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result locals); every other completion
 writes its outputs outward. -/
-def effectCompletion (envelope : Option Envelope) (rule : ResultValues) (occurrence : OccurrenceId)
+def effectCompletion (envelope : Option Envelope) (rule : LocalValues) (occurrence : OccurrenceId)
     (written patch : List (String × Value)) : Signal :=
   if (envelope.bind (·.multiInstance)).isSome && rule == .activityLocals then .complete occurrence .outgoing patch .own
   else .complete occurrence .outgoing written .outward

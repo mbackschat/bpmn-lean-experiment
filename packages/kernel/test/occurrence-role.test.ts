@@ -23,7 +23,7 @@ const envelope: Json = { asyncBefore: false, asyncAfter: false, exclusive: null,
 const program: Json = {
   ...slice,
   options: {
-    ...(slice["options"] as Json), evaluator: "juel", multiInstanceBinding: "loopReferences", effectResultValues: "activityLocals",
+    ...(slice["options"] as Json), evaluator: "juel", multiInstanceBinding: "loopReferences", localValues: "activityLocals",
     multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback",
     multiInstanceCount: "javaInt", technicalFailure: "incident", undeclaredWrite: "atInstanceRoot",
   },

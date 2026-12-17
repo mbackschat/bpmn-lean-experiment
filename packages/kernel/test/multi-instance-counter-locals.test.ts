@@ -23,7 +23,7 @@ const slice = JSON.parse(readFileSync(new URL("./fixtures/simple-boolean.program
 const header = (id: string, sourceType: string): Json => ({ id, origin: { definition: null, sourceId: id }, sourceType, parent: null });
 
 const cib: Json = {
-  evaluator: "juel", multiInstanceBinding: "loopReferences", effectResultValues: "activityLocals",
+  evaluator: "juel", multiInstanceBinding: "loopReferences", localValues: "activityLocals",
   multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt",
 };
 

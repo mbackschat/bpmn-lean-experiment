@@ -475,7 +475,7 @@ structure ProfileOptions where
   callBindingTime : CallBindingTime := .programAssembly
   timerZone : Option String := none
   multiInstanceBinding : MultiInstanceBinding := .dataAssociations   -- PC-MI-02; CIB-INT-0014 selects loopReferences
-  effectResultValues : ResultValues := .outputSet                     -- CIB-EXT-0015 selects activityLocals
+  localValues : LocalValues := .outputSet                     -- CIB-EXT-0015 selects activityLocals
   multiInstanceCollection : CollectionRead := .entrySnapshot          -- PC-MI-08
   deriving Repr
 ```

@@ -17,7 +17,7 @@ import { chain, compensateAll, handlerTask, parts, userTask } from "./compensati
 import { runScenario } from "./lean-paired.ts";
 
 const counters: Json = {
-  evaluator: "juel", multiInstanceBinding: "loopReferences", effectResultValues: "activityLocals",
+  evaluator: "juel", multiInstanceBinding: "loopReferences", localValues: "activityLocals",
   multiInstanceCounters: "cibLocals", implicitCompensation: "everySubProcess", branchSchedule: "declarationDepthFirst",
   multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt",
 };

@@ -221,11 +221,14 @@ export enum MultiInstanceBinding {
   LoopReferences = "loopReferences",
 }
 
-/** What becomes of an effect result value that no output mapping consumes. */
-export enum ResultValues {
-  /** BPMN 2.0.2 §10.4.1: the result is the Activity's OutputSet, so such a value is rejected (`undeclared-output`). */
+/**
+ * Where a value an Activity's work writes as its own lives: which values no output mapping consumes a completion may
+ * carry.
+ */
+export enum LocalValues {
+  /** BPMN 2.0.2 §10.4.1: nowhere, since the result is the Activity's OutputSet, so such a value is rejected (`undeclared-output`). */
   OutputSet = "outputSet",
-  /** CIB-EXT-0015: the delegate writes it as an Activity local, which ends with the Activity. */
+  /** CIB-EXT-0015: in a local of the Activity, as a delegate's `setVariableLocal` leaves it. */
   ActivityLocals = "activityLocals",
 }
 
@@ -728,7 +731,7 @@ export interface ProfileOptions {
   readonly callBindingTime: CallBindingTime;
   readonly timerZone: string | null;
   readonly multiInstanceBinding: MultiInstanceBinding;
-  readonly effectResultValues: ResultValues;
+  readonly localValues: LocalValues;
   readonly outputContext: OutputContext;
   readonly multiInstanceCounters: MultiInstanceCounters;
   readonly multiInstanceInputFailure: MultiInstanceInputFailure;

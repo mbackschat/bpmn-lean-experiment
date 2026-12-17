@@ -332,7 +332,7 @@
             "loopReferences"
           ]
         },
-        "effectResultValues": {
+        "localValues": {
           "enum": [
             "outputSet",
             "activityLocals"

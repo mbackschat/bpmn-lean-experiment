@@ -20,7 +20,7 @@ import type { Json } from "./admission-refusal-support.ts";
 
 const cib = {
   errorCatchVariables: "eventScope", errorPathOutputs: "mapped", raisedCallOutputs: "atCalledRoot", branchSchedule: "declarationDepthFirst", undeclaredWrite: "atInstanceRoot",
-  outputContext: "activityScope", unhandledError: "endsThrowingPath", effectResultValues: "activityLocals",
+  outputContext: "activityScope", unhandledError: "endsThrowingPath", localValues: "activityLocals",
 };
 const text = (value: string): Json => literalValue({ kind: "string", value });
 const held = (value: string) => ({ tag: "string", value });

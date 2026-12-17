@@ -23,7 +23,7 @@ The [profile artifact](profile.json) is the CIB Seven 2.2.0 compatibility profil
 | `multiInstanceInputFailure` | `rollback` | `CIB-INT-0019` |
 | `multiInstanceCount` | `javaInt` | `CIB-EXT-0033` |
 | `multiInstanceCollection` | `sequentialReread` | `CIB-INT-0043`, `CIB-LIM-0054` |
-| `effectResultValues` | `activityLocals` | `CIB-EXT-0015` |
+| `localValues` | `activityLocals` | `CIB-EXT-0015` |
 | `outputContext` | `activityScope` | `CIB-EXT-0031` |
 | `conditionOrder` | `beforeOutputs` | `CIB-INT-0011` |
 | `evaluator` | `juel` | `CIB-CFG-0011`, `CIB-EXT-0030` |
@@ -64,7 +64,7 @@ Every other option keeps the standards reading, including `scopeChainSubmissionB
 
 Five CIB behaviours inside this profile's admitted surface are knowingly not imitated, so a run there differs from CIB's:
 
-- **Unconsumed results of a task CIB makes no scope** (`CIB-EXT-0015`, owner `PC-DATA-06`). `effectResultValues = activityLocals` applies to the tasks CIB makes a scope, Multi-Instance instances and tasks with output parameters, where CIB discards the value. On a task without either, an effect result value no output mapping consumes is rejected as `undeclared-output`, while CIB keeps it as a Process variable (`BpmnParse.java:4797-4814`).
+- **Unconsumed results of a task CIB makes no scope** (`CIB-EXT-0015`, owner `PC-DATA-06`). `localValues = activityLocals` applies to the tasks CIB makes a scope, Multi-Instance instances and tasks with output parameters, where CIB discards the value. On a task without either, an effect result value no output mapping consumes is rejected as `undeclared-output`, while CIB keeps it as a Process variable (`BpmnParse.java:4797-4814`).
 
 - **Java exception-class codes** (`CIB-EXT-0029`, unselected). CIB lets an Error code name a Java exception class that a technical failure then matches; the kernel catches only business failures by code, so such a technical failure becomes an incident instead of taking the boundary.
 - **A parked Inclusive join without a new arrival** (`CIB-DEV-0002`, candidate deviation). CIB re-examines a waiting join only when another execution arrives, so the instance stalls when the last blocking path ends elsewhere; the kernel fires the join as soon as BPMN 2.0.2 Table 13.3's condition holds, under every profile.

@@ -114,7 +114,7 @@ def orderClasses : List OrderClass := [
   ⟨(·.errorCatchVariables == .eventScope), unclaimed⟩,
   ⟨(·.callBindingTime == .invocation), unclaimed⟩,
   ⟨(·.multiInstanceBinding == .loopReferences), unclaimed⟩,
-  ⟨(·.effectResultValues == .activityLocals), unclaimed⟩,
+  ⟨(·.localValues == .activityLocals), unclaimed⟩,
   ⟨(·.outputContext == .activityScope), unclaimed⟩,
   ⟨(·.multiInstanceCounters == .cibLocals), some (.declarationDepthFirst, "profile.multiInstanceCounters.cibLocals.orderInvariant")⟩,
   ⟨(·.multiInstanceInputFailure == .rollback), unclaimed⟩,

@@ -208,11 +208,12 @@ inductive MultiInstanceBinding where
   | loopReferences
   deriving DecidableEq
 
-/-- What becomes of an effect result value that no output mapping consumes. -/
-inductive ResultValues where
-  /-- BPMN 2.0.2 §10.4.1: the result is the Activity's OutputSet, so such a value is rejected (`undeclared-output`). -/
+/-- Where a value an Activity's work writes as its own lives: which values no output mapping consumes a completion may
+carry. -/
+inductive LocalValues where
+  /-- BPMN 2.0.2 §10.4.1: nowhere, since the result is the Activity's OutputSet, so such a value is rejected (`undeclared-output`). -/
   | outputSet
-  /-- CIB-EXT-0015: the delegate writes it as an Activity local, which ends with the Activity. -/
+  /-- CIB-EXT-0015: in a local of the Activity, as a delegate's `setVariableLocal` leaves it. -/
   | activityLocals
   deriving DecidableEq
 
@@ -627,7 +628,7 @@ structure ProfileOptions where
   callBindingTime : CallBindingTime := .programAssembly
   timerZone : Option String := none
   multiInstanceBinding : MultiInstanceBinding := .dataAssociations
-  effectResultValues : ResultValues := .outputSet
+  localValues : LocalValues := .outputSet
   outputContext : OutputContext := .submission
   multiInstanceCounters : MultiInstanceCounters := .none
   multiInstanceInputFailure : MultiInstanceInputFailure := .hold

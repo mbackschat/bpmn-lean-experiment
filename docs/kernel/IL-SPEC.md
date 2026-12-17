@@ -113,7 +113,7 @@ One enumerated field per decision point the kernel branches on, each defaulting 
 | `callBindingTime` | `programAssembly`, `invocation` |
 | `timerZone` | `null` or a zone name |
 | `multiInstanceBinding` | `dataAssociations`, `loopReferences` |
-| `effectResultValues` | `outputSet`, `activityLocals` |
+| `localValues` | `outputSet`, `activityLocals` |
 | `outputContext` | `submission`, `activityScope` |
 | `multiInstanceCollection` | `entrySnapshot`, `sequentialReread` |
 | `configuredTask` | `externalWork`, `refused` |

@@ -21,7 +21,7 @@ const options: Json = {
   errorPathOutputs: "mapped", raisedCallOutputs: "atCalledRoot", technicalFailure: "incident", incidentProcessCancellation: true,
   conditionOrder: "beforeOutputs", multiInstanceFinalBody: "modeSpecific", abnormalScopeEnd: "completesNormally",
   unhandledError: "endsThrowingPath", errorCatchVariables: "eventScope", multiInstanceBinding: "loopReferences",
-  effectResultValues: "activityLocals", outputContext: "activityScope", multiInstanceCounters: "cibLocals",
+  localValues: "activityLocals", outputContext: "activityScope", multiInstanceCounters: "cibLocals",
   multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt", businessRuleTask: "decisionTable",
   inclusiveJoinReach: "outgoingOnly", branchSchedule: "declarationDepthFirst",
 };

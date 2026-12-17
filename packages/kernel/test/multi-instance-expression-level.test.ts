@@ -20,7 +20,7 @@ const header = (id: string, sourceType: string): Json => ({ id, origin: { defini
 
 /** The CIB options this level reads; each test overrides what it separates. */
 const cib: Json = {
-  evaluator: "juel", multiInstanceBinding: "loopReferences", effectResultValues: "activityLocals",
+  evaluator: "juel", multiInstanceBinding: "loopReferences", localValues: "activityLocals",
   multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt",
 };
 
@@ -157,7 +157,7 @@ test("under rollback a collection that is absent or no list fails the operation;
 test("the completion condition is evaluated in the completing instance's scope occurrence, so the item is present", () => {
   // BPMN 2.0.2 §13.3.7: the condition "can refer to the MI Activity instance attributes and … inputDataItem".
   const standards = { evaluator: "simpleBoolean", multiInstanceCounters: "none", multiInstanceInputFailure: "hold",
-    multiInstanceCount: "integer", multiInstanceBinding: "dataAssociations", effectResultValues: "outputSet" };
+    multiInstanceCount: "integer", multiInstanceBinding: "dataAssociations", localValues: "outputSet" };
   const loop = { completionCondition: { simpleBoolean: { body: { isPresent: { name: "DataInput_Item" } } } } };
   assert.deepEqual(journey(program({ options: standards, loop }), [start(["items", list("a", "b")]), result(1)]),
     [["start", "committed", null, [1, 2]], ["result-1", "committed", null, []]]);
