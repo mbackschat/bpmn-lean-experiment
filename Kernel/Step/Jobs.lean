@@ -14,13 +14,28 @@ public section
 
 namespace Kernel.Step
 
-/-- The code of a stop that fails a job's run (`jobRun`, `effectContinuation`) and that a transaction boundary turns
-unsupported (`deferred`): a rollback or a `model` failure, `none` for any other stop. An `invariant` failure is a kernel
-defect CIB has no counterpart for; a request is no outcome yet, since the host answers it and runs the input again. The
-kernel's one reader of a `SemanticCause`. -/
-def jobFailure? : Halt → Option String
+/-- The code of a failure that fails a job's run: a rollback's or a `model` failure's, `none` for any other. An
+`invariant` failure is a kernel defect CIB has no counterpart for. The kernel's one reader of a `SemanticCause`. -/
+def failsJob? : FailureOf SemanticCause → Option String
   | .rolledBack code | .semanticFailure .model code => some code
-  | .semanticFailure .invariant _ | .rejected _ _ | .unsupported _ | .request _ => none
+  | .semanticFailure .invariant _ | .rejected _ _ | .unsupported _ => none
+
+/-- The element, where the stop has one, and the code of a stop that fails a job's run (`failsJob?`; `jobRun`,
+`effectContinuation`) and that a transaction boundary turns unsupported (`deferred`). A request is no outcome yet: the
+host answers it and runs the input again. -/
+def jobFailure? (halt : Halt) : Option (Option ElementId × String) :=
+  halt.failure?.bind fun (element, failure) => (failsJob? failure).map (element, ·)
+
+/-- `halt` at `element`, unless it has an element already: the innermost unit that names one is CIB's latest activity,
+whose entry the failed command leaves on its stack (`AtomicOperationInvocation.java:93-106`). Only a failure a job's run
+records has one (`failsJob?`). -/
+def locate (element : Option ElementId) : Halt → Halt
+  | .failure failure =>
+    match element, failsJob? failure with
+    | some element, some _ => .located element failure
+    | some _, none | none, _ => .failure failure
+  | .located element failure => .located element failure
+  | .request asked => .request asked
 
 /-- `outcome`, unless it rolls back or fails with a `model` cause after `state` crossed a transaction boundary: CIB
 commits an input at the boundary and runs the rest in a job, which alone fails (`ExecutionEntity#performOperation`,
@@ -36,14 +51,14 @@ def deferred (program : Program) (state : State) (outcome : Outcome) : Outcome :
 /-- `outcome` of a firing of an asynchronous continuation's job (PLAN:J design D) or of a Timer, which CIB fires in a
 job too (`TimerEntity` is a `JobEntity`), which `fail` fails instead under `ContinuationFailure.incident` when the run
 rolls back or fails with a `model` cause (`jobFailure?`): CIB's job executor rolls the job's command back and lowers its
-retries in a command of its own (`FailedJobListener`, `DefaultJobRetryCmd.java:82-91`), keeping the failure, whose code
-`fail` takes. Under `.rolledBack` the firing is `rolledBack`, the job or Timer still open at its due time, CIB's later
+retries in a command of its own (`FailedJobListener`, `DefaultJobRetryCmd.java:82-91`), keeping the failure, whose
+element and code `fail` takes. Under `.rolledBack` the firing is `rolledBack`, the job or Timer still open at its due time, CIB's later
 retries outside the claim (PC-TIMER-03). -/
-def jobRun (failure : ContinuationFailure) (outcome : Outcome) (fail : String → Outcome) : Outcome :=
+def jobRun (failure : ContinuationFailure) (outcome : Outcome) (fail : Option ElementId → String → Outcome) : Outcome :=
   match outcome, failure with
   | .error halt, .incident =>
     match jobFailure? halt with
-    | some code => fail code
+    | some (element, code) => fail element code
     | none => outcome
   | .error _, .rolledBack | .ok _, _ => outcome
 
@@ -51,13 +66,14 @@ def jobRun (failure : ContinuationFailure) (outcome : Outcome) (fail : String �
 time its element's retry cycle gives a failed run (`failedRun`), without one a retry fewer, so its third failure opens
 its incident (`JobDetail.incidentOpen`, `TimerDetail.incidentOpen`), and the failure `code` of the run at the input's
 time. -/
-def jobFailure (hooks : Hooks) (ctx : Ctx) (data : TimerInput) (code : String) (state : State) : Outcome :=
+def jobFailure (hooks : Hooks) (ctx : Ctx) (data : TimerInput) (element : Option ElementId) (code : String)
+    (state : State) : Outcome :=
   let fail (item : OpenItem) (retries : Option Nat) : Outcome :=
     match failedRun ctx.program.options.defaultJobRetries (retryCycleOf ctx.program item) retries state.logicalTimeMs with
     -- dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
     | none => .error (.unsupported "job-retry-due")
     | some (left, dueMs) =>
-      hooks.setJobRetries ctx item left (some { dueMs, failure := { code, atMs := state.logicalTimeMs } }) state
+      hooks.setJobRetries ctx item left (some { dueMs, failure := { activity := element.getD item.element, code, atMs := state.logicalTimeMs } }) state
   match itemDetail? ctx state data.occurrence (·.job), itemDetail? ctx state data.occurrence (·.timer) with
   | some (item, job), _ => fail item job.retries
   | none, some (item, timer) => fail item timer.retries

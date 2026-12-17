@@ -142,7 +142,7 @@ def budgets : List (Name × Nat) := [
   (`Kernel.Resume, 2), -- root decision 2026-12-17: the sites measured when it became guarded
   (`Kernel.WriteSource, 2), -- root decision 2026-12-17: the sites measured when it became guarded
   (`Kernel.ScopeName, 2), -- root decision 2026-12-17: the sites measured when it became guarded
-  (`Kernel.Halt, 4), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.Halt, 3), -- root decision 2026-12-17: the sites measured when it became guarded
   (`Kernel.TakeOrder, 1), -- owner decision 2026-12-12: the sites measured when it became guarded
   (`Kernel.BranchSchedule, 35), -- owner decision 2026-12-12: the sites measured when it became guarded
   -- The JUEL types (M2), measured 2026-11-10; each is its TypeScript budget plus the derived `Repr` instance that

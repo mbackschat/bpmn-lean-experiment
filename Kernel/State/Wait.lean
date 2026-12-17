@@ -82,11 +82,14 @@ inductive SuspensionState where
   | suspended
   deriving DecidableEq
 
-/-- What a failed run left on its job or Timer: the failure's stable code, in place of CIB's exception message, and the
-logical time of the run. CIB keeps the message on the job, also while retries are left, and freezes it on the
+/-- What a failed run left on its job or Timer: the activity that failed, the failure's
+stable code, in place of CIB's exception message, and the logical time of the run. CIB keeps the message on the job, also while retries are left, and freezes it on the
 `failedJob` incident it opens at none (`JobEntity.java:381-383`); both read it here, since nothing but a failed run
 changes it. Stored and unpublished (CIB-LIM-0131). -/
 structure JobFailure where
+  /-- The element whose micro-step failed, CIB's failed activity of the job (`Step.locate`); the item's own when the
+  firing itself failed. -/
+  activity : ElementId
   code : String
   atMs : Nat
 

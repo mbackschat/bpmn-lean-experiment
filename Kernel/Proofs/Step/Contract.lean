@@ -817,12 +817,15 @@ theorem dispatchFire_wait {ctx : Ctx} {key : ItemKey} {fired : Fired} {state : S
     (unactive : (ctx.program.element? item.element).bind (·.activity?) = none) :
     ∃ subscription, ((ctx.program.element? item.element).bind (·.event?)).bind (·.2.catch?) = some subscription ∧
       Step.dispatchSignal Registry.hooks ctx (.fire key fired) state =
-        if Feature.Subscriptions.retriesExhausted item.kind.view then .error (.rejected "job-retries-exhausted")
-        else Feature.Subscriptions.fireCatch Registry.subscriptionsHooks ctx subscription none item fired state := by
+        (if Feature.Subscriptions.retriesExhausted item.kind.view then .error (.rejected "job-retries-exhausted")
+          else Feature.Subscriptions.fireCatch Registry.subscriptionsHooks ctx subscription none item fired state).mapError
+            (Step.locate (some item.element)) := by
   have ⟨fits, subscribed⟩ := Laws.Subscriptions.popped_fire_subscribed popped found site
   have unjobbed := fits
   rw [site] at unjobbed
-  rw [Laws.Step.dispatchSignal_fire found, Laws.Step.fireItem_trigger unjobbed.1 unactive, Laws.Registry.hooks_trigger]
-  exact Laws.Subscriptions.trigger_waitFits fits site subscribed unactive
+  obtain ⟨subscription, caught, ran⟩ := Laws.Subscriptions.trigger_waitFits (hooks := Registry.subscriptionsHooks)
+    (state := state) (fired := fired) fits site subscribed unactive
+  exact ⟨subscription, caught, by
+    rw [Laws.Step.dispatchSignal_fire found, Laws.Step.fireItem_trigger unjobbed.1 unactive, Laws.Registry.hooks_trigger, ran]⟩
 
 end Kernel.Proofs.Step

@@ -385,7 +385,7 @@ def waitJson (wait : Host.OpenWait) : Json :=
     optional "channel" view.channel Codec.channelToJson ++
     (if view.criteria.isEmpty then [] else [("criteria", Json.arr (view.criteria.map Json.str).toArray)]) ++
     optional "lastFailure" ((view.job.bind (·.lastFailure)) <|> (view.timer.bind (·.lastFailure))) (fun failure => Json.mkObj
-      [("code", Json.str failure.code), ("atMs", toJson failure.atMs)]) ++
+      [("activity", toJson failure.activity), ("code", Json.str failure.code), ("atMs", toJson failure.atMs)]) ++
     optional "effect" view.effect (fun effect => Json.mkObj [("protocol", Json.str effect.protocol),
       ("operation", Json.str effect.operation), ("arguments", Codec.bindingsToJson effect.arguments),
       ("failures", toJson effect.failures), ("retries", nullable effect.retries toJson),

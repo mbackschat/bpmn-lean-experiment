@@ -28,6 +28,11 @@ theorem bind_ok {α β ε : Type} {x : Except ε α} {f : α → Except ε β} {
   | error failure => exact absurd ran (by simp [bind, Except.bind])
   | ok a => exact ⟨a, by simp, by simpa [bind, Except.bind] using ran⟩
 
+/-- Naming where a failure happened (`Step.locate`) changes no committed outcome and commits none. -/
+theorem mapError_ok {f : Failure → Failure} {outcome : Outcome} {after : State} :
+    outcome.mapError f = .ok after ↔ outcome = .ok after := by
+  cases outcome <;> simp [Except.mapError]
+
 /-- `ClosureStep hooks ctx log unit before after`: `after` is what one micro-step of `Step.settle` commits from `before`,
 running as the unit `unit` after the units the run log `log` records, in the order `settle` picks it: the queued signal
 first in breadth-first key order (`Step.firstBreadth`); else the next token (`Step.nextToken`); else an idle scope
@@ -136,7 +141,7 @@ structure StartRan (hooks : Hooks) (program : Program) (payload : StartInput) (a
 `Hooks.delivered` picked. -/
 def RunsTransition (hooks : Hooks) (ctx : Ctx) (transition : State → Outcome) : Prop :=
   (∃ data, transition = command hooks ctx data) ∨ (∃ data, transition = deliverEffectResult hooks ctx data) ∨
-    (∃ data code, transition = jobFailure hooks ctx data code) ∨ ∀ state after, transition state = .ok after → ∃ item fired,
+    (∃ data element code, transition = jobFailure hooks ctx data element code) ∨ ∀ state after, transition state = .ok after → ∃ item fired,
       (item ∈ itemList state.openItems ∨ ∃ data, hooks.delivered ctx data state = .ok (item, fired)) ∧
       fireItem hooks ctx item fired state = .ok after
 

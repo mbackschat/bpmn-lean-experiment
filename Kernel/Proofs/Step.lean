@@ -1235,8 +1235,10 @@ theorem dispatchFire_activity {ctx : Ctx} {key : ItemKey} {at_ : Nat} {state : S
     (found : state.openItems[key]? = some item) (unjobbed : item.kind.view.job = none)
     (active : ((ctx.program.element? item.element).bind (·.activity?)).isSome = true) :
     ∃ timer, item.kind.view.timer = some timer ∧
-      Step.dispatchSignal Registry.hooks ctx (.fire key (.timer at_)) state = Feature.Work.fireTimeout item timer at_ state := by
-  rw [Laws.Step.dispatchSignal_fire found]
-  exact fireItem_fireTimeout unjobbed active (Laws.Subscriptions.popped_fire_fits popped found)
+      Step.dispatchSignal Registry.hooks ctx (.fire key (.timer at_)) state =
+        (Feature.Work.fireTimeout item timer at_ state).mapError (Step.locate (some item.element)) := by
+  obtain ⟨timer, timed, ran⟩ := fireItem_fireTimeout (state := state) unjobbed active
+    (Laws.Subscriptions.popped_fire_fits popped found)
+  exact ⟨timer, timed, by rw [Laws.Step.dispatchSignal_fire found, ran]⟩
 
 end Kernel.Proofs.Step

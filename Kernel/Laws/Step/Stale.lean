@@ -120,15 +120,15 @@ theorem perform_ok {work : SignalWork} {state after : State} (ran : work.perform
   · simp at ran
   · split at ran
     · simp at ran
-    · exact ⟨by simpa using ‹¬stale state work = true›, ‹_›, ran⟩
+    · exact ⟨by simpa using ‹¬stale state work = true›, ‹_›, mapError_ok.mp ran⟩
 
 theorem perform_stale {work : SignalWork} {state : State} (refused : stale state work = true) :
     work.perform state = .error (.unsupported "interrupted-before-wait") := by
   simp [SignalWork.perform, refused]
 
-/-- Work that is neither stale nor names a target that is gone runs. -/
+/-- Work that is neither stale nor names a target that is gone runs, a failure of it at the work's element. -/
 theorem perform_run {work : SignalWork} {state : State} (fresh : stale state work = false) (present : gone state work = none) :
-    work.perform state = work.run state := by
+    work.perform state = (work.run state).mapError (locate (work.subject state)) := by
   simp [SignalWork.perform, fresh, present]
 
 /-- Work naming a key below a removed scope occurrence that its standing parent counted fails the input as stale

@@ -39,14 +39,23 @@ variable {program : Program}
 
 open Kernel
 
-/-! ## The code of a step's stop (`Halt.code?`), by constructor, so no reader outside `Step` matches `Halt` -/
+/-! ## A step's stop (`Halt.failure?`, `Halt.code?`), by constructor, so no reader outside `Step` matches `Halt` -/
 
-@[simp] theorem code?_rejected (code : String) (stale : Bool) : (Halt.rejected code stale).code? = some code := by simp [Halt.code?]
-@[simp] theorem code?_rolledBack (code : String) : (Halt.rolledBack code).code? = some code := by simp [Halt.code?]
+@[simp] theorem failure?_failure (stop : FailureOf SemanticCause) : (Halt.failure stop).failure? = some (none, stop) := by
+  simp [Halt.failure?]
+@[simp] theorem failure?_located (element : ElementId) (stop : FailureOf SemanticCause) :
+    (Halt.located element stop).failure? = some (some element, stop) := by simp [Halt.failure?]
+@[simp] theorem failure?_request (asked : HostRequest) : (Halt.request asked).failure? = none := by simp [Halt.failure?]
+
+@[simp] theorem code?_rejected (code : String) (stale : Bool) : (Halt.rejected code stale).code? = some code := by
+  simp [Halt.code?, Halt.failure?, FailureOf.stopCode]
+@[simp] theorem code?_rolledBack (code : String) : (Halt.rolledBack code).code? = some code := by
+  simp [Halt.code?, Halt.failure?, FailureOf.stopCode]
 @[simp] theorem code?_semanticFailure (cause : SemanticCause) (code : String) :
-    (Halt.semanticFailure cause code).code? = some code := by simp [Halt.code?]
-@[simp] theorem code?_unsupported (code : String) : (Halt.unsupported code).code? = some code := by simp [Halt.code?]
-@[simp] theorem code?_request (asked : HostRequest) : (Halt.request asked).code? = none := by simp [Halt.code?]
+    (Halt.semanticFailure cause code).code? = some code := by simp [Halt.code?, Halt.failure?, FailureOf.stopCode]
+@[simp] theorem code?_unsupported (code : String) : (Halt.unsupported code).code? = some code := by
+  simp [Halt.code?, Halt.failure?, FailureOf.stopCode]
+@[simp] theorem code?_request (asked : HostRequest) : (Halt.request asked).code? = none := by simp [Halt.code?, Halt.failure?]
 
 /-! ## The readers' bodies
 

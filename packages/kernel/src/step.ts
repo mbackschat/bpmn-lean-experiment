@@ -35,7 +35,7 @@ import {
   type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type StartTrigger, type State,
   SemanticCause, semanticFailure, itemAt, openKindView, type OccurrenceId,
-  compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedHas,
+  compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedGet, orderedHas,
   orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag,
 } from "./state.js";
 import {
@@ -48,7 +48,7 @@ import {
   type Schedule, seededRuns, type TokenQueue, tokenQueueNext, tokenQueueOf, tokenQueueRan, unitCtx,
 } from "./step/order.js";
 import { runDeferred } from "./step/deferred.js";
-import { deferred, effectContinuation, jobFailure, jobRun } from "./step/jobs.js";
+import { deferred, effectContinuation, jobFailure, jobRun, locate } from "./step/jobs.js";
 import { advanceClock, admitHeadThen, command, deliverEffectResult, startVariables } from "./step/inputs.js";
 import { perform, requireScope, type SignalRun } from "./step/stale.js";
 import { offerQueueMarkReported, offerQueuePending, readyIndexed } from "./step/offer-queue.js";
@@ -153,38 +153,39 @@ function endInstance(ctx: Ctx, status: InstanceStatus, failure: InstanceFailure 
 const other = (
   run: (state: State) => Outcome, scopes: readonly ScopeOccurrenceId[] = [], occurrences: readonly OccurrenceId[] = [],
   requires: readonly ScopeOccurrenceId[] = [], acts: readonly OccurrenceId[] = [],
-): SignalRun => ({ completion: false, run, scopes, occurrences, requires, acts, ready: null });
+): SignalRun => ({ completion: false, run, scopes, occurrences, requires, acts, ready: null, subject: () => null });
 
-/** `Kernel.Step.signalWork`: what a queued signal does and the targets it names (`step/stale.ts`). */
+/** `Kernel.Step.signalWork`: what a queued signal does, the targets it names and the element it runs for (`step/stale.ts`). */
 function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
   switch (next.tag) {
     case SignalTag.Raise:
-      return other((state) => hooks.raise(ctx, next.event, next.origin, state));
+      return { ...other((state) => hooks.raise(ctx, next.event, next.origin, state)), subject: () => next.origin.element };
     case SignalTag.Begin:
-      return other((state) => begin(hooks, ctx, next.request, state), [next.request.scope], [], [], beginActs(next.request));
+      return { ...other((state) => begin(hooks, ctx, next.request, state), [next.request.scope], [], [], beginActs(next.request)),
+        subject: () => next.request.element };
     case SignalTag.Complete:
       return {
         completion: true, run: (state) => complete(hooks, ctx, next.occurrence, next.leave, next.writes, next.rule, state), scopes: [],
-        occurrences: [], requires: [], acts: [next.occurrence], ready: null,
+        occurrences: [], requires: [], acts: [next.occurrence], ready: null, subject: (state) => occurrenceOf(state, next.occurrence)?.element ?? null,
       };
     case SignalTag.Write:
       return other((state) => hooks.writeOutputs(ctx, next.scope, next.writes, next.writer, state), [], [], [next.scope]);
     case SignalTag.Remove:
       return other((state) => hooks.removeVariables(ctx, next.scope, next.names, next.source, state), [], [], [next.scope]);
     case SignalTag.Occur:
-      return other((state) => {
+      return { ...other((state) => {
         const missing = requireScope(state, next.scope);
         if (missing !== null) return missing;
         const [reserved, occurrence] = reserve(state, next.element, next.scope);
         return complete(hooks, ctx, occurrence.id, next.leave, next.writes, next.rule, reserved);
-      }, [next.scope]);
+      }, [next.scope]), subject: () => next.element };
     case SignalTag.Cancel:
       return other((state) => committed(cancelOccurrence(state, ctxPositionLe(ctx, state), next.occurrence)), [], [], [], [next.occurrence]);
     case SignalTag.Fire:
-      return other((state) => {
+      return { ...other((state) => {
         const open = itemAt(state.openItems, next.item);
         return open === undefined ? committed(state) : fireItem(hooks, ctx, open, next.fired, state);
-      });
+      }), subject: (state) => itemAt(state.openItems, next.item)?.element ?? null };
     case SignalTag.EndInstance:
       return other((state) => committed(endInstance(ctx, next.status, next.failure, state)));
     case SignalTag.Compensate:
@@ -194,7 +195,7 @@ function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
       return { ...other((state) => hooks.compensationReady(ctx, next.scope, next.trigger, next.ordinal, state), [], [],
         [next.scope]), ready: [next.scope, next.trigger, next.ordinal] };
     case SignalTag.Release:
-      return other((state) => releaseHeld(hooks, ctx, next.occurrence, state));
+      return { ...other((state) => releaseHeld(hooks, ctx, next.occurrence, state)), subject: (state) => occurrenceOf(state, next.occurrence)?.element ?? null };
   }
   return assertNever(next);
 }
@@ -245,7 +246,8 @@ function conclude(hooks: Hooks, ctx: Ctx, unit: UnitKey, cause: Cause, element: 
  * micro-step issues is `unit`'s (DC12), numbered from 0. A unit key the closure already ran, or the seed's reserved
  * root, is an invariant failure before the body runs, never a second transition under one key (DC4): the issuer reset
  * needs `unit` to hold no issue yet, which a unit that never ran guarantees, so a command that commits ran each unit once
- * and its issues are fresh; a failed command's issues are discarded with its speculative state.
+ * and its issues are fresh; a failed command's issues are discarded with its speculative state. A failure no queued work
+ * located is at `element`, else at the element of the micro-step that queued this one (`locate`).
  */
 function microStep(
   hooks: Hooks, ctx: Ctx, unit: UnitKey, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId,
@@ -256,10 +258,12 @@ function microStep(
   }
   const state = { ...started, issuing: issuerFor(started, unit), issueNext: 0 };
   const before = state.batchSignals.length;
+  const queuer = (): ElementId | null => unit.parent === null ? null : orderedGet(started.transitions, unit.parent, compareUnitKey)?.element ?? null;
+  const at = (outcome: Outcome): Outcome => locate(outcome, () => element ?? queuer());
   const next = deferred(ctx.program, state, body(state));
-  if (!next.ok) return next;
+  if (!next.ok) return at(next);
   const absorbed = deferred(ctx.program, next.value, absorb(hooks, ctx, before, next.value));
-  return absorbed.ok ? deferred(ctx.program, absorbed.value, conclude(hooks, ctx, unit, cause, element, owner, absorbed.value)) : absorbed;
+  return at(absorbed.ok ? deferred(ctx.program, absorbed.value, conclude(hooks, ctx, unit, cause, element, owner, absorbed.value)) : absorbed);
 }
 
 /**
@@ -595,8 +599,8 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
           ? failed(FailureTag.Rejected, "unknown-timer")
           : fireItem(hooks, resumed, item, { tag: FiredTag.Timer, logicalTimeMs: data.logicalTimeMs }, state);
       }, choice);
-      return jobRun(resumed.program.options.continuationFailure, fired, (code) =>
-        onRunning(hooks, resumed, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, resumed, data, code, state), choice));
+      return jobRun(resumed.program.options.continuationFailure, fired, (element, code) =>
+        onRunning(hooks, resumed, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, resumed, data, element, code, state), choice));
     }
     case InputTag.EffectResult: {
       const resumed = withTakeOrder(ctx, before, TakeOrder.Declared, (state) => effectResumed(ctx, state, input.payload));

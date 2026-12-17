@@ -117,21 +117,25 @@ def endInstance (le : Issue → Issue → Bool) (status : InstanceStatus) (failu
     State :=
   { state.clearInside le State.root with status, failure }
 
-/-- What a queued signal does and the targets it names (`Kernel.Step.Stale`). -/
+/-- What a queued signal does, the targets it names and the element it runs for (`Kernel.Step.Stale`). A write, a removal,
+a compensation and an instance's end name none: a failure of theirs is at the micro-step that queued them (`microStep`). -/
 def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
-  | .raise event origin => { run := hooks.raise ctx event origin }
-  | .begin request => { scopes := [request.scope], acts := beginActs request, run := begin hooks ctx request }
+  | .raise event origin => { subject := fun _ => some origin.element, run := hooks.raise ctx event origin }
+  | .begin request =>
+    { scopes := [request.scope], acts := beginActs request, subject := fun _ => some request.element, run := begin hooks ctx request }
   | .complete occurrence leave writes rule =>
-    { completion := true, acts := [occurrence], run := complete hooks ctx occurrence leave writes rule }
+    { completion := true, acts := [occurrence], subject := fun state => (state.occurrence? occurrence).map (·.element)
+      run := complete hooks ctx occurrence leave writes rule }
   | .write scope writes writer => { requires := [scope], run := hooks.writeOutputs ctx scope writes writer }
   | .remove scope names source => { requires := [scope], run := hooks.removeVariables ctx scope names source }
-  | .occur element scope leave writes rule => { scopes := [scope], run := fun state => do
+  | .occur element scope leave writes rule => { scopes := [scope], subject := fun _ => some element, run := fun state => do
     requireScope state scope
     let (state, occurrence) := state.reserve element scope
     complete hooks ctx occurrence.id leave writes rule state }
   | .cancel occurrence => { acts := [occurrence], run := fun state => .ok (state.cancelOccurrence ctx.positionLe occurrence) }
   | .fire item fired =>
-    { run := fun state =>
+    { subject := fun state => state.openItems[item]?.map (·.element)
+      run := fun state =>
         match state.openItems[item]? with
         | some open_ => fireItem hooks ctx open_ fired state
         | none => .ok state }
@@ -142,7 +146,8 @@ def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
   | .compensationReady scope trigger ordinal =>
     { requires := [scope], ready := some (scope, trigger, ordinal)
       run := hooks.compensationReady ctx scope trigger ordinal }
-  | .release occurrence => { run := releaseHeld hooks ctx occurrence }
+  | .release occurrence =>
+    { subject := fun state => (state.occurrence? occurrence).map (·.element), run := releaseHeld hooks ctx occurrence }
 
 /-- Run a queued signal, refused when what it names is gone (`SignalWork.perform`). -/
 def dispatchSignal (hooks : Hooks) (ctx : Ctx) (signal : Signal) (state : State) : Outcome :=
@@ -181,9 +186,12 @@ identity the micro-step issues is `unit`'s (DC12), numbered from 0. A unit key t
 reserved root, is an invariant failure before the body runs, never a second transition under one key (DC4): the issuer
 reset needs `unit` to hold no issue yet (`Laws.State.IssuerFresh`), which a unit that never ran guarantees, so a command
 that commits ran each unit once and its issues are fresh; a failed command's issues are discarded with its speculative
-state. -/
+state. A failure no queued work located is at `element`, else at the element of the micro-step that queued this one
+(`locate`). -/
 def microStep (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (element : Option ElementId)
-    (owner : ScopeOccurrenceId) (body : State → Outcome) (state : State) : Outcome := do
+    (owner : ScopeOccurrenceId) (body : State → Outcome) (state : State) : Outcome :=
+  let queuer := unit.parent?.bind fun (parent, _) => state.transitions[parent]?.bind (·.element)
+  Except.mapError (locate (element <|> queuer)) do
   if state.transitions.contains unit || unit == .ofRoot .seed then
     .error (.semanticFailure .invariant "unit-key-reused") else
   let state := { state with issuing := unit, issueNext := 0 }
@@ -597,8 +605,8 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
       match timerItem? ctx state data.occurrence with
       | none => .error (.rejected "unknown-timer")
       | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
-    jobRun ctx.program.options.continuationFailure fired fun code =>
-      onRunning hooks ctx input before (jobFailure hooks ctx data code)
+    jobRun ctx.program.options.continuationFailure fired fun element code =>
+      onRunning hooks ctx input before (jobFailure hooks ctx data element code)
   | .effectResult data =>
     let ctx := withTakeOrder ctx before .declared (effectResumed? ctx · data)
     effectContinuation ctx data fun data =>

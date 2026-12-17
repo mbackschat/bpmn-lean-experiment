@@ -3,7 +3,7 @@
  * one typed detail per `OpenKind`, and `WaitView`, the uniform reading of an open wait. Part of `state.ts`, which
  * re-exports it.
  */
-import { assertNever, type FlowId, type QName, type TimerRecurrence, type Value } from "../il/types.js";
+import { assertNever, type ElementId, type FlowId, type QName, type TimerRecurrence, type Value } from "../il/types.js";
 import { successor } from "../il/timer.js";
 
 export type Binding = readonly [string, Value];
@@ -98,12 +98,13 @@ export interface ConditionalWaitDetail {
 }
 
 /**
- * Lean's `JobFailure`: what a failed run left on its job or Timer: the failure's stable code, in place of CIB's exception
- * message, and the logical time of the run. CIB keeps the message on the job, also while retries are left, and freezes it
+ * Lean's `JobFailure`: what a failed run left on its job or Timer: the activity that failed, CIB's failed activity of the job
+ * (`locate` in `step/jobs.ts`), the item's own element when the firing itself failed; the failure's stable code, in place
+ * of CIB's exception message; and the logical time of the run. CIB keeps the message on the job, also while retries are left, and freezes it
  * on the `failedJob` incident it opens at none (`JobEntity.java:381-383`); both read it here, since nothing but a failed
  * run changes it. Stored and unpublished (CIB-LIM-0131).
  */
-export interface JobFailure { readonly code: string; readonly atMs: number; }
+export interface JobFailure { readonly activity: ElementId; readonly code: string; readonly atMs: number; }
 
 /**
  * Lean's `FailedRun`: a failed run as it lowers a job's or a Timer's retries (`step/jobs.ts#jobFailure`): the time its

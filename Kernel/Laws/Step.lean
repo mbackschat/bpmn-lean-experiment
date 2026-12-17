@@ -51,6 +51,7 @@ theorem microStep_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause
     ∃ next absorbed, body { state with issuing := unit, issueNext := 0 } = .ok next ∧ absorb hooks ctx state.batchSignals.length next = .ok absorbed ∧
       conclude hooks ctx unit cause element owner absorbed = .ok after := by
   unfold microStep at ran
+  replace ran := mapError_ok.mp ran
   split at ran
   · simp at ran
   · rename_i fresh
@@ -658,7 +659,8 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
           match timerItem? ctx state data.occurrence with
           | none => .error (.rejected "unknown-timer")
           | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
-        jobRun ctx.program.options.continuationFailure fired fun code => onRunning hooks ctx input before (jobFailure hooks ctx data code)
+        jobRun ctx.program.options.continuationFailure fired fun element code =>
+          onRunning hooks ctx input before (jobFailure hooks ctx data element code)
       | .effectResult data =>
         let ctx := withTakeOrder ctx before .declared (effectResumed? ctx · data)
         effectContinuation ctx data fun data =>
@@ -696,7 +698,7 @@ theorem microStep_rejected {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause :
     (unrun : state.transitions.contains unit = false) (unseeded : unit ≠ .ofRoot .seed)
     (rejected : body { state with issuing := unit, issueNext := 0 } = .error (.rejected code)) :
     microStep hooks ctx unit cause element owner body state = .error (.rejected code) := by
-  simp [microStep, bind, Except.bind, unrun, unseeded, rejected, deferred_rejected]
+  simp [microStep, bind, Except.bind, unrun, unseeded, rejected, deferred_rejected, Except.mapError]
 
 /-- A micro-step of a unit the closure has not run whose body fails with an invariant failure fails with it, after a transaction boundary too (#148). -/
 theorem microStep_invariant {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
@@ -704,7 +706,7 @@ theorem microStep_invariant {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause 
     (unrun : state.transitions.contains unit = false) (unseeded : unit ≠ .ofRoot .seed)
     (faulted : body { state with issuing := unit, issueNext := 0 } = .error (.semanticFailure .invariant code)) :
     microStep hooks ctx unit cause element owner body state = .error (.semanticFailure .invariant code) := by
-  simp [microStep, bind, Except.bind, unrun, unseeded, faulted, deferred_invariant]
+  simp [microStep, bind, Except.bind, unrun, unseeded, faulted, deferred_invariant, Except.mapError]
 
 /-- A committed absorb left the micro-step's state as it was, or ran the micro-step's sole completion after taking it
 off the queue. -/
@@ -813,7 +815,7 @@ theorem microStep_of {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause
     microStep hooks ctx unit cause element owner body state = .ok after := by
   have notSeed : (unit == UnitKey.ofRoot .seed) = false := by simpa using unseeded
   simp only [microStep, fresh, notSeed, Bool.false_or, Bool.false_eq_true, ite_false, bind, Except.bind, ran,
-    deferred_pass, absorbs, concludes]
+    deferred_pass, absorbs, concludes, Except.mapError]
 
 /-- A body that enqueued no lone signal, two or more included, leaves nothing to absorb. -/
 theorem absorb_unsole {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State}
@@ -1088,10 +1090,12 @@ theorem fireItem_eq {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired
         fun found => hooks.triggerActivity ctx found.1 found.2 item fired state := by
   unfold fireItem; rcases (ctx.program.element? item.element).bind (·.activity?) with _ | ⟨_, _⟩ <;> rfl
 
-/-- A queued firing fires the item open under its key: it names no target `stale` or `gone` reads. -/
+/-- A queued firing fires the item open under its key, a failure at the item's element: it names no target `stale` or
+`gone` reads. -/
 theorem dispatchSignal_fire {hooks : Hooks} {ctx : Ctx} {key : ItemKey} {fired : Fired} {state : State} {item : OpenItem}
     (found : state.openItems[key]? = some item) :
-    dispatchSignal hooks ctx (.fire key fired) state = fireItem hooks ctx item fired state := by
+    dispatchSignal hooks ctx (.fire key fired) state =
+      (fireItem hooks ctx item fired state).mapError (locate (some item.element)) := by
   unfold dispatchSignal signalWork
   rw [perform_run (by rw [stale_eq]; rfl) (by rw [gone_eq]; rfl)]
   simp [found]

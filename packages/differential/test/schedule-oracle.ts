@@ -30,7 +30,7 @@
  *
  * [#216]: https://github.com/mbackschat/bpmn-lean-experiment/issues/216
  */
-import { decodeProgram, DeliveryTriggerTag, encodeState, firingStimulusFromJson, hostView, hostViewJson, InputTag, observationJson, SignalReach } from "@bpmn-lean/kernel";
+import { decodeProgram, DeliveryTriggerTag, encodeState, firingStimulusFromJson, HaltTag, hostView, hostViewJson, InputTag, observationJson, SignalReach } from "@bpmn-lean/kernel";
 import type { Input, Outcome, Program, State, TimerFiring } from "@bpmn-lean/kernel";
 import { runStepScheduled, ScheduleTag, type Schedule } from "@bpmn-lean/kernel/testing";
 
@@ -76,7 +76,9 @@ export function keysOfView(view: Json, observed: ReturnType<typeof observationJs
 
 function keysOf(program: Program, outcome: Outcome): Keys {
   if (!outcome.ok) {
-    const text = JSON.stringify({ failed: outcome.failure });
+    // The element a run failed at (`HaltTag.Located`) is no part of the answer: only a job's kept failure names it.
+    const failed = outcome.failure.tag === HaltTag.Located ? outcome.failure.failure : outcome.failure;
+    const text = JSON.stringify({ failed });
     return { exact: text, unordered: text, data: text };
   }
   return keysOfView(hostViewJson(hostView(program, outcome.value)) as Json, observationJson(program, outcome.value), durableText(outcome.value));

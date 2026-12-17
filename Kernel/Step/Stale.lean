@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Hooks
+public import Kernel.Step.Jobs
 
 /-! # Step: queued work whose target is gone
 
@@ -47,8 +47,8 @@ def occurrenceIssued (state : State) (id : OccurrenceId) : Bool :=
       decide (ordinal < state.occurrenceOrdinals.getD { parent := id.scope, element := id.element } 0)
 
 /-- What a queued signal does, whether it is a completion, the one kind `absorb` runs inside the micro-step, the scope
-occurrences and occurrences it does it in or on (`stale`), and the scope occurrences it acts from and the occurrences it
-acts on (`gone`). -/
+occurrences and occurrences it does it in or on (`stale`), the scope occurrences it acts from and the occurrences it
+acts on (`gone`), and the element it runs for, which a failure of it names (`locate`). -/
 structure SignalWork where
   completion : Bool := false
   scopes : List ScopeOccurrenceId := []
@@ -58,6 +58,7 @@ structure SignalWork where
   /-- The key of the compensation run whose readiness work the signal is, its scope occurrence and trigger, and the
   work's ordinal in the run (DC30, `Step.readyKey?`). -/
   ready : Option (ScopeOccurrenceId × OccurrenceName × Nat) := none
+  subject : State → Option ElementId := fun _ => none
   run : State → Outcome
 
 /-- Whether `work` names a scope occurrence or an occurrence that was issued and has since been removed. Signals run
@@ -100,6 +101,6 @@ def SignalWork.perform (work : SignalWork) (state : State) : Outcome :=
   if stale state work then .error (.unsupported "interrupted-before-wait")
   else match gone state work with
     | some code => .error (.semanticFailure .invariant code)
-    | none => work.run state
+    | none => (work.run state).mapError (locate (work.subject state))
 
 end Kernel.Step

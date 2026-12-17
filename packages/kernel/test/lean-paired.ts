@@ -154,7 +154,8 @@ export function stimulusFromJson(json: unknown): Decoded<readonly [string, Input
 
 /**
  * One input through the runner's step (`runStep`, which refuses a Timer firing that is not on time) from `state`, or from
- * no instance; the replay runs every stimulus that committed `state`, then this one.
+ * no instance; the replay runs every stimulus that committed `state`, then this one. A failure is returned without the
+ * element it happened at (`HaltTag.Located`), which a job's failed run records and its wait shows (`lastFailure`).
  */
 export function step(program: Program, state: State | null, input: Input): Outcome {
   const [json, firing] = wireOf(stimulusJson, input, "input");
@@ -162,6 +163,7 @@ export function step(program: Program, state: State | null, input: Input): Outco
   record(run(program, stimuli, true));
   const outcome = kernel.runStep(program, state, input, firing);
   if (outcome.ok) pathOf.set(outcome.value, stimuli);
+  else if (outcome.failure.tag === kernel.HaltTag.Located) return { ok: false, failure: outcome.failure.failure };
   return outcome;
 }
 

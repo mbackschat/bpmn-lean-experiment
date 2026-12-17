@@ -26,7 +26,7 @@ import {
   whenPresent,
 } from "../../kernel/test/a5-pairing-witnesses.ts";
 import { arrivalBesideRound, jobReachesJoin, writeBesideCondition } from "../../kernel/test/join-round-witnesses.ts";
-import { FailureTag, type Program } from "@bpmn-lean/kernel";
+import { FailureTag, HaltTag, type Program } from "@bpmn-lean/kernel";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
 import { checkModel, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus } from "./schedule-oracle.ts";
 import { openedBounds, openedShapes, roundShapes, shapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
@@ -398,7 +398,9 @@ test("schedule oracle: which of two failing branches runs first decides an admit
   // An incident keeps a rolled-back attempt and refuses an unsupported one, so one order commits where the other refuses:
   // a reason admission refuses `continuationFailure = incident` beside `orderInvariant`.
   assert.deepEqual(ends("incident", "profile.branchSchedule.orderInvariant"), ["commits", unrepresentable]);
-  assert.deepEqual(ends("rolledBack", null), [JSON.stringify({ tag: FailureTag.RolledBack, code: "activity-no-outgoing-flow" }), unrepresentable]);
+  // A rollback names the element whose micro-step failed (`HaltTag.Located`), so the order also decides the failed activity.
+  const rolledBack = { tag: HaltTag.Located, element: "A", failure: { tag: FailureTag.RolledBack, code: "activity-no-outgoing-flow" } };
+  assert.deepEqual(ends("rolledBack", null), [JSON.stringify(rolledBack), unrepresentable]);
 });
 
 /** Holds `drawn` to the gate policy: no admitted race, and at least `least` of them checked, some racing, each of `codes` met. */

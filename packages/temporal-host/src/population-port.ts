@@ -15,7 +15,7 @@ import {
   DefinitionSelectorTag,
   DeliveryTriggerTag,
   FailureTag,
-  HaltTag,
+  recorded,
   FanOutEntryTag,
   FanOutNextTag,
   InputTag,
@@ -326,15 +326,15 @@ function startRequest(request: StartRequest): Wire {
 
 /** A publication's command-level refusal; it only rejects or refuses as unsupported, so another failure is a defect. */
 function refusalParts(refusal: Failure): RefusalParts {
-  const tag = refusal.tag;
+  const record = recorded(refusal);
+  if (!record.ok) throw new TypeError("publication-request-unanswered");
+  const { tag, code } = record.value;
   switch (tag) {
-    case FailureTag.Rejected: return { kind: "rejected", code: refusal.code };
-    case FailureTag.Unsupported: return { kind: "unsupported", code: refusal.code };
+    case FailureTag.Rejected: return { kind: "rejected", code };
+    case FailureTag.Unsupported: return { kind: "unsupported", code };
     case FailureTag.RolledBack:
     case FailureTag.SemanticFailure:
-      throw new TypeError(`publication refusal ${refusal.code} is not command-level`);
-    case HaltTag.Request:
-      throw new TypeError("publication-request-unanswered");
+      throw new TypeError(`publication refusal ${code} is not command-level`);
   }
   return assertNever(tag);
 }
