@@ -20,7 +20,7 @@
  * Scope's may condition. A diverging gateway or an Activity that finds no outgoing flow rolls the command back.
  *
  * A parked Inclusive join also fires when no token arrives at it: Table 13.3 activates it by the state, and `settle`
- * offers the parked joins again once the closure is otherwise quiescent (`reoffer` in `step.ts`). Under
+ * offers the parked joins again once the closure is otherwise quiescent (`readyJoins` in `step/offer.ts`). Under
  * `BranchSchedule.orderInvariant` every join, Parallel and Inclusive, fires only there, as the join slot's own unit
  * (DC16): an arrival only parks, so which arrivals a firing consumes never depends on the order the closure ran them in.
  */
@@ -447,7 +447,7 @@ function continuing(ctx: Ctx, state: State, occurrence: OccurrenceId, consumed: 
 
 /**
  * Lean's `parksOnly`: whether an arrival at a join only parks (DC16): under `orderInvariant` every join fires as its
- * slot's own unit, which `reoffer` in `step.ts` runs once the closure is otherwise quiescent; under
+ * slot's own unit, which `settle` in `step.ts` runs once the closure is otherwise quiescent; under
  * `declarationDepthFirst` the arrival that makes the join ready fires it in place, as CIB continues the arriving
  * execution in its own operation.
  */
@@ -463,7 +463,7 @@ function parksOnly(ctx: Ctx): boolean {
 }
 
 /**
- * Park the occurrence at a join, unless `reoffer` in `step.ts` offers one already parked, and fire when `ready` holds
+ * Park the occurrence at a join, unless `offerParked` in `step/offer.ts` offers one already parked, and fire when `ready` holds
  * and the arrival may fire it (`parksOnly`); a gateway with one incoming flow passes it on. When the join fires, the
  * continuing occurrence (`continuing`) leaves with the flows and the other consumed ones end with none.
  */

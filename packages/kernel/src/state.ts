@@ -273,7 +273,7 @@ export interface State {
   readonly occurrenceOrdinals: OrderedMap<ScopeSlot, number>;
   /**
    * The running micro-step's unit, whose issues are its fresh issues, and the index of its next issue (DC12): set when a
-   * micro-step begins (`microStep`; `reoffer` for an offer it computes first) and reset when it concludes. Between
+   * micro-step begins (`microStep`; `offerParked` for an offer it computes first) and reset when it concludes. Between
    * micro-steps Lean's reads the seed's key, which no micro-step runs under; this one reads `null`, which `issue` reads as
    * the seed's, so a state carries no unit key between micro-steps.
    */

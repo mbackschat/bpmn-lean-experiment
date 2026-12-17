@@ -474,8 +474,8 @@ const rootArming = (writes: boolean) => {
 
 /**
  * A root Parallel fork into the Inclusive joins `J1` and `J2` and the User Task `U`, whose Exclusive Gateway `G` may send
- * a token to either join; once `G` sends it elsewhere both joins are ready at one quiescent closure, which offers them
- * in parking order (`Step.reoffer?`). `J1` leads to a writer of `outcome`, `J2` to one of `name` (P1 census, G4).
+ * a token to either join; once `G` sends it elsewhere both joins are ready at one quiescent closure, which fires them
+ * in one round (`Step.readyJoins`). `J1` leads to a writer of `outcome`, `J2` to one of `name` (P1 census, G4).
  */
 const rejoined = (name: string) => {
   const [first, firstInner] = writer("W1", "outcome", "one");

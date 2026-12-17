@@ -727,7 +727,7 @@ A join offered an arrival already parked refuses, leaving the state as it is, ex
 (`join_refused`). The Parallel join's readiness reads only the reach entry of the scope occurrence, and the Inclusive
 join's the reach and resumes entries there and the program (`Feature.Flow.positions`, `Feature.Flow.reaches`), so a
 refusal carries to every state that agrees there (`parallel_refused_congr`, `inclusive_refused_congr`), which lets a
-closure skip a refused join slot until a writer reports its scope occurrence (`Step.reofferIndexed`). -/
+closure skip a refused join slot until a writer reports its scope occurrence (`Step.readyIndexed`). -/
 
 theorem signalComplete_length (state : State) (id : OccurrenceId) (leave : Leave) :
     (Feature.Flow.signalComplete state id leave).batchSignals.length = state.batchSignals.length + 1 := by

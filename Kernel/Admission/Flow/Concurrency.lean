@@ -712,14 +712,13 @@ def offeredBeside (element : Element) : Bool :=
 
 /-- Under `BranchSchedule.orderInvariant`, the continuation of an Inclusive join one quiescent closure may offer again
 may not conflict with that of another join it may offer beside it (`offeredBeside`), nor two occurrences of one join
-that two occurrences of its Scope or called process may park at once (`joinHolders`, `againstHolders`):
-`Kernel.Step.reoffer?` fires the first ready one in join-slot order (DC16), which no input states, and runs its
-continuation to quiescence before it offers the next, so two joins Table 13.3 activates by one state run in an order no
-input states (issue #81; P1 census, G4). A Parallel join counts because the Inclusive join may become ready with no
-arrival of its own in the closure, when the unit that fills the Parallel join takes away the last position reaching its
-empty flows, and then no split holds the two apart. Two Parallel joins are not held here: each fires in the
-closure of its last arrival, whose fan-out pairs them. Any such pair counts, a conservative bound: whether both can be
-parked and ready at once is the run's. -/
+that two occurrences of its Scope or called process may park at once (`joinHolders`, `againstHolders`): the joins ready
+at one rest fire in one round (`Kernel.Step.readyJoins`, DC16), so the continuations of two joins Table 13.3 activates by
+one state are enabled together and run in an order no input states (issue #81; P1 census, G4). A Parallel join counts
+because the Inclusive join may become ready with no arrival of its own in the closure, when the unit that fills the
+Parallel join takes away the last position reaching its empty flows, and then no split holds the two apart. Two Parallel
+joins are not held here: each fires in the closure of its last arrival, whose fan-out pairs them. Any such pair counts,
+a conservative bound: whether both can be parked and ready at once is the run's. -/
 def rejoinFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   if !inclusiveJoin element then none
   else

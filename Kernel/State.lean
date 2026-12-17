@@ -137,7 +137,7 @@ structure State where
   and pruned with the scope occurrence (KD1). -/
   occurrenceOrdinals : TreeMap ScopeSlot Nat compare := ∅
   /-- The running micro-step's unit, whose issues are `Issue.fresh issuing n`, and the index of its next issue (DC12):
-  set when a micro-step begins (`Step.microStep`; `Step.reoffer?` for an offer it computes first) and reset when it
+  set when a micro-step begins (`Step.microStep`; `Step.offerParked` for an offer it computes first) and reset when it
   concludes, so between micro-steps they read the seed's key, which no micro-step runs under, and 0. -/
   issuing : UnitKey := .ofRoot .seed
   issueNext : Nat := 0

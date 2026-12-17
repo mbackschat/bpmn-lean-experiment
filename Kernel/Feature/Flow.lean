@@ -24,7 +24,7 @@ An element's own selection (`ownFlows`) is an inclusive choice over its outgoing
 Scope's may condition. A diverging gateway or an Activity that finds no outgoing flow rolls the command back.
 
 A parked Inclusive join also fires when no token arrives at it: Table 13.3 activates it by the state, and `Step.settle`
-offers the parked joins again once the closure is otherwise quiescent (`Step.reoffer?`). Under
+offers the parked joins again once the closure is otherwise quiescent (`Step.readyJoins`). Under
 `BranchSchedule.orderInvariant` every join, Parallel and Inclusive, fires only there, as the join slot's own unit (DC16):
 an arrival only parks, so which arrivals a firing consumes never depends on the order the closure ran them in.
 -/
@@ -150,14 +150,14 @@ def continuing (ctx : Ctx) (occurrence : OccurrenceId) (consumed : List Parked) 
   | .orderInvariant => ((Parked.leastBy (fun a b => ctx.positionLe b a) consumed).map (·.occurrence)).getD occurrence
 
 /-- Whether an arrival at a join only parks (DC16): under `orderInvariant` every join fires as its slot's own unit, which
-`Step.reoffer?` runs once the closure is otherwise quiescent; under `declarationDepthFirst` the arrival that makes the
+`Step.settle` runs once the closure is otherwise quiescent; under `declarationDepthFirst` the arrival that makes the
 join ready fires it in place, as CIB continues the arriving execution in its own operation. -/
 def parksOnly (ctx : Ctx) : Bool :=
   match ctx.program.options.branchSchedule with
   | .orderInvariant => true
   | .declarationDepthFirst => false
 
-/-- Park the occurrence at a join, unless `Step.reoffer?` offers one already parked, and fire when `ready` holds and the
+/-- Park the occurrence at a join, unless `Step.offerParked` offers one already parked, and fire when `ready` holds and the
 arrival may fire it (`parksOnly`); a gateway with one incoming flow passes it on. When the join fires, the continuing
 occurrence (`continuing`) leaves with the flows and the other consumed ones end with none. -/
 def join (ctx : Ctx) (occurrence : Occurrence) (incoming : List FlowId) (state : State) (ready : State → Bool)

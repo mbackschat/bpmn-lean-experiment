@@ -248,7 +248,7 @@ structure Ctx where
   (`Compensable.rank`), so its order outlives the commit's renaming. -/
   issueRank : Issue → Nat × Nat := fun _ => (0, 0)
   /-- `Step`: under `declarationDepthFirst`, the fresh arrivals parked before the running unit, each at its place by
-  its issuing unit's run position (`Step.runsOf`, DC14), which only `Feature.Flow` and `Step.reoffer?` read; empty under
+  its issuing unit's run position (`Step.runsOf`, DC14), which only `Feature.Flow` and `Step.slotPick` read; empty under
   `orderInvariant` (`unitCtx`). A read checks each place against the parked map. -/
   parkedRuns : ParkedIndex := ∅
   /-- `Step`: the order in which the occurrence named leaves, read in the state its leave runs from (`TakeOrder`), which

@@ -152,7 +152,7 @@ inductive QueuingMechanism where
   | compensating
   /-- The Conditional items one arming finds true, beside the entry's begun work (§13.4.4). -/
   | armed
-  /-- The continuations of the Inclusive joins one quiescent closure offers again (Table 13.3). -/
+  /-- The continuations of the Inclusive joins one quiescent closure fires in one round (Table 13.3). -/
   | rejoined
 
 /-- Where a mechanism queues its units, and so where admission checks it: at a Sequence Flow's source, at a looping

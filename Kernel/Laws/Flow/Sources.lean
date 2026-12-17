@@ -56,7 +56,7 @@ def LeaveOffered (inv : State → Prop) (program : Program) (state : State) (id 
       ∃ waiting ∈ held.slots.parked, waiting.occurrence = id ∧ Offered program held waiting.occurrence.scope flow)
 
 /-- The gateway `header` an arrival of `occurrence` in `state` runs: its element's, or the one a join wait of it was
-parked for (`Step.reoffer?`). -/
+parked for (`Step.offerParked`). -/
 def GatewayOf (program : Program) (state : State) (occurrence : Occurrence) (header : Header)
     (payload : GatewayPayload) : Prop :=
   ∃ element, element.gateway? = some (header, payload) ∧ (program.element? occurrence.element = some element ∨
