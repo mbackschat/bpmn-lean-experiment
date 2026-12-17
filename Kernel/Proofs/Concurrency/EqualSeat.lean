@@ -19,18 +19,28 @@ open Kernel Kernel.Laws.Flow Kernel.Laws.State Kernel.Proofs.Concurrency.Bridge
 open Kernel.Laws.IL (ILNested)
 open Kernel.Proofs.Concurrency.Removal (Anchors)
 
+/-- The element `id` names, or the host of the boundary it names: what `ilParent` reads the parent of. -/
+def Owner (program : Program) (id : ElementId) (element : Element) : Prop :=
+  program.element? id = some element ∨ (program.element? id = none ∧ ∃ boundary, program.boundary? id = some (element, boundary))
+
+theorem Owner.of_element {program : Program} {id : ElementId} {owner element : Element} (owns : Owner program id owner)
+    (found : program.element? id = some element) : owner = element := by
+  rcases owns with own | ⟨none_, _⟩
+  · rw [found] at own; exact (Option.some.inj own).symm
+  · rw [found] at none_; cases none_
+
 /-- Work of `id` lies at the level `holder` opens: the root process's, its element's interior, or the level of the process
 its Call binds. -/
 inductive Interior (program : Program) (holder : ScopeOccurrence) (id : ElementId) : Prop where
   | root : holder.element = none → ilParent program id = none →
-      (∀ element, program.element? id = some element → program.processOf element.header = none) → Interior program holder id
+      (∀ element, Owner program id element → program.processOf element.header = none) → Interior program holder id
   | top : holder.element = none → (∃ element ∈ program.children none, element.header.id = id) → Interior program holder id
   | inside {x : ElementId} : holder.element = some x → ilParent program id = some x → Interior program holder id
   | called {call : ElementId} {callElement element : Element} {header : Header} {payload : ActivityPayload}
       {work : CallWork} {process bound : CalledProcess} : holder.calledInstance.isSome = true →
       holder.element = some call → program.element? call = some callElement →
       callElement.activity? = some (header, payload) → payload.work.call? = some work →
-      program.element? id = some element → program.processOf element.header = some process →
+      Owner program id element → program.processOf element.header = some process →
       bound ∈ program.calledProcessFor program.options.calledElementResolution
         (program.callerDeployment callElement.header) work →
       bound.definition = process.definition → ilParent program id = none → Interior program holder id
@@ -202,6 +212,7 @@ theorem covers_element {program : Program} (il : ILNested program) {region : Reg
     | called _ named' found activity works here' processOf bound_mem same =>
       rw [named] at named'
       cases named'
+      have here' := here'.of_element here ▸ here
       rcases reached with removes | ⟨inclusive, anchored⟩
       · exact .inl (.called here' processOf (Laws.IL.element?_mem found) (Removal.calls_of activity works bound_mem same)
           (by rw [Laws.IL.element?_header found]; exact removes))
@@ -285,10 +296,12 @@ theorem held_within {program : Program} (il : ILNested program) {s : State} (dis
       exact fun id lies known => (Removal.covered_anchor il anchors id (by
         rcases lies with lies | self
         · cases lies with
-          | root none_ top process => exact .root none_ top process
+          | root none_ top process => exact .root none_ top fun element found => process element (.inl found)
           | top none_ found => exact .top none_ found
           | inside named parent => exact .inside named parent
-          | called one two three four five six seven eight nine => exact .called one two three four five six seven eight nine
+          | called one two three four five six seven eight nine =>
+            obtain ⟨element, here⟩ := Option.isSome_iff_exists.mp known
+            exact .called one two three four five (six.of_element here ▸ here) seven eight nine
         · exact .self self) known).imp_left .removes
   | parent child parent outer _ link upWithin ih =>
     intro holder held same under chain
