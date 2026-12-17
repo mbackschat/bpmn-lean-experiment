@@ -480,8 +480,8 @@ entries its writes may release and the conditions they decide. -/
 theorem waker_local {ctx : Ctx} [Std.TransCmp ctx.issuerOrder] (edge : ctx.program.options.conditionalRetrigger = .edge) (declared : Declared ctx)
     (unmarked : Unmarked ctx.program) {u : UnitKey} (unseeded : u ≠ .ofRoot .seed) (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId}
     {d : ElementId} {outputs : List Mapping} {out : FlowId} (plain : PlainWriter ctx f d outputs out)
-    (quiet : ∀ item : OpenItem, woken ctx (targetsOf outputs) item.element = true → withdrawal ctx item = none)
-    {type_ : String} (typed : ctx.program.sourceType? d = some type_) {s : State} (at_ : Given ctx u f σ s) :
+    {type_ : String} (typed : ctx.program.sourceType? d = some type_) {s : State}
+    (quiet : ∀ item, AskedIn (woken ctx (targetsOf outputs)) s item → withdrawal ctx item = none) (at_ : Given ctx u f σ s) :
     LocalAt (Current ctx) (lift (tokenUnit Registry.hooks ctx u (.flow f σ)))
       ⟨WakerReads ctx u σ outputs s, WakerWrites ctx u σ outputs s⟩ s := by
   have absent := unissued_occurrence at_.formed (congrArg Prod.fst at_.running) at_.fresh unseeded σ d 0
@@ -562,7 +562,8 @@ theorem waker_local {ctx : Ctx} [Std.TransCmp ctx.issuerOrder] (edge : ctx.progr
           (leftTask (begunTask u f d σ) out b).scopeMap = s.scopeMap := by
         rw [shape, ← items, ← owners, ← scopes]; simp [leftTask, recordEnd_eq, emit_eq, withoutRecord_eq]
       refine LocalAt.after (Then := fun _ _ => True) covers
-        ((wokenEnded_local edge declared offering fun _ _ _ => contests_quiet quiet).widen (fun c reads => ?_) (fun c written => ?_)
+        ((wokenEnded_local edge declared offering fun _ _ _ => contests_quiet fun item asked =>
+            quiet item ⟨asked.1, by simpa only [journalDraft_eq, still.1] using asked.2⟩).widen (fun c reads => ?_) (fun c written => ?_)
           fun c written keyed => .inr (covers c written keyed)) offering
         (fun _ _ _ => reported_local.widen (fun _ h => h.elim) (fun _ h => h.elim) fun c written keyed => .inr (covers c written keyed))
         fun _ _ _ _ _ _ => trivial
