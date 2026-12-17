@@ -49,7 +49,7 @@ def gathered {program : Program} (fans : Fans program) (start : State → Lineag
 structure Groups where
   owed : State → Item → Prop
   within : State → Item → Item → Prop
-  covers : Laws.Flow.Account → Item → Prop
+  covers : State → Laws.Flow.Account → Item → Prop
 
 variable {ctx : Ctx} {G : Groups} {cover : State → Laws.Flow.Account → Item → Prop} {s after : State} {g : Lineage ctx.program} {x y z p : Item}
 
@@ -61,7 +61,7 @@ def Groups.Clear (G : Groups) (s : State) (x y : Item) : Prop := x ≠ y ∧ ¬ 
 theorem Groups.Clear.symm (clear : G.Clear s x y) : G.Clear s y x := ⟨Ne.symm clear.1, clear.2.2, clear.2.1⟩
 
 def Groups.Covers (G : Groups) (cover : State → Laws.Flow.Account → Item → Prop) (s : State) (account : Laws.Flow.Account) (x : Item) : Prop :=
-  (Active s x ∧ cover s account x) ∨ (¬ Active s x ∧ G.covers account x)
+  (Active s x ∧ cover s account x) ∨ (¬ Active s x ∧ G.covers s account x)
 
 theorem Groups.Covers.live {account : Laws.Flow.Account} (covered : G.Covers cover s account x) (active : Active s x) : cover s account x := by
   rcases covered with ⟨_, covered⟩ | ⟨not, _⟩

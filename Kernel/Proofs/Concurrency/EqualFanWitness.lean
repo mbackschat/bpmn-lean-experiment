@@ -441,7 +441,7 @@ noncomputable def fans' : Fans ctx'.program where
   own _ _ _ _ := []
 
 /-- No group stands: the closure enters no Scope and begins no instance or compensation. -/
-def groupless : Groups := { owed := fun _ _ => False, within := fun _ _ _ => False, covers := fun _ _ => False }
+def groupless : Groups := { owed := fun _ _ => False, within := fun _ _ _ => False, covers := fun _ _ _ => False }
 
 noncomputable def rule' : Rule ctx'.program := gathered (fans' closes) (fun _ x l => x = .token key0 ∧ l = []) fun _ _ _ g => g
 @[expose] public def log0 : RunLog := RunLog.record {} input0
