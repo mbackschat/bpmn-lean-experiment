@@ -817,4 +817,31 @@ theorem rejoined_of_admit {program : Program} (admitted : AdmissionRegistry.admi
     exact Laws.Admission.Flow.rejoined_again (Laws.Admission.Flow.references_resolve (references_of_admit admitted)) grounded member
       (fanOuts_of_admit admitted scheduled member).rejoined joins holds
 
+/-- **What every arming of an admitted program finds true is apart** (`QueuingMechanism.armed`). -/
+theorem armed_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .armed left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | armed member pair =>
+    exact Laws.Admission.Flow.armed_apart grounded (placed_of_admit admitted) member
+      (fanOuts_of_admit admitted scheduled member).armed pair
+
+/-- **An admitted program under `orderInvariant` has no pair a schedule could tell apart** (`Laws.Flow.Apart`): what
+admission searches for one program at a time, the order-invariance theorems take as their premise. -/
+theorem apart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) : Laws.Flow.Apart program := by
+  refine ⟨fun mechanism _ left right concurrent => ?_, fun _ member _ => withdrawn_of_admit admitted grounded scheduled member⟩
+  cases mechanism with
+  | split => exact split_of_admit admitted grounded scheduled concurrent
+  | entered => exact entered_of_admit admitted grounded scheduled concurrent
+  | instances => exact instances_of_admit admitted grounded scheduled concurrent
+  | signalled => exact signalled_of_admit admitted grounded scheduled concurrent
+  | escalated => exact escalated_of_admit admitted grounded scheduled concurrent
+  | writes => exact writes_of_admit admitted grounded scheduled concurrent
+  | compensating => exact compensating_of_admit admitted grounded scheduled concurrent
+  | armed => exact armed_of_admit admitted grounded scheduled concurrent
+  | rejoined => exact rejoined_of_admit admitted grounded scheduled concurrent
+
 end Kernel.Laws.AdmissionRegistry

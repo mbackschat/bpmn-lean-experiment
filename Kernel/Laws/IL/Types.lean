@@ -196,6 +196,12 @@ theorem scope?_of_activity {element : Element} {has : Header × ActivityPayload}
 theorem scope?_of_start {element : Element} (start : element.start?.isSome = true) : element.scope? = none := by
   cases element <;> simp_all only [Element.start?, Element.scope?, Option.isSome_none, Bool.false_eq_true]
 
+/-- A start Event is no Activity and holds no boundary. -/
+theorem activity?_of_start {element : Element} (start : element.start?.isSome = true) :
+    element.activity? = none ∧ element.envelope? = none := by
+  cases element <;> simp_all only [Element.start?, Element.activity?, Element.envelope?, Option.isSome_none, Bool.false_eq_true,
+    and_self]
+
 /-- An Event is no Activity. -/
 theorem activity?_of_event {element : Element} {has : Header × EventPayload} (event : element.event? = some has) :
     element.activity? = none := by

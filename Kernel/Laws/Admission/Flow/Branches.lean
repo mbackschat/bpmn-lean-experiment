@@ -22,7 +22,7 @@ open Kernel.Admission.Flow (Reading Closure ancestors awaitsStimulus checkedWalk
 open Kernel.Admission.Flow.Concurrency (conflict startedBy takenBy surelyHeard sharedBy enclosingAcross arrivesTwice runsTwice
   levelOnce heldBeside branchesAgainst concurrentBranches concurrentLevel solitary runsOnce heldTwice openTwice meetsSibling
   againstHolders encompasses anchorOf continuation holders closedAt firstWithdrawals preempts withdrawsHostBoundary
-  againstItself pairConflict joinBetween placeOf)
+  againstItself pairConflict joinBetween placeOf contested holdsAlone pendingApart atOrAround holdsWriter recordsOnce)
 
 /-! ## What may be open twice -/
 
@@ -391,6 +391,24 @@ theorem startedBy_covers {program : Program} {account : Laws.Flow.Account} {clos
     recorded := covers.recorded
     ended := covers.ended
     kept := covers.kept }
+
+/-- A write's wakes hold nothing a broadcast took. -/
+theorem startedBy_nothing (account : Laws.Flow.Account) : account.startedBy (fun _ => False) = account := by
+  have same : (account.startedBy (fun _ => False)).uses = account.uses := by
+    funext used
+    refine propext ⟨?_, fun uses => ⟨used, uses, rfl, rfl, by simp only [not_false_eq_true, and_true]⟩⟩
+    rintro ⟨was, uses, thing, ⟨named, takes⟩⟩
+    simp only [not_false_eq_true, and_true] at takes
+    have equal : used = was := by
+      obtain ⟨_, _, _⟩ := used
+      obtain ⟨_, _, _⟩ := was
+      cases thing; cases named
+      cases (Bool.eq_iff_iff.mpr takes : _ = _)
+      rfl
+    exact equal ▸ uses
+  cases account
+  simp only [Laws.Flow.Account.startedBy] at same ⊢
+  rw [same]
 
 /-! ## Two paths one closure begins together -/
 
@@ -935,6 +953,157 @@ theorem itself_free {reading : Reading} {program : Program} (ground : Grounded r
   · rintro _ rfl
     exact ⟨seated, List.mem_cons_self⟩
   · exact fun _ inside => List.mem_singleton.mp inside ▸ ⟨visit, rfl, seated⟩
+
+/-! ## Two wakes pending together -/
+
+theorem contested_sound {reading : Reading} {program : Program} (ground : Grounded reading program)
+    {visit other : Laws.Flow.Visit} (seated : Seated program visit) (seated' : Seated program other)
+    (contest : contested reading program (ofLaw visit) (ofLaw other) = true) : Laws.Flow.Contested program visit other := by
+  have removes : ∀ {first second : Laws.Flow.Visit}, Seated program second →
+      ((firstWithdrawals reading program (ofLaw first)).any fun withdrawal => (anchorOf program (ofLaw second)).any
+        (Kernel.Admission.Flow.surelyRemoves program withdrawal ·.header.id)) = true →
+      ∃ region anchor, Laws.Flow.FirstWithdrawal program first region ∧ Laws.Flow.AnchorOf program second anchor ∧
+        Laws.Flow.Removes program region anchor.header.id := by
+    intro first second seated taken
+    obtain ⟨withdrawal, listed, holds⟩ := List.any_eq_true.mp taken
+    obtain ⟨anchor, found, holds⟩ := (Option.any_eq_true _ _).mp holds
+    obtain ⟨withdraws, removed⟩ := firstRemoves_sound ground listed holds
+    exact ⟨_, anchor, withdraws, (anchorOf_anchor seated found).1, removed⟩
+  unfold Kernel.Admission.Flow.Concurrency.contested at contest
+  simp only [Bool.or_eq_true] at contest
+  rcases contest with (((first | second) | third) | fourth) | gateway
+  · exact .inl (removes seated' first)
+  · exact .inr (.inl (removes seated second))
+  · exact .inr (.inr (.inl (withdrawsHostBoundary_sound ground third)))
+  · exact .inr (.inr (.inr (.inl (withdrawsHostBoundary_sound ground fourth))))
+  · obtain ⟨id, one, holds⟩ := List.any_eq_true.mp gateway
+    obtain ⟨two, waits⟩ := Bool.and_eq_true_iff.mp holds
+    obtain ⟨element, located, waits⟩ := (Option.any_eq_true _ _).mp waits
+    exact .inr (.inr (.inr (.inr ⟨id, element, anchors_of one, anchors_of (List.contains_iff_mem.mp two), located,
+      waits_of_routing waits⟩)))
+
+theorem loopless_sound {program : Program} (canonical : Canonical program) {element : Element}
+    (seated : element ∈ program.elements)
+    (loopless : (!(((element.envelope?).bind (·.multiInstance)).isSome && Kernel.Admission.Flow.holdsInput program element)) = true) :
+    ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Laws.Flow.Associated program element) := by
+  rintro ⟨loops, associated⟩
+  rw [holdsInput_of canonical seated associated, Option.isSome_iff_ne_none.mpr loops] at loopless
+  cases loopless
+
+theorem holdsAlone_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {element : Element} (seated : element ∈ program.elements)
+    (alone : holdsAlone reading program element = true) : Laws.Flow.HoldsAlone program element := by
+  unfold Kernel.Admission.Flow.Concurrency.holdsAlone at alone
+  obtain ⟨once, loopless⟩ := Bool.and_eq_true_iff.mp alone
+  refine ⟨fun twice => ?_, loopless_sound ground.canonical seated loopless⟩
+  rw [runsTwice_of resolve ground.faithful ground.errors twice] at once
+  cases once
+
+theorem around_sound {reading : Reading} {program : Program} (ground : Grounded reading program) {element scope : Element}
+    (seated : element ∈ program.elements) (seated' : scope ∈ program.elements)
+    (inside : (ancestors program program.elements.length element.header.parent).any (·.header.id == scope.header.id) = true) :
+    Laws.Flow.Ancestor program element scope := by
+  obtain ⟨found, listed, same⟩ := List.any_eq_true.mp inside
+  have around := ancestors_ancestor ground.canonical seated listed
+  exact unique ground.canonical (element?_mem around.2) seated' (beq_iff_eq.mp same) ▸ around
+
+/-- **Two wakes admission says can never be pending together, the law does.** -/
+theorem pendingApart_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {visit other : Laws.Flow.Visit} (seated : Seated program visit)
+    (seated' : Seated program other) (apart : pendingApart reading program (ofLaw visit) (ofLaw other) = true) :
+    Laws.Flow.PendingApart program visit other := by
+  have closes : ∀ {visit other : Laws.Flow.Visit}, Seated program visit → Seated program other →
+      (!(ofLaw visit matches .enters _) && (anchorOf program (ofLaw visit)).any fun anchor =>
+        closedAt reading program anchor (ofLaw other)) = true →
+      ∃ anchor, (∀ element, visit ≠ .enters element) ∧ Laws.Flow.AnchorOf program visit anchor ∧
+        Laws.Flow.ClosedAt program anchor other := by
+    intro visit other seated seated' holds
+    obtain ⟨waits, holds⟩ := Bool.and_eq_true_iff.mp holds
+    obtain ⟨anchor, found, holds⟩ := (Option.any_eq_true _ _).mp holds
+    obtain ⟨anchored, inside⟩ := anchorOf_anchor seated found
+    have rests : ∀ element, visit ≠ .enters element := fun _ same => by rw [same] at waits; cases waits
+    exact ⟨anchor, rests, anchored, closedAt_sound ground inside seated' holds⟩
+  have within : ∀ {visit other : Laws.Flow.Visit}, Seated program visit → Seated program other →
+      (match ofLaw visit with
+        | .released held => holdsAlone reading program held && (anchorOf program (ofLaw other)).any (atOrAround program held)
+        | _ => false) = true → Laws.Flow.ReleasedAround program visit other := by
+    intro visit other seated seated' holds
+    cases visit with
+    | released held =>
+      obtain ⟨alone, holds⟩ := Bool.and_eq_true_iff.mp holds
+      obtain ⟨anchor, found, holds⟩ := (Option.any_eq_true _ _).mp holds
+      obtain ⟨anchored, inside⟩ := anchorOf_anchor seated' found
+      exact ⟨held, anchor, rfl, holdsAlone_sound resolve ground seated alone, anchored,
+        (Bool.or_eq_true_iff.mp holds).imp beq_iff_eq.mp (around_sound ground inside seated)⟩
+    | enters _ => cases holds
+    | completes _ => cases holds
+    | fires _ => cases holds
+    | passes _ => cases holds
+  unfold Kernel.Admission.Flow.Concurrency.pendingApart at apart
+  simp only [Bool.or_eq_true] at apart
+  rcases apart with ((first | second) | third) | fourth
+  · exact .inl (closes seated seated' first)
+  · exact .inr (.inl (closes seated' seated second))
+  · exact .inr (.inr (.inl (within seated seated' third)))
+  · exact .inr (.inr (.inr (within seated' seated fourth)))
+
+/-- A release admission drops while `writer` runs, the law says is closed there. -/
+theorem closedRelease_sound {reading : Reading} {program : Program} (ground : Grounded reading program) {writer held : Element}
+    (seated : writer ∈ program.elements) (seated' : held ∈ program.elements)
+    (closed : (closedAt reading program writer (.released held) || holdsWriter reading program writer held) = true) :
+    Laws.Flow.ClosedRelease program writer (.released held) := by
+  refine ⟨held, rfl, (Bool.or_eq_true_iff.mp closed).imp
+    (closedAt_sound ground seated (visit := .released held) seated') fun holds => ?_⟩
+  unfold Kernel.Admission.Flow.Concurrency.holdsWriter at holds
+  simp only [Bool.and_eq_true] at holds
+  exact ⟨solitary_sound ground seated' holds.1.1, loopless_sound ground.canonical seated' holds.1.2,
+    around_sound ground seated seated' holds.2⟩
+
+/-- A handler admission takes to run once per trigger, the law does. -/
+theorem handlesOnce_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {element : Element}
+    (once : (let subjects := if handler reading element then (Kernel.Admission.Flow.subjectsOf program element).eraseDups else []
+      subjects.length == 1 && subjects.all fun subject => (program.element? subject).any (recordsOnce reading program)) = true) :
+    Laws.Flow.HandlesOnce program element := by
+  dsimp only at once
+  split at once
+  · rename_i handles
+    obtain ⟨single, records⟩ := Bool.and_eq_true_iff.mp once
+    obtain ⟨id, listed⟩ := List.length_eq_one_iff.mp (beq_iff_eq.mp single)
+    rw [listed, List.all_cons, List.all_nil, Bool.and_true] at records
+    obtain ⟨subject, located, records⟩ := (Option.any_eq_true _ _).mp records
+    have named := element?_header located
+    have seated := element?_mem located
+    have subjects : ∀ {other : ElementId}, Laws.Flow.SubjectOf program element other → other = id := fun holds =>
+      List.mem_singleton.mp (listed ▸ List.mem_eraseDups.mpr (subjectsOf_mem holds))
+    refine ⟨handler_sound ground.faithful handles, subject, ?_, named.symm ▸ located, ⟨?_, fun other holds => (subjects holds).trans named.symm⟩⟩
+    · rw [named]
+      exact subjectsOf_subject (List.mem_eraseDups.mp (listed ▸ List.mem_cons_self))
+    · unfold Kernel.Admission.Flow.Concurrency.recordsOnce at records
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at records
+      obtain ⟨⟨alone, root⟩, scopes⟩ := records
+      refine ⟨fun twice => ?_, ⟨_, ancestors_top ground.canonical ground.ended seated, root⟩, fun scope around => ?_⟩
+      · rw [runsTwice_of resolve ground.faithful ground.errors twice] at alone
+        cases alone
+      · have holds := List.all_eq_true.mp scopes scope (around.elim (fun same => same ▸ List.mem_cons_self) fun above =>
+          List.mem_cons_of_mem _ (ancestors_of ground.canonical ground.ended seated above))
+        simp only [Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none] at holds
+        refine ⟨holds.1, fun goes => ?_, fun envelope boundary has inside goes => ?_⟩
+        · rw [reaches_of resolve List.mem_cons_self goes] at holds; cases holds.2
+        · rw [reaches_of resolve (List.mem_cons_of_mem _ (by
+            simp only [has, Option.map_some, Option.getD_some]
+            exact List.mem_map.mpr ⟨boundary, inside, rfl⟩)) goes] at holds
+          cases holds.2
+  · cases once
+
+theorem contested_symm {program : Program} {visit other : Laws.Flow.Visit} (contest : Laws.Flow.Contested program visit other) :
+    Laws.Flow.Contested program other visit := by
+  rcases contest with one | two | three | four | ⟨id, gateway, left, ⟨right, rest⟩⟩
+  · exact .inr (.inl one)
+  · exact .inl two
+  · exact .inr (.inr (.inr (.inl three)))
+  · exact .inr (.inr (.inl four))
+  · exact .inr (.inr (.inr (.inr ⟨id, gateway, right, left, rest⟩)))
 
 /-! ## The split -/
 

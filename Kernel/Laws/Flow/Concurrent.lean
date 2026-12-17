@@ -1003,7 +1003,8 @@ inductive Concurrent (program : Program) : QueuingMechanism → Account → Acco
 act on one standing thing in a way their order decides, so the order `Step.settle` runs them in is immaterial. An Error
 no catcher takes ends every unit (Table 10.88), which `Unhandled` counts as removing the whole instance. Nor does one
 Signal throw resume both an interrupting Event Sub-Process and a boundary its entry withdraws (`WithdrawsBoundary`),
-whose firing their order decides and which no account records. -/
+whose firing their order decides and which no account records. An admitted program is `Apart`
+(`Laws.AdmissionRegistry.apart_of_admit`). -/
 def Apart (program : Program) : Prop :=
   (∀ mechanism ∈ QueuingMechanism.all, ∀ left right, Concurrent program mechanism left right →
     ¬ Races left right ∧ ¬ Interferes program left right ∧ ¬ Interferes program right left) ∧

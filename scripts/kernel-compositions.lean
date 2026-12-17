@@ -487,15 +487,13 @@ theorem declaredIn_admitted {program : Program} (admitted : AdmissionRegistry.ad
 What the closure walk's coverage reads of a program, its three shape facts from `Laws.Step.scope?_header`,
 `Laws.Step.activity?_some` and `Laws.Work.work_call`. -/
 
-/-- `Laws.AdmissionRegistry.split_of_admit` on an admitted program: the branches of every split are apart, the first
-clause of `Laws.Flow.Apart` at `QueuingMechanism.split`. -/
-theorem split_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
-    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
-    (concurrent : Laws.Flow.Concurrent program .split left right) :
-    ¬ Laws.Flow.Races left right ∧ ¬ Laws.Flow.Interferes program left right ∧ ¬ Laws.Flow.Interferes program right left :=
-  Laws.AdmissionRegistry.split_of_admit admitted
+/-- `Laws.AdmissionRegistry.apart_of_admit` on an admitted program: the order-invariance premise of
+`Proofs.Concurrency.SchedulesAgree` (`Laws.Flow.Apart`) asks nothing admission has not settled. -/
+theorem apart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (scheduled : program.options.branchSchedule = .orderInvariant) : Laws.Flow.Apart program :=
+  Laws.AdmissionRegistry.apart_of_admit admitted
     (Laws.AdmissionRegistry.grounded_of_admit admitted (fun _ _ _ _ typed => Laws.Step.scope?_header typed)
-      Laws.Step.activity?_some Laws.Work.work_call) scheduled concurrent
+      Laws.Step.activity?_some Laws.Work.work_call) scheduled
 
 /-! ## `Laws.Hooks.PublicNaming`, from `Laws.IL.mem_publicNamed_publicId` and `Laws.IL.publicNamed_nodup`
 
@@ -722,7 +720,7 @@ error: KernelMirrorSeed.Kind.waiting: no alternative of KernelMirrorSeed.unmatch
   registered_collectsOnBodyCompletion registered_collectsOnInstanceCompletion
   registered_cancelRaised
   removes_of_run
-  declaredIn_admitted split_of_admit
+  declaredIn_admitted apart_of_admit
   refOccurrences_complete candidates_complete itemDetail?_none_scan itemDetail?_isSome_scan itemDetail?_eq_scan
   deferred_of_admit recordedIssuer_of_admit reaches_ready_in_turn loop_unrefused
 

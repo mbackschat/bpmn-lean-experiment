@@ -1062,4 +1062,28 @@ theorem owns_mem {program : Program} (canonical : Canonical program) {element : 
     rw [ite_eq_left (mayHold_of canonical seated holds)]
     exact List.mem_cons_self
 
+theorem conditional_of {subscription : Subscription} (picked : Laws.Flow.Conditional subscription) :
+    Kernel.Admission.Flow.conditional subscription = true := by
+  unfold Kernel.Admission.Flow.conditional
+  exact picked
+
+/-- The none starts of the level a Call opens, as the law states its entry begins them. -/
+theorem calledStarts_iff {program : Program} {element child : Element} :
+    child ∈ Kernel.Admission.Flow.calledStarts program element ↔ ∃ level, Laws.Flow.CalledLevel program element level ∧
+      child ∈ level ∧ ∃ header payload, child.start? = some (header, payload) ∧ payload.subscription = none := by
+  unfold Kernel.Admission.Flow.calledStarts
+  rw [List.mem_filter]
+  constructor
+  · rintro ⟨inside, starts⟩
+    obtain ⟨⟨header, payload⟩, has, plain⟩ := (Option.any_eq_true _ _).mp starts
+    unfold Kernel.Admission.Flow.calledLevel at inside
+    cases called : element.activity?.bind fun (_, payload) => payload.work.call? with
+    | none => simp only [called, Option.map_none, Option.getD_none, List.not_mem_nil] at inside
+    | some work =>
+      simp only [called, Option.map_some, Option.getD_some] at inside
+      obtain ⟨process, bound, held⟩ := List.mem_flatMap.mp inside
+      exact ⟨_, ⟨work, called, process, bound, rfl⟩, held, header, payload, has, Option.isNone_iff_eq_none.mp plain⟩
+  · rintro ⟨level, called, inside, ⟨header, payload, has, plain⟩⟩
+    exact ⟨calledLevel_mem called inside, by simp only [has, Option.any_some, plain, Option.isNone_none]⟩
+
 end Kernel.Laws.Admission.Flow
