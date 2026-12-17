@@ -159,16 +159,16 @@ def q0 : State := { got _ opens with reporting := [] }
 def key0 : UnitKey := input0.tokenUnit 0
 def keyC : UnitKey := key0.tokenUnit 0
 def keyD : UnitKey := key0.tokenUnit 1
-def step (key : UnitKey) (s : State) : Option (Except Failure (List UnitKey × State)) := fire Registry.hooks ctx' none (.token key) s
-theorem splits : fired? (step key0 q0) = true := by decide +kernel
+def fireAt (key : UnitKey) (s : State) : Option (Except Failure (List UnitKey × State)) := fire Registry.hooks ctx' none (.token key) s
+theorem splits : fired? (fireAt key0 q0) = true := by decide +kernel
 def q1 : State := (hit _ splits).2
-theorem catchesC : fired? (step keyC q1) = true := by decide +kernel
+theorem catchesC : fired? (fireAt keyC q1) = true := by decide +kernel
 def qC : State := (hit _ catchesC).2
-theorem catchesD : fired? (step keyD q1) = true := by decide +kernel
+theorem catchesD : fired? (fireAt keyD q1) = true := by decide +kernel
 def qD : State := (hit _ catchesD).2
-theorem catchesCD : fired? (step keyD qC) = true := by decide +kernel
+theorem catchesCD : fired? (fireAt keyD qC) = true := by decide +kernel
 def qCD : State := (hit _ catchesCD).2
-theorem catchesDC : fired? (step keyC qD) = true := by decide +kernel
+theorem catchesDC : fired? (fireAt keyC qD) = true := by decide +kernel
 def qDC : State := (hit _ catchesDC).2
 
 /-- Where the closure stands: before the split, at both catches, at one, or past both in either order. -/
@@ -242,7 +242,7 @@ theorem token_active {f : String} (member : (key, f) ∈ stage.todo) : Active st
 
 theorem ran_next {token : Token} (queued : stage.state.queuedTokens[key]? = some token) (ran : unitRun Registry.hooks ctx' (.token key token) stage.state = .ok after) :
     ∃ next : Stage, Next stage key next ∧ after = next.state := by
-  have known : ∀ {token key s} (fires : fired? (step key s) = true), s.queuedTokens[key]? = some token → unitRun Registry.hooks ctx' (.token key token) s = .ok (hit _ fires).2 := by
+  have known : ∀ {token key s} (fires : fired? (fireAt key s) = true), s.queuedTokens[key]? = some token → unitRun Registry.hooks ctx' (.token key token) s = .ok (hit _ fires).2 := by
     intro token key s fires queued
     obtain ⟨work, enabled, named, ran⟩ := work_of_fire (hit_ok _ fires) rfl
     cases work with
@@ -320,7 +320,7 @@ theorem running (stage : Stage) : stage.state.status = .running := by
   exact stillRuns all.1.1.2
 
 theorem stage_reached (stage : Stage) : ∃ d log, Concurrency.Reaches Registry.hooks ctx' none (RunLog.record {} input0) q0 d log stage.state := by
-  have goes : ∀ {stage : Stage} {key} (fires : fired? (step key stage.state) = true), (∃ log, Concurrency.Reaches Registry.hooks ctx' none (RunLog.record {} input0) q0 none log stage.state) →
+  have goes : ∀ {stage : Stage} {key} (fires : fired? (fireAt key stage.state) = true), (∃ log, Concurrency.Reaches Registry.hooks ctx' none (RunLog.record {} input0) q0 none log stage.state) →
       ∃ log, Concurrency.Reaches Registry.hooks ctx' none (RunLog.record {} input0) q0 none log (hit _ fires).2 :=
     fun {stage _} fires ⟨_, reach⟩ => ⟨_, reaches_snoc reach (running stage) (hit_ok _ fires)⟩
   have start : ∃ log, Concurrency.Reaches Registry.hooks ctx' none (RunLog.record {} input0) q0 none log Stage.start.state := ⟨_, .refl _ _ _⟩
