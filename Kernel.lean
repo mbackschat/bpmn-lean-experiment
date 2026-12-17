@@ -323,6 +323,7 @@ public import Kernel.Proofs.Concurrency.EqualReader
 public import Kernel.Proofs.Concurrency.EqualRecorded
 public import Kernel.Proofs.Concurrency.EqualRuns
 public import Kernel.Proofs.Concurrency.EqualScan
+public import Kernel.Proofs.Concurrency.EqualSchedule
 public import Kernel.Proofs.Concurrency.EqualSeat
 public import Kernel.Proofs.Concurrency.EqualSeatWitness
 public import Kernel.Proofs.Concurrency.EqualSettled
