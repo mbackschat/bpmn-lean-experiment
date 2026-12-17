@@ -553,8 +553,13 @@ def admitAllAnswer (fixture : Json) : Except String Json := do
   pure <| Json.mkObj [("refusals", Json.arr (report.refusals.map refusalJson).toArray),
     ("skipped", Json.arr (report.skipped.map fun check => Json.num (AdmissionRegistry.Check.sequence.idxOf check)).toArray)]
 
-/-- The answer of the host-facing function a fixture's `entry` names: `admitLocated`, `admitAll`, `rootStarts`, `refusesSignalVariables`,
-`publishedReferences`, `publishedNames`,
+/-- What a closure walk over a fixture's program costs (`AdmissionRegistry.closureCost`). -/
+def closureVisitsAnswer (program : Program) : Json :=
+  let (visits, checked) := AdmissionRegistry.closureCost program
+  Json.mkObj [("visits", Json.num visits), ("checked", Json.bool checked)]
+
+/-- The answer of the host-facing function a fixture's `entry` names: `admitLocated`, `admitAll`, `closureVisits`,
+`rootStarts`, `refusesSignalVariables`, `publishedReferences`, `publishedNames`,
 `registerSummary` or
 `definitionCapabilities` (as the host view renders it) or `timerOccurrences`, or one of the population functions of
 `Kernel.Run.Fixture`, the Signal address codec's round trip (`signalAddress`) and the ranking a stimulus decodes to
@@ -564,6 +569,7 @@ def fixtureAnswer (fixture : Json) : Except String Json := do
   match ← fixture.getObjValAs? String "entry" with
   | "admitLocated" => admitLocatedAnswer fixture
   | "admitAll" => admitAllAnswer fixture
+  | "closureVisits" => pure (closureVisitsAnswer (← onlyProgram (← fixturePrograms fixture)))
   | "rootStarts" =>
     let starts := Host.rootStarts (← onlyProgram (← fixturePrograms fixture))
     pure (Json.arr (starts.map fun (publicId, own) => Json.arr #[Json.str publicId, Json.str own.value]).toArray)

@@ -733,12 +733,22 @@ export function closureReach(program: Program, begun: readonly FlowClosure.Visit
 }
 
 /**
- * Whether `taken`, an answer of `closureReach`'s walk from `begun`, passes the walk checker (`admission/flow/check.ts`
+ * Whether `found`, an answer of `closureReach`'s walk from `begun`, passes the walk checker (`admission/flow/check.ts`
  * `walkChecked`), with which KD4's corpus guard (`packages/differential/test/walk-checker-corpus.integration-test.ts`)
  * holds the search to the law.
  */
-export function closureChecked(program: Program, begun: readonly FlowClosure.Visit[], taken: readonly FlowClosure.Taken[]): boolean {
-  return FlowCheck.walkChecked(reading(program), program, { stop: FlowAdmission.awaitsStimulus, ascends: true }, begun, taken);
+export function closureChecked(program: Program, begun: readonly FlowClosure.Visit[], found: FlowClosure.Closure): boolean {
+  return FlowCheck.walkChecked(reading(program), program, { stop: FlowAdmission.awaitsStimulus, ascends: true }, begun, found);
+}
+
+/**
+ * What `closureReach`'s walk costs from the entry of the program's first element, the operation count that shows how a walk
+ * grows with nested Calls (issue #361): the visits it took, and whether the walk checker accepts them.
+ */
+export function closureCost(program: Program): readonly [visits: number, checked: boolean] {
+  const begun = program.elements.slice(0, 1).map(FlowClosure.toEnter);
+  const found = closureReach(program, begun);
+  return [found.taken.length, closureChecked(program, begun, found)];
 }
 
 /**

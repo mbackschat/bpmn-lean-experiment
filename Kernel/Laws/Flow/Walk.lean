@@ -268,7 +268,7 @@ inductive Catcher (program : Program) : Element → Visit → Prop where
 /-- Where a raise from `element`, lying in the called instances `chain` names (innermost first, by the identifiers of the
 Calls of its walk that started them), may be caught, each catcher with the chain it lies in: its own level's catchers,
 then the innermost instance's Call, which the raise passes, and that Call's catchers along the rest of the chain, as the
-run hands an instance's Error or Escalation only to its own caller (`Kernel.Admission.Flow.catchersAlong`); outside every
+run hands an instance's Error or Escalation only to its own caller (`Kernel.Admission.Flow.passing`); outside every
 such instance, every `Catcher`. -/
 inductive CatcherAlong (program : Program) : List ElementId → Element → Visit → List ElementId → Prop where
   | blind {element : Element} {visit : Visit} : Catcher program element visit → CatcherAlong program [] element visit []
@@ -295,7 +295,7 @@ inductive DeclaredIn (program : Program) (level : List Element) : Element → Pr
 
 /-- An Error `element`'s run may raise, `none` standing for any code: a thrown Error's, `none` for one without a code,
 which admission refuses (`throw.error.withoutCode`), a Service or Send work's, and for a Call one its called processes
-let escape (`Kernel.Admission.Flow.raisedCodes`). -/
+let escape (`Kernel.Admission.Flow.escaping`). -/
 inductive RaisesError (program : Program) : Element → Option String → Prop where
   | thrown {element : Element} {record : ErrorThrow} : Thrown element (.error record) →
       RaisesError program element record.code
@@ -313,7 +313,7 @@ def Escapes (program : Program) (element : Element) : Prop :=
   ∃ code, RaisesError program element code ∧ ¬ CaughtWithin program element code
 
 /-- `element`, lying in the called instances `chain` names (`CatcherAlong`), may raise an Error no catcher of its own
-process level surely takes, nor one of the level of a Call along the chain (`Kernel.Admission.Flow.escapesAlong`). -/
+process level surely takes, nor one of the level of a Call along the chain (`Kernel.Admission.Flow.escaped`). -/
 def EscapesAlong (program : Program) (chain : List ElementId) (element : Element) : Prop :=
   ∃ code, RaisesError program element code ∧ ¬ CaughtWithin program element code ∧
     ∀ id ∈ chain, ∀ call, program.element? id = some call → ¬ CaughtWithin program call code

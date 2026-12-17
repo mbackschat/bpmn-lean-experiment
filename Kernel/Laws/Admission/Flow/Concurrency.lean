@@ -710,8 +710,8 @@ theorem stoppingAt_halts {reading : Reading} {program : Program} (canonical : Ca
   rotate_left
   · exact of_runsThrough (errors.mayRunNone element) through
   have halts (held : (awaitsStimulus element || joined.any (· == element.header.id)) = true) :
-      stopsAt reading (Kernel.Admission.Flow.Concurrency.stoppingAt joined shared mayWait) element = true := by
-    simp only [stopsAt, Kernel.Admission.Flow.Concurrency.stoppingAt, held, runs, Bool.not_false, Bool.and_self]
+      Kernel.Admission.Flow.stopsAt reading (Kernel.Admission.Flow.Concurrency.stoppingAt joined shared mayWait) element = true := by
+    simp only [stopsAt_eq, Kernel.Admission.Flow.Concurrency.stoppingAt, held, runs, Bool.not_false, Bool.and_self]
   rcases stopped with waiting | closes
   · exact .inl (halts (by simp only [awaitsStimulus_iff.mpr waiting, Bool.true_or]))
   · rcases joins _ closes with named | ⟨gate, inside, same, gateway⟩

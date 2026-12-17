@@ -95,7 +95,7 @@ import { reachOccurrence, signalStartReceivers, type OccurrenceReach } from "./p
 import { EvaluationTag } from "./hooks.js";
 import { hooks } from "./registry.js";
 import {
-  admit, admitAll, admitLocated, checkSequence, footprint, heldReads, publishedNames, publishedReferences, type AdmissionRefusal, type NameSet,
+  admit, admitAll, admitLocated, checkSequence, closureCost, footprint, heldReads, publishedNames, publishedReferences, type AdmissionRefusal, type NameSet,
 } from "./admission-registry.js";
 import { arrayField, field, nullable, referenceJson, requiredString, stimulusOf } from "./run/wire.js";
 import {
@@ -815,10 +815,17 @@ function admitAllAnswer(fixture: unknown): JsonValue {
   return { refusals: report.refusals.map(refusalJson), skipped: report.skipped.map((check) => checkSequence.indexOf(check)) };
 }
 
+/** What a closure walk over a fixture's program costs (`closureCost`). */
+function closureVisitsAnswer(program: Program): JsonValue {
+  const [visits, checked] = closureCost(program);
+  return { visits, checked };
+}
+
 /** The host-facing functions a fixture's `entry` names, each over the fixture and its `input`. */
 const fixtureEntries: Readonly<Record<string, (fixture: unknown, input: unknown) => JsonValue>> = {
   admitLocated: (fixture) => admitLocatedAnswer(fixture),
   admitAll: (fixture) => admitAllAnswer(fixture),
+  closureVisits: (fixture) => closureVisitsAnswer(onlyProgram(fixturePrograms(fixture))),
   rootStarts: (fixture) => rootStarts(onlyProgram(fixturePrograms(fixture))).map(([publicId, own]) => [publicId, own]),
   refusesSignalVariables: (fixture) => refusesSignalVariables(onlyProgram(fixturePrograms(fixture))),
   publishedReferences: (fixture) => [...publishedReferences(onlyProgram(fixturePrograms(fixture)))],

@@ -40,7 +40,6 @@ import {
   workCall,
   type Boundary,
   type CalledProcess,
-  type DefinitionRef,
   type Element,
   type ElementId,
   type Header,
@@ -67,7 +66,7 @@ import { begunInside, continuing, flowTargets, leaving, routing } from "../flow.
  * another in the same closure, whether beginning an element removes everything else in its parent's interior (an
  * interrupting Event Sub-Process), the code of an Error an element's run may raise in its closure (`{ code }` for a
  * thrown Error, `{ code: null }` for one of any code a work may raise, `null` for none; a Call's codes are what its
- * called processes let escape, `raisedCodes`, so this reading is not consulted for one), whether a subscription takes
+ * called processes let escape, `escaping`, so this reading is not consulted for one), whether a subscription takes
  * every Error of a code (`null`: of any code), and whether an element's run raises an Escalation, after which its
  * thrower goes on unless the catcher interrupts it.
  */
@@ -111,12 +110,37 @@ export const toPass = (element: Element): Visit => ({ tag: VisitTag.Passes, elem
 export const toRelease = (element: Element): Visit => ({ tag: VisitTag.Released, element });
 
 /**
- * A visit with the called instances it lies in: the Calls of its walk that started them, innermost first, by
- * identifier, none for a visit outside every instance a Call of its walk started (issue #219). Such an instance's Errors
- * and Escalations reach only those Calls' catchers, and its end completes only the innermost (`catchersAlong`,
- * `onwardAlong`), as the run resolves them by the instance's own caller.
+ * A visit with the innermost called instance it lies in, by the Call of its walk that started it, `null` outside every one
+ * (issue #219). What happens in an instance does not depend on the Calls around its own until it ends or raises, so a walk
+ * takes a visit once per innermost Call, and its `entries` say where a Call's instance goes on (`Entry`).
  */
-export type Taken = readonly [Visit, readonly ElementId[]];
+export type Taken = readonly [Visit, ElementId | null];
+
+/**
+ * A Call a walk entered, with the innermost called instance it was entered from. A called instance's end completes its Call
+ * there, and its Errors and Escalations reach that Call's catchers there, as the run resolves them by the instance's own
+ * caller. The chains of Calls a visit may lie in are the paths along the entries.
+ */
+export type Entry = readonly [call: ElementId, within: ElementId | null];
+
+/** An element a raise starts from or passes, with the innermost called instance it lies in. */
+export type Raise = readonly [Element, ElementId | null];
+
+/** What a walk has still to take: a visit, a Call's entry, or an element a raise starts from or passes. */
+export enum TaskTag {
+  Visit = "visit",
+  Entry = "entry",
+  Raise = "raise",
+}
+
+export type Task =
+  | Readonly<{ tag: TaskTag.Visit; taken: Taken }>
+  | Readonly<{ tag: TaskTag.Entry; entry: Entry }>
+  | Readonly<{ tag: TaskTag.Raise; raise: Raise }>;
+
+/** The tasks of `visits`, each in the called instance `top` started. */
+export const visiting = (visits: readonly Visit[], top: ElementId | null): Task[] =>
+  visits.map((visit) => ({ tag: TaskTag.Visit, taken: [visit, top] }));
 
 /**
  * A region a closure may remove at once with all the work in it: the interior of `root`, its own occurrence included
@@ -145,10 +169,11 @@ export type Use = Readonly<{ tag: UseTag; id: ElementId; takes: boolean }>;
  * (walked through, stopped at or fired), and the names written into scope occurrences of their own; and what it may do
  * to other work in the instance (`interferes`): the elements it begins and completes, the regions it may remove, the
  * standing things it may act on (`uses`, `usesOf`), and the resumptions of the Signal subscriptions it leaves open
- * (`wakes`). `taken` are the visits the walk took, each with the called instances it lies in (`Taken`); `exposed` are
+ * (`wakes`). `taken` are the visits the walk took, each with the called instance it lies in (`Taken`), `entries` the Calls
+ * it entered and `raises` the elements its raises start from or pass; `exposed` are
  * the elements it begins outside every called instance a Call of the walk started, where another unit's removal may
  * reach them, which, as `uses`, `admission/flow/check.ts` `checkedWalk` reads off what the walk found; `checked` is
- * whether `walkChecked` accepted `taken` as closed under the walk's rules, which the search alone never sets.
+ * whether `walkChecked` accepted the answer as closed under the walk's rules, which the search alone never sets.
  */
 export type Closure = Readonly<{
   footprint: Footprint;
@@ -162,6 +187,8 @@ export type Closure = Readonly<{
   uses: readonly Use[];
   wakes: readonly Visit[];
   taken: readonly Taken[];
+  entries: readonly Entry[];
+  raises: readonly Raise[];
   checked: boolean;
 }>;
 
@@ -205,12 +232,9 @@ export function callers(program: Program, process: CalledProcess): Element[] {
  * enclosing one, whose host it interrupts and passes, an Event Sub-Process of an enclosing Scope or of the process
  * level, and from a called process's level a Call's catchers in its caller. Any raised kind and code counts.
  */
-export function catchers(reading: Reading, program: Program, element: Element, fuel: number): Visit[] {
-  if (fuel === 0) return [];
-  const top = [...(elementEnvelope(element) === null ? [] : [element]), ...ancestors(program, elementHeader(element).parent)].at(-1) ?? element;
-  const process = programProcessOf(program, elementHeader(top));
-  const caller = process === null ? [] : callers(program, process).flatMap((call) => [toPass(call), ...catchers(reading, program, call, fuel - 1)]);
-  return [...levelCatchers(reading, program, element), ...caller];
+export function catchers(reading: Reading, program: Program, element: Element): Visit[] {
+  return callerClosure(program, program.elements.length, [element]).flatMap((origin) =>
+    [...levelCatchers(reading, program, origin), ...callersOf(program, origin).map(toPass)]);
 }
 
 /**
@@ -231,19 +255,42 @@ function levelCatchers(reading: Reading, program: Program, element: Element): Vi
   return [...chain.flatMap(atHost), ...startingSubProcesses(programSiblings(program, elementHeader(top)), reading.catchesRaise).map(toEnter)];
 }
 
+/** The called instances `call` was entered from, as `entries` say. */
+export const withins = (entries: readonly Entry[], call: ElementId): (ElementId | null)[] =>
+  entries.filter(([entered]) => entered === call).map(([, within]) => within);
+
 /**
- * Where a raise from `element`, lying in the called instances `chain` names (`Taken`), may be caught: its own level's
- * catchers, then the innermost instance's Call, which the raise passes, and that Call's catchers along the rest of the
- * chain, never another Call of the same process, as the run hands an instance's Error or Escalation only to its own
- * caller; outside every such instance, every catcher `catchers` finds.
+ * `found` and, round by round, the instances around its members along `entries`, leaving only a Call `passes` admits,
+ * until a round adds none: at most one round per entry.
  */
-export function catchersAlong(reading: Reading, program: Program, element: Element, chain: readonly ElementId[]): Taken[] {
-  const [id, ...rest] = chain;
-  if (id === undefined) return catchers(reading, program, element, program.elements.length + 1).map((visit) => [visit, []] as const);
-  const own = levelCatchers(reading, program, element).map((visit) => [visit, chain] as const);
-  const call = programElement(program, id);
-  return call === null ? own : [...own, [toPass(call), rest] as const, ...catchersAlong(reading, program, call, rest)];
+export function outward(entries: readonly Entry[], passes: (call: ElementId) => boolean, fuel: number, found: readonly (ElementId | null)[]): (ElementId | null)[] {
+  let around = [...found];
+  for (let left = fuel; left > 0; left -= 1) {
+    const before = around;
+    const fresh = [...new Set(before.flatMap((top) => top !== null && passes(top) ? withins(entries, top) : []).filter((top) => !before.includes(top)))];
+    if (fresh.length === 0) break;
+    around = [...before, ...fresh];
+  }
+  return around;
 }
+
+/** Whether a chain of Calls around the instance `entry` was made from may hold its Call, so that it starts a recursive instance. */
+export const recurs = (entries: readonly Entry[], [call, within]: Entry): boolean =>
+  outward(entries, () => true, entries.length, [within]).includes(call);
+
+/**
+ * The elements a raise passes next from `[element, top]`: inside a called instance its Call, wherever it was entered from;
+ * outside every one, any Call of the process it lies in.
+ */
+export function passing(program: Program, entries: readonly Entry[], [element, top]: Raise): Raise[] {
+  if (top === null) return callersOf(program, element).map((call) => [call, null] as const);
+  const call = programElement(program, top);
+  return call === null ? [] : withins(entries, top).map((within) => [call, within] as const);
+}
+
+/** What a raise passing `passed` leads to: each Call is passed, which writes its outputs, and the raise goes on from it. */
+export const passed = (calls: readonly Raise[]): Task[] =>
+  calls.flatMap(([call, within]) => [...visiting([toPass(call)], within), { tag: TaskTag.Raise, raise: [call, within] } as const]);
 
 /** Whether an element is a compensation handler: a Compensation Activity (`elementIsCompensationActivity`) or a Compensation Event Sub-Process. */
 export function handler(reading: Reading, element: Element): boolean {
@@ -363,8 +410,7 @@ export function conditionalCatches(program: Program): Visit[] {
  * the instance (`signalsCaught`, CIB-OP-0019).
  */
 export function beyond(reading: Reading, program: Program, element: Element, completes: boolean): Visit[] {
-  const raised = reading.raises(element) ? catchers(reading, program, element, program.elements.length + 1) : [];
-  return [...raised, ...besides(reading, program, element, completes)];
+  return [...(reading.raises(element) ? catchers(reading, program, element) : []), ...besides(reading, program, element, completes)];
 }
 
 /** What `beyond` makes besides the catchers of a raise. */
@@ -377,18 +423,6 @@ export function besides(reading: Reading, program: Program, element: Element, co
       .flatMap((thrower) => [...handlersOf(reading, program, thrower).map(toEnter), toComplete(thrower)])
     : [];
   return [...compensated, ...continued, ...signalsCaught(program, element)];
-}
-
-/**
- * `beyond` from a visit lying in the called instances `chain` names (`Taken`): a raise's catchers along the chain
- * (`catchersAlong`); the handlers, fellow handlers and Signal resumptions, which may lie anywhere, outside every such
- * instance.
- */
-export function beyondAlong(reading: Reading, program: Program, element: Element, chain: readonly ElementId[]): Taken[] {
-  return [
-    ...(reading.raises(element) ? catchersAlong(reading, program, element, chain) : []),
-    ...besides(reading, program, element, true).map((visit) => [visit, []] as const),
-  ];
 }
 
 /**
@@ -408,10 +442,8 @@ export type Walk = Readonly<{
   mayWait?: (element: Element) => boolean;
 }>;
 
-/** The visits a fired boundary's tokens make, in the called instances `chain` names. */
-export function firedAlong(program: Program, attached: Boundary, chain: readonly ElementId[]): Taken[] {
-  return flowTargets(program, attached.outgoing).map((target) => [toEnter(target), chain] as const);
-}
+/** The visits a fired boundary's tokens make. */
+export const firedVisits = (program: Program, attached: Boundary): Visit[] => flowTargets(program, attached.outgoing).map(toEnter);
 
 /**
  * The visits a token leaving `element` makes on its own way: its flows and Link, and under `ascends` its parent's
@@ -434,28 +466,21 @@ export function onwardVisits(reading: Reading, program: Program, walk: Walk, ele
   return [...next, ...ascent];
 }
 
+/** Whether a token leaving `element` ends at its process level and so, where `walk` ascends into it, completes `call`. */
+export const returns = (reading: Reading, program: Program, walk: Walk, element: Element, call: ElementId): boolean =>
+  walk.ascends && continuing(program, element).length === 0 && !handler(reading, element) &&
+  elementHeader(element).parent === null && (walk.ascendsInto?.(call) ?? true);
+
 /**
- * `onwardVisits` from a visit lying in the called instances `chain` names (`Taken`): inside the innermost, a token ending
- * at its process level completes only the Call that started it (`feature/work/call.ts`), the rest of the chain its own;
- * outside them, every Call of its process.
+ * `onwardVisits` from a visit lying in the called instance `top` started: a token ending at that instance's process level
+ * completes only that Call, wherever it was entered from (`feature/work/call.ts`); outside every one, every Call of its
+ * process.
  */
-export function onwardAlong(reading: Reading, program: Program, walk: Walk, element: Element, chain: readonly ElementId[]): Taken[] {
-  const [id, ...rest] = chain;
-  if (id === undefined) return onwardVisits(reading, program, walk, element).map((visit) => [visit, []] as const);
-  const next = continuing(program, element).map((target) => [toEnter(target), chain] as const);
-  let ascent: Taken[] = [];
-  if (walk.ascends && next.length === 0 && !handler(reading, element)) {
-    const parent = elementHeader(element).parent;
-    const into = walk.ascendsInto ?? ((): boolean => true);
-    if (parent !== null) {
-      const enclosing = programElement(program, parent);
-      ascent = enclosing === null || !into(parent) ? [] : [[toComplete(enclosing), chain] as const];
-    } else {
-      const call = programElement(program, id);
-      ascent = call === null || !into(id) ? [] : [[toComplete(call), rest] as const];
-    }
-  }
-  return [...next, ...ascent];
+export function onwardAlong(reading: Reading, program: Program, walk: Walk, entries: readonly Entry[], element: Element, top: ElementId | null): Task[] {
+  if (top === null || elementHeader(element).parent !== null) return visiting(onwardVisits(reading, program, walk, element), top);
+  const call = programElement(program, top);
+  return [...visiting(continuing(program, element).map(toEnter), top),
+    ...(call !== null && returns(reading, program, walk, element, top) ? withins(entries, top).flatMap((within) => visiting([toComplete(call)], within)) : [])];
 }
 
 /** The visits after `element` completes: its own way on (`onwardVisits`) and what it makes beside it (`beyond`). */
@@ -489,16 +514,6 @@ export function calledStarts(program: Program, element: Element): Element[] {
     const start = elementStart(child);
     return start !== null && start[1].subscription === null;
   });
-}
-
-/**
- * The chain of the called instance a Call `id` starts from a visit lying in the instances `chain` names (`Taken`): `id`
- * innermost. A Call already on the chain starts a recursive instance, which is taken outside every instance, where its
- * catchers, ends and exposure are the caller-blind ones that hold of any instance (`catchers`, `onwardVisits`), so that
- * the walk stays finite.
- */
-export function calledChain(id: ElementId, chain: readonly ElementId[]): readonly ElementId[] {
-  return chain.includes(id) ? [] : [id, ...chain];
 }
 
 /**
@@ -652,40 +667,56 @@ export function writeWakes(program: Program, written: NameSet): Visit[] {
  * takes the code (`Reading.catchesError`). A catcher in a caller is not counted, since another caller may lack it.
  */
 function caughtWithin(reading: Reading, program: Program, element: Element, code: string | null): boolean {
-  return catchers(reading, program, element, 1).some((visit) => {
+  return levelCatchers(reading, program, element).some((visit) => {
     const subscription = visitSubscription(visit);
     return subscription !== null && reading.catchesError(subscription, code);
   });
 }
 
-/**
- * The codes of the Errors `element`'s run may raise, `null` standing for any code: a thrown Error's and a raising
- * work's (`Reading.errorCode`), and for a Call what its called processes let escape, an Error raised at any depth there
- * that no catcher of that process's level surely takes (`caughtWithin`). A called process already on the path (`seen`)
- * adds nothing a first visit does not, since its codes are only filtered further on the way back. The fuel cut, which
- * would answer an Error of any code and so a removal `surelyRemoves` reads as settled, is never reached from `escapes`'
- * fuel: each step adds a definition `seen` lacks (`Kernel.Laws.Admission.Flow.raisedCodes_settled`).
- */
-function raisedCodes(reading: Reading, program: Program, fuel: number, seen: readonly DefinitionRef[], element: Element): (string | null)[] {
-  if (fuel === 0) return [null];
+/** Every Call Activity with the elements declared in the processes its selector binds. */
+const callInteriors = (program: Program): (readonly [Element, readonly Element[]])[] => program.elements.flatMap((element) => {
   const activity = elementActivity(element);
   const work = activity === null ? null : workCall(activity[1].work);
-  if (work === null) {
-    const raised = reading.errorCode(element);
-    return raised === null ? [] : [raised.code];
+  return work === null ? [] : [[element, programCalledProcessFor(program, program.options.calledElementResolution,
+    programCallerDeployment(program, elementHeader(element)), work)
+    .flatMap((process) => declaredIn(program, program.elements.length, programProcessChildren(program, process)))] as const];
+});
+
+/**
+ * `found` and, round by round, the Calls of `interiors` with a member of `found` inside that `passes` admits, until a round
+ * adds none: at most one round per Call.
+ */
+function raisersOf(interiors: readonly (readonly [Element, readonly Element[]])[], passes: (member: Element) => boolean, fuel: number, found: readonly Element[]): Element[] {
+  let raisers = [...found];
+  for (let left = fuel; left > 0; left -= 1) {
+    const before = raisers;
+    const fresh = interiors.filter(([call, inner]) => !holdsId(before, call) && inner.some((member) => holdsId(before, member) && passes(member)));
+    if (fresh.length === 0) break;
+    raisers = [...before, ...fresh.map(([call]) => call)];
   }
-  const called = programCalledProcessFor(program, program.options.calledElementResolution,
-    programCallerDeployment(program, elementHeader(element)), work);
-  return called.filter((process) => !seen.some((definition) => definitionRefEquals(definition, process.definition)))
-    .flatMap((process) => declaredIn(program, program.elements.length, programProcessChildren(program, process))
-      .flatMap((inner) => raisedCodes(reading, program, fuel - 1, [process.definition, ...seen], inner)
-        .filter((code) => !caughtWithin(reading, program, inner, code))));
+  return raisers;
 }
 
-/** Whether an Error `element`'s run may raise is one no catcher of its own process level surely takes. */
-function escapes(reading: Reading, program: Program, element: Element): boolean {
-  return raisedCodes(reading, program, program.processes.length + 1, [], element).some((code) => !caughtWithin(reading, program, element, code));
+/** An Error some element may raise, its code (`null`: any code), with that element and every Call it may escape to. */
+export type Escape = Readonly<{ code: string | null; raisers: readonly Element[] }>;
+
+/**
+ * The Errors the program's elements may raise (`Reading.errorCode`), each with the Calls whose called processes let it
+ * escape, at any depth there, through elements whose own process level does not surely take it (`caughtWithin`).
+ */
+export function escaping(reading: Reading, program: Program): Escape[] {
+  const interiors = callInteriors(program);
+  return program.elements.flatMap((element) => {
+    const activity = elementActivity(element);
+    const raised = activity !== null && workCall(activity[1].work) !== null ? null : reading.errorCode(element);
+    return raised === null ? [] : [{ code: raised.code,
+      raisers: raisersOf(interiors, (member) => !caughtWithin(reading, program, member, raised.code), interiors.length, [element]) }];
+  });
 }
+
+/** The codes of the Errors `element`'s run may raise that no catcher of its own process level surely takes, `null` standing for any code. */
+const escapingCodes = (reading: Reading, program: Program, errors: readonly Escape[], element: Element): (string | null)[] =>
+  errors.filter(({ code, raisers }) => holdsId(raisers, element) && !caughtWithin(reading, program, element, code)).map(({ code }) => code);
 
 /**
  * The whole instance an Error that no catcher takes ends under `UnhandledError.FailsInstance` (BPMN 2.0.2 Table 10.88,
@@ -693,7 +724,7 @@ function escapes(reading: Reading, program: Program, element: Element): boolean 
  * branch's and instance's work as an interruption does (issue #81).
  */
 function unhandled(reading: Reading, program: Program, element: Element): Withdrawal[] {
-  return program.options.unhandledError === UnhandledError.FailsInstance && escapes(reading, program, element)
+  return program.options.unhandledError === UnhandledError.FailsInstance && escapingCodes(reading, program, escaping(reading, program), element).length > 0
     ? [{ source: elementHeader(element).id, root: null, inclusive: false, everything: true }]
     : [];
 }
@@ -705,39 +736,29 @@ function unhandled(reading: Reading, program: Program, element: Element): Withdr
  */
 export type Contribution = Readonly<{ footprint: Footprint; locals: readonly string[]; withdraws: readonly Withdrawal[] }>;
 
-export function contribution(reading: Reading, program: Program, element: Element): Contribution {
+/** `contribution` without the regions, which a walk reads off its finished entries (`escaped`). */
+export function running(reading: Reading, program: Program, element: Element): Contribution {
   const own = footprint(program, element);
-  return {
-    footprint: { reads: own.reads, writes: union(own.writes, reading.writes(element)) },
-    locals: reading.locals(element),
-    withdraws: unhandled(reading, program, element),
-  };
+  return { footprint: { reads: own.reads, writes: union(own.writes, reading.writes(element)) }, locals: reading.locals(element), withdraws: [] };
+}
+
+export function contribution(reading: Reading, program: Program, element: Element): Contribution {
+  return { ...running(reading, program, element), withdraws: unhandled(reading, program, element) };
 }
 
 /**
- * Whether an Error `element`'s run may raise, lying in the called instances `chain` names (`Taken`), is one no catcher
- * of its own process level surely takes, nor one of the level of any Call along the chain, its instances' own callers
- * (`catchersAlong`); past the chain, as `escapes`.
+ * The whole instance for every run a walk took whose Error may escape it: one no catcher of its own process level surely
+ * takes, nor one of the level of any Call along some chain of `entries` out of every called instance (issue #81).
  */
-function escapesAlong(reading: Reading, program: Program, element: Element, chain: readonly ElementId[]): boolean {
-  return raisedCodes(reading, program, program.processes.length + 1, [], element).some((code) =>
-    !caughtWithin(reading, program, element, code) && chain.every((id) => {
+export function escaped(reading: Reading, program: Program, entries: readonly Entry[], runs: readonly Raise[]): Withdrawal[] {
+  if (program.options.unhandledError !== UnhandledError.FailsInstance) return [];
+  const errors = escaping(reading, program);
+  return runs.filter(([element, top]) => escapingCodes(reading, program, errors, element).some((code) =>
+    outward(entries, (id) => {
       const call = programElement(program, id);
       return call === null || !caughtWithin(reading, program, call, code);
-    }));
-}
-
-/**
- * `contribution` from a visit lying in the called instances `chain` names (`Taken`): the whole instance only when an
- * Error escapes along the chain (`escapesAlong`).
- */
-export function contributionAlong(reading: Reading, program: Program, element: Element, chain: readonly ElementId[]): Contribution {
-  return {
-    ...contribution(reading, program, element),
-    withdraws: program.options.unhandledError === UnhandledError.FailsInstance && escapesAlong(reading, program, element, chain)
-      ? [{ source: elementHeader(element).id, root: null, inclusive: false, everything: true }]
-      : [],
-  };
+    }, entries.length, [top]).includes(null)))
+    .map(([element]) => ({ source: elementHeader(element).id, root: null, inclusive: false, everything: true }));
 }
 
 /** A visit's identity: its kind and the element or boundary it visits. */
@@ -924,12 +945,13 @@ export function callersOf(program: Program, element: Element): Element[] {
   return process === null ? [] : callers(program, process);
 }
 
-/** `found` and, round by round, the Calls of the called processes its members belong to, until a round adds none. */
+/** `found` and, round by round, the Calls of the called processes its members belong to, each once, until a round adds none. */
 export function callerClosure(program: Program, fuel: number, found: readonly Element[]): Element[] {
   let closure = [...found];
   for (let left = fuel; left > 0; left -= 1) {
     const before = closure;
-    const fresh = before.flatMap((member) => callersOf(program, member)).filter((call) => !holdsId(before, call));
+    const around = before.flatMap((member) => callersOf(program, member));
+    const fresh = program.elements.filter((call) => holdsId(around, call) && !holdsId(before, call));
     if (fresh.length === 0) break;
     closure = [...before, ...fresh];
   }
@@ -1076,7 +1098,7 @@ function heldSubscriptions(program: Program, opening: boolean, element: Element)
  * The names of the Conditional subscriptions that `withdrawals` end by removing what carries them: a boundary's host, a
  * catch, an Event Sub-Process.
  */
-function endedBy(reading: Reading, program: Program, withdrawals: readonly Withdrawal[]): NameSet {
+export function endedBy(reading: Reading, program: Program, withdrawals: readonly Withdrawal[]): NameSet {
   if (withdrawals.length === 0) return noNames;
   const removals = withdrawals.map((withdrawal) => [withdrawal, handlersEnded(reading, program, withdrawal)] as const);
   return program.elements.reduce((found, element) => {
@@ -1088,6 +1110,36 @@ function endedBy(reading: Reading, program: Program, withdrawals: readonly Withd
       ...(caught === null ? [] : [caught]), ...(start === null ? [] : [start])];
     return union(found, subscriptionNames(program, false, own.filter(conditional)));
   }, noNames);
+}
+
+/** Whether a walk stops at `element` and only begins it. */
+export const stopsAt = (reading: Reading, walk: Walk, element: Element): boolean => walk.stop(element) && !runsThrough(reading, element);
+
+/** The element a visit runs: one that completes, or that the walk enters and does not stop at. */
+export const ranElement = (reading: Reading, walk: Walk, visit: Visit): Element | null =>
+  visit.tag === VisitTag.Completes || (visit.tag === VisitTag.Enters && !stopsAt(reading, walk, visit.element)) ? visit.element : null;
+
+/**
+ * What a Call's new entry leads to: what its called instance begins, outside every instance too for every entry that may
+ * start a recursive one (`recurs`), and, where the walk already ended that instance or raised in it, what that makes in
+ * the instance it was entered from.
+ */
+function entryTasks(reading: Reading, program: Program, walk: Walk, found: Pick<Closure, "taken" | "entries" | "raises">, entry: Entry): Task[] {
+  const [id, within] = entry;
+  const call = programElement(program, id);
+  if (call === null) return [];
+  const looped = recurs(found.entries, entry) ? found.entries.filter((other) => recurs(found.entries, other)) : [];
+  const ended = found.taken.some(([visit, top]) => {
+    const element = top === id ? ranElement(reading, walk, visit) : null;
+    return element !== null && returns(reading, program, walk, element, id);
+  });
+  return [
+    ...visiting(calledEntry(program, call), id),
+    ...visiting(program.elements.filter((element) => looped.some(([again]) => again === elementHeader(element).id))
+      .flatMap((element) => calledEntry(program, element)), null),
+    ...(ended ? visiting([toComplete(call)], within) : []),
+    ...(found.raises.some(([, top]) => top === id) ? passed([[call, within]]) : []),
+  ];
 }
 
 /**
@@ -1102,12 +1154,14 @@ function endedBy(reading: Reading, program: Program, withdrawals: readonly Withd
  * Event-Based Gateway and an interrupting boundary or Event Sub-Process start may fire on entry (`entering`), so their
  * completion or removal reads every name a write may make them true through.
  *
- * A Call's entry begins the called instance it starts (`calledEntry`, issue #219), whose visits carry that Call
- * innermost on their chain, as everything does that they lead to inside the instance: its Errors and Escalations reach
- * only the catchers of its own callers along the chain (`catchersAlong`, `escapesAlong`), and its end completes only the
- * Call that started it (`onwardAlong`); a recursive instance is taken outside every instance (`calledChain`). The
- * instance is new, so another unit's removal reaches its work only by removing that Call, which `exposed` holds.
- * Handlers, Signal resumptions and the Conditionals a write arms may lie anywhere and are taken outside every instance.
+ * A Call's entry begins the called instance it starts (`calledEntry`, issue #219), whose visits carry that Call, as
+ * everything does that they lead to inside the instance. An end of it completes the Call, and its Errors and Escalations
+ * reach the Call's catchers, in every instance the Call was entered from (`Entry`, `onwardAlong`, `passing`), so a Call
+ * entered from a further instance is completed and passed there too. A raise climbs once per element and called instance,
+ * whatever raised it. A recursive instance (`recurs`) is taken outside every instance too, where its catchers, ends and
+ * exposure are the caller-blind ones that hold of any instance. The instance is new, so another unit's removal reaches its
+ * work only by removing that Call, which `exposed` holds. Handlers, Signal resumptions and the Conditionals a write arms
+ * may lie anywhere and are taken outside every instance.
  *
  * A write also evaluates what waits on its names: it releases every held occurrence whose availability reads one
  * (`releasedBy`), whose begin then reads its inputs in this closure, taken outside every instance and each once, when
@@ -1121,7 +1175,7 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     return activity !== null && workCall(activity[1].work) !== null;
   }).length;
   const size = (program.elements.length + program.flows.length + boundaries + 1) * (calls + 1);
-  let frontier: Taken[] = begun.map((visit) => [visit, []] as const);
+  let frontier: Task[] = visiting(begun, null);
   const seen = new Set<string>();
   let found: Footprint = { reads: noNames, writes: noNames };
   let ends = false;
@@ -1132,20 +1186,21 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
   const withdraws: Withdrawal[] = [];
   const wakes: Visit[] = [];
   const taken: Taken[] = [];
+  const entries: Entry[] = [];
+  const raises: Raise[] = [];
   let armed = false;
   const add = (part: Contribution): void => {
     found = joined(found, part.footprint);
     locals.unshift(...part.locals);
     withdraws.unshift(...part.withdraws);
   };
-  const stopsAt = (element: Element): boolean => walk.stop(element) && !runsThrough(reading, element);
   // Opening or ending a Conditional subscription, by beginning or completing its carrier, reads its condition's names,
   // and opening a Timer, Message or Signal what it evaluates once (`armingReads`).
   const lifetime = (visit: Visit): NameSet => {
     switch (visit.tag) {
       case VisitTag.Enters:
         return union(subscriptionNames(program, true, heldSubscriptions(program, true, visit.element)),
-          stopsAt(visit.element) ? noNames : subscriptionNames(program, false, heldSubscriptions(program, false, visit.element)));
+          stopsAt(reading, walk, visit.element) ? noNames : subscriptionNames(program, false, heldSubscriptions(program, false, visit.element)));
       case VisitTag.Completes:
         return subscriptionNames(program, false, heldSubscriptions(program, false, visit.element));
       case VisitTag.Fires:
@@ -1155,20 +1210,19 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     }
     return assertNever(visit);
   };
-  // What one visit adds to the walk and the visits it leads to, each with its chain.
-  const visited = (visit: Visit, chain: readonly ElementId[]): Taken[] => {
-    const entry = (element: Element): Taken[] => [
-      ...entering(reading, program, element).map((next) => [next, chain] as const),
-      ...calledEntry(program, element).map((next) => [next, calledChain(elementHeader(element).id, chain)] as const),
-    ];
-    const following = (element: Element): Taken[] =>
-      [...onwardAlong(reading, program, walk, element, chain), ...beyondAlong(reading, program, element, chain)];
+  // What one visit adds to the walk and what it leads to, each with the called instance it lies in.
+  const visited = (visit: Visit, top: ElementId | null): Task[] => {
+    const entry = (element: Element): Task[] => [...visiting(entering(reading, program, element), top),
+      ...(calledEntry(program, element).length === 0 ? [] : [{ tag: TaskTag.Entry, entry: [elementHeader(element).id, top] } as const])];
+    const following = (element: Element): Task[] => [...onwardAlong(reading, program, walk, entries, element, top),
+      ...(reading.raises(element) ? [{ tag: TaskTag.Raise, raise: [element, top] } as const] : []),
+      ...visiting(besides(reading, program, element, true), null)];
     switch (visit.tag) {
       case VisitTag.Fires:
         reached.unshift(visit.boundary.id);
         add({ footprint: { reads: noNames, writes: { names: reading.fires(visit.boundary), all: false } }, locals: [], withdraws: [] });
         withdraws.unshift(...interruption(program, visit.boundary));
-        return firedAlong(program, visit.boundary, chain);
+        return visiting(firedVisits(program, visit.boundary), top);
       case VisitTag.Passes: {
         reached.unshift(elementHeader(visit.element).id);
         const own = footprint(program, visit.element);
@@ -1177,17 +1231,17 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
       }
       case VisitTag.Completes:
         reached.unshift(elementHeader(visit.element).id);
-        add(contributionAlong(reading, program, visit.element, chain));
+        add(running(reading, program, visit.element));
         completed.unshift(elementHeader(visit.element).id);
         withdraws.unshift(...earlyEnd(reading, visit.element));
         return [...following(visit.element),
-          ...(walk.ascends && reading.nextInstance(visit.element) ? [[toEnter(visit.element), chain] as const] : [])];
+          ...visiting(walk.ascends && reading.nextInstance(visit.element) ? [toEnter(visit.element)] : [], top)];
       case VisitTag.Released:
-        return [[toEnter(visit.element), chain] as const];
+        return visiting([toEnter(visit.element)], top);
       case VisitTag.Enters: {
         const element = visit.element;
         reached.unshift(elementHeader(element).id);
-        const stops = stopsAt(element);
+        const stops = stopsAt(reading, walk, element);
         begunIds.unshift(elementHeader(element).id);
         withdraws.unshift(...removal(reading, element));
         wakes.push(...opened(program, element, stops));
@@ -1195,7 +1249,7 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
           found = joined(found, { reads: beginReads(program, element), writes: noNames });
           return entry(element);
         }
-        add(contributionAlong(reading, program, element, chain));
+        add(running(reading, program, element));
         completed.unshift(elementHeader(element).id);
         ends ||= continuing(program, element).length === 0 && begunInside(program, element).length === 0;
         return [...entry(element), ...following(element)];
@@ -1211,21 +1265,34 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     const [head, ...rest] = frontier;
     if (head === undefined) break;
     frontier = rest;
-    const [visit, chain] = head;
-    const key = JSON.stringify([visitKey(visit), chain]);
+    if (head.tag === TaskTag.Entry) {
+      if (entries.some(([call, within]) => call === head.entry[0] && within === head.entry[1])) continue;
+      entries.unshift(head.entry);
+      frontier = [...rest, ...entryTasks(reading, program, walk, { taken, entries, raises }, head.entry)];
+      continue;
+    }
+    if (head.tag === TaskTag.Raise) {
+      const [element, within] = head.raise;
+      if (raises.some(([other, top]) => elementHeader(other).id === elementHeader(element).id && top === within)) continue;
+      raises.unshift(head.raise);
+      frontier = [...rest, ...visiting(levelCatchers(reading, program, element), within), ...passed(passing(program, entries, head.raise))];
+      continue;
+    }
+    const [visit, top] = head.taken;
+    const key = JSON.stringify([visitKey(visit), top]);
     if (seen.has(key)) continue;
     seen.add(key);
-    taken.unshift(head);
+    taken.unshift(head.taken);
     const withdrawn = withdraws.length;
     const before = releases().map(visitKey);
-    const next = visited(visit, chain);
-    const released = releases().filter((entry) => !before.includes(visitKey(entry))).map((entry) => [entry, []] as const);
+    const next = visited(visit, top);
+    const released = releases().filter((entry) => !before.includes(visitKey(entry)));
     // Removing a carrier ends its Conditional subscriptions as completing it does.
     found = joined(found, { reads: union(lifetime(visit), endedBy(reading, program, withdraws.slice(0, withdraws.length - withdrawn))), writes: noNames });
     const arms: boolean = !armed && (found.writes.names.length > 0 || found.writes.all);
-    frontier = [...rest, ...next, ...released, ...(arms ? conditionalCatches(program).map((entry) => [entry, []] as const) : [])];
+    frontier = [...rest, ...next, ...visiting(released, null), ...visiting(arms ? conditionalCatches(program) : [], null)];
     armed ||= arms;
   }
   found = joined(found, { reads: wokenReads(program, found.writes), writes: noNames });
-  return { footprint: found, ends, reached, locals, begun: begunIds, exposed: [], completed, withdraws, uses: [], wakes, taken, checked: false };
+  return { footprint: found, ends, reached, locals, begun: begunIds, exposed: [], completed, withdraws, uses: [], wakes, taken, entries, raises, checked: false };
 }

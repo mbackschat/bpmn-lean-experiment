@@ -665,29 +665,16 @@ theorem exact (program : Program) : Laws.Admission.Flow.Exact (reading program) 
       Laws.Admission.Propagation.throwReading_escalates]
 
 /-- **An admitted program gives the walk's account all it reads** (`Laws.Admission.Flow.Grounded`), so
-`Laws.Admission.Flow.checkedWalk_covers` holds of every closure admission compares. `headed`, `activities` and
-`called` hold of every element and work (`Laws.Step.scope?_header`, `Laws.Step.activity?_some`, `Laws.Work.work_call`);
-they are premises for the reason above. -/
+`Laws.Admission.Flow.checkedWalk_covers` holds of every closure admission compares. `headed`
+holds of every element (`Laws.Step.scope?_header`); it is a premise for the reason above. -/
 theorem grounded_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
-    (headed : Laws.Admission.Flow.ScopesHeaded program)
-    (activities : ∀ {element : Element} {header : Header} {payload : ActivityPayload},
-      element.activity? = some (header, payload) → element = .activity header payload)
-    (called : ∀ {work : Work} {call : CallWork}, work.call? = some call → work = .call call) :
+    (headed : Laws.Admission.Flow.ScopesHeaded program) :
     Laws.Admission.Flow.Grounded (reading program) program where
   canonical := canonical_of_admit admitted
   faithful := faithful program
   errors := exact program
   headed := headed
   ended := chainEnds_of_admit admitted
-  single := by
-    intro element member work working call calls first one second two
-    obtain ⟨header, payload, has, same⟩ := working
-    subst same
-    have shape := activities has
-    subst shape
-    rw [Laws.IL.header_activity] at one two
-    exact Laws.Admission.Work.callsOne_of_call
-      (Laws.Admission.Work.call_of_activity (work_of_activity (element_of_admit admitted member)) (called calls)) one two
 
 /-! ## Order invariance, by mechanism
 

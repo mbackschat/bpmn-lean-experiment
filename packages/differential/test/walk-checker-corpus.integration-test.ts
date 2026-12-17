@@ -16,7 +16,7 @@ import { test } from "node:test";
 
 import { readKernelProgram } from "@bpmn-lean/bpmn-source";
 import {
-  VisitTag, closureChecked, closureReach, elementEnvelope, elementHeader, type Program, type Taken, type Visit,
+  VisitTag, closureChecked, closureReach, elementEnvelope, elementHeader, type Closure, type Program, type Visit,
 } from "@bpmn-lean/kernel";
 
 import { externalRoot } from "../../../scripts/external-root.ts";
@@ -24,8 +24,8 @@ import { kernelAdmittedProgram, profileKernelOptions } from "./kernel-program.ts
 import { projectRoot } from "./pipeline-target-support.ts";
 import { DiscoveredKind, discoverScenarios, readSourceFor } from "./scenario-discovery.ts";
 
-/** A search's answer for the walk from `begun`: the visits it took, each with the called instances it lies in. */
-type Search = (program: Program, begun: readonly Visit[]) => Readonly<{ taken: readonly Taken[] }>;
+/** A search's answer for the walk from `begun`: the visits it took, the Calls it entered and the raises it followed. */
+type Search = (program: Program, begun: readonly Visit[]) => Closure;
 
 const admissionSearch: Search = (program, begun) => closureReach(program, begun);
 
@@ -45,7 +45,7 @@ function describe(visit: Visit): string {
 /** The unit starts of `program` whose answer from `search` the checker rejects. */
 function walkDrift(program: Program, search: Search): string[] {
   return unitStarts(program).filter((start) => {
-    return !closureChecked(program, [start], search(program, [start]).taken);
+    return !closureChecked(program, [start], search(program, [start]));
   }).map(describe);
 }
 
@@ -127,8 +127,10 @@ test("the walk checker accepts the closure walk's answer on every admitted model
 // The planted drift: a search that no longer lets a raise pass its host, a rule `Reaches` keeps (`Catcher`), as a search
 // whose reading of a catcher drifted from the law's would. The guard must name it on the retained corpus.
 test("names a search that drifts from the walk's rules", async () => {
-  const drifted: Search = (program, begun) =>
-    ({ taken: admissionSearch(program, begun).taken.filter(([visit]) => visit.tag !== VisitTag.Passes) });
+  const drifted: Search = (program, begun) => {
+    const found = admissionSearch(program, begun);
+    return { ...found, taken: found.taken.filter(([visit]) => visit.tag !== VisitTag.Passes) };
+  };
   const programs = await retained;
   const report = driftReport(programs, drifted);
   assert.ok(report.length > 0, "a search that drops every passed host is reported");

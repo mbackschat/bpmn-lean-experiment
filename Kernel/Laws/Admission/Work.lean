@@ -22,32 +22,6 @@ theorem traits_raises {work : Work}
     (traits work).raises = true := by
   rcases raising with ⟨task, rfl⟩ | ⟨task, rfl⟩ | ⟨call, rfl⟩ <;> simp only [traits]
 
-/-- A Call that passed its check binds one process: two its selector picks are one (`work.call.ambiguous`). -/
-theorem callsOne_of_call {program : Program} {header : Header} {work : CallWork}
-    (passed : Kernel.Admission.Work.call program header work = none) {first second : CalledProcess}
-    (one : first ∈ program.calledProcessFor program.options.calledElementResolution (program.callerDeployment header) work)
-    (two : second ∈ program.calledProcessFor program.options.calledElementResolution (program.callerDeployment header) work) :
-    first = second := by
-  unfold Kernel.Admission.Work.call at passed
-  simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
-  have selected := passed.2.2.1
-  clear passed
-  generalize program.calledProcessFor program.options.calledElementResolution (program.callerDeployment header) work = picked
-    at one two selected
-  rcases picked with _ | ⟨only, _ | ⟨more, rest⟩⟩
-  · cases one
-  · exact (List.mem_singleton.mp one).trans (List.mem_singleton.mp two).symm
-  · cases selected
-
-/-- An Activity admission admits passed its Call's check. -/
-theorem call_of_activity {program : Program} {header : Header} {payload : ActivityPayload}
-    {reading : Expression → Option String} (passed : activity program header payload reading = none) {work : CallWork}
-    (same : payload.work = .call work) : Kernel.Admission.Work.call program header work = none := by
-  unfold activity at passed
-  rw [same] at passed
-  simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
-  exact passed.1.2
-
 /-- A looping Activity admission admits does work an instance may do (`activity.multiInstanceBody`). -/
 theorem instanceBody_of_activity {program : Program} {header : Header} {payload : ActivityPayload}
     {reading : Expression → Option String} (passed : activity program header payload reading = none)

@@ -465,12 +465,19 @@ closure of a run is held to by the closure law (`packages/differential/test/clos
 def closureReach (program : Program) (begun : List Admission.Flow.Visit) : Admission.Flow.Closure :=
   Admission.Flow.closureWalk (reading program) program { stop := Admission.Flow.awaitsStimulus, ascends := true } begun
 
-/-- Whether `taken`, an answer of `closureReach`'s walk from `begun`, passes the walk checker
+/-- Whether `found`, an answer of `closureReach`'s walk from `begun`, passes the walk checker
 (`Admission.Flow.walkChecked`), with which KD4's corpus guard
 (`packages/differential/test/walk-checker-corpus.integration-test.ts`) holds the search to the law. -/
-def closureChecked (program : Program) (begun : List Admission.Flow.Visit) (taken : List Admission.Flow.Taken) : Bool :=
+def closureChecked (program : Program) (begun : List Admission.Flow.Visit) (found : Admission.Flow.Closure) : Bool :=
   Admission.Flow.walkChecked (reading program) program { stop := Admission.Flow.awaitsStimulus, ascends := true } begun
-    taken
+    found
+
+/-- What `closureReach`'s walk costs from the entry of the program's first element, the operation count that shows how a walk
+grows with nested Calls (issue #361): the visits it took, and whether the walk checker accepts them. -/
+def closureCost (program : Program) : Nat × Bool :=
+  let begun := (program.elements.head?.map Admission.Flow.Visit.enters).toList
+  let found := closureReach program begun
+  (found.taken.length, closureChecked program begun found)
 
 /-- Whether a looping element's instances race one another where they begin: the closure is
 `Admission.Flow`'s, the loop's mode and condition `Admission.MultiInstance`'s. -/
