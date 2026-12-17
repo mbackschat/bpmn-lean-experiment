@@ -319,6 +319,7 @@ public import Kernel.Proofs.Concurrency.EqualNames
 public import Kernel.Proofs.Concurrency.EqualOffer
 public import Kernel.Proofs.Concurrency.EqualOffers
 public import Kernel.Proofs.Concurrency.EqualPair
+public import Kernel.Proofs.Concurrency.EqualPaired
 public import Kernel.Proofs.Concurrency.EqualRead
 public import Kernel.Proofs.Concurrency.EqualReader
 public import Kernel.Proofs.Concurrency.EqualRecorded

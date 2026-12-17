@@ -145,11 +145,17 @@ section Bursts
 
 variable {ctx : Ctx} {inv : State → Prop} {ι : Type} {K : ι → Cover}
 
-/-- The unit's item lies in its account against each unit of the other burst, under a key of `keys`, and where it is a signal its batch
+/-- The item a unit's work is. -/
+def itemAt : Enabled → Paired.Item
+  | .signal key _ _ => .signal key
+  | .token key _ => .token key
+  | .idle scope => .idle scope.id
+
+/-- The unit's item lies in its account against each item of the other burst, under a key of `keys`, and where it is a signal its batch
 is one of `batches`. The account is the pair's: what a group's last unit queues parts from the other burst where the group does, not
 where that unit did. -/
-def LiesIn' (K : ι → Cover) (accounts : UnitKey → UnitKey → Laws.Flow.Account) (keys others batches : UnitKey → Prop) (s : State) (act : Act) : Prop :=
-  ∃ i work key, act = .unit work ∧ (∀ other, others other → K i (accounts key other) s work key) ∧ keys key ∧ ∀ batch, work.batch? = some batch → batches batch
+def LiesIn' (K : ι → Cover) (accounts : Paired.Item → Paired.Item → Laws.Flow.Account) (items others : Paired.Item → Prop) (keys batches : UnitKey → Prop) (s : State) (act : Act) : Prop :=
+  ∃ i work key, act = .unit work ∧ (∀ other, others other → K i (accounts (itemAt work) other) s work key) ∧ (items (itemAt work) ∧ keys key) ∧ ∀ batch, work.batch? = some batch → batches batch
 
 /-- No signal of `batches` is queued. -/
 def Drained (batches : UnitKey → Prop) (s : State) : Prop := ∀ k signal, s.queuedSignals[k]? = some signal → ¬ batches (batchOf k)
@@ -158,11 +164,12 @@ abbrev reg (ctx : Ctx) := system Registry.hooks ctx
 
 /-- One of two bursts: the accounts its units lie in against the other's, their keys and their batches. -/
 structure Side' where
-  accounts : UnitKey → UnitKey → Laws.Flow.Account
+  accounts : Paired.Item → Paired.Item → Laws.Flow.Account
+  items : Paired.Item → Prop
   keys : UnitKey → Prop
   batches : UnitKey → Prop
 
-abbrev Side'.Mine (K : ι → Cover) (one other : Side') : State → Act → Prop := LiesIn' K one.accounts one.keys other.keys one.batches
+abbrev Side'.Mine (K : ι → Cover) (one other : Side') : State → Act → Prop := LiesIn' K one.accounts one.items other.items one.keys one.batches
 
 /-- **One of two bursts that may start in `s`**, as the pairing knows it. `lies` is read of the states the burst alone reaches, which the
 closure relation reaches. -/
@@ -170,7 +177,7 @@ structure Bursting (ctx : Ctx) (inv : State → Prop) (K : ι → Cover) (d : Op
   first : one.Mine K other s x
   lies : ∀ {us a}, us ≠ [] → Goes (reg ctx) d s us a → Confluent.Burst (reg ctx) (one.Mine K other) s us a →
     ∀ k signal, a.queuedSignals[k]? = some signal → one.batches (batchOf k) →
-      one.keys k ∧ ∃ i, ∀ other', other.keys other' → K i (one.accounts k other') a (.signal k signal (batchOf k)) k
+      (one.items (.signal k) ∧ one.keys k) ∧ ∃ i, ∀ other', other.items other' → K i (one.accounts (.signal k) other') a (.signal k signal (batchOf k)) k
   /-- The burst of a token or an idle check is every signal queued; a signal's is its batch. -/
   whole : (∀ {us a}, us ≠ [] → Goes (reg ctx) d s us a → Confluent.Burst (reg ctx) (one.Mine K other) s us a →
       ∀ k signal, a.queuedSignals[k]? = some signal → one.batches (batchOf k)) ∨
@@ -183,7 +190,7 @@ structure Bursting (ctx : Ctx) (inv : State → Prop) (K : ι → Cover) (d : Op
 
 /-- Two bursts under keys and batches apart, each two of whose units lie in two accounts of one fan-out. -/
 structure Parted' (program : Program) (one other : Side') : Prop where
-  beside : ∀ k k', one.keys k → other.keys k' → Beside' program (one.accounts k k') (other.accounts k' k)
+  beside : ∀ k k', one.items k → other.items k' → Beside' program (one.accounts k k') (other.accounts k' k)
   keys : ∀ k, one.keys k → ¬ other.keys k
   batches : ∀ k, one.batches k → ¬ other.batches k
 
@@ -209,14 +216,14 @@ theorem bursts_cell (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit ct
         ∃ c, actRun Registry.hooks ctx v a = some c ∧ actRun Registry.hooks ctx u b = some c := by
   obtain ⟨i, work, key, rfl, lies, mineK, mineB⟩ := mine
   obtain ⟨j, work', key', rfl, lies', theirK, theirB⟩ := theirs
-  obtain ⟨stands, fails, status, square⟩ := kinds_commute lawful fit (kinds i) (kinds j) (parted.beside _ _ mineK theirK) at_ (lies _ theirK) (lies' _ mineK)
-    (fun same => parted.keys _ mineK (same ▸ theirK)) (toOption_some ran)
+  obtain ⟨stands, fails, status, square⟩ := kinds_commute lawful fit (kinds i) (kinds j) (parted.beside _ _ mineK.1 theirK.1) at_ (lies _ theirK.1) (lies' _ mineK.1)
+    (fun same => parted.keys _ mineK.2 (same ▸ theirK.2)) (toOption_some ran)
   refine ⟨⟨j, work', key', rfl, fun k own => stands _ (lies' k own), theirK, theirB⟩, fails, status, fun b ranV => ?_⟩
   obtain ⟨stands', c, first, second⟩ := square b (toOption_some ranV)
   exact ⟨⟨i, work, key, rfl, fun k own => stands' _ (lies k own), mineK, mineB⟩, c, congrArg Except.toOption first, congrArg Except.toOption second⟩
 
 theorem burst_keeps (kinds : ∀ i, UnitKind ctx inv (K i)) {b m : State} {us : List Act} (burst : Confluent.Burst (reg ctx) (one.Mine K other) b us m)
-    (parted : ∃ k, other.keys k) (at_ : inv b) : inv m := by
+    (parted : ∃ k, other.items k) (at_ : inv b) : inv m := by
   induction burst with
   | nil => exact at_
   | snoc _ own ran ih =>
@@ -224,14 +231,14 @@ theorem burst_keeps (kinds : ∀ i, UnitKind ctx inv (K i)) {b m : State} {us : 
     obtain ⟨i, work, key, rfl, lies, _⟩ := own
     exact (kinds i).keeps ih (lies k theirs) (toOption_some ran)
 
-theorem Bursting.some_ (bursting : Bursting ctx inv K d s x one other) : ∃ k, one.keys k := by
-  obtain ⟨_, _, key, _, _, mine, _⟩ := bursting.first; exact ⟨key, mine⟩
+theorem Bursting.some_ (bursting : Bursting ctx inv K d s x one other) : ∃ k, one.items k := by
+  obtain ⟨_, _, _, _, _, mine, _⟩ := bursting.first; exact ⟨_, mine.1⟩
 
 /-- A burst beside a standing unit of the other leaves the instance running. -/
 theorem burst_leaves (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit ctx.program s) (kinds : ∀ i, UnitKind ctx inv (K i))
     (parted : Parted' ctx.program one other) {b m : State} {us : List Act} (burst : Confluent.Burst (reg ctx) (one.Mine K other) b us m) (at_ : inv b) {v : Act}
     (stands : other.Mine K one b v) : other.Mine K one m v ∧ m.status = b.status := by
-  have filled : ∃ k, other.keys k := by obtain ⟨_, _, key, _, _, mine, _⟩ := stands; exact ⟨key, mine⟩
+  have filled : ∃ k, other.items k := by obtain ⟨_, _, _, _, _, mine, _⟩ := stands; exact ⟨_, mine.1⟩
   induction burst with
   | nil => exact ⟨stands, rfl⟩
   | snoc before own ran ih =>
@@ -239,7 +246,7 @@ theorem burst_leaves (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit c
     obtain ⟨left, _, same, _⟩ := bursts_cell lawful fit kinds parted (burst_keeps kinds before filled at_) own stands' ran
     exact ⟨left, same.trans status⟩
 
-theorem burst_foreign (kinds : ∀ i, UnitKind ctx inv (K i)) (bursting : Bursting ctx inv K d s x one other) (filled : ∃ k, other.keys k) {vs : List Act}
+theorem burst_foreign (kinds : ∀ i, UnitKind ctx inv (K i)) (bursting : Bursting ctx inv K d s x one other) (filled : ∃ k, other.items k) {vs : List Act}
     {b m : State} {us : List Act} (goes : Goes (reg ctx) d s vs b) (beside : Confluent.Burst (reg ctx) (other.Mine K one) s vs b)
     (burst : Confluent.Burst (reg ctx) (one.Mine K other) b us m) (at_ : inv b) :
     ∀ k, other.batches (batchOf k) → m.queuedSignals[k]? = b.queuedSignals[k]? := by
@@ -260,7 +267,7 @@ theorem after_batch {b m : State} {us : List Act} (burst : Confluent.Burst (reg 
 
 /-- A unit enabled while a signal is queued is a head; while none is, it is a token or an idle check. -/
 theorem enabled_ready {work : Enabled} {a : State} (kinds : ∀ i, UnitKind ctx inv (K i)) (lies : one.Mine K other a (.unit work))
-    (filled : ∃ k, other.keys k) (running : a.status = .running) (quiet : ∀ k : UnitKey, a.queuedSignals[k]? = none) (d : Option UnitKey) : actEnabled Registry.hooks ctx d (.unit work) a := by
+    (filled : ∃ k, other.items k) (running : a.status = .running) (quiet : ∀ k : UnitKey, a.queuedSignals[k]? = none) (d : Option UnitKey) : actEnabled Registry.hooks ctx d (.unit work) a := by
   obtain ⟨i, _, key, same, lies, _⟩ := lies
   obtain ⟨_, theirs⟩ := filled
   cases same
@@ -404,13 +411,13 @@ variable {ctx : Ctx} {inv : State → Prop} {ι : Type} {K : ι → Cover}
 /-- What the system runs, the closure relation runs. -/
 theorem fire_of_act {d : Option UnitKey} {act : Act} {s t : State} (distinct : Distinct s) (enabled : actEnabled Registry.hooks ctx d act s)
     (ran : actRun Registry.hooks ctx act s = some t) :
-    ∃ unit keys, fire Registry.hooks ctx d unit s = some (.ok (keys, t)) ∧ unit.draining = act.drains := by
-  have worked : ∀ (unit : ClosureUnit) work, act = .unit work → unit.names work = true → unit.draining = act.drains →
+    ∃ unit keys, fire Registry.hooks ctx d unit s = some (.ok (keys, t)) ∧ unit.draining = act.drains ∧ ∀ work, act = .unit work → Paired.itemOf unit = some (itemAt work) := by
+  have worked : ∀ (unit : ClosureUnit) work, act = .unit work → unit.names work = true → unit.draining = act.drains → Paired.itemOf unit = some (itemAt work) →
       (∀ other ∈ enabledUnits s d (idleChecks s), unit.names other = true → other = work) →
       (fire Registry.hooks ctx d unit s = ((enabledUnits s d (idleChecks s)).find? unit.names).map fun found =>
         (runEnabled Registry.hooks ctx found s).map fun (key, after) => ([key], { after with reporting := [] })) →
-      ∃ unit keys, fire Registry.hooks ctx d unit s = some (.ok (keys, t)) ∧ unit.draining = act.drains := by
-    rintro unit work rfl named drains only fires
+      ∃ unit keys, fire Registry.hooks ctx d unit s = some (.ok (keys, t)) ∧ unit.draining = act.drains ∧ ∀ work, act = .unit work → Paired.itemOf unit = some (itemAt work) := by
+    rintro unit work rfl named drains itemed only fires
     cases found : (enabledUnits s d (idleChecks s)).find? unit.names with
     | none => exact absurd named (by simpa using List.find?_eq_none.mp found work enabled.2)
     | some other =>
@@ -419,7 +426,7 @@ theorem fire_of_act {d : Option UnitKey} {act : Act} {s t : State} (distinct : D
       rw [found, Option.map_some] at fires
       cases made : runEnabled Registry.hooks ctx other s with
       | error => rw [made] at ran; cases ran
-      | ok pair => rw [made] at ran fires; cases ran; exact ⟨unit, _, fires, drains⟩
+      | ok pair => rw [made] at ran fires; cases ran; exact ⟨unit, _, fires, drains, fun _ same => by cases same; exact itemed⟩
   cases act with
   | unit work =>
     have member := enabled.2
@@ -428,14 +435,14 @@ theorem fire_of_act {d : Option UnitKey} {act : Act} {s t : State} (distinct : D
       have queued := mem_enabledUnits member
       obtain ⟨_, _, same, _⟩ := (mem_enabled_signal queued).mp member
       cases same
-      refine worked (.signal key) _ rfl (by simp [ClosureUnit.names]) rfl (fun other inside named => ?_) rfl
+      refine worked (.signal key) _ rfl (by simp [ClosureUnit.names]) rfl rfl (fun other inside named => ?_) rfl
       obtain ⟨key', signal', rfl, head, _⟩ := (mem_enabled_signal queued).mp inside
       simp only [ClosureUnit.names, beq_iff_eq] at named
       subst named
       rw [Option.some.inj (head.queued.symm.trans queued)]
     | token key token =>
       have queued := (mem_enabledUnits member).1
-      refine worked (.token key) _ rfl (by simp [ClosureUnit.names]) rfl (fun other inside named => ?_) rfl
+      refine worked (.token key) _ rfl (by simp [ClosureUnit.names]) rfl rfl (fun other inside named => ?_) rfl
       cases other with
       | token key' token' =>
         simp only [ClosureUnit.names, beq_iff_eq] at named
@@ -444,7 +451,7 @@ theorem fire_of_act {d : Option UnitKey} {act : Act} {s t : State} (distinct : D
       | signal | idle => cases named
     | idle scope =>
       have listed := mem_enabledUnits member
-      refine worked (.idle scope.id) _ rfl (by simp [ClosureUnit.names]) rfl (fun other inside named => ?_) rfl
+      refine worked (.idle scope.id) _ rfl (by simp [ClosureUnit.names]) rfl rfl (fun other inside named => ?_) rfl
       cases other with
       | idle scope' =>
         simp only [ClosureUnit.names, beq_iff_eq] at named
@@ -466,11 +473,11 @@ theorem fire_of_act {d : Option UnitKey} {act : Act} {s t : State} (distinct : D
         | error => rw [fired] at ran; cases ran
         | ok pair =>
           rw [fired] at ran; cases ran
-          exact ⟨.round, pair.1, by simp [fire, enabled.2.1, ready, fired], rfl⟩
+          exact ⟨.round, pair.1, by simp [fire, enabled.2.1, ready, fired], rfl, fun _ same => by cases same⟩
   | finish =>
     simp only [actRun] at ran
     have ran := toOption_some ran
-    exact ⟨.finish, _, by simp only [fire, enabled.2.1, enabled.2.2.1, enabled.2.2.2, List.isEmpty_nil, Bool.and_true, ite_true, ran]; rfl, rfl⟩
+    exact ⟨.finish, _, by simp only [fire, enabled.2.1, enabled.2.2.1, enabled.2.2.2, List.isEmpty_nil, Bool.and_true, ite_true, ran]; rfl, rfl, fun _ same => by cases same⟩
 
 /-- A state the closure relation reaches, under what drains there. -/
 def Reached (ctx : Ctx) (log : RunLog) (start : State) (d : Option UnitKey) (s : State) : Prop :=
@@ -500,7 +507,7 @@ theorem schedules_agree (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fi
     ∃ last, outcome = .ok (committed.1, last) := by
   refine runs_agree (good := Reached ctx log start) ?_ ?_ ⟨_, .refl _ _ _⟩ run other
   · rintro d u s m ⟨log', reach⟩ enabled ran
-    obtain ⟨unit, keys, fired, drains⟩ := fire_of_act (fit s (holds _ _ ⟨_, reach⟩)).settled.formed.distinct enabled ran
+    obtain ⟨unit, keys, fired, drains, _⟩ := fire_of_act (fit s (holds _ _ ⟨_, reach⟩)).settled.formed.distinct enabled ran
     exact ⟨_, drains ▸ reaches_snoc reach enabled.1 fired⟩
   · intro d s x y reached enabledX enabledY apart
     obtain ⟨work, work', rfl, rfl⟩ := works_of_both enabledX enabledY apart
