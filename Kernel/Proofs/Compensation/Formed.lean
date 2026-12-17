@@ -30,7 +30,7 @@ open Kernel.Laws.State (WellFormed scopeIds Counted triggerKey)
 open Kernel.Step (RunLog)
 open Kernel.Laws.Step (commitRenaming ordered)
 open Kernel.Laws.Compensation (claimed)
-open Kernel.Proofs.Frame (FrameAlongside OccursAlongside StepAlongside ClosureAlongside Alongside Unmoved Clause)
+open Kernel.Proofs.Frame (FrameAlongside OccursAlongside StepAlongside ClosureAlongside Alongside Clause)
 
 /-! ## Carrying the relation -/
 
@@ -176,20 +176,26 @@ theorem Formed.shrink {precedes : Compensable → Compensable → Prop} {s t : S
           exact fresh.2 run inside
         · exact formed.triggers.counted trigger waiting
 
-/-- `Formed` reads nothing an `Unmoved` change moves. -/
-theorem Formed.unmoved {precedes : Compensable → Compensable → Prop} {s t : State} (formed : Formed precedes s)
-    (moved : Unmoved s t) : Formed precedes t :=
-  formed.shrink (fun x present _ => ⟨by rwa [scopeIds, moved.scopes] at present,
-      Laws.State.instanceOf_congr moved.scopeMap moved.instanceId x⟩)
-    (.of_same (congrArg (List.map ScopeOccurrence.id) moved.scopes) moved.scopeOrdinals moved.table)
-    (fun _ held => Laws.State.Counted.congr moved.activations moved.table held)
-    (by rw [moved.compensation]; exact Laws.State.Keyed.Sub.refl _) (by rw [moved.compensation]; exact .refl _)
-    (fun record member => by
-      rw [moved.compensation] at member
-      have stands := formed.retained record member
-      rwa [scopeIds, ← moved.scopes] at stands)
-    (by rw [moved.triggers]; exact .refl _)
-    (.same (fun _ inside => by rwa [moved.occurrences] at inside) moved.scopeMap moved.instanceId)
+/-- What `Formed` reads: the compensation slot, the scope occurrences with their process instances, the issues and
+activation counts, the occurrences and the triggers the queue carries. -/
+def formedReads : List Clause :=
+  [.scopeMap, .scopeOrdinals, .occurrences, .table, .activations, .instanceId, .compensation, .triggers]
+
+theorem formed_transfers (precedes : Compensable → Compensable → Prop) : Proofs.Frame.Transfers formedReads (Formed precedes) :=
+  fun s t agree formed => by
+    have scopeMap : t.scopeMap = s.scopeMap := agree .scopeMap (by decide +kernel)
+    have compensation : t.slots.compensation = s.slots.compensation := agree .compensation (by decide +kernel)
+    have table : Laws.State.TableGrows s t := agree .table (by decide +kernel)
+    have instances := Laws.State.instanceOf_congr scopeMap (agree .instanceId (by decide +kernel))
+    have ids : scopeIds t = scopeIds s := by rw [scopeIds, Laws.State.scopes_congr scopeMap]; rfl
+    exact formed.shrink (fun x present _ => ⟨ids ▸ present, instances x⟩)
+      (.of_same ids (agree .scopeOrdinals (by decide +kernel)) table)
+      (fun _ held => Laws.State.Counted.congr (agree .activations (by decide +kernel)) table held)
+      (by rw [compensation]; exact Laws.State.Keyed.Sub.refl _) (by rw [compensation]; exact .refl _)
+      (fun record member => ids ▸ formed.retained record (by rwa [compensation] at member))
+      (by rw [show Laws.Step.triggersOf _ = _ from agree .triggers (by decide +kernel)]; exact .refl _)
+      (.same (fun _ inside => (show t.occurrences = s.occurrences from agree .occurrences (by decide +kernel)) ▸ inside)
+        scopeMap (agree .instanceId (by decide +kernel)))
 
 /-- `Formed` carries over to a state that keeps the slot, the counts, the scope occurrences and the instance identity,
 issues only upward and keeps a sublist of the queue. -/
@@ -374,39 +380,23 @@ theorem Formed.clearInside (le : Issue → Issue → Bool) {precedes : Compensab
 
 /-! ## The frame -/
 
-/-- The state operations the hooks apply keep `Formed`. -/
+/-- The state operations the hooks apply keep `Formed`: only entering, reserving, the removals and the disarming write
+what it reads. -/
 theorem formed_frameAlongside (precedes : Compensable → Compensable → Prop) (program : Program) :
-    FrameAlongside program (Formed precedes) where
-  frame _ _ moved kept := kept.unmoved moved
-  emit s _ _ _ _ _ kept := by
-    rw [Laws.State.emit_eq]
-    exact kept.same rfl rfl rfl rfl (.refl _)
-  complete _ _ _ _ _ _ kept := kept.signal _
-  park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.same rfl rfl rfl rfl (.refl _)
-  raise _ _ _ _ cancel _ kept := kept.signal _ (by rw [Laws.Step.triggersOf_raise, cancel]; rfl)
-  signalBegin _ _ _ _ _ kept := kept.signal _
-  enterScope {frame} s element parent locals owner well stands _ kept := by
-    have fresh := Laws.State.enterScope_fresh (frame := frame) well.historic well.issuer element stands locals owner
-    rw [Laws.State.enterScope_eq] at fresh ⊢
-    exact kept.enter (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ }) well rfl fresh
-      rfl rfl rfl rfl rfl rfl (.insert_insert well.issuer rfl)
-  reserve s element scope well _ _ _ kept := kept.reserve well element scope
-  leaveScope le _ _ well present _ kept := kept.leaveScope le well present
-  clearInside le _ _ keep well present housed kept := kept.clearInside le well present keep housed
-  disarm s host _ kept := by
-    have within := fun o (inside : o ∈ (s.disarm host).occurrences) => (Laws.State.disarm_occurrences s host).subset inside
-    rw [Laws.State.disarm_def] at within ⊢
-    exact kept.same rfl rfl rfl rfl (.refl _) within
-  setVariable s target name value _ kept :=
-    have same := Laws.State.setVariable_same s target name value
-    kept.same same.scopeMap same.instanceId same.activations (congrArg (·.compensation) same.slots)
-      (by rw [same.signals]; exact .refl _) (fun _ inside => by rwa [same.occurrences] at inside) same.scopeOrdinals
-      (.of_eq same.issued)
-  removeVariable s target name _ kept :=
-    have same := Laws.State.removeVariable_same s target name
-    kept.same same.scopeMap same.instanceId same.activations (congrArg (·.compensation) same.slots)
-      (by rw [same.signals]; exact .refl _) (fun _ inside => by rwa [same.occurrences] at inside) same.scopeOrdinals
-      (.of_eq same.issued)
+    FrameAlongside program (Formed precedes) :=
+  .derive formedReads (formed_transfers precedes)
+    (enterScope := .given fun {frame} s element parent locals owner well stands _ kept => by
+      have fresh := Laws.State.enterScope_fresh (frame := frame) well.historic well.issuer element stands locals owner
+      rw [Laws.State.enterScope_eq] at fresh ⊢
+      exact kept.enter (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ }) well rfl fresh
+        rfl rfl rfl rfl rfl rfl (.insert_insert well.issuer rfl))
+    (reserve := .given fun _ element scope well _ _ _ kept => kept.reserve well element scope)
+    (leaveScope := .given fun le _ _ well present _ kept => kept.leaveScope le well present)
+    (clearInside := .given fun le _ _ keep well present housed kept => kept.clearInside le well present keep housed)
+    (disarm := .given fun s host _ kept => by
+      have within := fun o (inside : o ∈ (s.disarm host).occurrences) => (Laws.State.disarm_occurrences s host).subset inside
+      rw [Laws.State.disarm_def] at within ⊢
+      exact kept.same rfl rfl rfl rfl (.refl _) within)
 
 /-- Dropping an occurrence record keeps `Formed`: it reads no occurrence but the unbegun ones it keeps apart. -/
 theorem Formed.withoutRecord {precedes : Compensable → Compensable → Prop} {s : State} (formed : Formed precedes s)
