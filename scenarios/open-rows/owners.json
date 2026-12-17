@@ -424,6 +424,13 @@
     "PC-ERROR-01",
     "PC-TIMER-06"
   ],
+  "listener-scope-raises": [
+    "PC-COMPENSATION-03",
+    "PC-CONDITION-04",
+    "PC-CONDITION-05",
+    "PC-ERROR-01",
+    "PC-ERROR-02"
+  ],
   "manual-task-split-merge": [
     "PC-HUM-05"
   ],
@@ -612,6 +619,11 @@
   "synchronous-effect-failure": [
     "PC-AUTO-02",
     "PC-AUTO-04"
+  ],
+  "take-listeners": [
+    "PC-AUTO-03",
+    "PC-CONDITION-04",
+    "PC-ERROR-01"
   ],
   "terminate-called-child": [
     "PC-TERMINATE-02"

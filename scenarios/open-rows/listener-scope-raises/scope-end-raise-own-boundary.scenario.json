@@ -1,0 +1,78 @@
+{
+  "kind": "scenario",
+  "id": "listener-scope-raises-scope-end-raise-own-boundary",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "listener-scope-raises-scope-end-raise-own-boundary",
+    "relativePath": "scenarios/open-rows/listener-scope-raises/scope-end-raise-own-boundary.bpmn",
+    "sha256": "8557d04da2bd200e41f3c22ec61a9927b743c8151539f17d8e49ac63a2c645c7",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "runs",
+          "value": {
+            "kind": "string",
+            "value": ""
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Work",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Handler_Region",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Handler_Region",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-After",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "After",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.1",
+      "BPMN 2.0.2 §10.5.5"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityInstanceEnd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/helper/BpmnExceptionHandler.java",
+      "engine/src/test/java/org/cibseven/bpm/engine/test/bpmn/executionlistener/ExecutionListenerTest.java"
+    ]
+  }
+}

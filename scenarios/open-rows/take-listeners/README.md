@@ -1,0 +1,26 @@
+# Take listeners on Sequence Flows
+
+Answer-free witnesses for [PC-ERROR-01](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list), [PC-CONDITION-04](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list) and [PC-AUTO-03](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list), owned by R-65 of the [conformance risk register](../../../docs/kernel/CONFORMANCE-RISK-REGISTER.md#verdicts): who catches a BPMN Error a `take` listener raises, whether the end listeners of the flow's source run again when nobody does, what the listener's write reaches before the flow's target begins, and how two flows' listeners and targets interleave. A raising listener is a `camunda:script` in JavaScript that throws `org.cibseven.bpm.engine.delegate.BpmnError`, since a JUEL expression cannot throw one. Where an end listener counts its calls, it appends `x` to the process variable `runs`. All models are project-authored MIT source for the `cibseven-2.2.0` profile with no source overlay; every schedule is answer-free.
+
+## Models
+
+| Model | What it holds |
+|---|---|
+| [take-raise-source-boundary](take-raise-source-boundary.bpmn) | The Sub-Process `Region` with the Human Task `Work`, whose end listener counts, and the Human Task `Next`; the flow between them has a take listener raising `RAISED`. `Work` has the Error boundary `Caught_Work` to `Handler_Work`, and `Region` the Error boundary `Caught_Region` to `Handler_Region`. |
+| [take-raise-uncaught](take-raise-uncaught.bpmn) | A Parallel split into `Work` (with the counting end listener), whose flow to `Next` has the raising take listener, and the Human Task `Side`, which keeps the instance running. No Error catcher. |
+| [take-raise-async-after](take-raise-async-after.bpmn) | The first model without `Caught_Work`, and with `camunda:asyncAfter` on `Work`. |
+| [take-write-conditional](take-write-conditional.bpmn) | `Region` with `Work` and `Next`; the flow between them has a take listener that sets `flag` to the start variable `go`, `Next` a start listener that sets `entered` to `yes`, and `Region` the interrupting Conditional boundary `Ready` (`${flag == true}`) to `Handler_Ready`. |
+| [take-fork-async-before](take-fork-async-before.bpmn) | The Human Task `Work` leaves by two flows, first to the Human Task `Plain` and then to the Human Task `Queued`, which is `camunda:asyncBefore`. The flows' take listeners append `1` and `2` to `trace`, the tasks' start listeners `p` and `q`. |
+
+## Schedules
+
+| Schedule | Model | Question |
+|---|---|---|
+| [take-raise-source-boundary](take-raise-source-boundary.scenario.json) | take-raise-source-boundary | `Work`, `Handler_Region` and `Handler_Work` are completed: which boundary caught the Error, and how often the end listener ran. |
+| [take-raise-uncaught](take-raise-uncaught.scenario.json) | take-raise-uncaught | `Work`, `Next` and `Side` are completed: whether the Error ends only the path, and whether the end listener of `Work` runs a second time, as the source suggests. |
+| [take-raise-async-after](take-raise-async-after.scenario.json) | take-raise-async-after | `Work` is completed, its job is run and `Handler_Region` is completed: whether the listener runs in the job and who catches its Error. |
+| [take-write-conditional-true](take-write-conditional-true.scenario.json) | take-write-conditional | `go` is true; `Work`, `Handler_Ready` and `Next` are completed: whether the boundary fires before `Next` begins. |
+| [take-write-conditional-false](take-write-conditional-false.scenario.json) | take-write-conditional | The same stimuli with `go` false, the comparison for the one above. |
+| [take-fork-async-before](take-fork-async-before.scenario.json) | take-fork-async-before | `Work` is completed, the job of `Queued` is run and both tasks are completed: the order of the two take listeners and the two starts. |
+
+The schedules carry no expected waits or variables; the retained CIB evidence is the answer. A completion addressed to a Human Task that is not open is a rejected command, which is itself an answer. No schedule here carries a kernel answer: the kernel refuses listeners.
