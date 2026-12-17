@@ -507,7 +507,6 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element ∨ role = .job)
     (bodied : role = .multiInstanceBody →
       (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true)
-    (unjob : role ≠ .job)
     (covered : BeginCovered before request) (busy : BusyCounted after) (reach : ReachCounted after)
     (refs : KeysApart (key before) after.occurrenceMap → RefsBy (key before) after.refs after.occurrenceMap) :
     WellFormed program after := by
@@ -858,13 +857,13 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
       · exact .inl fun event => fresh.roled ▸ roled (fresh.element ▸ event)
     · exact .inr ⟨found, old, rfl, rfl⟩
   case bodyRoles =>
-    refine formed.bodyRoles.transport fun found inside _ => ?_
+    refine formed.bodyRoles.transport fun found inside body => ?_
     rcases members found inside with rfl | ⟨old, _⟩
     · rcases begins.source with ⟨reserved, reservation⟩ | ⟨reserved, rekeyed⟩ | fresh
       · exact .inr ⟨reserved, reservation.member, reservation.element.symm, reservation.role.symm⟩
       · exact .inr ⟨reserved, rekeyed.member, rekeyed.element.symm, rekeyed.role.symm⟩
       · rw [fresh.element]
-        exact .inl ⟨fun body => bodied (fresh.roled.symm.trans body), fun job => absurd (fresh.roled.symm.trans job) unjob⟩
+        exact .inl (bodied (fresh.roled.symm.trans body))
     · exact .inr ⟨found, old, rfl, rfl⟩
   -- No open item waits on the begun occurrence, as for `AttachedReserved`.
   case issuer => exact begins.issuer formed.issuer

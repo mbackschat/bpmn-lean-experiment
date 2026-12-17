@@ -753,18 +753,14 @@ theorem EventRoles.shrink {program : Program} {before after : State} (roles : Ev
 /-- A body keeps its element's Multi-Instance envelope through a change each of whose bodies is of an element with
 one, or carries the element and role of an occurrence before. -/
 theorem BodyRoles.transport {program : Program} {before after : State} (bodies : BodyRoles program before)
-    (occurrences : ∀ occurrence ∈ after.occurrences, occurrence.role ≠ .element →
-      ((occurrence.role = .multiInstanceBody →
-        (((program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true) ∧
-      (occurrence.role = .job → ((program.element? occurrence.element).bind (·.start?)).isSome = false)) ∨
+    (occurrences : ∀ occurrence ∈ after.occurrences, occurrence.role = .multiInstanceBody →
+      (((program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true ∨
       ∃ old ∈ before.occurrences, old.element = occurrence.element ∧ old.role = occurrence.role) :
-    BodyRoles program after := fun occurrence member => by
-  by_cases own : occurrence.role = .element
-  · exact ⟨fun body => absurd (own.symm.trans body) nofun, fun job => absurd (own.symm.trans job) nofun⟩
-  rcases occurrences occurrence member own with fits | ⟨old, held, element, role⟩
+    BodyRoles program after := fun occurrence member body => by
+  rcases occurrences occurrence member body with fits | ⟨old, held, element, role⟩
   · exact fits
-  · rw [← element, ← role]
-    exact bodies old held
+  · rw [← element]
+    exact bodies old held (role.trans body)
 
 theorem BodyRoles.shrink {program : Program} {before after : State} (bodies : BodyRoles program before)
     (occurrences : ∀ occurrence ∈ after.occurrences, occurrence ∈ before.occurrences) : BodyRoles program after :=
@@ -774,19 +770,20 @@ theorem BodyRoles.shrink {program : Program} {before after : State} (bodies : Bo
 an item waited for before, and each of whose occurrences an item waits for carries the identity and role of one
 before. -/
 theorem ItemRoles.transport {before after : State} (roles : ItemRoles before)
-    (items : ∀ item ∈ itemList after.openItems, ∃ old ∈ itemList before.openItems, old.id.occurrence = item.id.occurrence)
+    (items : ∀ item ∈ itemList after.openItems, ∃ old ∈ itemList before.openItems,
+      old.id.occurrence = item.id.occurrence ∧ old.site.role = item.site.role)
     (occurrences : ∀ item ∈ itemList after.openItems, ∀ occurrence ∈ after.occurrences, occurrence.id = item.id.occurrence →
       ∃ old ∈ before.occurrences, old.id = occurrence.id ∧ old.role = occurrence.role) : ItemRoles after :=
   fun item member occurrence present named => by
     obtain ⟨old, held, same, role⟩ := occurrences item member occurrence present named
-    obtain ⟨waiting, open_, waits⟩ := items item member
-    rw [← role]
+    obtain ⟨waiting, open_, waits, site⟩ := items item member
+    rw [← role, ← site]
     exact roles waiting open_ old held (same.trans (named.trans waits.symm))
 
 theorem ItemRoles.shrink {before after : State} (roles : ItemRoles before)
     (items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems)
     (occurrences : ∀ occurrence ∈ after.occurrences, occurrence ∈ before.occurrences) : ItemRoles after :=
-  roles.transport (fun item member => ⟨item, items item member, rfl⟩)
+  roles.transport (fun item member => ⟨item, items item member, rfl, rfl⟩)
     fun _ _ occurrence present _ => ⟨occurrence, occurrences occurrence present, rfl, rfl⟩
 
 /-- The queued raises stay sound through a change that queues no raise, issues nothing back and adds no unbegun

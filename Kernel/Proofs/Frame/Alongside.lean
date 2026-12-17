@@ -36,12 +36,12 @@ theorem Within.up {s : State} {inner outer : ScopeOccurrenceId} (within : Within
   | parent child parent _ member link above => exact .inr ⟨child, member, rfl, parent, link, above⟩
 
 /-- A reservation on the counter `role` that `OccursAlongside.reserve` admits: a subscription's on its element's own
-(`Reservable`), a job's anchor on its element's job counter (`Laws.IL.JobAnchorable`), each continuing by its flows; or
+(`Reservable`), a job's anchor on its element's job counter, each continuing by its flows; or
 one of Multi-Instance's, continuing into a body (`Laws.MultiInstance.InstanceReserved`). -/
 abbrev ReservationAdmitted (program : Program) (s : State) (element : ElementId) (scope : ScopeOccurrenceId)
     (role : ActivationRole) (continuation : Continuation) : Prop :=
   role = .element ∧ continuation = .flow ∧ Reservable program element ∨
-  role = .job ∧ continuation = .flow ∧ Laws.IL.JobAnchorable program element ∨
+  role = .job ∧ continuation = .flow ∨
   ∃ body, continuation = .multiInstance body ∧ InstanceReserved program s element scope body role
 
 /-- What the features' records supply, for a property `rel` carried beside `WellFormed` under `program`, where they
@@ -269,7 +269,7 @@ theorem reserve_continues {program : Program} {s : State} {element : ElementId} 
     (on : ReservationAdmitted program s element scope role continuation) :
     ∀ body, continuation = .multiInstance body → Laws.State.OccurrenceIssued s body := by
   intro body same
-  rcases on with ⟨_, flows, _⟩ | ⟨_, flows, _⟩ | ⟨named, into, reserved⟩
+  rcases on with ⟨_, flows, _⟩ | ⟨_, flows⟩ | ⟨named, into, reserved⟩
   · exact absurd (flows ▸ same) (Laws.Step.flow_ne_multiInstance body)
   · exact absurd (flows ▸ same) (Laws.Step.flow_ne_multiInstance body)
   · rw [into] at same
@@ -633,15 +633,15 @@ theorem FrameAlongside.openSubscription {program : Program} (side : FrameAlongsi
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
     (reachStep := .shift _ _ rfl rfl (by simp only [Laws.State.reachReported_def]))
 
-/-- A job is a reservation of an element a job may number on, on its job counter, an issue and an added item. -/
+/-- A job is a reservation on its element's job counter, an issue and an added item. -/
 theorem FrameAlongside.openJob {program : Program} {srel : State → Prop} (side : FrameAlongside program rel srel)
     (occurs : OccursAlongside program rel) {s : State} (formed : WellFormed program s) (kept : rel s)
     (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
-    (stands : Laws.Step.ScopeStands s scope) (anchorable : Laws.IL.JobAnchorable program element)
+    (stands : Laws.Step.ScopeStands s scope)
     (anchored : Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope) :
     rel (s.openSubscription kind element scope .job).1 := by
   refine side.frame (s.reserve element scope .job).1 _ ?_
-    (occurs.reserve s element scope .job .flow formed stands (.inr (.inl ⟨rfl, rfl, anchorable⟩)) anchored kept)
+    (occurs.reserve s element scope .job .flow formed stands (.inr (.inl ⟨rfl, rfl⟩)) anchored kept)
   rw [Laws.State.openSubscription_eq s kind element scope .job, Laws.State.role_job, Laws.State.putItem_eq]
   have fresh := Laws.State.reserve_reserves s element scope .job |>.issuer formed.issuer
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)

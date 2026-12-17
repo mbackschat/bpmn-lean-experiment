@@ -200,8 +200,7 @@ def Opens (hooks : Hooks) (program : Program) (input : Input) (start : State) : 
       ((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).queueBatch
         (.ofRoot .seed)) = .ok initial ∧
     Step.microStep hooks (Laws.Step.inputCtx hooks program none input) (.ofRoot .input) (.input .start) (some element)
-      State.root (Step.begin hooks (Laws.Step.inputCtx hooks program none input)
-        { element, scope := State.root, trigger := payload.trigger }) initial = .ok start) ∨
+      State.root (Step.beginRoot hooks (Laws.Step.inputCtx hooks program none input) element payload.trigger) initial = .ok start) ∨
   ∃ before after running transition clocked, Committed hooks program before ∧
     Step.step hooks program (some before) input = .ok after ∧
     Laws.Step.RunsTransition hooks (Laws.Step.inputCtx hooks program (some before) input) transition ∧
@@ -224,8 +223,7 @@ def OpensAttempt (hooks : Hooks) (program : Program) (input : Input) (start : St
       ((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).queueBatch
         (.ofRoot .seed)) = .ok initial ∧
     Step.microStep hooks (Laws.Step.inputCtx hooks program none input) (.ofRoot .input) (.input .start) (some element)
-      State.root (Step.begin hooks (Laws.Step.inputCtx hooks program none input)
-        { element, scope := State.root, trigger := payload.trigger }) initial = .ok start) ∨
+      State.root (Step.beginRoot hooks (Laws.Step.inputCtx hooks program none input) element payload.trigger) initial = .ok start) ∨
   ∃ before running transition clocked, Committed hooks program before ∧ before.status = .running ∧
     Laws.Step.RunsTransition hooks (Laws.Step.inputCtx hooks program (some before) input) transition ∧
     Step.advanceClock (Step.inputHead running).2.1 { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } =

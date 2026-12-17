@@ -332,6 +332,6 @@ theorem body_item_rejected (kind : OpenKind) :
   fun roles => by
     have := roles (outerItem kind) (by simp [sample, innerItem, outerItem]) { outerTask with role := .multiInstanceBody }
       (by simp [subProcess, innerTask, outerTask, processRoot, subScope]) (by simp [outerTask, outerItem])
-    simp at this
+    simp [outerItem] at this
 
 end Kernel.Laws.State

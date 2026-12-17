@@ -582,6 +582,9 @@ structure Hooks where
   /-- Starts: a start Event's occurrence began, fired by the trigger. -/
   arriveStart : Ctx → Header → StartPayload → StartTrigger → Occurrence → State → Outcome :=
     fun _ _ _ _ _ => refuse "start"
+  /-- Starts: what a start Event's trigger writes, with the state at its logical time (`Feature.Starts.startValues`). -/
+  startValues : Ctx → StartPayload → StartTrigger → State → Except Failure (State × List (String × Value)) :=
+    fun _ _ _ _ => .error (.semanticFailure .invariant "startValues")
   /-- Work: an Activity occurrence's entry, the first stage of its begin (R-69, `Step.beginActivity`): its inputs
   evaluated and its local scope entered, or the occurrence held (`none`). -/
   enterActivity : Ctx → Header → ActivityPayload → Occurrence → State →
@@ -652,6 +655,9 @@ structure Hooks where
   whether a firing that evaluation queued interrupts the begun occurrence, whose behaviour then does not run. -/
   armBegun : Ctx → Occurrence → Bool → Option ScopeOccurrenceId → State → Except Failure (State × Bool) :=
     fun _ _ _ _ _ => .error (.semanticFailure .invariant "armBegun")
+  /-- Subscriptions: open the root's Event Sub-Process starts, evaluating none, ahead of the job its start Event stands
+  as (`Program.standingStart?`), whose run evaluates them (`armBegun`). -/
+  openRoot : Ctx → State → Outcome := fun _ => refuse "openRoot"
   /-- Propagation: `Signal.raise`. -/
   raise : Ctx → Raised → Origin → State → Outcome := fun _ _ _ => refuse "raise"
   /-- Compensation: `Signal.compensate`. -/
@@ -676,9 +682,10 @@ structure Hooks where
   completed : Ctx → Occurrence → State → Outcome := fun _ _ => refuse "completed"
   /-- Flow: leave through flows. -/
   outflow : Ctx → Occurrence → Leave → State → Outcome := fun _ _ _ => refuse "outflow"
-  /-- Flow: a token taken on `incoming` reached `element`, which stands its `asyncBefore` as a job
-  (`Element.jobBefore`), so the arrival opens that job in its scope occurrence instead of beginning the element. -/
-  standBefore : Ctx → ElementId → FlowId → ScopeOccurrenceId → State → Outcome := fun _ _ _ _ => refuse "standBefore"
+  /-- Flow: `element` stands its `asyncBefore` as a job in the scope occurrence instead of beginning: a token taken on
+  `incoming` reached it (`Element.jobBefore`), or no flow did, as for a start Event (`Program.standingStart?`). -/
+  standBefore : Ctx → ElementId → Option FlowId → ScopeOccurrenceId → State → Outcome :=
+    fun _ _ _ _ => refuse "standBefore"
   /-- MultiInstance: one instance of the body occurrence completed. -/
   instanceCompleted : Ctx → OccurrenceId → Occurrence → List (String × Value) → State → Outcome :=
     fun _ _ _ _ => refuse "instanceCompleted"

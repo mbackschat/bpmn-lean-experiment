@@ -297,7 +297,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
   case itemRoles =>
     refine formed.itemRoles.transport (fun item member => ?_) fun _ _ occurrence present _ => ⟨occurrence, present, rfl, rfl⟩
     obtain ⟨old, inside, rfl⟩ := back item member
-    exact ⟨old, inside, (keeps old).1.symm⟩
+    exact ⟨old, inside, (keeps old).1.symm, by rw [kept old]⟩
   case worked =>
     intro item member working' occurrence present named
     obtain ⟨old, inside, rfl⟩ := back item member
@@ -607,7 +607,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
       (∀ leave writes rule, Signal.complete item.id.occurrence leave writes rule ∉ allSignals s) ∧ AwaitsTrigger item.kind)
     (working : ¬ AwaitsTrigger item.kind → ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence →
       occurrence.begun = true)
-    (roled : ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → occurrence.role ≠ .multiInstanceBody)
+    (roled : ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → occurrence.role = item.site.role)
     (sited : Sited program item.kind item.element ∧ (∀ job, item.kind.view.job = some job → ∀ occurrence ∈ s.occurrences,
       occurrence.id = item.id.occurrence → occurrence.begun = false ∧ occurrence.role = item.site.role ∧
         job.phase.Stands program occurrence.element (jobPlace occurrence)) ∧
@@ -838,7 +838,7 @@ theorem openItem_wellFormed {s : State} (formed : WellFormed program s) (kind : 
     (begun_unnamed formed member begun) (fun attached => by simp at attached)
     (fun started => by simp [unstarted] at started)
     (fun _ found present same => by rw [nodup_map_eq formed.distinct.occurrences present member same]; exact begun)
-    (fun found present same => by rw [nodup_map_eq formed.distinct.occurrences present member same, role]; nofun)
+    (fun found present same => by rw [nodup_map_eq formed.distinct.occurrences present member same, role]; exact role_wait.symm)
     ⟨sited, fun _ found => by simp only [unjobbed, reduceCtorEq] at found, fun _ => role_wait, unjobbed, fits⟩
     (fun found present same holds => by
       rw [nodup_map_eq formed.distinct.occurrences present member same] at holds
@@ -859,7 +859,6 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
       occurrence.scope = scope)
     (waits : AwaitsTrigger kind) (sited : Sited program kind element)
     (jobStands : ∀ job, kind.view.job = some job → job.phase.Stands program element (placeFor site.role .flow scope))
-    (unstarted : site.role = .job → ((program.element? element).bind (·.start?)).isSome = false := by simp)
     (timedRole : kind.view.timer.isSome = true → site.role = .element := by simp)
     (fits : SiteFits program site kind element) :
     WellFormed program (s.openSubscription kind element scope site).1 := by
@@ -868,7 +867,6 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
   have unbodied : site.role ≠ .multiInstanceBody := role_ne_body site
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed .flow stands (reserves.busy formed.busy formed.distinct.occurrencesKeyed)
     (reserves.reach formed.reach) (reserve_refs formed.refs element scope site.role) (fun _ => role_cases site) unbodied
-    unstarted
   generalize s.reserve element scope site.role = pair at reserves reserved unnamed
   obtain ⟨t, reservation⟩ := pair
   dsimp only at reserves reserved unnamed ⊢
@@ -905,8 +903,8 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
   rcases reserves.mem_occurrences present with old | new
   · simp only at same
     exact absurd (same ▸ formed.issued.occurrences found old) fresh
-  · rw [new, reserves.role]
-    exact unbodied
+  · rw [new]
+    exact reserves.role
   -- A job's anchor is the fresh reservation, unbegun on the counter the subscription names.
   · rcases reserves.mem_occurrences present with old | new
     · simp only at named
@@ -924,11 +922,10 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
 flows in a scope occurrence that stands, keeps a state well-formed. -/
 theorem openJob_wellFormed {s : State} (formed : WellFormed program s) (detail : JobDetail) (element : ElementId)
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s)
-    (placed : detail.phase.Stands program element (placeFor .job .flow scope))
-    (unstarted : ((program.element? element).bind (·.start?)).isSome = false) :
+    (placed : detail.phase.Stands program element (placeFor .job .flow scope)) :
     WellFormed program (s.openSubscription (.job detail) element scope .job).1 :=
   openSubscription_wellFormed formed _ element stands (fun _ none => by simp at none) (job_awaits _) (job_sited _ _)
-    (fun _ found => by rw [job_view] at found; cases found; rw [role_job]; exact placed) (fun _ => unstarted) (fits := ⟨_, rfl⟩)
+    (fun _ found => by rw [job_view] at found; cases found; rw [role_job]; exact placed) (fits := ⟨_, rfl⟩)
 
 /-- A Multi-Instance instance staged behind its job (R-01) in a scope occurrence that stands keeps a state
 well-formed: its reservation is fresh, continues into the issued body `body`, and carries only its job. -/
@@ -941,7 +938,7 @@ theorem openInstanceJob_wellFormed {s : State} (formed : WellFormed program s) (
   have reserves := reserve_reserves s element scope .element (.multiInstance body)
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed ⟨fun _ same => by cases same; exact issuedBody, nofun⟩ stands
     (reserves.busy formed.busy formed.distinct.occurrencesKeyed) (reserves.reach formed.reach)
-    (reserve_refs formed.refs element scope .element (.multiInstance body)) (fun _ => .inl rfl) nofun nofun
+    (reserve_refs formed.refs element scope .element (.multiInstance body)) (fun _ => .inl rfl) nofun
   generalize s.reserve element scope .element (.multiInstance body) = pair at reserves reserved unnamed
   obtain ⟨t, reservation⟩ := pair
   dsimp only at reserves reserved unnamed ⊢
@@ -978,8 +975,8 @@ theorem openInstanceJob_wellFormed {s : State} (formed : WellFormed program s) (
   · rcases reserves.mem_occurrences present with old | new
     · simp only at same
       exact absurd (same ▸ formed.issued.occurrences found old) fresh
-    · rw [new, reserves.role]
-      nofun
+    · rw [new]
+      exact reserves.role.trans role_staged.symm
   -- The job's anchor is the fresh reservation: unbegun, on its element's counter, continuing into its body.
   · rw [job_view] at found
     cases found

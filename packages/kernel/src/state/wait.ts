@@ -194,7 +194,8 @@ export enum JobPhaseTag {
 }
 
 /**
- * Lean's `JobPhase`: `Before` stands in place of an arrival by `incoming`, which its job input makes afresh; `After` stands
+ * Lean's `JobPhase`: `Before` stands in place of an element's begin, which its job input makes afresh, arriving by
+ * `incoming`, the flow whose arrival opened it, or by none, as a root start's does (`programStandingStart`); `After` stands
  * once the element's occurrence completed, and its job input moves a fresh token on `flow`, one job per flow the
  * completion left by (CIB-EXT-0027); `Finish` stands once the occurrence of an element with no outgoing flow completed,
  * and its job input ends the path there, as CIB's `asyncAfter` defers `ACTIVITY_END`
@@ -212,7 +213,7 @@ export enum JobPhaseTag {
  * Identifying data only: none carries a request or a continuation.
  */
 export type JobPhase =
-  | { readonly tag: JobPhaseTag.Before; readonly incoming: FlowId }
+  | { readonly tag: JobPhaseTag.Before; readonly incoming: FlowId | null }
   | { readonly tag: JobPhaseTag.After; readonly flow: FlowId }
   | { readonly tag: JobPhaseTag.Finish }
   | { readonly tag: JobPhaseTag.Staged }
@@ -251,7 +252,7 @@ export function jobPhaseView(phase: JobPhase): JobPhaseView {
  */
 export function jobPhaseMapFlows(f: (flow: FlowId) => FlowId, phase: JobPhase): JobPhase {
   switch (phase.tag) {
-    case JobPhaseTag.Before: return { tag: JobPhaseTag.Before, incoming: f(phase.incoming) };
+    case JobPhaseTag.Before: return { tag: JobPhaseTag.Before, incoming: phase.incoming === null ? null : f(phase.incoming) };
     case JobPhaseTag.After: return { tag: JobPhaseTag.After, flow: f(phase.flow) };
     case JobPhaseTag.Finish: return phase;
     case JobPhaseTag.Staged: return phase;

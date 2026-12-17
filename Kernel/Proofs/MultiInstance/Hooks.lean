@@ -362,7 +362,7 @@ theorem instanceCompleted_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program 
     have member := Laws.MultiInstance.found_mem stood.found
     have slot := (ops.coherent _ _ holds member).slot_of stood.named
     exact (ops.standAfter state run index occurrence.scope kept holds member stood.named stands
-      (Laws.MultiInstance.LoopOf.anchorable stood.looped) (stand_anchored (ops.placed _ _ holds member) slot stands)).2.1
+      (stand_anchored (ops.placed _ _ holds member) slot stands)).2.1
   obtain ⟨output, done⟩ := found
   obtain ⟨_, _, left, ended⟩ := done.ends
   obtain ⟨entering, _, present⟩ := counted_entering ops holds stands done left

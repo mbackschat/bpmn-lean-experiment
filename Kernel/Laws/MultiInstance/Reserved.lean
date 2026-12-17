@@ -33,7 +33,7 @@ inductive InstanceReserved (program : Program) (s : State) (element : ElementId)
       InstanceReserved program s element scope body .element
   /-- An instance's `asyncAfter` anchor on its element's job counter, whose instance, active in the anchor's scope
   occurrence, awaits it (R-04, `State.openInstanceAfterJob`). -/
-  | awaited (issued : OccurrenceIssued s body) (anchorable : Laws.IL.JobAnchorable program element)
+  | awaited (issued : OccurrenceIssued s body)
       (awaits : SlotAwaits s scope body) : InstanceReserved program s element scope body .job
 
 namespace InstanceReserved
@@ -63,7 +63,7 @@ theorem awaits (reserved : InstanceReserved program s element scope body role) (
     SlotAwaits s scope body := by
   cases reserved with
   | staged => exact absurd anchors nofun
-  | awaited _ _ awaits => exact awaits
+  | awaited _ awaits => exact awaits
 
 end InstanceReserved
 

@@ -38,6 +38,9 @@ theorem hooks_arriveLink : Registry.hooks.arriveLink = Feature.Flow.arriveLink :
   simp only [Registry.hooks]
 
 /-- Starts arrives at every start Event, with the registry's hooks for firing and payloads. -/
+theorem hooks_startValues : Registry.hooks.startValues = Feature.Starts.startValues Registry.startsHooks := by
+  simp only [Registry.hooks]
+
 theorem hooks_arriveStart : Registry.hooks.arriveStart = Feature.Starts.arriveStart Registry.startsHooks := by
   simp only [Registry.hooks]
 
@@ -68,6 +71,9 @@ theorem hooks_behaveSubProcess : Registry.hooks.behaveSubProcess = Feature.Scope
   simp only [Registry.hooks]
 
 /-- Subscriptions opens what every begun occurrence's entry created. -/
+theorem hooks_openRoot : Registry.hooks.openRoot = Feature.Subscriptions.openRoot := by
+  simp only [Registry.hooks]
+
 theorem hooks_armBegun : Registry.hooks.armBegun = Feature.Subscriptions.armBegun := by
   simp only [Registry.hooks]
 
@@ -191,6 +197,7 @@ theorem hooks_catches : Registry.hooks.catches = Feature.Subscriptions.catches :
 /-- Scopes reads every Event Sub-Process's start and declared flag, and Subscriptions decides whether it interrupts. -/
 theorem hooks_eventStart : Registry.hooks.eventStart = fun payload => (Feature.Scopes.eventStart payload).map
     fun (start, declared) => (start, Feature.Subscriptions.startInterrupts start declared) := by
-  simp only [Registry.hooks]
+  funext payload
+  simp only [Registry.hooks, Registry.startReading]
 
 end Kernel.Laws.Registry

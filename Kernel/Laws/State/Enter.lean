@@ -836,12 +836,11 @@ of the run's scope occurrence, keeps a state well-formed: a subscription on the 
 start Event, in the `handler` phase, which no flow names. -/
 theorem openHandlerJob_wellFormed {s : State} (formed : WellFormed program s) (dueMs : Nat) {element : ElementId}
     {context : ScopeOccurrenceId} (stands : context ∈ scopeIds s)
-    (unstarted : ((program.element? element).bind (·.start?)).isSome = false)
     (keyed : ∃ (run : ScopeOccurrenceId) (ordinal : Issue), context = run.child element ordinal) :
     WellFormed program (s.openHandlerJob dueMs element context).1 := by
   rw [openHandlerJob_eq]
   obtain ⟨run, ordinal, rfl⟩ := keyed
-  exact openJob_wellFormed formed _ element stands (stands_handler.mpr ⟨rfl, rfl⟩) unstarted
+  exact openJob_wellFormed formed _ element stands (stands_handler.mpr ⟨rfl, rfl⟩)
 
 /-- A Compensation Event Sub-Process's job (R-07) keeps what has settled: its anchor is fresh and unbegun, and it queues
 nothing. -/

@@ -855,13 +855,6 @@ def standsHandler (program : Program) (id : ElementId) : Bool :=
 def flow? (program : Program) (id : FlowId) : Option Flow :=
   program.flows.find? (·.id == id)
 
-/-- Whether a job's anchor may number on the job counter of `id`: any element but a start Event, which numbers on its own
-counter only, so no begin of a start Event's reservation names a job's anchor. An intermediate or End Event's anchor
-numbers on the Event's job counter (`Element.jobBefore`). A looping element's anchor is its Multi-Instance body's job
-(`Element.bodyStanding`), on the job counter, which no instance numbers on. -/
-def jobAnchorable (program : Program) (id : ElementId) : Bool :=
-  (program.element? id).all fun element => element.start?.isNone
-
 def target? (program : Program) (flow : FlowId) : Option ElementId :=
   (program.flows.find? (·.id == flow)).map (·.target)
 
@@ -876,6 +869,14 @@ def inCalledProcess (program : Program) (element : ElementId) : Bool :=
 def children (program : Program) (parent : Option ElementId) : List Element :=
   program.elements.filter fun element =>
     element.header.parent == parent && !(parent.isNone && program.inCalledProcess element.header.id)
+
+/-- The start Event `id` of the root process where its `asyncBefore` stands as a job (R-37): the instance starts with that
+job in place of the start's begin, as CIB makes the process start the job's operation
+(`PvmAtomicOperationProcessStart.java:31-38`). Read off the root's children, so the job's element is one the root
+declares. A called process's start and a Sub-Process's are none, since the scope that begins them opens no job. -/
+def standingStart? (program : Program) (id : ElementId) : Option StartPayload :=
+  (program.children none).findSome? fun child => child.start?.bind fun (header, payload) =>
+    if header.id == id && payload.envelope.asyncBefore then some payload else none
 
 /-- Whether the process an instance runs declares the item `name`: the root process for `none`, else the called
 process of the definition its Call bound. -/

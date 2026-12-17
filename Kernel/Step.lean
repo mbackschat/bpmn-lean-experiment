@@ -197,8 +197,26 @@ def arrive (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceI
   | some element =>
     if (ctx.program.element? element).any (·.jobBefore) then do
       requireScope state scope
-      hooks.standBefore ctx element flow scope state
+      hooks.standBefore ctx element (some flow) scope state
     else begin hooks ctx { element, scope, incoming := some flow } state
+
+/-- Stand the root's start Event `start` as its `asyncBefore` job (R-37), in CIB's order (`PvmExecutionImpl.java:278-295`):
+what the trigger carried is written, the root's Event Sub-Process starts open, then the job stands. The write is
+offered to no Conditional among them, which the job's run evaluates first: CIB delays the variable events of a starting
+instance, and a job reloads it without them (`PvmAtomicOperationProcessStart.java:62-77`). -/
+def standRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (payload : StartPayload) (trigger : StartTrigger)
+    (state : State) : Outcome := do
+  requireScope state State.root
+  let (state, values) ← hooks.startValues ctx payload trigger state
+  let state ← hooks.writeOutputs ctx State.root values .outward state
+  hooks.standBefore ctx start none State.root (← hooks.openRoot ctx (← offerBegun hooks ctx state))
+
+/-- What a start input runs: the start Event's begin in the root, or its job in the begin's place (`standRoot`), whose
+run begins it. -/
+def beginRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (trigger : StartTrigger) (state : State) : Outcome :=
+  match ctx.program.standingStart? start with
+  | some payload => standRoot hooks ctx start payload trigger state
+  | none => begin hooks ctx { element := start, scope := State.root, trigger } state
 
 /-- Move one token in its own micro-step: route a flow token to the element at the end of its flow; dispatch a deferred
 begin as the `begin` signal it was, with that signal's journal cause. -/
@@ -557,7 +575,7 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
       boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule initial
         (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx)
         unit initial (← microStep hooks ctx unit
-        (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
+        (.input .start) (some start) State.root (beginRoot hooks ctx start payload.trigger)
         initial))
   | .command data =>
     let ctx := withTakeOrder ctx before .lastFirst (commandResumed? ctx · data)

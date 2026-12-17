@@ -327,32 +327,30 @@ structure StartsOps (inv : State → Prop) : Prop where
     occurrence.begun = true → (∀ selected, leave = .flows selected → selected = []) →
     inv (state.signal (.complete occurrence.id leave writes rule))
 
+/-- `Hooks.startValues` moves the state's clock at most, to a Timer trigger's time. -/
+theorem startValues_clock {hooks : Feature.Starts.StartsHooks} {ctx : Ctx} {payload : StartPayload}
+    {trigger : StartTrigger} {state after : State} {values : List (String × Value)}
+    (ran : Feature.Starts.startValues hooks ctx payload trigger state = .ok (after, values)) :
+    ∃ atMs, after = { state with logicalTimeMs := atMs } := by
+  unfold Feature.Starts.startValues at ran
+  simp only [bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals cases ran
+  all_goals exact ⟨_, rfl⟩
+
 /-- `Hooks.arriveStart` keeps `inv`: a start Event completes its own begun occurrence. -/
 theorem arriveStart_keeps {inv : State → Prop} (ops : StartsOps inv) {hooks : Feature.Starts.StartsHooks} {ctx : Ctx}
     {header : Header} {payload : StartPayload} {trigger : StartTrigger} {occurrence : Occurrence} {state after : State}
     (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (ran : Feature.Starts.arriveStart hooks ctx header payload trigger occurrence state = .ok after) : inv after := by
   unfold Feature.Starts.arriveStart at ran
+  simp only [bind, Except.bind] at ran
   split at ran
-  · simp only [bind, Except.bind] at ran
-    cases ran
-    exact ops.complete _ _ _ _ _ (ops.clock _ _ holds) member begun fun _ same => by cases same
-  · cases paid : Feature.Starts.startPayload hooks ctx state.logicalTimeMs ‹_› ‹_› with
-    | error failure => simp [paid, bind, Except.bind] at ran
-    | ok values =>
-      simp only [paid, bind, Except.bind] at ran
-      cases ran
-      exact ops.complete _ _ _ _ _ holds member begun fun _ same => by cases same
-  · split at ran
-    · simp [throw, throwThe, MonadExcept.throw, bind, Except.bind] at ran
-    · simp only [bind, Except.bind] at ran
-      split at ran
-      · cases ran
-      · cases ran
-        exact ops.complete _ _ _ _ _ holds member begun fun _ same => by cases same
-  all_goals
-    simp only [bind, Except.bind] at ran
-    cases ran
-    exact ops.complete _ _ _ _ _ holds member begun fun _ same => by cases same
+  · cases ran
+  rename_i valued
+  cases ran
+  obtain ⟨atMs, clocked⟩ := startValues_clock valued
+  rw [clocked]
+  exact ops.complete _ _ _ _ _ (ops.clock _ _ holds) member begun fun _ same => by cases same
 
 end Kernel.Laws.Starts

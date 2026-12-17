@@ -157,7 +157,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     housed := fun _ _ _ formed member => Laws.State.housed_wellFormed formed member
     issued := fun _ _ _ formed member => formed.issued.occurrences _ member
     keyed := fun _ _ formed => formed.distinct.items, issuer := fun _ _ formed => formed.issuer
-    bodied := fun _ _ occurrence formed member => (formed.bodyRoles occurrence member).1
+    bodied := fun _ _ occurrence formed member => formed.bodyRoles occurrence member
     newest := fun _ s request role sourceType formed => by
       rw [(Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).started]; simp
     unrun := fun _ s request role sourceType formed stands admitted run member same => by
@@ -177,7 +177,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
       rw [Laws.Step.endInstance_eq]
       exact Laws.State.endInstance_wellFormed formed recorded
     begin := fun _ _ request role sourceType formed stands admitted roled bodied assigned _ =>
-      ⟨Laws.State.begin_wellFormed formed request role sourceType (mem stands) admitted.2.1 (fun e => .inl (roled e)) bodied (assigned ▸ Laws.Step.roleOf_notJob) admitted.2.2.2.1,
+      ⟨Laws.State.begin_wellFormed formed request role sourceType (mem stands) admitted.2.1 (fun e => .inl (roled e)) bodied admitted.2.2.2.1,
         Laws.State.begin_entry formed request role sourceType (mem stands) admitted.1 admitted.2.1
           admitted.2.2.1 admitted.2.2.2.2⟩
     reserve := fun _ _ element scope formed stands _ _ => Laws.State.reserve_wellFormed formed element scope (mem stands)
@@ -336,18 +336,18 @@ theorem flowOps : Laws.Flow.FlowOps program (Laws.State.WellFormed program) wher
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.emit_wellFormed formed flows (List.mem_map.mpr ⟨entry, inside, named⟩)
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
-  openBefore _ element _ _ _ formed stands _ anchorable ends := by
+  openBefore _ element _ _ _ formed stands _ ends := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (Laws.State.stands_before.mpr ⟨rfl, ends⟩) anchorable.unstarted
-  openAfter _ element _ _ _ formed stands _ anchorable := by
+      (Laws.State.stands_before.mpr ⟨rfl, ends⟩)
+  openAfter _ element _ _ _ formed stands _ := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (Laws.State.stands_after.mpr rfl) anchorable.unstarted
-  openFinish _ element _ _ formed stands _ anchorable outflowless := by
+      (Laws.State.stands_after.mpr rfl)
+  openFinish _ element _ _ formed stands _ outflowless := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (Laws.State.stands_finish.mpr ⟨rfl, outflowless⟩) anchorable.unstarted
+      (Laws.State.stands_finish.mpr ⟨rfl, outflowless⟩)
 
 /-- The gateway an arrival runs is the arriving occurrence's element (`Laws.Flow.GatewayOf`): its own, or the one a join
 wait's flow leads to, which a parked occurrence's record arrived at (`Laws.State.WellFormed.parkedRecord`). -/
@@ -469,7 +469,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     ⟨Laws.State.openInstanceJob_wellFormed formed dueMs element stands settled.1 looping (Laws.Step.looping_unstarted looping),
       fun _ held => Laws.State.openInstanceJob_settled formed dueMs element stands body held,
       (Laws.State.openInstanceJob_frame _ dueMs element _ body).2.2 formed.issuer⟩
-  standAfter state run index scope writes formed member slot stands anchorable _ := by
+  standAfter state run index scope writes formed member slot stands _ := by
     have body := formed.settled.bodies run member
     have kept := Proofs.MultiInstance.settled_setRun (next := { run with awaiting := run.awaiting.insert index writes })
       formed.settled body
@@ -495,8 +495,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
         (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) run.occurrence := by
       rw [Laws.MultiInstance.setRun_eq]; exact body.1
     rw [Laws.MultiInstance.stand_eq]
-    refine ⟨set, Laws.State.openInstanceAfterJob_wellFormed set _ standsSet issuedSet
-      (Laws.IL.JobAnchorable.unstarted anchorable), fun _ settled => ?_⟩
+    refine ⟨set, Laws.State.openInstanceAfterJob_wellFormed set _ standsSet issuedSet, fun _ settled => ?_⟩
     exact Laws.State.openInstanceAfterJob_settled set _ _ standsSet _ (by rw [Laws.MultiInstance.setRun_eq]; exact settled)
   enter _ element parent locals owner formed stands owned _ :=
     ⟨Laws.State.enterScope_wellFormed formed element stands locals owned,
@@ -741,9 +740,8 @@ theorem runsOps : Laws.Compensation.RunsOps program (Laws.State.WellFormed progr
       exact .compensation (named ▸ formed.issued.scopes entry inside)),
     fun _ settled => settled.begin (by simp [Laws.State.names])⟩
   stand _ _ _ _ dueMs formed standing _ keyed stood :=
-    have unstarted := Laws.Step.standsHandler_unstarted stood
     have grows := Laws.State.openHandlerJob_grows formed.issuer dueMs _ _
-    ⟨Laws.State.openHandlerJob_wellFormed formed dueMs standing unstarted
+    ⟨Laws.State.openHandlerJob_wellFormed formed dueMs standing
         (let ⟨ordinal, same⟩ := keyed; ⟨_, ordinal, same⟩),
       grows.1, grows.2, fun _ settled => Laws.State.openHandlerJob_settled formed dueMs _ standing settled⟩
   leave le _ _ _ formed member link _ := by
@@ -796,6 +794,24 @@ theorem registered_framing : Laws.Step.Framing Registry.hooks Proofs.Step.regist
 /-- The registered hooks and `Step`'s phases keep what the commit compacts under relative to every closure's start. -/
 theorem registered_keysAux : Laws.Step.StartKeeps Registry.hooks Proofs.Step.registeredWrites Proofs.State.KeysAux :=
   Cancellation.keysAux_registered registeredOps_wellFormed phases.toClosurePhases pipelinePhases
+
+/-- **A start's job is always placed**: nothing a start input runs before the job moves a scope occurrence
+(`Laws.Step.rootOpened_keeps`), so the fresh instance's root, which declares the start, opens it: `job-unplaced` is
+unreachable for a start. `unrun` is what `Step.microStep` checks of the input's unit first. -/
+theorem registered_startPlaced {ctx : Ctx} {start : ElementId} {payload : StartPayload} {trigger : StartTrigger}
+    {at_ : Option Nat} {instanceId : String} {variables : List (String × Value)} {businessKey : Option String}
+    {fresh opened : State} (stands : ctx.program.standingStart? start = some payload)
+    (clocked : Step.advanceClock at_ ((State.initial instanceId variables businessKey).queueBatch (.ofRoot .seed)) = .ok fresh)
+    (unrun : fresh.transitions.contains (.ofRoot .input) = false)
+    (ran : Laws.Step.RootOpened Registry.hooks ctx payload trigger { fresh with issuing := .ofRoot .input, issueNext := 0 } opened) :
+    ∃ after, Registry.hooks.standBefore ctx start none State.root opened = .ok after := by
+  have formed := Laws.Step.advanceClock_keeps phases.toBodyPhases (phases.queueBatch ctx.program _ _ _ (Laws.Step.groupsRoots_none _)
+    (Laws.Step.groupsQueued_initial _ _ _) (Laws.State.Journalled.seed _) (Laws.State.initial_wellFormed _ _ _)) clocked
+  have entered := phases.enterUnit _ _ _ formed unrun (by simp) (Laws.Step.advanceClock_between (Proofs.State.initial_between _ _ _).1 clocked)
+  have kept := (Laws.Step.rootOpened_keeps (registered_contract registeredOps_wellFormed Proofs.State.stateFacts)
+    phases.toBodyPhases entered (Proofs.State.operations.rootStands _ _ entered) ran).2
+  rw [Laws.Registry.hooks_standBefore]
+  exact Laws.Flow.standBefore_root (Laws.Step.standingStart?_declared stands) fun entry inside _ => Laws.Step.fresh_bare clocked entry (kept ▸ inside)
 
 /-- A committed input keeps the registered hooks' state well-formed. -/
 theorem registered_stepKeeps : Proofs.State.StepKeepsWellFormed Registry.hooks :=

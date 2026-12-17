@@ -262,7 +262,7 @@ theorem anchorsAwait_frame (program : Program) : FrameAlongside program AnchorsA
 occurrences nor the slot. -/
 theorem anchorsAwait_occursAlongside (program : Program) : OccursAlongside program AnchorsAwait where
   reserve _ element scope _ _ _ _ on _ held := held.reserve element scope fun job body into => by
-    rcases on with ⟨roled, -⟩ | ⟨-, flows, -⟩ | ⟨named, same, reserved⟩
+    rcases on with ⟨roled, -⟩ | ⟨-, flows⟩ | ⟨named, same, reserved⟩
     · exact absurd (roled.symm.trans job) Laws.State.element_ne_job
     · exact absurd (flows.symm.trans into) (Laws.Step.flow_ne_multiInstance body)
     · rw [same] at into

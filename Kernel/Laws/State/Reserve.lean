@@ -169,8 +169,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
     (stands : scope ∈ scopeIds before) (busy : BusyCounted after) (reach : ReachCounted after)
     (refs : KeysApart (key before) after.occurrenceMap → RefsBy (key before) after.refs after.occurrenceMap)
     (roled : ((program.element? element).bind (·.event?)).isSome = true → counter = .element ∨ counter = .job)
-    (unbodied : counter ≠ .multiInstanceBody)
-    (unstarted : counter = .job → ((program.element? element).bind (·.start?)).isSome = false) :
+    (unbodied : counter ≠ .multiInstanceBody) :
     WellFormed program after ∧ ∀ request, Queued after request → reserved.id ∉ names request := by
   have keys : ∀ occurrence, key after occurrence = key before occurrence := fun _ => key_congr (reserves.instances _)
   have grows : ScopeGrows before after :=
@@ -430,10 +429,9 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
     · exact .inl fun evented => reserves.role ▸ roled (reserves.kind ▸ evented)
     · exact .inr ⟨found, old, rfl, rfl⟩
   case bodyRoles =>
-    refine formed.bodyRoles.transport fun found inside _ => ?_
+    refine formed.bodyRoles.transport fun found inside body => ?_
     rcases members found inside with rfl | old
-    · exact .inl ⟨fun body => absurd (reserves.role.symm.trans body) unbodied,
-        fun job => reserves.kind ▸ unstarted (reserves.role.symm.trans job)⟩
+    · exact absurd (reserves.role.symm.trans body) unbodied
     · exact .inr ⟨found, old, rfl, rfl⟩
   case issuer => exact reserves.issuer formed.issuer
   case busy => exact busy
@@ -460,7 +458,9 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   case itemRoles =>
     intro item member found inside named
     rcases members found inside with rfl | old
-    · rw [reserves.role]; exact unbodied
+    · -- no item waits on a key never issued
+      obtain ⟨waited, present, same, _⟩ := formed.owned.itemOccurrences item (reserves.items ▸ member)
+      exact absurd (same.trans named.symm) (above waited present)
     · exact formed.itemRoles item (reserves.items ▸ member) found old named
   -- A reservation takes a key never issued, so never a queued raise's thrower's.
   case raises =>

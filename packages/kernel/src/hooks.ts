@@ -991,6 +991,8 @@ function refuse(code: string): Outcome {
 export interface Hooks {
   /** Subscriptions: a start Event's occurrence began, fired by the trigger. */
   readonly arriveStart: (ctx: Ctx, header: Header, payload: StartPayload, trigger: StartTrigger, occurrence: Occurrence, state: State) => Outcome;
+  /** Starts: what a start Event's trigger writes, with the state at its logical time (`startValues` in `feature/starts.ts`). */
+  readonly startValues: (ctx: Ctx, payload: StartPayload, trigger: StartTrigger, state: State) => Result<readonly [State, readonly Binding[]]>;
   /**
    * Work: an Activity occurrence's entry, the first stage of its begin (R-69, `step/begin.ts#beginActivity`): its inputs
    * evaluated and its local scope entered, or the occurrence held (`null`).
@@ -1073,6 +1075,11 @@ export interface Hooks {
    */
   readonly armBegun: (
     ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, state: State) => Result<readonly [State, boolean]>;
+  /**
+   * Subscriptions: open the root's Event Sub-Process starts, evaluating none, ahead of the job its start Event stands as
+   * (`programStandingStart`), whose run evaluates them (`armBegun`).
+   */
+  readonly openRoot: (ctx: Ctx, state: State) => Outcome;
   /** Propagation: `Signal.raise`. */
   readonly raise: (ctx: Ctx, raised: Raised, origin: Origin, state: State) => Outcome;
   /** Compensation: `Signal.compensate`. */
@@ -1105,10 +1112,10 @@ export interface Hooks {
   /** Flow: leave through flows. */
   readonly outflow: (ctx: Ctx, occurrence: Occurrence, leave: Leave, state: State) => Outcome;
   /**
-   * Flow: a token taken on `incoming` reached `element`, which stands its `asyncBefore` as a job (`elementJobBefore`), so
-   * the arrival opens that job in its scope occurrence instead of beginning the element.
+   * Flow: `element` stands its `asyncBefore` as a job in the scope occurrence instead of beginning: a token taken on
+   * `incoming` reached it (`elementJobBefore`), or no flow did, as for a start Event (`programStandingStart`).
    */
-  readonly standBefore: (ctx: Ctx, element: ElementId, incoming: FlowId, scope: ScopeOccurrenceId, state: State) => Outcome;
+  readonly standBefore: (ctx: Ctx, element: ElementId, incoming: FlowId | null, scope: ScopeOccurrenceId, state: State) => Outcome;
   /** MultiInstance: one instance of the body occurrence completed. */
   readonly instanceCompleted: (ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, writes: readonly Binding[], state: State) => Outcome;
   /** Compensation: a compensation handler's occurrence completed. */
@@ -1153,6 +1160,7 @@ export interface Hooks {
 
 export const defaultHooks: Hooks = {
   arriveStart: () => refuse("start"),
+  startValues: () => semanticFailure(SemanticCause.Invariant, "startValues"),
   enterActivity: () => semanticFailure(SemanticCause.Invariant, "activity"),
   behaveActivity: () => refuse("activity"),
   enterBody: () => semanticFailure(SemanticCause.Invariant, "multiInstance"),
@@ -1174,6 +1182,7 @@ export const defaultHooks: Hooks = {
   triggerActivity: () => refuse("triggerActivity"),
   trigger: () => refuse("trigger"),
   armBegun: () => semanticFailure(SemanticCause.Invariant, "armBegun"),
+  openRoot: () => refuse("openRoot"),
   raise: () => refuse("raise"),
   compensate: () => refuse("compensate"),
   compensationReady: () => refuse("compensationReady"),

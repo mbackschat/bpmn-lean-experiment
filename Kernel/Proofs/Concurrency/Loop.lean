@@ -161,10 +161,10 @@ theorem opensAttempt_settles (contract : HookContract hooks hookWrites WellForme
     have between := advanceClock_between (initial _ _ _).2 clocked
     have byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks hookWrites keep → BodyPhases keep pick →
         keep (inputCtx hooks program none (.start payload)).program { first with issuing := .ofRoot .input, issueNext := 0 } →
-        ∀ next, Step.begin hooks (inputCtx hooks program none (.start payload))
-          { element, scope := State.root, trigger := payload.trigger } { first with issuing := .ofRoot .input, issueNext := 0 } =
+        ∀ next, Step.beginRoot hooks (inputCtx hooks program none (.start payload))
+          element payload.trigger { first with issuing := .ofRoot .input, issueNext := 0 } =
             .ok next → keep (inputCtx hooks program none (.start payload)).program next :=
-      fun _ keeps keepPhases kept _ begun => begin_keeps keeps keepPhases facts kept admitted_fresh
+      fun _ keeps keepPhases kept _ begun => beginRoot_keeps keeps keepPhases facts kept
         (.inl ⟨by simp, by simp, .inr ⟨by simp, by simp,
           keeps.startsFired _ _ _ starting _ (Laws.Hooks.chooseStart_mem chosen)⟩⟩) begun
     have moved := microStep_carries contract phases pipeline framing (fun _ _ held => held) started between byBody stepped

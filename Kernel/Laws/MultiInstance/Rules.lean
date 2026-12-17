@@ -31,21 +31,6 @@ open Kernel.Laws.Step (OccurPending)
 def LoopOf (program : Program) (element : ElementId) (loop : MultiInstance) : Prop :=
   ((program.element? element).bind (·.envelope?)).bind (·.multiInstance) = some loop
 
-/-- A looping element may anchor a job: a start Event carries no envelope (`Laws.Step.start?_bare`), so an instance's
-`asyncAfter` anchor (R-04) numbers on its job counter. -/
-theorem LoopOf.anchorable {program : Program} {element : ElementId} {loop : MultiInstance}
-    (looped : LoopOf program element loop) : Laws.IL.JobAnchorable program element := by
-  refine Laws.IL.JobAnchorable.of_unstarted ?_
-  cases found : program.element? element with
-  | none => simp
-  | some located =>
-    rw [LoopOf, found] at looped
-    cases typed : located.start? with
-    | none => simp [typed]
-    | some started =>
-      obtain ⟨header, payload⟩ := started
-      simp [(Laws.Step.start?_bare typed).2] at looped
-
 /-- The program's identifiers are unique: no two of its elements share a header identifier, and no boundary of its
 elements has an identifier that names an element. It is the IL contract that `Boundary.id` "is unique in the program,
 as `Header.id` is" (`Kernel/IL/Types.lean:118`), which compiled programs satisfy and the codec does not check: an

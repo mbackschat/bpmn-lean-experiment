@@ -1162,16 +1162,6 @@ export function programTarget(program: Program, flow: FlowId): ElementId | null 
   return programFlow(program, flow)?.target ?? null;
 }
 
-/**
- * Lean's `Program.jobAnchorable`: whether a job's anchor may number on the job counter of `id`: any element but a start
- * Event, which numbers on its own counter only, so no begin of a start Event's reservation names a job's anchor. A
- * looping element's anchor is its Multi-Instance body's job, on the job counter, which no instance numbers on.
- */
-export function programJobAnchorable(program: Program, id: ElementId): boolean {
-  const element = programElement(program, id);
-  return element === null || elementStart(element) === null;
-}
-
 export function programSource(program: Program, flow: FlowId): ElementId | null {
   return programFlow(program, flow)?.source ?? null;
 }
@@ -1187,6 +1177,20 @@ export function programChildren(program: Program, parent: ElementId | null): rea
     const header = elementHeader(element);
     return header.parent === parent && !(parent === null && programInCalledProcess(program, header.id));
   });
+}
+
+/**
+ * Lean's `Program.standingStart?`: the start Event `id` of the root process where its `asyncBefore` stands as a job
+ * (R-37): the instance starts with that job in place of the start's begin, as CIB makes the process start the job's
+ * operation (`PvmAtomicOperationProcessStart.java:31-38`). Read off the root's children, so the job's element is one the
+ * root declares. A called process's start and a Sub-Process's are none, since the scope that begins them opens no job.
+ */
+export function programStandingStart(program: Program, id: ElementId): StartPayload | null {
+  for (const child of programChildren(program, null)) {
+    const start = elementStart(child);
+    if (start !== null && start[0].id === id && start[1].envelope.asyncBefore) return start[1];
+  }
+  return null;
 }
 
 /**

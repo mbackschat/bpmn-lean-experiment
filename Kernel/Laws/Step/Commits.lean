@@ -211,7 +211,7 @@ theorem start_body (facts : StateFacts) {program : Program} {payload : StartInpu
         (payload.variables.map (·.2)) <;>
       simp_all [SeqRight.seqRight, Except.bind]
   refine ⟨start, moved, settled, clocked, some element, _, fun _ keeps keepPhases kept _ begun => ?_, stepped, settling, made⟩
-  exact begin_keeps keeps keepPhases facts kept admitted_fresh
+  exact beginRoot_keeps keeps keepPhases facts kept
     (.inl ⟨rfl, rfl, .inr ⟨rfl, rfl, keeps.startsFired _ _ _ firedRoot _ (Laws.Hooks.chooseStart_mem picked)⟩⟩) begun
 
 /-- A start settles with no running batch in a state that keeps `inv` and `aux start` of the state `start` its closure

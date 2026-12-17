@@ -245,10 +245,10 @@ theorem fired_complete {state : State} (formed : Laws.State.WellFormed program s
 /-- A fired start Event's Event Sub-Process, begun with its reservation in the item's scope occurrence, keeps
 `WellFormed`. -/
 theorem fired_begin {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
-    (fired : Laws.State.Fired program state item) (start : ((program.element? item.element).bind (·.start?)).isSome = true)
+    (fired : Laws.State.Fired program state item) (site : item.site = .start) (start : ((program.element? item.element).bind (·.start?)).isSome = true)
     (element : ElementId) (writes : List (String × Value)) : Laws.State.WellFormed program
       (state.signal (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence })) :=
-  have ⟨beginnable, unclaimed, placed⟩ := fired.2.2.2.2.1 start
+  have ⟨beginnable, unclaimed, placed⟩ := fired.2.2.2.2.1 site start
   Laws.State.signal_named_wellFormed formed fired.1 (by simp [Laws.State.names])
     (fun id named => by
       simp only [Laws.State.names, Option.toList, List.nil_append, List.mem_singleton] at named

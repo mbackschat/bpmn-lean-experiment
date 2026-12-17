@@ -369,6 +369,16 @@ theorem start?_bare {element : Element} {header : Header} {payload : StartPayloa
   cases element <;> simp_all [Laws.IL.start?_start, Laws.IL.header_start, Laws.IL.envelope?_start,
     Laws.IL.start?_activity, Laws.IL.start?_event, Laws.IL.start?_scope, Laws.IL.start?_gateway]
 
+/-- The root process declares a start that stands its `asyncBefore` as a job. -/
+theorem standingStart?_declared {program : Program} {start : ElementId} {payload : StartPayload}
+    (stands : program.standingStart? start = some payload) :
+    ((program.children none).any fun child => (program.element? child.header.id).any (·.declares start)) = true := by
+  obtain ⟨child, member, _, started⟩ := Laws.IL.standingStart?_child stands
+  obtain ⟨_, typed, named⟩ := started
+  refine List.any_eq_true.mpr ⟨child, member, ?_⟩
+  rw [← named, ← (start?_bare typed).1]
+  exact Laws.IL.element?_declares (Laws.IL.mem_children member)
+
 /-- An occurrence that continues by its flows is no Multi-Instance instance. -/
 theorem flow_ne_multiInstance (body : OccurrenceId) : Continuation.flow ≠ .multiInstance body := nofun
 
@@ -786,6 +796,12 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     (∀ scope, opened = some scope → ScopeStands state scope) →
     hooks.armBegun ctx host boundaries opened state = .ok (after, interrupted) →
     inv ctx.program after ∧ BeginFrame state after
+  /-- What a start stood as a job writes is read with the clock moved at most (`Step.standRoot`). -/
+  startValues : ∀ ctx payload trigger state after values,
+    hooks.startValues ctx payload trigger state = .ok (after, values) → ∃ atMs, after = { state with logicalTimeMs := atMs }
+  /-- The opening of the root's Event Sub-Process starts ahead of the start's job, anchored by the root, which stands. -/
+  openRoot : ∀ ctx state after, inv ctx.program state → ScopeStands state State.root →
+    hooks.openRoot ctx state = .ok after → inv ctx.program after ∧ BeginFrame state after
   arriveGateway : ∀ ctx header payload occurrence state after arms, inv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true → Laws.Flow.GatewayOf ctx.program state occurrence header payload →
     hooks.arriveGateway ctx header payload occurrence state = .ok (after, arms) →
@@ -871,9 +887,9 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     leave ≠ .raised → Laws.Flow.LeavesFrom (src ctx.program) ctx.program state occurrence leave →
     hooks.outflow ctx occurrence leave state = .ok after → inv ctx.program after
   /-- A token's arrival at an element that stands its `asyncBefore` as a job, in a scope occurrence that stands
-  (`Step.requireScope`), by a flow that ends at the element (`Step.arrive`). -/
+  (`Step.requireScope`), by a flow that ends at the element (`Step.arrive`), or by none. -/
   standBefore : ∀ ctx element incoming scope state after, inv ctx.program state → ScopeStands state scope →
-    ctx.program.target? incoming = some element →
+    (∀ flow, incoming = some flow → ctx.program.target? flow = some element) →
     hooks.standBefore ctx element incoming scope state = .ok after → inv ctx.program after
   instanceCompleted : ∀ ctx body occurrence writes state after, inv ctx.program state →
     ScopeStands state occurrence.scope →

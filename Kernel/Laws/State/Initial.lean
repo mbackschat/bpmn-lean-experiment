@@ -193,6 +193,14 @@ theorem initial_rootIssued (instanceId : String) (variables : List (String × Va
   (initial_historic instanceId variables businessKey).issued_key (by simp only [initial_eq, root_eq, List.mem_map,
       scopes_eq, mem_scopeList_single, exists_eq_left])
 
+/-- The fresh instance's root holds no element and calls no instance, so it declares the root process's elements. -/
+theorem initial_bare (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
+    ∀ entry ∈ (State.initial instanceId variables businessKey).scopes, entry.element = none ∧ entry.calledInstance = none := by
+  intro entry inside
+  simp only [initial_eq, scopes_eq, mem_scopeList_single] at inside
+  subst inside
+  exact ⟨rfl, rfl⟩
+
 /-- The fresh instance runs no Multi-Instance body. -/
 theorem initial_bodies (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     (State.initial instanceId variables businessKey).slots.multiInstances = [] := by simp only [initial_eq,

@@ -311,7 +311,6 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
   element's job counter, anchored where the instance was entered for it, as `stage` is. -/
   standAfter : ∀ state run index scope writes, inv state → run ∈ state.slots.multiInstances →
     run.activeIndex scope = some index → scope ∈ Laws.State.scopeIds state →
-    Laws.IL.JobAnchorable program run.element →
     Laws.Flow.Anchored inv program
       (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) run.element scope →
     inv (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) ∧

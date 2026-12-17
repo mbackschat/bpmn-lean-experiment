@@ -817,6 +817,7 @@ theorem compact_itemRoles' (ran : compactSpec schedule start log s = .ok t) (cou
   have role := mapped.role
   rw [renamedItem_occurrence, originalId] at same
   rw [role]
+  simp only [Laws.State.mapHost_role]
   exact roles old inside original originalIn
     (renamed_apart counted issued owned rooted keys (item_issued issued owned inside) originalIn same.symm).symm
 

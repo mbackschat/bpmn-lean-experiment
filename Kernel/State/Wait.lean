@@ -141,13 +141,14 @@ structure EffectDetail where
   priority : Option Int := none
 
 /-- Which side of its element an asynchronous continuation's job stands on, and the flow it resumes by: `before` stands
-in place of an arrival by `incoming`, which its job input makes afresh; `after` stands once the element's occurrence
+in place of an element's begin, which its job input makes afresh, arriving by `incoming`, the flow whose arrival opened
+it, or by none, as a root start's does (`Program.standingStart?`); `after` stands once the element's occurrence
 completed, and its job input moves a fresh token on `flow`, one job per flow the completion left by (CIB-EXT-0027);
 `finish` stands once the occurrence of an element with no outgoing flow completed, and its job input ends the path
 there, as CIB's `asyncAfter` defers `ACTIVITY_END` (`PvmAtomicOperationActivityEnd.java:41-43`).
 Identifying data only: none carries a request or a continuation. -/
 inductive JobPhase where
-  | before (incoming : FlowId)
+  | before (incoming : Option FlowId)
   | after (flow : FlowId)
   | finish
   /-- A Multi-Instance instance's `asyncBefore` job (R-01): it stands on the instance's own reservation on its element's
@@ -195,13 +196,13 @@ structure JobPlace where
 
 /-- Where a job of each phase stands at `element`, one arm per phase, so an opener states its own phase's alone and a new
 phase adds an arm (hub class H7). An instance's `asyncBefore` job stands on the instance's own reservation; every other on
-its element's job counter, whose anchors are of no start Event (`Laws.State.BodyRoles`): a `before` job where its flow
-ends, a `finish` job where none leaves, an instance's `asyncAfter` job continuing into its body, a Compensation Event
-Sub-Process's job in the scope occurrence entered for it. `Feature.Subscriptions.fireJob` checks an `after` job's flow.
+its element's job counter: a `before` job where its flow, if any, ends, a `finish` job where none leaves, an instance's
+`asyncAfter` job continuing into its body, a Compensation Event Sub-Process's job in the scope occurrence entered for
+it. `Feature.Subscriptions.fireJob` checks an `after` job's flow.
 It is defined beside the type, and `JobPlace` with it, since a `Laws` module defining it would be one more owner of
 `JobPhase` (guard 1). -/
 def JobPhase.Stands (program : Program) (element : ElementId) (place : JobPlace) : JobPhase → Prop
-  | .before incoming => place.role = .job ∧ program.target? incoming = some element
+  | .before incoming => place.role = .job ∧ ∀ flow, incoming = some flow → program.target? flow = some element
   | .after _ => place.role = .job
   | .finish => place.role = .job ∧ (program.outgoing? element).any (·.isEmpty) = true
   | .staged =>
@@ -213,7 +214,7 @@ def JobPhase.Stands (program : Program) (element : ElementId) (place : JobPlace)
 /-- The phase with each flow it names replaced by `f`'s, as publication names a flow as its author wrote it
 (`Host.publicJob`). -/
 def JobPhase.mapFlows (f : FlowId → FlowId) : JobPhase → JobPhase
-  | .before incoming => .before (f incoming)
+  | .before incoming => .before (incoming.map f)
   | .after flow => .after (f flow)
   | .finish => .finish
   | .staged => .staged

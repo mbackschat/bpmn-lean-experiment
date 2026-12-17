@@ -81,6 +81,7 @@ import {
   type AttachedIndex, busyMark, busyUnmark, type CalledIndex, calledNames, countUnmark, type ElementIndex, idleReport, idleReportedScopes, idleSeedOf, itemIndexesMoved, type LeftInstances,
   leftRecord, occurrenceBusy, openItemBusy, ownedIn, type OwnerIndex, openItemReach, ownersDrop, ownersPut, scopeReach, type TokenIndex, tokensAdd, tokensReplaced, tokensTake,
 } from "./state/busy.js";
+export { itemByElement, itemsIn } from "./state/busy.js";
 export { busyMark, busyUnmark, idleReport, idleReportedScopes, idleSeedOf, occurrenceBusy, openItemBusy, openItemReach, scopeReach, type TokenIndex, tokensReplaced, tokensTake };
 import { reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./state/reach.js";
 export { reachKey, reachKeyParts, reachKeys, ReachKeyTag, type ReachEntry, type ReachIndex, type ReachKey, reachMark, reachUnmark } from "./state/reach.js";

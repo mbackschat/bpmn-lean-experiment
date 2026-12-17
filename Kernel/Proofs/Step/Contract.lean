@@ -662,6 +662,13 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   behaveSubProcess _ _ _ _ _ _ _ _ holds named entered ready ran := by
     rw [Laws.Registry.hooks_behaveSubProcess] at ran
     exact Laws.Scopes.behaveSubProcess_keeps (ops.scopes _) holds named entered ready ran
+  startValues _ _ _ _ _ _ ran := by
+    rw [Laws.Registry.hooks_startValues] at ran
+    exact Laws.Starts.startValues_clock ran
+  openRoot _ _ _ holds stands ran := by
+    rw [Laws.Registry.hooks_openRoot] at ran
+    have opened := Laws.Subscriptions.openRoot_frame (ops.subscriptions _) (ops.issuer _) (ops.opens _) holds stands ran
+    exact ⟨opened.1, opened.2.begin⟩
   armBegun _ _ _ _ _ _ _ holds member begun stands entered ran := by
     rw [Laws.Registry.hooks_armBegun] at ran
     exact registered_armBegun ops holds member begun stands entered ran

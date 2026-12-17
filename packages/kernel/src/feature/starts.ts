@@ -96,9 +96,8 @@ function startPayload(hooks: StartsHooks, ctx: Ctx, nowMs: number, subscription:
 }
 
 /**
- * `Hooks.arriveStart`: a start Event leaves on its outgoing flows, writing what its trigger carried; a none trigger's
- * start was consumed by the input that names it. A Signal start's variables are its start values only under
- * `SignalPayload.variables`; under `none` a Signal carries no data (BPMN 2.0.2 §10.5.1), so variables are rejected.
+ * `Hooks.arriveStart`: a start Event leaves on its outgoing flows, writing what its trigger carried (`startValues`); a none
+ * trigger's start was consumed by the input that names it.
  */
 export function arriveStart(hooks: StartsHooks, ctx: Ctx, _header: Header, payload: StartPayload, trigger: StartTrigger, occurrence: Occurrence, state: State): Outcome {
   const started = startValues(hooks, ctx, payload, trigger, state);
@@ -107,7 +106,12 @@ export function arriveStart(hooks: StartsHooks, ctx: Ctx, _header: Header, paylo
   return committed(signal(current, completeSignal(occurrence.id, leaveOutgoing, values, WriteRule.Outward)));
 }
 
-function startValues(hooks: StartsHooks, ctx: Ctx, payload: StartPayload, trigger: StartTrigger, state: State): Result<readonly [State, readonly Binding[]]> {
+/**
+ * `Hooks.startValues`: what a start's trigger writes, with the state at the trigger's logical time. A Signal start's
+ * variables are its start values only under `SignalPayload.variables`; under `none` a Signal carries no data (BPMN 2.0.2
+ * §10.5.1), so variables are rejected.
+ */
+export function startValues(hooks: StartsHooks, ctx: Ctx, payload: StartPayload, trigger: StartTrigger, state: State): Result<readonly [State, readonly Binding[]]> {
   switch (trigger.tag) {
     case StartTriggerTag.Timer:
       return committed([{ ...state, logicalTimeMs: trigger.logicalTimeMs }, []]);

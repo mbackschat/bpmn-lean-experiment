@@ -437,9 +437,9 @@ theorem numbering_occursAlongside {below : Issue → Issue → Prop} (program : 
     ⟨(runsFramed_occursAlongside program).reserve s element scope role continuation formed stands on
       (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
       fun apart => (kept.2 apart).reserve formed (by
-        rcases on with ⟨roled, flows, reservable⟩ | ⟨job, flows, anchorable⟩ | ⟨body, into, reserved⟩
+        rcases on with ⟨roled, flows, reservable⟩ | ⟨job, flows⟩ | ⟨body, into, reserved⟩
         · exact .inl ⟨flows, reservableOn_unlooped apart (.inl ⟨roled, reservable⟩)⟩
-        · exact .inl ⟨flows, reservableOn_unlooped apart (.inr ⟨job, anchorable⟩)⟩
+        · exact .inl ⟨flows, reservableOn_unlooped apart (.inr job)⟩
         · exact .inr ⟨⟨body, into⟩, reserved.unslotted⟩) stands.mem⟩
   occur s element scope leave writes rule formed source anchored kept :=
     ⟨(runsFramed_occursAlongside program).occur s element scope leave writes rule formed

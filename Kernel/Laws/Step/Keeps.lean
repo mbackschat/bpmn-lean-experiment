@@ -766,6 +766,57 @@ theorem microStep_carries (contract : HookContract hooks hookWrites inv) (phases
 
 end Walk
 
+/-- What a start stood as a job runs before that job opens keeps `inv` and every scope occurrence. -/
+theorem rootOpened_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick)
+    {ctx : Ctx} {payload : StartPayload} {trigger : StartTrigger} {state opened : State}
+    (holds : inv ctx.program state) (stands : ScopeStands state State.root)
+    (ran : RootOpened hooks ctx payload trigger state opened) :
+    inv ctx.program opened ∧ opened.scopes = state.scopes := by
+  obtain ⟨started, values, written, rest⟩ := ran
+  obtain ⟨offered, valued, wrote, rest⟩ := rest
+  obtain ⟨offering, opens⟩ := rest
+  obtain ⟨atMs, rfl⟩ := contract.startValues _ _ _ _ _ _ valued
+  have clocked := phases.clock _ _ atMs holds
+  have rootStarted : ScopeStands { state with logicalTimeMs := atMs } State.root := stands
+  have writtenHolds := (contract.writeOutputs _ _ _ _ _ _ clocked rootStarted wrote).1
+  have writes := contract.writeFrame _ _ _ _ _ _ wrote
+  obtain ⟨shown, showing, rfl⟩ := offerBegun_ok offering
+  have shows := (contract.writtenFrame _ _ _ _ showing).1
+  obtain ⟨openedHolds, frame⟩ := contract.openRoot _ _ _
+    (phases.offered _ _ written.writes.length (contract.written _ _ _ _ writtenHolds showing))
+    (shows.scopeStands (writes.scopeStands rootStarted)) opens
+  exact ⟨openedHolds, frame.scopes.trans (shows.scopes.trans writes.scopes)⟩
+
+/-- The state a start input's work begins on is the fresh instance's at the input's time, whose root holds no element and
+calls no instance. -/
+theorem fresh_bare {at_ : Option Nat} {instanceId : String} {variables : List (String × Value)} {businessKey : Option String}
+    {fresh : State} (clocked : advanceClock at_
+      ((State.initial instanceId variables businessKey).queueBatch (.ofRoot .seed)) = .ok fresh) :
+    ∀ entry ∈ fresh.scopes, entry.element = none ∧ entry.calledInstance = none := by
+  have scopes : fresh.scopes = (State.initial instanceId variables businessKey).scopes := by
+    rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> rw [Laws.State.queueBatch_grouped_eq] <;>
+      exact Laws.State.scopes_congr rfl
+  exact fun entry inside => Laws.State.initial_bare _ _ _ entry (scopes ▸ inside)
+
+/-- A start stood as a job keeps `inv`: the root still stands where the job, which no flow opens, stands. -/
+theorem standRoot_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick)
+    {ctx : Ctx} {start : ElementId} {payload : StartPayload} {trigger : StartTrigger} {state after : State}
+    (holds : inv ctx.program state) (ran : standRoot hooks ctx start payload trigger state = .ok after) :
+    inv ctx.program after := by
+  obtain ⟨stands, opened, rooted, stood⟩ := standRoot_ok ran
+  obtain ⟨openedHolds, scopes⟩ := rootOpened_keeps contract phases holds stands rooted
+  have ⟨entry, inside, named⟩ := stands
+  exact contract.standBefore _ _ _ _ _ _ openedHolds ⟨entry, scopes ▸ inside, named⟩ (fun _ same => by cases same) stood
+
+/-- A start input's work keeps `inv`: the start's job, or the start's begin. -/
+theorem beginRoot_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (facts : StateFacts)
+    {ctx : Ctx} {start : ElementId} {trigger : StartTrigger} {state after : State} (holds : inv ctx.program state)
+    (origin : BeginOrigin pick inv ctx.program state { element := start, scope := State.root, trigger })
+    (ran : beginRoot hooks ctx start trigger state = .ok after) : inv ctx.program after := by
+  rcases beginRoot_ok ran with ⟨payload, -, stood⟩ | begun
+  · exact standRoot_keeps contract phases holds stood
+  · exact begin_keeps contract phases facts holds admitted_fresh origin begun
+
 /-- A moved token's micro-step concludes from a state that keeps `inv` and a side invariant, each under the unit as the
 issuer, the token taken under `pick`. -/
 theorem moveToken_concludes {side : Program → State → Prop} (contract : HookContract hooks hookWrites inv)
@@ -783,8 +834,8 @@ theorem moveToken_concludes {side : Program → State → Prop} (contract : Hook
   | flow flow scope =>
     obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline (fun next arrived => by
       obtain ⟨_, target, ⟨_, stands, opened⟩ | ⟨_, begun⟩⟩ := arrive_ok arrived
-      · exact ⟨contract.standBefore _ _ _ _ _ _ holds stands target opened,
-          sideContract.standBefore _ _ _ _ _ _ sideHolds stands target opened⟩
+      · exact ⟨contract.standBefore _ _ _ _ _ _ holds stands (fun _ same => by cases same; exact target) opened,
+          sideContract.standBefore _ _ _ _ _ _ sideHolds stands (fun _ same => by cases same; exact target) opened⟩
       exact ⟨begin_keeps contract phases facts holds admitted_fresh
           (.inl ⟨rfl, rfl, .inl ⟨queue, flow, held, ⟨target, rfl⟩, taken.free⟩⟩) begun,
         begin_keeps sideContract sidePhases facts sideHolds admitted_fresh

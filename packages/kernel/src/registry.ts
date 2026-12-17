@@ -39,9 +39,16 @@ const propagationHooks: Propagation.PropagationHooks = {
   handlerFailed: Compensation.handlerFailed,
 };
 
+/** `Hooks.eventStart`: Scopes reads an Event Sub-Process's start and declared flag; Subscriptions decides whether that start interrupts. */
+const startReading: Hooks["eventStart"] = (payload) => {
+  const read = Scopes.eventStart(payload);
+  return read === null ? null : [read[0], Subscriptions.startInterrupts(read[0], read[1])];
+};
+
 export const hooks: Hooks = {
   ...defaultHooks,
   arriveStart: (ctx, header, payload, trigger, occurrence, state) => Starts.arriveStart(startsHooks, ctx, header, payload, trigger, occurrence, state),
+  startValues: (ctx, payload, trigger, state) => Starts.startValues(startsHooks, ctx, payload, trigger, state),
   enterActivity: Work.enterActivity,
   behaveActivity: (ctx, header, payload, occurrence, inputs, arrived, state) =>
     Work.behaveActivity(workHooks, ctx, header, payload, occurrence, inputs, arrived, state),
@@ -64,6 +71,7 @@ export const hooks: Hooks = {
   triggerActivity: (ctx, header, payload, item, fired, state) => Work.triggerActivity(workHooks, ctx, header, payload, item, fired, state),
   trigger: (ctx, item, fired, state) => Subscriptions.trigger(subscriptionsHooks, ctx, item, fired, state),
   armBegun: Subscriptions.armBegun,
+  openRoot: Subscriptions.openRoot,
   raise: (ctx, raised, origin, state) => Propagation.raise(propagationHooks, ctx, raised, origin, state),
   compensate: Compensation.compensate,
   compensationReady: Compensation.ready,
@@ -88,9 +96,5 @@ export const hooks: Hooks = {
   correlates: Correlation.correlates,
   startsFired: (ctx, input) => Starts.startsFired(startsHooks, ctx, input),
   delivered: Delivery.delivered,
-  // Scopes reads an Event Sub-Process's start and declared flag; Subscriptions decides whether that start interrupts.
-  eventStart: (payload) => {
-    const read = Scopes.eventStart(payload);
-    return read === null ? null : [read[0], Subscriptions.startInterrupts(read[0], read[1])];
-  },
+  eventStart: startReading,
 };

@@ -89,7 +89,7 @@ structure Capabilities where
 job, then its instances' `asyncBefore` job where it stages them (`Program.stagesInstances`) and their `asyncAfter` job
 (R-04), CIB's at the inner activity, parsed after the body's (`BpmnParse.java:2412-2426`), then each Timer it declares, then per boundary its `asyncAfter` job and its Timer, under the boundary, as CIB parses
 a boundary's continuation before its definition (`BpmnParse.java:3281`): every position where the kernel stands a job
-(`Element.jobBefore`, `Element.jobAfter`, a boundary's `asyncAfter`, R-36) and every Timer, whose due time is its job's.
+(`Element.jobBefore`, `Element.jobAfter`, the root's start, `Program.standingStart?`, a boundary's `asyncAfter`, R-36) and every Timer, whose due time is its job's.
 Whether a consumer compares CIB's parse-phase order across elements is open (R-36's D13). Which positions stand jobs is
 the profile's compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to
 its own deployed definition. An Event Sub-Process's Timer start is published under the Event Sub-Process, which holds
@@ -106,6 +106,7 @@ def jobDefinitions (program : Program) : List JobDefinitionKey :=
     (if element.jobBefore then [job element.header.id .asyncBefore subject] else []) ++
       (if element.jobAfter then [job element.header.id .asyncAfter subject] else []) ++
       (if program.stagesInstances element.header.id then [job element.header.id .asyncBefore] else []) ++
+      (if (program.standingStart? element.header.id).isSome then [job element.header.id .asyncBefore] else []) ++
       -- A Compensation Event Sub-Process's `asyncBefore` job (R-07, `Element.standsHandler`).
       (if element.standsHandler then [job element.header.id .asyncBefore] else []) ++
       (if element.envelope?.any (·.multiInstance.any (·.asyncAfter)) then [job element.header.id .asyncAfter] else []) ++

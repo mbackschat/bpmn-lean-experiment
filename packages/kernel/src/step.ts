@@ -25,7 +25,7 @@
  */
 import {
   BranchSchedule, ElementTag, assertNever, elementActivity, elementHeader, elementJobBefore, programElement,
-  programSourceType, programTarget, type ElementId, type FlowId, type MultiInstance, type Program,
+  programSourceType, programStandingStart, programTarget, type ElementId, type FlowId, type MultiInstance, type Program, type StartPayload,
 } from "./il/types.js";
 import {
   CauseTag, ContinuationTag, FailureTag, FiredTag, InputTag,
@@ -33,7 +33,7 @@ import {
   queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
   type Binding, type Cause, type Fired, type Input, type Token,
   type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
-  type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type State,
+  type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type StartTrigger, type State,
   SemanticCause, semanticFailure, itemAt, openKindView, type OccurrenceId,
   compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedHas,
   orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag,
@@ -56,7 +56,7 @@ import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded }
 import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
 import { commandResumed, deliveredResumed, effectResumed, firedResumed, issuerContext, timerItem, withTakeOrder } from "./step/context.js";
 import { queueReleases, releaseHeld } from "./step/release.js";
-import { begin, beginActs, bodyLoop } from "./step/begin.js";
+import { begin, beginActs, bodyLoop, offerBegun } from "./step/begin.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
 export function signalName(next: Signal): string {
@@ -256,6 +256,35 @@ function microStep(
   if (!next.ok) return next;
   const absorbed = deferred(ctx.program, next.value, absorb(hooks, ctx, before, next.value));
   return absorbed.ok ? deferred(ctx.program, absorbed.value, conclude(hooks, ctx, unit, cause, element, owner, absorbed.value)) : absorbed;
+}
+
+/**
+ * Stand the root's start Event `start` as its `asyncBefore` job (R-37), in CIB's order (`PvmExecutionImpl.java:278-295`):
+ * what the trigger carried is written, the root's Event Sub-Process starts open, then the job stands. The write is offered
+ * to no Conditional among them, which the job's run evaluates first: CIB delays the variable events of a starting
+ * instance, and a job reloads it without them (`PvmAtomicOperationProcessStart.java:62-77`).
+ */
+function standRoot(hooks: Hooks, ctx: Ctx, start: ElementId, payload: StartPayload, trigger: StartTrigger, state: State): Outcome {
+  const gone = requireScope(state, root);
+  if (gone !== null) return gone;
+  const valued = hooks.startValues(ctx, payload, trigger, state);
+  if (!valued.ok) return failedWith(valued.failure);
+  const written = hooks.writeOutputs(ctx, root, valued.value[1], WriteRule.Outward, valued.value[0]);
+  if (!written.ok) return written;
+  const offered = offerBegun(hooks, ctx, written.value);
+  if (!offered.ok) return offered;
+  const opened = hooks.openRoot(ctx, offered.value);
+  return opened.ok ? hooks.standBefore(ctx, start, null, root, opened.value) : opened;
+}
+
+/**
+ * What a start input runs: the start Event's begin in the root, or its job in the begin's place (`standRoot`), whose run
+ * begins it.
+ */
+function beginRoot(hooks: Hooks, ctx: Ctx, start: ElementId, trigger: StartTrigger, state: State): Outcome {
+  const payload = programStandingStart(ctx.program, start);
+  return payload === null ? begin(hooks, ctx, beginRequest({ element: start, scope: root, trigger }), state)
+    : standRoot(hooks, ctx, start, payload, trigger, state);
 }
 
 /** Route a token on `flow` to its target, which opens its `asyncBefore` job where it stands one (`Hooks.standBefore`), else begins. */
@@ -535,7 +564,7 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
       if (!fresh.ok) return fresh;
       const unit = unitRoot({ tag: UnitRootTag.Input });
       const started = admitHeadThen(hooks, ctx, true, () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: InputTag.Start }, start.value, root,
-        (state) => begin(hooks, ctx, beginRequest({ element: start.value, scope: root, trigger: payload.trigger }), state), fresh.value));
+        (state) => beginRoot(hooks, ctx, start.value, payload.trigger, state), fresh.value));
       return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound(ctx), fresh.value, started.value, unit, choice)) : started;
     }
     case InputTag.Command: {

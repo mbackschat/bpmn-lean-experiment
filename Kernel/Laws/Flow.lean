@@ -180,22 +180,23 @@ structure FlowOps (program : Program) (inv : State → Prop) (src : State → Pr
     occurrence.begun = true → LeaveOffered inv program state occurrence.id leave →
     inv (state.signal (.complete occurrence.id leave writes rule))
   /-- An asynchronous continuation's `before` job opened in a scope occurrence that stands, for an element the scope
-  occurrence declares or a boundary of one (`Element.declares`, of the element found under the child's identity), no
-  start Event, on its job counter (`Feature.Flow.openJob`), where its flow ends. One field per phase, each over that
+  occurrence declares or a boundary of one (`Element.declares`, of the element found under the child's identity), on
+  its job counter (`Feature.Flow.openJob`), where its flow, if any, ends. One field per phase, each over that
   phase's payload (opener reshape P, owner 2026-12-11), so its filler proves that phase's arm of `JobPhase.Stands` alone. -/
   openBefore : ∀ state element scope incoming dueMs, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
     (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
-      host.declares element = true) → Laws.IL.JobAnchorable program element → program.target? incoming = some element →
+      host.declares element = true) →
+    (∀ flow, incoming = some flow → program.target? flow = some element) →
     inv (state.openSubscription (.job { phase := .before incoming, dueMs }) element scope .job).1
   /-- An `after` job, as `openBefore`; the flow it names is one `Feature.Subscriptions.fireJob` checks (D3). -/
   openAfter : ∀ state element scope flow dueMs, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
     (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
-      host.declares element = true) → Laws.IL.JobAnchorable program element →
+      host.declares element = true) →
     inv (state.openSubscription (.job { phase := .after flow, dueMs }) element scope .job).1
   /-- A `finish` job, as `openBefore`, of an element or boundary that no flow leaves. -/
   openFinish : ∀ state element scope dueMs, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
     (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
-      host.declares element = true) → Laws.IL.JobAnchorable program element →
+      host.declares element = true) →
     (program.outgoing? element).any (·.isEmpty) = true →
     inv (state.openSubscription (.job { phase := .finish, dueMs }) element scope .job).1
 
@@ -282,7 +283,7 @@ private theorem openJobs_keeps {inv src : State → Prop} {ctx : Ctx} (scope : S
     ∀ (jobs : List (ElementId × JobPhase)), (∀ job ∈ jobs, ∀ state dueMs, inv state →
       (∃ entry ∈ state.scopes, entry.id = scope) →
       (∃ child ∈ state.childrenOf ctx.program scope, ∃ host, ctx.program.element? child.header.id = some host ∧
-        host.declares job.1 = true) → Laws.IL.JobAnchorable ctx.program job.1 →
+        host.declares job.1 = true) →
       inv (state.openSubscription (.job { phase := job.2, dueMs }) job.1 scope .job).1) →
       ∀ (state after : State), inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
       jobs.foldlM (Feature.Flow.openJob ctx scope) state = .ok after →
@@ -297,12 +298,11 @@ private theorem openJobs_keeps {inv src : State → Prop} {ctx : Ctx} (scope : S
     split at next
     · rename_i checked
       cases next
-      obtain ⟨declared, bare⟩ := Bool.and_eq_true_iff.mp checked
-      obtain ⟨child, member, named⟩ := List.any_eq_true.mp declared
+      obtain ⟨child, member, named⟩ := List.any_eq_true.mp checked
       obtain ⟨host, found, named⟩ := (Option.any_eq_true _ _).mp named
       have kept := openSubscription_scopes state (.job { phase := job.2, dueMs := state.logicalTimeMs }) job.1 scope .job
       have opened := opens job List.mem_cons_self state state.logicalTimeMs holds stands
-        ⟨child, member, host, found, named⟩ bare
+        ⟨child, member, host, found, named⟩
       have rest := openJobs_keeps (src := src) scope rest (fun job inside => opens job (List.mem_cons_of_mem _ inside)) _
         after opened (kept.1 ▸ stands) ran
       exact ⟨rest.1, rest.2.1.trans kept.1, rest.2.2.trans kept.2⟩
@@ -327,27 +327,50 @@ theorem leaveBy_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.
     split at chosen
     · rename_i finishes
       obtain rfl := List.mem_singleton.mp chosen
-      exact fun state dueMs holds stands declared anchorable =>
-        ops.openFinish state _ _ dueMs holds stands declared anchorable (Bool.and_eq_true_iff.mp finishes).2
+      exact fun state dueMs holds stands declared =>
+        ops.openFinish state _ _ dueMs holds stands declared (Bool.and_eq_true_iff.mp finishes).2
     · obtain ⟨flow, _, rfl⟩ := List.mem_map.mp (mem_taking.mp chosen)
-      exact fun state dueMs holds stands declared anchorable =>
-        ops.openAfter state _ _ flow dueMs holds stands declared anchorable
+      exact fun state dueMs holds stands declared =>
+        ops.openAfter state _ _ flow dueMs holds stands declared
   · cases ran
     exact ops.emit _ _ _ holds stands (continues.flows fun _ member => mem_queued.mp member)
 
 /-- `Feature.Flow.standBefore` keeps `inv`: the `before` job a token's arrival opens in a scope occurrence that stands,
 by a flow that ends at the element (`FlowOps.openBefore`). -/
 theorem standBefore_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv src)
-    {element : ElementId} {incoming : FlowId} {scope : ScopeOccurrenceId} {state after : State} (holds : inv state)
-    (stands : ∃ entry ∈ state.scopes, entry.id = scope) (ends : ctx.program.target? incoming = some element)
+    {element : ElementId} {incoming : Option FlowId} {scope : ScopeOccurrenceId} {state after : State} (holds : inv state)
+    (stands : ∃ entry ∈ state.scopes, entry.id = scope) (ends : ∀ flow, incoming = some flow → ctx.program.target? flow = some element)
     (ran : Feature.Flow.standBefore ctx element incoming scope state = .ok after) : inv after := by
   unfold Feature.Flow.standBefore at ran
   refine (openJobs_keeps (src := src) scope [(element, .before incoming)] ?_ state after holds stands
     (by simpa [List.foldlM] using ran)).1
   intro job inside
   obtain rfl := List.mem_singleton.mp inside
-  exact fun state dueMs holds stands declared anchorable =>
-    ops.openBefore state _ _ incoming dueMs holds stands declared anchorable ends
+  exact fun state dueMs holds stands declared =>
+    ops.openBefore state _ _ incoming dueMs holds stands declared ends
+
+/-- A root that holds no element and calls no instance declares the root process's own elements. -/
+theorem childrenOf_root {s : State} {program : Program}
+    (bare : ∀ entry ∈ s.scopes, entry.id = State.root → entry.element = none ∧ entry.calledInstance = none) :
+    s.childrenOf program State.root = program.children none := by
+  rw [Laws.State.childrenOf_eq]
+  cases found : s.scopeOf? State.root with
+  | none => rfl
+  | some entry =>
+    obtain ⟨inside, named⟩ := Laws.State.scopeOf?_some found
+    obtain ⟨element, called⟩ := bare entry inside named
+    simp only [Option.bind_some, element, called]
+
+/-- A job no flow opens at an element the root process declares is placed at the instance's root, so `job-unplaced` is
+unreachable for a root start's (`Proofs.Step.registered_startPlaced`). -/
+theorem standBefore_root {ctx : Ctx} {element : ElementId} {state : State}
+    (declared : ((ctx.program.children none).any fun child =>
+      (ctx.program.element? child.header.id).any (·.declares element)) = true)
+    (bare : ∀ entry ∈ state.scopes, entry.id = State.root → entry.element = none ∧ entry.calledInstance = none) :
+    ∃ after, Feature.Flow.standBefore ctx element none State.root state = .ok after := by
+  unfold Feature.Flow.standBefore Feature.Flow.openJob
+  rw [childrenOf_root bare, ite_eq_left declared]
+  exact ⟨_, rfl⟩
 
 /-- `Hooks.outflow` keeps `inv` from a scope occurrence that stands, continuing from where its occurrence came from. -/
 theorem outflow_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv src)

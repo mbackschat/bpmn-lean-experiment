@@ -991,7 +991,7 @@ def Worked (s : State) : Prop :=
     occurrence.begun = true
 
 /-- An occurrence of an element the program declares an Event numbers under the element's own counter, or, as the anchor
-of the Event's asynchronous continuation job (`Program.jobAnchorable`), under its job counter: never as a Multi-Instance
+of the Event's asynchronous continuation job, under its job counter: never as a Multi-Instance
 body, which only a looping Activity has (`Step.roleOf`), an Event having no envelope. A preservation fact: every law
 reading it carries it across a step, none takes it as a premise. -/
 def EventRoles (program : Program) (s : State) : Prop :=
@@ -1014,22 +1014,22 @@ def RaisesSound (program : Program) (s : State) : Prop :=
 `Step.roleOf` numbers a body only for such an element, a reservation numbers under the element's own counter
 (`State.reserve`), and an occurrence keeps its role. So `Step.dispatch` hands every body to
 `Hooks.enterBody` (`Step.bodyLoop?`), and every other hook an occurrence numbered under its element's
-counter. An occurrence on its element's job counter, a job's anchor, is of no start Event (`Program.jobAnchorable`), so
-the start Event's reservation a begin names is no job's anchor (`Beginnable`). -/
+counter. -/
 def BodyRoles (program : Program) (s : State) : Prop :=
-  ∀ occurrence ∈ s.occurrences, (occurrence.role = .multiInstanceBody →
-    (((program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true) ∧
-    (occurrence.role = .job → ((program.element? occurrence.element).bind (·.start?)).isSome = false)
+  ∀ occurrence ∈ s.occurrences, occurrence.role = .multiInstanceBody →
+    (((program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true
 
-/-- Every open item waits for an occurrence numbered under its element's own counter, or an asynchronous continuation's
-job for its anchor on the element's job counter, never a Multi-Instance body: `State.openItem` opens an item only for the
-occurrence an Activity's or an intermediate Event's hook is handed, which is no body (`BodyRoles`), and
+/-- Every open item waits for an occurrence on the counter its site names (`ItemSite.role`): its element's own, or an
+asynchronous continuation's job for its anchor on the element's job counter, never a Multi-Instance body. So a start
+Event's reservation, at its start site, is no job's anchor, whatever element an anchor is of (`Fired`):
+`State.openItem` opens an item only for the occurrence an Activity's or an intermediate Event's hook is handed, which
+is no body (`BodyRoles`), and
 `State.openSubscription` for a fresh reservation, a job's on the job counter (`Feature.Flow.openJob`). So an item's public
 identity is that of an occurrence `Step.occurrenceOf?` finds under the item's role: a body and its first instance share
 their element and activation, since each role numbers under its own counter (R8). -/
 def ItemRoles (s : State) : Prop :=
   ∀ item ∈ itemList s.openItems, ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence →
-    occurrence.role ≠ .multiInstanceBody
+    occurrence.role = item.site.role
 
 /-- The busy index counts `busyScopes` (DC21, DC29): each scope occurrence's count is its multiplicity there, zero when
 absent, so a reader may take the index for the list. Every writer of a family the list reads moves the index with it

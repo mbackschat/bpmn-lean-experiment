@@ -809,8 +809,8 @@ theorem anchorsAwait_ops {program : Program}
       (anchored.mono fun _ => And.left)
     ⟨⟨staged.1, (anchorsAwait_frame program).openInstanceJob holds.1 dueMs element scope body
       (holds.2.reserve element scope fun job => absurd job Laws.State.element_ne_job)⟩, staged.2⟩
-  standAfter s run index scope writes holds member indexed standing anchorable anchored := by
-    have stood := ops.standAfter s run index scope writes holds.1 member indexed standing anchorable
+  standAfter s run index scope writes holds member indexed standing anchored := by
+    have stood := ops.standAfter s run index scope writes holds.1 member indexed standing
       (anchored.mono fun _ => And.left)
     have activeSame : ({ run with awaiting := run.awaiting.insert index writes } : MultiInstanceRun).activeIndex =
         run.activeIndex := funext fun _ => by rw [Laws.State.activeIndex_def, Laws.State.activeIndex_def]

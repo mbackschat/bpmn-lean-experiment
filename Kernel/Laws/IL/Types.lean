@@ -234,17 +234,6 @@ What a reservation's element (`State.reserve`) may be, for the records that requ
 (`Kernel.Proofs.Frame.OccursAlongside`): a boundary's identifier, or a catching element's that carries no envelope, so
 that no reservation `Step` begins is a throw Event's. The predicates are `Kernel.Laws.IL.Sites`'. -/
 
-/-- A job's anchor is no start Event's. -/
-theorem JobAnchorable.unstarted {program : Program} {element : ElementId} (anchorable : JobAnchorable program element) :
-    ((program.element? element).bind (·.start?)).isSome = false := by
-  unfold JobAnchorable Program.jobAnchorable at anchorable
-  cases found : program.element? element with
-  | none => rfl
-  | some located =>
-    rw [found] at anchorable
-    have := anchorable
-    simpa [Option.isNone_iff_eq_none] using this
-
 /-- Whether a program stands an element's handler job reads the element's own `Element.standsHandler` (R-07). -/
 theorem standsHandler_program (program : Program) (id : ElementId) :
     program.standsHandler id = (program.element? id).any (·.standsHandler) := by
@@ -255,16 +244,6 @@ theorem standsHandler_element (element : Element) :
     element.standsHandler = element.scope?.any fun (_, payload) =>
       payload.envelope.asyncBefore && payload.kind.start?.any (·.trigger.isCompensation) := by
   simp only [Element.standsHandler]
-
-/-- An element that is no start Event may anchor a job. -/
-theorem JobAnchorable.of_unstarted {program : Program} {element : ElementId}
-    (unstarted : ((program.element? element).bind (·.start?)).isSome = false) : JobAnchorable program element := by
-  unfold JobAnchorable Program.jobAnchorable
-  cases found : program.element? element with
-  | none => rfl
-  | some located =>
-    rw [found] at unstarted
-    simpa [Option.isNone_iff_eq_none] using unstarted
 
 /-- The element `Program.element?` finds is one of the program's. -/
 theorem element?_mem {program : Program} {id : ElementId} {element : Element} (found : program.element? id = some element) :
@@ -486,6 +465,26 @@ theorem mem_children {program : Program} {parent : Option ElementId} {element : 
     (member : element ∈ program.children parent) : element ∈ program.elements := by
   unfold Program.children at member
   exact (List.mem_filter.mp member).1
+
+/-- A start that stands its `asyncBefore` as a job is a start Event the root declares. -/
+theorem standingStart?_child {program : Program} {id : ElementId} {payload : StartPayload}
+    (stands : program.standingStart? id = some payload) :
+    ∃ child ∈ program.children none, ∃ header carried, child.start? = some (header, carried) ∧ header.id = id := by
+  unfold Program.standingStart? at stands
+  obtain ⟨child, member, marked⟩ := List.exists_of_findSome?_eq_some stands
+  obtain ⟨⟨header, carried⟩, typed, marked⟩ := Option.bind_eq_some_iff.mp marked
+  dsimp only at marked
+  split at marked
+  · exact ⟨child, member, header, carried, typed, eq_of_beq (Bool.and_eq_true_iff.mp ‹_›).1⟩
+  · cases marked
+
+/-- What an element of the program declares, read under its identifier as `Feature.Flow.openJob` reads a child, holds
+that identifier. -/
+theorem element?_declares {program : Program} {element : Element} (member : element ∈ program.elements) :
+    (program.element? element.header.id).any (·.declares element.header.id) = true := by
+  obtain ⟨found, located⟩ := Option.isSome_iff_exists.mp (element?_isSome member)
+  rw [located]
+  simp [Element.declares, element?_header located]
 
 /-- An element of the program whose header names a parent is one of that parent's children. -/
 theorem children_mem {program : Program} {parent : ElementId} {element : Element} (member : element ∈ program.elements)

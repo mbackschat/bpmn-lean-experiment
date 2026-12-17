@@ -61,8 +61,8 @@ theorem reservable_unlooped {program : Program} {element : ElementId} (apart : I
 /-- An element a reservation under the element role may reserve loops in no program whose identifiers are unique; a
 job's anchor, on the job counter, may name a looping element (its Multi-Instance body's job). -/
 theorem reservableOn_unlooped {program : Program} {element : ElementId} {role : ActivationRole} (apart : IdsUnique program)
-    (on : role = .element ∧ Reservable program element ∨ role = .job ∧ Laws.IL.JobAnchorable program element) :
+    (on : role = .element ∧ Reservable program element ∨ role = .job) :
     role = .element → ∀ loop, ¬ LoopOf program element loop :=
-  fun roled => on.elim (fun held => reservable_unlooped apart held.2) fun held => absurd (held.1.symm.trans roled) nofun
+  fun roled => on.elim (fun held => reservable_unlooped apart held.2) fun held => absurd (held.symm.trans roled) nofun
 
 end Kernel.Proofs.MultiInstance

@@ -46,8 +46,15 @@ def propagationHooks : Feature.Propagation.PropagationHooks :=
     handlerRecord := Feature.Compensation.runningRecord
     handlerFailed := Feature.Compensation.handlerFailed }
 
+/-- `Hooks.eventStart`: Scopes reads an Event Sub-Process's start and declared flag; Subscriptions decides whether that
+start interrupts. -/
+def startReading : ScopePayload → Option (Subscription × Bool) := fun payload =>
+  (Feature.Scopes.eventStart payload).map fun (start, declared) =>
+    (start, Feature.Subscriptions.startInterrupts start declared)
+
 def hooks : Hooks :=
   { arriveStart := Feature.Starts.arriveStart startsHooks
+    startValues := Feature.Starts.startValues startsHooks
     enterActivity := Feature.Work.enterActivity
     behaveActivity := Feature.Work.behaveActivity workHooks
     enterBody := Feature.MultiInstance.enterBody
@@ -69,6 +76,7 @@ def hooks : Hooks :=
     triggerActivity := Feature.Work.triggerActivity workHooks
     trigger := Feature.Subscriptions.trigger subscriptionsHooks
     armBegun := Feature.Subscriptions.armBegun
+    openRoot := Feature.Subscriptions.openRoot
     raise := Feature.Propagation.raise propagationHooks
     compensate := Feature.Compensation.compensate
     compensationReady := Feature.Compensation.ready
@@ -93,8 +101,6 @@ def hooks : Hooks :=
     correlates := Feature.Correlation.correlates
     startsFired := Feature.Starts.startsFired startsHooks
     delivered := Feature.Subscriptions.delivered
-    -- Scopes reads an Event Sub-Process's start and declared flag; Subscriptions decides whether that start interrupts.
-    eventStart := fun payload => (Feature.Scopes.eventStart payload).map fun (start, declared) =>
-      (start, Feature.Subscriptions.startInterrupts start declared) }
+    eventStart := startReading }
 
 end Kernel.Registry

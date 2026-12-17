@@ -176,14 +176,14 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
   item's reservation; an interrupting start withdraws the boundaries of the Sub-Process it interrupts and the items of
   its scope occurrence first (CIB-INT-0044), a cycle Timer reopens first. -/
   insideBegin : ∀ state item element writes, inv state → item ∈ itemList state.openItems →
-    ((program.element? item.element).bind (·.start?)).isSome = true → Laws.Flow.Linked program item.element element →
+    item.site = .start → ((program.element? item.element).bind (·.start?)).isSome = true → Laws.Flow.Linked program item.element element →
     inv (((((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope).signal
       (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence }))
   closeBegin : ∀ state item element writes, inv state → item ∈ itemList state.openItems →
-    ((program.element? item.element).bind (·.start?)).isSome = true → Laws.Flow.Linked program item.element element →
+    item.site = .start → ((program.element? item.element).bind (·.start?)).isSome = true → Laws.Flow.Linked program item.element element →
     inv ((state.closeItem item.id).signal (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence }))
   reopenBegin : ∀ state item detail element writes, inv state → item ∈ itemList state.openItems →
-    item.kind.view.timer.isSome = true → item.site.role = .element → ((program.element? item.element).bind (·.start?)).isSome = true →
+    item.kind.view.timer.isSome = true → item.site = .start → ((program.element? item.element).bind (·.start?)).isSome = true →
     Laws.IL.Reservable program item.element →
     Laws.State.Repeatable program item.element → Laws.Flow.Linked program item.element element →
     inv (((state.closeItem item.id).openSubscription (.timer detail) item.element item.scope item.site).1.signal (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence }))
@@ -1128,22 +1128,40 @@ theorem enabledBoundaries_armFrame {ctx : Ctx} {scope : ScopeOccurrenceId} {stat
   · cases ran
     exact .refl _
 
-/-- The opening of a scope occurrence's Event Sub-Process starts inside a begin keeps `inv` and an arming's frame for a
-scope occurrence that stands, which anchors them. -/
-theorem armOpened_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {scope : ScopeOccurrenceId}
+/-- An Event Sub-Process start's item found for evaluation is an open item. -/
+theorem evaluateStanding_ran {ctx : Ctx} {start : ElementId} {scope : ScopeOccurrenceId} {state after : State}
+    {fired : Option OpenItem} (ran : Feature.Subscriptions.evaluateStanding ctx start scope state = .ok (after, fired)) :
+    (after = state ∧ fired = none) ∨ ∃ item trigger fires, Stored state item ∧
+      Feature.Subscriptions.evaluateItem ctx item trigger state = .ok (after, fires) ∧
+        fired = if fires then some item else none := by
+  unfold Feature.Subscriptions.evaluateStanding at ran
+  dsimp only at ran
+  split at ran
+  · rename_i item trigger found _
+    obtain ⟨⟨evaluated, fires⟩, evaluation, ran⟩ := ok_bind ran
+    cases ran
+    have member := List.mem_of_find?_eq_some found
+    rw [Laws.State.itemsIn_def] at member
+    obtain ⟨key, -, filtered⟩ := List.mem_filterMap.mp member
+    exact .inr ⟨item, trigger, fires,
+      .of_mem (Laws.State.mem_itemList.mpr ⟨key, (Option.filter_eq_some_iff.mp filtered).1⟩), evaluation, rfl⟩
+  · cases ran
+    exact .inl ⟨rfl, rfl⟩
+
+/-- The Event Sub-Process starts of a scope occurrence that stands, opened, evaluated or both, keep `inv` and an
+arming's frame: the scope occurrence anchors them. -/
+theorem armStarts_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
+    {stage : Feature.Subscriptions.StartsStage} {scope : ScopeOccurrenceId} {prior : List OpenItem}
     {state after : State} {fired : List OpenItem} (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (opens : OpensKeep inv)
     (holds : inv state) (stands : ∃ entry ∈ state.scopes, entry.id = scope)
-    (ran : Feature.Subscriptions.armOpened ctx (some scope) state = .ok (after, fired)) :
+    (found : ∀ item ∈ prior, item.kind.view.conditional.isSome = true ∧ Stored state item)
+    (ran : Feature.Subscriptions.armStarts ctx stage scope prior state = .ok (after, fired)) :
     inv after ∧ ArmFrame state after := by
-  unfold Feature.Subscriptions.armOpened at ran
-  obtain ⟨⟨evaluated, boundaries⟩, evaluation, ran⟩ := ok_bind ran
-  obtain ⟨kept, scopes, _, found⟩ := enabledBoundaries_keeps ops holds evaluation
-  have framed := enabledBoundaries_armFrame evaluation
-  have result := subscribeFired_frame ops (fun current => (Hosted scope none current ∧ current.scopes = evaluated.scopes ∧
-      current.slots.instances = evaluated.slots.instances) ∧ Laws.State.ScopeGrows evaluated current ∧
-      ArmFrame state current)
-    ⟨kept, ⟨⟨scopes ▸ stands, nofun⟩, rfl, rfl⟩, .refl _, framed⟩ found
-    (fun _ child _ _ inside held subscribing => ?_) (fun _ child _ _ _ held subscribing => ?_)
+  unfold Feature.Subscriptions.armStarts at ran
+  have result := subscribeFired_frame ops (fun current => (Hosted scope none current ∧ current.scopes = state.scopes ∧
+      current.slots.instances = state.slots.instances) ∧ Laws.State.ScopeGrows state current ∧ ArmFrame state current)
+    ⟨holds, ⟨⟨stands, nofun⟩, rfl, rfl⟩, .refl _, .refl _⟩ found
+    (fun current child _ _ inside held subscribing => ?_) (fun current child _ _ _ held subscribing => ?_)
     (fun current key write held => by
       have fired := held.2.2.fire key (.condition write)
       rw [Laws.State.signal_eq] at fired ⊢
@@ -1154,38 +1172,110 @@ theorem armOpened_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsO
     split at subscribing
     · cases subscribing
       exact ⟨fun _ => id, fun _ none_ => by cases none_⟩
-    · obtain ⟨kind?, _, subscribing⟩ := ok_bind subscribing
-      split at subscribing
-      · exact subscribe_stored opens held.1 held.2.1.1.1 subscribing
-      · cases subscribing
+    rename_i eventSubProcess subscription interrupting _
+    have opened : ∀ {evaluate next answered}, Feature.Subscriptions.openStart ctx scope evaluate current
+        (Feature.Subscriptions.startEvent? ctx eventSubProcess) subscription interrupting = .ok (next, answered) →
+          (∀ item, Stored current item → Stored next item) ∧
+            ∀ item, answered = some item → item.kind.view.conditional.isSome = true ∧ Stored next item := by
+      intro evaluate next answered entering
+      unfold Feature.Subscriptions.openStart at entering
+      obtain ⟨kind?, _, entering⟩ := ok_bind entering
+      split at entering
+      · exact subscribe_stored opens held.1 held.2.1.1.1 entering
+      · cases entering
         exact ⟨fun _ => id, fun _ none_ => by cases none_⟩
-      · cases subscribing
+      · cases entering
+    split at subscribing
+    · exact opened subscribing
+    · exact opened subscribing
+    cases started : Feature.Subscriptions.startEvent? ctx eventSubProcess with
+    | none =>
+      simp only [started, Option.map_none, Option.getD_none] at subscribing
+      cases subscribing
+      exact ⟨fun _ => id, fun _ none_ => by cases none_⟩
+    | some start =>
+      simp only [started, Option.map_some, Option.getD_some] at subscribing
+      rcases evaluateStanding_ran subscribing with ⟨rfl, rfl⟩ | ⟨item, trigger, fires, ⟨stored, evaluation, rfl⟩⟩
+      · exact ⟨fun _ => id, fun _ none_ => by cases none_⟩
+      · refine ⟨fun _ => evaluateItem_stored evaluation, fun other answered => ?_⟩
+        split at answered
+        · cases answered
+          exact ⟨evaluateItem_fires (‹fires = true› ▸ evaluation), evaluateItem_stored evaluation stored⟩
+        · cases answered
   dsimp only at subscribing
   split at subscribing
   · cases subscribing
     exact held
-  · rename_i eventSubProcess subscription interrupting typed
-    obtain ⟨⟨header, payload⟩, declared, started⟩ := Option.bind_eq_some_iff.mp typed
-    obtain ⟨_, -, same⟩ := Option.map_eq_some_iff.mp started
-    have named : child.header.id = eventSubProcess := by
-      rw [Laws.Step.scope?_header declared]
-      exact congrArg Prod.fst same
-    obtain ⟨kind?, _, subscribing⟩ := ok_bind subscribing
-    split at subscribing
+  rename_i eventSubProcess subscription interrupting typed
+  obtain ⟨⟨header, payload⟩, declared, started⟩ := Option.bind_eq_some_iff.mp typed
+  obtain ⟨_, -, same⟩ := Option.map_eq_some_iff.mp started
+  have named : child.header.id = eventSubProcess := by
+    rw [Laws.Step.scope?_header declared]
+    exact congrArg Prod.fst same
+  have opened : ∀ {evaluate next answered}, Feature.Subscriptions.openStart ctx scope evaluate current
+      (Feature.Subscriptions.startEvent? ctx eventSubProcess) subscription interrupting = .ok (next, answered) →
+        inv next ∧ (Hosted scope none next ∧ next.scopes = state.scopes ∧ next.slots.instances = state.slots.instances) ∧
+          Laws.State.ScopeGrows state next ∧ ArmFrame state next := by
+    intro evaluate next answered entering
+    unfold Feature.Subscriptions.openStart at entering
+    obtain ⟨kind?, _, entering⟩ := ok_bind entering
+    split at entering
     · rename_i start _ found _
       have next := subscribe_covers ops (by simp) (by simp) ⟨held.1, held.2.1⟩ (startEvent_reservable found)
         (startEvent_declared found) (fun _ => startEvent_repeatable found)
-        (Laws.Flow.Anchored.held kept held.2.2.1 (fun _ inside => held.2.1.2.1 ▸ inside)
+        (Laws.Flow.Anchored.held holds held.2.2.1 (fun _ inside => held.2.1.2.1 ▸ inside)
           (fun _ _ inside => held.2.1.2.2 ▸ inside) (startEvent_child found)
-          (.inl (.inr (.inr (.inl ⟨scopes ▸ stands, child, inside, named⟩))))) subscribing
+          (.inl (.inr (.inr (.inl ⟨stands, child, inside, named⟩))))) entering
       have standing : scope ∈ Laws.State.standingKeys _ :=
         have ⟨entry, present, same⟩ := held.2.1.1.1
         List.mem_map.mpr ⟨entry, present, same⟩
-      exact ⟨next.1, next.2, held.2.2.1.trans (subscribe_grows (issuer _ held.1) subscribing),
-        held.2.2.2.trans (subscribe_armFrame (issuer _ held.1) standing (fun _ none_ => by simp at none_) subscribing)⟩
-    · cases subscribing
+      exact ⟨next.1, next.2, held.2.2.1.trans (subscribe_grows (issuer _ held.1) entering),
+        held.2.2.2.trans (subscribe_armFrame (issuer _ held.1) standing (fun _ none_ => by simp at none_) entering)⟩
+    · cases entering
       exact held
-    · cases subscribing
+    · cases entering
+  split at subscribing
+  · exact opened subscribing
+  · exact opened subscribing
+  cases started : Feature.Subscriptions.startEvent? ctx eventSubProcess with
+  | none =>
+    simp only [started, Option.map_none, Option.getD_none] at subscribing
+    cases subscribing
+    exact held
+  | some start =>
+    simp only [started, Option.map_some, Option.getD_some] at subscribing
+    rcases evaluateStanding_ran subscribing with ⟨rfl, _⟩ | ⟨item, trigger, fires, ⟨stored, evaluation, _⟩⟩
+    · exact held
+    · obtain ⟨scopes, occurrences, instances⟩ := evaluateItem_frame evaluation
+      exact ⟨evaluateItem_keeps ops held.1 stored evaluation,
+        ⟨held.2.1.1.congr scopes fun _ inside => occurrences ▸ inside, scopes.trans held.2.1.2.1,
+          instances.trans held.2.1.2.2⟩,
+        held.2.2.1.trans (evaluateItem_grows evaluation), held.2.2.2.trans (evaluateItem_armFrame evaluation)⟩
+
+/-- `Hooks.openRoot` keeps `inv` and an arming's frame for a root that stands. -/
+theorem openRoot_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {state after : State}
+    (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (opens : OpensKeep inv) (holds : inv state)
+    (stands : ∃ entry ∈ state.scopes, entry.id = State.root)
+    (ran : Feature.Subscriptions.openRoot ctx state = .ok after) : inv after ∧ ArmFrame state after := by
+  unfold Feature.Subscriptions.openRoot at ran
+  simp only [Functor.map, Except.map] at ran
+  split at ran <;> cases ran
+  rename_i arming
+  exact armStarts_frame ops issuer opens holds stands (fun _ inside => by cases inside) arming
+
+/-- A begin's work on the Event Sub-Process starts of the scope occurrence its entry opened keeps `inv` and an arming's
+frame for a scope occurrence that stands. -/
+theorem armOpened_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
+    {stage : Feature.Subscriptions.StartsStage} {scope : ScopeOccurrenceId}
+    {state after : State} {fired : List OpenItem} (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (opens : OpensKeep inv)
+    (holds : inv state) (stands : ∃ entry ∈ state.scopes, entry.id = scope)
+    (ran : Feature.Subscriptions.armOpened ctx stage (some scope) state = .ok (after, fired)) :
+    inv after ∧ ArmFrame state after := by
+  unfold Feature.Subscriptions.armOpened at ran
+  obtain ⟨⟨evaluated, boundaries⟩, evaluation, ran⟩ := ok_bind ran
+  obtain ⟨kept, scopes, _, found⟩ := enabledBoundaries_keeps ops holds evaluation
+  have result := armStarts_frame ops issuer opens kept (scopes ▸ stands) found ran
+  exact ⟨result.1, (enabledBoundaries_armFrame evaluation).trans result.2⟩
 
 /-- An Event-Based Gateway's arms opened inside its occurrence's begin keep `inv` and an arming's frame, the occurrence
 begun and standing in a scope occurrence that stands, which anchors the catch Events its flows reach. -/
@@ -1551,11 +1641,11 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
         dsimp only at ran
         split at ran
         · cases ran
-          exact ops.insideBegin _ _ _ _ holds member start linked
+          exact ops.insideBegin _ _ _ _ holds member ‹item.site = _› start linked
         · rcases afterFiring_cases state item with same | same | ⟨detail, timed, same⟩ <;> rw [same] at ran <;> cases ran
           · exact ops.bareBegin _ _ _ _ holds member linked
-          · exact ops.closeBegin _ _ _ _ holds member start linked
-          · exact ops.reopenBegin _ _ _ _ _ holds member timed (by simp [‹item.site = _›]) start reservable repeatable linked
+          · exact ops.closeBegin _ _ _ _ holds member ‹item.site = _› start linked
+          · exact ops.reopenBegin _ _ _ _ _ holds member timed ‹item.site = _› start reservable repeatable linked
     · cases ran
 
 /-! ## Checks a well-formed state never reaches
@@ -1565,16 +1655,19 @@ What `Laws.State.ItemsSited` says of where an open item's kind, site and job pha
 
 /-- A `before` job's flow ends at its element (`JobPhase.Stands`), so its run begins the element afresh:
 `job-arrival-elsewhere` is unreachable from a well-formed state. -/
-theorem fireJob_before {ctx : Ctx} {state : State} {item : OpenItem} {job : JobDetail} {incoming : FlowId}
+theorem fireJob_before {ctx : Ctx} {state : State} {item : OpenItem} {job : JobDetail} {incoming : Option FlowId}
     (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
     (found : item.kind.view.job = some job) (phase : job.phase = .before incoming) :
     Feature.Subscriptions.fireJob ctx item job state =
       .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
-        (.begin { element := item.element, scope := item.scope, incoming := some incoming })) := by
+        (.begin { element := item.element, scope := item.scope, incoming })) := by
   obtain ⟨_, stands⟩ := Laws.State.job_stands formed member found
   unfold Feature.Subscriptions.fireJob
   rw [phase] at stands ⊢
-  simp [(Laws.State.stands_before.mp stands).2]
+  have ends := (Laws.State.stands_before.mp stands).2
+  cases incoming with
+  | none => simp
+  | some flow => simp [ends flow rfl]
 
 /-- A `finish` job's element has no outgoing flow (`JobPhase.Stands`), so its run completes its anchor by none:
 `job-finish-with-outflow` is unreachable from a well-formed state. -/

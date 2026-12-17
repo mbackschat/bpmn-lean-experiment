@@ -49,21 +49,27 @@ def startPayload (hooks : StartsHooks) (ctx : Ctx) (nowMs : Nat) (subscription :
   | true, some _ => .error (.rejected "message-payload-not-accepted")
   | true, none => .ok []
 
-/-- `Hooks.arriveStart`: a start Event leaves on its outgoing flows, writing what its trigger carried; a none trigger's
-start was consumed by the input that names it. A Signal start's variables are its start values only under
-`SignalPayload.variables`; under `none` a Signal carries no data (BPMN 2.0.2 §10.5.1), so variables are rejected. -/
+/-- `Hooks.startValues`: what a start's trigger writes, with the state at the trigger's logical time. A Signal start's
+variables are its start values only under `SignalPayload.variables`; under `none` a Signal carries no data (BPMN 2.0.2
+§10.5.1), so variables are rejected. -/
+def startValues (hooks : StartsHooks) (ctx : Ctx) (payload : StartPayload) (trigger : StartTrigger) (state : State) :
+    Except Failure (State × List (String × Value)) :=
+  match trigger, payload.subscription with
+  | .timer at_, _ => .ok ({ state with logicalTimeMs := at_ }, [])
+  | .message _ delivered, some subscription => do
+    .ok (state, ← startPayload hooks ctx state.logicalTimeMs subscription delivered)
+  | .signal _ variables, _ => do
+    if ctx.program.options.signalPayload == .none && !variables.isEmpty then
+      throw (.rejected "signal-variables-not-admitted")
+    admitValues ctx.program.options.bounds (variables.map (·.2))
+    .ok (state, variables)
+  | .none, _ | .condition, _ | .message _ _, none => .ok (state, [])
+
+/-- `Hooks.arriveStart`: a start Event leaves on its outgoing flows, writing what its trigger carried (`startValues`); a
+none trigger's start was consumed by the input that names it. -/
 def arriveStart (hooks : StartsHooks) (ctx : Ctx) (_ : Header) (payload : StartPayload) (trigger : StartTrigger) (occurrence : Occurrence)
     (state : State) : Outcome := do
-  let (state, values) ← match trigger, payload.subscription with
-    | .timer at_, _ => .ok ({ state with logicalTimeMs := at_ }, [])
-    | .message _ delivered, some subscription => do
-      .ok (state, ← startPayload hooks ctx state.logicalTimeMs subscription delivered)
-    | .signal _ variables, _ => do
-      if ctx.program.options.signalPayload == .none && !variables.isEmpty then
-        throw (.rejected "signal-variables-not-admitted")
-      admitValues ctx.program.options.bounds (variables.map (·.2))
-      .ok (state, variables)
-    | .none, _ | .condition, _ | .message _ _, none => .ok (state, [])
+  let (state, values) ← startValues hooks ctx payload trigger state
   .ok (state.signal (.complete occurrence.id .outgoing values .outward))
 
 end Kernel.Feature.Starts

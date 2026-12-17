@@ -113,8 +113,8 @@ def inputCtx (hooks : Hooks) (program : Program) (before : Option State) (input 
   | .start _ | .cancelInstance _ => ctx
 
 
-/-- What a start input runs: its start Event's begin in a fresh instance whose root's Event Sub-Process starts are
-queued for arming, as one micro-step after the clock advanced to the input's time; then the closure. The start is the
+/-- What a start input runs: its start Event's begin in a fresh instance, or that start's job (`Step.beginRoot`), as one
+micro-step after the clock advanced to the input's time; then the closure. The start is the
 one `chooseStart` picked among the starts the input fired (`admittedStartsFired`). -/
 structure StartRan (hooks : Hooks) (program : Program) (payload : StartInput) (after : State) : Prop where
   ran : ∃ start initial moved settled,
@@ -122,7 +122,7 @@ structure StartRan (hooks : Hooks) (program : Program) (payload : StartInput) (a
       ((State.initial payload.instanceId (startVariables program payload) payload.businessKey).queueBatch
         (.ofRoot .seed)) = .ok initial ∧
     microStep hooks (inputCtx hooks program none (.start payload)) (.ofRoot .input) (.input .start) (some start) State.root
-      (begin hooks (inputCtx hooks program none (.start payload)) { element := start, scope := State.root, trigger := payload.trigger })
+      (beginRoot hooks (inputCtx hooks program none (.start payload)) start payload.trigger)
       initial = .ok moved ∧
     settleFrom hooks (inputCtx hooks program none (.start payload))
         (closureBound (inputCtx hooks program none (.start payload))) (closureWorkBound (inputCtx hooks program none (.start payload))) (.ofRoot .input) initial

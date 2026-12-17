@@ -1,0 +1,163 @@
+/**
+ * R-37: a process start's `asyncBefore` stands a job in place of the start's begin (`programStandingStart`), after what
+ * CIB runs before it makes `PROCESS_START` a job (`PvmExecutionImpl.java:278-295`): the instance's variables, the values
+ * its trigger carried, and the subscriptions and Timers of the process-level Event Sub-Processes. The job's run evaluates
+ * their Conditionals (`PvmAtomicOperationProcessStart.java:62-77`) and begins the start. Admission refuses the mark
+ * (`job.asynchronous.start`), so every run here is past it; each goes through lean-paired.ts, so the Lean kernel answers
+ * it too.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { decodeProgram, definitionCapabilities, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
+import type { Outcome, Program, State } from "@bpmn-lean/kernel";
+
+import {
+  activity, append, base, duration, end, eventSubProcess, flow, mapping, message, replace, scope, signal, start, text,
+  userWork, variable, withEventEnvelope, withFlows, withOptions, wired,
+} from "./admission-refusal-support.ts";
+import type { Json } from "./admission-refusal-support.ts";
+
+const str = (value: string): Json => ({ kind: "string", value });
+const options = { deliveryVariables: "installs", undeclaredWrite: "atInstanceRoot", signalPayload: "variables" };
+
+/** `S -> T -> E`, `S` marked `asyncBefore` and fired by `trigger`, `T` a User Task, beside `handlers`. */
+function started(trigger: Json | null, outputs: Json[] = [], handlers: Json[] = [], marked = true): Program {
+  const begins = withEventEnvelope(start("S", trigger, outputs), { asyncBefore: marked });
+  const json = withFlows(append(replace(replace(base(), "S", begins), "T", activity("T", userWork())), ...handlers),
+    flow("h1", "HS", "HT"), flow("h2", "HT", "HE"));
+  const decoded = decodeProgram(wired({ ...withOptions(json, options), variables: ["received", "hit"] }));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return decoded.value;
+}
+
+/** The process-level Event Sub-Process `H` on `trigger`: `HS -> HT -> HE`, `HT` a User Task. */
+const handler = (trigger: Json, interrupting: boolean): Json[] => [
+  scope("H", eventSubProcess(trigger, interrupting)), start("HS", trigger, [], "H"), activity("HT", userWork(), {}, "H"), end("HE", "none", "H"),
+];
+
+function run(program: Program, ...raws: readonly Json[]): Outcome {
+  let state: State | null = null;
+  let outcome: Outcome | null = null;
+  for (const [index, raw] of raws.entries()) {
+    const input = stimulusFromJson({ commandId: `c${index}`, ...raw });
+    assert.ok(input.ok, input.ok ? "" : input.refusal);
+    outcome = step(program, state, input.value[1]);
+    if (!outcome.ok) return outcome;
+    state = outcome.value;
+  }
+  assert.ok(outcome !== null);
+  return outcome;
+}
+
+function committed(outcome: Outcome): State {
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  return outcome.value;
+}
+
+const waits = (state: State): string[] => valuesOf(state.openItems).map((item) => `${item.element}:${item.kind.tag}`).sort();
+const root = (state: State, name: string): unknown =>
+  variablesOf(state.variables).flatMap(([, entries]) => entries.filter(([key]) => key === name).map(([, value]) => value));
+
+const begin = (trigger?: Json, variables: Json[] = []): Json =>
+  ({ kind: "start", instanceId: "I", variables, ...(trigger === undefined ? {} : { trigger }) });
+const at = (elementId: string, over: Json = {}): Json => ({ processInstanceId: "I", elementId, activation: 1, ...over });
+const fire = (over: Json = {}): Json => ({ kind: "timerFire", logicalTimeMs: 0, occurrence: at("S", { role: "job" }), ...over });
+const order = message({ messageRef: "M", name: text("M") });
+const channel = { kind: "directMessage", messageId: "M" };
+const deliver: Json = { kind: "deliver", occurrence: at("HS"), trigger: { kind: "message", channel } };
+const complete = (element: string, values: Json[] = []): Json =>
+  ({ kind: "command", occurrence: at(element), action: { kind: "completeUserTask", values } });
+
+/** A Condition true once `hit` is `yes`. */
+const hit: Json = {
+  condition: { payload: { condition: { simpleBoolean: { body: { stringEquals: { name: "hit", value: "yes" } } } }, variableName: null, variableEvents: [] } },
+};
+const yes = [{ name: "hit", value: str("yes") }];
+
+test("a start marked asyncBefore stands its job with the instance's variables set, and the job's run begins it", () => {
+  const program = started(null);
+  const stood = committed(run(program, begin(undefined, yes)));
+  assert.deepEqual(waits(stood), ["S:job"]);
+  assert.equal(stood.status, "running");
+  assert.deepEqual(root(stood, "hit"), [{ tag: "string", value: "yes" }]);
+  const ran = committed(run(program, begin(undefined, yes), fire()));
+  assert.deepEqual(waits(ran), ["T:userTask"]);
+  assert.equal(committed(run(program, begin(undefined, yes), fire(), complete("T"))).status, "completed");
+});
+
+test("a Message start writes its payload at the firing, before its job stands, and the job's run writes nothing", () => {
+  const program = started(order, [mapping("received", variable("Out"), "dataAssociation")]);
+  const fired = begin({ kind: "message", channel, payload: str("p") });
+  const stood = committed(run(program, fired));
+  assert.deepEqual(waits(stood), ["S:job"]);
+  assert.deepEqual(root(stood, "received"), [{ tag: "string", value: "p" }]);
+  const ran = committed(run(program, fired, fire()));
+  assert.deepEqual(waits(ran), ["T:userTask"]);
+  assert.deepEqual(root(ran, "received"), [{ tag: "string", value: "p" }]);
+  assert.deepEqual(ran.writes, []);
+});
+
+test("a Signal start writes its variables at the firing, before its job stands", () => {
+  const program = started(signal());
+  const fired = begin({ kind: "signal", signalRef: { id: "Sig" }, variables: yes });
+  const stood = committed(run(program, fired));
+  assert.deepEqual(waits(stood), ["S:job"]);
+  assert.deepEqual(root(stood, "hit"), [{ tag: "string", value: "yes" }]);
+  assert.deepEqual(committed(run(program, fired, fire())).writes, []);
+});
+
+test("a Timer start's job is due at the time the Timer fired", () => {
+  const program = started(duration("PT5S"));
+  const fired = begin({ kind: "timer", logicalTimeMs: 5000 });
+  const stood = committed(run(program, fired));
+  assert.deepEqual(waits(stood), ["S:job"]);
+  assert.equal(stood.logicalTimeMs, 5000);
+  assert.deepEqual(valuesOf(stood.openItems).flatMap((item) => item.kind.tag === "job" ? [item.kind.detail.dueMs] : []), [5000]);
+  assert.deepEqual(waits(committed(run(program, fired, fire({ logicalTimeMs: 5000 })))), ["T:userTask"]);
+});
+
+test("a process-level Event Sub-Process is open while the start's job waits: a non-interrupting one runs beside it", () => {
+  const program = started(null, [], handler(order, false));
+  assert.deepEqual(waits(committed(run(program, begin()))), ["HS:message", "S:job"]);
+  assert.deepEqual(waits(committed(run(program, begin(), deliver))), ["HS:message", "HT:userTask", "S:job"]);
+  assert.deepEqual(waits(committed(run(program, begin(), deliver, fire()))), ["HS:message", "HT:userTask", "T:userTask"]);
+});
+
+test("an interrupting process-level Event Sub-Process that fires while the start's job waits deletes the job", () => {
+  const program = started(null, [], handler(order, true));
+  assert.deepEqual(waits(committed(run(program, begin()))), ["HS:message", "S:job"]);
+  assert.deepEqual(waits(committed(run(program, begin(), deliver))), ["HT:userTask"]);
+  assert.equal(run(program, begin(), deliver, fire()).ok, false);
+  assert.equal(committed(run(program, begin(), deliver, complete("HT"))).status, "completed");
+});
+
+test("an Event Sub-Process's Timer runs from the firing, not from the job's run", () => {
+  const program = started(null, [], handler(duration("PT10S"), false));
+  const due = (state: State): unknown => valuesOf(state.openItems).flatMap((item) => item.kind.tag === "timer" ? [item.kind.detail.deadlineMs] : []);
+  assert.deepEqual(due(committed(run(program, begin()))), [10000]);
+  assert.deepEqual(due(committed(run(program, begin(), fire({ at: 4000 })))), [10000]);
+});
+
+test("a Conditional Event Sub-Process is evaluated in the start job's run, not at the firing", () => {
+  const beside = started(null, [], handler(hit, false));
+  assert.deepEqual(waits(committed(run(beside, begin(undefined, yes)))), ["HS:conditional", "S:job"]);
+  assert.deepEqual(waits(committed(run(beside, begin(undefined, yes), fire()))), ["HS:conditional", "HT:userTask", "T:userTask"]);
+  const interrupting = started(null, [], handler(hit, true));
+  assert.deepEqual(waits(committed(run(interrupting, begin(undefined, yes), fire()))), ["HT:userTask"]);
+  assert.deepEqual(waits(committed(run(interrupting, begin(), fire()))), ["HS:conditional", "T:userTask"]);
+});
+
+test("a Signal start's variables are offered to no Conditional Event Sub-Process at the firing", () => {
+  const program = started(signal(), [], handler(hit, true));
+  const fired = begin({ kind: "signal", signalRef: { id: "Sig" }, variables: yes });
+  assert.deepEqual(waits(committed(run(program, fired))), ["HS:conditional", "S:job"]);
+  assert.deepEqual(waits(committed(run(program, fired, fire()))), ["HT:userTask"]);
+});
+
+test("a start Event that stands no job begins as before, and only a root start's mark is a job definition", () => {
+  assert.deepEqual(waits(committed(run(started(null, [], [], false), begin()))), ["T:userTask"]);
+  const definitions = (program: Program): unknown => (definitionCapabilities(program) as unknown as Json)["jobDefinitions"];
+  assert.deepEqual(definitions(started(null)), [{ elementId: "S", subject: "element", kind: "asyncBefore" }]);
+  assert.deepEqual(definitions(started(null, [], [], false)), []);
+});

@@ -25,15 +25,13 @@ theorem element_ne_job : ActivationRole.element ≠ .job := nofun
 anchor is fresh, so no item and nothing queued names it, continues into the issued body `body` on the job counter of
 an element that is no start Event, and carries only its job, at the `job` site. -/
 theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program s) (dueMs : Nat) {element : ElementId}
-    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {body : OccurrenceId} (issuedBody : OccurrenceIssued s body)
-    (unstarted : ((program.element? element).bind (·.start?)).isSome = false) :
+    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {body : OccurrenceId} (issuedBody : OccurrenceIssued s body) :
     WellFormed program (s.openInstanceAfterJob dueMs element scope body).1 := by
   rw [openInstanceAfterJob_eq s dueMs element scope body]
   have reserves := reserve_reserves s element scope .job (.multiInstance body)
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed ⟨fun _ same => by cases same; exact issuedBody, nofun⟩ stands
     (reserves.busy formed.busy formed.distinct.occurrencesKeyed) (reserves.reach formed.reach)
     (reserve_refs formed.refs element scope .job (.multiInstance body)) (fun _ => .inr rfl) nofun
-    (fun _ => unstarted)
   generalize s.reserve element scope .job (.multiInstance body) = pair at reserves reserved unnamed
   obtain ⟨t, reservation⟩ := pair
   dsimp only at reserves reserved unnamed ⊢
@@ -63,7 +61,8 @@ theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program
       (fun other inside same => fresh (same ▸ formed.issued.occurrences other inside)), rfl, reserves.kind, reserves.placed⟩
     (fun _ hung => by simp at hung)
     (fun other inside same => absurd same (above other (items_same inside rfl))) unnamed (fun attached => by simp at attached)
-    (fun started => by simp [unstarted] at started) (fun working => absurd waits working)
+    (fun _ => ⟨unbegun, fun leave writes rule queued =>
+      absurd (formed.queue.completes reservation.id leave writes rule (reserves.signals ▸ queued)).1 fresh, waits⟩) (fun working => absurd waits working)
     (fun found present same => ?_)
     ⟨job_sited _ _, fun job found occurrence present named => ?_, fun timed => by simp at timed, _, rfl⟩
     (fun found present named holds => ?_)
@@ -71,8 +70,8 @@ theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program
   · rcases reserves.mem_occurrences present with old | new
     · simp only at same
       exact absurd (same ▸ formed.issued.occurrences found old) fresh
-    · rw [new, reserves.role]
-      nofun
+    · rw [new]
+      exact reserves.role.trans role_job.symm
   -- The job's anchor is the fresh reservation: unbegun, on its element's job counter.
   · rw [job_view] at found
     cases found

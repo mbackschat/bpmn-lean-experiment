@@ -236,11 +236,9 @@ def endsByRerun (ctx : Ctx) (occurrence : Occurrence) (state : State) : Bool :=
 element's job counter, due on arrival as CIB creates it without a due date. The element is one the scope occurrence's
 level declares, or a boundary of one, which leaves in its host's scope occurrence, never the host's own (R-36's D9),
 each read off the element the program finds under the child's identity, as every other reading of a boundary's host.
-Any other, or one no job may number on (`Program.jobAnchorable`), is an invariant failure, never a job placed
-elsewhere. -/
+Any other is an invariant failure, never a job placed elsewhere. -/
 def openJob (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) (job : ElementId × JobPhase) : Outcome :=
-  if (state.childrenOf ctx.program scope).any (fun child => (ctx.program.element? child.header.id).any (·.declares job.1)) &&
-      ctx.program.jobAnchorable job.1 then
+  if (state.childrenOf ctx.program scope).any (fun child => (ctx.program.element? child.header.id).any (·.declares job.1)) then
     .ok (state.openSubscription (.job { phase := job.2, dueMs := state.logicalTimeMs }) job.1 scope .job).1
   else .error (.semanticFailure .invariant "job-unplaced")
 
@@ -271,12 +269,12 @@ def leaveBy (ctx : Ctx) (occurrence : Occurrence) (flows : List FlowId) (state :
     (phases.map (occurrence.element, ·)).foldlM (openJob ctx occurrence.scope) state
   else .ok (state.emit (queued ctx last flows) occurrence.scope)
 
-/-- `Hooks.standBefore`: a token taken on `incoming` reached `element`, which `Step.arrive` found standing its
-`asyncBefore` as a job, so the arrival leaves that job (`JobPhase.before`) in place of the element's begin. CIB creates
-it when the take's `TRANSITION_CREATE_SCOPE` runs (`AtomicOperationInvocation.java:102`), after the takes queued before
+/-- `Hooks.standBefore`: `element` stands its `asyncBefore` as a job (`JobPhase.before`) in place of its begin, where a
+token taken on `incoming` reached it (`Step.arrive`) or, by no flow, at an instance's start (`Step.standRoot`). CIB creates
+a flow's when the take's `TRANSITION_CREATE_SCOPE` runs (`AtomicOperationInvocation.java:102`), after the takes queued before
 it ran their branches, and never for a take whose execution an earlier branch ended (`AtomicOperationInvocation.java:78-81`):
 a removal clears the token with its scope occurrence, so no number is spent (R-72). -/
-def standBefore (ctx : Ctx) (element : ElementId) (incoming : FlowId) (scope : ScopeOccurrenceId) (state : State) :
+def standBefore (ctx : Ctx) (element : ElementId) (incoming : Option FlowId) (scope : ScopeOccurrenceId) (state : State) :
     Outcome :=
   openJob ctx scope state (element, .before incoming)
 

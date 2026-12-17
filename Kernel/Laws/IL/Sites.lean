@@ -25,9 +25,6 @@ open Kernel
 @[expose] def Catches (element : Element) : Prop :=
   (element.event?.bind (·.2.catch?)).isSome = true ∨ element.start?.isSome = true
 
-/-- What a job's anchor may reserve (`Program.jobAnchorable`). -/
-@[expose] def JobAnchorable (program : Program) (element : ElementId) : Prop := program.jobAnchorable element = true
-
 /-- What a subscription may reserve: a boundary, or a catching element of the program without an envelope, a catch
 Event or a start. -/
 @[expose] def Reservable (program : Program) (element : ElementId) : Prop :=

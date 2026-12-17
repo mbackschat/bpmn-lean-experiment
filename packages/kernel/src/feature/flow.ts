@@ -38,7 +38,6 @@ import {
   elementJobAfter,
   elementJobBefore,
   elementOutgoing,
-  programJobAnchorable,
   eventPayloadLinkThrow,
   programBoundary,
   programElement,
@@ -235,18 +234,14 @@ function endsByRerun(ctx: Ctx, occurrence: Occurrence, state: State): boolean {
  * subscription on the element's job counter, due on arrival as CIB creates it without a due date. The element is one the
  * scope occurrence's level declares, or a boundary of one, which leaves in its host's scope occurrence, never the host's
  * own (R-36's D9), each read off the element the program finds under the child's identity, as every other reading of a
- * boundary's host. Any other, or one no job may number on (`programJobAnchorable`), is an invariant failure, never a job
- * placed elsewhere.
+ * boundary's host. Any other is an invariant failure, never a job placed elsewhere.
  */
 function openJob(ctx: Ctx, scope: ScopeOccurrenceId, state: State, element: ElementId, phase: JobPhase): Outcome {
   const declares = (child: Element): boolean => {
     const found = programElement(ctx.program, elementHeader(child).id);
     return found !== null && elementDeclares(found, element);
   };
-  if (!childrenOf(state, ctx.program, scope).some(declares) ||
-    !programJobAnchorable(ctx.program, element)) {
-    return semanticFailure(SemanticCause.Invariant, "job-unplaced");
-  }
+  if (!childrenOf(state, ctx.program, scope).some(declares)) return semanticFailure(SemanticCause.Invariant, "job-unplaced");
   const detail = { phase, dueMs: state.logicalTimeMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
   return committed(openSubscription(state, { tag: OpenKindTag.Job, detail }, element, scope, { tag: ItemSiteTag.Job })[0]);
 }
@@ -301,14 +296,14 @@ function leaveBy(ctx: Ctx, occurrence: Occurrence, flows: readonly FlowId[], sta
 }
 
 /**
- * Lean's `standBefore`, `Hooks.standBefore`: a token taken on `incoming` reached `element`, which `Step.arrive` found
- * standing its `asyncBefore` as a job, so the arrival leaves that job (`JobPhaseTag.Before`) in place of the element's
- * begin. CIB creates it when the take's `TRANSITION_CREATE_SCOPE` runs (`AtomicOperationInvocation.java:102`), after the
- * takes queued before it ran their branches, and never for a take whose execution an earlier branch ended
- * (`AtomicOperationInvocation.java:78-81`): a removal clears the token with its scope occurrence, so no number is spent
- * (R-72).
+ * Lean's `standBefore`, `Hooks.standBefore`: `element` stands its `asyncBefore` as a job (`JobPhaseTag.Before`) in place of
+ * its begin, where a token taken on `incoming` reached it (`Step.arrive`) or, by no flow, at an instance's start
+ * (`Step.standRoot`). CIB creates a flow's when the take's `TRANSITION_CREATE_SCOPE` runs
+ * (`AtomicOperationInvocation.java:102`), after the takes queued before it ran their branches, and never for a take whose
+ * execution an earlier branch ended (`AtomicOperationInvocation.java:78-81`): a removal clears the token with its scope
+ * occurrence, so no number is spent (R-72).
  */
-export function standBefore(ctx: Ctx, element: ElementId, incoming: FlowId, scope: ScopeOccurrenceId, state: State): Outcome {
+export function standBefore(ctx: Ctx, element: ElementId, incoming: FlowId | null, scope: ScopeOccurrenceId, state: State): Outcome {
   return openJob(ctx, scope, state, element, { tag: JobPhaseTag.Before, incoming });
 }
 

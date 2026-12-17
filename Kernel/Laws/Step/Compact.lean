@@ -580,32 +580,6 @@ theorem renameId_inj {start : State} {log : RunLog} {s : State} {H : ScopeOccurr
 
 /-! ## Membership clauses across the commit -/
 
-/-- **`ItemRoles` across the commit**: an item and an occurrence of the committed state that share a key are an item and
-an occurrence of the settled state renamed, whose keys rename apart (`renameId_inj`). -/
-theorem compact_itemRoles {program : Program} {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
-    (counted : CountersFrom start s)
-    (formed : WellFormed program s)
-    (parents : ∀ segment rest, ScopeOccurrenceId.ofSegments (segment :: rest) ∈ standingKeys s →
-      ScopeOccurrenceId.ofSegments rest ∈ standingKeys s)
-    (issuedHere : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope) : ItemRoles t := by
-  obtain ⟨H, history⟩ : Historic s := by
-    obtain ⟨scope, member, -⟩ := List.mem_map.mp formed.rooted.1
-    obtain ⟨H, history, _⟩ := formed.issued.scopes scope member
-    exact ⟨H, history⟩
-  intro item member occurrence present same
-  obtain ⟨old, inside, renamed⟩ := compact_items ran member
-  obtain ⟨o, oin, rfl⟩ := compact_occurrenceRecord_of ran present
-  obtain ⟨owner, ownerIn, parts⟩ := formed.owned.itemOccurrences old inside
-  obtain ⟨ownerId, -, -⟩ := parts
-  have key : o.id = old.id.occurrence := by
-    rw [← ownerId]
-    refine renameId_inj (schedule := schedule) (start := start) (log := log) history counted parents (formed.issued.occurrences o oin).2
-      (formed.issued.occurrences owner ownerIn).2 (issuedHere o oin ▸ formed.owned.occurrenceScopes o oin)
-      (issuedHere owner ownerIn ▸ formed.owned.occurrenceScopes owner ownerIn) ?_
-    rw [ownerId]
-    simpa [renamed, renameItemKey_eq] using same
-  exact formed.itemRoles old inside o oin key
-
 /-- An order position of a closure's state whose commit starts from `start`: a fresh issue the closure took in the
 position slot, or a committed position below `start`'s position counter. The bound on committed positions is no
 `WellFormed` clause: it is part of the order law's domain, not of the state's invariant. -/

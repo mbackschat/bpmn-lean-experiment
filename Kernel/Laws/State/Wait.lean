@@ -24,8 +24,8 @@ section Stands
 
 variable {program : Program} {element : ElementId} {place : JobPlace}
 
-theorem stands_before {incoming : FlowId} : (JobPhase.before incoming).Stands program element place ↔
-    place.role = .job ∧ program.target? incoming = some element := by rfl
+theorem stands_before {incoming : Option FlowId} : (JobPhase.before incoming).Stands program element place ↔
+    place.role = .job ∧ ∀ flow, incoming = some flow → program.target? flow = some element := by rfl
 
 theorem stands_after {flow : FlowId} : (JobPhase.after flow).Stands program element place ↔ place.role = .job := by rfl
 

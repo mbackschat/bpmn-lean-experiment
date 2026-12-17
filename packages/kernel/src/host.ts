@@ -16,6 +16,7 @@ import {
   elementJobBefore,
   elementScope,
   elementStandsHandler,
+  programStandingStart,
   elementStart,
   eventPayloadCatch,
   eventPayloadThrow,
@@ -209,6 +210,7 @@ export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
       ...(elementJobBefore(element) ? [job(id, JobDefinitionKind.AsyncBefore, subject)] : []),
       ...(elementJobAfter(element) ? [job(id, JobDefinitionKind.AsyncAfter, subject)] : []),
       ...(programStagesInstances(program, id) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
+      ...(programStandingStart(program, id) === null ? [] : [job(id, JobDefinitionKind.AsyncBefore)]),
       // A Compensation Event Sub-Process's `asyncBefore` job (R-07, `elementStandsHandler`).
       ...(elementStandsHandler(element) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
       ...(elementEnvelope(element)?.multiInstance?.asyncAfter ?? false ? [job(id, JobDefinitionKind.AsyncAfter)] : []),

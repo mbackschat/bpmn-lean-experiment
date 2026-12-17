@@ -563,6 +563,19 @@ theorem beginWork_run {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} :
     (signalWork hooks ctx (.begin request)).run = begin hooks ctx request := by
   simp [signalWork]
 
+/-- `Step.standRoot` restated. -/
+theorem standRoot_eq {hooks : Hooks} {ctx : Ctx} {start : ElementId} {payload : StartPayload} {trigger : StartTrigger}
+    {state : State} : standRoot hooks ctx start payload trigger state = (requireScope state State.root >>= fun _ =>
+      hooks.startValues ctx payload trigger state >>= fun (state, values) =>
+      hooks.writeOutputs ctx State.root values .outward state >>= fun state => offerBegun hooks ctx state >>= fun state =>
+      hooks.openRoot ctx state >>= hooks.standBefore ctx start none State.root) := by rfl
+
+/-- `Step.beginRoot` restated. -/
+theorem beginRoot_eq {hooks : Hooks} {ctx : Ctx} {start : ElementId} {trigger : StartTrigger} {state : State} :
+    beginRoot hooks ctx start trigger state = match ctx.program.standingStart? start with
+      | some payload => standRoot hooks ctx start payload trigger state
+      | none => begin hooks ctx { element := start, scope := State.root, trigger } state := by rfl
+
 /-- A committed arrival at the element at the end of the flow opens the element's `before` job in the token's scope
 occurrence, which stands, where the element stands its `asyncBefore` as a job (`Element.jobBefore`), and otherwise
 begins an occurrence of the element there. -/
@@ -570,7 +583,7 @@ theorem arrive_ok {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccu
     (ran : arrive hooks ctx flow scope state = .ok next) :
     ∃ target, ctx.program.target? flow = some target ∧
       (((ctx.program.element? target).any (·.jobBefore) = true ∧ ScopeStands state scope ∧
-          hooks.standBefore ctx target flow scope state = .ok next) ∨
+          hooks.standBefore ctx target (some flow) scope state = .ok next) ∨
         ((ctx.program.element? target).any (·.jobBefore) = false ∧
           begin hooks ctx { element := target, scope, incoming := some flow } state = .ok next)) := by
   unfold arrive at ran
@@ -621,7 +634,7 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
           let unit := UnitKey.ofRoot .input
           boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule initial
             (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) unit initial (← microStep hooks ctx unit
-            (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
+            (.input .start) (some start) State.root (beginRoot hooks ctx start payload.trigger)
             initial))
       | .command data =>
         let ctx := withTakeOrder ctx before .lastFirst (commandResumed? ctx · data)

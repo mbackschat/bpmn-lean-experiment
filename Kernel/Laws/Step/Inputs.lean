@@ -168,6 +168,38 @@ theorem advanceClock_ok {at? : Option Nat} {state after : State} (ran : advanceC
     · simp at ran
     · exact .inr ⟨_, (Except.ok.inj ran).symm⟩
 
+/-- The state a start stood as a job opens that job in, from `state`: the trigger's values, their write, the offer of the
+writes made so far and the opening of the root's Event Sub-Process starts, in order. -/
+@[expose] def RootOpened (hooks : Hooks) (ctx : Ctx) (payload : StartPayload) (trigger : StartTrigger) (state opened : State) : Prop :=
+  ∃ started values written offered, hooks.startValues ctx payload trigger state = .ok (started, values) ∧
+    hooks.writeOutputs ctx State.root values .outward started = .ok written ∧
+    offerBegun hooks ctx written = .ok offered ∧ hooks.openRoot ctx offered = .ok opened
+
+/-- A start stood as a job ran in the root, which stood. -/
+theorem standRoot_ok {hooks : Hooks} {ctx : Ctx} {start : ElementId} {payload : StartPayload} {trigger : StartTrigger}
+    {state next : State} (ran : standRoot hooks ctx start payload trigger state = .ok next) :
+    ScopeStands state State.root ∧ ∃ opened, RootOpened hooks ctx payload trigger state opened ∧
+      hooks.standBefore ctx start none State.root opened = .ok next := by
+  rw [standRoot_eq] at ran
+  obtain ⟨_, required, ran⟩ := bind_ok ran
+  obtain ⟨⟨started, values⟩, valued, ran⟩ := bind_ok ran
+  obtain ⟨written, wrote, ran⟩ := bind_ok ran
+  obtain ⟨offered, offering, ran⟩ := bind_ok ran
+  obtain ⟨opened, opens, ran⟩ := bind_ok ran
+  exact ⟨requireScope_stands required, opened, ⟨started, values, written, offered, valued, wrote, offering, opens⟩, ran⟩
+
+/-- A start input's work stands the start as a job, of a start the root declares (`Program.standingStart?`), or begins
+it in the root. -/
+theorem beginRoot_ok {hooks : Hooks} {ctx : Ctx} {start : ElementId} {trigger : StartTrigger} {state next : State}
+    (ran : beginRoot hooks ctx start trigger state = .ok next) :
+    (∃ payload, ctx.program.standingStart? start = some payload ∧
+      standRoot hooks ctx start payload trigger state = .ok next) ∨
+      begin hooks ctx { element := start, scope := State.root, trigger } state = .ok next := by
+  rw [beginRoot_eq] at ran
+  split at ran
+  · exact .inl ⟨_, ‹_›, ran⟩
+  · exact .inr ran
+
 /-- A committed input on a running instance ran its transition as one micro-step, from the instance's state with an
 empty journal and intents and the clock advanced to the input's time; then the closure settled, and the journal was put
 in run order. -/
