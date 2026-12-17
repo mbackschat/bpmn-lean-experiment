@@ -628,7 +628,7 @@ ran without opening `Kernel.Step`; it restates the bodies of `Kernel.Step.Inputs
 
 theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {input : Input} :
     step hooks program before input =
-      let ctx := { issuerContext hooks program (inputHead input).2.2.2 (inputAnswers input) with
+      let ctx := { issuerContext hooks program (inputHead input).2.2.2.1 (inputAnswers input) with
         conditionChoices := (inputHead input).2.2.1 }
       match input with
       | .start payload =>
@@ -639,7 +639,7 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
           let initial ← advanceClock payload.atMs
             ((State.initial payload.instanceId (startVariables program payload) payload.businessKey).queueBatch
               (.ofRoot .seed))
-          admitHead hooks ctx .start
+          admitHead hooks ctx .start payload.transients
           let unit := UnitKey.ofRoot .input
           boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule initial
             (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) unit initial (← microStep hooks ctx unit
@@ -682,9 +682,9 @@ theorem onRunning_eq {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Optio
       | some state =>
         if !state.status.isRunning then .error (.rejected "instance-not-running")
         else do
-          let (tag, at?, _) := inputHead input
+          let (tag, at?, _, _, transients) := inputHead input
           let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder }
-          admitHead hooks ctx tag
+          admitHead hooks ctx tag transients
           let unit := UnitKey.ofRoot .input
           boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule start
             (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) unit start

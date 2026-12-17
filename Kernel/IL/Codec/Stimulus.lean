@@ -230,6 +230,24 @@ def conditionChoicesFromJson (json : Json) : Except String (List ConditionChoice
 def conditionChoicesToJson (choices : List ConditionChoice) : Json :=
   Json.arr (choices.map fun choice => Json.mkObj [("elementId", Json.str choice.element.value)]).toArray
 
+def variableTargetFromJson : String → Except String VariableTarget
+  | "variables" => pure .variables
+  | "localVariables" => pure .localVariables
+  | "triggeredScopeVariables" => pure .triggeredScopeVariables
+  | other => throw s!"unknown variable target {other}"
+
+/-- An object's optional `transients`, the variables it sets for its transaction alone, each
+`{name, target?, instruction?}`: absent is `[]`, and an absent `target` the object's one list, `variables`. -/
+def optionalTransients (json : Json) : Except String (List TransientMark) := do
+  match optionalField json "transients" with
+  | none => pure []
+  | some entries =>
+    (← entries.getArr?).toList.mapM fun entry => do
+      fields entry ["name"] ["target", "instruction"]
+      pure { name := ← entry.getObjValAs? String "name"
+             target := ← ((← optionalString entry "target").map variableTargetFromJson).getD (pure .variables)
+             instruction := ← (optionalField entry "instruction").mapM fun value => Lean.fromJson? (α := Nat) value }
+
 /-- An input's issuing user, `{userId, groupIds?}` (`Issuer`): absent `groupIds` is `none`, CIB's null groups, apart
 from `[]`. -/
 def issuerFromJson (json : Json) : Except String Issuer := do
@@ -308,16 +326,16 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
   match kind with
   | "start" =>
     fields json (common ++ ["instanceId", "variables"])
-      ["startEvent", "trigger", "businessKey", "at", "conditionChoices", "issuer", "answers"]
+      ["startEvent", "trigger", "businessKey", "at", "conditionChoices", "issuer", "answers", "transients"]
   | "command" =>
-    fields json (common ++ ["action"]) ["occurrence", "processInstanceId", "at", "conditionChoices", "issuer", "answers"]
+    fields json (common ++ ["action"]) ["occurrence", "processInstanceId", "at", "conditionChoices", "issuer", "answers", "transients"]
   | "deliver" =>
     fields json (common ++ ["occurrence", "trigger"])
       ["correlation", "payload", "variables", "localVariables", "triggeredScopeVariables", "at", "conditionChoices", "issuer",
-       "answers"]
+       "answers", "transients"]
   | "timerFire" =>
     fields json (common ++ ["occurrence", "logicalTimeMs"]) ["at", "conditionChoices", "issuer", "answers"]
-  | "effectResult" => fields json (common ++ ["occurrence", "outcome"]) ["at", "conditionChoices", "issuer", "answers"]
+  | "effectResult" => fields json (common ++ ["occurrence", "outcome"]) ["at", "conditionChoices", "issuer", "answers", "transients"]
   | "cancelInstance" => fields json (common ++ ["processInstanceId"]) ["at", "conditionChoices", "issuer", "answers"]
   | _ => pure ()
   let commandId ← json.getObjValAs? String "commandId"
@@ -328,6 +346,7 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
   let issuer ← optionalIssuer json
   -- `answers` are a recorded input's, which only the host's request loop authors; a scenario carries none.
   let answers ← answersFromJson json
+  let transients ← optionalTransients json
   let occurrence : Unit → Except String OccurrenceRef := fun _ => do occurrenceFromJson (← json.getObjVal? "occurrence")
   let (input, firing) : Input × Option TimerFiring ← match kind with
     | "start" =>
@@ -338,10 +357,10 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
         | .none | .message .. | .signal .. | .condition => none
       pure (.start { instanceId := ← json.getObjValAs? String "instanceId", startEvent
                      variables := ← bindingsAt json "variables", trigger := trigger.getD .none
-                     businessKey := ← optionalString json "businessKey", atMs, conditionChoices, issuer, answers }, firing)
+                     businessKey := ← optionalString json "businessKey", atMs, conditionChoices, issuer, answers, transients }, firing)
     | "command" =>
       pure (.command { subject := ← commandSubjectFromJson json, action := ← commandActionFromJson (← json.getObjVal? "action")
-                       atMs, conditionChoices, issuer, answers }, none)
+                       atMs, conditionChoices, issuer, answers, transients }, none)
     | "deliver" =>
       let entries ← ((optionalField json "correlation").getD (Json.arr #[])).getArr?
       pure (.deliver { occurrence := ← occurrence (), trigger := ← deliveryTriggerFromJson (← json.getObjVal? "trigger")
@@ -350,14 +369,14 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
                        variables := ← optionalBindings json "variables"
                        localVariables := ← optionalBindings json "localVariables"
                        triggeredScopeVariables := ← optionalBindings json "triggeredScopeVariables"
-                       atMs, conditionChoices, issuer, answers }, none)
+                       atMs, conditionChoices, issuer, answers, transients }, none)
     | "timerFire" =>
       pure (.timerFire { occurrence := ← occurrence (), logicalTimeMs := ← json.getObjValAs? Nat "logicalTimeMs"
                          atMs, conditionChoices, issuer, answers }, none)
     | "effectResult" =>
       pure (.effectResult { occurrence := ← occurrence ()
                             outcome := ← effectOutcomeFromJson (← json.getObjVal? "outcome"), atMs, conditionChoices
-                            issuer, answers }, none)
+                            issuer, answers, transients }, none)
     | "cancelInstance" =>
       pure (.cancelInstance { processInstanceId := ← json.getObjValAs? String "processInstanceId", atMs, conditionChoices
                               issuer, answers },

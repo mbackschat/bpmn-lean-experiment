@@ -143,7 +143,8 @@ def publicationFromJson (json : Json) : Except String Population.Publication := 
          issuer := ← Codec.optionalIssuer json
          localVariables := ← Codec.optionalBindings json "localVariables"
          triggeredScopeVariables := ← Codec.optionalBindings json "triggeredScopeVariables"
-         cardinality := ← cardinalityFromJson (optional json "cardinality") }
+         cardinality := ← cardinalityFromJson (optional json "cardinality")
+         transients := ← Codec.optionalTransients json }
 
 /-- A population command step, or `none` for another step kind. -/
 def populationCommandFromJson (json : Json) : String → Except String (Option Population.Command)
@@ -152,14 +153,15 @@ def populationCommandFromJson (json : Json) : String → Except String (Option P
     pure (some (.broadcast { commandId := ← json.getObjValAs? String "commandId"
                              address := ← Codec.signalAddressFromJson (← json.getObjVal? "address")
                              variables := ← Codec.bindingsAt json "variables", order := ← orderFromJson json
-                             issuer := ← Codec.optionalIssuer json }))
+                             issuer := ← Codec.optionalIssuer json, transients := ← Codec.optionalTransients json }))
   | "evaluateConditions" => do
     pure (some (.evaluateConditions { commandId := ← json.getObjValAs? String "commandId"
                                       definition := ← selectorFromJson (optional json "definition")
                                       variables := ← Codec.bindingsAt json "variables"
                                       businessKey := ← businessKeyOf json
                                       order := ← orderFromJson json
-                                      issuer := ← Codec.optionalIssuer json }))
+                                      issuer := ← Codec.optionalIssuer json
+                                      transients := ← Codec.optionalTransients json }))
   | "timerStart" => do
     pure (some (.timerStart { commandId := ← json.getObjValAs? String "commandId"
                               deploymentId := ← json.getObjValAs? Nat "deploymentId"

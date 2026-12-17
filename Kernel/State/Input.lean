@@ -73,6 +73,23 @@ structure CorrelationMatch where
   target : CriterionTarget
   expected : Value
 
+/-- Which of an input's variable lists a mark names: its one list, whatever its form calls it, or one of the two further
+targets of a correlation, the first of them a modification's start's too. -/
+inductive VariableTarget where
+  | variables
+  | localVariables
+  | triggeredScopeVariables
+  deriving DecidableEq
+
+/-- A variable an input sets for its transaction alone, as a typed value marked transient does in CIB
+(`TypedValue#isTransient`): its name, the list that binds it, and in a modification the position of the instruction that
+sets it. Every payload that sets variables carries its marks as `transients`, which `Step.admitHead` rejects until a
+profile selects them (`transient-variables-not-admitted`). -/
+structure TransientMark where
+  name : String
+  target : VariableTarget := .variables
+  instruction : Option Nat := none
+
 /-- A Message or Signal delivered to the subscription `occurrence` names. `variables` are the delivery's own variables
 beside its payload, which CIB installs in the receiving scope (CIB-EXT-0025); `Kernel.Step` rejects a non-empty list
 (`delivery-variables-not-admitted`) unless the profile selects `DeliveryVariables.installs`. CIB's three variable
@@ -95,6 +112,8 @@ structure DeliveryInput where
   issuer : Option Issuer := none
   /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
   answers : Answers := []
+  /-- The variables the input sets for its transaction alone (`TransientMark`). -/
+  transients : List TransientMark := []
 
 /-- What a Signal firing hands the item it fires: the delivery's trigger, payload and variables. The item is the
 firing's own (`Signal.fire`), so the firing names no occurrence, and a throw within a closure stores no number its commit
@@ -120,6 +139,8 @@ structure StartInput where
   issuer : Option Issuer := none
   /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
   answers : Answers := []
+  /-- The variables the input sets for its transaction alone (`TransientMark`). -/
+  transients : List TransientMark := []
 
 /-- Where a modification or a deferred token places a begin: before an element, which enters it; after one, on its one
 outgoing flow; or on a flow. -/
@@ -187,6 +208,8 @@ structure CommandInput where
   issuer : Option Issuer := none
   /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
   answers : Answers := []
+  /-- The variables the input sets for its transaction alone (`TransientMark`). -/
+  transients : List TransientMark := []
 
 structure TimerInput where
   occurrence : OccurrenceRef
@@ -221,6 +244,8 @@ structure EffectInput where
   issuer : Option Issuer := none
   /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
   answers : Answers := []
+  /-- The variables the input sets for its transaction alone (`TransientMark`). -/
+  transients : List TransientMark := []
 
 /-- General cancellation of the process instance `processInstanceId` names (HD4): an input of its own, since an
 instance holding no published wait has no occurrence a command could address. `Kernel.Step` refuses it until the

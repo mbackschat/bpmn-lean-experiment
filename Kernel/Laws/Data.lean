@@ -127,6 +127,7 @@ structure StateOps (inv : State → Prop) : Prop where
     inv (state.setVariable target name value)
   remove : ∀ state target name, inv state → inv (state.removeVariable target name)
   record : ∀ state facts, inv state → inv (state.recordWrites facts)
+  hold : ∀ state target name, inv state → inv (state.holdTransient target name)
   setFrame : ∀ (state : State) target name value, (state.setVariable target name value).scopes = state.scopes ∧
     (state.setVariable target name value).occurrences = state.occurrences ∧
     (state.setVariable target name value).openItems = state.openItems
@@ -136,45 +137,85 @@ structure StateOps (inv : State → Prop) : Prop where
   recordFrame : ∀ (state : State) facts, (state.recordWrites facts).scopes = state.scopes ∧
     (state.recordWrites facts).occurrences = state.occurrences ∧
     (state.recordWrites facts).openItems = state.openItems
+  holdFrame : ∀ (state : State) target name, (state.holdTransient target name).scopes = state.scopes ∧
+    (state.holdTransient target name).occurrences = state.occurrences ∧
+    (state.holdTransient target name).openItems = state.openItems
   declaring : ∀ (state : State) scope element found, state.declaring? scope element = some found →
     ∃ entry ∈ state.scopes, entry.id = found
   owner : ∀ (state : State) scope name found, state.owner? scope name = some found → found ∈ state.variables
   instanceRoot : ∀ (state : State) scope,
     state.instanceRoot scope = State.root ∨ ∃ entry ∈ state.scopes, entry.id = state.instanceRoot scope
 
-/-- One write lands as its journal fact and one `setVariable` on a scope occurrence that stands: an
-outward write on an owner or an instance root, whether or not the scope occurrence it writes from stands. -/
-private theorem write_lands {inv : State → Prop} (ops : StateOps inv) {ctx : Ctx} {writer : Writer}
-    {scope : ScopeOccurrenceId} {state after : State} {binding : String × Value} (holds : inv state)
-    (stands : writer.rule = .own → ∃ entry ∈ state.scopes, entry.id = scope)
-    (ran : Feature.Data.write ctx writer scope state binding = .ok after) :
-    ∃ target facts, (∃ entry ∈ state.scopes, entry.id = target) ∧
-      after = (state.recordWrites facts).setVariable target binding.1 binding.2 := by
+/-- What one write does before it sets its variable: it journals its fact, or holds the name for the transaction. -/
+inductive Noted (state : State) : State → Prop where
+  | recorded (facts : List WriteFact) : Noted state (state.recordWrites facts)
+  | held (target : ScopeOccurrenceId) (name : String) : Noted state (state.holdTransient target name)
+
+private theorem noted_keeps {inv : State → Prop} (ops : StateOps inv) {state noted : State} (note : Noted state noted)
+    (holds : inv state) : inv noted ∧ noted.scopes = state.scopes ∧ noted.occurrences = state.occurrences ∧
+      noted.openItems = state.openItems := by
+  cases note with
+  | recorded facts => exact ⟨ops.record _ _ holds, ops.recordFrame _ _⟩
+  | held target name => exact ⟨ops.hold _ _ _ holds, ops.holdFrame _ _ _⟩
+
+/-- One write of Data restated: where it lands (`Feature.Data.landing`), and what it does there. -/
+private theorem write_ok {ctx : Ctx} {writer : Writer} {scope : ScopeOccurrenceId} {state after : State}
+    {binding : String × Value} (ran : Feature.Data.write ctx writer scope state binding = .ok after) :
+    ∃ target, Feature.Data.landing ctx writer.rule scope state binding.1 = .ok target ∧
+      after = (if writer.transients.contains binding.1 then state.holdTransient target binding.1
+        else state.recordWrite target binding.1 (some binding.2) writer.source).setVariable target binding.1 binding.2 := by
   obtain ⟨name, value⟩ := binding
+  unfold Feature.Data.write at ran
+  dsimp only at ran
+  cases lands : Feature.Data.landing ctx writer.rule scope state name with
+  | error failure => simp [lands, bind, Except.bind] at ran
+  | ok target =>
+    simp only [lands, bind, Except.bind] at ran
+    split at ran
+    · cases ran
+    · exact ⟨target, rfl, (Except.ok.inj ran).symm⟩
+
+private theorem write_noted {ctx : Ctx} {writer : Writer} {scope : ScopeOccurrenceId} {state after : State}
+    {binding : String × Value} (ran : Feature.Data.write ctx writer scope state binding = .ok after) :
+    ∃ target noted, (Feature.Data.landing ctx writer.rule scope state binding.1 = .ok target ∧ Noted state noted) ∧
+      after = noted.setVariable target binding.1 binding.2 := by
+  obtain ⟨target, lands, rfl⟩ := write_ok ran
+  refine ⟨target, _, ⟨lands, ?_⟩, rfl⟩
+  split
+  · exact .held _ _
+  · exact .recorded _
+
+/-- One write lands on a scope occurrence that stands: an outward write on an owner or an instance root, whether or not
+the scope occurrence it writes from stands. -/
+private theorem landing_stands {inv : State → Prop} (ops : StateOps inv) {ctx : Ctx} {rule : WriteRule}
+    {scope target : ScopeOccurrenceId} {state : State} {name : String} (holds : inv state)
+    (stands : rule = .own → ∃ entry ∈ state.scopes, entry.id = scope)
+    (lands : Feature.Data.landing ctx rule scope state name = .ok target) : ∃ entry ∈ state.scopes, entry.id = target := by
   have root : ∃ entry ∈ state.scopes, entry.id = state.instanceRoot scope := by
     rcases ops.instanceRoot state scope with same | standing
     · rw [same]; exact ops.rooted state holds
     · exact standing
-  unfold Feature.Data.write at ran
-  dsimp only at ran
-  split at ran
-  · exact ⟨scope, _, stands (by assumption), (Except.ok.inj ran).symm⟩
+  unfold Feature.Data.landing at lands
+  split at lands
+  · cases lands; exact stands rfl
   · cases item : Feature.Data.itemOwner? ctx state scope name with
     | some owner =>
-      simp only [item] at ran
+      simp only [item] at lands
       unfold Feature.Data.itemOwner? at item
       obtain ⟨_, _, declared⟩ := Option.bind_eq_some_iff.mp item
-      exact ⟨owner, _, ops.declaring _ _ _ _ declared, (Except.ok.inj ran).symm⟩
+      cases lands
+      exact ops.declaring _ _ _ _ declared
     | none =>
-      simp only [item] at ran
+      simp only [item] at lands
       cases nearest : state.owner? scope name with
       | some owner =>
-        simp only [nearest] at ran
-        exact ⟨owner, _, ops.housed state holds owner (ops.owner _ _ _ _ nearest), (Except.ok.inj ran).symm⟩
+        simp only [nearest] at lands
+        cases lands
+        exact ops.housed state holds _ (ops.owner _ _ _ _ nearest)
       | none =>
-        simp only [nearest] at ran
-        repeat' split at ran
-        all_goals first | exact ⟨_, _, root, (Except.ok.inj ran).symm⟩ | (simp at ran; done) | (simp_all; done)
+        simp only [nearest] at lands
+        repeat' split at lands
+        all_goals first | (cases lands; exact root) | (simp at lands; done) | (simp_all; done)
 
 /-- `Hooks.writeOutputs` of Data keeps `inv` from a scope occurrence that stands, or outward from any, and changes no
 scope occurrence, occurrence or open item. -/
@@ -192,23 +233,26 @@ theorem writeOutputs_keeps {inv : State → Prop} (ops : StateOps inv) {ctx : Ct
     | error failure => simp [wrote, bind, Except.bind] at ran
     | ok next =>
       simp only [wrote, bind, Except.bind] at ran
-      obtain ⟨target, facts, present, made⟩ := write_lands ops holds stands wrote
+      obtain ⟨target, noted, ⟨lands, note⟩, made⟩ := write_noted wrote
+      have present := landing_stands ops holds stands lands
+      have same := noted_keeps ops note holds
       subst made
       obtain ⟨scopes, occurrences, items⟩ : _ ∧ _ ∧ _ :=
-        ⟨(ops.setFrame _ target binding.1 binding.2).1.trans (ops.recordFrame state facts).1,
-          (ops.setFrame _ target binding.1 binding.2).2.1.trans (ops.recordFrame state facts).2.1,
-          (ops.setFrame _ target binding.1 binding.2).2.2.trans (ops.recordFrame state facts).2.2⟩
+        ⟨(ops.setFrame _ target binding.1 binding.2).1.trans same.2.1,
+          (ops.setFrame _ target binding.1 binding.2).2.1.trans same.2.2.1,
+          (ops.setFrame _ target binding.1 binding.2).2.2.trans same.2.2.2⟩
       obtain ⟨kept, scopes', occurrences', items'⟩ :=
-        ih (ops.set _ _ _ _ (ops.record _ facts holds) (by rw [(ops.recordFrame state facts).1]; exact present))
+        ih (ops.set _ _ _ _ same.1 (by rw [same.2.1]; exact present))
           (fun own => scopes ▸ stands own) ran
       exact ⟨kept, scopes'.trans scopes, occurrences'.trans occurrences, items'.trans items⟩
 
-/-- Whatever every variable write and its journal fact keep, `Hooks.writeOutputs` of Data keeps: it applies only
-`State.recordWrites` and `State.setVariable`. -/
+/-- Whatever every variable write, its journal fact and its hold keep, `Hooks.writeOutputs` of Data keeps: it applies only
+`State.recordWrites`, `State.holdTransient` and `State.setVariable`. -/
 theorem writeOutputs_induction {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
     {writer : Writer} {state after : State} (motive : State → Prop)
     (set : ∀ s target name value, motive s → motive (s.setVariable target name value))
-    (record : ∀ s facts, motive s → motive (s.recordWrites facts)) (holds : motive state)
+    (record : ∀ s facts, motive s → motive (s.recordWrites facts))
+    (hold : ∀ s target name, motive s → motive (s.holdTransient target name)) (holds : motive state)
     (ran : Feature.Data.writeOutputs ctx scope writes writer state = .ok after) : motive after := by
   unfold Feature.Data.writeOutputs at ran
   induction writes generalizing state with
@@ -219,21 +263,25 @@ theorem writeOutputs_induction {ctx : Ctx} {scope : ScopeOccurrenceId} {writes :
     | error failure => simp [wrote, bind, Except.bind] at ran
     | ok next =>
       simp only [wrote, bind, Except.bind] at ran
-      refine ih ?_ ran
-      unfold Feature.Data.write at wrote
-      dsimp only at wrote
-      repeat' split at wrote
-      all_goals first | (simp at wrote; done) | (cases wrote; exact set _ _ _ _ (record _ _ holds))
+      obtain ⟨_, _, ⟨_, note⟩, rfl⟩ := write_noted wrote
+      refine ih (set _ _ _ _ ?_) ran
+      cases note with
+      | recorded facts => exact record _ _ holds
+      | held target name => exact hold _ _ _ holds
 
-/-- What `Hooks.writeOutputs` of Data writes (KD2′): variable writes and their journal facts. -/
-def writeOutputsWrites : List Laws.State.Part := Laws.State.Writes.recordWrites ++ Laws.State.Writes.setVariable
+/-- What `Hooks.writeOutputs` of Data writes (KD2′): variable writes, their journal facts and their holds. -/
+def writeOutputsWrites : List Laws.State.Part :=
+  Laws.State.Writes.recordWrites ++ Laws.State.Writes.holdTransient ++ Laws.State.Writes.setVariable
 
 theorem writeOutputs_keptOutside {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
     {writer : Writer} {state after : State} (ran : Feature.Data.writeOutputs ctx scope writes writer state = .ok after) :
     Laws.State.KeptOutside writeOutputsWrites state after :=
   writeOutputs_induction (Laws.State.KeptOutside writeOutputsWrites state)
     (fun s _ _ _ kept => kept.then ((Laws.State.setVariable_keptOutside s _ _ _).mono fun _ => List.mem_append_right _))
-    (fun s _ kept => kept.then ((Laws.State.recordWrites_keptOutside s _).mono fun _ => List.mem_append_left _)) (.refl _ _) ran
+    (fun s _ kept => kept.then ((Laws.State.recordWrites_keptOutside s _).mono fun _ inside =>
+      List.mem_append_left _ (List.mem_append_left _ inside)))
+    (fun s _ _ kept => kept.then ((Laws.State.holdTransient_keptOutside s _ _).mono fun _ inside =>
+      List.mem_append_left _ (List.mem_append_right _ inside))) (.refl _ _) ran
 
 /-- `Hooks.removeVariables` of Data keeps `inv`. -/
 theorem removeVariables_keeps {inv : State → Prop} (ops : StateOps inv) {ctx : Ctx} {scope : ScopeOccurrenceId}
@@ -247,7 +295,9 @@ theorem removeVariables_keeps {inv : State → Prop} (ops : StateOps inv) {ctx :
     simp only [List.foldl_cons]
     apply ih
     split
-    · exact ops.remove _ _ _ (ops.record _ _ holds)
+    · split
+      · exact ops.remove _ _ _ holds
+      · exact ops.remove _ _ _ (ops.record _ _ holds)
     · exact holds
 
 /-! ## Where Data's writes land
@@ -255,8 +305,8 @@ theorem removeVariables_keeps {inv : State → Prop} (ops : StateOps inv) {ctx :
 The former lanes' share (P7): the scope occurrence each write of `Hooks.writeOutputs` lands on, stated over the
 searches of `Kernel.State` so that `Kernel.Proofs.Former` reads what they find through `Kernel.Laws.State.Chain`. -/
 
-/-- Data's `Hooks.writeOutputs` applies its writes in order, each as its journal fact and one `State.setVariable` on the
-state the earlier ones left: an `.own` write on the writing scope occurrence; an outward write on the declaring
+/-- Data's `Hooks.writeOutputs` applies its writes in order, each as its journal fact, or its hold where the writer sets the
+name for its transaction alone, and one `State.setVariable` on the state the earlier ones left: an `.own` write on the writing scope occurrence; an outward write on the declaring
 occurrence of its name's item when the item's Scope has one on the way out (`State.declaring?`), else on the nearest
 scope occurrence that binds the name (`State.owner?`), else on the instance root (`State.instanceRoot`), unless the
 profile refuses it. -/
@@ -267,33 +317,39 @@ theorem write_outward {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (St
         | .own => scope
         | .outward => ((ctx.program.itemScope? binding.1).bind (s.declaring? scope) <|> s.owner? scope binding.1).getD
             (s.instanceRoot scope)
-      (s.recordWrite target binding.1 (some binding.2) writer.source).setVariable target binding.1 binding.2) state := by
+      (if writer.transients.contains binding.1 then s.holdTransient target binding.1
+        else s.recordWrite target binding.1 (some binding.2) writer.source).setVariable target binding.1 binding.2) state := by
   intro ran
   unfold Feature.Data.writeOutputs at ran
-  obtain ⟨rule, source⟩ := writer
   induction writes generalizing state with
   | nil => simp only [List.foldlM_nil, pure, Except.pure] at ran; cases ran; rfl
   | cons binding rest ih =>
     simp only [List.foldlM_cons] at ran
-    cases wrote : Feature.Data.write ctx ⟨rule, source⟩ scope state binding with
+    cases wrote : Feature.Data.write ctx writer scope state binding with
     | error failure => simp [wrote, bind, Except.bind] at ran
     | ok next =>
       simp only [wrote, bind, Except.bind] at ran
       rw [List.foldl_cons]
       refine (ih ran).trans (congrArg (fun start => rest.foldl _ start) ?_)
-      obtain ⟨name, value⟩ := binding
-      unfold Feature.Data.write at wrote
-      cases rule with
-      | own => exact (Except.ok.inj wrote).symm
-      | outward =>
-        simp only [Feature.Data.itemOwner?] at wrote
-        dsimp only
-        cases found : ((ctx.program.itemScope? name).bind (state.declaring? scope) <|> state.owner? scope name) with
-        | some owner => simp only [found] at wrote; exact (Except.ok.inj wrote).symm
-        | none =>
-          simp only [found] at wrote
-          repeat' split at wrote
-          all_goals first | (simp at wrote; done) | exact (Except.ok.inj wrote).symm
+      obtain ⟨target, lands, rfl⟩ := write_ok wrote
+      have same : target = (match writer.rule with
+          | .own => scope
+          | .outward => ((ctx.program.itemScope? binding.1).bind (state.declaring? scope) <|> state.owner? scope binding.1).getD
+              (state.instanceRoot scope)) := by
+        unfold Feature.Data.landing at lands
+        cases rule : writer.rule with
+        | own => simp only [rule] at lands; exact (Except.ok.inj lands).symm
+        | outward =>
+          simp only [rule, Feature.Data.itemOwner?] at lands
+          dsimp only
+          cases found : ((ctx.program.itemScope? binding.1).bind (state.declaring? scope) <|> state.owner? scope binding.1) with
+          | some owner => simp only [found] at lands; exact (Except.ok.inj lands).symm
+          | none =>
+            simp only [found] at lands
+            repeat' split at lands
+            all_goals first | (simp at lands; done) | exact (Except.ok.inj lands).symm
+      subst same
+      rfl
 
 /-! ## Structured parameters (CIB-EXT-0063)
 

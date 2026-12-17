@@ -25,16 +25,16 @@ def advanceClock (at? : Option Nat) (state : State) : Outcome :=
     else .ok { state with logicalTimeMs := atMs }
 
 /-- What every input states besides its payload: its tag, its logical time, its ranking of competing Conditional
-items and its issuing user. A Timer firing without its own time happens at the deadline it names; a host that wakes
+items, its issuing user and the variables it marks transient. A Timer firing without its own time happens at the deadline it names; a host that wakes
 later states the later time. -/
-def inputHead : Input → InputTag × Option Nat × List ConditionChoice × Option Issuer
-  | .start payload => (.start, payload.atMs, payload.conditionChoices, payload.issuer)
-  | .command payload => (.command, payload.atMs, payload.conditionChoices, payload.issuer)
-  | .deliver payload => (.deliver, payload.atMs, payload.conditionChoices, payload.issuer)
+def inputHead : Input → InputTag × Option Nat × List ConditionChoice × Option Issuer × List TransientMark
+  | .start payload => (.start, payload.atMs, payload.conditionChoices, payload.issuer, payload.transients)
+  | .command payload => (.command, payload.atMs, payload.conditionChoices, payload.issuer, payload.transients)
+  | .deliver payload => (.deliver, payload.atMs, payload.conditionChoices, payload.issuer, payload.transients)
   | .timerFire payload =>
-    (.timerFire, some (payload.atMs.getD payload.logicalTimeMs), payload.conditionChoices, payload.issuer)
-  | .effectResult payload => (.effectResult, payload.atMs, payload.conditionChoices, payload.issuer)
-  | .cancelInstance payload => (.cancelInstance, payload.atMs, payload.conditionChoices, payload.issuer)
+    (.timerFire, some (payload.atMs.getD payload.logicalTimeMs), payload.conditionChoices, payload.issuer, [])
+  | .effectResult payload => (.effectResult, payload.atMs, payload.conditionChoices, payload.issuer, payload.transients)
+  | .cancelInstance payload => (.cancelInstance, payload.atMs, payload.conditionChoices, payload.issuer, [])
 
 /-- The host's answers to script requests an input carries (`Input.answers`), which `issuerContext` gives the evaluator. -/
 def inputAnswers : Input → Answers
@@ -78,12 +78,14 @@ def admitIssuer (bounds : Bounds) (tag : InputTag) : Option Issuer → Except Fa
           (issuer.groupIds.getD []).length ≤ bounds.containerMembers then .ok ()
       else .error (.rejected "issuer-outside-domain")
 
-/-- Reject what an input states besides its payload before its transition (`inputHead`): its issuing user
+/-- Reject what an input states besides its payload before its transition (`inputHead`): a variable marked transient
+(`transient-variables-not-admitted`), since no profile selects the mark yet (R-41), then its issuing user
 (`admitIssuer`), then its ranking of competing Conditional items: an element listed twice
 (`condition-choice-duplicate`; the schema's `uniqueItems` does not reach a caller that decodes without it), or one that
 opens no Conditional item (`condition-choice-not-candidate`, `Hooks.competes`), so a ranking never names what no
 contest can contain. -/
-def admitHead (hooks : Hooks) (ctx : Ctx) (tag : InputTag) : Except Failure Unit := do
+def admitHead (hooks : Hooks) (ctx : Ctx) (tag : InputTag) (transients : List TransientMark) : Except Failure Unit := do
+  if !transients.isEmpty then .error (.rejected "transient-variables-not-admitted")
   admitIssuer ctx.program.options.bounds tag ctx.issuer
   let elements := ctx.conditionChoices.map (·.element)
   if elements.eraseDups.length != elements.length then .error (.rejected "condition-choice-duplicate")

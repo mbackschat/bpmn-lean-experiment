@@ -116,7 +116,8 @@ export function evaluateStart(
  * instance's step left cascade before the next start. The answer is the fan-out of the starts that held or failed and of their cascades, in order, and
  * `fanOut []` when none held. A selector naming no registered deployment is `rejected definition-not-deployed`, a scope
  * without a Conditional start `rejected no-conditional-start` and an `order` naming other starts
- * `rejected discovery-order-mismatch`.
+ * `rejected discovery-order-mismatch`; a variable marked transient is `rejected transient-variables-not-admitted` before
+ * any of it.
  */
 export function evaluateConditions(
   hooks: Hooks,
@@ -127,6 +128,7 @@ export function evaluateConditions(
 ): Refusable<readonly [readonly Instance[], Resolution]> {
   const rejected = (code: string): Refusable<readonly [readonly Instance[], Resolution]> =>
     ({ ok: true, value: [instances, { tag: ResolutionTag.Rejected, code }] });
+  if ((evaluation.transients ?? []).length > 0) return rejected("transient-variables-not-admitted");
   const scope = selected(registry, evaluation.definition);
   if (scope === undefined) return rejected("definition-not-deployed");
   const starts = conditionalStarts(registry, scope);

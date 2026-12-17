@@ -13,9 +13,10 @@ import {
   channelToJson, decodeBindings, decodeOptionalIssuer, decodeSignalAddress, issuerToJson, occurrenceFromJson, signalAddressToJson,
 } from "../il/codec/stimulus.js";
 import { kindTable } from "../il/codec/value.js";
-import type { Hooks } from "../hooks.js";
+import { markingHooks, type Hooks } from "../hooks.js";
 import {
-  FailureTag, StartTriggerTag, type BroadcastIntent, type Issuer, type OccurrenceRef, type RecordedFailure, type SignalAddress, type State, nameRef,
+  FailureTag, StartTriggerTag, type Binding, type BroadcastIntent, type Issuer, type OccurrenceRef, type Outcome, type RecordedFailure, type SignalAddress, type State, itemList, nameRef, ownVariables, root,
+  writeFacts,
 } from "../state.js";
 import { FanOutEntryTag, cascadeInstanceId, startedInstanceId, type FanOutEntry } from "../population/contract.js";
 import {
@@ -220,6 +221,31 @@ export function reachAnswers(hooks: Hooks, program: Program, state: State, input
     current = reached.outcome.value;
     return { outcome: "committed" };
   });
+}
+
+/**
+ * `hooks` with a writer that holds the bindings `transients` for the transaction alone (`Writer.transients`), which no input
+ * reaches yet (R-41).
+ */
+export function transientHooks(hooks: Hooks, input: unknown): Hooks {
+  const textOf = (binding: Binding): string => JSON.stringify(bindingsToJson([binding]));
+  const marked = new Set(bindingsOf(input, "transients").map(textOf));
+  return markingHooks(hooks, (writes, writer) =>
+    ({ ...writer, transients: writes.filter((binding) => marked.has(textOf(binding))).map(([name]) => name) }));
+}
+
+/**
+ * What a step under `transientHooks` left: the instance root's variables, the names the journal's writes set and the open
+ * elements, or the failure's `{outcome, code}`.
+ */
+export function transientWritesAnswer(outcome: Outcome): JsonValue {
+  if (!outcome.ok) return failureFields(harnessRecorded(outcome.failure));
+  const next = outcome.value;
+  return {
+    variables: bindingsToJson(ownVariables(next, root)),
+    writes: next.journal.flatMap((transition) => writeFacts(transition).map((fact) => fact.name)),
+    open: itemList(next.openItems).map((item) => item.element),
+  };
 }
 
 /**

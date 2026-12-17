@@ -30,7 +30,7 @@ const holds = <T extends true>(): T | undefined => undefined;
 type Omitted =
   | "queuedTokens" | "queuedSignals" | "outboxes" | "transitions" | "offerRounds" | "batchTokens" | "batchSignals" | "batchIntents"
   | "issuing" | "issueNext" | "issued" | "busyCount" | "idled" | "idleSeed" | "tokensIn" | "owners" | "attached" | "elements" | "reachIn"
-  | "reporting" | "offerSeed" | "calledIn" | "leftInstances" | "refs";
+  | "reporting" | "offerSeed" | "calledIn" | "leftInstances" | "refs" | "transients";
 /** The slot families the wire omits: the closure's marks and the indexes the runs and the parked arrivals determine. */
 type OmittedSlots = "parkedIndex" | "parkedBy" | "touchedBodies";
 type OmittedCompensation = "holders" | "resumes" | "triggers" | "touchedRuns" | "touchedRetained" | "retainedIn";

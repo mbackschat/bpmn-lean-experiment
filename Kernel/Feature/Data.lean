@@ -179,29 +179,45 @@ occurrence of the declaring Scope encloses, which admission refuses for a Data A
 def itemOwner? (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (name : String) : Option ScopeOccurrenceId :=
   (ctx.program.itemScope? name).bind (state.declaring? scope)
 
-/-- One write seen from `scope`. Outward, an item a Scope declares goes to its declaring occurrence (`itemOwner?`); a
-name no scope binds goes to the instance root when the instance's process declares it, since a target is a declared item
-([BPMN 2.0.2 §10.4.1](../../docs/reference/bpmn-2.0.2/README.md)); any other name is the profile's choice: refused, or
-created at the instance root as CIB does (`UndeclaredWrite`, `AbstractVariableScope.setVariable`). The journal names the
-scope it lands in and its writer (`State.recordWrite`). -/
-def write (ctx : Ctx) (writer : Writer) (scope : ScopeOccurrenceId) (state : State) (binding : String × Value) :
-    Outcome :=
-  let (name, value) := binding
-  let set (target : ScopeOccurrenceId) : State :=
-    (state.recordWrite target name (some value) writer.source).setVariable target name value
-  match writer.rule with
-  | .own => .ok (set scope)
+/-- The scope occurrence one write seen from `scope` lands in. Outward, an item a Scope declares goes to its declaring
+occurrence (`itemOwner?`); a name no scope binds goes to the instance root when the instance's process declares it, since
+a target is a declared item ([BPMN 2.0.2 §10.4.1](../../docs/reference/bpmn-2.0.2/README.md)); any other name is the
+profile's choice: refused, or created at the instance root as CIB does (`UndeclaredWrite`,
+`AbstractVariableScope.setVariable`). -/
+def landing (ctx : Ctx) (rule : WriteRule) (scope : ScopeOccurrenceId) (state : State) (name : String) :
+    Except Failure ScopeOccurrenceId :=
+  match rule with
+  | .own => .ok scope
   | .outward =>
     match itemOwner? ctx state scope name <|> state.owner? scope name with
-    | some owner => .ok (set owner)
+    | some owner => .ok owner
     | none =>
       let root := state.instanceRoot scope
       let definition := state.slots.instances[root]?.bind (·.definition)
-      if ctx.program.declares definition name then .ok (set root)
+      if ctx.program.declares definition name then .ok root
       else
         match ctx.program.options.undeclaredWrite with
         | .refused => .error (.semanticFailure .model "undeclared-write")
-        | .atInstanceRoot => .ok (set root)
+        | .atInstanceRoot => .ok root
+
+/-- One write, in the scope occurrence it lands in (`landing`). The journal names that scope and the writer
+(`State.recordWrite`), but holds no write of a variable the writer sets for its transaction alone (`Writer.transients`),
+for which CIB writes no history (`VariableInstanceHistoryListener.java:38,50,62`). A variable keeps its transience for the
+whole transaction, removed or not: a write that changes it fails, as CIB's does
+(`AbstractVariableScope.java:370-372,383-385`), except that a durable variable removed earlier in the transaction is no
+longer known here. -/
+def write (ctx : Ctx) (writer : Writer) (scope : ScopeOccurrenceId) (state : State) (binding : String × Value) :
+    Outcome := do
+  let (name, value) := binding
+  let target ← landing ctx writer.rule scope state name
+  let transient := writer.transients.contains name
+  let held := state.transients.contains (target, name)
+  if transient != held && (held || state.bindsOwn target name) then
+    .error (.semanticFailure .model "variable-transience-changed")
+  else
+    let noted := if transient then state.holdTransient target name
+      else state.recordWrite target name (some value) writer.source
+    .ok (noted.setVariable target name value)
 
 /-- `Hooks.writeOutputs`: apply writes from a scope occurrence, under the writing feature's rule. -/
 def writeOutputs (ctx : Ctx) (scope : ScopeOccurrenceId) (writes : List (String × Value)) (writer : Writer) (state : State) :
@@ -209,12 +225,14 @@ def writeOutputs (ctx : Ctx) (scope : ScopeOccurrenceId) (writes : List (String 
   writes.foldlM (write ctx writer scope) state
 
 /-- `Hooks.removeVariables`: delete each name from its declaring occurrence when it is a Scope's item (`itemOwner?`),
-else from the innermost scope that declares it; an undeclared name is nothing to delete. -/
+else from the innermost scope that declares it; an undeclared name is nothing to delete, and a transient one's removal
+is no journal fact, as its write is none (`write`). -/
 def removeVariables (ctx : Ctx) (scope : ScopeOccurrenceId) (names : List String) (source : WriteSource)
     (state : State) : Outcome :=
   .ok <| names.foldl (fun state name =>
     match itemOwner? ctx state scope name <|> state.owner? scope name with
-    | some owner => (state.recordWrite owner name none source).removeVariable owner name
+    | some owner =>
+      (if state.transients.contains (owner, name) then state else state.recordWrite owner name none source).removeVariable owner name
     | none => state) state
 
 end Kernel.Feature.Data

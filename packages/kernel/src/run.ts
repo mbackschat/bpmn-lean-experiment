@@ -110,6 +110,7 @@ import {
 import {
   conditionalVerdictAnswer, fanOutScript, instanceIdAnswer, linearizedAnswer, messageReceiversAnswer, boolFlag, nullableAt,
   projectedPart, reachAnswers, signalAddressJson, signalReceiversAnswer, startCandidatesAnswer, timerChecks,
+  transientHooks, transientWritesAnswer,
 } from "./run/fixture.js";
 
 const jsonString = (value: string): JsonValue => value;
@@ -945,6 +946,11 @@ const fixtureEntries: Readonly<Record<string, (fixture: unknown, input: unknown)
   reachOccurrence: (fixture, input) => {
     const program = onlyProgram(fixturePrograms(fixture));
     return reachAnswers(hooks, program, committedState(program, arrayField(input, "stimuli", "fixture")), input);
+  },
+  transientWrites: (fixture, input) => {
+    const program = onlyProgram(fixturePrograms(fixture));
+    const [, stimulus] = stimulusOf(field(input, "stimulus", "fixture"), "fixture");
+    return transientWritesAnswer(step(transientHooks(hooks, input), program, committedState(program, arrayField(input, "stimuli", "fixture")), stimulus));
   },
   messageReceivers: (fixture, input) => {
     const program = onlyProgram(fixturePrograms(fixture));

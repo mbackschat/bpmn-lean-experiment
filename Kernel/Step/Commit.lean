@@ -329,7 +329,7 @@ the join slots its offer queue starts from (`commitSeed`). -/
 def orderJournal (schedule : BranchSchedule) (start : State) (outcome : Except Failure (State × RunLog)) : Outcome := do
   let (state, log) ← outcome
   compact schedule start log
-    { state with
+    { state.dropTransients with
         journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
         transitions := ∅, offerRounds := ∅, outboxes := ∅, queuedTokens := ∅, tokensIn := ∅, queuedSignals := ∅, draft := {}
         idled := idleSeed (busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope)))

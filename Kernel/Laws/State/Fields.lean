@@ -80,6 +80,7 @@ def stateRows : List Field := [
   ordered ``Kernel.State.batchSignals "the running unit's batch in the order it queued it, its index segment's order (DC2, DC10)",
   content ``Kernel.State.queuedSignals,
   ordered ``Kernel.State.writes "the running unit's writes in the order it made them, which `Hooks.written` reads (PC-CONDITION-01)",
+  ordered ``Kernel.State.transients "the closure's transient variables in no order any reader takes: read by membership, and dropped at commit (`State.dropTransients`)",
   ordered ``Kernel.State.batchIntents "the running unit's broadcast intents in the order it made them (DC4)",
   ordered ``Kernel.State.outboxes "each unit's intents in the order that unit made them, keyed by the unit (DC4)",
   content ``Kernel.State.slots,

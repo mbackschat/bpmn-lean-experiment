@@ -29,7 +29,7 @@ export {
   type BroadcastIntent, type CommandAction, CommandActionTag, type CommandInput, type CommandSubject, CommandSubjectTag, type ConditionChoice, type CorrelationMatch, type CriterionTarget,
   CriterionTargetTag, type DeliveryInput, type DeliveryTrigger, DeliveryTriggerTag, type EffectInput,
   type EffectOutcome, EffectOutcomeTag, type EvalContext, type Input, noStartTrigger, type OccurrenceRef, nameRef,
-  type ModifyInstruction, ModifyInstructionTag, type PlacementSite, PlacementSiteTag, type SignalFiring, SignalReach, type StartInput, type StartTrigger, StartTriggerTag, type TimerInput, type CancelInstanceInput,
+  type ModifyInstruction, ModifyInstructionTag, type PlacementSite, PlacementSiteTag, type SignalFiring, SignalReach, type StartInput, type StartTrigger, StartTriggerTag, type TimerInput, type CancelInstanceInput, type TransientMark, VariableTarget,
 } from "./state/input.js";
 import {
   type ActiveIndex, activeMerge, cancelsInstances, insertRun, instanceRunning, type Iteration, iterationList, IterationTag, lookupRun, multiInstanceList,
@@ -200,6 +200,11 @@ export enum WriteRule {
 export interface Writer {
   readonly rule: WriteRule;
   readonly source: WriteSource;
+  /**
+   * The names among the writes that the transaction alone holds (`State.transients`), absent for none. No site hands any on
+   * yet: an input's marks are rejected (`TransientMark`, R-41).
+   */
+  readonly transients?: readonly string[];
 }
 
 /**
@@ -332,6 +337,14 @@ export interface State {
   readonly queuedSignals: OrderedMap<UnitKey, Signal>;
   /** Every variable write since the last drain, same-value writes included: `Step` hands them to `Hooks.written`. */
   readonly writes: readonly WriteEvent[];
+  /**
+   * The variables the closure in progress wrote for its transaction alone (`Writer.transients`), a scope occurrence and a
+   * name of its own variables each, absent for none. `variables` binds them, so conditions and expressions read them, until
+   * the commit drops them (`state/variables.ts#dropTransients`), as CIB keeps a transient variable in its scope's store and
+   * never inserts it (`VariableInstanceEntity.java:141-152`). An entry whose scope occurrence is gone names nothing, since no
+   * key is issued twice.
+   */
+  readonly transients?: readonly (readonly [ScopeOccurrenceId, string])[];
   /** The running micro-step's broadcast intents, in the order it made them; moved into `outboxes` like `batchTokens`. */
   readonly batchIntents: readonly BroadcastIntent[];
   /** The intents of the closure's micro-steps, keyed by the unit that made each batch; empty at commit (DC4). */

@@ -58,6 +58,9 @@ inductive WriteRule where
 structure Writer where
   rule : WriteRule
   source : WriteSource
+  /-- The names among the writes that the transaction alone holds (`State.transients`). No site hands any on yet: an
+  input's marks are rejected (`TransientMark`, R-41). -/
+  transients : List String := []
 
 /-- Guarded type: `Kernel.Step` owns matching on it. The cross-feature protocol: a feature that needs another
 feature's mechanism enqueues a signal, and `Step` hands it to the owning hook before any token moves. -/
@@ -156,6 +159,12 @@ structure State where
   queuedSignals : TreeMap UnitKey Signal compare := ∅
   /-- Every variable write since the last drain, same-value writes included: `Step` hands them to `Hooks.written`. -/
   writes : List WriteEvent := []
+  /-- The variables the closure in progress wrote for its transaction alone (`Writer.transients`), a scope occurrence and a
+  name of its own variables each. `variables` binds them, so conditions and expressions read them, until the commit drops
+  them (`State.dropTransients`), as CIB keeps a transient variable in its scope's store and never inserts it
+  (`VariableInstanceEntity.java:141-152`). Empty at commit; an entry whose scope occurrence is gone names nothing, since no
+  key is issued twice. -/
+  transients : List (ScopeOccurrenceId × String) := []
   /-- The running micro-step's broadcast intents, in the order it made them; moved into `outboxes` like `batchTokens`, and
   named for the batch like it. -/
   batchIntents : List BroadcastIntent := []
@@ -561,6 +570,20 @@ def recordDropped (state : State) (facts : List DroppedFact) : State :=
 /-- The running micro-step's decision `fact`, a plain edit of the draft (`Laws.State.recordDecision_eq`). -/
 def recordDecision (state : State) (fact : DecisionFact) : State :=
   { state with draft := { state.draft with decisions := state.draft.decisions ++ [fact] } }
+
+/-- Hold `name` of `scope`'s own variables for the transaction alone. -/
+def holdTransient (state : State) (scope : ScopeOccurrenceId) (name : String) : State :=
+  { state with transients := state.transients.insert (scope, name) }
+
+/-- `variables` without the ones `transients` names. -/
+def durableVariables (variables : TreeMap ScopeOccurrenceId Variables compare)
+    (transients : List (ScopeOccurrenceId × String)) : TreeMap ScopeOccurrenceId Variables compare :=
+  transients.foldl (fun kept (scope, name) => kept.modify scope (·.erase name)) variables
+
+/-- The state without its transient variables, which `Step.orderJournal` commits: no Conditional reads the drop as a
+write and no journal fact records it, as CIB ends the transaction without one. -/
+abbrev dropTransients (state : State) : State :=
+  { state with variables := durableVariables state.variables state.transients, transients := [] }
 
 /-- The journal fact that `source` sets `name` in `scope`'s own variables to `value`, or removes it where `value` is
 `none`; recorded before the write itself, whose kind it reads off the variables held. -/

@@ -33,6 +33,10 @@ theorem recordWrites_keptOutside (s : State) (facts : List WriteFact) :
     KeptOutside Writes.recordWrites s (s.recordWrites facts) := by
   rw [recordWrites_eq]; outside
 
+theorem holdTransient_keptOutside (s : State) (scope : ScopeOccurrenceId) (name : String) :
+    KeptOutside Writes.holdTransient s (s.holdTransient scope name) := by
+  rw [holdTransient_eq]; outside
+
 theorem setVariable_keptOutside (s : State) (target : ScopeOccurrenceId) (name : String) (value : Value) :
     KeptOutside Writes.setVariable s (s.setVariable target name value) := by
   rw [setVariable_eq]; outside

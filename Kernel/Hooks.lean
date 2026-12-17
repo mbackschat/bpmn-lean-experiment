@@ -644,4 +644,9 @@ structure Hooks where
   delivered : Ctx → DeliveryInput → State → Except Failure (OpenItem × Fired) :=
     fun _ _ _ => .error (.semanticFailure .invariant "delivered") -- a registry without the hook
 
+/-- `hooks` whose writer is `mark`ed for each list of writes, which `Step`'s pipeline hands it as before: how the runner's
+`transientWrites` fixture sets a variable for its transaction alone, since no input's marks reach the writer (R-41). -/
+def Hooks.marking (hooks : Hooks) (mark : List (String × Value) → Writer → Writer) : Hooks :=
+  { hooks with writeOutputs := fun ctx scope writes writer => hooks.writeOutputs ctx scope writes (mark writes writer) }
+
 end Kernel

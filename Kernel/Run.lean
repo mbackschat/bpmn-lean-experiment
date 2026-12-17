@@ -652,6 +652,11 @@ def fixtureAnswer (fixture : Json) : Except String Json := do
   | "reachOccurrence" =>
     let program ← onlyProgram (← fixturePrograms fixture)
     reachAnswers Registry.hooks program (← committedState program (← input.getObjValAs? (List Json) "stimuli")) input
+  | "transientWrites" =>
+    let program ← onlyProgram (← fixturePrograms fixture)
+    let state ← committedState program (← input.getObjValAs? (List Json) "stimuli")
+    let (_, stimulus) ← Codec.stimulusFromJson (← input.getObjVal? "stimulus")
+    transientWritesAnswer (Step.step (← transientHooks Registry.hooks input) program (some state) stimulus)
   | "messageReceivers" =>
     let program ← onlyProgram (← fixturePrograms fixture)
     messageReceiversAnswer Registry.hooks program (← committedState program (← input.getObjValAs? (List Json) "stimuli")) input

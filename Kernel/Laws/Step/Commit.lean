@@ -80,7 +80,8 @@ theorem journalDraft_eq {unit : UnitKey} {cause : Cause} {element : Option Eleme
 the draft emptied, so no unit key outlives its closure (DC4) but the seed unit's idle reports (`Step.idleSeed`), the
 counters of the instances it left dropped (DC24), and the offer seed the commit leaves (`Step.commitSeed`). -/
 abbrev ordered (log : RunLog) (state : State) : State :=
-  { state with journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
+  { state.dropTransients with
+               journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
                transitions := ∅, offerRounds := ∅, outboxes := ∅, queuedTokens := ∅, tokensIn := ∅, queuedSignals := ∅, draft := {}
                idled := idleSeed (busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope)))
                  (idleCandidates state)
@@ -598,6 +599,15 @@ theorem advance_step (r : Issue → Issue) (renamed state : State) (slot : Claim
     exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def],
       Nat.le_max_right _ _⟩
   all_goals exact .refl state
+
+/-- The counters' advance leaves the transient variables alone. -/
+theorem advanceCounters_transients (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compare) (renamed : State) :
+    (advanceCounters r next renamed).transients = renamed.transients := by
+  unfold advanceCounters
+  rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
+  refine foldl_holds (Q := fun s : State => s.transients = renamed.transients) _ (fun state x _ held => ?_) _ rfl
+  obtain ⟨slot, ordinal⟩ := x
+  cases slot <;> dsimp only <;> (try split) <;> exact held
 
 theorem advance_raised (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compare) (renamed : State) :
     Raised renamed (advanceCounters r next renamed) := by

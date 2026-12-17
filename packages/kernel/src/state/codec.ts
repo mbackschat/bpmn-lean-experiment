@@ -25,7 +25,7 @@ type ScopeSlot = NonNullable<State["scopeOrdinals"]>["key"];
 type WireOmitted =
   | "queuedTokens" | "queuedSignals" | "outboxes" | "transitions" | "offerRounds" | "batchTokens" | "batchSignals" | "batchIntents"
   | "issuing" | "issueNext" | "issued" | "busyCount" | "idled" | "idleSeed" | "tokensIn" | "owners" | "attached" | "elements" | "reachIn"
-  | "reporting" | "offerSeed" | "calledIn" | "leftInstances" | "refs";
+  | "reporting" | "offerSeed" | "calledIn" | "leftInstances" | "refs" | "transients";
 
 /** A committed state as `encodeState` writes it: every keyed family as its list view, without the families the wire omits. */
 export type WireState = Omit<
@@ -164,13 +164,13 @@ function rangeKeyed(family: string, agrees: boolean): void {
  * arrival's scope occurrence (`restoreIndexes`). Nor the idle reports, the token index, the offer index, the reach reports
  * and the instances the closure left, empty at commit (`orderJournal`), nor the closure's marks of the compensation runs
  * and records and of the Multi-Instance runs it touched (`touchedRuns`, `touchedRetained`, `touchedBodies`), which the
- * commit clears: the encoder refuses a state that still holds one, and the decode sets them empty. Every keyed family
+ * commit clears, nor the closure's transient variables, which it drops: the encoder refuses a state that still holds one, and the decode sets them empty. Every keyed family
  * travels as its list view in key order, the decode rebuilding its map (`wireKeyed`).
  */
 export function encodeState(state: State): WireState {
   const {
     queuedTokens, queuedSignals, outboxes, transitions, offerRounds, batchTokens, batchSignals, batchIntents, issuing, issueNext, issued, busyCount,
-    idled, idleSeed, tokensIn, owners, attached, elements, reachIn, reporting, offerSeed, calledIn, leftInstances, refs, ...committed
+    idled, idleSeed, tokensIn, owners, attached, elements, reachIn, reporting, offerSeed, calledIn, leftInstances, refs, transients, ...committed
   } = state;
   if (
     queuedTokens !== null || queuedSignals !== null || outboxes !== null || transitions !== null || offerRounds !== null || idled !== null ||
@@ -181,6 +181,7 @@ export function encodeState(state: State): WireState {
   }
   if (issued !== null || issueNext !== 0 || issuing !== null) throw new Error("a committed state holds an issue");
   if (batchTokens.length > 0 || batchSignals.length > 0 || batchIntents.length > 0) throw new Error("a committed state holds a running batch");
+  if (transients !== undefined) throw new Error("a committed state holds a transient variable");
   const { holders, resumes, triggers, touchedRuns, touchedRetained, retainedIn, ...compensation } = committed.slots.compensation;
   if (touchedRuns !== null || touchedRetained !== null) throw new Error("a committed state holds a closure's compensation mark");
   const { parkedIndex, parkedBy, touchedBodies, ...kept } = committed.slots;

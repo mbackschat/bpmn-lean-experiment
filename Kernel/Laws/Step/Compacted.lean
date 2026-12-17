@@ -1047,7 +1047,9 @@ theorem ordered_facts {program : Program} {start state : State} (log : RunLog) (
       fun slot => Nat.le_trans (by rw [Laws.State.activationCount_def]; exact pruneLeft_activationCount state slot)
         (counted.5 slot)⟩, ⟨formed.issued.1, formed.issued.2, formed.issued.3, formed.issued.4, formed.issued.5,
       formed.issued.namesKept (fun _ member => member) (.of_eq rfl), formed.issued.slotsKept rfl⟩,
-    { formed.owned with tokenScopes := fun _ member => by rw [quiet.2] at member; cases member },
+    { formed.owned with tokenScopes := fun _ member => by rw [quiet.2] at member; cases member
+                        variableScopes := fun _ member =>
+                          formed.owned.variableScopes _ (Laws.State.mem_durableVariables.mp member) },
     ⟨formed.rooted.1, formed.rooted.2.1,
       fun entry member => Within.congr (s := state) (t := ordered log state) rfl (formed.rooted.2.2 entry member)⟩,
     quiet.1, quiet.2⟩

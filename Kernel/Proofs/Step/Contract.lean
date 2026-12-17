@@ -43,9 +43,11 @@ theorem dataOps (ops : Operations inv) (facts : StateFacts) (program : Program) 
   set := ops.setVariable program
   remove := ops.removeVariable program
   record := ops.recordWrites program
+  hold := ops.holdTransient program
   setFrame := facts.setVariable
   removeFrame := facts.removeVariable
   recordFrame := facts.recordWrites
+  holdFrame := facts.holdTransient
   declaring := facts.declaring
   owner := facts.owner
   instanceRoot := facts.instanceRoot
@@ -501,6 +503,13 @@ theorem recordWrites_steady (s : State) (facts : List WriteFact) : Laws.State.St
   exact ⟨rfl, rfl, .refl _, rfl, fun _ => id, Laws.State.instanceOf_congr rfl rfl, rfl, fun _ => id,
     ⟨[], (List.append_nil _).symm, fun _ none => by cases none⟩, .refl _⟩
 
+/-- Holding a variable for the transaction alone is steady. -/
+theorem holdTransient_steady (s : State) (target : ScopeOccurrenceId) (name : String) :
+    Laws.State.Steady s (s.holdTransient target name) := by
+  rw [Laws.State.holdTransient_eq]
+  exact ⟨rfl, rfl, .refl _, rfl, fun _ => id, Laws.State.instanceOf_congr rfl rfl, rfl, fun _ => id,
+    ⟨[], (List.append_nil _).symm, fun _ none => by cases none⟩, .refl _⟩
+
 /-- What a variable write changes, it changes alone, so a raise's search reads the same. -/
 theorem steady_of_same {before after : State} (same : Laws.State.SameButVariables before after) :
     Laws.State.Steady before after :=
@@ -533,11 +542,13 @@ theorem registeredSearch (ops : FeatureOps inv) (compensation : CompensationKeep
     ⟨(Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) holds (fun same => by cases same) ran).1,
       Laws.Data.writeOutputs_induction (Laws.State.Steady state)
         (fun _ _ _ _ steady => steady.trans (steady_of_same (Laws.State.setVariable_same _ _ _ _)))
-        (fun s facts steady => steady.trans (recordWrites_steady s facts)) (.refl _) ran,
+        (fun s facts steady => steady.trans (recordWrites_steady s facts))
+        (fun s target name steady => steady.trans (holdTransient_steady s target name)) (.refl _) ran,
       Laws.Data.writeOutputs_induction (fun t => t.slots.instances = state.slots.instances)
         (fun s target name value same =>
           (congrArg (·.instances) (Laws.State.setVariable_same s target name value).slots).trans same)
-        (fun s facts same => by rw [Laws.State.recordWrites_eq]; exact same) rfl ran⟩
+        (fun s facts same => by rw [Laws.State.recordWrites_eq]; exact same)
+        (fun s target name same => by rw [Laws.State.holdTransient_eq]; exact same) rfl ran⟩
   { mappedErrorOutputs := fun origin _ state _ holds ran => by
       rw [mapped] at ran
       refine Laws.Work.mappedErrorOutputs_keeps (motive := fun s => inv ctx.program s ∧ Laws.State.Steady state s ∧
@@ -603,6 +614,11 @@ theorem writeOutputs_frame {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : Lis
       (fun s facts kept => by
         have steady := (recordWrites_steady s facts).instances
         rw [Laws.State.recordWrites_eq] at steady ⊢
+        exact ⟨kept.1, kept.2.1, kept.2.2.1, kept.2.2.2.1, kept.2.2.2.2.1, kept.2.2.2.2.2.1, kept.2.2.2.2.2.2.1,
+          fun x => (steady x).trans (kept.2.2.2.2.2.2.2.1 x), kept.2.2.2.2.2.2.2.2⟩)
+      (fun s target name kept => by
+        have steady := (holdTransient_steady s target name).instances
+        rw [Laws.State.holdTransient_eq] at steady ⊢
         exact ⟨kept.1, kept.2.1, kept.2.2.1, kept.2.2.2.1, kept.2.2.2.2.1, kept.2.2.2.2.2.1, kept.2.2.2.2.2.2.1,
           fun x => (steady x).trans (kept.2.2.2.2.2.2.2.1 x), kept.2.2.2.2.2.2.2.2⟩)
       ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, rfl, rfl⟩ ran

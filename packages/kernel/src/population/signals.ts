@@ -637,7 +637,8 @@ export function cascadeCommitted(
  * or the defined linearization, each its own unit of commitment, the instances it starts named after the command
  * (`startedInstanceId`) and carrying no business key. A broadcast with variables that reaches a program under
  * `signalPayload = none` is `rejected broadcast-variables-not-admitted` before any receiver, an `order` that is no
- * permutation of the snapshot `rejected discovery-order-mismatch`.
+ * permutation of the snapshot `rejected discovery-order-mismatch`, and a variable marked transient
+ * `rejected transient-variables-not-admitted` before anything else.
  */
 export function broadcast(
   hooks: Hooks,
@@ -646,12 +647,13 @@ export function broadcast(
   atMs: number,
   sent: Broadcast,
 ): Refusable<readonly [readonly Instance[], Resolution]> {
+  const rejected = (code: string): Refusable<readonly [readonly Instance[], Resolution]> =>
+    ({ ok: true, value: [instances, { tag: ResolutionTag.Rejected, code }] });
+  if ((sent.transients ?? []).length > 0) return rejected("transient-variables-not-admitted");
   const emission: Emission = {
     address: sent.address, variables: sent.variables, businessKey: null, origin: null, emitter: null, issuer: sent.issuer,
   };
   const [snapshot, programs] = receiversOf(hooks, registry, instances, emission);
-  const rejected = (code: string): Refusable<readonly [readonly Instance[], Resolution]> =>
-    ({ ok: true, value: [instances, { tag: ResolutionTag.Rejected, code }] });
   if (sent.variables.length > 0 && programs.some((program) => program.options.signalPayload === SignalPayload.None)) {
     return rejected("broadcast-variables-not-admitted");
   }

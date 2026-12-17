@@ -864,6 +864,28 @@ theorem recordWrites_eq (state : State) (facts : List WriteFact) :
     state.recordWrites facts = { state with draft := { state.draft with writes := state.draft.writes ++ facts } } := by
   simp only [State.recordWrites]
 
+theorem holdTransient_eq (state : State) (scope : ScopeOccurrenceId) (name : String) :
+    state.holdTransient scope name = { state with transients := state.transients.insert (scope, name) } := by
+  simp only [State.holdTransient]
+
+/-- The commit's drop of transient variables keeps which scope occurrences hold variables. -/
+theorem mem_durableVariables {variables : TreeMap ScopeOccurrenceId Variables compare}
+    {transients : List (ScopeOccurrenceId × String)} {scope : ScopeOccurrenceId} :
+    scope ∈ State.durableVariables variables transients ↔ scope ∈ variables := by
+  unfold State.durableVariables
+  induction transients generalizing variables with
+  | nil => rfl
+  | cons head rest ih => rw [List.foldl_cons, ih]; exact Std.ExtTreeMap.mem_modify
+
+/-- The commit's drop of transient variables keeps the number of scope occurrences holding variables. -/
+theorem size_durableVariables {variables : TreeMap ScopeOccurrenceId Variables compare}
+    {transients : List (ScopeOccurrenceId × String)} :
+    (State.durableVariables variables transients).size = variables.size := by
+  unfold State.durableVariables
+  induction transients generalizing variables with
+  | nil => rfl
+  | cons head rest ih => rw [List.foldl_cons, ih]; exact Std.ExtTreeMap.size_modify
+
 theorem recordDropped_eq (state : State) (facts : List DroppedFact) :
     state.recordDropped facts = { state with draft := { state.draft with dropped := state.draft.dropped ++ facts } } := by
   simp only [State.recordDropped]

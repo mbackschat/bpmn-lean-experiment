@@ -103,12 +103,15 @@ theorem orderJournal_committed {program : Program} {start settled : State} {log 
   refine ⟨(orderJournal_closed ran).2.2.1, compact_issued spec, ?_, ?_,
     compact_tracked spec (ordered_covers formed counted batches) facts.issued facts.rooted formed.distinct.scopesKeyed
       (Laws.State.unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl) seeded facts.quietTokens
-      (ordered_tracked formed.distinct.scopesKeyed tracked), (orderJournal_closed ran).2.1, ?_⟩
+      (ordered_tracked formed.distinct.scopesKeyed tracked), (orderJournal_closed ran).2.1, ?_, ?_⟩
   · exact orderJournal_keyed ran formed counted batches keyed
   · exact (orderJournal_closed ran).1
   · rcases compact_cases spec with ⟨_, rfl⟩ | ⟨_, rfl⟩
     · exact issuer
     · rfl
+  · rcases compact_cases spec with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    · rfl
+    · simp only [compacted, advanceCounters_transients, Laws.State.renameState_transients]
 
 /-- `Step.step` on a running instance settles with no running batch in a state that keeps `inv` and `aux start` of the
 state `start` its closure began from, which the commit orders against, when every state that keeps `inv` keeps `aux`

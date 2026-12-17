@@ -268,10 +268,11 @@ function startFor(
 
 /**
  * A publication's form that CIB's correlation builder offers and no stage admits yet: correlating every receiver it
- * reaches (`correlateAll`), or variables set locally or on the triggered scope. Refused before anything else, since the
+ * reaches (`correlateAll`), or variables set locally, on the triggered scope or for the transaction alone. Refused before anything else, since the
  * form decides what the rest of the publication means.
  */
 export function publicationFormRefusal(publication: Publication): Failure | null {
+  if ((publication.transients ?? []).length > 0) return { tag: FailureTag.Rejected, code: "transient-variables-not-admitted" };
   // dynamic-only(mechanism PLAN:H3): a command, which no admission sees; correlating every receiver needs a reviewed contract
   if (publication.cardinality === PublicationCardinality.All) return { tag: FailureTag.Unsupported, code: "publication-correlate-all" };
   if (publication.localVariables.length > 0) {

@@ -9,6 +9,7 @@ import type {
   CorrelationMatch,
   Input,
   Issuer,
+  TransientMark,
   MessageChannel,
   OccurrenceRef,
   RecordedFailure,
@@ -98,6 +99,8 @@ export interface Publication {
   readonly localVariables: readonly Binding[];
   readonly triggeredScopeVariables: readonly Binding[];
   readonly cardinality: PublicationCardinality;
+  /** The variables the publication marks transient (`TransientMark`), rejected until a profile selects them. */
+  readonly transients?: readonly TransientMark[];
 }
 
 export enum ReceiverTag {
@@ -118,6 +121,8 @@ export interface Broadcast {
   readonly order: readonly Receiver[] | null;
   /** The broadcaster's issuing user (`Input.issuer`), which every delivery and start of the broadcast carries. */
   readonly issuer: Issuer | null;
+  /** The variables the broadcast marks transient, as `Publication.transients`. */
+  readonly transients?: readonly TransientMark[];
 }
 
 export interface ConditionEvaluation {
@@ -128,6 +133,8 @@ export interface ConditionEvaluation {
   readonly order: readonly Receiver[] | null;
   /** The evaluator's issuing user (`Input.issuer`), which every start of the evaluation carries. */
   readonly issuer: Issuer | null;
+  /** The variables the evaluation marks transient, as `Publication.transients`. */
+  readonly transients?: readonly TransientMark[];
 }
 
 /** A Timer-start occurrence, named by its due instant; the command's logical time is its firing time. */

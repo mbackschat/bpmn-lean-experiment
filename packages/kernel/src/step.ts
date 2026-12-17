@@ -36,7 +36,7 @@ import {
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type StartTrigger, type State,
   SemanticCause, semanticFailure, itemAt, openKindView, type OccurrenceId,
   compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedGet, orderedHas,
-  orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag,
+  orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag, type TransientMark,
 } from "./state.js";
 import {
   admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, removeOccurrence, takeToken, type Ctx, type Hooks,
@@ -522,7 +522,8 @@ function boundedCommit(ctx: Ctx, settled: Outcome): Outcome {
  * and `written` hooks it then runs refill none, so emptying them here changes no run.
  */
 function onRunning(
-  hooks: Hooks, ctx: Ctx, tag: InputTag, issuerAdmitted: boolean, atMs: number | null, before: State | null,
+  hooks: Hooks, ctx: Ctx, tag: InputTag, issuerAdmitted: boolean, transients: readonly TransientMark[], atMs: number | null,
+  before: State | null,
   transition: (state: State) => Outcome, choice: Schedule,
 ): Outcome {
   if (before === null) return failed(FailureTag.Rejected, "instance-not-started");
@@ -533,7 +534,7 @@ function onRunning(
   });
   if (!advanced.ok) return advanced;
   const unit = unitRoot({ tag: UnitRootTag.Input });
-  const started = admitHeadThen(hooks, ctx, issuerAdmitted, () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: tag }, null, root, transition, advanced.value));
+  const started = admitHeadThen(hooks, ctx, issuerAdmitted, transients, () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: tag }, null, root, transition, advanced.value));
   return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound(ctx), advanced.value, started.value, unit, choice)) : started;
 }
 
@@ -574,17 +575,17 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
       const fresh = advanceClock(payload.atMs, seeded);
       if (!fresh.ok) return fresh;
       const unit = unitRoot({ tag: UnitRootTag.Input });
-      const started = admitHeadThen(hooks, ctx, true, () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: InputTag.Start }, start.value, root,
+      const started = admitHeadThen(hooks, ctx, true, payload.transients ?? [], () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: InputTag.Start }, start.value, root,
         (state) => beginRoot(hooks, ctx, start.value, payload.trigger, state), fresh.value));
       return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound(ctx), fresh.value, started.value, unit, choice)) : started;
     }
     case InputTag.Command: {
       const resumed = withTakeOrder(ctx, before, TakeOrder.LastFirst, (state) => commandResumed(ctx, state, input.payload));
-      return onRunning(hooks, resumed, input.tag, true, input.payload.atMs, before, (state) => command(hooks, resumed, input.payload, state), choice);
+      return onRunning(hooks, resumed, input.tag, true, input.payload.transients ?? [], input.payload.atMs, before, (state) => command(hooks, resumed, input.payload, state), choice);
     }
     case InputTag.Deliver: {
       const resumed = withTakeOrder(ctx, before, TakeOrder.LastFirst, (state) => deliveredResumed(hooks, ctx, input.payload, state));
-      return onRunning(hooks, resumed, input.tag, true, input.payload.atMs, before, (state) => {
+      return onRunning(hooks, resumed, input.tag, true, input.payload.transients ?? [], input.payload.atMs, before, (state) => {
         const target = hooks.delivered(resumed, input.payload, state);
         return target.ok ? fireItem(hooks, resumed, target.value[0], target.value[1], state) : target;
       }, choice);
@@ -593,18 +594,18 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
       const data = input.payload;
       const resumed = withTakeOrder(ctx, before, TakeOrder.LastFirst, (state) =>
         firedResumed(ctx, state, timerItem(ctx, state, data.occurrence)));
-      const fired = onRunning(hooks, resumed, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => {
+      const fired = onRunning(hooks, resumed, input.tag, false, [], data.atMs ?? data.logicalTimeMs, before, (state) => {
         const item = timerItem(resumed, state, data.occurrence);
         return item === null
           ? failed(FailureTag.Rejected, "unknown-timer")
           : fireItem(hooks, resumed, item, { tag: FiredTag.Timer, logicalTimeMs: data.logicalTimeMs }, state);
       }, choice);
       return jobRun(resumed.program.options.continuationFailure, fired, (element, code) =>
-        onRunning(hooks, resumed, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, resumed, data, element, code, state), choice));
+        onRunning(hooks, resumed, input.tag, false, [], data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, resumed, data, element, code, state), choice));
     }
     case InputTag.EffectResult: {
       const resumed = withTakeOrder(ctx, before, TakeOrder.Declared, (state) => effectResumed(ctx, state, input.payload));
-      return effectContinuation(resumed, input.payload, (data) => onRunning(hooks, resumed, InputTag.EffectResult, false, data.atMs, before,
+      return effectContinuation(resumed, input.payload, (data) => onRunning(hooks, resumed, InputTag.EffectResult, false, input.payload.transients ?? [], data.atMs, before,
         (state) => deliverEffectResult(hooks, resumed, data, state), choice));
     }
     case InputTag.CancelInstance:

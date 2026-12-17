@@ -129,6 +129,15 @@ theorem recordWrites_wellFormed {s : State} (formed : WellFormed program s) (fac
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
       signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
+/-- Holding a variable for the transaction alone changes only the list of them (`State.holdTransient`). -/
+theorem holdTransient_wellFormed {s : State} (formed : WellFormed program s) (scope : ScopeOccurrenceId) (name : String) :
+    WellFormed program (s.holdTransient scope name) := by
+  rw [holdTransient_eq]
+  exact formed.narrow {
+      scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
+      instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
+      signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
+
 /-- The journal facts of dropped firings change only the draft's own list of them (`State.recordDropped`). -/
 theorem recordDropped_wellFormed {s : State} (formed : WellFormed program s) (facts : List DroppedFact) :
     WellFormed program (s.recordDropped facts) := by

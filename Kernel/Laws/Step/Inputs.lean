@@ -139,9 +139,11 @@ theorem admitIssuer_error {bounds : Bounds} {tag : InputTag} {issuer : Option Is
 
 /-- What an input states besides its payload, its issuing user and its ranking of competing Conditional items, fails
 only by being rejected. -/
-theorem admitHead_error {hooks : Hooks} {ctx : Ctx} {tag : InputTag} {failure : Failure}
-    (ran : admitHead hooks ctx tag = .error failure) : ∃ code, failure = .rejected code := by
+theorem admitHead_error {hooks : Hooks} {ctx : Ctx} {tag : InputTag} {transients : List TransientMark} {failure : Failure}
+    (ran : admitHead hooks ctx tag transients = .error failure) : ∃ code, failure = .rejected code := by
   unfold admitHead at ran
+  split at ran
+  · exact ⟨_, (Except.error.inj ran).symm⟩
   simp only [bind, Except.bind] at ran
   split at ran
   · rename_i issued
@@ -310,7 +312,7 @@ theorem onRunning_rejects {hooks : Hooks} {ctx : Ctx} {input : Input} {state : S
     | ok start =>
       have agrees : Agrees state start := by
         rcases advanceClock_ok clock with rfl | ⟨_, rfl⟩ <;> exact ⟨rfl, Laws.State.items_congr rfl, rfl, rfl⟩
-      cases chose : admitHead hooks ctx (inputHead input).1 with
+      cases chose : admitHead hooks ctx (inputHead input).1 (inputHead input).2.2.2.2 with
       | error failure =>
         obtain ⟨code, rfl⟩ := admitHead_error chose
         exact ⟨code, by simp [bind, Except.bind]⟩

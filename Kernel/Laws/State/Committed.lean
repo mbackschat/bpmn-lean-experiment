@@ -43,5 +43,7 @@ structure Committed (s : State) : Prop where
   tracked : IdleTracked s
   unsignalled : s.queuedSignals = ∅
   seeded : s.issuing = .ofRoot .seed
+  /-- No transient variable survives a commit (`State.dropTransients`). -/
+  untransient : s.transients = []
 
 end Kernel.Laws.State

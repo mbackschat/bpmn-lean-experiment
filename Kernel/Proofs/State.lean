@@ -107,6 +107,7 @@ theorem stateFacts : Laws.Step.StateFacts where
   setVariable := Laws.State.setVariable_frame
   removeVariable := Laws.State.removeVariable_frame
   recordWrites _ _ := by rw [Laws.State.recordWrites_eq]; exact ⟨rfl, rfl, rfl⟩
+  holdTransient _ _ _ := by rw [Laws.State.holdTransient_eq]; exact ⟨rfl, rfl, rfl⟩
   declaring _ _ _ _ found := Laws.State.declaring?_stands found
   owner _ _ _ _ found := Laws.State.owner?_holds found
   localScope _ _ _ found := Laws.State.localScope?_stands found
@@ -126,6 +127,7 @@ theorem operations : Laws.Step.Operations WellFormed where
     exact Laws.State.setVariable_wellFormed formed (List.mem_map.mpr ⟨entry, inside, same⟩)
   removeVariable _ _ _ _ formed := Laws.State.removeVariable_wellFormed formed
   recordWrites _ _ facts formed := Laws.State.recordWrites_wellFormed formed facts
+  holdTransient _ _ target name formed := Laws.State.holdTransient_wellFormed formed target name
 
 /-- `Step.endInstance` keeps `WellFormed` (`Laws.Step.Phases.endInstance`). -/
 theorem endInstance_wellFormed {program : Program} {le : Issue → Issue → Bool} {state : State} {status : InstanceStatus}

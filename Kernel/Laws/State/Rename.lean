@@ -199,6 +199,10 @@ theorem renameState_slots (r p : Issue → Issue) (c : Continuation → Continua
       instances := renameInstances r (touchedScopes s.issued) s.slots.instances } := by
   unfold renameState; split <;> rfl
 
+theorem renameState_transients (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
+    (renameState r p c s).transients = s.transients := by
+  unfold renameState; split <;> rfl
+
 theorem renameState_journal (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
     (renameState r p c s).journal = s.journal.map (renameTransition r) := by
   unfold renameState; split <;> rfl

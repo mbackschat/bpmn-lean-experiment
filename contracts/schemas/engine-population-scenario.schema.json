@@ -246,6 +246,9 @@
         "issuer": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/issuer"
         },
+        "transients": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/transients"
+        },
         "at": {
           "description": "The step's logical time in milliseconds; absent, the step inherits the previous step's (0 for the first). Times never decrease in step order (harness refusal population-time-backward).",
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
@@ -312,6 +315,9 @@
         "issuer": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/issuer"
         },
+        "transients": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/transients"
+        },
         "at": {
           "description": "The step's logical time in milliseconds; absent, the step inherits the previous step's (0 for the first). Times never decrease in step order (harness refusal population-time-backward).",
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
@@ -348,6 +354,9 @@
         },
         "issuer": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/issuer"
+        },
+        "transients": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/transients"
         },
         "at": {
           "description": "The step's logical time in milliseconds; absent, the step inherits the previous step's (0 for the first). Times never decrease in step order (harness refusal population-time-backward).",

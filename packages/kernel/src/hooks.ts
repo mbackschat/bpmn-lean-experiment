@@ -1018,6 +1018,16 @@ export interface Hooks {
   readonly delivered: (ctx: Ctx, data: DeliveryInput, state: State) => Result<readonly [OpenItem, Fired]>;
 }
 
+/**
+ * Lean's `Hooks.marking`: `hooks` whose writer is `mark`ed for each list of writes, which Step's pipeline hands it as
+ * before: how the runner's `transientWrites` fixture sets a variable for its transaction alone, since no input's marks reach
+ * the writer (R-41).
+ */
+export function markingHooks(hooks: Hooks, mark: (writes: readonly Binding[], writer: Writer) => Writer): Hooks {
+  // guard-exception(17): the hook the pipeline calls, wrapped beside its declaration.
+  return { ...hooks, writeOutputs: (ctx, scope, writes, writer, state) => hooks.writeOutputs(ctx, scope, writes, mark(writes, writer), state) };
+}
+
 export const defaultHooks: Hooks = {
   arriveStart: () => refuse("start"),
   startValues: () => semanticFailure(SemanticCause.Invariant, "startValues"),

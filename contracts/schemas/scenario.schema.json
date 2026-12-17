@@ -717,6 +717,9 @@
         },
         "issuer": {
           "$ref": "#/$defs/issuer"
+        },
+        "transients": {
+          "$ref": "#/$defs/transients"
         }
       }
     },
@@ -859,6 +862,9 @@
         },
         "issuer": {
           "$ref": "#/$defs/issuer"
+        },
+        "transients": {
+          "$ref": "#/$defs/transients"
         }
       },
       "description": "A command addresses an occurrence by its public identity or a process instance by its identifier, exactly one; only a variable command acts on a process instance, which the kernel refuses as unsupported `variable-subject-instance` until its stage (H3).",
@@ -1245,6 +1251,9 @@
         },
         "issuer": {
           "$ref": "#/$defs/issuer"
+        },
+        "transients": {
+          "$ref": "#/$defs/transients"
         }
       }
     },
@@ -1460,6 +1469,9 @@
         },
         "issuer": {
           "$ref": "#/$defs/issuer"
+        },
+        "transients": {
+          "$ref": "#/$defs/transients"
         }
       }
     },
@@ -1603,6 +1615,32 @@
         "properties": {
           "elementId": {
             "$ref": "#/$defs/nonEmptyString"
+          }
+        }
+      }
+    },
+    "transients": {
+      "description": "The variables the input sets for its transaction alone (CIB's TypedValue#isTransient): each a name, the variable list that binds it (variables when absent) and, in a modification, the position of the instruction that sets it. Rejected as transient-variables-not-admitted until a profile selects them.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "target": {
+            "enum": [
+              "variables",
+              "localVariables",
+              "triggeredScopeVariables"
+            ]
+          },
+          "instruction": {
+            "$ref": "#/$defs/nonnegativeSafeInteger"
           }
         }
       }

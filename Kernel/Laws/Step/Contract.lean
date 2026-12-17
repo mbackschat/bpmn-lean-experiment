@@ -1201,6 +1201,9 @@ structure StateFacts : Prop where
     (state.removeVariable target name).openItems = state.openItems
   recordWrites : ∀ (state : State) facts, (state.recordWrites facts).scopes = state.scopes ∧
     (state.recordWrites facts).occurrences = state.occurrences ∧ (state.recordWrites facts).openItems = state.openItems
+  holdTransient : ∀ (state : State) target name, (state.holdTransient target name).scopes = state.scopes ∧
+    (state.holdTransient target name).occurrences = state.occurrences ∧
+    (state.holdTransient target name).openItems = state.openItems
   /-- A scope occurrence a lookup finds stands, or, for `State.owner?`, holds a variable set. -/
   declaring : ∀ (state : State) scope element found, state.declaring? scope element = some found →
     ScopeStands state found
@@ -1228,5 +1231,7 @@ structure Operations (inv : Program → State → Prop) : Prop where
   removeVariable : ∀ program state target name, inv program state → inv program (state.removeVariable target name)
   /-- The journal facts of writes. -/
   recordWrites : ∀ program state facts, inv program state → inv program (state.recordWrites facts)
+  /-- Holding a variable for the transaction alone. -/
+  holdTransient : ∀ program state target name, inv program state → inv program (state.holdTransient target name)
 
 end Kernel.Laws.Step

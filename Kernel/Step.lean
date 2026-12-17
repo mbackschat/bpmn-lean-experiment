@@ -552,9 +552,9 @@ def onRunning (hooks : Hooks) (ctx : Ctx) (input : Input) (before : Option State
   | some state =>
     if !state.status.isRunning then .error (.rejected "instance-not-running")
     else do
-      let (tag, at?, _) := inputHead input
+      let (tag, at?, _, _, transients) := inputHead input
       let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder }
-      admitHead hooks ctx tag
+      admitHead hooks ctx tag transients
       let unit := UnitKey.ofRoot .input
       boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule start
         (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) unit start (← microStep hooks ctx unit (.input tag) none
@@ -573,7 +573,7 @@ def admittedStartsFired (hooks : Hooks) (ctx : Ctx) (input : StartInput) : Excep
 opens the root's Event Sub-Process starts first (`Step.startEntry`). Every hook of the input's closure reads its
 ranking of competing Conditional items and evaluates as its issuer. -/
 def step (hooks : Hooks) (program : Program) (before : Option State) (input : Input) : Outcome :=
-  let ctx := { issuerContext hooks program (inputHead input).2.2.2 (inputAnswers input) with
+  let ctx := { issuerContext hooks program (inputHead input).2.2.2.1 (inputAnswers input) with
     conditionChoices := (inputHead input).2.2.1 }
   match input with
   | .start payload =>
@@ -584,7 +584,7 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
       let initial ← advanceClock payload.atMs
         ((State.initial payload.instanceId (startVariables program payload) payload.businessKey).queueBatch
           (.ofRoot .seed))
-      admitHead hooks ctx .start
+      admitHead hooks ctx .start payload.transients
       let unit := UnitKey.ofRoot .input
       boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule initial
         (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx)

@@ -77,6 +77,8 @@ structure Publication where
   localVariables : List (String × Value) := []
   triggeredScopeVariables : List (String × Value) := []
   cardinality : PublicationCardinality := .exactlyOne
+  /-- The variables the publication marks transient (`TransientMark`), rejected until a profile selects them. -/
+  transients : List TransientMark := []
 
 /-- A receiver of a fan-out: a waiting occurrence, or a start Event of a deployment. -/
 inductive Receiver where
@@ -91,6 +93,8 @@ structure Broadcast where
   order : Option (List Receiver)
   /-- The broadcaster's issuing user (`Input.issuer`), which every delivery and start of the broadcast carries. -/
   issuer : Option Issuer := none
+  /-- The variables the broadcast marks transient, as `Publication.transients`. -/
+  transients : List TransientMark := []
 
 structure ConditionEvaluation where
   commandId : String
@@ -100,6 +104,8 @@ structure ConditionEvaluation where
   order : Option (List Receiver)
   /-- The evaluator's issuing user (`Input.issuer`), which every start of the evaluation carries. -/
   issuer : Option Issuer := none
+  /-- The variables the evaluation marks transient, as `Publication.transients`. -/
+  transients : List TransientMark := []
 
 /-- A Timer-start occurrence, named by its due instant; the command's logical time is its firing time. -/
 structure TimerStart where

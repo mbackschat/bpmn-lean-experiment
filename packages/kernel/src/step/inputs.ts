@@ -12,7 +12,7 @@ import {
 import {
   ActivationRole, CommandActionTag, CommandSubjectTag, FailureTag, SignalTag, WriteRule, WriteSourceTag, committed, failed, failedWith,
   instanceOf, instanceText, localScope, ownScope,
-  semanticFailure, SemanticCause, signal as enqueue, type CommandInput, type EffectInput, type Issuer, type Occurrence, type OccurrenceRef,
+  semanticFailure, SemanticCause, signal as enqueue, type CommandInput, type EffectInput, type Issuer, type TransientMark, type Occurrence, type OccurrenceRef,
   type Binding, type StartInput,
   type OpenItem, jobSuspension, openIncident, openKindView, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
   spelledRole,
@@ -188,10 +188,14 @@ function admitIssuer(bounds: Bounds, admitted: boolean, issuer: Issuer | null): 
 }
 
 /**
- * `Kernel.Step.admitHead *> next`: `next` runs only on an admitted issuer (`admitIssuer`) and a ranking that repeats no
+ * `Kernel.Step.admitHead *> next`: `next` runs only on an input that marks no variable transient, since no profile selects
+ * the mark yet (`transient-variables-not-admitted`, R-41), an admitted issuer (`admitIssuer`) and a ranking that repeats no
  * element and names only competing ones.
  */
-export function admitHeadThen(hooks: Hooks, ctx: Ctx, issuerAdmitted: boolean, next: () => Outcome): Outcome {
+export function admitHeadThen(
+  hooks: Hooks, ctx: Ctx, issuerAdmitted: boolean, transients: readonly TransientMark[], next: () => Outcome,
+): Outcome {
+  if (transients.length > 0) return failed(FailureTag.Rejected, "transient-variables-not-admitted");
   const issued = admitIssuer(ctx.program.options.bounds, issuerAdmitted, ctx.issuer);
   if (!issued.ok) return failedWith(issued.failure);
   const elements = ctx.conditionChoices.map((choice) => choice.element);

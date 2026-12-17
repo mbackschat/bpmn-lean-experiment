@@ -60,9 +60,11 @@ or none, CIB-INT-0033). Every start takes one of the fan-out's receivers, held o
 instance's step left cascade before the next start. The answer is the fan-out of the starts that held or failed and of their cascades, in order,
 and `fanOut []` when none held. A selector naming no registered deployment is `rejected definition-not-deployed`, a
 scope without a Conditional start `rejected no-conditional-start` and an `order` naming other starts
-`rejected discovery-order-mismatch`. -/
+`rejected discovery-order-mismatch`; a variable marked transient is `rejected transient-variables-not-admitted` before
+any of it. -/
 def evaluateConditions (hooks : Hooks) (registry : List Deployment) (instances : List Instance) (atMs : Nat)
     (evaluation : ConditionEvaluation) : Except String (List Instance × Resolution) := do
+  if !evaluation.transients.isEmpty then return (instances, .rejected "transient-variables-not-admitted")
   let some scope := selected registry evaluation.definition | return (instances, .rejected "definition-not-deployed")
   let starts := conditionalStarts registry scope
   if starts.isEmpty then return (instances, .rejected "no-conditional-start")

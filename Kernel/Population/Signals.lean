@@ -347,9 +347,11 @@ def cascadeCommitted (hooks : Hooks) (registry : List Deployment) (commandId : S
 `order` or the defined linearization, each its own unit of commitment, the instances it starts named after the command
 (`startedInstanceId`) and carrying no business key. A broadcast with variables that reaches a program under
 `signalPayload = none` is `rejected broadcast-variables-not-admitted` before any receiver, an `order` that is no
-permutation of the snapshot `rejected discovery-order-mismatch`. -/
+permutation of the snapshot `rejected discovery-order-mismatch`, and a variable marked transient
+`rejected transient-variables-not-admitted` before anything else. -/
 def broadcast (hooks : Hooks) (registry : List Deployment) (instances : List Instance) (atMs : Nat) (sent : Broadcast) :
     Except String (List Instance × Resolution) := do
+  if !sent.transients.isEmpty then return (instances, .rejected "transient-variables-not-admitted")
   let emission : Emission := { address := sent.address, variables := sent.variables, businessKey := none, issuer := sent.issuer }
   let (snapshot, programs) := receiversOf hooks registry instances emission
   if !sent.variables.isEmpty && programs.any (·.options.signalPayload == SignalPayload.none) then

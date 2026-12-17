@@ -25,6 +25,7 @@ import {
 import { offerCounted } from "../hooks.js";
 import { eraseRange } from "../state/range.js";
 import { instanceCallDepth } from "../state/call-depth.js";
+import { dropTransients } from "../state/variables.js";
 import { renameId, type Rename, renameScope, renameTouched, touchedArrivals } from "../state/rename.js";
 import { orderKey, runPositions, type RunLog } from "./order.js";
 
@@ -505,7 +506,7 @@ export function orderJournal(schedule: BranchSchedule, start: State, state: Stat
   const dropped = allTokens(state).slice(0, orderedSize(state.queuedTokens));
   const busyCount = busyUnmark(state.busyCount, dropped.map((token) => token.scope));
   return compactAt(schedule, start, position, {
-    ...state, journal: byRun(position, state.transitions), intents: byRun<readonly BroadcastIntent[]>(position, state.outboxes).flat(),
+    ...dropTransients(state), journal: byRun(position, state.transitions), intents: byRun<readonly BroadcastIntent[]>(position, state.outboxes).flat(),
     transitions: null, offerRounds: null, outboxes: null, queuedTokens: null, queuedSignals: null, draft: emptyDraft, busyCount,
     reachIn: reachUnmark(state.reachIn, dropped.flatMap(tokenReach)),
     idled: null, idleSeed: idleSeedOf(busyCount, idleCandidates(state, dropped.map((token) => token.scope))), tokensIn: null,

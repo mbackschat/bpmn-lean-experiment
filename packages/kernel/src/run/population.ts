@@ -23,6 +23,7 @@ import {
   decodeCorrelation,
   decodeOptionalBindings,
   decodeOptionalIssuer,
+  decodeOptionalTransients,
   decodeSignalAddress,
   decodeStrictValue,
   failureCode,
@@ -213,6 +214,7 @@ export function publicationFromJson(json: unknown, where: string): Publication {
     localVariables: decoded(decodeOptionalBindings(json, "localVariables"), where),
     triggeredScopeVariables: decoded(decodeOptionalBindings(json, "triggeredScopeVariables"), where),
     cardinality: cardinalityFromJson(optional(json, "cardinality"), where),
+    ...decoded(decodeOptionalTransients(json), where),
   };
 }
 
@@ -223,7 +225,7 @@ const commands = kindTable<CommandTag, (json: unknown, where: string) => Command
     broadcast: {
       commandId: requiredString(json, "commandId", where), address: decoded(decodeSignalAddress(field(json, "address", where)), where),
       variables: decoded(decodeBindings(json, "variables"), where), order: orderFromJson(json, where),
-      issuer: decoded(decodeOptionalIssuer(json), where),
+      issuer: decoded(decodeOptionalIssuer(json), where), ...decoded(decodeOptionalTransients(json), where),
     },
   }),
   [CommandTag.EvaluateConditions]: (json, where) => ({
@@ -231,7 +233,7 @@ const commands = kindTable<CommandTag, (json: unknown, where: string) => Command
     evaluation: {
       commandId: requiredString(json, "commandId", where), definition: selectorFromJson(optional(json, "definition"), where),
       variables: decoded(decodeBindings(json, "variables"), where), businessKey: businessKeyOf(json, where), order: orderFromJson(json, where),
-      issuer: decoded(decodeOptionalIssuer(json), where),
+      issuer: decoded(decodeOptionalIssuer(json), where), ...decoded(decodeOptionalTransients(json), where),
     },
   }),
   [CommandTag.TimerStart]: (json, where) => ({

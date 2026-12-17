@@ -91,6 +91,28 @@ export interface ConditionChoice { readonly element: ElementId; }
 export interface CorrelationMatch { readonly target: CriterionTarget; readonly expected: Value; }
 
 /**
+ * Which of an input's variable lists a mark names: its one list, whatever its form calls it, or one of the two further
+ * targets of a correlation, the first of them a modification's start's too.
+ */
+export enum VariableTarget {
+  Variables = "variables",
+  LocalVariables = "localVariables",
+  TriggeredScopeVariables = "triggeredScopeVariables",
+}
+
+/**
+ * A variable an input sets for its transaction alone, as a typed value marked transient does in CIB
+ * (`TypedValue#isTransient`): its name, the list that binds it, and in a modification the position of the instruction
+ * that sets it. Every payload that sets variables carries its marks as `transients`, absent for none, which
+ * `admitHeadThen` rejects until a profile selects them (`transient-variables-not-admitted`).
+ */
+export interface TransientMark {
+  readonly name: string;
+  readonly target: VariableTarget;
+  readonly instruction: number | null;
+}
+
+/**
  * A Message or Signal delivered to the subscription `occurrence` names. `variables` are the delivery's own variables
  * beside its payload, which CIB installs in the receiving scope (CIB-EXT-0025); `step` rejects a non-empty list
  * (`delivery-variables-not-admitted`) unless the profile selects `DeliveryVariables.Installs`. CIB's three variable
@@ -114,6 +136,8 @@ export interface DeliveryInput {
   readonly issuer: Issuer | null;
   /** The host's answers to the script requests of the input's closure (`Input.answers`). */
   readonly answers: Answers;
+  /** The variables the input sets for its transaction alone (`TransientMark`). */
+  readonly transients?: readonly TransientMark[];
 }
 
 /**
@@ -142,6 +166,8 @@ export interface StartInput {
   readonly issuer: Issuer | null;
   /** The host's answers to the script requests of the input's closure (`Input.answers`). */
   readonly answers: Answers;
+  /** The variables the input sets for its transaction alone (`TransientMark`). */
+  readonly transients?: readonly TransientMark[];
 }
 
 export enum CommandActionTag {
@@ -241,6 +267,8 @@ export interface CommandInput {
   readonly issuer: Issuer | null;
   /** The host's answers to the script requests of the input's closure (`Input.answers`). */
   readonly answers: Answers;
+  /** The variables the input sets for its transaction alone (`TransientMark`). */
+  readonly transients?: readonly TransientMark[];
 }
 
 export interface TimerInput {
@@ -287,6 +315,8 @@ export interface EffectInput {
   readonly issuer: Issuer | null;
   /** The host's answers to the script requests of the input's closure (`Input.answers`). */
   readonly answers: Answers;
+  /** The variables the input sets for its transaction alone (`TransientMark`). */
+  readonly transients?: readonly TransientMark[];
 }
 
 /**

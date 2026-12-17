@@ -42,13 +42,14 @@ import {
   type Binding,
   type EvalContext,
   type Outcome,
+  type Result,
   type ScriptRequest,
   type ScopeOccurrenceId,
   type State,
   recordWrite,
 } from "../state.js";
 import { EvaluationTag, inValueDomain, type Ctx, type Evaluation } from "../hooks.js";
-import { declaring, owner, removeVariable, setVariable } from "../state/variables.js";
+import { bindsOwn, declaring, holdTransient, holdsTransient, owner, removeVariable, setVariable } from "../state/variables.js";
 
 export function lookup(variables: readonly Binding[], name: string): Value | null {
   return variables.find(([key]) => key === name)?.[1] ?? null;
@@ -326,34 +327,51 @@ function itemOwner(ctx: Ctx, state: State, scope: ScopeOccurrenceId, name: strin
 }
 
 /**
- * One write seen from `scope`. Outward, an item a Scope declares goes to its declaring occurrence (`itemOwner`); a name
- * no scope binds goes to the instance root when the instance's process declares it, since a target is a declared item
- * (BPMN 2.0.2 §10.4.1); any other name is the profile's choice: refused, or created at the instance root as CIB does
- * (`UndeclaredWrite`, `AbstractVariableScope.setVariable`). The journal names the scope it lands in and its writer
- * (`recordWrite`).
+ * The scope occurrence one write seen from `scope` lands in. Outward, an item a Scope declares goes to its declaring
+ * occurrence (`itemOwner`); a name no scope binds goes to the instance root when the instance's process declares it, since a
+ * target is a declared item (BPMN 2.0.2 §10.4.1); any other name is the profile's choice: refused, or created at the instance
+ * root as CIB does (`UndeclaredWrite`, `AbstractVariableScope.setVariable`).
  */
-function write(ctx: Ctx, writer: Writer, scope: ScopeOccurrenceId, state: State, [name, value]: Binding): Outcome {
-  const set = (target: ScopeOccurrenceId): Outcome =>
-    committed(setVariable(recordWrite(state, target, name, value, writer.source), target, name, value));
-  switch (writer.rule) {
+function landing(ctx: Ctx, rule: WriteRule, scope: ScopeOccurrenceId, state: State, name: string): Result<ScopeOccurrenceId> {
+  switch (rule) {
     case WriteRule.Own:
-      return set(scope);
+      return committed(scope);
     case WriteRule.Outward: {
       const target = itemOwner(ctx, state, scope, name) ?? owner(state, scope, name);
-      if (target !== null) return set(target);
+      if (target !== null) return committed(target);
       const root = instanceRoot(state, scope);
       const definition = orderedGet(state.slots.instances, root, compareScopeOccurrenceId)?.definition ?? null;
-      if (programDeclares(ctx.program, definition, name)) return set(root);
+      if (programDeclares(ctx.program, definition, name)) return committed(root);
       switch (ctx.program.options.undeclaredWrite) {
         case UndeclaredWrite.Refused:
           return semanticFailure(SemanticCause.Model, "undeclared-write");
         case UndeclaredWrite.AtInstanceRoot:
-          return set(root);
+          return committed(root);
       }
       return assertNever(ctx.program.options.undeclaredWrite);
     }
   }
-  return assertNever(writer.rule);
+  return assertNever(rule);
+}
+
+/**
+ * One write, in the scope occurrence it lands in (`landing`). The journal names that scope and the writer (`recordWrite`),
+ * but holds no write of a variable the writer sets for its transaction alone (`Writer.transients`), for which CIB writes no
+ * history (`VariableInstanceHistoryListener.java:38,50,62`). A variable keeps its transience for the whole transaction,
+ * removed or not: a write that changes it fails, as CIB's does (`AbstractVariableScope.java:370-372,383-385`), except that a
+ * durable variable removed earlier in the transaction is no longer known here.
+ */
+function write(ctx: Ctx, writer: Writer, scope: ScopeOccurrenceId, state: State, [name, value]: Binding): Outcome {
+  const lands = landing(ctx, writer.rule, scope, state, name);
+  if (!lands.ok) return lands;
+  const target = lands.value;
+  const transient = (writer.transients ?? []).includes(name);
+  const held = holdsTransient(state, target, name);
+  if (transient !== held && (held || bindsOwn(state, target, name))) {
+    return semanticFailure(SemanticCause.Model, "variable-transience-changed");
+  }
+  const noted = transient ? holdTransient(state, target, name) : recordWrite(state, target, name, value, writer.source);
+  return committed(setVariable(noted, target, name, value));
 }
 
 /** `Hooks.writeOutputs`: apply writes from a scope occurrence, under the writing feature's rule. */
@@ -369,11 +387,14 @@ export function writeOutputs(ctx: Ctx, scope: ScopeOccurrenceId, writes: readonl
 
 /**
  * `Hooks.removeVariables`: delete each name from its declaring occurrence when it is a Scope's item (`itemOwner`), else
- * from the innermost scope that declares it; an undeclared name is nothing to delete.
+ * from the innermost scope that declares it; an undeclared name is nothing to delete, and a transient one's removal is no
+ * journal fact, as its write is none (`write`).
  */
 export function removeVariables(ctx: Ctx, scope: ScopeOccurrenceId, names: readonly string[], source: WriteSource, state: State): Outcome {
   return committed(names.reduce((current, name) => {
     const target = itemOwner(ctx, current, scope, name) ?? owner(current, scope, name);
-    return target === null ? current : removeVariable(recordWrite(current, target, name, null, source), target, name);
+    if (target === null) return current;
+    const noted = holdsTransient(current, target, name) ? current : recordWrite(current, target, name, null, source);
+    return removeVariable(noted, target, name);
   }, state));
 }

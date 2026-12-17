@@ -121,10 +121,11 @@ def startFor (hooks : Hooks) (instances : List Instance) (publication : Publicat
   pure (instances ++ started.toList, .fanOut [entry])
 
 /-- A publication's form that CIB's correlation builder offers and no stage admits yet: correlating every receiver it
-reaches (`correlateAll`), or variables set locally or on the triggered scope. Refused before anything else, since the
+reaches (`correlateAll`), or variables set locally, on the triggered scope or for the transaction alone. Refused before anything else, since the
 form decides what the rest of the publication means. -/
 def publicationFormRefusal (publication : Publication) : Option Failure :=
-  if publication.cardinality == .all then
+  if !publication.transients.isEmpty then some (.rejected "transient-variables-not-admitted")
+  else if publication.cardinality == .all then
     -- dynamic-only(mechanism PLAN:H3): a command, which no admission sees; correlating every receiver needs a reviewed contract
     some (.unsupported "publication-correlate-all")
   else if !publication.localVariables.isEmpty then

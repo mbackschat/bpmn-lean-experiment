@@ -149,6 +149,22 @@ def reachAnswers (hooks : Hooks) (program : Program) (state : State) (input : Js
     | .stepped (.error failure) => do pure (state, answers ++ [Json.mkObj (failureFields (← failure.recorded))])
   pure (Json.arr answers.toArray)
 
+/-- `hooks` with a writer that holds the bindings `transients` for the transaction alone (`Writer.transients`), which no
+input reaches yet (R-41). -/
+def transientHooks (hooks : Hooks) (input : Json) : Except String Hooks := do
+  let textOf := fun (binding : String × Value) => (Codec.bindingsToJson [binding]).compress
+  let marked := (← Codec.bindingsAt input "transients").map textOf
+  pure (hooks.marking fun writes writer =>
+    { writer with transients := (writes.filter fun binding => marked.contains (textOf binding)).map (·.1) })
+
+/-- What a step under `transientHooks` left: the instance root's variables, the names the journal's writes set and the
+open elements, or the failure's `{outcome, code}`. -/
+def transientWritesAnswer : Outcome → Except String Json
+  | .ok next => pure (Json.mkObj [("variables", Codec.bindingsToJson (next.ownVariables State.root)),
+      ("writes", toJson (next.journal.flatMap (·.writes.map (·.name)))),
+      ("open", toJson (next.openItems.toList.map (·.2.element.value)))])
+  | .error failure => do pure (Json.mkObj (failureFields (← failure.recorded)))
+
 /-- `messageReceivers` of an instance's state for a `publication`: each reached occurrence with its channel, or the
 refusal's `{outcome, code}`. -/
 def messageReceiversAnswer (hooks : Hooks) (program : Program) (state : State) (input : Json) : Except String Json := do

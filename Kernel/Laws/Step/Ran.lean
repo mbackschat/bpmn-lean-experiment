@@ -107,7 +107,7 @@ def Quiescent (hooks : Hooks) (ctx : Ctx) (log : RunLog) (state : State) : Prop 
 /-- The context `Step.step` gives every hook of `input`'s closure on `before`: the issuer context's, with the input's
 Conditional choices, and, for an input that resumes an occurrence, its take order (`Step.withTakeOrder`). -/
 def inputCtx (hooks : Hooks) (program : Program) (before : Option State) (input : Input) : Ctx :=
-  let ctx := { issuerContext hooks program (inputHead input).2.2.2 (inputAnswers input) with
+  let ctx := { issuerContext hooks program (inputHead input).2.2.2.1 (inputAnswers input) with
     conditionChoices := (inputHead input).2.2.1 }
   match input with
   | .command data => withTakeOrder ctx before .lastFirst (commandResumed? ctx · data)
