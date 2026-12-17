@@ -416,4 +416,121 @@ theorem fire_local {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Un
       (by rw [← fresh, Std.ExtTreeMap.contains_eq_isSome_getElem?, Std.ExtTreeMap.contains_eq_isSome_getElem?, ran]) absorbs plain typed
       (waiting.kept at_.formed at'.formed fun c held => agree c (.held held)) batch
 
+/-! ## What its effect tells -/
+
+/-- The unit takes the subscription it fires and works at the catch that waits. -/
+def fireEffect (program : Program) (item : OpenItem) (occurrence : Occurrence) : Bridge.Effect where
+  opens _ := False
+  uses used := ∃ id, HangsOn program item id ∧ used = { thing := .subscriptions id, takes := true }
+  ends _ := False
+  reads _ := False
+  writes _ := False
+  removes _ := False
+  places place := place = ⟨occurrence.scope, item.element⟩
+
+theorem Waiting.lies {program : Program} {item : OpenItem} {occurrence : Occurrence} {s : State} (waiting : Waiting item occurrence s)
+    (formed : WellFormed program s) : occurrence.scope = item.id.occurrence.scope ∧ occurrence.scope ∈ s.scopeMap := by
+  have named : occurrence.id = item.id.occurrence := formed.distinct.occurrencesKeyed _ _ waiting.record
+  have inside : occurrence ∈ s.occurrences := by rw [occurrences_eq]; exact mem_occurrenceList.mpr ⟨_, waiting.record⟩
+  exact ⟨by rw [← named, formed.owned.occurrenceKeys _ inside], scopeMap_of_ids formed.distinct (formed.owned.occurrenceScopes _ inside)⟩
+
+theorem fire_told {program : Program} {w : UnitKey} {item : OpenItem} {occurrence : Occurrence} {s : State} (formed : WellFormed program s)
+    (waiting : Waiting item occurrence s) (addressed : Addressed program item) (site : item.site = .wait) :
+    Told program w s (fireEffect program item occurrence) ⟨FireReads w item occurrence s, FireWrites w item occurrence s⟩ := by
+  obtain ⟨lies, inside⟩ := waiting.lies formed
+  have takes : Takes program s (fireEffect program item occurrence) item occurrence :=
+    { stands := waiting.stands, record := waiting.record, addressed, hangs := ⟨_, .wait site, _, .wait site, rfl⟩, alone := waiting.alone,
+      unowning := waiting.unowning, placed := ⟨_, rfl, lies⟩ }
+  refine ⟨fun c writes => ?_, fun c reads => ?_⟩
+  · cases writes with
+    | own owned => exact .own owned
+    | held held keyed => exact .taken takes keyed held
+    | closed hit => exact .closed takes hit
+  · cases reads with
+    | own owned => exact .own owned
+    | held held => exact .held takes held
+    | placed placed => exact .placed (place := ⟨occurrence.scope, item.element⟩) rfl inside placed
+
+/-- **The unit stays within the account of any unit of work that runs an element whose Signal the catch hears.** -/
+theorem fire_sound {program : Program} {unit : Laws.Flow.WorkUnit} {thrower caught : Element} {item : OpenItem} {occurrence : Occurrence}
+    (acts : Laws.Flow.Acts program unit thrower) (hears : Laws.Flow.SignalCaught program thrower (.completes caught)) (site : item.site = .wait)
+    (named : caught.header.id = item.element) {bounded : Laws.Flow.Region → (Bridge.Place → Prop) → Prop} :
+    Bridge.Sound program bounded (unit.account program) (fireEffect program item occurrence) where
+  reads _ read := read.elim
+  writes _ written := written.elim
+  opens _ opened := opened.elim
+  uses used uses := by
+    obtain ⟨id, hangs, rfl⟩ := uses
+    obtain rfl := hangs.unique (.wait site)
+    exact ⟨_, .signals (takes := true) acts hears (.inl named.symm) (by simp [Laws.Flow.TakesSubscription]), rfl, rfl, fun h => h⟩
+  ends _ ended := ended.elim
+  withdraws _ removes := removes.elim
+
+/-! ## What it leaves -/
+
+theorem closeItem_compact {s : State} (at_ : Compact s) (id : ItemKey) : Compact (s.closeItem id) := by
+  rw [closeItem_eq]; compacts at_
+
+theorem fireRun_indexes {program : Program} {w : UnitKey} {item : OpenItem} {occurrence : Occurrence} {out : FlowId} {s t : State}
+    (at_ : Resting program s) (ran : fireRun w item occurrence out s = .ok (t, ())) :
+    Compact t ∧ VarsBound t ∧ runningOf t = (.ofRoot .seed, 0, [], [], [], [], {}) := by
+  obtain ⟨a, _, leaves, ran⟩ := andThen_split ran
+  obtain ⟨b, _, ended, last⟩ := andThen_split ran
+  have leaves := ok_state leaves
+  have ended := ok_state ended
+  have last := ok_state last
+  dsimp only at leaves ended last
+  have compactA : Compact a := by
+    subst leaves
+    have entered : Compact ({ s with queuedSignals := s.queuedSignals.erase w, issuing := w, issueNext := 0 } : State) :=
+      at_.compact.congr rfl rfl rfl rfl rfl
+    exact recordEnd_compact (emit_compact (withoutRecord_compact (closeItem_compact entered _) _) _ _) _ _
+  have boundA : VarsBound a := by
+    subst leaves
+    exact at_.bound.frame (by simp [resumed, leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, closeItem_eq])
+      (by simp [resumed, leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, closeItem_eq])
+  subst ended last
+  exact ⟨((queueBatch_compact (journalDraft_compact compactA w (.signal "fire") none State.root) w fun _ => none).congr rfl rfl rfl rfl rfl :
+      Compact (batchEnded w (.signal "fire") none State.root a)).congr rfl rfl rfl rfl rfl,
+    (boundA.frame (by simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq]) (by simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq]) :
+      VarsBound (batchEnded w (.signal "fire") none State.root a)).frame rfl rfl,
+    by simp [runningOf, batchEnded, queueBatch_grouped_eq, journalDraft_eq]⟩
+
+/-- The registered contracts: a queued signal's unit keeps the state's invariant. -/
+theorem signalRun_formed {ctx : Ctx} {s t : State} (formed : WellFormed ctx.program s) (between : Between s) {unit : UnitKey} {next : Signal}
+    {batch : UnitKey} (queued : s.queuedSignals[unit]? = some next) (ran : unitRun Registry.hooks ctx (.signal unit next batch) s = .ok t) :
+    (WellFormed ctx.program t ∧ Between t ∧ t.reporting = []) ∧ s.transitions.contains unit = false ∧ unit ≠ .ofRoot .seed := by
+  unfold unitRun runEnabled at ran
+  dsimp only at ran
+  cases moved : microStep Registry.hooks ctx unit (.signal (signalName next)) none State.root (dispatchSignal Registry.hooks ctx next)
+      { s with queuedSignals := s.queuedSignals.erase unit } with
+  | error e => rw [moved] at ran; cases ran
+  | ok a =>
+    rw [moved] at ran
+    cases ran
+    have contract := Proofs.Step.registered_contract Proofs.Step.registeredOps_wellFormed Proofs.State.stateFacts
+    have step : FireStep .free Registry.hooks ctx unit s a := .signal queued moved
+    obtain ⟨kept, beside⟩ := fireStep_carries contract Proofs.Step.phases.toClosurePhases Proofs.State.stateFacts
+      (complete_keeps contract Proofs.Step.bodyPhases Proofs.Step.pipelinePhases Proofs.State.stateFacts) Proofs.Step.registered_framing
+      (fun _ _ held => held) formed between step
+    exact ⟨⟨Proofs.Step.phases.unreport _ _ kept, ⟨beside.untabled, beside.seed, beside.seeded⟩, rfl⟩, fireStep_fresh step⟩
+
+/-- What the firing's unit owes. -/
+theorem fire_owed {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {w batch : UnitKey} (absorbs : Absorbs ctx w)
+    {item : OpenItem} {occurrence : Occurrence} {firing : SignalFiring} {header : Header} {payload : EventPayload} {subscription : Subscription}
+    {out : FlowId} (plain : PlainFire ctx item occurrence firing header payload subscription out) {type_ : String}
+    (typed : ctx.program.sourceType? item.element = some type_) (addressed : Addressed ctx.program item) {s : State} (at_ : Settled ctx.program s)
+    (fresh : s.transitions.contains w = false ∧ w ≠ .ofRoot .seed) (waiting : Waiting item occurrence s)
+    (queued : s.queuedSignals[w]? = some (.fire item.id (.signal firing))) :
+    Owed ctx (.signal w (.fire item.id (.signal firing)) batch) w s (fireEffect ctx.program item occurrence) False where
+  told := ⟨_, (fire_local unmarked unoffered fresh.2 absorbs plain typed at_.toResting fresh.1 waiting batch).weaken fun _ keeping => keeping.1,
+    fire_told at_.formed waiting addressed plain.site, .own .taking, False.elim, fun {s' t} at' _ stands agree ran => by
+      obtain ⟨⟨formed, between, quiet⟩, fresh', _⟩ := signalRun_formed at'.formed at'.between stands ran
+      have staged := unitRun_fire at'.toResting unmarked unoffered fresh.2 fresh' absorbs plain typed
+        (waiting.kept at_.formed at'.formed fun c held => agree c (.held held)) batch
+      obtain ⟨compact, bound, running⟩ := fireRun_indexes at'.toResting (staged ▸ lift_ok.mpr ran)
+      exact { formed, compact, quiet, running, bound, between }⟩
+  fresh ran := (signalRun_formed at_.formed at_.between queued ran).2
+  confined := False.elim
+
 end Kernel.Proofs.Concurrency.Equal

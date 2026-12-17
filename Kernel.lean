@@ -301,6 +301,8 @@ public import Kernel.Proofs.Concurrency.EqualClimb
 public import Kernel.Proofs.Concurrency.EqualCompact
 public import Kernel.Proofs.Concurrency.EqualConfined
 public import Kernel.Proofs.Concurrency.EqualEffect
+public import Kernel.Proofs.Concurrency.EqualFire
+public import Kernel.Proofs.Concurrency.EqualFires
 public import Kernel.Proofs.Concurrency.EqualHook
 public import Kernel.Proofs.Concurrency.EqualIndex
 public import Kernel.Proofs.Concurrency.EqualInside
