@@ -10,9 +10,10 @@ import Kernel.Laws.Step.Ends
 A round of the closure relation (`Concurrency.fireRound`) reads its joins ready on the rest and offers each again in its
 turn. Each firing changes only its own slot of what another's offer reads (`Laws.Step.fireJoin_changes`), and a round lists
 each slot once, so a join ready at rest is ready in its turn (`ready_in_turn`). A round therefore fails only as a gateway's
-hook or a firing's micro-step does (`JoinFails`, `fire_round_failed`): `Step.fireJoin`'s `ready-join-refused` stays an
-invariant failure that no round reaches. Every statement is over any hooks that keep `Laws.Step.JoinTurns` and
-`Laws.Step.NoticesDrained`, which `Kernel.Proofs.Step` discharges for the registered ones. Nothing executable imports this
+hook or a firing's micro-step does (`JoinFails`, `fire_round_failed`): no round reaches `Step.fireJoin`'s
+`ready-join-refused`, and neither does the loop the kernel runs (`Kernel.Proofs.Concurrency.Loop`). Every statement is over
+any hooks that keep `Laws.Step.JoinTurns` and `Laws.Step.NoticesDrained`, which `Kernel.Proofs.Step` discharges for the
+registered ones. Nothing executable imports this
 module.
 -/
 
@@ -75,6 +76,20 @@ theorem reaches_drained {hooks : Hooks} (notices : NoticesDrained hooks) {ctx : 
     | idle _ _ stepped => exact microStep_drained notices stepped
     | offer _ _ _ stepped => exact microStep_drained notices stepped
     | finish stepped => exact microStep_drained notices stepped
+
+/-- A closure micro-step leaves a drained state. -/
+theorem closureStep_drained {hooks : Hooks} {ctx : Ctx} (notices : NoticesDrained hooks) {log : RunLog} {unit : UnitKey} {state after : State}
+    (step : ClosureStep hooks ctx log unit state after) : Drained { after with reporting := [] } := by
+  have drained : Drained after := by
+    cases step with
+    | signal _ _ stepped => exact microStep_drained notices stepped
+    | token _ _ _ moved =>
+      obtain ⟨_, _, _, ⟨_, stepped⟩⟩ := moveToken_microStep moved
+      exact microStep_drained notices stepped
+    | idle _ _ _ _ _ stepped => exact microStep_drained notices stepped
+    | join _ _ _ stepped => exact microStep_drained notices stepped
+    | finish _ _ _ _ _ _ _ stepped => exact microStep_drained notices stepped
+  exact ⟨drained.1, drained.2, drained.3, drained.4⟩
 
 /-- The state an attempted input's closure begins at is drained: the input's own micro-step left it. -/
 theorem opensAttempt_drained {hooks : Hooks} (notices : NoticesDrained hooks) {program : Program} {input : Input}

@@ -2,17 +2,15 @@ module
 
 public import Kernel.Step
 public import Kernel.Laws.Hooks
-public import Kernel.Laws.Step.Ran
+public import Kernel.Laws.Step.Context
 public import Kernel.Laws.Step.Release
 public import Kernel.Laws.Step.Commit.Derived
-public import Kernel.Laws.Step.Order
 public import Kernel.Laws.Step.Jobs
 public import Kernel.Laws.Step.Stale
 public import Kernel.Laws.Step.Offer
 public import Kernel.Laws.Step.Finish
 public import Kernel.Laws.Step.Begin
 import all Kernel.Step
-import all Kernel.Step.Context
 
 /-! # Laws of the step function
 
@@ -24,8 +22,8 @@ made of, phase by phase; and which hook or state operation each committed body r
 `Kernel.Laws.Step.Ran`). This is the one module that sees `Kernel.Step`'s bodies
 ([module table](../../docs/kernel/ARCHITECTURE-SPEC.md#modules-and-build-shape)), and it holds only these body
 equations; it names no feature, no registry and no law of a feature, so a feature edit never rebuilds it. The bodies of
-`Kernel.Step.Commit`, `Kernel.Step.Jobs`, `Kernel.Step.Stale` and `Kernel.Step.Offer` are their own `Laws` modules'
-(`Kernel.Laws.Step.Commit`, `Kernel.Laws.Step.Jobs`, `Kernel.Laws.Step.Stale`, `Kernel.Laws.Step.Offer`, `Kernel.Laws.Step.Finish`, and the begin pipeline's `Kernel.Laws.Step.Begin`), whose facts this module composes and re-exports; the bodies of `Kernel.Step.Inputs` (the clock, the issuer, the occurrence lookup, a command and an effect result) are `Kernel.Laws.Step.Inputs`'. Nothing executable imports this module.
+`Kernel.Step.Commit`, `Kernel.Step.Jobs`, `Kernel.Step.Stale`, `Kernel.Step.Offer` and `Kernel.Step.Context` are their own `Laws` modules'
+(`Kernel.Laws.Step.Commit`, `Kernel.Laws.Step.Jobs`, `Kernel.Laws.Step.Stale`, `Kernel.Laws.Step.Offer`, `Kernel.Laws.Step.Finish`, `Kernel.Laws.Step.Context`, and the begin pipeline's `Kernel.Laws.Step.Begin`), whose facts this module composes and re-exports; the bodies of `Kernel.Step.Inputs` (the clock, the issuer, the occurrence lookup, a command and an effect result) are `Kernel.Laws.Step.Inputs`'. Nothing executable imports this module.
 
 What the registered hooks do is `Kernel.Laws.Registry`'s and each feature's `Laws` module's; an input body is restated
 whole here (`step_eq` and its siblings) and `Kernel.Laws.Step.Inputs` derives from it what a committed or rejected input
@@ -185,6 +183,81 @@ theorem settle_entry {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {log : RunLog
                 .inl ⟨rfl, rfl, rfl, quiet, idle.1, idle.2, stepped⟩⟩
             · cases ran
               exact .inl ⟨rfl, .inr ⟨rfl, quiet, by simpa using ‹¬(state.idle State.root && state.queuedSignals.isEmpty) = true›⟩⟩
+
+/-- **A closure fails on a bound, or at an entry of its loop as the unit it runs there does.** -/
+theorem settle_error {hooks : Hooks} {ctx : Ctx} {failure : Failure} : ∀ {fuel work : Nat} {log : RunLog}
+    {round : List SlotKey} {entered : State}, settle hooks ctx fuel work log round entered = .error failure →
+    failure = .unsupported "closure-bound" ∨ ∃ log' round' state,
+      Enters hooks ctx log round { entered with reporting := [] } log' round' state ∧ state.status = .running ∧
+        EntryFails hooks ctx log' round' state failure := by
+  intro fuel
+  induction fuel with
+  | zero => intro _ _ _ _ ran; simp only [settle] at ran; cases ran; exact .inl rfl
+  | succ fuel ih =>
+    intro work log round entered ran
+    unfold settle at ran
+    generalize ({ entered with reporting := [] } : State) = state at ran ⊢
+    -- The unit run here fails, or the entry after it leads to the failure.
+    have stops (running : state.status = .running) (fails : EntryFails hooks ctx log round state failure) :
+        ∃ log' round' s, Enters hooks ctx log round state log' round' s ∧ State.status s = .running ∧
+          EntryFails hooks ctx log' round' s failure := ⟨_, _, _, .refl _ _ _, running, fails⟩
+    have goes {work : Nat} {later : List SlotKey} {unit : UnitKey} {mid : State}
+        (enter : ∀ {log' round' s}, Enters hooks ctx (log.record unit) later { mid with reporting := [] } log' round' s →
+          Enters hooks ctx log round state log' round' s)
+        (ran : settle hooks ctx fuel work (log.record unit) later mid = .error failure) :
+        failure = .unsupported "closure-bound" ∨ ∃ log' round' s, Enters hooks ctx log round state log' round' s ∧
+          State.status s = .running ∧ EntryFails hooks ctx log' round' s failure :=
+      (ih ran).imp id fun ⟨log', round', s, rest⟩ => ⟨log', round', s, enter rest.1, rest.2⟩
+    dsimp only at ran
+    split at ran
+    · cases ran; exact .inl rfl
+    split at ran
+    · cases ran
+    have running : state.status = .running := by simpa using ‹¬(state.status != .running) = true›
+    split at ran
+    · rcases bind_error ran with fails | ⟨⟨unit, mid⟩, fired, ran⟩
+      · exact .inr (stops running (.join (.inl rfl) fails))
+      · exact goes (.join running (.inl rfl) fired) ran
+    split at ran
+    · rename_i first
+      rcases bind_error ran with fails | ⟨mid, stepped, ran⟩
+      · exact .inr (stops running (.pick (enabled := .signal _ _ _) ⟨rfl, first⟩ (by simp only [runEnabled, fails]; rfl)))
+      · exact goes (.pick (enabled := .signal _ _ _) running ⟨rfl, first⟩ (.signal running first stepped)
+          (by simp only [runEnabled, stepped]; rfl)) ran
+    · rename_i unsignalled
+      split at ran
+      · rename_i next
+        rcases bind_error ran with fails | ⟨mid, stepped, ran⟩
+        · exact .inr (stops running (.pick (enabled := .token _ _) ⟨unsignalled, next⟩ (by simp only [runEnabled, fails]; rfl)))
+        · exact goes (.pick (enabled := .token _ _) running ⟨unsignalled, next⟩ (.token running unsignalled next stepped)
+            (by simp only [runEnabled, stepped]; rfl)) ran
+      · rename_i untokened
+        split at ran
+        · rename_i idle
+          split at ran
+          · rename_i unkeyed
+            cases ran
+            exact .inr (stops running (.pick (enabled := .idle _) ⟨unsignalled, untokened, idle⟩ (by
+              simp only [runEnabled, unkeyed])))
+          · rename_i keyed
+            rcases bind_error ran with fails | ⟨mid, stepped, ran⟩
+            · exact .inr (stops running (.pick (enabled := .idle _) ⟨unsignalled, untokened, idle⟩ (by
+                simp only [runEnabled, keyed, fails]; rfl)))
+            · exact goes (.pick (enabled := .idle _) running ⟨unsignalled, untokened, idle⟩
+                (.idle running unsignalled untokened idle keyed stepped) (by simp only [runEnabled, keyed, stepped]; rfl)) ran
+        · rename_i unidle
+          rcases bind_error ran with fails | ⟨found, offered, ran⟩
+          · exact .inr (stops running (.ready fails))
+          · split at ran
+            · have fires : Fires hooks ctx log [] state (_ :: _) := .inr ⟨rfl, unsignalled, untokened, unidle, offered⟩
+              rcases bind_error ran with fails | ⟨⟨unit, mid⟩, fired, ran⟩
+              · exact .inr (stops running (.join fires fails))
+              · exact goes (.join running fires fired) ran
+            · split at ran
+              · rcases bind_error ran with fails | ⟨_, _, ran⟩
+                · exact .inr (stops running (.finish ⟨unsignalled, untokened, unidle, offered⟩ fails))
+                · cases ran
+              · cases ran
 
 /-- The induction principle of a closure over its run log: an invariant of the run log and the state that every closure
 micro-step preserves, the log gaining the unit it ran, and that emptying the reach reports keeps, is preserved by
@@ -571,13 +644,6 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
           onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)
       | .cancelInstance _ => .error (.unsupported "cancel-instance") := by
   unfold step; rfl
-
-/-- `Step.timerItem?` restated: a Timer or job firing's item is its deadline's, its job's, or its Timer's. -/
-theorem timerItem?_eq {ctx : Ctx} {state : State} {occurrence : OccurrenceRef} :
-    timerItem? ctx state occurrence =
-      ((item? ctx state occurrence (·.deadlineMs) <|> item? ctx state occurrence (·.job)) <|>
-        item? ctx state occurrence (·.timer)) := by
-  unfold timerItem?; rfl
 
 /-- `Step.admittedStartsFired` restated: a start's submitted values are admitted before its starts are fired. -/
 theorem admittedStartsFired_eq {hooks : Hooks} {ctx : Ctx} {input : StartInput} :
@@ -1194,105 +1260,6 @@ theorem dispatchBegin_ok {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {s
 theorem release_acts {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {body id : OccurrenceId}
     (on : request.continuation = .multiInstance body) (named : request.reserved = some id) :
     id ∈ (signalWork hooks ctx (.begin request)).acts := by simp [signalWork, beginActs_eq, on, named]
-
-/-! ## The program of a step and the elements a dispatch reaches
-
-The context `Step.step` builds runs the step's program, so an invariant relative to the program (`Laws.State.WellFormed`)
-passes through the closure; and an occurrence that a dispatch hands to an Activity's or an intermediate Event's hook is
-of an element the program declares no start Event, which `Laws.State.Typed` reads, and is no body of an element with a
-Multi-Instance envelope, which with `Laws.State.BodyRoles` makes it one of the element role. -/
-
-/-- `Step.withTakeOrder` changes nothing of the context but its take order. -/
-theorem withTakeOrder_cases (ctx : Ctx) (before : Option State) (chain : TakeOrder)
-    (resumed : State → Option Occurrence) :
-    ∃ order, withTakeOrder ctx before chain resumed = { ctx with takeOrder := order } := by
-  unfold withTakeOrder
-  split
-  · exact ⟨ctx.takeOrder, rfl⟩
-  · exact ⟨ctx.takeOrder, rfl⟩
-  · exact ⟨_, rfl⟩
-
-theorem withTakeOrder_program (ctx : Ctx) (before : Option State) (chain : TakeOrder)
-    (resumed : State → Option Occurrence) : (withTakeOrder ctx before chain resumed).program = ctx.program := by
-  obtain ⟨_, same⟩ := withTakeOrder_cases ctx before chain resumed
-  rw [same]
-
-/-- Under `orderInvariant` the closure context reads no before-state: `Step.withTakeOrder` keeps the issuer context. -/
-theorem inputCtx_orderInvariant {hooks : Hooks} {program : Program} {before : Option State} {input : Input}
-    (invariant : program.options.branchSchedule = .orderInvariant) :
-    inputCtx hooks program before input = inputCtx hooks program none input := by
-  cases input <;> simp only [inputCtx, withTakeOrder, issuerContext, context, invariant]
-
-theorem inputCtx_program {hooks : Hooks} {program : Program} {before : Option State} {input : Input} :
-    (inputCtx hooks program before input).program = program := by
-  cases input <;> simp only [inputCtx, withTakeOrder_program, issuerContext, context]
-
-/-- Under `orderInvariant` a unit's body reads an input's closure context as it stands, whatever ran before it (DC16). -/
-theorem settleCtx_orderInvariant {hooks : Hooks} {program : Program} {input : Input} {log : RunLog} {state : State}
-    (invariant : program.options.branchSchedule = .orderInvariant) :
-    settleCtx (inputCtx hooks program none input) log state = inputCtx hooks program none input := by
-  unfold settleCtx unitCtx
-  rw [inputCtx_program, invariant, issuerOrder_orderInvariant, issueRanks_orderInvariant, scheduledRuns_orderInvariant]
-  cases input <;> simp only [inputCtx, withTakeOrder, issuerContext, context, invariant]
-
-theorem context_program (hooks : Hooks) (program : Program) : (context hooks program).program = program := by
-  simp only [context]
-
-theorem issuerContext_program (hooks : Hooks) (program : Program) (issuer : Option Issuer) (answers : Answers) :
-    (issuerContext hooks program issuer answers).program = program := by
-  simp only [issuerContext, context]
-
-/-- The context `Step.step` gives every hook answers how a catch trigger catches, an Event Sub-Process's start and what
-a scope occurrence is as the hooks record and `Step.scopeRole` do. -/
-theorem inputCtx_queries (hooks : Hooks) (program : Program) (before : Option State) (input : Input) :
-    (inputCtx hooks program before input).catches = hooks.catches ∧
-      (inputCtx hooks program before input).eventStart = hooks.eventStart ∧
-      (inputCtx hooks program before input).scopeRole = scopeRole := by
-  have kept : ∀ (ctx : Ctx) chain resumed, (withTakeOrder ctx before chain resumed).catches = ctx.catches ∧
-      (withTakeOrder ctx before chain resumed).eventStart = ctx.eventStart ∧
-      (withTakeOrder ctx before chain resumed).scopeRole = ctx.scopeRole := fun ctx chain resumed => by
-    obtain ⟨_, same⟩ := withTakeOrder_cases ctx before chain resumed
-    rw [same]
-    exact ⟨rfl, rfl, rfl⟩
-  cases input <;> simp only [inputCtx, kept, issuerContext, context, and_self]
-
-/-- `Step` calls a scope occurrence a compensation handler's context (`Step.scopeRole`) exactly when the running-context
-index finds a run holding it (`Compensations.held`, read as the runs' content by `held_any`). -/
-theorem scopeRole_handler {state : State} {scope : ScopeOccurrenceId} :
-    Step.scopeRole state scope = .compensationHandler ↔ state.slots.compensation.held scope = true := by
-  unfold Step.scopeRole
-  dsimp only
-  split
-  · simp_all
-  · split <;> simp_all
-
-/-- `Step` calls a scope occurrence a Multi-Instance instance's (`Step.scopeRole`) exactly as the list reader the
-running-scope index replaced did, written out below, for a state whose runs are coherent and owned, as `WellFormed` holds
-them (`SlotsSettled.coherent`, `Laws.State.WellFormed.bodiesOwned`): the index lists exactly the running instances
-(`Laws.State.Coherent.contains_eq`), and the owner of an instance's parent keys its run (`Laws.State.instanceRunning_eq`). -/
-theorem scopeRole_eq {state : State} (coherent : ∀ run ∈ state.slots.multiInstances, Laws.State.Coherent run)
-    (owned : Laws.State.BodiesOwned (fun body => (state.scopeOf? body).bind (·.occurrence)) state.slots.multiInstanceMap)
-    (scope : ScopeOccurrenceId) :
-    Step.scopeRole state scope =
-      let ownedByInstance := (((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?).any fun owner =>
-        owner.continuation.body?.isSome
-      if state.slots.compensation.held scope then .compensationHandler
-      else if ownedByInstance || state.slots.multiInstances.any (fun run => run.instances.any fun
-          | .active held => held == scope
-          | .waiting => false
-          | .completed _ => false) then .multiInstanceInstance
-      else .ordinary := by
-  have same : Kernel.instanceRunning (fun body => (state.scopeOf? body).bind (·.occurrence))
-      state.slots.multiInstanceMap scope =
-      state.slots.multiInstances.any (fun run => run.instances.any fun
-        | .active held => held == scope
-        | .waiting => false
-        | .completed _ => false) := by
-    rw [Laws.State.instanceRunning_eq coherent owned scope, Bool.eq_iff_iff, List.any_eq_true, List.any_eq_true]
-    exact exists_congr fun run => and_congr_right fun member => by
-      rw [(coherent run member).contains_eq scope]; exact Iff.rfl
-  unfold Step.scopeRole
-  rw [same]
 
 /-- `settle` under the default schedule is `settle` (K3): `chosenUnit` chooses nothing and `drawnRound` draws
 nothing, so every unit runs in `settle`'s order, and the laws stated over `settle` are the default schedule's. -/

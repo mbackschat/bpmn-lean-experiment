@@ -555,6 +555,12 @@ theorem reaches_ready_in_turn {ctx : Ctx} (admitted : AdmissionRegistry.admit ct
   Proofs.Step.reaches_ready_in_turn (Laws.AdmissionRegistry.incomingEnds_of_admit admitted) reach holds between drained
     ready split ran
 
+/-- `Proofs.Step.registered_unrefused` on an admitted program, of the loop `Step.step` runs. -/
+theorem loop_unrefused {program : Program} (admitted : AdmissionRegistry.admit program = none) {input : Input}
+    {start : State} (opens : Proofs.Concurrency.OpensAttempt Registry.hooks program input start) :
+    Proofs.Concurrency.LoopUnrefused Registry.hooks program input start :=
+  (Proofs.Step.registered_unrefused (Laws.AdmissionRegistry.incomingEnds_of_admit admitted) opens).2
+
 end KernelCompositions
 
 /-! ## The population check's seeds
@@ -703,7 +709,7 @@ error: KernelMirrorSeed.Kind.waiting: no alternative of KernelMirrorSeed.unmatch
   removes_of_run
   declaredIn_admitted
   refOccurrences_complete candidates_complete itemDetail?_none_scan itemDetail?_isSome_scan itemDetail?_eq_scan
-  deferred_of_admit recordedIssuer_of_admit reaches_ready_in_turn
+  deferred_of_admit recordedIssuer_of_admit reaches_ready_in_turn loop_unrefused
 
 -- The laws under `Laws.AdmissionRegistry` that no proof takes as a premise: each holds of every admitted program, or
 -- for the raw-flag bridge KD7's scan requires (`interrupts_iff_startInterrupts`) of every element, and is stated for

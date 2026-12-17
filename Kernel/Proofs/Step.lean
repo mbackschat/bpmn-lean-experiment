@@ -18,7 +18,7 @@ public import Kernel.Proofs.Former
 public import Kernel.Proofs.Former.Values
 public import Kernel.Proofs.Former.Calls
 public import Kernel.Proofs.Former.PlacedFrame
-public import Kernel.Proofs.Concurrency.Rounds
+public import Kernel.Proofs.Concurrency.Loop
 public import Kernel.Laws.Step.Bodied
 public import Kernel.Laws.Step.Held
 public import Kernel.Laws.Step.Nested
@@ -969,6 +969,28 @@ theorem reaches_round_failed (parks : Laws.Step.ParkedHooks Registry.hooks Proof
     (fun _ _ _ _ held fired => registered_fireJoin_keeps parks held fired) (reaches_parked parks reach holds between)
     (Concurrency.reaches_drained registered_notices reach drained) fired
   exact ⟨mid, held.1, fails⟩
+
+/-- Every committed state of a run under the registered hooks is one an input may start from. -/
+theorem committed_atRest {program : Program} {state : State} (run : Concurrency.Committed Registry.hooks program state) :
+    Laws.Step.AtRest Registry.hooks program state := by
+  induction run with
+  | start ran => exact registered_startIs _ _ _ ran
+  | step _ ran ih => exact registered_stepKeeps _ _ _ _ ih ran
+
+/-- **Under the registered hooks the closure of an attempted input never refuses a join that was ready** (DC16):
+`Step.settle` from where it begins, and the loop `Step.step` runs (`Concurrency.LoopUnrefused`). -/
+theorem registered_unrefused {program : Program} (ends : Laws.IL.IncomingEnds program) {input : Input} {start : State}
+    (opens : Concurrency.OpensAttempt Registry.hooks program input start) :
+    (∀ before fuel work failure, Step.settle Registry.hooks (Laws.Step.inputCtx Registry.hooks program before input) fuel work
+        (Step.RunLog.record {} (.ofRoot .input)) [] start = .error failure →
+      Concurrency.FailsUnrefused Registry.hooks (Laws.Step.inputCtx Registry.hooks program before input)
+        (Step.RunLog.record {} (.ofRoot .input)) start failure) ∧
+      Concurrency.LoopUnrefused Registry.hooks program input start :=
+  have contract := registered_contract registeredOps_wellFormed Proofs.State.stateFacts
+  Concurrency.opensAttempt_unrefused contract phases.toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_keeps contract bodyPhases pipelinePhases Proofs.State.stateFacts) registered_framing
+    (fun _ run => committed_atRest run)
+    (fun _ _ _ => ⟨initial_wellFormed program _ _ _, (Proofs.State.initial_between _ _ _).1⟩) registered_turns registered_notices ends opens
 
 /-! ## The cancellation lane
 

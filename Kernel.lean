@@ -212,6 +212,7 @@ public import Kernel.Laws.Step.Compact
 public import Kernel.Laws.Step.CompactKeyed
 public import Kernel.Laws.Step.Compacted
 public import Kernel.Laws.Step.CompactedKeys
+public import Kernel.Laws.Step.Context
 public import Kernel.Laws.Step.Contract
 public import Kernel.Laws.Step.Covers
 public import Kernel.Laws.Step.Elements
@@ -287,6 +288,7 @@ public import Kernel.Proofs.Concurrency.Fans
 public import Kernel.Proofs.Concurrency.Ghost
 public import Kernel.Proofs.Concurrency.Idle
 public import Kernel.Proofs.Concurrency.Join
+public import Kernel.Proofs.Concurrency.Loop
 public import Kernel.Proofs.Concurrency.Paired
 public import Kernel.Proofs.Concurrency.Removal
 public import Kernel.Proofs.Concurrency.Rounds

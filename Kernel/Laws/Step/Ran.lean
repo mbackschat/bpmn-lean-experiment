@@ -6,7 +6,8 @@ public import Kernel.Laws.Step.Contract
 
 The shapes `Kernel.Laws.Step`'s decomposition states of `Kernel.Step`'s bodies, one constructor or alternative per
 hook or state operation a committed body can have run: a closure's micro-step (`ClosureStep`), the micro-step of
-either pick of queued work (`FireStep`) and where a closure stops (`Quiescent`), a start and a running input's
+either pick of queued work (`FireStep`), where a closure stops (`Quiescent`), the entries of its loop and how it fails at
+one (`Enters`, `EntryFails`), a start and a running input's
 transition (`StartRan`, `RunsTransition`), the end of the completion pipeline (`Finishes`), a begun occurrence's
 dispatch (`Arrives`, `BodyArrives`), a queued signal's work (`Performed`) and a command (`Commands`).
 They name bodies without reading them, so they sit below `Kernel.Laws.Step`, which proves them of the bodies, and keep
@@ -289,5 +290,43 @@ inductive JoinFired (hooks : Hooks) (ctx : Ctx) (slot : SlotKey) (state : State)
       (fires : offerSlot hooks ctx state slot = .ok (some (gateway, scope, occurrence, offered)))
       (keyed : UnitKey.offerUnit? occurrence (offerRound state occurrence) = some unit)
       (stepped : microStep hooks ctx unit (.idle scope) (some gateway) scope (fun _ => .ok offered) state = .ok after)
+
+/-- `Enters hooks ctx log round state log' round' state'`: the closure that enters `state` with the joins `round` still to
+fire enters `state'` with `round'`, each entry running the join `Step.settle` fires next (`Fires`) or, with none left to
+fire, the signal, token or idle check it picks (`Picked`). -/
+inductive Enters (hooks : Hooks) (ctx : Ctx) : RunLog → List SlotKey → State → RunLog → List SlotKey → State → Prop where
+  | refl (log : RunLog) (round : List SlotKey) (state : State) : Enters hooks ctx log round state log round state
+  | join {log log' : RunLog} {round later round' : List SlotKey} {slot : SlotKey} {state after state' : State} {unit : UnitKey} :
+      state.status = .running → Fires hooks ctx log round state (slot :: later) →
+      fireJoin hooks (settleCtx ctx log state) slot state = .ok (unit, after) →
+      Enters hooks ctx (log.record unit) later { after with reporting := [] } log' round' state' →
+      Enters hooks ctx log round state log' round' state'
+  | pick {log log' : RunLog} {round' : List SlotKey} {enabled : Enabled} {state after state' : State} {unit : UnitKey} :
+      state.status = .running → Picked ctx log state enabled → ClosureStep hooks ctx log unit state after →
+      runEnabled hooks (settleCtx ctx log state) enabled state = .ok (unit, after) →
+      Enters hooks ctx (log.record unit) [] { after with reporting := [] } log' round' state' →
+      Enters hooks ctx log [] state log' round' state'
+
+/-- How the closure fails at an entry of its loop: the join it fires next does, or reading the round of the rest it stands
+at; or the signal, token or idle check it picks; or the instance's completion. -/
+inductive EntryFails (hooks : Hooks) (ctx : Ctx) (log : RunLog) : List SlotKey → State → Failure → Prop where
+  | join {round later : List SlotKey} {slot : SlotKey} {state : State} {failure : Failure} :
+      Fires hooks ctx log round state (slot :: later) →
+      fireJoin hooks (settleCtx ctx log state) slot state = .error failure → EntryFails hooks ctx log round state failure
+  | ready {state : State} {failure : Failure} : readyJoins hooks (settleCtx ctx log state) state = .error failure →
+      EntryFails hooks ctx log [] state failure
+  | pick {enabled : Enabled} {state : State} {failure : Failure} : Picked ctx log state enabled →
+      runEnabled hooks (settleCtx ctx log state) enabled state = .error failure → EntryFails hooks ctx log [] state failure
+  | finish {state : State} {failure : Failure} : Quiescent hooks ctx log state →
+      microStep hooks (settleCtx ctx log state) (.ofRoot (.idle [])) (.idle State.root) none State.root
+        (fun s => .ok (endInstance (settleCtx ctx log state).positionLe .completed none s)) state = .error failure →
+      EntryFails hooks ctx log [] state failure
+
+/-- A bind that fails does so at its first part or, that part given, at its second. -/
+theorem bind_error {α β ε : Type} {x : Except ε α} {f : α → Except ε β} {failure : ε} (ran : (x >>= f) = .error failure) :
+    x = .error failure ∨ ∃ a, x = .ok a ∧ f a = .error failure := by
+  cases x with
+  | error => cases ran; exact .inl rfl
+  | ok a => exact .inr ⟨a, by simp, ran⟩
 
 end Kernel.Laws.Step
