@@ -119,6 +119,27 @@ theorem bounded_ok {bound : Nat} {committed : Outcome} {after : State}
     · cases ran
     · cases ran; rfl
 
+/-- **The commit judges every called instance's name the closure entered, and nothing else of the state**: it passes
+exactly where each occurrence the journal starts outside the process instance itself lies in an instance whose
+identifier is within `bound`. -/
+theorem boundIdentities_ok {bound : Nat} {state after : State} :
+    boundIdentities bound state = .ok after ↔ after = state ∧ ∀ transition ∈ state.journal, ∀ fact ∈ transition.started,
+      fact.occurrence.processInstanceId ≠ .named state.instanceId →
+        fact.occurrence.processInstanceId.text.utf8ByteSize ≤ bound := by
+  unfold boundIdentities
+  split
+  · rename_i refused
+    simp only [List.any_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq] at refused
+    refine ⟨fun ran => (nomatch ran), fun ⟨_, within⟩ => ?_⟩
+    obtain ⟨transition, inJournal, fact, ⟨started, foreign, long⟩⟩ := refused
+    exact absurd (within transition inJournal fact started foreign) (by omega)
+  · rename_i passed
+    refine ⟨fun ran => ⟨(Except.ok.inj ran).symm, fun transition inJournal fact started foreign => ?_⟩,
+      fun ⟨same, _⟩ => same ▸ rfl⟩
+    refine Nat.not_lt.mp fun long => passed ?_
+    simp only [List.any_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq]
+    exact ⟨transition, inJournal, fact, started, foreign, long⟩
+
 /-- The commit's compaction as the laws state it: `Step.compact` with the whole state renamed (`State.renameState`), which
 `Step.compact`'s renaming at the closure's touched entries meets wherever they cover the state (`compact_eq_spec`). -/
 def compactSpec (schedule : BranchSchedule) (start : State) (log : RunLog) (state : State) : Outcome :=

@@ -177,6 +177,9 @@ theorem roundOf_cons_some {x : α} {fired : β} (rest : List α) (all : alone = 
 end Round
 
 /-- A round of more than one join runs only under `orderInvariant`. -/
+theorem oneAtATime_orderInvariant : oneAtATime .orderInvariant = false := by
+  unfold oneAtATime; rfl
+
 theorem oneAtATime_false {schedule : BranchSchedule} (all : oneAtATime schedule = false) : schedule = .orderInvariant := by
   cases schedule <;> simp_all [oneAtATime]
 

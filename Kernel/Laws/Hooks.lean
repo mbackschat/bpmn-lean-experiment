@@ -720,11 +720,17 @@ theorem textWith_size_mono {low high : Issue → Nat} (le : ∀ activation, low 
     have numbered := digits_mono (le activation)
     omega
 
-/-- **`Ctx.nameFits` is the exact measure**: whether the identifier `Ctx.nameText` gives takes at most `bound` bytes. -/
-theorem nameFits_eq (ctx : Ctx) (state : State) (name : InstanceName) (bound : Nat) :
+/-- **Where a name's numbers are not yet the commit's, `Ctx.nameFits` refuses none.** -/
+theorem nameFits_open {ctx : Ctx} (open_ : ctx.numbersExact = false) (state : State) (name : InstanceName) (bound : Nat) :
+    ctx.nameFits state name bound = true := by
+  simp only [Ctx.nameFits, open_, Bool.not_false, Bool.true_or]
+
+/-- **Where its numbers are the commit's, `Ctx.nameFits` is the exact measure**: whether the identifier `Ctx.nameText` gives
+takes at most `bound` bytes. -/
+theorem nameFits_eq {ctx : Ctx} (exact_ : ctx.numbersExact = true) (state : State) (name : InstanceName) (bound : Nat) :
     ctx.nameFits state name bound = decide ((ctx.nameText state name).utf8ByteSize ≤ bound) := by
   have le := textWith_size_mono (provisional_le_ceiling ctx state) name
-  simp only [Ctx.nameFits, Ctx.nameText] at le ⊢
+  simp only [Ctx.nameFits, Ctx.nameText, exact_, Bool.not_true, Bool.false_or] at le ⊢
   by_cases fits : (name.textWith state.numberCeiling).utf8ByteSize ≤ bound
   · simp [fits, Nat.le_trans le fits]
   · simp [fits]

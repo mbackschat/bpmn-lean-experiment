@@ -2,6 +2,7 @@ module
 
 public import Kernel.Admission.Flow.Check
 public import Kernel.Laws.Admission.Flow.Closure
+public import Kernel.Laws.Admission.Flow.Seated
 import all Kernel.Admission.Flow
 import all Kernel.Admission.Flow.Check
 
@@ -114,14 +115,15 @@ theorem handlerLevel_mem {program : Program} {thrower : Element} {chain : List E
   · exact mem_children member
   · exact mem_siblings member
 
-/-- The level a closed chain gives is the law's `HandlerLevel`: the nearest enclosing Scope that is no Event
-Sub-Process is the first such of the chain. -/
+/-- The level a closed chain gives is the law's `HandlerLevel`, and its Scope the one `handlersChecked` hands records up to:
+the nearest enclosing Scope that is no Event Sub-Process is the first such of the chain. -/
 theorem handlerLevel_eq {program : Program} (canonical : Canonical program) {thrower : Element}
     (seated : thrower ∈ program.elements) {chain : List Element} (checked : chainOf program thrower = some chain)
-    {level : List Element} (holds : Laws.Flow.HandlerLevel program thrower level) :
-    level = handlerLevel program thrower chain := by
+    {level : Option ElementId} {held : List Element} (holds : Laws.Flow.HandlerLevel program thrower level held) :
+    held = handlerLevel program thrower chain ∧
+      level = (chain.find? fun scope => !((scope.scope?).bind fun (_, payload) => payload.kind.start?).isSome).map (·.header.id) := by
   unfold Kernel.Admission.Flow.handlerLevel
-  rcases holds with ⟨scope, encloses, ordinary, ⟨nearest, made⟩⟩ | ⟨every, top, isTop, made⟩
+  rcases holds with ⟨scope, encloses, ordinary, ⟨nearest, at_, made⟩⟩ | ⟨every, at_, top, ⟨isTop, made⟩⟩
   · have inside := ancestor_chain canonical seated checked encloses
     split
     · rename_i first found
@@ -129,7 +131,7 @@ theorem handlerLevel_eq {program : Program} (canonical : Canonical program) {thr
       have firstNot : ¬ Laws.Flow.EventSubProcess first := fun sub => by
         rw [eventSubProcess_iff.mp sub] at firstOrdinary
         cases firstOrdinary
-      suffices same : scope = first by rw [made, same]
+      suffices same : scope = first by rw [made, at_, found, same]; exact ⟨rfl, rfl⟩
       rw [split] at inside
       rcases List.mem_append.mp inside with early | late
       · have := earlier scope early
@@ -157,19 +159,38 @@ theorem handlerLevel_eq {program : Program} (canonical : Canonical program) {thr
       have sub := eventSubProcess_iff.mp (every first (chain_ancestor canonical seated checked chainFirst))
       rw [sub] at firstOrdinary
       cases firstOrdinary
-    · rw [made, top_last canonical seated checked isTop]
+    · rename_i missing
+      rw [made, at_, missing, top_last canonical seated checked isTop]
+      exact ⟨rfl, rfl⟩
 
 theorem handlersChecked_sound {reading : Reading} {program : Program} (canonical : Canonical program)
     (faithful : Faithful reading program) {thrower : Element} (seated : thrower ∈ program.elements)
     {handlers : List Element} (checked : handlersChecked reading program thrower = some handlers) {found : Element}
     (holds : Laws.Flow.HandlersOf program thrower found) : found ∈ handlers := by
-  obtain ⟨isHandler, level, atLevel, declared⟩ := holds
+  obtain ⟨isHandler, level, held, ⟨atLevel, declared, id, ⟨subject, names, located, handed⟩⟩⟩ := holds
   obtain ⟨chain, chained, rest⟩ := Option.bind_eq_some_iff.mp checked
   obtain ⟨all, closed, made⟩ := Option.map_eq_some_iff.mp rest
   subst made
-  have same := handlerLevel_eq canonical seated chained atLevel
-  subst same
-  exact List.mem_filter.mpr ⟨declaredChecked_sound canonical handlerLevel_mem closed declared, handler_of faithful isHandler⟩
+  obtain ⟨rfl, rfl⟩ := handlerLevel_eq canonical seated chained atLevel
+  exact List.mem_filter.mpr ⟨declaredChecked_sound canonical handlerLevel_mem closed declared,
+    by simp only [handler_of faithful isHandler, handedTo_of names located handed, Bool.and_self]⟩
+
+/-- Where the checker settles the handlers a throw may begin, the walk's bare search found the same. -/
+theorem handlersOf_sound {reading : Reading} {program : Program} (canonical : Canonical program)
+    (faithful : Faithful reading program) {thrower : Element} (seated : thrower ∈ program.elements)
+    {handlers : List Element} (checked : handlersChecked reading program thrower = some handlers) {found : Element}
+    (holds : Laws.Flow.HandlersOf program thrower found) : found ∈ Kernel.Admission.Flow.handlersOf reading program thrower := by
+  have inside := handlersChecked_sound canonical faithful seated checked holds
+  obtain ⟨chain, chained, rest⟩ := Option.bind_eq_some_iff.mp checked
+  obtain ⟨all, closed, made⟩ := Option.map_eq_some_iff.mp rest
+  subst made
+  rw [(chainOf_eq chained).1] at closed inside
+  simp only [Kernel.Admission.Flow.declaredChecked] at closed
+  split at closed
+  · cases closed
+    rw [handlersOf_eq]
+    exact inside
+  · cases closed
 
 theorem localCatchers_sound {reading : Reading} {program : Program} (canonical : Canonical program)
     (faithful : Faithful reading program) {element : Element} (seated : element ∈ program.elements)
@@ -298,11 +319,7 @@ theorem besides_sound {reading : Reading} {program : Program} (canonical : Canon
       simp only [located, Option.getD_some, holdsOwn, ite_true]
       exact List.mem_append_right _ (List.mem_singleton.mpr rfl)
     · cases continuedMade
-  | signalled signal caught =>
-    refine List.mem_append_right _ ?_
-    obtain ⟨thrown, ⟨header, payload, has, throwing⟩, signalling⟩ := signal
-    simp only [has, Option.bind_some, throwing, Option.any_some, signalling, ite_true]
-    exact signalCatches_mem caught
+  | signalled caught => exact List.mem_append_right _ (signalsCaught_mem caught)
 
 /-- A raise's catchers along the called instances `chain` names are in the checked list, each with its chain: its own
 level's, the innermost instance's Call, passed, and that Call's along the rest (`CatcherAlong`). -/
@@ -599,15 +616,14 @@ theorem checkedWalk_sound {reading : Reading} {program : Program} (canonical : C
   ⟨member, inside, key⟩
 
 /-- `checkedWalk`'s `exposed`, when checked, holds every element the law's walk begins outside every called instance a
-Call of the walk started (`Laws.Flow.Account.exposed`). -/
+Call of the walk started (`Laws.Flow.Shared`). -/
 theorem checkedWalk_exposed_sound {reading : Reading} {program : Program} (canonical : Canonical program)
     (faithful : Faithful reading program) {walk : Kernel.Admission.Flow.Walk} {begun : List Kernel.Admission.Flow.Visit}
     (checked : (checkedWalk reading program walk begun).checked = true) {unit : Laws.Flow.WorkUnit}
     (walked : unit.walk = lawWalk walk) (waits : ∀ element ∈ program.elements, unit.mayWait element → walk.mayWait element = true)
     (started : ∀ visit, unit.start visit → Seated program visit ∧ ∃ first ∈ begun, visitKey first = visitKey (ofLaw visit))
-    {id : ElementId} (exposed : (unit.account program).exposed id) :
-    id ∈ (checkedWalk reading program walk begun).exposed := by
-  obtain ⟨element, rfl, shared⟩ := exposed
+    {element : Element} (shared : Laws.Flow.Shared program unit (.enters element)) :
+    element.header.id ∈ (checkedWalk reading program walk begun).exposed := by
   obtain ⟨member, inside, key, tagged⟩ := walkChecked_sound canonical faithful checked walked waits started shared
   simp only [Kernel.Admission.Flow.checkedWalk]
   refine List.mem_filterMap.mpr ⟨member, inside, ?_⟩

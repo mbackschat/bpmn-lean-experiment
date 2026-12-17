@@ -290,19 +290,16 @@ def compact (schedule : BranchSchedule) (start : State) (log : RunLog) (state : 
     .ok { advanceCounters r next (renameTouched r (renameBy (positionsOf schedule start log state))
             (Continuation.rekey (renameId r) (renameScope r)) state) with issued := ∅, issuing := .ofRoot .seed, issueNext := 0 }
 
-/-- Refuse a committed state that names a called instance past `Bounds.instanceIdentityBytes` (OD14). A Call refuses
-such an instance when it invokes it (`Feature.Work.invoke`) by the number its activation takes if no unit yet to run
-issues another of its counter before it, which under `orderInvariant` the commit may raise (`Ctx.provisional`); this
-refuses that rest once the commit has resolved the name. It reads only the names the closure's journal starts an
-occurrence in that a standing scope occurrence still calls (`State.calledIn`), each a lookup, not every scope
-occurrence, and none when the state calls no instance: a called instance the closure entered that still stands began
-its none start in this closure under its name (`Feature.Work.Call.invoke` signals that begin in the root it enters),
-and every name its start state calls is within the bound, as the commit that made that state, or the host's decode of
-it, checked. -/
+/-- Refuse a closure that entered a called instance whose name the commit resolves past `Bounds.instanceIdentityBytes`
+(OD14), whether the instance still stands or ended in the closure: either way the journal names it, and no schedule
+changes the number the commit gives its Call's activation. The journal's started occurrences give every name entered,
+since a called instance begins its none start in the closure that enters it (`Feature.Work.Call.invoke` signals that begin
+in the root it enters); a name the start state calls is within the bound, as the commit that made that state, or the
+host's decode of it, checked. The process instance's own name is the host's. Under `declarationDepthFirst` the Call
+refused such a name already (`Ctx.nameFits`). -/
 def boundIdentities (bound : Nat) (state : State) : Outcome :=
-  if !state.calledIn.isEmpty && state.journal.any fun transition => transition.started.any fun fact =>
-      state.calledIn.getD fact.occurrence.processInstanceId 0 != 0 &&
-        fact.occurrence.processInstanceId.text.utf8ByteSize > bound then
+  if state.journal.any fun transition => transition.started.any fun fact =>
+      fact.occurrence.processInstanceId != .named state.instanceId && fact.occurrence.processInstanceId.text.utf8ByteSize > bound then
     .error (.unsupported "instance-identity-bound") -- dynamic-only(capacity): a Call's activation number grows with its closure
   else .ok state
 

@@ -1,5 +1,7 @@
 module
 
+public import Kernel.Laws.Hooks
+public import Kernel.Laws.Step.Offer
 public import Kernel.Laws.Step.Order
 public import Kernel.Laws.Step.Ran
 import all Kernel.Step.Context
@@ -48,8 +50,17 @@ theorem settleCtx_orderInvariant {hooks : Hooks} {program : Program} {input : In
     (invariant : program.options.branchSchedule = .orderInvariant) :
     settleCtx (inputCtx hooks program none input) log state = inputCtx hooks program none input := by
   unfold settleCtx unitCtx
-  rw [inputCtx_program, invariant, issuerOrder_orderInvariant, issueRanks_orderInvariant, scheduledRuns_orderInvariant]
+  rw [inputCtx_program, invariant, issuerOrder_orderInvariant, issueRanks_orderInvariant, scheduledRuns_orderInvariant,
+    oneAtATime_orderInvariant]
   cases input <;> simp only [inputCtx, withTakeOrder, issuerContext, context, invariant]
+
+/-- **Under `orderInvariant` a called instance's name decides no refusal before the commit**: every name fits the context a
+unit's body runs in, whatever ran before it, so no body's outcome depends on the activations issued so far
+(`Kernel.Feature.Work.Call.invoke`, the one reader of `Ctx.nameFits`); `Step.boundIdentities` refuses the committed name. -/
+theorem nameFits_orderInvariant {ctx : Ctx} (invariant : ctx.program.options.branchSchedule = .orderInvariant) (log : RunLog)
+    (runs : ParkedIndex) (state : State) (name : InstanceName) (bound : Nat) :
+    (unitCtx ctx log runs).nameFits state name bound = true :=
+  Laws.Hooks.nameFits_open (by simp only [invariant, oneAtATime_orderInvariant]) state name bound
 
 theorem context_program (hooks : Hooks) (program : Program) : (context hooks program).program = program := by
   simp only [context]

@@ -21,28 +21,50 @@ namespace Kernel.Admission.Flow.Concurrency
 open Kernel.Admission.Flow Kernel.Admission.Flow.Level
 
 /-- A unit's walk to its next wait, passing every join (#162) except `join`, the Parallel join closing the block the
-unit is a branch of or holds its resumption in two regions of (#163, `closingJoin`). -/
-def stoppingAt (join : Option ElementId) (ascends : Bool := false) (ascendsInto : ElementId → Bool := fun _ => true)
-    (mayWait : Element → Bool := fun _ => true) : Walk :=
-  { stop := fun element => awaitsStimulus element || join.any (· == element.header.id), ascends, ascendsInto, mayWait }
+unit is a branch of or holds its resumption in two regions of (#163, `closingJoin`). It ascends into the completion of
+every Scope and Call but `shared`, those enclosing both units compared (`enclosingAcross`), which complete only after
+both: a unit may resume the last wait of a Scope that stood before the closure, which then completes beside the other. -/
+def stoppingAt (join : Option ElementId) (shared : List ElementId) (mayWait : Element → Bool := fun _ => true) : Walk :=
+  { stop := fun element => awaitsStimulus element || join.any (· == element.header.id), ascends := true
+    ascendsInto := (!shared.contains ·), mayWait }
 
-/-- The closure a token on `start` runs in: the work it reaches, stopping where it waits and at `join`. -/
-def branchClosure (reading : Reading) (program : Program) (join : Option ElementId) (start : FlowId)
-    (mayWait : Element → Bool) : Closure :=
-  checkedWalk reading program (stoppingAt join (mayWait := mayWait)) ((flowTargets program [start]).map Visit.enters)
+/-- Whether `root`'s interior, across Call boundaries, holds `id`, or may (`mayRemove`). -/
+def encompasses (program : Program) (root id : ElementId) : Bool :=
+  mayRemove program { source := root, root := some root, inclusive := false } id
 
-/-- The closure the resumptions in `wakes` run in, which one Signal broadcast may start together, stopping at `join`. -/
-def wakeClosure (reading : Reading) (program : Program) (join : Option ElementId) (wakes : List Visit) : Closure :=
-  checkedWalk reading program (stoppingAt join) wakes
+/-- Whether `use` and what `other` does to the same standing thing leave a different result in each order. The table, over
+the subscriptions that hang on an element and an Activity's compensation records alike: a use conflicts with the thing's
+opening, with its ending and, when either of the two takes it, with another use. Beginning an element opens what hangs on
+it, and completing the Activity or Scope it hangs on ends it; completing an Activity opens its record, as completing a
+Scope around it does, which hands the record up (BPMN 2.0.2 §13.5.5). Two openings, two endings and an opening beside an
+ending never conflict, since neither unit acts on what the other leaves. A write against a Conditional subscription's
+opening or ending is a race of names instead (`Footprint.races`, `closureWalk`), since the condition still holds for a
+subscription that opens after the write. The ending by removal is `interferes`'. -/
+def contends (program : Program) (use : Use) (other : Closure) : Bool :=
+  (other.uses.any fun found => (found.tag == .compensates) == (use.tag == .compensates) && found.id == use.id &&
+      (found.takes || use.takes)) ||
+    match use.tag with
+    | .signals => other.begun.contains use.id ||
+        ((program.element? use.id).any (·.envelope?.isSome) && other.completed.contains use.id)
+    | .writes => false
+    | .compensates => other.completed.any fun id => id == use.id || encompasses program id use.id
 
-/-- Whether `own` acts on work `other` begins or completes, so their order decides what is left: it removes a region
-holding an element `other` begins outside the called instances its own Calls start (`exposed`), resumes a Signal
-subscription `other` opens, or compensates an Activity `other` completes. A removal that ends a Conditional subscription
-against `other`'s write is a race, not this (`closureWalk`). -/
+/-- `unit`, which the broadcast that resumed `batch` starts, with what that broadcast took standing no longer: it resumes
+every open subscription to its Signal before any token moves, so a later throw of the unit takes a catch, its Event-Based
+Gateway or an interrupted host of the batch only where a unit begins it again. -/
+def startedBy (reading : Reading) (program : Program) (batch : List Visit) (unit : Closure) : Closure :=
+  let gone := (batch.filter fun visit => !(visit matches .enters _) && takesSubscription reading visit).flatMap (anchors program)
+  { unit with uses := unit.uses.map fun use =>
+      if use.tag != .compensates && gone.contains use.id then { use with takes := false } else use }
+
+/-- Whether `own` acts on work of `other` or on a thing both act on, so their order decides what is left: it removes a
+region holding an element `other` begins outside the called instances its own Calls start (`exposed`) or a standing thing
+`other` uses, or uses a standing thing `other` opens, ends or takes (`contends`). A removal that ends a Conditional
+subscription against `other`'s write is a race, not this (`closureWalk`). -/
 def interferes (program : Program) (own other : Closure) : Bool :=
-  own.withdraws.any (fun withdrawal =>
-      other.exposed.any (mayRemove program withdrawal)) ||
-    own.resumes.any other.begun.contains || own.compensates.any other.completed.contains
+  own.withdraws.any (fun withdrawal => other.exposed.any (mayRemove program withdrawal) ||
+      other.uses.any (mayRemove program withdrawal ·.id)) ||
+    own.uses.any (contends program · other)
 
 /-- What two closures that may run in either order would answer differently: a name one writes and the other reads or
 writes, opening or ending a Conditional subscription counting as reading its condition's names (`closureWalk`;
@@ -56,13 +78,15 @@ def conflict (program : Program) (own other : Closure) : Option String :=
 
 /-- The first conflict (`conflict`) of `own` with one of `others`, branches one closure begins together, in that closure
 or in the one a later Signal broadcast starts by resuming a subscription each left open, which it resumes in the order
-this closure opened them; both stop at `join`, the join closing the block they are the branches of. -/
-def branchesAgainst (reading : Reading) (program : Program) (join : Option ElementId) (own : Closure)
-    (others : List Closure) : Option String :=
-  let woken (closure : Closure) : Option Closure :=
-    if closure.wakes.isEmpty then none else some (wakeClosure reading program join closure.wakes)
-  others.findSome? (conflict program own) <|>
-    (woken own).bind fun ownWake => (others.filterMap woken).findSome? (conflict program ownWake)
+this closure opened them; both as `walk` goes, which stops at the join closing the block they are the branches of. -/
+def branchesAgainst (reading : Reading) (program : Program) (walk : Walk) (own : Closure) (others : List Closure) :
+    Option String :=
+  others.findSome? (conflict program own) <|> others.findSome? fun other =>
+    (broadcasts program (own.wakes ++ other.wakes)).findSome? fun batch =>
+      let joins (visit : Visit) : Bool := batch.any (visitKey · == visitKey visit)
+      let (ours, theirs) := (own.wakes.filter joins, other.wakes.filter joins)
+      let wake (visits : List Visit) : Closure := startedBy reading program batch (checkedWalk reading program walk visits)
+      if ours.isEmpty || theirs.isEmpty then none else conflict program (wake ours) (wake theirs)
 
 /-! ## Fan-outs of one element's run
 
@@ -102,6 +126,13 @@ def enclosingAcross (program : Program) (element : Element) : Option (List Eleme
       some (origins.flatMap fun origin =>
         (((chainOf program origin).getD []).map (·.header.id)) ++ (callersOf program origin).map (·.header.id))
     else none
+
+/-- The Scopes and Calls enclosing both `left` and `right` (`enclosingAcross`), which complete only after everything in
+them, so after a unit that starts at either. None where an element is unknown or a set is not closed, so that a walk
+ascends further rather than miss a completion. -/
+def sharedBy (program : Program) (left right : Option Element) : List ElementId :=
+  let enclosing (element : Option Element) : List ElementId := (element.bind (enclosingAcross program)).getD []
+  (enclosing left).filter (enclosing right).contains
 
 /-- Whether a level, the children of a Scope or the elements of a process level, may hold two tokens at once: two
 starts or implicitly begun children, a split (a concurrent Gateway or any other element or boundary with several
@@ -196,14 +227,21 @@ def preempts (reading : Reading) (program : Program) (visit : Visit) (element : 
     withdrawal.root != some element.header.id &&
       surelyRemoves program withdrawal element.header.id
 
+/-- Whether one occurrence of a path meets another in occurrences of `holder` of their own: it may remove the holder, or
+act on a standing thing as the other does (`contends`), but for the records in the holder, each occurrence's own. -/
+def meetsSibling (program : Program) (holder : ElementId) (path : Closure) : Bool :=
+  path.withdraws.any (mayRemove program · holder) ||
+    path.uses.any fun use => !(use.tag == .compensates && encompasses program holder use.id) && contends program use path
+
 /-- A path against a second occurrence of itself that the elements `held` tell apart: one occurrence's path may not
-write a name, nor remove an element holding the other occurrence. -/
-def againstHolders (program : Program) (held : List ElementId) (wake : Closure) : Option String :=
+write a name, nor remove an element holding the other occurrence, nor meet it at a standing thing where a holder is
+`twice` open at once (`meetsSibling`). -/
+def againstHolders (program : Program) (held : List ElementId) (twice : ElementId → Bool) (wake : Closure) : Option String :=
   if held.isEmpty then none
   else if !wake.checked then some "flow.concurrentInterference"
   else if wake.footprint.races wake.footprint then some "flow.concurrentWrite"
-  else if wake.withdraws.any (fun withdrawal =>
-      held.any (mayRemove program withdrawal)) then
+  else if wake.withdraws.any (fun withdrawal => held.any (mayRemove program withdrawal)) ||
+      held.any (fun id => twice id && meetsSibling program id wake) then
     some "flow.concurrentInterference"
   else none
 
@@ -211,18 +249,23 @@ def againstHolders (program : Program) (held : List ElementId) (wake : Closure) 
 the other may still be open: two flows of one split lead to it, a boundary that does not interrupt, and so may fire
 beside its host and again, leads to it, a boundary leads to it along two flows, or two of the level's starts or
 implicitly begun children do (`reaches`, through Activities and boundary flows). One token reaches an element again only
-after the occurrence it left completed, so a loop without a split adds none. -/
-def arrivesTwice (program : Program) (element : Element) : Bool :=
+after the occurrence it left completed, so a loop without a split adds none. With `joined`, neither does a split or an
+entry whose block a Parallel join closes (`sourceBlock`, `entryBlock`): each region holds one token and the join emits
+one. -/
+def arrivesTwice (program : Program) (element : Element) (joined : Bool := false) : Bool :=
   let id := element.header.id
   let arrives (source : Element) : Bool := source.header.id == id ||
     reaches program (source.header.id :: ((source.envelope?.map (·.boundaries)).getD []).map (·.id)) id
   let leads (flow : FlowId) : Bool := ((program.target? flow).bind program.element?).any arrives
   let level := program.siblings element.header
   let begun := if level.any (·.start?.isSome) then level.filter (·.start?.isSome) else level.filter (·.beginsImplicitly)
-  (begun.filter arrives).length ≥ 2 || level.any fun other =>
-    ((other.gateway?.all fun (_, payload) => (routing payload).concurrent) && (other.outgoing.filter leads).length ≥ 2) ||
+  let parts (source : ElementId) (flows : List FlowId) : Bool :=
+    (flows.filter leads).length ≥ 2 && !(joined && (sourceBlock program source).isSome)
+  let entered := ((element.header.parent.bind program.element?).bind (entryBlock program)).isSome
+  ((begun.filter arrives).length ≥ 2 && !(joined && entered)) || level.any fun other =>
+    ((other.gateway?.all fun (_, payload) => (routing payload).concurrent) && parts other.header.id other.outgoing) ||
       ((other.envelope?.map (·.boundaries)).getD []).any fun boundary =>
-        (!boundary.interrupting && boundary.outgoing.any leads) || (boundary.outgoing.filter leads).length ≥ 2
+        (!boundary.interrupting && boundary.outgoing.any leads) || parts boundary.id boundary.outgoing
 
 /-- Whether two occurrences of `element` may be open at once: a parallel loop's instances, a compensation handler, begun
 once per record, an Event Sub-Process that does not interrupt, which may start again, two tokens arriving in one
@@ -239,6 +282,18 @@ def runsTwice (reading : Reading) (program : Program) (fuel : Nat) (element : El
       | some parent => (program.element? parent).any (runsTwice reading program fuel)
       | none => ((program.processOf element.header).map fun process =>
           (callers program process).length ≥ 2 || (callers program process).any (runsTwice reading program fuel)).getD false
+
+/-- Whether two open occurrences of a subscription inside `holder`, a Scope or a Call, may lie in distinct occurrences of
+it, each completing beside the other: the holder may run twice (`runsTwice`), or a process it calls has two Calls. -/
+def heldTwice (reading : Reading) (program : Program) (holder : Element) : Bool :=
+  runsTwice reading program (program.elements.length + 1) holder ||
+    ((holder.activity?.bind fun (_, payload) => payload.work.call?).map fun work =>
+      (program.calledProcessFor program.options.calledElementResolution (program.callerDeployment holder.header) work).any
+        fun process => (callers program process).length ≥ 2).getD false
+
+/-- Whether the Scope or Call `id` may be open twice at once (`heldTwice`). -/
+def openTwice (reading : Reading) (program : Program) (id : ElementId) : Bool :=
+  (program.element? id).any (heldTwice reading program)
 
 /-- Whether `element`'s level is open at most once at a time: its Scope, or the Call of its called process, never runs
 twice (`runsTwice`). -/
@@ -295,32 +350,43 @@ def concurrentBranches (reading : Reading) (program : Program) (flow : Flow) : O
   | .orderInvariant =>
     let concurrent := ((program.element? flow.source).bind (·.gateway?)).all fun (_, payload) =>
       (routing payload).concurrent
-    let join := (sourceBlock program flow.source).map (·.1)
-    let mayWait := heldBeside reading program flow.source
-    let own := branchClosure reading program join flow.id mayWait
-    let others := ((leaving program flow.source).filter (· != flow.id)).map (branchClosure reading program join · mayWait)
-    if !concurrent then none else branchesAgainst reading program join own others
+    let origin := program.element? flow.source <|> (program.boundary? flow.source).map (·.1)
+    let walk := stoppingAt ((sourceBlock program flow.source).map (·.1)) (sharedBy program origin origin)
+    let branch (start : FlowId) : Closure :=
+      checkedWalk reading program { walk with mayWait := heldBeside reading program flow.source }
+        ((flowTargets program [start]).map Visit.enters)
+    if !concurrent then none
+    else branchesAgainst reading program walk (branch flow.id)
+      (((leaving program flow.source).filter (· != flow.id)).map branch)
 
-/-- Whether two open occurrences of a subscription inside `holder`, a Scope or a Call, may lie in distinct occurrences of
-it, each completing beside the other: the holder may run twice (`runsTwice`), or a process it calls has two Calls. -/
-def heldTwice (reading : Reading) (program : Program) (holder : Element) : Bool :=
-  runsTwice reading program (program.elements.length + 1) holder ||
-    ((holder.activity?.bind fun (_, payload) => payload.work.call?).map fun work =>
-      (program.calledProcessFor program.options.calledElementResolution (program.callerDeployment holder.header) work).any
-        fun process => (callers program process).length ≥ 2).getD false
+/-- The walk of a resumption's or catcher's path, stopping where it waits and passing every join, beside a unit from
+`other`. -/
+def pathOf (reading : Reading) (program : Program) (visit : Visit) (other : Option Element) (join : Option ElementId := none) :
+    Closure :=
+  checkedWalk reading program (stoppingAt join (sharedBy program (anchorOf program visit) other)) [visit]
 
 /-- A resumption against itself, when its subscription may be open twice at once (`holders`, `againstHolders`), along a
-path that ascends into the completions of the Scopes and Calls that may hold the two occurrences apart (`heldTwice`,
-#194): each such holder may complete in this closure beside the other occurrence's, while one holding both completes
-only after both, as a pair's ascent stops below what the pair shares (`signalFanOut`). -/
-def againstItself (reading : Reading) (program : Program) (visit : Visit) : Option String :=
-  let apart (id : ElementId) : Bool := (program.element? id).any (heldTwice reading program)
-  againstHolders program (holders reading program visit)
-    (checkedWalk reading program { stop := awaitsStimulus, ascends := true, ascendsInto := apart } [visit])
+path that ascends into the completion of every Scope and Call but those that hold both occurrences (`sharedBy`,
+`heldTwice`, #194): a holder of one may complete in this closure beside the other occurrence's, while one holding both
+completes only after both. Two tokens that wait at one anchor in one occurrence of its level (`arrivesTwice`) run one path
+twice with nothing to tell them apart, so it is held against itself as a pair (`conflict`): what one writes, the other may
+read before or after. A looping Activity's boundary hangs on its body and a Scope's Event Sub-Process start on the Scope,
+so only a catch and a host that runs no loop wait twice there. -/
+def againstItself (reading : Reading) (program : Program) (visit : Visit) (batch : List Visit) : Option String :=
+  let anchor := anchorOf program visit
+  let shared := (sharedBy program anchor anchor).filter (!openTwice reading program ·)
+  let wake := startedBy reading program batch (checkedWalk reading program (stoppingAt none shared) [visit])
+  let together := !(visit matches .enters _) && anchor.any (arrivesTwice program · true)
+  (if together then conflict program wake wake else none) <|>
+    againstHolders program (holders reading program visit) (openTwice reading program) wake
 
-/-- The walk of a resumption's or catcher's path: a branch's, stopping where it waits and passing every join. -/
-def pathOf (reading : Reading) (program : Program) (begun : List Visit) : Closure :=
-  checkedWalk reading program { stop := awaitsStimulus, ascends := false } begun
+/-- Two resumptions against each other, of the broadcast `batch` or of one write, which makes no batch: their paths stop
+at the join closing a block that holds them apart (`joinBetween`, #163). -/
+def pairConflict (reading : Reading) (program : Program) (left right : Visit) (batch : List Visit) : Option String :=
+  let join := joinBetween program left right
+  let path (visit other : Visit) : Closure :=
+    startedBy reading program batch (pathOf reading program visit (anchorOf program other) join)
+  conflict program (path left right) (path right left)
 
 /-- What a token leaving `element` runs next in its closure, through every join: its flows and, ascending, the
 completion of the Scope or called process its token may end (review change 4: `Step.settle` completes an idle scope
@@ -330,8 +396,8 @@ def continuation (reading : Reading) (program : Program) (element : Element) : C
   checkedWalk reading program walk (onwardVisits reading program walk element)
 
 /-- Under `BranchSchedule.orderInvariant`, the work one Signal throw starts in its closure may not conflict
-(`conflict`): its thrower's continuation and the resumption of every Signal subscription it may resume, any of the
-program as `Kernel.Admission.Flow.beyond` counts, which the closure runs in arming order, an order no input states
+(`conflict`): its thrower's continuation and the resumption of every Signal subscription it may resume (`signalsCaught`),
+which the closure runs in arming order, an order no input states
 (BPMN 2.0.2 §10.5.1 lets one Signal reach every catcher; issue #81). A resumption whose first visit removes the thrower
 (`preempts`) is not held against the continuation: that removal is a queued signal, which runs before any token the
 thrower's completion emits, whatever the schedule. A resumption that cannot be open while the thrower runs (`closedAt`)
@@ -346,34 +412,22 @@ held against itself. Two resumptions anchored in distinct regions of a block sto
 arming order, which decides whether that boundary fires, so the throw refuses with `flow.concurrentInterference`; so it
 does where the elements around the thrower or a resumption are not settled (`enclosingAcross`). -/
 def signalFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
-  if !((element.event?.bind (·.2.throw?)).any fun thrown => (throwView thrown).signal.isSome) then none
+  let wakes := (signalsCaught program element).filter (!closedAt reading program element ·)
+  let settled (around : Option Element) : Bool := around.all fun element => (enclosingAcross program element).isSome
+  if wakes.isEmpty then none
+  else if !(settled (some element) && wakes.all fun visit => settled (anchorOf program visit)) then
+    some "flow.concurrentInterference"
   else
-    let wakes := (program.elements.flatMap (catching signalled)).filter (!closedAt reading program element ·)
-    let enclosing (visit : Visit) : Option (List ElementId) :=
-      match anchorOf program visit with
-      | some anchor => enclosingAcross program anchor
-      | none => some []
-    match enclosingAcross program element with
-    | none => some "flow.concurrentInterference"
-    | some thrower =>
-      if wakes.any fun visit => (enclosing visit).isNone then some "flow.concurrentInterference"
-      else
-        let own := continuation reading program element
-        let around (visit : Visit) : List ElementId := (enclosing visit).getD []
-        let ascending (visit : Visit) (other : List ElementId) (join : Option ElementId) : Closure :=
-          let into (id : ElementId) : Bool := !((around visit).contains id && other.contains id)
-          checkedWalk reading program (stoppingAt join true into) [visit]
-        let rec pairs : List Visit → Option String
-          | [] => none
-          | visit :: rest => rest.findSome? (fun other =>
-              if withdrawsHostBoundary reading program visit other || withdrawsHostBoundary reading program other visit then
-                some "flow.concurrentInterference"
-              else
-                let join := joinBetween program visit other
-                conflict program (ascending visit (around other) join) (ascending other (around visit) join)) <|> pairs rest
-        (wakes.filter (!preempts reading program · element)).findSome?
-            (fun visit => conflict program own (ascending visit thrower none)) <|>
-          pairs wakes <|> wakes.findSome? (againstItself reading program)
+    let own := startedBy reading program wakes (continuation reading program element)
+    let rec pairs : List Visit → Option String
+      | [] => none
+      | visit :: rest => rest.findSome? (fun other =>
+          if withdrawsHostBoundary reading program visit other || withdrawsHostBoundary reading program other visit then
+            some "flow.concurrentInterference"
+          else pairConflict reading program visit other wakes) <|> pairs rest
+    (wakes.filter (!preempts reading program · element)).findSome? (fun visit =>
+        conflict program own (startedBy reading program wakes (pathOf reading program visit (some element)))) <|>
+      pairs wakes <|> wakes.findSome? (againstItself reading program · wakes)
 
 /-- Under `BranchSchedule.orderInvariant`, an Escalation thrower's continuation may not conflict with what a catcher
 that does not interrupt it runs: BPMN 2.0.2 §10.5.1 continues the thrower, an End Event's Scope included, while the
@@ -392,8 +446,8 @@ def escalationFanOut (reading : Reading) (program : Program) (element : Element)
         | .completes _ => false
         | .passes _ => false
         | .released _ => false
-      if beside.isEmpty then none
-      else conflict program (continuation reading program element) (pathOf reading program beside)
+      let own := continuation reading program element
+      beside.findSome? fun visit => conflict program own (pathOf reading program visit (some element))
 
 /-- Whether two Conditional resumptions are one contest, whose order the input's ranking decides
 (`Kernel.Feature.Subscriptions.resolveContests`, CIB-LIM-0053): one's first visit removes the other's anchor or
@@ -435,24 +489,21 @@ boundary of an element whose entry begins nothing. Two firings that are one cont
 at the join closing it (`joinBetween`, #163). -/
 def armingFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   let (fired, begun) := armedOn program element
-  let paths := fired.map fun visit => (visit, pathOf reading program [visit])
+  let enclosing := sharedBy program (some element) (some element)
   let id := element.header.id
   let clears (visit : Visit) : Bool := (firstWithdrawals reading program visit).any fun withdrawal =>
     (if begun.isEmpty then [id] else begun.map (·.header.id)).all (surelyRemoves program withdrawal)
-  let entered := pathOf reading program (begun.map Visit.enters)
   let finishes := runsThrough reading element || (begun.isEmpty && !awaitsStimulus element)
-  let run := checkedWalk reading program { stop := awaitsStimulus, ascends := true, ascendsInto := (· == id) }
+  let run := checkedWalk reading program (stoppingAt none enclosing)
     (begun.map Visit.enters ++ if finishes then [.completes element] else [])
-  let rec rivals : List (Visit × Closure) → Option String
+  let inner := checkedWalk reading program (stoppingAt none (id :: enclosing)) (begun.map Visit.enters)
+  let rec rivals : List Visit → Option String
     | [] => none
-    | (visit, path) :: rest =>
-      (rest.filter fun (other, _) => !contested reading program visit other).findSome? (fun (other, otherPath) =>
-        match joinBetween program visit other with
-        | some join => conflict program (checkedWalk reading program (stoppingAt join) [visit])
-            (checkedWalk reading program (stoppingAt join) [other])
-        | none => conflict program path otherPath) <|> rivals rest
-  ((paths.filter fun (visit, _) => !clears visit).findSome? fun (visit, path) =>
-    conflict program path (match visit with | .fires _ => run | _ => entered)) <|> rivals paths
+    | visit :: rest => ((rest.filter (!contested reading program visit ·)).findSome?
+        fun other => pairConflict reading program visit other []) <|> rivals rest
+  ((fired.filter (!clears ·)).findSome? fun visit => match visit with
+    | .fires _ => conflict program (pathOf reading program visit (some element)) run
+    | _ => conflict program (pathOf reading program visit (some (begun.head?.getD element))) inner) <|> rivals fired
 
 /-- Whether at most one occurrence of `element` stands at a time and, while it is held, nothing in it or on it is open:
 no two of its occurrences may be open at once (`runsTwice`), and it holds no looping instance apart from its body, whose
@@ -490,8 +541,9 @@ def pendingApart (reading : Reading) (program : Program) (left right : Visit) : 
 /-- What the instances of a looping `element` do in the closure that begins them, which
 `Kernel.Admission.MultiInstance.concurrentInstances` reads. -/
 structure InstanceClosure where
-  /-- One instance writes a name before it waits, removes the body, or resumes what a sibling instance opens, there or
-  after one broadcast resumes them all; every instance has the same closure, so it meets its own. -/
+  /-- One instance writes a name before it waits, removes the body, or acts on a standing thing a sibling instance acts on
+  (`meetsSibling`), there or after one broadcast resumes them all; every instance has the same closure, so it meets its
+  own. -/
   races : Bool
   /-- An instance may complete in that closure, or in the one where a broadcast resumes the instances together. -/
   completes : Bool
@@ -501,20 +553,16 @@ instance is its work, a Call's with what its entry begins in its called instance
 once unless it awaits a stimulus. `completes` over-approximates: a token reaching an element that neither waits nor continues, ignoring that a sibling branch of a
 Parallel split may wait, which flows a condition selects and whether a nested Call waits. -/
 def instanceClosure (reading : Reading) (program : Program) (element : Element) : InstanceClosure :=
-  let walk := checkedWalk reading program { stop := awaitsStimulus, ascends := false }
-  -- An instance meets a sibling when it may remove the body, which holds them all, or act on what the sibling opens or
-  -- completes.
-  let meetsSibling (closure : Closure) : Bool :=
-    closure.withdraws.any (mayRemove program · element.header.id) ||
-      closure.resumes.any closure.begun.contains || closure.compensates.any closure.completed.contains
+  let id := element.header.id
+  let walk := checkedWalk reading program (stoppingAt none (id :: sharedBy program (some element) (some element)))
   let conflicts (closure : Closure) : Bool :=
-    !closure.checked || closure.footprint.races closure.footprint || meetsSibling closure
+    !closure.checked || closure.footprint.races closure.footprint || meetsSibling program id closure
   match element.scope? with
   | some (header, _) =>
     let closure := walk ((program.enteredChildren header.id).map Visit.enters)
     -- A broadcast resumes every instance's subscription in one closure, which completes the idle instances in scope
     -- order (`Step.settle`), so an instance completing there meets the completion condition in an order no input states.
-    let woken := if closure.wakes.isEmpty then none else some (walk closure.wakes)
+    let woken := (broadcasts program closure.wakes).map fun batch => startedBy reading program batch (walk batch)
     -- A walk the checker did not accept may miss where an instance ends, so it counts as completing.
     let ends (closure : Closure) : Bool := !closure.checked || closure.ends
     { races := conflicts closure || woken.any conflicts, completes := ends closure || woken.any ends }
@@ -526,7 +574,7 @@ def instanceClosure (reading : Reading) (program : Program) (element : Element) 
       let run := contribution reading program element
       let beside := walk (calledEntry program element ++ beyond reading program element true)
       { races := !beside.checked || run.footprint.races run.footprint ||
-          meetsSibling { beside with withdraws := run.withdraws ++ beside.withdraws }
+          meetsSibling program id { beside with withdraws := run.withdraws ++ beside.withdraws }
         completes := true }
 
 /-- Whether `subject` may complete twice in one closure, so that its records there have no order and their handlers run
@@ -593,7 +641,7 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
     ((writeWakes program written).filter fun visit => match visit with
       | .released held => !(closedAt reading program element visit || holdsWriter reading program element held)
       | _ => true).map
-      fun visit => (visit, pathOf reading program [visit])
+      fun visit => (visit, pathOf reading program visit (some element))
   let written := (contribution reading program element).footprint.writes
   let inside : List Visit := if ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome then
       (((element.scope?).map fun (header, _) => program.enteredChildren header.id).getD []).map Visit.enters
@@ -602,7 +650,8 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
     else
       let next := resumption reading program element false
       let signals := resumption reading program element true
-      let begun := pathOf reading program inside
+      let begun := checkedWalk reading program
+        (stoppingAt none (element.header.id :: sharedBy program (some element) (some element))) inside
       (resumed written).findSome? fun (visit, wake) =>
         if preempts reading program visit element then conflict program signals wake
         else conflict program next wake <|> conflict program begun wake
@@ -615,14 +664,9 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
   let together (left right : Visit) : Bool := visitKey left != visitKey right && !contested reading program left right
   let owned := catching conditional element ++ if mayHold program element then [Visit.released element] else []
   let wakes := conditionalCatches program ++ releasable program
-  let rivals := owned.findSome? fun visit =>
-    let wake := pathOf reading program [visit]
-    againstItself reading program visit <|>
-      (wakes.filter fun other => together visit other && !pendingApart reading program visit other).findSome? fun other =>
-        match joinBetween program visit other with
-        | some join => conflict program (checkedWalk reading program (stoppingAt join) [visit])
-            (checkedWalk reading program (stoppingAt join) [other])
-        | none => conflict program wake (pathOf reading program [other])
+  let rivals := owned.findSome? fun visit => againstItself reading program visit [] <|>
+    (wakes.filter fun other => together visit other && !pendingApart reading program visit other).findSome?
+      fun other => pairConflict reading program visit other []
   own <|> fired <|> rivals
 
 /-- Under `BranchSchedule.orderInvariant`, the compensation handlers one Compensation throw or Cancel End may begin
@@ -644,19 +688,25 @@ closure are ordered by the program's structure (`Kernel.structurallyBefore`), wh
 own order wherever `precedes` needs it (`Kernel.Admission.Flow.Order`), so the same pairs are ordered. A handler
 runs once per record, so one that two distinct subjects name is held against itself too, unless their records are
 ordered (#155), and so is one whose subject may complete twice in one closure (`completesTwice`), whose records there
-have no order (I1 (d)); an Event Sub-Process handler, whose one subject `subjectsOf` lists twice, is not. -/
+have no order (I1 (d)); an Event Sub-Process handler, whose one subject `subjectsOf` lists twice, is not. The records
+its subject kept stand in the context of the one run that begins it (`Kernel.Feature.Compensation.beginHandler`), so no
+other handler finds them. -/
 def compensationFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   if !reading.compensates element then none
   else
     let unit (handler : Element) : Closure :=
+      let id := handler.header.id
       let begun := checkedWalk reading program
-        { stop := fun other => other.header.id == handler.header.id || awaitsStimulus other, ascends := false }
-        [Visit.enters handler]
+        (stoppingAt (some id) (id :: sharedBy program (some handler) (some handler))) [Visit.enters handler]
       if awaitsStimulus handler then begun
       else
         let run := contribution reading program handler
-        { begun with footprint := begun.footprint.union run.footprint, withdraws := run.withdraws ++ begun.withdraws
-                     completed := handler.header.id :: begun.completed }
+        let footprint := begun.footprint.union run.footprint
+        let completed := id :: begun.completed
+        let kept (use : Use) : Bool :=
+          use.tag == .compensates && (subjectsOf program handler).any (encompasses program · use.id)
+        { begun with footprint, completed, withdraws := run.withdraws ++ begun.withdraws
+                     uses := (usesOf reading program completed footprint.writes).filter (!kept ·) }
     let boundariesOf (id : ElementId) : List ElementId :=
       (((program.element? id).bind (·.envelope?)).map (·.boundaries.map (·.id))).getD []
     let follows (first second : ElementId) : Bool :=
@@ -681,12 +731,13 @@ signal each (`Kernel.Feature.Scopes.implicitStart`), and BPMN 2.0.2 §13.3.4 giv
 tokens join the closure's queue in an order no input states (issue #81; P1 census, G1). Children that are the regions of a
 block stop at the Parallel join closing it (`entryBlock`, #163). -/
 def implicitFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
-  let join := if element.scope?.isSome then (entryBlock program element).map (·.1) else none
-  let path (child : Element) : Closure := checkedWalk reading program (stoppingAt join) [.enters child]
-  let rec pairs : List Element → Option String
-    | [] => none
-    | child :: rest => branchesAgainst reading program join (path child) (rest.map path) <|> pairs rest
-  ((element.scope?).map fun (header, _) => pairs (program.enteredChildren header.id)).getD none
+  (element.scope?).bind fun (header, _) =>
+    let walk := stoppingAt ((entryBlock program element).map (·.1))
+      (header.id :: sharedBy program (some element) (some element))
+    let rec pairs : List Closure → Option String
+      | [] => none
+      | own :: rest => branchesAgainst reading program walk own rest <|> pairs rest
+    pairs ((program.enteredChildren header.id).map fun child => checkedWalk reading program walk [.enters child])
 
 /-- Whether `element` is an Inclusive join, which parks a token while a position may still reach an empty incoming flow
 (`Kernel.Feature.Flow.join`). -/
@@ -725,7 +776,8 @@ def rejoinFanOut (reading : Reading) (program : Program) (element : Element) : O
     let own := continuation reading program element
     ((program.elements.filter fun other => offeredBeside other && other.header.id != element.header.id).findSome?
         fun other => conflict program own (continuation reading program other)) <|>
-      againstHolders program (joinHolders reading program element) (pathOf reading program [.completes element])
+      againstHolders program (joinHolders reading program element) (openTwice reading program)
+        (pathOf reading program (.completes element) (some element))
 
 /-- The check of `mechanism` at `element`, one per mechanism that queues at an element. A split's branches are checked
 at their flow (`concurrentBranches`) and a loop's instances at the loop (`Kernel.AdmissionRegistry.loopInstances`), so

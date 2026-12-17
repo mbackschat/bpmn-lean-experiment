@@ -133,7 +133,7 @@ def GroupKey (key : UnitKey) : Prop :=
 /-- What a signal's or a token's birth in a token's drain keeps for the idle gate's cascade (`Idle.GroupDrains`): every
 idle check live before it survives it, and it re-roots a signal only at a group key. It constrains `Birth`'s `born` and
 `rerooted` of idle checks and `rerooted` of signals, never `keep`: a run may cut a born item's lineage, as one that
-leaves a Scope idle does for its idle check, since a split's branch walk stops below the Scope (`Laws.Flow.branchWalk`). -/
+leaves a Scope idle does for its idle check, since a split's branch walk stops below the Scope (`Laws.Flow.branch`). -/
 structure Keeps {program : Program} (birth : Birth program Item) (live : Item → Prop) : Prop where
   idles : ∀ scope, live (.idle scope) → birth.Survives (.idle scope)
   signals : ∀ key, birth.rerooted (.signal key) → GroupKey key
@@ -378,7 +378,7 @@ def ExposedPairs (hooks : Hooks) (ctx : Ctx) (bounded : State → Region → (Pl
 /-- **The diamond's premise for every pair of active units enabled together** (KD8): under `Laws.Flow.Apart`, when each
 item's cover is K5b's footprint-soundness bound of its run-time effect, read at the state through `bounded`, and the
 pair meets `ExposedPairs`, what two active units enabled together at a reachable state do meets `Apart'`, through the
-seven `Account` bridges. -/
+`Account` bridges. -/
 theorem apart'_enabled {bounded : State → Region → (Place → Prop) → Prop} {effect : State → Item → Effect}
     {log : Step.RunLog} {start : State}
     (steps : Steps hooks ctx (fun state account item => Sound ctx.program (bounded state) account (effect state item))
@@ -409,8 +409,8 @@ the derived ghost that lineage enters only as a rule, the prover's own choice, a
 
 /-- The account naming everything. -/
 def Account.full : Account :=
-  { footprint := fun _ => True, begins := fun _ => True, completes := fun _ => True, withdraws := fun _ => True,
-    resumes := fun _ => True, compensates := fun _ => True, exposed := fun _ => True }
+  { footprint := fun _ => True, withdraws := fun _ => True, opens := fun _ => True, uses := fun _ => True,
+    ends := fun _ => True, exposed := fun _ => True }
 
 /-- A fan-out ordering every pair, so its `pairs` holds vacuously. -/
 def orderedFan (program : Program) : FanOut program where

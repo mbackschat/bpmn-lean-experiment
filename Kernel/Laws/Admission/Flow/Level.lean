@@ -170,14 +170,14 @@ theorem leads_of {program : Program} {flow : FlowId} {id : ElementId} (leads : L
 
 /-- Where `arrivesTwiceChecked` answers no, two tokens do not arrive at `element` in one occurrence of its level. -/
 theorem arrivesTwiceChecked_sound {program : Program} {element : Element}
-    (once : arrivesTwiceChecked program element = false) : ¬ Laws.Flow.ArrivesTwice program element := by
+    (once : arrivesTwiceChecked program element = false) : ¬ Laws.Flow.ArrivesTwice program (fun _ => False) element := by
   unfold Kernel.Admission.Flow.Level.arrivesTwiceChecked at once
   simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not, List.any_eq_false] at once
   obtain ⟨begunOnce, levelOnce⟩ := once
-  rintro (⟨first, inFirst, second, ⟨inSecond, distinct, begunFirst, ⟨begunSecond, arrivesFirst, arrivesSecond⟩⟩⟩ |
-    ⟨other, inOther, ⟨forks, flowA, inA, ⟨flowB, inB, apart, ⟨leadsA, leadsB⟩⟩⟩ |
+  rintro (⟨_, first, inFirst, second, ⟨inSecond, distinct, begunFirst, ⟨begunSecond, arrivesFirst, arrivesSecond⟩⟩⟩ |
+    ⟨other, inOther, ⟨forks, _, flowA, inA, ⟨flowB, inB, apart, ⟨leadsA, leadsB⟩⟩⟩ |
       ⟨envelope, boundary, ⟨has, inside, ⟨continues, flow, inFlow, leads⟩ |
-        ⟨flowA, inA, flowB, ⟨inB, apart, leadsA, leadsB⟩⟩⟩⟩⟩)
+        ⟨_, flowA, inA, ⟨flowB, inB, apart, ⟨leadsA, leadsB⟩⟩⟩⟩⟩⟩)
   · refine begunOnce (two_le_length (List.mem_filter.mpr ⟨inFirst, ?_⟩) (List.mem_filter.mpr ⟨inSecond, ?_⟩)
       (fun same => distinct (same ▸ rfl)))
     · rcases begunFirst with started | ⟨none, implicit⟩

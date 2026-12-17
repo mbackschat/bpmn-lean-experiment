@@ -45,12 +45,12 @@ def inputsUnavailable (ctx : Ctx) (work : CallWork) (occurrence : Occurrence) (s
 /-- Start the called instance: enter its root and begin its none start, whose begin opens the called process's Event
 Sub-Process starts (`Step.beginStart`); the Call's begin opened its boundaries. A called instance's
 identifier embeds its caller's and the Call's activation (`State.calledInstanceId`), so a deep enough chain of Calls
-outgrows `Bounds.instanceIdentityBytes` (OD14) and is refused before anything is evaluated, by the identifier its
-activation's provisional number gives (`Ctx.nameText`, measured by `Ctx.nameFits`): exact under
-`declarationDepthFirst`; under `orderInvariant` the commit refuses what a higher number adds (`Step.boundIdentities`). The
-Call's entry held it while its InputSet was unavailable (`inputsUnavailable`), and nothing its begin did since writes a
-variable, so its inputs are available here; a semantic failure of their evaluation follows the begin's first Conditional
-evaluation, as a Multi-Instance count's does. -/
+outgrows `Bounds.instanceIdentityBytes` (OD14): under `declarationDepthFirst` it is refused before anything is evaluated,
+by the identifier its activation's provisional number gives (`Ctx.nameFits`); under `orderInvariant`, where that number
+depends on which units ran before, the commit alone refuses it (`Step.boundIdentities`). The Call's entry held it while
+its InputSet was unavailable (`inputsUnavailable`), and nothing its begin did since writes a variable, so its inputs are
+available here; a semantic failure of their evaluation follows the begin's first Conditional evaluation, as a
+Multi-Instance count's does. -/
 def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurrence)
     (state : State) : Outcome := do
   let called := (state.instanceOf occurrence.scope).calledBy (ctx.program.publicId occurrence.element) occurrence.activation

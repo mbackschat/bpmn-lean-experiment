@@ -42,8 +42,8 @@ inductive Tag where
 
 /-- The account that names nothing: no footprint, no work, no removal. -/
 def Account.none : Account :=
-  { footprint := fun _ => False, begins := fun _ => False, completes := fun _ => False, withdraws := fun _ => False,
-    resumes := fun _ => False, compensates := fun _ => False, exposed := fun _ => False }
+  { footprint := fun _ => False, withdraws := fun _ => False, opens := fun _ => False, uses := fun _ => False,
+    ends := fun _ => False, exposed := fun _ => False }
 
 /-- One mechanism's fan-out (`QueuingMechanism`): the branches it may queue (`tags`), the account of each branch against
 another (`arm`, since a resumption's account depends on the unit it is held against), and the ordered pairs, which never

@@ -45,7 +45,9 @@ def handlerLevel (program : Program) (thrower : Element) (chain : List Element) 
 a closed declared set. -/
 def handlersChecked (reading : Reading) (program : Program) (thrower : Element) : Option (List Element) :=
   (chainOf program thrower).bind fun chain =>
-    (declaredChecked program (handlerLevel program thrower chain)).map (·.filter (handler reading))
+    let scope := chain.find? fun scope => !((scope.scope?).bind fun (_, payload) => payload.kind.start?).isSome
+    (declaredChecked program (handlerLevel program thrower chain)).map (·.filter fun element =>
+      handler reading element && handedTo program (scope.map (·.header.id)) element)
 
 /-- The catchers of `element`'s own process level (`catchers` without its callers), from a closed chain: a catching
 boundary of it or of an enclosing Activity, which also passes its host, and a catching Event Sub-Process of an
@@ -83,10 +85,8 @@ def besidesChecked (reading : Reading) (program : Program) (element : Element) :
           handlers.map Visit.enters ++ [Visit.completes thrower]
         else [])
     else none
-  let signals := if ((element.event?.bind (·.2.throw?)).any fun thrown => (throwView thrown).signal.isSome) then
-      program.elements.flatMap (catching signalled)
-    else []
-  compensated.bind fun compensated => continued.map fun continued => compensated ++ continued ++ signals
+  compensated.bind fun compensated => continued.map fun continued =>
+    compensated ++ continued ++ signalsCaught program element
 
 /-- Where a raise from `element`, lying in the called instances `chain` names, may be caught (`catchersAlong`), from
 checked catchers: its own level's, then the innermost instance's Call, passed, and that Call's along the rest. -/
@@ -165,10 +165,12 @@ def walkChecked (reading : Reading) (program : Program) (walk : Walk) (begun : L
 
 /-- The closure walk from `begun`, its answer checked (`walkChecked`): a closure whose `checked` is false is one the
 search may have cut short, which admission's order checks refuse. Its `exposed` are the elements its checked answer
-begins outside every called instance a Call of the walk started (`Kernel.Laws.Flow.Shared`). -/
+begins outside every called instance a Call of the walk started (`Kernel.Laws.Flow.Shared`), its `uses` what the elements
+it ran and the names it wrote act on (`usesOf`). -/
 def checkedWalk (reading : Reading) (program : Program) (walk : Walk) (begun : List Visit) : Closure :=
   let found := closureWalk reading program walk begun
   { found with checked := walkChecked reading program walk begun found.taken
+               uses := usesOf reading program found.completed found.footprint.writes
                exposed := found.taken.filterMap fun visit => if visit.2.isEmpty then entered visit.1 else none }
 
 end Kernel.Admission.Flow

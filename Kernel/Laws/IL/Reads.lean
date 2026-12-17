@@ -90,6 +90,25 @@ theorem NameSet.meets_single_iff {names : NameSet} {name : String} :
     · exact .inl all
     · exact .inr ⟨name, named, rfl⟩
 
+/-- What a set meets, a wider one meets. -/
+theorem NameSet.meets_mono {reads written more : NameSet} (every : written.all = true → more.all = true)
+    (wider : ∀ name, (written.all = true ∨ name ∈ written.names) → more.all = true ∨ name ∈ more.names)
+    (meets : reads.meets written = true) : reads.meets more = true := by
+  unfold NameSet.meets at meets
+  simp only [Bool.or_eq_true, Bool.and_eq_true, List.any_eq_true, List.contains_iff_mem] at meets
+  have nonempty {names : List String} (some_ : (!names.isEmpty) = true) : ∃ name, name ∈ names := by
+    cases names with
+    | nil => cases some_
+    | cons name _ => exact ⟨name, List.mem_cons_self⟩
+  rcases meets with (⟨all, some_⟩ | ⟨all, some_⟩) | ⟨name, read, named⟩
+  · rcases some_ with all' | some_
+    · unfold NameSet.meets; simp [all, every all']
+    · obtain ⟨name, named⟩ := nonempty some_
+      exact NameSet.meets_of_holds (name := name) (.inl all) (wider name (.inr named))
+  · obtain ⟨name, read⟩ := nonempty some_
+    exact NameSet.meets_of_holds (name := name) (.inr read) (.inl (every all))
+  · exact NameSet.meets_of_holds (.inr read) (wider name (.inr named))
+
 /-- A union with a set of every name is one. -/
 theorem NameSet.union_every {left right : NameSet} (every : left.all = true) : (left.union right).all = true := by
   simp only [NameSet.union, every, Bool.true_or]

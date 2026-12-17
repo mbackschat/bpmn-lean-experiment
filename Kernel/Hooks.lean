@@ -250,6 +250,10 @@ structure Ctx where
   its issuing unit's run position (`Step.runsOf`, DC14), which only `Feature.Flow` and `Step.slotPick` read; empty under
   `orderInvariant` (`unitCtx`). A read checks each place against the parked map. -/
   parkedRuns : ParkedIndex := ∅
+  /-- `Step`: whether `Ctx.provisional`'s numbers are the commit's: where the schedule fixes the order of the closure's
+  units (`Step.oneAtATime`), no unit yet to run issues an activation before one already issued (`unitCtx`); not by
+  default. Only `Ctx.nameFits` reads it. -/
+  numbersExact : Bool := false
   /-- `Step`: the order in which the occurrence named leaves, read in the state its leave runs from (`TakeOrder`), which
   only `Feature.Flow` reads. Fixed for the input's closure by `Step.step` from the input and the state the input found
   (`Step.withTakeOrder`); `declared` by default, for a start and a cancellation, which CIB runs inside a loop, and as a
@@ -384,11 +388,13 @@ def State.numberCeiling (state : State) : Issue → Nat :=
 /-- The identifier `name` denotes in the closure in progress, its pending activations numbered `provisional`ly. -/
 def Ctx.nameText (ctx : Ctx) (state : State) (name : InstanceName) : String := name.textWith (ctx.provisional state)
 
-/-- Whether `ctx.nameText state name` takes at most `bound` UTF-8 bytes. An identifier grows with its numbers, so the one
-`numberCeiling` gives decides it when that one fits, and the count `provisional` makes runs only near the bound
-(`Laws.Hooks.nameFits_eq`). -/
+/-- Whether a name issued in the closure may stand against `bound` UTF-8 bytes while it runs. Where its numbers are not yet
+the commit's (`Ctx.numbersExact`) any may: which activations were issued before it depends on the schedule, so the commit
+alone judges it (`Step.boundIdentities`, `Laws.Hooks.nameFits_open`). Elsewhere `Ctx.nameText` must fit: an identifier
+grows with its numbers, so the one `numberCeiling` gives decides it when that one fits, and the count `provisional` makes
+runs only near the bound (`Laws.Hooks.nameFits_eq`). -/
 def Ctx.nameFits (ctx : Ctx) (state : State) (name : InstanceName) (bound : Nat) : Bool :=
-  (name.textWith state.numberCeiling).utf8ByteSize ≤ bound || (ctx.nameText state name).utf8ByteSize ≤ bound
+  !ctx.numbersExact || (name.textWith state.numberCeiling).utf8ByteSize ≤ bound || (ctx.nameText state name).utf8ByteSize ≤ bound
 
 /-- Whether `element`, running in the scope occurrence `scope`, is an instance of its own Multi-Instance Activity:
 `scope` is a Multi-Instance instance's and belongs to `element`. An element inside an instance of an enclosing

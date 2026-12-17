@@ -4,12 +4,16 @@ public import Kernel.Admission.Flow.Concurrency
 public import Kernel.Laws.Admission.Flow.Level
 import all Kernel.Admission.Flow.Concurrency
 
-/-! # Laws of the split check: what a branch of a split may release
+/-! # Laws of the concurrency checks: what a branch of a split may release, and the table over standing things
 
 `heldBeside_sound`: an element `Kernel.Admission.Flow.Concurrency.heldBeside` says no occurrence of which is held when a
 split fires, the law says so too (`Kernel.Laws.Flow.HeldBeside`), which is the walk checker's premise `waits`
 (`checkedWalk_sound`) for a split's branches. Its premise `twice`, that `levelOnce` finds every level the law says may be
-open twice, is the bridge from `runsTwice` to the law's `RunsTwice` at that level, which this module leaves open. -/
+open twice, is the bridge from `runsTwice` to the law's `RunsTwice` at that level, which this module leaves open.
+
+`interferes_sound`: where a checked closure covers a unit's account (`Covers`), two units the law says interfere
+(`Kernel.Laws.Flow.Interferes`) are two the check refuses, so the law's table over standing things is no stronger than
+admission's. -/
 
 public section
 
@@ -110,5 +114,78 @@ theorem heldBeside_sound {reading : Reading} {program : Program} (canonical : Ca
           · rw [twice fired firedIn open_] at once
             cases once
   · cases denied
+
+/-! ## The table over standing things -/
+
+/-- `closure` holds all `account` says of a unit but its names: every region it may remove, every element it begins
+outside its own called instances or a use of the thing standing there, every use, and the elements whose beginning and
+completion open and end things. -/
+structure Covers (program : Program) (account : Laws.Flow.Account) (closure : Kernel.Admission.Flow.Closure) : Prop where
+  withdraws : ∀ region, account.withdraws region → ∃ withdrawal ∈ closure.withdraws, regionOf withdrawal = region
+  exposed : ∀ id, account.exposed id → id ∈ closure.exposed ∨ ∃ use ∈ closure.uses, use.id = id
+  uses : ∀ used, account.uses used → ∃ use ∈ closure.uses,
+    (useOf use).thing = used.thing ∧ (useOf use).named = used.named ∧ (used.takes = true → use.takes = true)
+  opened : ∀ id, account.opens (.subscriptions id) → id ∈ closure.begun
+  recorded : ∀ id, account.opens (.records id) → ∃ done ∈ closure.completed, done = id ∨ Laws.Flow.Encompasses program done id
+  ended : ∀ id, account.ends (.subscriptions id) →
+    id ∈ closure.completed ∧ (program.element? id).any (·.envelope?.isSome) = true
+  kept : ∀ id, ¬ account.ends (.records id)
+
+theorem encompasses_of {program : Program} (canonical : Canonical program) {root id : ElementId}
+    (inside : Laws.Flow.Encompasses program root id) : Kernel.Admission.Flow.Concurrency.encompasses program root id = true := by
+  unfold Kernel.Admission.Flow.Concurrency.encompasses
+  exact mayRemove_of_removes canonical inside
+
+/-- A use the law says conflicts with the other unit's acts on the thing, admission's table refuses. -/
+theorem contends_sound {program : Program} (canonical : Canonical program) {other : Laws.Flow.Account}
+    {closure : Kernel.Admission.Flow.Closure} (covers : Covers program other closure) {used : Laws.Flow.Use}
+    {use : Kernel.Admission.Flow.Use} (thing : (useOf use).thing = used.thing) (named : (useOf use).named = used.named)
+    (takes : used.takes = true → use.takes = true) (holds : Laws.Flow.Contends used other.toHandling) :
+    Kernel.Admission.Flow.Concurrency.contends program use closure = true := by
+  obtain ⟨tag, id, taking⟩ := use
+  unfold Kernel.Admission.Flow.Concurrency.contends
+  refine Bool.or_eq_true_iff.mpr ?_
+  rcases holds with ⟨found, uses, same, either⟩ | ⟨unnamed, acted⟩
+  · refine .inl ?_
+    obtain ⟨⟨tag', id', taking'⟩, inside, thing', ⟨_, takes'⟩⟩ := covers.uses found uses
+    refine List.any_eq_true.mpr ⟨_, inside, ?_⟩
+    have alike := (thing'.trans same).trans thing.symm
+    have taken : (taking' || taking) = true := Bool.or_eq_true_iff.mpr (either.imp takes' takes)
+    clear thing thing'
+    cases tag <;> cases tag' <;> simp_all [useOf] <;> decide +kernel
+  · refine .inr ?_
+    rw [← thing] at acted
+    rw [← named] at unnamed
+    cases tag with
+    | writes => cases unnamed
+    | signals =>
+      rcases acted with opens | ends
+      · simp only [List.contains_iff_mem.mpr (covers.opened id opens), Bool.true_or]
+      · obtain ⟨inside, host⟩ := covers.ended id ends
+        simp only [host, List.contains_iff_mem.mpr inside, Bool.and_self, Bool.or_true]
+    | compensates =>
+      rcases acted with opens | ends
+      · obtain ⟨done, inside, same | around⟩ := covers.recorded id opens
+        · exact List.any_eq_true.mpr ⟨done, inside, by simp only [same, BEq.rfl, Bool.true_or]⟩
+        · exact List.any_eq_true.mpr ⟨done, inside, by simp only [encompasses_of canonical around, Bool.or_true]⟩
+      · exact absurd ends (covers.kept id)
+
+/-- **Two units the law says interfere, the check refuses.** -/
+theorem interferes_sound {program : Program} (canonical : Canonical program) {own other : Laws.Flow.Account}
+    {ours theirs : Kernel.Admission.Flow.Closure} (covered : Covers program own ours) (covers : Covers program other theirs)
+    (holds : Laws.Flow.Interferes program own other) :
+    Kernel.Admission.Flow.Concurrency.interferes program ours theirs = true := by
+  unfold Kernel.Admission.Flow.Concurrency.interferes
+  refine Bool.or_eq_true_iff.mpr ?_
+  rcases holds with ⟨region, id, withdraws, ⟨exposed, removes⟩⟩ | ⟨used, uses, contends⟩
+  · refine .inl ?_
+    obtain ⟨withdrawal, inside, rfl⟩ := covered.withdraws region withdraws
+    have may := mayRemove_of_removes canonical removes
+    refine List.any_eq_true.mpr ⟨withdrawal, inside, Bool.or_eq_true_iff.mpr ?_⟩
+    rcases covers.exposed id exposed with reached | ⟨use, held, rfl⟩
+    · exact .inl (List.any_eq_true.mpr ⟨id, reached, may⟩)
+    · exact .inr (List.any_eq_true.mpr ⟨use, held, may⟩)
+  · obtain ⟨use, inside, thing, ⟨named, takes⟩⟩ := covered.uses used uses
+    exact .inr (List.any_eq_true.mpr ⟨use, inside, contends_sound canonical covers thing named takes contends⟩)
 
 end Kernel.Laws.Admission.Flow

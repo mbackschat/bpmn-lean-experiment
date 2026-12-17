@@ -96,6 +96,15 @@ theorem incomingEnds_of_admit {program : Program} (admitted : AdmissionRegistry.
     Laws.IL.IncomingEnds program := fun _ _ found _ =>
   Laws.Admission.Flow.incoming_of_references (references_of_admit admitted) found
 
+/-- The closure walk's reading holds every Event Sub-Process the law says interrupts. -/
+theorem interrupts_read {program : Program} {element : Element} (interrupts : Laws.Flow.Interrupts element) :
+    (reading program).interrupts element = true := by
+  obtain ⟨header, payload, start, ⟨declared, has, kind, ⟨interrupting, armed⟩⟩⟩ := interrupts
+  have read := (Laws.Admission.Scopes.eventSubProcess?_eq_some (payload := payload)).mpr kind
+  simp only [reading, has, Option.any_some, AdmissionRegistry.interruptingEventSubProcess,
+    AdmissionRegistry.eventSubProcessReading?, read, Option.map_some]
+  exact (Laws.Admission.Subscriptions.startInterrupts_iff).mpr ⟨interrupting, armed⟩
+
 /-- **The reading bridges.** The closure walk's `reading` states what the law states of every guarded type it reads, each
 field by the bridge of the admission that owns it: Work's and Propagation's raises, Subscriptions' catches and
 compensation starts, Propagation's compensating throws, Multi-Instance's empty and next instances; writes are
@@ -129,6 +138,7 @@ theorem faithful (program : Program) : Laws.Admission.Flow.Faithful (reading pro
     have looped : element.envelope?.bind (·.multiInstance) = some loop := looped
     simp only [reading, looped, Option.any_some]
     exact Laws.Admission.MultiInstance.beginsNext_of next
+  interrupts _ := interrupts_read
   writes element := by simp only [reading]
   boundaryWrites boundary := by simp only [reading]
 
@@ -149,8 +159,8 @@ theorem checkedWalk_sound_admitted {program : Program} (admitted : AdmissionRegi
   Laws.Admission.Flow.checkedWalk_sound (canonical_of_admit admitted) (faithful program) checked walked waits started reached
 
 /-- **KD4 on admitted programs, exposure.** The closure walk's `exposed`, when the checker accepts its answer, holds
-every element the law's account exposes (`Laws.Flow.Account.exposed`), on every program admission admits
-(`Kernel.Laws.Admission.Flow.checkedWalk_exposed_sound`). -/
+every element the law's walk begins outside every called instance a Call of it started (`Laws.Flow.Shared`), on every
+program admission admits (`Kernel.Laws.Admission.Flow.checkedWalk_exposed_sound`). -/
 theorem checkedWalk_exposed_sound_admitted {program : Program} (admitted : AdmissionRegistry.admit program = none)
     {walk : Admission.Flow.Walk} {begun : List Admission.Flow.Visit}
     (checked : (Admission.Flow.checkedWalk (reading program) program walk begun).checked = true)
@@ -158,10 +168,10 @@ theorem checkedWalk_exposed_sound_admitted {program : Program} (admitted : Admis
     (waits : ∀ element ∈ program.elements, unit.mayWait element → walk.mayWait element = true)
     (started : ∀ visit, unit.start visit → Laws.Admission.Flow.Seated program visit ∧
       ∃ first ∈ begun, Admission.Flow.visitKey first = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit))
-    {id : ElementId} (exposed : (unit.account program).exposed id) :
-    id ∈ (Admission.Flow.checkedWalk (reading program) program walk begun).exposed :=
+    {element : Element} (shared : Laws.Flow.Shared program unit (.enters element)) :
+    element.header.id ∈ (Admission.Flow.checkedWalk (reading program) program walk begun).exposed :=
   Laws.Admission.Flow.checkedWalk_exposed_sound (canonical_of_admit admitted) (faithful program) checked walked waits
-    started exposed
+    started shared
 
 /-- The order checks' bare `ancestors` search is settled on an admitted program: at the element count, the fuel they give
 it, it answers what it answers at any larger fuel. -/

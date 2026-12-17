@@ -124,7 +124,7 @@ function contends(program: Program, use: Use, other: Closure): boolean {
     case UseTag.Writes:
       return false;
     case UseTag.Compensates:
-      return other.completed.some((id) => id === use.id || holds(program, id, use.id));
+      return other.completed.some((id) => id === use.id || encompasses(program, id, use.id));
   }
   return assertNever(use.tag);
 }
@@ -141,7 +141,7 @@ function startedBy(reading: Reading, program: Program, batch: readonly Visit[], 
 }
 
 /** Whether `root`'s interior, across Call boundaries, holds `id`, or may (`mayRemove`). */
-const holds = (program: Program, root: ElementId, id: ElementId): boolean =>
+const encompasses = (program: Program, root: ElementId, id: ElementId): boolean =>
   mayRemove(program, { source: root, root, inclusive: false, everything: false }, id);
 
 /**
@@ -455,7 +455,7 @@ function preempts(reading: Reading, program: Program, visit: Visit, element: Ele
  */
 const meetsSibling = (program: Program, holder: ElementId, path: Closure): boolean =>
   path.withdraws.some((withdrawal) => mayRemove(program, withdrawal, holder)) ||
-  path.uses.some((use) => !(use.tag === UseTag.Compensates && holds(program, holder, use.id)) && contends(program, use, path));
+  path.uses.some((use) => !(use.tag === UseTag.Compensates && encompasses(program, holder, use.id)) && contends(program, use, path));
 
 /**
  * A path against a second occurrence of itself that the elements `held` tell apart: one occurrence's path may not write
@@ -922,7 +922,7 @@ function compensationFanOut(reading: Reading, program: Program, element: Element
     const run = contribution(reading, program, handlerElement);
     const all = joined(begun.footprint, run.footprint);
     const completed = [id, ...begun.completed];
-    const kept = (use: Use): boolean => use.tag === UseTag.Compensates && subjectsOf(program, handlerElement).some((subject) => holds(program, subject, use.id));
+    const kept = (use: Use): boolean => use.tag === UseTag.Compensates && subjectsOf(program, handlerElement).some((subject) => encompasses(program, subject, use.id));
     return { ...begun, footprint: all, withdraws: [...run.withdraws, ...begun.withdraws], completed, uses: usesOf(reading, program, completed, all.writes).filter((use) => !kept(use)) };
   };
   const boundariesOf = (id: ElementId): ElementId[] => {

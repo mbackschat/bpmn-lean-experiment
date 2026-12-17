@@ -194,13 +194,14 @@ def scheduledRuns (schedule : BranchSchedule) (runs : ParkedIndex) : ParkedIndex
   | .declarationDepthFirst => runs
 
 /-- `ctx` for a unit of the closure that ran the units `log` records, the settle record `runs` beside it: its unit order
-(`issuerOrder`), its issues' places in it (`issueRanks`) and, under `declarationDepthFirst`, the record
-(`scheduledRuns`). -/
+(`issuerOrder`), its issues' places in it (`issueRanks`), under `declarationDepthFirst` the record (`scheduledRuns`), and
+whether a pending activation's number is already the commit's (`oneAtATime`). -/
 abbrev unitCtx (ctx : Ctx) (log : RunLog) (runs : ParkedIndex) : Ctx :=
   { ctx with
     issuerOrder := issuerOrder ctx.program.options.branchSchedule log
     issueRank := issueRanks ctx.program.options.branchSchedule log
-    parkedRuns := scheduledRuns ctx.program.options.branchSchedule runs }
+    parkedRuns := scheduledRuns ctx.program.options.branchSchedule runs
+    numbersExact := oneAtATime ctx.program.options.branchSchedule }
 
 /-- `unitCtx` with the record built from `state` (`runsOf`): what `Step.settle` gives each unit's body. -/
 abbrev settleCtx (ctx : Ctx) (log : RunLog) (state : State) : Ctx :=

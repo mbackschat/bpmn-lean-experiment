@@ -65,8 +65,8 @@ def callRules : List CallRule :=
     `Kernel.Step.Inputs, `Kernel.Feature.Correlation, `Kernel.State]
   let spelling := "a called instance's identifier is spelled only at commit, in publication and by readers of committed names"
   -- KD5: a body reads a pending activation's number only through `Hooks`' prospective identifier, and only where it is
-  -- exact or checked again: the Call's identity bound, which the commit's `boundIdentities` re-checks under
-  -- `orderInvariant`, and `declarationDepthFirst`'s receiver order, whose provisional number is exact.
+  -- exact: the Call's identity bound, which asks for the number where `numbersExact` and leaves the name to the commit's
+  -- `boundIdentities` elsewhere, and `declarationDepthFirst`'s receiver order.
   let prospective := "a pending activation's number is read only by the Call's identity bound and the receiver order"
   [ ⟨`Kernel.State.emit, flow, tokens⟩,
     ⟨`Kernel.State.deferBegins, [`Kernel.Feature.MultiInstance], "deferred begins are stacked only by MultiInstance"⟩,

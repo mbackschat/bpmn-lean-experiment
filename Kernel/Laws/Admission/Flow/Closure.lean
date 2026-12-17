@@ -71,6 +71,7 @@ structure Faithful (reading : Reading) (program : Program) : Prop where
   compensationStart : ∀ subscription, reading.compensationStart subscription = true ↔ subscription.trigger = .compensation
   mayRunNone : ∀ element, Laws.Flow.MayRunNone element → reading.mayRunNone element = true
   nextInstance : ∀ element, Laws.Flow.NextInstance program element → reading.nextInstance element = true
+  interrupts : ∀ element, Laws.Flow.Interrupts element → reading.interrupts element = true
   writes : ∀ element, reading.writes element = Kernel.writes element
   boundaryWrites : ∀ boundary, reading.fires boundary = catchWrites boundary.subscription
 
@@ -304,6 +305,46 @@ theorem handler_sound {reading : Reading} {program : Program} (faithful : Faithf
     obtain ⟨⟨header, payload⟩, has, start⟩ := Option.bind_eq_some_iff.mp found
     exact .inr ⟨subscription, ⟨header, payload, has, start⟩, (faithful.compensationStart subscription).mp takes⟩
 
+/-- The handlers the walk's bare search finds, as the checker's search filters them (`handlersChecked`). -/
+theorem handlersOf_eq {reading : Reading} {program : Program} {thrower : Element} :
+    Kernel.Admission.Flow.handlersOf reading program thrower =
+      let chain := ancestors program program.elements.length thrower.header.parent
+      let scope := chain.find? fun scope => !((scope.scope?).bind fun (_, payload) => payload.kind.start?).isSome
+      (declaredIn program program.elements.length (match scope with
+        | some scope => program.children (some scope.header.id)
+        | none => program.siblings ((chain.getLast?).getD thrower).header)).filter fun element =>
+        handler reading element && Kernel.Admission.Flow.handedTo program (scope.map (·.header.id)) element := by
+  unfold Kernel.Admission.Flow.handlersOf
+  rfl
+
+/-- A subject the law gives a handler is among those `subjectsOf` lists. -/
+theorem subjectsOf_mem {program : Program} {found : Element} {id : ElementId} (subject : Laws.Flow.SubjectOf program found id) :
+    id ∈ Kernel.Admission.Flow.subjectsOf program found := by
+  unfold Kernel.Admission.Flow.subjectsOf
+  rcases subject with ⟨element, member, named, rfl⟩ | ⟨plain, parent⟩
+  · exact List.mem_append_left _ (List.mem_map.mpr ⟨element, List.mem_filter.mpr ⟨member, List.contains_iff_mem.mpr named⟩, rfl⟩)
+  · refine List.mem_append_right _ ?_
+    simp only [plain, parent, Bool.false_eq_true, ite_false, Option.toList_some, List.mem_singleton]
+
+theorem handedUp_of {program : Program} {level parent : Option ElementId} (handed : Laws.Flow.HandedUp program level parent) :
+    ∀ fuel, Kernel.Admission.Flow.handedUp program level fuel parent = true := by
+  induction handed with
+  | here => intro fuel; cases fuel <;> simp [Kernel.Admission.Flow.handedUp]
+  | up located unhandled _ ih =>
+    intro fuel
+    cases fuel with
+    | zero => rfl
+    | succ fuel => simp only [Kernel.Admission.Flow.handedUp, Option.bind_some, located, unhandled, List.isEmpty_nil, ih fuel,
+        Bool.and_self, Bool.or_true]
+
+/-- A handler whose subject's record the law hands up to `level`, `handedTo` finds there. -/
+theorem handedTo_of {program : Program} {level : Option ElementId} {found subject : Element} {id : ElementId}
+    (names : Laws.Flow.SubjectOf program found id) (located : program.element? id = some subject)
+    (handed : Laws.Flow.HandedUp program level subject.header.parent) :
+    Kernel.Admission.Flow.handedTo program level found = true := by
+  unfold Kernel.Admission.Flow.handedTo
+  exact List.any_eq_true.mpr ⟨id, subjectsOf_mem names, by simp only [located, Option.any_some, handedUp_of handed]⟩
+
 theorem runsThrough_of {reading : Reading} {program : Program} (faithful : Faithful reading program) {element : Element}
     (holds : Laws.Flow.RunsThrough element) : runsThrough reading element = true := by
   unfold Kernel.Admission.Flow.runsThrough
@@ -362,11 +403,96 @@ theorem programCatching_mem {picks : Subscription → Bool} {program : Program} 
   obtain ⟨element, member, caught⟩ := holds
   exact List.mem_flatMap.mpr ⟨element, member, catching_mem caught⟩
 
-/-- Every Signal catch, boundary and Event Sub-Process start of the program is among those a Signal throw resumes. -/
-theorem signalCatches_mem {program : Program} {visit : Laws.Flow.Visit}
-    (holds : Laws.Flow.ProgramCatching program Laws.Flow.Signalled visit) :
-    ofLaw visit ∈ program.elements.flatMap (catching signalled) :=
-  programCatching_mem (picks := signalled) holds
+/-- Two Signals the law gives one broadcast have one address. -/
+theorem sameSignal_of {program : Program} {left right : SignalTrigger} (same : Laws.Flow.SameSignal program left right) :
+    Kernel.Admission.Flow.sameSignal program left right = true := by
+  unfold Kernel.Admission.Flow.sameSignal
+  split
+  · rename_i named
+    rw [same named, beq_self_eq_true]
+  · rfl
+
+theorem of_sameSignal {program : Program} {left right : SignalTrigger}
+    (same : Kernel.Admission.Flow.sameSignal program left right = true) : Laws.Flow.SameSignal program left right := by
+  intro named
+  unfold Kernel.Admission.Flow.sameSignal at same
+  split at same
+  · exact beq_iff_eq.mp same
+  · rename_i every
+    rw [every] at named
+    cases named
+
+/-- The Signal `visit` waits for. -/
+@[expose] def Catches (visit : Laws.Flow.Visit) (signal : SignalTrigger) : Prop :=
+  ∃ subscription, Laws.Flow.visitSubscription visit = some subscription ∧ (triggerView subscription.trigger).signal = some signal
+
+theorem catches_eq {visit : Laws.Flow.Visit} {signal : SignalTrigger} (catches : Catches visit signal) :
+    ((Kernel.Admission.Flow.visitSubscription (ofLaw visit)).bind fun subscription =>
+      (triggerView subscription.trigger).signal) = some signal := by
+  obtain ⟨subscription, has, signals⟩ := catches
+  have same : Kernel.Admission.Flow.visitSubscription (ofLaw visit) = some subscription := by cases visit <;> exact has
+  rw [same]
+  exact signals
+
+/-- **Each resumption of a Signal subscription is in a batch**, `broadcasts` leaving none out. -/
+theorem broadcasts_covers {program : Program} {wakes : List Kernel.Admission.Flow.Visit} {visit : Laws.Flow.Visit}
+    {signal : SignalTrigger} (member : ofLaw visit ∈ wakes) (waits : Catches visit signal) :
+    ∃ batch ∈ Kernel.Admission.Flow.broadcasts program wakes, ofLaw visit ∈ batch := by
+  have covers : ∀ {signals : List SignalTrigger} {signal : SignalTrigger}, signal ∈ signals →
+      ∃ first ∈ Kernel.Admission.Flow.broadcasts.distinct program signals, Laws.Flow.SameSignal program first signal := by
+    intro signals
+    induction signals with
+    | nil => intro _ member; cases member
+    | cons head rest ih =>
+      intro signal member
+      unfold Kernel.Admission.Flow.broadcasts.distinct
+      by_cases same : Kernel.Admission.Flow.sameSignal program head signal = true
+      · exact ⟨head, List.mem_cons_self, of_sameSignal same⟩
+      · rcases List.mem_cons.mp member with rfl | later
+        · exact absurd (sameSignal_of ((Laws.Flow.sameSignal_equivalence program).refl _)) same
+        · obtain ⟨first, inside, near⟩ := ih later
+          refine ⟨first, List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨inside, ?_⟩), near⟩
+          simp only [Bool.not_eq_eq_eq_not, Bool.not_true]
+          exact Bool.eq_false_iff.mpr fun reached =>
+            same (sameSignal_of ((Laws.Flow.sameSignal_equivalence program).trans (of_sameSignal reached) near))
+  unfold Kernel.Admission.Flow.broadcasts
+  obtain ⟨first, inside, same⟩ := covers (List.mem_filterMap (f := fun visit =>
+    (Kernel.Admission.Flow.visitSubscription visit).bind fun subscription => (triggerView subscription.trigger).signal).mpr
+      ⟨_, member, catches_eq waits⟩)
+  refine ⟨_, List.mem_map.mpr ⟨first, inside, rfl⟩, List.mem_filter.mpr ⟨member, ?_⟩⟩
+  simp only [catches_eq waits, Option.any_some, sameSignal_of same]
+
+/-- **A batch holds every resumption of its Signal**: one whose Signal is another member's is in it, by
+`sameSignal_equivalence` and not by what admission refuses elsewhere. -/
+theorem broadcasts_closed {program : Program} {wakes batch : List Kernel.Admission.Flow.Visit}
+    (made : batch ∈ Kernel.Admission.Flow.broadcasts program wakes) {visit other : Laws.Flow.Visit}
+    {signal signal' : SignalTrigger} (inside : ofLaw visit ∈ batch) (waits : Catches visit signal)
+    (member : ofLaw other ∈ wakes) (waits' : Catches other signal') (same : Laws.Flow.SameSignal program signal signal') :
+    ofLaw other ∈ batch := by
+  unfold Kernel.Admission.Flow.broadcasts at made
+  obtain ⟨first, _, rfl⟩ := List.mem_map.mp made
+  have held := (List.mem_filter.mp inside).2
+  simp only [catches_eq waits, Option.any_some] at held
+  refine List.mem_filter.mpr ⟨member, ?_⟩
+  simp only [catches_eq waits', Option.any_some,
+    sameSignal_of ((Laws.Flow.sameSignal_equivalence program).trans (of_sameSignal held) same)]
+
+/-- Every Signal subscription the law says a throw may resume is among those `signalsCaught` lists. -/
+theorem signalsCaught_mem {program : Program} {element : Element} {visit : Laws.Flow.Visit}
+    (caught : Laws.Flow.SignalCaught program element visit) : ofLaw visit ∈ Kernel.Admission.Flow.signalsCaught program element := by
+  obtain ⟨thrown, signal, ⟨header, payload, has, throwing⟩, ⟨signals, host, member, holds⟩⟩ := caught
+  unfold Kernel.Admission.Flow.signalsCaught
+  simp only [has, Option.bind_some, throwing, signals]
+  refine List.mem_flatMap.mpr ⟨host, member, ?_⟩
+  have hears {subscription : Subscription} (hears : Laws.Flow.Hears program signal subscription) :
+      (triggerView subscription.trigger).signal.any (Kernel.Admission.Flow.sameSignal program signal) = true := by
+    obtain ⟨other, has, same⟩ := hears
+    simp only [has, Option.any_some, sameSignal_of same]
+  refine catching_mem ?_
+  cases holds with
+  | caught has caught takes => exact .caught has caught (hears takes)
+  | attached has inside takes => exact .attached has inside (hears takes)
+  | started starting takes => exact .started starting (hears takes)
 
 /-- Every Conditional catch, boundary and Event Sub-Process start of the program is among those a write arms. -/
 theorem conditionalCatches_mem {program : Program} {visit : Laws.Flow.Visit}
@@ -678,6 +804,117 @@ theorem mayRemove_of_removes {program : Program} (canonical : Canonical program)
   | none => rfl
   | some answer => exact removesChecked_sound canonical removes checked
 
+/-! ## Standing things -/
+
+/-- An admission use as the law's use of a standing thing. -/
+@[expose] def useOf (use : Kernel.Admission.Flow.Use) : Laws.Flow.Use where
+  thing := if use.tag = .compensates then .records use.id else .subscriptions use.id
+  takes := use.takes
+  named := decide (use.tag = .writes)
+
+/-- An element the law anchors a subscription at, `anchors` lists. -/
+theorem anchors_mem {program : Program} {visit : Laws.Flow.Visit} {id : ElementId}
+    (waits : ∀ {element : Element}, Laws.Flow.WaitsGateway element →
+      element.gateway?.any (fun (_, payload) => (routing payload).waits) = true)
+    (anchored : Laws.Flow.Anchors program visit id) : id ∈ Kernel.Admission.Flow.anchors program (ofLaw visit) := by
+  cases visit with
+  | completes caught =>
+    simp only [ofLaw, Kernel.Admission.Flow.anchors]
+    rcases anchored with rfl | ⟨flow, member, target, ⟨rfl, gateway, located, waiting⟩⟩
+    · exact List.mem_cons_self
+    · refine List.mem_cons_of_mem _ (List.mem_filterMap.mpr ⟨flow, List.mem_filter.mpr ⟨member, beq_iff_eq.mpr target⟩, ?_⟩)
+      simp only [located, Option.any_some, waits waiting, ite_true]
+  | fires boundary =>
+    obtain ⟨host, record, located, rfl⟩ := anchored
+    simp only [ofLaw, Kernel.Admission.Flow.anchors, located, Option.map_some, Option.toList_some, List.mem_singleton]
+  | enters started =>
+    simp only [ofLaw, Kernel.Admission.Flow.anchors]
+    rcases anchored with parent | ⟨parent, process, call, ⟨located, member, calls, rfl⟩⟩
+    · simp only [parent, List.mem_singleton]
+    · simp only [parent, located, Option.map_some, Option.getD_some]
+      exact List.mem_map.mpr ⟨call, calls_callers member calls, rfl⟩
+  | passes _ => cases anchored
+  | released _ => cases anchored
+
+/-- A resumption the law says takes its subscription, admission's does. -/
+theorem takesSubscription_of {reading : Reading} {program : Program} (faithful : Faithful reading program)
+    {visit : Laws.Flow.Visit} (takes : Laws.Flow.TakesSubscription visit) :
+    Kernel.Admission.Flow.takesSubscription reading (ofLaw visit) = true := by
+  cases visit with
+  | completes _ => rfl
+  | fires _ => exact takes
+  | enters started => exact faithful.interrupts started takes
+  | passes _ => cases takes
+  | released _ => cases takes
+
+/-- A name set that names only what `more` names makes true only what a write of `more` may. -/
+theorem mayMakeTrue_of {program : Program} {written more : NameSet} {visit : Laws.Flow.Visit}
+    (wider : ∀ name, (written.all = true ∨ name ∈ written.names) → more.all = true ∨ name ∈ more.names)
+    (every : written.all = true → more.all = true) (holds : Laws.Flow.MayMakeTrue program written visit) :
+    Kernel.Admission.Flow.mayMakeTrue program more (ofLaw visit) = true := by
+  obtain ⟨subscription, trigger, has, ⟨conditioned, filtered, reads⟩⟩ := holds
+  have same : Kernel.Admission.Flow.visitSubscription (ofLaw visit) = some subscription := by cases visit <;> exact has
+  have retriggers : (program.options.conditionalRetrigger == .eachWrite || (expressionReads trigger.condition).meets more) = true := by
+    rcases reads with each | meets
+    · rw [each]; rfl
+    · exact Bool.or_eq_true_iff.mpr (.inr (Laws.IL.NameSet.meets_mono every wider meets))
+  simp only [Kernel.Admission.Flow.mayMakeTrue, same, Option.any_some, conditioned, retriggers, Bool.and_true]
+  cases filter : trigger.variableName with
+  | none => rfl
+  | some name =>
+    simp only [Option.all_some, Bool.or_eq_true, List.contains_iff_mem]
+    exact wider name (filtered name filter)
+
+/-- **`usesOf` holds every use of the law** (`Laws.Flow.Uses`), for the elements `completed` lists and the names `written`
+holds: each use the law makes is listed for the same thing, taking it where the law takes it. `handles` is what
+`handlersChecked` settles of the handlers a throw may begin (`Kernel.Laws.Admission.Flow.handlersOf_sound`). -/
+theorem usesOf_sound {reading : Reading} {program : Program} (faithful : Faithful reading program)
+    (waits : ∀ {element : Element}, Laws.Flow.WaitsGateway element →
+      element.gateway?.any (fun (_, payload) => (routing payload).waits) = true)
+    {acts : Element → Prop} {names : NameSet → Prop} {completed : List ElementId} {written : NameSet}
+    (ran : ∀ element, acts element → program.element? element.header.id = some element ∧ element.header.id ∈ completed)
+    (wrote : ∀ found, names found → (found.all = true → written.all = true) ∧
+      ∀ name, (found.all = true ∨ name ∈ found.names) → written.all = true ∨ name ∈ written.names)
+    (handles : ∀ element found, acts element → Laws.Flow.Compensates element → Laws.Flow.HandlersOf program element found →
+      found ∈ Kernel.Admission.Flow.handlersOf reading program element)
+    {used : Laws.Flow.Use} (uses : Laws.Flow.Uses program acts names used) :
+    ∃ use ∈ Kernel.Admission.Flow.usesOf reading program completed written,
+      (useOf use).thing = used.thing ∧ (useOf use).named = used.named ∧ (used.takes = true → use.takes = true) := by
+  have listed {element : Element} (act : acts element) : element ∈ completed.eraseDups.filterMap program.element? :=
+    let ⟨located, done⟩ := ran element act
+    List.mem_filterMap.mpr ⟨_, List.mem_eraseDups.mpr done, located⟩
+  unfold Kernel.Admission.Flow.usesOf
+  cases uses with
+  | signals act caught anchored takes =>
+    refine ⟨_, List.mem_append_left _ (List.mem_append_left _ (List.mem_flatMap.mpr
+      ⟨_, List.mem_flatMap.mpr ⟨_, listed act, signalsCaught_mem caught⟩, List.mem_map.mpr ⟨_, anchors_mem waits anchored, rfl⟩⟩)),
+      rfl, rfl, fun taken => takesSubscription_of faithful (takes.mp taken)⟩
+  | @writes found visit _ _ holds some_ caught truth anchored takes =>
+    obtain ⟨every, wider⟩ := wrote _ holds
+    have wrote : (written.all || !written.names.isEmpty) = true := by
+      rcases some_ with named | all
+      · cases held : found.names with
+        | nil => exact absurd held named
+        | cons name _ =>
+          rcases wider name (.inr (held ▸ List.mem_cons_self)) with all | named
+          · simp only [all, Bool.true_or]
+          · cases held : written.names with
+            | nil => rw [held] at named; cases named
+            | cons _ _ => simp only [List.isEmpty_cons, Bool.not_false, Bool.or_true]
+      · simp only [every all, Bool.true_or]
+    simp only [wrote, ite_true]
+    refine ⟨_, List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr
+      ⟨_, List.mem_filter.mpr ⟨conditionalCatches_mem caught, mayMakeTrue_of wider every truth⟩,
+        List.mem_map.mpr ⟨_, anchors_mem waits anchored, rfl⟩⟩)),
+      rfl, rfl, fun taken => takesSubscription_of faithful (takes.mp taken)⟩
+  | @compensates element id act compensated =>
+    obtain ⟨compensates, handler, handled, subject⟩ := compensated
+    refine ⟨{ tag := .compensates, id, takes := true }, List.mem_append_right _ (List.mem_map.mpr
+      ⟨id, List.mem_flatMap.mpr ⟨_, listed act, ?_⟩, rfl⟩), rfl, rfl, fun _ => rfl⟩
+    unfold Kernel.Admission.Flow.compensated
+    simp only [faithful.compensates _ compensates, ite_true]
+    exact List.mem_flatMap.mpr ⟨handler, handles _ _ act compensates handled, subjectsOf_mem subject⟩
+
 /-! ## One step of the walk -/
 
 /-- A visit the law's walk makes on its own way from `element` is among `onwardVisits`, given what `continuing` reads of
@@ -797,137 +1034,6 @@ theorem onwardAlong_mem {reading : Reading} {program : Program} (faithful : Fait
     refine List.mem_append_right _ ?_
     simp only [ascends, empty nowhere, List.map_nil, List.isEmpty_nil, quietOf notHandler, Bool.not_false,
       Bool.and_self, ite_true, parentless, into, located, Option.map_some, Option.toList_some, List.mem_singleton, ofLaw]
-
-/-! ## Seated visits -/
-
-theorem targets_seated {program : Program} {flow : FlowId} {target : Element}
-    (targets : Laws.Flow.Targets program flow target) : Seated program (.enters target) :=
-  let ⟨_, _, found⟩ := targets
-  element?_mem found
-
-theorem catching_seated {program : Program} {picks : Subscription → Prop} {element : Element} {visit : Laws.Flow.Visit}
-    (member : element ∈ program.elements) (holds : Laws.Flow.Catching picks element visit) : Seated program visit := by
-  cases holds with
-  | caught => exact member
-  | attached has inside => exact ⟨element, member, _, has, inside⟩
-  | started => exact member
-
-theorem programCatching_seated {program : Program} {picks : Subscription → Prop} {visit : Laws.Flow.Visit}
-    (holds : Laws.Flow.ProgramCatching program picks visit) : Seated program visit :=
-  let ⟨_, member, caught⟩ := holds
-  catching_seated member caught
-
-theorem onChain_seated {program : Program} {element host : Element} (member : element ∈ program.elements)
-    (onChain : Laws.Flow.OnChain program element host) : host ∈ program.elements := by
-  rcases onChain with ⟨same, _⟩ | ⟨_, located⟩
-  · exact same ▸ member
-  · exact element?_mem located
-
-theorem catcher_seated {program : Program} {element : Element} {visit : Laws.Flow.Visit}
-    (catcher : Laws.Flow.Catcher program element visit) : element ∈ program.elements → Seated program visit := by
-  induction catcher with
-  | here holds =>
-    intro member
-    cases holds with
-    | boundary onChain has inside => exact ⟨_, onChain_seated member onChain, _, has, inside⟩
-    | host onChain => exact onChain_seated member onChain
-    | inner _ _ child => exact mem_children child
-    | level _ sibling => exact mem_siblings sibling
-  | caller _ member => exact fun _ => member
-  | outward _ member _ _ outer => exact fun _ => outer member
-
-theorem handlersOf_seated {program : Program} {thrower found : Element}
-    (holds : Laws.Flow.HandlersOf program thrower found) : found ∈ program.elements := by
-  obtain ⟨_, level, atLevel, declared⟩ := holds
-  have levelHeld : ∀ element ∈ level, element ∈ program.elements := by
-    rcases atLevel with ⟨_, _, _, ⟨_, made⟩⟩ | ⟨_, _, _, made⟩
-    · exact made ▸ fun _ child => mem_children child
-    · exact made ▸ fun _ sibling => mem_siblings sibling
-  induction declared with
-  | here inside => exact levelHeld _ inside
-  | inside _ _ child => exact mem_children child
-
-theorem catcherAlong_seated {program : Program} {chain tag : List ElementId} {element : Element}
-    {visit : Laws.Flow.Visit} (catcher : Laws.Flow.CatcherAlong program chain element visit tag) :
-    element ∈ program.elements → Seated program visit := by
-  induction catcher with
-  | blind catcher => exact catcher_seated catcher
-  | here holds => exact catcher_seated (.here holds)
-  | passes located => exact fun _ => element?_mem located
-  | outward located _ outer => exact fun _ => outer (element?_mem located)
-
-theorem onwardAlong_seated {program : Program} {walk : Laws.Flow.Walk} {chain tag : List ElementId} {element : Element}
-    {visit : Laws.Flow.Visit} (onward : Laws.Flow.OnwardAlong program walk chain element visit tag) :
-    Seated program visit := by
-  cases onward with
-  | blind onward =>
-    cases onward with
-    | next continues => exact let ⟨_, _, targets⟩ := continues; targets_seated targets
-    | parent _ _ _ _ _ located => exact element?_mem located
-    | caller _ _ _ _ _ inCalls => exact inCalls
-  | next continues => exact let ⟨_, _, targets⟩ := continues; targets_seated targets
-  | parent _ _ _ _ _ located => exact element?_mem located
-  | starter _ _ _ _ _ located => exact element?_mem located
-
-theorem beyondAlong_seated {program : Program} {chain tag : List ElementId} {element : Element} {visit : Laws.Flow.Visit}
-    (member : element ∈ program.elements) (beyond : Laws.Flow.BeyondAlong program chain element visit tag) :
-    Seated program visit := by
-  rcases beyond with ⟨_, catcher⟩ | ⟨_, besides⟩
-  · exact catcherAlong_seated catcher member
-  · cases besides with
-    | compensated _ holds => exact handlersOf_seated holds
-    | fellow _ _ _ _ _ holds => exact handlersOf_seated holds
-    | trigger _ inThrowers => exact inThrowers
-    | signalled _ caught => exact programCatching_seated caught
-
-theorem entering_seated {program : Program} {element : Element} {visit : Laws.Flow.Visit}
-    (member : element ∈ program.elements) (entered : Laws.Flow.Entering program element visit) : Seated program visit := by
-  cases entered with
-  | condition has inside => exact ⟨element, member, _, has, inside⟩
-  | arm _ _ targets => exact targets_seated targets
-  | child _ entered => exact mem_children entered.1
-  | start _ child => exact mem_children child
-  | empty => exact member
-
-theorem calledEntry_seated {program : Program} {element : Element} {visit : Laws.Flow.Visit}
-    (entered : Laws.Flow.CalledEntry program element visit) : Seated program visit := by
-  cases entered with
-  | start level child =>
-    obtain ⟨_, _, ⟨_, _, rfl⟩⟩ := level
-    exact Laws.IL.mem_processChildren child
-  | conditional level start =>
-    obtain ⟨_, _, ⟨_, _, rfl⟩⟩ := level
-    exact Laws.IL.mem_processChildren start
-
-/-- Every visit the law's walk reaches from seated starts is seated, in whatever called instance. -/
-theorem walked_seated {program : Program} {unit : Laws.Flow.WorkUnit}
-    (started : ∀ visit, unit.start visit → Seated program visit) {visit : Laws.Flow.Visit} {chain : List ElementId}
-    (reached : Laws.Flow.Walked program unit visit chain) : Seated program visit := by
-  induction reached with
-  | start begins => exact started _ begins
-  | completes _ step earlier =>
-    rcases step with onward | beyond | ⟨_, _, same, _⟩
-    · exact onwardAlong_seated onward
-    · exact beyondAlong_seated earlier beyond
-    · exact same ▸ earlier
-  | enters _ step earlier =>
-    rcases step with ⟨entered, _⟩ | ⟨called, _⟩ | ⟨_, onward | beyond⟩
-    · exact entering_seated earlier entered
-    · exact calledEntry_seated called
-    · exact onwardAlong_seated onward
-    · exact beyondAlong_seated earlier beyond
-  | fires _ _ targets => exact targets_seated targets
-  | released _ earlier => exact earlier
-  | arms _ _ _ caught => exact programCatching_seated caught
-  | releases _ _ member => exact member
-  | releasesOwn _ _ member => exact member
-
-/-- Every visit the law's walk reaches from seated starts is seated. -/
-theorem reaches_seated {program : Program} {unit : Laws.Flow.WorkUnit}
-    (started : ∀ visit, unit.start visit → Seated program visit) {visit : Laws.Flow.Visit}
-    (reached : Laws.Flow.Reaches program unit visit) : Seated program visit :=
-  let ⟨_, walked⟩ := reached
-  walked_seated started walked
 
 /-! ## Fuel the order checks read
 

@@ -76,15 +76,31 @@ structure Withdrawal where
   `UnhandledError.failsInstance`. -/
   everything : Bool := false
 
+/-- How a unit uses a thing that may stand when its closure begins and that other units use too: a Signal throw resumes a
+subscription, a write makes a Conditional one true, a Compensation throw or Cancel End compensates a record. -/
+inductive UseTag where
+  | signals
+  | writes
+  | compensates
+  deriving DecidableEq
+
+/-- A unit's use of the open subscriptions that hang on the element `id` (`anchors`), or of the compensation records of
+the Activity or Scope `id`. `takes` is whether the use ends them, as resuming a catch and firing an interrupting boundary
+or Event Sub-Process start do, and as every compensation does. -/
+structure Use where
+  tag : UseTag
+  id : ElementId
+  takes : Bool
+
 /-- What a walk found: the footprint of the shared names, whether a token may end, every element and boundary it
 reached (walked through, stopped at or fired), and the names written into scope occurrences of their own; and what it
 may do to other work in the instance (`interferes`): the elements it begins and completes, the regions it may remove,
-the elements whose open Signal subscriptions (`resumes`) or compensation records (`compensates`) it may act on, and
-the resumptions of the Signal subscriptions it leaves open (`wakes`). `taken` are the visits the walk took, each with
-the called instances it lies in (`Taken`); `exposed` are the elements it begins outside every called instance a Call of
-the walk started, where another unit's removal may reach them, which `checkedWalk` reads off the checked `taken`;
-`checked` is whether `Kernel.Admission.Flow.walkChecked` accepted `taken` as closed under the walk's rules, which the
-search alone never sets. -/
+the standing things it may act on (`uses`, `usesOf`), and the resumptions of the Signal subscriptions it leaves open
+(`wakes`). `taken` are the visits the walk took, each with the called instances it lies in (`Taken`); `exposed` are the
+elements it begins outside every called instance a Call of the walk started, where another unit's removal may reach
+them, which, as `uses`, `checkedWalk` reads off what the walk found; `checked` is whether
+`Kernel.Admission.Flow.walkChecked` accepted `taken` as closed under the walk's rules, which the search alone never
+sets. -/
 structure Closure where
   footprint : Footprint := {}
   ends : Bool := false
@@ -94,8 +110,7 @@ structure Closure where
   exposed : List ElementId := []
   completed : List ElementId := []
   withdraws : List Withdrawal := []
-  resumes : List ElementId := []
-  compensates : List ElementId := []
+  uses : List Use := []
   wakes : List Visit := []
   taken : List Taken := []
   checked : Bool := false
@@ -193,15 +208,39 @@ def declaredIn (program : Program) : Nat → List Element → List Element
   | fuel + 1, level => level.flatMap fun element =>
     element :: ((element.scope?).map fun (header, _) => declaredIn program fuel (program.children (some header.id))).getD []
 
+/-- The Activities and Scopes whose records a handler compensates: the Activities naming it, and a Compensation Event
+Sub-Process's Scope. -/
+def subjectsOf (program : Program) (handler : Element) : List ElementId :=
+  (program.elements.filter fun subject =>
+      ((subject.envelope?.map (·.compensationHandlers)).getD []).contains handler.header.id).map (·.header.id) ++
+    if handler.isCompensationActivity then [] else handler.header.parent.toList
+
+/-- Whether a record left in `parent` may reach `level`, `none` a process level: no Scope from `parent` outward keeps it
+before `level`. Running out of fuel, which only a cycle of Scopes does, answers yes. -/
+def handedUp (program : Program) (level : Option ElementId) : Nat → Option ElementId → Bool
+  | 0, _ => true
+  | fuel + 1, parent => parent == level || match parent.bind program.element? with
+    | some scope => ((scope.envelope?.map (·.compensationHandlers)).getD []).isEmpty && handedUp program level fuel scope.header.parent
+    | none => level.isNone
+
+/-- Whether a throw in `level`, `none` a process level, may find a record the handler `element` runs for: one of a subject
+inside `level` that no Scope between them keeps. A Scope retains its own record in its parent once it completed, and
+hands the records in it on there unless it has a handler, which then compensates them itself (BPMN 2.0.2 §13.5.5). -/
+def handedTo (program : Program) (level : Option ElementId) (element : Element) : Bool :=
+  (subjectsOf program element).any fun id => (program.element? id).any fun subject =>
+    handedUp program level program.elements.length subject.header.parent
+
 /-- The handlers a Compensation throw or Cancel End may begin: every handler declared under the nearest Scope enclosing
-it that is no Event Sub-Process, or under its process level. Which records it finds is the run's; any may be there. -/
+it that is no Event Sub-Process, or under its process level, whose records may reach it (`handedTo`). Which records it
+finds is the run's; any may be there. -/
 def handlersOf (reading : Reading) (program : Program) (thrower : Element) : List Element :=
   let enclosing := (ancestors program program.elements.length thrower.header.parent).find? fun scope =>
     !((scope.scope?).bind fun (_, payload) => payload.kind.start?).isSome
   let level := match enclosing with
     | some scope => program.children (some scope.header.id)
     | none => program.siblings ((ancestors program program.elements.length thrower.header.parent).getLast?.getD thrower).header
-  (declaredIn program program.elements.length level).filter (handler reading)
+  (declaredIn program program.elements.length level).filter fun element =>
+    handler reading element && handedTo program (enclosing.map (·.header.id)) element
 
 /-- The subscriptions a Signal or Conditional catch, boundary or Event Sub-Process start of `element` holds, as visits:
 a catch completes, a boundary fires, an Event Sub-Process begins. -/
@@ -215,13 +254,29 @@ def catching (picks : Subscription → Bool) (element : Element) : List Visit :=
 def signalled (subscription : Subscription) : Bool := (triggerView subscription.trigger).signal.isSome
 def conditional (subscription : Subscription) : Bool := subscription.trigger.condition?.isSome
 
+/-- Whether one throw may resume subscriptions to both Signals: they have one address, the `signalRef` under
+`SignalNames.identifier` (PC-SIGNAL-02), two that name none alike. Under `SignalNames.addresses`, whose name may be an
+expression, any two may. An equality, so that the Signals of a program fall into classes (`broadcasts`). -/
+def sameSignal (program : Program) (left right : SignalTrigger) : Bool :=
+  match program.options.signalNames with
+  | .identifier => left.signalRef == right.signalRef
+  | .addresses => true
+
+/-- The Signal subscriptions a Signal throw of `element` may resume, any of the program to its Signal (BPMN 2.0.2 §10.5.1,
+`sameSignal`). -/
+def signalsCaught (program : Program) (element : Element) : List Visit :=
+  match (element.event?.bind (·.2.throw?)).bind fun thrown => (throwView thrown).signal with
+  | some signal => program.elements.flatMap (catching fun subscription =>
+      (triggerView subscription.trigger).signal.any (sameSignal program signal))
+  | none => []
+
 /-- Every Conditional catch, boundary and Event Sub-Process start of the program, which a write may resume. -/
 def conditionalCatches (program : Program) : List Visit := program.elements.flatMap (catching conditional)
 
 /-- The visits a token's leaving `element` makes in the same closure beside its flows: the catchers of its raise, the
 handlers its Compensation throw or Cancel End begins and, when it is a handler that completes, the other handlers of
-every trigger that may begin it and that trigger's continuation; and every Signal catch a Signal throw resumes in the
-instance (CIB-OP-0019). -/
+every trigger that may begin it and that trigger's continuation; and every Signal catch a Signal throw may resume in the
+instance (`signalsCaught`, CIB-OP-0019). -/
 def beyond (reading : Reading) (program : Program) (element : Element) (completes : Bool) : List Visit :=
   let raised := if reading.raises element then catchers reading program element (program.elements.length + 1) else []
   raised ++ besides reading program element completes
@@ -234,10 +289,7 @@ where
           (handlersOf reading program thrower).any (·.header.id == element.header.id)).flatMap fun thrower =>
           (handlersOf reading program thrower).map Visit.enters ++ [Visit.completes thrower]
       else []
-    let signals := if ((element.event?.bind (·.2.throw?)).any fun thrown => (throwView thrown).signal.isSome) then
-        program.elements.flatMap (catching signalled)
-      else []
-    compensated ++ continued ++ signals
+    compensated ++ continued ++ signalsCaught program element
 
 /-- `beyond` from a visit lying in the called instances `chain` names (`Taken`): a raise's catchers along the chain
 (`catchersAlong`); the handlers, fellow handlers and Signal resumptions, which may lie anywhere, outside every such
@@ -363,6 +415,16 @@ def visitSubscription : Visit → Option Subscription
   | .enters element => (element.scope?).bind fun (_, payload) => payload.kind.start?
   | .passes _ => none
   | .released _ => none
+
+/-- The batches of `wakes`, resumptions of Signal subscriptions: for each Signal they catch, all one broadcast of it resumes
+(`sameSignal`). -/
+def broadcasts (program : Program) (wakes : List Visit) : List (List Visit) :=
+  let caught (visit : Visit) : Option SignalTrigger := (visitSubscription visit).bind fun subscription =>
+    (triggerView subscription.trigger).signal
+  let rec distinct : List SignalTrigger → List SignalTrigger
+    | [] => []
+    | signal :: rest => signal :: (distinct rest).filter (!sameSignal program signal ·)
+  (distinct (wakes.filterMap caught)).map fun signal => wakes.filter fun visit => (caught visit).any (sameSignal program signal)
 
 /-- Whether a write of `written` may make true the Conditional subscription `visit` resumes: under
 `ConditionalRetrigger.edge` only a write of a name its condition reads can turn it true (BPMN 2.0.2 Tables 10.89, 10.90);
@@ -505,6 +567,15 @@ def removal (reading : Reading) (element : Element) : List Withdrawal :=
     [{ source := element.header.id, root := element.header.parent, inclusive := false }]
   else []
 
+/-- The region completing an instance of `element` may remove: the body of a parallel loop with a completion condition,
+which the instance that makes it true ends with every instance still running (BPMN 2.0.2 §13.3.7). Under the loop's
+`asyncAfter` a job counts each instance in a closure of its own (R-04); the Activity's marks the body alone. -/
+def earlyEnd (reading : Reading) (element : Element) : List Withdrawal :=
+  if !reading.nextInstance element && ((element.envelope?).bind (·.multiInstance)).any fun loop =>
+      loop.completionCondition.isSome && !loop.asyncAfter then
+    [{ source := element.header.id, root := some element.header.id, inclusive := true }]
+  else []
+
 /-- The region an interrupting boundary's firing removes: its host with everything in it. -/
 def interruption (program : Program) (boundary : Boundary) : List Withdrawal :=
   if boundary.interrupting then
@@ -528,25 +599,34 @@ def anchors (program : Program) : Visit → List ElementId
   | .passes _ => []
   | .released _ => []
 
-/-- The elements whose open Signal subscriptions a Signal throw of `element` resumes: they are open only once the work
-that opens them began. -/
-def resumed (program : Program) (element : Element) : List ElementId :=
-  if ((element.event?.bind (·.2.throw?)).any fun thrown => (throwView thrown).signal.isSome) then
-    (program.elements.flatMap (catching signalled)).flatMap (anchors program)
-  else []
-
-/-- The Activities and Scopes whose records a handler compensates: the Activities naming it, and a Compensation Event
-Sub-Process's Scope. -/
-def subjectsOf (program : Program) (handler : Element) : List ElementId :=
-  (program.elements.filter fun subject =>
-      ((subject.envelope?.map (·.compensationHandlers)).getD []).contains handler.header.id).map (·.header.id) ++
-    if handler.isCompensationActivity then [] else handler.header.parent.toList
-
 /-- The Activities and Scopes whose records a Compensation throw or Cancel End of `element` may compensate: a handler's
 subject is the Activity naming it, a Compensation Event Sub-Process's its Scope. A record exists only once its subject
 completed. -/
 def compensated (reading : Reading) (program : Program) (element : Element) : List ElementId :=
   if reading.compensates element then (handlersOf reading program element).flatMap (subjectsOf program) else []
+
+/-- Whether a resumption ends the subscription it resumes: a catch's, and that of an interrupting boundary or Event
+Sub-Process start. -/
+def takesSubscription (reading : Reading) : Visit → Bool
+  | .completes _ => true
+  | .fires boundary => boundary.interrupting
+  | .enters started => reading.interrupts started
+  | .passes _ => false
+  | .released _ => false
+
+/-- The standing things a unit that runs the elements `completed` and writes `written` acts on: what hangs on the anchors
+of every subscription one of its Signal throws may resume (`signalsCaught`) or its writes may make true (`mayMakeTrue`),
+and the records its Compensation throws and Cancel Ends may compensate. What resumed the unit itself is not its own use:
+one batch of signals resumes everything a throw or a write wakes before any token moves. -/
+def usesOf (reading : Reading) (program : Program) (completed : List ElementId) (written : NameSet) : List Use :=
+  let ran := completed.eraseDups.filterMap program.element?
+  let woken := if written.all || !written.names.isEmpty then
+      (conditionalCatches program).filter (mayMakeTrue program written)
+    else []
+  let resumes (tag : UseTag) (visit : Visit) : List Use :=
+    (anchors program visit).map fun id => { tag, id, takes := takesSubscription reading visit }
+  (ran.flatMap (signalsCaught program)).flatMap (resumes .signals) ++ woken.flatMap (resumes .writes) ++
+    (ran.flatMap (compensated reading program)).map fun id => { tag := .compensates, id, takes := true }
 
 /-- The resumptions of the Signal subscriptions beginning `element` opens and leaves waiting: its catch and its
 boundaries when it `stops` there, an Event-Based Gateway's Signal arms, and the Signal Event Sub-Process starts of a
@@ -709,10 +789,8 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
         let add (part : Contribution) (found : Closure) : Closure :=
           { found with footprint := found.footprint.union part.footprint, locals := part.locals ++ found.locals
                        withdraws := part.withdraws ++ found.withdraws }
-        let acts (element : Element) (found : Closure) : Closure :=
-          { found with completed := element.header.id :: found.completed,
-                       resumes := resumed program element ++ found.resumes,
-                       compensates := compensated reading program element ++ found.compensates }
+        let ran (element : Element) (found : Closure) : Closure :=
+          { found with completed := element.header.id :: found.completed }
         let entry (element : Element) : List Taken :=
           (entering reading program element).map (·, chain) ++
             (calledEntry program element).map (·, calledChain element.header.id chain)
@@ -730,7 +808,8 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
                    locals := [], withdraws := [] } (reach element.header.id found), [])
           | .released element => (found, [(Visit.enters element, chain)])
           | .completes element =>
-            (acts element (add (contributionAlong reading program element chain) (reach element.header.id found)),
+            let found := ran element (add (contributionAlong reading program element chain) (reach element.header.id found))
+            ({ found with withdraws := earlyEnd reading element ++ found.withdraws },
               following element ++
                 if walk.ascends && reading.nextInstance element then [(Visit.enters element, chain)] else [])
           | .enters element =>
@@ -743,7 +822,7 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
             else
               let onward := continuing program element ++
                 ((element.scope?).map fun (header, _) => program.enteredChildren header.id).getD []
-              ({ acts element (add (contributionAlong reading program element chain) found) with
+              ({ ran element (add (contributionAlong reading program element chain) found) with
                   ends := found.ends || onward.isEmpty },
                 entry element ++ following element)
         -- Opening or ending a Conditional subscription, by beginning or completing its carrier or by removing it, reads
