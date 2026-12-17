@@ -418,12 +418,12 @@ theorem catch_owed {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked ct
     (unseeded : v ≠ .ofRoot .seed) {g : FlowId} {τ : ScopeOccurrenceId} {e : ElementId} {header : Header} {payload : EventPayload}
     {subscription : Subscription} (plain : PlainCatch ctx g e header payload subscription) {type_ : String}
     (typed : ctx.program.sourceType? e = some type_) {s : State} (at_ : Settled ctx.program s) (fresh : s.transitions.contains v = false)
-    (queued : s.queuedTokens[v]? = some (.flow g τ)) : Owed ctx v (.flow g τ) s (catchEffect τ e (armingReads subscription.trigger)) True where
-  told :=
-    have stands := queued_stands at_.formed queued
-    ⟨_, (catch_local declared unmarked unoffered unseeded plain typed at_.toResting fresh (stands_of at_.formed stands)).weaken fun _ keeping => keeping.1,
-      catch_told plain stands, fun _ => catch_beside plain stands queued⟩
-  settles at_ quiet queued ran := (catch_settled unmarked unoffered at_ quiet queued plain typed ran).1
-  confined _ _ ran _ _ outside := catch_confined unmarked unoffered plain typed at_ queued ran (outside _ rfl)
+    (queued : s.queuedTokens[v]? = some (.flow g τ)) :
+    Owed ctx (.token v (.flow g τ)) v s (catchEffect τ e (armingReads subscription.trigger)) True :=
+  have stands := queued_stands at_.formed queued
+  token_owed ⟨_, (catch_local declared unmarked unoffered unseeded plain typed at_.toResting fresh (stands_of at_.formed stands)).weaken fun _ keeping => keeping.1,
+      catch_told plain stands, .own .taken, fun _ => catch_beside plain stands queued⟩
+    (fun at_ quiet queued ran => (catch_settled unmarked unoffered at_ quiet queued plain typed ran).1)
+    fun _ _ ran _ _ outside => catch_confined unmarked unoffered plain typed at_ queued ran (outside _ rfl)
 
 end Kernel.Proofs.Concurrency.Equal

@@ -653,18 +653,16 @@ theorem terminate_owed {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered 
     {payload : EventPayload} (plain : PlainTerminate ctx f d header payload) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
     {s : State} (at_ : Settled ctx.program s) (fresh : s.transitions.contains u = false) {entry : ScopeOccurrence}
     (found : s.scopeMap[σ]? = some entry) (anchors : Removal.Anchors ctx.program (terminated header) entry) :
-    Owed ctx u (.flow f σ) s (terminateEffect σ d entry s) False where
-  told := by
-    have reaches := terminate_reaches (d := d) at_.formed found anchors
-    have stands : σ ∈ s.scopeMap := Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)
-    refine ⟨_, (terminate_local unmarked unoffered unseeded absorbs plain typed at_.toResting fresh stands).weaken
-      fun _ keeping => ⟨keeping.1, keeping.2 σ reaches⟩, ⟨fun c writes => ?_, fun c reads => ?_⟩, False.elim⟩
-    · exact writes.elim .own fun cleared => .removed reaches cleared.1 cleared.2.1 cleared.2.2
-    · cases reads with
-      | own owned => exact .own owned
-      | placed placed => exact .placed (place := ⟨σ, d⟩) rfl stands placed
-      | cleared cleared keyed => exact .removing reaches keyed cleared.1 cleared.2.1 cleared.2.2
-  settles at_ quiet queued ran := (terminate_settled unmarked unoffered at_ quiet absorbs queued plain typed ran).1
-  confined := False.elim
+    Owed ctx (.token u (.flow f σ)) u s (terminateEffect σ d entry s) False := by
+  refine token_owed ?_ (fun at_ quiet queued ran => (terminate_settled unmarked unoffered at_ quiet absorbs queued plain typed ran).1) False.elim
+  have reaches := terminate_reaches (d := d) at_.formed found anchors
+  have stands : σ ∈ s.scopeMap := Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)
+  refine ⟨_, (terminate_local unmarked unoffered unseeded absorbs plain typed at_.toResting fresh stands).weaken
+    fun _ keeping => ⟨keeping.1, keeping.2 σ reaches⟩, ⟨fun c writes => ?_, fun c reads => ?_⟩, .own .taken, False.elim⟩
+  · exact writes.elim .own fun cleared => .removed reaches cleared.1 cleared.2.1 cleared.2.2
+  · cases reads with
+    | own owned => exact .own owned
+    | placed placed => exact .placed (place := ⟨σ, d⟩) rfl stands placed
+    | cleared cleared keyed => exact .removing reaches keyed cleared.1 cleared.2.1 cleared.2.2
 
 end Kernel.Proofs.Concurrency.Equal

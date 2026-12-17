@@ -37,13 +37,16 @@ theorem throw_catch_commute {ctx : Ctx} (declared : Declared ctx) (law : Laws.Fl
   obtain ⟨fresh', unseeded'⟩ := ran_fresh ran'
   have idle : ¬ ∃ base, Reaches ctx.program s (throwEffect ctx σ d (beginReads ctx.program (.event header payload)) record s) base := fun ⟨_, _, _, _, _, h, _⟩ => h
   have idle' : ¬ ∃ base, Reaches ctx.program s (catchEffect τ e (armingReads subscription.trigger)) base := fun ⟨_, _, _, _, _, h, _⟩ => h
-  exact concurrent_commute law concurrent (bounded := fun _ _ => True) at_ quiet distinct queued queued'
+  have turn : ∀ {unit : UnitKey} {token : Token} {s : State}, firstBreadth s.queuedSignals = none → Turn (.token unit token) s := fun quiet _ _ _ => quiet
+  have armed := (catch_settled unmarked unoffered at_ quiet queued' catches typedE ran').2
+  simp only [← unitRun_token] at ran ran' ⊢
+  exact concurrent_commute (a := .token _ (.flow f σ)) (b := .token _ (.flow g τ)) law concurrent (bounded := fun _ _ => True) at_ distinct rfl rfl (shaped_token _ _ _) (shaped_token _ _ _) queued queued' (turn quiet)
+    (turn quiet)
     (throw_owed declared unmarked unoffered unseeded (absorbs_token ctx p i) throws typedD at_ fresh (queued_stands at_.formed queued))
     (catch_owed declared unmarked unoffered unseeded' catches typedE at_ fresh' queued')
     idle' (fun h => (idle h).elim) (fun _ _ h _ => idle ⟨_, h⟩)
     (throw_sound throws.role walked runs σ d s) (catch_sound catches.role walked' (Laws.IL.element?_header catches.found) τ)
-    (fun _ _ _ _ removes => removes.elim) (fun _ _ _ _ removes => removes.elim) ran ran' still
-    (catch_settled unmarked unoffered at_ quiet queued' catches typedE ran').2
+    (fun _ _ _ _ removes => removes.elim) (fun _ _ _ _ removes => removes.elim) ran ran' (turn still) (turn armed)
 
 /-- **A Terminate End and a catch that begin concurrently commute on the registered hooks, from the admission law.** The law
 keeps the catch's element out of the region the Terminate End removes, so its token lies outside the scope occurrence that is
@@ -67,14 +70,16 @@ theorem terminate_catch_commute {ctx : Ctx} (declared : Declared ctx) (law : Law
   obtain ⟨fresh, unseeded⟩ := ran_fresh ran
   obtain ⟨fresh', unseeded'⟩ := ran_fresh ran'
   have idle : ¬ ∃ base, Reaches ctx.program s (catchEffect τ e (armingReads subscription.trigger)) base := fun ⟨_, _, _, _, _, h, _⟩ => h
-  exact concurrent_commute law concurrent at_ quiet distinct queued queued'
+  have turn : ∀ {unit : UnitKey} {token : Token} {s : State}, firstBreadth s.queuedSignals = none → Turn (.token unit token) s := fun quiet _ _ _ => quiet
+  have cleared := (terminate_settled unmarked unoffered at_ quiet (absorbs_token ctx p i) queued terminates typedD ran).2
+  have armed := (catch_settled unmarked unoffered at_ quiet queued' catches typedE ran').2
+  simp only [← unitRun_token] at ran ran' ⊢
+  exact concurrent_commute (a := .token _ (.flow f σ)) (b := .token _ (.flow g τ)) law concurrent at_ distinct rfl rfl (shaped_token _ _ _) (shaped_token _ _ _) queued queued' (turn quiet) (turn quiet)
     (terminate_owed unmarked unoffered unseeded (absorbs_token ctx p i) terminates typedD at_ fresh found anchors)
     (catch_owed declared unmarked unoffered unseeded' catches typedE at_ fresh' queued')
     (fun h => (idle h).elim) (fun _ => trivial) (fun _ _ _ h => idle ⟨_, h⟩)
     (terminate_sound terminates.role walked at_.formed d found anchors) (catch_sound catches.role shared (Laws.IL.element?_header catches.found) τ)
     (exposed_apart il nests.1 at_.formed (catch_exposes catches.target catches.found shared at_.formed nests queued'))
-    (fun _ _ _ _ removes => removes.elim) ran ran'
-    (terminate_settled unmarked unoffered at_ quiet (absorbs_token ctx p i) queued terminates typedD ran).2
-    (catch_settled unmarked unoffered at_ quiet queued' catches typedE ran').2
+    (fun _ _ _ _ removes => removes.elim) ran ran' (turn cleared) (turn armed)
 
 end Kernel.Proofs.Concurrency.Equal

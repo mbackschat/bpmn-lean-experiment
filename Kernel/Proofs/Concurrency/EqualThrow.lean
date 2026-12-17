@@ -602,10 +602,9 @@ theorem throw_owed {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked ct
     {payload : EventPayload} {record : SignalThrow} {out : FlowId} (plain : PlainThrow ctx f d header payload record out) {type_ : String}
     (typed : ctx.program.sourceType? d = some type_) {s : State} (at_ : Settled ctx.program s) (fresh : s.transitions.contains u = false)
     (stands : σ ∈ s.scopeMap) :
-    Owed ctx u (.flow f σ) s (throwEffect ctx σ d (beginReads ctx.program (.event header payload)) record s) False where
-  told := ⟨_, (throw_local declared unmarked unoffered unseeded absorbs plain typed at_.toResting fresh (stands_of at_.formed stands)).weaken
-    fun _ keeping => keeping.1, throw_told at_.formed stands, False.elim⟩
-  confined := False.elim
-  settles at_ quiet queued ran := throw_settled unmarked unoffered at_ quiet absorbs queued plain typed ran
+    Owed ctx (.token u (.flow f σ)) u s (throwEffect ctx σ d (beginReads ctx.program (.event header payload)) record s) False :=
+  token_owed ⟨_, (throw_local declared unmarked unoffered unseeded absorbs plain typed at_.toResting fresh (stands_of at_.formed stands)).weaken
+      fun _ keeping => keeping.1, throw_told at_.formed stands, .own .taken, False.elim⟩
+    (fun at_ quiet queued ran => throw_settled unmarked unoffered at_ quiet absorbs queued plain typed ran) False.elim
 
 end Kernel.Proofs.Concurrency.Equal
