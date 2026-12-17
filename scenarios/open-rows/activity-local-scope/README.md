@@ -10,7 +10,9 @@ In the two Call models the Process `Process_Request` calls `Process_Check`, whos
 | [call-condition-copied-output](call-condition-copied-output.bpmn) | `approved`, which the Call's output copy writes from the called `verdict` |
 | [parallel-own-input](parallel-own-input.bpmn) | the completion condition reads `halt`, an input parameter of the parallel instance |
 | [sequential-own-input](sequential-own-input.bpmn) | the same, sequentially |
-| [sequential-condition-item](sequential-condition-item.bpmn) | the outgoing condition reads `item`, the sequential loop's element variable |
+| [sequential-condition-item](sequential-condition-item.bpmn) | the outgoing condition reads `item`, the sequential loop's element variable, beside a default flow |
+| [sequential-condition-item-without-default](sequential-condition-item-without-default.bpmn) | both outgoing conditions read `item`, and no flow is the default |
+| [sequential-default-flow](sequential-default-flow.bpmn) | the outgoing condition reads the process's `eligible`, beside a default flow |
 
 | Schedule | Case it exercises |
 |---|---|
@@ -21,5 +23,7 @@ In the two Call models the Process `Process_Request` calls `Process_Check`, whos
 | [sequential-input-condition](sequential-input-condition.scenario.json) | the same, sequentially |
 | [parallel-submission-names-input](parallel-submission-names-input.scenario.json) | the first completion submits `halt`, which names the instance's input |
 | [sequential-item-condition](sequential-item-condition.scenario.json) | both instances complete, the last entry satisfying the condition |
+| [sequential-item-without-default](sequential-item-without-default.scenario.json) | the same, without a default flow |
+| [sequential-default-flow](sequential-default-flow.scenario.json) | both instances complete while `eligible` holds |
 
 The schedules carry no expected variable or Process state; the retained CIB evidence is the answer.
