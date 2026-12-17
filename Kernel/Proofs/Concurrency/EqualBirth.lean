@@ -20,8 +20,8 @@ open Kernel.Laws.Hooks (Declared)
 
 /-- What keeps a scope occurrence busy keeps it busy where all of it stands. -/
 theorem busy_stays {s t : State} (scopes : t.scopeMap = s.scopeMap) (slots : t.slots.keptAlive = s.slots.keptAlive) (batch : s.batchTokens = [])
-    (items : ∀ (key : ItemKey) item, s.openItems[key]? = some item → t.openItems[key]? = some item)
-    (records : ∀ (id : OccurrenceId) occurrence, s.occurrenceMap[id]? = some occurrence → t.occurrenceMap[id]? = some occurrence)
+    (items : ∀ (key : ItemKey) item, s.openItems[key]? = some item → t.openItems[key]? = some item ∨ item.scope ∈ t.busyScopes)
+    (records : ∀ (id : OccurrenceId) occurrence, s.occurrenceMap[id]? = some occurrence → t.occurrenceMap[id]? = some occurrence ∨ occurrence.scope ∈ t.busyScopes)
     (tokens : ∀ (key : UnitKey) token, s.queuedTokens[key]? = some token → t.queuedTokens[key]? = some token ∨ token.busyScope ∈ t.busyScopes) :
     ∀ x ∈ s.busyScopes, x ∈ t.busyScopes := by
   intro x busy
@@ -42,15 +42,19 @@ theorem busy_stays {s t : State} (scopes : t.scopeMap = s.scopeMap) (slots : t.s
   · obtain ⟨item, member, rfl⟩ := List.mem_map.mp item
     obtain ⟨member, active⟩ := List.mem_filter.mp member
     obtain ⟨key, held⟩ := mem_itemList.mp member
+    rcases items key _ held with stays | busy
+    case inr => exact busy
     unfold State.busyScopes
     simp only [List.mem_append]
-    exact .inl (.inl (.inl (.inr (List.mem_map.mpr ⟨_, List.mem_filter.mpr ⟨mem_itemList.mpr ⟨key, items key _ held⟩, active⟩, rfl⟩))))
+    exact .inl (.inl (.inl (.inr (List.mem_map.mpr ⟨_, List.mem_filter.mpr ⟨mem_itemList.mpr ⟨key, stays⟩, active⟩, rfl⟩))))
   · obtain ⟨occurrence, member, rfl⟩ := List.mem_map.mp record
     obtain ⟨member, begun⟩ := List.mem_filter.mp member
     obtain ⟨id, held⟩ := mem_occurrenceList.mp (occurrences_eq s ▸ member)
+    rcases records id _ held with stays | busy
+    case inr => exact busy
     unfold State.busyScopes
     simp only [List.mem_append]
-    exact .inl (.inl (.inr (List.mem_map.mpr ⟨occurrence, List.mem_filter.mpr ⟨occurrences_eq t ▸ mem_occurrenceList.mpr ⟨id, records id occurrence held⟩, begun⟩, rfl⟩)))
+    exact .inl (.inl (.inr (List.mem_map.mpr ⟨occurrence, List.mem_filter.mpr ⟨occurrences_eq t ▸ mem_occurrenceList.mpr ⟨id, stays⟩, begun⟩, rfl⟩)))
   · unfold State.busyScopes
     simp only [List.mem_append]
     rw [show t.scopes = s.scopes by rw [scopes_eq, scopes_eq, scopes]]
@@ -166,8 +170,9 @@ theorem catch_lives {hooks : Hooks} (binds : Binds hooks) {ctx : Ctx} (unmarked 
       simp only [Bool.not_eq_true', ← Bool.not_eq_true, List.contains_iff_mem] at still ⊢
       refine fun busy => still (busy_stays (s := s) scopes_ (by rw [show _ = s.slots from slots_]) batched (fun key item held => ?_) (fun id occurrence held => ?_)
         (fun key token held => ?_) _ busy)
-      · exact items' ▸ waits key item held
-      · show b.occurrenceMap[id]? = some occurrence
+      · exact .inl (items' ▸ waits key item held)
+      · refine .inl ?_
+        show b.occurrenceMap[id]? = some occurrence
         rw [records_, Std.ExtTreeMap.getElem?_insert]
         split
         · next same => rw [← Std.LawfulEqCmp.compare_eq_iff_eq.mp same, absent] at held; cases held
@@ -187,5 +192,138 @@ theorem catch_lives {hooks : Hooks} (binds : Binds hooks) {ctx : Ctx} (unmarked 
           show b.queuedTokens[key]? = some token
           rw [tokens_, Std.ExtTreeMap.getElem?_erase]
           simp [Ne.symm same, held]
+
+/-! ## A unit that queues one item -/
+
+/-- A birth that bears one item, at its parent's place. -/
+def heir (program : Program) (child : Item) : Birth program Item where
+  born y := y = child
+  keep _ lineage := lineage.length
+  ext _ := []
+  rerooted _ := False
+  roots _ _ := False
+
+/-- **A unit that queues one item owes the ghost that item's place**: where its own lies, the item lies. -/
+theorem heir_valid {program : Program} {live live' : Item → Prop} {cover cover' : Laws.Flow.Account → Item → Prop} {g : Lineage program} {parent child : Item}
+    (consumed : live parent ∧ ¬ live' parent) (lives : ∀ y, live' y → live y ∨ y = child) (covers : ∀ y A, live y → live' y → cover A y → cover' A y)
+    (lies : ∀ A, cover A parent → cover' A child) : (heir program child).Valid live live' cover cover' g parent where
+  consumed := consumed
+  survives y active survives := by
+    have was := (lives y active).resolve_right survives.2
+    exact ⟨was, fun A => covers y A was active⟩
+  descends y lu _ _ born _ a _ b covered := by cases born; exact lies _ covered
+  kept := Birth.provenance_whole _ fun _ _ _ => Nat.le_refl _
+  siblings _ _ _ _ _ _ _ one other apart := absurd (one.trans other.symm) apart
+  rerootRooted _ _ rooted := rooted.elim
+  rerootParted _ _ _ _ rooted := rooted.elim
+
+/-- What the unit of a firing leaves live: what was, but itself, and the token on the catch's way out. -/
+theorem fire_lives {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {w batch : UnitKey} (absorbs : Absorbs ctx w)
+    {item : OpenItem} {occurrence : Occurrence} {firing : SignalFiring} {header : Header} {payload : EventPayload} {subscription : Subscription}
+    {out : FlowId} (plain : PlainFire ctx item occurrence firing header payload subscription out) {type_ : String}
+    (typed : ctx.program.sourceType? item.element = some type_) {s t : State} (at_ : Settled ctx.program s) (waiting : Waiting item occurrence s)
+    (queued : s.queuedSignals[w]? = some (.fire item.id (.signal firing)))
+    (ran : unitRun Registry.hooks ctx (.signal w (.fire item.id (.signal firing)) batch) s = .ok t) :
+    ¬ Active t (.signal w) ∧ t.queuedTokens[w.tokenUnit 0]? = some (.flow out occurrence.scope) ∧ ∀ y, Active t y → Active s y ∨ y = .token (w.tokenUnit 0) := by
+  obtain ⟨⟨formed', _⟩, fresh, unseeded⟩ := signalRun_formed at_.formed at_.between queued ran
+  have ran' : fireRun w item occurrence out s = .ok (t, ()) := unitRun_fire at_.toResting unmarked unoffered unseeded fresh absorbs plain typed waiting batch ▸ lift_ok.mpr ran
+  obtain ⟨a, _, leaves, ran⟩ := andThen_split ran'
+  obtain ⟨b, _, ended, last⟩ := andThen_split ran
+  have leaves := ok_state leaves
+  have ended := ok_state ended
+  have last := ok_state last
+  dsimp only at leaves ended last
+  have batched : s.batchTokens = [] := congrArg (·.2.2.1) at_.running
+  have signalled : s.batchSignals = [] := congrArg (·.2.2.2.1) at_.running
+  obtain ⟨scope, _⟩ := waiting.lies at_.formed
+  rw [resumed_shape at_.formed waiting plain.site] at leaves
+  have tokens_ : b.queuedTokens = s.queuedTokens.insert (w.tokenUnit 0) (.flow out occurrence.scope) := by
+    rw [ended, leaves]; simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq, batched]
+  have signals_ : b.queuedSignals = s.queuedSignals.erase w := by rw [ended, leaves]; simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq, signalled]
+  have records_ : b.occurrenceMap = s.occurrenceMap.erase item.id.occurrence := by rw [ended, leaves]; simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq]
+  have items_ : b.openItems = s.openItems.erase item.id := by rw [ended, leaves]; simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq]
+  have scopes_ : b.scopeMap = s.scopeMap := by rw [ended, leaves]; simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq]
+  have slots_ : b.slots = s.slots := by rw [ended, leaves]; simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq]
+  subst last
+  have token : b.queuedTokens[w.tokenUnit 0]? = some (.flow out occurrence.scope) := by rw [tokens_]; simp
+  refine ⟨fun ⟨signal, held⟩ => ?_, token, fun y active => ?_⟩
+  · simp [signals_] at held
+  · cases y with
+    | parked => exact active.elim
+    | signal key =>
+      obtain ⟨signal, held⟩ := active
+      have held : b.queuedSignals[key]? = some signal := held
+      rw [signals_, Std.ExtTreeMap.getElem?_erase] at held
+      split at held
+      · cases held
+      · exact .inl ⟨signal, held⟩
+    | token key =>
+      obtain ⟨token, held⟩ := active
+      have held : b.queuedTokens[key]? = some token := held
+      rw [tokens_, Std.ExtTreeMap.getElem?_insert] at held
+      split at held
+      · next same => exact .inr (by rw [Std.LawfulEqCmp.compare_eq_iff_eq.mp same])
+      · exact .inl ⟨token, held⟩
+    | idle other =>
+      refine .inl ?_
+      obtain ⟨checked, listed, named⟩ := active
+      refine ⟨checked, ?_, named⟩
+      unfold idleChecks at listed ⊢
+      obtain ⟨member, idle⟩ := List.mem_filter.mp listed
+      refine List.mem_filter.mpr ⟨by rw [scopes_eq] at member ⊢; exact scopes_ ▸ member, ?_⟩
+      simp only [Bool.and_eq_true] at idle ⊢
+      refine ⟨⟨idle.1.1, ?_⟩, idle.2⟩
+      have still := idle.1.2
+      rw [idle_busyScopes formed'.busy] at still
+      rw [idle_busyScopes at_.formed.busy]
+      simp only [Bool.not_eq_true', ← Bool.not_eq_true, List.contains_iff_mem] at still ⊢
+      have out_ : occurrence.scope ∈ ({ b with reporting := [] } : State).busyScopes := by
+        unfold State.busyScopes
+        simp only [List.mem_append]
+        refine .inl (.inl (.inl (.inl (List.mem_map.mpr ⟨.flow out occurrence.scope, ?_, busyScope_flow _ _⟩))))
+        simp only [State.allTokens, List.mem_append]
+        exact .inl (List.mem_map.mpr ⟨_, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr token, rfl⟩)
+      refine fun busy => still (busy_stays (s := s) scopes_ (by rw [show _ = s.slots from slots_]) batched (fun key other held => ?_) (fun id other held => ?_)
+        (fun key token held => ?_) _ busy)
+      · by_cases same : item.id = key
+        · subst same
+          obtain rfl := Option.some.inj (waiting.stands.symm.trans held)
+          obtain ⟨owner, inside, same, _, here⟩ := at_.formed.owned.itemOccurrences _ (mem_itemList.mpr ⟨_, held⟩)
+          have keyed := at_.formed.owned.occurrenceKeys _ inside
+          rw [same] at keyed
+          exact .inr (here ▸ keyed ▸ scope ▸ out_)
+        · refine .inl ?_
+          show b.openItems[key]? = some other
+          rw [items_, Std.ExtTreeMap.getElem?_erase]
+          simp [same, held]
+      · by_cases same : item.id.occurrence = id
+        · subst same
+          obtain rfl := Option.some.inj (waiting.record.symm.trans held)
+          exact .inr out_
+        · refine .inl ?_
+          show b.occurrenceMap[id]? = some other
+          rw [records_, Std.ExtTreeMap.getElem?_erase]
+          simp [same, held]
+      · refine .inl ?_
+        show b.queuedTokens[key]? = some token
+        rw [tokens_, Std.ExtTreeMap.getElem?_insert]
+        split
+        · next same =>
+          rw [← Std.LawfulEqCmp.compare_eq_iff_eq.mp same] at held
+          rcases at_.formed.queues.1 w 0 (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [held]; rfl)) with ran | seed
+          · rw [fresh] at ran; cases ran
+          · exact absurd seed unseeded
+        · exact held
+
+/-- **Where a completed catch lies, the token it leaves on lies**: one step of the law's walk. -/
+theorem fire_descends {ctx : Ctx} {item : OpenItem} {occurrence : Occurrence} {firing : SignalFiring} {header : Header} {payload : EventPayload}
+    {subscription : Subscription} {out : FlowId} (plain : PlainFire ctx item occurrence firing header payload subscription out) {target : Element}
+    (targets : Laws.Flow.Targets ctx.program out target) {unit : Laws.Flow.WorkUnit} {chain : List ElementId}
+    (walked : Laws.Flow.Walked ctx.program unit (.completes (.event header payload)) chain) : ∃ chain, Laws.Flow.Walked ctx.program unit (.enters target) chain := by
+  have onward : Laws.Flow.Continuing ctx.program (.event header payload) target :=
+    ⟨out, .inl (by rw [show (Element.event header payload).outgoing = payload.outgoing from Laws.IL.outgoing_event header payload, plain.outgoing]; exact List.mem_singleton.mpr rfl), targets⟩
+  cases chain with
+  | nil => exact ⟨_, .completes walked (.inl (.blind (.next onward)))⟩
+  | cons => exact ⟨_, .completes walked (.inl (.next onward))⟩
 
 end Kernel.Proofs.Concurrency.Equal
