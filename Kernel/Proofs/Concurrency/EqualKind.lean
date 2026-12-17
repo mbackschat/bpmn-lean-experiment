@@ -40,7 +40,96 @@ theorem Placed.back {s s' : State} {base : ScopeOccurrenceId} (agree : ∀ c, Pl
     have owner : s'.occurrenceMap[_]? = s.occurrenceMap[_]? := agree _ (.owner above held' names)
     exact .home above held' names (owner.symm.trans owns) beyond
 
+/-- The unit has not run in this closure. -/
+def Fresh (s : State) (key : UnitKey) : Prop := s.transitions.contains key = false ∧ key ≠ .ofRoot .seed
+
+/-- **What is queued has not run**, and what ran was queued by what ran. -/
+structure Unrun (s : State) : Prop where
+  tokens : ∀ (key : UnitKey) token, s.queuedTokens[key]? = some token → Fresh s key
+  signals : ∀ (key : UnitKey) signal, s.queuedSignals[key]? = some signal → Fresh s key
+  parents : ∀ (parent : UnitKey) index, Fresh s parent → s.transitions.contains (parent.tokenUnit index) = false ∧ s.transitions.contains (parent.signalUnit index) = false
+
 variable {ctx : Ctx}
+
+theorem tokenUnit_ne (key : UnitKey) (index : Nat) : key.tokenUnit index ≠ key := fun same => by
+  have := UnitKey.breadth_push key (.token index)
+  rw [show key.push (.token index) = key from same, UnitKey.breadth_eq_eq.mpr rfl] at this
+  cases this
+
+theorem signalUnit_ne (key : UnitKey) (index : Nat) : key.signalUnit index ≠ key := fun same => by
+  have := UnitKey.breadth_push key (.signal index)
+  rw [show key.push (.signal index) = key from same, UnitKey.breadth_eq_eq.mpr rfl] at this
+  cases this
+
+/-- **Every unit keeps it**, by what its effect tells and that its own item is gone: no invariant of a hook. -/
+theorem Unrun.kept {inv : State → Prop} {K : Cover} {s t : State} {work : Enabled} {key : UnitKey} {effect : Bridge.Effect} {F : Footprint} (unrun : Unrun s)
+    (fit : Fit ctx.program s) (owing : Owing ctx inv K s work key effect F) (keyed : Keyed work key) (shaped : Shaped work) (ready : Ready work s)
+    (gone : t.queuedTokens[key]? = none ∧ t.queuedSignals[key]? = none) (ran : unitRun Registry.hooks ctx work s = .ok t) : Unrun t := by
+  obtain ⟨_, _, kept⟩ := owing.local_ s ⟨fit.settled.toResting, fun base _ => .refl base s⟩ (fun c _ => .refl c s) _ () (lift_ok.mpr ran)
+  have others : ∀ {k : UnitKey}, k ≠ key → t.transitions.contains k = s.transitions.contains k := fun {k} other => by
+    have same : t.transitions[k]? = s.transitions[k]? := ((kept (.transition k)).2 fun writes => by
+      cases owing.told.writes _ writes with
+      | own owned => cases owned; exact other rfl
+      | taken _ _ held => cases held
+      | removed _ _ _ clears => cases clears).1
+    rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, Std.ExtTreeMap.contains_eq_isSome_getElem?, same]
+  have children := unrun.parents key
+  have fresh := owing.unrun
+  have grows : ∀ {k : UnitKey}, Fresh t k → Fresh s k := fun {k} still => by
+    by_cases same : k = key
+    · exact same ▸ fresh
+    · exact ⟨(others same) ▸ still.1, still.2⟩
+  have born : ∀ index, Fresh t (key.tokenUnit index) ∧ Fresh t (key.signalUnit index) := fun index => by
+    have unseeded : ∀ step, key.push step ≠ .ofRoot .seed := fun step => UnitKey.push_ne_ofRoot key step .seed
+    exact ⟨⟨(others (tokenUnit_ne key index)).trans (children index fresh).1, unseeded _⟩, (others (signalUnit_ne key index)).trans (children index fresh).2, unseeded _⟩
+  refine ⟨fun k token held => ?_, fun k signal held => ?_, fun parent index still => ?_⟩
+  · have other : k ≠ key := fun same => by rw [same, gone.1] at held; cases held
+    by_cases wrote : F.writes (.token k)
+    · cases owing.told.writes _ wrote with
+      | own owned =>
+        cases owned with
+        | taken => exact absurd rfl other
+        | token index => exact (born index).1
+      | taken _ _ held' => cases held'
+      | removed _ _ _ clears =>
+        -- A removal clears a token; what stands after it stood before.
+        cases clears with
+        | token _ was =>
+          have old := unrun.tokens k _ was
+          exact ⟨(others other).trans old.1, old.2⟩
+    · have same : t.queuedTokens[k]? = s.queuedTokens[k]? := ((kept (.token k)).2 wrote).1
+      have old := unrun.tokens k _ (same.symm.trans held)
+      exact ⟨(others other).trans old.1, old.2⟩
+  · have other : k ≠ key := fun same => by rw [same, gone.2] at held; cases held
+    by_cases wrote : F.writes (.signal k)
+    · cases owing.told.writes _ wrote with
+      | own owned =>
+        cases owned with
+        | taking => exact absurd rfl other
+        | signal index => exact (born index).2
+      | taken _ _ held' => cases held'
+      | removed _ _ _ clears => cases clears
+    · have same : t.queuedSignals[k]? = s.queuedSignals[k]? := ((kept (.signal k)).2 wrote).1
+      have old := unrun.signals k _ (same.symm.trans held)
+      exact ⟨(others other).trans old.1, old.2⟩
+  · have was := grows still
+    by_cases same : parent = key
+    · subst same; exact ⟨(born index).1.1, (born index).2.1⟩
+    obtain ⟨one, two⟩ := unrun.parents parent index was
+    have left : ¬ (s.transitions.contains parent = true ∨ parent = .ofRoot .seed) := fun either => either.elim (fun ran => by rw [was.1] at ran; cases ran) was.2
+    refine ⟨?_, ?_⟩
+    · by_cases ours : parent.tokenUnit index = key
+      · refine absurd ours.symm ((shaped key keyed).1 (fun _ _ named => ?_) parent index)
+        subst named
+        obtain rfl := keyed
+        exact left (fit.settled.formed.queues.1 parent index (ours ▸ Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [show s.queuedTokens[_]? = _ from ready]; rfl)))
+      · exact (others ours).trans one
+    · by_cases ours : parent.signalUnit index = key
+      · refine absurd ours.symm ((shaped key keyed).2 (fun _ _ _ named => ?_) parent index)
+        subst named
+        obtain rfl := keyed
+        exact left (fit.settled.formed.queues.2.1 parent index (ours ▸ Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [ready.1]; rfl)))
+      · exact (others ours).trans two
 
 /-- The tokens that begin a catch Event and lie in the account: what the program says of the Event, and the one fact of the state, that
 the token is queued. -/
