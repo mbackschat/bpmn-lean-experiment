@@ -97,6 +97,69 @@ theorem Step.turn {New : Item → Prop} {branch : Item → Branch ctx.program} (
       obtain ⟨stays, place, nears, nears'⟩ := step.leaves x z new.1 owed held inside outside
       exact ⟨stays, place, nears.covers held later, nears'.covers new.2.2 later⟩ }
 
+/-! ## The two shapes of a unit that leaves no group -/
+
+/-- **What a unit that stays in every group it runs in owes.** -/
+structure Stays (S : GroupSites) (cover : State → Laws.Flow.Account → Item → Prop) (d : Option UnitKey) (unit : ClosureUnit) (s after : State) (p : Item) (New : Item → Prop) : Prop where
+  spent : Active s p ∧ ¬ Active after p ∧ ¬ S.open_ after p
+  lives : ∀ y, Active after y → Active s y ∨ (Ends y ∧ S.open_ s y) ∨ New y
+  opens : ∀ z, S.open_ after z → S.open_ s z ∨ New z
+  over : ∀ z, Active s z → ¬ Active after z → ¬ S.open_ after z
+  covered : ∀ y account, Active s y → Active after y → cover s account y → cover after account y
+  arrives : ∀ z account, S.open_ s z → Active after z → S.reaches account z → cover after account z
+  inside : ∀ x z, S.within s x z → S.within after x z
+  alone : ∀ x z, New x → ¬ Mates s p z
+  lies : ∀ x account, New x → cover s account p → Nears S ctx cover unit.draining after account x
+  place : ∀ x z, New x → Coming S ctx d s z → S.within s z p → S.within after z x
+
+/-- The branch of a unit that does not fan out: it has no sibling that is not ordered, so it claims nothing. -/
+def serial (program : Program) (origin : UnitKey) : Branch program where
+  fan := { mechanism := .split, tags := fun _ => True, arm := fun _ _ => Ghost.Account.none, ordered := fun _ _ => True, pairs := fun _ _ _ _ _ unordered _ => absurd trivial unordered }
+  origin := origin
+  tag := .continuation
+  queued := trivial
+
+/-- **A unit that goes on in one place, or ends the group it was the last in, adds no branch**: a token's unit, a completion, an idle check, the
+finish itself. What it leaves lies one in the other, a Scope it enters and the token in it. -/
+theorem Stays.lone {New : Item → Prop} {own : Branch ctx.program} (stays : Stays (ctx := ctx) S cover d unit s after p New)
+    (one : ∀ x y, New x → New y → ¬ (standing S ctx unit.draining).Clear after x y)
+    (ext : ∀ y, New y → (standing S ctx unit.draining).Held after y → (Active after y ∧ ¬ Ends y ∧ fans.ext d unit s after y = [own]) ∨ (Ends y ∧ fans.own d unit s after [own])) :
+    Step S cover fans d unit s after p New fun _ => own where
+  spent := stays.spent
+  lives := stays.lives
+  opens := stays.opens
+  fresh := ext
+  over := stays.over
+  covered := stays.covered
+  arrives := stays.arrives
+  inside := stays.inside
+  mates := fun x z _ _ new mates => absurd mates (stays.alone x z new)
+  siblings := fun x y new new' clear => absurd clear (one x y new new')
+  arms := fun x y new new' clear => absurd clear (one x y new new')
+  lies := stays.lies
+  leaves := fun x z new coming _ inside outside => absurd (stays.place x z new coming inside) outside
+
+/-- **A unit that fans out within its place**: a split, an instance begun beside another, two handlers, each with the groups it opens. -/
+theorem Stays.fan {New : Item → Prop} {fan : FanOut ctx.program} {origin : UnitKey} {tag : Item → Tag} (stays : Stays (ctx := ctx) S cover d unit s after p New)
+    (tags : ∀ y, fan.tags (tag y)) (ext : ∀ y, New y → (standing S ctx unit.draining).Held after y → (Active after y ∧ ¬ Ends y ∧ fans.ext d unit s after y = [⟨fan, origin, tag y, tags y⟩]) ∨
+      (Ends y ∧ fans.own d unit s after [⟨fan, origin, tag y, tags y⟩]))
+    (apart : ∀ x y, New x → New y → (standing S ctx unit.draining).Clear after x y → tag x ≠ tag y ∧ ¬ fan.ordered (tag x) (tag y))
+    (arms : ∀ x y, New x → New y → (standing S ctx unit.draining).Clear after x y → Nears S ctx cover unit.draining after (fan.arm (tag x) (tag y)) x) :
+    Step S cover fans d unit s after p New fun y => ⟨fan, origin, tag y, tags y⟩ where
+  spent := stays.spent
+  lives := stays.lives
+  opens := stays.opens
+  fresh := ext
+  over := stays.over
+  covered := stays.covered
+  arrives := stays.arrives
+  inside := stays.inside
+  mates := fun x z _ _ new mates => absurd mates (stays.alone x z new)
+  siblings := fun x y new new' clear => ⟨⟨rfl, rfl, (apart x y new new' clear).1⟩, fun ordered => absurd ordered fun ordered => ordered.elim (apart x y new new' clear).2 (apart y x new' new clear.symm).2⟩
+  arms := arms
+  lies := stays.lies
+  leaves := fun x z new coming _ inside outside => absurd (stays.place x z new coming inside) outside
+
 /-! ## A closure whose units each owe their step -/
 
 section Closure
