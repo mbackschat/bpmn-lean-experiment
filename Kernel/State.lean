@@ -2,7 +2,7 @@ module
 
 public import Kernel.State.Issue
 public import Kernel.State.Items
-public import Kernel.State.Journal
+public import Kernel.State.Draft
 public import Kernel.State.Failure
 public import Kernel.State.Busy
 public import Kernel.State.Token
@@ -89,22 +89,6 @@ inductive Signal where
   /-- Re-evaluate the InputSet of the held occurrence `occurrence`, which a write may have made available
   (`Kernel.Step.Release`). -/
   | release (occurrence : OccurrenceId)
-
-/-! ## The occurrence journal -/
-
-/-- The facts of the micro-step in progress, which `Kernel.Step` turns into one `Transition`. `cancelled` holds the
-occurrences cancelled, for `Hooks.cancelled` after the micro-step. -/
-structure Draft where
-  started : List StartedFact := []
-  ended : List (OccurrenceKey × Terminal) := []
-  cancelled : List Occurrence := []
-  ready : List OccurrenceKey := []
-  activated : List OccurrenceKey := []
-  instances : List InstanceFact := []
-  /-- How many of the micro-step's writes (`State.writes`, the first ones) a begin already offered to the open
-  Conditional items before it opened its own (`Step.offerBegun`), so `Step.conclude` offers only the rest: a write is
-  offered only to the items open when it was made. -/
-  offered : Nat := 0
 
 /-- The reference index's shape (`State.refs`): an occurrence's identity under its public key, which no two
 occurrences share (`Laws.State.Distinct.keys`). -/

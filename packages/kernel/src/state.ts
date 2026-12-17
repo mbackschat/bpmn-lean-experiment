@@ -59,6 +59,8 @@ export {
 import {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition,
 } from "./state/journal.js";
+import { type Draft, draftTransition, emptyDraft } from "./state/draft.js";
+export { type Draft, draftTransition, emptyDraft };
 export {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition,
 };
@@ -260,30 +262,6 @@ export type Signal =
 export function completeSignal(occurrence: OccurrenceId, leave: Leave, writes: readonly Binding[], rule: WriteRule): Signal {
   return { tag: SignalTag.Complete, occurrence, leave, writes, rule };
 }
-
-// The occurrence journal
-
-/**
- * The facts of the micro-step in progress, which `step.ts` turns into one `Transition`. `cancelled` holds the
- * occurrences cancelled, for `Hooks.cancelled` after the micro-step.
- */
-export interface Draft {
-  readonly started: readonly StartedFact[];
-  readonly ended: readonly (readonly [OccurrenceKey, Terminal])[];
-  readonly cancelled: readonly Occurrence[];
-  readonly ready: readonly OccurrenceKey[];
-  readonly activated: readonly OccurrenceKey[];
-  /** Absent when empty, since the host encodes committed state whole; read through `instanceFacts`. */
-  readonly instances?: readonly InstanceFact[];
-  /**
-   * How many of the micro-step's writes (`State.writes`, the first ones) a begin already offered to the open Conditional
-   * items before it opened its own (`step/begin.ts#offerBegun`), so `step.ts#conclude` offers only the rest: a write is
-   * offered only to the items open when it was made.
-   */
-  readonly offered: number;
-}
-
-export const emptyDraft: Draft = { started: [], ended: [], cancelled: [], ready: [], activated: [], offered: 0 };
 
 export interface State {
   readonly instanceId: string;

@@ -7,6 +7,8 @@
 import { type DefinitionRef, type ElementId, type FlowId } from "../il/types.js";
 import { type InstanceName, type OccurrenceKey, type ScopeOccurrenceId } from "./slots.js";
 import { type InputTag } from "./wait.js";
+/** Re-exported for `draft.ts`, as Lean's `Kernel.State.Draft` sees the keys only through the modules it imports. */
+export { type OccurrenceKey, type ScopeOccurrenceId };
 
 export enum Terminal { Completed = "completed", Cancelled = "cancelled" }
 

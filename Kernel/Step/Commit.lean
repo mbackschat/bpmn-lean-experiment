@@ -23,11 +23,8 @@ namespace Kernel.Step
 /-- The draft as the transition of the unit `unit`, the draft and the write log emptied. -/
 def journalDraft (unit : UnitKey) (cause : Cause) (element : Option ElementId) (owner : ScopeOccurrenceId) (state : State) :
     State :=
-  let transition : Transition :=
-    { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready
-      activated := state.draft.activated, instances := state.draft.instances }
   { state with
-      transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}
+      transitions := state.transitions.insert unit (state.draft.transition cause element owner), offerRounds := state.offerCounted unit, draft := {}
       writes := [] }
 
 /-- The entries of a unit-keyed family in run order: by the position at which each unit ran, then by key, so the order

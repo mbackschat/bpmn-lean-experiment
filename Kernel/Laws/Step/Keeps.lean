@@ -707,8 +707,7 @@ theorem conclude_carries (contract : HookContract hooks hookWrites inv) (phases 
   obtain ⟨based, ⟨transitions, issuer⟩, -⟩ := framed
   obtain ⟨notified, written, grouped, ⟨notifying, writing, ⟨groups, grouping⟩, rfl⟩⟩ := conclude_ok ran
   have fresh : state.transitions.contains unit = false := by rw [transitions]; exact unrun
-  let transition : Transition := ⟨cause, element, owner, state.draft.started, state.draft.ended, state.draft.ready,
-    state.draft.activated, state.draft.instances⟩
+  let transition : Transition := state.draft.transition cause element owner
   have journalled := phases.journal _ state unit transition holds (Laws.State.getElem?_of_contains fresh)
     (by simp [transition]) (by simp [transition])
   have journalledBase := framing.phases.journal _ state unit transition based (Laws.State.getElem?_of_contains fresh)
@@ -770,8 +769,7 @@ theorem conclude_grows (framing : Framing hooks hookWrites base) {ctx : Ctx} {un
       mid.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
         { mid with
           transitions := mid.transitions.insert unit
-            { cause, element, owner, started := mid.draft.started, ended := mid.draft.ended, ready := mid.draft.ready,
-              activated := mid.draft.activated, instances := mid.draft.instances },
+            (mid.draft.transition cause element owner),
           offerRounds := mid.offerCounted unit, draft := {}, writes := [] } = .ok notified ∧
       Offers hooks ctx (mid.writes.drop mid.draft.offered) mid.writes notified written ∧
       after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } ∧
@@ -782,10 +780,9 @@ theorem conclude_grows (framing : Framing hooks hookWrites base) {ctx : Ctx} {un
   obtain ⟨based, ⟨transitions, _⟩, queuedMid, -⟩ := framedMid
   obtain ⟨notified, written, grouped, ⟨notifying, writing, ⟨-, ⟨apart, fresh, -⟩⟩, rfl⟩⟩ := conclude_ok concluded
   have unrunMid : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
-  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
-    mid.draft.activated, mid.draft.instances⟩
+  let transition : Transition := mid.draft.transition cause element owner
   have journalled := framing.phases.journal _ mid unit transition based (Laws.State.getElem?_of_contains unrunMid)
-    (by simp only [transition]) (by simp only [transition])
+    (Laws.State.transition_started ..) (Laws.State.transition_ended ..)
   have queuedWritten := (framing.written journalled notifying writing).2.2.1
   have absent := keyed.absent unrun unseeded
   have journal : (written.queueBatch unit grouped).transitions.size = state.transitions.size + 1 := by

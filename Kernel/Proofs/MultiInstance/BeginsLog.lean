@@ -353,12 +353,11 @@ theorem logged_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Cau
   subst made
   obtain ⟨before, issuing, frame⟩ := holds.2 apart
   have unrun : mid.transitions.contains unit = false := by rw [before.transitions]; exact fresh
-  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
-    mid.draft.activated, mid.draft.instances⟩
+  let transition : Transition := mid.draft.transition cause element owner
   have journalled := And.intro
     (formed.journal _ mid unit transition holds.1 (Laws.State.getElem?_of_contains unrun) (by simp [transition])
       (by simp [transition]))
-    (holds.2.journal transition (Laws.State.getElem?_of_contains unrun))
+    (holds.2.journal transition (Laws.State.getElem?_of_contains unrun) (Laws.State.transition_started ..))
   have kept := writing.keeps (P := fun s => WellFormed ctx.program s ∧
       BeginsKept ctx.program (mid.transitions.insert unit transition) log unit s)
     (fun _ wrote => (contract (mid.transitions.insert unit transition) log unit).written _ _ _ _

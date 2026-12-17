@@ -72,8 +72,7 @@ theorem journalDraft_eq {unit : UnitKey} {cause : Cause} {element : Option Eleme
     {state : State} :
     journalDraft unit cause element owner state = { state with
       transitions := state.transitions.insert unit
-        { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready,
-              activated := state.draft.activated, instances := state.draft.instances },
+        (state.draft.transition cause element owner),
       offerRounds := state.offerCounted unit, draft := {}, writes := [] } := by
   simp only [journalDraft]
 

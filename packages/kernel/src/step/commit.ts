@@ -10,7 +10,7 @@
  */
 import { assertNever, BranchSchedule, type ElementId, utf8ByteSize } from "../il/types.js";
 import {
-  committed, type Continuation, ContinuationTag, compareUnitKey, emptyDraft, type OccurrenceId,
+  committed, type Continuation, ContinuationTag, compareUnitKey, draftTransition, emptyDraft, type OccurrenceId,
   orderedEntries, orderedInsert, type OrderedMap, type Outcome, sameIssuerFields, sameUnitKey, seedUnit, semanticFailure,
   failed, FailureTag, type Issued, SemanticCause, type BroadcastIntent, type Cause,
   type InstanceName, type ActivationSlot, type ScopeOccurrenceId, type State, type Transition, type UnitKey, compareIssue, compareOccurrenceId,
@@ -30,11 +30,8 @@ import { orderKey, runPositions, type RunLog } from "./order.js";
 
 /** The draft as the transition of the unit `unit`, the draft and the write log emptied. */
 export function journalDraft(unit: UnitKey, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId, state: State): State {
-  const { draft } = state;
-  const transition: Transition = { cause, element, owner, started: draft.started, ended: draft.ended, ready: draft.ready,
-    activated: draft.activated, ...(draft.instances === undefined ? {} : { instances: draft.instances }) };
   return {
-    ...state, transitions: orderedInsert(state.transitions, unit, transition, compareUnitKey), offerRounds: offerCounted(state, unit),
+    ...state, transitions: orderedInsert(state.transitions, unit, draftTransition(state.draft, cause, element, owner), compareUnitKey), offerRounds: offerCounted(state, unit),
     draft: emptyDraft, writes: [],
   };
 }

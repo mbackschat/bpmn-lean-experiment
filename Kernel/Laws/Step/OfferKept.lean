@@ -51,8 +51,7 @@ theorem conclude_reach (framing : Framing hooks hookWrites base) {ctx : Ctx} {un
   obtain ⟨based', ⟨transitions, _⟩, -, ⟨-, ⟨parkedMid, reachMid⟩⟩⟩ := framedMid
   obtain ⟨notified, written, grouped, ⟨notifying, writing, _, rfl⟩⟩ := conclude_ok concluded
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
-  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
-    mid.draft.activated, mid.draft.instances⟩
+  let transition : Transition := mid.draft.transition cause element owner
   have journalledBase := framing.phases.journal _ mid unit transition based' (Laws.State.getElem?_of_contains fresh)
     (by simp [transition]) (by simp [transition])
   have framedWritten := framing.written journalledBase notifying writing

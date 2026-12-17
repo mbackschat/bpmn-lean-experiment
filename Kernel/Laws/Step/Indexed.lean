@@ -114,10 +114,9 @@ theorem conclude_queued (framing : Framing hooks hookWrites base) {ctx : Ctx} {u
   obtain ⟨based', ⟨transitions, _⟩, queuedMid, ⟨idleMid, -⟩⟩ := framedMid
   obtain ⟨notified, written, grouped, ⟨notifying, writing, _, rfl⟩⟩ := conclude_ok concluded
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
-  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
-    mid.draft.activated, mid.draft.instances⟩
+  let transition : Transition := mid.draft.transition cause element owner
   have journalledBase := framing.phases.journal _ mid unit transition based' (Laws.State.getElem?_of_contains fresh)
-    (by simp only [transition]) (by simp only [transition])
+    (Laws.State.transition_started ..) (Laws.State.transition_ended ..)
   have framedWritten := framing.written journalledBase notifying writing
   obtain ⟨_, ⟨writtenTransitions, _⟩, queuedWritten, ⟨idleWritten, -⟩⟩ := framedWritten
   obtain ⟨queuedTransitions, _⟩ := framing.queueBatch written unit grouped
@@ -185,10 +184,9 @@ theorem conclude_parked (framing : Framing hooks hookWrites base) {ctx : Ctx} {u
   obtain ⟨based', ⟨transitions, _⟩, -, ⟨-, ⟨parkedMid, -⟩⟩⟩ := framedMid
   obtain ⟨notified, written, grouped, ⟨notifying, writing, _, rfl⟩⟩ := conclude_ok concluded
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
-  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
-    mid.draft.activated, mid.draft.instances⟩
+  let transition : Transition := mid.draft.transition cause element owner
   have journalledBase := framing.phases.journal _ mid unit transition based' (Laws.State.getElem?_of_contains fresh)
-    (by simp only [transition]) (by simp only [transition])
+    (Laws.State.transition_started ..) (Laws.State.transition_ended ..)
   have framedWritten := framing.written journalledBase notifying writing
   obtain ⟨_, -, -, ⟨-, ⟨parkedWritten, -⟩⟩⟩ := framedWritten
   obtain ⟨_, grows, local_⟩ := framing.queueParked _ _ unit grouped

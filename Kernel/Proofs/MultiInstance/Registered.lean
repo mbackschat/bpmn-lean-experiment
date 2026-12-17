@@ -877,12 +877,11 @@ theorem sided_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Caus
   obtain ⟨notifying, writing, ⟨groups, queued⟩, made⟩ := rest
   subst made
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
-  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
-    mid.draft.activated, mid.draft.instances⟩
+  let transition : Transition := mid.draft.transition cause element owner
   have journalled : Sided (mid.transitions.insert unit transition) log unit ctx.program
       { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] } :=
     ⟨Proofs.Step.phases.journal _ mid unit transition holds.1 (Laws.State.getElem?_of_contains fresh)
-      (by simp [transition]) (by simp [transition]), holds.2.1.journal transition (Laws.State.getElem?_of_contains fresh),
+      (by simp [transition]) (by simp [transition]), holds.2.1.journal transition (Laws.State.getElem?_of_contains fresh) (Laws.State.transition_started ..),
       framedNumbered_unmoved holds.2.2⟩
   have kept := writing.keeps (P := Sided (mid.transitions.insert unit transition) log unit ctx.program)
     (fun _ wrote => (sided_contract _ log unit).written _ _ _ _ (Laws.Step.foldlM_keeps

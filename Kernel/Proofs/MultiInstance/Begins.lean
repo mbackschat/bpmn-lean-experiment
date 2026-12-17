@@ -478,7 +478,7 @@ theorem mem_blockFacts_insert {transitions : TreeMap UnitKey Transition compare}
 it: the draft it empties holds no fact, and its facts join the snapshot's. -/
 theorem BeginsKept.journal {program : Program} {s : State} (transition : Transition)
     (held : BeginsKept program T log unit s) (fresh : s.transitions[unit]? = none)
-    (started : transition.started = s.draft.started := by exact rfl) :
+    (started : transition.started = s.draft.started) :
     BeginsKept program (s.transitions.insert unit transition) log unit
       { s with transitions := s.transitions.insert unit transition, offerRounds := s.offerCounted unit, draft := {}, writes := [] } := fun apart =>
   have kept := held apart

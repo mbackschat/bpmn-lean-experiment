@@ -1,0 +1,42 @@
+/**
+ * The running micro-step's draft, transcribed from `Kernel/State/Draft.lean`: the facts a micro-step records while it runs
+ * and the one builder that turns them into its journal entry (`draftTransition`), so a fact the journal gains is copied in
+ * one place. Part of `state.ts`, which re-exports it.
+ */
+import { type ElementId } from "../il/types.js";
+import { type Occurrence } from "./busy.js";
+import {
+  type Cause, type InstanceFact, type OccurrenceKey, type ScopeOccurrenceId, type StartedFact, type Terminal, type Transition,
+} from "./journal.js";
+
+/**
+ * The facts of the micro-step in progress, which `step.ts` turns into one `Transition`. `cancelled` holds the
+ * occurrences cancelled, for `Hooks.cancelled` after the micro-step.
+ */
+export interface Draft {
+  readonly started: readonly StartedFact[];
+  readonly ended: readonly (readonly [OccurrenceKey, Terminal])[];
+  readonly cancelled: readonly Occurrence[];
+  readonly ready: readonly OccurrenceKey[];
+  readonly activated: readonly OccurrenceKey[];
+  /** Absent when empty, since the host encodes committed state whole; read through `instanceFacts`. */
+  readonly instances?: readonly InstanceFact[];
+  /**
+   * How many of the micro-step's writes (`State.writes`, the first ones) a begin already offered to the open Conditional
+   * items before it opened its own (`step/begin.ts#offerBegun`), so `step.ts#conclude` offers only the rest: a write is
+   * offered only to the items open when it was made.
+   */
+  readonly offered: number;
+}
+
+export const emptyDraft: Draft = { started: [], ended: [], cancelled: [], ready: [], activated: [], offered: 0 };
+
+/**
+ * Lean's `Draft.transition`: the journal entry of the micro-step that drafted `draft`, which `cause` ran, at `element` where
+ * it has one, in the scope occurrence `owner`. `cancelled` and `offered` serve the running micro-step alone and are not
+ * journalled.
+ */
+export function draftTransition(draft: Draft, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId): Transition {
+  return { cause, element, owner, started: draft.started, ended: draft.ended, ready: draft.ready, activated: draft.activated,
+    ...(draft.instances === undefined ? {} : { instances: draft.instances }) };
+}
