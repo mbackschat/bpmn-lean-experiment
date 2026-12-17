@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.State.Triggers
+import Kernel.Laws.State
 
 /-! # Laws of the step function: the queued triggers
 
@@ -205,6 +206,16 @@ theorem untriggered_cancel (occurrence : OccurrenceId) : Laws.State.Untriggered 
 
 theorem untriggered_complete (occurrence : OccurrenceId) (leave : Leave) (writes : List (String × Value)) (rule : WriteRule) :
     Laws.State.Untriggered (.complete occurrence leave writes rule) := ⟨fun _ _ _ _ _ => nofun, fun _ _ => nofun⟩
+
+/-- Queuing a completion moves nothing a raise's search reads. -/
+theorem steady_complete (state : State) (occurrence : OccurrenceId) (leave : Leave) (writes : List (String × Value))
+    (rule : WriteRule) : Laws.State.Steady state (state.signal (.complete occurrence leave writes rule)) ∧
+      (state.signal (.complete occurrence leave writes rule)).slots.instances = state.slots.instances := by
+  rw [Laws.State.signal_eq]
+  exact ⟨⟨rfl, rfl, .refl _, rfl, fun request named => named.elim (fun named =>
+    .inl ((List.mem_append.mp (Laws.State.allSignals_append _ _ ▸ named)).resolve_right (by simp))) .inr,
+    Laws.State.instanceOf_congr rfl rfl, rfl, fun _ => id, ⟨[_], Laws.State.allSignals_append _ _,
+    fun signal inside => List.mem_singleton.mp inside ▸ untriggered_complete _ _ _ _⟩, .of_eq rfl⟩, rfl⟩
 
 theorem untriggered_occur (element : ElementId) (scope : ScopeOccurrenceId) (leave : Leave)
     (writes : List (String × Value)) (rule : WriteRule) : Laws.State.Untriggered (.occur element scope leave writes rule) :=

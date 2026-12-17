@@ -470,14 +470,12 @@ theorem cancelIncidentProcess_keeps {inv : State → Prop} (ops : WorkOps progra
   cases ran
   exact ops.cancel _ holds
 
-/-- A raising Activity's Error-path leave (`Feature.Work.mappedErrorOutputs`) writes through `write`, outward only, and
-then queues the Activity's raised completion: whatever those keep, it keeps. -/
+/-- What a raising Activity's Error path writes (`Feature.Work.mappedErrorOutputs`) goes through `write`, outward only:
+whatever those writes keep, it keeps. -/
 theorem mappedErrorOutputs_keeps {motive : State → Prop}
     {write : Ctx → ScopeOccurrenceId → List (String × Value) → WriteRule → State → Outcome} {ctx : Ctx} {origin : Origin}
     {installed : List (String × Value)} {state after : State}
     (writes : ∀ scope values state after, motive state → write ctx scope values .outward state = .ok after → motive after)
-    (complete : ∀ state host, origin.host = some host → motive state →
-      motive (state.signal (.complete host .raised [] .outward)))
     (holds : motive state) (ran : Feature.Work.mappedErrorOutputs write ctx origin installed state = .ok after) :
     motive after := by
   unfold Feature.Work.mappedErrorOutputs at ran
@@ -486,9 +484,7 @@ theorem mappedErrorOutputs_keeps {motive : State → Prop}
   | some host =>
     simp only [hosted, bind, Except.bind] at ran
     repeat' split at ran
-    all_goals first | (simp at ran; done) | cases ran
-    all_goals first | exact complete _ _ hosted (writes _ _ _ _ holds ‹_›) |
-      exact complete _ _ hosted (writes _ _ _ _ (writes _ _ _ _ holds ‹_›) ‹_›)
+    all_goals first | (simp at ran; done) | exact writes _ _ _ _ holds ran | exact writes _ _ _ _ (writes _ _ _ _ holds ‹_›) ran
 
 /-- `Hooks.triggerActivity` keeps `inv` for an open item: a delivery completes the Receive Task its item waits for. -/
 theorem triggerActivity_keeps {inv : State → Prop} (ops : WorkOps program inv) {hooks : Feature.Work.WorkHooks} {ctx : Ctx}

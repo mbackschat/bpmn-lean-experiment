@@ -500,6 +500,7 @@ theorem rollsBack_counted {state : State} {trigger : OccurrenceName} (formed : L
 /-- Propagation's operations record (`Laws.Propagation.PropagationOps`) of `WellFormed`. -/
 theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.WellFormed program) where
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
+  hostLeave _ _ formed settled := settled_wellFormed formed settled .raised [] .outward
   raise _ event _ formed member begun raises := raiseFrom_wellFormed formed member begun event (fun _ same => by cases same) []
     fun _ => let ⟨_, begunFrom, _⟩ := raises; begunFrom_role begunFrom
   fire _ _ _ _ formed member signalled :=

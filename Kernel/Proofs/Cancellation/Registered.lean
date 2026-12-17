@@ -357,6 +357,8 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
     Laws.Propagation.PropagationOps program fun s => WellFormed program s ∧ rel s where
   complete s occurrence leave writes rule holds member begun unnamed :=
     ⟨ops.complete s occurrence leave writes rule holds.1 member begun unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
+  hostLeave s host holds settled :=
+    ⟨ops.hostLeave s host holds.1 settled, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete fun _ => nofun)⟩
   raise s raised occurrence holds member begun raises :=
     ⟨ops.raise s raised occurrence holds.1 member begun (raises.imp fun _ => And.left),
       occurs.raise s raised occurrence holds.1 raises holds.2⟩

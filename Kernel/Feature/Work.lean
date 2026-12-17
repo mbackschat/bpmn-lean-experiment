@@ -465,7 +465,7 @@ def effectCompletion (place : LocalPlace) (rule : LocalValues) (occurrence : Occ
   | .enclosing, _ => outward
   | .besidePath, _ => outward
 
-/-- How an Activity that raised a business Error leaves, once the search for its catcher has decided:
+/-- What an Activity that raised a business Error writes as it leaves, once the search for its catcher has decided:
 `Kernel.Feature.Propagation` calls it through `PropagationHooks` with the values `installed` through the Activity's
 frame, its own boundary's catch variables, or none when the search went on outward and any catch variables are already
 written. Under `ErrorPathOutputs.mapped` CIB sets those on the task's execution before `deleteCascade` destroys it and
@@ -474,7 +474,8 @@ runs its output parameters (`BpmnExceptionHandler.java:146-154`, `PvmAtomicOpera
 local or a result value the delegate set with `setVariableLocal`, is that local and ends with the Activity; any other
 is written outward from the frame first, so an output of its name is written after it. The outputs read the result
 `origin.patch` as a completion's do (`completionOutputs`). Both writes apply at once through `write` (`Data.writeOutputs`),
-so that the interrupted host's outputs the search evaluates next read them; the Activity's removal is queued as raised. -/
+so that the interrupted host's outputs the search evaluates next read them; the Activity's removal is Propagation's to
+queue (`hostLeaves`). -/
 def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Value) → WriteRule → State → Outcome)
     (ctx : Ctx) (origin : Origin) (installed : List (String × Value)) (state : State) : Outcome := do
   let some host := origin.host | .error (.semanticFailure .invariant "error-exit-without-host")
@@ -488,8 +489,7 @@ def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Va
     | .mapped => completionOutputs ctx state.logicalTimeMs (unconsumed ctx envelope) mappings frameReads installed origin.patch
     | .none => .ok []
   let state ← if outward.isEmpty then .ok state else write ctx (frame.getD origin.scope) outward .outward state
-  let state ← write ctx origin.scope written .outward state
-  .ok (state.signal (.complete host .raised [] .outward))
+  write ctx origin.scope written .outward state
 
 /-- An effect's result patch is the work's own result, the names `Work.results` gives (a Script Task's result variable),
 which is written to the nearest scope holding each name before the Activity leaves, as `execution.setVariable` does

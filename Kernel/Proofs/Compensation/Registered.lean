@@ -724,7 +724,7 @@ theorem stepQueries_inputCtx (hooks : Hooks) (program : Program) (before : Optio
 /-- A hooks record registers a raise (`RaiseRegistered`) when it registers Propagation's arrival and search,
 Compensation's failure, Scopes' Event Sub-Process start and Subscriptions' catch, a Cancel caught only by a Cancel trigger
 (`Laws.Subscriptions.catches_cancel`), over search hooks of Data's writes, which change only variables, Work's
-Error-path leave, which queues only its host's completion, and Compensation's drop, which changes only the slot. -/
+Error-path writes, which go through them, and Compensation's drop, which changes only the slot. -/
 theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.PropagationHooks}
     (arriveThrow : hooks.arriveThrow = Feature.Propagation.arriveThrow)
     (raise : hooks.raise = Feature.Propagation.raise propagation)
@@ -763,11 +763,10 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
       (caught ctx scope writes ▸ ran)
   mappedErrorOutputs _ _ _ state _ ran := by
     rw [mapped] at ran
-    exact Laws.Work.mappedErrorOutputs_keeps (motive := Laws.Propagation.Appends _ state)
-      (fun _ _ _ _ held wrote => held.trans (.same (Laws.Data.writeOutputs_induction
-        (motive := fun t => Laws.State.allSignals t = _) (fun s target name value same =>
-          (Laws.State.setVariable_same s target name value).signals.trans same) rfl wrote)))
-      (fun _ host _ held => held.signal raiseFacts ⟨host, .raised, [], .outward, rfl⟩) (.refl _) ran
+    exact Laws.Work.mappedErrorOutputs_keeps (motive := fun t => Laws.State.allSignals t = Laws.State.allSignals state)
+      (fun _ _ _ _ held wrote => Laws.Data.writeOutputs_induction
+        (motive := fun t => Laws.State.allSignals t = Laws.State.allSignals state) (fun s target name value same =>
+          (Laws.State.setVariable_same s target name value).signals.trans same) held wrote) rfl ran
   dropRuns ctx scope state := by
     rw [drop, Laws.Compensation.dropWithin_spec, Laws.State.dropRuns_eq]
     rfl

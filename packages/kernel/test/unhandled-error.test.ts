@@ -75,6 +75,12 @@ test("the standards reading also fails an instance whose other paths are still o
   assert.deepEqual(valuesOf(state.openItems), []);
 });
 
+test("the thrower of an Error that fails the instance is cancelled with the instance, with no leave of its own", () => {
+  const state = committed(failUnmatched(withSibling(thrower([])(base()))));
+  const cancelled = state.journal.map((transition) => transition.ended.map(([occurrence]) => occurrence.element).sort()).filter((ended) => ended.length > 0);
+  assert.deepEqual(cancelled, [["T", "W"]]);
+});
+
 test("under CIB's reading an uncaught Error ends only its path, and the instance completes when nothing remains", () => {
   assert.equal(committed(failUnmatched(withOptions(thrower([])(base()), cib))).status, "completed");
   const forked = committed(failUnmatched(withOptions(withSibling(thrower(reservation)(base())), cib), result));

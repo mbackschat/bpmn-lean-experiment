@@ -57,12 +57,15 @@ import {
   failed,
   failedWith,
   leaveFlows,
+  leaveRaised,
   raisedIsCancel,
+  root,
   signal,
   visible,
   type Binding,
   type Compensable,
   type InstanceFailure,
+  type OccurrenceId,
   type Origin,
   type Outcome,
   type Raised,
@@ -79,7 +82,7 @@ import {
 } from "../state.js";
 import {
   ScopeRole, boundaryFire, clearInside, disarm, ctxLastPath, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRerunsOutputs,
-  ctxRunsAsInstance, lastWrites, withdrawHeld, type Ctx,
+  ctxRunsAsInstance, insideHas, lastWrites, withdrawHeld, type Ctx,
 } from "../hooks.js";
 import { best, boundariesOf, contextCatcher, levelCandidates } from "./propagation/candidates.js";
 import { throwLeave, throwerRef } from "./propagation/throws.js";
@@ -103,16 +106,15 @@ function throwerLeaves(ctx: Ctx, origin: Origin, state: State): State {
 
 /**
  * What Propagation asks of the features it may not import (ARCHITECTURE-SPEC "Modules and build shape"), which
- * `registry.ts` fills. `mappedErrorOutputs` (`Work.mappedErrorOutputs`): how the Activity `origin.host`, still running
- * after its business Error, leaves once the search has decided, given the values its own boundary installs through its
- * frame; its writes apply at once and its removal is queued. `writeCaught`: a catcher's code and message variables,
- * written at once from its event scope outward (`Data.writeOutputs`), so that the outputs that run next read them.
- * `callOutputs`: what a raised Error or Escalation that reaches the
- * root of a called instance writes into the caller, the Call's output mappings under CIB-EXT-0034
+ * `registry.ts` fills. `mappedErrorOutputs` (`Work.mappedErrorOutputs`): what the Activity `origin.host`, still running
+ * after its business Error, writes at once as it leaves, once the search has decided, given the values its own boundary
+ * installs through its frame. `writeCaught`: a catcher's code and message variables, written at once from its event
+ * scope outward (`Data.writeOutputs`), so that the outputs that run next read them. `callOutputs`: what a raised Error or
+ * Escalation that reaches the root of a called instance writes into the caller, the Call's output mappings under CIB-EXT-0034
  * (`Work.raisedOutputs`; docs/kernel/semantics/SCOPES-SEMANTICS-SPEC.md, PC-SCOPE-06 item 2), applied before the search
  * goes on so that an outer Call's pass reads it. `dropRuns` (`Compensation.dropWithin`): the compensation runs inside a
  * scope occurrence an interrupting catcher has decided to interrupt go at once, as its items do (`withdrawOccurrence`),
- * so that the leave a raising handler queued before the interruption advances no run the interruption removes.
+ * so that a handler's leave queued before the interruption advances no run the interruption removes.
  * `handlerRecord` (`Compensation.runningRecord`): the record whose handler or group runs in a compensation handler's
  * context, which the search reads there under `propagatesFromHandler`. `handlerFailed` (`Compensation.handlerFailed`):
  * the trigger and the handler an Error that stopped at a handler's context names in the instance's failure, read from
@@ -148,15 +150,28 @@ export const defaultPropagationHooks: PropagationHooks = {
  * (`BpmnExceptionHandler.java:129-137`); each runs the task's output parameters as it destroys the execution
  * (`ExecutionEntity.java:521-525`, CIB-EXT-0016). A raise without a host has nothing to leave: a throw Event left
  * before raising, or leaves through `throwerLeaves`.
+ *
+ * `removed` is the scope occurrence what follows the decision clears: the root when the instance ends, the event scope
+ * of an interrupting catcher, `null` when nothing is cleared. An Activity inside it is cancelled with it, so it queues no
+ * leave of its own, which would run first and advance a compensation run that ends with the region.
  */
-function hostLeaves(hooks: PropagationHooks, ctx: Ctx, origin: Origin, state: State): Outcome {
-  return origin.host === null ? committed(state) : hooks.mappedErrorOutputs(ctx, origin, [], state);
+function hostLeaves(hooks: PropagationHooks, ctx: Ctx, origin: Origin, removed: ScopeOccurrenceId | null, state: State): Outcome {
+  const host = origin.host;
+  if (host === null) return committed(state);
+  const written = hooks.mappedErrorOutputs(ctx, origin, [], state);
+  if (!written.ok || (removed !== null && insideHas(written.value, removed, origin.scope))) return written;
+  return committed(raisedLeave(host, written.value));
+}
+
+/** The leave of the Activity `host`, which raised: its completion as raised, with nothing left to write. */
+function raisedLeave(host: OccurrenceId, state: State): State {
+  return signal(state, completeSignal(host, leaveRaised, [], WriteRule.Outward));
 }
 
 /**
  * An Error no catcher takes. BPMN 2.0.2 Table 10.88 leaves the outcome unspecified, "a common one being termination of
  * the Process instance": `failsInstance` ends the instance failed, naming the thrower. `endsThrowingPath` is CIB's
- * `execution.end(true)` (`BpmnExceptionHandler#propagateError`, CIB-INT-0013): the thrower's leave, queued ahead, ends
+ * `execution.end(true)` (`BpmnExceptionHandler#propagateError`, CIB-INT-0013): the thrower's leave, already queued, ends
  * its path, and the instance goes on or completes as what remains says; a Sub-Process instance of a Multi-Instance loop
  * then completes normally and its loop counts it as completed, as a called instance returns normally. A thrower that is
  * itself an instance of its own loop is refused: its raised leave ends no occurrence that would complete the instance
@@ -164,44 +179,53 @@ function hostLeaves(hooks: PropagationHooks, ctx: Ctx, origin: Origin, state: St
  * parameters ending its instance's last path rolls the command back under `RootOutputsRerun.RollsBack`
  * (`ctxRerunsOutputs`, CIB-LIM-0006).
  */
-function unhandledError(ctx: Ctx, code: string, message: string | null, origin: Origin, state: State): Outcome {
+function unhandledError(hooks: PropagationHooks, ctx: Ctx, code: string, message: string | null, origin: Origin,
+  start: State): Outcome {
   const selected = ctx.program.options.unhandledError;
   switch (selected) {
-    case UnhandledError.FailsInstance:
-      return committed(signal(state, {
-        tag: SignalTag.EndInstance,
-        status: InstanceStatus.Failed,
-        failure: { code, message, occurrence: throwerRef(state, origin), related: [] },
-      }));
-    case UnhandledError.EndsThrowingPath:
+    case UnhandledError.FailsInstance: {
+      const left = hostLeaves(hooks, ctx, origin, root, start);
+      return left.ok
+        ? committed(signal(left.value, {
+          tag: SignalTag.EndInstance,
+          status: InstanceStatus.Failed,
+          failure: { code, message, occurrence: throwerRef(left.value, origin), related: [] },
+        }))
+        : left;
+    }
+    case UnhandledError.EndsThrowingPath: {
+      const left = hostLeaves(hooks, ctx, origin, null, start);
+      if (!left.ok) return left;
+      const state = left.value;
       if (ctxRunsAsInstance(ctx, state, origin.element, origin.scope)) {
         return failed(FailureTag.Unsupported, "unhandled-error-leaves-multi-instance-instance"); // dynamic-only(extension CIB-INT-0013): what its effect reports
       }
       return ctxRerunsOutputs(ctx, state, origin.element, origin.scope, origin.thrower)
         ? failed(FailureTag.RolledBack, "instance-end-reruns-outputs")
         : committed(state);
+    }
   }
   return assertNever(selected);
 }
 
 /**
  * The search found no catcher: it ended at `handler`, the scope occurrence of a compensation handler, which an Error
- * fails, or it passed its instance's root. Either way a raising Activity leaves first (`hostLeaves`). An Escalation that
- * passed the root changes nothing but its thrower's leave (§10.5.1: "execution continues at the location of throwing";
- * CIB-INT-0021), and so does one the search stopped with at a compensation handler's context, a project interpretation
- * (A4, cold-reviewed 2026-12-08): the stop is the profile's (COMPH-FAIL-01), past which the search offers nothing, and
- * failing the handler would make an Escalation critical; the handler goes on and its run continues when it completes. A
- * Cancel always finds a catcher: admission admits a Cancel End only directly in a Transaction with a Cancel boundary
+ * fails, or it passed its instance's root. Either way a raising Activity writes its outputs first, and leaves unless the
+ * instance ends (`hostLeaves`). An Escalation that passed the root changes nothing but its thrower's leave (§10.5.1:
+ * "execution continues at the location of throwing"; CIB-INT-0021), and so does one the search stopped with at a
+ * compensation handler's context, a project interpretation (A4, cold-reviewed 2026-12-08): the stop is the profile's
+ * (COMPH-FAIL-01), past which the search offers nothing, and failing the handler would make an Escalation critical; the
+ * handler goes on and its run continues when it completes. A Cancel always finds a catcher: admission admits a Cancel End only directly in a Transaction with a Cancel boundary
  * (`throw.cancel.outsideTransaction`, `throw.cancel.uncaught`), which the search reaches first.
  */
 function exhausted(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin: Origin, handler: ScopeOccurrenceId | null,
   start: State): Outcome {
-  const left = hostLeaves(hooks, ctx, origin, start);
-  if (!left.ok) return left;
-  const state = left.value;
   switch (raised.tag) {
     case RaisedTag.Error: {
-      if (handler === null) return unhandledError(ctx, raised.code, raised.message, origin, state);
+      if (handler === null) return unhandledError(hooks, ctx, raised.code, raised.message, origin, start);
+      const left = hostLeaves(hooks, ctx, origin, root, start);
+      if (!left.ok) return left;
+      const state = left.value;
       const related = hooks.handlerFailed(ctx, handler, origin, start);
       return related.ok
         ? committed(signal(state, {
@@ -210,8 +234,10 @@ function exhausted(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin: Or
         }))
         : related;
     }
-    case RaisedTag.Escalation:
-      return committed(throwerLeaves(ctx, origin, state));
+    case RaisedTag.Escalation: {
+      const left = hostLeaves(hooks, ctx, origin, null, start);
+      return left.ok ? committed(throwerLeaves(ctx, origin, left.value)) : left;
+    }
     case RaisedTag.Cancel:
       return semanticFailure(SemanticCause.Invariant, "cancel-uncaught");
   }
@@ -226,12 +252,12 @@ function exhausted(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin: Or
  * name on the event scope's chain, else at the nearest owner or the root. A raising Activity's outputs therefore read
  * them behind its own locals and behind the locals of every scope between it and the event scope, and never when the
  * event scope lies in another instance, a Call's boundary or a catcher in a caller. Admission refuses the variables
- * unless the profile selects them.
+ * unless the profile selects them. `removed` is what the catcher interrupts, if it does (`hostLeaves`).
  */
 function catchDecided(hooks: PropagationHooks, ctx: Ctx, origin: Origin, scope: ScopeOccurrenceId, writes: readonly Binding[],
-  state: State): Outcome {
+  removed: ScopeOccurrenceId | null, state: State): Outcome {
   const written = writes.length === 0 ? committed(state) : hooks.writeCaught(ctx, scope, writes, state);
-  return written.ok ? hostLeaves(hooks, ctx, origin, written.value) : written;
+  return written.ok ? hostLeaves(hooks, ctx, origin, removed, written.value) : written;
 }
 
 /**
@@ -324,13 +350,14 @@ function leaveOccurrence(
   }
   if (boundary.interrupting) {
     const host = calledRoot(state, occurrence.id) ? parent : occurrence.id;
-    const decided = catchDecided(hooks, ctx, origin, host, writes, withdrawHeld(hooks.dropRuns(ctx, occurrence.id, state), occurrence.id));
+    const decided = catchDecided(hooks, ctx, origin, host, writes, occurrence.id,
+      withdrawHeld(hooks.dropRuns(ctx, occurrence.id, state), occurrence.id));
     if (!decided.ok) return decided;
     const written = interruptedOutputs(ctx, occurrence, parent, decided.value);
     if (!written.ok) return written;
     return committed(boundaryFire(boundary, occurrence.occurrence, null, parent, [], written.value));
   }
-  const decided = catchDecided(hooks, ctx, origin, parent, writes, state);
+  const decided = catchDecided(hooks, ctx, origin, parent, writes, null, state);
   if (!decided.ok) return decided;
   return committed(throwerLeaves(ctx, origin, boundaryFire(boundary, occurrence.occurrence, null, parent, [], decided.value)));
 }
@@ -403,7 +430,7 @@ function propagatesFromHandler(ctx: Ctx): boolean {
  */
 function contextFires(hooks: PropagationHooks, ctx: Ctx, origin: Origin, scope: ScopeOccurrenceId, boundary: Boundary,
   writes: readonly Binding[], state: State): Outcome {
-  const decided = catchDecided(hooks, ctx, origin, scope, writes, state);
+  const decided = catchDecided(hooks, ctx, origin, scope, writes, null, state);
   return decided.ok ? committed(throwerLeaves(ctx, origin, boundaryFire(boundary, null, null, scope, [], decided.value))) : decided;
 }
 
@@ -467,7 +494,7 @@ function searchScopes(
     if (handled !== null) {
       const [[element, , interrupting], writes] = handled;
       const dropped = interrupting ? withdrawHeld(hooks.dropRuns(ctx, occurrence.id, state), occurrence.id) : state;
-      const decided = catchDecided(hooks, ctx, origin, occurrence.id, writes, dropped);
+      const decided = catchDecided(hooks, ctx, origin, occurrence.id, writes, interrupting ? occurrence.id : null, dropped);
       if (!decided.ok) return decided;
       const begun = signal(decided.value, { tag: SignalTag.Begin, request: beginRequest({ element, scope: occurrence.id }) });
       return committed(interrupting ? begun : throwerLeaves(ctx, origin, begun));
@@ -492,9 +519,11 @@ function searchScopes(
 export function raise(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin: Origin, state: State): Outcome {
   const hostBoundaries = ctxRunsAsInstance(ctx, state, origin.element, origin.scope) ? [] : boundariesOf(ctx, origin.element);
   const caught = origin.host === null ? null : best(ctx, raised, (boundary) => boundary.subscription.trigger, hostBoundaries);
-  if (caught !== null) {
-    const left = hooks.mappedErrorOutputs(ctx, origin, lastWrites(caught[1]), state);
-    return left.ok ? committed(boundaryFire(caught[0], null, null, origin.scope, [], left.value)) : left;
+  if (caught !== null && origin.host !== null) {
+    const written = hooks.mappedErrorOutputs(ctx, origin, lastWrites(caught[1]), state);
+    return written.ok
+      ? committed(boundaryFire(caught[0], null, null, origin.scope, [], raisedLeave(origin.host, written.value)))
+      : written;
   }
   return searchScopes(hooks, ctx, raised, origin, state, orderedSize(state.scopes) + 1, origin.scope);
 }

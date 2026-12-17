@@ -930,7 +930,7 @@ function errorExitOutputs(ctx: Ctx, state: State, host: OccurrenceId, origin: Or
 export type WriteOutputs = (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], rule: WriteRule, state: State) => Outcome;
 
 /**
- * How an Activity that raised a business Error leaves, once the search for its catcher has decided:
+ * What an Activity that raised a business Error writes as it leaves, once the search for its catcher has decided:
  * `feature/propagation.ts` calls it through `PropagationHooks` with the values `installed` through the Activity's frame,
  * its own boundary's catch variables, or none when the search went on outward and any catch variables are already
  * written. Under `ErrorPathOutputs.mapped` CIB sets those on the task's execution before `deleteCascade` destroys it and
@@ -940,7 +940,7 @@ export type WriteOutputs = (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly
  * other is written outward from the frame first, so an output of its name is written after it. The outputs read the
  * result `origin.patch` as a completion's do (`completionOutputs`). Both writes apply at once through `write`
  * (`Data.writeOutputs`), so that the interrupted host's outputs the search evaluates next read them; the Activity's
- * removal is queued as raised.
+ * removal is Propagation's to queue (`hostLeaves`).
  */
 export function mappedErrorOutputs(write: WriteOutputs, ctx: Ctx, origin: Origin, installed: readonly Binding[], state: State): Outcome {
   const host = origin.host;
@@ -954,8 +954,7 @@ export function mappedErrorOutputs(write: WriteOutputs, ctx: Ctx, origin: Origin
   if (!written.ok) return failedWith(written.failure);
   const installedState = outward.length === 0 ? committed(state) : write(ctx, frame ?? origin.scope, outward, WriteRule.Outward, state);
   if (!installedState.ok) return installedState;
-  const left = write(ctx, origin.scope, written.value, WriteRule.Outward, installedState.value);
-  return left.ok ? committed(signal(left.value, completeSignal(host, leaveRaised, [], WriteRule.Outward))) : left;
+  return write(ctx, origin.scope, written.value, WriteRule.Outward, installedState.value);
 }
 
 function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, state: State): Outcome {

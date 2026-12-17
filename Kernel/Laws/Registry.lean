@@ -48,7 +48,7 @@ theorem hooks_arriveStart : Registry.hooks.arriveStart = Feature.Starts.arriveSt
 theorem hooks_arriveThrow : Registry.hooks.arriveThrow = Feature.Propagation.arriveThrow := by
   simp only [Registry.hooks]
 
-/-- Propagation searches for a catcher with Work's Error-path leave, Data's outward writes of the catch variables and of
+/-- Propagation searches for a catcher with Work's Error-path writes, Data's outward writes of the catch variables and of
 a Call's raised outputs, Compensation's drop of the runs an interrupting catcher removes and its record of the handler
 running in a context. -/
 theorem hooks_raise : Registry.hooks.raise = Feature.Propagation.raise

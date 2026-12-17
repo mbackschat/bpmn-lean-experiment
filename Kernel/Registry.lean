@@ -34,7 +34,7 @@ def startsHooks : Feature.Starts.StartsHooks :=
 def subscriptionsHooks : Feature.Subscriptions.SubscriptionsHooks :=
   { correlationAccepts := Feature.Correlation.correlationAccepts }
 
-/-- What Propagation's catcher search reaches of the others: Work's Error-path leave, Data's outward writes of the catch
+/-- What Propagation's catcher search reaches of the others: Work's Error-path writes, Data's outward writes of the catch
 variables and of a Call's raised outputs, Compensation's drop of the runs an interrupting catcher removes its record
 of the handler running in a context and what that handler's failure names. -/
 def propagationHooks : Feature.Propagation.PropagationHooks :=

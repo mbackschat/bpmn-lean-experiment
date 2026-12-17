@@ -126,7 +126,7 @@ import { putHeld } from "./state/summarized.js";
 export { offerCounted, rekindItem, takeToken } from "./state/summarized.js";
 export { behind, crossed, stateCrossJob } from "./state/crossing.js";
 import { crossed } from "./state/crossing.js";
-export { heldWithin, inSubtree, inside, itemKeysWithin, ownItems } from "./state/tree.js";
+export { heldWithin, inSubtree, inside, insideHas, itemKeysWithin, ownItems } from "./state/tree.js";
 import { ownItems } from "./state/tree.js";
 
 /**
