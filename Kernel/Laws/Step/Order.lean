@@ -944,15 +944,10 @@ theorem drawnRound_default {fuel : Nat} {round : List SlotKey} : drawnRound .def
   rfl
 
 /-- `Step.idleChecks` restated, for the laws that read the idle check's filter. -/
-theorem idleChecks_eq (ctx : Ctx) (state : State) :
-    idleChecks ctx state = state.scopes.filter fun scope =>
-      scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope := by
+theorem idleChecks_eq (state : State) :
+    idleChecks state = state.scopes.filter fun scope =>
+      scope.id != State.root && state.idle scope.id && !scope.frame := by
   simp only [idleChecks]
-
-/-- `Step.activityLocal` reads no context but the program. -/
-theorem activityLocal_program {ctx ctx' : Ctx} (same : ctx'.program = ctx.program) (state : State)
-    (scope : ScopeOccurrence) : activityLocal ctx' state scope = activityLocal ctx state scope := by
-  simp only [activityLocal, same]
 
 /-! ## The units `Step.enabledUnits` lists
 

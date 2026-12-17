@@ -232,14 +232,14 @@ theorem PlacedLane.cleared (formed : WellFormed program s) (lane : PlacedLane pr
 
 /-- Entering a scope occurrence of an element anchored where it is entered keeps the lane (`Laws.Flow.Anchored`). -/
 theorem PlacedLane.entered (refs : ReferencesPlaced program) (formed : WellFormed program s) (lane : PlacedLane program s)
-    {element : ElementId} {parent : ScopeOccurrenceId} {locals : List (String × Value)} {owner : Option OccurrenceId}
+    {element : ElementId} {parent : ScopeOccurrenceId} {locals : List (String × Value)} {owner : Option OccurrenceId} {frame : Bool}
     (stands : parent ∈ scopeIds s)
     (anchored : Laws.Flow.Anchored (fun t => WellFormed program t ∧ Placing program t) program s element parent) :
-    PlacedLane program (s.enterScope element parent locals owner).1 := by
-  have fresh := Laws.State.enterScope_fresh formed.historic formed.issuer element stands locals owner
+    PlacedLane program (s.enterScope element parent locals owner frame).1 := by
+  have fresh := Laws.State.enterScope_fresh (frame := frame) formed.historic formed.issuer element stands locals owner
   rw [Laws.State.enterScope_eq] at fresh ⊢
   exact lane.grown formed (added := none)
-    (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) rfl fresh rfl (fun _ same => by cases same)
+    (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ }) rfl fresh rfl (fun _ same => by cases same)
     (fun called => by cases called)
     (fun _ link => by simp only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child, Option.some.injEq] at link; exact link ▸ anchored_issued refs formed lane anchored)
     (fun _ _ named link stands => by
@@ -265,7 +265,7 @@ theorem PlacedLane.calledEntered (formed : WellFormed program s) (lane : PlacedL
       rfl
   have fresh := Laws.State.enterCalled_fresh formed program (formed.owned.occurrenceScopes call member) variables definition businessKey
   rw [Laws.State.enterCalled_eq _ _ _ _ _] at fresh ⊢
-  exact lane.grown formed (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ })
+  exact lane.grown formed (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ })
     (added := some { definition := some definition, businessKey := businessKey }) rfl fresh rfl
     (fun _ same => by cases same; rfl) (fun _ => rfl)
     (fun _ link => by simp only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child, Option.some.injEq] at link; exact link ▸ present_issued formed (formed.owned.occurrenceScopes call member))

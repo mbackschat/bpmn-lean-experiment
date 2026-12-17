@@ -260,9 +260,9 @@ theorem park_keptBut (s : State) (waiting : Parked) : KeptBut WriteSet.park s (s
     case idle => exact .unmark rfl rfl fun _ inside => inside
     case reachStep => exact .shift _ _ rfl rfl rfl
 
-theorem enterScope_keptBut {program : Program} {s : State} (formed : WellFormed program s) (element : ElementId)
+theorem enterScope_keptBut {frame : Bool} {program : Program} {s : State} (formed : WellFormed program s) (element : ElementId)
     (parent : ScopeOccurrenceId) (locals : List (String × Value)) (owner : Option OccurrenceId) :
-    KeptBut WriteSet.enterScope s (s.enterScope element parent locals owner).1 :=
+    KeptBut WriteSet.enterScope s (s.enterScope element parent locals owner frame).1 :=
   KeptBut.ofOutside (Laws.State.enterScope_keptOutside s element parent locals owner) <| by
     kept_cases
     all_goals rw [Laws.State.enterScope_eq]
@@ -342,9 +342,9 @@ theorem FrameAlongside.derive {program : Program} {rel srel : State → Prop} (r
     (signalBegin : Fill reads WriteSet.signalBegin (∀ s request, WellFormed program s → BeginFits s request →
       Laws.Flow.BeginAnchored (fun t => WellFormed program t ∧ rel t) program s request → rel s →
       rel (s.signal (.begin request))) := by exact .derived (by decide +kernel))
-    (enterScope : Fill reads WriteSet.enterScope (∀ s element parent locals owner, WellFormed program s →
+    (enterScope : Fill reads WriteSet.enterScope (∀ {frame} s element parent locals owner, WellFormed program s →
       parent ∈ Laws.State.scopeIds s → Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element parent →
-      rel s → rel (s.enterScope element parent locals owner).1) := by exact .derived (by decide +kernel))
+      rel s → rel (s.enterScope element parent locals owner frame).1) := by exact .derived (by decide +kernel))
     (reserve : Fill reads WriteSet.reserve (∀ s element scope, WellFormed program s → Laws.Step.ScopeStands s scope →
       Laws.Step.PendingIn rel element → (∃ leave writes rule, Laws.State.Popped (fun t => WellFormed program t ∧ rel t)
         (.occur element scope leave writes rule) s) → rel s → rel (s.reserve element scope).1) :=

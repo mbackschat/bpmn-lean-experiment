@@ -184,11 +184,11 @@ theorem NumberedBy.enter {below : Issue → Issue → Prop} {program other : Pro
     exact fresh below
 
 /-- Entering a scope occurrence keeps `Numbered`. -/
-theorem NumberedBy.enterScope {below : Issue → Issue → Prop} {program other : Program} {s : State} (formed : WellFormed other s) (owns : SlotsOwned s)
+theorem NumberedBy.enterScope {frame : Bool} {below : Issue → Issue → Prop} {program other : Program} {s : State} (formed : WellFormed other s) (owns : SlotsOwned s)
     (element : ElementId) (parent : ScopeOccurrenceId) (locals : List (String × Value)) (owner : Option OccurrenceId)
     (stands : parent ∈ Laws.State.scopeIds s) (held : NumberedBy below program s) :
-    NumberedBy below program (s.enterScope element parent locals owner).1 := by
-  have fresh := (Laws.State.enterScope_fresh formed.historic formed.issuer element stands locals owner).1
+    NumberedBy below program (s.enterScope element parent locals owner frame).1 := by
+  have fresh := (Laws.State.enterScope_fresh (frame := frame) formed.historic formed.issuer element stands locals owner).1
   rw [Laws.State.enterScope_eq] at fresh ⊢
   exact held.enter formed owns (fun entry inside => (Laws.State.mem_scopeList_insert_cases inside).imp_right fun new => by
     rw [new]; exact fresh) rfl rfl (.of_eq rfl rfl rfl rfl) (.same rfl)

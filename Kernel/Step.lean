@@ -266,7 +266,7 @@ def leastPosition (le : Issue → Issue → Bool) (scopes : List ScopeOccurrence
 through its owner. -/
 def idleScope? (ctx : Ctx) (state : State) : Option ScopeOccurrence :=
   if !state.scopes.any (·.id != State.root) then none
-  else leastPosition ctx.positionLe (idleChecks ctx state)
+  else leastPosition ctx.positionLe (idleChecks state)
 
 /-- The token the closure moves next, and the rest: the oldest under `BranchSchedule.orderInvariant`, whose admitted
 models no order changes (`flow.concurrentWrite`); the newest under `declarationDepthFirst` (CIB-OP-0016), where `Flow`
@@ -380,7 +380,7 @@ def settleUnder (hooks : Hooks) (ctx : Ctx) (schedule : Schedule) :
         let (unit, after) ← fireJoin hooks body slot state
         settleUnder hooks ctx schedule none fuel work (log.record unit) round after
       | [] =>
-      match chosenUnit ctx.program.options.branchSchedule schedule (fuel + 1) batch state (idleChecks ctx state) with
+      match chosenUnit ctx.program.options.branchSchedule schedule (fuel + 1) batch state (idleChecks state) with
       | some enabled => do
         let (unit, after) ← runEnabled hooks body enabled state
         settleUnder hooks ctx schedule enabled.batch? fuel work (log.record unit) [] after
@@ -421,7 +421,7 @@ def settleUnder (hooks : Hooks) (ctx : Ctx) (schedule : Schedule) :
 scope occurrence `idleScope?` would take, and the index without the places it dropped. -/
 def idleIndexed (ctx : Ctx) (log : RunLog) (idle : IdleRanked)
     (state : State) : Option ScopeOccurrence × IdleRanked :=
-  idle.pick ctx.program.options.branchSchedule log state fun entry => !activityLocal ctx state entry
+  idle.pick ctx.program.options.branchSchedule log state fun entry => !entry.frame
 
 /-- `nextToken` read off the token schedule index `queue` (DC21): the token it places first, last under
 `declarationDepthFirst`, and the index without the places of tokens gone it skipped; whether an idle scope occurrence

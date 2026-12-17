@@ -201,7 +201,7 @@ Activity. -/
 def enterInputs (framed : Bool) (header : Header) (inputs : List (String × Value)) (occurrence : Occurrence) (state : State) :
     State :=
   if inputs.isEmpty && !framed then state
-  else (state.enterScope header.id occurrence.scope inputs (some occurrence.id)).1
+  else (state.enterScope header.id occurrence.scope inputs (some occurrence.id) (frame := true)).1
 
 /-- Whether an instance of a looping Activity is its own frame (R-49, clause 3): its scope occurrence holds its locals beside
 its item, so the completion condition reads them (CIB-EXT-0018) and a submission naming one stays with the instance. CIB

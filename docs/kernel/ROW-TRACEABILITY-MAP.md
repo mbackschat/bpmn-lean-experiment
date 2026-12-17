@@ -28,7 +28,7 @@ Status of the amendments in the working tree after the W0.1 audit fixes, measure
 | F3 | closed | `Signal.write` and `Signal.remove` write without ending an occurrence; the variable commands use them. |
 | F4 | closed | Work, Scopes and Call arm no boundaries when the envelope is Multi-Instance; the body's begin opens them (`Step.bodyEntry`), and `Ctx.scopeRole` answers `multiInstanceInstance` for an instance scope and a scope its occurrence owns. |
 | F5 | closed | `hooks.completed` precedes `removeOccurrence`, and a completed Sub-Process's retained records move into `Compensable.children`. |
-| F6 | closed | An Activity with inputs owns a scope occurrence (`Work.enterActivity`); idle completion skips it (`Step.activityLocal`) and `removeOccurrence` disposes it. |
+| F6 | closed | An Activity with inputs owns a scope occurrence (`Work.enterActivity`); idle completion skips it (`ScopeOccurrence.frame`) and `removeOccurrence` disposes it. |
 | F7 | closed | `Step.complete` and `Signal.fire` drop a signal whose occurrence or item is gone. |
 | F8 | closed | `clearInside (keep)`. |
 | F9 | closed | `Occurrence.incoming`, `BeginRequest.reserved`, boundaries begun through `completeFiring`. |

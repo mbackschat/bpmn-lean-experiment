@@ -256,9 +256,9 @@ theorem QueuedBy.tracked {unit : UnitKey} {state after : State} (queued : Queued
     (tracked : Laws.State.IdleTracked state) : Laws.State.IdleTracked after := by
   obtain ⟨_, -, -, idleness⟩ := queued
   obtain ⟨reports, kept⟩ := idleness
-  intro entry member root idle
+  intro entry member framed root idle
   rcases reports entry member root idle with ⟨old, idleOld⟩ | reported
-  · obtain ⟨u, inside⟩ := tracked entry old root idleOld
+  · obtain ⟨u, inside⟩ := tracked entry old framed root idleOld
     exact ⟨u, kept u _ inside⟩
   · exact ⟨unit, reported⟩
 
@@ -344,11 +344,11 @@ theorem closureStep_idleIndexed (contract : HookContract hooks hookWrites inv) (
   have newest : (log.record unit).runPosition unit = log.positions.size := by
     rw [runPosition_record log unit unit (.inl rfl)]
     simp only [↓reduceIte]
-  refine ⟨fun entry member root idleE => ?_, fun key contains => ?_, fun key inside => ?_,
+  refine ⟨fun entry member framed root idleE => ?_, fun key contains => ?_, fun key inside => ?_,
     fun u inU v inV same => ?_⟩
   · rcases reports entry member root idleE with ⟨old, idleOld⟩ | reported
     · rw [idlePlace_record unlogged (logged entry old)]
-      exact keeps _ (idled.covered entry old root idleOld)
+      exact keeps _ (idled.covered entry old framed root idleOld)
     · exact adds entry reported ((Laws.State.mem_scopeList_keyed formedAfter.distinct.scopesKeyed).mp member) root idleE
   · rcases origin key (Std.ExtTreeMap.mem_iff_contains.mpr contains) with old | rfl
     · exact mem_record.mpr (.inr (idled.journalled key (Std.ExtTreeMap.mem_iff_contains.mp old)))
@@ -571,7 +571,7 @@ theorem initial_unqueued {payload : StartInput} {variables : List (String × Val
           ↓reduceIte, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg, Option.map_none,
           List.filterMap_nil, State.busyUnmark_nil, State.idleReport_nil, Option.toList_none, List.flatMap_nil,
           State.reachUnmark_nil, List.map_nil],
-      fun entry member root _ => ?_⟩ <;>
+      fun entry member _ root _ => ?_⟩ <;>
     simp only [Laws.State.queueBatch_grouped_eq, Laws.State.initial_eq, Laws.State.scopes_eq,
       Laws.State.mem_scopeList_single] at member <;>
     exact absurd (by rw [member]) root

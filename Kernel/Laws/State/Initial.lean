@@ -43,7 +43,7 @@ is committed (`Laws.Step.orderJournal_committed` for every other). -/
 theorem initial_committed (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     Committed (State.initial instanceId variables businessKey) :=
   ⟨by simp only [initial_eq], by simp only [initial_eq], by simp only [initial_eq, occurrences_eq, occurrenceList_empty,
-      List.not_mem_nil, false_implies, implies_true], by simp only [initial_eq], fun entry member root _ => by
+      List.not_mem_nil, false_implies, implies_true], by simp only [initial_eq], fun entry member _ root _ => by
     simp only [initial_eq, scopes_eq, mem_scopeList_single] at member
     exact absurd (by rw [member]) root, by simp only [initial_eq], by simp only [initial_eq]⟩
 

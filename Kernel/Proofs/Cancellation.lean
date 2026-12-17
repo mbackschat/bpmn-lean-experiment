@@ -334,8 +334,8 @@ theorem scopesKept_alongside (before : State) (program : Program) : Alongside pr
   signalBegin s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept
-  enterScope s element parent locals owner formed stands _ kept := by
-    have fresh := Laws.State.enterScope_fresh formed.historic formed.issuer element stands locals owner
+  enterScope {frame} s element parent locals owner formed stands _ kept := by
+    have fresh := Laws.State.enterScope_fresh (frame := frame) formed.historic formed.issuer element stands locals owner
     rw [Laws.State.enterScope_eq] at fresh ⊢
     exact kept.enter fresh fun entry member => (Laws.State.mem_scopeList_insert_cases member).imp_right fun new => by
       rw [new]

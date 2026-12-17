@@ -671,22 +671,22 @@ def closeItem (state : State) (id : ItemKey) : State :=
       idled := idleReport state.idled state.issuing ((state.openItems[id]?).toList.flatMap OpenItem.busy) }
 
 /-- Enter a new scope occurrence of `element` inside `parent`, with the given local variables (`Variables.ofBindings`). The scope
-belongs to `occurrence`, when it has one. -/
+belongs to `occurrence`, when it has one, and is its frame where `frame` says so (`ScopeOccurrence.frame`). -/
 def enterScope (state : State) (element : ElementId) (parent : ScopeOccurrenceId)
-    (locals : List (String × Value)) (occurrence : Option OccurrenceId) : State × ScopeOccurrenceId :=
+    (locals : List (String × Value)) (occurrence : Option OccurrenceId) (frame : Bool := false) : State × ScopeOccurrenceId :=
   let (state, ordinal) := state.issue (.scope { parent, element })
   let id := parent.child element ordinal
   let (state, position) := state.issuePosition
   let left := state.calledAt id
   ({ state with
-      scopeMap := state.scopeMap.insert id { id, element := some element, position, occurrence }
+      scopeMap := state.scopeMap.insert id { id, element := some element, position, occurrence, frame }
       owners := ownersPut (ownersDrop state.owners id ((state.scopeMap[id]?).bind (·.occurrence))) id occurrence
       variables := state.variables.insert id (Variables.ofBindings locals)
       busyCount := busyUnmark (busyMark state.busyCount id.parent?.toList)
         ((state.scopeMap[id]?).toList.filterMap (·.parent))
-      reachIn := reachUnmark (reachMark state.reachIn ({ id, element := some element, position, occurrence } : ScopeOccurrence).elementReach)
+      reachIn := reachUnmark (reachMark state.reachIn ({ id, element := some element, position, occurrence, frame } : ScopeOccurrence).elementReach)
         ((state.scopeMap[id]?).toList.flatMap ScopeOccurrence.elementReach)
-      reporting := state.reachReported ((({ id, element := some element, position, occurrence } : ScopeOccurrence).elementReach ++
+      reporting := state.reachReported ((({ id, element := some element, position, occurrence, frame } : ScopeOccurrence).elementReach ++
         (state.scopeMap[id]?).toList.flatMap ScopeOccurrence.elementReach).map (·.1))
       calledIn := countUnmark state.calledIn left
       leftInstances := leftRecord state.leftInstances left

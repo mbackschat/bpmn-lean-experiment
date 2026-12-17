@@ -784,24 +784,24 @@ theorem openSubscription_item_mem (state : State) (kind : OpenKind) (element : E
 
 /-- A scope occurrence is entered below its parent as the running unit's next issue, which the issue table records
 under its slot, then takes the unit's following issue as its order position (DC25), with its locals as one variable set. -/
-theorem enterScope_eq (state : State) (element : ElementId) (parent : ScopeOccurrenceId)
+theorem enterScope_eq {frame : Bool} (state : State) (element : ElementId) (parent : ScopeOccurrenceId)
     (locals : List (String × Value)) (occurrence : Option OccurrenceId) :
-    state.enterScope element parent locals occurrence =
+    state.enterScope element parent locals occurrence frame =
       ({ state with
           issueNext := state.issueNext + 1 + 1
           issued := (state.issued.insert (.fresh state.issuing state.issueNext) (.scope { parent, element })).insert
             (.fresh state.issuing (state.issueNext + 1)) .position
           scopeMap := state.scopeMap.insert (parent.child element (.fresh state.issuing state.issueNext))
             { id := parent.child element (.fresh state.issuing state.issueNext), element := some element,
-               position := .fresh state.issuing (state.issueNext + 1), occurrence }
+               position := .fresh state.issuing (state.issueNext + 1), occurrence, frame }
           owners := ownersPut (ownersDrop state.owners (parent.child element (.fresh state.issuing state.issueNext))
             (ownerIn state.scopeMap (parent.child element (.fresh state.issuing state.issueNext))))
             (parent.child element (.fresh state.issuing state.issueNext)) occurrence
           variables := state.variables.insert (parent.child element (.fresh state.issuing state.issueNext)) (Variables.ofBindings locals),
           busyCount := busyUnmark (busyMark state.busyCount (parent.child element (.fresh state.issuing state.issueNext)).parent?.toList) ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)),
           idled := idleReport state.idled state.issuing (parent.child element (.fresh state.issuing state.issueNext) :: (state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)),
-          reachIn := reachUnmark (reachMark state.reachIn ({ id := parent.child element (.fresh state.issuing state.issueNext), element := some element, position := .fresh state.issuing (state.issueNext + 1), occurrence } : ScopeOccurrence).elementReach)
-            ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach), reporting := state.reachReported ((({ id := parent.child element (.fresh state.issuing state.issueNext), element := some element, position := .fresh state.issuing (state.issueNext + 1), occurrence } : ScopeOccurrence).elementReach ++ (state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach).map (·.1)),
+          reachIn := reachUnmark (reachMark state.reachIn ({ id := parent.child element (.fresh state.issuing state.issueNext), element := some element, position := .fresh state.issuing (state.issueNext + 1), occurrence, frame } : ScopeOccurrence).elementReach)
+            ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach), reporting := state.reachReported ((({ id := parent.child element (.fresh state.issuing state.issueNext), element := some element, position := .fresh state.issuing (state.issueNext + 1), occurrence, frame } : ScopeOccurrence).elementReach ++ (state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach).map (·.1)),
           calledIn := countUnmark state.calledIn (state.calledAt (parent.child element (.fresh state.issuing state.issueNext))), leftInstances := leftRecord state.leftInstances (state.calledAt (parent.child element (.fresh state.issuing state.issueNext))) },
         parent.child element (.fresh state.issuing state.issueNext)) := by
   simp only [State.enterScope, State.issuePosition, State.issue, ownerIn, State.calledAt, State.reachReported] <;> rfl

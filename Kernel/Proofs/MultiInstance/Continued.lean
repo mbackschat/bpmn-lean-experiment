@@ -196,8 +196,8 @@ theorem continued_stores (program : Program) : StoresAlongside program Continued
     rcases fits with ⟨other, _⟩ | ⟨_, held, present, rest⟩
     · exact absurd on (other body)
     · exact kept.occurrences held present body (rest.2.2.2.2.2.1 ▸ on)
-  enterScope s element _ locals owner formed stands _ kept := by
-    have issued := (Laws.Step.enterScope_frame formed element stands locals owner).issued
+  enterScope {frame} s element _ locals owner formed stands _ kept := by
+    have issued := (Laws.Step.enterScope_frame (frame := frame) formed element stands locals owner).issued
     rw [Laws.State.enterScope_eq] at issued ⊢
     exact kept.same issued rfl rfl rfl
   reserve s element scope formed _ _ _ kept := kept.reserve formed element scope

@@ -319,7 +319,7 @@ export function recountBusy(state: State): State {
   const scopes = scopeList(state.scopes);
   return {
     ...state, busyCount, reachIn: reachMark(null, reachEntries(state)),
-    calledIn: countMark(null, calledNames(scopes), compareInstanceName), idleSeed: idleSeedOf(busyCount, scopes.map((entry) => entry.id)),
+    calledIn: countMark(null, calledNames(scopes), compareInstanceName), idleSeed: idleSeedOf(busyCount, scopes.filter((entry) => !entry.frame).map((entry) => entry.id)),
   };
 }
 

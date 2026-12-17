@@ -86,7 +86,7 @@ theorem enterBody_placed {program : Program} {occurrence : Occurrence} {state : 
         { scope := (state.enterScope element occurrence.scope [] (some occurrence.id)).2, element,
           occurrence := occurrence.id, members, strings,
           iterations := Iteration.slotsOf (List.replicate count .waiting) } := by
-  have entered := (runsFramed_frameAlongside program).enterScope state element occurrence.scope []
+  have entered := (runsFramed_frameAlongside program).enterScope (frame := false) state element occurrence.scope []
     (some occurrence.id) formed (formed.owned.occurrenceScopes occurrence member)
     (named ▸ Laws.Flow.Anchored.occurrence member) framed
   have none : ∀ (run : MultiInstanceRun), run.iterations = Iteration.slotsOf (List.replicate count .waiting) →

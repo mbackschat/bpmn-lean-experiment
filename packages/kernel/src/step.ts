@@ -44,7 +44,7 @@ import {
 } from "./hooks.js";
 import { boundIdentities, journalDraft, orderJournal } from "./step/commit.js";
 import {
-  activityLocal, batchOf, chosenUnit, defaultSchedule, drawnRound, type Enabled, EnabledTag, emptyRunLog, idleChecks, firstBreadth, rereadRuns, runRecord, type RunLog,
+  batchOf, chosenUnit, defaultSchedule, drawnRound, type Enabled, EnabledTag, emptyRunLog, idleChecks, firstBreadth, rereadRuns, runRecord, type RunLog,
   type Schedule, seededRuns, type TokenQueue, tokenQueueNext, tokenQueueOf, tokenQueueRan, unitCtx,
 } from "./step/order.js";
 import { deferred, effectContinuation, jobFailure, jobRun } from "./step/jobs.js";
@@ -377,7 +377,7 @@ function nextIndexed(
 function idleIndexed(
   ctx: Ctx, log: RunLog, idleIndex: IdleRanked, state: State,
 ): readonly [ScopeOccurrence | undefined, IdleRanked] {
-  return idleRankedPick(ctx.program.options.branchSchedule, idleIndex, log, state, (entry) => !activityLocal(ctx, state, entry));
+  return idleRankedPick(ctx.program.options.branchSchedule, idleIndex, log, state, (entry) => !entry.frame);
 }
 
 /** Run the unit `enabled` names under its key, or `null` for an idle scope occurrence the issue table gives no idle key. */
@@ -445,7 +445,7 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
     const body = unitCtx(ctx, log, runs);
     const firing = round.length > 0;
     // The unit to run before a round and the finish: a `choose` schedule's pick, or the kernel's own order.
-    const chosen: Enabled | undefined = firing ? undefined : chosenUnit(ctx.program.options.branchSchedule, choice, fuel, batch, state, () => idleChecks(ctx, state));
+    const chosen: Enabled | undefined = firing ? undefined : chosenUnit(ctx.program.options.branchSchedule, choice, fuel, batch, state, () => idleChecks(state));
     let next: Enabled | undefined = chosen;
     if (next === undefined && !firing) {
       const signalled = firstBreadth(state.queuedSignals);

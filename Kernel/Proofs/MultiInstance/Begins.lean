@@ -301,9 +301,9 @@ theorem BeginsKept.instanceBegin {program : Program} {s : State} (held : BeginsK
         cases async
     rw [uncounted, Nat.add_zero]
 
-theorem BeginsKept.enterScope {program : Program} {s : State} (held : BeginsKept program T log unit s) (element : ElementId)
+theorem BeginsKept.enterScope {frame : Bool} {program : Program} {s : State} (held : BeginsKept program T log unit s) (element : ElementId)
     (parent : ScopeOccurrenceId) (locals : List (String × Value)) (owner : Option OccurrenceId) :
-    BeginsKept program T log unit (s.enterScope element parent locals owner).1 := by
+    BeginsKept program T log unit (s.enterScope element parent locals owner frame).1 := by
   rw [Laws.State.enterScope_eq]
   exact held.frame (fun _ inside => inside) (fun _ named => named) rfl rfl rfl
 

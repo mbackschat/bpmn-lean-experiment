@@ -36,6 +36,7 @@ export const witnesses = {
   cleared: { mechanisms: ["removal of called instances"], families: ["instances", "scopes"], per: "probe", n: 2048 },
   attached: { mechanisms: ["item index"], families: ["attached", "openItems"], per: "probe", n: 1024 },
   items: { mechanisms: ["reference index"], families: ["refs", "openItems", "occurrences"], per: "probe", n: 1024 },
+  frames: { mechanisms: ["frames outside the idle reports"], families: ["scopes", "openItems"], per: "probe", n: 1024 },
   release: { mechanisms: ["held release by owner"], families: ["scopes"], per: "probe", n: 2048 },
   ordered: { mechanisms: ["instance items by reference"], families: ["occurrences"], per: "probe", n: 2048 },
   rekind: { mechanisms: ["item rekinding by key"], families: ["openItems"], per: "probe", n: 1024 },
@@ -157,6 +158,10 @@ export const mutants: Readonly<Record<string, Mutant>> = {
   elements: {
     mechanism: "element index", witness: "elements",
     edits: [answered("elements", "state/tree.js", itemKeysRange, "__cw.keysWhole(items, (key) => atOrBelow(scope, occurrenceIdParts(key.occurrence).scope))")],
+  },
+  frames: {
+    mechanism: "frames outside the idle reports", witness: "frames",
+    edits: [answered("frames", "step/idle.js", "orderedEntries(state.idleSeed).map(([scope]) => scope)", "__cw.keysWhole(state.scopes, () => true)")],
   },
   reach: {
     mechanism: "reach index", witness: "reach",

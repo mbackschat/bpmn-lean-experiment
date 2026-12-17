@@ -211,14 +211,14 @@ theorem enters_frame (formed : WellFormed program s) {entry : ScopeOccurrence} {
   · rw [occurrenceIds, enters.occurrences]
     exact List.mem_map.mpr ⟨o, member, rfl⟩
 
-theorem enterScope_frame (formed : WellFormed program s) (element : ElementId) {parent : ScopeOccurrenceId}
+theorem enterScope_frame {frame : Bool} (formed : WellFormed program s) (element : ElementId) {parent : ScopeOccurrenceId}
     (stands : parent ∈ scopeIds s) (locals : List (String × Value)) (owner : Option OccurrenceId) :
-    EndsStep s (s.enterScope element parent locals owner).1 none := by
-  have issued := Laws.State.enterScope_occurrenceGrows formed.historic formed.issuer element stands locals owner
+    EndsStep s (s.enterScope element parent locals owner frame).1 none := by
+  have issued := Laws.State.enterScope_occurrenceGrows (frame := frame) formed.historic formed.issuer element stands locals owner
   rw [Laws.State.enterScope_eq] at issued ⊢
   -- The entry's fields as holes: the scope map's insert names its key through the entry, which unification cannot read
   -- back from a bare metavariable.
-  refine enters_frame formed (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) {
+  refine enters_frame formed (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ }) {
       occurrenceOrdinals := rfl, scopeMap := rfl, variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩,
       tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
       instanceId := rfl, slots := .same rfl } ?_ (by simp) issued
@@ -230,7 +230,7 @@ theorem enterCalled_frame (formed : WellFormed program s) (called : Program) {ca
     EndsStep s (s.enterCalled called call variables definition businessKey).1 none := by
   have issued := Laws.State.enterCalled_occurrenceGrows formed called stands variables definition businessKey
   rw [Laws.State.enterCalled_eq _ _ _ _ _] at issued ⊢
-  refine enters_frame formed (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) {
+  refine enters_frame formed (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ }) {
       occurrenceOrdinals := rfl, scopeMap := rfl, variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩,
       tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
       instanceId := rfl, slots := ⟨fun _ inside => inside, fun _ inside => inside, fun _ inside => inside, fun indexed => indexed,

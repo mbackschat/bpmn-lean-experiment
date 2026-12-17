@@ -230,9 +230,9 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
   called root. -/
   enter : ∀ state element locals occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
     element = occurrence.element →
-    inv (state.enterScope element occurrence.scope locals (some occurrence.id)).1 ∧
-      (state.enterScope element occurrence.scope locals (some occurrence.id)).1.occurrences = state.occurrences ∧
-      ∀ root ∈ (state.enterScope element occurrence.scope locals (some occurrence.id)).1.scopes,
+    inv (state.enterScope element occurrence.scope locals (some occurrence.id) true).1 ∧
+      (state.enterScope element occurrence.scope locals (some occurrence.id) true).1.occurrences = state.occurrences ∧
+      ∀ root ∈ (state.enterScope element occurrence.scope locals (some occurrence.id) true).1.scopes,
         root.calledInstance.isSome → root ∈ state.scopes
   /-- An Activity's User Task item for a begun occurrence that stands, of an element the program declares no start
   Event, numbered under its element's counter; it keeps the occurrences. -/
@@ -776,7 +776,7 @@ the called root. -/
 which it owns. -/
 theorem enterInputs_eq (framed : Bool) (header : Header) (inputs : List (String × Value)) (occurrence : Occurrence) (state : State) :
     Feature.Work.enterInputs framed header inputs occurrence state =
-      if inputs.isEmpty && !framed then state else (state.enterScope header.id occurrence.scope inputs (some occurrence.id)).1 := by
+      if inputs.isEmpty && !framed then state else (state.enterScope header.id occurrence.scope inputs (some occurrence.id) true).1 := by
   unfold Feature.Work.enterInputs; rfl
 
 /-- The work record that names a Call is that Call's. -/

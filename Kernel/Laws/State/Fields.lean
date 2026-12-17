@@ -115,6 +115,7 @@ def entryRows : List Field := [
   content ``Kernel.ScopeOccurrence.position,
   content ``Kernel.ScopeOccurrence.occurrence,
   content ``Kernel.ScopeOccurrence.calledInstance,
+  content ``Kernel.ScopeOccurrence.frame,
   -- `Occurrence`
   content ``Kernel.Occurrence.id,
   content ``Kernel.Occurrence.element,

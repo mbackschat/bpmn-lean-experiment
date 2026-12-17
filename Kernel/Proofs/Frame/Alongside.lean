@@ -389,9 +389,9 @@ structure FrameAlongside (program : Program) (rel : State → Prop) (srel : Stat
     rel (s.signal (.begin request))
   /-- Entering, below a scope occurrence that stands, a scope occurrence of an element anchored where it is entered
   (`Laws.Flow.Anchored`). -/
-  enterScope : ∀ s element parent locals owner, WellFormed program s → parent ∈ Laws.State.scopeIds s →
+  enterScope : ∀ {frame} s element parent locals owner, WellFormed program s → parent ∈ Laws.State.scopeIds s →
     Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element parent → rel s →
-    rel (s.enterScope element parent locals owner).1
+    rel (s.enterScope element parent locals owner frame).1
   /-- The reservation a `Signal.occur` taken off a queue that kept `rel` asks for (`Laws.State.Popped`). -/
   reserve : ∀ s element scope, WellFormed program s → Laws.Step.ScopeStands s scope → Laws.Step.PendingIn rel element →
     (∃ leave writes rule, Laws.State.Popped (fun t => WellFormed program t ∧ rel t)

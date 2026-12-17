@@ -304,10 +304,10 @@ def boundIdentities (bound : Nat) (state : State) : Outcome :=
   else .ok state
 
 /-- The scope occurrences a settled closure may leave idle: those `state` reports under any unit and those its queued
-tokens, which the commit drops, kept busy; the ones standing. -/
+tokens, which the commit drops, kept busy; the ones standing that are no frame (`idleSeed`). -/
 def idleCandidates (state : State) : List ScopeOccurrenceId :=
   (idleReportedScopes state.idled ++ (state.allTokens.take state.queuedTokens.size).map (·.busyScope)).filter
-    state.scopeMap.contains
+    fun scope => (state.scopeMap[scope]?).any (!·.frame)
 
 /-- The scope occurrences a commit leaves the next closure's offer queue (`State.offerSeed`), before its renaming, none
 while nothing is parked: those of the arrivals the renaming may move (`touchedArrivals`), or every parked arrival's when

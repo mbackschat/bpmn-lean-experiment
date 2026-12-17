@@ -305,38 +305,38 @@ theorem clearInside_inner {s : State} (formed : WellFormed program s) {occurrenc
 /-- Entering a Scope's occurrence below the scope occurrence its begun occurrence runs in keeps a state well-formed, the
 occurrences unchanged and the entered scope occurrence standing, and leaves a reservation claimable there that was
 claimable in the parent: the entered one calls no instance, so it lies in its parent's process instance. -/
-theorem enterScope_inner {s : State} (formed : WellFormed program s) (element : ElementId)
+theorem enterScope_inner {frame : Bool} {s : State} (formed : WellFormed program s) (element : ElementId)
     (locals : List (String × Value)) {occurrence : Occurrence} (member : occurrence ∈ s.occurrences)
     (begun : occurrence.begun = true) {inner : Option OccurrenceId} (claimable : Claimable s occurrence.scope inner) :
-    WellFormed program (s.enterScope element occurrence.scope locals (some occurrence.id)).1 ∧
-      (s.enterScope element occurrence.scope locals (some occurrence.id)).1.occurrences = s.occurrences ∧
-      (s.enterScope element occurrence.scope locals (some occurrence.id)).2 ∈
-        scopeIds (s.enterScope element occurrence.scope locals (some occurrence.id)).1 ∧
-      Claimable (s.enterScope element occurrence.scope locals (some occurrence.id)).1
-        (s.enterScope element occurrence.scope locals (some occurrence.id)).2 inner := by
+    WellFormed program (s.enterScope element occurrence.scope locals (some occurrence.id) frame).1 ∧
+      (s.enterScope element occurrence.scope locals (some occurrence.id) frame).1.occurrences = s.occurrences ∧
+      (s.enterScope element occurrence.scope locals (some occurrence.id) frame).2 ∈
+        scopeIds (s.enterScope element occurrence.scope locals (some occurrence.id) frame).1 ∧
+      Claimable (s.enterScope element occurrence.scope locals (some occurrence.id) frame).1
+        (s.enterScope element occurrence.scope locals (some occurrence.id) frame).2 inner := by
   have present := formed.owned.occurrenceScopes occurrence member
-  have formedAfter := enterScope_wellFormed formed element present locals
+  have formedAfter := enterScope_wellFormed (frame := frame) formed element present locals
     fun id named => ⟨occurrence, member, Option.some.inj named, begun, rfl⟩
-  have issued := enterScope_occurrenceGrows formed.historic formed.issuer element present locals (some occurrence.id)
-  have keyed : (s.enterScope element occurrence.scope locals (some occurrence.id)).2 =
+  have issued := enterScope_occurrenceGrows (frame := frame) formed.historic formed.issuer element present locals (some occurrence.id)
+  have keyed : (s.enterScope element occurrence.scope locals (some occurrence.id) frame).2 =
       occurrence.scope.child element (.fresh s.issuing s.issueNext) := by rw [enterScope_eq]
-  have scopeMapEq : (s.enterScope element occurrence.scope locals (some occurrence.id)).1.scopeMap =
+  have scopeMapEq : (s.enterScope element occurrence.scope locals (some occurrence.id) frame).1.scopeMap =
       s.scopeMap.insert (occurrence.scope.child element (.fresh s.issuing s.issueNext))
         (ScopeOccurrence.mk (occurrence.scope.child element (.fresh s.issuing s.issueNext)) (some element)
-          (.fresh s.issuing (s.issueNext + 1)) (some occurrence.id) none) := by rw [enterScope_eq]
-  have named : (s.enterScope element occurrence.scope locals (some occurrence.id)).1.instanceId = s.instanceId := by
+          (.fresh s.issuing (s.issueNext + 1)) (some occurrence.id) none frame) := by rw [enterScope_eq]
+  have named : (s.enterScope element occurrence.scope locals (some occurrence.id) frame).1.instanceId = s.instanceId := by
     rw [enterScope_eq]
-  have occurrences : (s.enterScope element occurrence.scope locals (some occurrence.id)).1.occurrences = s.occurrences := by
+  have occurrences : (s.enterScope element occurrence.scope locals (some occurrence.id) frame).1.occurrences = s.occurrences := by
     rw [enterScope_eq]
-  have items : itemList (s.enterScope element occurrence.scope locals (some occurrence.id)).1.openItems =
+  have items : itemList (s.enterScope element occurrence.scope locals (some occurrence.id) frame).1.openItems =
       itemList s.openItems := by rw [enterScope_eq]
-  have unclaimed : ∀ id, Unclaimed s id → Unclaimed (s.enterScope element occurrence.scope locals (some occurrence.id)).1 id := by
+  have unclaimed : ∀ id, Unclaimed s id → Unclaimed (s.enterScope element occurrence.scope locals (some occurrence.id) frame).1 id := by
     rw [enterScope_eq]; exact fun _ => id
   rw [keyed]
   generalize keyIs : occurrence.scope.child element (.fresh s.issuing s.issueNext) = key at scopeMapEq ⊢
-  generalize entryIs : ScopeOccurrence.mk key (some element) (.fresh s.issuing (s.issueNext + 1)) (some occurrence.id) none
+  generalize entryIs : ScopeOccurrence.mk key (some element) (.fresh s.issuing (s.issueNext + 1)) (some occurrence.id) none frame
     = entry at scopeMapEq
-  generalize afterIs : (s.enterScope element occurrence.scope locals (some occurrence.id)).1 = t
+  generalize afterIs : (s.enterScope element occurrence.scope locals (some occurrence.id) frame).1 = t
     at formedAfter issued scopeMapEq named occurrences items unclaimed ⊢
   have entryId : entry.id = key := by rw [← entryIs]
   have grown : ∀ found ∈ s.scopes, found ∈ t.scopes := fun found inside => by

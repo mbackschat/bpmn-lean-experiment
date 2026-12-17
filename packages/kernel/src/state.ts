@@ -443,7 +443,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
   return {
     instanceId,
     status: InstanceStatus.Running,
-    scopes: insertScope(null, { id: root, element: null, position: 0, occurrence: null, calledInstance: null }),
+    scopes: insertScope(null, { id: root, element: null, position: 0, occurrence: null, calledInstance: null, frame: false }),
     occurrences: null,
     batchTokens: [],
     queuedTokens: null,
@@ -920,7 +920,7 @@ export function closeItem(state: State, id: ItemKey): State {
 
 /**
  * Enter a new scope occurrence of `element` inside `parent`, with the given local variables (`variablesOfBindings`). The scope belongs
- * to `occurrence`, when it has one.
+ * to `occurrence`, when it has one, and is its frame where `frame` says so (`ScopeOccurrence.frame`).
  */
 export function enterScope(
   state: State,
@@ -928,12 +928,13 @@ export function enterScope(
   parent: ScopeOccurrenceId,
   locals: readonly Binding[],
   occurrence: OccurrenceId | null,
+  frame = false,
 ): readonly [State, ScopeOccurrenceId] {
   const [issued, ordinal] = issue(state, { tag: ClaimSlotTag.Scope, slot: { parent, element } });
   const id = childScope(parent, element, ordinal);
   const [positioned, position] = issuePosition(issued);
   const replaced = scopeOf(state, id), unmarked = [scopeOccurrenceParent(replaced)].flatMap((parent) => parent ?? []);
-  const entry: ScopeOccurrence = { id, element, position, occurrence, calledInstance: null };
+  const entry: ScopeOccurrence = { id, element, position, occurrence, calledInstance: null, frame };
   return [
     {
       ...positioned,

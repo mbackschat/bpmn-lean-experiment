@@ -474,11 +474,11 @@ export function boundIdentities(bound: number, state: State): Outcome {
 /**
  * Lean's `idleCandidates`: the scope occurrences a settled closure may leave idle, those `state` reports under any unit
  * (the seed unit's in `idleSeed`) and those its queued tokens, which the commit drops (`dropped`), kept busy; the ones
- * standing.
+ * standing that are no frame (`idleSeedOf`).
  */
 function idleCandidates(state: State, dropped: readonly ScopeOccurrenceId[]): ScopeOccurrenceId[] {
   return [...orderedEntries(state.idleSeed).map(([scope]) => scope), ...idleReportedScopes(state.idled), ...dropped]
-    .filter((scope) => orderedGet(state.scopes, scope, compareScopeOccurrenceId) !== undefined);
+    .filter((scope) => orderedGet(state.scopes, scope, compareScopeOccurrenceId)?.frame === false);
 }
 
 /**

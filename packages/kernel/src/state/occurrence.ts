@@ -101,6 +101,11 @@ export interface ScopeOccurrence {
   readonly position: Issue;
   readonly occurrence: OccurrenceId | null;
   readonly calledInstance: InstanceName | null;
+  /**
+   * Whether it is a frame: its occurrence's local variables and nothing else (`enterInputs` in `feature/work.ts`). It ends
+   * with that occurrence, so it is idle while the occurrence waits and no idle check completes it (`idleChecks`).
+   */
+  readonly frame: boolean;
 }
 
 /**

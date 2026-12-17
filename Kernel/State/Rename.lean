@@ -335,7 +335,7 @@ def recountIndexes (renamed : State) : State :=
                  attached := itemsOf (·.attachedTo) renamed.openItems, elements := itemsOf (·.byElement) renamed.openItems
                  reachIn := reachMark ∅ renamed.reachEntries, calledIn := countMark ∅ (renamed.scopes.filterMap (·.calledInstance))
                  refs := renamed.refsOf
-                 idled := idleSeed counted (renamed.scopes.map (·.id)) }
+                 idled := idleSeed counted ((renamed.scopes.filter (!·.frame)).map (·.id)) }
 
 /-- `state` with every identity but its indexes' renamed by `r`, every family walked: `renameState`'s content. -/
 def renamedContent (position : Issue → Issue) (continuation : Continuation → Continuation) (state : State) : State :=

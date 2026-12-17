@@ -59,6 +59,7 @@ const scripts: Readonly<Record<WitnessId, Script>> = {
   cleared: { model: models.clearedModel, perAdd: 16, probe: complete("probe", "Instance_1", "CKill", 1) },
   attached: { model: models.attachedModel, perAdd: 16, probe: complete("probe", "Instance_1", "Work", 1) },
   items: { model: models.itemsModel, perAdd: 1, probe: complete("probe", "Instance_1", "Spawn", 1) },
+  frames: { model: models.framesModel, perAdd: 1, probe: complete("probe", "Instance_1", "Cell", 1) },
   release: { model: models.releaseModel, perAdd: 16, probe: setValue("probe", "Instance_1", "CWork", 1, "Property_Ctx", 1) },
   ordered: { model: models.orderedModel, perAdd: 16, probe: complete("probe", "Instance_1", "SWork", 1), profile: "bpmn-2.0.2" },
   rekind: { model: models.rekindModel, perAdd: 1, probe: fail("probe", "Instance_1", "Cell", 1) },

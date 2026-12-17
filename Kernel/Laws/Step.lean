@@ -1162,13 +1162,13 @@ theorem leastPosition_eq (le : Issue → Issue → Bool) (scopes : List ScopeOcc
 complete. -/
 theorem idleScope?_eq {ctx : Ctx} {state : State} :
     idleScope? ctx state = leastPosition ctx.positionLe (state.scopes.filter fun scope =>
-      scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope) := by
+      scope.id != State.root && state.idle scope.id && !scope.frame) := by
   unfold idleScope?
   rw [idleChecks_eq]
   split
   · next rooted =>
     have empty : (state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id &&
-        !activityLocal ctx state scope) = [] :=
+        !scope.frame) = [] :=
       List.filter_eq_nil_iff.mpr fun scope member => by
         simp only [Bool.not_eq_true', List.any_eq_false] at rooted
         simp [rooted scope member]
@@ -1179,7 +1179,7 @@ theorem idleScope?_eq {ctx : Ctx} {state : State} :
 /-- `Step.idleIndexed` restated: the idle index's read under the reader `idleScope?` applies. -/
 theorem idleIndexed_eq {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {state : State} :
     idleIndexed ctx log idle state = idle.pick ctx.program.options.branchSchedule log state fun entry =>
-      !activityLocal ctx state entry := by
+      !entry.frame := by
   simp only [idleIndexed]
 
 theorem idleScope_mem {ctx : Ctx} {state : State} {scope : ScopeOccurrence}
@@ -1190,16 +1190,13 @@ theorem idleScope_mem {ctx : Ctx} {state : State} {scope : ScopeOccurrence}
   · rw [idleChecks_eq] at idle
     exact (List.mem_filter.mp (leastPosition_mem idle)).1
 
-/-- The idle check reads no context but the program: a context of the same program finds no idle scope occurrence
-where another found none. -/
-theorem idleScope?_program {ctx ctx' : Ctx} {state : State}
-    (same : ctx'.program = ctx.program) (found : idleScope? ctx state = none) : idleScope? ctx' state = none := by
+/-- The idle check's context only orders what it finds: any other finds no idle scope occurrence where one found none. -/
+theorem idleScope?_none {ctx ctx' : Ctx} {state : State}
+    (found : idleScope? ctx state = none) : idleScope? ctx' state = none := by
   have nil : ∀ {l : List ScopeOccurrence} {le}, l.mergeSort le = [] ↔ l = [] := by
     intro l le; rw [← List.length_eq_zero_iff, List.length_mergeSort, List.length_eq_zero_iff]
   rw [idleScope?_eq, leastPosition_eq, List.head?_eq_none_iff, nil] at found ⊢
-  rw [← found]
-  refine List.filter_congr fun scope _ => ?_
-  simp only [activityLocal_program same]
+  exact found
 
 /-- The idle scope occurrence the closure completes has no child scope occurrence, since a parent is busy
 (`StateFacts.parentBusy`) in every state the busy index counts (`Laws.State.idle_busyScopes`): a nested Call's root

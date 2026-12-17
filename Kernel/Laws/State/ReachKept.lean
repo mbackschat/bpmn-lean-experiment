@@ -238,14 +238,14 @@ theorem queueBatch_reach {s : State} (counted : ReachCounted s) (unit : UnitKey)
 
 /-- Entering a scope occurrence moves the index by its position in its parent, less the one of the entry it
 replaces. -/
-theorem enterScope_reach {s : State} (counted : ReachCounted s) (keyed : ScopesKeyed s.scopeMap) (element : ElementId)
+theorem enterScope_reach {frame : Bool} {s : State} (counted : ReachCounted s) (keyed : ScopesKeyed s.scopeMap) (element : ElementId)
     (parent : ScopeOccurrenceId) (locals : List (String × Value)) (occurrence : Option OccurrenceId) :
-    ReachCounted (s.enterScope element parent locals occurrence).1 := by
+    ReachCounted (s.enterScope element parent locals occurrence frame).1 := by
   rw [enterScope_eq]
   refine counted.shift _ _ rfl fun x => ?_
   have := count_flatMap_insert (key := ScopeOccurrence.id) keyed (k := parent.child element (.fresh s.issuing s.issueNext))
     (new := { id := parent.child element (.fresh s.issuing s.issueNext), element := some element,
-              position := .fresh s.issuing (s.issueNext + 1), occurrence }) rfl ScopeOccurrence.elementReach x
+              position := .fresh s.issuing (s.issueNext + 1), occurrence, frame }) rfl ScopeOccurrence.elementReach x
   rw [reachEntries_count, reachEntries_count]
   simp only [allQueuedTokens, scopeList_toList, values] at *
   omega

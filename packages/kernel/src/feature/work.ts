@@ -479,7 +479,7 @@ function instanceFrames(payload: ActivityPayload): boolean {
  * Activity.
  */
 function enterInputs(framed: boolean, header: Header, inputs: readonly Binding[], occurrence: Occurrence, state: State): State {
-  return inputs.length === 0 && !framed ? state : enterScope(state, header.id, occurrence.scope, inputs, occurrence.id)[0];
+  return inputs.length === 0 && !framed ? state : enterScope(state, header.id, occurrence.scope, inputs, occurrence.id, true)[0];
 }
 
 /**

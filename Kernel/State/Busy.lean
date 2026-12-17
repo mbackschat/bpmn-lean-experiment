@@ -64,7 +64,8 @@ def idleReportedScopes (reports : IdleReports) : List ScopeOccurrenceId :=
   reports.toList.flatMap fun (_, reported) => reported.keys
 
 /-- A committed state's idle reports (`Laws.State.IdleTracked`): `scopes` other than the root that `count` holds idle,
-under the seed unit, which no micro-step runs as, so a closure's reports never land there. -/
+under the seed unit, which no micro-step runs as, so a closure's reports never land there. Its callers leave out the
+frames (`ScopeOccurrence.frame`): every waiting occurrence's is idle, so each input would pass over all of them. -/
 def idleSeed (count : TreeMap ScopeOccurrenceId Nat compare) (scopes : List ScopeOccurrenceId) : IdleReports :=
   idleReport ∅ (.ofRoot .seed) (scopes.filter fun scope => count.getD scope 0 == 0)
 

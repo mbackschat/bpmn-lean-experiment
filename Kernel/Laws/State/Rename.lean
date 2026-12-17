@@ -1120,7 +1120,7 @@ theorem renameState_recounted (r p : Issue → Issue) (c : Continuation → Cont
                      attached := itemsOf (·.attachedTo) renamed.openItems, elements := itemsOf (·.byElement) renamed.openItems
                      reachIn := reachMark ∅ renamed.reachEntries
                      calledIn := countMark ∅ (renamed.scopes.filterMap (·.calledInstance))
-                     idled := idleSeed (busyMark ∅ renamed.busyScopes) (renamed.scopes.map (·.id))
+                     idled := idleSeed (busyMark ∅ renamed.busyScopes) ((renamed.scopes.filter (!·.frame)).map (·.id))
                      refs := renamed.refsOf } := by
   refine ⟨renamedContent r p c s, ?_⟩
   show renameState r p c s = recountIndexes (renamedContent r p c s)
@@ -1180,6 +1180,10 @@ theorem renameOpenItem_eq (r : Issue → Issue) (item : OpenItem) :
 theorem renameScopeOccurrence_id (r : Issue → Issue) (scope : ScopeOccurrence) :
     (renameScopeOccurrence r scope).id = renameScope r scope.id := by
   unfold renameScopeOccurrence; rfl
+
+theorem renameScopeOccurrence_frame (r : Issue → Issue) (scope : ScopeOccurrence) :
+    (renameScopeOccurrence r scope).frame = scope.frame := by
+  rw [renameScopeOccurrence_eq]
 
 theorem renameId_scope (r : Issue → Issue) (id : OccurrenceId) : (renameId r id).scope = renameScope r id.scope := by
   unfold renameId; rfl

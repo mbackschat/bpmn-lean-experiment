@@ -24,7 +24,7 @@ is enabled, so its batch drains or none does; a scope occurrence is known by its
 a unit key no queued signal has; and the instance's completion stops it. -/
 structure Picks (hooks : Hooks) (ctx : Ctx) (d : Option UnitKey) (s : State) : Prop where
   signal : ∀ unit next, Step.firstBreadth s.queuedSignals = some (unit, next) →
-    .signal unit next (Step.batchOf unit) ∈ Step.enabledUnits s d (Step.idleChecks ctx s)
+    .signal unit next (Step.batchOf unit) ∈ Step.enabledUnits s d (Step.idleChecks s)
   scopes : Laws.State.ScopesKeyed s.scopeMap
   joins : ∀ slot key after, Step.fireJoin hooks ctx slot s = .ok (key, after) → s.queuedSignals[key]? = none
   completes : ∀ after, Step.microStep hooks ctx (.ofRoot (.idle [])) (.idle State.root) none State.root
@@ -44,12 +44,12 @@ theorem unsignalled_key {s : State} (unsignalled : Step.firstBreadth s.queuedSig
 /-- An enabled unit a closure unit names, and no other enabled unit does, runs as `Step.runEnabled` runs it. -/
 theorem fire_of_enabled {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {unit : ClosureUnit} {s left : State}
     {key : UnitKey} {e : Step.Enabled} (layer : unit ≠ .round ∧ unit ≠ .finish)
-    (member : e ∈ Step.enabledUnits s d (Step.idleChecks ctx s)) (named : unit.names e = true)
-    (sole : ∀ e' ∈ Step.enabledUnits s d (Step.idleChecks ctx s), unit.names e' = true → e' = e)
+    (member : e ∈ Step.enabledUnits s d (Step.idleChecks s)) (named : unit.names e = true)
+    (sole : ∀ e' ∈ Step.enabledUnits s d (Step.idleChecks s), unit.names e' = true → e' = e)
     (ran : Step.runEnabled hooks ctx e s = .ok (key, left)) :
     fire hooks ctx d unit s = some (.ok ([key], { left with reporting := [] })) := by
-  have found : (Step.enabledUnits s d (Step.idleChecks ctx s)).find? unit.names = some e := by
-    cases got : (Step.enabledUnits s d (Step.idleChecks ctx s)).find? unit.names with
+  have found : (Step.enabledUnits s d (Step.idleChecks s)).find? unit.names = some e := by
+    cases got : (Step.enabledUnits s d (Step.idleChecks s)).find? unit.names with
     | none => exact absurd named (List.find?_eq_none.mp got e member)
     | some e' => rw [sole e' (List.mem_of_find?_eq_some got) (List.find?_some got)]
   cases unit with
@@ -74,7 +74,7 @@ enabled. -/
 theorem enabled_rested {ctx : Ctx} {s : State} {d : Option UnitKey} {log : Step.RunLog}
     (ordered : ctx.program.options.branchSchedule = .orderInvariant)
     (unsignalled : Step.firstBreadth s.queuedSignals = none) (untokened : Step.nextToken ctx log s = none)
-    (unidle : Step.idleScope? ctx s = none) : Step.enabledUnits s d (Step.idleChecks ctx s) = [] := by
+    (unidle : Step.idleScope? ctx s = none) : Step.enabledUnits s d (Step.idleChecks s) = [] := by
   rw [Laws.Step.nextToken_orderInvariant ordered] at untokened
   rw [Laws.Step.idleScope?_eq, Laws.Step.leastPosition_eq, List.head?_eq_none_iff, ← List.length_eq_zero_iff,
     List.length_mergeSort, List.length_eq_zero_iff, ← Laws.Step.idleChecks_eq] at unidle
@@ -125,7 +125,7 @@ theorem fire_of_picked {hooks : Hooks} {ctx : Ctx} (ordered : ctx.program.option
   | idle scope =>
     obtain ⟨unsignalled, _, idle⟩ := picked
     rw [fixed] at idle
-    have checked : scope ∈ Step.idleChecks ctx s := by
+    have checked : scope ∈ Step.idleChecks s := by
       rw [Laws.Step.idleScope?_eq, ← Laws.Step.idleChecks_eq] at idle
       exact Laws.Step.leastPosition_mem idle
     refine ⟨.idle scope.id, by simp [ClosureUnit.draining, drains, unsignalled_key unsignalled],
@@ -137,7 +137,7 @@ theorem fire_of_picked {hooks : Hooks} {ctx : Ctx} (ordered : ctx.program.option
       cases e' with
       | signal | token => cases named
       | idle other =>
-        have standing : ∀ {x}, x ∈ Step.idleChecks ctx s → x ∈ s.scopes := fun member => by
+        have standing : ∀ {x}, x ∈ Step.idleChecks s → x ∈ s.scopes := fun member => by
           rw [Laws.Step.idleChecks_eq] at member; exact (List.mem_filter.mp member).1
         have same : scope.id = other.id := by simpa [ClosureUnit.names] using named
         have found := Laws.State.scopeOf?_of_mem picks.scopes (standing inside)

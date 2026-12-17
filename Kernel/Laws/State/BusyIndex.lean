@@ -287,14 +287,14 @@ theorem filterMap_parent (l : List ScopeOccurrence) : l.filterMap (·.parent) = 
   | cons entry rest ih => cases h : entry.parent <;> simp [h, ih]
 
 /-- Entering a scope occurrence moves the index by its parent, less the parent of the entry it replaces. -/
-theorem enterScope_busy {s : State} (counted : BusyCounted s) (keyed : ScopesKeyed s.scopeMap) (element : ElementId)
+theorem enterScope_busy {frame : Bool} {s : State} (counted : BusyCounted s) (keyed : ScopesKeyed s.scopeMap) (element : ElementId)
     (parent : ScopeOccurrenceId) (locals : List (String × Value)) (occurrence : Option OccurrenceId) :
-    BusyCounted (s.enterScope element parent locals occurrence).1 := by
+    BusyCounted (s.enterScope element parent locals occurrence frame).1 := by
   rw [enterScope_eq]
   refine counted.shift _ _ rfl fun x => ?_
   have := count_flatMap_insert (key := ScopeOccurrence.id) keyed (k := parent.child element (.fresh s.issuing s.issueNext))
     (new := { id := parent.child element (.fresh s.issuing s.issueNext), element := some element,
-              position := .fresh s.issuing (s.issueNext + 1), occurrence }) rfl (·.parent.toList) x
+              position := .fresh s.issuing (s.issueNext + 1), occurrence, frame }) rfl (·.parent.toList) x
   rw [busyScopes_count, busyScopes_count]
   simp only [allQueuedTokens, occurrences_eq, scopes_eq, keptAlive_eq, itemList_toList, List.map_append,
     List.count_append] at *

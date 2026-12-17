@@ -70,6 +70,9 @@ structure ScopeOccurrence where
   position : Issue
   occurrence : Option OccurrenceId := none
   calledInstance : Option InstanceName := none
+  /-- Whether it is a frame: its occurrence's local variables and nothing else (`Kernel.Feature.Work.enterInputs`). It
+  ends with that occurrence, so it is idle while the occurrence waits and no idle check completes it (`Step.idleChecks`). -/
+  frame : Bool := false
 
 /-- The occurrences issued and not yet removed, keyed by their structural key (DC21); a value's `id` is its key
 (`State.reserve`, `State.beginOccurrence`). -/

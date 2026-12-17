@@ -103,9 +103,9 @@ theorem removeVariable_keptOutside (s : State) (target : ScopeOccurrenceId) (nam
   case refs => exact same.refs
   all_goals exact congrArg _ same.slots
 
-theorem enterScope_keptOutside (s : State) (element : ElementId) (parent : ScopeOccurrenceId)
+theorem enterScope_keptOutside {frame : Bool} (s : State) (element : ElementId) (parent : ScopeOccurrenceId)
     (locals : List (String × Value)) (owner : Option OccurrenceId) :
-    KeptOutside Writes.enterScope s (s.enterScope element parent locals owner).1 := by
+    KeptOutside Writes.enterScope s (s.enterScope element parent locals owner frame).1 := by
   rw [enterScope_eq]; outside
 
 theorem clearInside_keptOutside (le : Issue → Issue → Bool) (s : State) (scope : ScopeOccurrenceId)

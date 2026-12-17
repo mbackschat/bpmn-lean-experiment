@@ -58,7 +58,7 @@ theorem instanceLive_def (state : State) (name : InstanceName) : instanceLive st
 
 theorem idleCandidates_def (state : State) : idleCandidates state =
     (idleReportedScopes state.idled ++ (state.allTokens.take state.queuedTokens.size).map (·.busyScope)).filter
-      state.scopeMap.contains := by
+      fun scope => (state.scopeMap[scope]?).any (!·.frame) := by
   unfold idleCandidates; rfl
 
 theorem commitSeed_def (state : State) : commitSeed state =
