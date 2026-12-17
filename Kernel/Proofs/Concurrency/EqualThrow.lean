@@ -1,616 +1,421 @@
 module
 
-public import Kernel.Proofs.Concurrency.EqualToken
-public import Kernel.Laws.Propagation
-import all Kernel.IL.Types
-import all Kernel.IL.Footprint
-import all Kernel.State.Wait
-import all Kernel.Laws.IL.Reads
-import all Kernel.State
-import all Kernel.State.Busy
-import all Kernel.State.Removal
-import all Kernel.Hooks
-import all Kernel.Step
-import all Kernel.Step.Begin
-import all Kernel.Step.Jobs
-import all Kernel.Step.Finish
-import all Kernel.Step.Stale
-import all Kernel.Feature.Propagation.Throws
-import all Kernel.Feature.Subscriptions
-import all Kernel.Feature.Flow
-import all Kernel.Feature.Data
-import all Kernel.Feature.Compensation
+public import Kernel.Proofs.Concurrency.EqualSeat
 
-/-! # Spike: the unit of a token that begins an intermediate Signal throw
+/-! # Spike: the handlers a Compensation throw begins are those `HandlersOf` names
 
-The unit evaluates, reads every open subscription of its Signal, queues a firing for each and its own completion; with no
-receiver the completion runs within it. -/
+The riskiest producer of the seats of `EqualSeat`: a handler's context is entered for a record the run found by the walk
+outward from the throw (`Feature.Compensation.visibleScopes`), and admission names its handlers off the IL alone. The
+bridge is static: a record carries the path its subject was handed up by (`Handed`), the throw the Event Sub-Processes it
+climbs out of (`Through`), and both paths end at one level. -/
 
 @[expose] public section
 
-namespace Kernel.Proofs.Concurrency.Equal
+namespace Kernel.Proofs.Concurrency.Throw
 
-open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step Kernel.Feature.Propagation
-open Kernel.Laws.Hooks (Declared)
+open Kernel Kernel.Laws.Flow Kernel.Laws.State
+open Kernel.Laws.IL (ILNested)
+open Kernel.Proofs.Concurrency.Bridge
+open Kernel.Proofs.Concurrency.Seat
 
-/-- A token on `flow` reaches the intermediate Signal throw `element`, which leaves on its one unconditional flow. -/
-structure PlainThrow (ctx : Ctx) (flow : FlowId) (element : ElementId) (header : Header) (payload : EventPayload)
-    (record : SignalThrow) (out : FlowId) : Prop where
-  target : ctx.program.target? flow = some element
-  found : ctx.program.element? element = some (.event header payload)
-  role : payload.role = .throw (.signal record)
-  placement : payload.placement = .intermediate
-  before : (Element.event header payload).jobBefore = false
-  unframed : payload.envelope.inputs = [] ∧ ctx.program.framesElement (.event header payload) = false
-  after : (Element.event header payload).jobAfter = false
-  outgoing : payload.outgoing = [out]
-  flow : ∃ found, ctx.program.flow? out = some found ∧ found.condition = none
-  schedule : ctx.program.options.branchSchedule = .orderInvariant
-  order : ctx.program.options.conditionOrder = .afterOutputs
+theorem scopeHeader {element : Element} {header : Header} {payload : ScopePayload} (typed : element.scope? = some (header, payload)) :
+    header = element.header := by
+  cases element <;> simp_all [Laws.IL.scope?_activity, Laws.IL.scope?_event, Laws.IL.scope?_scope, Laws.IL.scope?_gateway,
+    Laws.IL.scope?_start, Laws.IL.header_scope]
 
-/-- What the throw evaluates and whom it reaches. -/
-structure Heard where
-  businessKey : Option String
-  variables : List (String × Value)
-  address : SignalAddress
-  issuer : Option Issuer
-  thrower : OccurrenceName
-  receivers : List OpenItem
+def handlersAt (element : Element) : List ElementId := (element.envelope?.map (·.compensationHandlers)).getD []
 
-def heardAt (ctx : Ctx) (record : SignalThrow) (origin : Origin) (σ : ScopeOccurrenceId) (s : State) : Except Failure Heard := do
-  let context := s.evalContext ctx.program σ
-  let businessKey ← ctx.evaluateBusinessKey context "signal-business-key-type" record.businessKey
-  let variables ← signalPayload ctx context context.variables record
-  let address ← thrownAddress ctx context record
-  let issuer ← ctx.recordedIssuer s record.asynchronous
-  .ok { businessKey, variables, address, issuer, thrower := throwerRef s origin, receivers := ownReceivers ctx s address }
+/-- What admission keeps of the levels and the compensation handlers, beside `ILNested`. -/
+structure ILThrows (program : Program) : Prop where
+  nested : ILNested program
+  ends : ∀ id element, program.element? id = some element → ∃ fuel, ChainEnds program fuel element.header.parent
+  acyclic : ∀ id, ¬ Within program id id
+  /-- An Event Sub-Process has no compensation handler. -/
+  free : ∀ id element, program.element? id = some element → EventSubProcess element → handlersAt element = []
+  /-- A handler lies beside its subject or is its child (`Admission.Flow.handlerReference`). -/
+  beside : ∀ id subject handler found, program.element? id = some subject → handler ∈ handlersAt subject →
+    program.element? handler = some found → Handler found ∧
+      (found.header.parent = subject.header.parent ∨ found.header.parent = some id)
+  /-- Elements at one process's level are siblings: those that lie at the level one scope occurrence opens, and a handler
+  beside its subject. -/
+  levels : ∀ holder one other first second, Interior program holder one → Interior program holder other →
+    program.element? one = some first → program.element? other = some second → first.header.parent = none →
+    second ∈ program.siblings first.header
+  level : ∀ id subject handler found other, program.element? id = some subject → handler ∈ handlersAt subject →
+    program.element? handler = some found → subject.header.parent = none → found.header.parent = none →
+    subject ∈ program.siblings other → found ∈ program.siblings other
+  named : ∀ id element, program.element? id = some element → element.header.id = id
+  canonical : ∀ element ∈ program.elements, program.element? element.header.id = some element
 
-/-- The batches: the broadcast, and behind a receiver's firing the completion. -/
-def noted (occurrence : Occurrence) (found : Heard) (s : State) : State :=
-  { s with
-    batchIntents := s.batchIntents ++ [{ address := found.address, variables := found.variables, businessKey := found.businessKey
-                                         origin := found.thrower, issuer := found.issuer }]
-    batchSignals := s.batchSignals ++ (if found.receivers.isEmpty then [] else
-      found.receivers.map (fun item => .fire item.id (.signal (thrownFiring found.address found.variables))) ++
-        [.complete occurrence.id .outgoing [] .outward]) }
+/-- `top` is reached from `id` through Event Sub-Processes alone, `id` itself included. -/
+inductive Through (program : Program) (id : ElementId) : ElementId → Prop where
+  | refl : Through program id id
+  | up {at_ sub : ElementId} {element scope : Element} : Through program id at_ → program.element? at_ = some element →
+      element.header.parent = some sub → program.element? sub = some scope → EventSubProcess scope → Through program id sub
 
-/-- The end of a unit that wrote and cancelled nothing. -/
-def batchEnded (unit : UnitKey) (cause : Cause) (element : Option ElementId) (owner : ScopeOccurrenceId) (s : State) : State :=
-  { (journalDraft unit cause element owner s).queueBatch unit with issuing := .ofRoot .seed, issueNext := 0 }
+/-- A record of `id` is handed up to the level `top` lies at: each Scope between has no handler. -/
+inductive Handed (program : Program) (id : ElementId) : ElementId → Prop where
+  | refl : Handed program id id
+  | up {at_ outer : ElementId} {element scope : Element} : Handed program id at_ → program.element? at_ = some element →
+      element.header.parent = some outer → program.element? outer = some scope → handlersAt scope = [] → Handed program id outer
 
-abbrev originOf (occurrence : Occurrence) : Origin :=
-  { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation, thrower := occurrence.id }
+theorem Through.trans {program : Program} {a b c : ElementId} (one : Through program a b) (two : Through program b c) :
+    Through program a c := by
+  induction two with
+  | refl => exact one
+  | up _ found parent known sub ih => exact .up ih found parent known sub
 
-def throwRun (ctx : Ctx) (u : UnitKey) (f : FlowId) (d : ElementId) (σ : ScopeOccurrenceId) (type_ : String) (record : SignalThrow)
-    (origin : Origin) (out : FlowId) : State → Except Failure (State × Unit) :=
-  andThen (fun s => .ok (openedTask u f d σ type_ s)) fun _ =>
-  andThen (fun s => (heardAt ctx record origin σ s).map (s, ·)) fun found =>
-  andThen (fun s => .ok (noted (begunTask u f d σ) found s, ())) fun _ =>
-  andThen (fun s => .ok (if found.receivers.isEmpty then leftTask (begunTask u f d σ) out s else s, ())) fun _ =>
-  andThen (fun s => .ok (batchEnded u (.arrive f) (some d) σ s, ())) fun _ =>
-  fun s => .ok ({ s with reporting := [] }, ())
+theorem Handed.trans {program : Program} {a b c : ElementId} (one : Handed program a b) (two : Handed program b c) :
+    Handed program a c := by
+  induction two with
+  | refl => exact one
+  | up _ found parent known free ih => exact .up ih found parent known free
 
-/-! ## Its completion -/
+theorem Through.handed {program : Program} (il : ILThrows program) {a b : ElementId} (through : Through program a b) :
+    Handed program a b := by
+  induction through with
+  | refl => exact .refl
+  | up _ found parent known sub ih => exact .up ih found parent known (il.free _ _ known sub)
 
-theorem complete_throw {ctx : Ctx} {s : State} (formed : WellFormed ctx.program s) (unmarked : Unmarked ctx.program) {u : UnitKey}
-    {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload} {record : SignalThrow} {out : FlowId}
-    (plain : PlainThrow ctx f d header payload record out) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
-    (absent : s.occurrenceMap[(⟨σ, d, .fresh u 0⟩ : OccurrenceId)]? = none) {a : State}
-    (found : a.occurrenceMap[(⟨σ, d, .fresh u 0⟩ : OccurrenceId)]? = some (begunTask u f d σ)) (items : a.openItems = s.openItems)
-    (attached : a.attached = s.attached) (owners : a.owners = s.owners) (scopes : a.scopeMap = s.scopeMap) :
-    complete Registry.hooks ctx ⟨σ, d, .fresh u 0⟩ .outgoing [] .outward a = .ok (leftTask (begunTask u f d σ) out a) := by
-  have seen : a.occurrence? ⟨σ, d, .fresh u 0⟩ = some (begunTask u f d σ) := by simp [State.occurrence?, found]
-  obtain ⟨flow, flowFound, unconditioned⟩ := plain.flow
-  have none_ : s.ownedBy ⟨σ, d, .fresh u 0⟩ = [] := unowned formed absent
-  have owned : ∀ t : State, t.owners = s.owners → t.scopeMap = s.scopeMap → t.ownedBy ⟨σ, d, .fresh u 0⟩ = [] := fun t o c => by
-    rw [← none_]; simp [State.ownedBy, o, c]
-  have landed : Registry.hooks.writeOutputs ctx σ [] .outward a = .ok a := by rw [Laws.Registry.hooks_writeOutputs]; rfl
-  have placed : Feature.Compensation.placement ctx (begunTask u f d σ) a = none ∨
-      Feature.Compensation.placement ctx (begunTask u f d σ) a = some (none, σ) := by
-    unfold Feature.Compensation.placement
-    simp only [plain.found, Option.bind_some, Laws.IL.envelope?_event, Laws.IL.scope?_event, Option.bind_none,
-      Option.isSome_none, Bool.false_eq_true, ite_false, Bool.false_and]
-    split
-    · exact .inl rfl
-    · split
-      · exact .inl rfl
-      · split
-        · exact .inl rfl
-        · exact .inr rfl
-  have kept : Feature.Compensation.completed ctx (begunTask u f d σ) a = .ok a := by
-    unfold Feature.Compensation.completed
-    rcases placed with none_ | some_
-    · rw [none_]
-    · rw [some_]
-      simp [Feature.Compensation.ownedScope?, plain.found, Laws.IL.scope?_event]
-  have left : ∀ t : State, Feature.Flow.outflow ctx (begunTask u f d σ) .outgoing t = .ok (t.emit [out] σ) := by
-    intro t
-    have outgoing : (Element.event header payload).outgoing = [out] := by rw [Laws.IL.outgoing_event]; exact plain.outgoing
-    have chosen : Feature.Flow.ownFlows ctx (.event header payload) (t.evalContext ctx.program σ) = .ok [out] := by
-      simp [Feature.Flow.ownFlows, Feature.Flow.inclusiveChoice, Feature.Flow.holding, Feature.Flow.condition, outgoing,
-        Laws.IL.envelope?_event, flowFound, unconditioned, bind, Except.bind, pure, Except.pure]
-    have order : Feature.Flow.lastFirst (ctx.takeOrder t ⟨σ, d, .fresh u 0⟩) 1 = .ok false ∨
-        Feature.Flow.lastFirst (ctx.takeOrder t ⟨σ, d, .fresh u 0⟩) 1 = .ok true := by
-      cases ctx.takeOrder t ⟨σ, d, .fresh u 0⟩ <;> simp [Feature.Flow.lastFirst]
-    unfold Feature.Flow.outflow
-    simp only [plain.found, outgoing, List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ite_false, chosen, bind, Except.bind]
-    unfold Feature.Flow.leaveBy
-    have jobs : Feature.Flow.leavesByJobs ctx (begunTask u f d σ) = false := by
-      simp [Feature.Flow.leavesByJobs, plain.found, plain.after]
-    rcases order with order | order <;>
-      simp [order, jobs, Feature.Flow.queued, plain.schedule, bind, Except.bind]
-  have removed : a.removeOccurrence ctx.positionLe ⟨σ, d, .fresh u 0⟩ = a.withoutRecord ⟨σ, d, .fresh u 0⟩ := by
-    unfold State.removeOccurrence
-    simp only [owned (a.withoutRecord ⟨σ, d, .fresh u 0⟩) (by rw [withoutRecord_eq]; exact owners)
-      (by rw [withoutRecord_eq]; exact scopes), List.mergeSort_nil, List.foldl_nil]
-  unfold complete
-  simp only [seen, typed, State.startReserved, ite_true, Laws.Registry.hooks_leave, Feature.Subscriptions.leave,
-    closeOwnItems_none formed absent items, disarm_none formed absent items attached, bind, Except.bind,
-    Laws.Registry.hooks_select, Feature.Flow.select, plain.order, landed, Laws.Registry.hooks_completed, kept, removed,
-    continueAfter, Laws.Registry.hooks_outflow, left, deferred_unmarked unmarked, leftTask, Bool.false_eq_true, ite_false]
+theorem Through.known {program : Program} {a b : ElementId} (through : Through program a b)
+    (known : (program.element? a).isSome = true) : ∃ element, program.element? b = some element := by
+  cases through with
+  | refl => exact Option.isSome_iff_exists.mp known
+  | up _ _ _ found => exact ⟨_, found⟩
 
-/-! ## Its end -/
+/-- Everything climbs out of its Event Sub-Processes to one element directly in another Scope or at a process's level. -/
+theorem through_top {program : Program} {fuel : Nat} : ∀ {id : ElementId} {element : Element},
+    program.element? id = some element → ChainEnds program fuel element.header.parent →
+    ∃ top found, Through program id top ∧ program.element? top = some found ∧
+      ∀ outer scope, found.header.parent = some outer → program.element? outer = some scope → ¬ EventSubProcess scope := by
+  induction fuel with
+  | zero =>
+    intro id element found ends
+    generalize at_ : element.header.parent = parent at ends
+    cases ends
+    exact ⟨id, element, .refl, found, fun _ _ up => by rw [at_] at up; cases up⟩
+  | succ fuel ih =>
+    intro id element found ends
+    generalize at_ : element.header.parent = parent at ends
+    cases ends with
+    | top => exact ⟨id, element, .refl, found, fun _ _ up => by rw [at_] at up; cases up⟩
+    | @up _ outer scope known further =>
+      by_cases sub : EventSubProcess scope
+      · obtain ⟨top, held, through, rest⟩ := ih known further
+        exact ⟨top, held, (Through.up .refl found at_ known sub).trans through, rest⟩
+      · exact ⟨id, element, .refl, found, fun _ _ up here => by
+          rw [at_] at up; cases up; rw [known] at here; cases here; exact sub⟩
 
-theorem conclude_batched {ctx : Ctx} (unoffered : Unoffered Registry.hooks ctx) {unit : UnitKey} {cause : Cause} {element : Option ElementId}
-    {owner : ScopeOccurrenceId} {s : State} (unwritten : s.writes = []) (clean : s.draft.cancelled = [])
-    (ungrouped : ∀ signal ∈ s.batchSignals,
-      groupKey? ctx (journalDraft unit cause element owner s) (signalWork Registry.hooks ctx signal) = .ok none) :
-    conclude Registry.hooks ctx unit cause element owner s = .ok (batchEnded unit cause element owner s) :=
-  conclude_ungrouped unoffered clean (by rw [unwritten, queueReleases_nil]) ungrouped
+theorem within_step {program : Program} {a x p : ElementId} (within : Within program a x) :
+    ∀ {element : Element}, program.element? a = some element → element.header.parent = some p → x = p ∨ Within program p x := by
+  induction within with
+  | parent found up =>
+    intro element here parent
+    rw [found] at here
+    cases here
+    rw [up] at parent
+    cases parent
+    exact .inl rfl
+  | trans _ two inner _ =>
+    intro element here parent
+    rcases inner here parent with rfl | deeper
+    · exact .inr two
+    · exact .inr (.trans deeper two)
 
-/-- **The end of a unit that queues its batches under its own keys is local at what it owns**, whatever it queues. -/
-theorem batchEnded_at {Holds : State → Prop} {u : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId} {s : State}
-    (holds : Holds s) (issuing : s.issuing = u) :
-    LocalAt Holds (fun s => .ok (batchEnded u cause element owner s, ())) ⟨Owns u, Owns u⟩ s := by
-  have covers : ∀ c, Owns u c → ¬ c.Scan → Owns u c := fun _ h _ => h
-  have same : (fun s => .ok (batchEnded u cause element owner s, ()) : State → Except Failure (State × Unit)) =
-      andThen (journal u cause element owner) fun _ s => .ok (closing u [] s, ()) := by
-    funext s; simp [andThen, journal, batchEnded, closing]
-  rw [same]
-  refine LocalAt.next (Then := Any) covers (((journal_local u cause element owner).at holds).widen (fun c h => ?_) (fun c h => ?_)
-    fun c h keyed => .inr h) holds (fun t _ ran => ?_) fun _ _ _ _ _ _ => trivial
-  · cases h; exact .running
-  · rcases h with rfl | rfl
-    · exact .running
-    · exact .transition
-  · have entered : t.issuing = u := by
-      cases ok_state ran; simp only [journalDraft_eq]; exact issuing
-    have owned : ∀ c, ClosingWrites u [] t c → Owns u c := fun c h => by
-      cases h with
-      | running => exact .running
-      | idled => rw [entered]; exact .idled
-      | outbox => exact .outbox
-      | token index => exact .token index
-      | signal index => rw [batchKey_none (by simp)]; exact .signal _
-    exact ((closing_local u []).at trivial).widen owned owned fun c h _ => .inr h
+theorem within_up {program : Program} {a x : ElementId} (within : Within program a x) :
+    ∃ element p, program.element? a = some element ∧ element.header.parent = some p := by
+  induction within with
+  | parent found up => exact ⟨_, _, found, up⟩
+  | trans _ _ inner _ => exact inner
 
-/-! ## The unit is its stages -/
+/-- What encloses `a` is an Event Sub-Process it climbs out of, or encloses where it climbs to. -/
+theorem through_cases {program : Program} {a b x : ElementId} (through : Through program a b) (within : Within program a x) :
+    (∃ scope, program.element? x = some scope ∧ EventSubProcess scope) ∨ Within program b x := by
+  induction through with
+  | refl => exact .inr within
+  | up _ found parent known sub ih =>
+    rcases ih with inside | above
+    · exact .inl inside
+    · rcases within_step above found parent with rfl | outer
+      · exact .inl ⟨_, known, sub⟩
+      · exact .inr outer
 
-theorem throwSignal_heard {ctx : Ctx} (unmarked : Unmarked ctx.program) {payload : EventPayload} (placement : payload.placement = .intermediate)
-    (record : SignalThrow) (origin : Origin) (occurrence : Occurrence) (s : State) (unbatched : s.batchSignals = [])
-    (own : s.ownScope occurrence.id occurrence.scope = occurrence.scope) :
-    throwSignal ctx payload record origin occurrence s = (heardAt ctx record origin occurrence.scope s).map fun found =>
-      if found.receivers.isEmpty then (noted occurrence found s).signal (.complete occurrence.id .outgoing [] .outward) else noted occurrence found s := by
-  have visible : s.visible ctx.program occurrence.scope = (s.evalContext ctx.program occurrence.scope).variables := by
-    simp only [Laws.Hooks.evalContext_eq]
-  have leave : throwLeave payload = .outgoing := by simp only [throwLeave, placement]
-  unfold throwSignal heardAt
-  simp only [own, visible, crossed_unmarked unmarked, bind, Except.bind, Bool.false_eq_true, ite_false, leave]
-  cases ctx.evaluateBusinessKey (s.evalContext ctx.program occurrence.scope) "signal-business-key-type" record.businessKey with
-  | error e => rfl
-  | ok key =>
-    dsimp only
-    cases signalPayload ctx (s.evalContext ctx.program occurrence.scope) (s.evalContext ctx.program occurrence.scope).variables record with
-    | error e => rfl
-    | ok variables =>
-      dsimp only
-      cases thrownAddress ctx (s.evalContext ctx.program occurrence.scope) record with
-      | error e => rfl
-      | ok address =>
-        dsimp only
-        cases ctx.recordedIssuer s record.asynchronous with
-        | error e => rfl
-        | ok issuer =>
-          dsimp only [Except.map]
-          rw [signals_fold]
-          cases ownReceivers ctx s address with
-          | nil => simp [noted, signal_eq, unbatched]
-          | cons first rest => simp [noted, signal_eq, unbatched]
+theorem through_within {program : Program} {a b : ElementId} (through : Through program a b) : a = b ∨ Within program a b := by
+  induction through with
+  | refl => exact .inl rfl
+  | up _ found parent _ _ ih =>
+    rcases ih with rfl | within
+    · exact .inr (.parent found parent)
+    · exact .inr (.trans within (.parent found parent))
 
-theorem tokenUnit_throw {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (unmarked : Unmarked ctx.program)
-    (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey} (unseeded : u ≠ .ofRoot .seed) (fresh : s.transitions.contains u = false) (absorbs : Absorbs ctx u)
-    {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload} {record : SignalThrow} {out : FlowId}
-    (plain : PlainThrow ctx f d header payload record out) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
-    (stands : s.stands σ = true) :
-    lift (tokenUnit Registry.hooks ctx u (.flow f σ)) s = throwRun ctx u f d σ type_ record { originOf (begunTask u f d σ) with element := header.id } out s := by
-  have run := at_.running
-  simp only [runningOf, Prod.mk.injEq] at run
-  obtain ⟨_, _, _, signals, intents, unwritten, draft⟩ := run
-  have formed := at_.formed
-  have issuing : s.issuing = .ofRoot .seed := congrArg Prod.fst at_.running
-  have absent := unissued_occurrence formed issuing fresh unseeded σ d 0
-  have bodiless := unissued_body formed issuing fresh unseeded σ d 0
-  have role : roleOf ctx.program (request d σ f) = .element := by simp [roleOf, plain.found, Laws.IL.envelope?_event]
-  have named := openedTask_eq u f d σ type_ s
-  obtain ⟨scopes, variables, clock, owners, items, attached, signals', intents', writes', cancelled, entered, slots, found⟩ :=
-    openedTask_kept (u := u) (f := f) (d := d) (σ := σ) (type_ := type_) s
-  have stood : ({ s.takeToken u with issuing := u, issueNext := 0 } : State).stands σ = true := by
-    rw [← stands]; simp [State.stands, State.scopeOf?, takeToken_eq]
-  generalize opened : openedTask u f d σ type_ s = begun at *
-  obtain ⟨t, occurrence⟩ := begun
-  dsimp only at scopes variables clock owners items attached signals' intents' writes' cancelled entered slots found named
-  subst named
-  have unbatched : t.batchSignals = [] := signals'.trans signals
-  have own : t.ownScope (begunTask u f d σ).id σ = σ := begun_frameless formed absent owners scopes
-  have ran : arrive Registry.hooks ctx f σ { s.takeToken u with issuing := u, issueNext := 0 } =
-      throwSignal ctx payload record { originOf (begunTask u f d σ) with element := header.id } (begunTask u f d σ) t := by
-    unfold arrive
-    simp only [plain.target, plain.found, Option.any_some, plain.before, Bool.false_eq_true, ite_false]
-    unfold begin
-    have opened' : ({ s.takeToken u with issuing := u, issueNext := 0 } : State).beginOccurrence (request d σ f) .element type_ =
-        (t, begunTask u f d σ) := opened
-    simp only [typed, requireScope, stood, ite_true, role, bind, Except.bind, opened', deferred_unmarked unmarked]
-    simp only [dispatch, runStages, entryOf, plain.found, bodyLoop?, eventEntry, plain.role, Laws.Registry.hooks_enterEvent,
-      Laws.Work.enterEvent_unframed plain.unframed, Laws.Registry.hooks_arriveThrow,
-      bind, Except.bind, List.isEmpty_nil, ite_true, afterEntry, Option.isNone_none, Bool.not_false, Bool.and_self, arriveThrow]
-    rfl
-  have seed : (u == UnitKey.ofRoot .seed) = false := by simpa using unseeded
-  have unrun : (s.takeToken u).transitions.contains u = false := by rw [← fresh]; simp [takeToken_eq]
-  have empty : (s.takeToken u).batchSignals.length = 0 := by simp [takeToken_eq, signals]
-  have none_ : t.slots.multiInstanceMap[(⟨σ, d, .fresh u 0⟩ : OccurrenceId)]? = none := by rw [slots]; exact bodiless
-  have off : ∀ b : State, b.issuing = t.issuing → offerFiring ctx b = false := fun _ same => absorbs _ (same.trans entered)
-  unfold lift tokenUnit moveToken microStep throwRun
-  simp only [unrun, seed, Bool.or_self, Bool.false_eq_true, ite_false, bind, Except.bind, deferred_unmarked unmarked, ran, andThen,
-    opened, empty, throwSignal_heard unmarked plain.placement record _ _ t unbatched own]
-  cases heardAt ctx record { originOf (begunTask u f d σ) with element := header.id } σ t with
-  | error e => rfl
-  | ok heard =>
-    dsimp only [Except.map]
-    by_cases alone : heard.receivers.isEmpty = true
-    · have shape : noted (begunTask u f d σ) heard t = { t with batchIntents := (noted (begunTask u f d σ) heard t).batchIntents } := by
-        simp [noted, alone]
-      generalize (noted (begunTask u f d σ) heard t).batchIntents = intents'' at shape
-      have seen : (noted (begunTask u f d σ) heard t).occurrence? ⟨σ, d, .fresh u 0⟩ = some (begunTask u f d σ) := by
-        rw [shape]; simp [State.occurrence?, found]
-      have absorbed : absorb Registry.hooks ctx 0 ((noted (begunTask u f d σ) heard t).signal (.complete ⟨σ, d, .fresh u 0⟩ .outgoing [] .outward)) =
-          .ok (leftTask (begunTask u f d σ) out (noted (begunTask u f d σ) heard t)) := by
-        have back : ({ (noted (begunTask u f d σ) heard t).signal (.complete ⟨σ, d, .fresh u 0⟩ .outgoing [] .outward) with batchSignals := [] } : State) =
-            noted (begunTask u f d σ) heard t := by rw [signal_eq, shape, ← unbatched]
-        have queued : (noted (begunTask u f d σ) heard t).batchSignals = [] := by rw [shape]; exact unbatched
-        have slots' : (noted (begunTask u f d σ) heard t).slots.multiInstanceMap[(⟨σ, d, .fresh u 0⟩ : OccurrenceId)]? = none := by rw [shape]; exact none_
-        have quiet : offerFiring ctx ((noted (begunTask u f d σ) heard t).signal (.complete ⟨σ, d, .fresh u 0⟩ .outgoing [] .outward)) = false :=
-          off _ (by rw [signal_eq, shape])
-        unfold absorb
-        rw [signal_eq] at back quiet ⊢
-        simp only [queued, List.nil_append, List.drop_zero, signalWork, finishOf?, plain.schedule, slots', Option.map_none,
-          Option.isNone_none, Bool.true_and, List.take_zero] at back quiet ⊢
-        simp only [quiet, Bool.not_false, ite_true]
-        rw [back, Laws.Step.perform_run (by simp [stale]) (by simp [gone, seen])]
-        exact complete_throw formed unmarked plain typed absent (by rw [shape]; exact found) (by rw [shape]; exact items) (by rw [shape]; exact attached)
-          (by rw [shape]; exact owners) (by rw [shape]; exact scopes)
-      have signals'' : (leftTask (begunTask u f d σ) out (noted (begunTask u f d σ) heard t)).batchSignals = [] := by
-        rw [shape]; simp [leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, unbatched]
-      simp only [alone, ite_true]
-      rw [absorbed]
-      dsimp only
-      rw [plain.target, conclude_batched unoffered (by rw [shape]; simp [leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, writes', unwritten])
-        (by rw [shape]; simp [leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, cancelled, draft]) (by rw [signals'']; exact fun _ h => (nomatch h))]
-    · have queued : (noted (begunTask u f d σ) heard t).batchSignals = heard.receivers.map (fun item => .fire item.id (.signal (thrownFiring heard.address heard.variables))) ++
-          [.complete (begunTask u f d σ).id .outgoing [] .outward] := by simp [noted, alone, unbatched]
-      have many : ∀ sole, (noted (begunTask u f d σ) heard t).batchSignals.drop 0 ≠ [sole] := by
-        intro sole same
-        rw [queued] at same
-        have := congrArg List.length same
-        simp only [List.drop_zero, List.length_append, List.length_map, List.length_singleton] at this
-        exact alone (List.isEmpty_iff.mpr (List.length_eq_zero_iff.mp (by omega)))
-      simp only [alone, Bool.false_eq_true, ite_false]
-      rw [absorb_unsole many]
-      dsimp only
-      rw [plain.target, conclude_batched unoffered (by simp [noted, writes', unwritten]) (by simp [noted, cancelled, draft]) ?_]
-      intro signal inside
-      rw [queued] at inside
-      rcases List.mem_append.mp inside with fires | completes
-      · obtain ⟨item, _, rfl⟩ := List.mem_map.mp fires
-        simp [groupKey?, finishKey?, finishOf?, readyKey?, signalWork, plain.schedule, bind, Except.bind]
-      · rw [List.mem_singleton.mp completes]
-        have none_' : (journalDraft u (.arrive f) (some d) σ (noted (begunTask u f d σ) heard t)).slots.multiInstanceMap[(⟨σ, d, .fresh u 0⟩ : OccurrenceId)]? = none := by
-          rw [← none_]; simp [journalDraft_eq, noted]
-        simp [groupKey?, finishKey?, finishOf?, readyKey?, signalWork, plain.schedule, none_', bind, Except.bind]
+/-- What a throw's handlers are declared under: the level `top`, where it climbs to, lies at. -/
+theorem level_of {program : Program} (il : ILThrows program) {thrower top : Element}
+    (found : program.element? thrower.header.id = some thrower) (at_ : program.element? top.header.id = some top)
+    (through : Through program thrower.header.id top.header.id)
+    (last : ∀ outer scope, top.header.parent = some outer → program.element? outer = some scope → ¬ EventSubProcess scope) :
+    ∃ held, HandlerLevel program thrower top.header.parent held ∧ top ∈ held ∧
+      (top.header.parent = none → held = program.siblings top.header) ∧
+      ∀ outer, top.header.parent = some outer → held = program.children (some outer) := by
+  rcases up : top.header.parent with _ | outer
+  · refine ⟨program.siblings top.header, .inr ⟨fun scope above => ?_, rfl, top, ?_, rfl⟩, Laws.IL.siblings_self at_, fun _ => rfl,
+      fun _ none_ => by cases none_⟩
+    · rcases through_cases through above.1 with ⟨_, known, sub⟩ | beyond
+      · rw [above.2] at known; cases known; exact sub
+      · obtain ⟨_, _, here, parent⟩ := within_up beyond
+        rw [at_] at here; cases here; rw [up] at parent; cases parent
+    · rcases through_within through with same | within
+      · rw [same, at_] at found
+        cases found
+        exact .inl ⟨up, rfl⟩
+      · exact .inr ⟨⟨within, at_⟩, up⟩
+  · obtain ⟨scope, known, _⟩ := il.nested.parentsScoped _ _ _ at_ up
+    have name := il.named _ _ known
+    have above : Within program thrower.header.id outer := by
+      rcases through_within through with same | within
+      · rw [same]; exact .parent at_ up
+      · exact .trans within (.parent at_ up)
+    refine ⟨program.children (some outer), .inl ⟨scope, ⟨name ▸ above, name ▸ known⟩, last _ _ up known, fun inner around inside => ?_,
+      by rw [name], by rw [name]⟩, Laws.IL.children_mem (Laws.IL.element?_mem at_) up, (fun none_ => by cases none_), fun _ same => by cases same; rfl⟩
+    rw [name] at inside
+    rcases through_cases through around.1 with ⟨_, known, sub⟩ | beyond
+    · rw [around.2] at known; cases known; exact sub
+    · rcases within_step beyond at_ up with same | further
+      · exact (il.acyclic _ (same ▸ inside)).elim
+      · exact (il.acyclic _ (.trans further inside)).elim
 
-/-! ## It is local -/
+/-- What is handed up to a declared element is declared, and so is everything beside it but at the level itself. -/
+theorem declared_handed {program : Program} (il : ILThrows program) {held : List Element} {a b : ElementId} (handed : Handed program a b) :
+    ∀ {first last : Element}, program.element? a = some first → program.element? b = some last → DeclaredIn program held last →
+      DeclaredIn program held first ∧ (a = b ∨ ∀ beside ∈ program.elements, beside.header.parent = first.header.parent →
+        DeclaredIn program held beside) := by
+  have inside : ∀ {outer : ElementId} {scope : Element}, program.element? outer = some scope → scope.scope?.isSome = true →
+      DeclaredIn program held scope → ∀ beside ∈ program.elements, beside.header.parent = some outer → DeclaredIn program held beside := by
+    intro outer scope known isScope declared beside member parent
+    obtain ⟨⟨header, payload⟩, typed⟩ := Option.isSome_iff_exists.mp isScope
+    refine .inside declared typed (Laws.IL.children_mem member ?_)
+    rw [parent, ← il.named _ _ known, scopeHeader typed]
+  induction handed with
+  | refl =>
+    intro first last one two declared
+    rw [one] at two
+    cases two
+    exact ⟨declared, .inl rfl⟩
+  | up below found parent known _ ih =>
+    intro first last one two declared
+    rw [known] at two
+    cases two
+    obtain ⟨scope, known', isScope⟩ := il.nested.parentsScoped _ _ _ found parent
+    rw [known] at known'
+    cases known'
+    have each := inside known isScope declared
+    obtain ⟨own, rest⟩ := ih one found (each _ (Laws.IL.element?_mem found) parent)
+    refine ⟨own, .inr ?_⟩
+    rcases rest with rfl | all
+    · rw [one] at found
+      cases found
+      exact fun beside member same => each beside member (same.trans parent)
+    · exact all
 
-/-- What the unit reads: its own cells, the place it runs in, the names its element reads as it begins, and the open
-subscriptions of the Signal it throws with the places that order them. -/
-inductive ThrowsReads (ctx : Ctx) (u : UnitKey) (σ : ScopeOccurrenceId) (names : NameSet) (record : SignalThrow) (s : State) : Cell → Prop where
-  | own {c} : Owns u c → ThrowsReads ctx u σ names record s c
-  | placed {c} : Placed s σ c → ThrowsReads ctx u σ names record s c
-  | source {c} : EvalAt σ names c → ThrowsReads ctx u σ names record s c
-  | receivers {address c} : thrownAddress ctx (s.evalContext ctx.program σ) record = .ok address → ReceiverReads address s c →
-      ThrowsReads ctx u σ names record s c
+theorem handed_level {program : Program} {a b : ElementId} (handed : Handed program a b) :
+    ∀ {first last : Element}, program.element? a = some first → program.element? b = some last →
+      HandedUp program last.header.parent first.header.parent := by
+  intro first last one
+  suffices each : ∀ {level}, HandedUp program level last.header.parent → program.element? b = some last →
+      HandedUp program level first.header.parent from fun two => each .here two
+  intro level
+  induction handed generalizing last with
+  | refl => intro up two; rw [one] at two; cases two; exact up
+  | up _ found parent known free ih =>
+    intro up two
+    rw [known] at two
+    cases two
+    exact ih (parent ▸ .up known free up) found
 
-theorem heardAt_names {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked ctx.program)
-    (invariant : ctx.program.options.branchSchedule = .orderInvariant) {header : Header} {payload : EventPayload} {record : SignalThrow}
-    (role : payload.role = .throw (.signal record)) {origin : Origin} {σ : ScopeOccurrenceId} (scope : origin.scope = σ) {u : UnitKey} {s s' : State}
-    (agree : ∀ c, ThrowsReads ctx u σ (beginReads ctx.program (.event header payload)) record s c → c.Agree s s') :
-    heardAt ctx record origin σ s' = heardAt ctx record origin σ s := by
-  obtain ⟨variables, context, alike⟩ := evalContext_sameAt (program := ctx.program) fun c reads => agree c (.source reads)
-  obtain ⟨name, copies, key⟩ := Laws.IL.throwReads_begins (Laws.IL.event?_event header payload)
-    (show payload.throw? = some (.signal record) by simp only [EventPayload.throw?, role]) alike
-  have thrower : throwerRef s' origin = throwerRef s origin := by
-    simp only [throwerRef, scope]
-    rw [instanceOf_seen (fun c seen => by cases seen with | scope above => exact agree _ (.placed (.scope above))) (agree _ (.placed .instanceId))]
-  have issuers : ctx.recordedIssuer s' record.asynchronous = ctx.recordedIssuer s record.asynchronous := by
-    simp only [Ctx.recordedIssuer, crossed_unmarked unmarked]
-  unfold heardAt
-  rw [context]
-  dsimp only
-  rw [Laws.Hooks.evaluateBusinessKey_reads declared key, Laws.Propagation.signalPayload_reads declared copies, Laws.Propagation.thrownAddress_reads declared name,
-    issuers, thrower]
-  cases addressed : thrownAddress ctx (s.evalContext ctx.program σ) record with
-  | error e => rfl
-  | ok address =>
-    have receivers := ownReceivers_congr invariant fun c reads => agree c (.receivers addressed reads)
-    simp only [bind, Except.bind, receivers]
+/-- **A record handed up to the level a throw climbs to has its handler among the throw's.** -/
+theorem handlersOf_level {program : Program} (il : ILThrows program) {thrower top outer subject found : Element} {id handler : ElementId}
+    (thrown : program.element? thrower.header.id = some thrower) (at_ : program.element? top.header.id = some top)
+    (through : Through program thrower.header.id top.header.id)
+    (last : ∀ outer scope, top.header.parent = some outer → program.element? outer = some scope → ¬ EventSubProcess scope)
+    (here : program.element? id = some subject) (handles : handler ∈ handlersAt subject)
+    (known : program.element? handler = some found) (outerAt : program.element? outer.header.id = some outer)
+    (handed : Handed program id outer.header.id) (same : outer.header.parent = top.header.parent)
+    (sibling : top.header.parent = none → outer ∈ program.siblings top.header) : HandlersOf program thrower found := by
+  obtain ⟨held, level, _, tops, inner⟩ := level_of il thrown at_ through last
+  obtain ⟨isHandler, lies⟩ := il.beside _ _ _ _ here handles known
+  have outerHeld : outer ∈ held := by
+    rcases up : top.header.parent with _ | parent
+    · rw [tops up]; exact sibling up
+    · rw [inner _ up]; exact Laws.IL.children_mem (Laws.IL.element?_mem outerAt) (same.trans up)
+  obtain ⟨own, rest⟩ := declared_handed il handed here outerAt (.here outerHeld)
+  have names : subject.header.id = id := il.named _ _ here
+  have handlerNames : found.header.id = handler := il.named _ _ known
+  refine ⟨isHandler, _, held, level, ?_, id, subject, .inl ⟨subject, Laws.IL.element?_mem here, ?_, names.symm⟩, here, ?_⟩
+  · rcases lies with beside | child
+    · rcases rest with rfl | all
+      · rw [here] at outerAt
+        cases outerAt
+        rcases up : top.header.parent with _ | parent
+        · rw [tops up]
+          exact .here (il.level _ _ _ _ _ here handles known (same.trans up) (beside.trans (same.trans up)) (sibling up))
+        · rw [inner _ up]
+          exact .here (Laws.IL.children_mem (Laws.IL.element?_mem known) (beside.trans (same.trans up)))
+      · exact all _ (Laws.IL.element?_mem known) beside
+    · obtain ⟨scope, scopeAt, isScope⟩ := il.nested.parentsScoped _ _ _ known child
+      rw [here] at scopeAt
+      cases scopeAt
+      obtain ⟨⟨header, payload⟩, typed⟩ := Option.isSome_iff_exists.mp isScope
+      exact .inside own typed (Laws.IL.children_mem (Laws.IL.element?_mem known)
+        (by rw [child, ← names, scopeHeader typed]))
+  · rw [handlerNames]; exact handles
+  · rw [← same]; exact handed_level handed here outerAt
 
-theorem noted_local {Holds : State → Prop} {u : UnitKey} (occurrence : Occurrence) (found : Heard) {s : State} :
-    LocalAt Holds (fun s => .ok (noted occurrence found s, ())) ⟨Owns u, Owns u⟩ s := by
-  refine LocalAt.step (w := fun s => (noted occurrence found s, ())) (fun _ owned _ => owned) fun s' _ agree => ⟨rfl, fun c => ?_⟩
-  have run := agree _ .running
-  simp only [Cell.Agree, runningOf, Prod.mk.injEq] at run
-  obtain ⟨r1, r2, r3, r4, r5, r6, r7⟩ := run
-  cases c
-  case running => exact .inl ⟨.running, fun _ => by simp [Cell.Agree, runningOf, noted, r1, r2, r3, r4, r5, r6, r7]⟩
-  all_goals exact .inr ⟨rfl, rfl⟩
+/-! ## The walk outward from the throw -/
 
-theorem noted_standing {occurrence : Occurrence} {u : UnitKey} {found : Heard} {s : State} (standing : Standing occurrence u s) :
-    Standing occurrence u (noted occurrence found s) := ⟨standing.issuing, standing.stands⟩
+/-- The throw `thrower` sees the records of `holder`: it climbs to an element at the level `holder` opens, or to `holder`'s
+own, an Event Sub-Process it lies in or the frame of its own. -/
+def Sees (program : Program) (thrower : ElementId) (holder : ScopeOccurrence) : Prop :=
+  ∃ at_, Through program thrower at_ ∧ (Interior program holder at_ ∨ holder.element = some at_)
 
-/-- **The unit of a token that begins a Signal throw is local**, at what it owns, the names its element reads as it begins,
-and the open subscriptions of the Signal it throws. -/
-theorem throw_local {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey}
-    (unseeded : u ≠ .ofRoot .seed) (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header}
-    {payload : EventPayload} {record : SignalThrow} {out : FlowId} (plain : PlainThrow ctx f d header payload record out) {type_ : String}
-    (typed : ctx.program.sourceType? d = some type_) {s : State} (at_ : Resting ctx.program s)
-    (fresh : s.transitions.contains u = false) (stands : s.stands σ = true) :
-    LocalAt (Resting ctx.program) (lift (tokenUnit Registry.hooks ctx u (.flow f σ)))
-      ⟨ThrowsReads ctx u σ (beginReads ctx.program (.event header payload)) record s, Owns u⟩ s := by
-  have issuing : s.issuing = .ofRoot .seed := congrArg Prod.fst at_.running
-  have absent := unissued_occurrence at_.formed issuing fresh unseeded σ d 0
-  have covers : ∀ c, Owns u c → ¬ c.Scan → ThrowsReads ctx u σ (beginReads ctx.program (.event header payload)) record s c := fun _ owned _ => .own owned
-  refine LocalAt.congr (f := throwRun ctx u f d σ type_ record { originOf (begunTask u f d σ) with element := header.id } out) ?_ at_ fun s' at' agree => ?_
-  · have kept := openedTask_kept (u := u) (f := f) (d := d) (σ := σ) (type_ := type_) s
-    have opened : Standing (begunTask u f d σ) u (openedTask u f d σ type_ s).1 := ⟨kept.2.2.2.2.2.2.2.2.2.2.1, kept.2.2.2.2.2.2.2.2.2.2.2.2⟩
-    have unowning : ∀ (x : ScopeOccurrenceId) (entry : ScopeOccurrence), s.scopeMap[x]? = some entry →
-        entry.occurrence ≠ some ⟨σ, d, .fresh u 0⟩ := fun x entry found =>
-      ownerless at_.formed absent entry (mem_scopeList.mpr ⟨_, found⟩)
-    generalize begun : (openedTask u f d σ type_ s).1 = t at kept opened
-    obtain ⟨scopes, variables, clock, _, items, _, _, _, _, _, _, _, _⟩ := kept
-    have records : ∀ o : OccurrenceId, o ≠ ⟨σ, d, .fresh u 0⟩ → t.occurrenceMap[o]? = s.occurrenceMap[o]? := by
-      intro o other
-      rw [← begun]
-      simp [openedTask, beginOccurrence_eq, takeToken_eq, Std.ExtTreeMap.getElem?_insert, Ne.symm other]
-    have place : ∀ {b : State} {c}, b.scopeMap = t.scopeMap → b.occurrenceMap = t.occurrenceMap → Placed b σ c → Placed s σ c :=
-      fun {b c} scopes' records' placed => placed.congr (scopes'.trans scopes) fun x entry o owner found owned stands => by
-        rw [records', records o fun same => unowning x entry found (owned.trans (congrArg some same))] at stands
-        exact stands
-    have context : t.evalContext ctx.program σ = s.evalContext ctx.program σ := by
-      simp only [Laws.Hooks.evalContext_eq, visible_congr scopes variables ctx.program σ, clock]
-    unfold throwRun
-    refine LocalAt.next (Then := Standing (begunTask u f d σ) u) covers
-      ((openedTask_local absent).widen (fun c reads => ?_) (fun c owned => owned) fun c written keyed => .inr (covers c written keyed)) at_
-      (fun t' o ran => ?_) fun s' t' o at' _ ran => ?_
-    · cases reads with
-      | own owned => exact .own owned
-      | placed placed => exact .placed placed
-    · obtain rfl : t = t' := by rw [← begun]; exact congrArg Prod.fst (Except.ok.inj ran)
-      refine LocalAt.next (Then := Standing (begunTask u f d σ) u) covers
-        ((LocalAt.read (reads := ThrowsReads ctx u σ (beginReads ctx.program (.event header payload)) record t) fun s' _ agree =>
-          heardAt_names declared unmarked plain.schedule plain.role rfl agree).widen (fun c reads => ?_) (fun c h => h.elim)
-            fun c written keyed => .inr (covers c written keyed)) opened
-        (fun t' found ran => ?_) fun s' t' found at' _ ran => (read_split ran).1 ▸ at'
-      · cases reads with
-        | own owned => exact .own owned
-        | placed placed => exact .placed (place rfl rfl placed)
-        | source reads => exact .source reads
-        | receivers addressed reads =>
-          rw [context] at addressed
-          refine .receivers addressed ?_
-          cases reads with
-          | waiting => exact .waiting
-          | seen found waits chain => exact .seen (items ▸ found) waits chain
-          | instanceId => exact .instanceId
-      obtain rfl := (read_split ran).1
-      refine LocalAt.next (Then := Standing (begunTask u f d σ) u) covers
-        ((noted_local _ found).widen (fun c owned => .own owned) (fun c owned => owned) fun c written keyed => .inr (covers c written keyed)) opened
-        (fun b _ ran => ?_) fun s' b _ at' _ ran => ok_state ran ▸ noted_standing at'
-      cases ok_state ran
-      have noted_ := noted_standing (found := found) opened
-      refine LocalAt.next (Then := fun s => s.issuing = u) covers (?_ : LocalAt (Standing (begunTask u f d σ) u) _ _ _) noted_
-        (fun e _ ran => ?_) fun s' e _ at' _ ran => ?_
-      · by_cases alone : found.receivers.isEmpty = true
-        · simp only [alone, ite_true]
-          refine (leftTask_local (out := out) ⟨0, rfl⟩ ⟨1, rfl⟩ noted_).widen (fun c reads => ?_) (fun c owned => owned)
-            fun c written keyed => .inr (covers c written keyed)
-          cases reads with
-          | own owned => exact .own owned
-          | placed placed => exact .placed (place (b := noted (begunTask u f d σ) found t') rfl rfl placed)
-        · simp only [alone, Bool.false_eq_true, ite_false]
-          exact LocalAt.step (w := fun s => (s, ())) covers fun _ _ _ => ⟨rfl, fun c => .inr ⟨.refl c _, .refl c _⟩⟩
-      · have entered : e.issuing = u := by
-          cases ok_state ran
-          split
-          · exact (leftTask_kept _).2.2.trans noted_.issuing
-          · exact noted_.issuing
-        refine LocalAt.next (Then := fun _ => True) covers
-          ((batchEnded_at (Holds := fun s => s.issuing = u) entered entered).widen (fun c owned => .own owned) (fun c owned => owned)
-            fun c written keyed => .inr (covers c written keyed)) entered
-          (fun _ _ _ => reported_local.widen (fun _ h => h.elim) (fun _ h => h.elim) fun c written keyed => .inr (covers c written keyed))
-          fun _ _ _ _ _ _ => trivial
-      · cases ok_state ran
-        split
-        · exact (leftTask_kept _).2.2.trans at'.issuing
-        · exact at'.issuing
-    · cases ok_state ran
-      have kept := openedTask_kept (u := u) (f := f) (d := d) (σ := σ) (type_ := type_) s'
-      exact ⟨kept.2.2.2.2.2.2.2.2.2.2.1, kept.2.2.2.2.2.2.2.2.2.2.2.2⟩
-  · have ran := agree _ (.own .transition)
-    have scope := agree _ (.placed (.scope (List.suffix_refl _)))
-    simp only [Cell.Agree] at ran scope
-    exact tokenUnit_throw at' unmarked unoffered unseeded
-      (by rw [← fresh, Std.ExtTreeMap.contains_eq_isSome_getElem?, Std.ExtTreeMap.contains_eq_isSome_getElem?, ran]) absorbs plain typed
-      (by rw [← stands]; simp only [State.stands, State.scopeOf?, scope])
+/-- Where a record stands retained: handed up to the level `holder` opens, or in the context of its subject's Scope's
+handler, where the records of that Scope were handed to. -/
+def KeptAt (program : Program) (holder : ScopeOccurrence) (subject : ElementId) : Prop :=
+  ∃ level, Handed program subject level ∧ (Interior program holder level ∨
+    ∃ own sub one other, holder.element = some own ∧ program.element? own = some sub ∧ EventSubProcess sub ∧
+      program.element? level = some one ∧ one.header.parent = some other ∧ sub.header.parent = some other ∧
+      ∃ outer, program.element? other = some outer ∧ ¬ EventSubProcess outer)
 
-/-! ## What it owes the law -/
+/-- A throw in an Event Sub-Process or its own frame sees what the scope occurrence above holds. -/
+theorem Sees.climb {program : Program} {thrower own : ElementId} {up : ScopeOccurrence}
+    (through : Through program thrower own) (known : (program.element? own).isSome = true) (seat : Seat program up own) :
+    Sees program thrower up := by
+  obtain ⟨element, known⟩ := Option.isSome_iff_exists.mp known
+  cases seat with
+  | interior lies => exact ⟨own, through, .inl lies⟩
+  | own named => exact ⟨own, through, .inr named⟩
+  | below parent found sub lies =>
+    rw [ilParent_of_element known] at parent
+    exact ⟨_, .up through known parent found sub, .inl lies⟩
 
-/-- What the unit does, in the law's vocabulary: it reads `names` where it stands, and uses what hangs where a subscription
-of its Signal stands open or may open. -/
-def throwEffect (ctx : Ctx) (σ : ScopeOccurrenceId) (d : ElementId) (names : NameSet) (record : SignalThrow) (s : State) : Bridge.Effect where
-  opens _ := False
-  uses used := used.takes = false ∧ used.named = false ∧ ∃ address item id, thrownAddress ctx (s.evalContext ctx.program σ) record = .ok address ∧
-    Waits address item = true ∧ Addressed ctx.program item ∧ HangsOn ctx.program item id ∧ used.thing = .subscriptions id
-  ends _ := False
-  reads cell := Above σ cell.1 ∧ Laws.IL.Holds names cell.2
-  writes _ := False
-  removes _ := False
-  places place := place = ⟨σ, d⟩ ∨ ∃ address, ∃ key : ItemKey, ∃ item, thrownAddress ctx (s.evalContext ctx.program σ) record = .ok address ∧
-    s.openItems[key]? = some item ∧ Waits address item = true ∧ place = ⟨item.scope, item.element⟩
+/-- Inside a scope occurrence of an element that is no Activity, what lies at the level it opens is that element's child. -/
+theorem interior_child {program : Program} {holder : ScopeOccurrence} {own id : ElementId} {scope element : Element}
+    (lies : Interior program holder id) (named : holder.element = some own) (known : program.element? own = some scope)
+    (inactive : scope.activity? = none) (here : program.element? id = some element) : element.header.parent = some own := by
+  cases lies with
+  | root none_ => rw [named] at none_; cases none_
+  | top none_ => rw [named] at none_; cases none_
+  | inside same parent => rw [named] at same; cases same; rwa [ilParent_of_element here] at parent
+  | called _ same found activity =>
+    rw [named] at same; cases same; rw [known] at found; cases found; rw [inactive] at activity; cases activity
 
-theorem throw_told {ctx : Ctx} {u : UnitKey} {d : ElementId} {σ : ScopeOccurrenceId} {names : NameSet} {record : SignalThrow} {s : State}
-    (formed : WellFormed ctx.program s) (stands : σ ∈ s.scopeMap) :
-    Told ctx.program u s (throwEffect ctx σ d names record s) ⟨ThrowsReads ctx u σ names record s, Owns u⟩ where
-  writes c owned := .own owned
-  reads c read := by
-    cases read with
-    | own owned => exact .own owned
-    | placed placed => exact .placed (place := ⟨σ, d⟩) (.inl rfl) stands placed
-    | source read =>
-      cases read with
-      | clock => exact .clock
-      | seen read =>
-        cases read with
-        | scope above => exact .placed (place := ⟨σ, d⟩) (.inl rfl) stands (.scope above)
-        | binding above held => exact .binding stands above ⟨above, held⟩
-    | @receivers address _ addressed read =>
-      cases read with
-      | waiting => exact .scanned fun item waits named id hangs =>
-          ⟨⟨.subscriptions id, false, false⟩, ⟨rfl, rfl, address, item, id, addressed, waits, named, hangs, rfl⟩, rfl, rfl⟩
-      | @seen key item _ found waits chain =>
-        refine .placed (place := ⟨item.scope, item.element⟩) (.inr ⟨address, key, item, addressed, found, waits, rfl⟩) ?_ ?_
-        · exact scopeMap_of_ids formed.distinct (formed.owned.itemScopes item (mem_itemList.mpr ⟨_, found⟩))
-        · cases chain with | scope above => exact .scope above
-      | instanceId => exact .placed (place := ⟨σ, d⟩) (.inl rfl) stands .instanceId
+/-- What lies at the level one scope occurrence opens has one parent. -/
+theorem interior_parents {program : Program} {holder : ScopeOccurrence} {one other : ElementId} {first second : Element}
+    (il : ILThrows program) (lies : Interior program holder one) (beside : Interior program holder other)
+    (here : program.element? one = some first) (there : program.element? other = some second) :
+    second.header.parent = first.header.parent := by
+  have each : ∀ {id : ElementId} {element : Element}, Interior program holder id → program.element? id = some element →
+      (element.header.parent = none ∧ (holder.element = none ∨ ∃ call found, holder.element = some call ∧
+        program.element? call = some found ∧ found.activity?.isSome = true)) ∨
+      ∃ own, holder.element = some own ∧ element.header.parent = some own := by
+    intro id element lies known
+    cases lies with
+    | root none_ parent => exact .inl ⟨by rwa [ilParent_of_element known] at parent, .inl none_⟩
+    | top none_ child =>
+      obtain ⟨found, member, named⟩ := child
+      have parentless := (Laws.IL.children_none member).1
+      refine .inl ⟨?_, .inl none_⟩
+      have := il.canonical _ (Laws.IL.mem_children member)
+      rw [named, known] at this
+      cases this
+      exact parentless
+    | inside same parent => exact .inr ⟨_, same, by rwa [ilParent_of_element known] at parent⟩
+    | called _ same found activity _ _ _ _ _ parent =>
+      exact .inl ⟨by rwa [ilParent_of_element known] at parent, .inr ⟨_, _, same, found, by rw [activity]; rfl⟩⟩
+  have clash : ∀ {id own : ElementId} {element call : Element}, program.element? id = some element →
+      element.header.parent = some own → program.element? own = some call → call.activity?.isSome = true → False :=
+    fun known parent found activity => by
+      obtain ⟨scope, at_, isScope⟩ := il.nested.parentsScoped _ _ _ known parent
+      rw [found] at at_; cases at_
+      rw [il.nested.activityUnscoped _ activity] at isScope; cases isScope
+  rcases each lies here with ⟨none_, kind⟩ | ⟨own, named, parent⟩ <;>
+    rcases each beside there with ⟨none', kind'⟩ | ⟨own', named', parent'⟩
+  · rw [none_, none']
+  · rcases kind with none_ | ⟨call, found, same, at_, activity⟩
+    · rw [named'] at none_; cases none_
+    · rw [named'] at same; cases same; exact (clash there parent' at_ activity).elim
+  · rcases kind' with none_ | ⟨call, found, same, at_, activity⟩
+    · rw [named] at none_; cases none_
+    · rw [named] at same; cases same; exact (clash here parent at_ activity).elim
+  · rw [named] at named'; cases named'; rw [parent, parent']
 
-/-- An item a throw's address reaches is of a subscription that hears the thrown Signal. -/
-theorem waits_same {ctx : Ctx} {context : EvalContext} {record : SignalThrow} {address : SignalAddress}
-    (addressed : thrownAddress ctx context record = .ok address) {signal : SignalTrigger} {opened : SignalAddress} (reaches : address.matches opened = true)
-    (named : ctx.program.options.signalNames = .identifier → signal.signalRef.map SignalAddress.qualified = some opened) :
-    Laws.Flow.SameSignal ctx.program { signalRef := record.signalRef, name := record.name } signal := by
-  intro identifier
-  have named := named identifier
-  simp only [thrownAddress, identifier] at addressed
-  cases ref : record.signalRef with
-  | none => simp only [ref] at addressed; cases addressed
-  | some text =>
-    simp only [ref] at addressed
-    cases addressed
-    cases ref' : signal.signalRef with
-    | none => rw [ref'] at named; cases named
-    | some text' =>
-      rw [ref'] at named
-      cases named
-      simp only [SignalAddress.matches, decide_eq_true_eq] at reaches
-      rw [SignalAddress.qualified.inj reaches]
+/-- **Every record a throw sees has its handler among `HandlersOf`.** -/
+theorem handlersOf_seen {program : Program} (il : ILThrows program) {thrower subject found : Element} {holder : ScopeOccurrence}
+    {id handler : ElementId} (thrown : program.element? thrower.header.id = some thrower) (throws : thrower.event?.isSome = true)
+    (sees : Sees program thrower.header.id holder) (kept : KeptAt program holder id) (here : program.element? id = some subject)
+    (handles : handler ∈ handlersAt subject) (known : program.element? handler = some found) : HandlersOf program thrower found := by
+  obtain ⟨at_, through, seen⟩ := sees
+  obtain ⟨level, handed, lies⟩ := kept
+  have named : ∀ {id element}, program.element? id = some element → program.element? element.header.id = some element :=
+    fun known => by rw [il.named _ _ known]; exact known
+  obtain ⟨step, stepAt⟩ := through.known (by rw [thrown]; rfl)
+  -- Both paths pass one element: the record is handed on out of every Event Sub-Process the throw climbs out of.
+  have shared : ∀ {middle : ElementId}, Through program thrower.header.id middle → Handed program id middle →
+      HandlersOf program thrower found := fun {middle} climbs reaches => by
+    obtain ⟨element, at_⟩ := climbs.known (by rw [thrown]; rfl)
+    obtain ⟨fuel, chain⟩ := il.ends _ _ at_
+    obtain ⟨top, held, further, topAt, last⟩ := through_top at_ chain
+    have name := il.named _ _ topAt
+    exact handlersOf_level il thrown (named topAt) (name ▸ climbs.trans further) last here handles known (named topAt)
+      (name ▸ reaches.trans (further.handed il)) rfl fun _ => Laws.IL.siblings_self (named topAt)
+  have levelKnown : ∃ element, program.element? level = some element := by
+    cases handed with
+    | refl => exact ⟨_, here⟩
+    | up _ _ _ known => exact ⟨_, known⟩
+  obtain ⟨outer, outerAt⟩ := levelKnown
+  -- An element the throw climbs to is itself, an Event, or an Event Sub-Process.
+  have kind : (step.activity? = none) ∧ (step.scope?.isSome = true → EventSubProcess step) := by
+    cases through with
+    | refl =>
+      rw [thrown] at stepAt; cases stepAt
+      exact ⟨Laws.Step.event?_activity? throws, fun isScope => by rw [Laws.Step.event?_scope? throws] at isScope; cases isScope⟩
+    | up _ _ _ scopeAt isSub =>
+      rw [scopeAt] at stepAt; cases stepAt
+      have sub := isSub
+      obtain ⟨_, _, _, typed, _⟩ := sub
+      refine ⟨?_, fun _ => isSub⟩
+      rcases activity : step.activity? with _ | found
+      · rfl
+      · rw [il.nested.activityUnscoped step (by rw [activity]; rfl)] at typed; cases typed
+  have inContext : ∀ {own sub one other}, Through program thrower.header.id own → program.element? own = some sub →
+      program.element? level = some one → one.header.parent = some other → sub.header.parent = some other →
+      (∃ outer, program.element? other = some outer ∧ ¬ EventSubProcess outer) → HandlersOf program thrower found :=
+    fun {own sub one other} climbs ownAt oneAt oneUp subUp last => by
+      obtain ⟨around, aroundAt, plain⟩ := last
+      rw [outerAt] at oneAt; cases oneAt
+      refine handlersOf_level il thrown (named ownAt) (il.named _ _ ownAt ▸ climbs) (fun _ _ up at_ => ?_) here handles known
+        (named outerAt) (il.named _ _ outerAt ▸ handed) (oneUp.trans subUp.symm) fun none_ => by rw [subUp] at none_; cases none_
+      rw [subUp] at up; cases up; rw [aroundAt] at at_; cases at_; exact plain
+  rcases seen with interior | own
+  · rcases lies with beside | ⟨own, sub, one, other, holds, ownAt, isSub, oneAt, oneUp, subUp, last⟩
+    · have parents := interior_parents il interior beside stepAt outerAt
+      by_cases inside : ∃ up scope, step.header.parent = some up ∧ program.element? up = some scope ∧ EventSubProcess scope
+      · obtain ⟨up, scope, parent, scopeAt, sub⟩ := inside
+        exact shared (.up through stepAt parent scopeAt sub)
+          (.up handed outerAt (parents.trans parent) scopeAt (il.free _ _ scopeAt sub))
+      · exact handlersOf_level il thrown (named stepAt) (il.named _ _ stepAt ▸ through)
+          (fun up scope parent scopeAt sub => inside ⟨up, scope, parent, scopeAt, sub⟩) here handles known (named outerAt)
+          (il.named _ _ outerAt ▸ handed) parents fun none_ => il.levels _ _ _ _ _ interior beside stepAt outerAt none_
+    · have inactive : sub.activity? = none := by
+        obtain ⟨_, _, _, typed, _⟩ := isSub
+        rcases activity : sub.activity? with _ | found
+        · rfl
+        · rw [il.nested.activityUnscoped sub (by rw [activity]; rfl)] at typed; cases typed
+      exact inContext (.up through stepAt (interior_child interior holds ownAt inactive stepAt) ownAt isSub) ownAt oneAt oneUp subUp last
+  · rcases lies with beside | ⟨own', sub, one, other, holds, ownAt, _, oneAt, oneUp, subUp, last⟩
+    · have parent := interior_child beside own stepAt kind.1 outerAt
+      obtain ⟨scope, scopeAt, isScope⟩ := il.nested.parentsScoped _ _ _ outerAt parent
+      rw [stepAt] at scopeAt; cases scopeAt
+      exact shared through (.up handed outerAt parent stepAt (il.free _ _ stepAt (kind.2 isScope)))
+    · rw [own] at holds; cases holds
+      exact inContext through ownAt oneAt oneUp subUp last
 
-/-- **The unit stays within the account of any unit of work that runs its element.** -/
-theorem throw_sound {ctx : Ctx} {unit : Laws.Flow.WorkUnit} {header : Header} {payload : EventPayload} {record : SignalThrow}
-    (role : payload.role = .throw (.signal record)) {chain : List ElementId}
-    (walked : Laws.Flow.Walked ctx.program unit (.enters (.event header payload)) chain) (runs : ¬ Laws.Flow.Stops unit.walk (.event header payload))
-    {bounded : Laws.Flow.Region → (Bridge.Place → Prop) → Prop} (σ : ScopeOccurrenceId) (d : ElementId) (s : State) :
-    Bridge.Sound ctx.program bounded (unit.account ctx.program) (throwEffect ctx σ d (beginReads ctx.program (.event header payload)) record s) where
-  reads cell read := ⟨_, ⟨_, _, walked, .inl (.inr ⟨runs, rfl⟩)⟩, Laws.IL.NameSet.union_holds (.inl (Laws.IL.NameSet.union_holds (.inl read.2)))⟩
-  writes _ written := written.elim
-  opens _ opened := opened.elim
-  uses used uses := by
-    classical
-    obtain ⟨untaken, unnamed, address, item, id, addressed, waits, named, hangs, thing⟩ := uses
-    obtain ⟨detail, opens, reaches⟩ : ∃ detail, item.kind.view.signal = some detail ∧ address.matches detail.address = true := by
-      unfold Waits at waits
-      cases opens : item.kind.view.signal with
-      | none => rw [opens] at waits; cases waits
-      | some detail => rw [opens] at waits; exact ⟨detail, rfl, waits⟩
-    obtain ⟨visit, signal, ⟨element, inside, catching⟩, named, anchors⟩ := named detail opens
-    have hears : ∀ subscription : Subscription, (triggerView subscription.trigger).signal = some signal →
-        Laws.Flow.Hears ctx.program { signalRef := record.signalRef, name := record.name } subscription :=
-      fun _ declared => ⟨signal, declared, waits_same addressed reaches named⟩
-    have caught : Laws.Flow.Catching (Laws.Flow.Hears ctx.program { signalRef := record.signalRef, name := record.name }) element visit := by
-      cases catching with
-      | caught event catches picks => exact .caught event catches (hears _ picks)
-      | attached envelope boundary picks => exact .attached envelope boundary (hears _ picks)
-      | started start picks => exact .started start (hears _ picks)
-    have throws : Laws.Flow.Thrown (.event header payload) (.signal record) :=
-      ⟨header, payload, Laws.IL.event?_event header payload, by simp only [EventPayload.throw?, role]⟩
-    exact ⟨{ thing := .subscriptions id, takes := decide (Laws.Flow.TakesSubscription visit) }, .signals (.inr ⟨⟨_, walked⟩, runs⟩)
-      ⟨_, _, throws, by simp only [throwView], element, inside, caught⟩ (anchors id hangs) decide_eq_true_iff, thing.symm, unnamed.symm,
-      fun taken => by rw [untaken] at taken; cases taken⟩
-  ends _ ended := ended.elim
-  withdraws _ removes := removes.elim
-
-/-! ## What it leaves -/
-
-theorem throwRun_indexes {ctx : Ctx} {u : UnitKey} {f : FlowId} {d : ElementId} {σ : ScopeOccurrenceId} {type_ : String} {record : SignalThrow}
-    {origin : Origin} {out : FlowId} {s t : State} (at_ : Resting ctx.program s) (ran : throwRun ctx u f d σ type_ record origin out s = .ok (t, ())) :
-    Compact t ∧ VarsBound t ∧ runningOf t = (.ofRoot .seed, 0, [], [], [], [], {}) := by
-  obtain ⟨a, _, opened, ran⟩ := andThen_split ran
-  obtain ⟨a', found, read, ran⟩ := andThen_split ran
-  obtain ⟨b, _, notes, ran⟩ := andThen_split ran
-  obtain ⟨c, _, leaves, ran⟩ := andThen_split ran
-  obtain ⟨e, _, ended, last⟩ := andThen_split ran
-  obtain rfl := congrArg Prod.fst (Except.ok.inj opened)
-  obtain ⟨rfl, -⟩ := read_split read
-  have notes := ok_state notes
-  have leaves := ok_state leaves
-  have ended := ok_state ended
-  have last := ok_state last
-  dsimp only at notes leaves ended last
-  obtain ⟨scopes, variables, _⟩ := openedTask_kept (u := u) (f := f) (d := d) (σ := σ) (type_ := type_) s
-  have openedBound : VarsBound (openedTask u f d σ type_ s).1 := at_.bound.frame scopes variables
-  have compactB : Compact b := by subst notes; exact (openedTask_compact at_.compact u f d σ type_).congr rfl rfl rfl rfl rfl
-  have boundB : VarsBound b := by subst notes; exact openedBound.frame rfl rfl
-  have whole : Compact c ∧ VarsBound c := by
-    subst leaves
-    split
-    · exact ⟨recordEnd_compact (emit_compact (withoutRecord_compact compactB _) _ _) _ _,
-        boundB.frame (by simp [leftTask, recordEnd_eq, emit_eq, withoutRecord_eq]) (by simp [leftTask, recordEnd_eq, emit_eq, withoutRecord_eq])⟩
-    · exact ⟨compactB, boundB⟩
-  subst ended last
-  have compact : Compact (batchEnded u (.arrive f) (some d) σ c) :=
-    (queueBatch_compact (journalDraft_compact whole.1 u (.arrive f) (some d) σ) u fun _ => none).congr rfl rfl rfl rfl rfl
-  have bound : VarsBound (batchEnded u (.arrive f) (some d) σ c) :=
-    whole.2.frame (by simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq]) (by simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq])
-  exact ⟨compact.congr rfl rfl rfl rfl rfl, bound.frame rfl rfl, by simp [runningOf, batchEnded, queueBatch_grouped_eq, journalDraft_eq]⟩
-
-/-- The unit leaves what it found between units. -/
-theorem throw_settled {ctx : Ctx} {s t : State} (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) (at_ : Settled ctx.program s)
-    {u : UnitKey} (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId}
-    (queued : s.queuedTokens[u]? = some (.flow f σ)) {d : ElementId} {header : Header} {payload : EventPayload} {record : SignalThrow}
-    {out : FlowId} (plain : PlainThrow ctx f d header payload record out) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
-    (ran : tokenUnit Registry.hooks ctx u (.flow f σ) s = .ok t) : Settled ctx.program t := by
-  obtain ⟨formed, between⟩ := tokenUnit_formed at_.formed at_.between queued ran
-  obtain ⟨fresh, unseeded⟩ := ran_fresh ran
-  have staged := tokenUnit_throw at_.toResting unmarked unoffered unseeded fresh absorbs plain typed
-    (stands_of at_.formed (queued_stands at_.formed queued))
-  obtain ⟨compact, bound, running⟩ := throwRun_indexes at_.toResting (staged ▸ lift_ok.mpr ran)
-  exact { formed, compact, quiet := tokenUnit_unreported ran, running, bound, between }
-
-/-- What the throw's unit owes. -/
-theorem throw_owed {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey}
-    (unseeded : u ≠ .ofRoot .seed) (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header}
-    {payload : EventPayload} {record : SignalThrow} {out : FlowId} (plain : PlainThrow ctx f d header payload record out) {type_ : String}
-    (typed : ctx.program.sourceType? d = some type_) {s : State} (at_ : Settled ctx.program s) (fresh : s.transitions.contains u = false)
-    (stands : σ ∈ s.scopeMap) :
-    Owed Registry.hooks ctx (.token u (.flow f σ)) u s (throwEffect ctx σ d (beginReads ctx.program (.event header payload)) record s) False :=
-  token_owed ⟨_, (throw_local declared unmarked unoffered unseeded absorbs plain typed at_.toResting fresh (stands_of at_.formed stands)).weaken
-      fun _ keeping => keeping.1, throw_told at_.formed stands, .own .taken, False.elim⟩
-    (fun at_ queued ran => throw_settled unmarked unoffered at_ absorbs queued plain typed ran) False.elim
-
-end Kernel.Proofs.Concurrency.Equal
+end Kernel.Proofs.Concurrency.Throw
