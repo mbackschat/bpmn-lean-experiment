@@ -1,6 +1,7 @@
 /**
  * Why a step does not commit, transcribed from `Kernel/State/Failure.lean`. Part of `state.ts`, which re-exports it.
  */
+import { assertNever } from "../il/types.js";
 import { type HostRequest } from "./request.js";
 
 /**
@@ -28,7 +29,8 @@ export enum SemanticCause {
 }
 
 /**
- * Why a step stops without committing (Lean's `Halt`, which `Failure` abbreviates): a failure, or a request its host must
+ * Guarded type: besides `step.ts`, its readers ask the queries below, so a stop gains a form without a change at each of
+ * them. Why a step stops without committing (Lean's `Halt`, which `Failure` abbreviates): a failure, or a request its host must
  * answer first, which carries no code because it is no outcome. A semantic failure carries its `SemanticCause`, which only the step reads. A
  * rejection's `stale` says the input arrived for an open item the instance no longer has, which a host drops, where it
  * suspends the instance on any other rejected arrival (PD7); Lean's `false` is its absence. No site sets it until P2
@@ -52,7 +54,30 @@ export interface RecordedFailure { readonly tag: FailureTag; readonly code: stri
  * `Except String`).
  */
 export function recorded(failure: Failure): { readonly ok: true; readonly value: RecordedFailure } | { readonly ok: false; readonly error: string } {
-  return failure.tag === HaltTag.Request ? { ok: false, error: "host-request-unanswered" } : { ok: true, value: { tag: failure.tag, code: failure.code } };
+  switch (failure.tag) {
+    case FailureTag.Rejected:
+    case FailureTag.RolledBack:
+    case FailureTag.SemanticFailure:
+    case FailureTag.Unsupported:
+      return { ok: true, value: { tag: failure.tag, code: failure.code } };
+    case HaltTag.Request:
+      return { ok: false, error: "host-request-unanswered" };
+  }
+  return assertNever(failure);
+}
+
+/** Lean's `Halt.code?`: the code a failure carries; a request is no failure and carries none. */
+export function haltCode(failure: Failure): string | null {
+  const record = recorded(failure);
+  return record.ok ? record.value.code : null;
+}
+
+/**
+ * Lean's `Halt.rollBack`: the stop with a semantic failure turned into a rollback of the same code, as a profile that
+ * rolls the operation back reads it (`entryInput` in `feature/multi-instance.ts`); any other stop unchanged.
+ */
+export function rollBack(failure: Failure): Failure {
+  return failure.tag === FailureTag.SemanticFailure ? { tag: FailureTag.RolledBack, code: failure.code } : failure;
 }
 
 /** Lean's `Except Failure α`. */

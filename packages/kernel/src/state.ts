@@ -139,11 +139,11 @@ export {
   type Answers, answerTo, type HostAnswer, HostAnswerTag, type HostRequest, HostRequestTag, sameKey, type ScriptRequest, valueIdentical,
 } from "./state/request.js";
 import {
-  committed, type Failure, failed, failedWith, FailureTag, HaltTag, type RecordedFailure, recorded, requested, type Result, SemanticCause,
+  committed, type Failure, failed, failedWith, FailureTag, haltCode, HaltTag, rollBack, type RecordedFailure, recorded, requested, type Result, SemanticCause,
   semanticFailure,
 } from "./state/failure.js";
 export {
-  committed, type Failure, failed, failedWith, FailureTag, HaltTag, type RecordedFailure, recorded, requested, type Result, SemanticCause,
+  committed, type Failure, failed, failedWith, FailureTag, haltCode, HaltTag, rollBack, type RecordedFailure, recorded, requested, type Result, SemanticCause,
   semanticFailure,
 };
 

@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.Population.Timers
 public import Kernel.Laws.Population.Deploy
+import Kernel.Laws.State
 import all Kernel.Population
 import all Kernel.Population.Signals
 import all Kernel.Population.Messages
@@ -266,9 +267,7 @@ def scanRefusals {α : Type} (scans : List (Except Failure α)) : List Failure :
     | .ok _ => none
 
 /-- The code a refusal carries. -/
-def codeOf : Failure → String
-  | .rejected code _ | .rolledBack code | .semanticFailure _ code | .unsupported code => code
-  | .request _ => ""
+def codeOf (failure : Failure) : String := failure.code?.getD ""
 
 /-- A publication any of whose per-instance receiver scans refuses resolves to a refusal carrying the least refused code
 in the codes' string order and leaves every instance as it was: a refusal decides the resolution whatever the other
@@ -472,7 +471,7 @@ theorem empty_run_keyed : RunKeyed {} :=
 def refusingScans : List (Except Failure Unit) := [.error (.unsupported "b"), .ok (), .error (.unsupported "a")]
 
 theorem least_refusal_decides : ScanRefusalDecides refusingScans (.unsupported "a") [0] [0] :=
-  fun _ => ⟨rfl, "a", .inl rfl, by decide +kernel, by decide +kernel⟩
+  fun _ => ⟨rfl, "a", .inl rfl, by simp [refusingScans, scanRefusals, codeOf], by simp [refusingScans, scanRefusals, codeOf]⟩
 
 /-- The first refusal in scan order is not the answer when a lesser code is refused. -/
 theorem first_refusal_rejected : ¬ ScanRefusalDecides refusingScans (.unsupported "b") [0] [0] := by
@@ -484,7 +483,7 @@ theorem first_refusal_rejected : ¬ ScanRefusalDecides refusingScans (.unsupport
     · exact (Resolution.unsupported.inj same).symm
     · exact Resolution.noConfusion same
   subst named
-  exact absurd (least "a" (by decide +kernel)) (by decide +kernel)
+  exact absurd (least "a" (by simp [refusingScans, scanRefusals, codeOf])) (by decide +kernel)
 
 /-- A refused publication that changes an instance is rejected. -/
 theorem refusal_changing_rejected : ¬ ScanRefusalDecides refusingScans (.unsupported "a") [0] [1] :=

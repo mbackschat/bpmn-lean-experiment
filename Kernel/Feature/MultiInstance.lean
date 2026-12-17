@@ -233,8 +233,7 @@ def entryInput {α : Type} (ctx : Ctx) (state : State) (scope : ScopeOccurrenceI
   | .value value =>
     match rule value with
     | .ok read => .ok (some read)
-    | .error (.semanticFailure cause code) => .error (if rollback then .rolledBack code else .semanticFailure cause code)
-    | .error failure => .error failure
+    | .error failure => .error (if rollback then failure.rollBack else failure)
 
 /-- What an entry reads: whether the collection is a String List, its members and the number of instances; a
 cardinality loop has no collection and its instances get no item (`MultiInstanceActivityBehavior:85`). -/

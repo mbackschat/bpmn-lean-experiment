@@ -63,6 +63,8 @@ import {
   enterScope,
   bindingFacts, entryFacts, keyOf, occurrenceOf, recordWrites, ScopeNameTag, variableList, variablesOfBindings, type WriteFact, WriteSourceTag,
   failed,
+  failedWith,
+  rollBack,
   leaveOutgoing,
   signal,
   type BeginRequest,
@@ -447,8 +449,7 @@ function entryInput<T>(ctx: Ctx, state: State, scope: ScopeOccurrenceId, express
       return rollback ? failed(FailureTag.RolledBack, evaluation.code) : committed(null);
     case EvaluationTag.Value: {
       const read = rule(evaluation.result);
-      if (read.ok || read.failure.tag !== FailureTag.SemanticFailure) return read;
-      return rollback ? failed(FailureTag.RolledBack, read.failure.code) : read;
+      return read.ok || !rollback ? read : failedWith(rollBack(read.failure));
     }
     case EvaluationTag.Request:
       return requested(evaluation.request);

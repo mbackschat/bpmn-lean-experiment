@@ -32,12 +32,12 @@ theorem deferred_ok {program : Program} {state after : State} {outcome : Outcome
 /-- A rejection passes a transaction boundary unchanged. -/
 theorem deferred_rejected {program : Program} {state : State} {code : String} :
     deferred program state (.error (.rejected code)) = .error (.rejected code) := by
-  simp [deferred]
+  simp [deferred, jobFailure?]
 
 /-- An invariant failure passes a transaction boundary unchanged, crossed or not: never CIB-EXT-0027's limitation (#148). -/
 theorem deferred_invariant {program : Program} {state : State} {code : String} :
     deferred program state (.error (.semanticFailure .invariant code)) = .error (.semanticFailure .invariant code) := by
-  simp [deferred]
+  simp [deferred, jobFailure?]
 
 /-- In a program with no mark no job stands for, every outcome passes a transaction boundary unchanged: under
 `orderInvariant` that is every admitted program (`Laws.AdmissionRegistry.unmarked_of_admit`), so whether an input's
@@ -52,7 +52,11 @@ theorem deferred_unmarked {program : Program} (unmarked : Laws.State.Unmarked pr
 theorem effectContinuation_ok {ctx : Ctx} {data : EffectInput} {run : EffectInput → Outcome} {after : State}
     (ran : effectContinuation ctx data run = .ok after) : ∃ reported, run reported = .ok after := by
   unfold effectContinuation at ran
-  split at ran <;> first | exact ⟨_, ran⟩ | exact ⟨data, ran⟩
+  split at ran
+  · split at ran
+    · exact ⟨_, ran⟩
+    · cases ran
+  · exact ⟨data, by simp_all⟩
 
 /-! ## Rejections
 
@@ -65,18 +69,23 @@ theorem rejected_effectContinuation {ctx : Ctx} {data : EffectInput} {run : Effe
   obtain ⟨code, same⟩ := rejected data rfl
   refine ⟨code, ?_⟩
   unfold effectContinuation
-  split <;> simp_all
+  rw [same]
+  simp [jobFailure?]
 
 /-- A committed job firing committed its run's outcome or its failure (`Step.jobRun`). -/
 theorem jobRun_ok {failure : ContinuationFailure} {outcome : Outcome} {fail : String → Outcome} {after : State}
     (ran : jobRun failure outcome fail = .ok after) : outcome = .ok after ∨ ∃ code, fail code = .ok after := by
   unfold jobRun at ran
-  split at ran <;> first | exact .inr ⟨_, ran⟩ | exact .inl ran
+  split at ran
+  · split at ran
+    · exact .inr ⟨_, ran⟩
+    · exact .inl ran
+  all_goals exact .inl ran
 
 theorem rejected_jobRun {failure : ContinuationFailure} {outcome : Outcome} {fail : String → Outcome}
     (rejected : ∃ code, outcome = .error (.rejected code)) : ∃ code, jobRun failure outcome fail = .error (.rejected code) := by
   obtain ⟨code, same⟩ := rejected
-  exact ⟨code, by subst same; cases failure <;> rfl⟩
+  exact ⟨code, by subst same; cases failure <;> simp [jobRun, jobFailure?]⟩
 
 /-- A committed job failure set the retries of the open job or Timer item the firing addresses (`Hooks.setJobRetries`). -/
 theorem jobFailure_ok {hooks : Hooks} {ctx : Ctx} {data : TimerInput} {code : String} {state after : State}

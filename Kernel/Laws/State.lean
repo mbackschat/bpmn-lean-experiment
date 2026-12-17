@@ -13,6 +13,7 @@ public import Kernel.Laws.State.Wait
 import all Kernel.State
 import all Kernel.State.Variables
 import all Kernel.State.Raise
+import all Kernel.State.Failure
 
 /-! # Laws of the kernel state: the operations
 
@@ -37,6 +38,15 @@ namespace Kernel.Laws.State
 variable {program : Program}
 
 open Kernel
+
+/-! ## The code of a step's stop (`Halt.code?`), by constructor, so no reader outside `Step` matches `Halt` -/
+
+@[simp] theorem code?_rejected (code : String) (stale : Bool) : (Halt.rejected code stale).code? = some code := by simp [Halt.code?]
+@[simp] theorem code?_rolledBack (code : String) : (Halt.rolledBack code).code? = some code := by simp [Halt.code?]
+@[simp] theorem code?_semanticFailure (cause : SemanticCause) (code : String) :
+    (Halt.semanticFailure cause code).code? = some code := by simp [Halt.code?]
+@[simp] theorem code?_unsupported (code : String) : (Halt.unsupported code).code? = some code := by simp [Halt.code?]
+@[simp] theorem code?_request (asked : HostRequest) : (Halt.request asked).code? = none := by simp [Halt.code?]
 
 /-! ## The readers' bodies
 

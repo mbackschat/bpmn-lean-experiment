@@ -30,7 +30,9 @@ inductive FailureOf (σ : Type) where
   | unsupported (code : String)
   deriving DecidableEq
 
-/-- Why a step stops without committing: a failure, or a request its host must answer first, which is no outcome. -/
+/-- Guarded type: besides `Kernel.Step`, its readers ask the queries below, so a stop gains a form without a change at
+each of them. Why a step stops without committing: a failure, or a request its host must answer first, which is no
+outcome. -/
 inductive Halt where
   | failure (failure : FailureOf SemanticCause)
   | request (request : HostRequest)
@@ -57,5 +59,19 @@ def Failure.recorded : Failure → Except String RecordedFailure
   | .semanticFailure _ code => .ok (.semanticFailure () code)
   | .unsupported code => .ok (.unsupported code)
   | .request _ => .error "host-request-unanswered"
+
+/-- The code a failure carries; a request is no failure and carries none. -/
+def Halt.code? : Halt → Option String
+  | .rejected code _ | .rolledBack code | .semanticFailure _ code | .unsupported code => some code
+  | .request _ => none
+
+/-- The stop with a semantic failure turned into a rollback of the same code, as a profile that rolls the operation back
+reads it (`Feature.MultiInstance.entryInput`); any other stop unchanged. -/
+def Halt.rollBack : Halt → Halt
+  | .semanticFailure _ code => .rolledBack code
+  | .rejected code stale => .rejected code stale
+  | .rolledBack code => .rolledBack code
+  | .unsupported code => .unsupported code
+  | .request asked => .request asked
 
 end Kernel

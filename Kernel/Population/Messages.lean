@@ -20,9 +20,7 @@ def occurrence (program : Program) (state : State) (item : OpenItem) : Occurrenc
     role := ((state.occurrence? item.id.occurrence).map (·.role)).getD .element }
 
 /-- The code a refusal carries; a request is no refusal and carries none. -/
-def refusalCode : Failure → Option String
-  | .rejected code _ | .rolledBack code | .semanticFailure _ code | .unsupported code => some code
-  | .request _ => none
+def refusalCode (failure : Failure) : Option String := failure.code?
 
 /-- The first request a scan reached, before any refusal, so a publication that asks the host is left to `refusalOf`'s
 harness failure whatever else it refuses; otherwise the refusal with the least code in the codes' string order, so the
@@ -140,11 +138,12 @@ def publicationFormRefusal (publication : Publication) : Option Failure :=
 /-- A publication's command-level refusal as its resolution: its criteria's (`criteriaRefusal`, `startCriteriaRefusal`)
 or a reached subscription's (`messageReceivers`). Each only rejects or refuses as unsupported, so another failure is a
 harness defect. -/
-def refusalOf : Failure → Except String Resolution
-  | .rejected code _ => pure (.rejected code)
-  | .unsupported code => pure (.unsupported code)
-  | .rolledBack _ | .semanticFailure _ _ => throw "publication-refusal-not-command-level"
-  | .request _ => throw "publication-request-unanswered"
+def refusalOf (failure : Failure) : Except String Resolution :=
+  match failure.recorded with
+  | .ok (.rejected code _) => pure (.rejected code)
+  | .ok (.unsupported code) => pure (.unsupported code)
+  | .ok (.rolledBack _) | .ok (.semanticFailure _ _) => throw "publication-refusal-not-command-level"
+  | .error _ => throw "publication-request-unanswered"
 
 /-- Route one publication at `atMs` (PC-MESSAGE-02, PC-MESSAGE-08): unless start-only, deliver to its sole receiver
 among the instances of its selected deployment, or of every deployment without a selector; when there is none and it

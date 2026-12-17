@@ -6,71 +6,82 @@
  */
 import { ContinuationFailure, assertNever, type Program } from "../il/types.js";
 import {
-  EffectOutcomeTag, FailureTag, HaltTag, SemanticCause, failed, type EffectInput,
+  EffectOutcomeTag, FailureTag, HaltTag, SemanticCause, failed, type EffectInput, type Failure,
   type OpenItem, type Outcome, type State, type TimerInput,
 } from "../state.js";
 import { crossed, failedRun, itemDetailOf, retryCycleOf, type Ctx, type Hooks } from "../hooks.js";
 
 /**
- * `outcome`, unless it rolls back or fails with a `Model` cause after `state` crossed a transaction boundary: CIB commits
- * an input at the boundary and runs the rest in a job, which alone fails (`ExecutionEntity#performOperation`,
- * CIB-EXT-0027). Rolling the whole input back would be wrong and the kernel does not split it, so the outcome is
- * `unsupported`. An `Invariant` failure is a kernel defect CIB has no counterpart for, never that limitation, so it passes
- * unchanged. The kernel's one reader of a `SemanticCause`.
+ * Lean's `jobFailure?`: the code of a stop that fails a job's run (`jobRun`, `effectContinuation`) and that a transaction
+ * boundary turns unsupported (`deferred`): a rollback or a `Model` failure, `null` for any other stop. An `Invariant`
+ * failure is a kernel defect CIB has no counterpart for; a request is no outcome yet, since the host answers it and runs
+ * the input again. The kernel's one reader of a `SemanticCause`.
  */
-export function deferred(program: Program, state: State, outcome: Outcome): Outcome {
-  if (outcome.ok) return outcome;
-  // dynamic-only(mechanism CIB-LIM-0139): whether a closure fails after it crossed a boundary depends on the run's data and order
-  const demoted: Outcome = crossed(program, state) ? failed(FailureTag.Unsupported, "async-boundary-failure") : outcome;
-  const failure = outcome.failure;
+function jobFailureCode(failure: Failure): string | null {
   switch (failure.tag) {
     case FailureTag.RolledBack:
-      return demoted;
+      return failure.code;
     case FailureTag.SemanticFailure:
       switch (failure.cause) {
         case SemanticCause.Model:
-          return demoted;
+          return failure.code;
         case SemanticCause.Invariant:
-          return outcome;
+          return null;
       }
       return assertNever(failure.cause);
     case FailureTag.Rejected:
     case FailureTag.Unsupported:
-    // A request is no outcome yet: the host answers it and runs the input again, whose outcome this then reads.
     case HaltTag.Request:
-      return outcome;
+      return null;
   }
   return assertNever(failure);
 }
 
 /**
- * A continuation an effect result reaches that cannot go on rolls back, or fails with a `Model` cause; under a profile
- * selecting the job-failure reading (`ContinuationFailure.incident`, CIB-EXT-0026, the boundary of CIB-INT-0003) it
- * instead turns the effect into a technical failure, the path a real job's retry and incident follow, as `jobRun` does:
- * CIB's job executor fails the job for any exception of its command (`ExecuteJobHelper.java:56-64`).
+ * `outcome`, unless it rolls back or fails with a `Model` cause after `state` crossed a transaction boundary: CIB commits
+ * an input at the boundary and runs the rest in a job, which alone fails (`ExecutionEntity#performOperation`,
+ * CIB-EXT-0027). Rolling the whole input back would be wrong and the kernel does not split it, so the outcome is
+ * `unsupported`; any other stop passes unchanged (`jobFailureCode`).
+ */
+export function deferred(program: Program, state: State, outcome: Outcome): Outcome {
+  if (outcome.ok || jobFailureCode(outcome.failure) === null) return outcome;
+  // dynamic-only(mechanism CIB-LIM-0139): whether a closure fails after it crossed a boundary depends on the run's data and order
+  return crossed(program, state) ? failed(FailureTag.Unsupported, "async-boundary-failure") : outcome;
+}
+
+/**
+ * Whether a failed continuation of `data` runs again as a technical failure: under `ContinuationFailure.Incident`, for a
+ * result that is not one already.
+ */
+function failsEffect(ctx: Ctx, data: EffectInput): boolean {
+  return ctx.program.options.continuationFailure === ContinuationFailure.Incident &&
+    (data.outcome.tag === EffectOutcomeTag.Success || data.outcome.tag === EffectOutcomeTag.BusinessFailure);
+}
+
+/**
+ * A continuation an effect result reaches that cannot go on rolls back, or fails with a `Model` cause (`jobFailureCode`);
+ * under a profile selecting the job-failure reading (`ContinuationFailure.incident`, CIB-EXT-0026, the boundary of
+ * CIB-INT-0003) it instead turns the effect into a technical failure, the path a real job's retry and incident follow, as
+ * `jobRun` does: CIB's job executor fails the job for any exception of its command (`ExecuteJobHelper.java:56-64`).
  */
 export function effectContinuation(ctx: Ctx, data: EffectInput, run: (data: EffectInput) => Outcome): Outcome {
   const result = run(data);
-  const fails = !result.ok && (result.failure.tag === FailureTag.RolledBack ||
-    (result.failure.tag === FailureTag.SemanticFailure && result.failure.cause === SemanticCause.Model));
-  const retried = fails &&
-    ctx.program.options.continuationFailure === ContinuationFailure.Incident &&
-    (data.outcome.tag === EffectOutcomeTag.Success || data.outcome.tag === EffectOutcomeTag.BusinessFailure);
-  return retried ? run({ ...data, outcome: { tag: EffectOutcomeTag.TechnicalFailure, message: null } }) : result;
+  if (result.ok || jobFailureCode(result.failure) === null || !failsEffect(ctx, data)) return result;
+  return run({ ...data, outcome: { tag: EffectOutcomeTag.TechnicalFailure, message: null } });
 }
 
 /**
  * Lean's `jobRun`: `outcome` of a firing of an asynchronous continuation's job (PLAN:J design D) or of a Timer, which CIB
  * fires in a job too (`TimerEntity` is a `JobEntity`), which `fail` fails instead under `ContinuationFailure.Incident`
- * when the run rolls back or fails with a `model` cause: CIB's job executor rolls the job's command back and lowers its
- * retries in a command of its own (`FailedJobListener`, `DefaultJobRetryCmd.java:82-91`), keeping the failure, whose
- * code `fail` takes. Under `RolledBack` the firing is `rolledBack`, the job or Timer still open at its due time, CIB's later retries outside the claim (PC-TIMER-03).
+ * when the run rolls back or fails with a `model` cause (`jobFailureCode`): CIB's job executor rolls the job's command
+ * back and lowers its retries in a command of its own (`FailedJobListener`, `DefaultJobRetryCmd.java:82-91`), keeping the
+ * failure, whose code `fail` takes. Under `RolledBack` the firing is `rolledBack`, the job or Timer still open at its due
+ * time, CIB's later retries outside the claim (PC-TIMER-03).
  */
 export function jobRun(failure: ContinuationFailure, outcome: Outcome, fail: (code: string) => Outcome): Outcome {
   if (outcome.ok || failure !== ContinuationFailure.Incident) return outcome;
-  const reason = outcome.failure;
-  if (reason.tag === FailureTag.RolledBack) return fail(reason.code);
-  return reason.tag === FailureTag.SemanticFailure && reason.cause === SemanticCause.Model ? fail(reason.code) : outcome;
+  const code = jobFailureCode(outcome.failure);
+  return code === null ? outcome : fail(code);
 }
 
 /**

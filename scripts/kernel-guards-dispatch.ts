@@ -77,6 +77,7 @@ export const tsSiteBudget: Readonly<Record<string, number>> = {
   // root decision 2026-12-17: the sites measured when it became guarded; one above Lean's 2, because `publishedScope`
   // switches over a `ScopeName` where Lean matches an `Option ScopeName`.
   ScopeNameTag: 3,
+  HaltTag: 2, // root decision 2026-12-17: the sites measured when it became guarded
   TakeOrder: 1, // owner decision 2026-12-12: the sites measured when it became guarded
   BranchSchedule: 35, // owner decision 2026-12-12: the sites measured when it became guarded
 };

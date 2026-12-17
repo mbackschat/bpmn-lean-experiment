@@ -20,7 +20,7 @@ import {
   recorded,
   type CorrelationMatch,
   FailureTag,
-  HaltTag,
+  haltCode,
   type Failure,
   type Input,
   type MessageChannel,
@@ -104,7 +104,7 @@ export function occurrence(program: Program, state: State, item: OpenItem): Occu
 
 /** The code a refusal carries (Lean's `refusalCode`); a request is no refusal and carries none. */
 export function refusalCode(failure: Failure): string | null {
-  return failure.tag === HaltTag.Request ? null : failure.code;
+  return haltCode(failure);
 }
 
 /**
@@ -291,19 +291,19 @@ export function publicationFormRefusal(publication: Publication): Failure | null
  * harness defect.
  */
 function refused(instances: readonly Instance[], failure: Failure): Refusable<readonly [readonly Instance[], Resolution, string | null]> {
-  const tag = failure.tag;
-  switch (tag) {
+  const record = recorded(failure);
+  if (!record.ok) return { ok: false, error: "publication-request-unanswered" };
+  const refusal = record.value;
+  switch (refusal.tag) {
     case FailureTag.Rejected:
-      return { ok: true, value: [instances, { tag: ResolutionTag.Rejected, code: failure.code }, null] };
+      return { ok: true, value: [instances, { tag: ResolutionTag.Rejected, code: refusal.code }, null] };
     case FailureTag.Unsupported:
-      return { ok: true, value: [instances, { tag: ResolutionTag.Unsupported, code: failure.code }, null] };
+      return { ok: true, value: [instances, { tag: ResolutionTag.Unsupported, code: refusal.code }, null] };
     case FailureTag.RolledBack:
     case FailureTag.SemanticFailure:
       return { ok: false, error: "publication-refusal-not-command-level" };
-    case HaltTag.Request:
-      return { ok: false, error: "publication-request-unanswered" };
   }
-  return assertNever(tag);
+  return assertNever(refusal.tag);
 }
 
 /**
