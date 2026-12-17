@@ -162,6 +162,14 @@ inductive AbnormalScopeEnd where
   | completesNormally
   deriving DecidableEq
 
+/-- What becomes of a Sub-Process, or of the instance at its root, whose interrupting Event Sub-Process ends. -/
+inductive InterruptedScopeEnd where
+  /-- BPMN 2.0.2 §10.5.6, §13.3.2, §13.5.4: it ends terminated or failed. -/
+  | terminated
+  /-- CIB completes it as if its own flow had ended. -/
+  | completed
+  deriving DecidableEq
+
 /-- What an Error that finds no catcher does. -/
 inductive UnhandledError where
   /-- BPMN 2.0.2 Table 10.88 leaves it unspecified, "a common one being termination of the Process instance". -/
@@ -646,6 +654,7 @@ structure ProfileOptions where
   transactionMethods : TransactionMethods := .compensateOnly
   compensationReferenceScope : CompensationReferenceScope := .visible
   abnormalScopeEnd : AbnormalScopeEnd := .withoutOutflow
+  interruptedScopeEnd : InterruptedScopeEnd := .terminated
   unhandledError : UnhandledError := .failsInstance
   rootOutputsRerun : RootOutputsRerun := .none
   errorCatchVariables : ErrorCatchVariables := .refused

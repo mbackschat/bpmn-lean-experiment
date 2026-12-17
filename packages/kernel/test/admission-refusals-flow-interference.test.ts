@@ -69,13 +69,13 @@ const rows: Row[] = [
   {
     code: "flow.concurrentInterference",
     description: "a branch whose Error an interrupting Event Sub-Process of R catches beside a sibling's User Task",
-    // The standards profile refuses every interrupting Event Sub-Process (`profile.abnormalScopeEnd.withoutOutflow`).
+    // The standards profile refuses every interrupting Event Sub-Process (`profile.interruptedScopeEnd.terminated`).
     mutate: (program) => withOptions(withFlows(append(forkIn(branch("a", end("A", raiseError, "R")), waiting("U"))(program),
       scope("H", eventSubProcess(errorTrigger({ code: "E" }), true), {}, {}, "R"),
-      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), flow("hs", "HS", "HE")), { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" }),
+      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), flow("hs", "HS", "HE")), { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" }),
     control: (program) => withOptions(withFlows(append(forkIn(branch("a", end("A", "none", "R")), waiting("U"))(program),
       scope("H", eventSubProcess(errorTrigger({ code: "E" }), true), {}, {}, "R"),
-      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), flow("hs", "HS", "HE")), { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" }),
+      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), flow("hs", "HS", "HE")), { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" }),
   },
   {
     code: "flow.concurrentInterference",
@@ -187,7 +187,7 @@ test("flow interference across a Call: a Terminate End in one called instance re
   // never the instance `B` starts, though both begin `QS` and `QT`. The standards profile refuses a called process's
   // Terminate End (`profile.abnormalScopeEnd.withoutOutflow`).
   const twoCalls = callBeside([end("QT", terminateThrow)], [activity("B", callWork({ calledElement: text("Q") })), activity("U", userWork())]);
-  assert.equal(refusalOf(withOptions(twoCalls(base()), { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" })), null);
+  assert.equal(refusalOf(withOptions(twoCalls(base()), { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })), null);
 });
 
 /**
@@ -222,7 +222,7 @@ const errorCalls = (calls: ReadonlyArray<readonly [string, string | null]>, besi
     }
     const shaped = model(elements, flows)(program);
     return {
-      ...(handled ? withOptions(shaped, { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" }) : shaped),
+      ...(handled ? withOptions(shaped, { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" }) : shaped),
       processes: [{ definition: definitionRef("Q"), children: ["QS", "QErr", ...(handled ? ["QH"] : [])], variables: [], executable: true,
         declarations: [], priorities: { job: null, task: null } }],
     };

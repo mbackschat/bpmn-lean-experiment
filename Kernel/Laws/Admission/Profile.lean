@@ -7,7 +7,8 @@ import all Kernel.Admission.Profile
 
 The premise the order-invariance argument takes from admission (DC28): under `BranchSchedule.orderInvariant` an admitted
 option set is the standards reading, every option `Kernel.Admission.Profile.orderClasses` lists at its default but
-`abnormalScopeEnd`, so the argument reads no other option value, whatever option set a program carries.
+`abnormalScopeEnd` and `interruptedScopeEnd`, so the argument reads no other option value, whatever option set a program
+carries.
 -/
 
 public section
@@ -16,12 +17,12 @@ namespace Kernel.Laws.Admission.Profile
 
 open Kernel Kernel.Admission.Profile
 
-/-- `selected` with every enumerated option but `abnormalScopeEnd` at its standards reading: what is left is data no option
-value names. -/
+/-- `selected` with every enumerated option but `abnormalScopeEnd` and `interruptedScopeEnd` at its standards reading: what
+is left is data no option value names. -/
 def standards (selected : ProfileOptions) : ProfileOptions :=
   { relations := selected.relations, scopeChainSubmissionBytes := selected.scopeChainSubmissionBytes, bounds := selected.bounds
     incidentProcessCancellation := selected.incidentProcessCancellation
-    abnormalScopeEnd := selected.abnormalScopeEnd, timerZone := selected.timerZone
+    abnormalScopeEnd := selected.abnormalScopeEnd, interruptedScopeEnd := selected.interruptedScopeEnd, timerZone := selected.timerZone
     defaultRetryCycle := selected.defaultRetryCycle, defaultJobRetries := selected.defaultJobRetries
     inertExtensions := selected.inertExtensions }
 

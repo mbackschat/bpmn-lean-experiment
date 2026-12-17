@@ -209,6 +209,7 @@
     "transactionMethods": "compatibilityAsCompensate",
     "compensationReferenceScope": "eventSubProcessParent",
     "abnormalScopeEnd": "completesNormally",
+    "interruptedScopeEnd": "completed",
     "unhandledError": "endsThrowingPath",
     "rootOutputsRerun": "rollsBack",
     "errorCatchVariables": "eventScope",

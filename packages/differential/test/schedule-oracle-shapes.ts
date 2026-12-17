@@ -16,7 +16,7 @@
  * completes at once, so a throw begins handlers together, or one once per record of its subject, and one's completion
  * resumes it. Conditions test presence or equality with `cmd`, a value no modeled writer writes, so an equality
  * separates the command's write from a writer's. The options are the standards profile's, since admission refuses every
- * other value beside `orderInvariant`, but for `abnormalScopeEnd`, which an interrupting Event Sub-Process needs.
+ * other value beside `orderInvariant`, but for `abnormalScopeEnd` and `interruptedScopeEnd`, the latter of which an interrupting Event Sub-Process needs.
  * Every name the shape reads or writes is declared at the process (`declaringAll`).
  */
 import {
@@ -331,8 +331,8 @@ function generator(seed: number): () => Shape {
     const taken = [...lanes, ...(tail === null ? [] : [tail])];
     const processes = taken.flatMap((part) => part.processes ?? []);
     const program = declaringAll({ ...base(), elements: withMergeDefaults(elements, flows), flows, processes });
-    // The standards profile refuses every interrupting Event Sub-Process (`profile.abnormalScopeEnd.withoutOutflow`).
-    const interrupting = { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" };
+    // The standards profile refuses every interrupting Event Sub-Process (`profile.interruptedScopeEnd.terminated`).
+    const interrupting = { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" };
     return { json: wired(handler?.interrupting === true ? withOptions(program, interrupting) : program), tag, nodes };
   }
 }
@@ -470,7 +470,7 @@ function undoneShape(pick: (options: number, round: number) => number): Shape {
   }
   const program = declaringAll({ ...base(), elements, flows });
   return {
-    json: wired(withOptions(program, { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" })), nodes: elements.length,
+    json: wired(withOptions(program, { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })), nodes: elements.length,
     tag: `undone V${elsewhere ? "" : "(Comp)"}{${terminates ? "Term" : "int"} ${onTag}}, ${elsewhere ? "Comp->" : ""}${tail}, H{${handler}}`,
   };
 }

@@ -4,11 +4,12 @@ public import Kernel.IL.Types
 
 /-! # Admission of a program's profile options. A refusal carries a stable code.
 
-A profile may select only behaviour the kernel implements. `Reach.abnormalScope` says whether the program's own shape
-reaches the abnormal end `ProfileOptions.abnormalScopeEnd` governs (a Terminate in a Sub-Process or at a called
-process's level, or an interrupting Event Sub-Process, BPMN 2.0.2 §13.3.4, §13.5.6); the standards reading refuses only
-those programs, since the kernel has only the normal-continuation semantics of CIB-INT-0007. `errorExitCompensation`
-and `multiInstanceCompensation` are refused likewise only for the programs their alternative would change.
+A profile may select only behaviour whose meaning is admitted. `Reach.terminatedScope` says whether the program's own
+shape reaches the abnormal end `ProfileOptions.abnormalScopeEnd` governs (a Terminate in a Sub-Process or at a called
+process's level, BPMN 2.0.2 §13.3.4, §13.5.6), and `Reach.interruptedScope` the one `ProfileOptions.interruptedScopeEnd`
+governs (an interrupting Event Sub-Process, §10.5.6, §13.5.4); each standards reading refuses only those programs
+(CIB-INT-0007). `errorExitCompensation` and `multiInstanceCompensation` are refused likewise only for the programs
+their alternative would change.
 -/
 
 public section
@@ -22,8 +23,10 @@ def compensationHandlerFailure : CompensationHandlerFailure → Option String
 
 /-- What the program's own shape reaches, for the options that govern only such programs. -/
 structure Reach where
-  /-- An abnormal scope end. -/
-  abnormalScope : Bool
+  /-- A Terminate End Event in a Sub-Process or at a called process's level. -/
+  terminatedScope : Bool
+  /-- An interrupting Event Sub-Process. -/
+  interruptedScope : Bool
   /-- A Multi-Instance loop. -/
   loops : Bool
   /-- A Sub-Process with compensable work that an Error can leave. -/
@@ -82,10 +85,11 @@ known to depend on the run order, each under its own code:
 - `inclusiveJoinReach = outgoingOnly`: a boundary token outside the reach fires the join a second time, so the join is
   not confluent (KD3, T4a F6).
 
-`branchSchedule = declarationDepthFirst` is the run order itself. `abnormalScopeEnd = completesNormally` is the one other
-value every schedule admits: while the standards reading is refused (`profile.abnormalScopeEnd.withoutOutflow`), only it
-brings an interrupting Event Sub-Process or a scope's Terminate End to the order checks, the schedule oracle draws both
-under it, and the order-invariance argument has to cover what they withdraw either way. -/
+`branchSchedule = declarationDepthFirst` is the run order itself. `abnormalScopeEnd = completesNormally` and
+`interruptedScopeEnd = completed` are the two other values every schedule admits: while the standards readings are refused
+(`profile.abnormalScopeEnd.withoutOutflow`, `profile.interruptedScopeEnd.terminated`), only they bring a scope's Terminate
+End and an interrupting Event Sub-Process to the order checks, the schedule oracle draws both under them, and the
+order-invariance argument has to cover what they withdraw either way. -/
 -- guard-exception(6): a classification table, not an IL or state literal; guard 12 reads it as one declaration
 def orderClasses : List OrderClass := [
   ⟨(·.evaluator == .juel), unclaimed⟩,
@@ -110,6 +114,7 @@ def orderClasses : List OrderClass := [
   ⟨(·.transactionMethods == .compatibilityAsCompensate), unclaimed⟩,
   ⟨(·.compensationReferenceScope == .eventSubProcessParent), unclaimed⟩,
   ⟨(·.abnormalScopeEnd == .completesNormally), none⟩,
+  ⟨(·.interruptedScopeEnd == .completed), none⟩,
   ⟨(·.unhandledError == .endsThrowingPath), some (.declarationDepthFirst, "profile.unhandledError.endsThrowingPath.orderInvariant")⟩,
   ⟨(·.rootOutputsRerun == .rollsBack), some (.declarationDepthFirst, "profile.rootOutputsRerun.rollsBack.orderInvariant")⟩,
   ⟨(·.errorCatchVariables == .eventScope), unclaimed⟩,
@@ -164,6 +169,17 @@ def orderDependent (selected : ProfileOptions) : Option String :=
       if entry.selects selected && !runsUnder selected.branchSchedule schedule then some code else none
     | none => none
 
+/-- The refusals of the abnormal scope ends under their standards readings. CIB counts no terminated instance, so its
+counters have no value after one. -/
+def abnormalEnds (reach : Reach) (selected : ProfileOptions) : Option String :=
+  let terminates := reach.terminatedScope && selected.abnormalScopeEnd == .withoutOutflow
+  let interrupts := reach.interruptedScope && selected.interruptedScopeEnd == .terminated
+  if reach.loops && selected.multiInstanceCounters == .cibLocals && (terminates || interrupts) then
+    some "profile.multiInstanceCounters.cibLocals.abnormalEnd"
+  else if terminates then some "profile.abnormalScopeEnd.withoutOutflow"
+  else if interrupts then some "profile.interruptedScopeEnd.terminated"
+  else none
+
 def options (reach : Reach) (selected : ProfileOptions) : Option String :=
   (if selected.compensationOrder == .allAtOnce then some "profile.compensationOrder.allAtOnce" else none) <|>
   compensationHandlerFailure selected.compensationHandlerFailure <|>
@@ -173,7 +189,7 @@ def options (reach : Reach) (selected : ProfileOptions) : Option String :=
     some "profile.multiInstanceCompensation.perInstance" else none) <|>
   (if selected.callBindingTime == .invocation then some "profile.callBindingTime.invocation" else none) <|>
   (if selected.timerZone.isSome then some "profile.timerZone" else none) <|>
-  (if reach.abnormalScope && selected.abnormalScopeEnd == .withoutOutflow then some "profile.abnormalScopeEnd.withoutOutflow" else none) <|>
+  abnormalEnds reach selected <|>
   (if selected.handlerEscalation == .reentersHandler then some "profile.handlerEscalation.reentersHandler" else none) <|>
   (if reach.defaultRetryCycleOutside then some "profile.defaultRetryCycle" else none) <|>
   multiInstance reach.loops selected <|>

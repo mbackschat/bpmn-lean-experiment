@@ -581,7 +581,7 @@ export const orderTableFiles: readonly [string, string] = ["Kernel/Admission/Pro
 const unclaimedCode = "profile.branchSchedule.orderInvariant";
 
 /** The fields whose values every schedule admits, for the reason `orderClasses` states. */
-const everySchedule: ReadonlySet<string> = new Set(["branchSchedule", "abnormalScopeEnd"]);
+const everySchedule: ReadonlySet<string> = new Set(["branchSchedule", "abnormalScopeEnd", "interruptedScopeEnd"]);
 
 /** The refusal code an entry's tokens give: its own string, the shared one it names as `unclaimed`, or `null`. */
 const orderCode = (entry: readonly Token[]): string | null =>

@@ -51,7 +51,7 @@ function calling(outputs: Json[], busy: boolean, catcher: "callBoundary" | "root
   const caught = catcher === "callBoundary" ? [flow("fb", "B", "W"), flow("fw", "W", "E")] : [flow("ch1", "CHS", "CHU"), flow("ch2", "CHU", "CHE")];
   const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
     ...caught, ...flows);
-  return withOptions(program, catcher === "rootEventSubProcess" ? { ...cib, abnormalScopeEnd: "completesNormally" } : cib);
+  return withOptions(program, catcher === "rootEventSubProcess" ? { ...cib, abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" } : cib);
 }
 
 function started(json: Json) {
@@ -91,7 +91,7 @@ function failingAtBusyRoot(env: Json, extra: Json[] = []): Json {
   const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
     flow("cf1", "CS", "CG"), flow("cf2", "CG", "CT"), flow("cf3", "CG", "CW"), flow("cf4", "CT", "CE"), flow("cf5", "CW", "CE2"), flow("ch1", "CHS", "CHU"),
     flow("ch2", "CHU", "CHE"));
-  return withOptions(program, { ...cib, abnormalScopeEnd: "completesNormally", errorPathOutputs: "mapped" });
+  return withOptions(program, { ...cib, abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed", errorPathOutputs: "mapped" });
 }
 
 function failCT(json: Json) {
@@ -150,7 +150,7 @@ test("an arrival parked at a called root's join makes the root busy, and a throw
     children: ["CS", "CG", "CJ", "CX", "CE", "CH"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
   flow("cf1", "CS", "CG"), flow("cf2", "CG", "CJ"), flow("cf3", "CG", "CX"), flow("cf4", "CX", "CJ"), flow("cf5", "CJ", "CE"),
   flow("ch1", "CHS", "CHU"), flow("ch2", "CHU", "CHE"));
-  const outcome = started(withOptions(program, { ...cib, abnormalScopeEnd: "completesNormally" }));
+  const outcome = started(withOptions(program, { ...cib, abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" }));
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(callerVariables(outcome.value), []);
 });

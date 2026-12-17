@@ -24,7 +24,7 @@ import {
 import type { Json } from "./admission-refusal-support.ts";
 import { model, populator } from "./population-support.ts";
 
-const options = { evaluator: "juel", conditionalRetrigger: "eachWrite", abnormalScopeEnd: "completesNormally", submission: "installsVariables" };
+const options = { evaluator: "juel", conditionalRetrigger: "eachWrite", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed", submission: "installsVariables" };
 
 /** `${name}`, offered only writes of `name` unless `filtered` is false. */
 const holds = (name: string, filtered = true): Json => ({
@@ -149,7 +149,7 @@ const thrower = (oneVariable: boolean): Program =>
 test("the standards schedule refuses the fork whose Event Sub-Process may throw before or after a sibling opens the catch", () => {
   const present = (name: string): Json =>
     ({ condition: { payload: { condition: { simpleBoolean: { body: { isPresent: { name } } } }, variableName: null, variableEvents: [] } } });
-  const decoded = decodeProgram(wired(withOptions({ ...throwerModel(false, present), variables: ["a", "b"] }, { abnormalScopeEnd: "completesNormally" })));
+  const decoded = decodeProgram(wired(withOptions({ ...throwerModel(false, present), variables: ["a", "b"] }, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   assert.equal(admit(decoded.value), "flow.concurrentInterference");
 });

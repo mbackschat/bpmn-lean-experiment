@@ -1019,9 +1019,11 @@ theorem complete_continues {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leav
     {left written retained : State} {selected : Leave} {mid : State}
     (reaches : Continues hooks ctx id leave writes rule state occurrence sourceType left written retained selected mid) :
     complete hooks ctx id leave writes rule state =
-      (deferred ctx.program (mid.recordEnd (written.keyOf { occurrence with begun := true }) .completed)
+      (deferred ctx.program (mid.recordEnd (written.keyOf { occurrence with begun := true })
+          (if written.interruptedIn id then .cancelled else .completed))
         (continueAfter hooks ctx { occurrence with begun := true } selected writes mid)).bind
-        fun after => .ok (after.recordEnd (written.keyOf { occurrence with begun := true }) .completed) := by
+        fun after => .ok (after.recordEnd (written.keyOf { occurrence with begun := true })
+          (if written.interruptedIn id then .cancelled else .completed)) := by
   have begun := Laws.State.startReserved_snd state occurrence sourceType
   have departs := reaches.departs
   have selects := reaches.selects

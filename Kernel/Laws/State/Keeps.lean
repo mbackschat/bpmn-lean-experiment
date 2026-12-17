@@ -104,6 +104,14 @@ theorem clock_wellFormed {s : State} (formed : WellFormed program s) (atMs : Nat
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
       signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
+/-- The interruption marks are written beside everything `WellFormed` reads (`State.interrupt`). -/
+theorem interrupt_wellFormed {s : State} (formed : WellFormed program s) (interrupted : TreeMap ScopeOccurrenceId Unit compare) :
+    WellFormed program { s with interrupted } :=
+  formed.narrow {
+      scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
+      instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
+      signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
+
 /-- The handled Error is written beside everything `WellFormed` reads (`State.handling`). -/
 theorem handling_wellFormed {s : State} (formed : WellFormed program s) (handledError : Option InstanceFailure) :
     WellFormed program { s with handledError } :=

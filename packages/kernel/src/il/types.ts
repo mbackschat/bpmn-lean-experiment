@@ -39,7 +39,7 @@ export {
   ImplicitCompensation, ErrorExitCompensation, MultiInstanceCompensation, CancelledInstanceCompensation, TransactionMethods, CompensationReferenceScope,
   ConditionOrder, ContinuationFailure, DeliveryVariables, ErrorPathOutputs, Evaluator, MessageCorrelation, RaisedCallOutputs,
   MultiInstanceFinalBody, MultiInstanceOutputs, type ProfileOptions, SubmissionRule, TechnicalFailure, UndeclaredWrite,
-  UnhandledError, RootOutputsRerun, ErrorCatchVariables,
+  InterruptedScopeEnd, UnhandledError, RootOutputsRerun, ErrorCatchVariables,
   MultiInstanceBinding, LocalValues, OutputContext, MultiInstanceCounters, MultiInstanceInputFailure, MultiInstanceCount,
   CollectionRead, multiInstanceCounterNames, BusinessRuleTask, ScriptTask, ConfiguredTask, InclusiveJoinReach, BranchSchedule, ConditionalRetrigger, OvertakenFiring, MalformedTimer, MessageNames,
   ScopeStart, SignalNames, SignalPayload, SignalDelivery, ConditionalStart, CalledElementResolution, MessageThrowForms,

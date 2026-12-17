@@ -311,7 +311,7 @@ const loopBesideInterruption = (loops: boolean, fromAbove: boolean) => {
     priorities: { job: null, task: null } };
   return (program: Json): Json => withOptions({ ...model([start("S"), activity("A", call, env), end("E"), ...above, start("PS"), end("PE")],
     [flow("f1", "S", "A"), flow("a", "A", "E"), ...aboveFlows, flow("ps", "PS", "PE")])(program), processes: [called] },
-  { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" });
+  { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" });
 };
 
 /**
@@ -800,7 +800,7 @@ test("flow fan-out: a write whose wake interrupts the process is held against a 
       ...(compensates ? [throwing("X", compensateAll)] : []), ...undo, end("E"),
       scope("K", eventSubProcess(whenPresent("x"), interrupting)), start("KS", whenPresent("x"), [], "K"), end("KE", "none", "K")],
     [flow("f1", "S", "A"), flow("a", "A", "X"), flow("x", "X", "E"), flow("k", "KS", "KE"), ...undoInner])(base()),
-    { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally" });
+    { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" });
   };
   assert.equal(refusalOf(shape(true, true)), "flow.concurrentInterference");
   assert.equal(refusalOf(shape(true, false)), null);

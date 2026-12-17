@@ -54,7 +54,9 @@ A profile may select only behaviour the kernel implements ([`Kernel/Admission/Pr
 | `profile.multiInstanceCompensation.perInstance` | a compensation record per instance, for a program with a Multi-Instance Task or Call with a handler | PC-COMPENSATION rows |
 | `profile.callBindingTime.invocation` | binding the called definition at invocation | PC-SCOPE-03 |
 | `profile.timerZone` | a timer zone other than UTC | PC-TIMER-02 |
-| `profile.abnormalScopeEnd.withoutOutflow` | the standards reading of an abnormal Sub-Process end, for a program that reaches one (a Terminate in a Sub-Process or at a called process's level, or an interrupting Event Sub-Process): the kernel has only the normal continuation | PC-TERMINATE-01, PC-SCOPE rows |
+| `profile.abnormalScopeEnd.withoutOutflow` | the standards reading of an abnormal Sub-Process end, for a program that reaches one by a Terminate in a Sub-Process or at a called process's level: the kernel has only the normal continuation | PC-TERMINATE-01, PC-SCOPE rows |
+| `profile.interruptedScopeEnd.terminated` | the standards reading of the end of a Sub-Process an interrupting Event Sub-Process interrupted, for a program with one: the kernel implements it, and its schedule claims are not proved | PC-SCOPE, PC-ERROR-02, PC-ESCALATION-03 and PC-MESSAGE-06 |
+| `profile.multiInstanceCounters.cibLocals.abnormalEnd` | CIB's loop counters beside a standards reading of an abnormal end, for a program with a loop and that end: CIB has no count of terminated instances | PC-MI-12 |
 
 ## Registry-level refusals
 

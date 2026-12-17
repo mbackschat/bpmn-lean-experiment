@@ -18,7 +18,7 @@ import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.t
 import { model, populator, type Json } from "./population-support.ts";
 
 const populate = populator("begin-pipeline");
-const conditional = { evaluator: "juel", conditionalRetrigger: "eachWrite", abnormalScopeEnd: "completesNormally", submission: "installsVariables" };
+const conditional = { evaluator: "juel", conditionalRetrigger: "eachWrite", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed", submission: "installsVariables" };
 
 /** `${name}`, offered only writes of `name`. */
 const holds = (name: string): Json => ({

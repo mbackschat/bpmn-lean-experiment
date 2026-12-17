@@ -184,6 +184,8 @@ structure ScopesOps (program : Program) (inv : State → Prop) : Prop where
     inv (state.signal (.endInstance status failure))
   /-- The Error that began the handler the root ends with (`State.handling`). -/
   handling : ∀ state handledError, inv state → inv { state with handledError }
+  /-- The scope occurrence an interrupting Event Sub-Process cleared (`State.interrupt`). -/
+  interrupt : ∀ state interrupted, inv state → inv { state with interrupted }
   /-- A queued signal keeps the scope occurrences. -/
   signalScopes : ∀ (state : State) signal, (state.signal signal).scopes = state.scopes
 
@@ -196,7 +198,9 @@ theorem completeScope_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps 
   simp only [bind, Except.bind] at ran
   split at ran
   · cases ran
-  · have left := fun outputs => ops.complete _ _ .outgoing outputs .outward holds owned (ops.owner _ _ _ holds member owned link) fun _ same => by cases same
+  · have left := fun outputs => ops.complete _ _ (Feature.Scopes.leaveOf owner (state.interrupted.contains scope.id)) outputs .outward
+      holds owned (ops.owner _ _ _ holds member owned link) fun _ same => by
+        unfold Feature.Scopes.leaveOf at same; split at same <;> cases same
     split at ran
     · cases ran
       split
@@ -399,6 +403,20 @@ theorem handling_keeps {inv : State → Prop} {program : Program} (ops : ScopesO
     exact ⟨ops.handling _ _ holds, rfl, fun _ _ ready =>
       ⟨ready.1.congr (fun _ issued => issued) rfl rfl rfl fun _ => by apply Laws.State.instanceOf_congr <;> rfl, ready.2⟩⟩
 
+/-- Marking the scope occurrence a handler cleared keeps `inv`, the occurrences and what a reservation is claimable by. -/
+theorem interrupt_keeps {inv : State → Prop} {program : Program} (ops : ScopesOps program inv) {state : State}
+    (holds : inv state) (marks : Bool) (cleared : ScopeOccurrenceId) :
+    inv (if marks then state.interrupt cleared else state) ∧
+      (if marks then state.interrupt cleared else state).occurrences = state.occurrences ∧
+      ∀ scope id, Laws.State.Beginnable state scope id ∧ Laws.State.Unclaimed state id →
+        Laws.State.Beginnable (if marks then state.interrupt cleared else state) scope id ∧
+          Laws.State.Unclaimed (if marks then state.interrupt cleared else state) id := by
+  cases marks
+  · exact ⟨holds, rfl, fun _ _ ready => ready⟩
+  · rw [if_pos rfl, Laws.State.interrupt_eq]
+    exact ⟨ops.interrupt _ _ holds, rfl, fun _ _ ready =>
+      ⟨ready.1.congr (fun _ issued => issued) rfl rfl rfl fun _ => by apply Laws.State.instanceOf_congr <;> rfl, ready.2⟩⟩
+
 /-- `Hooks.enterSubProcess` keeps `inv`: an interrupting Event Sub-Process first withdraws the boundaries of the Sub-Process
 it interrupts and clears its parent occurrence, keeping its own occurrence and its start Event's reservation, which lies
 there; then the Scope is entered, and one that proceeds is left `Entered`. -/
@@ -433,8 +451,10 @@ theorem enterSubProcess_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOp
         · obtain ⟨wHolds, wMember, wReady, wSub⟩ := withdrawHost_keeps (scope := occurrence.scope) ops holds member begun ready
           obtain ⟨cleared, stays, clearedReady⟩ :=
             ops.clear ctx.positionLe _ occurrence entry.inner wHolds wMember begun wReady
-          obtain ⟨recorded, occurrences, claims⟩ := handling_keeps ops cleared (ctx.endsInstance occurrence.scope) entry.handled
-          refine enter_keeps ops recorded (occurrences ▸ stays) begun named (fun id inner => claims _ _ (clearedReady id inner))
+          obtain ⟨marked, unmoved, marks⟩ := interrupt_keeps ops cleared ctx.interruptedEnds occurrence.scope
+          obtain ⟨recorded, occurrences, claims⟩ := handling_keeps ops marked (ctx.interruptionEndsInstance occurrence.scope) entry.handled
+          rw [unmoved] at occurrences
+          refine enter_keeps ops recorded (occurrences ▸ stays) begun named (fun id inner => claims _ _ (marks _ _ (clearedReady id inner)))
             (fun found inside reserved => ?_) (fun _ _ refused => by cases refused) ran
           rw [occurrences] at inside
           obtain ⟨_, shape⟩ := Laws.State.clearInside_eq (le := ctx.positionLe) (state.withdrawHost occurrence.scope)
@@ -539,6 +559,13 @@ theorem clearsInside_handling {before after : State} {scope : ScopeOccurrenceId}
   cases clears
   constructor <;> assumption
 
+theorem clearsInside_interrupt {before after : State} {scope : ScopeOccurrenceId} {keep : List OccurrenceId}
+    (clears : ClearsInside before after scope keep) (cleared : ScopeOccurrenceId) :
+    ClearsInside before (after.interrupt cleared) scope keep := by
+  rw [Laws.State.interrupt_eq]
+  cases clears
+  constructor <;> assumption
+
 /-- A state withdraws nothing of an interruption in `parent` that interrupts no host. -/
 theorem withdraws_unchanged {s : State} {parent : ScopeOccurrenceId} (none_ : ∀ host, ¬ InterruptedHost s parent host) :
     WithdrawsHost s s parent where
@@ -629,8 +656,10 @@ theorem enterSubProcess_interrupts {ctx : Ctx} {header : Header} {payload : Scop
             (by rw [Laws.State.scopeIds, Laws.State.scopes_congr (by rw [Laws.State.disarm_def])]
                 exact formed.owned.occurrenceScopes occurrence member) _
       simp only [if_true]
-      split
+      split <;> split
+      · exact clearsInside_handling (clearsInside_interrupt clears _) _
       · exact clearsInside_handling clears _
+      · exact clearsInside_interrupt clears _
       · exact clears
 
 /-- An Event Sub-Process whose start interrupts nothing as `Ctx.eventStart` reads it, a Compensation start whatever

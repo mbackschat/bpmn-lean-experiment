@@ -352,6 +352,7 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
       side.signalBegin _ _ holds.1 (.flows flows owned) anchored holds.2⟩
   endInstance s status failure holds recorded := ⟨ops.endInstance s status failure holds.1 recorded, side.signal holds.2 _⟩
   handling s handledError holds := ⟨ops.handling s handledError holds.1, side.frame s _ .same holds.2⟩
+  interrupt s interrupted holds := ⟨ops.interrupt s interrupted holds.1, side.frame s _ .same holds.2⟩
   signalScopes := ops.signalScopes
 
 /-- A clearing keeps no scope occurrence and no instance entry it did not have. -/

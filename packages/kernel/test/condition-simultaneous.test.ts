@@ -25,7 +25,7 @@ import {
 import type { Json } from "./admission-refusal-support.ts";
 
 const options = {
-  evaluator: "juel", conditionalRetrigger: "eachWrite", abnormalScopeEnd: "completesNormally", submission: "installsVariables",
+  evaluator: "juel", conditionalRetrigger: "eachWrite", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed", submission: "installsVariables",
   overtakenFiring: "dropped",
 };
 

@@ -25,6 +25,7 @@ import {
   programBoundary,
   RootOutputsRerun,
   AbnormalScopeEnd,
+  InterruptedScopeEnd,
   elementParameters,
   programElement,
   programPublicId, programPublicNamed,
@@ -117,7 +118,7 @@ import {
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
 export {
-  attachedItems, cancelOccurrence, clearInside, closeOwnItems, disarm, idleWithout, leaveScope, removeOccurrence, takeHeld, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence,
+  attachedItems, cancelOccurrence, clearInside, closeOwnItems, disarm, idleWithout, interruptedIn, leaveScope, removeOccurrence, takeHeld, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence,
 } from "./state/removal.js";
 import { idleWithout } from "./state/removal.js";
 import { putHeld } from "./state/summarized.js";
@@ -529,9 +530,9 @@ export function ctxLastPath(ctx: Ctx, state: State, scope: ScopeOccurrenceId, id
 }
 
 /**
- * Whether an abnormal end of `scope`, by a Terminate End there or by an interrupting Event Sub-Process of it, ends the
- * process instance abnormally (CIB-INT-0007): the instance's own root under `AbnormalScopeEnd.WithoutOutflow`, since
- * "the entire Process is abnormally terminated" (BPMN 2.0.2 §13.5.6, §13.5.4). CIB completes the instance.
+ * Whether a Terminate End in `scope` ends the process instance abnormally (CIB-INT-0007): the instance's own root under
+ * `AbnormalScopeEnd.WithoutOutflow`, since "the entire Process is abnormally terminated" (BPMN 2.0.2 §13.5.6). CIB
+ * completes the instance.
  */
 export function ctxEndsInstance(ctx: Ctx, scope: ScopeOccurrenceId): boolean {
   const selected = ctx.program.options.abnormalScopeEnd;
@@ -542,6 +543,29 @@ export function ctxEndsInstance(ctx: Ctx, scope: ScopeOccurrenceId): boolean {
       return false;
   }
   return assertNever(selected);
+}
+
+/**
+ * Whether a Sub-Process an interrupting Event Sub-Process interrupted ends terminated or failed once the handler ends
+ * (`InterruptedScopeEnd.Terminated`, CIB-INT-0007).
+ */
+export function ctxInterruptedEnds(ctx: Ctx): boolean {
+  const selected = ctx.program.options.interruptedScopeEnd;
+  switch (selected) {
+    case InterruptedScopeEnd.Terminated:
+      return true;
+    case InterruptedScopeEnd.Completed:
+      return false;
+  }
+  return assertNever(selected);
+}
+
+/**
+ * Whether the end of an interrupting Event Sub-Process of `scope` ends the process instance abnormally: the instance's own
+ * root under `InterruptedScopeEnd.Terminated` (BPMN 2.0.2 §13.5.4).
+ */
+export function ctxInterruptionEndsInstance(ctx: Ctx, scope: ScopeOccurrenceId): boolean {
+  return ctxInterruptedEnds(ctx) && scope === root;
 }
 
 /**

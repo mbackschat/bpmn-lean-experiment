@@ -467,6 +467,7 @@ theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program
       (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same
   endInstance _ _ _ formed recorded := queue_wellFormed formed recorded
   handling _ handledError formed := Laws.State.handling_wellFormed formed handledError
+  interrupt _ interrupted formed := Laws.State.interrupt_wellFormed formed interrupted
   signalScopes _ _ := by rw [Laws.State.signal_eq]
 
 /-- An occurrence a throw began is numbered under its element's own counter. -/

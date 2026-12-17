@@ -60,6 +60,11 @@ export function variablesMapOf(
     : orderedOfSortedChecked(sets as readonly (readonly [ScopeOccurrenceId, Variables])[], compareScopeOccurrenceId);
 }
 
+/** The interrupted scope occurrences `scopes` lists (`State.interrupted`), `undefined` when not in key order: the state decode. */
+export function interruptedOf(scopes: readonly ScopeOccurrenceId[]): OrderedMap<ScopeOccurrenceId, true> | undefined {
+  return orderedOfSortedChecked(scopes.map((scope) => [scope, true] as const), compareScopeOccurrenceId);
+}
+
 /**
  * How an occurrence leaves: its element's own outgoing selection, the flows given (`flows []` consumes the token), or
  * `raised` by an event, which runs no retention, outflow or continuation.

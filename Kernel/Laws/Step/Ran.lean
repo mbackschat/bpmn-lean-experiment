@@ -158,7 +158,8 @@ inductive Finishes (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (occurrence :
   | left {leave : Leave} {state retained continued : State} : leave ≠ .raised →
       hooks.completed ctx occurrence state = .ok retained →
       continueAfter hooks ctx occurrence leave writes (retained.removeOccurrence ctx.positionLe id) = .ok continued →
-      Finishes hooks ctx id occurrence writes leave state (continued.recordEnd (state.keyOf occurrence) .completed)
+      Finishes hooks ctx id occurrence writes leave state (continued.recordEnd (state.keyOf occurrence)
+        (if state.interruptedIn id then .cancelled else .completed))
 
 
 /-- The Multi-Instance hook a begun body occurrence's dispatch ran (`Step.dispatch`, `Step.bodyLoop?`): the occurrence

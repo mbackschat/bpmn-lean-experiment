@@ -301,13 +301,21 @@ local value of an element without a frame (`Feature.Work.localPlace`). -/
 def Ctx.lastPath (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Bool :=
   state.idleWithout ctx.positionLe scope id
 
-/-- Whether an abnormal end of `scope`, by a Terminate End there or by an interrupting Event Sub-Process of it, ends the
-process instance abnormally (CIB-INT-0007): the instance's own root under `AbnormalScopeEnd.withoutOutflow`, since "the
-entire Process is abnormally terminated" (BPMN 2.0.2 §13.5.6, §13.5.4). CIB completes the instance. -/
+/-- Whether a Terminate End in `scope` ends the process instance abnormally (CIB-INT-0007): the instance's own root under
+`AbnormalScopeEnd.withoutOutflow`, since "the entire Process is abnormally terminated" (BPMN 2.0.2 §13.5.6). CIB completes
+the instance. -/
 def Ctx.endsInstance (ctx : Ctx) (scope : ScopeOccurrenceId) : Bool :=
   match ctx.program.options.abnormalScopeEnd with
   | .withoutOutflow => scope == State.root
   | .completesNormally => false
+
+/-- Whether a Sub-Process an interrupting Event Sub-Process interrupted ends terminated or failed once the handler ends
+(`InterruptedScopeEnd.terminated`, CIB-INT-0007). -/
+def Ctx.interruptedEnds (ctx : Ctx) : Bool := ctx.program.options.interruptedScopeEnd == .terminated
+
+/-- Whether the end of an interrupting Event Sub-Process of `scope` ends the process instance abnormally: the instance's own
+root under `InterruptedScopeEnd.terminated` (BPMN 2.0.2 §13.5.4). -/
+def Ctx.interruptionEndsInstance (ctx : Ctx) (scope : ScopeOccurrenceId) : Bool := ctx.interruptedEnds && scope == State.root
 
 /-- Whether the flow node `element`, which leaves by no flow as the occurrence `id` in `scope`, ends its instance by a
 command CIB rolls back (`RootOutputsRerun.rollsBack`, CIB-LIM-0006): it carries output parameters

@@ -73,7 +73,7 @@ const eventSubProcessEnding = (record: Json | string, program: Json): Json =>
  * it and whose End throws untargeted Compensation.
  */
 const recoveringItself = (interrupting: boolean) => (program: Json): Json =>
-  withFlows(append(task(scope("T", eventSubProcess(duration("PT1S"), interrupting)))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+  withFlows(append(task(scope("T", eventSubProcess(duration("PT1S"), interrupting)))(withOptions(program, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })),
     start("XS", duration("PT1S"), [], "T"), activity("U", userWork(), { compensationHandlers: ["H"] }, "T"), end("XE", compensate, "T"),
     activity("H", "manual", { forCompensation: true }, "T")), flow("xu", "XS", "U"), flow("ux", "U", "XE"));
 

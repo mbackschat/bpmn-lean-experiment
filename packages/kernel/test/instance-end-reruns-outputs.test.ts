@@ -20,7 +20,7 @@ import type { Json } from "./admission-refusal-support.ts";
 
 const cib = {
   unhandledError: "endsThrowingPath", rootOutputsRerun: "rollsBack", branchSchedule: "declarationDepthFirst",
-  errorPathOutputs: "mapped", undeclaredWrite: "atInstanceRoot", levelEnd: "implicit", abnormalScopeEnd: "completesNormally",
+  errorPathOutputs: "mapped", undeclaredWrite: "atInstanceRoot", levelEnd: "implicit", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed",
   conditionOrder: "beforeOutputs",
 };
 const kept = { ...cib, rootOutputsRerun: "none" };

@@ -6,7 +6,7 @@
  */
 import {
   orderedFilter, busyUnmark, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, type ItemKey, ItemRole, keyOf, type OccurrenceId, occurrenceBusy,
-  occurrenceOf, type Occurrence, type OpenItem, openItemAttachedTo, openItemBusy, ownedBy, refsErase, scopeOf, scopeOccurrenceParent, type State, orderedErase, orderedGet,
+  occurrenceOf, type Occurrence, type OpenItem, openItemAttachedTo, openItemBusy, ownedBy, refsErase, scopeOf, scopeOccurrenceParent, type State, orderedErase, orderedGet, orderedHas, localScope,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot, reachUnmark, openItemReach, scopeReach, tokenReach,
   parkedReach, heldReach, type ReachEntry, type UnitKey, compareInstanceName, reachReported, occurrenceIdScope, calledRoot,
 } from "../state.js";
@@ -153,6 +153,7 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     scopeOrdinals: nested.reduce(eraseCounters, journalled.scopeOrdinals),
     occurrenceOrdinals: nested.reduce(eraseCounters, journalled.occurrenceOrdinals),
     variables: nested.reduce((variables, within) => orderedErase(variables, within, compareScopeOccurrenceId), journalled.variables),
+    interrupted: nested.reduce((interrupted, within) => orderedErase(interrupted, within, compareScopeOccurrenceId), journalled.interrupted),
     slots: {
       ...featureSlotsClear(journalled.slots, (body) => scopeOf(state, body)?.occurrence ?? null, inside, nested),
       parkedBy: parkedReport(journalled.slots.parkedBy, issuerUnit(journalled),
@@ -194,12 +195,22 @@ export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceI
     scopeOrdinals: eraseCounters(cleared.scopeOrdinals, scope),
     occurrenceOrdinals: eraseCounters(cleared.occurrenceOrdinals, scope),
     variables: orderedErase(cleared.variables, scope, compareScopeOccurrenceId),
+    interrupted: orderedErase(cleared.interrupted, scope, compareScopeOccurrenceId),
     slots: {
       ...cleared.slots,
       compensation: compensationsDropRetainedIn(cleared.slots.compensation, [scope]),
       instances: orderedErase(cleared.slots.instances, scope, compareScopeOccurrenceId),
     },
   };
+}
+
+/**
+ * Whether an interrupting Event Sub-Process ended the work of the Sub-Process `occurrence` is (`State.interrupted`). A
+ * called instance's root is never read for the Call that began it (`localScope`).
+ */
+export function interruptedIn(state: State, occurrence: OccurrenceId): boolean {
+  const scope = localScope(state, occurrence);
+  return scope !== null && orderedHas(state.interrupted, scope, compareScopeOccurrenceId);
 }
 
 /**

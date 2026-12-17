@@ -746,7 +746,7 @@ The evaluator needs no change. An expression outside Simple Boolean is refused a
 | `Flow.condition` | an absent condition holds | §8.4.13, CIB-INT-0005 | none |
 | `Flow.arriveGateway` | a Parallel join counts per incoming flow | §13.4.1; CIB-DEV-0001 differs, owner chose BPMN | none |
 | `Propagation` | a Terminate in a Sub-Process lets the parent continue | CIB (`SubProcessActivityBehavior#complete`); BPMN says "abnormally terminated" (§13.3.4, §13.5.6); unclassified (E4) | `O.abnormalScopeEnd` |
-| `Scopes.startEventSubProcess`, `Step` | an interrupted parent completes normally after its handler | same as Terminate (E4) | `O.abnormalScopeEnd` |
+| `Scopes.startEventSubProcess`, `Step` | an interrupted parent completes normally after its handler | same as Terminate (E4) | `O.interruptedScopeEnd` |
 | `Propagation.best?`, `Subscriptions.codePrecedence` | exact before catch-all at one level | the code cites §10.5.4, which does not say this: Table 10.88 lets both catch; CIB `ErrorEventDefinition#getPrecedence`; unclassified (E6) | none |
 | `Propagation.searchScopes` | Event Sub-Processes before boundaries, nearest first | §10.5.1 and Table 10.88 for nearest; ESP before boundary is CIB (`BpmnParse:1221`, precedence 10); E6 | none |
 | `Propagation.unhandledError` | an uncaught Error fails the instance | §10.5.1 leaves it unresolved; Table 10.88 unspecified, "a common one being termination of the Process instance" | `O.unhandledError`: CIB-INT-0013 ends only the throwing path; `O.rootOutputsRerun`: CIB-LIM-0006 rolls back a root last path whose thrower has output parameters |

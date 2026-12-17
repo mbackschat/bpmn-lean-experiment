@@ -49,7 +49,7 @@ const enclosed = undoing(
  */
 const undone = (es: Part, handler: Part, after: Json[] = [userTask("Z")], inner: Part = parts()) => (): Json => ({
   ...withOptions(chain([userTask("A", "HA"), throwing("X", raiseUndo), userTask("B"), throwing("TS", signalThrow), ...after], "none", parts(es, handler, inner)),
-    { abnormalScopeEnd: "completesNormally" }),
+    { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" }),
   variables: ["x"],
 });
 
@@ -83,7 +83,7 @@ const nested = (handler: Part) => (): Json => withOptions(chain(
       scope("C", eventSubProcess(compensationTrigger, true), {}, { forCompensation: true, incoming: [], outgoing: [] }, "U"),
       start("CS", compensationTrigger, [], "C"), throwing("CT2", compensateAll, "C"), end("CE", "none", "C")],
     flows: [flow("u0", "US", "A"), flow("u1", "A", "UE"), flow("c0", "CS", "CT2"), flow("c1", "CT2", "CE")],
-  })), { abnormalScopeEnd: "completesNormally" });
+  })), { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" });
 
 const interference = "flow.concurrentInterference";
 refusalTests("compensation removal", [

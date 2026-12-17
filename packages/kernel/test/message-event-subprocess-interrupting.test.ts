@@ -20,7 +20,7 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-const options = { abnormalScopeEnd: "completesNormally" };
+const options = { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" };
 const cancel = message({ messageRef: "M", name: text("cancelOrder") });
 const handler = (parent: string | null): Json[] => [
   scope("H", eventSubProcess(cancel, true), {}, {}, parent), start("HS", cancel, [], "H"),

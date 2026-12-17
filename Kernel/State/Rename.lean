@@ -355,6 +355,7 @@ def renamedContent (position : Issue → Issue) (continuation : Continuation →
                                           activation := r occurrence.activation }
       renamed.insert occurrence.id occurrence) ∅
     variables := state.variables.foldl (fun renamed scope entries => renamed.insert (renameScope r scope) entries) ∅
+    interrupted := state.interrupted.foldl (fun renamed scope mark => renamed.insert (renameScope r scope) mark) ∅
     openItems := state.openItems.foldl (fun renamed _ item =>
       let item := { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
                               site := item.site.mapHost (renameId r) }
@@ -429,7 +430,8 @@ def renameSlotsAt (issued : TreeMap Issue ClaimSlot compare) (found moved : Touc
 /-- The commit's renaming (DC12, DC21): `renameState` whole when the closure issued at least as much as the state holds
 (`bulkRename`), else at the entries the closure touched (`touchedFoundOf`), each family moved there (`moveFound`) and
 every index shifted there (`renameIndexes`), so an issuing commit pays for the fewer of the closure's issues and the
-state's entries; `Laws.Step.compact_eq_spec` gives `renameState`'s result. -/
+state's entries. The one exception is `State.interrupted`, rebuilt whole at one step for each standing mark: the set is
+empty unless an interrupting Event Sub-Process runs. `Laws.Step.compact_eq_spec` gives `renameState`'s result. -/
 def renameTouched (position : Issue → Issue) (continuation : Continuation → Continuation) (state : State) : State :=
   if bulkRename state then renameState r position continuation state else
   let found := touchedFoundOf state
@@ -440,6 +442,7 @@ def renameTouched (position : Issue → Issue) (continuation : Continuation → 
     scopeMap := moveFound found.scopes moved.scopes state.scopeMap
     occurrenceMap := moveFound found.occurrences moved.occurrences state.occurrenceMap
     variables := moveFound variables (variables.map fun (scope, entries) => (renameScope r scope, entries)) state.variables
+    interrupted := state.interrupted.foldl (fun renamed scope mark => renamed.insert (renameScope r scope) mark) ∅
     openItems := moveFound found.items moved.items state.openItems
     slots := renameSlotsAt r state.issued found moved state.slots
     offerSeed := state.offerSeed.map (renameScope r)

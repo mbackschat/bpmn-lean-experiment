@@ -129,7 +129,7 @@ test("a handler that an interrupting sibling removes before its first wait refus
     scope("HI", eventSubProcess(signal(), true)), start("SI", signal(), [], "HI"), activity("WI", userWork(), {}, "HI"), end("EI", "none", "HI"));
   const program = admitted(withFlows({ ...shaped, flows: [flow("f1", "S", "T")] }, flow("t1", "T", "M"), flow("t2", "M", "E"),
     flow("n1", "SN", "WN"), flow("n2", "WN", "EN"), flow("i1", "SI", "WI"), flow("i2", "WI", "EI")), {
-    signalPayload: "variables", evaluator: "juel", undeclaredWrite: "atInstanceRoot", abnormalScopeEnd: "completesNormally",
+    signalPayload: "variables", evaluator: "juel", undeclaredWrite: "atInstanceRoot", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed",
     branchSchedule: "declarationDepthFirst",
   });
   assert.deepEqual(run(program, [begin, complete("T")]), { ok: false, failure: { tag: "unsupported", code: "interrupted-before-wait" } });

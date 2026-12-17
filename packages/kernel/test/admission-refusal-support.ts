@@ -307,11 +307,11 @@ export const choice = (candidates: string[]) => (program: Json): Json =>
 /**
  * `program` with `over` merged into its options. Where `over` selects a value other than the standards reading's, the
  * program runs under the fixed schedule unless `over` names one, since admission refuses such a value beside
- * `orderInvariant` (`profile.branchSchedule.orderInvariant`), `abnormalScopeEnd`'s excepted.
+ * `orderInvariant` (`profile.branchSchedule.orderInvariant`), `abnormalScopeEnd`'s and `interruptedScopeEnd`'s excepted.
  */
 export const withOptions = (program: Json, over: Json): Json => {
   const standards = base().options as Json;
-  const selects = Object.entries(over).some(([field, value]) => field !== "abnormalScopeEnd" && JSON.stringify(value) !== JSON.stringify(standards[field]));
+  const selects = Object.entries(over).some(([field, value]) => field !== "abnormalScopeEnd" && field !== "interruptedScopeEnd" && JSON.stringify(value) !== JSON.stringify(standards[field]));
   return { ...program, options: { ...(program.options as Json), ...(selects ? { branchSchedule: "declarationDepthFirst" } : {}), ...over } };
 };
 

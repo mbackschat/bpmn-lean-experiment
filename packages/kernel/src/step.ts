@@ -39,7 +39,7 @@ import {
   orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag, type TransientMark,
 } from "./state.js";
 import {
-  admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, removeOccurrence, takeToken, type Ctx, type Hooks,
+  admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, interruptedIn, removeOccurrence, takeToken, type Ctx, type Hooks,
   TakeOrder,
 } from "./hooks.js";
 import { boundIdentities, journalDraft, orderJournal } from "./step/commit.js";
@@ -88,7 +88,9 @@ function continueAfter(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Le
  * The one completion pipeline: disarm, write, retain, continue, remove and journal, in that order. The occurrence's
  * record and owned scope go before its continuation runs, so that a continuation leaving its instance or handler scope
  * does not cancel the occurrence that just completed. An occurrence raised away gets no retention, outflow or
- * continuation, only a body's or a compensation run's notice (`continueAfter`). A completion naming an occurrence that
+ * continuation, only a body's or a compensation run's notice (`continueAfter`). A Sub-Process an interrupting Event
+ * Sub-Process ended (`interruptedIn`) is journalled cancelled although its flow goes on, since it never completed
+ * (CIB-INT-0007). A completion naming an occurrence that
  * is gone is an invariant failure (`queued-work-occurrence-gone`, as `gone` refuses it first), never dropped, and no
  * admitted schedule reaches it (a 2026-11-11 probe catching one throw at interrupting Signal boundaries on a Sub-Process and on a task
  * inside it did not): signals run first in, first out, and an interrupting firing withdraws the items inside at once, so a
@@ -114,6 +116,7 @@ function complete(
   const state = written.value;
   const key = keyOf(state, occurrence);
   const leave = selected.value;
+  const terminal = interruptedIn(state, id) ? Terminal.Cancelled : Terminal.Completed;
   switch (leave.tag) {
     case LeaveTag.Raised:
       return continueAfter(hooks, ctx, occurrence, leave, writes, recordEnd(removeOccurrence(state, ctxPositionLe(ctx, state), id), key, Terminal.Cancelled));
@@ -125,8 +128,8 @@ function complete(
       // An `asyncAfter` boundary lies before the continuation, though the completion's fact is journalled after it. Only a
       // failure reads that state, so a continuation that goes on does not build it.
       const after = continueAfter(hooks, ctx, occurrence, leave, writes, removed);
-      const continued = after.ok ? after : deferred(ctx.program, recordEnd(removed, key, Terminal.Completed), after);
-      return continued.ok ? committed(recordEnd(continued.value, key, Terminal.Completed)) : continued;
+      const continued = after.ok ? after : deferred(ctx.program, recordEnd(removed, key, terminal), after);
+      return continued.ok ? committed(recordEnd(continued.value, key, terminal)) : continued;
     }
   }
   return assertNever(leave);

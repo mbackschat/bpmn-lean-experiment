@@ -19,7 +19,7 @@ const slice = JSON.parse(readFileSync(new URL("./fixtures/simple-boolean.program
 const options: Json = {
   ...(slice["options"] as Json), evaluator: "juel", submission: "installsVariables", undeclaredWrite: "atInstanceRoot",
   errorPathOutputs: "mapped", raisedCallOutputs: "atCalledRoot", technicalFailure: "incident", incidentProcessCancellation: true,
-  conditionOrder: "beforeOutputs", multiInstanceFinalBody: "modeSpecific", abnormalScopeEnd: "completesNormally",
+  conditionOrder: "beforeOutputs", multiInstanceFinalBody: "modeSpecific", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed",
   unhandledError: "endsThrowingPath", errorCatchVariables: "eventScope", multiInstanceBinding: "loopReferences",
   localValues: "activityLocals", outputContext: "activityScope", multiInstanceCounters: "cibLocals",
   multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt", businessRuleTask: "decisionTable",

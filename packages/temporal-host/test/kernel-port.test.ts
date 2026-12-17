@@ -224,8 +224,8 @@ test("a state whose entry carries a scope occurrence its key disagrees with is r
 // (`workflow-host.ts`, the arrival loop). The timer's firing arms two interrupting boundaries that are both true.
 // The Error an interrupting Event Sub-Process of the process handles ends the instance only once the handler completes
 // (`State.handledError`, CIB-INT-0007), which may be after a Continue-As-New, so the codec carries it. No admitted program
-// reaches it (`profile.abnormalScopeEnd.withoutOutflow`), so this one is stepped without admission.
-test("a handled Error crosses the continuation codec and fails the instance once its handler completes", async () => {
+// reaches it (`profile.interruptedScopeEnd.terminated`), so this one is stepped without admission.
+test("a handled Error and the mark of the scope it interrupted cross the continuation codec, and the instance fails once its handler completes", async () => {
   const error = `<bpmn:errorEventDefinition errorRef="Boom"/>`;
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
@@ -254,6 +254,8 @@ test("a handled Error crosses the continuation codec and fails the instance once
   assert.equal(state!.handledError?.code, "BOOM");
   const carried = kernelPort.decodeState(program, JSON.parse(JSON.stringify(kernelPort.encodeState(state!))));
   assert.deepEqual(carried.handledError, state!.handledError);
+  assert.notEqual(state!.interrupted, null);
+  assert.deepEqual(carried.interrupted, state!.interrupted);
   state = carried;
   commit(complete("HU"));
   assert.equal(state.status, "failed");

@@ -25,7 +25,7 @@ const populate = populator("take-order");
 
 const cib = {
   unhandledError: "endsThrowingPath", rootOutputsRerun: "rollsBack", branchSchedule: "declarationDepthFirst",
-  errorPathOutputs: "mapped", undeclaredWrite: "atInstanceRoot", levelEnd: "implicit", abnormalScopeEnd: "completesNormally",
+  errorPathOutputs: "mapped", undeclaredWrite: "atInstanceRoot", levelEnd: "implicit", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed",
   conditionOrder: "beforeOutputs", signalDelivery: "occurrenceTargeted", submission: "installsVariables",
 };
 

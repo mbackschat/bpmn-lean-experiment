@@ -47,6 +47,7 @@
     "transactionMethods": "compensateOnly",
     "compensationReferenceScope": "visible",
     "abnormalScopeEnd": "withoutOutflow",
+    "interruptedScopeEnd": "terminated",
     "unhandledError": "failsInstance",
     "rootOutputsRerun": "none",
     "errorCatchVariables": "refused",

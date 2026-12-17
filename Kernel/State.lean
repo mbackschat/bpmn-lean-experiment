@@ -174,9 +174,13 @@ structure State where
   /-- Present exactly when `status` is `failed`. -/
   failure : Option InstanceFailure := none
   /-- The Error that began the interrupting Event Sub-Process the root scope occurrence ends with, where its end ends the
-  instance (`Ctx.endsInstance`): the instance fails with it once the handler completes, which may be in a later input.
+  instance (`Ctx.interruptionEndsInstance`): the instance fails with it once the handler completes, which may be in a later input.
   Written with the clearing of the root (`State.handling`), so it belongs to the handler that stands. -/
   handledError : Option InstanceFailure := none
+  /-- The scope occurrences an interrupting Event Sub-Process cleared and runs in (`State.interrupt`): the Activity that
+  owns one is Failing or Terminating from then on (BPMN 2.0.2 §13.3.2), so it never completes. Dropped with the scope
+  occurrence, like its variables. -/
+  interrupted : TreeMap ScopeOccurrenceId Unit compare := ∅
   /-- The occurrence facts of a committed input, its transitions in run order (`Step.orderJournal`); empty while the
   closure runs. -/
   journal : List Transition := []
@@ -277,6 +281,10 @@ def root : ScopeOccurrenceId := .ofSegments []
 
 /-- Record the Error that began the handler the root now ends with, or that none did: the one writer of `handledError`. -/
 def handling (state : State) (failure : Option InstanceFailure) : State := { state with handledError := failure }
+
+/-- Record that an interrupting Event Sub-Process ended the work in `scope`: the one writer of `interrupted`. -/
+def interrupt (state : State) (scope : ScopeOccurrenceId) : State :=
+  { state with interrupted := state.interrupted.insert scope () }
 
 /-- The reach reports once a writer changes the reach entries of `scopes` and the occurrence records `ids`
 (`State.reporting`): the scopes, and the scope occurrence of each record. A record of an occurrence that is not parked is

@@ -108,6 +108,7 @@ One enumerated field per decision point the kernel branches on, each defaulting 
 | `transactionMethods` | `compensateOnly`, `compatibilityAsCompensate` |
 | `compensationReferenceScope` | `visible`, `eventSubProcessParent` |
 | `abnormalScopeEnd` | `withoutOutflow`, `completesNormally` |
+| `interruptedScopeEnd` | `terminated`, `completed` |
 | `unhandledError` | `failsInstance`, `endsThrowingPath` |
 | `rootOutputsRerun` | `none`, `rollsBack` |
 | `errorCatchVariables` | `refused`, `eventScope` |

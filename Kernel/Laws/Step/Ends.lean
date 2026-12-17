@@ -361,7 +361,7 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
         (Laws.State.scopeMap_of_scopes retainedHolds.1.distinct.scopesKeyed writtenHolds.1.distinct.scopesKeyed retainedFrame.scopes)
         (retainedHolds.2.instanceId.trans writtenHolds.2.instanceId.symm) _)
     rw [Laws.State.keyOf_eq, ← keyed]
-    exact ⟨pipeline.recordEnd _ _ _ _ continuedFormed, continuedKept.record .completed⟩
+    exact ⟨pipeline.recordEnd _ _ _ _ continuedFormed, continuedKept.record _⟩
 
 /-! ### The draft a micro-step leaves -/
 

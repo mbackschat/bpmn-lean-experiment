@@ -86,6 +86,7 @@ def stateRows : List Field := [
   content ``Kernel.State.slots,
   content ``Kernel.State.failure,
   content ``Kernel.State.handledError,
+  content ``Kernel.State.interrupted,
   ordered ``Kernel.State.journal "a committed input's transitions in run order, fixed at commit (`Step.orderJournal`)",
   ordered ``Kernel.State.intents "a committed input's broadcast intents in run order, fixed at commit (`Step.orderJournal`)",
   content ``Kernel.State.transitions,

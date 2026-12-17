@@ -140,6 +140,7 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
       scopeOrdinals := nested.foldl eraseCounters journalled.scopeOrdinals
       occurrenceOrdinals := nested.foldl eraseCounters journalled.occurrenceOrdinals
       variables := nested.foldl (·.erase ·) journalled.variables
+      interrupted := nested.foldl (·.erase ·) journalled.interrupted
       slots := { journalled.slots.clear (fun body => (state.scopeOf? body).bind (·.occurrence)) inside nested with
         parkedBy := parkedReport journalled.slots.parkedBy journalled.issuing
           ((state.parkedWithin scope).filter (state.insideHas scope ·.occurrence.scope)) }
@@ -172,9 +173,15 @@ def leaveScope (state : State) (le : Issue → Issue → Bool) (scope : ScopeOcc
       scopeOrdinals := eraseCounters cleared.scopeOrdinals scope
       occurrenceOrdinals := eraseCounters cleared.occurrenceOrdinals scope
       variables := cleared.variables.erase scope
+      interrupted := cleared.interrupted.erase scope
       slots := { cleared.slots with
         compensation := cleared.slots.compensation.dropRetainedIn [scope]
         instances := cleared.slots.instances.erase scope } }
+
+/-- Whether an interrupting Event Sub-Process ended the work of the Sub-Process `occurrence` is (`State.interrupted`). A
+called instance's root is never read for the Call that began it (`State.localScope?`). -/
+def interruptedIn (state : State) (occurrence : OccurrenceId) : Bool :=
+  (state.localScope? occurrence).any state.interrupted.contains
 
 /-- Remove the occurrence record `id` and its item counter, each by key, what `removeOccurrence` removes first. Its
 report is made whether or not an arrival is parked (`State.reachReported`), one cons, so it commutes up to order with the

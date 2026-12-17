@@ -189,7 +189,7 @@ test("W12: an interrupting Error boundary whose catch writes a held occurrence's
 /** The cibseven-2.2.0 profile's option selections (`profiles/cibseven-2.2.0/README.md`), whose branch schedule is CIB's. */
 const cibseven = {
   submission: "installsVariables", undeclaredWrite: "atInstanceRoot", errorPathOutputs: "mapped", raisedCallOutputs: "atCalledRoot",
-  technicalFailure: "incident", incidentProcessCancellation: true, abnormalScopeEnd: "completesNormally",
+  technicalFailure: "incident", incidentProcessCancellation: true, abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed",
   unhandledError: "endsThrowingPath", rootOutputsRerun: "rollsBack", compensationHandlerFailure: "propagatesFromHandler",
   implicitCompensation: "everySubProcess", errorCatchVariables: "eventScope", multiInstanceBinding: "loopReferences",
   multiInstanceFinalBody: "modeSpecific", multiInstanceOutputs: "none", multiInstanceCounters: "cibLocals",

@@ -625,17 +625,20 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
   return assertNever(entry);
 }
 
-/**
- * Whether the program's shape reaches an abnormal scope end: a Terminate in a Sub-Process or at a called process's level
- * (which ends the called instance, not the caller), or an interrupting Event Sub-Process.
- */
-function abnormalScope(program: Program): boolean {
+/** Whether a Terminate ends a Sub-Process or a called process's level, which ends the called instance, not the caller. */
+function terminatedScope(program: Program): boolean {
   return program.elements.some((entry) => {
     const throw_ = thrown(entry);
+    return throw_ !== null && (throw_[0].parent !== null || programInCalledProcess(program, throw_[0].id)) &&
+      throw_[1].terminates;
+  });
+}
+
+/** Whether the program has an interrupting Event Sub-Process. */
+function interruptedScope(program: Program): boolean {
+  return program.elements.some((entry) => {
     const scope = elementScope(entry);
-    return (throw_ !== null && (throw_[0].parent !== null || programInCalledProcess(program, throw_[0].id)) &&
-      throw_[1].terminates) ||
-      (scope !== null && interruptingEventSubProcess(scope[1]));
+    return scope !== null && interruptingEventSubProcess(scope[1]);
   });
 }
 
@@ -974,7 +977,7 @@ function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
       return FlowAdmission.references(program).map(([code, element]) => ({ code, element, related: [], property: null }));
     case Check.Membership: return unlocated(Scopes.membership(program));
     case Check.Options: return unlocated(Profile.options({
-      abnormalScope: abnormalScope(program), loops: loops(program), errorExit: errorExit(program),
+      terminatedScope: terminatedScope(program), interruptedScope: interruptedScope(program), loops: loops(program), errorExit: errorExit(program),
       loopedHandler: loopedHandler(program),
       defaultRetryCycleOutside: program.options.defaultRetryCycle !== null &&
         !Subscriptions.retryCycleAdmitted(program.options.defaultRetryCycle),

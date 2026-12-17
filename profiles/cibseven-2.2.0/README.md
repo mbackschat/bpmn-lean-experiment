@@ -11,6 +11,7 @@ The [profile artifact](profile.json) is the CIB Seven 2.2.0 compatibility profil
 | `technicalFailure` | `incident` | `CIB-EXT-0013`, `CIB-OP-0008`, `CIB-CFG-0008` |
 | `incidentProcessCancellation` | `true` | `CIB-OP-0009` |
 | `abnormalScopeEnd` | `completesNormally` | `CIB-INT-0007` |
+| `interruptedScopeEnd` | `completed` | `CIB-INT-0007` |
 | `unhandledError` | `endsThrowingPath` | `CIB-INT-0013` |
 | `rootOutputsRerun` | `rollsBack` | `CIB-LIM-0006` |
 | `compensationHandlerFailure` | `propagatesFromHandler` | `CIB-INT-0038` |

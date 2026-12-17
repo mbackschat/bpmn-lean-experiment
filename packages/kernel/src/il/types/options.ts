@@ -176,6 +176,14 @@ export enum AbnormalScopeEnd {
   CompletesNormally = "completesNormally",
 }
 
+/** What becomes of a Sub-Process, or of the instance at its root, whose interrupting Event Sub-Process ends. */
+export enum InterruptedScopeEnd {
+  /** BPMN 2.0.2 §10.5.6, §13.3.2, §13.5.4: it ends terminated or failed. */
+  Terminated = "terminated",
+  /** CIB completes it as if its own flow had ended. */
+  Completed = "completed",
+}
+
 /** What an Error that finds no catcher does. */
 export enum UnhandledError {
   /** BPMN 2.0.2 Table 10.88 leaves it unspecified, "a common one being termination of the Process instance". */
@@ -761,6 +769,7 @@ export interface ProfileOptions {
   readonly transactionMethods: TransactionMethods;
   readonly compensationReferenceScope: CompensationReferenceScope;
   readonly abnormalScopeEnd: AbnormalScopeEnd;
+  readonly interruptedScopeEnd: InterruptedScopeEnd;
   readonly unhandledError: UnhandledError;
   readonly rootOutputsRerun: RootOutputsRerun;
   readonly errorCatchVariables: ErrorCatchVariables;

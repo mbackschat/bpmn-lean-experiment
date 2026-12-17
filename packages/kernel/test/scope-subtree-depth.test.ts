@@ -38,7 +38,7 @@ function program(): Program {
     flow("a0", "AS", "AP"), flow("a1", "AP", "B"), flow("a2", "AP", "B2"), flow("a3", "B", "AE"), flow("a4", "B2", "AE2"),
     flow("b0", "BS", "BP"), flow("b1", "BP", "C"), flow("b2", "BP", "X"), flow("b3", "C", "BE"), flow("b4", "X", "BT"),
     ...nestFlows("C", "D"), ...nestFlows("D", "W"), ...nestFlows("B2", "Y"));
-  const decoded = decodeProgram(wired(withOptions(json, { abnormalScopeEnd: "completesNormally" })));
+  const decoded = decodeProgram(wired(withOptions(json, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   assert.equal(admit(decoded.value), null);
   return decoded.value;

@@ -32,7 +32,7 @@ function program(implicitCompensation: string): Json {
       flow("o0", "OS", "A"), flow("o1", "A", "B"), flow("o2", "B", "OE"), flow("a0", "AS", "T1"), flow("a1", "T1", "T2"),
       flow("a2", "T2", "AE"), flow("h0", "HS", "HC"), flow("h1", "HC", "HE"),
     ],
-  }), { branchSchedule: implicitCompensation === "refused" ? "orderInvariant" : "declarationDepthFirst", implicitCompensation, abnormalScopeEnd: "completesNormally" });
+  }), { branchSchedule: implicitCompensation === "refused" ? "orderInvariant" : "declarationDepthFirst", implicitCompensation, abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" });
 }
 
 const done = [complete("T1"), complete("T2"), complete("B")];

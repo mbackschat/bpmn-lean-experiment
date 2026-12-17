@@ -38,9 +38,15 @@ import {
   failed,
   failedWith,
   leaveOutgoing,
+  leaveRaised,
   signal,
   visible,
   handling,
+  interrupt,
+  compareScopeOccurrenceId,
+  continuationBody,
+  orderedHas,
+  type Leave,
   InstanceStatus,
   type Occurrence,
   type Outcome,
@@ -52,7 +58,7 @@ import {
   semanticFailure, ownVariables,
 } from "../state.js";
 import {
-  clearInside, ctxEndsInstance, ctxEvaluateMappings, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, evalContext, hold, withdrawHost, type Ctx,
+  clearInside, ctxEvaluateMappings, ctxInterruptedEnds, ctxInterruptionEndsInstance, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, evalContext, hold, withdrawHost, type Ctx,
   type ScopeEntry,
 } from "../hooks.js";
 
@@ -144,9 +150,10 @@ export function behaveSubProcess(
  * reservation. A triggered start's firing withdrew both already (`feature/subscriptions.ts#fireEventStart`); a start a
  * raised Error or Escalation begins (`feature/propagation.ts`) withdraws them here. Whether it interrupts is
  * `Ctx.eventStart`'s reading, never the IL's declared flag, which a Compensation start does not apply
- * (`feature/subscriptions.ts#startInterrupts`). Where its end ends the instance (`ctxEndsInstance`), the Error that began
- * it is recorded with the clearing (`State.handledError`), so a second such begin that clears the first handler replaces
- * its Error too, whichever was raised first.
+ * (`feature/subscriptions.ts#startInterrupts`). Under `InterruptedScopeEnd.Terminated` the cleared
+ * occurrence is marked, which is how the Sub-Process leaves once idle (`completeScope`). Where the handler's end ends the
+ * instance (`ctxInterruptionEndsInstance`), the Error that began it is recorded with the clearing (`State.handledError`), so a
+ * second such begin that clears the first handler replaces its Error too, whichever was raised first.
  */
 export function enterSubProcess(
   ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence, entry: ScopeEntry, state: State,
@@ -161,8 +168,9 @@ export function enterSubProcess(
       const read = ctx.eventStart(payload);
       if (read === null) return semanticFailure(SemanticCause.Invariant, "event-subprocess-without-start-reading");
       const keep = entry.inner === null ? [occurrence.id] : [occurrence.id, entry.inner];
-      const interrupted = read[1] ? clearInside(withdrawHost(state, occurrence.scope), ctxPositionLe(ctx, state), occurrence.scope, keep) : state;
-      const cleared = read[1] && ctxEndsInstance(ctx, occurrence.scope) ? handling(interrupted, entry.handled) : interrupted;
+      const inside = read[1] ? clearInside(withdrawHost(state, occurrence.scope), ctxPositionLe(ctx, state), occurrence.scope, keep) : state;
+      const interrupted = read[1] && ctxInterruptedEnds(ctx) ? interrupt(inside, occurrence.scope) : inside;
+      const cleared = read[1] && ctxInterruptionEndsInstance(ctx, occurrence.scope) ? handling(interrupted, entry.handled) : interrupted;
       return enter(ctx, header, payload, occurrence,
         // dynamic-only(mechanism PLAN:A5b): whether a source is set is the run's data; an Event Sub-Process cannot wait in Ready
         () => failed(FailureTag.Unsupported, "event-subprocess-input-unavailable"), cleared);
@@ -172,9 +180,19 @@ export function enterSubProcess(
 }
 
 /**
- * An idle Scope's outputs read its own variables, then the parent's chain they are written into (`ctxOutputReads`). An
- * interrupting Event Sub-Process of the root whose end ends the instance (`ctxEndsInstance`) then ends it: failed with
- * the Error it handled (`State.handledError`), else terminated (BPMN 2.0.2 §13.5.4, §13.2).
+ * How an idle Scope's owner leaves: by its outgoing flows, but an instance of a loop whose work an interrupting Event
+ * Sub-Process ended as a terminated one, which its body counts and passes over (BPMN 2.0.2 §13.3.7).
+ */
+function leaveOf(owner: Occurrence, interrupted: boolean): Leave {
+  return interrupted && continuationBody(owner.continuation) !== null ? leaveRaised : leaveOutgoing;
+}
+
+/**
+ * An idle Scope's outputs read its own variables, then the parent's chain they are written into (`ctxOutputReads`). A
+ * Scope an interrupting Event Sub-Process ended (`State.interrupted`) runs none, since BPMN selects an OutputSet upon
+ * completion and this Activity never completes (BPMN 2.0.2 §13.3.2). An interrupting Event Sub-Process of the root whose
+ * end ends the instance (`ctxInterruptionEndsInstance`) then ends it: failed with the Error it handled
+ * (`State.handledError`), else terminated (BPMN 2.0.2 §13.5.4, §13.2).
  */
 export function completeScope(
   ctx: Ctx,
@@ -187,10 +205,11 @@ export function completeScope(
   const parent = scopeOccurrenceParent(scope);
   const outer = parent === null ? [] : visible(state, ctx.program, parent);
   const reads = ctxOutputReads(ctx, state.logicalTimeMs, ownVariables(state, scope.id), [], outer);
-  const outputs = ctxRequireMappingsWith(ctx, reads, payload.envelope.outputs);
+  const interrupted = orderedHas(state.interrupted, scope.id, compareScopeOccurrenceId);
+  const outputs = ctxRequireMappingsWith(ctx, reads, interrupted ? [] : payload.envelope.outputs);
   if (!outputs.ok) return outputs;
-  const left = signal(state, completeSignal(owner.id, leaveOutgoing, outputs.value, WriteRule.Outward));
-  if (ctx.eventStart(payload)?.[1] !== true || !ctxEndsInstance(ctx, owner.scope)) return committed(left);
+  const left = signal(state, completeSignal(owner.id, leaveOf(owner, interrupted), outputs.value, WriteRule.Outward));
+  if (ctx.eventStart(payload)?.[1] !== true || !ctxInterruptionEndsInstance(ctx, owner.scope)) return committed(left);
   const failure = state.handledError;
   const status = failure === null ? InstanceStatus.Terminated : InstanceStatus.Failed;
   return committed(signal(left, { tag: SignalTag.EndInstance, status, failure }));

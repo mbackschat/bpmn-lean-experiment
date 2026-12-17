@@ -3,7 +3,7 @@
  * End at the process level and an interrupting Event Sub-Process there end it `terminated`, and one a handled Error began
  * ends it `failed` with that Error (BPMN 2.0.2 §13.5.4, §13.5.6, §13.2). CIB ends every one of them completed
  * (`SubProcessActivityBehavior.java:57-58`, `DefaultHistoryEventProducer.java:654-665`). Admission refuses the Event
- * Sub-Processes under the standards reading (`profile.abnormalScopeEnd.withoutOutflow`), so their programs are decoded
+ * Sub-Processes under the standards reading (`profile.interruptedScopeEnd.terminated`), so their programs are decoded
  * and stepped without it.
  */
 import assert from "node:assert/strict";
@@ -18,8 +18,8 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-const standards = { abnormalScopeEnd: "withoutOutflow" };
-const cib = { abnormalScopeEnd: "completesNormally" };
+const standards = { abnormalScopeEnd: "withoutOutflow", interruptedScopeEnd: "terminated" };
+const cib = { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" };
 const instance = "I";
 
 function decoded(json: Json, options: Json): Program {

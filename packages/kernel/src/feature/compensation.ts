@@ -109,7 +109,7 @@ import {
   cancelsInstances,
   lookupRun,
 } from "../state.js";
-import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, inside, leaveScope, type Ctx } from "../hooks.js";
+import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, inside, interruptedIn, leaveScope, type Ctx } from "../hooks.js";
 import { dropRuns, eraseRun, retain, startRun, storeRun, unholdRun } from "../state/summarized.js";
 import { begunChildren, childRecords, keptRecords, recordsOf } from "./compensation/kept.js";
 
@@ -154,7 +154,8 @@ function cancelledInstances(ctx: Ctx, occurrence: Occurrence, state: State): boo
  * record; a completed Multi-Instance Sub-Process body retains the group of its instance records without the handler,
  * which they carry (§10.7.2: compensation "individually triggers compensation for all instances"). A body that ends
  * while instances it began still run retains none under `NotCompensable` (`cancelledInstances`), so its instances'
- * records go with the scope occurrence it owns.
+ * records go with the scope occurrence it owns. A Sub-Process an interrupting Event Sub-Process ended retains none, since
+ * it never completed (`interruptedIn`, §13.3.2).
  */
 function placement(ctx: Ctx, occurrence: Occurrence, state: State): readonly [ElementId | null, ScopeOccurrenceId] | null {
   const element = programElement(ctx.program, occurrence.element);
@@ -164,7 +165,7 @@ function placement(ctx: Ctx, occurrence: Occurrence, state: State): readonly [El
   const looping = (envelope?.multiInstance ?? null) !== null;
   const isScope = element !== null && elementScope(element) !== null;
   // A job's anchor stands for no activity instance; its element's own completion retained the record already.
-  if (activationRoleIsJob(occurrence.role)) return null;
+  if (activationRoleIsJob(occurrence.role) || interruptedIn(state, occurrence.id)) return null;
   if (isInstance(ctx, occurrence, state)) {
     if (!isScope) return null;
     return [handler, scopeOccurrenceParent(scopeOf(state, occurrence.scope)) ?? occurrence.scope];

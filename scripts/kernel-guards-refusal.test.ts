@@ -197,7 +197,7 @@ test("the run-order table guard (DC28) needs every non-default option value refu
   unclassified(edit(options, "  | eachWrite\n", "  | eachWrite\n  | eachRead\n"),
     /Kernel\/IL\/Types\/Options\.lean:\d+: ProfileOptions\.conditionalRetrigger value eachRead has no entry in orderClasses/u);
   unclassified(edit(lean, "  ⟨(·.signalPayload == .variables), unclaimed⟩,\n", ""),
-    /signalPayload value variables has no entry[\s\S]*entry 45 is signalPayload\.variables profile\.branchSchedule\.orderInvariant, Lean's is signalDelivery/u);
+    /signalPayload value variables has no entry[\s\S]*entry 46 is signalPayload\.variables profile\.branchSchedule\.orderInvariant, Lean's is signalDelivery/u);
   unclassified(edit(lean, "⟨(·.submission == .installsVariables), unclaimed⟩", "⟨(·.submission == .installsVariables), none⟩"),
     /orderClasses admits submission\.installsVariables under orderInvariant, which no order check or argument covers/u);
   unclassified(edit(lean, "(·.scopeStart == .required)", "(·.scopeStart == .implicit)"),
@@ -205,7 +205,7 @@ test("the run-order table guard (DC28) needs every non-default option value refu
   unclassified(edit(lean, "\"profile.signalNames.addresses.orderInvariant\"", "\"profile.signalNames.addresses\""),
     /refuses signalNames\.addresses as profile\.signalNames\.addresses, not profile\.signalNames\.addresses\.orderInvariant/u);
   unclassified(edit(typeScript, "needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: \"profile.messageNames.addresses.orderInvariant\" }", "needs: null"),
-    /entry 42 is messageNames\.addresses under every schedule, Lean's is messageNames\.addresses profile\.messageNames\.addresses\.orderInvariant/u);
+    /entry 43 is messageNames\.addresses under every schedule, Lean's is messageNames\.addresses profile\.messageNames\.addresses\.orderInvariant/u);
   // A guarded type's entry is an exhaustive match, its value the alternative answering `true`.
   unclassified(edit(lean, "| .orderInvariant => false | .declarationDepthFirst => true", "| .orderInvariant => true | .declarationDepthFirst => false"),
     /classifies branchSchedule\.orderInvariant, the standards reading/u);

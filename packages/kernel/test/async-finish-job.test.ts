@@ -33,7 +33,7 @@ function observed(program: Json, outcome: Outcome) {
 /** The CIB profiles' relation options, under which a level may end without an End Event (`levelEnd`). */
 const cib = {
   unhandledError: "endsThrowingPath", rootOutputsRerun: "rollsBack", branchSchedule: "declarationDepthFirst",
-  errorPathOutputs: "mapped", undeclaredWrite: "atInstanceRoot", levelEnd: "implicit", abnormalScopeEnd: "completesNormally",
+  errorPathOutputs: "mapped", undeclaredWrite: "atInstanceRoot", levelEnd: "implicit", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed",
   conditionOrder: "beforeOutputs",
 };
 

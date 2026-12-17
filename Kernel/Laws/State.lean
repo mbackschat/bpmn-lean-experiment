@@ -77,6 +77,10 @@ theorem handling_eq (state : State) (failure : Option InstanceFailure) :
     state.handling failure = { state with handledError := failure } := by
   unfold State.handling; rfl
 
+theorem interrupt_eq (state : State) (scope : ScopeOccurrenceId) :
+    state.interrupt scope = { state with interrupted := state.interrupted.insert scope () } := by
+  unfold State.interrupt; rfl
+
 theorem reachReported_def (state : State) (scopes : List ScopeOccurrenceId) (ids : List OccurrenceId) :
     state.reachReported scopes ids =
       if state.slots.parkedMap.isEmpty then state.reporting else scopes ++ ids.map (·.scope) ++ state.reporting := by

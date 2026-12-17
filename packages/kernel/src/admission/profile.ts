@@ -2,11 +2,12 @@
  * Admission of a program's profile options, transcribed from `Kernel/Admission/Profile.lean`. A refusal carries a
  * stable code.
  *
- * A profile may select only behaviour the kernel implements. `Reach.abnormalScope` says whether the program's own shape
- * reaches the abnormal end `ProfileOptions.abnormalScopeEnd` governs (a Terminate in a Sub-Process or at a called
- * process's level, or an interrupting Event Sub-Process, BPMN 2.0.2 §13.3.4, §13.5.6); the standards reading refuses only
- * those programs, since the kernel has only the normal-continuation semantics of CIB-INT-0007. `errorExitCompensation`
- * and `multiInstanceCompensation` are refused likewise only for the programs their alternative would change.
+ * A profile may select only behaviour whose meaning is admitted. `Reach.terminatedScope` says whether the program's own
+ * shape reaches the abnormal end `ProfileOptions.abnormalScopeEnd` governs (a Terminate in a Sub-Process or at a called
+ * process's level, BPMN 2.0.2 §13.3.4, §13.5.6), and `Reach.interruptedScope` the one `ProfileOptions.interruptedScopeEnd`
+ * governs (an interrupting Event Sub-Process, §10.5.6, §13.5.4); each standards reading refuses only those programs
+ * (CIB-INT-0007). `errorExitCompensation` and `multiInstanceCompensation` are refused likewise only for the programs
+ * their alternative would change.
  */
 import {
   AbnormalScopeEnd, BranchSchedule, BusinessRuleTask, CallBindingTime, CalledElementResolution, CancelledInstanceCompensation, CollectionRead,
@@ -17,7 +18,7 @@ import {
   MultiInstanceCount, MultiInstanceCounters, MultiInstanceFinalBody, MultiInstanceInputFailure, MultiInstanceOutputs,
   LocalValues, OutputContext, OvertakenFiring, RaisedCallOutputs, ScopeStart, ScriptTask, SignalDelivery, SignalNames, SignalPayload,
   SubmissionRule, TaskDescription, TechnicalFailure, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow,
-  GatewayFlows, ImplementationKeys, CalledBusinessKey, StartForm, Initiator, StructuredParameters, TransactionMethods, UndeclaredWrite, UnhandledError, RootOutputsRerun, assertNever,
+  GatewayFlows, ImplementationKeys, InterruptedScopeEnd, CalledBusinessKey, StartForm, Initiator, StructuredParameters, TransactionMethods, UndeclaredWrite, UnhandledError, RootOutputsRerun, assertNever,
   type CompensationHandlerFailure, type ProfileOptions,
 } from "../il/types.js";
 
@@ -34,8 +35,10 @@ function compensationHandlerFailure(selected: CompensationHandlerFailure): strin
 
 /** What the program's own shape reaches, for the options that govern only such programs. */
 export interface Reach {
-  /** An abnormal scope end. */
-  readonly abnormalScope: boolean;
+  /** A Terminate End Event in a Sub-Process or at a called process's level. */
+  readonly terminatedScope: boolean;
+  /** An interrupting Event Sub-Process. */
+  readonly interruptedScope: boolean;
   /** A Multi-Instance loop. */
   readonly loops: boolean;
   /** A Sub-Process with compensable work that an Error can leave. */
@@ -116,6 +119,7 @@ const orderClasses: readonly OrderClass[] = [
   { selects: (selected) => selected.compensationReferenceScope === CompensationReferenceScope.EventSubProcessParent,
     needs: unclaimed },
   { selects: (selected) => selected.abnormalScopeEnd === AbnormalScopeEnd.CompletesNormally, needs: null },
+  { selects: (selected) => selected.interruptedScopeEnd === InterruptedScopeEnd.Completed, needs: null },
   { selects: (selected) => selected.unhandledError === UnhandledError.EndsThrowingPath,
     needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: "profile.unhandledError.endsThrowingPath.orderInvariant" } },
   { selects: (selected) => selected.rootOutputsRerun === RootOutputsRerun.RollsBack,
@@ -186,6 +190,21 @@ function orderDependent(selected: ProfileOptions): string | null {
   return null;
 }
 
+/**
+ * The refusals of the abnormal scope ends under their standards readings. CIB counts no terminated instance, so its
+ * counters have no value after one.
+ */
+function abnormalEnds(reach: Reach, selected: ProfileOptions): string | null {
+  const terminates = reach.terminatedScope && selected.abnormalScopeEnd === AbnormalScopeEnd.WithoutOutflow;
+  const interrupts = reach.interruptedScope && selected.interruptedScopeEnd === InterruptedScopeEnd.Terminated;
+  if (reach.loops && selected.multiInstanceCounters === MultiInstanceCounters.CibLocals && (terminates || interrupts)) {
+    return "profile.multiInstanceCounters.cibLocals.abnormalEnd";
+  }
+  if (terminates) return "profile.abnormalScopeEnd.withoutOutflow";
+  if (interrupts) return "profile.interruptedScopeEnd.terminated";
+  return null;
+}
+
 export function options(reach: Reach, selected: ProfileOptions): string | null {
   if (selected.compensationOrder === CompensationOrder.AllAtOnce) return "profile.compensationOrder.allAtOnce";
   const handlerFailure = compensationHandlerFailure(selected.compensationHandlerFailure);
@@ -198,7 +217,8 @@ export function options(reach: Reach, selected: ProfileOptions): string | null {
   }
   if (selected.callBindingTime === CallBindingTime.Invocation) return "profile.callBindingTime.invocation";
   if (selected.timerZone !== null) return "profile.timerZone";
-  if (reach.abnormalScope && selected.abnormalScopeEnd === AbnormalScopeEnd.WithoutOutflow) return "profile.abnormalScopeEnd.withoutOutflow";
+  const ends = abnormalEnds(reach, selected);
+  if (ends !== null) return ends;
   if (selected.handlerEscalation === HandlerEscalation.ReentersHandler) return "profile.handlerEscalation.reentersHandler";
   if (reach.defaultRetryCycleOutside) return "profile.defaultRetryCycle";
   const loops = multiInstance(reach.loops, selected);

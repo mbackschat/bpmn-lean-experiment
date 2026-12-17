@@ -78,9 +78,10 @@ def continueAfter (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave :
 /-- The one completion pipeline: disarm, write, retain, continue, remove and journal, in that order. The occurrence's
 record and owned scope go before its continuation runs, so that a continuation leaving its instance or handler scope
 does not cancel the occurrence that just completed. An occurrence raised away gets no retention, outflow or
-continuation, only a body's or a compensation run's notice (`continueAfter`). A completion naming an occurrence that is
-gone is an invariant failure (`queued-work-occurrence-gone`, as `Step.gone` refuses it first), never dropped, and no
-admitted schedule reaches it (a 2026-11-11 probe catching one throw at interrupting Signal boundaries on a Sub-Process and on a
+continuation, only a body's or a compensation run's notice (`continueAfter`). A Sub-Process an interrupting Event
+Sub-Process ended (`State.interruptedIn`) is journalled cancelled although its flow goes on, since it never completed
+(CIB-INT-0007). A completion naming an occurrence that is gone is an invariant failure (`queued-work-occurrence-gone`, as
+`Step.gone` refuses it first), never dropped, and no admitted schedule reaches it (a 2026-11-11 probe catching one throw at interrupting Signal boundaries on a Sub-Process and on a
 task inside it did not): signals run first in, first out, and an interrupting firing withdraws the items inside at once,
 so a thrower's completion runs before any cancellation its receivers queue. The kernel thus completes a thrower its receiver then
 removes, where CIB leaves it only after its receivers ran (`ThrowSignalEventActivityBehavior#execute`); the order
@@ -94,14 +95,15 @@ def complete (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (wr
   let leave ← hooks.select ctx occurrence leave state
   let state ← hooks.writeOutputs ctx occurrence.scope writes { rule, source := .occurrence (state.keyOf occurrence) } state
   let key := state.keyOf occurrence
+  let terminal := if state.interruptedIn id then .cancelled else .completed
   match leave with
   | .raised => continueAfter hooks ctx occurrence leave writes ((state.removeOccurrence ctx.positionLe id).recordEnd key .cancelled)
   | .outgoing | .flows _ =>
     let state ← hooks.completed ctx occurrence state
     let state := state.removeOccurrence ctx.positionLe id
     -- An `asyncAfter` boundary lies before the continuation, though the completion's fact is journalled after it.
-    let state ← deferred ctx.program (state.recordEnd key .completed) <| continueAfter hooks ctx occurrence leave writes state
-    .ok (state.recordEnd key .completed)
+    let state ← deferred ctx.program (state.recordEnd key terminal) <| continueAfter hooks ctx occurrence leave writes state
+    .ok (state.recordEnd key terminal)
 
 /-- A subscription an Activity opened goes back to its Activity; every other one, an asynchronous continuation's job
 included, to `Hooks.trigger`. -/

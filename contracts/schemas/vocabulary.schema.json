@@ -324,6 +324,12 @@
             "completesNormally"
           ]
         },
+        "interruptedScopeEnd": {
+          "enum": [
+            "terminated",
+            "completed"
+          ]
+        },
         "unhandledError": {
           "enum": [
             "failsInstance",
@@ -794,11 +800,13 @@
         "profile.errorExitCompensation.compensatesContained",
         "profile.handlerEscalation.reentersHandler",
         "profile.inclusiveJoinReach.outgoingOnly.orderInvariant",
+        "profile.interruptedScopeEnd.terminated",
         "profile.messageNames.addresses.orderInvariant",
         "profile.multiInstanceCollection.sequentialReread",
         "profile.multiInstanceCompensation.perInstance",
         "profile.multiInstanceCount.integer",
         "profile.multiInstanceCounters.cibLocals",
+        "profile.multiInstanceCounters.cibLocals.abnormalEnd",
         "profile.multiInstanceCounters.cibLocals.orderInvariant",
         "profile.multiInstanceCounters.none",
         "profile.multiInstanceInputFailure.hold",

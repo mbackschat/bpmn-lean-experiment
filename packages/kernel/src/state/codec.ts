@@ -9,7 +9,7 @@ import {
   instancesList, instancesOfList, heldList, heldMapOf, itemList, itemOrdinalsOf, joinsList, joinsOfList, multiInstanceList,
   multiInstanceMapOf, occurrenceList, occurrenceMapOf, openItemsOf, orderedEntries, orderedValues, parkedList, parkedMapOf, recordsOfSorted,
   runAwaitingList, runAwaitingOf, runIndexes, runList, runMapOf, runningIn, runningOfSorted, scopeList, scopeMapOf, slotOrdinalsOf, started, variableList, variableSetOf, variablesList,
-  variablesMapOf, iterationList,
+  variablesMapOf, interruptedOf, iterationList,
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, type FeatureSlots, type Held, type Issue, type Iteration,
   type InstanceData, type MultiInstanceRun, type Occurrence, type OpenItem, type Parked, type ScopeOccurrence, type State, type Binding as KernelBinding,
   type ScopeOccurrenceId, type OccurrenceId as KernelOccurrenceId, instanceText, occurrenceIdScope, scopeParent,
@@ -29,11 +29,12 @@ type WireOmitted =
 
 /** A committed state as `encodeState` writes it: every keyed family as its list view, without the families the wire omits. */
 export type WireState = Omit<
-  State, WireOmitted | "scopes" | "occurrences" | "variables" | "openItems" | "itemOrdinals" | "scopeOrdinals" | "occurrenceOrdinals" | "activations" | "slots"
+  State, WireOmitted | "scopes" | "occurrences" | "variables" | "interrupted" | "openItems" | "itemOrdinals" | "scopeOrdinals" | "occurrenceOrdinals" | "activations" | "slots"
 > & {
   readonly scopes: readonly ScopeOccurrence[];
   readonly occurrences: readonly Occurrence[];
   readonly variables: readonly (readonly [ScopeOccurrenceId, readonly KernelBinding[]])[];
+  readonly interrupted: readonly ScopeOccurrenceId[];
   readonly openItems: readonly OpenItem[];
   readonly itemOrdinals: readonly (readonly [KernelOccurrenceId, number])[];
   readonly scopeOrdinals: readonly (readonly [ScopeSlot, number])[];
@@ -198,11 +199,12 @@ export function encodeState(state: State): WireState {
   const scopes = scopeList(committed.scopes);
   const openItems = itemList(committed.openItems);
   const variables = variablesList(committed.variables);
+  const interrupted = orderedEntries(committed.interrupted).map(([scope]) => scope);
   const ordinals = {
     itemOrdinals: orderedEntries(committed.itemOrdinals), scopeOrdinals: orderedEntries(committed.scopeOrdinals),
     occurrenceOrdinals: orderedEntries(committed.occurrenceOrdinals), activations: orderedEntries(committed.activations),
   };
-  return { ...committed, scopes, occurrences, variables, openItems, ...ordinals, slots, journal: [], intents: [] };
+  return { ...committed, scopes, occurrences, variables, interrupted, openItems, ...ordinals, slots, journal: [], intents: [] };
 }
 
 /**
@@ -240,7 +242,9 @@ export function decodeState(program: Program, wire: WireState): State {
   }
   return restoreIndexes({
     ...wire, scopes: wireKeyed("scopes", scopeMapOf(wire.scopes)), occurrences: wireKeyed("occurrences", occurrenceMapOf(wire.occurrences)),
-    variables: wireKeyed("variables", variablesMapOf(wire.variables)), openItems: wireKeyed("openItems", openItemsOf(wire.openItems)), slots, batchTokens: [], batchSignals: [], batchIntents: [],
+    variables: wireKeyed("variables", variablesMapOf(wire.variables)),
+    interrupted: wireKeyed("interrupted", interruptedOf(wire.interrupted)),
+    openItems: wireKeyed("openItems", openItemsOf(wire.openItems)), slots, batchTokens: [], batchSignals: [], batchIntents: [],
     itemOrdinals: wireKeyed("itemOrdinals", itemOrdinalsOf(wire.itemOrdinals)), scopeOrdinals: wireKeyed("scopeOrdinals", slotOrdinalsOf(wire.scopeOrdinals)),
     occurrenceOrdinals: wireKeyed("occurrenceOrdinals", slotOrdinalsOf(wire.occurrenceOrdinals)),
     activations: wireKeyed("activations", activationsOf(wire.activations)),

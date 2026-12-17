@@ -44,7 +44,7 @@ import {
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf,
-  type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
+  type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, interruptedOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 } from "./state/slots.js";
 import { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag } from "./state/raise.js";
 export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag };
@@ -79,7 +79,7 @@ export {
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf,
-  type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
+  type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, interruptedOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 };
 
 import {
@@ -166,6 +166,11 @@ export function instanceStatusIsRunning(status: InstanceStatus): boolean {
 /** Record the Error that began the handler the root now ends with, or that none did: the one writer of `handledError`. */
 export function handling(state: State, failure: InstanceFailure | null): State {
   return { ...state, handledError: failure };
+}
+
+/** Record that an interrupting Event Sub-Process ended the work in `scope`: the one writer of `interrupted`. */
+export function interrupt(state: State, scope: ScopeOccurrenceId): State {
+  return { ...state, interrupted: orderedInsert(state.interrupted, scope, true, compareScopeOccurrenceId) };
 }
 
 /** The status's published name. */
@@ -354,10 +359,16 @@ export interface State {
   readonly failure: InstanceFailure | null;
   /**
    * The Error that began the interrupting Event Sub-Process the root scope occurrence ends with, where its end ends the
-   * instance (`ctxEndsInstance`): the instance fails with it once the handler completes, which may be in a later input.
+   * instance (`ctxInterruptionEndsInstance`): the instance fails with it once the handler completes, which may be in a later input.
    * Written with the clearing of the root (`handling`), so it belongs to the handler that stands.
    */
   readonly handledError: InstanceFailure | null;
+  /**
+   * The scope occurrences an interrupting Event Sub-Process cleared and runs in (`interrupt`): the Activity that owns one
+   * is Failing or Terminating from then on (BPMN 2.0.2 §13.3.2), so it never completes. Dropped with the scope occurrence,
+   * like its variables.
+   */
+  readonly interrupted: OrderedMap<ScopeOccurrenceId, true>;
   /** The occurrence facts of a committed input, in run order (`orderJournal`); empty while the closure runs. */
   readonly journal: readonly Transition[];
   /**
@@ -474,6 +485,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     },
     failure: null,
     handledError: null,
+    interrupted: null,
     journal: [],
     intents: [],
     transitions: null, offerRounds: null,

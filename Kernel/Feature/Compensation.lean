@@ -66,7 +66,8 @@ Call instance retains none (`none`), since §13.5.5 compensates a Multi-Instance
 record; a completed Multi-Instance Sub-Process body retains the group of its instance records without the handler,
 which they carry (§10.7.2: compensation "individually triggers compensation for all instances"). A body that ends while
 instances it began still run retains none under `CancelledInstanceCompensation.notCompensable` (`cancelledInstances`), so
-its instances' records go with the scope occurrence it owns. A job's anchor retains none: it stands for no activity
+its instances' records go with the scope occurrence it owns. A Sub-Process an interrupting Event Sub-Process ended
+retains none, since it never completed (`State.interruptedIn`, §13.3.2). A job's anchor retains none: it stands for no activity
 instance, and its element's own completion retained the record already. -/
 def placement (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option (Option ElementId × ScopeOccurrenceId) :=
   let element := ctx.program.element? occurrence.element
@@ -74,7 +75,7 @@ def placement (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option (Op
   let handler := (element.bind (·.envelope?)).bind (·.compensationHandlers.head?)
   let looping := ((element.bind (·.envelope?)).bind (·.multiInstance)).isSome
   let isScope := (element.bind (·.scope?)).isSome
-  if occurrence.role.isJob then none
+  if occurrence.role.isJob || state.interruptedIn occurrence.id then none
   else if isInstance ctx occurrence state then
     if isScope then some (handler, ((state.scopeOf? occurrence.scope).bind (·.parent)).getD occurrence.scope)
     else none

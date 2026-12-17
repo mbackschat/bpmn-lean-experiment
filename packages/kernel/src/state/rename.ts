@@ -25,6 +25,12 @@ import { foundEntries, moveFound, touchedFound } from "./touched.js";
 /** An issue renaming that fixes every committed issue. */
 export type Rename = (issue: Issue) => Issue;
 
+/** Renamed keys are inserted afresh, in the renamed key order, as Lean's fold into an empty map inserts them. */
+function renameInterrupted(rename: Rename, interrupted: State["interrupted"]): State["interrupted"] {
+  return orderedEntries(interrupted).reduce<State["interrupted"]>((renamed, [scope, mark]) =>
+    orderedInsert(renamed, renameScope(rename, scope), mark, compareScopeOccurrenceId), null);
+}
+
 /**
  * Lean's `renameScope`: `scope` with every fresh segment renamed by `rename`. A committed segment has only committed
  * segments above it, since a scope occurrence entered in a closure is entered in one that stands, so the walk stops at
@@ -527,6 +533,7 @@ function renameState(
     // Renamed keys are inserted afresh, in the renamed key order, as Lean's fold into an empty map inserts them.
     variables: orderedEntries(state.variables).reduce<State["variables"]>((renamed, [key, entries]) =>
       orderedInsert(renamed, scope(key), entries, compareScopeOccurrenceId), null),
+    interrupted: renameInterrupted(rename, state.interrupted),
     // Renamed keys are inserted afresh, in the renamed key order, as Lean's fold into an empty map inserts them.
     openItems: itemList(state.openItems).reduce<OpenItems>((renamed, item) => insertItem(renamed, {
       ...item, id: renameItemKey(rename, item.id), position: rename(item.position), scope: scope(item.scope),
@@ -566,7 +573,8 @@ function touchedBodiesOf(issued: IssueTable, occurrences: number, slots: Feature
  * Lean's `renameTouched`: `rename` applied to every identity a committed state holds, whole when the closure issued at
  * least as much as the state holds (`bulkRename`), else at the entries the closure touched (`touchedFoundOf`): each
  * family moved there (`moveFound`) and every index shifted there, so an issuing commit pays for the fewer of the
- * closure's issues and the state's entries. The compensation records and runs the closure wrote move
+ * closure's issues and the state's entries. The one exception is `State.interrupted`, rebuilt whole at one step for each
+ * standing mark: the set is empty unless an interrupting Event Sub-Process runs. The compensation records and runs the closure wrote move
  * (`renameCompensations`), and the called instances rooted in the scope occurrences it issued (`renameInstances`). The counters are keyed by committed keys already (`advanceCounters` inserts renamed ones),
  * and the families keyed by unit keys are empty (`orderJournal`) but the idle reports' seed unit (`State.idleSeed`).
  */
@@ -625,6 +633,7 @@ export function renameTouched(
     occurrences: moveFound(occurrences, movedOccurrences, state.occurrences, compareOccurrenceId),
     variables: moveFound(variables, variables.map(([key, entries]) => [renameScope(rename, key), entries] as const), state.variables,
       compareScopeOccurrenceId),
+    interrupted: renameInterrupted(rename, state.interrupted),
     openItems: moveFound(items, movedItems, state.openItems, compareItemKey),
     slots: {
       ...slots, compensation: renameCompensations(rename, slots.compensation),

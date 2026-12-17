@@ -57,11 +57,12 @@ theorem findings_nil_of_admit {program : Program} (admitted : AdmissionRegistry.
   exact admitted
 
 /-- **The order premise (DC28).** An admitted program whose options select `BranchSchedule.orderInvariant` selects the
-standards reading of every option but `abnormalScopeEnd`. -/
+standards reading of every option but `abnormalScopeEnd` and `interruptedScopeEnd`. -/
 theorem standards_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
     (invariant : program.options.branchSchedule = .orderInvariant) : program.options = standards program.options := by
   let reach : Admission.Profile.Reach :=
-    { abnormalScope := abnormalScope program, loops := loops program, errorExit := errorExit program
+    { terminatedScope := terminatedScope program, interruptedScope := interruptedScope program
+      loops := loops program, errorExit := errorExit program
       loopedHandler := loopedHandler program
       defaultRetryCycleOutside := !program.options.defaultRetryCycle.all Admission.Subscriptions.retryCycleAdmitted }
   refine standards_of_options (reach := reach) ?_ invariant

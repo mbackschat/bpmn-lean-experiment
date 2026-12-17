@@ -112,6 +112,7 @@ export type KernelProfileOptions = Readonly<{
   transactionMethods: "compensateOnly" | "compatibilityAsCompensate";
   compensationReferenceScope: "visible" | "eventSubProcessParent";
   abnormalScopeEnd: "withoutOutflow" | "completesNormally";
+  interruptedScopeEnd: "terminated" | "completed";
   unhandledError: "failsInstance" | "endsThrowingPath";
   rootOutputsRerun: "none" | "rollsBack";
   errorCatchVariables: "refused" | "eventScope";
@@ -358,6 +359,7 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     transactionMethods: selects("CIB-INT-0039") ? "compatibilityAsCompensate" : "compensateOnly",
     compensationReferenceScope: selects("CIB-EXT-0047") ? "eventSubProcessParent" : "visible",
     abnormalScopeEnd: selects("CIB-INT-0007") ? "completesNormally" : "withoutOutflow",
+    interruptedScopeEnd: selects("CIB-INT-0007") ? "completed" : "terminated",
     unhandledError: selects("CIB-INT-0013") ? "endsThrowingPath" : "failsInstance",
     rootOutputsRerun: selects("CIB-LIM-0006") ? "rollsBack" : "none",
     errorCatchVariables: selects("CIB-EXT-0028") ? "eventScope" : "refused",

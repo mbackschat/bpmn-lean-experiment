@@ -216,6 +216,7 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
     scopeMap := Keyed.refold ScopeOccurrence.id (renamedScope r) s.scopeMap
     occurrenceMap := Keyed.refold Occurrence.id (renamedOccurrence r p c) s.occurrenceMap
     variables := s.variables.foldl (fun renamed scope entries => renamed.insert (renameScope r scope) entries) ∅
+    interrupted := s.interrupted.foldl (fun renamed scope mark => renamed.insert (renameScope r scope) mark) ∅
     openItems := s.openItems.foldl (fun renamed _ item =>
       let item := { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
                               site := item.site.mapHost (renameId r) }
@@ -254,6 +255,7 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
 theorem renameState_frame (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) : renameState r p c s = { s with
     scopeMap := (renameState r p c s).scopeMap, occurrenceMap := (renameState r p c s).occurrenceMap
     variables := (renameState r p c s).variables, openItems := (renameState r p c s).openItems
+    interrupted := (renameState r p c s).interrupted
     slots := (renameState r p c s).slots, offerSeed := (renameState r p c s).offerSeed, journal := (renameState r p c s).journal
     intents := (renameState r p c s).intents, failure := (renameState r p c s).failure
     handledError := (renameState r p c s).handledError
@@ -1266,6 +1268,7 @@ theorem renameTouched_frame (r p : Issue → Issue) (c : Continuation → Contin
     renameTouched r p c s = { renameState r p c s with
       scopeMap := (renameTouched r p c s).scopeMap, occurrenceMap := (renameTouched r p c s).occurrenceMap
       variables := (renameTouched r p c s).variables, openItems := (renameTouched r p c s).openItems
+      interrupted := (renameTouched r p c s).interrupted
       slots := (renameTouched r p c s).slots, refs := (renameTouched r p c s).refs } := by
   cases bulk : bulkRename s
   · rw [renameState_touched r p c bulk]; unfold renameTouched; rw [bulk]; rfl

@@ -65,7 +65,7 @@ const compensation = (over: Json): Json => ({ compensation: { payload: { activit
  * the profile that completes normally is selected.
  */
 const throwingInEventSubProcess = (trigger: Json | string, target: string) => (program: Json): Json =>
-  withFlows(append(task(scope("T", "embedded"))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+  withFlows(append(task(scope("T", "embedded"))(withOptions(program, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })),
     start("XS", null, [], "T"), activity("U", "manual", {}, "T"), end("XE", "none", "T"),
     scope("K", eventSubProcess(trigger, true), {}, {}, "T"), start("KS", trigger, [], "K"), end("KE", compensation({ activity: target }), "K")),
   flow("xu", "XS", "U"), flow("ux", "U", "XE"), flow("kk", "KS", "KE"));

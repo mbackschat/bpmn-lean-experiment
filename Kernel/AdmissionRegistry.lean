@@ -406,13 +406,15 @@ def element (program : Program) (throws : List Element) (entry : Element) : Opti
   Admission.Data.origin program entry.header <|> kindChecks program throws entry <|>
     Admission.Work.deferredContinuation program.options.branchSchedule (eventSite program entry) entry
 
-/-- Whether the program's shape reaches an abnormal scope end: a Terminate in a Sub-Process or at a called process's
-level (which ends the called instance, not the caller), or an interrupting Event Sub-Process. -/
-def abnormalScope (program : Program) : Bool :=
+/-- Whether a Terminate ends a Sub-Process or a called process's level, which ends the called instance, not the caller. -/
+def terminatedScope (program : Program) : Bool :=
   program.elements.any fun element =>
-    (thrown element).any (fun (header, reading) =>
-      (header.parent.isSome || program.inCalledProcess header.id) && reading.terminates) ||
-    element.scope?.any fun (_, payload) => interruptingEventSubProcess payload
+    (thrown element).any fun (header, reading) =>
+      (header.parent.isSome || program.inCalledProcess header.id) && reading.terminates
+
+/-- Whether the program has an interrupting Event Sub-Process. -/
+def interruptedScope (program : Program) : Bool :=
+  program.elements.any fun element => element.scope?.any fun (_, payload) => interruptingEventSubProcess payload
 
 /-- Whether the program has a Multi-Instance loop, which `Admission.Profile.multiInstance` reads. -/
 def loops (program : Program) : Bool :=
@@ -626,7 +628,8 @@ def Check.findings (program : Program) (check : Check) : List AdmissionRefusal :
   | .references => (Admission.Flow.references program).map fun (code, element) => { code, element }
   | .membership => unlocated (Admission.Scopes.membership program)
   | .options => unlocated (Admission.Profile.options
-      { abnormalScope := abnormalScope program, loops := loops program, errorExit := errorExit program
+      { terminatedScope := terminatedScope program, interruptedScope := interruptedScope program
+        loops := loops program, errorExit := errorExit program
         loopedHandler := loopedHandler program
         defaultRetryCycleOutside := !program.options.defaultRetryCycle.all Admission.Subscriptions.retryCycleAdmitted }
       program.options)

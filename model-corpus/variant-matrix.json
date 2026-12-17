@@ -498,7 +498,7 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "refused": "scope.eventSubProcess.withoutTrigger"
@@ -513,7 +513,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -542,7 +542,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -571,7 +571,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -600,7 +600,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -629,7 +629,7 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "refused": "start.cancel"
@@ -659,7 +659,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -688,7 +688,7 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "refused": "start.link"
@@ -703,7 +703,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -732,7 +732,7 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "refused": "start.terminate"
@@ -747,7 +747,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "refused": "event.multipleDefinitions"
@@ -762,7 +762,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "refused": "event.parallelMultiple"

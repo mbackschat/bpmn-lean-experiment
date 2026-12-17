@@ -25,9 +25,9 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-const cib = { abnormalScopeEnd: "completesNormally", branchSchedule: "declarationDepthFirst", evaluator: "juel",
+const cib = { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed", branchSchedule: "declarationDepthFirst", evaluator: "juel",
   conditionalRetrigger: "eachWrite", submission: "installsVariables" };
-const standards = { abnormalScopeEnd: "completesNormally", branchSchedule: "orderInvariant" };
+const standards = { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed", branchSchedule: "orderInvariant" };
 
 const abort = message({ messageRef: "MA", name: text("abortRegion") });
 const hold = message({ messageRef: "MH", name: text("holdRegion") });
