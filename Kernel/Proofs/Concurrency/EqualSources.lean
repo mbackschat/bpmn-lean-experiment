@@ -2,6 +2,8 @@ module
 
 public import Kernel.Proofs.Concurrency.EqualSeat
 public import Kernel.Laws.Step.Begin
+public import Kernel.Laws.Subscriptions
+import all Kernel.Step.Begin
 
 /-! # Spike: an anchor that says where its work lies
 
@@ -140,5 +142,46 @@ theorem seated_of_anchored {program : Program} (il : ILBeside program) {inv : St
   · intro holder inside same
     obtain ⟨chain, seat⟩ := seated_of_anchoredIn il (keeps held kept).1 (keeps held kept).2 here holder (scopes _ inside) same
     exact ⟨chain.sub (keeps held kept).1 scopes rooted inside, seat⟩
+
+/-! ## An ordinary producer: the boundaries a begin opens -/
+
+/-- What a begun occurrence's continuation says of its element: an instance's loops, as its body made it, and a handler
+declares no boundary (`compensation.handlerBoundary`). -/
+structure Continues (program : Program) (o : Occurrence) : Prop where
+  loops : o.continuation.body?.isSome = true → ∀ element envelope, program.element? o.element = some element →
+    element.envelope? = some envelope → envelope.multiInstance.isSome = true ∧ o.role = .element
+  handles : o.continuation.home?.isSome = true → ∀ element envelope, program.element? o.element = some element →
+    element.envelope? = some envelope → envelope.boundaries = []
+
+/-- **A begin opens the boundaries of an occurrence that leaves by its flows alone**: neither an instance's nor a
+handler's. This is the premise `HookContract.openBegun` gains, off the entry alone. -/
+theorem opens_outward {program : Program} {o : Occurrence} {element : Element} {envelope : Envelope} (begun : o.begun = true)
+    (continues : Continues program o) (found : program.element? o.element = some element) (has : element.envelope? = some envelope)
+    (opens : Step.opensBoundaries envelope = true ∨ (o.role ≠ .element ∧ envelope.boundaries ≠ [])) : Outward o := by
+  have some_ : envelope.boundaries ≠ [] := by
+    rcases opens with opens | ⟨_, some_⟩
+    · intro none_; simp [Step.opensBoundaries, none_] at opens
+    · exact some_
+  refine ⟨begun, ?_, ?_⟩
+  · rcases body : o.continuation.body? with _ | _
+    · rfl
+    · obtain ⟨looping, role⟩ := continues.loops (by rw [body]; rfl) _ _ found has
+      rcases opens with opens | ⟨other, _⟩
+      · simp [Step.opensBoundaries, Option.isNone_iff_eq_none] at opens
+        rw [opens.2] at looping; cases looping
+      · exact (other role).elim
+  · rcases home : o.continuation.home? with _ | _
+    · rfl
+    · exact (some_ (continues.handles (by rw [home]; rfl) _ _ found has)).elim
+
+/-- The boundary's anchor at each subscription of the opening, as `Laws.Subscriptions.openHost_frame` builds it. -/
+theorem boundary_anchored {inv : State → Prop} {program : Program} {host : Occurrence} {start state : State} {located : Element}
+    {envelope : Envelope} {boundary : Boundary}
+    (kept : Laws.Subscriptions.Opening inv host.scope (some host.id) start state) (holds : inv start)
+    (member : host ∈ start.occurrences) (outward : Outward host) (locatedIs : program.element? host.element = some located)
+    (has : located.envelope? = some envelope) (inside : boundary ∈ envelope.boundaries) :
+    AnchoredSeat inv program state boundary.id host.scope :=
+  .inr ⟨start, holds, kept.frame.grows, fun _ found => scopes_congr kept.frame.scopeMap ▸ found,
+    fun _ _ held => (congrArg (·.instances) kept.frame.slots) ▸ held, .across member rfl outward (.boundary locatedIs has inside)⟩
 
 end Kernel.Proofs.Concurrency.Seat

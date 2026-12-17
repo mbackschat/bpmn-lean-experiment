@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Proofs.Concurrency.EqualThrow
+public import Kernel.Proofs.Concurrency.EqualHandlers
 public import Kernel.Laws.Compensation
 import all Kernel.Feature.Compensation
 import all Kernel.State
@@ -104,10 +104,11 @@ theorem visible_sees {ctx : Ctx} {s : State} (il : ILThrows ctx.program) (walked
     · simp only [List.mem_singleton] at seen
       exact ⟨entry, inside, named.trans seen.symm, chain, sees⟩
 
-/-- A retained record names a handler of its subject and stands where its subject was handed up to. -/
+/-- A retained record names a handler of its subject and stands where its subject was handed up to, or, an instance's, in the
+scope occurrence its Multi-Instance body holds its instances in. -/
 def RetainedSeated (program : Program) (s : State) : Prop :=
   ∀ record ∈ s.slots.compensation.retained.values, ∀ holder ∈ s.scopes, holder.id = record.scope →
-    KeptAt program holder record.subject ∧ ∀ handler, record.handler = some handler →
+    (KeptAt program holder record.subject ∨ holder.element = some record.subject) ∧ ∀ handler, record.handler = some handler →
       ∃ subject found, program.element? record.subject = some subject ∧ handler ∈ handlersAt subject ∧
         program.element? handler = some found
 
@@ -117,6 +118,7 @@ theorem taken_handlersOf {ctx : Ctx} {s : State} (il : ILThrows ctx.program) (wa
     (throws : thrower.event?.isSome = true) {scope : ScopeOccurrenceId}
     (stands : ∃ holder ∈ s.scopes, holder.id = scope ∧ Chain ctx.program s holder none ∧ Sees ctx.program thrower.header.id holder)
     (indexed : RetainedIndexed s.slots.compensation) {record : Compensable}
+    (unbodied : ∀ holder ∈ s.scopes, Sees ctx.program thrower.header.id holder → holder.element ≠ some record.subject)
     (taken : record ∈ s.slots.compensation.retainedWithin (Feature.Compensation.visibleScopes ctx s scope)) :
     ∀ handler, record.handler = some handler → ∃ found, ctx.program.element? handler = some found ∧
       HandlersOf ctx.program thrower found := by
@@ -126,6 +128,72 @@ theorem taken_handlersOf {ctx : Ctx} {s : State} (il : ILThrows ctx.program) (wa
   obtain ⟨holder, inside, named, _, sees⟩ := visible_sees il walked (by rw [thrown]; rfl) stands (List.contains_iff_mem.mp within.2)
   obtain ⟨kept, handles⟩ := seated record within.1 holder inside named
   obtain ⟨subject, found, here, listed, known⟩ := handles handler names
-  exact ⟨found, known, handlersOf_seen il thrown throws sees kept here listed known⟩
+  exact ⟨found, known, handlersOf_seen il thrown throws sees (kept.resolve_right (unbodied holder inside sees)) here listed known⟩
+
+/-! ## The records a completion leaves -/
+
+/-- **A completed Scope without a handler hands its records up** (`Feature.Compensation.completed`): they stand where the
+Scope's own occurrence does, at the level above it or, a handler's, in its context. -/
+theorem kept_moved {program : Program} (il : ILThrows program) {owned target : ScopeOccurrence} {scope : ElementId} {found : Element}
+    {subject : ElementId} (known : program.element? scope = some found) (isScope : found.scope?.isSome = true)
+    (free : handlersAt found = []) (of_ : owned.element = some scope)
+    (kept : ∃ level, Handed program subject level ∧ Interior program owned level) (subjectAt : (program.element? subject).isSome = true)
+    (seat : Interior program target scope ∨ target.element = some scope) : KeptAt program target subject := by
+  obtain ⟨level, handed, lies⟩ := kept
+  obtain ⟨element, at_⟩ : ∃ element, program.element? level = some element := by
+    cases handed with
+    | refl => exact Option.isSome_iff_exists.mp subjectAt
+    | up _ _ _ known => exact ⟨_, known⟩
+  have inactive : found.activity? = none := by
+    rcases activity : found.activity? with _ | work
+    · rfl
+    · rw [il.nested.activityUnscoped found (by rw [activity]; rfl)] at isScope; cases isScope
+  have parent := interior_child lies of_ known inactive at_
+  rcases seat with interior | own
+  · exact ⟨scope, .up handed at_ parent known free, .inl interior⟩
+  · exact ⟨level, handed, .inl (.inside own (by rw [ilParent_of_element at_]; exact parent))⟩
+
+/-- **The record of an occurrence that leaves by its flows** stands at the level it lies at. -/
+theorem kept_retained {program : Program} {target : ScopeOccurrence} {subject : ElementId} (lies : Interior program target subject) :
+    KeptAt program target subject := ⟨subject, .refl, .inl lies⟩
+
+/-- A chain stands in every state that holds more scope occurrences. -/
+theorem _root_.Kernel.Proofs.Concurrency.Seat.Chain.grow {program : Program} {s t : State} (more : ∀ x ∈ s.scopes, x ∈ t.scopes)
+    {x : ScopeOccurrence} {under : Option ElementId} (chain : Chain program s x under) : Chain program t x under := by
+  induction chain with
+  | root top bare => exact .root top bare
+  | entered inside link named known _ seat owned ih => exact .entered (more _ inside) link named known ih seat owned
+  | handler inside link named found bare _ throws begins ih => exact .handler (more _ inside) link named found bare ih throws begins
+  | group inside link named found plain bare apart _ throws ih =>
+    exact .group (more _ inside) link named found plain bare apart ih throws
+
+/-- **The context a run enters for a record its throw took** carries its chain, and every other scope occurrence keeps its
+own: `RunsOps.enter` for the sharpened seats. -/
+theorem entered_chained {ctx : Ctx} {s t : State} (walked : Walked ctx s) {thrower handler : Element} {up entry : ScopeOccurrence}
+    {under : Option ElementId} (scopes : t.scopeMap = s.scopeMap.insert entry.id entry) (unheld : entry.id ∉ scopeIds s)
+    (keyed : ScopesKeyed s.scopeMap) (inside : up ∈ s.scopes) (link : entry.parent = some up.id)
+    (named : entry.element = some handler.header.id) (bare : entry.occurrence = none)
+    (found : ctx.program.element? handler.header.id = some handler) (chain : Chain ctx.program s up under)
+    (throws : Throwing ctx.program up under thrower) (begins : HandlersOf ctx.program thrower handler) :
+    ∀ x ∈ t.scopes, ∃ under, Chain ctx.program t x under := by
+  have old : ∀ x ∈ s.scopes, x ∈ t.scopes := fun x member => by
+    rw [scopes_eq] at member ⊢
+    rw [scopes]
+    refine mem_scopeList.mpr ⟨x.id, ?_⟩
+    have at_ := (mem_scopeList_keyed keyed).mp member
+    rw [Std.ExtTreeMap.getElem?_insert]
+    split
+    · rename_i same
+      exact (unheld (Std.LawfulEqOrd.eq_of_compare same ▸ List.mem_map.mpr ⟨x, by rw [scopes_eq]; exact member, rfl⟩)).elim
+    · exact at_
+  intro x member
+  rw [scopes_eq, scopes] at member
+  obtain ⟨k, at_⟩ := mem_scopeList.mp member
+  rw [Std.ExtTreeMap.getElem?_insert] at at_
+  split at at_
+  · cases at_
+    exact ⟨none, .handler (old _ inside) link named found bare (chain.grow old) throws begins⟩
+  · obtain ⟨under', chained⟩ := walked.chained x (by rw [scopes_eq]; exact mem_scopeList.mpr ⟨k, at_⟩)
+    exact ⟨under', chained.grow old⟩
 
 end Kernel.Proofs.Concurrency.Throw
