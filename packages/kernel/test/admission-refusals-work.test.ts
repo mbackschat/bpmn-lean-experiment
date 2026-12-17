@@ -79,7 +79,7 @@ const unflowed = (work: Json | string, env: Json = {}) => (marked: boolean): Jso
   activity("C", work, { ...env, ...(marked ? { asyncAfter: true } : {}) }, "T");
 
 /**
- * An `asyncAfter` with no outgoing flow on an element CIB keeps as a scope (`holdsScope`): its `finish` job's run destroys
+ * An `asyncAfter` with no outgoing flow on an element CIB keeps as a scope (`EventSite.keepsScope`): its `finish` job's run destroys
  * the scope's state, which the kernel does not hold, so it is refused under every schedule, each beside its unmarked
  * control. A plain Task's finish job is admitted (`async-finish-job.test.ts`).
  */

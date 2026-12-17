@@ -22,7 +22,9 @@ import {
   firstOf,
   programChildren,
   programElement,
+  programArmedBy,
   programInCalledProcess,
+  programKeepsScope,
   programProcessOf,
   programSiblings,
   programSource,
@@ -355,20 +357,9 @@ function processLevel(program: Program, id: ElementId): Subscriptions.EventScope
   return { tag: Subscriptions.EventScopeTag.Process, definition: process === undefined ? null : process.definition };
 }
 
-/** The Event-Based Gateway a catch Event is an arm of, if a flow from one enters it. */
-function armOf(program: Program, payload: EventPayload): ElementId | null {
-  for (const flowId of payload.incoming) {
-    const source = programSource(program, flowId);
-    const found = source === null ? null : programElement(program, source);
-    const gateway = found === null ? null : elementGateway(found);
-    if (gateway !== null && FlowAdmission.routing(gateway[1]).waits) return gateway[0].id;
-  }
-  return null;
-}
-
 /**
  * Lean's `eventSite`: what `Work.deferredPosition` reads of an element's site (`Work.EventSite`), each part from its
- * owner: of an Event, whether an Event-Based Gateway arms it (`armOf`) and what its throw does
+ * owner: of an Event, whether an Event-Based Gateway arms it (`programArmedBy`) and what its throw does
  * (`Propagation.throwReading`); of an Activity or Scope, which of its boundaries catch compensation
  * (`Subscriptions.compensates`); of a Scope, whether a child is an Event Sub-Process (`eventSubProcessStarts`);
  * `noEventSite` for every other element.
@@ -381,15 +372,15 @@ function eventSite(program: Program, entry: Element): Work.EventSite {
     scope[1].children.flatMap((child) => { const found = programElement(program, child); return found === null ? [] : [found]; }),
   ).length > 0;
   const event = elementEvent(entry);
-  if (event === null) return { ...Work.noEventSite, compensationBoundaries, eventSubProcesses };
+  if (event === null) return { ...Work.noEventSite, keepsScope: programKeepsScope(program, entry), compensationBoundaries, eventSubProcesses };
   const record = eventPayloadThrow(event[1]);
   const thrown = record === null
     ? null
     : Propagation.throwReading(program.options, neutralSite, Propagation.CancelSite.Caught, record);
   return {
-    eventBasedTarget: armOf(program, event[1]) !== null,
+    eventBasedTarget: programArmedBy(program, event[1]) !== null,
     endOnly: thrown !== null && thrown.endOnly !== null,
-    compensates: thrown !== null && thrown.compensates,
+    keepsScope: programKeepsScope(program, entry),
     compensationBoundaries,
     eventSubProcesses: false,
   };
@@ -437,7 +428,7 @@ function sites<T>(program: Program, picks: Picks<T>, entry: Element): Subscripti
     : { tag: Subscriptions.EventScopeTag.Element, id: scopeEntry[0].parent }, false, picks.handled(handler[0]));
   const eventEntry = elementEvent(entry);
   const caughtSubscription = eventEntry === null ? null : eventPayloadCatch(eventEntry[1]);
-  const gateway = eventEntry === null ? null : armOf(program, eventEntry[1]);
+  const gateway = eventEntry === null ? null : programArmedBy(program, eventEntry[1]);
   const caught = caughtSubscription === null ? [] : declared(
     gateway === null ? own : { tag: Subscriptions.EventScopeTag.Element, id: gateway }, false, picks.caught(caughtSubscription));
   const startEntry = elementStart(entry);

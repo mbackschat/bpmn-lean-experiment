@@ -411,7 +411,8 @@ included. It is the kernel's reading of whether CIB runs that path on a concurre
 (`PvmAtomicOperationActivityEnd.java:75-88`): a queued token, a begun occurrence, a child scope occurrence, a non-passive
 open item and an arrival parked or held at a join are each another path, as CIB keeps a concurrent execution for each,
 an inactive one for an arrival waiting at a join. Every reader of that fact asks here: an instance end that reruns
-output parameters (`rerunsOutputs`) and a raise caught at a busy called root (`Feature.Propagation.passCallOutputs`). -/
+output parameters (`rerunsOutputs`), a raise caught at a busy called root (`Feature.Propagation.passCallOutputs`) and a
+local value of an element without a frame (`Feature.Work.localPlace`). -/
 def Ctx.lastPath (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Bool :=
   state.idleWithout ctx.positionLe scope id
 

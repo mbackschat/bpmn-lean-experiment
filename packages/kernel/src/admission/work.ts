@@ -31,7 +31,6 @@ import {
   programCallsRoot,
   programProcessOf,
   workCall,
-  workStandsAsScope,
   workResults,
   elementActivity,
   elementBeginsImplicitly,
@@ -250,58 +249,28 @@ export function deferredContinuation(schedule: BranchSchedule, site: EventSite, 
 }
 
 /**
- * Lean's `holdsScope`: whether CIB parses the element as a scope execution of its own, which keeps its subscriptions,
- * jobs, locals and pending output parameters past the completion until an `asyncAfter` with no outgoing flow runs its
- * deferred `ACTIVITY_END` (`PvmAtomicOperationActivityEnd.java:60-69`, `ExecutionEntity.java:518-560`): every activity
- * scope site of `BpmnParse` (`v2.2.0`) an admitted Activity or Sub-Process reaches. A Multi-Instance body (`:1811`); a
- * Sub-Process or Transaction (`:3887`, `:3907`), an Event Sub-Process refused before; the host of a boundary Event
- * (`:3297`, which skips a compensation boundary, refused here too, its compensation subscription's timing unprobed); an
- * element carrying `camunda:inputOutput` parameters (`:4814`, which CIB reads by the element's presence, so an empty one,
- * which the IL does not carry and which holds nothing, passes); and the work kinds `workStandsAsScope` names (`:2360`,
- * `:2556`, `:2755`, `:4004`). The remaining activity sites are refused by the reader: a User Task's timeout task listener
- * (`:3105`, `source.containmentCardinality`, its Timer not retained) and a property declaration (`:4247`,
- * `reader.unknownProperty`).
- */
-function holdsScope(element: Element, envelope: Envelope): boolean {
-  const [inputs, outputs] = elementParameters(element);
-  const activity = elementActivity(element);
-  return envelope.multiInstance !== null || elementScope(element) !== null || envelope.boundaries.length > 0 ||
-    inputs.length > 0 || outputs.length > 0 || (activity !== null && workStandsAsScope(activity[1].work));
-}
-
-/**
  * Lean's `EventSite`: what `deferredPosition` reads of an element's site beyond the element, which `admission-registry.ts`
  * fills from the other admissions, as no admission module imports another: of an intermediate or End Event, whether an
  * Event-Based Gateway arms it (`eventBasedTarget`), whether it throws what only an End throws, an Error, a Terminate or a
- * Cancel (`endOnly`, `Thrown.endOnly`), and whether it throws compensation, a Compensation throw or a Cancel End
- * (`compensates`, `Thrown.compensates`); of an Activity or Scope, its compensation boundaries (`compensationBoundaries`,
- * `compensates` in `admission/subscriptions.ts`), whose `asyncAfter` no job stands for; of a Scope, whether it holds an
- * Event Sub-Process (`eventSubProcesses`), whose start CIB keeps in the Scope's execution until that execution is
- * destroyed. Every other element's site is `noEventSite`.
+ * Cancel (`endOnly`, `Thrown.endOnly`); whether CIB keeps a scope execution for the element (`keepsScope`,
+ * `programKeepsScope`), which holds its subscriptions, jobs, locals and pending output parameters past the completion
+ * until an `asyncAfter` with no outgoing flow runs its deferred `ACTIVITY_END`
+ * (`PvmAtomicOperationActivityEnd.java:60-69`, `ExecutionEntity.java:518-560`); of an Activity or Scope, its compensation
+ * boundaries (`compensationBoundaries`, `compensates` in `admission/subscriptions.ts`), whose `asyncAfter` no job stands
+ * for; of a Scope, whether it holds an Event Sub-Process (`eventSubProcesses`), whose start CIB keeps in the Scope's
+ * execution until that execution is destroyed. Every other element's site is `noEventSite`.
  */
 export interface EventSite {
   readonly eventBasedTarget: boolean;
   readonly endOnly: boolean;
-  readonly compensates: boolean;
+  readonly keepsScope: boolean;
   readonly compensationBoundaries: readonly ElementId[];
   readonly eventSubProcesses: boolean;
 }
 
 export const noEventSite: EventSite = {
-  eventBasedTarget: false, endOnly: false, compensates: false, compensationBoundaries: [], eventSubProcesses: false,
+  eventBasedTarget: false, endOnly: false, keepsScope: false, compensationBoundaries: [], eventSubProcesses: false,
 };
-
-/**
- * Lean's `eventHoldsScope`: whether CIB parses the intermediate or End Event as a scope execution of its own, as
- * `holdsScope` reads an Activity: an intermediate catch no Event-Based Gateway arms (`BpmnParse.java:1531`), a
- * Compensation throw or End (`:1642`, `:3200`), a Cancel End (`:3168`), and an Event carrying `camunda:inputOutput`
- * parameters (`:4814`), which `eventEnvelope` refuses before.
- */
-function eventHoldsScope(site: EventSite, element: Element, payload: EventPayload): boolean {
-  const [inputs, outputs] = elementParameters(element);
-  return (eventPayloadCatch(payload) !== null && !site.eventBasedTarget) || site.compensates ||
-    inputs.length > 0 || outputs.length > 0;
-}
 
 /**
  * Lean's `deferredPosition`: the first position of the element whose mark no job stands for (`marks` in
@@ -314,8 +283,9 @@ function eventHoldsScope(site: EventSite, element: Element, payload: EventPayloa
  * (`PvmAtomicOperationActivityEnd.java:41-43, 60-62`), where the kernel's completion closes them; a compensation handler's
  * mark; an Event Sub-Process's; the `asyncBefore` of an element its scope begins without a flow; an `asyncAfter` no job stands for, which
  * no admitted position reaches since every other `asyncAfter` stands a job, kept as the premise `marks` needs; an
- * `asyncAfter` with no outgoing flow on an element CIB keeps as a scope (`holdsScope`), whose `finish` job's run would
- * destroy state the kernel does not hold; any other `asyncBefore` no job stands for, an effect host's. A looping
+ * `asyncAfter` with no outgoing flow on an element CIB keeps as a scope (`EventSite.keepsScope`), whose `finish` job's
+ * run would destroy state the kernel does not hold, or beside a compensation boundary, the timing of whose subscription is
+ * unprobed there; any other `asyncBefore` no job stands for, an effect host's. A looping
  * handler is refused whole before (`compensation.handlerMultiInstance`), as CIB's marks are untraced there.
  *
  * An intermediate or End Event's marks each stand a job on the Event's job counter (`elementJobBefore`,
@@ -365,7 +335,7 @@ function deferredPosition(inPlace: boolean, site: EventSite, element: Element): 
   // hold.
   // guard-exception(12): no admitted position reaches it, as every asyncAfter the arms above pass stands a job.
   if (after && !elementJobAfter(element)) return "job.asynchronous.noOutflow";
-  if (after && elementOutgoing(element).length === 0 && holdsScope(element, envelope)) return "job.asynchronous.noOutflowScope";
+  if (after && elementOutgoing(element).length === 0 && (site.keepsScope || site.compensationBoundaries.length > 0)) return "job.asynchronous.noOutflowScope";
   if (unstood && !hostWaits && !elementStandsHandler(element)) return "job.asynchronous.effectHost";
   return null;
 }
@@ -400,7 +370,7 @@ function boundaryPosition(site: EventSite, boundary: Boundary): string | null {
  * (`PvmAtomicOperationActivityStartCancelScope.java:38-41`), where no flow arrival places it; the `asyncBefore` of an
  * Event no flow arrives at (`implicitStart`), which no job stands for (`Laws.State.EventsMarkedByJobs`), an Event its
  * scope would begin refused before (`scope.implicitStart`) and one beside a start Event never begun; an `asyncAfter`
- * with no outgoing flow on an Event CIB keeps as a scope (`eventHoldsScope`, `noOutflowScope`); and an `asyncAfter`
+ * with no outgoing flow on an Event CIB keeps as a scope (`EventSite.keepsScope`, `noOutflowScope`); and an `asyncAfter`
  * with more than one outgoing flow on such an Event (`scopeOutflows`), which stays refused though the kernel numbers a
  * leave's jobs last flow first at its command's top, as CIB does (CIB-EXT-0027): no retained witness observes an
  * Event's jobs there, and its scope premise is not CIB's criterion (probes of 2026-12-11, cited at Lean's).
@@ -413,10 +383,10 @@ function eventPosition(site: EventSite, element: Element, payload: EventPayload)
   if (site.endOnly) return "job.asynchronous.event";
   if (before && site.eventBasedTarget) return "job.asynchronous.eventBasedTarget";
   if (before && elementBeginsImplicitly(element)) return "job.asynchronous.implicitStart";
-  if (after && elementOutgoing(element).length === 0 && eventHoldsScope(site, element, payload)) {
+  if (after && elementOutgoing(element).length === 0 && site.keepsScope) {
     return "job.asynchronous.noOutflowScope";
   }
-  if (after && elementOutgoing(element).length > 1 && eventHoldsScope(site, element, payload)) {
+  if (after && elementOutgoing(element).length > 1 && site.keepsScope) {
     return "job.asynchronous.scopeOutflows";
   }
   return null;

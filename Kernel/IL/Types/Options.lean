@@ -213,7 +213,8 @@ carry. -/
 inductive LocalValues where
   /-- BPMN 2.0.2 §10.4.1: nowhere, since the result is the Activity's OutputSet, so such a value is rejected (`undeclared-output`). -/
   | outputSet
-  /-- CIB-EXT-0015: in a local of the Activity, as a delegate's `setVariableLocal` leaves it. -/
+  /-- CIB-EXT-0015: in a local, as a delegate's `setVariableLocal` leaves it: of the Activity's frame
+  (`Program.framesElement`), or of the enclosing scope occurrence where it has none. -/
   | activityLocals
   deriving DecidableEq
 

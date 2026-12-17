@@ -160,10 +160,12 @@ test("an effect result carrying a value the empty instance OutputSet does not de
     [["start", "committed", [1]], ["result-1", "rejected", [1]]]);
 });
 
-test("under activity-local results a Service Task that is no instance still rejects a value no mapping consumes", () => {
-  // CIB makes such a task no scope, so its delegate's local reaches the continuing flow execution (CIB-EXT-0015).
+test("under activity-local results a Service Task that is no instance leaves a value no mapping consumes in the process", () => {
+  // CIB makes such a task no scope, so its delegate's local reaches the continuing flow execution (CIB-EXT-0015, R-49).
   const trace = run(program({ plain: true, resultValues: "activityLocals" }), [start(items("a")), patched]);
-  assert.deepEqual(journey(trace), [["start", "committed", [1]], ["result-1", "rejected", [1]]]);
+  assert.deepEqual(journey(trace), [["start", "committed", [1]], ["result-1", "committed", []]]);
+  const variables = [...trace].reverse().find((entry) => entry["kind"] === "state")?.["variables"] as Json[];
+  assert.ok(variables.some((entry) => entry["name"] === "receipt"));
 });
 
 test("under activity-local results an effect result value no mapping consumes ends with its instance", () => {

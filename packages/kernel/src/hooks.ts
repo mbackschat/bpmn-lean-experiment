@@ -705,8 +705,8 @@ export function ctxRunsAsInstance(ctx: Ctx, state: State, element: ElementId, sc
  * (`PvmAtomicOperationActivityEnd.java:75-88`): a queued token, a begun occurrence, a child scope occurrence, a
  * non-passive open item and an arrival parked or held at a join are each another path, as CIB keeps a concurrent
  * execution for each, an inactive one for an arrival waiting at a join. Every reader of that fact asks here: an instance
- * end that reruns output parameters (`ctxRerunsOutputs`) and a raise caught at a busy called root
- * (`propagation.ts`'s `passCallOutputs`).
+ * end that reruns output parameters (`ctxRerunsOutputs`), a raise caught at a busy called root (`propagation.ts`'s
+ * `passCallOutputs`) and a local value of an element without a frame (`localPlace` in `feature/work.ts`).
  */
 export function ctxLastPath(ctx: Ctx, state: State, scope: ScopeOccurrenceId, id: OccurrenceId): boolean {
   return idleWithout(state, ctxPositionLe(ctx, state), scope, id);

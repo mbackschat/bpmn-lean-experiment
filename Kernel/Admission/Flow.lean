@@ -92,19 +92,8 @@ def associationScope (program : Program) (element : Element) : Bool :=
     holds program association.declaredIn element.header.id &&
       ((program.element? association.handler).isNone || holds program association.declaredIn association.handler)
 
-/-- What the admissions read of a Gateway's kind: the candidates and default of a conditional Gateway, whether one
-activation may leave on several flows at once, and whether it waits for an event. -/
-structure Routing where
-  conditional : Option (List FlowId × Option FlowId)
-  concurrent : Bool
-  waits : Bool
-
-def routing (payload : GatewayPayload) : Routing :=
-  match payload.kind with
-  | .exclusive candidates default => { conditional := some (candidates, default), concurrent := false, waits := false }
-  | .inclusive candidates default => { conditional := some (candidates, default), concurrent := true, waits := false }
-  | .parallel => { conditional := none, concurrent := true, waits := false }
-  | .eventBased _ => { conditional := none, concurrent := false, waits := true }
+/-- What the admissions read of a Gateway's kind (`GatewayKind.routes`). -/
+def routing (payload : GatewayPayload) : Routing := payload.kind.routes
 
 /-- A gateway's candidates and default are its own outgoing flows, the default not a candidate. -/
 def gatewayReference (payload : GatewayPayload) : Bool :=

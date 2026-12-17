@@ -2,9 +2,9 @@
  * An effect result value no output mapping reads, under `LocalValues.activityLocals` (CIB-EXT-0015). CIB's delegate
  * writes every result value as a local of its execution (`CibSevenScriptedEffect#writeLocal`); a task with
  * `camunda:inputOutput` is a scope (`BpmnParse.java:4797-4814`), so that local ends with the task, while on a task
- * without one it lands on the flow execution, which the kernel's OutputSet reading rejects instead. The oracle is the
- * retained CIB answer of `send-task-configured-send/send-result-with-output`, whose mapped Send Task commits a result
- * carrying an undeclared value and writes nothing.
+ * without one it lands on the flow execution (`work-local-scope.test.ts`). The standards reading, the OutputSet's, rejects
+ * the value instead. The oracle is the retained CIB answer of `send-task-configured-send/send-result-with-output`, whose
+ * mapped Send Task commits a result carrying an undeclared value and writes nothing.
  *
  * `Start → T → End`, `T` a Service Task.
  */
@@ -50,8 +50,8 @@ test("a mapped task's result value no output reads ends with the task under acti
   assert.deepEqual(rootNames(resultWithReceipt(mapped, "activityLocals")), ["order"]);
 });
 
-test("the OutputSet reading still rejects it, and so does a task without mappings, which CIB makes no scope", () => {
+test("the OutputSet reading rejects it, and a task without mappings, which CIB makes no scope, leaves it outside", () => {
   const undeclared = { ok: false, failure: { tag: "rejected", code: "undeclared-output" } };
   assert.deepEqual(resultWithReceipt(mapped, "outputSet"), undeclared);
-  assert.deepEqual(resultWithReceipt({}, "activityLocals"), undeclared);
+  assert.deepEqual(rootNames(resultWithReceipt({}, "activityLocals")), ["order", "receipt"]);
 });

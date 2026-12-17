@@ -8,6 +8,8 @@ import {
   EventGatewayInstantiation,
   GatewayFlows,
   GatewayKindTag,
+  gatewayKindRoutes,
+  type Routing,
   LevelEnd,
   LinkCatchInflow,
   Placement,
@@ -99,29 +101,9 @@ function listReference(program: Program, element: Element): boolean {
         envelope.boundaries.every((boundary) => distinct(boundary.outgoing) && boundary.outgoing.every(leaves(boundary.id)))));
 }
 
-/**
- * What the admissions read of a Gateway's kind: the candidates and default of a conditional Gateway, whether one
- * activation may leave on several flows at once, and whether it waits for an event.
- */
-export type Routing = Readonly<{
-  conditional: Readonly<{ candidates: readonly FlowId[]; defaultFlow: FlowId | null }> | null;
-  concurrent: boolean;
-  waits: boolean;
-}>;
-
+/** What the admissions read of a Gateway's kind (`gatewayKindRoutes`). */
 export function routing(payload: GatewayPayload): Routing {
-  const kind = payload.kind;
-  switch (kind.tag) {
-    case GatewayKindTag.Exclusive:
-      return { conditional: { candidates: kind.candidates, defaultFlow: kind.default }, concurrent: false, waits: false };
-    case GatewayKindTag.Inclusive:
-      return { conditional: { candidates: kind.candidates, defaultFlow: kind.default }, concurrent: true, waits: false };
-    case GatewayKindTag.Parallel:
-      return { conditional: null, concurrent: true, waits: false };
-    case GatewayKindTag.EventBased:
-      return { conditional: null, concurrent: false, waits: true };
-  }
-  return assertNever(kind);
+  return gatewayKindRoutes(payload.kind);
 }
 
 /** A gateway's candidates and default are its own outgoing flows, the default not a candidate. */

@@ -316,6 +316,125 @@ theorem completeUserTask_keeps {inv : State → Prop} (ops : WorkOps program inv
     | exact installed_keeps ops holds member (.inl task) unstarted _ _ _ _ _ _ fun _ same => by cases same
     | exact ops.complete _ _ _ _ _ holds member (.inl task) unstarted fun _ same => by cases same
 
+/-! ### Where a local value lands (R-49, clauses 5 and 6) -/
+
+/-- A framed element's local values live in a frame, whatever the state: the program alone chooses the clause. -/
+theorem localPlace_framed {ctx : Ctx} {element : ElementId} {occurrence : OccurrenceId} {scope : ScopeOccurrenceId}
+    {state : State} (framed : (ctx.program.element? element).any ctx.program.framesElement = true) :
+    Feature.Work.localPlace ctx element occurrence scope state = .frame (state.localScope? occurrence) := by
+  simp [Feature.Work.localPlace, framed]
+
+/-- An element without a frame never places a local in one, and in its enclosing scope occurrence only as the last path
+there. -/
+theorem localPlace_unframed {ctx : Ctx} {element : ElementId} {occurrence : OccurrenceId} {scope : ScopeOccurrenceId}
+    {state : State} (unframed : (ctx.program.element? element).any ctx.program.framesElement = false) :
+    Feature.Work.localPlace ctx element occurrence scope state = .instance ∨
+      (Feature.Work.localPlace ctx element occurrence scope state = .enclosing ∧
+        ctx.lastPath state scope occurrence = true) ∨
+      Feature.Work.localPlace ctx element occurrence scope state = .besidePath := by
+  simp only [Feature.Work.localPlace, unframed, Bool.false_eq_true, ↓reduceIte]
+  split
+  · exact .inl rfl
+  · split
+    · exact .inr (.inl ⟨rfl, ‹_›⟩)
+    · exact .inr (.inr rfl)
+
+/-- **Clause 5.** A framed occurrence writes a local only into a scope occurrence that stands, that it owns and that is no
+called root; without one it writes nothing. -/
+theorem localWrites_framed {ctx : Ctx} {element : ElementId} {occurrence : OccurrenceId} {scope : ScopeOccurrenceId}
+    {locals : List (String × Value)} {read state after : State}
+    (framed : (ctx.program.element? element).any ctx.program.framesElement = true)
+    (ran : Feature.Work.localWrites (Feature.Work.localPlace ctx element occurrence scope read) scope locals state = .ok after) :
+    after = state ∨ ∃ frame ∈ read.scopes, frame.occurrence = some occurrence ∧ frame.calledInstance = none ∧
+      after = state.signal (.write frame.id locals .own) := by
+  rw [localPlace_framed framed] at ran
+  unfold Feature.Work.localWrites at ran
+  split at ran
+  · cases ran; exact .inl rfl
+  · cases found : read.localScope? occurrence with
+    | none => rw [found] at ran; cases ran; exact .inl rfl
+    | some id =>
+      rw [found] at ran
+      cases ran
+      obtain ⟨frame, owned, rfl⟩ := Laws.State.localScope?_owned found
+      exact .inr ⟨frame, owned.1, owned.2.1, owned.2.2, rfl⟩
+
+/-- **Clause 6.** An occurrence of an element without a frame writes a local only into its enclosing scope occurrence, and
+only as the last path there; a loop instance's are its completion's (`Feature.Work.effectCompletion`). -/
+theorem localWrites_unframed {ctx : Ctx} {element : ElementId} {occurrence : OccurrenceId} {scope : ScopeOccurrenceId}
+    {locals : List (String × Value)} {read state after : State}
+    (unframed : (ctx.program.element? element).any ctx.program.framesElement = false)
+    (ran : Feature.Work.localWrites (Feature.Work.localPlace ctx element occurrence scope read) scope locals state = .ok after) :
+    after = state ∨ after = state.signal (.write scope locals .own) ∧ ctx.lastPath read scope occurrence = true := by
+  unfold Feature.Work.localWrites at ran
+  split at ran
+  · cases ran; exact .inl rfl
+  · rcases localPlace_unframed (occurrence := occurrence) (scope := scope) (state := read) unframed with
+      place | ⟨place, last⟩ | place
+    · rw [place] at ran; cases ran; exact .inl rfl
+    · rw [place] at ran; cases ran; exact .inr ⟨rfl, last⟩
+    · rw [place] at ran; cases ran
+
+/-- A business Error's local writes: none of a framed occurrence's, and an unframed one's only as clause 6 says. -/
+theorem raisedLocals_lands {ctx : Ctx} {element : ElementId} {occurrence : OccurrenceId} {scope : ScopeOccurrenceId}
+    {locals : List (String × Value)} {state : State} :
+    Feature.Work.raisedLocals (Feature.Work.localPlace ctx element occurrence scope state) scope locals state = state ∨
+      (ctx.program.element? element).any ctx.program.framesElement = false ∧ ctx.lastPath state scope occurrence = true ∧
+        Feature.Work.raisedLocals (Feature.Work.localPlace ctx element occurrence scope state) scope locals state =
+          state.signal (.write scope locals .own) := by
+  unfold Feature.Work.raisedLocals
+  cases framed : (ctx.program.element? element).any ctx.program.framesElement with
+  | true => rw [localPlace_framed framed]; exact .inl rfl
+  | false =>
+    rcases localPlace_unframed (occurrence := occurrence) (scope := scope) (state := state) framed with
+      place | ⟨place, last⟩ | place
+    · rw [place]; exact .inl rfl
+    · rw [place]
+      dsimp only
+      split
+      · exact .inl rfl
+      · exact .inr ⟨rfl, last, rfl⟩
+    · rw [place]; exact .inl rfl
+
+/-- An occurrence's local writes (`Feature.Work.localWrites`) keep `inv` and every open item. -/
+theorem localWrites_keeps {inv : State → Prop} (ops : WorkOps program inv) {place : Feature.Work.LocalPlace}
+    {scope : ScopeOccurrenceId} {locals : List (String × Value)} {state after : State} (holds : inv state)
+    (ran : Feature.Work.localWrites place scope locals state = .ok after) :
+    inv after ∧ ∀ item ∈ itemList state.openItems, item ∈ itemList after.openItems := by
+  unfold Feature.Work.localWrites at ran
+  repeat' split at ran
+  all_goals cases ran
+  all_goals first
+    | exact ⟨holds, fun _ inside => inside⟩
+    | exact ⟨ops.write _ _ _ _ holds, fun _ inside => Laws.State.items_same inside (ops.queued _ _).symm⟩
+
+/-- The local writes behind a write queued unless `skipped` keep `inv` and an open item. -/
+theorem installedLocals_keeps {inv : State → Prop} (ops : WorkOps program inv) {place : Feature.Work.LocalPlace}
+    {state after : State} {item : OpenItem} {inside scope : ScopeOccurrenceId} {skipped : Bool}
+    {writes locals : List (String × Value)} {rule : WriteRule} (holds : inv state) (member : item ∈ itemList state.openItems)
+    (ran : Feature.Work.localWrites place inside locals
+      (if skipped then state else state.signal (.write scope writes rule)) = .ok after) :
+    inv after ∧ item ∈ itemList after.openItems := by
+  split at ran
+  · have wrote := localWrites_keeps ops holds ran
+    exact ⟨wrote.1, wrote.2 _ member⟩
+  · have wrote := localWrites_keeps ops (ops.write _ _ _ _ holds) ran
+    exact ⟨wrote.1, wrote.2 _ (Laws.State.items_same member (ops.queued _ _).symm)⟩
+
+/-- The local writes an Activity makes before it raises keep `inv`, an open item and every occurrence lookup. -/
+theorem raisedLocals_keeps {inv : State → Prop} (ops : WorkOps program inv) {place : Feature.Work.LocalPlace} {state : State}
+    {item : OpenItem} {scope : ScopeOccurrenceId} {locals : List (String × Value)} (holds : inv state)
+    (member : item ∈ itemList state.openItems) :
+    inv (Feature.Work.raisedLocals place scope locals state) ∧
+      item ∈ itemList (Feature.Work.raisedLocals place scope locals state).openItems ∧
+      ∀ id, (Feature.Work.raisedLocals place scope locals state).occurrence? id = state.occurrence? id := by
+  unfold Feature.Work.raisedLocals
+  repeat' split
+  all_goals first
+    | exact ⟨holds, member, fun _ => rfl⟩
+    | exact ⟨ops.write _ _ _ _ holds, Laws.State.items_same member (ops.queued _ _).symm,
+        fun _ => by rw [Laws.State.signal_eq, Laws.State.occurrence?_def, Laws.State.occurrence?_def]⟩
+
 /-- `Hooks.effectResult` keeps `inv` for an open item. -/
 theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}
     {outcome : EffectOutcome} {state after : State} (holds : inv state) (member : item ∈ itemList state.openItems)
@@ -327,9 +446,10 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv) {c
   repeat' split at ran
   all_goals cases ran
   all_goals first
-    | exact installed_keeps ops holds member (.inr (.inr effect)) unstarted _ _ _ _ _ _ fun _ same => by cases same
-    | exact ops.complete _ _ _ _ _ holds member (.inr (.inr effect)) unstarted fun _ same => by cases same
-    | exact ops.raise _ _ _ _ _ _ holds member effect (by assumption)
+    | (have wrote := installedLocals_keeps ops holds member (by assumption)
+       exact ops.complete _ _ _ _ _ wrote.1 wrote.2 (.inr (.inr effect)) unstarted fun _ same => by cases same)
+    | exact ops.raise _ _ _ _ _ _ (raisedLocals_keeps ops holds member).1 (raisedLocals_keeps ops holds member).2.1 effect
+        (((raisedLocals_keeps ops holds member).2.2 _).trans (by assumption))
     | exact ops.rekindEffect _ _ _ holds (rekindItem_only ops holds member (.inl effect))
     | exact ops.rekindIncident _ _ _ holds (rekindItem_only ops holds member (.inl effect))
 
@@ -420,9 +540,9 @@ occurrence, and add no called root. -/
 theorem enterLocal_keeps {inv : State → Prop} (ops : WorkOps program inv) {header : Header} {payload : ActivityPayload}
     {inputs : List (String × Value)} {occurrence : Occurrence} {state : State} (holds : inv state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true) (named : header.id = occurrence.element) :
-    inv (Feature.Work.enterLocal header payload inputs occurrence state) ∧
-      occurrence ∈ (Feature.Work.enterLocal header payload inputs occurrence state).occurrences ∧
-      ∀ root ∈ (Feature.Work.enterLocal header payload inputs occurrence state).scopes, root.calledInstance.isSome →
+    inv (Feature.Work.enterLocal program header payload inputs occurrence state) ∧
+      occurrence ∈ (Feature.Work.enterLocal program header payload inputs occurrence state).occurrences ∧
+      ∀ root ∈ (Feature.Work.enterLocal program header payload inputs occurrence state).scopes, root.calledInstance.isSome →
         root ∈ state.scopes := by
   unfold Feature.Work.enterLocal Feature.Work.enterInputs
   split
@@ -656,10 +776,11 @@ What a Call's own hooks do, for the former lanes of a called instance (`Kernel.P
 the occurrence or invokes the called instance, and its return queues the completion of the Call occurrence that owns
 the called root. -/
 
-/-- An Activity's inputs, when there are any, enter its own scope occurrence below its occurrence's, which owns it. -/
-theorem enterInputs_eq (header : Header) (inputs : List (String × Value)) (occurrence : Occurrence) (state : State) :
-    Feature.Work.enterInputs header inputs occurrence state =
-      if inputs.isEmpty then state else (state.enterScope header.id occurrence.scope inputs (some occurrence.id)).1 := by
+/-- An Activity's frame, where it has inputs or `framed` gives it one, is its own scope occurrence below its occurrence's,
+which it owns. -/
+theorem enterInputs_eq (framed : Bool) (header : Header) (inputs : List (String × Value)) (occurrence : Occurrence) (state : State) :
+    Feature.Work.enterInputs framed header inputs occurrence state =
+      if inputs.isEmpty && !framed then state else (state.enterScope header.id occurrence.scope inputs (some occurrence.id)).1 := by
   unfold Feature.Work.enterInputs; rfl
 
 /-- The work record that names a Call is that Call's. -/
@@ -676,11 +797,12 @@ theorem work_call {work : Work} {call : CallWork} (named : work.call? = some cal
   | rule _ => rw [Laws.IL.call?_rule] at named; cases named
 
 /-- A Call's inputs enter a scope occurrence of its own, looping or not. -/
-theorem enterLocal_call {header : Header} {payload : ActivityPayload} {work : CallWork} {inputs : List (String × Value)}
+theorem enterLocal_call {program : Program} {header : Header} {payload : ActivityPayload} {work : CallWork} {inputs : List (String × Value)}
     {occurrence : Occurrence} {state : State} (called : payload.work.call? = some work) :
-    Feature.Work.enterLocal header payload inputs occurrence state = Feature.Work.enterInputs header inputs occurrence state := by
+    Feature.Work.enterLocal program header payload inputs occurrence state =
+      Feature.Work.enterInputs (program.framesElement (.activity header payload)) header inputs occurrence state := by
   unfold Feature.Work.enterLocal
-  simp [work_call called, Laws.IL.standsAsScope_call]
+  simp [Feature.Work.instanceFrames, called]
 
 /-- What `Hooks.enterActivity` leaves: the occurrence held, or its inputs kept as locals. -/
 theorem enterActivity_eq {ctx : Ctx} {header : Header} {payload : ActivityPayload} {occurrence : Occurrence}
@@ -688,7 +810,7 @@ theorem enterActivity_eq {ctx : Ctx} {header : Header} {payload : ActivityPayloa
     (ran : Feature.Work.enterActivity ctx header payload occurrence state = .ok (after, result)) :
     (after = state.hold occurrence ∧ result = none) ∨
       ∃ inputs, result = some inputs ∧
-        after = Feature.Work.enterLocal header payload inputs occurrence state := by
+        after = Feature.Work.enterLocal ctx.program header payload inputs occurrence state := by
   unfold Feature.Work.enterActivity at ran
   simp only [bind, Except.bind] at ran
   repeat' split at ran
@@ -728,7 +850,7 @@ theorem beginCall_eq {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Head
     {state entered after : State} (called : payload.work.call? = some work)
     (entry : Feature.Work.enterActivity ctx header payload occurrence state = .ok (entered, some inputs))
     (ran : Feature.Work.behaveActivity hooks ctx header payload occurrence inputs state entered = .ok after) :
-    ∃ inputs entered installed definition start key, entered = Feature.Work.enterInputs header inputs occurrence state ∧
+    ∃ framed inputs entered installed definition start key, entered = Feature.Work.enterInputs framed header inputs occurrence state ∧
         ctx.evaluateMappings (entered.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs) =
           .ok (some installed) ∧
           after = (entered.enterCalled ctx.program occurrence installed definition key).1.signal
@@ -737,7 +859,7 @@ theorem beginCall_eq {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Head
   · cases absent
   obtain ⟨installed, definition, invoked⟩ := behaveActivity_call called ran
   obtain ⟨start, key, evaluated, rfl⟩ := invoked
-  exact ⟨_, _, installed, definition, start, key, enterLocal_call called, evaluated, rfl⟩
+  exact ⟨_, _, _, installed, definition, start, key, enterLocal_call called, evaluated, rfl⟩
 
 /-- A return from a called instance queues the outward write of the Call's outputs, if it has any, and then the
 completion of the Call occurrence `owner`, and changes nothing else. -/

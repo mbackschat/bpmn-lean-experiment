@@ -195,19 +195,29 @@ def userTaskDetail (ctx : Ctx) (context : EvalContext) (task : UserWork) (inputs
       formKey := task.form.key.bind ValueSource.literal?, formFields := task.form.fields
       dueDate := dueDate, followUpDate := followUpDate, priority := priority, inputs := inputs, description := description }
 
-/-- Enter the Activity's inputs, when there are any, as a scope occurrence of its own (CIB-EXT-0015): the completion
-pipeline disposes of it with the Activity. -/
-def enterInputs (header : Header) (inputs : List (String × Value)) (occurrence : Occurrence) (state : State) : State :=
-  if inputs.isEmpty then state else (state.enterScope header.id occurrence.scope inputs (some occurrence.id)).1
+/-- Enter the Activity's frame, a scope occurrence of its own holding its inputs (CIB-EXT-0015): where it has inputs, and
+where `framed` says it has one without any (`Program.framesElement`). The completion pipeline disposes of it with the
+Activity. -/
+def enterInputs (framed : Bool) (header : Header) (inputs : List (String × Value)) (occurrence : Occurrence) (state : State) :
+    State :=
+  if inputs.isEmpty && !framed then state
+  else (state.enterScope header.id occurrence.scope inputs (some occurrence.id)).1
 
-/-- Keep the Activity's inputs as locals: in a scope occurrence of its own (`enterInputs`). An instance of a looping Activity keeps them in its own scope occurrence, beside its item, unless
-its work is a CIB scope by itself (`Work.standsAsScope`): CIB makes the inner Activity no scope for its mappings, since the
-loop body isolates its instances already (`BpmnParse.java:4801-4815`), so the completion condition reads them
-(CIB-EXT-0018) and a submission naming one stays with the instance. -/
-def enterLocal (header : Header) (payload : ActivityPayload) (inputs : List (String × Value)) (occurrence : Occurrence)
-    (state : State) : State :=
-  if payload.envelope.multiInstance.isSome && !payload.work.standsAsScope then state.bindLocals occurrence.scope inputs
-  else enterInputs header inputs occurrence state
+/-- Whether an instance of a looping Activity is its own frame (R-49, clause 3): its scope occurrence holds its locals beside
+its item, so the completion condition reads them (CIB-EXT-0018) and a submission naming one stays with the instance. CIB
+makes the inner Activity no scope for its mappings, since the loop body isolates its instances already
+(`BpmnParse.java:4801-4815`), but one whose work is a scope (`Work.scopeInLoop`) has its own below. A looping Call is left
+out only so that every Call enters its frame in one way (`Laws.Work.enterLocal_call`): it has no inputs of its own
+(`activity.inputMappings`). -/
+def instanceFrames (payload : ActivityPayload) : Bool :=
+  payload.envelope.multiInstance.isSome && !payload.work.scopeInLoop && payload.work.call?.isNone
+
+/-- Enter the Activity's frame with its inputs: an instance's own scope occurrence, entered before it
+(`instanceFrames`), else the Activity's (`enterInputs`). -/
+def enterLocal (program : Program) (header : Header) (payload : ActivityPayload) (inputs : List (String × Value))
+    (occurrence : Occurrence) (state : State) : State :=
+  if instanceFrames payload then state.bindLocals occurrence.scope inputs
+  else enterInputs (program.framesElement (.activity header payload)) header inputs occurrence state
 
 /-- The frame the outputs of the Activity occurrence `occurrence` in `scope` read besides the submitted values: nothing
 under the standards reading; under `OutputContext.activityScope` (CIB-EXT-0031) its own locals, the captured inputs,
@@ -250,7 +260,7 @@ def enterActivity (ctx : Ctx) (header : Header) (payload : ActivityPayload) (occ
   let some inputs ← ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) payload.envelope.inputs
     | .ok (state.hold occurrence, none)
   if payload.work.call?.any (Call.inputsUnavailable ctx · occurrence state) then .ok (state.hold occurrence, none) else
-  .ok (enterLocal header payload inputs occurrence state, some inputs)
+  .ok (enterLocal ctx.program header payload inputs occurrence state, some inputs)
 
 /-- Open the item an Activity of a waiting kind waits on (`Laws.Work.Waits`). -/
 def openWork (kind : OpenKind) (occurrence : Occurrence) (state : State) : State :=
@@ -383,26 +393,77 @@ def completeUserTask (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item 
       let written ← completionOutputs ctx state.logicalTimeMs .outputSet payload.envelope.outputs (outputScope ctx state item) [] values
       .ok (state.signal (.complete item.id.occurrence .outgoing written .outward))
 
-/-- What an effect result value no output mapping consumes becomes: the profile's rule where CIB gives the delegate an
-execution of its own, which ends with the task: an instance of a Multi-Instance Activity, or a task with
-`camunda:inputOutput`, which CIB makes a scope (`BpmnParse.java:4797-4814`); the OutputSet otherwise, since on a task
-CIB makes no scope the delegate's local reaches the flow execution that continues past it (CIB-EXT-0015). A
-non-compensation boundary also makes a CIB task a scope (`BpmnParse.java:3297`); such a task without mappings keeps the
-OutputSet reading, which no witness separates. -/
+/-- What an effect result value no output mapping consumes becomes: the OutputSet's, so refused, or a local of the
+Activity, as the profile says (CIB-EXT-0015). A throw Event's effect keeps the OutputSet reading until an Event has a
+frame (R-16). -/
 def unconsumed (ctx : Ctx) : Option Envelope → LocalValues
   | none => .outputSet
-  | some envelope =>
-    let ioParameters := (envelope.inputs ++ envelope.outputs).any (·.dialect == .ioParameter)
-    if envelope.multiInstance.isSome || ioParameters then ctx.program.options.localValues else .outputSet
+  | some _ => ctx.program.options.localValues
 
-/-- An effect's successful completion. A Multi-Instance instance under `LocalValues.activityLocals` writes its result
-values as locals of its own scope occurrence, which stays until its completion condition has run, so the condition
-reads them (CIB-EXT-0015; EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result locals); every other completion
-writes its outputs outward. -/
-def effectCompletion (envelope : Option Envelope) (rule : LocalValues) (occurrence : OccurrenceId)
+/-- Where the local values of an Activity's occurrence live (`localPlace`). -/
+inductive LocalPlace where
+  /-- The scope occurrence of the loop instance itself (`instanceFrames`). -/
+  | instance
+  /-- A frame of the occurrence's own, `none` once it no longer stands, whose locals went with it (R-18). -/
+  | frame (scope : Option ScopeOccurrenceId)
+  /-- The enclosing scope occurrence, in which no other path is live. -/
+  | enclosing
+  /-- The concurrent execution CIB runs the path on, which the kernel has no occurrence for (CIB-LIM-0099). -/
+  | besidePath
+
+/-- The one owner of which of R-49's clauses holds an occurrence's local values: the program says whether the element has a
+frame (clauses 3 to 5), never the state, so a frame that does not stand loses a local and cannot misplace one. An element
+without a frame takes clause 6: its enclosing scope occurrence `scope` while its path is the last there (`Ctx.lastPath`),
+where CIB runs the path on the scope's own execution. -/
+def localPlace (ctx : Ctx) (element : ElementId) (occurrence : OccurrenceId) (scope : ScopeOccurrenceId) (state : State) :
+    LocalPlace :=
+  let entry := ctx.program.element? element
+  if entry.any ctx.program.framesElement then .frame (state.localScope? occurrence)
+  else if (entry.bind (·.activity?)).any (instanceFrames ·.2) then .instance
+  else if ctx.lastPath state scope occurrence then .enclosing
+  else .besidePath
+
+/-- The local writes an occurrence in `scope` makes as it completes, an instance's being its completion's own
+(`effectCompletion`). A join drops a concurrent execution's locals and the last path left merges them
+(`PvmExecutionImpl.java:1042-1051`, `:577-609`), so beside another path the value would be lost or misplaced, and the
+command is refused. -/
+def localWrites (place : LocalPlace) (scope : ScopeOccurrenceId) (locals : List (String × Value)) (state : State) :
+    Outcome :=
+  if locals.isEmpty then .ok state
+  else match place with
+    | .instance => .ok state
+    | .frame none => .ok state
+    | .frame (some frame) => .ok (state.signal (.write frame locals .own))
+    | .enclosing => .ok (state.signal (.write scope locals .own))
+    -- dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
+    | .besidePath => .error (.unsupported "local-variable-beside-path")
+
+/-- The local writes an Activity in `scope` makes before it raises a business Error, as CIB's delegate sets them on the
+execution it throws on: without a frame, into the enclosing scope occurrence, where an Event Sub-Process that catches the
+Error, the outputs of the Sub-Process it leaves and the path's unhandled end read them. Beside another path they go with
+that path's concurrent execution, which an interruption deletes and `end(true)` removes, merging nothing
+(`BpmnExceptionHandler.java:129-154`). A frame's or an instance's leave with it (`mappedErrorOutputs` reads
+`Origin.patch`). -/
+def raisedLocals (place : LocalPlace) (scope : ScopeOccurrenceId) (locals : List (String × Value)) (state : State) : State :=
+  match place with
+  | .instance => state
+  | .frame _ => state
+  | .enclosing => if locals.isEmpty then state else state.signal (.write scope locals .own)
+  | .besidePath => state
+
+/-- An effect's successful completion. Under `LocalValues.activityLocals` an instance that is its own frame
+(`LocalPlace.instance`) writes its result values as locals of its scope occurrence, which stays until its completion
+condition has run, so the condition reads them (CIB-EXT-0015; EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result
+locals); every other completion writes its outputs outward. -/
+def effectCompletion (place : LocalPlace) (rule : LocalValues) (occurrence : OccurrenceId)
     (written patch : List (String × Value)) : Signal :=
-  if (envelope.bind (·.multiInstance)).isSome && rule == .activityLocals then .complete occurrence .outgoing patch .own
-  else .complete occurrence .outgoing written .outward
+  let outward : Signal := .complete occurrence .outgoing written .outward
+  match place, rule with
+  | .instance, .activityLocals => .complete occurrence .outgoing patch .own
+  | .instance, .outputSet => outward
+  | .frame _, _ => outward
+  | .enclosing, _ => outward
+  | .besidePath, _ => outward
 
 /-- How an Activity that raised a business Error leaves, once the search for its catcher has decided:
 `Kernel.Feature.Propagation` calls it through `PropagationHooks` with the values `installed` through the Activity's
@@ -442,16 +503,21 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
   -- A throw Event's effect has no envelope and so no output mappings (PC-MESSAGE-09).
   let envelope := (ctx.program.element? item.element).bind (·.envelope?)
   let mappings := (envelope.map (·.outputs)).getD []
+  let activity := ((ctx.program.element? item.element).bind (·.activity?)).map (·.2)
+  let rule := unconsumed ctx envelope
+  let place := localPlace ctx item.element item.id.occurrence item.scope state
+  let locals (values : List (String × Value)) := if rule == .outputSet then [] else values
   match outcome with
   | .success patch => do
     admitValues ctx.program.options.bounds (patch.map (·.2))
-    let results := (((ctx.program.element? item.element).bind (·.activity?)).map (·.2.work.results)).getD []
+    let results := (activity.map (·.work.results)).getD []
     let (own, rest) := patch.partition fun (name, _) => results.contains name
     let written ←
-      completionOutputs ctx state.logicalTimeMs (unconsumed ctx envelope) mappings (outputScope ctx state item) own rest
+      completionOutputs ctx state.logicalTimeMs rule mappings (outputScope ctx state item) own rest
     let installed := if own.isEmpty then state
       else state.signal (.write (state.ownScope item.id.occurrence item.scope) own .outward)
-    .ok (installed.signal (effectCompletion envelope (unconsumed ctx envelope) item.id.occurrence written rest))
+    let installed ← localWrites place item.scope (locals rest) installed
+    .ok (installed.signal (effectCompletion place rule item.id.occurrence written rest))
   | .businessFailure code message patch => do
     admitValues ctx.program.options.bounds (patch.map (·.2))
     match ctx.program.options.errorPathOutputs with
@@ -460,7 +526,7 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
     let some owner := state.occurrence? item.id.occurrence
       | .error (.semanticFailure .invariant "effect-result-without-occurrence")
     let activation := owner.activation
-    .ok (state.signal (.raise (.error code message)
+    .ok ((raisedLocals place item.scope (locals patch) state).signal (.raise (.error code message)
       { element := item.element, scope := item.scope, activation, thrower := item.id.occurrence, host := some item.id.occurrence
         patch }))
   | .technicalFailure message =>

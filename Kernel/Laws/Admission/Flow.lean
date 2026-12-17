@@ -394,27 +394,29 @@ theorem onward_sound {reading : Reading} {program : Program} (faithful : Faithfu
 theorem routing_waits {element : Element} (waits : Laws.Flow.WaitsGateway element) :
     (element.gateway?.any fun (_, payload) => (routing payload).waits) = true := by
   obtain ⟨header, payload, instantiation, ⟨gateway, kind⟩⟩ := waits
-  simp only [gateway, Option.any_some, Kernel.Admission.Flow.routing, kind]
+  simp only [gateway, Option.any_some, Kernel.Admission.Flow.routing, kind, Laws.IL.routes_eventBased]
 
 /-- A Gateway `routing` reads as concurrent is a Parallel or Inclusive one. -/
 theorem forking_of_concurrent {payload : GatewayPayload} (concurrent : (routing payload).concurrent = true) :
     Laws.Flow.Forking payload.kind := by
   unfold Kernel.Admission.Flow.routing at concurrent
   unfold Laws.Flow.Forking
-  cases kind : payload.kind <;> simp_all
+  cases kind : payload.kind <;>
+    simp_all [Laws.IL.routes_exclusive, Laws.IL.routes_inclusive, Laws.IL.routes_parallel, Laws.IL.routes_eventBased]
 
 theorem concurrent_of_forking {payload : GatewayPayload} (forking : Laws.Flow.Forking payload.kind) :
     (routing payload).concurrent = true := by
   unfold Kernel.Admission.Flow.routing
   rcases forking with parallel | ⟨candidates, default, inclusive⟩
-  · simp only [parallel]
-  · simp only [inclusive]
+  · simp only [parallel, Laws.IL.routes_parallel]
+  · simp only [inclusive, Laws.IL.routes_inclusive]
 
 /-- A Gateway `routing` reads as concurrent and unconditioned is a Parallel one. -/
 theorem parallel_of_routing {payload : GatewayPayload} (concurrent : (routing payload).concurrent = true)
     (unconditioned : (routing payload).conditional.isNone = true) : payload.kind = .parallel := by
   unfold Kernel.Admission.Flow.routing at concurrent unconditioned
-  cases kind : payload.kind <;> simp_all
+  cases kind : payload.kind <;>
+    simp_all [Laws.IL.routes_exclusive, Laws.IL.routes_inclusive, Laws.IL.routes_parallel, Laws.IL.routes_eventBased]
 
 theorem entering_sound {reading : Reading} {program : Program} (faithful : Faithful reading program)
     {element : Element} {visit : Laws.Flow.Visit} (entered : Laws.Flow.Entering program element visit) :
@@ -834,7 +836,7 @@ theorem candidates_of_references {program : Program} (admitted : Kernel.Admissio
   have checked := (references_checks admitted).2.2.1 element member header payload typed
   have conditional : (Kernel.Admission.Flow.routing payload).conditional = some (candidates, default) := by
     unfold Kernel.Admission.Flow.routing
-    rcases kind with kind | kind <;> simp only [kind]
+    rcases kind with kind | kind <;> simp only [kind, Laws.IL.routes_exclusive, Laws.IL.routes_inclusive]
   unfold Kernel.Admission.Flow.gatewayReference at checked
   simp only [conditional, Option.all_some, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at checked
   rcases chosen with candidate | rfl

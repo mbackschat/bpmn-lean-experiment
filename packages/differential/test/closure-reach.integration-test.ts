@@ -10,25 +10,35 @@
  * completes (none for `setVariables`, `removeVariables` or `cancelIncidentProcess`), the Event Sub-Process whose start
  * it fires, every join parked before it, and every Conditional catch when it writes itself. Writes before the first
  * transition that begins or ends an occurrence are the input's own installation, which no branch makes.
+ *
+ * The walk also guards what no law of the frame rule proves (R-49): that the frame of a framed Activity stands while the
+ * Activity waits. A frame that left early would lose a local without a refusal (`localPlace` in `feature/work.ts`).
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
 import {
+  OpenKindTag,
   ScopeKindTag,
   VisitTag,
   admit,
   closureReach,
   conditionalCatches,
   decodeProgram,
+  elementActivity,
   elementHeader,
   elementScope,
   firingStimulusFromJson,
   hooks,
+  itemList,
+  openItemAttachedTo,
   parkedList,
   programBoundary,
   programElement,
+  programFramesElement,
   programTarget,
+  scopeList,
   step,
   type Program,
   type State,
@@ -65,11 +75,29 @@ function eventSubProcess(program: Program, id: string): Visit | null {
     : null;
 }
 
-test("admission's closure walk reaches every occurrence and counts every write of every committed input's closure", {
+/**
+ * The own waits of framed Activities in `state`, counted, and those whose occurrence owns no standing scope occurrence. A
+ * job stands before its Activity begins or after it left, so it is no wait of the Activity.
+ */
+function framedWaits(program: Program, state: State): Readonly<{ waits: number; frameless: readonly string[] }> {
+  const framed = itemList(state.openItems).filter((item) => {
+    const element = programElement(program, item.element);
+    return item.kind.tag !== OpenKindTag.Job && openItemAttachedTo(item) === null && element !== null &&
+      elementActivity(element) !== null && programFramesElement(program, element);
+  });
+  const frames = scopeList(state.scopes).filter((entry) => entry.calledInstance === null).map((entry) => entry.occurrence);
+  return {
+    waits: framed.length,
+    frameless: framed.filter((item) => !frames.some((owner) => isDeepStrictEqual(owner, item.id.occurrence))).map((item) => item.element),
+  };
+}
+
+test("admission's closure walk reaches every occurrence and counts every write of every committed input's closure, and a framed Activity waits beside its frame", {
   timeout: pipelineTestTimeoutMs(),
 }, async () => {
   const violations: string[] = [];
   let closures = 0;
+  let waits = 0;
   for (const scenario of await discoverScenarios()) {
     if (scenario.kind !== DiscoveredKind.Scenario) continue;
     const input = await scenarioKernelInput(scenario.relativePath, scenario.document.bpmn, scenario.document.profile);
@@ -94,6 +122,9 @@ test("admission's closure walk reaches every occurrence and counts every write o
       const outcome = step(observed, program, before, firing);
       if (!outcome.ok) continue;
       state = outcome.value as Observed;
+      const framed = framedWaits(program, state);
+      waits += framed.waits;
+      violations.push(...framed.frameless.map((id) => `${scenario.relativePath} ${command}: ${id} waits without its frame`));
       const journal = state.journal;
       if (journal.length === 0) continue;
       closures += 1;
@@ -140,5 +171,6 @@ test("admission's closure walk reaches every occurrence and counts every write o
     }
   }
   assert.ok(closures > 0, "no closure was walked");
+  assert.ok(waits > 0, "no framed Activity waited");
   assert.deepEqual(violations, []);
 });

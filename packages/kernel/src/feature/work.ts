@@ -49,8 +49,11 @@ import {
   type UserWork,
   type Value,
   type ValueSource,
+  type ElementId,
+  ElementTag,
+  programFramesElement,
   workCall,
-  workStandsAsScope,
+  workScopeInLoop,
   workResults,
   valueSourceLiteral,
 } from "../il/types.js";
@@ -110,7 +113,7 @@ import {
   requested,
 } from "../state.js";
 import {
-  EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, ctxRecordedIssuer, deliveryTriggerChannel, evalContext, hold,
+  EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxLastPath, ctxOutputReads, ctxRecordedIssuer, deliveryTriggerChannel, evalContext, hold,
   behind, cutCause, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, stateCrossJob, type Ctx,
 } from "../hooks.js";
 import { rekindItem } from "../state/summarized.js";
@@ -459,22 +462,34 @@ function userTaskDetail(ctx: Ctx, context: EvalContext, task: UserWork, inputs: 
 }
 
 /**
- * Enter the Activity's inputs, when there are any, as a scope occurrence of its own (CIB-EXT-0015): the completion pipeline
- * disposes of it with the Activity.
+ * Whether an instance of a looping Activity is its own frame (R-49, clause 3): its scope occurrence holds its locals beside
+ * its item, so the completion condition reads them (CIB-EXT-0018) and a submission naming one stays with the instance. CIB
+ * makes the inner Activity no scope for its mappings, since the loop body isolates its instances already
+ * (`BpmnParse.java:4801-4815`), but one whose work is a scope (`workScopeInLoop`) has its own below. A looping Call is left
+ * out only so that every Call enters its frame in one way (Lean's `Laws.Work.enterLocal_call`): it has no inputs of its own
+ * (`activity.inputMappings`).
  */
-function enterInputs(header: Header, inputs: readonly Binding[], occurrence: Occurrence, state: State): State {
-  return inputs.length === 0 ? state : enterScope(state, header.id, occurrence.scope, inputs, occurrence.id)[0];
+function instanceFrames(payload: ActivityPayload): boolean {
+  return payload.envelope.multiInstance !== null && !workScopeInLoop(payload.work) && workCall(payload.work) === null;
 }
 
 /**
- * Keep the Activity's inputs as locals: in a scope occurrence of its own (`enterInputs`). An instance of a looping Activity keeps them in its own scope occurrence, beside its item, unless its
- * work is a CIB scope by itself (`workStandsAsScope`): CIB makes the inner Activity no scope for its mappings, since the loop
- * body isolates its instances already (`BpmnParse.java:4801-4815`), so the completion condition reads them (CIB-EXT-0018)
- * and a submission naming one stays with the instance.
+ * Enter the Activity's frame, a scope occurrence of its own holding its inputs (CIB-EXT-0015): where it has inputs, and
+ * where `framed` says it has one without any (`programFramesElement`). The completion pipeline disposes of it with the
+ * Activity.
  */
-function enterLocal(header: Header, payload: ActivityPayload, inputs: readonly Binding[], occurrence: Occurrence, state: State): State {
-  return payload.envelope.multiInstance !== null && !workStandsAsScope(payload.work) ? bindLocals(state, occurrence.scope, inputs)
-    : enterInputs(header, inputs, occurrence, state);
+function enterInputs(framed: boolean, header: Header, inputs: readonly Binding[], occurrence: Occurrence, state: State): State {
+  return inputs.length === 0 && !framed ? state : enterScope(state, header.id, occurrence.scope, inputs, occurrence.id)[0];
+}
+
+/**
+ * Enter the Activity's frame with its inputs: an instance's own scope occurrence, entered before it (`instanceFrames`),
+ * else the Activity's (`enterInputs`).
+ */
+function enterLocal(program: Program, header: Header, payload: ActivityPayload, inputs: readonly Binding[], occurrence: Occurrence,
+  state: State): State {
+  return instanceFrames(payload) ? bindLocals(state, occurrence.scope, inputs)
+    : enterInputs(programFramesElement(program, { tag: ElementTag.Activity, header, payload }), header, inputs, occurrence, state);
 }
 
 /**
@@ -524,7 +539,7 @@ export function enterActivity(
   if (evaluated.value === null) return committed([hold(state, occurrence), null]);
   const call = workCall(payload.work);
   if (call !== null && Call.inputsUnavailable(ctx, call, occurrence, state)) return committed([hold(state, occurrence), null]);
-  return committed([enterLocal(header, payload, evaluated.value, occurrence, state), evaluated.value]);
+  return committed([enterLocal(ctx.program, header, payload, evaluated.value, occurrence, state), evaluated.value]);
 }
 
 /**
@@ -733,28 +748,97 @@ function activityScope(ctx: Ctx, state: State, occurrence: OccurrenceId, scope: 
 }
 
 /**
- * What an effect result value no output mapping consumes becomes: the profile's rule where CIB gives the delegate an
- * execution of its own, which ends with the task: an instance of a Multi-Instance Activity, or a task with
- * `camunda:inputOutput`, which CIB makes a scope (`BpmnParse.java:4797-4814`); the OutputSet otherwise, since on a task
- * CIB makes no scope the delegate's local reaches the flow execution that continues past it (CIB-EXT-0015). A
- * non-compensation boundary also makes a CIB task a scope (`BpmnParse.java:3297`); such a task without mappings keeps
- * the OutputSet reading, which no witness separates.
+ * What an effect result value no output mapping consumes becomes: the OutputSet's, so refused, or a local of the Activity,
+ * as the profile says (CIB-EXT-0015). A throw Event's effect keeps the OutputSet reading until an Event has a frame (R-16).
  */
 function unconsumed(ctx: Ctx, envelope: Envelope | null): LocalValues {
-  if (envelope === null) return LocalValues.OutputSet;
-  const ioParameters = [...envelope.inputs, ...envelope.outputs].some((mapping) => mapping.dialect === MappingDialect.IoParameter);
-  return envelope.multiInstance !== null || ioParameters ? ctx.program.options.localValues : LocalValues.OutputSet;
+  return envelope === null ? LocalValues.OutputSet : ctx.program.options.localValues;
+}
+
+/** Where the local values of an Activity's occurrence live (`localPlace`). */
+enum LocalPlaceTag {
+  /** The scope occurrence of the loop instance itself (`instanceFrames`). */
+  Instance = "instance",
+  /** A frame of the occurrence's own, `null` once it no longer stands, whose locals went with it (R-18). */
+  Frame = "frame",
+  /** The enclosing scope occurrence, in which no other path is live. */
+  Enclosing = "enclosing",
+  /** The concurrent execution CIB runs the path on, which the kernel has no occurrence for (CIB-LIM-0099). */
+  BesidePath = "besidePath",
+}
+
+type LocalPlace =
+  | { readonly tag: LocalPlaceTag.Instance }
+  | { readonly tag: LocalPlaceTag.Frame; readonly scope: ScopeOccurrenceId | null }
+  | { readonly tag: LocalPlaceTag.Enclosing }
+  | { readonly tag: LocalPlaceTag.BesidePath };
+
+/**
+ * The one owner of which of R-49's clauses holds an occurrence's local values: the program says whether the element has a
+ * frame (clauses 3 to 5), never the state, so a frame that does not stand loses a local and cannot misplace one. An element
+ * without a frame takes clause 6: its enclosing scope occurrence `scope` while its path is the last there (`ctxLastPath`),
+ * where CIB runs the path on the scope's own execution.
+ */
+function localPlace(ctx: Ctx, element: ElementId, occurrence: OccurrenceId, scope: ScopeOccurrenceId, state: State): LocalPlace {
+  const entry = programElement(ctx.program, element);
+  if (entry !== null && programFramesElement(ctx.program, entry)) {
+    return { tag: LocalPlaceTag.Frame, scope: localScope(state, occurrence) };
+  }
+  const activity = entry === null ? null : elementActivity(entry);
+  if (activity !== null && instanceFrames(activity[1])) return { tag: LocalPlaceTag.Instance };
+  return { tag: ctxLastPath(ctx, state, scope, occurrence) ? LocalPlaceTag.Enclosing : LocalPlaceTag.BesidePath };
 }
 
 /**
- * An effect's successful completion. A Multi-Instance instance under `LocalValues.activityLocals` writes its result
- * values as locals of its own scope occurrence, which stays until its completion condition has run, so the condition
- * reads them (CIB-EXT-0015; EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result locals); every other completion
- * writes its outputs outward.
+ * The local writes an occurrence in `scope` makes as it completes, an instance's being its completion's own
+ * (`effectCompletion`). A join drops a concurrent execution's locals and the last path left merges them
+ * (`PvmExecutionImpl.java:1042-1051`, `:577-609`), so beside another path the value would be lost or misplaced, and the
+ * command is refused.
  */
-function effectCompletion(envelope: Envelope | null, rule: LocalValues, occurrence: OccurrenceId, written: readonly Binding[],
+function localWrites(place: LocalPlace, scope: ScopeOccurrenceId, locals: readonly Binding[], state: State): Outcome {
+  if (locals.length === 0) return committed(state);
+  switch (place.tag) {
+    case LocalPlaceTag.Instance:
+      return committed(state);
+    case LocalPlaceTag.Frame:
+      return committed(place.scope === null ? state
+        : signal(state, { tag: SignalTag.Write, scope: place.scope, writes: locals, rule: WriteRule.Own }));
+    case LocalPlaceTag.Enclosing:
+      return committed(signal(state, { tag: SignalTag.Write, scope, writes: locals, rule: WriteRule.Own }));
+    case LocalPlaceTag.BesidePath:
+      // dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
+      return failed(FailureTag.Unsupported, "local-variable-beside-path");
+  }
+  return assertNever(place);
+}
+
+/**
+ * The local writes an Activity in `scope` makes before it raises a business Error, as CIB's delegate sets them on the
+ * execution it throws on: without a frame, into the enclosing scope occurrence, where an Event Sub-Process that catches the
+ * Error, the outputs of the Sub-Process it leaves and the path's unhandled end read them. Beside another path they go with
+ * that path's concurrent execution, which an interruption deletes and `end(true)` removes, merging nothing
+ * (`BpmnExceptionHandler.java:129-154`). A frame's or an instance's leave with it (`mappedErrorOutputs` reads
+ * `Origin.patch`).
+ */
+function raisedLocals(place: LocalPlace, scope: ScopeOccurrenceId, locals: readonly Binding[], state: State): State {
+  switch (place.tag) {
+    case LocalPlaceTag.Instance: case LocalPlaceTag.Frame: case LocalPlaceTag.BesidePath:
+      return state;
+    case LocalPlaceTag.Enclosing:
+      return locals.length === 0 ? state : signal(state, { tag: SignalTag.Write, scope, writes: locals, rule: WriteRule.Own });
+  }
+  return assertNever(place);
+}
+
+/**
+ * An effect's successful completion. Under `LocalValues.ActivityLocals` an instance that is its own frame
+ * (`LocalPlaceTag.Instance`) writes its result values as locals of its scope occurrence, which stays until its completion
+ * condition has run, so the condition reads them (CIB-EXT-0015; EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result
+ * locals); every other completion writes its outputs outward.
+ */
+function effectCompletion(place: LocalPlace, rule: LocalValues, occurrence: OccurrenceId, written: readonly Binding[],
   patch: readonly Binding[]): Signal {
-  return envelope?.multiInstance !== undefined && envelope.multiInstance !== null && rule === LocalValues.ActivityLocals
+  return place.tag === LocalPlaceTag.Instance && rule === LocalValues.ActivityLocals
     ? completeSignal(occurrence, leaveOutgoing, patch, WriteRule.Own)
     : completeSignal(occurrence, leaveOutgoing, written, WriteRule.Outward);
 }
@@ -773,6 +857,9 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
   const element = programElement(ctx.program, item.element);
   const envelope = element === null ? null : elementEnvelope(element);
   const mappings = envelope?.outputs ?? [];
+  const rule = unconsumed(ctx, envelope);
+  const place = localPlace(ctx, item.element, item.id.occurrence, item.scope, state);
+  const locals = (values: readonly Binding[]): readonly Binding[] => rule === LocalValues.OutputSet ? [] : values;
   switch (outcome.tag) {
     case EffectOutcomeTag.Success: {
       const admitted = admitValues(ctx.program.options.bounds, outcome.outputs.map(([, value]) => value));
@@ -781,11 +868,13 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
       const results = activity === null ? [] : workResults(activity[1].work);
       const own = outcome.outputs.filter(([name]) => results.includes(name));
       const rest = outcome.outputs.filter(([name]) => !results.includes(name));
-      const written = completionOutputs(ctx, state.logicalTimeMs, unconsumed(ctx, envelope), mappings, outputScope(ctx, state, item), own, rest);
+      const written = completionOutputs(ctx, state.logicalTimeMs, rule, mappings, outputScope(ctx, state, item), own, rest);
       if (!written.ok) return failedWith(written.failure);
       const installed = own.length === 0 ? state
         : signal(state, { tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: own, rule: WriteRule.Outward });
-      return committed(signal(installed, effectCompletion(envelope, unconsumed(ctx, envelope), item.id.occurrence, written.value, rest)));
+      const kept = localWrites(place, item.scope, locals(rest), installed);
+      if (!kept.ok) return kept;
+      return committed(signal(kept.value, effectCompletion(place, rule, item.id.occurrence, written.value, rest)));
     }
     case EffectOutcomeTag.BusinessFailure: {
       const admitted = admitValues(ctx.program.options.bounds, outcome.outputs.map(([, value]) => value));
@@ -795,7 +884,7 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
       const owner = occurrenceOf(state, item.id.occurrence);
       if (owner === null) return semanticFailure(SemanticCause.Invariant, "effect-result-without-occurrence");
       const activation = owner.activation;
-      return committed(signal(state, {
+      return committed(signal(raisedLocals(place, item.scope, locals(outcome.outputs), state), {
         tag: SignalTag.Raise,
         event: { tag: RaisedTag.Error, code: outcome.code, message: outcome.message },
         origin: {

@@ -637,19 +637,25 @@ structure ThrowView where
   effect : Option EffectBinding := none
   /-- A Signal throw whole, for what it evaluates as it broadcasts (`Kernel.throwReads`). -/
   broadcast : Option SignalThrow := none
+  /-- Whether CIB parses the throw as a scope of its own (`Element.standsAsScope`): a Compensation throw or End
+  (`BpmnParse.java:1642`, `:3200`), a Cancel End (`:3168`) and a Message throw run as an external task (`:2556`), which is
+  named by its `type`, as CIB's mail and shell tasks are, whose throws admission refuses with it
+  (`throw.message.implementation`). -/
+  scope : Bool := false
 
 def throwView : Throw → ThrowView
   | .terminate => { terminates := true }
-  | .compensation _ => {}
+  | .compensation _ => { scope := true }
   | .signal record =>
     { signal := some { signalRef := record.signalRef, name := record.name },
       installs := (copiedMappings record.payload).map (·.target), installsAll := !(allVariables record.payload).isEmpty
       broadcast := some record }
-  | .message record => { effect := record.binding }
+  | .message record =>
+    { effect := record.binding, scope := record.implementation == some "type" }
   | .none => {}
   | .error _ => {}
   | .escalation _ => {}
-  | .cancel => {}
+  | .cancel => { scope := true }
   | .unlisted _ => {}
 
 /-- The effect a bound Message throw opens, as a Service Task's. -/
@@ -804,6 +810,36 @@ element is a child of (`Feature.Flow.openJob`), since a boundary leaves in its h
 def Element.declares (element : Element) (id : ElementId) : Bool :=
   element.header.id == id || element.envelope?.any (·.boundaries.any (·.id == id))
 
+/-- What a program's readers take of a Gateway's kind without matching it: the candidates and default of a conditional
+Gateway, whether one activation may leave on several flows at once, and whether it waits for an event. -/
+structure Routing where
+  conditional : Option (List FlowId × Option FlowId)
+  concurrent : Bool
+  waits : Bool
+
+def GatewayKind.routes : GatewayKind → Routing
+  | .exclusive candidates default => { conditional := some (candidates, default), concurrent := false, waits := false }
+  | .inclusive candidates default => { conditional := some (candidates, default), concurrent := true, waits := false }
+  | .parallel => { conditional := none, concurrent := true, waits := false }
+  | .eventBased _ => { conditional := none, concurrent := false, waits := true }
+
+/-- Whether CIB parses the element's own execution as a scope, by the element alone (`Program.standsAsScope` adds the
+one site its program decides): every `setScope(true)` of `BpmnParse` (`v2.2.0`) but a loop body's (`:1811`), which
+`Program.keepsScope` adds. A Sub-Process of any kind (`:3887`, `:3907`), an Event-Based Gateway (`:2099`), the throws
+`ThrowView.scope` names, an Activity whose work is one (`Work.scopeInLoop`) and, where the Activity does not loop, a
+Call (`:4004`), the host of a boundary that catches no compensation (`:3297`) and an Activity carrying
+`camunda:inputOutput` (`:4814`), as an Event does. CIB reads that last one by the element's presence, so the reader
+refuses an empty one (CIB-LIM-0179), and a property declaration, the one further site (`:4247`, R-51). -/
+def Element.standsAsScope (element : Element) : Bool :=
+  let parameters := !(element.parameters.1.isEmpty && element.parameters.2.isEmpty)
+  element.scope?.isSome ||
+    (element.activity?.any fun (_, payload) =>
+      payload.work.scopeInLoop || (payload.envelope.multiInstance.isNone &&
+        (parameters || payload.work.call?.isSome ||
+          payload.envelope.boundaries.any (!·.subscription.trigger.isCompensation)))) ||
+    (element.event?.any fun (_, payload) => parameters || payload.throw?.any (throwView · |>.scope)) ||
+    element.gateway?.any fun (_, payload) => payload.kind.routes.waits
+
 /-- Whether `element` waits for an input before it completes, so a token that reaches it stops in its closure: a User,
 Service or Receive Task, a Script or Business Rule Task whose result an external worker delivers, or a catching Event.
 An Event-Based Gateway passes on, since each element it leads to waits. -/
@@ -838,6 +874,32 @@ def target? (program : Program) (flow : FlowId) : Option ElementId :=
 
 def source? (program : Program) (flow : FlowId) : Option ElementId :=
   (program.flows.find? (·.id == flow)).map (·.source)
+
+/-- The Event-Based Gateway a catch Event is an arm of, if a flow from one enters it. -/
+def armedBy? (program : Program) (payload : EventPayload) : Option ElementId :=
+  payload.incoming.findSome? fun flow => (program.source? flow).bind fun source =>
+    ((program.element? source).bind (·.gateway?)).bind fun (header, gateway) =>
+      if gateway.kind.routes.waits then some header.id else none
+
+/-- Whether CIB parses the element's own execution, one instance's of a looping Activity, as a scope: the one owner of
+that reading (R-49, clause 4). `Element.standsAsScope`, and an intermediate catch no Event-Based Gateway arms
+(`BpmnParse.java:1531`). -/
+def standsAsScope (program : Program) (element : Element) : Bool :=
+  element.standsAsScope ||
+    element.event?.any fun (_, payload) => payload.catch?.isSome && (program.armedBy? payload).isNone
+
+/-- Whether CIB keeps a scope execution for the element past its completion: its own (`standsAsScope`) or its loop
+body's (`BpmnParse.java:1811`). -/
+def keepsScope (program : Program) (element : Element) : Bool :=
+  element.envelope?.any (·.multiInstance.isSome) || program.standsAsScope element
+
+/-- Whether a begun occurrence of the element enters a frame of its own whether or not it has locals to put there
+(R-49): the elements CIB parses as a scope where the profile keeps local values in a frame, and none under the standards
+reading, whose occurrences enter one only where it holds something. -/
+def framesElement (program : Program) (element : Element) : Bool :=
+  match program.options.localValues with
+  | .outputSet => false
+  | .activityLocals => program.standsAsScope element
 
 /-- Whether `element` is a process-level element of a called process. -/
 def inCalledProcess (program : Program) (element : ElementId) : Bool :=

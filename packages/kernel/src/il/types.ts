@@ -8,11 +8,11 @@
  * all-nullary Lean inductive is a plain string enum. `Option` is `T | null`, `Nat` and `Int` are safe integers, and
  * `ElementId`/`FlowId` are plain strings as on the wire. A Lean query `T.f` is exported as `tF`, `?` dropped.
  */
-// guard-exception(10): guard 8 pairs this module with `Kernel/IL/Types.lean` (847 nonblank lines on 2026-12-13, under the
+// guard-exception(10): guard 8 pairs this module with `Kernel/IL/Types.lean` (892 nonblank lines on 2026-12-17, under the
 // ceiling and so not split), so a split-off TypeScript module would stand without a Lean pair; it would also import this
-// one and be re-exported by it, a cycle. 2026-12-13: 1,217 nonblank lines.
+// one and be re-exported by it, a cycle. 2026-12-17: 1,312 nonblank lines.
 
-import { CalledElementResolution, type ExtensionForm, type ProfileOptions, type QName } from "./types/options.js";
+import { CalledElementResolution, LocalValues, type ExtensionForm, type ProfileOptions, type QName } from "./types/options.js";
 import {
   ExpressionTag, IntClass, NullTypeTag, intClassInRange, intClassWireName, untypedNull, carrierOf, intValue, nullValue, valueNullType, type KnownIntClass, type KnownNullType, type NullType, MappingDialect, MappingSourceTag, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
   VariableCopyTag, allVariables, copiedMappings, mappingExpression,
@@ -29,7 +29,7 @@ import type { JobPriorityOverride } from "./types/jobs.js";
 import type { MultiInstance } from "./types/multi-instance.js";
 import { assertNever } from "./types/expression.js";
 import type { EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger, TimerTrigger } from "./types/message.js";
-import { type FormMetadata, type Work, workIsService, workIsUser, workStandsAsJob, workReader, workReceive } from "./types/work.js";
+import { type FormMetadata, type Work, workIsService, workIsUser, workCall, workScopeInLoop, workStandsAsJob, workReader, workReceive } from "./types/work.js";
 export { candidateSplit, integerLexeme, isAscii, parseJavaInt, parseJavaLong, signedDigits, taskPriority, utcInstant, withinJavaInt } from "./types/lexical.js";
 export {
   type ComplexBehavior, type InstanceCount, InstanceCountTag, type MultiInstance, MultiInstanceBehavior, MultiInstanceMode,
@@ -66,7 +66,7 @@ export {
 export { durationExactMs, RecurrenceRuleTag, type Duration, type RecurrenceInterval, type RecurrenceRule, type TimerRecurrence } from "./types/recurrence.js";
 export {
   DecisionResultMapping, type DeclaredImplementation, type FormMetadata, type FormRef, ImplementationFamily, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork, type TaskTimeout, type UserWork, type Work,
-  WorkTag, formMetadataDeclaresForm, workCall, workIsService, workIsUser, workReceive, workStandsAsScope, workResults, workUser,
+  WorkTag, formMetadataDeclaresForm, workCall, workIsService, workIsUser, workReceive, workScopeInLoop, workResults, workUser,
 } from "./types/work.js";
 
 export type ElementId = string;
@@ -858,10 +858,17 @@ export function eventPayloadLinkCatch(payload: EventPayload): string | null {
 export interface ThrowView { readonly terminates: boolean; readonly signal: SignalTrigger | null;
   readonly installs: readonly string[]; readonly installsAll: boolean; readonly effect: EffectBinding | null;
   /** A Signal throw whole, for what it evaluates as it broadcasts (`throwReads`). */
-  readonly broadcast: SignalThrow | null; }
+  readonly broadcast: SignalThrow | null;
+  /**
+   * Whether CIB parses the throw as a scope of its own (`elementStandsAsScope`): a Compensation throw or End
+   * (`BpmnParse.java:1642`, `:3200`), a Cancel End (`:3168`) and a Message throw run as an external task (`:2556`), which is
+   * named by its `type`, as CIB's mail and shell tasks are, whose throws admission refuses with it
+   * (`throw.message.implementation`).
+   */
+  readonly scope: boolean; }
 
 export function throwView(thrown: Throw): ThrowView {
-  const none: ThrowView = { terminates: false, signal: null, installs: [], installsAll: false, effect: null, broadcast: null };
+  const none: ThrowView = { terminates: false, signal: null, installs: [], installsAll: false, effect: null, broadcast: null, scope: false };
   switch (thrown.tag) {
     case ThrowTag.Terminate: return { ...none, terminates: true };
     case ThrowTag.Signal:
@@ -870,9 +877,9 @@ export function throwView(thrown: Throw): ThrowView {
         installs: copiedMappings(thrown.payload.payload).map((mapping) => mapping.target),
         installsAll: allVariables(thrown.payload.payload).length > 0, broadcast: thrown.payload,
       };
-    case ThrowTag.Message: return { ...none, effect: thrown.payload.binding };
-    case ThrowTag.None: case ThrowTag.Error: case ThrowTag.Escalation: case ThrowTag.Compensation: case ThrowTag.Cancel:
-    case ThrowTag.Unlisted: return none;
+    case ThrowTag.Message: return { ...none, effect: thrown.payload.binding, scope: thrown.payload.implementation === "type" };
+    case ThrowTag.Compensation: case ThrowTag.Cancel: return { ...none, scope: true };
+    case ThrowTag.None: case ThrowTag.Error: case ThrowTag.Escalation: case ThrowTag.Unlisted: return none;
   }
   return assertNever(thrown);
 }
@@ -899,6 +906,58 @@ export function elementParameters(element: Element): readonly [readonly Mapping[
   const ioParameter = (mapping: Mapping): boolean => mapping.dialect === MappingDialect.IoParameter;
   const { inputs, outputs } = element.payload.envelope;
   return [inputs.filter(ioParameter), outputs.filter(ioParameter)];
+}
+
+/**
+ * What a program's readers take of a Gateway's kind without matching it: the candidates and default of a conditional
+ * Gateway, whether one activation may leave on several flows at once, and whether it waits for an event.
+ */
+export interface Routing {
+  readonly conditional: { readonly candidates: readonly FlowId[]; readonly defaultFlow: FlowId | null } | null;
+  readonly concurrent: boolean;
+  readonly waits: boolean;
+}
+
+export function gatewayKindRoutes(kind: GatewayKind): Routing {
+  switch (kind.tag) {
+    case GatewayKindTag.Exclusive:
+      return { conditional: { candidates: kind.candidates, defaultFlow: kind.default }, concurrent: false, waits: false };
+    case GatewayKindTag.Inclusive:
+      return { conditional: { candidates: kind.candidates, defaultFlow: kind.default }, concurrent: true, waits: false };
+    case GatewayKindTag.Parallel:
+      return { conditional: null, concurrent: true, waits: false };
+    case GatewayKindTag.EventBased:
+      return { conditional: null, concurrent: false, waits: true };
+  }
+  return assertNever(kind);
+}
+
+/**
+ * Whether CIB parses the element's own execution as a scope, by the element alone (`programStandsAsScope` adds the one
+ * site its program decides): every `setScope(true)` of `BpmnParse` (`v2.2.0`) but a loop body's (`:1811`), which
+ * `programKeepsScope` adds. A Sub-Process of any kind (`:3887`, `:3907`), an Event-Based Gateway (`:2099`), the throws
+ * `ThrowView.scope` names, an Activity whose work is one (`workScopeInLoop`) and, where the Activity does not loop, a Call
+ * (`:4004`), the host of a boundary that catches no compensation (`:3297`) and an Activity carrying `camunda:inputOutput`
+ * (`:4814`), as an Event does. CIB reads that last one by the element's presence, so the reader refuses an empty one
+ * (CIB-LIM-0179), and a property declaration, the one further site (`:4247`, R-51).
+ */
+export function elementStandsAsScope(element: Element): boolean {
+  if (elementScope(element) !== null) return true;
+  const parameters = elementParameters(element).some((mappings) => mappings.length > 0);
+  const activity = elementActivity(element);
+  if (activity !== null) {
+    const { work, envelope } = activity[1];
+    return workScopeInLoop(work) || (envelope.multiInstance === null &&
+      (parameters || workCall(work) !== null ||
+        envelope.boundaries.some((boundary) => !triggerIsCompensation(boundary.subscription.trigger))));
+  }
+  const event = elementEvent(element);
+  if (event !== null) {
+    const record = eventPayloadThrow(event[1]);
+    return parameters || (record !== null && throwView(record).scope);
+  }
+  const gateway = elementGateway(element);
+  return gateway !== null && gatewayKindRoutes(gateway[1].kind).waits;
 }
 
 /** The incoming flows of an element; a start Event has none. */
@@ -1152,6 +1211,51 @@ export function programTarget(program: Program, flow: FlowId): ElementId | null 
 
 export function programSource(program: Program, flow: FlowId): ElementId | null {
   return programFlow(program, flow)?.source ?? null;
+}
+
+/** The Event-Based Gateway a catch Event is an arm of, if a flow from one enters it. */
+export function programArmedBy(program: Program, payload: EventPayload): ElementId | null {
+  for (const flowId of payload.incoming) {
+    const source = programSource(program, flowId);
+    const found = source === null ? null : programElement(program, source);
+    const gateway = found === null ? null : elementGateway(found);
+    if (gateway !== null && gatewayKindRoutes(gateway[1].kind).waits) return gateway[0].id;
+  }
+  return null;
+}
+
+/**
+ * Whether CIB parses the element's own execution, one instance's of a looping Activity, as a scope: the one owner of that
+ * reading (R-49, clause 4). `elementStandsAsScope`, and an intermediate catch no Event-Based Gateway arms
+ * (`BpmnParse.java:1531`).
+ */
+export function programStandsAsScope(program: Program, element: Element): boolean {
+  if (elementStandsAsScope(element)) return true;
+  const event = elementEvent(element);
+  return event !== null && eventPayloadCatch(event[1]) !== null && programArmedBy(program, event[1]) === null;
+}
+
+/**
+ * Whether CIB keeps a scope execution for the element past its completion: its own (`programStandsAsScope`) or its loop
+ * body's (`BpmnParse.java:1811`).
+ */
+export function programKeepsScope(program: Program, element: Element): boolean {
+  return (elementEnvelope(element)?.multiInstance ?? null) !== null || programStandsAsScope(program, element);
+}
+
+/**
+ * Whether a begun occurrence of the element enters a frame of its own whether or not it has locals to put there (R-49):
+ * the elements CIB parses as a scope where the profile keeps local values in a frame, and none under the standards
+ * reading, whose occurrences enter one only where it holds something.
+ */
+export function programFramesElement(program: Program, element: Element): boolean {
+  switch (program.options.localValues) {
+    case LocalValues.OutputSet:
+      return false;
+    case LocalValues.ActivityLocals:
+      return programStandsAsScope(program, element);
+  }
+  return assertNever(program.options.localValues);
 }
 
 /** Whether `element` is a process-level element of a called process. */

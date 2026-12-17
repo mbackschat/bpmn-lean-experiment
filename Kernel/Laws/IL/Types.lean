@@ -22,6 +22,24 @@ namespace Kernel.Laws.IL
 
 open Kernel
 
+/-- What each Gateway kind routes (`GatewayKind.routes`), for `Kernel.Laws.Admission.Flow`, whose admission reads it. -/
+theorem routes_exclusive (candidates : List FlowId) (default : Option FlowId) :
+    (GatewayKind.exclusive candidates default).routes =
+      { conditional := some (candidates, default), concurrent := false, waits := false } := by
+  simp only [GatewayKind.routes]
+
+theorem routes_inclusive (candidates : List FlowId) (default : Option FlowId) :
+    (GatewayKind.inclusive candidates default).routes =
+      { conditional := some (candidates, default), concurrent := true, waits := false } := by
+  simp only [GatewayKind.routes]
+
+theorem routes_parallel : GatewayKind.parallel.routes = { conditional := none, concurrent := true, waits := false } := by
+  simp only [GatewayKind.routes]
+
+theorem routes_eventBased (instantiation : EventGatewayInstantiation) :
+    (GatewayKind.eventBased instantiation).routes = { conditional := none, concurrent := false, waits := true } := by
+  simp only [GatewayKind.routes]
+
 /-- A Gateway carries no envelope, so no loop or Multi-Instance characteristic wraps its occurrence. -/
 theorem envelope?_gateway (header : Header) (payload : GatewayPayload) :
     (Element.gateway header payload).envelope? = none := by

@@ -212,14 +212,8 @@ def processEventSubProcesses (elements : List Element) : Option String :=
 def processLevel (program : Program) (id : ElementId) : Admission.Subscriptions.EventScope :=
   .process ((program.processes.find? (·.children.contains id)).map (·.definition))
 
-/-- The Event-Based Gateway a catch Event is an arm of, if a flow from one enters it. -/
-def armOf (program : Program) (payload : EventPayload) : Option ElementId :=
-  payload.incoming.findSome? fun flow => (program.source? flow).bind fun source =>
-    ((program.element? source).bind (·.gateway?)).bind fun (header, gateway) =>
-      if (Admission.Flow.routing gateway).waits then some header.id else none
-
 /-- What `Admission.Work.deferredPosition` reads of an element's site (`Admission.Work.EventSite`), each part from its
-owner: of an Event, whether an Event-Based Gateway arms it (`armOf`) and what its throw does
+owner: of an Event, whether an Event-Based Gateway arms it (`Program.armedBy?`) and what its throw does
 (`Admission.Propagation.throwReading`); of an Activity or Scope, which of its boundaries catch compensation
 (`Admission.Subscriptions.compensates`); of a Scope, whether a child is an Event Sub-Process (`eventSubProcessStarts`);
 the default for every other element. -/
@@ -229,12 +223,12 @@ def eventSite (program : Program) (entry : Element) : Admission.Work.EventSite :
   let eventSubProcesses := (entry.scope?.map fun (_, payload) =>
     !(eventSubProcessStarts (payload.children.filterMap program.element?)).isEmpty).getD false
   match entry.event? with
-  | none => { compensationBoundaries, eventSubProcesses }
+  | none => { keepsScope := program.keepsScope entry, compensationBoundaries, eventSubProcesses }
   | some (_, payload) =>
     let thrown := payload.throw?.map (Admission.Propagation.throwReading program.options {} .caught)
-    { eventBasedTarget := (armOf program payload).isSome
+    { eventBasedTarget := (program.armedBy? payload).isSome
       endOnly := thrown.any (·.endOnly.isSome)
-      compensates := thrown.any (·.compensates)
+      keepsScope := program.keepsScope entry
       compensationBoundaries }
 
 /-- What `sites` reads of each subscription an element declares, if it is of the compared kind: a boundary's, a Receive
@@ -270,7 +264,7 @@ def sites {α : Type} (program : Program) (picks : Picks α) (element : Element)
       | some parent => .element parent
       | none => processLevel program id) false)
   let caught := (element.event?).bind fun (_, payload) => payload.catch?.bind fun subscription =>
-    (picks.caught subscription).map (declared (match armOf program payload with
+    (picks.caught subscription).map (declared (match program.armedBy? payload with
       | some gateway => .element gateway
       | none => .element id) false)
   let started := (element.start?).bind fun (header, payload) =>

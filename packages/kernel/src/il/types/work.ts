@@ -346,13 +346,11 @@ export function workStandsAsJob(work: Work): boolean {
 }
 
 /**
- * Whether CIB parses an Activity as a scope for its work alone, whatever its mappings and boundaries: a DMN Business Rule
- * Task (`BpmnParse.java:2360`), an external task (`:2556`), a Receive Task with a `messageRef` (`:2755`) and a Call
- * (`:4004`). An instance of a looping Activity whose work is none keeps its inputs in the instance's own scope occurrence
- * (`feature/work.ts` `enterLocal`). A looping Call is none in CIB, which neither reader can tell: every looping Activity is
- * a scope to `admission/work.ts` `holdsScope`, and a Call's own inputs are refused (`activity.inputMappings`).
+ * Whether CIB parses an Activity as a scope for its work alone, a loop's inner Activity included: a DMN Business Rule Task
+ * (`BpmnParse.java:2360`), an external task (`:2556`), a Receive Task with a `messageRef` (`:2755`) and a User Task with a
+ * timeout listener (`:3105`).
  */
-export function workStandsAsScope(work: Work): boolean {
+export function workScopeInLoop(work: Work): boolean {
   return (workReader(work)?.rule ?? null) !== null || workService(work)?.declared?.family === ImplementationFamily.ExternalTask ||
-    (workReceive(work)?.message.messageRef ?? null) !== null || workCall(work) !== null;
+    (workReceive(work)?.message.messageRef ?? null) !== null || (workUser(work)?.timeouts.length ?? 0) > 0;
 }

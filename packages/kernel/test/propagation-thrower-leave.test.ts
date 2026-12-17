@@ -133,7 +133,8 @@ const toVerdict = [mapping("verdict", variable("result"))];
 test("an uncaught Error in a called instance passes the Call's outputs before the task's outputs run", () => {
   const state = failed(calling(false, true, toVerdict), "CA", "UNLISTED", called, seed);
   const scopes = variablesOf(state.variables).map(([, entries]) => Object.fromEntries(entries));
-  assert.deepEqual(scopes, [{ seed: held("pending"), checkVerdict: held("pending") }, { verdict: held("rejected") }]);
+  // the middle one is the Call's frame (R-49), which holds no local
+  assert.deepEqual(scopes, [{ seed: held("pending"), checkVerdict: held("pending") }, {}, { verdict: held("rejected") }]);
   assert.deepEqual(valuesOf(state.openItems).map((item) => item.element), ["CW"]);
 });
 

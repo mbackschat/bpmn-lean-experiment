@@ -112,45 +112,24 @@ def jobs (admits : String → Bool) (envelope : Envelope) : Option String :=
   else if cycles.any (·.any (!admits ·)) then some "job.retryCycle"
   else priorities envelope.priorities
 
-/-- Whether CIB parses the element as a scope execution of its own, which keeps its subscriptions, jobs, locals and
-pending output parameters past the completion until an `asyncAfter` with no outgoing flow runs its deferred
-`ACTIVITY_END` (`PvmAtomicOperationActivityEnd.java:60-69`, `ExecutionEntity.java:518-560`): every activity scope site
-of `BpmnParse` (`v2.2.0`) an admitted Activity or Sub-Process reaches. A Multi-Instance body (`:1811`); a Sub-Process
-or Transaction (`:3887`, `:3907`), an Event Sub-Process refused before; the host of a boundary Event (`:3297`, which
-skips a compensation boundary, refused here too, its compensation subscription's timing unprobed); an element carrying
-`camunda:inputOutput` parameters (`:4814`, which CIB reads by the element's presence, so an empty one, which the IL does
-not carry and which holds nothing, passes); and the work kinds `Work.standsAsScope` names (`:2360`, `:2556`, `:2755`,
-`:4004`). The remaining activity sites are refused by the reader: a User Task's timeout task listener (`:3105`,
-`source.containmentCardinality`, its Timer not retained) and a property declaration (`:4247`, `reader.unknownProperty`). -/
-def holdsScope (element : Element) (envelope : Envelope) : Bool :=
-  envelope.multiInstance.isSome || element.scope?.isSome || !envelope.boundaries.isEmpty ||
-    !(element.parameters.1.isEmpty && element.parameters.2.isEmpty) ||
-    element.activity?.any fun (_, payload) => payload.work.standsAsScope
-
 /-- What `deferredPosition` reads of an element's site beyond the element, which `Kernel.AdmissionRegistry` fills from the
 other admissions, as no admission module imports another: of an intermediate or End Event, whether an
 Event-Based Gateway arms the Event (`eventBasedTarget`), whether it throws what only an End throws, an Error, a
-Terminate or a Cancel (`endOnly`, `Admission.Propagation.Thrown.endOnly`), and whether it throws compensation, a
-Compensation throw or a Cancel End (`compensates`, `Admission.Propagation.Thrown.compensates`); of an Activity or Scope,
-its compensation boundaries; of a Scope, whether it holds an Event Sub-Process. Every other element's site is the
+Terminate or a Cancel (`endOnly`, `Admission.Propagation.Thrown.endOnly`); of an Activity or Scope, its compensation
+boundaries; of a Scope, whether it holds an Event Sub-Process. Every other element's site is the
 default. -/
 structure EventSite where
   eventBasedTarget : Bool := false
   endOnly : Bool := false
-  compensates : Bool := false
+  /-- Whether CIB keeps a scope execution for the element (`Program.keepsScope`), which holds its subscriptions, jobs,
+  locals and pending output parameters past the completion until an `asyncAfter` with no outgoing flow runs its deferred
+  `ACTIVITY_END` (`PvmAtomicOperationActivityEnd.java:60-69`, `ExecutionEntity.java:518-560`). -/
+  keepsScope : Bool := false
   /-- The element's compensation boundaries (`Admission.Subscriptions.compensates`), whose `asyncAfter` no job stands for. -/
   compensationBoundaries : List ElementId := []
   /-- Whether the Scope holds an Event Sub-Process among its children, whose start CIB keeps in the Scope's execution
   until that execution is destroyed. -/
   eventSubProcesses : Bool := false
-
-/-- Whether CIB parses the intermediate or End Event as a scope execution of its own, as `holdsScope` reads an
-Activity: an intermediate catch no Event-Based Gateway arms (`BpmnParse.java:1531`), a Compensation throw or End
-(`:1642`, `:3200`), a Cancel End (`:3168`), and an Event carrying `camunda:inputOutput` parameters (`:4814`), which
-`eventEnvelope` refuses before. -/
-def eventHoldsScope (site : EventSite) (element : Element) (payload : EventPayload) : Bool :=
-  (payload.catch?.isSome && !site.eventBasedTarget) || site.compensates ||
-    !(element.parameters.1.isEmpty && element.parameters.2.isEmpty)
 
 /-- The position of a boundary's mark no job stands for (R-36, R-37), under every profile, as the standards profile reads
 the marks as the same extension jobs (CIB-EXT-0027): its `asyncBefore` (`boundary`), whose job CIB stands after the
@@ -181,9 +160,10 @@ occurrence with its items (`Kernel.Step.complete`); a compensation
 handler's mark; an Event Sub-Process's; the `asyncBefore` of an
 element its scope begins without a flow; an `asyncAfter` no job stands for, which no admitted position reaches since every
 other `asyncAfter` stands a job, kept as the premise `marks` needs; an `asyncAfter` with no outgoing flow on an element
-CIB keeps as a scope (`holdsScope`), whose `finish` job's run would destroy state the kernel does not hold; any other
-`asyncBefore` no job stands for, an effect host's. A looping handler is refused whole before
-(`compensation.handlerMultiInstance`), as CIB's marks are untraced there.
+CIB keeps as a scope (`EventSite.keepsScope`), whose `finish` job's run would destroy state the kernel does not hold, or
+beside a compensation boundary, the timing of whose subscription is unprobed there; any other `asyncBefore` no job stands
+for, an effect host's. A looping handler is refused whole before (`compensation.handlerMultiInstance`), as CIB's marks are
+untraced there.
 
 An intermediate or End Event's marks each stand a job on the Event's job counter (`Element.jobBefore`,
 `Element.jobAfter`), so its arms are the positions those jobs cannot stand at or CIB reads otherwise, under every
@@ -197,7 +177,7 @@ stands without a flow at the firing, after the payload write and the gateway's c
 (`PvmAtomicOperationActivityStartCancelScope.java:38-41`), where no flow arrival places it; the `asyncBefore` of an Event
 no flow arrives at (`implicitStart`), which no job stands for (`Laws.State.EventsMarkedByJobs`), an Event its scope would
 begin refused before (`scope.implicitStart`) and one beside a start Event never begun; an `asyncAfter` with no
-outgoing flow on an Event CIB keeps as a scope (`eventHoldsScope`, `noOutflowScope`); and an `asyncAfter` with more than
+outgoing flow on an Event CIB keeps as a scope (`EventSite.keepsScope`, `noOutflowScope`); and an `asyncAfter` with more than
 one outgoing flow on such an Event (`scopeOutflows`). CIB numbers a leave's jobs last flow first where the leave runs
 at its command's top, outside any loop, and in the flows' order otherwise (CIB-EXT-0027); the kernel follows it
 (`Ctx.takeOrder`, `Feature.Flow.leaveBy`), as the witnesses of `scenarios/open-rows/after-flow-order` confirm for
@@ -241,7 +221,7 @@ def deferredPosition (inPlace : Bool) (site : EventSite) (element : Element) : O
     -- hold.
     -- guard-exception(12): no admitted position reaches it, as every asyncAfter the arms above pass stands a job.
     else if after && !element.jobAfter then some "job.asynchronous.noOutflow"
-    else if after && element.outgoing.isEmpty && holdsScope element envelope then some "job.asynchronous.noOutflowScope"
+    else if after && element.outgoing.isEmpty && (site.keepsScope || !site.compensationBoundaries.isEmpty) then some "job.asynchronous.noOutflowScope"
     else if unstood && !hostWaits && !element.standsHandler then some "job.asynchronous.effectHost"
     else none
   | none, some (_, payload) =>
@@ -252,9 +232,9 @@ def deferredPosition (inPlace : Bool) (site : EventSite) (element : Element) : O
     else if site.endOnly then some "job.asynchronous.event"
     else if before && site.eventBasedTarget then some "job.asynchronous.eventBasedTarget"
     else if before && element.beginsImplicitly then some "job.asynchronous.implicitStart"
-    else if after && element.outgoing.isEmpty && eventHoldsScope site element payload then
+    else if after && element.outgoing.isEmpty && site.keepsScope then
       some "job.asynchronous.noOutflowScope"
-    else if after && element.outgoing.length > 1 && eventHoldsScope site element payload then
+    else if after && element.outgoing.length > 1 && site.keepsScope then
       some "job.asynchronous.scopeOutflows"
     else none
   -- A Gateway's marks, or none: a start Event's are refused before (`job.asynchronous.start`).

@@ -898,11 +898,19 @@ theorem calledRoot_eq (state : State) (scope : ScopeOccurrenceId) :
     state.calledRoot scope = ((state.scopeOf? scope).bind (·.calledInstance)).isSome := by
   simp only [State.calledRoot]
 
+/-- An occurrence's own scope occurrence stands, it owns it, and it is no called root. -/
+theorem localScope?_owned {state : State} {host : OccurrenceId} {scope : ScopeOccurrenceId}
+    (found : state.localScope? host = some scope) :
+    ∃ entry, (entry ∈ state.scopes ∧ entry.occurrence = some host ∧ entry.calledInstance = none) ∧ entry.id = scope := by
+  obtain ⟨entry, member, same⟩ := Option.map_eq_some_iff.mp (by simpa only [State.localScope?] using found)
+  have owned := mem_ownedBy (List.mem_of_find?_eq_some member)
+  exact ⟨entry, ⟨owned.1, owned.2, by simpa using List.find?_some member⟩, same⟩
+
 /-- The scope occurrence an occurrence owns stands. -/
 theorem localScope?_stands {state : State} {host : OccurrenceId} {scope : ScopeOccurrenceId}
-    (found : state.localScope? host = some scope) : ∃ entry ∈ state.scopes, entry.id = scope := by
-  obtain ⟨entry, member, same⟩ := Option.map_eq_some_iff.mp (by simpa only [State.localScope?] using found)
-  exact ⟨entry, (mem_ownedBy (List.mem_of_find?_eq_some member)).1, same⟩
+    (found : state.localScope? host = some scope) : ∃ entry ∈ state.scopes, entry.id = scope :=
+  let ⟨entry, owned, same⟩ := localScope?_owned found
+  ⟨entry, owned.1, same⟩
 
 /-- An occurrence's own scope is the first scope occurrence it owns that no called instance roots, else `scope`. -/
 theorem ownScope_eq (state : State) (host : OccurrenceId) (scope : ScopeOccurrenceId) :

@@ -164,24 +164,17 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/activity-local-scope/boundary-host-delegate-local.cibseven-evidence.json",
-    "firstDifference": "trace[2].openWaits.length",
-    "owners": [
-      "CIB-EXT-0015"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/activity-local-scope/fork-join-after-local.cibseven-evidence.json",
     "firstDifference": "trace[2].openWaits[0].detail.name",
     "owners": [
-      "CIB-EXT-0015"
+      "CIB-LIM-0099"
     ]
   },
   {
     "evidence": "scenarios/open-rows/activity-local-scope/fork-sibling-ends-first.cibseven-evidence.json",
     "firstDifference": "trace[2].openWaits[0].detail.name",
     "owners": [
-      "CIB-EXT-0015"
+      "CIB-LIM-0099"
     ]
   },
   {
@@ -196,13 +189,6 @@
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0176"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/activity-local-scope/plain-host-delegate-local.cibseven-evidence.json",
-    "firstDifference": "trace[2].openWaits[0].detail.assignee",
-    "owners": [
-      "CIB-EXT-0015"
     ]
   },
   {
@@ -2645,22 +2631,6 @@
     "firstDifference": "result.deployments[1].outcome.kind",
     "owners": [
       "CIB-EXT-0044"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/receive-task-payload-correlation/items-parallel-local-correlation.cibseven-evidence.json",
-    "firstDifference": "trace[5].outcome",
-    "owners": [
-      "CIB-LIM-0039",
-      "CIB-EXT-0025",
-      "CIB-LIM-0040"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/receive-task-payload-correlation/items-parallel-local-element.cibseven-evidence.json",
-    "firstDifference": "trace[5].outcome",
-    "owners": [
-      "CIB-LIM-0039"
     ]
   },
   {

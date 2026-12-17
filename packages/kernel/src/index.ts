@@ -52,7 +52,7 @@ export { definitionCapabilities, hostRequirements, hostView, nameWithinBound, re
 export {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
   TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, WorkTag, allVariables, assertNever, compareStrings, copiedMappings, elementActivity, elementEnvelope, elementHeader, elementScope, programBoundary,
-  programElement, programTarget, utf8ByteSize,
+  programElement, programFramesElement, programTarget, utf8ByteSize,
 } from "./il/types.js";
 export type {
   Element, Envelope, EventPayload, GatewayKind, Header, Mapping, MultiInstance, Program, ScopeKind, Subscription, Throw,
@@ -62,7 +62,7 @@ export {
   DeliveryTriggerTag, EffectOutcomeTag, FailureTag, HaltTag, HostAnswerTag, HostRequestTag, InputTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,
   itemKeyText, leaveFlows, insertOccurrence, occurrenceList, orderedFilter, orderedFind, orderedValues, parkedList,
   heldList, multiInstanceList, iterationList, runIndexes, recordsOfSorted, runningOfSorted, orderedEntries,
-  insertScope, scopeList, insertItem, itemList, variablesList, orderedInsert,
+  insertScope, scopeList, insertItem, itemList, openItemAttachedTo, OpenKindTag, variablesList, orderedInsert,
 } from "./state.js";
 export type { Compensable, CompensationRun, Compensations, FeatureSlots, Issue, MultiInstanceRun, Occurrence, Variables } from "./state.js";
 export { ActivationRole, compareScopeOccurrenceId, instanceText, rootScope, scopeParent } from "./state/key.js";
