@@ -229,6 +229,28 @@ def Rivals (ctx : Ctx) (G : Option UnitKey → Groups) (rule : Rule ctx.program)
     (∀ x y, own x → own' y → Active s x → Active s y → x ≠ y ∧ ¬ Mates s x y) → Comes ctx rule own d log s g x → Comes ctx rule own' d log s g y →
     (G d).owed s (home (G d) s x0 x) → (G d).owed s (home (G d) s y0 y) → (G d).Clear s (home (G d) s x0 x) (home (G d) s y0 y)
 
+/-- The homes of what two bursts hold are clear of each other. -/
+theorem Turns.clears (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit ctx.program s) (kinds : ∀ i, UnitKind ctx inv (K i)) (sorted : Sorted K)
+    (turns : Turns ctx G (Covering K) fans begin_ rest first start) (keyed : Keys ctx G (gathered fans begin_ rest) first start) (rivals : Rivals ctx G (gathered fans begin_ rest) first start)
+    (holds : ∀ {d' log' a ga}, Derived Registry.hooks ctx (gathered fans begin_ rest) none first start (begin_ start) d' log' a ga → inv a)
+    (pre : Derived Registry.hooks ctx (gathered fans begin_ rest) none first start (begin_ start) d log s g) (bursts : Bursts s x0 own) (bursts' : Bursts s y0 own')
+    (active0 : Active s x0) (active0' : Active s y0) (foes : ∀ x y, own x → own' y → Active s x → Active s y → x ≠ y ∧ ¬ Mates s x y) :
+    ∀ x y, Comes ctx (gathered fans begin_ rest) own d log s g x → Comes ctx (gathered fans begin_ rest) own' d log s g y →
+      (G d).Clear s (home (G d) s x0 x) (home (G d) s y0 y) := by
+  have homed : ∀ {x0 x : Item} {own : Item → Prop}, Bursts s x0 own → Active s x0 → Comes ctx (gathered fans begin_ rest) own d log s g x → own (home (G d) s x0 x) :=
+    fun bursts active0 ⟨inside, _, _, _, _, trail, active⟩ => (trail.homed turns keyed pre bursts active0 _ inside (.inl active)).1
+  have side : ∀ {x0 x y : Item} {own own' : Item → Prop}, Bursts s x0 own → Active s x0 → (∀ x y, own x → own' y → Active s x → Active s y → x ≠ y ∧ ¬ Mates s x y) →
+      Comes ctx (gathered fans begin_ rest) own d log s g x → own' y → Active s y → (G d).Clear s (home (G d) s x0 x) y :=
+    fun bursts active0 foes ⟨inside, _, _, _, _, trail, active⟩ other stands => (trail.beside lawful fit kinds sorted turns keyed holds pre bursts active0 stands
+      (fun mine => (foes _ _ mine other stands stands).1 rfl) fun _ mine mates => (foes _ _ mine other mates.1 stands).2 mates).2.1 _ inside (.inl active) (.inl active)
+  intro x y comes comes'
+  rcases home_held (G := G d) active0' y with live | owed
+  · exact side bursts active0 foes comes (homed bursts' active0' comes') live
+  rcases home_held (G := G d) active0 x with live | owed'
+  · exact (side bursts' active0' (fun y x inY inX activeY activeX => ⟨Ne.symm (foes x y inX inY activeX activeY).1, fun mates => (foes x y inX inY activeX activeY).2 mates.symm⟩)
+      comes' (homed bursts active0 comes) live).symm
+  · exact rivals pre bursts bursts' active0 active0' foes comes comes' owed' owed
+
 open Classical in
 /-- **Two bursts part pair by pair**: each pair where its two homes part, a group either burst ends among them. Two tokens or idle checks, each
 with every signal it leads to, and two batches alike. -/
@@ -241,18 +263,7 @@ theorem Turns.spotted (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit 
   have met := (turns.partings pre).met
   have homed : ∀ {x0 x : Item} {own : Item → Prop}, Bursts s x0 own → Active s x0 → Comes ctx (gathered fans begin_ rest) own d log s g x → own (home (G d) s x0 x) :=
     fun bursts active0 ⟨inside, _, _, _, _, trail, active⟩ => (trail.homed turns keyed pre bursts active0 _ inside (.inl active)).1
-  have side : ∀ {x0 x y : Item} {own own' : Item → Prop}, Bursts s x0 own → Active s x0 → (∀ x y, own x → own' y → Active s x → Active s y → x ≠ y ∧ ¬ Mates s x y) →
-      Comes ctx (gathered fans begin_ rest) own d log s g x → own' y → Active s y → (G d).Clear s (home (G d) s x0 x) y :=
-    fun bursts active0 foes ⟨inside, _, _, _, _, trail, active⟩ other stands => (trail.beside lawful fit kinds sorted turns keyed holds pre bursts active0 stands
-      (fun mine => (foes _ _ mine other stands stands).1 rfl) fun _ mine mates => (foes _ _ mine other mates.1 stands).2 mates).2.1 _ inside (.inl active) (.inl active)
-  have clear : ∀ x y, Comes ctx (gathered fans begin_ rest) own d log s g x → Comes ctx (gathered fans begin_ rest) own' d log s g y →
-      (G d).Clear s (home (G d) s x0 x) (home (G d) s y0 y) := fun x y comes comes' => by
-    rcases home_held (G := G d) active0' y with live | owed
-    · exact side bursts active0 foes comes (homed bursts' active0' comes') live
-    rcases home_held (G := G d) active0 x with live | owed'
-    · exact (side bursts' active0' (fun y x inY inX activeY activeX => ⟨Ne.symm (foes x y inX inY activeX activeY).1, fun mates => (foes x y inX inY activeX activeY).2 mates.symm⟩)
-        comes' (homed bursts active0 comes) live).symm
-    · exact rivals pre bursts bursts' active0 active0' foes comes comes' owed' owed
+  have clear := turns.clears lawful fit kinds sorted keyed rivals holds pre bursts bursts' active0 active0' foes
   obtain ⟨spare, _⟩ := met x0 y0 (.inl active0) (.inl active0') ((turns.grouped pre).clear active0 active0' (foes x0 y0 bursts.begins bursts'.begins active0 active0').1)
   -- The spot of a pair is chosen by the two homes alone, so an item born keeps its parent's.
   let spot : Item → Item → Spot ctx.program := fun x y => if found : ∃ spot, Met (G d) (Covering K) s g (home (G d) s x0 x) (home (G d) s y0 y) spot then found.choose else spare
