@@ -127,7 +127,7 @@ theorem throw_turn (unmarked : Unmarked ctx.program) (unoffered : Unoffered Regi
     stays := said.stays
     kept := said.kept
     clear := said.clear
-    mates := fun z _ _ ⟨_, _, _, ⟨_, same, _⟩, _⟩ => by cases same
+    mates := fun _ z _ _ _ ⟨_, _, _, ⟨_, same, _⟩, _⟩ => by cases same
     born := fun y new => ⟨.inl (live new), .inl ⟨live new, said.ended y new, by rw [branched new]; exact ext y new⟩⟩
     siblings := fun x y new new' apart => ?_
     arms := fun x y new new' apart => by rw [branched new, branched new']; exact .inl ⟨live new, said.arms x y new new' apart.1⟩

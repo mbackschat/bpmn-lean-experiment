@@ -533,7 +533,7 @@ theorem turn_ (goes : Next stage key next) : Turn groupless groupless (Covering 
       cases same
       have := keys_apart
       simp_all [Stage.todo]
-  mates := fun _ _ _ ⟨active, _, _, ⟨_, same, _⟩, _⟩ => by cases same
+  mates := fun _ _ _ _ _ ⟨active, _, _, ⟨_, same, _⟩, _⟩ => by cases same
   forks := fun x y new held new' held' clear => by
     obtain ⟨k, f, rfl, member⟩ := active_token (held_active.mp held)
     obtain ⟨k', f', rfl, member'⟩ := active_token (held_active.mp held')

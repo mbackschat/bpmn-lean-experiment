@@ -29,7 +29,7 @@ structure Fanned (G G' : Groups) (cover : State → Laws.Flow.Account → Item �
   stays : ∀ y, Active s y → G'.Held after y → ¬ Ends y ∨ (∃ key, y = .signal key) → Active after y
   kept : ∀ y account, G.Held s y → G'.Held after y → G.Covers cover s account y → G'.Covers cover after account y
   clear : ∀ x y, G.Held s x → G.Held s y → G'.Held after x → G'.Held after y → G'.Clear after x y → G.Clear s x y
-  mates : ∀ z (a b : Branch ctx.program), Mates s p z → a.Sibling b → a.Ordered b → cover s (a.against b) p → cover s (b.against a) z → ¬ G'.Held after z
+  mates : ∀ x z (a b : Branch ctx.program), (¬ G.Held s x ∧ G'.Held after x) → Mates s p z → a.Sibling b → a.Ordered b → cover s (a.against b) p → cover s (b.against a) z → ¬ G'.Held after z
   born : ∀ y, New y → G'.Held after y ∧ ((Active after y ∧ ¬ Ends y ∧ fans.ext d unit s after y = [branch y]) ∨ (Ends y ∧ fans.own d unit s after [branch y]))
   siblings : ∀ x y, New x → New y → G'.Clear after x y → (branch x).Sibling (branch y) ∧ ((branch x).Ordered (branch y) → Mates after x y)
   arms : ∀ x y, New x → New y → G'.Clear after x y → G'.Covers cover after ((branch x).against (branch y)) x

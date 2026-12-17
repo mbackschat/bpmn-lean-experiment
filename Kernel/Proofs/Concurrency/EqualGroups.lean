@@ -119,7 +119,7 @@ structure Turn (G G' : Groups) (cover : State → Laws.Flow.Account → Item →
   clear : ∀ x y, G.Held s x → G.Held s y → G'.Held after x → G'.Held after y → G'.Clear after x y → G.Clear s x y
   outside : ∀ x z, ¬ G.Held s x → G'.Held after x → G.Held s z → G'.Held after z → G'.Clear after x z →
     G.Clear s p z ∨ (Ends z ∧ ¬ Active s z ∧ Forked G' cover fans d unit s after x z)
-  mates : ∀ z (a b : Branch ctx.program), Mates s p z → a.Sibling b → a.Ordered b → cover s (a.against b) p → cover s (b.against a) z → ¬ G'.Held after z
+  mates : ∀ x z (a b : Branch ctx.program), (¬ G.Held s x ∧ G'.Held after x) → Mates s p z → a.Sibling b → a.Ordered b → cover s (a.against b) p → cover s (b.against a) z → ¬ G'.Held after z
   forks : ∀ x y, ¬ G.Held s x → G'.Held after x → ¬ G.Held s y → G'.Held after y → G'.Clear after x y → Forked G' cover fans d unit s after x y
 
 section Step
@@ -186,7 +186,7 @@ theorem Partings.carried (partings : Partings G cover s g) (grouped : Grouped G 
       have mates := met.mates ordered
       obtain ⟨_, _, covered⟩ := there
       obtain ⟨_, _, covered'⟩ := met.right.live mates.2.1
-      exact absurd heldZ (turn.mates z _ _ mates met.sibling ordered covered covered')
+      exact absurd heldZ (turn.mates x z _ _ ⟨new, heldX⟩ mates met.sibling ordered covered covered')
     · exact forked_met named inParent forked
   refine ⟨fun x active => ?_, fun x y heldX heldY clear => ?_⟩
   · by_cases was : G.Held s x
