@@ -8,6 +8,8 @@
  * so the input is `unsupported` (`interrupted-before-wait`): where the walk orders two firings of one micro-step's
  * writes (`Conditions.overtakes`), and where a queued signal finds what it names removed (`Step.stale`). A firing of a
  * begin's own first evaluation interrupts before the begin's behaviour queues anything, so it commits (CIB-INT-0098).
+ * Under `OvertakenFiring.dropped` two firings of one evaluation commit, the journal naming the dropped one
+ * (`condition-simultaneous.test.ts`); firings of two writes stay refused, as here under both.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -141,7 +143,8 @@ const throwerModel = (oneVariable: boolean, when = holds): Json => {
     flow("c2", "WC", "EC"), flow("w1", "W", "EW"), flow("r1", "R", "ER"), flow("bo", "BO", "HO"), flow("ho", "HO", "EHO"),
     flow("rs", "RS", "T2"), flow("t2", "T2", "RE"), flow("n1", "SN", "EN"));
 };
-const thrower = (oneVariable: boolean): Program => admitted(throwerModel(oneVariable), { branchSchedule: "declarationDepthFirst" });
+const thrower = (oneVariable: boolean): Program =>
+  admitted(throwerModel(oneVariable), { branchSchedule: "declarationDepthFirst", overtakenFiring: "refused" });
 
 test("the standards schedule refuses the fork whose Event Sub-Process may throw before or after a sibling opens the catch", () => {
   const present = (name: string): Json =>

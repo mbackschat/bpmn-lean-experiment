@@ -116,6 +116,7 @@ import {
   inOpenOrder, type OccurrenceId,
   scopeHead,
   scopeOf,
+  recordDropped,
   requested,
   type ItemSite, ItemSiteTag, itemByElement, itemsIn, openItemPassive,
 } from "../state.js";
@@ -560,10 +561,11 @@ export function evaluateBegun(
   const evaluated = evaluateItems(ctx, [...attached, ...(opened === null ? [] : standingStarts(ctx, state, opened))], state);
   if (!evaluated.ok) return failedWith(evaluated.failure);
   const [current, fired] = evaluated.value;
-  const firings = resolveContests(ctx, current, [], fired);
-  if (!firings.ok) return failedWith(firings.failure);
-  const after = fireAll(null, firings.value, current);
-  return committed([after, firings.value.some((item) => interrupts(ctx, after, host, opened, item))]);
+  const resolved = resolveContests(ctx, current, [], fired);
+  if (!resolved.ok) return failedWith(resolved.failure);
+  const [firings, dropped] = resolved.value;
+  const after = fireAll(null, firings, recordDropped(current, dropped));
+  return committed([after, firings.some((item) => interrupts(ctx, after, host, opened, item))]);
 }
 
 // Root start triggers

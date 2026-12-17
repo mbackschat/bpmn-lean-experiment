@@ -554,6 +554,10 @@ reduces to, so a law reads this one equation (`Laws.State.recordWrites_eq`). -/
 def recordWrites (state : State) (facts : List WriteFact) : State :=
   { state with draft := { state.draft with writes := state.draft.writes ++ facts } }
 
+/-- The running micro-step's dropped firings `facts`, a plain edit of the draft (`Laws.State.recordDropped_eq`). -/
+def recordDropped (state : State) (facts : List DroppedFact) : State :=
+  { state with draft := { state.draft with dropped := state.draft.dropped ++ facts } }
+
 /-- The journal fact that `source` sets `name` in `scope`'s own variables to `value`, or removes it where `value` is
 `none`; recorded before the write itself, whose kind it reads off the variables held. -/
 abbrev recordWrite (state : State) (scope : ScopeOccurrenceId) (name : String) (value : Option Value) (source : WriteSource) :

@@ -52,7 +52,7 @@ const everyOption: Json = {
   multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt", multiInstanceCollection: "sequentialReread",
   businessRuleTask: "decisionTable", scriptTask: "javascript", configuredTask: "refused",
   inclusiveJoinReach: "outgoingOnly", branchSchedule: "declarationDepthFirst", conditionalRetrigger: "eachWrite",
-  overtakenFiring: "dropped",
+  overtakenFiring: "refused",
   malformedTimer: "rollsBackArming", messageNames: "addresses", scopeStart: "required", signalNames: "addresses",
   signalPayload: "variables", signalDelivery: "occurrenceTargeted", conditionalStart: "submittedContext",
   calledElementResolution: "cibKey", messageThrowForms: "cibForms", deploymentErrors: "cibDeployment",

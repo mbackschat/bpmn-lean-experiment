@@ -8,6 +8,7 @@
  */
 import {
   ConditionalRetrigger,
+  OvertakenFiring,
   ValueTag,
   assertNever,
   elementEnvelope,
@@ -42,7 +43,7 @@ import {
   type WriteEvent,
   itemKeyText, itemsInOrder, sameItemKey, type OccurrenceId,
   scopeOf,
-  orderedSize, ownedBy,
+  orderedSize, ownedBy, keyOf, occurrenceOf, recordDropped, type DroppedFact,
   compareItemKey, itemList, type ItemKey, type OrderedMap, orderedEntries, orderedGet, orderedInsert,
   requested, openItemAttachedTo, openItemPassive, ItemSiteTag,
 } from "../../state.js";
@@ -276,6 +277,12 @@ function walk(
   return live.length === 0 ? committed(firings) : failed(FailureTag.Unsupported, contestCode(ctx, contest));
 }
 
+/** Lean's `interruptsAround`: whether firing `later` interrupts the scope occurrence in which `item`'s own work would continue. */
+function interruptsAround(ctx: Ctx, state: State, later: OpenItem, item: OpenItem): boolean {
+  const withdraw = withdrawal(ctx, later);
+  return withdraw !== null && region(state, withdraw).includes(item.scope);
+}
+
 /**
  * Whether a firing of `sequence` interrupts the scope occurrence in which another, earlier in it, continues: its handler
  * begins there or its boundary's token leaves into it, and the kernel runs the interruption's removal before that work
@@ -290,6 +297,37 @@ function overtakes(ctx: Ctx, state: State, sequence: readonly OpenItem[]): boole
 }
 
 /**
+ * Lean's `settleOvertaken`: the firings of one evaluation that fire, in order, and the journal's records of those a later
+ * one's interruption overtakes, under `OvertakenFiring.dropped`: each occurred and is consumed, and its continuation is
+ * cancelled before it begins. BPMN 2.0.2 allows it, since a token's movement has no timing constraint (§13.3.1,
+ * `BPMN-2.0.2.md:12302`) and the Activity is terminated whenever its interrupting Event occurs (§10.5.6, `:8183`); it
+ * orders neither before the other, so that the cancellation comes first is the kernel's schedule. The dropped item stays
+ * open until the interrupting firing withdraws it. A Conditional's firing carries no data, so none is lost with it. An
+ * Event Sub-Process start and a boundary of its Sub-Process are two EventDefinitions even where their conditions are equal,
+ * as the ranking that names the boundary alone takes them: admission refuses the one form that shares a definition
+ * (`Subscription.definitionRefs`), whose inline handler §10.5.6 (`:8211-8217`) performs before the boundary may fire.
+ */
+function settleOvertaken(ctx: Ctx, state: State, firings: readonly OpenItem[]): readonly [readonly OpenItem[], readonly DroppedFact[]] {
+  switch (ctx.program.options.overtakenFiring) {
+    case OvertakenFiring.Refused:
+      return [firings, []];
+    case OvertakenFiring.Dropped: {
+      const fires: OpenItem[] = [];
+      const dropped: DroppedFact[] = [];
+      for (const item of [...firings].reverse()) {
+        const later = fires.find((other) => interruptsAround(ctx, state, other, item));
+        const occurred = occurrenceOf(state, item.id.occurrence);
+        const interrupting = later === undefined ? null : occurrenceOf(state, later.id.occurrence);
+        if (later === undefined || occurred === null || interrupting === null) fires.unshift(item);
+        else dropped.unshift({ occurrence: keyOf(state, occurred), interruptedBy: keyOf(state, interrupting) });
+      }
+      return [fires, dropped];
+    }
+  }
+  return assertNever(ctx.program.options.overtakenFiring);
+}
+
+/**
  * The firings of one evaluation (one arming, or one offered write) in order. Of `fired`, the items it found true in
  * evaluation order, two compete when firing one withdraws the other (`withdrawnBy`), and a contest is a connected set of
  * competing items: which fires and in which order is a choice neither BPMN, which states no order for simultaneous
@@ -298,11 +336,13 @@ function overtakes(ctx: Ctx, state: State, sequence: readonly OpenItem[]): boole
  * uncontested item fires at its place in evaluation order, a contest at the place of its first member. `earlier` are
  * the firings earlier writes of the micro-step enqueued; an item one of their withdrawing firings (`pending`) withdraws,
  * a member of this evaluation's contests or not, takes part in none: that firing runs first and leaves it nothing to
- * fire. A sequence in which a firing interrupts where an earlier one continues is `unsupported` (`overtakes`).
+ * fire. A firing that interrupts where an earlier one of the sequence continues overtakes it (`overtakes`): the earlier one is
+ * dropped and journaled where the profile says so (`settleOvertaken`), and a sequence that still holds such a pair is
+ * `unsupported`.
  */
 export function resolveContests(
   ctx: Ctx, state: State, earlier: readonly OpenItem[], offered: readonly OpenItem[],
-): Result<readonly OpenItem[]> {
+): Result<readonly [readonly OpenItem[], readonly DroppedFact[]]> {
   const pending = earlier.filter((item) => withdrawal(ctx, item) !== null);
   const gone = pending.flatMap((item) => withdrawnBy(ctx, state, item));
   const fired = offered.filter((item) => !gone.includes(itemKeyText(item.id)));
@@ -324,9 +364,11 @@ export function resolveContests(
     firings.push(...walked.value);
     handled.push(...contest.map((member) => itemKeyText(member.id)));
   }
+  if (!overtakes(ctx, state, [...earlier, ...firings])) return committed([firings, []]);
+  const [fires, dropped] = settleOvertaken(ctx, state, firings);
   // dynamic-only(mechanism CIB-LIM-0055): which Conditions hold at one evaluation is the run's data
-  if (overtakes(ctx, state, [...earlier, ...firings])) return failed(FailureTag.Unsupported, "interrupted-before-wait");
-  return committed(firings);
+  if (overtakes(ctx, state, [...earlier, ...fires])) return failed(FailureTag.Unsupported, "interrupted-before-wait");
+  return committed([fires, dropped]);
 }
 
 /** The Conditional trigger of the element `id`'s subscription, if it has one. */
@@ -427,10 +469,11 @@ export function offerWrites(ctx: Ctx, writes: readonly WriteEvent[], state: Stat
       [current] = next.value;
       if (next.value[1]) fired.push(item);
     }
-    const firings = resolveContests(ctx, current, earlier, fired);
-    if (!firings.ok) return failedWith(firings.failure);
-    current = fireAll(write, firings.value, current);
-    earlier.push(...firings.value);
+    const resolved = resolveContests(ctx, current, earlier, fired);
+    if (!resolved.ok) return failedWith(resolved.failure);
+    const [firings, dropped] = resolved.value;
+    current = fireAll(write, firings, recordDropped(current, dropped));
+    earlier.push(...firings);
   }
   return committed(current);
 }

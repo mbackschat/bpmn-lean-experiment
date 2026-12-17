@@ -53,6 +53,7 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
   fire _ _ _ formed fireable :=
     have ⟨_, member, same, conditional⟩ := fireable
     same ▸ queue_wellFormed formed ⟨fireSound_of_open formed member conditional, fun _ => nofun⟩
+  recordDropped _ facts formed := Laws.State.recordDropped_wellFormed formed facts
   rekindJob _ item detail formed member phased :=
     Laws.State.rekindItem_wellFormed formed item.id (.job detail) (fun _ _ _ _ => Laws.State.job_awaits detail)
       (fun other inside same => by

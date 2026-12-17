@@ -561,6 +561,7 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     (ops : Laws.Subscriptions.SubscriptionsOps program (WellFormed program)) :
     Laws.Subscriptions.SubscriptionsOps program fun s => WellFormed program s ∧ rel s where
   fire s id write holds fireable := ⟨ops.fire s id write holds.1 fireable, side.signal holds.2 _⟩
+  recordDropped s facts holds := ⟨ops.recordDropped s facts holds.1, side.recordDropped facts holds.2⟩
   rekindJob s item detail holds member phased :=
     ⟨ops.rekindJob s item detail holds.1 member phased, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
   rekindTimer s item detail holds member kept :=
@@ -972,14 +973,14 @@ theorem endsInv_sourced (ops : Proofs.Step.RegisteredOps WellFormed) (b : State)
 
 /-! ## The draft the registered hooks leave -/
 
-/-- The registered hooks keep whatever holds of the draft when told of a cancellation, which no feature hears, or of
-variable writes, which Subscriptions offers to Conditional items by queueing the firings they decide
-(`Laws.Subscriptions`). -/
+/-- The registered hooks keep whatever holds of the draft, but for the firings it records as dropped (`undropped`), when
+told of a cancellation, which no feature hears, or of variable writes, which Subscriptions offers to Conditional items by
+queueing the firings they decide and recording the others (`Laws.Subscriptions`). -/
 theorem registered_keeps (keeps : Draft → Prop) :
-    (∀ ctx occurrence state after, keeps state.draft → Registry.hooks.cancelled ctx occurrence state = .ok after →
-      keeps after.draft) ∧
-    ∀ ctx writes state after, keeps state.draft → Registry.hooks.written ctx writes state = .ok after →
-      keeps after.draft :=
+    (∀ ctx occurrence state after, keeps (undropped state.draft) → Registry.hooks.cancelled ctx occurrence state = .ok after →
+      keeps (undropped after.draft)) ∧
+    ∀ ctx writes state after, keeps (undropped state.draft) → Registry.hooks.written ctx writes state = .ok after →
+      keeps (undropped after.draft) :=
   ⟨fun _ _ _ _ kept ran => by
     rw [Laws.Registry.hooks_cancelled] at ran
     cases ran

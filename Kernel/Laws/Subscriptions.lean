@@ -74,6 +74,8 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
   fire : ∀ state id write, inv state →
     (∃ item ∈ itemList state.openItems, item.id = id ∧ item.kind.view.conditional.isSome = true) →
     inv (state.signal (.fire id (.condition write)))
+  /-- The journal's records of firings an interruption overtook (`Conditions.settleOvertaken`). -/
+  recordDropped : ∀ state facts, inv state → inv (state.recordDropped facts)
   /-- What an open job waits for replaced (`State.rekindItem`, `Feature.Subscriptions.setJobRetries`), its phase kept.
   Each rekind and opener field is stated over one kind's payload (opener reshape P, owner 2026-12-11), so a clause indexed
   by kind holds of what it opens by that kind alone (`Laws.State.Sited`). -/
@@ -240,6 +242,11 @@ theorem Stored.fireable {state : State} {item other : OpenItem} (stored : Stored
   let ⟨found, member, named, waits⟩ := stored conditional
   ⟨found, member, named.trans same, waits⟩
 
+theorem Stored.recordDropped {state : State} {item : OpenItem} (stored : Stored state item) (facts : List DroppedFact) :
+    Stored (state.recordDropped facts) item := by
+  rw [Laws.State.recordDropped_eq]
+  exact stored
+
 theorem fireAll_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) (write : Option WriteEvent) :
     ∀ (items : List OpenItem) (state : State), inv state → (∀ item ∈ items, Fireable state item) →
       inv (Feature.Subscriptions.fireAll write items state)
@@ -310,10 +317,44 @@ theorem contestOf_sub {linked : OpenItem → OpenItem → Bool} {fired : List Op
     · exact held
     · exact contestOf_sub fuel _ fun m inside => (List.mem_filter.mp inside).1
 
+/-- Of one evaluation's firings each fires or is overtaken by one that does, and nothing else fires. -/
+theorem settleOvertaken_settles (ctx : Ctx) (state : State) (firings : List OpenItem) :
+    (∀ item ∈ (Feature.Subscriptions.settleOvertaken ctx state firings).1, item ∈ firings) ∧
+      ∀ item ∈ firings, item ∈ (Feature.Subscriptions.settleOvertaken ctx state firings).1 ∨
+        ∃ later ∈ (Feature.Subscriptions.settleOvertaken ctx state firings).1,
+          Feature.Subscriptions.interruptsAround ctx state later item = true := by
+  unfold Feature.Subscriptions.settleOvertaken
+  split
+  · exact ⟨fun _ inside => inside, fun _ inside => .inl inside⟩
+  · induction firings with
+    | nil => exact ⟨fun _ inside => inside, fun _ inside => .inl inside⟩
+    | cons item rest ih =>
+      rw [List.foldr_cons]
+      generalize List.foldr _ _ rest = settled at ih ⊢
+      obtain ⟨fires, dropped⟩ := settled
+      dsimp only at ih ⊢
+      split
+      · rename_i fact found
+        obtain ⟨later, first, -⟩ := Option.bind_eq_some_iff.mp (by simpa only [bind] using found)
+        refine ⟨fun other inside => List.mem_cons_of_mem _ (ih.1 other inside), fun other inside => ?_⟩
+        rcases List.mem_cons.mp inside with rfl | below
+        · exact .inr ⟨later, List.mem_of_find?_eq_some first,
+            List.find?_some (p := (Feature.Subscriptions.interruptsAround ctx state · other)) first⟩
+        · exact ih.2 other below
+      · refine ⟨fun other inside => ?_, fun other inside => ?_⟩
+        · rcases List.mem_cons.mp inside with rfl | below
+          · exact List.mem_cons_self
+          · exact List.mem_cons_of_mem _ (ih.1 other below)
+        · rcases List.mem_cons.mp inside with rfl | below
+          · exact .inl List.mem_cons_self
+          · rcases ih.2 other below with fires | ⟨later, member, around⟩
+            · exact .inl (List.mem_cons_of_mem _ fires)
+            · exact .inr ⟨later, List.mem_cons_of_mem _ member, around⟩
+
 /-- What an evaluation's contests resolve to fires, by key, items it found true: a pending firing only a live member's
 key (`walk_keys`). -/
-theorem resolveContests_keys {ctx : Ctx} {state : State} {earlier fired firings : List OpenItem}
-    (ran : Feature.Subscriptions.resolveContests ctx state earlier fired = .ok firings) :
+theorem resolveContests_keys {ctx : Ctx} {state : State} {earlier fired firings : List OpenItem} {dropped : List DroppedFact}
+    (ran : Feature.Subscriptions.resolveContests ctx state earlier fired = .ok (firings, dropped)) :
     ∀ x ∈ firings, ∃ y ∈ fired, y.id = x.id := by
   unfold Feature.Subscriptions.resolveContests at ran
   dsimp only at ran
@@ -346,10 +387,12 @@ theorem resolveContests_keys {ctx : Ctx} {state : State} {earlier fired firings 
           have := contestOf_sub _ [item] (fun m same => by rw [List.mem_singleton.mp same]; exact inside) y contestant
           exact ⟨y, (List.mem_filter.mp this).1, same⟩
   split at ran
-  · obtain ⟨_, thrown, _⟩ := ok_bind ran
-    cases thrown
   · cases ran
     exact kept
+  · split at ran
+    · cases ran
+    · cases ran
+      exact fun x inside => kept x ((settleOvertaken_settles ctx state found).1 x inside)
 
 /-- An evaluation keeps every item stored. -/
 theorem evaluateItem_stored {ctx : Ctx} {evaluated : OpenItem} {trigger : ConditionTrigger} {state after : State}
@@ -788,6 +831,11 @@ theorem fireAll_armFrame {before state : State} (frame : ArmFrame before state) 
   | nil => exact frame
   | cons item rest next => exact next (frame.fire _ _)
 
+/-- The records of dropped firings are the draft's alone. -/
+theorem recordDropped_armFrame (state : State) (facts : List DroppedFact) : ArmFrame state (state.recordDropped facts) := by
+  rw [Laws.State.recordDropped_eq]
+  exact { ArmFrame.refl state with instances := fun _ => by apply Laws.State.instanceOf_congr <;> rfl }
+
 /-- Evaluating items the state stores keeps `inv` and an arming's frame, and what fires is Conditional and still stored. -/
 theorem evaluateItems_frame {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {items fired : List OpenItem}
     {state after : State} (holds : inv state) (stored : ∀ item ∈ items, Stored state item)
@@ -843,7 +891,7 @@ theorem evaluateBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : Subscripti
     inv after ∧ ArmFrame state after := by
   unfold Feature.Subscriptions.evaluateBegun at ran
   obtain ⟨⟨evaluated, fired⟩, evaluation, ran⟩ := ok_bind ran
-  obtain ⟨firings, resolved, ran⟩ := ok_bind ran
+  obtain ⟨⟨firings, dropped⟩, resolved, ran⟩ := ok_bind ran
   cases ran
   obtain ⟨kept, frame, found⟩ := evaluateItems_frame ops holds (fun item inside => by
     rcases List.mem_append.mp inside with attached | standing
@@ -860,9 +908,10 @@ theorem evaluateBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : Subscripti
         obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
         obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
         exact itemsIn_stored (List.mem_of_find?_eq_some standing)) evaluation
-  refine ⟨fireAll_keeps ops _ _ _ kept fun item inside => ?_, fireAll_armFrame frame _ _⟩
+  refine ⟨fireAll_keeps ops _ _ _ (ops.recordDropped _ dropped kept) fun item inside => ?_,
+    fireAll_armFrame (frame.trans (recordDropped_armFrame _ _)) _ _⟩
   obtain ⟨source, member, same⟩ := resolveContests_keys resolved item inside
-  exact (found source member).2.fireable (found source member).1 same
+  exact ((found source member).2.recordDropped dropped).fireable (found source member).1 same
 
 /-- `Hooks.written` keeps an arming's frame: it evaluates open items in place and queues their firings. -/
 theorem offerWrites_armFrame {ctx : Ctx} {writes : List WriteEvent} {state after : State}
@@ -873,10 +922,10 @@ theorem offerWrites_armFrame {ctx : Ctx} {writes : List WriteEvent} {state after
   refine foldlM_holds (holds := fun pair => ArmFrame state pair.1) _ ?_ _ _ (.refl _) folded
   intro ⟨current, earlier⟩ write next _ kept stepped
   obtain ⟨⟨evaluated, fired⟩, inner, stepped⟩ := ok_bind stepped
-  obtain ⟨firings, resolved, stepped⟩ := ok_bind stepped
+  obtain ⟨⟨firings, dropped⟩, resolved, stepped⟩ := ok_bind stepped
   cases stepped
   have evaluatedFrame := foldlM_holds (holds := fun pair => ArmFrame state pair.1) _ ?step _ _ kept inner
-  · exact fireAll_armFrame evaluatedFrame _ _
+  · exact fireAll_armFrame (evaluatedFrame.trans (recordDropped_armFrame _ _)) _ _
   case step =>
     intro ⟨current, fired⟩ ⟨item, trigger⟩ next _ kept stepped
     obtain ⟨⟨evaluated, fires⟩, evaluation, stepped⟩ := ok_bind stepped
@@ -899,15 +948,15 @@ theorem offerWrites_keeps {inv : State → Prop} (ops : SubscriptionsOps program
   refine foldlM_holds (holds := fun pair => inv pair.1) _ ?_ _ _ holds folded
   intro ⟨current, earlier⟩ write next _ kept stepped
   obtain ⟨⟨evaluated, fired⟩, inner, stepped⟩ := ok_bind stepped
-  obtain ⟨firings, resolved, stepped⟩ := ok_bind stepped
+  obtain ⟨⟨firings, dropped⟩, resolved, stepped⟩ := ok_bind stepped
   cases stepped
   have evaluated := foldlM_holds (holds := fun pair => (inv pair.1 ∧
     ∀ offer ∈ Feature.Subscriptions.writeCandidates ctx current write, Stored pair.1 offer.1) ∧
       ∀ item ∈ pair.2, item.kind.view.conditional.isSome = true ∧ Stored pair.1 item) _ ?step _ _
     ⟨⟨kept, fun offer inside => ?candidate⟩, fun _ inside => by cases inside⟩ inner
-  · refine fireAll_keeps ops _ _ _ evaluated.1.1 fun item inside => ?_
+  · refine fireAll_keeps ops _ _ _ (ops.recordDropped _ dropped evaluated.1.1) fun item inside => ?_
     obtain ⟨source, member, same⟩ := resolveContests_keys resolved item inside
-    exact (evaluated.2 source member).2.fireable (evaluated.2 source member).1 same
+    exact ((evaluated.2 source member).2.recordDropped dropped).fireable (evaluated.2 source member).1 same
   case step =>
     intro ⟨state, fired⟩ ⟨item, trigger⟩ next inside ⟨⟨kept, stored⟩, found⟩ stepped
     obtain ⟨⟨evaluated, fires⟩, evaluation, stepped⟩ := ok_bind stepped

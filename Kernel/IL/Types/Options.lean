@@ -340,13 +340,13 @@ inductive ConditionalRetrigger where
   deriving DecidableEq
 
 /-- What a firing does whose work an interruption of the same evaluation removes before that work begins. BPMN 2.0.2
-orders no simultaneous triggers (§13.4.4) and times no token on a Sequence Flow (§13.3), so the interruption may come
-before the work. -/
+orders no simultaneous triggers (§13.4.4) and times no token on a Sequence Flow (§13.3.1), so the interruption may come
+before the work (`Feature.Subscriptions.settleOvertaken`). -/
 inductive OvertakenFiring where
   /-- The input is refused (`interrupted-before-wait`): CIB runs the first firing to its wait first (CIB-LIM-0055). -/
   | refused
   /-- The firing occurred and is consumed, and its continuation is cancelled before it begins, which the journal says
-  (`Transition.dropped`). Admission refuses the selection (`profile.overtakenFiring.dropped`). -/
+  (`Transition.dropped`). -/
   | dropped
   deriving DecidableEq
 
@@ -664,7 +664,7 @@ structure ProfileOptions where
   inclusiveJoinReach : InclusiveJoinReach := .withBoundaries
   branchSchedule : BranchSchedule := .orderInvariant
   conditionalRetrigger : ConditionalRetrigger := .edge
-  overtakenFiring : OvertakenFiring := .refused
+  overtakenFiring : OvertakenFiring := .dropped
   malformedTimer : MalformedTimer := .refused
   messageNames : MessageNames := .description
   scopeStart : ScopeStart := .implicit

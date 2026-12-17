@@ -99,7 +99,7 @@
     "inclusiveJoinReach": "withBoundaries",
     "branchSchedule": "orderInvariant",
     "conditionalRetrigger": "edge",
-    "overtakenFiring": "refused",
+    "overtakenFiring": "dropped",
     "malformedTimer": "refused",
     "messageNames": "description",
     "scopeStart": "implicit",

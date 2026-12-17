@@ -807,6 +807,11 @@ export function recordWrites(state: State, facts: readonly WriteFact[]): State {
   return facts.length === 0 ? state : { ...state, draft: { ...state.draft, writes: [...writeFacts(state.draft), ...facts] } };
 }
 
+/** Lean's `State.recordDropped`: the running micro-step's dropped firings `facts`, a plain edit of the draft. */
+export function recordDropped(state: State, facts: readonly DroppedFact[]): State {
+  return facts.length === 0 ? state : { ...state, draft: { ...state.draft, dropped: [...(state.draft.dropped ?? []), ...facts] } };
+}
+
 /**
  * Lean's `State.recordWrite`: the journal fact that `source` sets `name` in `scope`'s own variables to `value`, or removes
  * it where `value` is null; recorded before the write itself, whose kind it reads off the variables held.

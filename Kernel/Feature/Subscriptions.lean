@@ -281,8 +281,8 @@ def evaluateBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : 
     Except Failure (State × Bool) := do
   let attached := if boundaries then inOpenOrder ctx.positionLe (state.attachedItems host.id) else []
   let (state, fired) ← evaluateItems ctx (attached ++ (opened.map (standingStarts ctx state)).getD []) state
-  let firings ← resolveContests ctx state [] fired
-  let state := fireAll none firings state
+  let (firings, dropped) ← resolveContests ctx state [] fired
+  let state := fireAll none firings (state.recordDropped dropped)
   pure (state, firings.any (interrupts ctx state host opened))
 
 /-! ## Root start triggers -/

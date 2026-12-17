@@ -82,12 +82,6 @@ export const rows: readonly Row[] = [
     control: option({ timerZone: null }),
   },
   {
-    code: "profile.overtakenFiring.dropped",
-    description: "a firing dropped where an interruption overtakes it",
-    mutate: option({ overtakenFiring: "dropped" }),
-    control: option({ overtakenFiring: "refused" }),
-  },
-  {
     code: "profile.handlerEscalation.reentersHandler",
     description: "CIB's re-entry of a handler an Escalation from deeper inside it matches",
     mutate: option({ handlerEscalation: "reentersHandler" }),

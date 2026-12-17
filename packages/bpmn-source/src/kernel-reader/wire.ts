@@ -376,7 +376,7 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     inclusiveJoinReach: selects("CIB-INT-0020") ? "outgoingOnly" : "withBoundaries",
     branchSchedule: selects("CIB-OP-0016") ? "declarationDepthFirst" : "orderInvariant",
     conditionalRetrigger: selects("CIB-EXT-0035") ? "eachWrite" : "edge",
-    overtakenFiring: "refused",
+    overtakenFiring: selects("CIB-OP-0016") ? "refused" : "dropped",
     malformedTimer: selects("CIB-EXT-0036") ? "rollsBackArming" : "refused",
     messageNames: selects("CIB-LIM-0022") ? "addresses" : "description",
     scopeStart: selects("CIB-LIM-0024") ? "required" : "implicit",

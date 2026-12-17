@@ -152,6 +152,10 @@ def walk (ctx : Ctx) (withdraws : OpenItem → OpenItem → Bool) (pending conte
   -- dynamic-only(via contestCode): which Conditions hold at one evaluation is the run's data
   if live.isEmpty then pure firings else throw (.unsupported (contestCode ctx contest))
 
+/-- Whether firing `later` interrupts the scope occurrence in which `item`'s own work would continue. -/
+def interruptsAround (ctx : Ctx) (state : State) (later item : OpenItem) : Bool :=
+  (withdrawal ctx later).any fun withdraw => (withdraw.region state).contains item.scope
+
 /-- Whether a firing of `sequence` interrupts the scope occurrence in which another, earlier in it, continues: its
 handler begins there or its boundary's token leaves into it, and the kernel runs the interruption's removal before that
 work reaches its first wait, where CIB runs each firing to its wait first (CIB-LIM-0055). -/
@@ -159,6 +163,27 @@ def overtakes (ctx : Ctx) (state : State) (sequence : List OpenItem) : Bool :=
   sequence.zipIdx.any fun (later, index) =>
     let region := ((withdrawal ctx later).map (·.region state)).getD []
     (sequence.take index).any fun earlier => earlier.id != later.id && region.contains earlier.scope
+
+/-- The firings of one evaluation that fire, in order, and the journal's records of those a later one's interruption
+overtakes, under `OvertakenFiring.dropped`: each occurred and is consumed, and its continuation is cancelled before it
+begins. BPMN 2.0.2 allows it, since a token's movement has no timing constraint (§13.3.1, `BPMN-2.0.2.md:12302`) and the
+Activity is terminated whenever its interrupting Event occurs (§10.5.6, `:8183`); it orders neither before the other, so
+that the cancellation comes first is the kernel's schedule. The dropped item stays open until the interrupting firing
+withdraws it. A Conditional's firing carries no data, so none is lost with it. An Event Sub-Process start and a boundary
+of its Sub-Process are two EventDefinitions even where their conditions are equal, as the ranking that names the boundary
+alone takes them: admission refuses the one form that shares a definition (`Subscription.definitionRefs`), whose inline
+handler §10.5.6 (`:8211-8217`) performs before the boundary may fire. -/
+def settleOvertaken (ctx : Ctx) (state : State) (firings : List OpenItem) : List OpenItem × List DroppedFact :=
+  match ctx.program.options.overtakenFiring with
+  | .refused => (firings, [])
+  | .dropped => firings.foldr (fun item (fires, dropped) =>
+      let overtaken : Option DroppedFact := do
+        let later ← fires.find? (interruptsAround ctx state · item)
+        pure { occurrence := state.keyOf (← state.occurrence? item.id.occurrence)
+               interruptedBy := state.keyOf (← state.occurrence? later.id.occurrence) }
+      match overtaken with
+      | some fact => (fires, fact :: dropped)
+      | none => (item :: fires, dropped)) ([], [])
 
 /-- The firings of one evaluation (one arming, or one offered write) in order. Of `fired`, the items it found true in
 evaluation order, two compete when firing one withdraws the other (`withdrawnBy`), and a contest is a connected set of
@@ -168,8 +193,11 @@ input's ranking decides it (`walk`) and the kernel takes none. An
 uncontested item fires at its place in evaluation order, a contest at the place of its first member. `earlier` are
 the firings earlier writes of the micro-step enqueued; an item one of their withdrawing firings (`pending`) withdraws,
 a member of this evaluation's contests or not, takes part in none: that firing runs first and leaves it nothing to
-fire. A sequence in which a firing interrupts where an earlier one continues is `unsupported` (`overtakes`). -/
-def resolveContests (ctx : Ctx) (state : State) (earlier fired : List OpenItem) : Except Failure (List OpenItem) := do
+fire. A firing that interrupts where an earlier one of the sequence continues overtakes it (`overtakes`): the earlier one
+is dropped and journaled where the profile says so (`settleOvertaken`), and a sequence that still holds such a pair is
+`unsupported`. -/
+def resolveContests (ctx : Ctx) (state : State) (earlier fired : List OpenItem) :
+    Except Failure (List OpenItem × List DroppedFact) := do
   let pending := earlier.filter fun item => (withdrawal ctx item).isSome
   let gone := pending.flatMap (withdrawnBy ctx state)
   let fired := fired.filter fun item => !gone.contains item.id
@@ -182,9 +210,12 @@ def resolveContests (ctx : Ctx) (state : State) (earlier fired : List OpenItem) 
       | [only] => pure (firings ++ [only], handled ++ [only.id])
       | contest => pure (firings ++ (← walk ctx withdraws pending contest), handled ++ contest.map (·.id)))
     (([] : List OpenItem), ([] : List ItemKey))
-  -- dynamic-only(mechanism CIB-LIM-0055): which Conditions hold at one evaluation is the run's data
-  if overtakes ctx state (earlier ++ firings) then throw (.unsupported "interrupted-before-wait")
-  pure firings
+  if !overtakes ctx state (earlier ++ firings) then pure (firings, [])
+  else
+    let (fires, dropped) := settleOvertaken ctx state firings
+    -- dynamic-only(mechanism CIB-LIM-0055): which Conditions hold at one evaluation is the run's data
+    if overtakes ctx state (earlier ++ fires) then throw (.unsupported "interrupted-before-wait")
+    else pure (fires, dropped)
 
 /-- The Conditional trigger of the element `id`'s subscription, if it has one. -/
 def conditionOf? (ctx : Ctx) (id : ElementId) : Option ConditionTrigger :=
@@ -261,8 +292,8 @@ def offerWrites (ctx : Ctx) (writes : List WriteEvent) (state : State) : Outcome
     let (state, fired) ← ordered.foldlM (fun (state, fired) (item, trigger) => do
       let (state, fires) ← evaluateItem ctx item trigger state
       pure (state, if fires then fired ++ [item] else fired)) (state, [])
-    let firings ← resolveContests ctx state earlier fired
-    pure (fireAll (some write) firings state, earlier ++ firings))
+    let (firings, dropped) ← resolveContests ctx state earlier fired
+    pure (fireAll (some write) firings (state.recordDropped dropped), earlier ++ firings))
     (state, ([] : List OpenItem))
   pure state
 

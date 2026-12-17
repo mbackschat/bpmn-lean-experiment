@@ -17,8 +17,13 @@ namespace Kernel.Proofs.Cancellation
 
 open Kernel
 
-/-- What a micro-step journals: its draft, the transitions of the units that ran and the writes it logged. -/
-abbrev journalOf (s : State) : Draft × TreeMap UnitKey Transition compare × List WriteEvent := (s.draft, s.transitions, s.writes)
+/-- A draft without the firings it records as dropped, the one thing of it Subscriptions writes (`State.recordDropped`). -/
+abbrev undropped (draft : Draft) : Draft := { draft with dropped := [] }
+
+/-- What a micro-step journals: its draft, but for the dropped firings (`undropped`), the transitions of the units that
+ran and the writes it logged. -/
+abbrev journalOf (s : State) : Draft × TreeMap UnitKey Transition compare × List WriteEvent :=
+  (undropped s.draft, s.transitions, s.writes)
 
 private theorem signal_journal (s : State) (signal : Signal) : journalOf (s.signal signal) = journalOf s := by
   rw [Laws.State.signal_eq]
@@ -35,7 +40,7 @@ private theorem withdrawInside_journal (s : State) (scope : ScopeOccurrenceId) :
 private theorem withdrawOccurrence_journal (s : State) (id : OccurrenceId) : journalOf (s.withdrawOccurrence id) = journalOf s := by
   have kept := Laws.State.withdrawAll_kept (s.ownedBy id) ((s.closeOwnItems id).disarm id)
   rw [Laws.State.withdrawOccurrence_def]
-  exact Prod.ext (kept.draft.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def]))
+  exact Prod.ext (congrArg undropped <| kept.draft.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def]))
     (Prod.ext (kept.transitions.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def]))
       (kept.writes.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def])))
 
@@ -51,7 +56,7 @@ private theorem openSubscription_journal (s : State) (kind : OpenKind)
     (element : ElementId) (scope : ScopeOccurrenceId) (site : ItemSite) :
     journalOf (s.openSubscription kind element scope site).1 = journalOf s := by
   rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
-  exact Prod.ext (Laws.State.reserve_reserves s element scope site.role).draft
+  exact Prod.ext (congrArg undropped (Laws.State.reserve_reserves s element scope site.role).draft)
     (Prod.ext (Laws.State.reserve_reserves s element scope site.role).transitions
       (Laws.State.reserve_reserves s element scope site.role).writes)
 
@@ -60,6 +65,7 @@ withdraw and rekind items and disarm hosts, and a subscription reserves its occu
 theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap UnitKey Transition compare × List WriteEvent → Prop) :
     Laws.Subscriptions.SubscriptionsOps program fun s => keeps (journalOf s) where
   fire s _ _ same _ := by rw [signal_journal]; exact same
+  recordDropped _ _ same := by rw [Laws.State.recordDropped_eq]; exact same
   rekindJob _ _ _ same _ _ := by rw [Laws.State.rekindItem_eq]; exact same
   rekindTimer _ _ _ same _ _ := by rw [Laws.State.rekindItem_eq]; exact same
   rekindConditional _ _ _ same _ := by rw [Laws.State.rekindItem_eq]; exact same
@@ -99,9 +105,9 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
   jobBegin s _ _ same _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
   jobHandler s _ _ _ same _ _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
 
-/-- Subscriptions' operations keep whatever holds of the draft. -/
+/-- Subscriptions' operations keep whatever holds of the draft but for the dropped firings. -/
 theorem subscriptionsOps_draft (program : Program) (keeps : Draft → Prop) :
-    Laws.Subscriptions.SubscriptionsOps program fun s => keeps s.draft :=
+    Laws.Subscriptions.SubscriptionsOps program fun s => keeps (undropped s.draft) :=
   subscriptionsOps_journal program fun journal => keeps journal.1
 
 /-- Subscriptions' operations keep the transitions. -/
