@@ -144,8 +144,6 @@ export const mutants: Readonly<Record<string, Mutant>> = {
     edits: [
       answered("called", "step/commit.js", "sameInstanceName(name, state.instanceId) || orderedGetD(state.calledIn, name, compareInstanceName, 0) !== 0",
         "sameInstanceName(name, state.instanceId) || __cw.scanGetD(state.calledIn, name, compareInstanceName, 0) !== 0"),
-      answered("called", "step/commit.js", "orderedGetD(state.calledIn, name, compareInstanceName, 0) !== 0 && utf8ByteSize(instanceText(name)) > bound",
-        "__cw.scanGetD(state.calledIn, name, compareInstanceName, 0) !== 0 && utf8ByteSize(instanceText(name)) > bound"),
     ],
   },
   activations: {
