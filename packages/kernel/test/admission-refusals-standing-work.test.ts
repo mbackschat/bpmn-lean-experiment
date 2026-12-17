@@ -145,6 +145,15 @@ const keptRecord = (second: Json | string) => model(
     user("U"), throwing("X", compensateAll), end("E")],
   along("S>P PS>A A>PE P>U U>X X>E HS>G G>T1 G>T2 T1>V1 T2>V2 V1>HE1 V2>HE2"));
 
+/**
+ * The instances of the parallel loop `M` each wait at two catches: `C1` of `One`, whose path throws `thrown`, and `C2` of
+ * `Two`, which the broadcast of `One` leaves standing, so that the throws of two instances meet there.
+ */
+const twoBatches = (thrown: string) => model(
+  [start("S"), scope("M", "embedded", {}, { multiInstance: loop({ outputDataItem: null }) }), start("MS", null, [], "M"), gateway("G", "parallel", {}, "M"),
+    catchEvent("C1", hears("One"), [], "M"), throwing("T", throws(thrown), "M"), catchEvent("C2", hears("Two"), [], "M"), ...ends("M", "ME1", "ME2"), end("E")],
+  along("S>M MS>G G>C1 G>C2 C1>T T>ME1 C2>ME2 M>E"));
+
 const interference = "flow.concurrentInterference";
 const rows: readonly Row[] = [
   { code: interference, description: "two Compensation throws over one standing record", mutate: oneRecord(compensateAll), control: oneRecord("none") },
@@ -161,5 +170,6 @@ const rows: readonly Row[] = [
   { code: interference, description: "a Compensation throw beside the end of a standing compensable Sub-Process", mutate: recordLeft(true), control: recordLeft(false) },
   { code: interference, description: "a Compensation throw beside the end of a standing Sub-Process that hands a record up", mutate: recordHandedUp(true), control: recordHandedUp(false) },
   { code: "flow.concurrentWrite", description: "two tokens at one catch, one reading what the other writes", mutate: openTwice(true), control: openTwice(false) },
+  { code: "multiInstance.concurrentInstances", description: "one Signal's batch of loop instances throwing the Signal of another", mutate: twoBatches("Two"), control: twoBatches("Three") },
 ];
 refusalTests("standing work", rows);

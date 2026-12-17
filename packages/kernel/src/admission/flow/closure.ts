@@ -348,13 +348,19 @@ export const signalled = (subscription: Subscription): boolean => triggerView(su
 
 /**
  * Whether one throw may resume subscriptions to both Signals: they have one address, the `signalRef` under
- * `SignalNames.Identifier` (PC-SIGNAL-02). Under `SignalNames.Addresses`, whose name may be an expression, and where
- * either names none, any two may.
+ * `SignalNames.Identifier` (PC-SIGNAL-02), two that name none alike. Under `SignalNames.Addresses`, whose name may be an
+ * expression, any two may. An equality, so that the Signals of a program fall into classes (`broadcasts`).
  */
 function sameSignal(program: Program, left: SignalTrigger, right: SignalTrigger): boolean {
+  if (program.options.signalNames !== SignalNames.Identifier) return true;
   const [ref, other] = [left.signalRef, right.signalRef];
-  return program.options.signalNames !== SignalNames.Identifier || ref === null || other === null ||
-    (ref.namespace === other.namespace && ref.localName === other.localName);
+  return ref === null || other === null ? ref === other : ref.namespace === other.namespace && ref.localName === other.localName;
+}
+
+/** The Signal whose subscription `visit` resumes. */
+function caughtSignal(visit: Visit): SignalTrigger | null {
+  const subscription = visitSubscription(visit);
+  return subscription === null ? null : triggerView(subscription.trigger).signal;
 }
 
 /** The Signal subscriptions a Signal throw of `element` may resume, any of the program to its Signal (BPMN 2.0.2 §10.5.1, `sameSignal`). */
@@ -369,18 +375,14 @@ export function signalsCaught(program: Program, element: Element): Visit[] {
   }, other));
 }
 
-/** `wakes`, resumptions of Signal subscriptions, by the broadcast that may make them: one resumes those to one Signal (`sameSignal`). */
+/** The batches of `wakes`, resumptions of Signal subscriptions: for each Signal they catch, all one broadcast of it resumes (`sameSignal`). */
 export function broadcasts(program: Program, wakes: readonly Visit[]): Visit[][] {
-  const groups: { signal: SignalTrigger; visits: Visit[] }[] = [];
-  for (const visit of wakes) {
-    const subscription = visitSubscription(visit);
-    const signal = subscription === null ? null : triggerView(subscription.trigger).signal;
-    if (signal === null) continue;
-    const group = groups.find((found) => sameSignal(program, found.signal, signal));
-    if (group === undefined) groups.push({ signal, visits: [visit] });
-    else group.visits.push(visit);
-  }
-  return groups.map(({ visits }) => visits);
+  const signals = wakes.flatMap((visit) => caughtSignal(visit) ?? []);
+  return signals.filter((signal, at) => signals.findIndex((first) => sameSignal(program, first, signal)) === at)
+    .map((signal) => wakes.filter((visit) => {
+      const caught = caughtSignal(visit);
+      return caught !== null && sameSignal(program, signal, caught);
+    }));
 }
 
 export const conditional = (subscription: Subscription): boolean => triggerCondition(subscription.trigger) !== null;
