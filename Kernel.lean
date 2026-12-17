@@ -204,6 +204,7 @@ public import Kernel.Laws.State.Witnesses
 public import Kernel.Laws.State.Writes
 public import Kernel.Laws.Step
 public import Kernel.Laws.Step.Activations
+public import Kernel.Laws.Step.Arm
 public import Kernel.Laws.Step.Assign
 public import Kernel.Laws.Step.Begin
 public import Kernel.Laws.Step.Bodied

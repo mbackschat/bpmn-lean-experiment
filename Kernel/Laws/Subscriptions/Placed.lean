@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.Step.Contract
+public import Kernel.Laws.Step.Arm
 public import Kernel.Laws.Hooks
 public import Kernel.Laws.State.Wait
 
