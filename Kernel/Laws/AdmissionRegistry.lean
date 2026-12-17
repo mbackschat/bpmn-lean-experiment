@@ -757,6 +757,16 @@ theorem withdrawn_of_admit {program : Program} (admitted : AdmissionRegistry.adm
   (Laws.Admission.Flow.signalled_apart grounded (placed_of_admit admitted) member
     (fanOuts_of_admit admitted scheduled member).signalled).2 visit other wakes wakes'
 
+/-- **What every write of an admitted program wakes is apart** (`QueuingMechanism.writes`). -/
+theorem writes_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .writes left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | writes member pair =>
+    exact Laws.Admission.Flow.written_apart grounded (placed_of_admit admitted) member
+      (fanOuts_of_admit admitted scheduled member).written pair
+
 /-- **The instances of every parallel loop of an admitted program are apart** (`QueuingMechanism.instances`). -/
 theorem instances_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
     (grounded : Laws.Admission.Flow.Grounded (reading program) program)

@@ -1019,4 +1019,47 @@ theorem thrownSignal_iff {element : Element} {signal : SignalTrigger} :
   · rintro ⟨thrown, ⟨header, payload, typed, throws⟩, signals⟩
     simp only [typed, Option.bind_some, throws, signals]
 
+/-! ## What one write wakes, and what a completion queues -/
+
+theorem queuedBeside_eq {reading : Reading} {program : Program} {element : Element} :
+    Kernel.Admission.Flow.queuedBeside reading program element = Kernel.Admission.Flow.beyond reading program element true ++
+      if ((element.envelope?).bind (·.multiInstance)).isSome then [.enters element] else [] := by
+  unfold Kernel.Admission.Flow.queuedBeside
+  rfl
+
+/-- A wake the law says a write may cause, `writeWakes` lists. -/
+theorem writeWakes_mem {program : Program} (canonical : Canonical program) {written : NameSet} {visit : Laws.Flow.Visit}
+    (wakes : Laws.Flow.WriteWakes program written visit) :
+    Seated program visit ∧ ofLaw visit ∈ Kernel.Admission.Flow.writeWakes program written := by
+  unfold Kernel.Admission.Flow.writeWakes
+  cases wakes with
+  | conditional catching makes =>
+    exact ⟨programCatching_seated catching, List.mem_append_left _ (List.mem_filter.mpr
+      ⟨conditionalCatches_mem catching, mayMakeTrue_of (fun _ => id) id makes⟩)⟩
+  | release seated holds reads =>
+    exact ⟨seated, List.mem_append_right _ (releasedBy_mem canonical seated holds reads rfl)⟩
+
+/-- A visit some write may wake is a Conditional resumption or the release of an element that may hold. -/
+theorem wakeable_mem {program : Program} (canonical : Canonical program) {visit : Laws.Flow.Visit}
+    (wakes : Laws.Flow.Wakeable program visit) :
+    Seated program visit ∧ ofLaw visit ∈ Kernel.Admission.Flow.conditionalCatches program ++ Kernel.Admission.Flow.releasable program := by
+  obtain ⟨written, wakes⟩ := wakes
+  refine ⟨(writeWakes_mem canonical wakes).1, ?_⟩
+  cases wakes with
+  | conditional catching _ => exact List.mem_append_left _ (conditionalCatches_mem catching)
+  | release seated holds _ =>
+    exact List.mem_append_right _ (List.mem_map.mpr ⟨_, List.mem_filter.mpr ⟨seated, mayHold_of canonical seated holds⟩, rfl⟩)
+
+/-- A wake the law says `element` holds is a Conditional resumption of its own or its own release. -/
+theorem owns_mem {program : Program} (canonical : Canonical program) {element : Element}
+    (seated : element ∈ program.elements) {visit : Laws.Flow.Visit} (owns : Laws.Flow.Owns program element visit) :
+    Seated program visit ∧ ofLaw visit ∈ Kernel.Admission.Flow.catching Kernel.Admission.Flow.conditional element ++
+      if Kernel.Admission.Flow.mayHold program element then [.released element] else [] := by
+  cases owns with
+  | conditional caught => exact ⟨catching_seated seated caught, List.mem_append_left _ (catching_mem (picks := Kernel.Admission.Flow.conditional) caught)⟩
+  | release holds =>
+    refine ⟨seated, List.mem_append_right _ ?_⟩
+    rw [ite_eq_left (mayHold_of canonical seated holds)]
+    exact List.mem_cons_self
+
 end Kernel.Laws.Admission.Flow
