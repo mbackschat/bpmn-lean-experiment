@@ -4,11 +4,12 @@ public import Kernel.Hooks
 
 /-! # Step: the parked joins a quiescent closure offers again
 
-Which parked join `Kernel.Step.settle` fires once no signal, token or idle scope occurrence is left (`reoffer?`): the
-order it offers the parked arrivals' joins in, the arrival it offers each join slot, and the unit key the offer runs as.
-Under `BranchSchedule.orderInvariant` every join fires here as its slot's own unit (DC16), so each choice reads the
-join slot and order positions, never the parking order; under `declarationDepthFirst` a Parallel join fires in place
-and the offers keep parking order, read as order positions (DC14).
+Which parked joins `Kernel.Step.settle` fires once no signal, token or idle scope occurrence is left (`readyJoins`), its
+round: the order it offers the join slots in, the arrival it offers each, and the unit key each offer runs as.
+Under `BranchSchedule.orderInvariant` every join fires here as its slot's own unit, and the joins ready at one rest fire
+in one round (DC16), so each choice reads the join slot and order positions, never the parking order; under
+`declarationDepthFirst` a Parallel join fires in place, a round is one join, and the offers keep parking order, read as
+order positions (DC14).
 -/
 
 public section
@@ -27,10 +28,10 @@ greatest order position, so the offer, and the unit it runs as, are the slot's w
 def slotOffer (ctx : Ctx) (slot : List Parked) : Option Parked :=
   Parked.leastBy (fun a b => ctx.positionLe b a) slot
 
-/-- The offer of the join slot of the parked arrival `waiting`, whose arrivals `slot` holds (`reoffer?`), when no slot
-offered before it fired: its join is offered the arrival `slotOffer` picks among the arrivals of `slot` parked on that
-join in that scope occurrence, under the offer's unit, and fires when the offer queues a signal (`some`), `none` when it
-does not; a parked flow leading to no gateway is an invariant failure. -/
+/-- The offer of the join slot of the parked arrival `waiting`, whose arrivals `slot` holds: its join
+is offered the arrival `slotOffer` picks among the arrivals of `slot` parked on that join in that scope occurrence, under
+the offer's unit, and fires when the offer queues a signal (`some`), `none` when it does not; a parked flow leading to
+no gateway is an invariant failure. -/
 def offerParked (hooks : Hooks) (ctx : Ctx) (state : State) (waiting : Parked) (slot : List Parked) :
     Except Failure (Option (ElementId × ScopeOccurrenceId × OccurrenceId × State)) :=
   match (ctx.program.target? waiting.flow).bind ctx.program.element? with
@@ -88,11 +89,11 @@ def scopeSlots (state : State) (scope : ScopeOccurrenceId) : List SlotKey :=
 def joinSlots (state : State) : List SlotKey :=
   (keepRuns (state.slots.parkedIndex.buckets.map (·.scope))).flatMap (scopeSlots state)
 
-/-- The join slots `reoffer?` offers, once each (DC14) and in the order it offers them. Under `declarationDepthFirst`
+/-- The join slots `readyJoins` offers, once each (DC14) and in the order it offers them. Under `declarationDepthFirst`
 parking order, read as the order positions of the slots' first arrivals (`slotPosition`), since each arrival parks in the
 unit that issued its occurrence and the commit numbers positions in that order. Under `orderInvariant` by join slot, in
-key order, since parking order is the order the closure ran the arrivals in and which ready join fires first decides
-what the next firing sees (DC16). -/
+key order, since parking order is the order the closure ran the arrivals in, which the journal's order would follow
+(DC16). -/
 def offerKeys (ctx : Ctx) (state : State) : List SlotKey :=
   let slots := joinSlots state
   match ctx.program.options.branchSchedule with
@@ -100,21 +101,40 @@ def offerKeys (ctx : Ctx) (state : State) : List SlotKey :=
     ((slots.map fun slot => (slot, slotPosition ctx state slot)).mergeSort fun a b => ctx.positionLe a.2 b.2).map Prod.fst
   | .orderInvariant => slots
 
-/-- The arrival `reoffer?` offers each join slot (`slotPick`), in `offerKeys`' order. -/
-def offerSlots (ctx : Ctx) (state : State) : List Parked :=
-  (offerKeys ctx state).filterMap (slotPick ctx state)
-
-/-- The first parked join that fires when it is offered again, as the gateway, its scope occurrence and the state it
-leaves. Table 13.3 activates an Inclusive join by the state, not by an arrival, and `settle` offers the parked joins
-only once no signal, token or idle scope occurrence is left, so `Feature.Flow.positions` sees every position: a
-completion still queued is no position it can see. Each join slot is offered one parked occurrence (`slotOffer`), in
-`offerSlots`. Under `declarationDepthFirst` a Parallel join is ready only on an arrival, so offering it never fires it;
-under `orderInvariant` every join fires here (`Feature.Flow.parksOnly`). -/
-def reoffer? (hooks : Hooks) (ctx : Ctx) (state : State) :
+/-- The offer of the join slot `slot`: of the arrival it is offered (`slotPick`, `offerParked`), `none` when it holds none
+or its join does not fire. -/
+def offerSlot (hooks : Hooks) (ctx : Ctx) (state : State) (slot : SlotKey) :
     Except Failure (Option (ElementId × ScopeOccurrenceId × OccurrenceId × State)) :=
-  (offerSlots ctx state).foldlM (init := none) fun found offer =>
-    match found with
-    | some _ => .ok found
-    | none => offerParked hooks ctx state offer [offer]
+  match slotPick ctx state slot with
+  | none => .ok none
+  | some offer => offerParked hooks ctx state offer [offer]
+
+/-- Whether a closure runs one continuation at a time, each to its next rest, in an order the schedule fixes: under
+`declarationDepthFirst`, as CIB continues one execution after another, so no unit is left to choose (`Step.Schedule`)
+and a round is one join, the first that is ready, drained before any other is offered. Under `orderInvariant` any enabled
+unit may run next and a round is every join ready at the rest: BPMN 2.0.2 Tables 13.1 and 13.3 activate a gateway by the
+state and order no two that are activated at once, and a join drained before its neighbour fires would decide what the
+neighbour's conditions read and which arrivals it consumes (DC16). -/
+def oneAtATime : BranchSchedule → Bool
+  | .orderInvariant => false
+  | .declarationDepthFirst => true
+
+/-- The round among `slots`, each offered by `offer`: those that fire, in order, or the first of them alone when `alone`. -/
+def roundOf {α β ε : Type} (alone : Bool) (offer : α → Except ε (Option β)) : List α → Except ε (List α)
+  | [] => .ok []
+  | slot :: rest => do
+    match ← offer slot with
+    | none => roundOf alone offer rest
+    | some _ => if alone then .ok [slot] else return slot :: (← roundOf alone offer rest)
+
+/-- The round of a rest: the join slots `settle` fires in `state`, in `offerKeys`' order (`oneAtATime`), each read ready on
+`state` itself, so on no state another join of the round changed. Table 13.3 activates an Inclusive join by the state, not
+by an arrival, and `settle` offers the parked joins only once no signal, token or idle scope occurrence is left, so
+`Feature.Flow.positions` sees every position: a completion still queued is no position it can see, a fired join's
+included. Each join slot is offered one parked occurrence (`slotOffer`). Under `declarationDepthFirst` a Parallel join is
+ready only on an arrival, so offering it never fires it; under `orderInvariant` every join fires here
+(`Feature.Flow.parksOnly`). -/
+def readyJoins (hooks : Hooks) (ctx : Ctx) (state : State) : Except Failure (List SlotKey) :=
+  roundOf (oneAtATime ctx.program.options.branchSchedule) (offerSlot hooks ctx state) (offerKeys ctx state)
 
 end Kernel.Step

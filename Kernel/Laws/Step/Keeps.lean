@@ -824,10 +824,18 @@ theorem ClosureStep.fire {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state afte
     | settle => exact ⟨log, (nextToken_mem next).2⟩
     | free => exact (nextToken_mem next).1
   | idle _ _ _ idle keyed ran => exact .idle (idleScope_mem idle) keyed ran
-  | reoffer _ _ _ _ offered keyed ran =>
-    obtain ⟨waiting, parked, stepped⟩ := reoffer_offered offered
+  | join _ fires keyed ran =>
+    obtain ⟨waiting, parked, stepped⟩ := offerSlot_offered fires
     exact .offer (fun _ member => List.mem_singleton.mp member ▸ parked) stepped keyed ran
   | finish _ _ _ _ _ _ _ ran => exact .finish ran
+
+/-- A join of a round that fires in its turn is a micro-step under any pick: the offer of one parked arrival. -/
+theorem fireStep_join {pick : Pick} {hooks : Hooks} {ctx : Ctx} {slot : SlotKey} {unit : UnitKey} {state after : State}
+    (fired : fireJoin hooks ctx slot state = .ok (unit, after)) : FireStep pick hooks ctx unit state after := by
+  cases fireJoin_ok fired with
+  | intro fires keyed ran =>
+    obtain ⟨waiting, parked, offered⟩ := offerSlot_offered fires
+    exact .offer (fun _ member => List.mem_singleton.mp member ▸ parked) offered keyed ran
 
 /-- A micro-step of the closure runs a unit the closure has not run and that is not the seed's (`Step.microStep`, DC4). -/
 theorem fireStep_fresh {ctx : Ctx} {unit : UnitKey} {state after : State} (step : FireStep pick hooks ctx unit state after) :
@@ -940,13 +948,13 @@ theorem closureStep_carries (contract : HookContract hooks hookWrites inv) (phas
 theorem settle_carries (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} :
-    ∀ (fuel work : Nat) (log : RunLog) (state : State) (after : State × RunLog), inv ctx.program state →
-      Between state → settle hooks ctx fuel work log state = .ok after → inv ctx.program after.1 ∧ Between after.1 :=
-  fun fuel work log state after holds between ran =>
+    ∀ (fuel work : Nat) (log : RunLog) (round : List SlotKey) (state : State) (after : State × RunLog), inv ctx.program state →
+      Between state → settle hooks ctx fuel work log round state = .ok after → inv ctx.program after.1 ∧ Between after.1 :=
+  fun fuel work log round state after holds between ran =>
     settle_induction (fun s => inv ctx.program s ∧ Between s)
       (fun _ _ _ _ holds step => closureStep_carries contract phases facts pipeline framing based holds.1 holds.2 step)
-      (fun _ holds => ⟨phases.unreport _ _ holds.1, holds.2.untabled, holds.2.seed, holds.2.seeded⟩) fuel work log state after
-      ⟨holds, between⟩ ran
+      (fun _ holds => ⟨phases.unreport _ _ holds.1, holds.2.untabled, holds.2.seed, holds.2.seeded⟩) fuel work log round
+      state after ⟨holds, between⟩ ran
 
 /-- An input's start on a running instance holds no issue and no transition when the before-state is committed. -/
 theorem reset_between {before : State} (committed : Laws.State.Committed before) :
@@ -967,11 +975,11 @@ theorem input_carries (contract : HookContract hooks hookWrites inv) (phases : C
     (runs : RunsTransition hooks ctx transition) {cause : Cause} {start moved : State} {settled : State × RunLog}
     (started : inv ctx.program start) (between : Between start) (first : Laws.State.InputStart start)
     (stepped : microStep hooks ctx (.ofRoot .input) cause none State.root transition start = .ok moved)
-    (settling : settle hooks ctx (closureBound ctx) (closureWorkBound ctx) (RunLog.record {} (.ofRoot .input)) moved = .ok settled) :
+    (settling : settle hooks ctx (closureBound ctx) (closureWorkBound ctx) (RunLog.record {} (.ofRoot .input)) [] moved = .ok settled) :
     inv ctx.program settled.1 ∧ Between settled.1 :=
   have movedHolds := microStep_carries contract phases pipeline framing based started between
     (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept first transitioned) stepped
-  settle_carries contract phases facts pipeline framing based _ _ _ _ _ movedHolds.1 movedHolds.2 settling
+  settle_carries contract phases facts pipeline framing based _ _ _ _ _ _ movedHolds.1 movedHolds.2 settling
 
 end Walk
 

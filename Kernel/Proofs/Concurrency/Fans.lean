@@ -509,10 +509,10 @@ noncomputable def armFan (program : Program) (element : Element) (cross : Visit 
 
 /-! ## rejoined -/
 
-/-- A continuation one quiescent round offers, numbered by its parked occurrence: an Inclusive join's, one past the
-first needing a holder telling the occurrences apart (`JoinHolder`), or that of the Parallel join `beside` offered with
-them. One Parallel join per fan-out instance: two Parallel joins are no `rejoined` pair, since each fires in the closure
-of its last arrival, whose fan-out pairs them. -/
+/-- A continuation one round of joins fires, numbered by its parked occurrence: an Inclusive join's, one past the first
+needing a holder telling the occurrences apart (`JoinHolder`), or that of the Parallel join `beside` fired with them. One
+Parallel join per fan-out instance: two Parallel joins are no `rejoined` pair, since each fires in the closure of its last
+arrival, whose fan-out pairs them. -/
 def rejoinTags (program : Program) (beside : Option ElementId) : Tag → Prop
   | .resumed (.completes join) occurrence => join ∈ program.elements ∧
       ((InclusiveJoin join ∧ (occurrence = 0 ∨ ∃ holder, JoinHolder program join holder)) ∨
@@ -531,7 +531,7 @@ def rejoinOrdered : Tag → Tag → Prop
   | .resumed (.completes join) _, .resumed (.completes other) _ => join ≠ other ∧ join.header.id = other.header.id
   | _, _ => False
 
-/-- **The re-offer's pairing lemma**: the continuations of two Inclusive joins one quiescent round offers, of an
+/-- **The round's pairing lemma**: the continuations of two Inclusive joins one round fires, of an
 Inclusive join and the Parallel join `beside`, and two occurrences of one Inclusive join two holder occurrences park,
 are `Concurrent .rejoined` pairs. -/
 noncomputable def rejoinFan (program : Program) (beside : Option ElementId) : FanOut program where

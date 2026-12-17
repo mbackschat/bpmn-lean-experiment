@@ -253,11 +253,11 @@ theorem start_relative {aux : State → Program → State → Prop} (contract : 
     have tracked := first_tracked contract phases facts pipeline framing based started between
       (initial_unqueued clocked).2.2 byBody stepped settling
     have movedHolds := microStep_carries contract phases pipeline framing based started between byBody stepped
-    have held := settle_carries contract phases facts pipeline framing based _ _ _ _ _ movedHolds.1 movedHolds.2 settling
+    have held := settle_carries contract phases facts pipeline framing based _ _ _ _ _ _ movedHolds.1 movedHolds.2 settling
     have movedAux := microStep_carries (relative.contract start) (relative.phases start) (relative.pipeline start)
       framing (auxBased start) (entry _ _ started keys) between byBody stepped
     have done := settle_carries (relative.contract start) (relative.phases start) facts (relative.pipeline start) framing
-      (auxBased start) _ _ _ _ _ movedAux.1 movedAux.2 settling
+      (auxBased start) _ _ _ _ _ _ movedAux.1 movedAux.2 settling
     have quiet := settle_quiet settling
       (first_journalled contract phases facts pipeline framing based started between byBody stepped settling)
     rw [inputCtx_program] at held done made

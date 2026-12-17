@@ -44,13 +44,14 @@ import {
 } from "./hooks.js";
 import { boundIdentities, journalDraft, orderJournal } from "./step/commit.js";
 import {
-  activityLocal, batchOf, chosenUnit, defaultSchedule, type Enabled, EnabledTag, emptyRunLog, idleChecks, firstBreadth, rereadRuns, runRecord, type RunLog,
+  activityLocal, batchOf, chosenUnit, defaultSchedule, drawnRound, type Enabled, EnabledTag, emptyRunLog, idleChecks, firstBreadth, rereadRuns, runRecord, type RunLog,
   type Schedule, seededRuns, type TokenQueue, tokenQueueNext, tokenQueueOf, tokenQueueRan, unitCtx,
 } from "./step/order.js";
 import { deferred, effectContinuation, jobFailure, jobRun } from "./step/jobs.js";
 import { advanceClock, admitHeadThen, command, deliverEffectResult, startVariables } from "./step/inputs.js";
 import { perform, requireScope, type SignalRun } from "./step/stale.js";
-import { offerQueueMarkReported, offerQueuePending, reofferIndexed } from "./step/offer-queue.js";
+import { offerQueueMarkReported, offerQueuePending, readyIndexed } from "./step/offer-queue.js";
+import { offerSlot, type SlotKey } from "./step/offer.js";
 import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded } from "./step/idle.js";
 import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
 import { commandResumed, deliveredResumed, effectResumed, firedResumed, issuerContext, timerItem, withTakeOrder } from "./step/context.js";
@@ -369,10 +370,26 @@ function runEnabled(hooks: Hooks, ctx: Ctx, enabled: Enabled, state: State): rea
 }
 
 /**
+ * Lean's `fireJoin`: fire the join slot `slot` of a round in its turn, as the unit its offer runs under (`offerUnit`),
+ * journalled with the `idle` cause of the join's scope occurrence. Its offer is computed on `state`, where the round's
+ * earlier firings left their own arrivals consumed and their completions queued; a slot that no longer fires there is an
+ * invariant failure, since a firing takes no other slot's arrivals and adds no position.
+ */
+function fireJoin(hooks: Hooks, ctx: Ctx, slot: SlotKey, state: State): Result<readonly [UnitKey, State]> {
+  const offer = offerSlot(hooks, ctx, state, slot);
+  if (!offer.ok) return failedWith(offer.failure);
+  if (offer.value === null) return semanticFailure(SemanticCause.Invariant, "ready-join-refused");
+  const { gateway, scope, unit, state: offered } = offer.value;
+  const after = microStep(hooks, ctx, unit, { tag: CauseTag.Idle, scope }, gateway, scope, () => committed(offered), state);
+  return after.ok ? committed([unit, after.value] as const) : failedWith(after.failure);
+}
+
+/**
  * Signals first, in breadth-first key order (`firstBreadth`), then tokens (`nextIndexed`, read off the token schedule
  * index the loop threads beside the run log), then idle scope occurrences,
- * then the parked joins a quiescent closure offers again (`reofferIndexed`, journalled with the `idle` cause of the join's scope
- * occurrence), then the instance's completion, once no signal is queued (DC5). Each unit runs under its unit key, and
+ * then the parked joins a quiescent closure offers again, then the instance's completion, once no signal is queued (DC5).
+ * The joins ready at one rest are its round (`readyIndexed`), and `round` holds those still to fire: they fire one a step,
+ * each its own unit (`fireJoin`), before any signal they queue runs (DC16). Each unit runs under its unit key, and
  * the run log records when it ran; each body reads the settle record of fresh arrivals the loop also threads (`unitCtx`),
  * re-read from each unit's reports (`rereadRuns`). The committed closure's journal and intents are put in run order
  * (`orderJournal`), its issues compacted against `opening`, the state the closure began from before its first
@@ -388,6 +405,7 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
   let runs = seededRuns(ctx.program.options.branchSchedule, log, state);
   let work = closureWorkBound(ctx);
   let batch: UnitKey | null = null;
+  let round: readonly SlotKey[] = [];
   for (let fuel = bound; ; fuel -= 1) {
     if (fuel === 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
     work -= entryCount(state);
@@ -396,10 +414,11 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
     if (state.status !== InstanceStatus.Running) return orderJournal(schedule, opening, state, log);
     // every unit's body orders the closure's pending positions by the units `log` records (DC13)
     const body = unitCtx(ctx, log, runs);
-    // The unit to run before the re-offers and the finish: a `choose` schedule's pick, or the kernel's own order.
-    const chosen = chosenUnit(ctx.program.options.branchSchedule, choice, fuel, batch, state, () => idleChecks(ctx, state));
-    let next = chosen;
-    if (next === undefined) {
+    const firing = round.length > 0;
+    // The unit to run before a round and the finish: a `choose` schedule's pick, or the kernel's own order.
+    const chosen: Enabled | undefined = firing ? undefined : chosenUnit(ctx.program.options.branchSchedule, choice, fuel, batch, state, () => idleChecks(ctx, state));
+    let next: Enabled | undefined = chosen;
+    if (next === undefined && !firing) {
       const signalled = firstBreadth(state.queuedSignals);
       let token: readonly [UnitKey, Token] | undefined;
       if (signalled === undefined) [token, queue, idleIndex] = nextIndexed(ctx, log, queue, idleIndex, state);
@@ -417,20 +436,26 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
       if (run === null) return semanticFailure(SemanticCause.Invariant, "idle-unit-unkeyed");
       [ran, stepped] = run;
     } else {
-      const [offered, kept] = reofferIndexed(hooks, body, log, state, offers);
-      offers = kept;
-      if (!offered.ok) return offered;
-      const fired = offered.value;
-      if (fired === null) {
+      if (!firing) {
+        const [ready, kept] = readyIndexed(hooks, body, log, state, offers);
+        offers = kept;
+        if (!ready.ok) return failedWith(ready.failure);
+        round = ready.value;
+      }
+      round = drawnRound(choice, fuel, round);
+      const slot = round[0];
+      if (slot === undefined) {
         if (!idle(state, root) || orderedSize(state.queuedSignals) > 0) return orderJournal(schedule, opening, state, log);
         const finish = unitRoot({ tag: UnitRootTag.Idle, scope: root });
         const finished = microStep(hooks, body, finish, { tag: CauseTag.Idle, scope: root }, null, root,
           (current) => committed(endInstance(body, InstanceStatus.Completed, null, current)), state);
         return finished.ok ? orderJournal(schedule, opening, finished.value, runRecord(log, finish)) : finished;
       }
-      ran = fired.unit;
-      stepped = microStep(hooks, body, ran, { tag: CauseTag.Idle, scope: fired.scope }, fired.gateway, fired.scope,
-        () => committed(fired.state), state);
+      round = round.slice(1);
+      const fired = fireJoin(hooks, body, slot, state);
+      if (!fired.ok) return failedWith(fired.failure);
+      ran = fired.value[0];
+      stepped = committed(fired.value[1]);
     }
     if (!stepped.ok) return stepped;
     state = stepped.value;

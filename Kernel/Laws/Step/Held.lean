@@ -221,12 +221,12 @@ theorem pipelinePhases_held (pipeline : PipelinePhases WellFormed) : PipelinePha
 of `settle_carries`. -/
 theorem settle_held {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (obligations : HeldHooks hooks hookWrites) (phases : Phases WellFormed)
     (pipeline : PipelinePhases WellFormed) (facts : StateFacts) (framing : Framing hooks hookWrites WellFormed) {ctx : Ctx}
-    {fuel work : Nat} {log : RunLog} {state : State} {after : State × RunLog} (holds : HeldInv ctx.program state)
-    (between : Between state) (ran : settle hooks ctx fuel work log state = .ok after) :
+    {fuel work : Nat} {log : RunLog} {round : List SlotKey} {state : State} {after : State × RunLog} (holds : HeldInv ctx.program state)
+    (between : Between state) (ran : settle hooks ctx fuel work log round state = .ok after) :
     HeldInv ctx.program after.1 ∧ Between after.1 :=
   settle_carries obligations.contract (phases_held phases).toClosurePhases facts
     (complete_keeps obligations.contract (bodyPhases_held phases.toBodyPhases) (pipelinePhases_held pipeline) facts)
-    framing (fun _ _ held => held.1) fuel work log state after holds between ran
+    framing (fun _ _ held => held.1) fuel work log round state after holds between ran
 
 /-- A start's fresh instance keeps the pair. -/
 theorem initial_held (program : Program) (instanceId : String) (variables : List (String × Value))

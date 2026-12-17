@@ -17,6 +17,7 @@ import {
   type ParkedPlace, placeOfArrival, type ScopeOccurrence,
   activationRoleIsElement,
 } from "../state.js";
+import { oneAtATime, type SlotKey } from "./offer.js";
 
 /** Lean's `RunLog`: the position at which each unit of the closure ran, from 0. */
 export type RunLog = Readonly<{ positions: OrderedMap<UnitKey, number> }>;
@@ -253,11 +254,12 @@ export function unitCtx(ctx: Ctx, log: RunLog, runs: ParkedIndex): Ctx {
 
 /**
  * Lean's `Schedule`: which enabled unit a closure runs next (KD3, K3). `default` is the kernel's order, the only schedule a
- * host runs; `choose` picks, under `BranchSchedule.orderInvariant` only, among the units `enabledUnits` lists, the one at
- * `pick(options, round)` modulo `options`, where `round` is the closure's remaining fuel, which no two of its units
- * share. Tests sweep `choose`; the committed state is claimed the same under every choice (K5b's settle-agreement), and
- * `declarationDepthFirst` ignores it. A TypeScript `pick` may keep state across calls, which Lean's pure `pick` cannot,
- * so a sweep samples P6's relation (`Proofs.Concurrency.fire`), not Lean's `Schedule` values.
+ * host runs; `choose` picks, under `BranchSchedule.orderInvariant` only, among the units `enabledUnits` lists, and among
+ * the joins a round still has to fire (`drawnRound`), the one at `pick(options, round)` modulo `options`, where `round`
+ * is the closure's remaining fuel, which no two of its units share. Tests sweep `choose`; the committed state is
+ * claimed the same under every choice (K5b's settle-agreement), and `declarationDepthFirst` ignores it. A TypeScript
+ * `pick` may keep state across calls, which Lean's pure `pick` cannot, so a sweep samples P6's relation
+ * (`Proofs.Concurrency.fire`), not Lean's `Schedule` values.
  */
 export enum ScheduleTag { Default = "default", Choose = "choose" }
 export type Schedule =
@@ -337,18 +339,27 @@ export function idleChecks(ctx: Ctx, state: State): readonly ScopeOccurrence[] {
 export function chosenUnit(
   branches: BranchSchedule, choice: Schedule, round: number, batch: UnitKey | null, state: State, idleScopes: () => readonly ScopeOccurrence[],
 ): Enabled | undefined {
-  switch (branches) {
-    case BranchSchedule.DeclarationDepthFirst:
-      return undefined;
-    case BranchSchedule.OrderInvariant: {
-      if (choice.tag === ScheduleTag.Default) return undefined;
-      const options = enabledUnits(state, batch, idleScopes());
-      if (options.length === 0) return undefined;
-      // Lean's `pick` returns a `Nat`; a TypeScript pick outside it would index no option and fall back unseen.
-      const picked = choice.pick(options.length, round);
-      if (!Number.isSafeInteger(picked) || picked < 0) throw new RangeError(`a closure schedule picked ${String(picked)}, no natural number`);
-      return options[picked % options.length];
-    }
-  }
-  return assertNever(branches);
+  if (choice.tag === ScheduleTag.Default || oneAtATime(branches)) return undefined;
+  const options = enabledUnits(state, batch, idleScopes());
+  return options.length === 0 ? undefined : options[pickedOf(choice.pick, options.length, round)];
+}
+
+/** The option `pick` picks; Lean's returns a `Nat`, and one outside it would index no option and fall back unseen. */
+function pickedOf(pick: (options: number, round: number) => number, options: number, round: number): number {
+  const picked = pick(options, round);
+  if (!Number.isSafeInteger(picked) || picked < 0) throw new RangeError(`a closure schedule picked ${String(picked)}, no natural number`);
+  return picked % options;
+}
+
+/**
+ * Lean's `drawnRound`: the joins a round still has to fire, the one a `choose` schedule draws first; `round` itself in
+ * the kernel's own order and where it is one join, as it is under `declarationDepthFirst` (`oneAtATime`). The closure
+ * relation fixes this order, since no unit runs between two firings (`Proofs.Concurrency.fire`), so drawing it adds no
+ * schedule P6 speaks of: a draw that changes a result shows two joins whose firings do not commute, a result that
+ * follows the joins' names. `fuel` is the closure's remaining fuel.
+ */
+export function drawnRound(choice: Schedule, fuel: number, round: readonly SlotKey[]): readonly SlotKey[] {
+  if (choice.tag === ScheduleTag.Default || round.length <= 1) return round;
+  const drawn = pickedOf(choice.pick, round.length, fuel);
+  return [round[drawn]!].concat(round.slice(0, drawn), round.slice(drawn + 1));
 }

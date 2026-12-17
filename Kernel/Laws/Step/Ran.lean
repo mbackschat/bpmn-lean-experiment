@@ -30,8 +30,9 @@ theorem bind_ok {α β ε : Type} {x : Except ε α} {f : α → Except ε β} {
 /-- `ClosureStep hooks ctx log unit before after`: `after` is what one micro-step of `Step.settle` commits from `before`,
 running as the unit `unit` after the units the run log `log` records, in the order `settle` picks it: the queued signal
 first in breadth-first key order (`Step.firstBreadth`); else the next token (`Step.nextToken`); else an idle scope
-occurrence (`Step.idleScope?`); else a parked join offered again (`Step.reoffer?`); else, once the root is idle and no
-signal is queued, the instance's completion. Each constructor names the micro-step's body, so a lane proves an
+occurrence (`Step.idleScope?`); else a parked join of the rest's round (`Step.readyJoins`), each firing in its turn
+(`Step.fireJoin`) whatever the round's earlier firings queued; else, once the root is idle and no signal is queued, the
+instance's completion. Each constructor names the micro-step's body, so a lane proves an
 invariant of the closure one body at a time (`settle_induction`). -/
 inductive ClosureStep (hooks : Hooks) (ctx : Ctx) : RunLog → UnitKey → State → State → Prop where
   | signal {log : RunLog} {unit : UnitKey} {state after : State} {next : Signal} :
@@ -47,16 +48,15 @@ inductive ClosureStep (hooks : Hooks) (ctx : Ctx) : RunLog → UnitKey → State
       idleScope? (settleCtx ctx log state) state = some scope → UnitKey.idleUnit? scope.id = some unit →
       microStep hooks (settleCtx ctx log state) unit (.idle scope.id) scope.element scope.id (completeIdleScope hooks (settleCtx ctx log state) scope)
         state = .ok after → ClosureStep hooks ctx log unit state after
-  | reoffer {log : RunLog} {state after offered : State} {gateway : ElementId} {scope : ScopeOccurrenceId}
+  | join {log : RunLog} {state after offered : State} {slot : SlotKey} {gateway : ElementId} {scope : ScopeOccurrenceId}
       {occurrence : OccurrenceId} {unit : UnitKey} :
-      state.status = .running → firstBreadth state.queuedSignals = none → nextToken ctx log state = none →
-      idleScope? (settleCtx ctx log state) state = none → reoffer? hooks (settleCtx ctx log state) state = .ok (some (gateway, scope, occurrence, offered)) →
+      state.status = .running → offerSlot hooks (settleCtx ctx log state) state slot = .ok (some (gateway, scope, occurrence, offered)) →
       UnitKey.offerUnit? occurrence (offerRound state occurrence) = some unit →
       microStep hooks (settleCtx ctx log state) unit (.idle scope) (some gateway) scope (fun _ => .ok offered) state = .ok after →
       ClosureStep hooks ctx log unit state after
   | finish {log : RunLog} {state after : State} :
       state.status = .running → firstBreadth state.queuedSignals = none → nextToken ctx log state = none →
-      idleScope? (settleCtx ctx log state) state = none → reoffer? hooks (settleCtx ctx log state) state = .ok none → state.idle State.root = true →
+      idleScope? (settleCtx ctx log state) state = none → readyJoins hooks (settleCtx ctx log state) state = .ok [] → state.idle State.root = true →
       state.queuedSignals.isEmpty = true →
       microStep hooks (settleCtx ctx log state) (.ofRoot (.idle [])) (.idle State.root) none State.root
         (fun s => .ok (endInstance (settleCtx ctx log state).positionLe .completed none s)) state = .ok after →
@@ -67,7 +67,7 @@ under the unit `unit`, the queued work taken under `pick`: a queued signal (`Pic
 queued, a queued token (`Pick.MovesToken`); an idle check of a scope occurrence that stands; the offer of a parked
 arrival among parked ones; the instance's completion. It drops `ClosureStep`'s guards, so every micro-step of
 `Step.settle` is one under any pick (`Laws.Step.ClosureStep.fire`) and every unit of the closure relation is one under
-`free`, its reach reports then emptied but for the instance's completion (`Proofs.Concurrency.fire_step`): the walk that
+`free`, its reach reports then emptied but for the instance's completion (`Proofs.Concurrency.fire_keeps`): the walk that
 carries an invariant over either is this one (`Laws.Step.fireStep_concludes`). -/
 inductive FireStep (pick : Pick) (hooks : Hooks) (ctx : Ctx) : UnitKey → State → State → Prop where
   | signal {unit : UnitKey} {state after : State} {next : Signal} : pick.TakesSignal state.queuedSignals unit next →
@@ -96,7 +96,7 @@ signal is queued, the instance's completion: no queued signal, no token to move,
 join that fires when it is offered again. -/
 def Quiescent (hooks : Hooks) (ctx : Ctx) (log : RunLog) (state : State) : Prop :=
   firstBreadth state.queuedSignals = none ∧ nextToken ctx log state = none ∧ idleScope? (settleCtx ctx log state) state = none ∧
-    reoffer? hooks (settleCtx ctx log state) state = .ok none
+    readyJoins hooks (settleCtx ctx log state) state = .ok []
 
 /-- The context `Step.step` gives every hook of `input`'s closure on `before`: the issuer context's, with the input's
 Conditional choices, and, for an input that resumes an occurrence, its take order (`Step.withTakeOrder`). -/
@@ -267,5 +267,27 @@ theorem foldlM_finds {α β : Type} {f : Option β → α → Except Failure (Op
     obtain ⟨mid, stepped, ran⟩ := bind_ok ran
     exact ih (fun found x result member => each found x result (List.mem_cons_of_mem _ member)) mid result
       (each _ _ _ List.mem_cons_self kept stepped) ran
+
+/-- The joins `Step.settle` fires next where it enters `state` with the joins `round` of a round still to fire: those, or,
+once none is left and nothing else is to run, the round of the rest `state` is. -/
+def Fires (hooks : Hooks) (ctx : Ctx) (log : RunLog) (round : List SlotKey) (state : State) (slots : List SlotKey) : Prop :=
+  slots = round ∨ round = [] ∧ firstBreadth state.queuedSignals = none ∧ nextToken ctx log state = none ∧
+    idleScope? (settleCtx ctx log state) state = none ∧ readyJoins hooks (settleCtx ctx log state) state = .ok slots
+
+/-- `enabled` is the unit `Step.settle` runs next in `state`, after the units `log` records, where it has a signal, a token
+or an idle check to run: the first signal in breadth order, else the next token, else the next idle scope occurrence. -/
+def Picked (ctx : Ctx) (log : RunLog) (state : State) : Enabled → Prop
+  | .signal unit next batch => batch = batchOf unit ∧ firstBreadth state.queuedSignals = some (unit, next)
+  | .token unit token => firstBreadth state.queuedSignals = none ∧ nextToken ctx log state = some (unit, token)
+  | .idle scope => firstBreadth state.queuedSignals = none ∧ nextToken ctx log state = none ∧
+      idleScope? (settleCtx ctx log state) state = some scope
+
+/-- What a join of a round commits in its turn (`Step.fireJoin`): its slot fires there, and its micro-step runs under the
+unit its offer is keyed by. -/
+inductive JoinFired (hooks : Hooks) (ctx : Ctx) (slot : SlotKey) (state : State) (unit : UnitKey) (after : State) : Prop
+  | intro {gateway : ElementId} {scope : ScopeOccurrenceId} {occurrence : OccurrenceId} {offered : State}
+      (fires : offerSlot hooks ctx state slot = .ok (some (gateway, scope, occurrence, offered)))
+      (keyed : UnitKey.offerUnit? occurrence (offerRound state occurrence) = some unit)
+      (stepped : microStep hooks ctx unit (.idle scope) (some gateway) scope (fun _ => .ok offered) state = .ok after)
 
 end Kernel.Laws.Step

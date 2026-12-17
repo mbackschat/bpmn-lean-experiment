@@ -209,7 +209,7 @@ theorem join_arrivals_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hooks.
 
 /-- **Both orders fire alike.** After the two arrivals of `join_arrivals_commute`, in either order, the join slot's
 offer reads one state: it picks the same arrival, the firing consumes the same set and continues the same occurrence,
-and the closure's offer (`Step.reoffer?`) runs alike. -/
+and the closure's round (`Step.readyJoins`) holds the same joins. -/
 theorem join_arrivals_fire_alike {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hooks.written ctx [] t = .ok t)
     (invariant : ctx.program.options.branchSchedule = .orderInvariant) {u v : UnitKey} (distinct : u ≠ v)
     (seedU : u ≠ .ofRoot .seed) (seedV : v ≠ .ofRoot .seed) {join : ElementId} {scope : ScopeOccurrenceId} {a b : FlowId}
@@ -232,11 +232,11 @@ theorem join_arrivals_fire_alike {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hoo
     let fires (t : State) := (slotPick ctx t ⟨scope, join⟩).map fun offered =>
       (Feature.Flow.consumed ctx t incoming scope,
         Feature.Flow.continuing ctx offered.occurrence (Feature.Flow.consumed ctx t incoming scope))
-    ab.map fires = ba.map fires ∧ ab.bind (reoffer? hooks ctx) = ba.bind (reoffer? hooks ctx) := by
+    ab.map fires = ba.map fires ∧ ab.bind (readyJoins hooks ctx) = ba.bind (readyJoins hooks ctx) := by
   intro ab ba fires
   have same : ab = ba := join_arrivals_commute quiet invariant distinct seedU seedV apart role sourceType inA inB targetA
     targetB ready flows unbatched clean unwritten newU newV unofferedU unofferedV freshU freshV formed
-  exact ⟨congrArg (·.map fires) same, congrArg (·.bind (reoffer? hooks ctx)) same⟩
+  exact ⟨congrArg (·.map fires) same, congrArg (·.bind (readyJoins hooks ctx)) same⟩
 
 /-- The content form (T68): the two orders' content projections (`Laws.State.strip`) agree, read off the whole-state
 equation. -/

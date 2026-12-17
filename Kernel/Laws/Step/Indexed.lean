@@ -266,16 +266,16 @@ theorem QueuedBy.tracked {unit : UnitKey} {state after : State} (queued : Queued
 theorem settle_tracked (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} :
-    ∀ (fuel work : Nat) (log : RunLog) (state : State) (after : State × RunLog), inv ctx.program state →
-      Between state → Laws.State.IdleTracked state → settle hooks ctx fuel work log state = .ok after →
+    ∀ (fuel work : Nat) (log : RunLog) (round : List SlotKey) (state : State) (after : State × RunLog), inv ctx.program state →
+      Between state → Laws.State.IdleTracked state → settle hooks ctx fuel work log round state = .ok after →
         Laws.State.IdleTracked after.1 :=
-  fun fuel work log state after holds between tracked ran =>
+  fun fuel work log round state after holds between tracked ran =>
     (settle_induction (fun s => (inv ctx.program s ∧ Between s) ∧ Laws.State.IdleTracked s)
       (fun _ _ _ _ related step =>
         ⟨closureStep_carries contract phases facts pipeline framing based related.1.1 related.1.2 step,
           (closureStep_queued contract phases facts pipeline framing based related.1.1 related.1.2 step).tracked related.2⟩)
       (fun _ held => ⟨⟨phases.unreport _ _ held.1.1, held.1.2.untabled, held.1.2.seed, held.1.2.seeded⟩, held.2.of_same rfl rfl rfl⟩)
-      fuel work log state after ⟨⟨holds, between⟩, tracked⟩ ran).2
+      fuel work log round state after ⟨⟨holds, between⟩, tracked⟩ ran).2
 
 /-- A closure micro-step keeps the index covering the queue once the index adds the places of the tokens it queued. -/
 theorem closureStep_indexed (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
@@ -501,9 +501,9 @@ theorem first_tracked (contract : HookContract hooks hookWrites inv) (phases : C
       keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element owner body start = .ok moved)
-    (settling : settle hooks ctx fuel work log moved = .ok settled) : Laws.State.IdleTracked settled.1 :=
+    (settling : settle hooks ctx fuel work log [] moved = .ok settled) : Laws.State.IdleTracked settled.1 :=
   have movedHolds := microStep_carries contract phases pipeline framing based holds between byBody stepped
-  settle_tracked contract phases facts pipeline framing based _ _ _ _ _ movedHolds.1 movedHolds.2
+  settle_tracked contract phases facts pipeline framing based _ _ _ _ _ _ movedHolds.1 movedHolds.2
     ((microStep_queued contract phases pipeline framing based holds between byBody stepped).tracked tracked) settling
 
 /-- The closure holds a transition for every unit its run log records: a micro-step journals its unit beside the
@@ -511,10 +511,10 @@ transitions it began with (`QueuedBy`). -/
 theorem settle_journalled (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} :
-    ∀ (fuel work : Nat) (log : RunLog) (state : State) (after : State × RunLog), inv ctx.program state →
-      Between state → (∀ unit ∈ log.positions, unit ∈ state.transitions) → settle hooks ctx fuel work log state = .ok after →
+    ∀ (fuel work : Nat) (log : RunLog) (round : List SlotKey) (state : State) (after : State × RunLog), inv ctx.program state →
+      Between state → (∀ unit ∈ log.positions, unit ∈ state.transitions) → settle hooks ctx fuel work log round state = .ok after →
         ∀ unit ∈ after.2.positions, unit ∈ after.1.transitions :=
-  fun fuel work log state after holds between journalled ran =>
+  fun fuel work log round state after holds between journalled ran =>
     (settle_induction_log (fun log s => (inv ctx.program s ∧ Between s) ∧ ∀ unit ∈ log.positions, unit ∈ s.transitions)
       (fun _ _ _ _ related step => by
         obtain ⟨_, -, ⟨grows, added, -⟩, -⟩ :=
@@ -525,7 +525,7 @@ theorem settle_journalled (contract : HookContract hooks hookWrites inv) (phases
         · exact added
         · exact grows _ (related.2 _ old))
       (fun _ _ held => ⟨⟨phases.unreport _ _ held.1.1, held.1.2.untabled, held.1.2.seed, held.1.2.seeded⟩, held.2⟩)
-      fuel work log state after ⟨⟨holds, between⟩, journalled⟩ ran).2
+      fuel work log round state after ⟨⟨holds, between⟩, journalled⟩ ran).2
 
 /-- A closure's first micro-step and the closure after it hold a transition for every unit the run log records. -/
 theorem first_journalled (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
@@ -537,10 +537,10 @@ theorem first_journalled (contract : HookContract hooks hookWrites inv) (phases 
       keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element owner body start = .ok moved)
-    (settling : settle hooks ctx fuel work (RunLog.record {} unit) moved = .ok settled) :
+    (settling : settle hooks ctx fuel work (RunLog.record {} unit) [] moved = .ok settled) :
     ∀ unit ∈ settled.2.positions, unit ∈ settled.1.transitions :=
   have movedHolds := microStep_carries contract phases pipeline framing based holds between byBody stepped
-  settle_journalled contract phases facts pipeline framing based _ _ _ _ _ movedHolds.1 movedHolds.2
+  settle_journalled contract phases facts pipeline framing based _ _ _ _ _ _ movedHolds.1 movedHolds.2
     (fun _ logged => by
       obtain ⟨_, -, ⟨-, added, -⟩, -⟩ := microStep_queued contract phases pipeline framing based holds between byBody stepped
       rcases mem_record.mp logged with rfl | empty

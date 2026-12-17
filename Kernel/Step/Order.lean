@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Hooks
+public import Kernel.Step.Offer
 
 /-! # Step: the closure's order
 
@@ -240,11 +240,11 @@ def idleChecks (ctx : Ctx) (state : State) : List ScopeOccurrence :=
   state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope
 
 /-- Which enabled unit a closure runs next (KD3, K3). `default` is the kernel's order, the only schedule a host runs;
-`choose pick` picks, under `BranchSchedule.orderInvariant` only, among the units `enabledUnits` lists the one at
-`pick options round` modulo `options`, where `round` is the closure's remaining fuel, which no two of its units share.
-Tests sweep `choose`; the committed state is claimed the same under every choice (K5b's settle-agreement), and
-`declarationDepthFirst` ignores it.
-`Step.settleUnder` runs it; `Step.settle` is its default (`Laws.Step.settleUnder_default`). -/
+`choose pick` picks, under `BranchSchedule.orderInvariant` only, among the units `enabledUnits` lists, and among the joins
+a round still has to fire (`drawnRound`), the one at `pick options round` modulo `options`, where `round` is the closure's
+remaining fuel, which no two of its units share. Tests sweep `choose`; the committed state is claimed the same under
+every choice (K5b's settle-agreement), and `declarationDepthFirst` ignores it. `Step.settleUnder` runs it; `Step.settle`
+is its default (`Laws.Step.settleUnder_default`). -/
 inductive Schedule where
   | default
   | choose (pick : Nat → Nat → Nat)
@@ -296,11 +296,24 @@ under the default schedule, under `declarationDepthFirst`, and once nothing befo
 the closure's remaining fuel, which no two of its units share; `idleScopes` the idle checks (`Step.idleChecks`). -/
 def chosenUnit (branches : BranchSchedule) (schedule : Schedule) (round : Nat) (batch : Option UnitKey) (state : State)
     (idleScopes : List ScopeOccurrence) : Option Enabled :=
-  match branches, schedule with
-  | .declarationDepthFirst, _ => none
-  | .orderInvariant, .default => none
-  | .orderInvariant, .choose pick =>
-    let options := enabledUnits state batch idleScopes
+  match schedule with
+  | .default => none
+  | .choose pick =>
+    let options := if oneAtATime branches then [] else enabledUnits state batch idleScopes
     if options.isEmpty then none else options[pick options.length round % options.length]?
+
+/-- The joins a round still has to fire, the one a `Schedule.choose` draws first; `round` itself in the kernel's own order
+and where it is one join, as it is under `declarationDepthFirst` (`oneAtATime`). The closure relation fixes this order,
+since no unit runs between two firings (`Proofs.Concurrency.fire`), so drawing it adds no schedule P6 speaks of: a draw
+that changes a result shows two joins whose firings do not commute, a result that follows the joins' names. `fuel` is
+the closure's remaining fuel. -/
+def drawnRound (schedule : Schedule) (fuel : Nat) (round : List SlotKey) : List SlotKey :=
+  match schedule with
+  | .default => round
+  | .choose pick =>
+    if round.length ≤ 1 then round
+    else
+      let drawn := pick round.length fuel % round.length
+      round[drawn]?.toList ++ round.eraseIdx drawn
 
 end Kernel.Step

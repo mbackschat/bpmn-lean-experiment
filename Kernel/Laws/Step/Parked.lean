@@ -271,11 +271,11 @@ theorem complete_parkedSound {hooks : Hooks} {hookWrites : Laws.Step.PipelineWri
 `WellFormed`, by the walk of `settle_carries`. -/
 theorem settle_parked {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (parks : ParkedHooks hooks hookWrites) (phases : Phases WellFormed)
     (pipeline : PipelinePhases WellFormed) (facts : StateFacts) (framing : Framing hooks hookWrites WellFormed) {ctx : Ctx}
-    {fuel work : Nat} {log : RunLog} {state : State} {after : State × RunLog} (holds : ParkedInv ctx.program state)
-    (between : Between state) (ran : settle hooks ctx fuel work log state = .ok after) :
+    {fuel work : Nat} {log : RunLog} {round : List SlotKey} {state : State} {after : State × RunLog} (holds : ParkedInv ctx.program state)
+    (between : Between state) (ran : settle hooks ctx fuel work log round state = .ok after) :
     ParkedInv ctx.program after.1 ∧ Between after.1 :=
   settle_carries parks.contract (phases_parked phases).toClosurePhases facts
-    (complete_parkedSound parks phases.toBodyPhases pipeline facts) framing (fun _ _ held => held.1) fuel work log state
+    (complete_parkedSound parks phases.toBodyPhases pipeline facts) framing (fun _ _ held => held.1) fuel work log round state
     after holds between ran
 
 /-! ## The offer of a parked arrival -/

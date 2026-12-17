@@ -4,7 +4,7 @@ public import Kernel.Laws.Step.Settled
 
 /-! # Laws of the step function: a commit leaves a rested state (`Rested`)
 
-A closure that settles with the instance running refused every join slot (`Quiescent`, `reoffer_refused`), and the
+A closure that settles with the instance running refused every join slot (`Quiescent`, `readyJoins_none`), and the
 commit moves nothing a join slot's offer reads at a scope occurrence outside the offer seed it leaves (`Step.commitSeed`):
 the arrivals parked there are committed and kept, their records keep their incoming flows, and the reach and resume
 entries there are the settled state's, renamed apart from every other (`compact_reachCount`, `compact_resumes_at`). So every join slot of the
@@ -20,25 +20,12 @@ open Kernel Kernel.Step Kernel.Laws.State
 
 /-! ## Reading a refused closure end -/
 
-/-- A first-found fold that finds nothing refused every item. -/
-theorem firstOf_none {α β ε : Type} {f : α → Except ε (Option β)} :
-    ∀ {l : List α}, firstOf f l = .ok none → ∀ x ∈ l, f x = .ok none
-  | [], _, _, member => absurd member List.not_mem_nil
-  | y :: rest, found, x, member => by
-    by_cases fy : f y = .ok none
-    · rw [firstOf_cons_none _ fy] at found
-      rcases List.mem_cons.mp member with rfl | inside
-      · exact fy
-      · exact firstOf_none found x inside
-    · rw [firstOf_cons_found _ fy] at found
-      exact absurd found fy
-
-/-- A closure end that offers no parked join refused every join slot. -/
-theorem reoffer_refused {hooks : Hooks} {ctx : Ctx} {state : State} (refused : reoffer? hooks ctx state = .ok none) :
-    ∀ slot ∈ joinSlots state, slotTry hooks ctx state slot = .ok none := by
+/-- A rest whose round is empty refused every join slot. -/
+theorem readyJoins_none {hooks : Hooks} {ctx : Ctx} {state : State} (none : readyJoins hooks ctx state = .ok []) :
+    ∀ slot ∈ joinSlots state, offerSlot hooks ctx state slot = .ok .none := by
   intro slot inside
-  rw [reoffer?_def, offerSlots_def, firstOf_filterMap] at refused
-  exact firstOf_none refused slot (mem_offerKeys.mpr inside)
+  rw [readyJoins_def] at none
+  exact roundOf_none none slot (mem_offerKeys.mpr inside)
 
 /-! ## Counting renamed entries -/
 
@@ -434,8 +421,8 @@ theorem quiescent_unqueued {hooks : Hooks} {ctx : Ctx} {log : RunLog} {s : State
     exact latest_eq_none.mp next
 
 /-- A closure that settles running, without the instance's completion, settled quiescent. -/
-theorem settle_quiet {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {log : RunLog} {state : State}
-    {after : State × RunLog} (ran : settle hooks ctx fuel work log state = .ok after)
+theorem settle_quiet {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {log : RunLog} {round : List SlotKey} {state : State}
+    {after : State × RunLog} (ran : settle hooks ctx fuel work log round state = .ok after)
     (journalled : ∀ unit ∈ after.2.positions, unit ∈ after.1.transitions) :
     after.1.status = .running → after.1.transitions.contains (.ofRoot (.idle [])) = false →
       Quiescent hooks ctx after.2 after.1 := by
@@ -471,8 +458,8 @@ abbrev EndsQuiet (hooks : Hooks) (program : Program) (settled : State × RunLog)
     settled.1.transitions.contains (.ofRoot (.idle [])) = false → Quiescent hooks ctx settled.2 settled.1)
 
 /-- **A commit leaves a rested state** (`Rested`): a closure that settled running and quiescent refused every join
-slot (`reoffer_refused`), and at a scope occurrence outside the seed the commit leaves (`Step.commitSeed`) it moves
-nothing that refusal read (`slotTry_transport`): the arrivals parked there are committed and kept, the records keep
+slot (`readyJoins_none`), and at a scope occurrence outside the seed the commit leaves (`Step.commitSeed`) it moves
+nothing that refusal read (`offerSlot_transport`): the arrivals parked there are committed and kept, the records keep
 their incoming flows, and the reach and resume entries are the settled state's (`compact_reachCount`,
 `compact_resumes_at`). A closure that ran the instance's completion seeds every parked arrival's scope occurrence. -/
 theorem orderJournal_rested {hooks : Hooks} (stable : OfferStable hooks) {program : Program} {ctx : Ctx}
@@ -603,7 +590,7 @@ theorem orderJournal_rested {hooks : Hooks} (stable : OfferStable hooks) {progra
   have slotIn : slot ∈ joinSlots settled := by
     rw [mem_joinSlots_iff taggedS, ← scopeSlots_congr taggedS taggedT agree.index]
     exact (mem_joinSlots_iff taggedT).mp inside
-  exact slotTry_transport stable agree batches.1 (by rw [kept.batchSignals]; exact batches.1) keys records offer
-    (reoffer_refused quiescent.2.2.2 slot slotIn)
+  exact offerSlot_transport stable agree batches.1 (by rw [kept.batchSignals]; exact batches.1) keys records offer
+    (readyJoins_none quiescent.2.2.2 slot slotIn)
 
 end Kernel.Laws.Step

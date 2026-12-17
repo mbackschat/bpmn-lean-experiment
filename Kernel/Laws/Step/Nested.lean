@@ -167,12 +167,12 @@ theorem pipelinePhases_nested (pipeline : PipelinePhases WellFormed) : PipelineP
 by the walk of `settle_carries`. -/
 theorem settle_nested {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : HookContract hooks hookWrites NestedInv) (phases : ClosurePhases WellFormed)
     (bodyPhases : BodyPhases WellFormed) (pipeline : PipelinePhases WellFormed) (facts : StateFacts)
-    (framing : Framing hooks hookWrites WellFormed) {ctx : Ctx} {fuel work : Nat} {log : RunLog} {state : State}
+    (framing : Framing hooks hookWrites WellFormed) {ctx : Ctx} {fuel work : Nat} {log : RunLog} {round : List SlotKey} {state : State}
     {after : State × RunLog} (holds : NestedInv ctx.program state) (between : Between state)
-    (ran : settle hooks ctx fuel work log state = .ok after) : NestedInv ctx.program after.1 ∧ Between after.1 :=
+    (ran : settle hooks ctx fuel work log round state = .ok after) : NestedInv ctx.program after.1 ∧ Between after.1 :=
   settle_carries contract (closurePhases_nested phases) facts
     (complete_keeps contract (bodyPhases_nested bodyPhases) (pipelinePhases_nested pipeline) facts) framing
-    (fun _ _ held => held.1) fuel work log state after holds between ran
+    (fun _ _ held => held.1) fuel work log round state after holds between ran
 
 /-! ## The commit -/
 

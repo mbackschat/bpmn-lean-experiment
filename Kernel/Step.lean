@@ -34,7 +34,7 @@ completion pipeline disposes of it with its Activity.
 How a micro-step's draft becomes a journalled transition is `Kernel.Step.Commit`; how a closure's failure becomes its
 input's outcome where CIB runs the work in a job is `Kernel.Step.Jobs`; what becomes of a queued signal whose target an
 interruption removed is `Kernel.Step.Stale`; what an input states besides its payload, and the transitions of a command
-and an effect result, are `Kernel.Step.Inputs`; which parked join a quiescent closure fires is `Kernel.Step.Offer`; the
+and an effect result, are `Kernel.Step.Inputs`; which parked joins a quiescent closure fires is `Kernel.Step.Offer`; the
 context a hook reads is `Kernel.Step.Context`; the counter a begun occurrence numbers on and the feature it is handed
 to are `Kernel.Step.Begin`.
 -/
@@ -261,16 +261,29 @@ def nextToken (ctx : Ctx) (log : RunLog) (state : State) : Option (UnitKey × To
   | .orderInvariant => earliest log state.queuedTokens
   | .declarationDepthFirst => if (idleScope? ctx state).isSome then none else latest log state.queuedTokens
 
+/-- Fire the join slot `slot` of a round in its turn, as the unit its offer runs under (`UnitKey.offerUnit?`), journalled
+with the `idle` cause of the join's scope occurrence. Its offer is computed on `state`, where the round's earlier firings
+left their own arrivals consumed and their completions queued; a slot that no longer fires there is an invariant failure,
+since a firing takes no other slot's arrivals and adds no position. -/
+def fireJoin (hooks : Hooks) (ctx : Ctx) (slot : SlotKey) (state : State) : Except Failure (UnitKey × State) := do
+  match ← offerSlot hooks ctx state slot with
+  | none => .error (.semanticFailure .invariant "ready-join-refused")
+  | some (gateway, scope, occurrence, offered) =>
+    match UnitKey.offerUnit? occurrence (offerRound state occurrence) with
+    | none => .error (.semanticFailure .invariant "offer-unit-unkeyed")
+    | some unit => do pure (unit, ← microStep hooks ctx unit (.idle scope) (some gateway) scope (fun _ => .ok offered) state)
+
 /-- Signals first, in breadth-first key order (`firstBreadth`), then tokens (`nextToken`), then idle scope occurrences,
-then the parked joins a quiescent closure offers again (`reoffer?`, journalled with the `idle` cause of the join's scope
-occurrence), then the instance's completion, once no signal is queued (DC5). Each unit runs under its unit key, and the
-run log `log` records when it ran; the closure's queued work and transitions are content keyed by unit (DC4). Each
-step empties the reach reports first, which only `settleIndexed` reads, once the micro-step that made them ran, so every
+then the parked joins a quiescent closure offers again, then the instance's completion, once no signal is queued (DC5).
+The joins ready at one rest are its round (`readyJoins`), and `round` holds those still to fire: they fire one a step,
+each its own unit (`fireJoin`), before any signal they queue runs (DC16). Each unit runs under its unit key, and the run
+log `log` records when it ran; the closure's queued work and transitions are content keyed by unit (DC4). Each step
+empties the reach reports first, which only `settleIndexed` reads, once the micro-step that made them ran, so every
 micro-step runs from a state that reports nothing (`Laws.Step.Unreported`), and a state settles as it does with its
 reports emptied (`Laws.Step.settle_unreport`). -/
-def settle (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → State → Except Failure (State × RunLog)
-  | 0, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
-  | fuel + 1, work, log, entered =>
+def settle (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → List SlotKey → State → Except Failure (State × RunLog)
+  | 0, _, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
+  | fuel + 1, work, log, round, entered =>
     let state := { entered with reporting := [] }
     if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): so does its size
     else if state.status != .running then .ok (state, log)
@@ -278,17 +291,22 @@ def settle (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → State → Ex
       let work := work - state.entryCount
       -- every unit's body orders the closure's pending positions by the units `log` records (DC13)
       let body := settleCtx ctx log state
+      match round with
+      | slot :: round => do
+        let (unit, after) ← fireJoin hooks body slot state
+        settle hooks ctx fuel work (log.record unit) round after
+      | [] =>
       match firstBreadth state.queuedSignals with
       | some (unit, next) => do
         let cause := Cause.signal (signalName next)
         let after ← microStep hooks body unit cause none State.root (dispatchSignal hooks body next)
           { state with queuedSignals := state.queuedSignals.erase unit }
-        settle hooks ctx fuel work (log.record unit) after
+        settle hooks ctx fuel work (log.record unit) [] after
       | none =>
         match nextToken ctx log state with
         | some (unit, token) => do
           let after ← moveToken hooks body unit token (state.takeToken unit)
-          settle hooks ctx fuel work (log.record unit) after
+          settle hooks ctx fuel work (log.record unit) [] after
         | none =>
           match idleScope? (settleCtx ctx log state) state with
           | some scope =>
@@ -297,16 +315,13 @@ def settle (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → State → Ex
             | some unit => do
               let after ← microStep hooks body unit (.idle scope.id) scope.element scope.id (completeIdleScope hooks body scope)
                 state
-              settle hooks ctx fuel work (log.record unit) after
+              settle hooks ctx fuel work (log.record unit) [] after
           | none => do
-            match ← reoffer? hooks body state with
-            | some (gateway, scope, occurrence, offered) =>
-              match UnitKey.offerUnit? occurrence (offerRound state occurrence) with
-              | none => .error (.semanticFailure .invariant "offer-unit-unkeyed")
-              | some unit =>
-                let after ← microStep hooks body unit (.idle scope) (some gateway) scope (fun _ => .ok offered) state
-                settle hooks ctx fuel work (log.record unit) after
-            | none =>
+            match ← readyJoins hooks body state with
+            | slot :: round =>
+              let (unit, after) ← fireJoin hooks body slot state
+              settle hooks ctx fuel work (log.record unit) round after
+            | [] =>
               if state.idle State.root && state.queuedSignals.isEmpty then
                 let unit := UnitKey.ofRoot (.idle [])
                 return (← microStep hooks body unit (.idle State.root) none State.root
@@ -328,35 +343,41 @@ def runEnabled (hooks : Hooks) (ctx : Ctx) (enabled : Enabled) (state : State) :
       pure (unit, ← microStep hooks ctx unit (.idle scope.id) scope.element scope.id (completeIdleScope hooks ctx scope) state)
 
 /-- `settle` under the schedule `schedule` (K3): each unit a `Schedule.choose` picks (`chosenUnit`) runs as `settle`
-runs it, `batch` naming the signal batch it is draining, and otherwise the closure goes on in `settle`'s order. Under
-`Schedule.default` it is `settle` (`Laws.Step.settleUnder_default`); no host runs another schedule, and K3's sweep
-(`schedule-sweep.integration-test.ts`) runs the TypeScript transcription under `choose`. -/
+runs it, `batch` naming the signal batch it is draining, a round fires its joins in the order it draws (`drawnRound`), and
+otherwise the closure goes on in `settle`'s order. Under `Schedule.default` it is `settle`
+(`Laws.Step.settleUnder_default`); no host runs another schedule, and K3's sweep (`schedule-sweep.integration-test.ts`)
+runs the TypeScript transcription under `choose`. -/
 def settleUnder (hooks : Hooks) (ctx : Ctx) (schedule : Schedule) :
-    Option UnitKey → Nat → Nat → RunLog → State → Except Failure (State × RunLog)
-  | _, 0, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
-  | batch, fuel + 1, work, log, entered =>
+    Option UnitKey → Nat → Nat → RunLog → List SlotKey → State → Except Failure (State × RunLog)
+  | _, 0, _, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
+  | batch, fuel + 1, work, log, round, entered =>
     let state := { entered with reporting := [] }
     if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): so does its size
     else if state.status != .running then .ok (state, log)
     else
       let work := work - state.entryCount
       let body := settleCtx ctx log state
+      match drawnRound schedule (fuel + 1) round with
+      | slot :: round => do
+        let (unit, after) ← fireJoin hooks body slot state
+        settleUnder hooks ctx schedule none fuel work (log.record unit) round after
+      | [] =>
       match chosenUnit ctx.program.options.branchSchedule schedule (fuel + 1) batch state (idleChecks ctx state) with
       | some enabled => do
         let (unit, after) ← runEnabled hooks body enabled state
-        settleUnder hooks ctx schedule enabled.batch? fuel work (log.record unit) after
+        settleUnder hooks ctx schedule enabled.batch? fuel work (log.record unit) [] after
       | none =>
         match firstBreadth state.queuedSignals with
         | some (unit, next) => do
           let cause := Cause.signal (signalName next)
           let after ← microStep hooks body unit cause none State.root (dispatchSignal hooks body next)
             { state with queuedSignals := state.queuedSignals.erase unit }
-          settleUnder hooks ctx schedule none fuel work (log.record unit) after
+          settleUnder hooks ctx schedule none fuel work (log.record unit) [] after
         | none =>
           match nextToken ctx log state with
           | some (unit, token) => do
             let after ← moveToken hooks body unit token (state.takeToken unit)
-            settleUnder hooks ctx schedule none fuel work (log.record unit) after
+            settleUnder hooks ctx schedule none fuel work (log.record unit) [] after
           | none =>
             match idleScope? (settleCtx ctx log state) state with
             | some scope =>
@@ -365,16 +386,13 @@ def settleUnder (hooks : Hooks) (ctx : Ctx) (schedule : Schedule) :
               | some unit => do
                 let after ← microStep hooks body unit (.idle scope.id) scope.element scope.id
                   (completeIdleScope hooks body scope) state
-                settleUnder hooks ctx schedule none fuel work (log.record unit) after
+                settleUnder hooks ctx schedule none fuel work (log.record unit) [] after
             | none => do
-              match ← reoffer? hooks body state with
-              | some (gateway, scope, occurrence, offered) =>
-                match UnitKey.offerUnit? occurrence (offerRound state occurrence) with
-                | none => .error (.semanticFailure .invariant "offer-unit-unkeyed")
-                | some unit =>
-                  let after ← microStep hooks body unit (.idle scope) (some gateway) scope (fun _ => .ok offered) state
-                  settleUnder hooks ctx schedule none fuel work (log.record unit) after
-              | none =>
+              match drawnRound schedule (fuel + 1) (← readyJoins hooks body state) with
+              | slot :: round =>
+                let (unit, after) ← fireJoin hooks body slot state
+                settleUnder hooks ctx schedule none fuel work (log.record unit) round after
+              | [] =>
                 if state.idle State.root && state.queuedSignals.isEmpty then
                   let unit := UnitKey.ofRoot (.idle [])
                   return (← microStep hooks body unit (.idle State.root) none State.root
@@ -402,30 +420,39 @@ def nextIndexed (ctx : Ctx) (log : RunLog) (queue : TokenQueue)
 
 /-- `settle` with the token schedule index `queue`, the idle index `idle`, the settle record of fresh arrivals `runs`
 and the offer queue `offers` in its record beside the run log (DC21): the closure's next token, its next idle scope
-occurrence and the join slot it offers again are read off the indexes (`nextIndexed`, `idleIndexed`,
-`reofferIndexed`), each body reads the record (`unitCtx`), and each micro-step adds the places of the tokens it queued
+occurrence and its round are read off the indexes (`nextIndexed`, `idleIndexed`,
+`readyIndexed`), each body reads the record (`unitCtx`), and each micro-step adds the places of the tokens it queued
 (`TokenQueue.ran`), of the scope occurrences it reported (`IdleRanked.reported`), the scope occurrences whose join slots
 the next read marks (`OfferQueue.markReported`, which reads its reach reports before they are emptied), and re-reads
 the arrivals it reported (`rereadRuns`). It runs as `settle` runs from a state the indexes and the record cover
 (`Laws.Step.settleIndexed_eq`). -/
 def settleIndexed (hooks : Hooks) (ctx : Ctx) :
-    Nat → Nat → RunLog → TokenQueue → IdleRanked → ParkedIndex → OfferQueue → State →
+    Nat → Nat → RunLog → List SlotKey → TokenQueue → IdleRanked → ParkedIndex → OfferQueue → State →
       Except Failure (State × RunLog)
-  | 0, _, _, _, _, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
-  | fuel + 1, work, log, queue, idle, runs, offers, state =>
+  | 0, _, _, _, _, _, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
+  | fuel + 1, work, log, round, queue, idle, runs, offers, state =>
     if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): so does its size
     else if state.status != .running then .ok (state, log)
     else
       let work := work - state.entryCount
       let schedule := ctx.program.options.branchSchedule
       let body := unitCtx ctx log runs
+      match round with
+      | slot :: round => do
+        let (unit, after) ← fireJoin hooks body slot state
+        let runs := rereadRuns schedule runs (log.record unit) unit after
+        settleIndexed hooks ctx fuel work (log.record unit) round (queue.ran (log.record unit) unit after.queuedTokens)
+          (idle.reported schedule (log.record unit) unit after)
+            runs
+            (offers.markReported unit after) { after with reporting := [] }
+      | [] =>
       match firstBreadth state.queuedSignals with
       | some (unit, next) => do
         let cause := Cause.signal (signalName next)
         let after ← microStep hooks body unit cause none State.root (dispatchSignal hooks body next)
           { state with queuedSignals := state.queuedSignals.erase unit }
         let runs := rereadRuns schedule runs (log.record unit) unit after
-        settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
+        settleIndexed hooks ctx fuel work (log.record unit) [] (queue.ran (log.record unit) unit after.queuedTokens)
           (idle.reported schedule (log.record unit) unit after)
             runs
             (offers.markReported unit after) { after with reporting := [] }
@@ -434,7 +461,7 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
         | (some (unit, token), queue, idle) => do
           let after ← moveToken hooks body unit token (state.takeToken unit)
           let runs := rereadRuns schedule runs (log.record unit) unit after
-          settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
+          settleIndexed hooks ctx fuel work (log.record unit) [] (queue.ran (log.record unit) unit after.queuedTokens)
             (idle.reported schedule (log.record unit) unit after)
               runs
               (offers.markReported unit after) { after with reporting := [] }
@@ -447,24 +474,21 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
               let after ← microStep hooks body unit (.idle scope.id) scope.element scope.id
                 (completeIdleScope hooks body scope) state
               let runs := rereadRuns schedule runs (log.record unit) unit after
-              settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
+              settleIndexed hooks ctx fuel work (log.record unit) [] (queue.ran (log.record unit) unit after.queuedTokens)
                 (idle.reported schedule (log.record unit) unit after)
                   runs
                   (offers.markReported unit after) { after with reporting := [] }
           | (none, idle) => do
-            let (found, offers) := reofferIndexed hooks body log state offers
+            let (found, offers) := readyIndexed hooks body log state offers
             match ← found with
-            | some (gateway, scope, occurrence, offered) =>
-              match UnitKey.offerUnit? occurrence (offerRound state occurrence) with
-              | none => .error (.semanticFailure .invariant "offer-unit-unkeyed")
-              | some unit => do
-                let after ← microStep hooks body unit (.idle scope) (some gateway) scope (fun _ => .ok offered) state
-                let runs := rereadRuns schedule runs (log.record unit) unit after
-                settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
-                  (idle.reported schedule (log.record unit) unit after)
-                    runs
-                    (offers.markReported unit after) { after with reporting := [] }
-            | none =>
+            | slot :: round =>
+              let (unit, after) ← fireJoin hooks body slot state
+              let runs := rereadRuns schedule runs (log.record unit) unit after
+              settleIndexed hooks ctx fuel work (log.record unit) round (queue.ran (log.record unit) unit after.queuedTokens)
+                (idle.reported schedule (log.record unit) unit after)
+                  runs
+                  (offers.markReported unit after) { after with reporting := [] }
+            | [] =>
               if state.idle State.root && state.queuedSignals.isEmpty then
                 let unit := UnitKey.ofRoot (.idle [])
                 return (← microStep hooks body unit (.idle State.root) none State.root
@@ -480,7 +504,7 @@ unit reported, and whose join slots outside the seed `start` refuses (`Laws.Step
 def settleFrom (hooks : Hooks) (ctx : Ctx) (fuel work : Nat) (unit : UnitKey) (start state : State) :
     Except Failure (State × RunLog) :=
   let log := RunLog.record {} unit
-  settleIndexed hooks ctx fuel work log (TokenQueue.ofQueued log state.queuedTokens)
+  settleIndexed hooks ctx fuel work log [] (TokenQueue.ofQueued log state.queuedTokens)
     (IdleRanked.seeded ctx.program.options.branchSchedule log state) (seededRuns ctx.program.options.branchSchedule log state)
     (OfferQueue.markReported unit state { pending := start.offerSeed }) { state with reporting := [] }
 

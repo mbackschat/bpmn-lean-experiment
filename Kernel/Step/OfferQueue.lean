@@ -1,11 +1,10 @@
 module
 
-public import Kernel.Step.Offer
 public import Kernel.Step.Order
 
 /-! # Step: the join slots a quiescent closure offers again, read off a queue (DC21)
 
-`Step.reoffer?` offers every join slot at every quiescent point, so a closure that keeps many slots parked pays for
+`Step.readyJoins` offers every join slot at every quiescent point, so a closure that keeps many slots parked pays for
 each of them at each point. A refused offer reads, of the state, only its scope occurrence's reach entries, resumes and
 parked arrivals' records and its slot's arrivals (`Laws.Step.OfferStable`), and every writer of the reach entries, the
 resumes, the records and the arrivals reports the scope occurrence (`FeatureSlots.parkedBy`, `State.reporting`). So the
@@ -14,9 +13,9 @@ quiescent point stays out until a micro-step reports its scope occurrence. A com
 occurrences of the resumes it moves alone (`Compensations.putReach`, `removeReach`, `dropReach`), so a micro-step's
 reports never grow with the resumes the state holds. A micro-step only leaves the scope occurrences pending, which the next read marks
 (`OfferQueue.markPending`), and a closure starts from the commit's offer seed and its first unit's reports
-(`Step.settleFrom`), as every other slot was refused at the last closure's end (`Laws.Step.Rested`). The queue orders the slots as `offerKeys` does, so the first one that fires is `reoffer?`'s
-(`Laws.Step.reofferIndexed_eq`). Its places under `declarationDepthFirst` carry run positions, so the queue lives beside
-the log, never in the State (DC4).
+(`Step.settleFrom`), as every other slot was refused at the last closure's end (`Laws.Step.Rested`). The queue orders
+the slots as `offerKeys` does, so the round it reads is `readyJoins`'s (`Laws.Step.readyIndexed_eq`). Its places under
+`declarationDepthFirst` carry run positions, so the queue lives beside the log, never in the State (DC4).
 -/
 
 public section
@@ -85,30 +84,35 @@ def OfferQueue.markReported (unit : UnitKey) (state : State) (queue : OfferQueue
   else { queue with pending := state.reporting ++ (state.slots.parkedBy.getD unit []).map (·.occurrence.scope) ++
     queue.pending }
 
-/-- `reoffer?` over the queue's live places, the least first: a slot that is refused, or holds no arrival, leaves the
-queue; the first that fires, or fails, ends the read and keeps its place. `fuel` bounds the walk by the queue's size. -/
+/-- `readyJoins` over the queue's live places, the least first: a slot that is refused leaves the queue, and one of the
+round leaves it with its scope occurrence pending, since its firing changes what its scope occurrence holds. Where a round
+is one join (`oneAtATime`) the first that fires ends the read, and a failing offer ends every read. `fuel` bounds the walk
+by the queue's size. -/
 def OfferQueue.sweep (hooks : Hooks) (ctx : Ctx) (state : State) :
-    Nat → OfferQueue → Except Failure (Option (ElementId × ScopeOccurrenceId × OccurrenceId × State)) × OfferQueue
-  | 0, queue => (.ok none, queue)
+    Nat → OfferQueue → Except Failure (List SlotKey) × OfferQueue
+  | 0, queue => (.ok [], queue)
   | fuel + 1, queue =>
     match queue.places.minKey? with
-    | none => (.ok none, queue)
+    | none => (.ok [], queue)
     | some place =>
       let rest := { queue with places := queue.places.erase place }
       if queue.dirty[place.slot]? != some place then OfferQueue.sweep hooks ctx state fuel rest
       else
         let rest := { rest with dirty := rest.dirty.erase place.slot }
-        match slotPick ctx state place.slot with
-        | none => OfferQueue.sweep hooks ctx state fuel rest
-        | some offer =>
-          match offerParked hooks ctx state offer [offer] with
-          | .ok none => OfferQueue.sweep hooks ctx state fuel rest
-          | found => (found, queue)
+        match offerSlot hooks ctx state place.slot with
+        | .error failure => (.error failure, queue)
+        | .ok none => OfferQueue.sweep hooks ctx state fuel rest
+        | .ok (some _) =>
+          let rest := { rest with pending := place.slot.scope :: rest.pending }
+          if oneAtATime ctx.program.options.branchSchedule then (.ok [place.slot], rest)
+          else
+            let (round, left) := OfferQueue.sweep hooks ctx state fuel rest
+            ((place.slot :: ·) <$> round, left)
 
-/-- `reoffer?` read off the queue `queue` under the run log `log` (DC21), its pending scope occurrences' join slots marked
-first, and the queue without the slots it found refused. -/
-def reofferIndexed (hooks : Hooks) (ctx : Ctx) (log : RunLog) (state : State) (queue : OfferQueue) :
-    Except Failure (Option (ElementId × ScopeOccurrenceId × OccurrenceId × State)) × OfferQueue :=
+/-- `readyJoins` read off the queue `queue` under the run log `log` (DC21), its pending scope occurrences' join slots
+marked first, and the queue without the slots it found refused. -/
+def readyIndexed (hooks : Hooks) (ctx : Ctx) (log : RunLog) (state : State) (queue : OfferQueue) :
+    Except Failure (List SlotKey) × OfferQueue :=
   let queue := OfferQueue.markPending ctx log state queue
   OfferQueue.sweep hooks ctx state queue.places.size queue
 

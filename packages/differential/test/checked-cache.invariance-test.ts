@@ -186,11 +186,11 @@ const witnesses: Readonly<Record<string, string | null>> = {
   "Kernel.Compensations.triggers": null,
   "Kernel.Compensations.retainedIn": "scenarios/open-rows/transaction-and-error-exits/error-end-in-subprocess.scenario.json",
   "Kernel.State.reporting": "scenarios/root-parallel-forks/onboarding-documents-first.scenario.json",
-  "Kernel.Step.reofferIndexed": "offer-witness",
+  "Kernel.Step.readyIndexed": "offer-witness",
   "Kernel.Compensations.removeReach": "resume-witness",
 };
 
-for (const row of [...indexRows, { lean: "Kernel.State.reporting" }, { lean: "Kernel.Step.reofferIndexed" },
+for (const row of [...indexRows, { lean: "Kernel.State.reporting" }, { lean: "Kernel.Step.readyIndexed" },
   { lean: "Kernel.Compensations.removeReach" }]) {
   test(`the checked build flags a mutant that drops a writer's upkeep of ${row.lean} and runs its witness clean otherwise`, {
     timeout: pipelineTestTimeoutMs(),

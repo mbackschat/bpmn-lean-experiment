@@ -385,7 +385,7 @@ theorem ClosureStep.microStep {hooks : Hooks} {ctx : Ctx} {log : RunLog} {unit :
     obtain ⟨body, moved⟩ := rest₁
     exact ⟨cause, element, owner, body, _, moved⟩
   | idle _ _ _ _ _ ran => exact ⟨_, _, _, _, _, ran⟩
-  | reoffer _ _ _ _ _ _ ran => exact ⟨_, _, _, _, _, ran⟩
+  | join _ _ _ ran => exact ⟨_, _, _, _, _, ran⟩
   | finish _ _ _ _ _ _ _ ran => exact ⟨_, _, _, _, _, ran⟩
 
 /-- A committed micro-step leaves a draft `keeps` holds of when it holds of the empty draft and the hooks

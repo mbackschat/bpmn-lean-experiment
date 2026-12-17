@@ -5,17 +5,16 @@ public import Kernel.Laws.Step.Ran
 public import Kernel.Laws.State.Slots
 public import Kernel.Laws.State.Issue
 public import Kernel.Laws.State.Reached
-public import Kernel.Laws.Step.OfferSkip
 import all Kernel.Step.Offer
 
 /-! # Laws of the step function: the parked joins a quiescent closure offers again
 
 What `Kernel.Step.Offer` does, read from its bodies: a join offered again is offered an arrival parked on it, in its
-scope occurrence, whatever order `offerSlots` takes the join slots in and whichever arrival `slotOffer` picks, and
-runs its gateway's hook under the offer's unit (`reoffer_offered`, `offerParked_ok`); a refused offer stays refused
+scope occurrence, whichever arrival `slotOffer` picks, and runs its gateway's hook under the offer's unit
+(`offerSlot_offered`, `offerParked_ok`); a refused offer stays refused
 in every state that agrees on what the refusal reads, for an offer-stable hook (`OfferStable`,
-`offerParked_refused_congr`). This is the one module that sees `Kernel.Step.Offer`'s bodies; `Kernel.Laws.Step`
-re-exports it.
+`offerParked_refused_congr`). This module sees `Kernel.Step.Offer`'s bodies, its round apart
+(`Kernel.Laws.Step.OfferSkip`); `Kernel.Laws.Step` re-exports it.
 -/
 
 public section
@@ -127,17 +126,55 @@ theorem offerKeys_def (ctx : Ctx) (state : State) : offerKeys ctx state =
   unfold offerKeys
   rfl
 
-theorem offerSlots_def (ctx : Ctx) (state : State) :
-    offerSlots ctx state = (offerKeys ctx state).filterMap (slotPick ctx state) := by
-  unfold offerSlots
+/-- A join slot that holds no arrival offers nothing. -/
+theorem offerSlot_none {hooks : Hooks} {ctx : Ctx} {state : State} {slot : SlotKey} (picked : slotPick ctx state slot = none) :
+    offerSlot hooks ctx state slot = .ok none := by
+  unfold offerSlot
+  rw [picked]
+
+/-- A join slot offers the arrival it is offered. -/
+theorem offerSlot_some {hooks : Hooks} {ctx : Ctx} {state : State} {slot : SlotKey} {waiting : Parked}
+    (picked : slotPick ctx state slot = some waiting) :
+    offerSlot hooks ctx state slot = offerParked hooks ctx state waiting [waiting] := by
+  unfold offerSlot
+  rw [picked]
+
+section Round
+
+variable {α β ε : Type} {alone : Bool} {offer : α → Except ε (Option β)}
+
+/-- A round of no items is empty. -/
+theorem roundOf_nil : roundOf alone offer [] = .ok [] := by
+  unfold roundOf
   rfl
 
-theorem reoffer?_def (hooks : Hooks) (ctx : Ctx) (state : State) :
-    reoffer? hooks ctx state = firstOf (fun offer => offerParked hooks ctx state offer [offer]) (offerSlots ctx state) := by
-  unfold reoffer? firstOf
-  congr
-  funext found offer
-  cases found <;> rfl
+/-- A round skips an item refused. -/
+theorem roundOf_cons_none {x : α} (rest : List α) (refused : offer x = .ok none) :
+    roundOf alone offer (x :: rest) = roundOf alone offer rest := by
+  simp only [roundOf, refused, bind, Except.bind]
+
+/-- A failing item fails the round. -/
+theorem roundOf_cons_error {x : α} {failure : ε} (rest : List α) (errs : offer x = .error failure) :
+    roundOf alone offer (x :: rest) = .error failure := by
+  simp only [roundOf, errs, bind, Except.bind]
+
+/-- A round that is one item ends at the first that fires. -/
+theorem roundOf_cons_alone {x : α} {fired : β} (rest : List α) (one : alone = true) (yields : offer x = .ok (some fired)) :
+    roundOf alone offer (x :: rest) = .ok [x] := by
+  simp only [roundOf, yields, one, bind, Except.bind, ite_true]
+
+/-- Any other round holds an item that fires before the round of the rest. -/
+theorem roundOf_cons_some {x : α} {fired : β} (rest : List α) (all : alone = false) (yields : offer x = .ok (some fired)) :
+    roundOf alone offer (x :: rest) = (x :: ·) <$> roundOf alone offer rest := by
+  simp only [roundOf, yields, all, bind, Except.bind, Bool.false_eq_true, ite_false]
+  cases roundOf false offer rest <;> rfl
+
+end Round
+
+theorem readyJoins_def (hooks : Hooks) (ctx : Ctx) (state : State) :
+    readyJoins hooks ctx state = roundOf (oneAtATime ctx.program.options.branchSchedule) (offerSlot hooks ctx state) (offerKeys ctx state) := by
+  unfold readyJoins
+  rfl
 
 /-- A join slot's candidates are parked arrivals: each is a live place's arrival (`State.placeArrival?`). -/
 theorem mem_slotCandidates {ctx : Ctx} {state : State} {slot : SlotKey} {waiting : Parked}
@@ -153,13 +190,6 @@ theorem mem_slotCandidates {ctx : Ctx} {state : State} {slot : SlotKey} {waiting
     simp only [Laws.State.live_def, Bool.and_eq_true, beq_iff_eq] at live
     exact Laws.State.mem_parkedList.mpr live.1
   · cases found
-
-/-- `offerSlots` offers only parked arrivals. -/
-theorem mem_offerSlots {ctx : Ctx} {state : State} {waiting : Parked} (offered : waiting ∈ offerSlots ctx state) :
-    waiting ∈ state.slots.parked := by
-  unfold offerSlots at offered
-  obtain ⟨slot, _, picked⟩ := List.mem_filterMap.mp offered
-  exact mem_slotCandidates (slotOffer_mem picked)
 
 /-- An offer of the join slot of `waiting` among parked arrivals that fires ran its gateway's hook on the state the
 closure reached, for an occurrence it found, under the offer's unit as the issuer (DC12). -/
@@ -201,20 +231,17 @@ theorem offerParked_ok {hooks : Hooks} {ctx : Ctx} {state : State} {waiting : Pa
           keyed, _, offering⟩
     · simp only [reduceCtorEq] at stepped
 
-/-- A parked join offered again is the offer of one parked arrival's join slot that fired (`offerParked`). -/
-theorem reoffer_offered {hooks : Hooks} {ctx : Ctx} {state : State} {gateway : ElementId} {scope : ScopeOccurrenceId}
-    {named : OccurrenceId} {offered : State} (ran : reoffer? hooks ctx state = .ok (some (gateway, scope, named, offered))) :
-    ∃ waiting ∈ state.slots.parked, offerParked hooks ctx state waiting [waiting] =
-      .ok (some (gateway, scope, named, offered)) := by
-  unfold reoffer? at ran
-  refine foldlM_finds (fun found => ∃ waiting ∈ state.slots.parked,
-    offerParked hooks ctx state waiting [waiting] = .ok (some found))
-    _ (fun found slot result offeredSlot kept stepped => ?_) none _
-    (by simp only [reduceCtorEq, false_implies, implies_true]) ran _ rfl
-  split at stepped
-  · exact (Except.ok.inj stepped) ▸ kept
-  · intro result same
-    exact ⟨slot, mem_offerSlots offeredSlot, same ▸ stepped⟩
+/-- A join slot that fires is the offer of one parked arrival (`offerParked`). -/
+theorem offerSlot_offered {hooks : Hooks} {ctx : Ctx} {state : State} {slot : SlotKey}
+    {found : ElementId × ScopeOccurrenceId × OccurrenceId × State}
+    (ran : offerSlot hooks ctx state slot = .ok (some found)) :
+    ∃ waiting ∈ state.slots.parked, offerParked hooks ctx state waiting [waiting] = .ok (some found) := by
+  cases picked : slotPick ctx state slot with
+  | none => rw [offerSlot_none picked] at ran; cases ran
+  | some waiting =>
+    rw [offerSlot_some picked] at ran
+    rw [slotPick_def] at picked
+    exact ⟨waiting, mem_slotCandidates (slotOffer_mem picked), ran⟩
 
 /-- A gateway hook refuses an offer of a parked occurrence (queues no signal) as a function of the program, the
 occurrence's incoming flow and what `Laws.State.OfferAgree` reads at its scope occurrence, and a refusal leaves the state
@@ -262,45 +289,6 @@ theorem offerParked_failed {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked} 
     cases arrived : hooks.arriveGateway ctx header payload occurrence { s with issuing := unit, issueNext := 0 } with
     | error e => simp only [arrived, bind, Except.bind, Except.error.injEq] at stopped; rw [stopped]
     | ok offered => simp only [arrived, bind, Except.bind, reduceCtorEq] at stopped
-
-/-- With its gateway found, the offer of an arrival among the arrivals `slot` takes the remaining
-`parked-without-gateway` arm only when no arrival is picked or the picked one's record is gone; otherwise it fails only
-as its offer unit's keying or the gateway's hook does. -/
-theorem offerParked_failed_slot {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked} {slot : List Parked}
-    {element : Element} {header : Header} {payload : GatewayPayload}
-    (target : (ctx.program.target? w.flow).bind ctx.program.element? = some element)
-    (gateway : element.gateway? = some (header, payload)) {failure : Failure}
-    (stopped : offerParked hooks ctx s w slot = .error failure) :
-    (∀ p, slotOffer ctx (slot.filter fun other => other.occurrence.scope == w.occurrence.scope &&
-        ctx.program.target? other.flow == ctx.program.target? w.flow) = some p → s.occurrence? p.occurrence = none) ∨
-    ∃ p occurrence, slotOffer ctx (slot.filter fun other => other.occurrence.scope == w.occurrence.scope &&
-        ctx.program.target? other.flow == ctx.program.target? w.flow) = some p ∧
-      s.occurrence? p.occurrence = some occurrence ∧
-      ((UnitKey.offerUnit? occurrence.id (offerRound s occurrence.id) = none ∧
-          failure = .semanticFailure .invariant "offer-unit-unkeyed") ∨
-        ∃ unit, UnitKey.offerUnit? occurrence.id (offerRound s occurrence.id) = some unit ∧
-          hooks.arriveGateway ctx header payload occurrence { s with issuing := unit, issueNext := 0 } = .error failure) := by
-  unfold offerParked at stopped
-  simp only [target, gateway] at stopped
-  cases picked : slotOffer ctx (slot.filter fun other => other.occurrence.scope == w.occurrence.scope &&
-      ctx.program.target? other.flow == ctx.program.target? w.flow) with
-  | none => exact .inl fun _ found => by cases found
-  | some p =>
-    cases record : s.occurrence? p.occurrence with
-    | none => exact .inl fun _ found => (Option.some.inj found) ▸ record
-    | some occurrence =>
-      refine .inr ⟨p, occurrence, rfl, record, ?_⟩
-      simp only [picked, Option.bind_some, record] at stopped
-      cases keyed : UnitKey.offerUnit? occurrence.id (offerRound s occurrence.id) with
-      | none =>
-        simp only [keyed] at stopped
-        exact .inl ⟨rfl, (Except.error.inj stopped).symm⟩
-      | some unit =>
-        simp only [keyed] at stopped
-        refine .inr ⟨unit, rfl, ?_⟩
-        cases arrived : hooks.arriveGateway ctx header payload occurrence { s with issuing := unit, issueNext := 0 } with
-        | error e => simp only [arrived, bind, Except.bind, Except.error.injEq] at stopped; rw [stopped]
-        | ok offered => simp only [arrived, bind, Except.bind, reduceCtorEq] at stopped
 
 /-- An offer `offerParked` refused in `s` finds the arrival's occurrence record there. -/
 theorem offerParked_found {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked}

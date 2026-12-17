@@ -935,7 +935,13 @@ theorem rereadOne_seeded {log : RunLog} {s : State} {touched : List Parked}
 /-- The default schedule chooses no unit: the closure runs in `Step.settle`'s order (`Laws.Step.settleUnder_default`). -/
 theorem chosenUnit_default {branches : BranchSchedule} {round : Nat} {batch : Option UnitKey} {state : State}
     {idleScopes : List ScopeOccurrence} : chosenUnit branches .default round batch state idleScopes = none := by
-  cases branches <;> rfl
+  unfold chosenUnit
+  rfl
+
+/-- The default schedule leaves a round in its own order. -/
+theorem drawnRound_default {fuel : Nat} {round : List SlotKey} : drawnRound .default fuel round = round := by
+  unfold drawnRound
+  rfl
 
 /-- `Step.idleChecks` restated, for the laws that read the idle check's filter. -/
 theorem idleChecks_eq (ctx : Ctx) (state : State) :

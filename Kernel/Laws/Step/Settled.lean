@@ -38,14 +38,15 @@ parking they change and what a parked join's offer reads, and refuse offers only
 theorem settleIndexed_eq (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} :
-    ∀ (fuel work : Nat) (log : RunLog) (queue : TokenQueue) (idle : IdleRanked) (runs : ParkedIndex)
-      (offers : OfferQueue) (state : State),
+    ∀ (fuel work : Nat) (log : RunLog) (round : List SlotKey) (queue : TokenQueue) (idle : IdleRanked)
+      (runs : ParkedIndex) (offers : OfferQueue) (state : State),
       inv ctx.program state → Between state → state.batchSignals = [] → Unreported state → Indexed log queue state →
       IdleIndexed ctx.program.options.branchSchedule log idle state →
       RunsExact ctx.program.options.branchSchedule log runs state →
       Covered hooks (settleCtx ctx log state) log state offers →
-      settleIndexed hooks ctx fuel work log queue idle runs offers state = settle hooks ctx fuel work log state :=
-  fun fuel work log queue idle runs offers state holds between unbatched unreported indexed idled exact cover =>
+      settleIndexed hooks ctx fuel work log round queue idle runs offers state =
+        settle hooks ctx fuel work log round state :=
+  fun fuel work log round queue idle runs offers state holds between unbatched unreported indexed idled exact cover =>
     settleIndexed_eq_of (fun log queue idle runs offers state =>
         Unreported state ∧ ((inv ctx.program state ∧ Between state) ∧ state.batchSignals = []) ∧ Indexed log queue state ∧
         IdleIndexed ctx.program.options.branchSchedule log idle state ∧
@@ -62,7 +63,7 @@ theorem settleIndexed_eq (contract : HookContract hooks hookWrites inv) (phases 
           related.2.1.1.2 related.2.2.2.1
         ⟨read.1, related.1, related.2.1, related.2.2.1, read.2, related.2.2.2.2⟩)
       (fun _ _ _ _ _ _ related _ =>
-        have read := reofferIndexed_eq (hooks := hooks)
+        have read := readyIndexed_eq (hooks := hooks)
           (tagged_of_covers (framing.formed _ _ (based _ _ related.2.1.1.1)).parkedIndexed) rfl related.2.2.2.2.2
         ⟨read.1, related.1, related.2.1, related.2.2.1, related.2.2.2.1, related.2.2.2.2.1, read.2⟩)
       (fun _ _ _ _ _ _ _ _ related step =>
@@ -79,7 +80,7 @@ theorem settleIndexed_eq (contract : HookContract hooks hookWrites inv) (phases 
         ⟨rfl, ⟨⟨phases.unreport _ _ carried.1, carried.2.untabled, carried.2.seed, carried.2.seeded⟩, unbatchedAfter⟩, indexes.1, indexes.2.1,
           indexes.2.2, offersCover_unreport framing.offers
             (tagged_of_covers (framing.formed _ _ (based _ _ carried.1)).parkedIndexed) unbatchedAfter covers⟩)
-      fuel work log queue idle runs offers state
+      fuel work log round queue idle runs offers state
       ⟨unreported, ⟨⟨holds, between⟩, unbatched⟩, indexed, idled, exact, cover⟩
 
 /-- A state between micro-steps that has run no unit holds no fresh position: every issue it tables is the issuer's
@@ -120,7 +121,7 @@ theorem settleFrom_settle (contract : HookContract hooks hookWrites inv) (phases
       keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element owner body start = .ok moved) :
-    settleFrom hooks ctx fuel work unit start moved = settle hooks ctx fuel work (RunLog.record {} unit) moved := by
+    settleFrom hooks ctx fuel work unit start moved = settle hooks ctx fuel work (RunLog.record {} unit) [] moved := by
   have movedHolds := microStep_carries contract phases pipeline framing based holds between byBody stepped
   rw [settleFrom_eq, ← settle_unreport]
   have queued := microStep_queued contract phases pipeline framing based holds between byBody stepped
@@ -136,7 +137,7 @@ theorem settleFrom_settle (contract : HookContract hooks hookWrites inv) (phases
     seeded.2.1 unbatchedAfter (by simp) logged.1 logged.2
     (microStep_parked contract phases pipeline framing based holds between byBody stepped)
     (microStep_reach contract phases pipeline framing based holds between byBody stepped) seeded.2.2
-  exact settleIndexed_eq contract phases facts pipeline framing based _ _ _ _ _ _ _ _
+  exact settleIndexed_eq contract phases facts pipeline framing based _ _ _ _ _ _ _ _ _
     (phases.unreport _ _ movedHolds.1) ⟨movedHolds.2.untabled, movedHolds.2.seed, movedHolds.2.seeded⟩ unbatchedAfter rfl indexes.1
     indexes.2.1 indexes.2.2 (offersCover_unreport framing.offers
       (tagged_of_covers (framing.formed _ _ (based _ _ movedHolds.1)).parkedIndexed) unbatchedAfter covers)
@@ -149,7 +150,7 @@ abbrev SettlesFrom (hooks : Hooks) (inv : Program → State → Prop) : Prop :=
     RunsTransition hooks ctx transition → inv ctx.program start → Between start → Laws.State.InputStart start →
     start.queuedTokens = ∅ ∧ start.transitions = ∅ ∧ Laws.State.IdleTracked start → Seeded hooks ctx start →
     microStep hooks ctx unit cause none State.root transition start = .ok moved →
-    settleFrom hooks ctx fuel work unit start moved = settle hooks ctx fuel work (RunLog.record {} unit) moved
+    settleFrom hooks ctx fuel work unit start moved = settle hooks ctx fuel work (RunLog.record {} unit) [] moved
 
 theorem settlesFrom_of (contract : HookContract hooks hookWrites inv) (phases : ClosurePhases inv) (facts : StateFacts)
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks hookWrites base)
@@ -164,7 +165,7 @@ every join slot outside its offer seed refused under every context of `program` 
 last read refused it and the commit moved nothing that read reads at a scope occurrence outside the seed. -/
 @[expose] def Rested (hooks : Hooks) (program : Program) (s : State) : Prop :=
   s.batchSignals = [] ∧ s.batchTokens = [] ∧ (s.status = .running → ∀ ctx : Ctx, ctx.program = program → ∀ slot ∈ joinSlots s,
-    slot.scope ∉ s.offerSeed → slotTry hooks (settleCtx ctx {} s) s slot = .ok none)
+    slot.scope ∉ s.offerSeed → offerSlot hooks (settleCtx ctx {} s) s slot = .ok none)
 
 /-- A state an input may start from: well-formed under the program it runs, committed and rested, which every committed
 input reads of its before-state beside a lane's own invariant and leaves of its after-state
@@ -179,19 +180,18 @@ structure AtRest (hooks : Hooks) (program : Program) (s : State) : Prop where
 arrival (`PickAgree`), the reach and resume entries (`OfferAgree`), and a record of the offered arrival's occurrence
 there of its incoming flow and scope occurrence, under a context of the same program, between unbatched states, for an
 offer-stable hook. The records themselves may differ, as a commit renames what they name. -/
-theorem slotTry_transport {hooks : Hooks} (stable : OfferStable hooks) {ctx ctx' : Ctx} {s t : State} {slot : SlotKey}
+theorem offerSlot_transport {hooks : Hooks} (stable : OfferStable hooks) {ctx ctx' : Ctx} {s t : State} {slot : SlotKey}
     (agree : PickAgree ctx ctx' s t slot.scope) (unbatched : s.batchSignals = []) (unbatchedT : t.batchSignals = [])
     (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope)
     (records : ∀ id o, id.scope = slot.scope → s.slots.parkedMap.contains id = true → s.occurrence? id = some o →
       ∃ o', t.occurrence? id = some o' ∧ o'.incoming = o.incoming ∧ o'.scope = o.scope)
     (offer : Laws.State.OfferAgree s t slot.scope slot.scope)
-    (refused : slotTry hooks ctx s slot = .ok none) : slotTry hooks ctx' t slot = .ok none := by
-  show (slotPick _ t slot).elim _ _ = _
-  rw [slotPick_congr agree]
+    (refused : offerSlot hooks ctx s slot = .ok none) : offerSlot hooks ctx' t slot = .ok none := by
+  have pickT := slotPick_congr agree
   cases picked : slotPick ctx s slot with
-  | none => rfl
+  | none => exact offerSlot_none (pickT.trans picked)
   | some w =>
-    have refusedW : offerParked hooks ctx s w [w] = .ok none := by simpa [slotTry, picked] using refused
+    have refusedW : offerParked hooks ctx s w [w] = .ok none := offerSlot_some picked ▸ refused
     rw [slotPick_def] at picked
     obtain ⟨wParked, wScope⟩ := mem_slotCandidates_scope agree.tagged (slotOffer_mem picked)
     obtain ⟨o, found⟩ := offerParked_found refusedW
@@ -204,7 +204,7 @@ theorem slotTry_transport {hooks : Hooks} (stable : OfferStable hooks) {ctx ctx'
       rw [occurrence_id foundT, Std.ExtTreeMap.contains_eq_isSome_getElem?, ← agree.parked _ wScope,
         ← Std.ExtTreeMap.contains_eq_isSome_getElem?]
       exact contains
-    simp only [Option.elim]
+    rw [offerSlot_some (pickT.trans (by rw [slotPick_def]; exact picked))]
     exact offerParked_refused_congr stable agree.program unbatched unbatchedT found foundT incoming
       (by rw [sameScope, scope]; exact offer) (named ▸ contains) parkedT refusedW
 
@@ -228,7 +228,7 @@ theorem rested_seeded {hooks : Hooks} (stable : OfferStable hooks) {program : Pr
       scopeSlots_congr tagged (slots ▸ tagged) (fun _ _ => by rw [slots])]
   refine ⟨transitions, batch.trans rested.1, fun slot inside unseeded _ => ?_, fun slot p dirty => by simp at dirty⟩
   rw [seed] at unseeded
-  exact slotTry_transport (ctx := settleCtx ctx {} before) (ctx' := settleCtx ctx {} start) stable
+  exact offerSlot_transport (ctx := settleCtx ctx {} before) (ctx' := settleCtx ctx {} start) stable
     ⟨rfl, tagged, slots ▸ tagged, fun _ _ => by rw [slots], fun _ _ => by simp only [runsOf_slots {} slots],
       fun _ _ => by rw [slots],
       fun _ _ _ _ _ _ => by rw [Laws.Hooks.positionLe_eq, Laws.Hooks.positionLe_eq]⟩ rested.1 (batch.trans rested.1) keys

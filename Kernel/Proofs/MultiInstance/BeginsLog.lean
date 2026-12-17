@@ -476,7 +476,7 @@ theorem logged_settles {ctx : Ctx} {unit issuer : UnitKey} {cause : Cause} {elem
       Laws.Step.BodyPhases keep pick → keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element State.root body start = .ok moved)
-    (settling : settle hooks ctx (closureBound ctx) (closureWorkBound ctx) (RunLog.record {} unit) moved =
+    (settling : settle hooks ctx (closureBound ctx) (closureWorkBound ctx) (RunLog.record {} unit) [] moved =
       .ok settled) :
     Logged ctx.program settled.2 settled.1 ∧ carried settled.2 ctx.program settled.1 := by
   have logged : Logged ctx.program {} start := ⟨started.1, fun apart => by
@@ -494,7 +494,7 @@ theorem logged_settles {ctx : Ctx} {unit issuer : UnitKey} {cause : Cause} {elem
         fun _ pending => .inl pending, fun _ _ _ _ bound => bound, fun _ _ _ _ => Nat.le_refl _, rfl, rfl, rfl⟩,
         (holds.1.1.2 apart).2⟩⟩,
       carries.unreport _ _ s holds.1.2⟩, holds.2.untabled, holds.2.seed, holds.2.seeded⟩)
-    _ _ _ _ _ movedLogged settling).1
+    _ _ _ _ _ _ movedLogged settling).1
 
 include contract phases wellFormed formed formedPipeline framing facts carries relative auxBased entry queued in
 /-- A committed input on a running instance settles in a state that keeps `Logged` and `carried` under its run log,
@@ -609,7 +609,7 @@ theorem logged_start
     have movedAux := Laws.Step.microStep_carries (relative.contract start) (relative.phases start)
       (relative.pipeline start) framing (auxBased start) (entry _ _ begun.1 keys) between byBody stepped
     have related := Laws.Step.settle_carries (relative.contract start) (relative.phases start) facts
-      (relative.pipeline start) framing (auxBased start) _ _ _ _ _ movedAux.1 movedAux.2 settling
+      (relative.pipeline start) framing (auxBased start) _ _ _ _ _ _ movedAux.1 movedAux.2 settling
     have tracked := Laws.Step.first_tracked wellFormed formed facts
       (Laws.Step.complete_keeps wellFormed formed.toBodyPhases formedPipeline facts) framing (fun _ _ held => held)
       begun.1 between (Laws.Step.initial_unqueued clocked).2.2 byBody stepped settling

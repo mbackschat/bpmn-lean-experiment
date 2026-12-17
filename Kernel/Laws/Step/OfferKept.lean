@@ -283,13 +283,12 @@ theorem markReported_covers {hooks : Hooks} (stable : OfferStable hooks) (facts 
   · obtain ⟨unreported, unpendingOld⟩ := split _ unpending
     have agree := agreeAt _ unreported
     have before := covered.refused slot ((joinIff slot unreported).mp inside) unpendingOld unmarked
-    show (slotPick _ after slot).elim _ _ = _
-    rw [slotPick_congr agree.toPickAgree]
+    have pickAfter := slotPick_congr agree.toPickAgree
     cases picked : slotPick (settleCtx ctx log state) state slot with
-    | none => rfl
+    | none => exact offerSlot_none (pickAfter.trans picked)
     | some w =>
-      have refused : offerParked hooks (settleCtx ctx log state) state w [w] = .ok none := by
-        simpa [slotTry, picked] using before
+      have refused : offerParked hooks (settleCtx ctx log state) state w [w] = .ok none := offerSlot_some picked ▸ before
+      rw [offerSlot_some (pickAfter.trans picked)]
       rw [slotPick_def] at picked
       obtain ⟨wParked, wScope⟩ := mem_slotCandidates_scope tagged (slotOffer_mem picked)
       have wAfter := (parked_unreported parkedSince unreported w wScope).mpr wParked
@@ -304,7 +303,6 @@ theorem markReported_covers {hooks : Hooks} (stable : OfferStable hooks) (facts 
         have keyed := formed.owned.occurrenceKeys o (facts.found state _ o foundS).1
         rw [← keyed, named, wScope]
       have reach := reach_unreported reachSince unreported ⟨w, wParked, wScope⟩
-      simp only [Option.elim]
       exact offerParked_refused_congr (ctx := settleCtx ctx log state) (ctx' := settleCtx ctx (log.record unit) after)
         stable rfl unbatched unbatchedAfter foundS foundT rfl
         ⟨by rw [inScope]; exact reach.1,
@@ -368,18 +366,16 @@ theorem offersCover_unreport {hooks : Hooks} (stable : OfferStable hooks) {ctx :
       scopeSlots_congr (t := { state with reporting := [] }) tagged tagged (agree slot.scope).index]
   refine ⟨fun slot inside unpending unmarked => ?_, fun slot p dirty => ?_⟩
   · have before := covered.refused slot ((joins slot).mp inside) unpending unmarked
-    show (slotPick _ _ slot).elim _ _ = _
-    rw [slotPick_congr (agree slot.scope).toPickAgree]
+    have pickAfter := slotPick_congr (agree slot.scope).toPickAgree
     cases picked : slotPick (settleCtx ctx log state) state slot with
-    | none => rfl
+    | none => exact offerSlot_none (pickAfter.trans picked)
     | some w =>
-      have refused : offerParked hooks (settleCtx ctx log state) state w [w] = .ok none := by
-        simpa [slotTry, picked] using before
+      have refused : offerParked hooks (settleCtx ctx log state) state w [w] = .ok none := offerSlot_some picked ▸ before
+      rw [offerSlot_some (pickAfter.trans picked)]
       rw [slotPick_def] at picked
       obtain ⟨wParked, -⟩ := mem_slotCandidates_scope tagged (slotOffer_mem picked)
       obtain ⟨o, found⟩ := offerParked_found refused
       have named := occurrence_id found
-      simp only [Option.elim]
       exact offerParked_refused_congr stable rfl unbatched unbatched found
         (by simpa only [Laws.State.occurrence?_def] using found) rfl ⟨rfl, rfl⟩
         (named ▸ contains_of_parked wParked) (named ▸ contains_of_parked wParked) refused

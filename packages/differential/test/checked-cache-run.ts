@@ -38,7 +38,7 @@ export type CheckedRun = Readonly<{
   steps: number;
   starts: number;
   commits: number;
-  /** The quiescent points whose offer the checked build compared with `reoffer`'s. */
+  /** The quiescent points whose round the checked build compared with `readyJoins`'. */
   offers: number;
 }>;
 

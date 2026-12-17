@@ -96,7 +96,7 @@ const mutants: Readonly<Record<string, Mutant>> = {
     module: /\/packages\/kernel\/dist\/state\.js$/u, writer: "reachReported",
     from: "    if (state.slots.parked === null)\n        return list;\n", to: "    return list;\n",
   },
-  "Kernel.Step.reofferIndexed": {
+  "Kernel.Step.readyIndexed": {
     module: /\/packages\/kernel\/dist\/step\/offer-queue\.js$/u, writer: "offerQueueMarkReported",
     from: "    return pending === queue.pending ? queue : { ...queue, pending };\n",
     to: "    return queue;\n",

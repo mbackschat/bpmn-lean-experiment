@@ -150,12 +150,12 @@ theorem pipelinePhases_bodied (pipeline : PipelinePhases WellFormed) : PipelineP
 by the walk of `settle_carries`. -/
 theorem settle_bodied {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : HookContract hooks hookWrites BodiedInv) (phases : Phases WellFormed)
     (pipeline : PipelinePhases WellFormed) (facts : StateFacts) (framing : Framing hooks hookWrites WellFormed) {ctx : Ctx}
-    {fuel work : Nat} {log : RunLog} {state : State} {after : State × RunLog} (holds : BodiedInv ctx.program state)
-    (between : Between state) (ran : settle hooks ctx fuel work log state = .ok after) :
+    {fuel work : Nat} {log : RunLog} {round : List SlotKey} {state : State} {after : State × RunLog} (holds : BodiedInv ctx.program state)
+    (between : Between state) (ran : settle hooks ctx fuel work log round state = .ok after) :
     BodiedInv ctx.program after.1 ∧ Between after.1 :=
   settle_carries contract (phases_bodied phases).toClosurePhases facts
     (complete_keeps contract (bodyPhases_bodied phases.toBodyPhases) (pipelinePhases_bodied pipeline) facts) framing
-    (fun _ _ held => held.1) fuel work log state after holds between ran
+    (fun _ _ held => held.1) fuel work log round state after holds between ran
 
 /-- A start's fresh instance keeps the pair. -/
 theorem initial_bodied (program : Program) (instanceId : String) (variables : List (String × Value))
