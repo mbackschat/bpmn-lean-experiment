@@ -770,10 +770,13 @@ concurrent unit's write of another name that condition reads is a race. -/
 def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : List Visit) : Closure :=
   let rec go (fuel : Nat) (frontier : List Taken) (seen : List ((Nat × ElementId) × List ElementId)) (found : Closure)
       (armed : Bool) : Closure :=
+    let woken : Closure :=
+      { found with footprint := found.footprint.union { reads := wokenReads program found.footprint.writes } }
     match fuel, frontier with
-    | _, [] => { found with footprint := found.footprint.union { reads := wokenReads program found.footprint.writes } }
-    -- Running out of fuel answers what was found, which the walk checker then rejects (`walkChecked`).
-    | 0, _ :: _ => found
+    | _, [] => woken
+    -- Running out of fuel answers what was found, which the walk checker then rejects (`walkChecked`) unless all that
+    -- was left had been taken, so the answer counts what its writes evaluate as any other does.
+    | 0, _ :: _ => woken
     | fuel + 1, (visit, chain) :: rest =>
       if seen.contains (visitKey visit, chain) then go fuel rest seen found armed
       else
