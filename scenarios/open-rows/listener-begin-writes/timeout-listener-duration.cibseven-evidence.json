@@ -1,0 +1,385 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "listener-begin-writes-timeout-listener-duration",
+    "sha256": "b0d647a092f9d07cc8b5bc2f6282ef26812d04027dc99f9ec811c3a66666f160"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "a2177a058fa193f41b3a1b491bb35d6e6e1aa50bc99042787a72f2cb3414fd1f"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-fire-Host_Work-at-5000",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-fire-Host_Work-at-15000",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 15000,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          },
+          {
+            "name": "reminded",
+            "value": {
+              "kind": "string",
+              "value": "yes"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s04-complete-Host_Work",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 15000,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          },
+          {
+            "name": "reminded",
+            "value": {
+              "kind": "string",
+              "value": "yes"
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "tasks": [
+          {
+            "elementId": "Host_Work",
+            "name": "Work against a reminder"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-fire-Host_Work-at-5000",
+        "tasks": [
+          {
+            "elementId": "Host_Work",
+            "name": "Work against a reminder"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-fire-Host_Work-at-15000",
+        "tasks": [
+          {
+            "elementId": "Host_Work",
+            "name": "Work against a reminder"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s04-complete-Host_Work",
+        "tasks": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "s01-start",
+        "jobs": [
+          {
+            "elementId": "Host_Work",
+            "dueDateDeltaMs": 15000,
+            "executable": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-fire-Host_Work-at-5000",
+        "jobs": [
+          {
+            "elementId": "Host_Work",
+            "dueDateDeltaMs": 15000,
+            "executable": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-fire-Host_Work-at-15000",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s04-complete-Host_Work",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "s01-start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s02-fire-Host_Work-at-5000",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s03-fire-Host_Work-at-15000",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s04-complete-Host_Work",
+        "state": "COMPLETED"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "s01-start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Host_Work",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "timer",
+              "deadlineMs": 15000,
+              "recurrence": null
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Host_Work",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Work against a reminder",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s02-fire-Host_Work-at-5000",
+        "outcome": "rejected"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Host_Work",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "timer",
+              "deadlineMs": 15000,
+              "recurrence": null
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Host_Work",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Work against a reminder",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s03-fire-Host_Work-at-15000",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 15000,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          },
+          {
+            "name": "reminded",
+            "value": {
+              "kind": "string",
+              "value": "yes"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Host_Work",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Work against a reminder",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s04-complete-Host_Work",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "completed",
+        "logicalTimeMs": 15000,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          },
+          {
+            "name": "reminded",
+            "value": {
+              "kind": "string",
+              "value": "yes"
+            }
+          }
+        ],
+        "openWaits": []
+      }
+    ]
+  }
+}

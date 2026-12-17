@@ -30,7 +30,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 48 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 123 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 124 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2606,6 +2606,16 @@ BPMN 2.0.2 gives a catch Event data outputs and a throw Event data inputs (§10.
 **Evidence:** The pinned sources above; the retained answer (CIB Seven `2.2.0`, Verify run 49952027001) of `throw-input-handler` in [activity-local-scope](../scenarios/open-rows/activity-local-scope/README.md): the throw has the input `who`, its handler's completion submits `who`, and the Process's own `who` keeps its value, so the submission landed on the throw's input. What the handler's own input read from `who` is not observed. Three more (Verify run 49989936473) show an Event reading its own input: `own-input-against-process-value` in [conditional-catch](../scenarios/open-rows/conditional-catch/README.md), whose catch fires although the Process's value makes its condition false, `catch-own-input-duration` in [timer-data-derived](../scenarios/open-rows/timer-data-derived/README.md) and `throw-own-input-name` in [signal-throw-expression](../scenarios/open-rows/signal-throw-expression/README.md).
 
 **Boundary:** An intermediate catch or throw and an End Event. An End's output parameter is refused as `event.inputOutput.endOutput`, which CIB refuses at deployment too. This entry owns the disagreements of `throw-input-handler`, `own-input-against-process-value`, `catch-own-input-duration` and `throw-own-input-name`.
+
+### CIB-LIM-0178 — execution and task listeners are refused
+
+**Status:** Profile limitation; not a deviation
+
+BPMN 2.0.2 has no listener: `camunda:executionListener` and `camunda:taskListener` are CIB extensions, carried in an element's `extensionElements` (§8.3.1). CIB Seven `2.2.0` runs them inside the command, where they can write variables and raise a BPMN Error. The reader does not consume them and every profile refuses a model that carries one (`extension.retained`), until R-18 and R-69 of the [conformance risk register](kernel/CONFORMANCE-RISK-REGISTER.md) give a listener a body to run.
+
+**Evidence:** The retained answers (CIB Seven `2.2.0`, Verify run 50002718166) of every schedule in [listener-begin-writes](../scenarios/open-rows/listener-begin-writes/README.md), [listener-conditional-interrupts](../scenarios/open-rows/listener-conditional-interrupts/README.md), [listener-raises](../scenarios/open-rows/listener-raises/README.md) and [end-listener-order](../scenarios/open-rows/end-listener-order/README.md): a Timer, a timeout and a Message name are evaluated before the begin's listeners write; a start listener's write fires the host's own Conditional at the begin, a `create` listener's does not in that command; an output mapping reads an end listener's write; a raising end listener runs once; a cancelled chain runs its end listeners leaf first, a called instance's before its Call's.
+
+**Boundary:** Every `camunda:executionListener` and `camunda:taskListener`. A `timeout` task listener's Timer is carried by the kernel and refused as `work.user.timeoutListener`. A Message throw's listener has its own code (`throw.message.listener`). Which of several cancelled siblings runs its end listeners first is not defined by CIB, whose query for them is unordered (`mapping/entity/Execution.xml:175-178`). This entry owns the disagreements of every schedule in those four folders.
 
 ## Extension register
 

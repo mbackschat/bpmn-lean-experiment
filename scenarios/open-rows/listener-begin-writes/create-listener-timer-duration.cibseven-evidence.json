@@ -1,0 +1,357 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "listener-begin-writes-create-listener-timer-duration",
+    "sha256": "f36a83a7d0d1957d94db7d5ad32a1864ea0296fd65beded6b49dd82f04a68dbf"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "a2177a058fa193f41b3a1b491bb35d6e6e1aa50bc99042787a72f2cb3414fd1f"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-fire-Limit-at-5000",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-fire-Limit-at-15000",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 15000,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s04-complete-Handler_Limit",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 15000,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "tasks": [
+          {
+            "elementId": "Host_Work",
+            "name": "Work against a limit"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-fire-Limit-at-5000",
+        "tasks": [
+          {
+            "elementId": "Host_Work",
+            "name": "Work against a limit"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-fire-Limit-at-15000",
+        "tasks": [
+          {
+            "elementId": "Handler_Limit",
+            "name": "Handle the limit"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s04-complete-Handler_Limit",
+        "tasks": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "s01-start",
+        "jobs": [
+          {
+            "elementId": "Limit",
+            "dueDateDeltaMs": 15000,
+            "executable": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-fire-Limit-at-5000",
+        "jobs": [
+          {
+            "elementId": "Limit",
+            "dueDateDeltaMs": 15000,
+            "executable": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-fire-Limit-at-15000",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s04-complete-Handler_Limit",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "s01-start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s02-fire-Limit-at-5000",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s03-fire-Limit-at-15000",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s04-complete-Handler_Limit",
+        "state": "COMPLETED"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "s01-start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Host_Work",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Work against a limit",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Limit",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "timer",
+              "deadlineMs": 15000,
+              "recurrence": null
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s02-fire-Limit-at-5000",
+        "outcome": "rejected"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Host_Work",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Work against a limit",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Limit",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "timer",
+              "deadlineMs": 15000,
+              "recurrence": null
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s03-fire-Limit-at-15000",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 15000,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Handler_Limit",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Handle the limit",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s04-complete-Handler_Limit",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "completed",
+        "logicalTimeMs": 15000,
+        "variables": [
+          {
+            "name": "limit",
+            "value": {
+              "kind": "string",
+              "value": "PT5S"
+            }
+          }
+        ],
+        "openWaits": []
+      }
+    ]
+  }
+}
