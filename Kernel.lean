@@ -297,6 +297,7 @@ public import Kernel.Proofs.Concurrency.EqualApart
 public import Kernel.Proofs.Concurrency.EqualAt
 public import Kernel.Proofs.Concurrency.EqualBegin
 public import Kernel.Proofs.Concurrency.EqualBeside
+public import Kernel.Proofs.Concurrency.EqualBirth
 public import Kernel.Proofs.Concurrency.EqualBound
 public import Kernel.Proofs.Concurrency.EqualCalled
 public import Kernel.Proofs.Concurrency.EqualCatch
