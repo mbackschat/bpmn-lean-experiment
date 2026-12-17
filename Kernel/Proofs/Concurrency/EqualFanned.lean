@@ -15,7 +15,7 @@ namespace Kernel.Proofs.Concurrency.Equal
 
 open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step Kernel.Proofs.Concurrency.Ghost Kernel.Proofs.Concurrency.Paired
 
-variable {ctx : Ctx} {G G' : Groups} {cover : State → Laws.Flow.Account → Item → Prop} {s after : State} {x y z p : Item} {fans : Fans ctx.program}
+variable {ctx : Ctx} {g : Lineage ctx.program} {G G' : Groups} {cover : State → Laws.Flow.Account → Item → Prop} {s after : State} {x y z p : Item} {fans : Fans ctx.program}
   {d : Option UnitKey} {unit : ClosureUnit}
 
 /-! ## A fan-out -/
@@ -23,13 +23,13 @@ variable {ctx : Ctx} {G G' : Groups} {cover : State → Laws.Flow.Account → It
 /-- **What a unit that leaves the items `New` owes**, a group it opens among them: each its branch, two of them, neither in the other, siblings whose
 accounts against each other cover them; and where one leaves a group the unit ran in, a place that stays in the group parts from it. -/
 structure Fanned (G G' : Groups) (cover : State → Laws.Flow.Account → Item → Prop) (fans : Fans ctx.program) (d : Option UnitKey) (unit : ClosureUnit)
-    (s after : State) (p : Item) (New : Item → Prop) (branch : Item → Branch ctx.program) : Prop where
+    (s after : State) (p : Item) (g : Lineage ctx.program) (New : Item → Prop) (branch : Item → Branch ctx.program) : Prop where
   consumed : Active s p ∧ ¬ G'.Held after p
   lives : ∀ y, G'.Held after y → G.Held s y ∨ New y
   stays : ∀ y, Active s y → G'.Held after y → ¬ Ends y ∨ (∃ key, y = .signal key) → Active after y
   kept : ∀ y account, G.Held s y → G'.Held after y → G.Covers cover s account y → G'.Covers cover after account y
   clear : ∀ x y, G.Held s x → G.Held s y → G'.Held after x → G'.Held after y → G'.Clear after x y → G.Clear s x y
-  mates : ∀ x z (a b : Branch ctx.program), (¬ G.Held s x ∧ G'.Held after x) → Mates s p z → a.Sibling b → a.Ordered b → cover s (a.against b) p → cover s (b.against a) z → ¬ G'.Held after z
+  mates : ∀ x z (spot : Spot ctx.program), (¬ G.Held s x ∧ G'.Held after x) → Mates s p z → spot.a.Sibling spot.b → spot.a.Ordered spot.b → At (cover s) g p spot → At (cover s) g z spot.swap → ¬ G'.Held after z
   born : ∀ y, New y → G'.Held after y ∧ ((Active after y ∧ ¬ Ends y ∧ fans.ext d unit s after y = [branch y]) ∨ (Ends y ∧ fans.own d unit s after [branch y]))
   siblings : ∀ x y, New x → New y → G'.Clear after x y → (branch x).Sibling (branch y) ∧ ((branch x).Ordered (branch y) → Mates after x y)
   arms : ∀ x y, New x → New y → G'.Clear after x y → G'.Covers cover after ((branch x).against (branch y)) x
@@ -37,7 +37,7 @@ structure Fanned (G G' : Groups) (cover : State → Laws.Flow.Account → Item �
   leaves : ∀ x z, New x → G.owed s z → G'.Held after z → G.within s z p → ¬ G'.within after z x → ∃ stays, (fans.own d unit s after [stays] ∧ stays.Sibling (branch x) ∧ ¬ stays.Ordered (branch x)) ∧
     G'.Covers cover after (stays.against (branch x)) z ∧ G'.Covers cover after ((branch x).against stays) x
 
-theorem Fanned.tail {New : Item → Prop} {branch : Item → Branch ctx.program} (fanned : Fanned G G' cover fans d unit s after p New branch)
+theorem Fanned.tail {New : Item → Prop} {branch : Item → Branch ctx.program} (fanned : Fanned G G' cover fans d unit s after p g New branch)
     (born : New x) (new : ¬ G.Held s x) : Tail fans d unit s after x [branch x] := by
   rcases (fanned.born x born).2 with ⟨active, unended, ext⟩ | ⟨ends, goes⟩
   · rw [← ext]; exact .queued active (fun was => new (.inl was)) unended
@@ -45,7 +45,7 @@ theorem Fanned.tail {New : Item → Prop} {branch : Item → Branch ctx.program}
 
 /-- **A fan-out's unit owes the ghost no more.** -/
 theorem Fanned.turn {New : Item → Prop} {branch : Item → Branch ctx.program} (grouped : Grouped G s)
-    (fanned : Fanned G G' cover fans d unit s after p New branch) : Turn G G' cover fans d unit s after p where
+    (fanned : Fanned G G' cover fans d unit s after p g New branch) : Turn G G' cover fans d unit s after p g where
   consumed := fanned.consumed
   stays := fanned.stays
   kept := fanned.kept

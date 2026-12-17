@@ -17,7 +17,7 @@ namespace Kernel.Proofs.Concurrency.Equal
 open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step Kernel.Feature.Propagation Kernel.Proofs.Concurrency.Ghost Kernel.Proofs.Concurrency.Paired
 open Kernel.Laws.Flow (Visit)
 
-variable {ctx : Ctx} {G G' : Groups} {cover : State → Laws.Flow.Account → Item → Prop} {fans : Fans ctx.program} {d' : Option UnitKey}
+variable {ctx : Ctx} {g : Lineage ctx.program} {G G' : Groups} {cover : State → Laws.Flow.Account → Item → Prop} {fans : Fans ctx.program} {d' : Option UnitKey}
   {u : UnitKey} {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload} {record : SignalThrow} {out : FlowId} {s t : State}
 
 /-- The branch a broadcast's signal at a place takes: its receiver's resumption, and behind them the completion's continuation. -/
@@ -107,7 +107,7 @@ theorem throw_turn (unmarked : Unmarked ctx.program) (unoffered : Unoffered Regi
     (visitOf : OpenItem → Visit) (fan : FanOut ctx.program) (grouped : Grouped G s) :
     ∃ heard : Heard, let visits := heard.receivers.map visitOf; ∀ said : Broadcast (ctx := ctx) G G' cover s t u (Thrown u out σ visits t) fan (fun y => thrownTag visits (placeOf u visits y)),
       (∀ y new, fans.ext d' (.token u) s t y = [⟨fan, u, _, said.tags y new⟩]) → fans.own d' (.token u) s t [⟨fan, u, .continuation, said.continues⟩] →
-      Turn G G' cover fans d' (.token u) s t (.token u) := by
+      Turn G G' cover fans d' (.token u) s t (.token u) g := by
   obtain ⟨heard, spent, lives⟩ := throw_thrown unmarked unoffered absorbs plain typed at_ queued ran visitOf
   refine ⟨heard, ?_⟩
   intro visits said ext own
@@ -127,7 +127,7 @@ theorem throw_turn (unmarked : Unmarked ctx.program) (unoffered : Unoffered Regi
     stays := said.stays
     kept := said.kept
     clear := said.clear
-    mates := fun _ z _ _ _ ⟨_, _, _, ⟨_, same, _⟩, _⟩ => by cases same
+    mates := fun _ z _ _ ⟨_, _, _, ⟨_, same, _⟩, _⟩ => by cases same
     born := fun y new => ⟨.inl (live new), .inl ⟨live new, said.ended y new, by rw [branched new]; exact ext y new⟩⟩
     siblings := fun x y new new' apart => ?_
     arms := fun x y new new' apart => by rw [branched new, branched new']; exact .inl ⟨live new, said.arms x y new new' apart.1⟩

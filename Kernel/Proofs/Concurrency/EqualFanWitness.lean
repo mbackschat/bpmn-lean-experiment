@@ -444,7 +444,13 @@ noncomputable def fans' : Fans ctx'.program where
 /-- No group stands: the closure enters no Scope and begins no instance or compensation. -/
 def groupless : Groups := { owed := fun _ _ => False, within := fun _ _ _ => False, covers := fun _ _ _ => False }
 
-noncomputable def rule' : Rule ctx'.program := gathered (fans' closes) (fun _ x l => x = .token key0 ∧ l = []) fun _ _ _ g => g
+/-- What the witness's rule starts from and does where a unit runs no item; `gathered` reads no birth of it. -/
+def base' : Rule ctx'.program where
+  start _ x l := x = .token key0 ∧ l = []
+  birth _ _ _ _ _ := { born := fun _ => False, keep := fun _ _ => 0, ext := fun _ => [], rerooted := fun _ => False, roots := fun _ _ => False }
+  rest _ _ _ g := g
+
+noncomputable def rule' : Rule ctx'.program := gathered (fans' closes) base'
 @[expose] public def log0 : RunLog := RunLog.record {} input0
 
 theorem held_active {s : State} : groupless.Held s x ↔ Active s x := ⟨fun held => held.elim id False.elim, .inl⟩
@@ -490,7 +496,7 @@ theorem Next.new (goes : Next stage key next) {k : UnitKey} {f : String} (member
 theorem Next.later (goes : Next stage key next) : next ≠ .start := by cases goes <;> intro same <;> cases same
 
 /-- The split's birth: it is spent, and its two tokens part at its fan-out. -/
-theorem turn_ (goes : Next stage key next) : Turn groupless groupless (Covering fun _ : Unit => Catching ctx') (fans' closes) d (.token key) stage.state next.state (.token key) where
+theorem turn_ {g : Lineage ctx'.program} (goes : Next stage key next) : Turn groupless groupless (Covering fun _ : Unit => Catching ctx') (fans' closes) d (.token key) stage.state next.state (.token key) g where
   consumed := ⟨let ⟨_, member⟩ := goes.consumed.1; token_active member, fun held => by
     obtain ⟨k, f, same, member⟩ := active_token (held_active.mp held)
     cases same
@@ -533,7 +539,7 @@ theorem turn_ (goes : Next stage key next) : Turn groupless groupless (Covering 
       cases same
       have := keys_apart
       simp_all [Stage.todo]
-  mates := fun _ _ _ _ _ ⟨active, _, _, ⟨_, same, _⟩, _⟩ => by cases same
+  mates := fun _ _ _ _ ⟨active, _, _, ⟨_, same, _⟩, _⟩ => by cases same
   forks := fun x y new held new' held' clear => by
     obtain ⟨k, f, rfl, member⟩ := active_token (held_active.mp held)
     obtain ⟨k', f', rfl, member'⟩ := active_token (held_active.mp held')
@@ -557,7 +563,7 @@ theorem derived_stands {d : Option UnitKey} {log : RunLog} {s : State} {g : Line
     (derived : Derived Registry.hooks ctx' (rule' closes) none log0 { q0 with reporting := [] } ((rule' closes).start { q0 with reporting := [] }) d log s g) : Stands s :=
   reaches_stands ⟨.start, rfl⟩ derived.reaches
 
-theorem turns_ : Turns ctx' (fun _ => groupless) (Covering fun _ : Unit => Catching ctx') (fans' closes) (fun _ x l => x = .token key0 ∧ l = []) (fun _ _ _ g => g) log0 { q0 with reporting := [] } where
+theorem turns_ : Turns ctx' (fun _ => groupless) (Covering fun _ : Unit => Catching ctx') (fans' closes) base' log0 { q0 with reporting := [] } where
   grouped := fun _ => ⟨fun _ owed => owed.elim, fun _ _ _ _ within => within⟩
   begins := by
     have only : ∀ {x}, Active q0 x → x = .token key0 := fun active => by
@@ -595,7 +601,7 @@ theorem keys_ : Keys ctx' (fun _ => groupless) (rule' closes) log0 { q0 with rep
     obtain ⟨_, rfl⟩ := derived_stands closes derived
     obtain ⟨_, _, same, _⟩ := active_token (held_active.mp held)
     cases same
-  once := fun derived trail fired named was gone held => by
+  once := fun derived trail _ fired named was gone held => by
     obtain ⟨⟨stage, rfl⟩, where_⟩ := trail_later closes (derived_stands closes derived) trail
     obtain ⟨_, next, rfl, goes, rfl⟩ := fires_next fired
     obtain ⟨k, f, rfl, member⟩ := active_token (held_active.mp held)

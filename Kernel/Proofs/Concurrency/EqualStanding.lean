@@ -16,7 +16,7 @@ namespace Kernel.Proofs.Concurrency.Equal
 
 open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step Kernel.Proofs.Concurrency.Ghost Kernel.Proofs.Concurrency.Paired
 
-variable {ctx : Ctx} {S : GroupSites} {cover : State → Laws.Flow.Account → Item → Prop} {s after : State} {x y z p : Item} {fans : Fans ctx.program}
+variable {ctx : Ctx} {g : Lineage ctx.program} {S : GroupSites} {cover : State → Laws.Flow.Account → Item → Prop} {s after : State} {x y z p : Item} {fans : Fans ctx.program}
   {d : Option UnitKey} {unit : ClosureUnit} {keys : List UnitKey} {A : Laws.Flow.Account}
 
 /-- An account that touches the group `z` touches it after every unit that does not end it. -/
@@ -37,7 +37,7 @@ theorem Nears.covers (nears : Nears S ctx cover d s A x) (held : (standing S ctx
 /-- **What one unit owes the ghost, said of its step**: what it leaves, `New`, each with its branch; what stays, covered as it was; and, where
 something leaves a group the unit ran in, the branch of a place that still touches the group. -/
 structure Step (S : GroupSites) (cover : State → Laws.Flow.Account → Item → Prop) (fans : Fans ctx.program) (d : Option UnitKey) (unit : ClosureUnit)
-    (s after : State) (p : Item) (New : Item → Prop) (branch : Item → Branch ctx.program) : Prop where
+    (s after : State) (p : Item) (g : Lineage ctx.program) (New : Item → Prop) (branch : Item → Branch ctx.program) : Prop where
   spent : Active s p ∧ ¬ Active after p ∧ ¬ S.open_ after p
   -- What is live or open after the unit was, or is new; a group's end is not new where the group was open.
   lives : ∀ y, Active after y → Active s y ∨ (Ends y ∧ S.open_ s y) ∨ New y
@@ -48,7 +48,7 @@ structure Step (S : GroupSites) (cover : State → Laws.Flow.Account → Item �
   covered : ∀ y account, Active s y → Active after y → cover s account y → cover after account y
   arrives : ∀ z account, S.open_ s z → Active after z → S.reaches account z → cover after account z
   inside : ∀ x z, S.within s x z → S.within after x z
-  mates : ∀ x z (a b : Branch ctx.program), New x → Mates s p z → a.Sibling b → a.Ordered b → cover s (a.against b) p → cover s (b.against a) z → ¬ (standing S ctx unit.draining).Held after z
+  mates : ∀ x z (spot : Spot ctx.program), New x → Mates s p z → spot.a.Sibling spot.b → spot.a.Ordered spot.b → At (cover s) g p spot → At (cover s) g z spot.swap → ¬ (standing S ctx unit.draining).Held after z
   -- What is new.
   siblings : ∀ x y, New x → New y → (standing S ctx unit.draining).Clear after x y → (branch x).Sibling (branch y) ∧ ((branch x).Ordered (branch y) → Mates after x y)
   arms : ∀ x y, New x → New y → (standing S ctx unit.draining).Clear after x y → Nears S ctx cover unit.draining after ((branch x).against (branch y)) x
@@ -58,9 +58,9 @@ structure Step (S : GroupSites) (cover : State → Laws.Flow.Account → Item �
       Nears S ctx cover unit.draining after (stays.against (branch x)) z ∧ Nears S ctx cover unit.draining after ((branch x).against stays) x
 
 /-- **A unit's step is the ghost's obligation**, whichever groups are open. -/
-theorem Step.turn {New : Item → Prop} {branch : Item → Branch ctx.program} (step : Step S cover fans d unit s after p New branch) (running : s.status = .running)
+theorem Step.turn {New : Item → Prop} {branch : Item → Branch ctx.program} (step : Step S cover fans d unit s after p g New branch) (running : s.status = .running)
     (fired : fire Registry.hooks ctx d unit s = some (.ok (keys, after))) (grouped : ∀ d1 s1, Leads ctx d s d1 s1 → Grouped (standing S ctx d1) s1) :
-    Turn (standing S ctx d) (standing S ctx unit.draining) cover fans d unit s after p := by
+    Turn (standing S ctx d) (standing S ctx unit.draining) cover fans d unit s after p g := by
   have later : ∀ d1 s1, Leads ctx unit.draining after d1 s1 → Grouped (standing S ctx d1) s1 := fun _ _ leads => grouped _ _ (.step running fired leads)
   have before : ∀ {z}, Ends z → S.open_ s z → (standing S ctx unit.draining).Held after z → (standing S ctx d).Held s z := fun {z} ends open_ held =>
     Classical.byCases .inl fun rests => .inr (.before running fired ends open_ rests held)
@@ -88,7 +88,7 @@ theorem Step.turn {New : Item → Prop} {branch : Item → Branch ctx.program} (
     stays := fun y was held _ => stays y was held
     kept := kept
     clear := fun x y _ _ _ _ clear => ⟨clear.1, fun within => clear.2.1 (step.inside _ _ within), fun within => clear.2.2 (step.inside _ _ within)⟩
-    mates := fun x z a b new => step.mates x z a b ((lives x new.2).resolve_left new.1)
+    mates := fun x z spot new => step.mates x z spot ((lives x new.2).resolve_left new.1)
     born := fun y new => ⟨new.2.2, step.fresh y new.1 new.2.2⟩
     siblings := fun x y new new' clear => step.siblings x y new.1 new'.1 clear
     arms := fun x y new new' clear => (step.arms x y new.1 new'.1 clear).covers new.2.2 later
@@ -124,7 +124,7 @@ finish itself. What it leaves lies one in the other, a Scope it enters and the t
 theorem Stays.lone {New : Item → Prop} {own : Branch ctx.program} (stays : Stays (ctx := ctx) S cover d unit s after p New)
     (one : ∀ x y, New x → New y → ¬ (standing S ctx unit.draining).Clear after x y)
     (ext : ∀ y, New y → (standing S ctx unit.draining).Held after y → (Active after y ∧ ¬ Ends y ∧ fans.ext d unit s after y = [own]) ∨ (Ends y ∧ fans.own d unit s after [own])) :
-    Step S cover fans d unit s after p New fun _ => own where
+    Step S cover fans d unit s after p g New fun _ => own where
   spent := stays.spent
   lives := stays.lives
   opens := stays.opens
@@ -133,7 +133,7 @@ theorem Stays.lone {New : Item → Prop} {own : Branch ctx.program} (stays : Sta
   covered := stays.covered
   arrives := stays.arrives
   inside := stays.inside
-  mates := fun x z _ _ new mates => absurd mates (stays.alone x z new)
+  mates := fun x z _ new mates => absurd mates (stays.alone x z new)
   siblings := fun x y new new' clear => absurd clear (one x y new new')
   arms := fun x y new new' clear => absurd clear (one x y new new')
   lies := stays.lies
@@ -145,7 +145,7 @@ theorem Stays.fan {New : Item → Prop} {fan : FanOut ctx.program} {origin : Uni
       (Ends y ∧ fans.own d unit s after [⟨fan, origin, tag y, tags y⟩]))
     (apart : ∀ x y, New x → New y → (standing S ctx unit.draining).Clear after x y → tag x ≠ tag y ∧ ¬ fan.ordered (tag x) (tag y))
     (arms : ∀ x y, New x → New y → (standing S ctx unit.draining).Clear after x y → Nears S ctx cover unit.draining after (fan.arm (tag x) (tag y)) x) :
-    Step S cover fans d unit s after p New fun y => ⟨fan, origin, tag y, tags y⟩ where
+    Step S cover fans d unit s after p g New fun y => ⟨fan, origin, tag y, tags y⟩ where
   spent := stays.spent
   lives := stays.lives
   opens := stays.opens
@@ -154,7 +154,7 @@ theorem Stays.fan {New : Item → Prop} {fan : FanOut ctx.program} {origin : Uni
   covered := stays.covered
   arrives := stays.arrives
   inside := stays.inside
-  mates := fun x z _ _ new mates => absurd mates (stays.alone x z new)
+  mates := fun x z _ new mates => absurd mates (stays.alone x z new)
   siblings := fun x y new new' clear => ⟨⟨rfl, rfl, (apart x y new new' clear).1⟩, fun ordered => absurd ordered fun ordered => ordered.elim (apart x y new new' clear).2 (apart y x new' new clear.symm).2⟩
   arms := arms
   lies := stays.lies
@@ -164,7 +164,7 @@ theorem Stays.fan {New : Item → Prop} {fan : FanOut ctx.program} {origin : Uni
 
 section Closure
 
-variable {first : RunLog} {start : State} {begin_ : State → Lineage ctx.program} {rest : ClosureUnit → State → State → Lineage ctx.program → Lineage ctx.program}
+variable {first : RunLog} {start : State} {base : Rule ctx.program}
 
 theorem Leads.trans {d d' d'' : Option UnitKey} {a b c : State} (one : Leads ctx d a d' b) (two : Leads ctx d' b d'' c) : Leads ctx d a d'' c := by
   induction one with
@@ -185,19 +185,19 @@ theorem Lapsed.grouped (lapsed : Lapsed S ctx start) (leads : Leads ctx none sta
 
 /-- **The ghost's obligations of a whole closure from each unit's step**, so `drains`, `free` and `started` with it (`supplied_of_turns`,
 `Turns.free`, `Turns.started`): a closure that splits, raises out of a Multi-Instance body and finishes it, and one that does neither, alike. -/
-theorem turns_of_steps (lapsed : Lapsed S ctx start) (begins : Partings (standing S ctx none) cover start (begin_ start))
-    (steps : ∀ {d s unit keys after p}, Leads ctx none start d s → s.status = .running → fire Registry.hooks ctx d unit s = some (.ok (keys, after)) → itemOf unit = some p →
-      ∃ New branch, Step S cover fans d unit s after p New branch)
-    (rests : ∀ {d s g unit keys after}, Leads ctx none start d s → s.status = .running → fire Registry.hooks ctx d unit s = some (.ok (keys, after)) → itemOf unit = none →
-      Partings (standing S ctx d) cover s g → Partings (standing S ctx unit.draining) cover after (rest unit s after g)) :
-    Turns ctx (standing S ctx) cover fans begin_ rest first start where
+theorem turns_of_steps (lapsed : Lapsed S ctx start) (begins : Partings (standing S ctx none) cover start ((gathered fans base).start start))
+    (steps : ∀ {d log s g unit keys after p}, Derived Registry.hooks ctx (gathered fans base) none first start ((gathered fans base).start start) d log s g → s.status = .running → fire Registry.hooks ctx d unit s = some (.ok (keys, after)) →
+      itemOf unit = some p → ∃ New branch, Step S cover fans d unit s after p g New branch)
+    (rests : ∀ {d log s g unit keys after}, Derived Registry.hooks ctx (gathered fans base) none first start ((gathered fans base).start start) d log s g → s.status = .running → fire Registry.hooks ctx d unit s = some (.ok (keys, after)) → itemOf unit = none →
+      Partings (standing S ctx d) cover s g → Partings (standing S ctx unit.draining) cover after (base.rest unit s after g)) :
+    Turns ctx (standing S ctx) cover fans base first start where
   grouped := fun derived => lapsed.grouped (leads_of_reaches derived.reaches)
   begins := begins
   turn := fun derived running fired named => by
     have leads := leads_of_reaches derived.reaches
-    obtain ⟨_, _, step⟩ := steps leads running fired named
+    obtain ⟨_, _, step⟩ := steps derived running fired named
     exact step.turn running fired fun _ _ more => lapsed.grouped (leads.trans more)
-  rests := fun derived running fired named => rests (leads_of_reaches derived.reaches) running fired named
+  rests := fun derived running fired named => rests derived running fired named
 
 end Closure
 
@@ -237,7 +237,7 @@ theorem raise_step {u : UnitKey} {fan : FanOut ctx.program} {catcher : Tag} (rai
     (ext : fans.ext d (.signal u) s after (.signal (u.signalUnit 0)) = [⟨fan, u, catcher, raised.tags.2.1⟩] ∧
       fans.ext d (.signal u) s after (.signal (u.signalUnit 1)) = [⟨fan, u, .continuation, raised.tags.1⟩])
     (own : fans.own d (.signal u) s after [⟨fan, u, .continuation, raised.tags.1⟩]) :
-    Step S cover fans d (.signal u) s after (.signal u) (fun y => y = .signal (u.signalUnit 0) ∨ y = .signal (u.signalUnit 1))
+    Step S cover fans d (.signal u) s after (.signal u) g (fun y => y = .signal (u.signalUnit 0) ∨ y = .signal (u.signalUnit 1))
       (fun y => if y = .signal (u.signalUnit 0) then ⟨fan, u, catcher, raised.tags.2.1⟩ else ⟨fan, u, .continuation, raised.tags.1⟩) := by
   have apart := raised_apart u
   have sibling : Branch.Sibling (program := ctx.program) ⟨fan, u, .continuation, raised.tags.1⟩ ⟨fan, u, catcher, raised.tags.2.1⟩ := ⟨rfl, rfl, Ne.symm raised.tags.2.2⟩
@@ -255,7 +255,7 @@ theorem raise_step {u : UnitKey} {fan : FanOut ctx.program} {catcher : Tag} (rai
     covered := raised.covered
     arrives := raised.arrives
     inside := raised.inside
-    mates := fun _ z _ _ _ mates => absurd mates (raised.alone z)
+    mates := fun _ z _ _ mates => absurd mates (raised.alone z)
     siblings := by
       rintro x y (rfl | rfl) (rfl | rfl) clear
       · exact absurd rfl clear.1

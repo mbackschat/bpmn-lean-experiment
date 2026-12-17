@@ -34,15 +34,15 @@ structure Fans (program : Program) where
 
 /-- **The rule**: an item a unit queues takes its parent's lineages and its branch; whatever is not live, and what ends a group when it
 becomes live, takes every lineage recorded. -/
-def gathered {program : Program} (fans : Fans program) (start : State → Lineage program) (rest : ClosureUnit → State → State → Lineage program → Lineage program) : Rule program where
-  start := start
+def gathered {program : Program} (fans : Fans program) (base : Rule program) : Rule program where
+  start := base.start
   birth d unit s after g := {
     born := fun y => Active after y ∧ ¬ Active s y ∧ ¬ Ends y
     keep := fun _ l => l.length
     ext := fans.ext d unit s after
     rerooted := fun y => ¬ (Active after y ∧ (Active s y ∨ ¬ Ends y))
     roots := fun _ l => (∃ y, g y l) ∨ ∃ p lp tail, (itemOf unit = some p ∧ g p lp) ∧ fans.own d unit s after tail ∧ l = lp ++ tail }
-  rest := rest
+  rest := base.rest
 
 /-! ## Groups -/
 
@@ -111,7 +111,7 @@ def Forked (G : Groups) (cover : State → Laws.Flow.Account → Item → Prop) 
 
 /-- **What one unit owes the ghost.** What stays keeps its accounts, what is new lies where the unit lay, and what leaves a group the unit
 stood in parts from it at the unit's own fan-out. A unit that queues into its own group alone meets `outside` by the first case. -/
-structure Turn (G G' : Groups) (cover : State → Laws.Flow.Account → Item → Prop) (fans : Fans ctx.program) (d : Option UnitKey) (unit : ClosureUnit) (s after : State) (p : Item) : Prop where
+structure Turn (G G' : Groups) (cover : State → Laws.Flow.Account → Item → Prop) (fans : Fans ctx.program) (d : Option UnitKey) (unit : ClosureUnit) (s after : State) (p : Item) (g : Lineage ctx.program) : Prop where
   consumed : Active s p ∧ ¬ G'.Held after p
   stays : ∀ x, Active s x → G'.Held after x → ¬ Ends x ∨ (∃ key, x = .signal key) → Active after x
   kept : ∀ x account, G.Held s x → G'.Held after x → G.Covers cover s account x → G'.Covers cover after account x
@@ -119,20 +119,20 @@ structure Turn (G G' : Groups) (cover : State → Laws.Flow.Account → Item →
   clear : ∀ x y, G.Held s x → G.Held s y → G'.Held after x → G'.Held after y → G'.Clear after x y → G.Clear s x y
   outside : ∀ x z, ¬ G.Held s x → G'.Held after x → G.Held s z → G'.Held after z → G'.Clear after x z →
     G.Clear s p z ∨ (Ends z ∧ ¬ Active s z ∧ Forked G' cover fans d unit s after x z)
-  mates : ∀ x z (a b : Branch ctx.program), (¬ G.Held s x ∧ G'.Held after x) → Mates s p z → a.Sibling b → a.Ordered b → cover s (a.against b) p → cover s (b.against a) z → ¬ G'.Held after z
+  mates : ∀ x z (spot : Spot ctx.program), (¬ G.Held s x ∧ G'.Held after x) → Mates s p z → spot.a.Sibling spot.b → spot.a.Ordered spot.b → At (cover s) g p spot → At (cover s) g z spot.swap → ¬ G'.Held after z
   forks : ∀ x y, ¬ G.Held s x → G'.Held after x → ¬ G.Held s y → G'.Held after y → G'.Clear after x y → Forked G' cover fans d unit s after x y
 
 section Step
 
-variable {G' : Groups} {fans : Fans ctx.program} {begin_ : State → Lineage ctx.program} {rest : ClosureUnit → State → State → Lineage ctx.program → Lineage ctx.program}
+variable {G' : Groups} {fans : Fans ctx.program} {base : Rule ctx.program}
   {d : Option UnitKey} {unit : ClosureUnit}
 
 theorem next_gathered (named : itemOf unit = some p) :
-    (gathered fans begin_ rest).next d unit s after g = ((gathered fans begin_ rest).birth d unit s after g).lineage g p := by simp [Rule.next, named]
+    (gathered fans base).next d unit s after g = ((gathered fans base).birth d unit s after g).lineage g p := by simp [Rule.next, named]
 
 /-- What the unit leaves behind has its lineages, each with the step's tail. -/
 theorem tail_next (named : itemOf unit = some p) {t lp : List (Branch ctx.program)} (tail : Tail fans d unit s after x t) (inParent : g p lp) :
-    (gathered fans begin_ rest).next d unit s after g x (lp ++ t) := by
+    (gathered fans base).next d unit s after g x (lp ++ t) := by
   rw [next_gathered named]
   cases tail with
   | queued active fresh not => exact .inr (.inl ⟨fun re => re ⟨active, .inr not⟩, ⟨active, fresh, not⟩, lp, inParent, by simp [gathered]⟩)
@@ -140,7 +140,7 @@ theorem tail_next (named : itemOf unit = some p) {t lp : List (Branch ctx.progra
 
 /-- What the ghost held and holds keeps its lineages. -/
 theorem kept_next (named : itemOf unit = some p) (grouped : Grouped G s) (held : G.Held s x) {l : List (Branch ctx.program)} (inX : g x l) :
-    (gathered fans begin_ rest).next d unit s after g x l := by
+    (gathered fans base).next d unit s after g x l := by
   rw [next_gathered named]
   by_cases stays : Active after x ∧ (Active s x ∨ ¬ Ends x)
   · have was : Active s x := held.elim id fun owed => stays.2.elim id fun not => absurd (grouped.ends x owed) not
@@ -153,14 +153,14 @@ theorem new_tail (grouped : Grouped G' after) (new : ¬ G.Held s x) (held : G'.H
   · exact ⟨_, .queued (held.resolve_right fun owed => ends (grouped.ends x owed)) (fun was => new (.inl was)) ends⟩
 
 /-- A new item stands wherever the unit stood. -/
-theorem new_at (turn : Turn G G' cover fans d unit s after p) (named : itemOf unit = some p) (grouped : Grouped G' after) (new : ¬ G.Held s x) (held : G'.Held after x)
-    {spot : Spot ctx.program} (there : At (cover s) g p spot) : At (G'.Covers cover after) ((gathered fans begin_ rest).next d unit s after g) x spot := by
+theorem new_at (turn : Turn G G' cover fans d unit s after p g) (named : itemOf unit = some p) (grouped : Grouped G' after) (new : ¬ G.Held s x) (held : G'.Held after x)
+    {spot : Spot ctx.program} (there : At (cover s) g p spot) : At (G'.Covers cover after) ((gathered fans base).next d unit s after g) x spot := by
   obtain ⟨beyond, inParent, covered⟩ := there
   obtain ⟨t, tail⟩ := new_tail (fans := fans) (d := d) (unit := unit) grouped new held
-  exact ⟨beyond ++ t, by simpa [List.append_assoc] using tail_next (begin_ := begin_) (rest := rest) named tail inParent, turn.lies x _ new held covered⟩
+  exact ⟨beyond ++ t, by simpa [List.append_assoc] using tail_next (base := base) named tail inParent, turn.lies x _ new held covered⟩
 
-theorem kept_at (turn : Turn G G' cover fans d unit s after p) (named : itemOf unit = some p) (grouped : Grouped G s) (was : G.Held s x) (held : G'.Held after x)
-    {spot : Spot ctx.program} (there : At (G.Covers cover s) g x spot) : At (G'.Covers cover after) ((gathered fans begin_ rest).next d unit s after g) x spot := by
+theorem kept_at (turn : Turn G G' cover fans d unit s after p g) (named : itemOf unit = some p) (grouped : Grouped G s) (was : G.Held s x) (held : G'.Held after x)
+    {spot : Spot ctx.program} (there : At (G.Covers cover s) g x spot) : At (G'.Covers cover after) ((gathered fans base).next d unit s after g) x spot := by
   obtain ⟨beyond, inX, covered⟩ := there
   exact ⟨beyond, kept_next named grouped was inX, turn.kept x _ was held covered⟩
 
@@ -168,25 +168,23 @@ theorem At.live {spot : Spot ctx.program} (there : At (G.Covers cover s) g x spo
   there.imp fun _ both => ⟨both.1, both.2.live active⟩
 
 theorem forked_met (named : itemOf unit = some p) {lp : List (Branch ctx.program)} (inParent : g p lp) (forked : Forked G' cover fans d unit s after x y) :
-    ∃ spot, Met G' cover after ((gathered fans begin_ rest).next d unit s after g) x y spot := by
+    ∃ spot, Met G' cover after ((gathered fans base).next d unit s after g) x y spot := by
   obtain ⟨a, b, beyond, beyond', tail, tail', sibling, mates, covered, covered'⟩ := forked
   exact ⟨⟨lp, a, b⟩, ⟨beyond, tail_next named tail inParent, covered⟩, ⟨beyond', tail_next named tail' inParent, covered'⟩, sibling, mates⟩
 
 /-- **One unit carries the invariant.** -/
 theorem Partings.carried (partings : Partings G cover s g) (grouped : Grouped G s) (grouped' : Grouped G' after) (named : itemOf unit = some p)
-    (turn : Turn G G' cover fans d unit s after p) : Partings G' cover after ((gathered fans begin_ rest).next d unit s after g) := by
+    (turn : Turn G G' cover fans d unit s after p g) : Partings G' cover after ((gathered fans base).next d unit s after g) := by
   obtain ⟨lp, inParent⟩ := partings.rooted p turn.consumed.1
   have beside : ∀ x z, ¬ G.Held s x → G'.Held after x → G.Held s z → G'.Held after z → G'.Clear after x z →
-      ∃ spot, Met G' cover after ((gathered fans begin_ rest).next d unit s after g) x z spot := by
+      ∃ spot, Met G' cover after ((gathered fans base).next d unit s after g) x z spot := by
     intro x z new heldX was heldZ clear
     rcases turn.outside x z new heldX was heldZ clear with apart | ⟨_, _, forked⟩
     · obtain ⟨spot, met⟩ := partings.met p z (.inl turn.consumed.1) was apart
       have there := met.left.live turn.consumed.1
       refine ⟨spot, new_at turn named grouped' new heldX there, kept_at turn named grouped was heldZ met.right, met.sibling, fun ordered => ?_⟩
       have mates := met.mates ordered
-      obtain ⟨_, _, covered⟩ := there
-      obtain ⟨_, _, covered'⟩ := met.right.live mates.2.1
-      exact absurd heldZ (turn.mates x z _ _ ⟨new, heldX⟩ mates met.sibling ordered covered covered')
+      exact absurd heldZ (turn.mates x z spot ⟨new, heldX⟩ mates met.sibling ordered there (met.right.live mates.2.1))
     · exact forked_met named inParent forked
   refine ⟨fun x active => ?_, fun x y heldX heldY clear => ?_⟩
   · by_cases was : G.Held s x
@@ -213,24 +211,23 @@ end Step
 
 section Closure
 
-variable {G : Option UnitKey → Groups} {inv : State → Prop} {fans : Fans ctx.program} {begin_ : State → Lineage ctx.program} {rest : ClosureUnit → State → State → Lineage ctx.program → Lineage ctx.program}
+variable {G : Option UnitKey → Groups} {inv : State → Prop} {fans : Fans ctx.program} {base : Rule ctx.program}
   {first : RunLog} {start : State} {d : Option UnitKey} {log : RunLog}
 
 /-- **What one closure owes the ghost rule**: its groups at every state, the invariant where it starts, and what each unit owes. -/
-structure Turns (ctx : Ctx) (G : Option UnitKey → Groups) (cover : State → Laws.Flow.Account → Item → Prop) (fans : Fans ctx.program) (begin_ : State → Lineage ctx.program)
-    (rest : ClosureUnit → State → State → Lineage ctx.program → Lineage ctx.program) (first : RunLog) (start : State) : Prop where
-  grouped : ∀ {d log s g}, Derived Registry.hooks ctx (gathered fans begin_ rest) none first start (begin_ start) d log s g → Grouped (G d) s
-  begins : Partings (G none) cover start (begin_ start)
-  turn : ∀ {d log s g unit keys after p}, Derived Registry.hooks ctx (gathered fans begin_ rest) none first start (begin_ start) d log s g → s.status = .running →
-    fire Registry.hooks ctx d unit s = some (.ok (keys, after)) → itemOf unit = some p → Turn (G d) (G unit.draining) cover fans d unit s after p
-  rests : ∀ {d log s g unit keys after}, Derived Registry.hooks ctx (gathered fans begin_ rest) none first start (begin_ start) d log s g → s.status = .running →
-    fire Registry.hooks ctx d unit s = some (.ok (keys, after)) → itemOf unit = none → Partings (G d) cover s g → Partings (G unit.draining) cover after (rest unit s after g)
+structure Turns (ctx : Ctx) (G : Option UnitKey → Groups) (cover : State → Laws.Flow.Account → Item → Prop) (fans : Fans ctx.program) (base : Rule ctx.program) (first : RunLog) (start : State) : Prop where
+  grouped : ∀ {d log s g}, Derived Registry.hooks ctx (gathered fans base) none first start ((gathered fans base).start start) d log s g → Grouped (G d) s
+  begins : Partings (G none) cover start ((gathered fans base).start start)
+  turn : ∀ {d log s g unit keys after p}, Derived Registry.hooks ctx (gathered fans base) none first start ((gathered fans base).start start) d log s g → s.status = .running →
+    fire Registry.hooks ctx d unit s = some (.ok (keys, after)) → itemOf unit = some p → Turn (G d) (G unit.draining) cover fans d unit s after p g
+  rests : ∀ {d log s g unit keys after}, Derived Registry.hooks ctx (gathered fans base) none first start ((gathered fans base).start start) d log s g → s.status = .running →
+    fire Registry.hooks ctx d unit s = some (.ok (keys, after)) → itemOf unit = none → Partings (G d) cover s g → Partings (G unit.draining) cover after (base.rest unit s after g)
 
 /-- The invariant at every state the closure reaches. -/
-theorem Turns.partings (turns : Turns ctx G cover fans begin_ rest first start)
-    (derived : Derived Registry.hooks ctx (gathered fans begin_ rest) none first start (begin_ start) d log s g) : Partings (G d) cover s g := by
-  suffices ∀ {d1 log1 s1 g1}, Derived Registry.hooks ctx (gathered fans begin_ rest) none first start (begin_ start) d1 log1 s1 g1 → Partings (G d1) cover s1 g1 →
-      ∀ {d2 log2 s2 g2}, Derived Registry.hooks ctx (gathered fans begin_ rest) d1 log1 s1 g1 d2 log2 s2 g2 → Partings (G d2) cover s2 g2 from this (.refl _ _ _ _) turns.begins derived
+theorem Turns.partings (turns : Turns ctx G cover fans base first start)
+    (derived : Derived Registry.hooks ctx (gathered fans base) none first start ((gathered fans base).start start) d log s g) : Partings (G d) cover s g := by
+  suffices ∀ {d1 log1 s1 g1}, Derived Registry.hooks ctx (gathered fans base) none first start ((gathered fans base).start start) d1 log1 s1 g1 → Partings (G d1) cover s1 g1 →
+      ∀ {d2 log2 s2 g2}, Derived Registry.hooks ctx (gathered fans base) d1 log1 s1 g1 d2 log2 s2 g2 → Partings (G d2) cover s2 g2 from this (.refl _ _ _ _) turns.begins derived
   intro d1 log1 s1 g1 pre held d2 log2 s2 g2 suffix
   induction suffix with
   | refl => exact held
@@ -256,11 +253,11 @@ theorem Partings.holds {G : Groups} (partings : Partings G cover s g) (grouped :
     exact met.parting activeX activeY
 
 /-- **`started`**: the invariant at the start is the ghost's. -/
-theorem Turns.started (turns : Turns ctx G cover fans begin_ rest first start) : StartHolds ctx cover (gathered fans begin_ rest) start :=
+theorem Turns.started (turns : Turns ctx G cover fans base first start) : StartHolds ctx cover (gathered fans base) start :=
   ⟨turns.begins.holds (turns.grouped (.refl _ _ _ _))⟩
 
 /-- **The rule's births are valid**, the items that end a group included. -/
-theorem Turns.steps (turns : Turns ctx G cover fans begin_ rest first start) : Steps Registry.hooks ctx cover (gathered fans begin_ rest) first start where
+theorem Turns.steps (turns : Turns ctx G cover fans base first start) : Steps Registry.hooks ctx cover (gathered fans base) first start where
   births d log s g unit keys after p derived running fired named _ := by
     have derived' := derived.snoc running fired
     have turn := turns.turn derived running fired named
@@ -269,7 +266,7 @@ theorem Turns.steps (turns : Turns ctx G cover fans begin_ rest first start) : S
     have grouped := turns.grouped derived
     have grouped' := turns.grouped derived'
     rw [next_gathered named] at partings'
-    have fresh : ∀ {y}, ((gathered fans begin_ rest).birth d unit s after g).born y → ¬ (G d).Held s y := fun born held =>
+    have fresh : ∀ {y}, ((gathered fans base).birth d unit s after g).born y → ¬ (G d).Held s y := fun born held =>
       held.elim born.2.1 fun owed => born.2.2 (grouped.ends _ owed)
     exact {
       consumed := ⟨turn.consumed.1, fun active => turn.consumed.2 (.inl active)⟩
@@ -280,7 +277,7 @@ theorem Turns.steps (turns : Turns ctx G cover fans begin_ rest first start) : S
       kept := Birth.provenance_whole _ fun _ _ _ => Nat.le_refl _
       siblings := fun y z lu activeY activeZ _ _ bornY bornZ apart _ => by
         obtain ⟨a, b, beyond, beyond', tail, tail', sibling, _, covered, covered'⟩ := turn.forks y z (fresh bornY) (.inl activeY) (fresh bornZ) (.inl activeZ) (grouped'.clear activeY activeZ apart)
-        have tail_ : ∀ {x t}, ((gathered fans begin_ rest).birth d unit s after g).born x → Tail fans d unit s after x t → t = fans.ext d unit s after x := fun born tail => by
+        have tail_ : ∀ {x t}, ((gathered fans base).birth d unit s after g).born x → Tail fans d unit s after x t → t = fans.ext d unit s after x := fun born tail => by
           cases tail with
           | queued => rfl
           | ended not => exact absurd ⟨born.1, .inr born.2.2⟩ not
@@ -294,8 +291,8 @@ theorem Turns.steps (turns : Turns ctx G cover fans begin_ rest first start) : S
     exact partings.holds (turns.grouped (derived.snoc running fired))
 
 /-- **`free`**: two signals of two batches part at unordered siblings. -/
-theorem Turns.free (turns : Turns ctx G cover fans begin_ rest first start)
-    (derived : Derived Registry.hooks ctx (gathered fans begin_ rest) none first start (begin_ start) d log s g) {one other : UnitKey} (apart : one ≠ other) (inX : InBatch one x)
+theorem Turns.free (turns : Turns ctx G cover fans base first start)
+    (derived : Derived Registry.hooks ctx (gathered fans base) none first start ((gathered fans base).start start) d log s g) {one other : UnitKey} (apart : one ≠ other) (inX : InBatch one x)
     (inY : InBatch other y) (activeX : Active s x) (activeY : Active s y) :
     ∃ spot : Spot ctx.program, At (cover s) g x spot ∧ At (cover s) g y spot.swap ∧ spot.a.Sibling spot.b ∧ ¬ spot.a.Ordered spot.b := by
   obtain ⟨k, rfl, same⟩ := inX
