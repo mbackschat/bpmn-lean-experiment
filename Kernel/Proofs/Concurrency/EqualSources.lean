@@ -132,7 +132,8 @@ theorem seated_of_anchoredIn {program : Program} (il : ILBeside program) {s : St
     exact ⟨chain.plain runs ▸ chain, .below parent found sub lies⟩
 
 /-- **The consumer**: work the sharpened form anchors has its seat, in the state itself and in every later one that keeps
-the scope occurrences it was anchored among. `anchored_unplaced` refuted this of `Laws.Flow.Anchored`. -/
+the scope occurrences it was anchored among. `Laws.Flow.Anchored` does not give
+it: it lets the Sub-Process a scope occurrence was entered for anchor there the target of a flow that leaves the Sub-Process. -/
 theorem seated_of_anchored {program : Program} (il : ILBeside program) {inv : State → Prop}
     (keeps : ∀ t, inv t → Distinct t ∧ OccurrencesSeated program t) {s : State} (holds : inv s) (rooted : Rooted s)
     {element : ElementId} {scope : ScopeOccurrenceId} (anchored : AnchoredSeat inv program s element scope) :
