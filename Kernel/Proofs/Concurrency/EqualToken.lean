@@ -50,9 +50,6 @@ def Stands : Enabled → State → Prop
   | .token unit token, s => s.queuedTokens[unit]? = some token
   | .idle scope, s => s.scopeMap[scope.id]? = some scope
 
-/-- Only a token waits for its turn, till no signal is queued. -/
-def Turn (work : Enabled) (s : State) : Prop := ∀ unit token, work = .token unit token → firstBreadth s.queuedSignals = none
-
 /-- A key says which queue its work stands in. -/
 def Shaped (work : Enabled) : Prop := ∀ key, Keyed work key →
   ((∀ unit token, work ≠ .token unit token) → ∀ parent index, key ≠ UnitKey.tokenUnit parent index) ∧
@@ -95,12 +92,12 @@ theorem stands_unrelated {program : Program} {s : State} (formed : WellFormed pr
 /-! ## What one unit owes -/
 
 /-- **What one unit owes at a state**: it is local at a footprint its effect tells of and that reads where it stands, and
-wherever it has its turn and reads the same it leaves what holds between units; where it runs `beside` a removal, its effect says where its work
+wherever it stands and reads the same it leaves what holds between units; where it runs `beside` a removal, its effect says where its work
 lies, and it leaves alone what every scope occurrence none of that work lies in holds. -/
 structure Owed (ctx : Ctx) (work : Enabled) (unit : UnitKey) (s : State) (effect : Bridge.Effect) (beside : Prop) : Prop where
   told : ∃ F, LocalAt (Keeping ctx.program s effect) (lift (unitRun Registry.hooks ctx work)) F s ∧ Told ctx.program unit s effect F ∧
     F.reads (seatOf work) ∧ (beside → Beside ctx.program unit s effect F) ∧
-    ∀ {s' t}, Settled ctx.program s' → Turn work s' → Stands work s' → (∀ c, F.reads c → c.Agree s s') →
+    ∀ {s' t}, Settled ctx.program s' → Stands work s' → (∀ c, F.reads c → c.Agree s s') →
       unitRun Registry.hooks ctx work s' = .ok t → Settled ctx.program t
   fresh : ∀ {t}, unitRun Registry.hooks ctx work s = .ok t → s.transitions.contains unit = false ∧ unit ≠ .ofRoot .seed
   confined : beside → ∀ {t}, unitRun Registry.hooks ctx work s = .ok t → ∀ base, base ∈ s.scopeMap →
@@ -110,14 +107,14 @@ structure Owed (ctx : Ctx) (work : Enabled) (unit : UnitKey) (s : State) (effect
 theorem token_owed {ctx : Ctx} {unit : UnitKey} {token : Token} {s : State} {effect : Bridge.Effect} {beside : Prop}
     (told : ∃ F, LocalAt (Keeping ctx.program s effect) (lift (tokenUnit Registry.hooks ctx unit token)) F s ∧ Told ctx.program unit s effect F ∧
       F.reads (.token unit) ∧ (beside → Beside ctx.program unit s effect F))
-    (settles : ∀ {s t}, Settled ctx.program s → firstBreadth s.queuedSignals = none → s.queuedTokens[unit]? = some token →
+    (settles : ∀ {s t}, Settled ctx.program s → s.queuedTokens[unit]? = some token →
       tokenUnit Registry.hooks ctx unit token s = .ok t → Settled ctx.program t)
     (confined : beside → ∀ {t}, tokenUnit Registry.hooks ctx unit token s = .ok t → ∀ base, base ∈ s.scopeMap →
       (∀ place, effect.places place → ¬ Above place.scope base) → SameInside base s t) : Owed ctx (.token unit token) unit s effect beside where
   told := by
     obtain ⟨F, local_, tells, seat, lies⟩ := told
-    exact ⟨F, by rw [unitRun_token]; exact local_, tells, seat, lies, fun at_ turn stands _ ran =>
-      settles at_ (turn _ _ rfl) stands (by rw [unitRun_token] at ran; exact ran)⟩
+    exact ⟨F, by rw [unitRun_token]; exact local_, tells, seat, lies, fun at_ stands _ ran =>
+      settles at_ stands (by rw [unitRun_token] at ran; exact ran)⟩
   fresh ran := ran_fresh (by rw [unitRun_token] at ran; exact ran)
   confined holds := fun ran => confined holds (by rw [unitRun_token] at ran; exact ran)
 
@@ -126,11 +123,11 @@ whatever the two run: in either order they end in one state, and each stands aft
 (`one`). -/
 theorem owed_commute {ctx : Ctx} {s t t' : State} (at_ : Settled ctx.program s) {a b : Enabled} {u v : UnitKey} (distinct : u ≠ v)
     (keyed : Keyed a u) (keyed' : Keyed b v) (shaped : Shaped a) (shaped' : Shaped b) (stands : Stands a s) (stands' : Stands b s)
-    (turn : Turn a s) (turn' : Turn b s) {own other : Bridge.Effect} {beside beside' : Prop} (owed : Owed ctx a u s own beside)
+    {own other : Bridge.Effect} {beside beside' : Prop} (owed : Owed ctx a u s own beside)
     (owed' : Owed ctx b v s other beside') (faces : (∃ base, Reaches ctx.program s other base) → beside)
     (faces' : (∃ base, Reaches ctx.program s own base) → beside')
     (one : ∀ base base', Reaches ctx.program s own base → ¬ Reaches ctx.program s other base') (apart : Bridge.Apart' own other)
-    (ran : unitRun Registry.hooks ctx a s = .ok t) (ran' : unitRun Registry.hooks ctx b s = .ok t') (still : Turn b t) (still' : Turn a t') :
+    (ran : unitRun Registry.hooks ctx a s = .ok t) (ran' : unitRun Registry.hooks ctx b s = .ok t') :
     (Stands b t ∧ Stands a t') ∧ ∃ x, unitRun Registry.hooks ctx b t = .ok x ∧ unitRun Registry.hooks ctx a t' = .ok x := by
   obtain ⟨⟨F, localF, told, seat, lies, settles⟩, fresh, confined⟩ := owed
   obtain ⟨⟨G, localG, told', seat', lies', settles'⟩, fresh', confined'⟩ := owed'
@@ -151,8 +148,8 @@ theorem owed_commute {ctx : Ctx} {s t t' : State} (at_ : Settled ctx.program s) 
       ∀ c, ¬ H.writes c → c.Agree s t := fun local_ ran c unwritten => by
     obtain ⟨_, _, kept⟩ := local_ s (here _) (fun c _ => .refl c s) _ () (lift_ok.mpr ran)
     exact ((kept c).2 unwritten).1
-  have atT := settles at_ turn stands (fun c _ => .refl c s) ran
-  have atU := settles' at_ turn' stands' (fun c _ => .refl c s) ran'
+  have atT := settles at_ stands (fun c _ => .refl c s) ran
+  have atU := settles' at_ stands' (fun c _ => .refl c s) ran'
   have sameT : ∀ c, G.reads c → c.Agree s t := fun c reads => by
     by_cases own : c = .running
     · subst own; exact atT.running.trans at_.running.symm
@@ -168,8 +165,8 @@ theorem owed_commute {ctx : Ctx} {s t t' : State} (at_ : Settled ctx.program s) 
       beside_clear (besideU ⟨_, reaches⟩) out' reaches places⟩
     ⟨atU.toResting, fun base reaches => confined' (faces' ⟨_, reaches⟩) ran' base (within reaches) fun _ places =>
       beside_clear (besideV ⟨_, reaches⟩) out reaches places⟩
-    at_.toRested atT.toRested atU.toRested (fun x _ ran => (settles' atT still standsT sameT (lift_ok.mp ran)).toRested)
-    (fun x _ ran => (settles atU still' standsU sameU (lift_ok.mp ran)).toRested) (lift_ok (a := ()).mpr ran) (lift_ok (a := ()).mpr ran') apart apart'
+    at_.toRested atT.toRested atU.toRested (fun x _ ran => (settles' atT standsT sameT (lift_ok.mp ran)).toRested)
+    (fun x _ ran => (settles atU standsU sameU (lift_ok.mp ran)).toRested) (lift_ok (a := ()).mpr ran) (lift_ok (a := ()).mpr ran') apart apart'
   exact ⟨⟨standsT, standsU⟩, x, lift_ok.mp first, lift_ok.mp second⟩
 
 /-- **A concurrent pair of an `Apart` program commutes**, whichever mechanism queues it, in whichever queues it stands and
@@ -180,16 +177,16 @@ theorem concurrent_commute {ctx : Ctx} (law : Laws.Flow.Apart ctx.program) {mech
     (concurrent : Laws.Flow.Concurrent ctx.program mechanism left right) {bounded : Laws.Flow.Region → (Bridge.Place → Prop) → Prop}
     {s t t' : State} (at_ : Settled ctx.program s) {a b : Enabled} {u v : UnitKey} (distinct : u ≠ v)
     (keyed : Keyed a u) (keyed' : Keyed b v) (shaped : Shaped a) (shaped' : Shaped b) (stands : Stands a s) (stands' : Stands b s)
-    (turn : Turn a s) (turn' : Turn b s) {own other : Bridge.Effect} {beside beside' : Prop} (owed : Owed ctx a u s own beside)
+    {own other : Bridge.Effect} {beside beside' : Prop} (owed : Owed ctx a u s own beside)
     (owed' : Owed ctx b v s other beside') (faces : (∃ base, Reaches ctx.program s other base) → beside)
     (faces' : (∃ base, Reaches ctx.program s own base) → beside')
     (one : ∀ base base', Reaches ctx.program s own base → ¬ Reaches ctx.program s other base') (sound : Bridge.Sound ctx.program bounded left own)
     (sound' : Bridge.Sound ctx.program bounded right other) (exposed : Bridge.ExposedApart ctx.program bounded left right own other)
     (exposed' : Bridge.ExposedApart ctx.program bounded right left other own)
-    (ran : unitRun Registry.hooks ctx a s = .ok t) (ran' : unitRun Registry.hooks ctx b s = .ok t') (still : Turn b t) (still' : Turn a t') :
+    (ran : unitRun Registry.hooks ctx a s = .ok t) (ran' : unitRun Registry.hooks ctx b s = .ok t') :
     (Stands b t ∧ Stands a t') ∧ ∃ x, unitRun Registry.hooks ctx b t = .ok x ∧ unitRun Registry.hooks ctx a t' = .ok x :=
-  owed_commute at_ distinct keyed keyed' shaped shaped' stands stands' turn turn' owed owed' faces faces' one
-    (Bridge.apart'_of_concurrent law concurrent sound sound' exposed exposed') ran ran' still still'
+  owed_commute at_ distinct keyed keyed' shaped shaped' stands stands' owed owed' faces faces' one
+    (Bridge.apart'_of_concurrent law concurrent sound sound' exposed exposed') ran ran'
 
 /-! ## What a removal reaches of another unit -/
 

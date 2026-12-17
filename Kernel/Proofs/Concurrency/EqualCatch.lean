@@ -326,36 +326,19 @@ theorem catchRun_indexes {ctx : Ctx} {v : UnitKey} {g : FlowId} {e : ElementId} 
     (openedBound.frame (t := (openedTask v g e τ type_ s).1.openItem kind (begunTask v g e τ)) (by simp [openItem_eq, putItem_eq]) (by simp [openItem_eq, putItem_eq]))
   exact ⟨compact.congr rfl rfl rfl rfl rfl, bound.frame rfl rfl, writeEnded_running (ctx := ctx) begun.toWritten⟩
 
-/-- The unit leaves what it found between units, and queues no signal. -/
+/-- The unit leaves what it found between units. -/
 theorem catch_settled {ctx : Ctx} {s t : State} (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) (at_ : Settled ctx.program s)
-    (quiet : firstBreadth s.queuedSignals = none) {v : UnitKey} {g : FlowId} {τ : ScopeOccurrenceId}
+    {v : UnitKey} {g : FlowId} {τ : ScopeOccurrenceId}
     (queued : s.queuedTokens[v]? = some (.flow g τ)) {e : ElementId} {header : Header} {payload : EventPayload} {subscription : Subscription}
     (plain : PlainCatch ctx g e header payload subscription) {type_ : String} (typed : ctx.program.sourceType? e = some type_)
-    (ran : tokenUnit Registry.hooks ctx v (.flow g τ) s = .ok t) : Settled ctx.program t ∧ firstBreadth t.queuedSignals = none := by
-  obtain ⟨formed, between⟩ := tokenUnit_formed at_.formed at_.between quiet queued ran
+    (ran : tokenUnit Registry.hooks ctx v (.flow g τ) s = .ok t) : Settled ctx.program t := by
+  obtain ⟨formed, between⟩ := tokenUnit_formed at_.formed at_.between queued ran
   obtain ⟨fresh, unseeded⟩ := ran_fresh ran
   have staged := tokenUnit_catch at_.toResting unmarked unoffered unseeded fresh plain typed
     (stands_of at_.formed (queued_stands at_.formed queued))
   have ran' : catchRun ctx v g e τ type_ subscription s = .ok (t, ()) := staged ▸ lift_ok.mpr ran
   obtain ⟨compact, bound, running⟩ := catchRun_indexes at_.toResting ran'
-  refine ⟨{ formed, compact, quiet := tokenUnit_unreported ran, running, bound, between }, ?_⟩
-  obtain ⟨a, _, opened, ran⟩ := andThen_split ran'
-  obtain ⟨a', kind, read, ran⟩ := andThen_split ran
-  obtain ⟨c, _, opens, ran⟩ := andThen_split ran
-  obtain ⟨d, _, ended, last⟩ := andThen_split ran
-  obtain rfl := congrArg Prod.fst (Except.ok.inj opened)
-  obtain ⟨rfl, -⟩ := read_split read
-  have unwritten : c.writes = [] := by
-    rw [ok_state opens, ← show s.writes = [] from congrArg (·.2.2.2.2.2.1) at_.running]
-    simp [openItem_eq, putItem_eq, (openedTask_kept (u := v) (f := g) (d := e) (σ := τ) (type_ := type_) s).2.2.2.2.2.2.2.2.1]
-  have same : t.queuedSignals = s.queuedSignals := by
-    rw [ok_state last]
-    show d.queuedSignals = _
-    rw [ok_state ended]
-    simp only [writeEnded, unwritten, releases_nil, List.map_nil]
-    rw [ok_state opens]
-    simp [queueBatch_grouped_eq, journalDraft_eq, openItem_eq, putItem_eq, openedTask, beginOccurrence_eq, takeToken_eq]
-  rw [same]; exact quiet
+  exact { formed, compact, quiet := tokenUnit_unreported ran, running, bound, between }
 
 /-- **The catch beside a removal**: its work lies at its own place, and an Event is no scope occurrence's element. -/
 theorem catch_beside {ctx : Ctx} {v : UnitKey} {g : FlowId} {e : ElementId} {τ : ScopeOccurrenceId} {header : Header} {payload : EventPayload}
@@ -423,7 +406,7 @@ theorem catch_owed {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked ct
   have stands := queued_stands at_.formed queued
   token_owed ⟨_, (catch_local declared unmarked unoffered unseeded plain typed at_.toResting fresh (stands_of at_.formed stands)).weaken fun _ keeping => keeping.1,
       catch_told plain stands, .own .taken, fun _ => catch_beside plain stands queued⟩
-    (fun at_ quiet queued ran => (catch_settled unmarked unoffered at_ quiet queued plain typed ran).1)
+    (fun at_ queued ran => catch_settled unmarked unoffered at_ queued plain typed ran)
     fun _ _ ran _ _ outside => catch_confined unmarked unoffered plain typed at_ queued ran (outside _ rfl)
 
 end Kernel.Proofs.Concurrency.Equal

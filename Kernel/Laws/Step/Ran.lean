@@ -64,8 +64,8 @@ inductive ClosureStep (hooks : Hooks) (ctx : Ctx) : RunLog → UnitKey → State
       ClosureStep hooks ctx log (.ofRoot (.idle [])) state after
 
 /-- `FireStep pick hooks ctx unit before after`: `after` is what one micro-step of the closure commits from `before`
-under the unit `unit`, the queued work taken under `pick`: a queued signal (`Pick.TakesSignal`); else, with no signal
-queued, a queued token (`Pick.MovesToken`); an idle check of a scope occurrence that stands; the offer of a parked
+under the unit `unit`, the queued work taken under `pick`: a queued signal (`Pick.TakesSignal`); a queued token
+(`Pick.MovesToken`), under `settle` with no signal queued; an idle check of a scope occurrence that stands; the offer of a parked
 arrival among parked ones; the instance's completion. It drops `ClosureStep`'s guards, so every micro-step of
 `Step.settle` is one under any pick (`Laws.Step.ClosureStep.fire`) and every unit of the closure relation is one under
 `free`, its reach reports then emptied but for the instance's completion (`Proofs.Concurrency.fire_keeps`): the walk that
@@ -74,7 +74,7 @@ inductive FireStep (pick : Pick) (hooks : Hooks) (ctx : Ctx) : UnitKey → State
   | signal {unit : UnitKey} {state after : State} {next : Signal} : pick.TakesSignal state.queuedSignals unit next →
       microStep hooks ctx unit (.signal (signalName next)) none State.root (dispatchSignal hooks ctx next)
         { state with queuedSignals := state.queuedSignals.erase unit } = .ok after → FireStep pick hooks ctx unit state after
-  | token {unit : UnitKey} {state after : State} {token : Token} : firstBreadth state.queuedSignals = none →
+  | token {unit : UnitKey} {state after : State} {token : Token} : (pick = .settle → firstBreadth state.queuedSignals = none) →
       pick.MovesToken ctx.program state.queuedTokens unit token → moveToken hooks ctx unit token (state.takeToken unit) = .ok after →
       FireStep pick hooks ctx unit state after
   | idle {unit : UnitKey} {state after : State} {scope : ScopeOccurrence} : scope ∈ state.scopes →

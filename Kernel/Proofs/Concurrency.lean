@@ -495,7 +495,7 @@ theorem fire_keeps {hooks : Hooks} {ctx : Ctx} {P : State → Prop}
     | token =>
       obtain ⟨same, moved⟩ := Laws.Step.runEnabled_token ran
       subst same
-      exact .token listed.2 listed.1 moved
+      exact .token (fun _ => listed.2) listed.1 moved
     | idle scope =>
       obtain ⟨keyed, stepped⟩ := Laws.Step.runEnabled_idle ran
       simp only [Laws.Step.idleChecks_eq] at listed

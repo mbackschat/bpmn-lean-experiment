@@ -392,8 +392,7 @@ theorem throw_catch_witness : ∃ t t' x,
   obtain ⟨-, x, one, other⟩ := throw_catch_commute (declared_input throwing none (.start given)) (apart_of_admit throwing_admitted rfl)
     (unmarked_of throwing_admitted rfl) (unconditional_of (by decide +kernel) (by decide +kernel)) concurrent throws catches
     (.start ⟨_, ⟨_, rfl, rfl⟩, rfl⟩) runs (.start ⟨_, ⟨_, rfl, rfl⟩, rfl⟩) rfl rfl settled1
-    (Option.isNone_iff_eq_none.mp (by decide +kernel)) (by decide +kernel) throwQueued catchQueued (got_ok _ tt) (got_ok _ tc)
-    (Option.isNone_iff_eq_none.mp (by decide +kernel))
+    (by decide +kernel) throwQueued catchQueued (got_ok _ tt) (got_ok _ tc)
   exact ⟨_, _, x, got_ok _ tt, got_ok _ tc, one, other⟩
 
 /-! ## Pair 2 -/
@@ -880,17 +879,6 @@ theorem transitions3 : r3.transitions.contains innerUnit = false ∧ r3.transiti
   rw [shape, shape]
   constructor <;> decide +kernel
 
-theorem unsignalled3 : firstBreadth r3.queuedSignals = none := by
-  have run := settled2.running
-  simp only [runningOf, Prod.mk.injEq] at run
-  have empty : r3.queuedSignals = r2.queuedSignals.erase beginUnit := by
-    simp [r3, batchEnded, State.queueBatch, journalDraft_eq, leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, openedStart, beginOccurrence_eq, run, startRequest]
-  have none_ : r2.queuedSignals.erase beginUnit = ∅ := by
-    rw [signals2]
-    exact Std.ExtTreeMap.ext_getElem? fun k => by simp [Std.ExtTreeMap.getElem?_erase, Std.ExtTreeMap.getElem?_insert]
-  rw [empty, none_]
-  decide +kernel
-
 theorem ranTerminate : ∃ t, tokenUnit Registry.hooks ctx2 innerUnit (.flow ⟨"x"⟩ σ) r3 = .ok t := by
   have staged := tokenUnit_terminate settled3.toResting unmarked2 unoffered2 (by decide +kernel) transitions3.1 (absorbs_token ctx2 beginUnit 0) terminates
     (type_ := "bpmn:EndEvent") rfl stood3
@@ -1036,7 +1024,7 @@ theorem terminate_catch_witness : ∃ t t' x,
     unmarked2 (unconditional_of (by decide +kernel) (by decide +kernel))
     (Laws.AdmissionRegistry.ilNested_of_admit terminating_admitted fun _ => Laws.Step.activity?_scope?) concurrent terminates catches2
     (walked2 closes) (.start ⟨_, ⟨_, rfl, rfl⟩, rfl⟩) (typeD := "bpmn:EndEvent") (typeE := "bpmn:IntermediateCatchEvent") rfl rfl settled3 nests3
-    unsignalled3 (p := beginUnit) (q := input0) (i := 0) (j := 1) (by decide +kernel) terminateQueued catchQueued2 found3
+    (p := beginUnit) (q := input0) (i := 0) (j := 1) (by decide +kernel) terminateQueued catchQueued2 found3
     (.root (root := ⟨"U"⟩) (element := .scope scopeHeader scopePayload) rfl rfl rfl fun _ => rfl) ran ran'
   exact ⟨t, t', x, ran, ran', one, other⟩
 

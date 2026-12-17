@@ -142,9 +142,9 @@ end Queued
 
 /-! ## Each unit leaves what it found between units -/
 
-/-- The registered contracts: a token's unit enabled with no signal queued keeps the state's invariant. -/
+/-- The registered contracts: a queued token's unit keeps the state's invariant. -/
 theorem tokenUnit_formed {ctx : Ctx} {s t : State} (formed : WellFormed ctx.program s) (between : Between s) {unit : UnitKey} {token : Token}
-    (quiet : firstBreadth s.queuedSignals = none) (queued : s.queuedTokens[unit]? = some token)
+    (queued : s.queuedTokens[unit]? = some token)
     (ran : tokenUnit Registry.hooks ctx unit token s = .ok t) : WellFormed ctx.program t ∧ Between t := by
   unfold tokenUnit at ran
   cases moved : moveToken Registry.hooks ctx unit token (s.takeToken unit) with
@@ -155,7 +155,7 @@ theorem tokenUnit_formed {ctx : Ctx} {s t : State} (formed : WellFormed ctx.prog
     have contract := Proofs.Step.registered_contract Proofs.Step.registeredOps_wellFormed Proofs.State.stateFacts
     obtain ⟨kept, beside⟩ := fireStep_carries contract Proofs.Step.phases.toClosurePhases Proofs.State.stateFacts
       (complete_keeps contract Proofs.Step.bodyPhases Proofs.Step.pipelinePhases Proofs.State.stateFacts) Proofs.Step.registered_framing
-      (fun _ _ held => held) formed between (.token quiet queued moved)
+      (fun _ _ held => held) formed between (.token (nomatch ·) queued moved)
     exact ⟨Proofs.Step.phases.unreport _ _ kept, beside.untabled, beside.seed, beside.seeded⟩
 
 theorem tokenUnit_unreported {ctx : Ctx} {s t : State} {unit : UnitKey} {token : Token}

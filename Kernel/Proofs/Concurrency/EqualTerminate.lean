@@ -573,18 +573,18 @@ theorem termRun_indexes {ctx : Ctx} {u : UnitKey} {f : FlowId} {d : ElementId} {
   exact ⟨compact.congr rfl rfl rfl rfl rfl, bound.frame rfl rfl, by simp [runningOf, batchEnded, queueBatch_grouped_eq, journalDraft_eq],
     by rw [← signalsC]; simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq, batchC]⟩
 
-/-- The unit leaves what it found between units, and queues no signal. -/
+/-- The unit leaves what it found between units. -/
 theorem terminate_settled {ctx : Ctx} {s t : State} (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) (at_ : Settled ctx.program s)
-    (quiet : firstBreadth s.queuedSignals = none) {u : UnitKey} (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId}
+    {u : UnitKey} (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId}
     (queued : s.queuedTokens[u]? = some (.flow f σ)) {d : ElementId} {header : Header} {payload : EventPayload}
     (plain : PlainTerminate ctx f d header payload) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
-    (ran : tokenUnit Registry.hooks ctx u (.flow f σ) s = .ok t) : Settled ctx.program t ∧ firstBreadth t.queuedSignals = none := by
-  obtain ⟨formed, between⟩ := tokenUnit_formed at_.formed at_.between quiet queued ran
+    (ran : tokenUnit Registry.hooks ctx u (.flow f σ) s = .ok t) : Settled ctx.program t := by
+  obtain ⟨formed, between⟩ := tokenUnit_formed at_.formed at_.between queued ran
   obtain ⟨fresh, unseeded⟩ := ran_fresh ran
   have staged := tokenUnit_terminate at_.toResting unmarked unoffered unseeded fresh absorbs plain typed
     (stands_of at_.formed (queued_stands at_.formed queued))
-  obtain ⟨compact, bound, running, signals⟩ := termRun_indexes at_.toResting (staged ▸ lift_ok.mpr ran)
-  exact ⟨{ formed, compact, quiet := tokenUnit_unreported ran, running, bound, between }, signals ▸ quiet⟩
+  obtain ⟨compact, bound, running, -⟩ := termRun_indexes at_.toResting (staged ▸ lift_ok.mpr ran)
+  exact { formed, compact, quiet := tokenUnit_unreported ran, running, bound, between }
 
 /-! ## What it owes the law -/
 
@@ -654,7 +654,7 @@ theorem terminate_owed {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered 
     {s : State} (at_ : Settled ctx.program s) (fresh : s.transitions.contains u = false) {entry : ScopeOccurrence}
     (found : s.scopeMap[σ]? = some entry) (anchors : Removal.Anchors ctx.program (terminated header) entry) :
     Owed ctx (.token u (.flow f σ)) u s (terminateEffect σ d entry s) False := by
-  refine token_owed ?_ (fun at_ quiet queued ran => (terminate_settled unmarked unoffered at_ quiet absorbs queued plain typed ran).1) False.elim
+  refine token_owed ?_ (fun at_ queued ran => terminate_settled unmarked unoffered at_ absorbs queued plain typed ran) False.elim
   have reaches := terminate_reaches (d := d) at_.formed found anchors
   have stands : σ ∈ s.scopeMap := Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)
   refine ⟨_, (terminate_local unmarked unoffered unseeded absorbs plain typed at_.toResting fresh stands).weaken

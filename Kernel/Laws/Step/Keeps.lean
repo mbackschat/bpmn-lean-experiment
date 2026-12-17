@@ -921,7 +921,7 @@ theorem ClosureStep.fire {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state afte
     | settle => exact heads
     | free => exact firstBreadth_mem heads
   | token _ quiet next ran =>
-    refine .token quiet ?_ ran
+    refine .token (fun _ => quiet) ?_ ran
     cases pick with
     | settle => exact ⟨log, (nextToken_mem next).2⟩
     | free => exact (nextToken_mem next).1

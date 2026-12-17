@@ -585,11 +585,11 @@ theorem throwRun_indexes {ctx : Ctx} {u : UnitKey} {f : FlowId} {d : ElementId} 
 
 /-- The unit leaves what it found between units. -/
 theorem throw_settled {ctx : Ctx} {s t : State} (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) (at_ : Settled ctx.program s)
-    (quiet : firstBreadth s.queuedSignals = none) {u : UnitKey} (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId}
+    {u : UnitKey} (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId}
     (queued : s.queuedTokens[u]? = some (.flow f σ)) {d : ElementId} {header : Header} {payload : EventPayload} {record : SignalThrow}
     {out : FlowId} (plain : PlainThrow ctx f d header payload record out) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
     (ran : tokenUnit Registry.hooks ctx u (.flow f σ) s = .ok t) : Settled ctx.program t := by
-  obtain ⟨formed, between⟩ := tokenUnit_formed at_.formed at_.between quiet queued ran
+  obtain ⟨formed, between⟩ := tokenUnit_formed at_.formed at_.between queued ran
   obtain ⟨fresh, unseeded⟩ := ran_fresh ran
   have staged := tokenUnit_throw at_.toResting unmarked unoffered unseeded fresh absorbs plain typed
     (stands_of at_.formed (queued_stands at_.formed queued))
@@ -605,6 +605,6 @@ theorem throw_owed {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked ct
     Owed ctx (.token u (.flow f σ)) u s (throwEffect ctx σ d (beginReads ctx.program (.event header payload)) record s) False :=
   token_owed ⟨_, (throw_local declared unmarked unoffered unseeded absorbs plain typed at_.toResting fresh (stands_of at_.formed stands)).weaken
       fun _ keeping => keeping.1, throw_told at_.formed stands, .own .taken, False.elim⟩
-    (fun at_ quiet queued ran => throw_settled unmarked unoffered at_ quiet absorbs queued plain typed ran) False.elim
+    (fun at_ queued ran => throw_settled unmarked unoffered at_ absorbs queued plain typed ran) False.elim
 
 end Kernel.Proofs.Concurrency.Equal

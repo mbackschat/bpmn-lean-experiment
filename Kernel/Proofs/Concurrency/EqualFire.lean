@@ -524,7 +524,7 @@ theorem fire_owed {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Uno
     (queued : s.queuedSignals[w]? = some (.fire item.id (.signal firing))) :
     Owed ctx (.signal w (.fire item.id (.signal firing)) batch) w s (fireEffect ctx.program item occurrence) False where
   told := ⟨_, (fire_local unmarked unoffered fresh.2 absorbs plain typed at_.toResting fresh.1 waiting batch).weaken fun _ keeping => keeping.1,
-    fire_told at_.formed waiting addressed plain.site, .own .taking, False.elim, fun {s' t} at' _ stands agree ran => by
+    fire_told at_.formed waiting addressed plain.site, .own .taking, False.elim, fun {s' t} at' stands agree ran => by
       obtain ⟨⟨formed, between, quiet⟩, fresh', _⟩ := signalRun_formed at'.formed at'.between stands ran
       have staged := unitRun_fire at'.toResting unmarked unoffered fresh.2 fresh' absorbs plain typed
         (waiting.kept at_.formed at'.formed fun c held => agree c (.held held)) batch
