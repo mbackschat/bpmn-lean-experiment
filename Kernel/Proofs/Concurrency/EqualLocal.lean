@@ -39,7 +39,9 @@ inductive Cell where
   /-- The held entries of which `p` holds, what a write's search for the occurrences it releases reads. -/
   | heldWhere (p : OccurrenceId → ScopeOccurrenceId → Bool)
   | body (id : OccurrenceId) | touchedBody (id : OccurrenceId) | calls (scope : ScopeOccurrenceId)
-  | left (name : InstanceName) | compensation
+  | left (name : InstanceName)
+  /-- The compensation registry's entries: its runs, its retained records and the marks of what the closure touched. -/
+  | run (key : RunKey) | retained (issue : Issue) | touchedRun (key : RunKey) | touchedRecord (issue : Issue)
   /-- The running micro-step's own parts: its issuer, its batches, its writes and its draft. -/
   | running
   | instanceId | status | clock | failure | completionBase | nextOrder | journal | intents | offerSeed
@@ -76,7 +78,10 @@ def Cell.Agree : Cell → State → State → Prop
   | .touchedBody id, s, t => t.slots.touchedBodies[id]? = s.slots.touchedBodies[id]?
   | .calls at_, s, t => t.slots.instances[at_]? = s.slots.instances[at_]?
   | .left name, s, t => t.leftInstances[name]? = s.leftInstances[name]?
-  | .compensation, s, t => t.slots.compensation = s.slots.compensation
+  | .run key, s, t => t.slots.compensation.runMap[key]? = s.slots.compensation.runMap[key]?
+  | .retained issue, s, t => t.slots.compensation.retained[issue]? = s.slots.compensation.retained[issue]?
+  | .touchedRun key, s, t => t.slots.compensation.touchedRuns[key]? = s.slots.compensation.touchedRuns[key]?
+  | .touchedRecord issue, s, t => t.slots.compensation.touchedRetained[issue]? = s.slots.compensation.touchedRetained[issue]?
   | .running, s, t => runningOf t = runningOf s
   | .instanceId, s, t => t.instanceId = s.instanceId
   | .status, s, t => t.status = s.status
@@ -106,6 +111,19 @@ structure Gathered (s t : State) : Prop where
   offerRounds : t.offerRounds = s.offerRounds
   parkedIndex : t.slots.parkedIndex = s.slots.parkedIndex
   reporting : t.reporting = s.reporting
+  holders : t.slots.compensation.holders = s.slots.compensation.holders
+  resumes : t.slots.compensation.resumes = s.slots.compensation.resumes
+  triggers : t.slots.compensation.triggers = s.slots.compensation.triggers
+  retainedIn : t.slots.compensation.retainedIn = s.slots.compensation.retainedIn
+
+/-- **The compensation registry is its entries**: two that hold the same, entry by entry, under the same indexes are one. -/
+theorem registry_ext {a b : Compensations} (runs : ∀ k : RunKey, b.runMap[k]? = a.runMap[k]?) (retained : ∀ k : Issue, b.retained[k]? = a.retained[k]?)
+    (touchedRuns : ∀ k : RunKey, b.touchedRuns[k]? = a.touchedRuns[k]?) (touchedRetained : ∀ k : Issue, b.touchedRetained[k]? = a.touchedRetained[k]?)
+    (holders : b.holders = a.holders) (resumes : b.resumes = a.resumes) (triggers : b.triggers = a.triggers) (retainedIn : b.retainedIn = a.retainedIn) : b = a := by
+  cases a; cases b
+  simp only [Compensations.mk.injEq] at *
+  exact ⟨Std.ExtTreeMap.ext_getElem? retained, Std.ExtTreeMap.ext_getElem? runs, holders, resumes, triggers, Std.ExtTreeMap.ext_getElem? touchedRuns,
+    Std.ExtTreeMap.ext_getElem? touchedRetained, retainedIn⟩
 
 theorem bindings_ext {s t : State} {scope : ScopeOccurrenceId} (bound : (Cell.bound scope).Agree s t)
     (agree : ∀ name, (Cell.binding scope name).Agree s t) :
@@ -132,7 +150,7 @@ theorem Cell.ext {s t : State} (agree : ∀ c : Cell, c.Agree s t) (gathered : G
   have running := agree .running
   simp only [Cell.Agree, runningOf, Prod.mk.injEq] at running
   obtain ⟨r1, r2, r3, r4, r5, r6, r7⟩ := running
-  obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8⟩ := gathered
+  obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12⟩ := gathered
   refine Part.ext_of_agree fun p => ?_
   cases p
   case occurrenceMap => exact Std.ExtTreeMap.ext_getElem? fun k => agree (.record k)
@@ -159,7 +177,7 @@ theorem Cell.ext {s t : State} (agree : ∀ c : Cell, c.Agree s t) (gathered : G
   case touchedBodies => exact Std.ExtTreeMap.ext_getElem? fun k => agree (.touchedBody k)
   case instances => exact Std.ExtTreeMap.ext_getElem? fun k => agree (.calls k)
   case leftInstances => exact Std.ExtTreeMap.ext_getElem? fun k => agree (.left k)
-  case compensation => exact agree .compensation
+  case compensation => exact registry_ext (fun k => agree (.run k)) (fun k => agree (.retained k)) (fun k => agree (.touchedRun k)) (fun k => agree (.touchedRecord k)) g9 g10 g11 g12
   case instanceId => exact agree .instanceId
   case status => exact agree .status
   case logicalTimeMs => exact agree .clock

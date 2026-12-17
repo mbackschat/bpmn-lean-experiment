@@ -13,6 +13,13 @@ namespace Kernel.Proofs.Concurrency.Equal
 
 open Kernel Kernel.Laws.State
 
+/-- The compensation registry's indexes keep no zero count and no empty entry. -/
+structure CompactRegistry (c : Compensations) : Prop where
+  holders : ∀ (k : ScopeOccurrenceId) inner, c.holders[k]? = some inner → inner ≠ ∅
+  resumes : ∀ (k : ScopeOccurrenceId) inner, c.resumes[k]? = some inner → inner ≠ ∅
+  triggers : ∀ k : InstanceName, c.triggers[k]? ≠ some 0
+  retainedIn : ∀ (k : ScopeOccurrenceId) inner, c.retainedIn[k]? = some inner → inner ≠ ∅
+
 /-- No counting index keeps a count of zero, and no gathering index an empty entry: what `countUnmark`, `reachUnmark` and
 `tokensDrop` erase. `WellFormed` states it of `owners`, `attached`, `elements` and `reachIn`'s inner maps only. -/
 structure Compact (s : State) : Prop where
@@ -21,6 +28,7 @@ structure Compact (s : State) : Prop where
   offerRounds : ∀ k : UnitKey, s.offerRounds[k]? ≠ some 0
   tokensIn : ∀ (k : ScopeOccurrenceId) inner, s.tokensIn[k]? = some inner → inner ≠ ∅
   reachIn : ∀ (k : ScopeOccurrenceId) inner, s.reachIn[k]? = some inner → inner ≠ ∅
+  registry : CompactRegistry s.slots.compensation
 
 theorem counts_unique {κ : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] {a b : TreeMap κ Nat compare}
     (full : ∀ k : κ, a[k]? ≠ some 0) (full' : ∀ k : κ, b[k]? ≠ some 0) (same : ∀ k, a.getD k 0 = b.getD k 0) : a = b :=
@@ -64,7 +72,9 @@ theorem gathered_of {program : Program} {s t : State} (formed : WellFormed progr
   have held : t.slots.heldMap = s.slots.heldMap := Std.ExtTreeMap.ext_getElem? fun k => agree (.held k)
   have listed : t.scopes = s.scopes := by rw [scopes_eq, scopes_eq, scopes]
   have queued : allQueuedTokens t = allQueuedTokens s := by simp only [allQueuedTokens, tokens, batch]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, quiet'.trans quiet.symm⟩
+  have runs : t.slots.compensation.runMap = s.slots.compensation.runMap := Std.ExtTreeMap.ext_getElem? fun k => agree (.run k)
+  have retained : t.slots.compensation.retained = s.slots.compensation.retained := Std.ExtTreeMap.ext_getElem? fun k => agree (.retained k)
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, quiet'.trans quiet.symm, ?_, ?_, ?_, ?_⟩
   · refine counts_unique compact'.busyCount compact.busyCount fun k => ?_
     rw [formed'.busy k, formed.busy k, busyScopes_eq, busyScopes_eq, queued, items, listed, occurrences_eq, occurrences_eq, records, keptAlive_eq, keptAlive_eq, parked, held]
   · refine nested_unique compact'.tokensIn compact.tokensIn fun k => Std.ExtTreeMap.ext_mem_unit fun u => ?_
@@ -92,6 +102,22 @@ theorem gathered_of {program : Program} {s t : State} (formed : WellFormed progr
     rw [parked] at a
     have same := a.trans b.symm
     cases ha : t.slots.parkedIndex[k]? <;> cases hb : s.slots.parkedIndex[k]? <;> simp [ha, hb] at same ⊢
+  · refine nested_unique compact'.registry.holders compact.registry.holders fun k => Std.ExtTreeMap.ext_mem_unit fun key => ?_
+    rw [formed'.holders k key, formed.holders k key, runs]
+  · refine nested_unique compact'.registry.resumes compact.registry.resumes fun k => ?_
+    have full : ∀ {x : State}, ResumesCounted x.slots.compensation → ∀ key : ReachKey, (x.slots.compensation.resumes.getD k ∅)[key]? ≠ some 0 := by
+      intro x counted key found
+      refine counted.positive k key (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)) ?_
+      rw [reachCount, Std.ExtTreeMap.getD_eq_getD_getElem?, found]; rfl
+    refine counts_unique (full formed'.resumes) (full formed.resumes) fun key => ?_
+    have a := formed'.resumes.count k key
+    have b := formed.resumes.count k key
+    rw [runs] at a
+    exact a.trans b.symm
+  · refine counts_unique compact'.registry.triggers compact.registry.triggers fun k => ?_
+    rw [formed'.triggers k, formed.triggers k, runs]
+  · refine nested_unique compact'.registry.retainedIn compact.registry.retainedIn fun k => Std.ExtTreeMap.ext_mem_unit fun key => ?_
+    rw [formed'.retainedIn k key, formed.retainedIn k key, retained]
 
 /-! ## The frame law to equality -/
 

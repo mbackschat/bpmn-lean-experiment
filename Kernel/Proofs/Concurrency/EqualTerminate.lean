@@ -387,7 +387,8 @@ theorem opened_clears {program : Program} {s : State} (formed : WellFormed progr
   | running => exact .inl .running
   | idled => rw [entered]; exact .inl .idled
   | reported => rw [entered]; exact .inl .reported
-  | compensation => exact .inr ⟨nofun, nofun, .compensation⟩
+  | run inside found => exact .inr ⟨nofun, nofun, .run inside (slots ▸ found)⟩
+  | retained inside found => exact .inr ⟨nofun, nofun, .retained inside (slots ▸ found)⟩
   | scope inside found => exact .inr ⟨nofun, nofun, .scope inside (scopes ▸ found)⟩
   | scopeOrdinal inside found => exact .inr ⟨nofun, nofun, .scopeOrdinal inside (scopes ▸ found)⟩
   | occurrenceOrdinal inside found => exact .inr ⟨nofun, nofun, .occurrenceOrdinal inside (scopes ▸ found)⟩
@@ -433,6 +434,7 @@ theorem opened_clearable {program : Program} {s s' : State} (formed : WellFormed
     unfold TokensIndexed
     rw [index, queue]
     exact taken
+  records := by rw [(openedTask_kept (u := u) (f := f) (d := d) (σ := σ) (type_ := type_) s').2.2.2.2.2.2.2.2.2.2.2.1]; exact formed.retainedIn
   standing := by rw [(openedTask_kept (u := u) (f := f) (d := d) (σ := σ) (type_ := type_) s').1]; exact stands
   same := openedTask_inside same
 
@@ -532,6 +534,8 @@ theorem clearInside_compact {s : State} (at_ : Compact s) (base : ScopeOccurrenc
   · exact at_.offerRounds
   · exact NoEmpty.tokensTake _ _ at_.tokensIn
   · exact NoEmpty.reachUnmark at_.reachIn
+  · have runs := dropScopes_compact at_.registry (s.subtree le base)
+    exact ⟨runs.holders, runs.resumes, runs.triggers, dropRetained_compact at_.registry.retainedIn _⟩
 
 theorem clearInside_signals (s : State) (base : ScopeOccurrenceId) (keep : List OccurrenceId) :
     (s.clearInside le base keep).queuedSignals = s.queuedSignals := by

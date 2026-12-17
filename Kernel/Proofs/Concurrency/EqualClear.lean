@@ -94,7 +94,9 @@ inductive Clears (base : ScopeOccurrenceId) (s : State) : Cell → Prop where
   | running : Clears base s .running
   | idled : Clears base s (.idled s.issuing)
   | reported : Clears base s (.parkedBy s.issuing)
-  | compensation : Clears base s .compensation
+  | run {key : RunKey} {record} : atOrBelow base key.scope = true → s.slots.compensation.runMap[key]? = some record → Clears base s (.run key)
+  | retained {issue : Issue} {record : Compensable} : below base.segments record.scope.segments = true → s.slots.compensation.retained[issue]? = some record →
+      Clears base s (.retained issue)
   | scope {x : ScopeOccurrenceId} {entry} : below base.segments x.segments = true → s.scopeMap[x]? = some entry → Clears base s (.scope x)
   | scopeOrdinal {slot : ScopeSlot} {entry} : below base.segments slot.parent.segments = true → s.scopeMap[slot.parent]? = some entry → Clears base s (.scopeOrdinal slot)
   | occurrenceOrdinal {slot : ScopeSlot} {entry} : below base.segments slot.parent.segments = true → s.scopeMap[slot.parent]? = some entry → Clears base s (.occurrenceOrdinal slot)
@@ -125,6 +127,7 @@ inductive ClearReads (base : ScopeOccurrenceId) (s : State) : Cell → Prop wher
 structure Clearable (base : ScopeOccurrenceId) (s t : State) : Prop where
   ready : RangeKeyed t
   tokens : TokensIndexed t
+  records : RetainedIndexed t.slots.compensation
   standing : t.scopeMap[base]?.isSome = true
   same : SameInside base s t
 
@@ -456,11 +459,16 @@ theorem clear_local (at_ : Clearable base s s) :
     · have apart : ∀ x ∈ s.subtree le base, ¬ (s.scopeOf? x).bind (·.occurrence) = some owner := fun x inside named => hit ⟨x, inside, named⟩
       exact .inr ⟨(entry_ s.slots.multiInstanceMap s.slots.multiInstanceMap).2 apart,
         (entry_ s'.slots.multiInstanceMap s'.slots.multiInstanceMap).2 apart⟩
-  case compensation =>
-    refine .inl ⟨.compensation, fun _ => ?_⟩
-    have slot := agree _ (.cleared .compensation (fun h => h))
-    simp only [Cell.Agree] at slot ⊢
-    rw [slot]
+  case run key =>
+    simp only [Cell.Agree, dropScopes_runMap]
+    refine (cut_cell (W := Clears base s (.run key)) (fun _ => rfl) (fun v found cut => ?_) fun w => agree _ (.cleared w (fun h => h))).imp (fun h => ⟨h.1, fun _ => h.2⟩) fun h => h
+    have within : atOrBelow base key.scope = true := subtree_atOrBelow (s := s) (le := le) (by simpa using cut)
+    exact .run within (found.elim (fun h => h) fun h => (same.runs key within).symm.trans h)
+  case retained issue =>
+    simp only [Cell.Agree, dropRetainedIn_retained at_.records, dropRetainedIn_retained at'.records]
+    refine (cut_cell (W := Clears base s (.retained issue)) (fun _ => rfl) (fun v found cut => ?_) fun w => agree _ (.cleared w (fun h => h))).imp (fun h => ⟨h.1, fun _ => h.2⟩) fun h => h
+    obtain ⟨_, inside, _⟩ := nested v.scope (by simpa using cut)
+    exact .retained inside (found.elim (fun h => h) (same.retained issue v (atOrBelow_below inside)).mp)
   case parkedBy unit =>
     by_cases own : s.issuing = unit
     · subst own
@@ -497,6 +505,8 @@ theorem clear_local (at_ : Clearable base s s) :
         · simp only [inside, ite_false]
       simp only [List.mem_append, taken, r3, same.occurrencesWithin, same.heldWithin]
     · exact .inr ⟨idleReport_other _ _ own, by simp only [Cell.Agree]; rw [r1]; exact idleReport_other _ _ own⟩
+  case touchedRun key => exact .inr ⟨by simp [Cell.Agree], by simp [Cell.Agree]⟩
+  case touchedRecord issue => exact .inr ⟨by simp [Cell.Agree], by simp [Cell.Agree]⟩
   all_goals exact .inr ⟨rfl, rfl⟩
 
 end Local

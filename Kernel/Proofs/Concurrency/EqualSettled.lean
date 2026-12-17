@@ -184,10 +184,11 @@ theorem andThen_split {α β : Type} {f : State → Except Failure (State × α)
 theorem ok_state {α : Type} {x : State × α} {t : State} {a : α} (ran : (.ok x : Except Failure (State × α)) = .ok (t, a)) : t = x.1 :=
   (congrArg Prod.fst (Except.ok.inj ran)).symm
 
-/-- `Compact` reads five parts of a state. -/
+/-- `Compact` reads six parts of a state. -/
 theorem Compact.congr {s t : State} (at_ : Compact s) (busy : t.busyCount = s.busyCount) (called : t.calledIn = s.calledIn)
-    (rounds : t.offerRounds = s.offerRounds) (tokens : t.tokensIn = s.tokensIn) (reach : t.reachIn = s.reachIn) : Compact t :=
-  ⟨busy ▸ at_.busyCount, called ▸ at_.calledIn, rounds ▸ at_.offerRounds, tokens ▸ at_.tokensIn, reach ▸ at_.reachIn⟩
+    (rounds : t.offerRounds = s.offerRounds) (tokens : t.tokensIn = s.tokensIn) (reach : t.reachIn = s.reachIn)
+    (registry : t.slots.compensation = s.slots.compensation := by rfl) : Compact t :=
+  ⟨busy ▸ at_.busyCount, called ▸ at_.calledIn, rounds ▸ at_.offerRounds, tokens ▸ at_.tokensIn, reach ▸ at_.reachIn, registry ▸ at_.registry⟩
 
 theorem read_split {α : Type} {r : Except Failure α} {s t : State} {a : α} (ran : r.map (s, ·) = .ok (t, a)) : t = s ∧ r = .ok a := by
   cases made : r with

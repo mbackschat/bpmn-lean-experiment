@@ -194,12 +194,17 @@ end Maps
 
 def compacted (s : State) : Bool :=
   s.busyCount.toList.all (·.2 != 0) && s.calledIn.toList.all (·.2 != 0) && s.offerRounds.toList.all (·.2 != 0) &&
-    s.tokensIn.toList.all (!·.2.isEmpty) && s.reachIn.toList.all (!·.2.isEmpty)
+    s.tokensIn.toList.all (!·.2.isEmpty) && s.reachIn.toList.all (!·.2.isEmpty) && s.slots.compensation.holders.isEmpty && s.slots.compensation.resumes.isEmpty &&
+    s.slots.compensation.triggers.isEmpty && s.slots.compensation.retainedIn.isEmpty
 
 theorem compact_of {s : State} (h : compacted s = true) : Compact s := by
   simp only [compacted, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨a, b⟩, c⟩, d⟩, e⟩ := h
-  refine ⟨fun k found => ?_, fun k found => ?_, fun k found => ?_, fun k inner found none_ => ?_, fun k inner found none_ => ?_⟩
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨a, b⟩, c⟩, d⟩, e⟩, f⟩, g⟩, i⟩, j⟩ := h
+  have none_ : ∀ {κ ν : Type} [Ord κ] [Std.TransOrd κ] {m : TreeMap κ ν compare}, m.isEmpty = true → ∀ k : κ, m[k]? = none := fun empty k => by
+    rw [Std.ExtTreeMap.isEmpty_iff.mp empty]; simp
+  refine ⟨fun k found => ?_, fun k found => ?_, fun k found => ?_, fun k inner found none_ => ?_, fun k inner found none_ => ?_,
+    fun k _ found => (by rw [none_ f k] at found; cases found), fun k _ found => (by rw [none_ g k] at found; cases found), fun k found => (by rw [none_ i k] at found; cases found),
+    fun k _ found => (by rw [none_ j k] at found; cases found)⟩
   · simpa using found_all (p := (· != 0)) a found
   · simpa using found_all (p := (· != 0)) b found
   · simpa using found_all (p := (· != 0)) c found
