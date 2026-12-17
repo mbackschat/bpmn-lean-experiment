@@ -333,6 +333,8 @@ theorem NameSet.meets_iff_listed {every : List String} {sentinel : String} (inha
 /-- `names` holds `name`: it names it, or it names every name. -/
 def Holds (names : NameSet) (name : String) : Prop := names.all = true ∨ name ∈ names.names
 
+theorem holds_iff {names : NameSet} {name : String} : Holds names name ↔ names.all = true ∨ name ∈ names.names := .rfl
+
 /-- Two lists of bindings read alike at `names`: each name the set holds reads one value in both, and a set of every name
 finds one list, since a Script or a JUEL text may read the bindings themselves. -/
 structure SameAt (names : NameSet) (left right : List (String × Value)) : Prop where

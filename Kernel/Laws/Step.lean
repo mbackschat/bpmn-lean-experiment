@@ -1287,4 +1287,15 @@ theorem settleUnder_default (hooks : Hooks) (ctx : Ctx) :
     unfold settleUnder settle
     simp only [chosenUnit_default, drawnRound_default, ih]
 
+/-- A token of a fresh unit on a flow to an element that stands no job first runs that element's begin, absorbs and concludes. -/
+theorem moveToken_begins {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {flow : FlowId} {scope : ScopeOccurrenceId} {id : ElementId} {element : Element} {state : State}
+    (target : ctx.program.target? flow = some id) (found : ctx.program.element? id = some element) (before : element.jobBefore = false)
+    (fresh : state.transitions.contains unit = false) (unseeded : unit ≠ .ofRoot .seed) :
+    moveToken hooks ctx unit (.flow flow scope) state = (deferred ctx.program { state with issuing := unit, issueNext := 0 }
+      (begin hooks ctx { element := id, scope, incoming := some flow } { state with issuing := unit, issueNext := 0 })).bind fun next =>
+        (deferred ctx.program next (absorb hooks ctx state.batchSignals.length next)).bind fun absorbed =>
+          deferred ctx.program absorbed (conclude hooks ctx unit (.arrive flow) (some id) scope absorbed) := by
+  have seed : (unit == UnitKey.ofRoot .seed) = false := by simpa using unseeded
+  simp only [moveToken, microStep, arrive, target, found, Option.any_some, before, fresh, seed, Bool.or_self, Bool.false_eq_true, ite_false, bind, Except.bind]
+
 end Kernel.Laws.Step

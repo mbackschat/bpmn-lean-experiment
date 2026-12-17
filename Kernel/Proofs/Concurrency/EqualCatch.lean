@@ -2,17 +2,6 @@ module
 
 public import Kernel.Proofs.Concurrency.EqualToken
 public import Kernel.Proofs.Concurrency.EqualConfined
-import all Kernel.State
-import all Kernel.Hooks
-import all Kernel.Step
-import all Kernel.Step.Stale
-import all Kernel.Step.Begin
-import all Kernel.Step.Jobs
-import all Kernel.Feature.Subscriptions
-import all Kernel.Feature.Subscriptions.Conditions
-import all Kernel.State.Wait
-import all Kernel.IL.Types
-import all Kernel.Laws.IL.Reads
 
 /-! # Spike: the unit of a token that begins a catch Event
 
@@ -25,6 +14,7 @@ namespace Kernel.Proofs.Concurrency.Equal
 
 open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step
 open Kernel.Laws.Hooks (Declared)
+open Kernel.Laws.Subscriptions (waitingAt)
 
 /-- A token on `flow` reaches the catch Event `element`, whose subscription opens unconditioned. -/
 structure PlainCatch (ctx : Ctx) (flow : FlowId) (element : ElementId) (header : Header) (payload : EventPayload)
@@ -35,36 +25,14 @@ structure PlainCatch (ctx : Ctx) (flow : FlowId) (element : ElementId) (header :
   unconditioned : Feature.Subscriptions.conditionOf? ctx element = none
   before : (Element.event header payload).jobBefore = false
 
-/-- What the catch waits for, read where its occurrence stands. -/
-def kindAt (ctx : Ctx) (subscription : Subscription) (σ : ScopeOccurrenceId) (s : State) : Except Failure OpenKind := do
-  match ← Feature.Subscriptions.waitKind ctx { values := s.evalContext ctx.program σ } subscription with
-  | some kind => .ok kind
-  | none => .error (.unsupported "event-catch-error")
-
 /-- The unit: the begin, the item its subscription opens, and the end. -/
 def catchRun (ctx : Ctx) (v : UnitKey) (g : FlowId) (e : ElementId) (τ : ScopeOccurrenceId) (type_ : String) (subscription : Subscription) :
     State → Except Failure (State × Unit) :=
   andThen (fun s => .ok (openedTask v g e τ type_ s)) fun _ =>
-  andThen (fun s => (kindAt ctx subscription τ s).map (s, ·)) fun kind =>
+  andThen (fun s => (waitingAt ctx subscription τ s).map (s, ·)) fun kind =>
   andThen (fun s => .ok (s.openItem kind (begunTask v g e τ), ())) fun _ =>
   andThen (fun s => .ok (writeEnded ctx v (.arrive g) (some e) τ s, ())) fun _ =>
   fun s => .ok ({ s with reporting := [] }, ())
-
-/-- The catch's behaviour evaluates none of its items: its element's subscription has no condition. -/
-theorem behaveCatch_quiet {ctx : Ctx} {occurrence : Occurrence} {s : State}
-    (unconditioned : ∀ item ∈ s.ownItems occurrence.id, Feature.Subscriptions.conditionOf? ctx item.element = none) :
-    Feature.Subscriptions.behaveCatch ctx occurrence s = .ok s := by
-  have walk : ∀ items : List OpenItem, (∀ item ∈ items, Feature.Subscriptions.conditionOf? ctx item.element = none) →
-      Feature.Subscriptions.evaluateItems ctx items s = .ok (s, []) := by
-    intro items none_
-    unfold Feature.Subscriptions.evaluateItems
-    induction items with
-    | nil => rfl
-    | cons first rest ih =>
-      rw [List.foldlM_cons]
-      simp only [Feature.Subscriptions.itemCondition?, none_ first (.head _), pure_bind]
-      exact ih fun item inside => none_ item (.tail _ inside)
-  simp [Feature.Subscriptions.behaveCatch, walk _ unconditioned, Feature.Subscriptions.fireAll, bind, Except.bind, pure, Except.pure]
 
 /-- The items of a fresh occurrence that opened one are that one. -/
 theorem openItem_own {program : Program} {s t : State} (formed : WellFormed program s) {occurrence : Occurrence}
@@ -93,56 +61,37 @@ theorem tokenUnit_catch {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (u
   obtain ⟨_, _, _, signals, _⟩ := run
   have issuing : s.issuing = .ofRoot .seed := congrArg Prod.fst at_.running
   have absent := absent_record at_.formed (untabled_of at_.formed issuing fresh unseeded) (id := (begunTask v g e τ).id) ⟨0, rfl⟩
-  have role : roleOf ctx.program (request e τ g) = .element := by simp [roleOf, plain.found, Laws.IL.envelope?_event]
   have named := openedTask_eq v g e τ type_ s
   have begun := openedTask_begun at_ (u := v) (f := g) (d := e) (σ := τ) (type_ := type_)
   have items := (openedTask_kept (u := v) (f := g) (d := e) (σ := τ) (type_ := type_) s).2.2.2.2.1
   have stood : ({ s.takeToken v with issuing := v, issueNext := 0 } : State).stands τ = true := by
-    rw [← stands]; simp [State.stands, State.scopeOf?, takeToken_eq]
+    rw [← stands]; exact stands_congr (by simp [takeToken_eq])
   generalize opened : openedTask v g e τ type_ s = made at *
   obtain ⟨t, occurrence⟩ := made
   dsimp only at named begun items
   subst named
-  have ran : arrive Registry.hooks ctx g τ { s.takeToken v with issuing := v, issueNext := 0 } =
-      (kindAt ctx subscription τ t).map fun kind => t.openItem kind (begunTask v g e τ) := by
-    unfold arrive
-    simp only [plain.target, plain.found, Option.any_some, plain.before, Bool.false_eq_true, ite_false]
-    unfold begin
-    have opened' : ({ s.takeToken v with issuing := v, issueNext := 0 } : State).beginOccurrence (request e τ g) .element type_ =
-        (t, begunTask v g e τ) := opened
-    simp only [typed, requireScope, stood, ite_true, role, bind, Except.bind, opened', deferred_unmarked unmarked]
-    simp only [dispatch, runStages, entryOf, plain.found, bodyLoop?, eventEntry, plain.role, Laws.Registry.hooks_openCatch,
-      Laws.Registry.hooks_behaveCatch, bind, Except.bind, List.isEmpty_nil, ite_true, Feature.Subscriptions.openCatch, kindAt]
-    cases Feature.Subscriptions.waitKind ctx { values := t.evalContext ctx.program τ } subscription with
-    | error e => rfl
-    | ok kind =>
-      cases kind with
-      | none => rfl
-      | some kind =>
-        simp only [afterEntry, Option.isNone_none, Bool.not_false, Bool.and_self, ite_true, bind, Except.bind, Except.map]
-        exact behaveCatch_quiet fun item inside => by
-          rw [openItem_own at_.formed absent items kind item inside]; exact plain.unconditioned
-  have seed : (v == UnitKey.ofRoot .seed) = false := by simpa using unseeded
-  have unrun : (s.takeToken v).transitions.contains v = false := by rw [← fresh]; simp [takeToken_eq]
+  have seed : (s.takeToken v).transitions.contains v = false := by rw [← fresh]; simp [takeToken_eq]
   have empty : (s.takeToken v).batchSignals.length = 0 := by simp [takeToken_eq, signals]
-  unfold lift tokenUnit moveToken microStep catchRun
-  simp only [unrun, seed, Bool.or_self, Bool.false_eq_true, ite_false, bind, Except.bind, deferred_unmarked unmarked, ran, andThen,
-    opened, empty]
-  cases kindAt ctx subscription τ t with
-  | error e => rfl
+  unfold lift tokenUnit catchRun
+  rw [moveToken_begins plain.target plain.found plain.before seed unseeded, begin_catch plain.found plain.role typed stood opened rfl]
+  simp only [deferred_unmarked unmarked, Laws.Registry.hooks_openCatch, Laws.Registry.hooks_behaveCatch, Laws.Subscriptions.openCatch_waits, andThen, opened, empty]
+  cases waits : waitingAt ctx subscription τ t with
+  | error e => simp only [begunTask, waits, Except.map, Except.bind]
   | ok kind =>
-    dsimp only [Except.map]
+    have quiet : Feature.Subscriptions.behaveCatch ctx (begunTask v g e τ) (t.openItem kind (begunTask v g e τ)) = .ok (t.openItem kind (begunTask v g e τ)) :=
+      Laws.Subscriptions.behaveCatch_quiet fun item inside => by
+        rw [openItem_own at_.formed absent items kind item inside]; exact plain.unconditioned
     have written := (begun.openItem kind).toWritten
-    rw [absorb_quiet (by rw [written.signals]; rfl), plain.target]
-    dsimp only
-    rw [conclude_written unoffered written]
+    have scope : (begunTask v g e τ).scope = τ := rfl
+    simp only [scope, waits, Except.map, Except.bind, quiet, absorb_quiet (show (t.openItem kind (begunTask v g e τ)).batchSignals.drop 0 = [] by rw [written.signals]; rfl),
+      conclude_written unoffered written]
 
 /-- What the catch waits for reads the names its subscription's opening evaluates. -/
-theorem kindAt_names {ctx : Ctx} (declared : Declared ctx) {subscription : Subscription} {τ : ScopeOccurrenceId} {s s' : State}
+theorem waitingAt_names {ctx : Ctx} (declared : Declared ctx) {subscription : Subscription} {τ : ScopeOccurrenceId} {s s' : State}
     (agree : ∀ c, EvalAt τ (armingReads subscription.trigger) c → c.Agree s s') :
-    kindAt ctx subscription τ s' = kindAt ctx subscription τ s := by
+    waitingAt ctx subscription τ s' = waitingAt ctx subscription τ s := by
   obtain ⟨variables, context, alike⟩ := evalContext_sameAt (program := ctx.program) agree
-  unfold kindAt
+  unfold waitingAt
   rw [context]
   rw [Laws.Subscriptions.waitKind_reads declared (values := s.evalContext ctx.program τ) (names := s.evalContext ctx.program τ) alike alike]
 
@@ -153,7 +102,7 @@ theorem catch_local {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked c
     (typed : ctx.program.sourceType? e = some type_) {s : State} (at_ : Resting ctx.program s)
     (fresh : s.transitions.contains v = false) (stands : s.stands τ = true) :
     LocalAt (Resting ctx.program) (lift (tokenUnit Registry.hooks ctx v (.flow g τ)))
-      ⟨ReaderReads v τ (armingReads subscription.trigger) s, ItemWrites v (begunTask v g e τ) fun kind => kindAt ctx subscription τ s = .ok kind⟩ s := by
+      ⟨ReaderReads v τ (armingReads subscription.trigger) s, ItemWrites v (begunTask v g e τ) fun kind => waitingAt ctx subscription τ s = .ok kind⟩ s := by
   have issuing : s.issuing = .ofRoot .seed := congrArg Prod.fst at_.running
   have untabled := untabled_of at_.formed issuing fresh unseeded
   have own : Of v (begunTask v g e τ).id.ordinal := ⟨0, rfl⟩
@@ -163,8 +112,8 @@ theorem catch_local {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked c
     have opened := openedTask_begun at_ (u := v) (f := g) (d := e) (σ := τ) (type_ := type_)
     generalize begun : (openedTask v g e τ type_ s).1 = t at kept opened
     obtain ⟨scopes, variables, clock, _, items, _, _, _, writes, _, _, _, _⟩ := kept
-    have same : kindAt ctx subscription τ t = kindAt ctx subscription τ s := by
-      unfold kindAt
+    have same : waitingAt ctx subscription τ t = waitingAt ctx subscription τ s := by
+      unfold waitingAt
       simp only [Laws.Hooks.evalContext_eq, visible_congr scopes variables ctx.program τ, clock]
     unfold catchRun
     refine LocalAt.next (Then := Begun (begunTask v g e τ) v) item_covers
@@ -175,7 +124,7 @@ theorem catch_local {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked c
       | placed placed => exact .placed placed
     · obtain rfl : t = t' := by rw [← begun]; exact congrArg Prod.fst (Except.ok.inj ran)
       refine LocalAt.next (Then := Begun (begunTask v g e τ) v) item_covers
-        ((LocalAt.read (reads := EvalAt τ (armingReads subscription.trigger)) fun s' _ agree => kindAt_names declared agree).widen
+        ((LocalAt.read (reads := EvalAt τ (armingReads subscription.trigger)) fun s' _ agree => waitingAt_names declared agree).widen
           (fun c reads => .source reads) (fun c h => h.elim) fun c written keyed => .inr (item_covers c written keyed)) opened
         (fun t' kind ran => ?_) fun s' t' kind at' _ ran => (read_split ran).1 ▸ at'
       obtain rfl := (read_split ran).1
@@ -199,7 +148,7 @@ theorem catch_local {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked c
     simp only [Cell.Agree] at ran scope
     exact tokenUnit_catch at' unmarked unoffered unseeded
       (by rw [← fresh, Std.ExtTreeMap.contains_eq_isSome_getElem?, Std.ExtTreeMap.contains_eq_isSome_getElem?, ran]) plain typed
-      (by rw [← stands]; simp only [State.stands, State.scopeOf?, scope])
+      ((stands_congr scope).trans stands)
 
 /-! ## What it owes the law -/
 
@@ -213,62 +162,19 @@ def catchEffect (τ : ScopeOccurrenceId) (e : ElementId) (names : NameSet) : Bri
   removes _ := False
   places place := place = ⟨τ, e⟩
 
-/-- A catch waits for the Signal its subscription names. -/
-theorem kindAt_signal {ctx : Ctx} {subscription : Subscription} {τ : ScopeOccurrenceId} {s : State} {kind : OpenKind}
-    (opens : kindAt ctx subscription τ s = .ok kind) {detail : SignalWaitDetail} (waits : kind.view.signal = some detail) :
-    ∃ signal, (triggerView subscription.trigger).signal = some signal ∧
-      (ctx.program.options.signalNames = .identifier → signal.signalRef.map SignalAddress.qualified = some detail.address) := by
-  unfold kindAt Feature.Subscriptions.waitKind at opens
-  cases trigger : subscription.trigger with
-  | signal payload =>
-    refine ⟨payload, by simp only [triggerView], fun named => ?_⟩
-    rw [trigger] at opens
-    simp only [Feature.Subscriptions.signalAddress, named, bind, Except.bind, pure, Except.pure] at opens
-    cases ref : payload.signalRef with
-    | none => simp only [ref] at opens; cases opens
-    | some text =>
-      simp only [ref] at opens
-      cases opens
-      cases waits
-      rfl
-  | timer payload =>
-    simp only [trigger, Functor.map, Except.map, bind, Except.bind, Function.comp_def] at opens
-    cases made : Feature.Subscriptions.timerDetail ctx { values := s.evalContext ctx.program τ } payload with
-    | error e => simp only [made] at opens; cases opens
-    | ok timer =>
-      simp only [made] at opens
-      cases opens
-      simp only [OpenKind.view] at waits
-      split at waits <;> cases waits
-  | message payload =>
-    simp only [trigger, bind, Except.bind, pure, Except.pure] at opens
-    cases made : Feature.Subscriptions.resolveName ctx (s.evalContext ctx.program τ) payload.name with
-    | error e => simp only [made] at opens; cases opens
-    | ok name =>
-      simp only [made] at opens
-      by_cases many : payload.correlation.length > 1
-      · simp only [many, ite_true, throw, throwThe, MonadExceptOf.throw] at opens; cases opens
-      · simp only [many, ite_false] at opens; cases opens; cases waits
-  | condition payload => simp only [trigger, bind, Except.bind] at opens; cases opens; cases waits
-  | error payload => simp only [trigger, bind, Except.bind] at opens; cases opens
-  | escalation payload => simp only [trigger, bind, Except.bind] at opens; cases opens
-  | compensation => simp only [trigger, bind, Except.bind] at opens; cases opens
-  | cancel => simp only [trigger, bind, Except.bind] at opens; cases opens
-  | unlisted payload => simp only [trigger, bind, Except.bind] at opens; cases opens
-
 theorem catch_told {ctx : Ctx} {v : UnitKey} {g : FlowId} {e : ElementId} {τ : ScopeOccurrenceId} {header : Header}
     {payload : EventPayload} {subscription : Subscription} (plain : PlainCatch ctx g e header payload subscription) {s : State}
     (stands : τ ∈ s.scopeMap) :
     Told ctx.program v s (catchEffect τ e (armingReads subscription.trigger))
-      ⟨ReaderReads v τ (armingReads subscription.trigger) s, ItemWrites v (begunTask v g e τ) fun kind => kindAt ctx subscription τ s = .ok kind⟩ where
+      ⟨ReaderReads v τ (armingReads subscription.trigger) s, ItemWrites v (begunTask v g e τ) fun kind => waitingAt ctx subscription τ s = .ok kind⟩ where
   writes c written := by
     cases written with
     | own owned => exact .own owned
     | @scanned p item anchored element site opens hit =>
       refine .opened (item := item) (by rw [anchored]; exact ⟨0, rfl⟩) (fun detail waits => ?_) ⟨e, ?_, rfl⟩ hit
-      · obtain ⟨signal, declared, named⟩ := kindAt_signal opens waits
+      · obtain ⟨signal, declared, named⟩ := Laws.Subscriptions.waitingAt_signal opens waits
         refine ⟨.completes (.event header payload), signal, ⟨_, Laws.IL.element?_mem plain.found,
-          .caught (Laws.IL.event?_event header payload) (by simp only [EventPayload.catch?, plain.role]) declared⟩, named, fun id hangs => ?_⟩
+          .caught (Laws.IL.event?_event header payload) (Laws.IL.catch?_catch plain.role) declared⟩, named, fun id hangs => ?_⟩
         have named : (Element.event header payload).header.id = e := Laws.IL.element?_header plain.found
         cases hangs with
         | wait => exact .inl (element.trans named.symm)
@@ -297,7 +203,7 @@ theorem catch_sound {program : Program} {unit : Laws.Flow.WorkUnit} {header : He
     {bounded : Laws.Flow.Region → (Bridge.Place → Prop) → Prop} (τ : ScopeOccurrenceId) :
     Bridge.Sound program bounded (unit.account program) (catchEffect τ e (armingReads subscription.trigger)) where
   reads cell read := ⟨{ reads := armingReads subscription.trigger }, ⟨_, _, walked, .inr ⟨_, .inl (.evaluates
-    (.caught (Laws.IL.event?_event header payload) (by simp only [EventPayload.catch?, role]))), rfl⟩⟩, read.2⟩
+    (.caught (Laws.IL.event?_event header payload) (Laws.IL.catch?_catch role))), rfl⟩⟩, Laws.IL.holds_iff.mp read.2⟩
   writes _ written := written.elim
   opens thing opened := by cases opened; exact ⟨.event header payload, named, _, walked⟩
   uses _ used := used.elim

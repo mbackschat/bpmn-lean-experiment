@@ -1837,4 +1837,71 @@ theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
     · cases ran
   · cases ran
 
+/-! ## A catch by one token
+
+What its begin does where its subscription has no condition, as equations a proof of two orders composes. -/
+
+/-- What a catch waits for, read where its occurrence stands. -/
+def waitingAt (ctx : Ctx) (subscription : Subscription) (scope : ScopeOccurrenceId) (state : State) : Except Failure OpenKind := do
+  match ← Feature.Subscriptions.waitKind ctx { values := state.evalContext ctx.program scope } subscription with
+  | some kind => .ok kind
+  | none => .error (.unsupported "event-catch-error")
+
+/-- `Hooks.openCatch` opens one item, for what the catch waits for. -/
+theorem openCatch_waits {ctx : Ctx} {subscription : Subscription} {occurrence : Occurrence} {state : State} :
+    Feature.Subscriptions.openCatch ctx subscription occurrence state =
+      (waitingAt ctx subscription occurrence.scope state).map fun kind => state.openItem kind occurrence := by
+  unfold Feature.Subscriptions.openCatch waitingAt
+  simp only [bind, Except.bind]
+  cases Feature.Subscriptions.waitKind ctx { values := state.evalContext ctx.program occurrence.scope } subscription with
+  | error e => rfl
+  | ok kind => cases kind <;> rfl
+
+/-- The catch's behaviour evaluates none of its items: its element's subscription has no condition. -/
+theorem behaveCatch_quiet {ctx : Ctx} {occurrence : Occurrence} {state : State}
+    (unconditioned : ∀ item ∈ state.ownItems occurrence.id, Feature.Subscriptions.conditionOf? ctx item.element = none) :
+    Feature.Subscriptions.behaveCatch ctx occurrence state = .ok state := by
+  have walk : ∀ items : List OpenItem, (∀ item ∈ items, Feature.Subscriptions.conditionOf? ctx item.element = none) →
+      Feature.Subscriptions.evaluateItems ctx items state = .ok (state, []) := by
+    intro items none_
+    unfold Feature.Subscriptions.evaluateItems
+    induction items with
+    | nil => rfl
+    | cons first rest ih =>
+      rw [List.foldlM_cons]
+      simp only [Feature.Subscriptions.itemCondition?, none_ first (.head _), pure_bind]
+      exact ih fun item inside => none_ item (.tail _ inside)
+  simp [Feature.Subscriptions.behaveCatch, walk _ unconditioned, Feature.Subscriptions.fireAll, bind, Except.bind, pure, Except.pure]
+
+/-- A catch waits for the Signal its subscription names. -/
+theorem waitingAt_signal {ctx : Ctx} {subscription : Subscription} {scope : ScopeOccurrenceId} {state : State} {kind : OpenKind}
+    (opens : waitingAt ctx subscription scope state = .ok kind) {detail : SignalWaitDetail} (waits : kind.view.signal = some detail) :
+    ∃ signal, (triggerView subscription.trigger).signal = some signal ∧
+      (ctx.program.options.signalNames = .identifier → signal.signalRef.map SignalAddress.qualified = some detail.address) := by
+  obtain rfl := Laws.State.signal_of_view waits
+  unfold waitingAt Feature.Subscriptions.waitKind at opens
+  cases trigger : subscription.trigger with
+  | signal payload =>
+    refine ⟨payload, by rw [Laws.IL.triggerView_signal], fun named => ?_⟩
+    rw [trigger] at opens
+    simp only [Feature.Subscriptions.signalAddress, named, bind, Except.bind, pure, Except.pure] at opens
+    cases ref : payload.signalRef with
+    | none => simp only [ref] at opens; cases opens
+    | some text => simp only [ref] at opens; cases opens; rfl
+  | timer payload =>
+    simp only [trigger, Functor.map, Except.map, bind, Except.bind, Function.comp_def] at opens
+    cases made : Feature.Subscriptions.timerDetail ctx { values := state.evalContext ctx.program scope } payload with
+    | error e => simp only [made] at opens; cases opens
+    | ok timer => simp only [made] at opens; cases opens
+  | message payload =>
+    simp only [trigger, bind, Except.bind, pure, Except.pure] at opens
+    cases made : Feature.Subscriptions.resolveName ctx (state.evalContext ctx.program scope) payload.name with
+    | error e => simp only [made] at opens; cases opens
+    | ok name =>
+      simp only [made] at opens
+      by_cases many : payload.correlation.length > 1
+      · simp only [many, ite_true, throw, throwThe, MonadExceptOf.throw] at opens; cases opens
+      · simp only [many, ite_false] at opens; cases opens
+  | condition | error | escalation | compensation | cancel | unlisted => simp only [trigger, bind, Except.bind] at opens; cases opens
+
 end Kernel.Laws.Subscriptions

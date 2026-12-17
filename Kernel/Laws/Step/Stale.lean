@@ -202,6 +202,10 @@ theorem requireScope_stands {state : State} {scope : ScopeOccurrenceId} {done : 
     exact Laws.State.mem_of_stands present
   · simp at ran
 
+theorem requireScope_of {state : State} {scope : ScopeOccurrenceId} (stands : state.stands scope = true) :
+    requireScope state scope = .ok () := by
+  simp only [requireScope, stands, ite_true]
+
 theorem scope_of_fresh {state : State} {work : SignalWork} {scope : ScopeOccurrenceId}
     (fresh : stale state work = false) (named : scope ∈ work.scopes) (issued : Laws.State.ScopeIssued state scope) :
     ScopeStands state scope := by

@@ -249,6 +249,9 @@ theorem mem_of_stands {state : State} {id : ScopeOccurrenceId} (stands : state.s
   obtain ⟨scope, found⟩ := Option.isSome_iff_exists.mp stands
   exact ⟨scope, scopeOf?_some found⟩
 
+theorem stands_congr {state other : State} {id : ScopeOccurrenceId} (same : other.scopeMap[id]? = state.scopeMap[id]?) : other.stands id = state.stands id := by
+  simp only [State.stands, State.scopeOf?, same]
+
 /-- A key no scope occurrence of the list view carries does not stand. -/
 theorem stands_false_of {state : State} {id : ScopeOccurrenceId} (absent : state.scopes.any (·.id == id) = false) :
     state.stands id = false := by

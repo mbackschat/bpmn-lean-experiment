@@ -194,6 +194,10 @@ theorem job_unworked (detail : JobDetail) : (OpenKind.job detail).view.userTask 
   simp [OpenKind.view]
 
 /-- What a Conditional's view reads is the Conditional. -/
+theorem signal_of_view {kind : OpenKind} {detail : SignalWaitDetail} (waits : kind.view.signal = some detail) : kind = .signal detail := by
+  unfold OpenKind.view at waits
+  split at waits <;> first | (cases waits; rfl) | cases waits | (split at waits <;> cases waits)
+
 theorem conditional_view (detail : ConditionalWaitDetail) : (OpenKind.conditional detail).view.conditional = some detail := by
   simp [OpenKind.view]
 
