@@ -252,10 +252,10 @@ export function workCall(work: Work): CallWork | null {
   return assertNever(work);
 }
 
-/** Whether the work opens a host effect (a Service Task). */
-export function workIsService(work: Work): boolean {
+/** The Service Task a work record names, if it is one. */
+export function workService(work: Work): ServiceWork | null {
   switch (work.tag) {
-    case WorkTag.Service: return true;
+    case WorkTag.Service: return work.payload;
     case WorkTag.None:
     case WorkTag.Manual:
     case WorkTag.User:
@@ -264,10 +264,13 @@ export function workIsService(work: Work): boolean {
     case WorkTag.Script:
     case WorkTag.Rule:
     case WorkTag.Call:
-      return false;
+      return null;
   }
   return assertNever(work);
 }
+
+/** Whether the work opens a host effect (a Service Task). */
+export const workIsService = (work: Work): boolean => workService(work) !== null;
 
 /** The User Task a work opens, `null` for any other work. */
 export function workUser(work: Work): UserWork | null {
@@ -333,4 +336,16 @@ export function workReceive(work: Work): ReceiveWork | null {
  */
 export function workStandsAsJob(work: Work): boolean {
   return !workIsService(work) && (workReader(work)?.script ?? null) === null;
+}
+
+/**
+ * Whether CIB parses an Activity as a scope for its work alone, whatever its mappings and boundaries: a DMN Business Rule
+ * Task (`BpmnParse.java:2360`), an external task (`:2556`), a Receive Task with a `messageRef` (`:2755`) and a Call
+ * (`:4004`). An instance of a looping Activity whose work is none keeps its inputs in the instance's own scope occurrence
+ * (`feature/work.ts` `enterLocal`). A looping Call is none in CIB, which neither reader can tell: every looping Activity is
+ * a scope to `admission/work.ts` `holdsScope`, and a Call's own inputs are refused (`activity.inputMappings`).
+ */
+export function workStandsAsScope(work: Work): boolean {
+  return (workReader(work)?.rule ?? null) !== null || workService(work)?.declared?.family === ImplementationFamily.ExternalTask ||
+    (workReceive(work)?.message.messageRef ?? null) !== null || workCall(work) !== null;
 }

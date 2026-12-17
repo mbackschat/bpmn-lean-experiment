@@ -38,6 +38,9 @@ structure Site where
   (`BpmnParse.java:1826-1829`); the reader reads only an empty JUEL text as an empty text node. -/
   cardinality : Bool := false
   hidden : List String := []
+  /-- Names only the instances of a looping Activity hold, at that Activity's outgoing conditions, which its body evaluates
+  (`Kernel.Admission.MultiInstance.instanceNames`). -/
+  instances : List String := []
   items : ItemAccess := {}
   typing : List ItemDecl := []
   outputs : List ItemDecl := []
@@ -161,6 +164,7 @@ def juelName (site : Site) (name : String) : Option String :=
   -- CIB binds it only as a transient local of a decision task's execution (`DecisionEvaluationUtil.java:82`), which
   -- the kernel does not carry; admission sees no expression's site owner, so the read is refused wherever it stands.
   else if name == "decisionResult" then some "expression.juel.decisionResult"
+  else if site.instances.contains name then some "multiInstance.outflowReadsInstance"
   else none
 
 /-- A method call outside the closed list, by name or by argument count. -/

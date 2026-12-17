@@ -66,7 +66,7 @@ export {
 export { durationExactMs, RecurrenceRuleTag, type Duration, type RecurrenceInterval, type RecurrenceRule, type TimerRecurrence } from "./types/recurrence.js";
 export {
   DecisionResultMapping, type DeclaredImplementation, type FormMetadata, type FormRef, ImplementationFamily, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork, type UserWork, type Work,
-  WorkTag, formMetadataDeclaresForm, workCall, workIsService, workIsUser, workReceive, workResults, workUser,
+  WorkTag, formMetadataDeclaresForm, workCall, workIsService, workIsUser, workReceive, workStandsAsScope, workResults, workUser,
 } from "./types/work.js";
 
 export type ElementId = string;

@@ -758,12 +758,14 @@ function loopInstances(program: Program, entry: Element): string | null {
 }
 
 /**
- * Whether a flow is immediate, then its condition, evaluated in its source's enclosing scope, then where it may sit, then
- * whether its branch conflicts with a sibling's.
+ * Whether a flow is immediate, then its condition, evaluated in its source's enclosing scope, where a looping source's
+ * instances are gone, then where it may sit, then whether its branch conflicts with a sibling's.
  */
 function flow(program: Program, entry: Flow): string | null {
   const source = programElement(program, entry.source);
-  const here = site(program, source === null ? null : source.header.parent);
+  const envelope = source === null ? null : elementEnvelope(source);
+  const here = { ...site(program, source === null ? null : source.header.parent),
+    instances: envelope === null ? [] : MultiInstance.instanceNames(program.options, envelope) };
   return FlowAdmission.immediate(entry) ?? Data.flowCondition(program.options.evaluator, here, entry) ??
     FlowAdmission.conditionalOutflow(program, entry) ??
     Scopes.eventSubProcessFlow(program, entry) ?? Concurrency.concurrentBranches(reading(program), program, entry);

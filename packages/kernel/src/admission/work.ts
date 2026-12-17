@@ -31,6 +31,7 @@ import {
   programCallsRoot,
   programProcessOf,
   workCall,
+  workStandsAsScope,
   workResults,
   elementActivity,
   elementBeginsImplicitly,
@@ -103,9 +104,7 @@ import * as Decision from "./work/decision.js";
  * Multi-Instance instance submits (`instanceBody`), whether an occurrence no token began may do it
  * (`beginsWithoutToken`), the names CIB installs from it (`declaredNames`), whether its run may raise an Error or
  * Escalation in the closure that completes it (an effect's business failure, a called instance's raise), which
- * `admission/flow/closure.ts`'s closure walk follows, the delegate token it binds, and whether CIB parses the Activity as
- * a scope for its work alone (`scope`): a DMN Business Rule Task (`BpmnParse.java:2360`), an external task (`:2556`), a
- * Receive Task with a `messageRef` (`:2755`) and a Call (`:4004`; a looping one's body is a scope anyway).
+ * `admission/flow/closure.ts`'s closure walk follows, and the delegate token it binds.
  */
 export interface Traits {
   readonly mapsData: boolean;
@@ -115,12 +114,10 @@ export interface Traits {
   readonly beginsWithoutToken: boolean;
   readonly raises: boolean;
   readonly delegateRoot: string | null;
-  readonly scope: boolean;
 }
 
 const noTraits: Traits = {
   mapsData: false, plainTask: false, compensable: false, instanceBody: null, beginsWithoutToken: false, raises: false, delegateRoot: null,
-  scope: false,
 };
 
 /** The targets of the mappings CIB itself performs: every one except a BPMN Data Association, which it never runs. */
@@ -142,18 +139,18 @@ export function traits(work: Work): Traits {
     case WorkTag.User:
       return { ...noTraits, mapsData: true, compensable: true, instanceBody: true, beginsWithoutToken: true };
     case WorkTag.Receive:
-      return { ...noTraits, mapsData: true, instanceBody: false, scope: work.payload.message.messageRef !== null };
+      return { ...noTraits, mapsData: true, instanceBody: false };
     case WorkTag.Service:
       return { ...noTraits, mapsData: true, compensable: true, instanceBody: false, beginsWithoutToken: true, raises: true,
-        delegateRoot: work.payload.delegateRoot, scope: work.payload.declared?.family === ImplementationFamily.ExternalTask };
+        delegateRoot: work.payload.delegateRoot };
     case WorkTag.Send:
       return { ...noTraits, raises: true, delegateRoot: work.payload.delegateRoot };
     case WorkTag.Script:
       return { ...noTraits, instanceBody: false };
     case WorkTag.Rule:
-      return { ...noTraits, mapsData: true, scope: true };
+      return { ...noTraits, mapsData: true };
     case WorkTag.Call:
-      return { ...noTraits, compensable: true, instanceBody: false, raises: true, scope: true };
+      return { ...noTraits, compensable: true, instanceBody: false, raises: true };
   }
   return assertNever(work);
 }
@@ -260,7 +257,7 @@ export function deferredContinuation(schedule: BranchSchedule, site: EventSite, 
  * Sub-Process or Transaction (`:3887`, `:3907`), an Event Sub-Process refused before; the host of a boundary Event
  * (`:3297`, which skips a compensation boundary, refused here too, its compensation subscription's timing unprobed); an
  * element carrying `camunda:inputOutput` parameters (`:4814`, which CIB reads by the element's presence, so an empty one,
- * which the IL does not carry and which holds nothing, passes); and the work kinds `Traits.scope` names (`:2360`,
+ * which the IL does not carry and which holds nothing, passes); and the work kinds `workStandsAsScope` names (`:2360`,
  * `:2556`, `:2755`, `:4004`). The remaining activity sites are refused by the reader: a User Task's timeout task listener
  * (`:3105`, `source.containmentCardinality`, its Timer not retained) and a property declaration (`:4247`,
  * `reader.unknownProperty`).
@@ -269,7 +266,7 @@ function holdsScope(element: Element, envelope: Envelope): boolean {
   const [inputs, outputs] = elementParameters(element);
   const activity = elementActivity(element);
   return envelope.multiInstance !== null || elementScope(element) !== null || envelope.boundaries.length > 0 ||
-    inputs.length > 0 || outputs.length > 0 || (activity !== null && traits(activity[1].work).scope);
+    inputs.length > 0 || outputs.length > 0 || (activity !== null && workStandsAsScope(activity[1].work));
 }
 
 /**

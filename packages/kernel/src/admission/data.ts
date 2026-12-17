@@ -49,6 +49,11 @@ export interface Site {
    */
   readonly cardinality?: boolean;
   readonly hidden: readonly string[];
+  /**
+   * Names only the instances of a looping Activity hold, at that Activity's outgoing conditions, which its body evaluates
+   * (`admission/multi-instance.ts` `instanceNames`).
+   */
+  readonly instances?: readonly string[];
   readonly items: ItemAccess;
   readonly typing?: readonly ItemDecl[];
   readonly outputs?: readonly ItemDecl[];
@@ -232,6 +237,7 @@ export function juelName(site: Site, name: string): string | null {
   // CIB binds it only as a transient local of a decision task's execution (`DecisionEvaluationUtil.java:82`), which
   // the kernel does not carry; admission sees no expression's site owner, so the read is refused wherever it stands.
   if (name === "decisionResult") return "expression.juel.decisionResult";
+  if (site.instances?.includes(name) === true) return "multiInstance.outflowReadsInstance";
   return null;
 }
 

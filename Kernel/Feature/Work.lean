@@ -192,10 +192,19 @@ def userTaskDetail (ctx : Ctx) (context : EvalContext) (task : UserWork) (inputs
       formKey := task.form.key.bind ValueSource.literal?, formFields := task.form.fields
       dueDate := dueDate, followUpDate := followUpDate, priority := priority, inputs := inputs, description := description }
 
-/-- Enter the Activity's local-variable scope when it has inputs (CIB-EXT-0015): the completion pipeline disposes of it
-with the Activity. -/
-def enterLocal (header : Header) (inputs : List (String × Value)) (occurrence : Occurrence) (state : State) : State :=
+/-- Enter the Activity's inputs, when there are any, as a scope occurrence of its own (CIB-EXT-0015): the completion
+pipeline disposes of it with the Activity. -/
+def enterInputs (header : Header) (inputs : List (String × Value)) (occurrence : Occurrence) (state : State) : State :=
   if inputs.isEmpty then state else (state.enterScope header.id occurrence.scope inputs (some occurrence.id)).1
+
+/-- Keep the Activity's inputs as locals: in a scope occurrence of its own (`enterInputs`). An instance of a looping Activity keeps them in its own scope occurrence, beside its item, unless
+its work is a CIB scope by itself (`Work.standsAsScope`): CIB makes the inner Activity no scope for its mappings, since the
+loop body isolates its instances already (`BpmnParse.java:4801-4815`), so the completion condition reads them
+(CIB-EXT-0018) and a submission naming one stays with the instance. -/
+def enterLocal (header : Header) (payload : ActivityPayload) (inputs : List (String × Value)) (occurrence : Occurrence)
+    (state : State) : State :=
+  if payload.envelope.multiInstance.isSome && !payload.work.standsAsScope then state.bindLocals occurrence.scope inputs
+  else enterInputs header inputs occurrence state
 
 /-- The frame the outputs of the Activity occurrence `occurrence` in `scope` read besides the submitted values: nothing
 under the standards reading; under `OutputContext.activityScope` (CIB-EXT-0031) its own locals, the captured inputs,
@@ -238,7 +247,7 @@ def enterActivity (ctx : Ctx) (header : Header) (payload : ActivityPayload) (occ
   let some inputs ← ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) payload.envelope.inputs
     | .ok (state.hold occurrence, none)
   if payload.work.call?.any (Call.inputsUnavailable ctx · occurrence state) then .ok (state.hold occurrence, none) else
-  .ok (enterLocal header inputs occurrence state, some inputs)
+  .ok (enterLocal header payload inputs occurrence state, some inputs)
 
 /-- Open the item an Activity of a waiting kind waits on (`Laws.Work.Waits`). -/
 def openWork (kind : OpenKind) (occurrence : Occurrence) (state : State) : State :=

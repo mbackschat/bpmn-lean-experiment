@@ -26,13 +26,13 @@ The counts below cover only live entries recorded by this project, one lane per 
 |---|---:|---:|---|
 | Normative agreement records | 41 | 0 | A bounded BPMN requirement and pinned CIB observation agree; candidates remain unapproved |
 | Permitted operational details | 19 | 0 | CIB or the oracle adapter chooses host mechanics without changing required BPMN observations |
-| Confirmed normative deviations | 1 | 13 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
+| Confirmed normative deviations | 1 | 14 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
 | CIB interpretations of BPMN gaps or inconsistencies | 48 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 120 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 121 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
-The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
+The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
 ## Prominent deviation register
 
@@ -292,6 +292,18 @@ An Activity or Gateway whose `asyncAfter` job stands for one chosen outgoing flo
 **Evidence:** The pinned source above; the local probes of 2026-12-11 of [after-reach-in-command](../scenarios/open-rows/event-gateway-jobs/README.md) and `after-reach-in-command-task`, where CIB fires the join in the start command, as the kernel now does, and of `after-reach-reload-untaken`, where CIB keeps the join waiting after the sibling's User Task completes in a later command and, once the job has run, leaves the instance running with no wait (CIB-DEV-0002), where the kernel fires the join at the User Task's completion; the kernel tests in `packages/kernel/test/async-boundary-gateway-job.test.ts`.
 
 **Boundary:** An Activity's or Gateway's `asyncAfter` job, standing for one chosen flow, read by an Inclusive join's reach in a command after the one that created it. A `before` or `finish` job keeps its element's reach. This entry owns the disagreement of `after-reach-reload-untaken`.
+
+### CIB-DEV-0017 — a default flow on a looping Activity fails its first instance completion in CIB
+
+**Status:** Deviation candidate from the pinned source and the hosted evidence of Verify run 49931668624, awaiting the owner review the evidence threshold requires; selected by no profile, since under every profile the kernel takes a looping Activity's outgoing flows, its default included, once the loop completes
+
+BPMN 2.0.2 lets any Activity name a default Sequence Flow (Table 10.3, §13.3.1), and a looping Activity leaves once, when the loop completes (§13.3.7). Pinned CIB Seven `2.2.0` moves the outgoing Sequence Flows of a looping Activity to its Multi-Instance body but keeps the `default` property on the inner Activity (`BpmnParse.java:1911`), and an inner instance that completes runs the ordinary leaving behavior first (`BpmnActivityBehavior.java:81-118`): it has no outgoing transition, finds the property, finds no transition of that id and throws `missingDefaultFlowException`. The command that completes the first instance rolls back, so the loop can never complete.
+
+**Classification rationale:** The failure depends on where the parser stored a property, not on a reading of BPMN, whose default flow the body never sees; no profile selects it.
+
+**Evidence:** The pinned source above; the retained answer of `sequential-item-condition` in [activity-local-scope](../scenarios/open-rows/activity-local-scope/README.md), which rolls back the completion of the first instance, before any outgoing condition is read; that model also reads the item, which the kernel refuses (CIB-LIM-0175), so `sequential-default-flow` there separates the default flow alone and its hosted answer is owed.
+
+**Boundary:** A looping Activity that names a default Sequence Flow, in both modes. This entry owns the disagreement of `sequential-default-flow`.
 
 A candidate must appear here immediately when evidence suggests conflict with a clear BPMN requirement. It remains a candidate until the evidence threshold below is satisfied. Implementation of the disputed profile-dependent behavior pauses unless the capsule explicitly preserves competing accounts as an unresolved experiment.
 
@@ -2565,6 +2577,16 @@ BPMN 2.0.2 lets an Event Sub-Process carry loop characteristics (it inherits the
 
 **Boundary:** Admission only; no execution of a looping Event Sub-Process is claimed under any profile.
 
+### CIB-LIM-0175 — an outgoing condition of a looping Activity that reads what only its instances hold is refused
+
+**Status:** Profile limitation; not a deviation
+
+BPMN 2.0.2 gives the `inputDataItem` and the Activity's inputs to each instance (Tables 10.29 and 10.30, §13.3.7), and the outgoing Sequence Flows are taken once, after the loop has completed, when no instance is left. CIB Seven `2.2.0` evaluates their conditions on the Multi-Instance body's execution as it leaves (`MultiInstanceActivityBehavior.java:171-176`, `FlowNodeActivityBehavior.java:55-56`): a sequential body still holds the last instance's `loopCounter`, item and inputs, since every instance ran on it, and a parallel body holds only its three counters. So the same condition reads the last instance in one mode and fails in the other. The kernel reproduces neither: under `MultiInstanceBinding.loopReferences` it refuses a condition on an outgoing Sequence Flow of a looping Activity that reads a counter name, the item's name or the target of one of its own input mappings, as `multiInstance.outflowReadsInstance`, in both modes, even where the Process holds a variable of that name.
+
+**Evidence:** The pinned sources above; the kernel tests `packages/kernel/test/multi-instance-own-inputs.test.ts`; the refusal witnesses `sequential-item-condition` and `sequential-item-without-default` in [activity-local-scope](../scenarios/open-rows/activity-local-scope/README.md), the first failing in CIB for its default flow (CIB-DEV-0017) and the hosted answer of the second owed.
+
+**Boundary:** Outgoing conditions of a looping Activity under `loopReferences`. Under `dataAssociations` own inputs are refused (`multiInstance.mappings`) and this refusal adds nothing.
+
 ## Extension register
 
 ### CIB-LIM-0098 — CIB refuses a form field whose label or default JUEL does not parse, or whose date pattern `SimpleDateFormat` rejects
@@ -2824,7 +2846,7 @@ The [research boundary](research/CIB-SEVEN-BPMN-BREADTH-RESEARCH.md#repeated-bod
 
 ### CIB-EXT-0018 — parallel body mappings and post-disposal condition context
 
-**Status:** Candidate bounded extension, owned by PC-MI-10. Per-body input capture runs under `CIB-INT-0014`'s binding; the write clauses stay refused (`multiInstance.mappings`, `multiInstance.instanceResult`). The kernel reads the completion condition without the body's own-input locals: they live in the Sub-Process's scope occurrence below the instance's, which holds only the item and counters (`MultiInstance.conditionContext`); the retained [parallel-post-disposal-condition](../scenarios/open-rows/multi-instance-sub-process/README.md) answer (CIB Seven `2.2.0`) agrees with that context. No profile selects this entry.
+**Status:** Candidate bounded extension, owned by PC-MI-10. Per-body input capture runs under `CIB-INT-0014`'s binding; the write clauses stay refused (`multiInstance.mappings`, `multiInstance.instanceResult`). The kernel reads the completion condition without the body's own-input locals: they live in the Sub-Process's scope occurrence below the instance's, which holds only the item and counters (`MultiInstance.conditionContext`). That holds of an inner element CIB makes a scope by itself: a Sub-Process, a Transaction and the work `Work.standsAsScope` names. Every other Activity's own inputs live in the instance's scope occurrence beside its item, since CIB makes it no scope for its mappings (`BpmnParse.java:4801-4815`), so the condition reads them and a submission naming one stays with the instance, as the retained [activity-local-scope](../scenarios/open-rows/activity-local-scope/README.md) answers `parallel-input-condition`, `sequential-input-condition` and `parallel-submission-names-input` show. The retained [parallel-post-disposal-condition](../scenarios/open-rows/multi-instance-sub-process/README.md) answer (CIB Seven `2.2.0`) agrees with that context. No profile selects this entry.
 
 CIB input parameters capture enclosing values into each concurrently created body. Declared locals isolate human completion and mapped Service results, including present null. Removing the declarations makes those writes reach the shared Process binding in explicit command order. The selected JUEL Process-variable completion condition is evaluated after body-local disposal: opposite local/Process Boolean values distinguish the enclosing condition value from the former body value. The proposal protects the selected condition name against local redeclaration rather than implying a general variable-scope contract.
 

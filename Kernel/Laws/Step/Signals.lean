@@ -36,6 +36,11 @@ theorem complete_inj {id other : OccurrenceId} {leave leave' : Leave} {writes wr
     id = other ∧ leave = leave' ∧ writes = writes' ∧ rule = rule' :=
   Signal.complete.inj same
 
+/-- A queued write is no completion. -/
+theorem write_ne_complete {scope : ScopeOccurrenceId} {written writes : List (String × Value)} {rule rule' : WriteRule}
+    {id : OccurrenceId} {leave : Leave} : Signal.write scope written rule ≠ .complete id leave writes rule' := fun same => by
+  cases same
+
 /-- A queued completion is no begin, reservation or compensation. -/
 theorem complete_apart {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)} {rule : WriteRule} :
     (∀ request, Signal.begin request ≠ .complete id leave writes rule) ∧

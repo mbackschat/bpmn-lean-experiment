@@ -220,6 +220,9 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
   housed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences →
     ∃ entry ∈ state.scopes, entry.id = occurrence.scope
   hold : ∀ state held, inv state → held ∈ state.occurrences → inv (state.hold held)
+  /-- The inputs an instance of a looping Activity keeps in its own scope occurrence, logging no write. -/
+  bind : ∀ state locals occurrence, inv state → occurrence ∈ state.occurrences →
+    inv (state.bindLocals occurrence.scope locals)
   /-- An Activity's own scope occurrence, of its element, entered below its occurrence's, which owns it; it is no
   called root. -/
   enter : ∀ state element locals occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
@@ -381,16 +384,19 @@ theorem completeCall_keeps {inv : State → Prop} (ops : WorkOps program inv) {c
           (by rw [(ops.kept _ _).1]; exact owned) link fun _ same => by cases same
   all_goals cases ran
 
-/-- An Activity's inputs, entered as its own scope occurrence, keep `inv` and its begun occurrence, and add no called
-root. -/
-theorem enterLocal_keeps {inv : State → Prop} (ops : WorkOps program inv) {header : Header} {inputs : List (String × Value)}
-    {occurrence : Occurrence} {state : State} (holds : inv state) (member : occurrence ∈ state.occurrences)
+/-- An Activity's inputs, entered as its own scope occurrence or bound in the instance's, keep `inv` and its begun
+occurrence, and add no called root. -/
+theorem enterLocal_keeps {inv : State → Prop} (ops : WorkOps program inv) {header : Header} {payload : ActivityPayload}
+    {inputs : List (String × Value)} {occurrence : Occurrence} {state : State} (holds : inv state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true) (named : header.id = occurrence.element) :
-    inv (Feature.Work.enterLocal header inputs occurrence state) ∧
-      occurrence ∈ (Feature.Work.enterLocal header inputs occurrence state).occurrences ∧
-      ∀ root ∈ (Feature.Work.enterLocal header inputs occurrence state).scopes, root.calledInstance.isSome →
+    inv (Feature.Work.enterLocal header payload inputs occurrence state) ∧
+      occurrence ∈ (Feature.Work.enterLocal header payload inputs occurrence state).occurrences ∧
+      ∀ root ∈ (Feature.Work.enterLocal header payload inputs occurrence state).scopes, root.calledInstance.isSome →
         root ∈ state.scopes := by
-  unfold Feature.Work.enterLocal
+  unfold Feature.Work.enterLocal Feature.Work.enterInputs
+  split
+  · have same := Laws.State.bindLocals_same state occurrence.scope inputs
+    exact ⟨ops.bind _ _ _ holds member, by rw [same.occurrences]; exact member, fun _ inside _ => by rw [same.scopes] at inside; exact inside⟩
   split
   · exact ⟨holds, member, fun _ inside _ => inside⟩
   · obtain ⟨entered, same, called⟩ := ops.enter state header.id inputs occurrence holds member begun named
@@ -579,10 +585,10 @@ the occurrence or invokes the called instance, and its return queues the complet
 the called root. -/
 
 /-- An Activity's inputs, when there are any, enter its own scope occurrence below its occurrence's, which owns it. -/
-theorem enterLocal_eq (header : Header) (inputs : List (String × Value)) (occurrence : Occurrence) (state : State) :
-    Feature.Work.enterLocal header inputs occurrence state =
+theorem enterInputs_eq (header : Header) (inputs : List (String × Value)) (occurrence : Occurrence) (state : State) :
+    Feature.Work.enterInputs header inputs occurrence state =
       if inputs.isEmpty then state else (state.enterScope header.id occurrence.scope inputs (some occurrence.id)).1 := by
-  unfold Feature.Work.enterLocal; rfl
+  unfold Feature.Work.enterInputs; rfl
 
 /-- The work record that names a Call is that Call's. -/
 theorem work_call {work : Work} {call : CallWork} (named : work.call? = some call) : work = .call call := by
@@ -597,13 +603,20 @@ theorem work_call {work : Work} {call : CallWork} (named : work.call? = some cal
   | script _ => rw [Laws.IL.call?_script] at named; cases named
   | rule _ => rw [Laws.IL.call?_rule] at named; cases named
 
-/-- What `Hooks.enterActivity` leaves: the occurrence held, or its inputs entered as its own scope occurrence. -/
+/-- A Call's inputs enter a scope occurrence of its own, looping or not. -/
+theorem enterLocal_call {header : Header} {payload : ActivityPayload} {work : CallWork} {inputs : List (String × Value)}
+    {occurrence : Occurrence} {state : State} (called : payload.work.call? = some work) :
+    Feature.Work.enterLocal header payload inputs occurrence state = Feature.Work.enterInputs header inputs occurrence state := by
+  unfold Feature.Work.enterLocal
+  simp [work_call called, Laws.IL.standsAsScope_call]
+
+/-- What `Hooks.enterActivity` leaves: the occurrence held, or its inputs kept as locals. -/
 theorem enterActivity_eq {ctx : Ctx} {header : Header} {payload : ActivityPayload} {occurrence : Occurrence}
     {state after : State} {result : Option (List (String × Value))}
     (ran : Feature.Work.enterActivity ctx header payload occurrence state = .ok (after, result)) :
     (after = state.hold occurrence ∧ result = none) ∨
       ∃ inputs, result = some inputs ∧
-        after = Feature.Work.enterLocal header inputs occurrence state := by
+        after = Feature.Work.enterLocal header payload inputs occurrence state := by
   unfold Feature.Work.enterActivity at ran
   simp only [bind, Except.bind] at ran
   repeat' split at ran
@@ -636,14 +649,14 @@ theorem behaveActivity_call {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header
     exact ⟨_, _, _, _, by assumption, rfl⟩
 
 /-- A Call's begin whose entry proceeded entered the Activity's inputs as its own scope occurrence
-(`Feature.Work.enterLocal`), and its behaviour on the state the entry left invokes the called instance as
+(`Feature.Work.enterInputs`), and its behaviour on the state the entry left invokes the called instance as
 `behaveActivity_call` says. -/
 theorem beginCall_eq {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
     {work : CallWork} {occurrence : Occurrence} {inputs : List (String × Value)}
     {state entered after : State} (called : payload.work.call? = some work)
     (entry : Feature.Work.enterActivity ctx header payload occurrence state = .ok (entered, some inputs))
     (ran : Feature.Work.behaveActivity hooks ctx header payload occurrence inputs state entered = .ok after) :
-    ∃ inputs entered installed definition start key, entered = Feature.Work.enterLocal header inputs occurrence state ∧
+    ∃ inputs entered installed definition start key, entered = Feature.Work.enterInputs header inputs occurrence state ∧
         ctx.evaluateMappings (entered.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs) =
           .ok (some installed) ∧
           after = (entered.enterCalled ctx.program occurrence installed definition key).1.signal
@@ -652,7 +665,7 @@ theorem beginCall_eq {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Head
   · cases absent
   obtain ⟨installed, definition, invoked⟩ := behaveActivity_call called ran
   obtain ⟨start, key, evaluated, rfl⟩ := invoked
-  exact ⟨_, _, installed, definition, start, key, rfl, evaluated, rfl⟩
+  exact ⟨_, _, installed, definition, start, key, enterLocal_call called, evaluated, rfl⟩
 
 /-- A return from a called instance queues the outward write of the Call's outputs, if it has any, and then the
 completion of the Call occurrence `owner`, and changes nothing else. -/

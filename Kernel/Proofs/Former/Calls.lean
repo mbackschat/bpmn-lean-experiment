@@ -400,18 +400,18 @@ open Kernel.Laws.State (scopeIds)
 
 /-- An Activity's inputs, entered from a well-formed state, change nothing its scope occurrence's context reads, add only
 a scope occurrence that calls no instance, and leave every identifier below the next one to issue. -/
-private theorem enterLocal_facts {program : Program} {header : Header} {inputs : List (String × Value)}
+private theorem enterInputs_facts {program : Program} {header : Header} {inputs : List (String × Value)}
     {occurrence : Occurrence} {state : State} (formed : WellFormed program state) (member : occurrence ∈ state.occurrences) :
-    (Feature.Work.enterLocal header inputs occurrence state).evalContext program occurrence.scope =
+    (Feature.Work.enterInputs header inputs occurrence state).evalContext program occurrence.scope =
         state.evalContext program occurrence.scope ∧
-      (∀ root ∈ (Feature.Work.enterLocal header inputs occurrence state).scopes, root.calledInstance.isSome →
+      (∀ root ∈ (Feature.Work.enterInputs header inputs occurrence state).scopes, root.calledInstance.isSome →
         root ∈ state.scopes) ∧
-      ∀ entry ∈ (Feature.Work.enterLocal header inputs occurrence state).scopes,
+      ∀ entry ∈ (Feature.Work.enterInputs header inputs occurrence state).scopes,
         entry.id ≠ occurrence.scope.child occurrence.element
-          (.fresh (Feature.Work.enterLocal header inputs occurrence state).issuing
-            (Feature.Work.enterLocal header inputs occurrence state).issueNext) := by
+          (.fresh (Feature.Work.enterInputs header inputs occurrence state).issuing
+            (Feature.Work.enterInputs header inputs occurrence state).issueNext) := by
   have below : ∀ entry ∈ state.scopes, Laws.State.ScopeIssued state entry.id := formed.issued.scopes
-  rw [Laws.Work.enterLocal_eq]
+  rw [Laws.Work.enterInputs_eq]
   split
   · exact ⟨rfl, fun _ inside _ => inside, Laws.State.scopes_fresh formed⟩
   · refine ⟨?_, fun root inside called => ?_, fun entry inside same => ?_⟩
@@ -445,28 +445,28 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
   obtain ⟨definition, start, key, invoked⟩ := invoked
   obtain ⟨rfl, rest⟩ := invoked
   obtain ⟨evaluated, rfl⟩ := rest
-  obtain ⟨context, rootsKept, unissued⟩ := enterLocal_facts (header := header) (inputs := inputs) formed member
+  obtain ⟨context, rootsKept, unissued⟩ := enterInputs_facts (header := header) (inputs := inputs) formed member
   refine ⟨installed, context ▸ evaluated, ?_⟩
   obtain ⟨made, rfl⟩ := Laws.Hooks.evaluateMappings_some evaluated
-  have scopes : (Feature.Work.enterLocal header inputs occurrence state |>.enterCalled ctx.program occurrence
-      (lastWrites made) definition key).1.scopeMap = (Feature.Work.enterLocal header inputs occurrence state).scopeMap.insert
+  have scopes : (Feature.Work.enterInputs header inputs occurrence state |>.enterCalled ctx.program occurrence
+      (lastWrites made) definition key).1.scopeMap = (Feature.Work.enterInputs header inputs occurrence state).scopeMap.insert
       (occurrence.scope.child occurrence.element
-        (.fresh (Feature.Work.enterLocal header inputs occurrence state).issuing
-          (Feature.Work.enterLocal header inputs occurrence state).issueNext))
+        (.fresh (Feature.Work.enterInputs header inputs occurrence state).issuing
+          (Feature.Work.enterInputs header inputs occurrence state).issueNext))
        { id := occurrence.scope.child occurrence.element
-           (.fresh (Feature.Work.enterLocal header inputs occurrence state).issuing
-             (Feature.Work.enterLocal header inputs occurrence state).issueNext)
+           (.fresh (Feature.Work.enterInputs header inputs occurrence state).issuing
+             (Feature.Work.enterInputs header inputs occurrence state).issueNext)
          element := some occurrence.element
-         position := .fresh (Feature.Work.enterLocal header inputs occurrence state).issuing
-           ((Feature.Work.enterLocal header inputs occurrence state).issueNext + 1)
+         position := .fresh (Feature.Work.enterInputs header inputs occurrence state).issuing
+           ((Feature.Work.enterInputs header inputs occurrence state).issueNext + 1)
          occurrence := some occurrence.id
-         calledInstance := some (((Feature.Work.enterLocal header inputs occurrence state).instanceOf occurrence.scope).calledBy
+         calledInstance := some (((Feature.Work.enterInputs header inputs occurrence state).instanceOf occurrence.scope).calledBy
            (ctx.program.publicId occurrence.element) occurrence.activation) } ∧
-      (Feature.Work.enterLocal header inputs occurrence state |>.enterCalled ctx.program occurrence
-        (lastWrites made) definition key).1.variables = (Feature.Work.enterLocal header inputs occurrence state).variables.insert
+      (Feature.Work.enterInputs header inputs occurrence state |>.enterCalled ctx.program occurrence
+        (lastWrites made) definition key).1.variables = (Feature.Work.enterInputs header inputs occurrence state).variables.insert
         (occurrence.scope.child occurrence.element
-          (.fresh (Feature.Work.enterLocal header inputs occurrence state).issuing
-            (Feature.Work.enterLocal header inputs occurrence state).issueNext))
+          (.fresh (Feature.Work.enterInputs header inputs occurrence state).issuing
+            (Feature.Work.enterInputs header inputs occurrence state).issueNext))
         (Variables.ofBindings (lastWrites made)) := by
     rw [Laws.State.enterCalled_eq _ _ _ _ _]; simp
   simp only [Laws.State.signal_eq] at inside ⊢
@@ -493,7 +493,7 @@ theorem returnContinuesCaller {hooks : Hooks} (call : hooks.completeCall = Featu
       fun queued member id leave writes rule same => ?_⟩,
       fun other inside _ => inside, fun item inside _ => Laws.State.items_same inside rfl, rfl⟩
     rcases List.mem_cons.mp member with rfl | member
-    · cases same
+    · exact absurd same Laws.Step.write_ne_complete
     · rw [List.mem_singleton.mp member] at same
       exact (Laws.Step.complete_inj same).1.symm
 

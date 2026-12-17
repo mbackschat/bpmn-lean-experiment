@@ -189,17 +189,20 @@ def Work.call? : Work → Option CallWork
   | .script _ => Option.none
   | .rule _ => Option.none
 
+/-- The Service Task a work record names, if it is one. -/
+def Work.service? : Work → Option ServiceWork
+  | .service work => some work
+  | Work.none => Option.none
+  | .manual => Option.none
+  | .user _ => Option.none
+  | .receive _ => Option.none
+  | .send _ => Option.none
+  | .script _ => Option.none
+  | .rule _ => Option.none
+  | .call _ => Option.none
+
 /-- Whether the work opens a host effect (a Service Task). -/
-def Work.isService : Work → Bool
-  | .service _ => true
-  | Work.none => false
-  | .manual => false
-  | .user _ => false
-  | .receive _ => false
-  | .send _ => false
-  | .script _ => false
-  | .rule _ => false
-  | .call _ => false
+def Work.isService (work : Work) : Bool := work.service?.isSome
 
 /-- The User Task a work opens, if it opens one. -/
 def Work.user? : Work → Option UserWork
@@ -261,5 +264,14 @@ effect or runs a script, whose `asyncBefore` the effect's own wait stands for (C
 the work's existing classifications, so it adds no dispatch site (guard 18); a Send Task counts as standing, as
 admission refuses it (`work.send`) and its arrival is unsupported wherever it begins. -/
 def Work.standsAsJob (work : Work) : Bool := !work.isService && !(work.reader?.any Sum.isLeft)
+
+/-- Whether CIB parses an Activity as a scope for its work alone, whatever its mappings and boundaries: a DMN Business
+Rule Task (`BpmnParse.java:2360`), an external task (`:2556`), a Receive Task with a `messageRef` (`:2755`) and a Call
+(`:4004`). An instance of a looping Activity whose work is none keeps its inputs in the instance's own scope occurrence
+(`Kernel.Feature.Work.enterLocal`). A looping Call is none in CIB, which neither reader can tell: every looping Activity
+is a scope to `Kernel.Admission.Work.holdsScope`, and a Call's own inputs are refused (`activity.inputMappings`). -/
+def Work.standsAsScope (work : Work) : Bool :=
+  (work.reader?.any Sum.isRight) || (work.service?.any (·.declared.any (·.family == .externalTask))) ||
+    (work.receive?.any (·.message.messageRef.isSome)) || work.call?.isSome
 
 end Kernel

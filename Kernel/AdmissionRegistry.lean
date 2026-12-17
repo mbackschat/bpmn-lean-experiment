@@ -485,10 +485,12 @@ def loopInstances (program : Program) (element : Element) : Option String :=
     let closure := Admission.Flow.Concurrency.instanceClosure (reading program) program element
     Admission.MultiInstance.concurrentInstances program.options loop closure.races closure.completes
 
-/-- Whether a flow is immediate, then its condition, evaluated in its source's enclosing scope, then where it may sit,
-then whether its branch conflicts with a sibling's. -/
+/-- Whether a flow is immediate, then its condition, evaluated in its source's enclosing scope, where a looping source's
+instances are gone, then where it may sit, then whether its branch conflicts with a sibling's. -/
 def flow (program : Program) (entry : Flow) : Option String :=
-  let here := site program ((program.element? entry.source).bind (·.header.parent))
+  let source := program.element? entry.source
+  let here := { site program (source.bind (·.header.parent)) with
+    instances := ((source.bind (·.envelope?)).map (Admission.MultiInstance.instanceNames program.options)).getD [] }
   Admission.Flow.immediate entry <|> Admission.Data.flowCondition program.options.evaluator here entry <|>
     Admission.Flow.conditionalOutflow program entry <|>
     Admission.Scopes.eventSubProcessFlow program entry <|> Admission.Flow.Concurrency.concurrentBranches (reading program) program entry

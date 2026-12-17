@@ -48,6 +48,7 @@ import {
   type Value,
   type ValueSource,
   workCall,
+  workStandsAsScope,
   workResults,
   valueSourceLiteral,
 } from "../il/types.js";
@@ -62,6 +63,7 @@ import {
   WriteRule,
   committed,
   completeSignal,
+  bindLocals,
   enterScope,
   failed,
   failedWith,
@@ -416,11 +418,22 @@ function userTaskDetail(ctx: Ctx, context: EvalContext, task: UserWork, inputs: 
 }
 
 /**
- * Enter the Activity's local-variable scope when it has inputs (CIB-EXT-0015): the completion pipeline disposes of it
- * with the Activity.
+ * Enter the Activity's inputs, when there are any, as a scope occurrence of its own (CIB-EXT-0015): the completion pipeline
+ * disposes of it with the Activity.
  */
-function enterLocal(header: Header, inputs: readonly Binding[], occurrence: Occurrence, state: State): State {
+function enterInputs(header: Header, inputs: readonly Binding[], occurrence: Occurrence, state: State): State {
   return inputs.length === 0 ? state : enterScope(state, header.id, occurrence.scope, inputs, occurrence.id)[0];
+}
+
+/**
+ * Keep the Activity's inputs as locals: in a scope occurrence of its own (`enterInputs`). An instance of a looping Activity keeps them in its own scope occurrence, beside its item, unless its
+ * work is a CIB scope by itself (`workStandsAsScope`): CIB makes the inner Activity no scope for its mappings, since the loop
+ * body isolates its instances already (`BpmnParse.java:4801-4815`), so the completion condition reads them (CIB-EXT-0018)
+ * and a submission naming one stays with the instance.
+ */
+function enterLocal(header: Header, payload: ActivityPayload, inputs: readonly Binding[], occurrence: Occurrence, state: State): State {
+  return payload.envelope.multiInstance !== null && !workStandsAsScope(payload.work) ? bindLocals(state, occurrence.scope, inputs)
+    : enterInputs(header, inputs, occurrence, state);
 }
 
 /**
@@ -467,7 +480,7 @@ export function enterActivity(
   if (evaluated.value === null) return committed([hold(state, occurrence), null]);
   const call = workCall(payload.work);
   if (call !== null && Call.inputsUnavailable(ctx, call, occurrence, state)) return committed([hold(state, occurrence), null]);
-  return committed([enterLocal(header, evaluated.value, occurrence, state), evaluated.value]);
+  return committed([enterLocal(header, payload, evaluated.value, occurrence, state), evaluated.value]);
 }
 
 /**

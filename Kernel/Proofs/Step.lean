@@ -294,6 +294,7 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
   completeBegun _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
   housed _ _ formed member := housed_of formed member
   hold _ _ formed member := hold_wellFormed formed member
+  bind _ _ occurrence formed member := Laws.State.bindLocals_wellFormed formed (formed.owned.occurrenceScopes occurrence member)
   enter _ element locals occurrence formed member begun _ :=
     ⟨Laws.State.enterScope_wellFormed formed element (formed.owned.occurrenceScopes occurrence member) locals
       fun _ named => ⟨occurrence, member, Option.some.inj named, begun, rfl⟩, by rw [Laws.State.enterScope_eq],

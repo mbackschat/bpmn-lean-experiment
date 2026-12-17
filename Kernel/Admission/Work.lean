@@ -24,9 +24,7 @@ Call Activity, single or Multi-Instance, whose body's completion retains one rec
 Multi-Instance instance submits (`instanceBody`), whether an occurrence no token began may do it
 (`beginsWithoutToken`), whether its run may raise an Error or
 Escalation in the closure that completes it (an effect's business failure, a called instance's raise), which
-`Kernel.Admission.Flow`'s closure walk follows, the delegate token it binds, and whether CIB parses the Activity as a
-scope for its work alone (`scope`): a DMN Business Rule Task (`BpmnParse.java:2360`), an external task
-(`:2556`), a Receive Task with a `messageRef` (`:2755`) and a Call (`:4004`; a looping one's body is a scope anyway). -/
+`Kernel.Admission.Flow`'s closure walk follows, and the delegate token it binds. -/
 structure Traits where
   mapsData : Bool := false
   plainTask : Bool := false
@@ -35,7 +33,6 @@ structure Traits where
   beginsWithoutToken : Bool := false
   raises : Bool := false
   delegateRoot : Option String := none
-  scope : Bool := false
 
 /-- The targets of the mappings CIB itself performs: every one except a BPMN Data Association, which it never runs. -/
 def writtenTargets (mappings : List Mapping) : List String :=
@@ -52,14 +49,14 @@ def traits : Work → Traits
   | .manual => { beginsWithoutToken := true }
   | .user _ =>
     { mapsData := true, compensable := true, instanceBody := some true, beginsWithoutToken := true }
-  | .receive work => { mapsData := true, instanceBody := some false, scope := work.message.messageRef.isSome }
+  | .receive work => { mapsData := true, instanceBody := some false }
   | .service work =>
     { mapsData := true, compensable := true, instanceBody := some false, beginsWithoutToken := true, raises := true
-      delegateRoot := work.delegateRoot, scope := work.declared.any (·.family == .externalTask) }
+      delegateRoot := work.delegateRoot }
   | .send work => { raises := true, delegateRoot := work.delegateRoot }
   | .script _ => { instanceBody := some false }
-  | .rule _ => { mapsData := true, scope := true }
-  | .call _ => { compensable := true, instanceBody := some false, raises := true, scope := true }
+  | .rule _ => { mapsData := true }
+  | .call _ => { compensable := true, instanceBody := some false, raises := true }
 
 /-- The names CIB installs from a work: its results (`Work.results`) and a Call's mapping targets, those of its input
 mappings among them, which the called instance receives. -/
@@ -122,13 +119,13 @@ of `BpmnParse` (`v2.2.0`) an admitted Activity or Sub-Process reaches. A Multi-I
 or Transaction (`:3887`, `:3907`), an Event Sub-Process refused before; the host of a boundary Event (`:3297`, which
 skips a compensation boundary, refused here too, its compensation subscription's timing unprobed); an element carrying
 `camunda:inputOutput` parameters (`:4814`, which CIB reads by the element's presence, so an empty one, which the IL does
-not carry and which holds nothing, passes); and the work kinds `Traits.scope` names (`:2360`, `:2556`, `:2755`,
+not carry and which holds nothing, passes); and the work kinds `Work.standsAsScope` names (`:2360`, `:2556`, `:2755`,
 `:4004`). The remaining activity sites are refused by the reader: a User Task's timeout task listener (`:3105`,
 `source.containmentCardinality`, its Timer not retained) and a property declaration (`:4247`, `reader.unknownProperty`). -/
 def holdsScope (element : Element) (envelope : Envelope) : Bool :=
   envelope.multiInstance.isSome || element.scope?.isSome || !envelope.boundaries.isEmpty ||
     !(element.parameters.1.isEmpty && element.parameters.2.isEmpty) ||
-    element.activity?.any fun (_, payload) => (traits payload.work).scope
+    element.activity?.any fun (_, payload) => payload.work.standsAsScope
 
 /-- What `deferredPosition` reads of an element's site beyond the element, which `Kernel.AdmissionRegistry` fills from the
 other admissions, as no admission module imports another: of an intermediate or End Event, whether an

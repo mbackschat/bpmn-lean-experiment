@@ -19,6 +19,9 @@ open Kernel
 on `Work`, reads `Work.call?` by these. -/
 theorem call?_call (work : CallWork) : (Work.call work).call? = some work := by simp only [Work.call?]
 
+/-- A Call is a scope by its work. -/
+theorem standsAsScope_call (work : CallWork) : (Work.call work).standsAsScope = true := by simp [Work.standsAsScope, Work.call?]
+
 theorem call?_none : Work.none.call? = none := by simp only [Work.call?]
 
 theorem call?_manual : Work.manual.call? = none := by simp only [Work.call?]
