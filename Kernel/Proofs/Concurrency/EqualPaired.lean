@@ -429,27 +429,16 @@ theorem Trail.dwindles (steps : Steps Registry.hooks ctx cover rule first start)
 
 /-- **Two batches, off the ghost's invariant alone**: every two of their signals stood together where the two bursts start. -/
 theorem spotted_batches (steps : Steps Registry.hooks ctx cover rule first start) (started : StartHolds ctx cover rule start) (batched : Batched ctx rule first start)
-    (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g) {one other : UnitKey} (distinct : one ≠ other)
-    (free : ∀ x y lx ly (a b : Branch ctx.program), InBatch one x → InBatch other y → Active s x → Active s y → g x lx → g y ly → Parts lx ly a b → ¬ a.Ordered b)
+    (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g) {one other : UnitKey}
+    (free : ∀ x y, InBatch one x → InBatch other y → Active s x → Active s y → ∃ found : Spot ctx.program, At (cover s) g x found ∧ At (cover s) g y found.swap ∧ found.a.Sibling found.b ∧ ¬ found.a.Ordered found.b)
     (some_ : ∃ x y, (InBatch one x ∧ Active s x) ∧ InBatch other y ∧ Active s y) :
     ∃ spot, Spotted ctx rule first start cover (InBatch one) (InBatch other) d log s g spot := by
-  have holds := holds_derived steps started pre
   have each : ∀ x y, ∃ spot : Option (Spot ctx.program), (InBatch one x ∧ Active s x) → (InBatch other y ∧ Active s y) →
       ∃ found, spot = some found ∧ At (cover s) g x found ∧ At (cover s) g y found.swap ∧ found.a.Sibling found.b ∧ ¬ found.a.Ordered found.b := by
     intro x y
     by_cases both : (InBatch one x ∧ Active s x) ∧ InBatch other y ∧ Active s y
     · obtain ⟨⟨inX, activeX⟩, inY, activeY⟩ := both
-      have apart : x ≠ y := by
-        obtain ⟨key, rfl, same⟩ := inX
-        obtain ⟨key', rfl, same'⟩ := inY
-        intro equal
-        cases equal
-        exact distinct (same.symm.trans same')
-      obtain ⟨parting⟩ := holds.parted x y activeX activeY apart
-      have loose := free x y _ _ _ _ inX inY activeX activeY parting.inLeft parting.inRight parting.parts
-      obtain ⟨common, ⟨rest, left⟩, rest', right⟩ := parting.parts.splits
-      exact ⟨some ⟨common, parting.a, parting.b⟩, fun _ _ => ⟨_, rfl, ⟨rest, left ▸ parting.inLeft, parting.coverLeft⟩,
-        ⟨rest', right ▸ parting.inRight, parting.coverRight⟩, parting.parts.sibling, loose⟩⟩
+      exact (free x y inX inY activeX activeY).imp' some fun found met _ _ => ⟨found, rfl, met⟩
     · exact ⟨none, fun first second => absurd ⟨first, second⟩ both⟩
   obtain ⟨x0, y0, inX0, inY0⟩ := some_
   obtain ⟨spare, _⟩ := (each x0 y0).choose_spec inX0 inY0
@@ -562,7 +551,7 @@ theorem supplied_of_ghost (fit : ∀ s, inv s → Fit ctx.program s) (kinds : �
     (free : ∀ {d log' s g one other}, Derived Registry.hooks ctx rule none log { start with reporting := [] } (rule.start { start with reporting := [] }) d log' s g → one ≠ other →
       (∃ k signal batch, actEnabled Registry.hooks ctx d (.unit (.signal k signal batch)) s ∧ batchOf k = one) →
       (∃ k signal batch, actEnabled Registry.hooks ctx d (.unit (.signal k signal batch)) s ∧ batchOf k = other) →
-      ∀ x y lx ly (a b : Branch ctx.program), InBatch one x → InBatch other y → Active s x → Active s y → g x lx → g y ly → Parts lx ly a b → ¬ a.Ordered b)
+      ∀ x y, InBatch one x → InBatch other y → Active s x → Active s y → ∃ found : Spot ctx.program, At (Covering K s) g x found ∧ At (Covering K s) g y found.swap ∧ found.a.Sibling found.b ∧ ¬ found.a.Ordered found.b)
     (drains : ∀ {d log' s g work work'}, Derived Registry.hooks ctx rule none log { start with reporting := [] } (rule.start { start with reporting := [] }) d log' s g →
       (∀ k : UnitKey, s.queuedSignals[k]? = none) → work ≠ work' → actEnabled Registry.hooks ctx d (.unit work) s → actEnabled Registry.hooks ctx d (.unit work') s →
       ∃ spot, Spotted ctx rule log { start with reporting := [] } (Covering K) (fun other => other = itemAt work ∨ ∃ key, other = .signal key) (fun other => other = itemAt work' ∨ ∃ key, other = .signal key) d log' s g spot)
@@ -596,7 +585,7 @@ theorem supplied_of_ghost (fit : ∀ s, inv s → Fit ctx.program s) (kinds : �
       cases Option.some.inj (queued.symm.trans queued')
       exact apart rfl
     have batches := heads_apart enabled enabled' keys
-    obtain ⟨spot, spotted⟩ := spotted_batches steps started batched pre batches (free pre batches ⟨_, _, _, enabled, rfl⟩ ⟨_, _, _, enabled', rfl⟩)
+    obtain ⟨spot, spotted⟩ := spotted_batches steps started batched pre (free pre batches ⟨_, _, _, enabled, rfl⟩ ⟨_, _, _, enabled', rfl⟩)
       ⟨_, _, ⟨⟨k, rfl, rfl⟩, _, queued⟩, ⟨k', rfl, rfl⟩, _, queued'⟩
     exact pairing_of_spotted steps started sorted fit kinds pre distinct spotted rfl rfl (.batch queued) (.batch queued') enabled enabled'
       (strangers pre apart enabled enabled' (.batch queued) (.batch queued'))
