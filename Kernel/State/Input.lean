@@ -121,6 +121,24 @@ structure StartInput where
   /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
   answers : Answers := []
 
+/-- Where a modification or a deferred token places a begin: before an element, which enters it; after one, on its one
+outgoing flow; or on a flow. -/
+inductive PlacementSite where
+  | before (element : ElementId)
+  | after (element : ElementId)
+  | flow (flow : FlowId)
+
+/-- One instruction of a modification (`CommandAction.modify`). `start` is CIB's `startBeforeActivity`,
+`startAfterActivity` and `startTransition` with the ancestor instance they may name, its `variables` and `locals` what
+`setVariables` and `setVariablesLocal` set on it. `cancel` is `cancelActivityInstance` and `cancelTransitionInstance`,
+whose job's occurrence carries the job's role. `cancelAll` is `cancelAllForActivity`: the occurrences there when the
+instruction runs, those that earlier instructions started included, or under `current` the ones from before the command,
+which only the modification of many instances asks for (`ProcessInstanceModificationCmd.java:114-134`). -/
+inductive ModifyInstruction where
+  | start (site : PlacementSite) (ancestor : Option OccurrenceRef) (variables locals : List (String × Value))
+  | cancel (occurrence : OccurrenceRef)
+  | cancelAll (element : ElementId) (current : Bool)
+
 /-- An incident command names the incident's `generation` (`IncidentDetail.generation`) beside its occurrence, so a
 command issued against an incident that has since been resolved or reopened is rejected rather than applied to another
 one. A retry carries the retries CIB's `setJobRetries` sets and the due date it may move the job to; only one retry
@@ -134,7 +152,10 @@ form but a current one until its stage (H3).
 
 `suspend` and `activate` are CIB's suspension of a process instance or a job and its reverse
 (`RuntimeService#suspendProcessInstanceById`, `ManagementService#suspendJobById`), which `SuspensionState` records;
-`Step.command` refuses both until the owner scopes suspension's behaviour (O-S-2, recommended for P2). -/
+`Step.command` refuses both until the owner scopes suspension's behaviour (O-S-2, recommended for P2).
+
+`modify` is CIB's modification of a process instance (`RuntimeService#createProcessInstanceModification`), its
+instructions run in order, each to its waits; `Step.command` refuses it until they run (R-N1). -/
 inductive CommandAction where
   | completeUserTask (values : List (String × Value))
   | retryIncident (generation : Nat) (retries : Nat := 1) (dueMs : Option Nat := none)
@@ -145,10 +166,12 @@ inductive CommandAction where
   | raiseEscalation (code : String) (variables : List (String × Value))
   | suspend
   | activate
+  | modify (instructions : List ModifyInstruction)
 
 /-- What a command addresses: a process instance, as CIB's runtime calls name one by its process instance's ID, or one
 occurrence by its public identity, as they name an execution, task or job. Only the variable and suspension commands
-act on an instance, and `Step.command` refuses that form until its stage; every other action names an occurrence. -/
+and a modification, which names nothing else, act on an instance, and `Step.command` refuses that form until its stage;
+every other action names an occurrence. -/
 inductive CommandSubject where
   | processInstance (processInstanceId : String)
   | occurrence (ref : OccurrenceRef)

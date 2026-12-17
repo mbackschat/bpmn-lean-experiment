@@ -16,6 +16,6 @@ namespace Kernel.Step
 def runDeferred : DeferredAction → Outcome
   | .fire _ _ _ => .error (.unsupported "deferred-fire") -- dynamic-only(mechanism PLAN:G): no firing is queued behind another handler's work yet
   | .cancel _ => .error (.unsupported "deferred-cancel") -- dynamic-only(mechanism PLAN:G): a modification's instruction, a command, which no admission sees
-  | .place _ _ _ => .error (.unsupported "deferred-place") -- dynamic-only(mechanism PLAN:G): a modification's instruction, a command, which no admission sees
+  | .place _ _ _ _ => .error (.unsupported "deferred-place") -- dynamic-only(mechanism PLAN:G): a modification's instruction, a command, which no admission sees
 
 end Kernel.Step

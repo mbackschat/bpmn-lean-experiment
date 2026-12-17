@@ -38,13 +38,13 @@ inductive CancelTarget where
   | element (element : ElementId)
 
 /-- Guarded type: `Kernel.Step` owns matching on it. Work a deferred token does when the closure reaches it: fire the
-open item `item`, after re-reading its condition where `recheck` asks; cancel; or place a begin before or after
-`element`, below the occurrence `ancestor` where one is named, whose scope occurrence is found only then, since the
-work before it may enter or remove one. -/
+open item `item`, after re-reading its condition where `recheck` asks; cancel; or place a begin at `site` with its
+variables (`ModifyInstruction.start`), below the occurrence `ancestor` where one is named, whose scope occurrence is
+found only then, since the work before it may enter or remove one. -/
 inductive DeferredAction where
   | fire (item : ItemKey) (fired : Fired) (recheck : Bool)
   | cancel (target : CancelTarget)
-  | place (element : ElementId) (ancestor : Option OccurrenceName) (before : Bool)
+  | place (site : PlacementSite) (ancestor : Option OccurrenceName) (variables locals : List (String × Value))
 
 /-- One entry of a closure's queued work (`State.queuedTokens`, `State.batchTokens`), which `Kernel.Step` owns matching on: a
 token on a sequence flow inside a scope occurrence, a deferred begin, the request of a `begin` signal queued as a

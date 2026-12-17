@@ -28,6 +28,8 @@ export const enumerations: ReadonlyArray<readonly [string, string, string]> = [
   ["deliveryTrigger", "Kernel/State/Input.lean", "DeliveryTrigger"],
   ["criterionTarget", "Kernel/State/Input.lean", "CriterionTarget"],
   ["commandAction", "Kernel/State/Input.lean", "CommandAction"],
+  ["modifyInstruction", "Kernel/State/Input.lean", "ModifyInstruction"],
+  ["placementSite", "Kernel/State/Input.lean", "PlacementSite"],
   ["effectOutcome", "Kernel/State/Input.lean", "EffectOutcome"],
   ["waitKind", "Kernel/State/Wait.lean", "OpenKind"],
   ["instanceStatus", "Kernel/State.lean", "InstanceStatus"],

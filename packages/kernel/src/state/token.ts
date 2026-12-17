@@ -5,7 +5,7 @@
  */
 import { assertNever, type ElementId, type FlowId } from "../il/types.js";
 import type { Fired } from "./fired.js";
-import { type Binding, noStartTrigger, type StartTrigger } from "./input.js";
+import { type Binding, noStartTrigger, type PlacementSite, type StartTrigger } from "./input.js";
 import type { ItemKey } from "./items.js";
 import { type Continuation, flowContinuation, type OccurrenceId, type ScopeOccurrenceId } from "./occurrence.js";
 import type { InstanceFailure } from "./raise.js";
@@ -41,13 +41,16 @@ export enum DeferredActionTag { Fire = "fire", Cancel = "cancel", Place = "place
 /**
  * Guarded type: `step.ts` owns matching on it. Work a deferred token does when the closure reaches it (Lean's
  * `DeferredAction`): fire the open item `item`, after re-reading its condition where `recheck` asks; cancel; or place a
- * begin before or after `element`, below the occurrence `ancestor` where one is named, whose scope occurrence is found
- * only then, since the work before it may enter or remove one.
+ * begin at `site` with its variables (`ModifyInstructionTag.Start`), below the occurrence `ancestor` where one is named,
+ * whose scope occurrence is found only then, since the work before it may enter or remove one.
  */
 export type DeferredAction =
   | { readonly tag: DeferredActionTag.Fire; readonly item: ItemKey; readonly fired: Fired; readonly recheck: boolean }
   | { readonly tag: DeferredActionTag.Cancel; readonly target: CancelTarget }
-  | { readonly tag: DeferredActionTag.Place; readonly element: ElementId; readonly ancestor: OccurrenceName | null; readonly before: boolean };
+  | {
+      readonly tag: DeferredActionTag.Place; readonly site: PlacementSite; readonly ancestor: OccurrenceName | null;
+      readonly variables: readonly Binding[]; readonly locals: readonly Binding[];
+    };
 
 export enum TokenTag { Flow = "flow", Begin = "begin", Deferred = "deferred" }
 

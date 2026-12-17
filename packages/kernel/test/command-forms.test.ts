@@ -2,7 +2,7 @@
  * The command forms carried in the shape and refused until their stage: a command addressed to a process instance
  * instead of an occurrence, a local variable command (CIB's `setVariablesLocal`), and a User Task's raised Error or
  * Escalation (CIB's `TaskService.handleBpmnError`/`handleEscalation`), each until H3; suspending or activating an
- * instance or a job until the owner scopes suspension. Each runs through lean-paired.ts, so the Lean kernel answers it
+ * instance or a job until the owner scopes suspension; and modifying an instance until its instructions run. Each runs through lean-paired.ts, so the Lean kernel answers it
  * too. `Start → T → End`, `T` a User Task, under the standards profile of `base()`.
  */
 import assert from "node:assert/strict";
@@ -82,6 +82,24 @@ test("suspending or activating a Timer's or an effect's job is unsupported until
   }
 });
 
+const instructions: Json[] = [
+  { kind: "start", site: { kind: "before", elementId: "T" }, ancestor: { ...occurrence, elementId: "Sub" }, variables: values, localVariables: values },
+  { kind: "start", site: { kind: "after", elementId: "T" } },
+  { kind: "start", site: { kind: "flow", flowId: "toT" } },
+  { kind: "cancel", occurrence },
+  { kind: "cancelAll", elementId: "T" },
+  { kind: "cancelAll", elementId: "T", current: true },
+];
+
+test("modifying an instance is unsupported whatever its instructions; an occurrence is no subject of it", () => {
+  for (const listed of [[], instructions]) {
+    assert.deepEqual(outcomes(plainTask, command({ kind: "modify", instructions: listed }, { processInstanceId: "I" })),
+      [["committed", null], ["unsupported", "instance-modification"]]);
+    assert.deepEqual(outcomes(plainTask, command({ kind: "modify", instructions: listed })),
+      [["committed", null], ["rejected", "command-subject-occurrence"]]);
+  }
+});
+
 test("an active instance stores no suspension member", () => {
   const decoded = decodeProgram(wired(plainTask));
   assert.ok(decoded.ok);
@@ -105,4 +123,14 @@ test("a command names exactly one subject, and a variable command's `local` is a
   assert.equal(refusal(command({ kind: "raiseError", code: "E", payload: 1 })), "codec.unknownField");
   assert.equal(refusal(command({ kind: "raiseError", code: "E" }, { processInstanceId: "I" })), "accepted");
   assert.equal(refusal(command({ kind: "suspend", cascade: true })), "codec.unknownField");
+});
+
+test("each instruction of a modification is read strictly", () => {
+  const modify = (instruction: Json): string => refusal(command({ kind: "modify", instructions: [instruction] }, { processInstanceId: "I" }));
+  for (const instruction of instructions) assert.equal(modify(instruction), "accepted");
+  assert.equal(refusal(command({ kind: "modify" })), "codec.missingField");
+  assert.equal(modify({ kind: "start" }), "codec.missingField");
+  assert.equal(modify({ kind: "start", site: { kind: "flow", elementId: "T" } }), "codec.unknownField");
+  assert.equal(modify({ kind: "cancel", elementId: "T" }), "codec.unknownField");
+  assert.equal(modify({ kind: "cancelAll", elementId: "T", current: "yes" }), "codec.malformed");
 });

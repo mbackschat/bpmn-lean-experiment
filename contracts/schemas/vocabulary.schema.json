@@ -118,7 +118,22 @@
         "raiseError",
         "raiseEscalation",
         "suspend",
-        "activate"
+        "activate",
+        "modify"
+      ]
+    },
+    "modifyInstruction": {
+      "enum": [
+        "start",
+        "cancel",
+        "cancelAll"
+      ]
+    },
+    "placementSite": {
+      "enum": [
+        "before",
+        "after",
+        "flow"
       ]
     },
     "effectOutcome": {

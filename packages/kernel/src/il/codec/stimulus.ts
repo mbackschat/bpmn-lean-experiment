@@ -35,6 +35,8 @@ import {
   HostAnswerTag,
   HostRequestTag,
   InputTag,
+  ModifyInstructionTag,
+  PlacementSiteTag,
   SignalAddressTag,
   SignalReach,
   StartTriggerTag,
@@ -54,7 +56,9 @@ import {
   type Input,
   type Issuer,
   type MessageChannel,
+  type ModifyInstruction,
   type OccurrenceRef,
+  type PlacementSite,
   type SignalAddress,
   type ScriptRequest,
   type StartTrigger,
@@ -299,6 +303,59 @@ function startTriggerFromJson(json: unknown): StartTrigger {
   return decode(json);
 }
 
+const placementSites = kindTable<PlacementSiteTag, (json: unknown) => PlacementSite>({
+  [PlacementSiteTag.Before]: (json) => {
+    fields(json, ["kind", "elementId"]);
+    return { tag: PlacementSiteTag.Before, element: get(stringField(json, "elementId")) };
+  },
+  [PlacementSiteTag.After]: (json) => {
+    fields(json, ["kind", "elementId"]);
+    return { tag: PlacementSiteTag.After, element: get(stringField(json, "elementId")) };
+  },
+  [PlacementSiteTag.Flow]: (json) => {
+    fields(json, ["kind", "flowId"]);
+    return { tag: PlacementSiteTag.Flow, flow: get(stringField(json, "flowId")) };
+  },
+});
+
+function placementSiteFromJson(json: unknown): PlacementSite {
+  const kind = get(kindOf(json));
+  const decode = placementSites(kind);
+  if (decode === undefined) throw new Refusal(`unknown placement site kind ${kind}`);
+  return decode(json);
+}
+
+const modifyInstructions = kindTable<ModifyInstructionTag, (json: unknown) => ModifyInstruction>({
+  [ModifyInstructionTag.Start]: (json) => {
+    fields(json, ["kind", "site"], ["ancestor", "variables", "localVariables"]);
+    const site = placementSiteFromJson(present(json, "site"));
+    const ancestor = optionalField(json, "ancestor");
+    return {
+      tag: ModifyInstructionTag.Start, site, ancestor: ancestor === undefined ? null : get(occurrenceFromJson(ancestor)),
+      variables: optionalBindings(json, "variables"), locals: optionalBindings(json, "localVariables"),
+    };
+  },
+  [ModifyInstructionTag.Cancel]: (json) => {
+    fields(json, ["kind", "occurrence"]);
+    return { tag: ModifyInstructionTag.Cancel, occurrence: get(occurrenceFromJson(present(json, "occurrence"))) };
+  },
+  [ModifyInstructionTag.CancelAll]: (json) => {
+    fields(json, ["kind", "elementId"], ["current"]);
+    return { tag: ModifyInstructionTag.CancelAll, element: get(stringField(json, "elementId")), current: optionalFlag(json, "current") };
+  },
+});
+
+/**
+ * A modification's instruction; a start's `ancestor`, `variables` and `localVariables` and a cancellation's `current` are
+ * optional, absent as none, `[]`, `[]` and `false`.
+ */
+function modifyInstructionFromJson(json: unknown): ModifyInstruction {
+  const kind = get(kindOf(json));
+  const decode = modifyInstructions(kind);
+  if (decode === undefined) throw new Refusal(`unknown modification instruction kind ${kind}`);
+  return decode(json);
+}
+
 const commandActions = kindTable<CommandActionTag, (json: unknown) => CommandAction>({
   [CommandActionTag.CompleteUserTask]: (json) => {
     fields(json, ["kind", "values"]);
@@ -319,11 +376,11 @@ const commandActions = kindTable<CommandActionTag, (json: unknown) => CommandAct
   },
   [CommandActionTag.SetVariables]: (json) => {
     fields(json, ["kind", "values"], ["local"]);
-    return { tag: CommandActionTag.SetVariables, values: bindingsAt(json, "values"), isLocal: localFlag(json) };
+    return { tag: CommandActionTag.SetVariables, values: bindingsAt(json, "values"), isLocal: optionalFlag(json, "local") };
   },
   [CommandActionTag.RemoveVariables]: (json) => {
     fields(json, ["kind", "names"], ["local"]);
-    return { tag: CommandActionTag.RemoveVariables, names: stringList(objValD(json, "names")), isLocal: localFlag(json) };
+    return { tag: CommandActionTag.RemoveVariables, names: stringList(objValD(json, "names")), isLocal: optionalFlag(json, "local") };
   },
   [CommandActionTag.RaiseError]: (json) => {
     fields(json, ["kind", "code"], ["message", "variables"]);
@@ -344,11 +401,17 @@ const commandActions = kindTable<CommandActionTag, (json: unknown) => CommandAct
     fields(json, ["kind"]);
     return { tag: CommandActionTag.Activate };
   },
+  [CommandActionTag.Modify]: (json) => {
+    fields(json, ["kind", "instructions"]);
+    const instructions = present(json, "instructions");
+    if (!Array.isArray(instructions)) throw new Refusal("expected JSON array");
+    return { tag: CommandActionTag.Modify, instructions: instructions.map(modifyInstructionFromJson) };
+  },
 });
 
-/** A variable command's optional `local`: absent is `false`. */
-function localFlag(json: unknown): boolean {
-  const flag = optionalField(json, "local");
+/** The Boolean at `field`: absent is `false`. */
+function optionalFlag(json: unknown, field: string): boolean {
+  const flag = optionalField(json, field);
   if (flag === undefined) return false;
   if (typeof flag !== "boolean") throw new Refusal("expected JSON boolean");
   return flag;

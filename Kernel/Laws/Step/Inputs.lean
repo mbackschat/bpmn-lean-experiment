@@ -78,7 +78,11 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
       | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names
       | .raiseError .. => userTask fun _ => .error (.unsupported "user-task-raise-error")
       | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation")
-      | .suspend | .activate => suspension := by
+      | .suspend | .activate => suspension
+      | .modify _ =>
+        match data.subject with
+        | .occurrence _ => .error (.rejected "command-subject-occurrence")
+        | .processInstance _ => .error (.unsupported "instance-modification") := by
   unfold command atActivity; rfl
 
 /-- A User Task's item a command finds stands at an Activity (`Laws.State.Sited`), so `Step.atActivity` runs on it:
@@ -353,7 +357,7 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
     | removeVariables names isLocal => simp [subject, occurrences]
     | raiseError code message variables => simp [subject, items]
     | raiseEscalation code variables => simp [subject, items]
-    | suspend => simp [subject, items]
+    | suspend | modify _ => simp [subject, items]
     | activate => simp [subject, items]
   · rw [step_eq]
     have fired : ∃ code, onRunning hooks (inputCtx hooks program (some state) (.timerFire data)) (.timerFire data) (some state)
@@ -412,7 +416,7 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       obtain ⟨_, _, ran⟩ := bind_ok ran
       simp at ran
     | completeUserTask _ | retryIncident _ _ _ | cancelIncidentProcess _ | removeVariables _ _ | raiseError _ _ _
-    | raiseEscalation _ _ | suspend | activate => simp [subject, action] at ran
+    | raiseEscalation _ _ | suspend | activate | modify _ => simp [subject, action] at ran
   | occurrence ref =>
     cases action : data.action with
     | completeUserTask values =>
@@ -464,6 +468,7 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
     | raiseEscalation code variables =>
       simp only [subject, action] at ran
       split at ran <;> simp at ran
+    | modify instructions => simp [subject, action] at ran
     | suspend | activate =>
       simp only [subject, action] at ran
       split at ran <;> simp at ran

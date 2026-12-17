@@ -46,7 +46,7 @@ const refused: ReadonlyArray<readonly [string, Json]> = [
   ["deferred-fire", { tag: "fire", item, fired: { tag: "timer", logicalTimeMs: 0 }, recheck: true }],
   ["deferred-cancel", { tag: "cancel", target: { tag: "occurrence", occurrence: "I" } }],
   ["deferred-cancel", { tag: "cancel", target: { tag: "element", element: "B" } }],
-  ["deferred-place", { tag: "place", element: "B", ancestor: null, before: true }],
+  ["deferred-place", { tag: "place", site: { tag: "before", element: "B" }, ancestor: null, variables: [], locals: [] }],
 ];
 
 test("each deferred action is refused by its own code, under either branch schedule", () => {

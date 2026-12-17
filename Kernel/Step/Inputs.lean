@@ -106,15 +106,16 @@ def atActivity (ctx : Ctx) (item : OpenItem) (onActivity : Header → ActivityPa
   | some (header, payload) => onActivity header payload
   | none => .error (.semanticFailure .invariant "activity-item-without-activity")
 
-/-- A command's transition. Every action but a variable command names an occurrence (`command-subject-instance`). A
-variable command acts from the occurrence's own scope outward, its input-mapped locals first (DATA-SEMANTICS-SPEC,
+/-- A command's transition. Every action but a variable command, a suspension and a modification names an occurrence
+(`command-subject-instance`). A variable command acts from the occurrence's own scope outward, its input-mapped locals first (DATA-SEMANTICS-SPEC,
 Scope data), as CIB's `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`);
 its other forms are refused until H3: one addressed to a process instance (`variable-subject-instance`) and a local one
 (`variable-local`), which writes the occurrence's own scope occurrence (`State.localScope?`), refused for good where the
 occurrence owns none (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
 refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
 is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
-for, `WaitView.jobSuspension?`; a job no open item holds is `unknown-job`). -/
+for, `WaitView.jobSuspension?`; a job no open item holds is `unknown-job`). A modification names a process instance
+(`command-subject-occurrence`) and is refused whatever its instructions (`instance-modification`). -/
 def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) : Outcome :=
   let atOccurrence (act : OccurrenceRef → Outcome) : Outcome :=
     match input.subject with
@@ -181,6 +182,11 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Escalation is H3's
   | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation")
   | .suspend | .activate => suspension
+  | .modify _ =>
+    match input.subject with
+    | .occurrence _ => .error (.rejected "command-subject-occurrence")
+    -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; its instructions run as deferred tokens (R-N1)
+    | .processInstance _ => .error (.unsupported "instance-modification")
 
 /-- An effect result on the open effect it names. A retry cycle moves a failed effect's next run (`EffectDetail.dueMs`),
 which CIB's job executor acquires only once due, so a result before then is refused as a job's early firing is
