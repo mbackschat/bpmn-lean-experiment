@@ -1,7 +1,8 @@
 module
 
 public import Kernel.Proofs.MultiInstance
-public import Kernel.Proofs.Frame.Alongside
+public import Kernel.Proofs.Frame.Both
+public import Kernel.Proofs.Frame.Derived
 public import Kernel.Laws.Step.Ends
 public import Kernel.Laws.MultiInstance.Entering
 
@@ -42,7 +43,7 @@ section Since
 open Kernel.Laws.State (key)
 open Kernel.Laws.MultiInstance (SnapshotFixed recorded)
 open Kernel.Laws.Step (EndsStep)
-open Kernel.Proofs.Frame (Alongside)
+open Kernel.Proofs.Frame (Alongside Clause Transfers)
 
 /-! ### The invariant -/
 
@@ -188,129 +189,62 @@ theorem Snapshots.reserve {b s : State} (kept : Snapshots b s) (element : Elemen
     (role : ActivationRole := .element) (continuation : Continuation := .flow) : Snapshots b (s.reserve element scope role continuation).1 :=
   kept.shrink fun _ inside => (Laws.State.reserve_reserves s element scope role continuation).slots ▸ inside
 
-/-- The state operations keep `Unstarted`: each moves the occurrences and keys as `Laws.Step.EndsStep` says and keeps
-the draft's starts; the Multi-Instance ones as well, since it reads no body's record. -/
-theorem unstarted_alongside (b : State) (program : Program) : Alongside program (Unstarted b) where
-  frame s _ moved kept := kept.move (.same moved.occurrences moved.scopeMap moved.instanceId
-    (.of_same (congrArg (List.map ScopeOccurrence.id) moved.scopes) moved.scopeOrdinals moved.occurrenceOrdinals moved.table)
-    (by rw [moved.started]))
-  emit s _ _ _ _ _ kept := by
-    rw [Laws.State.emit_eq]
-    exact kept.move (.same rfl rfl rfl (.refl _) rfl)
-  complete s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.move (.same rfl rfl rfl (.refl _) rfl)
-  park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.move (.same rfl rfl rfl (.refl _) rfl)
-  raise s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.move (.same rfl rfl rfl (.refl _) rfl)
-  signalBegin s _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.move (.same rfl rfl rfl (.refl _) rfl)
-  enterScope s element parent locals owner formed stands _ kept :=
-    kept.move (.ofEnds (Laws.Step.enterScope_frame formed element stands locals owner) (by rw [Laws.State.enterScope_eq]))
-  reserve s element _ formed stands _ _ kept := kept.reserve formed stands.mem
-  leaveScope le _ _ formed present _ kept :=
-    kept.move (.ofEnds (Laws.Step.leaveScope_frame formed present) (Laws.State.leaveScope_left formed present).started)
-  clearInside le _ _ keep formed present inside kept :=
-    kept.move (.ofEnds (Laws.Step.clearInside_frame formed present inside)
-      (Laws.State.clearInside_cleared formed present keep).started)
-  disarm s host _ kept := kept.move (.ofEnds (Laws.Step.disarm_frame s host) (by rw [Laws.State.disarm_def]))
-  setVariable s target name value _ kept :=
-    kept.move (.ofEnds (Laws.Step.setVariable_frame s target name value)
-      (congrArg (·.started) (Laws.State.setVariable_same s target name value).draft))
-  removeVariable s target name _ kept :=
-    kept.move (.ofEnds (Laws.Step.removeVariable_frame s target name)
-      (congrArg (·.started) (Laws.State.removeVariable_same s target name).draft))
-  instanceBegin s _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.move (.same rfl rfl rfl (.refl _) rfl)
-  defer s _ _ _ _ kept := by
-    rw [Laws.State.deferBegins_eq]
-    exact kept.move (.same rfl rfl rfl (.refl _) rfl)
-  leaveInstance le _ _ _ formed _ _ present kept :=
-    kept.move (.ofEnds (Laws.Step.leaveScope_frame formed present) (Laws.State.leaveScope_left formed present).started)
-  runs _ _ _ _ _ kept := kept.move (.same rfl rfl rfl (.refl _) rfl)
+/-- What `Unstarted` reads: the occurrences, what their keys are named by, and the draft's starts. -/
+def unstartedReads : List Clause := [.occurrences, .scopeMap, .instanceId, .scopeOrdinals, .occurrenceOrdinals, .table, .started]
+
+theorem unstarted_transfers (b : State) : Transfers unstartedReads (Unstarted b) := fun s t agree kept =>
+  have scopeMap : t.scopeMap = s.scopeMap := agree .scopeMap (by decide +kernel)
+  kept.move (.same (agree .occurrences (by decide +kernel)) scopeMap (agree .instanceId (by decide +kernel))
+    (.of_same (congrArg (List.map ScopeOccurrence.id) (Laws.State.scopes_congr scopeMap)) (agree .scopeOrdinals (by decide +kernel))
+      (agree .occurrenceOrdinals (by decide +kernel)) (agree .table (by decide +kernel))) (agree .started (by decide +kernel)))
+
+/-- An operation that enters, reserves or drops keeps `Unstarted`: it moves the occurrences and keys as
+`Laws.Step.EndsStep` says and keeps the draft's starts. -/
+theorem unstarted_frame (b : State) (program : Program) : FrameAlongside program (Unstarted b) :=
+  .derive unstartedReads (unstarted_transfers b)
+    (enterScope := .given fun s element parent locals owner formed stands _ kept =>
+      kept.move (.ofEnds (Laws.Step.enterScope_frame formed element stands locals owner) (by rw [Laws.State.enterScope_eq])))
+    (reserve := .given fun _ _ _ formed stands _ _ kept => kept.reserve formed stands.mem)
+    (leaveScope := .given fun _ _ _ formed present _ kept =>
+      kept.move (.ofEnds (Laws.Step.leaveScope_frame formed present) (Laws.State.leaveScope_left formed present).started))
+    (clearInside := .given fun _ _ _ keep formed present inside kept =>
+      kept.move (.ofEnds (Laws.Step.clearInside_frame formed present inside)
+        (Laws.State.clearInside_cleared formed present keep).started))
+    (disarm := .given fun s host _ kept =>
+      kept.move (.ofEnds (Laws.Step.disarm_frame s host) (by rw [Laws.State.disarm_def])))
+
+/-- The Multi-Instance operations keep `Unstarted` as well, since it reads no body's record. -/
+theorem unstarted_alongside (b : State) (program : Program) : Alongside program (Unstarted b) :=
+  { unstarted_frame b program with
+    instanceBegin := fun s _ _ _ _ kept => by
+      rw [Laws.State.signal_eq]
+      exact kept.move (.same rfl rfl rfl (.refl _) rfl)
+    defer := fun s _ _ _ _ kept => by
+      rw [Laws.State.deferBegins_eq]
+      exact kept.move (.same rfl rfl rfl (.refl _) rfl)
+    leaveInstance := fun _ _ _ _ formed _ _ present kept =>
+      kept.move (.ofEnds (Laws.Step.leaveScope_frame formed present) (Laws.State.leaveScope_left formed present).started)
+    runs := fun _ _ _ _ _ kept => kept.move (.same rfl rfl rfl (.refl _) rfl) }
 
 /-- Storing compensation runs keeps `Unstarted`: it moves no occurrence and no start. -/
 theorem unstarted_stores (b : State) (program : Program) : StoresAlongside program (Unstarted b) :=
-  { (unstarted_alongside b program).toFrameAlongside with
+  { unstarted_frame b program with
     storeRuns := fun _ _ _ _ _ kept _ _ => kept.move (.same rfl rfl rfl (.refl _) rfl) }
 
-/-- The state operations the hooks apply keep `Snapshots`: none sets a body's record, and each keeps or removes
-some. -/
-theorem snapshots_frameAlongside (b : State) (program : Program) : StoresAlongside program (Snapshots b) where
-  frame _ _ moved kept := kept.shrink fun _ inside => moved.multiInstances ▸ inside
-  emit s _ _ _ _ _ kept := by
-    rw [Laws.State.emit_eq]
-    exact kept.same rfl
-  complete s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.same rfl
-  park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.same rfl
-  raise s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.same rfl
-  signalBegin s _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.same rfl
-  enterScope s element parent locals owner _ _ _ kept := by
-    rw [Laws.State.enterScope_eq]
-    exact kept.same rfl
-  reserve s element scope _ _ _ _ kept := kept.reserve element scope
-  leaveScope le _ _ formed present _ kept := kept.shrink (Laws.State.leaveScope_left formed present).slots.bodies
-  clearInside le _ _ keep formed present _ kept :=
-    kept.shrink (Laws.State.clearInside_cleared formed present keep).slots.bodies
-  disarm s host _ kept := by
-    rw [Laws.State.disarm_def]
-    exact kept.same rfl
-  setVariable s target name value _ kept :=
-    kept.shrink fun _ inside => (Laws.State.setVariable_same s target name value).slots ▸ inside
-  removeVariable s target name _ kept :=
-    kept.shrink fun _ inside => (Laws.State.removeVariable_same s target name).slots ▸ inside
-  storeRuns _ _ _ _ _ kept _ _ := kept.same rfl
+/-- The state operations the hooks apply keep `Snapshots`, which reads the bodies' records alone: none sets one, and
+only a removal drops some. -/
+theorem snapshots_stores (b : State) (program : Program) : StoresAlongside program (Snapshots b) :=
+  { FrameAlongside.derive [.multiInstances] (fun _ _ agree kept => kept.same (agree .multiInstances (by decide +kernel)))
+      (leaveScope := .given fun _ _ _ formed present _ kept =>
+        kept.shrink (Laws.State.leaveScope_left formed present).slots.bodies)
+      (clearInside := .given fun _ _ _ keep formed present _ kept =>
+        kept.shrink (Laws.State.clearInside_cleared formed present keep).slots.bodies) with
+    storeRuns := fun _ _ _ _ _ kept _ _ => kept.same rfl }
 
 /-- The state operations keep `Unstarted` and `Snapshots` together. -/
 theorem since_frameAlongside (b : State) (program : Program) :
     StoresAlongside program fun s => Unstarted b s ∧ Snapshots b s :=
-  have one := unstarted_stores b program
-  have two := snapshots_frameAlongside b program
-  { frame := fun s t moved kept => ⟨one.frame s t moved kept.1, two.frame s t moved kept.2⟩
-    emit := fun s occurrence flows formed stands continues kept =>
-      ⟨one.emit s occurrence flows formed stands (continues.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
-        two.emit s occurrence flows formed stands (continues.mono fun _ held => ⟨held.1, held.2.2⟩) kept.2⟩
-    complete := fun s id leave writes rule source kept =>
-      ⟨one.complete s id leave writes rule (source.mono fun _ held => held.1) kept.1,
-        two.complete s id leave writes rule (source.mono fun _ held => held.2) kept.2⟩
-    park := fun s waiting formed waits kept =>
-      ⟨one.park s waiting formed waits kept.1, two.park s waiting formed waits kept.2⟩
-    raise := fun s raised origin formed cancel hosted kept =>
-      ⟨one.raise s raised origin formed cancel hosted kept.1, two.raise s raised origin formed cancel hosted kept.2⟩
-    signalBegin := fun s request formed fits anchored kept =>
-      ⟨one.signalBegin s request formed fits (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
-        two.signalBegin s request formed fits (anchored.mono fun _ held => ⟨held.1, held.2.2⟩) kept.2⟩
-    enterScope := fun s element parent locals owner formed stands anchored kept =>
-      ⟨one.enterScope s element parent locals owner formed stands (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
-        two.enterScope s element parent locals owner formed stands (anchored.mono fun _ held => ⟨held.1, held.2.2⟩)
-          kept.2⟩
-    reserve := fun _ element scope formed stands _ _ kept => ⟨kept.1.reserve formed stands.mem, kept.2.reserve element scope⟩
-    leaveScope := fun le s scope formed present leaves kept =>
-      ⟨one.leaveScope le s scope formed present leaves kept.1, two.leaveScope le s scope formed present leaves kept.2⟩
-    clearInside := fun le s scope keep formed present inside kept =>
-      ⟨one.clearInside le s scope keep formed present inside kept.1,
-        two.clearInside le s scope keep formed present inside kept.2⟩
-    disarm := fun s host formed kept => ⟨one.disarm s host formed kept.1, two.disarm s host formed kept.2⟩
-    setVariable := fun s target name value formed kept =>
-      ⟨one.setVariable s target name value formed kept.1, two.setVariable s target name value formed kept.2⟩
-    removeVariable := fun s target name formed kept =>
-      ⟨one.removeVariable s target name formed kept.1, two.removeVariable s target name formed kept.2⟩
-    storeRuns := fun s compensation formed resumes provenance kept reporting reported =>
-      ⟨one.storeRuns s compensation formed (fun run member element at_ leave resumed =>
-          (resumes run member element at_ leave resumed).imp_right (·.imp fun _ => And.imp_left And.left))
-          (provenance.weaken fun _ held => ⟨held.1, held.2.1⟩) kept.1 reporting reported,
-        two.storeRuns s compensation formed (fun run member element at_ leave resumed =>
-          (resumes run member element at_ leave resumed).imp_right (·.imp fun _ => And.imp_left And.right))
-          (provenance.weaken fun _ held => ⟨held.1, held.2.2⟩) kept.2 reporting reported⟩ }
+  Frame.storesAlongside_both (unstarted_stores b program) (snapshots_stores b program)
 
 /-- Subscriptions' reservations and queued occurrences keep `Unstarted` and `Snapshots`: they move the occurrences as
 `Laws.Step.EndsStep` says, keep the draft's starts and keep every body's record. -/

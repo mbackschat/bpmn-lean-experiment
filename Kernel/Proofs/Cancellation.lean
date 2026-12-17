@@ -410,53 +410,41 @@ theorem ScopesKept.enter {before s t : State} (kept : ScopesKept before s) {x : 
     rw [same]
     exact fresh.1
 
-/-- The state operations the hooks apply keep the scope occurrences of any before-state. -/
-theorem scopesKept_alongside (before : State) (program : Program) : Alongside program (ScopesKept before) where
-  frame _ _ moved kept := kept.same moved.scopes moved.scopeOrdinals moved.table
-  emit s _ _ _ _ _ kept := by rw [Laws.State.emit_eq]; exact kept
-  complete s _ _ _ _ _ kept := by rw [Laws.State.signal_eq]; exact kept
-  park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept
-  raise s _ _ _ _ _ kept := by rw [Laws.State.signal_eq]; exact kept
-  signalBegin s _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
-  enterScope {frame} s element parent locals owner formed stands _ kept := by
-    have fresh := Laws.State.enterScope_fresh (frame := frame) formed.historic formed.issuer element stands locals owner
-    rw [Laws.State.enterScope_eq] at fresh ⊢
-    exact kept.enter fresh fun entry member => (Laws.State.mem_scopeList_insert_cases member).imp_right fun new => by
-      rw [new]
-  reserve s element scope formed _ _ _ kept :=
-    have reserves := Laws.State.reserve_reserves s element scope
-    kept.same reserves.scopes reserves.scopeOrdinals (reserves.table formed.issuer)
-  leaveScope le s scope formed _ _ kept :=
-    kept.shrink ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope).1
-      ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope).2.2
-  clearInside le s scope keep formed _ _ kept :=
-    kept.shrink ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).1 scope keep).1
-      ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).1 scope keep).2.2
-  disarm s host _ kept := by
-    rw [Laws.State.disarm_def]
-    exact kept
-  setVariable s target name value _ kept :=
-    have same := Laws.State.setVariable_same s target name value
-    kept.same same.scopes same.scopeOrdinals (.of_eq same.issued)
-  removeVariable s target name _ kept :=
-    have same := Laws.State.removeVariable_same s target name
-    kept.same same.scopes same.scopeOrdinals (.of_eq same.issued)
-  instanceBegin s _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
-  defer s _ _ _ _ kept := by
-    rw [Laws.State.deferBegins_eq]
-    exact kept
-  leaveInstance le s _ scope formed _ _ _ kept :=
-    kept.shrink ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope).1
-      ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope).2.2
-  runs _ _ _ _ _ kept := kept.shrink (.refl _) (.refl _)
+/-- What `ScopesKept` reads: the scope occurrences, their counters and the issue table. -/
+def scopesKeptReads : List Clause := [.scopeMap, .scopeOrdinals, .table]
+
+theorem scopesKept_transfers (before : State) : Transfers scopesKeptReads (ScopesKept before) := fun _ _ agree kept =>
+  kept.same (Laws.State.scopes_congr (agree .scopeMap (by decide +kernel))) (agree .scopeOrdinals (by decide +kernel))
+    (agree .table (by decide +kernel))
+
+/-- The state operations the hooks apply keep the scope occurrences of any before-state: one enters a fresh one, two
+drop some. -/
+theorem scopesKept_frame (before : State) (program : Program) : FrameAlongside program (ScopesKept before) :=
+  .derive scopesKeptReads (scopesKept_transfers before)
+    (enterScope := .given fun {frame} s element parent locals owner formed stands _ kept => by
+      have fresh := Laws.State.enterScope_fresh (frame := frame) formed.historic formed.issuer element stands locals owner
+      rw [Laws.State.enterScope_eq] at fresh ⊢
+      exact kept.enter fresh fun entry member => (Laws.State.mem_scopeList_insert_cases member).imp_right fun new => by
+        rw [new])
+    (leaveScope := .given fun _ _ scope formed _ _ kept =>
+      have shrinks := (Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope
+      kept.shrink shrinks.1 shrinks.2.2)
+    (clearInside := .given fun _ _ scope keep formed _ _ kept =>
+      have shrinks := (Laws.State.removal_shrinks formed.distinct.scopesKeyed).1 scope keep
+      kept.shrink shrinks.1 shrinks.2.2)
+
+theorem scopesKept_alongside (before : State) (program : Program) : Alongside program (ScopesKept before) :=
+  { scopesKept_frame before program with
+    instanceBegin := fun s _ _ _ _ kept => by rw [Laws.State.signal_eq]; exact kept
+    defer := fun s _ _ _ _ kept => by rw [Laws.State.deferBegins_eq]; exact kept
+    leaveInstance := fun _ _ _ scope formed _ _ _ kept =>
+      have shrinks := (Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope
+      kept.shrink shrinks.1 shrinks.2.2
+    runs := fun _ _ _ _ _ kept => kept.shrink (.refl _) (.refl _) }
 
 /-- Storing compensation runs keeps the scope occurrences of any before-state. -/
 theorem scopesKept_stores (before : State) (program : Program) : StoresAlongside program (ScopesKept before) :=
-  { (scopesKept_alongside before program).toFrameAlongside with
+  { scopesKept_frame before program with
     storeRuns := fun _ _ _ _ _ kept _ _ => kept.shrink (.refl _) (.refl _) }
 
 /-- `Step`'s phases keep the scope occurrences of a committed, well-formed before-state: journalling moves no scope

@@ -668,7 +668,7 @@ Call's entry adds the one called root its begun Call, which owns none yet, names
 feature records follow from these frames (`Proofs.Frame`); `Kernel.Proofs.Step` composes them for the registered
 hooks. -/
 
-open Kernel.Proofs.Frame (Alongside StoresAlongside OccursAlongside ClosureAlongside StepAlongside phases_alongside)
+open Kernel.Proofs.Frame (Clause FrameAlongside Alongside StoresAlongside OccursAlongside ClosureAlongside StepAlongside phases_alongside)
 
 /-- `call` of `t` names the called roots it owns as a record of `s` with its identity, role and element named them. -/
 def NamesAlike (program : Program) (s t : State) (call : Occurrence) : Prop :=
@@ -886,37 +886,33 @@ theorem CallsFormed.enterCalled (formed : WellFormed under s) (holds : CallsForm
 
 end Carry
 
+/-- What `CallsFormed` reads: the scope occurrences, the occurrences and the instance's own name. -/
+def callsFormedReads : List Clause := [.scopeMap, .occurrences, .instanceId]
+
+theorem callsFormed_frame (program : Program) : FrameAlongside program (CallsFormed program) :=
+  .derive callsFormedReads
+    (fun _ _ agree held => held.same (agree .scopeMap (by decide +kernel))
+      (fun _ member => (show _ = _ from agree .occurrences (by decide +kernel)) ▸ member) (agree .instanceId (by decide +kernel)))
+    (enterScope := .given fun _ element parent locals owner formed _ _ held => held.entered formed element parent locals owner)
+    (reserve := .given fun _ element _ formed stands _ _ held => held.reserved formed element stands.mem)
+    (leaveScope := .given fun _ _ _ formed present _ held => held.left formed (Laws.State.leaveScope_left formed present))
+    (clearInside := .given fun _ _ _ keep formed present kept held =>
+      held.cleared formed (Laws.State.clearInside_cleared formed present keep) kept)
+    (disarm := .given fun _ host _ held => held.same (by rw [Laws.State.disarm_def])
+      (fun _ member => (Laws.State.disarm_occurrences _ host).subset member) (by rw [Laws.State.disarm_def]))
+
 /-- The state operations the hooks apply keep the lane invariant. -/
-theorem callsFormed_alongside (program : Program) : Alongside program (CallsFormed program) where
-  frame _ _ moved held := held.same moved.scopeMap (fun _ member => moved.occurrences ▸ member) moved.instanceId
-  emit _ _ _ _ _ _ held := held.same (by rw [Laws.State.emit_eq])
-    (by rw [Laws.State.emit_eq]; exact fun _ member => member) (by rw [Laws.State.emit_eq])
-  complete _ id leave writes rule _ held := held.signal (.complete id leave writes rule)
-  park _ _ _ _ held := by rw [Laws.State.park_eq]; exact held.same rfl (fun _ member => member) rfl
-  raise _ raised origin _ _ _ held := held.signal (.raise raised origin)
-  signalBegin _ request _ _ _ held := held.signal (.begin request)
-  enterScope _ element parent locals owner formed _ _ held := held.entered formed element parent locals owner
-  reserve _ element _ formed stands _ _ held := held.reserved formed element stands.mem
-  leaveScope le _ _ formed present _ held := held.left formed (Laws.State.leaveScope_left formed present)
-  clearInside le _ _ keep formed present kept held :=
-    held.cleared formed (Laws.State.clearInside_cleared formed present keep) kept
-  disarm _ host _ held := held.same (by rw [Laws.State.disarm_def])
-    (fun _ member => (Laws.State.disarm_occurrences _ host).subset member) (by rw [Laws.State.disarm_def])
-  setVariable s target name value _ held :=
-    have same := Laws.State.setVariable_same s target name value
-    held.same same.scopeMap (fun _ member => same.occurrences ▸ member) same.instanceId
-  removeVariable s target name _ held :=
-    have same := Laws.State.removeVariable_same s target name
-    held.same same.scopeMap (fun _ member => same.occurrences ▸ member) same.instanceId
-  instanceBegin _ request _ _ _ held := held.signal (.begin request)
-  defer _ requests _ _ _ held := held.same (by rw [Laws.State.deferBegins_eq]) (by rw [Laws.State.deferBegins_eq]; exact fun _ member => member)
-    (by rw [Laws.State.deferBegins_eq])
-  leaveInstance le _ _ _ formed _ _ present held := held.left formed (Laws.State.leaveScope_left formed present)
-  runs _ _ _ _ _ held := held.same rfl (fun _ member => member) rfl
+theorem callsFormed_alongside (program : Program) : Alongside program (CallsFormed program) :=
+  { callsFormed_frame program with
+    instanceBegin := fun _ request _ _ _ held => held.signal (.begin request)
+    defer := fun _ requests _ _ _ held => held.same (by rw [Laws.State.deferBegins_eq])
+      (by rw [Laws.State.deferBegins_eq]; exact fun _ member => member) (by rw [Laws.State.deferBegins_eq])
+    leaveInstance := fun _ _ _ _ formed _ _ present held => held.left formed (Laws.State.leaveScope_left formed present)
+    runs := fun _ _ _ _ _ held => held.same rfl (fun _ member => member) rfl }
 
 /-- Storing compensation runs keeps the lane invariant. -/
 theorem callsFormed_stores (program : Program) : StoresAlongside program (CallsFormed program) :=
-  { (callsFormed_alongside program).toFrameAlongside with
+  { callsFormed_frame program with
     storeRuns := fun _ _ _ _ _ held _ _ => held.same rfl (fun _ member => member) rfl }
 
 /-- The features' reservations, queued triggers and a Call's entry of its called root keep the lane invariant. -/
@@ -931,7 +927,7 @@ theorem callsFormed_occursAlongside (program : Program) : OccursAlongside progra
 
 /-- `Step`'s own phases keep the lane invariant; cancelling is `Proofs.Frame.FrameAlongside.cancelOccurrence`. -/
 theorem callsFormed_stepAlongside (program : Program) : StepAlongside program (CallsFormed program) where
-  toFrameAlongside := (callsFormed_alongside program).toFrameAlongside
+  toFrameAlongside := callsFormed_frame program
   journal _ _ _ _ held _ _ _ := held.same rfl (fun _ member => member) rfl
   unreport _ held := held.same rfl (fun _ member => member) rfl
   queueBatch _ _ _ _ _ held := by
@@ -942,7 +938,7 @@ theorem callsFormed_stepAlongside (program : Program) : StepAlongside program (C
   untoken _ _ _ _ held := by rw [Laws.State.takeToken_eq]; exact held.same rfl (fun _ member => member) rfl
   begin _ request role sourceType formed stands admitted _ _ held :=
     held.begun formed request role sourceType stands.mem admitted.2.1
-  cancel le _ _ formed held := (callsFormed_alongside program).toFrameAlongside.cancelOccurrence le
+  cancel le _ _ formed held := (callsFormed_frame program).cancelOccurrence le
     (fun _ id _ _ kept => kept.withoutRecord id) (fun _ _ _ kept => kept.same rfl (fun _ member => member) rfl) formed held
   runOrder _ _ _ formed held counted batches keys _ made :=
     { named := orderJournal_named formed counted batches keys held.named made
@@ -967,7 +963,7 @@ theorem callsFormed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellForm
       exact (holds.2.startReserved member sourceType).same rfl (fun _ inside => inside) rfl⟩
   removeOccurrence program le _ occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
-    ⟨⟨removed.1, (callsFormed_alongside program).toFrameAlongside.removeOccurrence le
+    ⟨⟨removed.1, (callsFormed_frame program).removeOccurrence le
       (fun _ id _ _ kept => kept.withoutRecord id) holds.1 holds.2⟩, removed.2⟩
   recordEnd _ _ key terminal holds :=
     ⟨pipeline.recordEnd _ _ key terminal holds.1, by

@@ -1,7 +1,7 @@
 module
 
 public import Kernel.Proofs.MultiInstance
-public import Kernel.Proofs.Frame.Alongside
+public import Kernel.Proofs.Frame.Derived
 public import Kernel.Laws.Step.EndsFrames
 public import Kernel.Laws.Step.Compacted
 
@@ -25,7 +25,7 @@ variable {le : Issue → Issue → Bool}
 
 open Kernel
 open Kernel.Laws.State (WellFormed OccurrenceGrows Queued allSignals allQueuedTokens)
-open Kernel.Proofs.Frame (FrameAlongside StoresAlongside OccursAlongside StepAlongside Alongside Unmoved)
+open Kernel.Proofs.Frame (FrameAlongside StoresAlongside OccursAlongside StepAlongside Alongside Unmoved Clause)
 
 section Continued
 
@@ -237,40 +237,29 @@ theorem continued_occursAlongside (program : Program) : OccursAlongside program 
     rw [Laws.State.enterCalled_eq _ _ _ _ _] at issued ⊢
     exact kept.same issued rfl rfl rfl
 
+/-- What `OccurrenceGrows` reads: the scope occurrences' keys, the two counters of keys and the issue table. -/
+def grownReads : List Clause := [.scopeMap, .scopeOrdinals, .occurrenceOrdinals, .table]
+
 /-- Issuing no fewer keys from `s0` (`OccurrenceGrows`) through the state operations, the Multi-Instance ones included:
 what `Kernel.Proofs.MultiInstance.Formed` reads of a Multi-Instance hook's after-state. -/
-theorem grown_alongside (s0 : State) (program : Program) : Alongside program (OccurrenceGrows s0) where
-  frame _ _ moved kept := kept.trans (.of_same (congrArg (List.map ScopeOccurrence.id) moved.scopes) moved.scopeOrdinals
-    moved.occurrenceOrdinals moved.table)
-  emit s _ _ _ _ _ kept := by
-    rw [Laws.State.emit_eq]
-    exact kept
-  complete s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
-  park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept
-  raise s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
-  signalBegin s _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
-  enterScope s element _ locals owner formed stands _ kept :=
-    kept.trans (Laws.Step.enterScope_frame formed element stands locals owner).issued
-  reserve _ element _ formed stands _ _ kept := kept.trans (Laws.Step.reserve_frame formed element stands.mem).issued
-  leaveScope le _ _ formed present _ kept := kept.trans (Laws.Step.leaveScope_frame formed present).issued
-  clearInside le _ _ _ formed present inside kept := kept.trans (Laws.Step.clearInside_frame formed present inside).issued
-  disarm s host _ kept := kept.trans (Laws.Step.disarm_frame s host).issued
-  setVariable s target name value _ kept := kept.trans (Laws.Step.setVariable_frame s target name value).issued
-  removeVariable s target name _ kept := kept.trans (Laws.Step.removeVariable_frame s target name).issued
-  instanceBegin s _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
-  defer s _ _ _ _ kept := by
-    rw [Laws.State.deferBegins_eq]
-    exact kept
-  leaveInstance le _ _ _ formed _ _ present kept := kept.trans (Laws.Step.leaveScope_frame formed present).issued
-  runs _ _ _ _ _ kept := kept
+theorem grown_alongside (s0 : State) (program : Program) : Alongside program (OccurrenceGrows s0) :=
+  { FrameAlongside.derive grownReads (fun s t agree kept =>
+        have scopeMap : t.scopeMap = s.scopeMap := agree .scopeMap (by decide +kernel)
+        kept.trans (.of_same (congrArg (List.map ScopeOccurrence.id) (Laws.State.scopes_congr scopeMap))
+          (agree .scopeOrdinals (by decide +kernel)) (agree .occurrenceOrdinals (by decide +kernel))
+          (agree .table (by decide +kernel))))
+      (enterScope := .given fun _ element _ locals owner formed stands _ kept =>
+        kept.trans (Laws.Step.enterScope_frame formed element stands locals owner).issued)
+      (reserve := .given fun _ element _ formed stands _ _ kept =>
+        kept.trans (Laws.Step.reserve_frame formed element stands.mem).issued)
+      (leaveScope := .given fun _ _ _ formed present _ kept => kept.trans (Laws.Step.leaveScope_frame formed present).issued)
+      (clearInside := .given fun _ _ _ _ formed present inside kept =>
+        kept.trans (Laws.Step.clearInside_frame formed present inside).issued)
+      (disarm := .given fun s host _ kept => kept.trans (Laws.Step.disarm_frame s host).issued) with
+    instanceBegin := fun s _ _ _ _ kept => by rw [Laws.State.signal_eq]; exact kept
+    defer := fun s _ _ _ _ kept => by rw [Laws.State.deferBegins_eq]; exact kept
+    leaveInstance := fun _ _ _ _ formed _ _ present kept => kept.trans (Laws.Step.leaveScope_frame formed present).issued
+    runs := fun _ _ _ _ _ kept => kept }
 
 /-! ## `Step`'s phases and the commit -/
 

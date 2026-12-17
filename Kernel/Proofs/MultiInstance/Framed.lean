@@ -354,7 +354,7 @@ open Kernel
 open Kernel.Laws.State (WellFormed Within StrictlyWithin scopeIds)
 open Kernel.Laws.MultiInstance (LoopOf Owned BodyOwns InstancesUnowned InstancesUncalled RunsKeyed
   NumberedInOrder InstancesPlaced BeginsQueued UnbegunUnlooped SequentialSlots ParallelSlots OutputsFit)
-open Kernel.Proofs.Frame (OccursAlongside FrameAlongside StoresAlongside StepAlongside Unmoved LeavesOwned)
+open Kernel.Proofs.Frame (OccursAlongside FrameAlongside StoresAlongside StepAlongside Unmoved LeavesOwned Clause Transfers)
 
 /-- `Shaped` but the numbering: a running body's slots shaped by its loop's mode, its filled slots holding what its
 instances submitted. -/
@@ -595,50 +595,37 @@ theorem reserve_runsFramed {program : Program} (s : State) (element : ElementId)
     (congrArg (·.multiInstances) reserves.slots)
     fun _ present => reserves.mem_of present)
 
+/-- What `RunsFramed` reads: the Multi-Instance runs, the scope occurrences and the occurrences. -/
+def runsFramedReads : List Clause := [.scopeMap, .occurrences, .multiInstances]
+
+theorem runsFramed_transfers (program : Program) : Transfers runsFramedReads (RunsFramed program) := fun _ _ agree kept =>
+  kept.carry (.equal (Laws.State.scopes_congr (agree .scopeMap (by decide +kernel))) (agree .occurrences (by decide +kernel))
+    (agree .multiInstances (by decide +kernel)))
+
 /-- The state operations the hooks apply keep the lane's slot invariant but its numbering under any program
 (`Proofs.Frame.StoresAlongside`). -/
-theorem runsFramed_frameAlongside (program : Program) : StoresAlongside program (RunsFramed program) where
-  frame _ _ moved kept :=
-    kept.carry (.equal moved.scopes moved.occurrences moved.multiInstances)
-  emit s _ _ _ _ _ kept := by
-    rw [Laws.State.emit_eq]
-    exact kept.carry (.equal rfl rfl rfl)
-  complete s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.carry (.equal rfl rfl rfl)
-  park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.carry (.equal rfl rfl rfl)
-  raise s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.carry (.equal rfl rfl rfl)
-  signalBegin s _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.carry (.equal rfl rfl rfl)
-  enterScope s element parent locals owner formed stands _ kept := by
-    rw [Laws.State.enterScope_eq]
-    refine kept.carry (.grow (fun entry inside => ?_)
-      (fun _ inside => Laws.State.mem_scopeList_insert_of formed.distinct.scopesKeyed inside
-        (Laws.State.scopes_fresh formed _ inside)) rfl fun _ present => present)
-    rcases Laws.State.mem_scopeList_insert_cases inside with old | new
-    · exact .inl old
-    · rw [new]
-      exact .inr (counter_fresh formed)
-  reserve s element scope _ _ _ _ kept := reserve_runsFramed s element scope kept
-  leaveScope le _ _ formed present leaves kept := leaveScope_runsFramed formed present leaves kept
-  clearInside le _ _ keep formed present _ kept := kept.carry (clearInside_carries formed present keep kept)
-  disarm s host formed kept := by
-    have stays := fun o (present : o ∈ s.occurrences) (begun : o.begun = true) =>
-      Laws.State.disarm_keeps_begun s host present begun
-    rw [Laws.State.disarm_def] at stays ⊢
-    exact kept.carry (.same rfl rfl stays (bodies_begun formed))
-  setVariable s target name value _ kept :=
-    have same := Laws.State.setVariable_same s target name value
-    kept.carry (.equal same.scopes same.occurrences (congrArg (·.multiInstances) same.slots))
-  removeVariable s target name _ kept :=
-    have same := Laws.State.removeVariable_same s target name
-    kept.carry (.equal same.scopes same.occurrences (congrArg (·.multiInstances) same.slots))
-  storeRuns _ _ _ _ _ kept _ _ :=
-    kept.carry ⟨.refl _, fun _ _ o present _ => ⟨o, present, rfl, rfl, rfl⟩, fun _ inside => .inl inside,
-      fun _ _ _ inside _ => inside⟩
+theorem runsFramed_frameAlongside (program : Program) : StoresAlongside program (RunsFramed program) :=
+  { FrameAlongside.derive runsFramedReads (runsFramed_transfers program)
+      (enterScope := .given fun s element parent locals owner formed stands _ kept => by
+        rw [Laws.State.enterScope_eq]
+        refine kept.carry (.grow (fun entry inside => ?_)
+          (fun _ inside => Laws.State.mem_scopeList_insert_of formed.distinct.scopesKeyed inside
+            (Laws.State.scopes_fresh formed _ inside)) rfl fun _ present => present)
+        rcases Laws.State.mem_scopeList_insert_cases inside with old | new
+        · exact .inl old
+        · rw [new]
+          exact .inr (counter_fresh formed))
+      (reserve := .given fun s element scope _ _ _ _ kept => reserve_runsFramed s element scope kept)
+      (leaveScope := .given fun _ _ _ formed present leaves kept => leaveScope_runsFramed formed present leaves kept)
+      (clearInside := .given fun _ _ _ keep formed present _ kept => kept.carry (clearInside_carries formed present keep kept))
+      (disarm := .given fun s host formed kept => by
+        have stays := fun o (present : o ∈ s.occurrences) (begun : o.begun = true) =>
+          Laws.State.disarm_keeps_begun s host present begun
+        rw [Laws.State.disarm_def] at stays ⊢
+        exact kept.carry (.same rfl rfl stays (bodies_begun formed))) with
+    storeRuns := fun _ _ _ _ _ kept _ _ =>
+      kept.carry ⟨.refl _, fun _ _ o present _ => ⟨o, present, rfl, rfl, rfl⟩, fun _ inside => .inl inside,
+        fun _ _ _ inside _ => inside⟩ }
 
 /-- Subscriptions' reservations and queued occurrences keep the lane's slot invariant but its numbering. -/
 theorem runsFramed_occursAlongside (program : Program) : OccursAlongside program (RunsFramed program) where
