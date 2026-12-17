@@ -164,6 +164,48 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/activity-local-scope/boundary-host-delegate-local.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits.length",
+    "owners": [
+      "CIB-EXT-0015"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/activity-local-scope/fork-join-after-local.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits[0].detail.name",
+    "owners": [
+      "CIB-EXT-0015"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/activity-local-scope/fork-sibling-ends-first.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits[0].detail.name",
+    "owners": [
+      "CIB-EXT-0015"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/activity-local-scope/gateway-local-and-scoped-payload.cibseven-evidence.json",
+    "firstDifference": "trace[3].outcome",
+    "owners": [
+      "CIB-EXT-0025"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/activity-local-scope/local-output-condition.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0176"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/activity-local-scope/plain-host-delegate-local.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits[0].detail.assignee",
+    "owners": [
+      "CIB-EXT-0015"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/activity-local-scope/sequential-default-flow.cibseven-evidence.json",
     "firstDifference": "trace[3].outcome",
     "owners": [
@@ -182,6 +224,13 @@
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0175"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/activity-local-scope/throw-input-handler.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0177"
     ]
   },
   {
