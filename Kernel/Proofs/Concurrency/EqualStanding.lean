@@ -97,6 +97,47 @@ theorem Step.turn {New : Item → Prop} {branch : Item → Branch ctx.program} (
       obtain ⟨stays, place, nears, nears'⟩ := step.leaves x z new.1 owed held inside outside
       exact ⟨stays, place, nears.covers held later, nears'.covers new.2.2 later⟩ }
 
+/-! ## A closure whose units each owe their step -/
+
+section Closure
+
+variable {first : RunLog} {start : State} {begin_ : State → Lineage ctx.program} {rest : ClosureUnit → State → State → Lineage ctx.program → Lineage ctx.program}
+
+theorem Leads.trans {d d' d'' : Option UnitKey} {a b c : State} (one : Leads ctx d a d' b) (two : Leads ctx d' b d'' c) : Leads ctx d a d'' c := by
+  induction one with
+  | refl => exact two
+  | step running fired _ ih => exact .step running fired (ih two)
+
+theorem leads_of_reaches {d d' : Option UnitKey} {log log' : RunLog} {a b : State} (reaches : Kernel.Proofs.Concurrency.Reaches Registry.hooks ctx d log a d' log' b) : Leads ctx d a d' b := by
+  induction reaches with
+  | refl => exact .refl _ _
+  | step running fired _ ih => exact .step running fired ih
+
+/-- What lies in an open or live group is over once the group's end is live. -/
+def Lapsed (S : GroupSites) (ctx : Ctx) (start : State) : Prop :=
+  ∀ d s, Leads ctx none start d s → ∀ x y, Active s x → Active s y ∨ S.open_ s y → ¬ S.within s x y
+
+theorem Lapsed.grouped (lapsed : Lapsed S ctx start) (leads : Leads ctx none start d s) : Grouped (standing S ctx d) s :=
+  ⟨fun _ coming => coming.1.1, fun x y active held => lapsed d s leads x y active (held.imp id fun coming => coming.1.2.1)⟩
+
+/-- **The ghost's obligations of a whole closure from each unit's step**, so `drains`, `free` and `started` with it (`supplied_of_turns`,
+`Turns.free`, `Turns.started`): a closure that splits, raises out of a Multi-Instance body and finishes it, and one that does neither, alike. -/
+theorem turns_of_steps (lapsed : Lapsed S ctx start) (begins : Partings (standing S ctx none) cover start (begin_ start))
+    (steps : ∀ {d s unit keys after p}, Leads ctx none start d s → s.status = .running → fire Registry.hooks ctx d unit s = some (.ok (keys, after)) → itemOf unit = some p →
+      ∃ New branch, Step S cover fans d unit s after p New branch)
+    (rests : ∀ {d s g unit keys after}, Leads ctx none start d s → s.status = .running → fire Registry.hooks ctx d unit s = some (.ok (keys, after)) → itemOf unit = none →
+      Partings (standing S ctx d) cover s g → Partings (standing S ctx unit.draining) cover after (rest unit s after g)) :
+    Turns ctx (standing S ctx) cover fans begin_ rest first start where
+  grouped := fun derived => lapsed.grouped (leads_of_reaches derived.reaches)
+  begins := begins
+  turn := fun derived running fired named => by
+    have leads := leads_of_reaches derived.reaches
+    obtain ⟨_, _, step⟩ := steps leads running fired named
+    exact step.turn running fired fun _ _ more => lapsed.grouped (leads.trans more)
+  rests := fun derived running fired named => rests (leads_of_reaches derived.reaches) running fired named
+
+end Closure
+
 /-! ## A member that raises, beside the finish of its body -/
 
 /-- **What a raise leaves**: the catcher's signal outside the body, and behind it the thrower's completion where the thrower stood. -/

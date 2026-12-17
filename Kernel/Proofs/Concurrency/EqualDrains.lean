@@ -90,11 +90,13 @@ section Drain
 variable {G : Option UnitKey → Groups} {inv : State → Prop} {ι : Type} {K : ι → Cover} {rule : Rule ctx.program} {fans : Fans ctx.program} {begin_ : State → Lineage ctx.program}
   {rest : ClosureUnit → State → State → Lineage ctx.program → Lineage ctx.program} {first : RunLog} {start : State} {d : Option UnitKey} {log : RunLog}
 
-/-- **What the unit keys say**, of every closure and of no feature: a unit's signals and the groups it opens have keys below its own, no
+/-- **What the unit keys say**, of every closure and of no feature: a unit's signals and the groups it opens have keys below its own, and a group
+an earlier closure opened, which the unit wakes, has the unit's home in every burst that brings it; no
 live token or idle check is keyed below a signal held, what the ghost no longer holds does not come again, and two live units have two keys. -/
 structure Keys (ctx : Ctx) (G : Option UnitKey → Groups) (rule : Rule ctx.program) (first : RunLog) (start : State) : Prop where
   child : ∀ {d log s g unit keys after p key}, Derived Registry.hooks ctx rule none first start (rule.start start) d log s g → fire Registry.hooks ctx d unit s = some (.ok (keys, after)) →
-    itemOf unit = some p → ¬ (G d).Held s (.signal key) → (G unit.draining).Held after (.signal key) → ∃ own step, KeyOf p own ∧ key = own.push step
+    itemOf unit = some p → ¬ (G d).Held s (.signal key) → (G unit.draining).Held after (.signal key) → (∃ own step, KeyOf p own ∧ key = own.push step) ∨
+      ∀ {d0 log0 s0 g0 own x0}, Trail ctx rule own d0 log0 s0 g0 d log s g → own p → home (G d0) s0 x0 (.signal key) = home (G d0) s0 x0 p
   unowed : ∀ {d log s g x key above}, Derived Registry.hooks ctx rule none first start (rule.start start) d log s g → Active s x → (∀ k, x ≠ .signal k) → KeyOf x key → above <:+ key.path →
     ¬ (G d).Held s (.signal (keyAt key.root above))
   once : ∀ {d log s g own d' log' a ga unit keys after p x}, Derived Registry.hooks ctx rule none first start (rule.start start) d log s g → Trail ctx rule own d log s g d' log' a ga →
@@ -129,7 +131,8 @@ theorem home_child (keyed : Keys ctx G rule first start) (pre : Derived Registry
   have notHeld : ¬ (G d).Held s x := fun was => keyed.once pre trail fired named was new held
   rcases bursts.inside inside with rfl | ⟨key, rfl⟩
   · exact absurd (.inl active0) notHeld
-  obtain ⟨above, step, keyedP, rfl⟩ := keyed.child (trail.derived pre) fired named new held
+  rcases keyed.child (trail.derived pre) fired named new held with ⟨above, step, keyedP, rfl⟩ | woken
+  case inr => exact woken trail mine
   rw [home_push notHeld]
   cases p with
   | signal k =>
