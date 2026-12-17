@@ -113,6 +113,84 @@ theorem NameSet.meets_mono {reads written more : NameSet} (every : written.all =
 theorem NameSet.union_every {left right : NameSet} (every : left.all = true) : (left.union right).all = true := by
   simp only [NameSet.union, every, Bool.true_or]
 
+/-- Whether two sets meet does not depend on their order. -/
+theorem NameSet.meets_comm {left right : NameSet} : left.meets right = right.meets left := by
+  refine Bool.eq_iff_iff.mpr ⟨fun meets => ?_, fun meets => ?_⟩ <;>
+  · unfold NameSet.meets at meets ⊢
+    simp only [Bool.or_eq_true, Bool.and_eq_true, List.any_eq_true, List.contains_iff_mem] at meets ⊢
+    rcases meets with (⟨one, two | two⟩ | ⟨one, two⟩) | ⟨name, one, two⟩
+    · exact .inl (.inl ⟨two, .inl one⟩)
+    · exact .inl (.inr ⟨one, two⟩)
+    · exact .inl (.inl ⟨one, .inr two⟩)
+    · exact .inr ⟨name, two, one⟩
+
+/-- `part` holds no name `whole` does not, and is a set of every name only where `whole` is one. -/
+@[expose] def NamesWithin (part whole : NameSet) : Prop :=
+  (part.all = true → whole.all = true) ∧
+    ∀ name, (part.all = true ∨ name ∈ part.names) → whole.all = true ∨ name ∈ whole.names
+
+theorem NamesWithin.refl (names : NameSet) : NamesWithin names names := ⟨id, fun _ => id⟩
+
+theorem NamesWithin.trans {first second third : NameSet} (one : NamesWithin first second) (two : NamesWithin second third) :
+    NamesWithin first third := ⟨two.1 ∘ one.1, fun name held => two.2 name (one.2 name held)⟩
+
+theorem NamesWithin.left {part left right : NameSet} (within : NamesWithin part left) : NamesWithin part (left.union right) :=
+  within.trans ⟨NameSet.union_every, fun _ held => NameSet.union_holds (.inl held)⟩
+
+theorem NamesWithin.right {part left right : NameSet} (within : NamesWithin part right) : NamesWithin part (left.union right) :=
+  within.trans ⟨fun all => by simp only [NameSet.union, all, Bool.or_true], fun _ held => NameSet.union_holds (.inr held)⟩
+
+theorem NamesWithin.empty (whole : NameSet) : NamesWithin {} whole :=
+  ⟨fun every => (nomatch every), fun _ held => held.elim (fun every => (nomatch every)) fun named => (nomatch named)⟩
+
+theorem NamesWithin.union {left right whole : NameSet} (one : NamesWithin left whole) (two : NamesWithin right whole) :
+    NamesWithin (left.union right) whole :=
+  ⟨fun every => by simp only [NameSet.union, Bool.or_eq_true] at every; exact every.elim one.1 two.1,
+    fun name held => (NameSet.union_holds_iff.mp held).elim (one.2 name) (two.2 name)⟩
+
+theorem NamesWithin.member {α : Type} {reads : α → NameSet} {members : List α} {member : α} (inside : member ∈ members) :
+    NamesWithin (reads member) (members.foldl (fun found member => found.union (reads member)) {}) := by
+  suffices general : ∀ (rest : List α) (init : NameSet),
+      NamesWithin init (rest.foldl (fun found member => found.union (reads member)) init) ∧
+        ∀ member ∈ rest, NamesWithin (reads member) (rest.foldl (fun found member => found.union (reads member)) init) from
+    (general members {}).2 member inside
+  intro rest
+  induction rest with
+  | nil => exact fun init => ⟨.refl _, fun _ none => (nomatch none)⟩
+  | cons first rest ih =>
+    intro init
+    obtain ⟨grows, later⟩ := ih (init.union (reads first))
+    refine ⟨(NamesWithin.refl _).left.trans grows, fun member held => ?_⟩
+    rcases List.mem_cons.mp held with rfl | held
+    · exact (NamesWithin.refl _).right.trans grows
+    · exact later member held
+
+/-- A union of footprints holds each part. -/
+theorem footprint_left (left right : Footprint) :
+    NamesWithin left.reads (left.union right).reads ∧ NamesWithin left.writes (left.union right).writes :=
+  ⟨(NamesWithin.refl _).left, (NamesWithin.refl _).left⟩
+
+theorem footprint_right (left right : Footprint) :
+    NamesWithin right.reads (left.union right).reads ∧ NamesWithin right.writes (left.union right).writes :=
+  ⟨(NamesWithin.refl _).right, (NamesWithin.refl _).right⟩
+
+/-- More reads add no write. -/
+theorem footprint_reads (found : Footprint) (reads : NameSet) : (found.union { reads }).writes = found.writes := by
+  simp only [Footprint.union, NameSet.union, List.append_nil, Bool.or_false]
+
+/-- What races with a unit races with one that reads and writes more. -/
+theorem NamesWithin.races {own other more wider : Footprint} (reads : NamesWithin own.reads more.reads)
+    (writes : NamesWithin own.writes more.writes) (otherReads : NamesWithin other.reads wider.reads)
+    (otherWrites : NamesWithin other.writes wider.writes) (races : own.races other = true) : more.races wider = true := by
+  have met : ∀ {left right left' right' : NameSet}, NamesWithin left left' → NamesWithin right right' →
+      left.meets right = true → left'.meets right' = true := fun one two meets => by
+    have flipped := NameSet.meets_mono two.1 two.2 meets
+    rw [NameSet.meets_comm] at flipped ⊢
+    exact NameSet.meets_mono one.1 one.2 flipped
+  unfold Footprint.races at races ⊢
+  exact Bool.or_eq_true_iff.mpr ((Bool.or_eq_true_iff.mp races).imp
+    (met writes (.union otherReads.left otherWrites.right)) (met otherWrites reads))
+
 /-- What a mapping list reads holds exactly the names some mapping's source reads (`mappingReads`). -/
 theorem mappingReads_holds_iff {mappings : List Mapping} {name : String} :
     ((mappingReads mappings).all = true ∨ name ∈ (mappingReads mappings).names) ↔

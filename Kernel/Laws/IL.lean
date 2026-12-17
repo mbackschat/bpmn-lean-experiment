@@ -300,4 +300,10 @@ theorem structurallyBefore_trans {program : Program} {first middle last : Elemen
     have := structurallyFollows_trans back left.1
     simp only [this, Bool.true_eq_false, and_false] at right
 
+/-- What an element reads as it begins, its run reads. -/
+theorem beginReads_within {program : Program} {element : Element} :
+    NamesWithin (beginReads program element) (footprint program element).reads := by
+  unfold footprint
+  exact (NamesWithin.refl _).left.left
+
 end Kernel.Laws.IL

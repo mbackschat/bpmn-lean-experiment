@@ -117,10 +117,12 @@ theorem heldBeside_sound {reading : Reading} {program : Program} (canonical : Ca
 
 /-! ## The table over standing things -/
 
-/-- `closure` holds all `account` says of a unit but its names: every region it may remove, every element it begins
-outside its own called instances or a use of the thing standing there, every use, and the elements whose beginning and
-completion open and end things. -/
+/-- `closure` holds all `account` says of a unit: every name it reads and writes, every region it may remove, every element
+it begins outside its own called instances or a use of the thing standing there, every use, and the elements whose beginning
+and completion open and end things. -/
 structure Covers (program : Program) (account : Laws.Flow.Account) (closure : Kernel.Admission.Flow.Closure) : Prop where
+  footprint : ∀ found, account.footprint found →
+    NamesWithin found.reads closure.footprint.reads ∧ NamesWithin found.writes closure.footprint.writes
   withdraws : ∀ region, account.withdraws region → ∃ withdrawal ∈ closure.withdraws, regionOf withdrawal = region
   exposed : ∀ id, account.exposed id → id ∈ closure.exposed ∨ ∃ use ∈ closure.uses, use.id = id
   uses : ∀ used, account.uses used → ∃ use ∈ closure.uses,
@@ -130,6 +132,15 @@ structure Covers (program : Program) (account : Laws.Flow.Account) (closure : Ke
   ended : ∀ id, account.ends (.subscriptions id) →
     id ∈ closure.completed ∧ (program.element? id).any (·.envelope?.isSome) = true
   kept : ∀ id, ¬ account.ends (.records id)
+
+/-- **Two units the law says race, the check refuses.** -/
+theorem races_sound {program : Program} {own other : Laws.Flow.Account} {ours theirs : Kernel.Admission.Flow.Closure}
+    (covered : Covers program own ours) (covers : Covers program other theirs) (races : Laws.Flow.Races own other) :
+    ours.footprint.races theirs.footprint = true := by
+  obtain ⟨one, two, mine, yours, races⟩ := races
+  obtain ⟨reads, writes⟩ := covered.footprint one mine
+  obtain ⟨otherReads, otherWrites⟩ := covers.footprint two yours
+  exact NamesWithin.races reads writes otherReads otherWrites races
 
 theorem encompasses_of {program : Program} (canonical : Canonical program) {root id : ElementId}
     (inside : Laws.Flow.Encompasses program root id) : Kernel.Admission.Flow.Concurrency.encompasses program root id = true := by

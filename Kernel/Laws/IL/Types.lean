@@ -179,6 +179,28 @@ theorem calledProcessFor_mem {program : Program} {resolution : CalledElementReso
     (member : process ∈ program.calledProcessFor resolution callerDeployment work) : process ∈ program.processes :=
   (List.mem_filter.mp member).1
 
+/-- A Call that picks one process picks every process of that definition. -/
+theorem calledProcessFor_same {program : Program} {resolution : CalledElementResolution} {callerDeployment : Option Nat}
+    {work : CallWork} {process other : CalledProcess}
+    (member : process ∈ program.calledProcessFor resolution callerDeployment work) (declared : other ∈ program.processes)
+    (same : other.definition = process.definition) : other ∈ program.calledProcessFor resolution callerDeployment work := by
+  unfold Program.calledProcessFor at member ⊢
+  exact List.mem_filter.mpr ⟨declared, same ▸ (List.mem_filter.mp member).2⟩
+
+/-- An element is of one kind: an Activity is no Scope. -/
+theorem scope?_of_activity {element : Element} {has : Header × ActivityPayload} (activity : element.activity? = some has) :
+    element.scope? = none := by
+  cases element <;> simp_all only [Element.activity?, Element.scope?, reduceCtorEq]
+
+/-- A start Event is no Scope. -/
+theorem scope?_of_start {element : Element} (start : element.start?.isSome = true) : element.scope? = none := by
+  cases element <;> simp_all only [Element.start?, Element.scope?, Option.isSome_none, Bool.false_eq_true]
+
+/-- An Event is no Activity. -/
+theorem activity?_of_event {element : Element} {has : Header × EventPayload} (event : element.event? = some has) :
+    element.activity? = none := by
+  cases element <;> simp_all only [Element.event?, Element.activity?, reduceCtorEq]
+
 /-- A start Event is no Activity, so an Activity's item is never a start Event's. -/
 theorem activity?_start (header : Header) (payload : StartPayload) : (Element.start header payload).activity? = none := by
   simp only [Element.activity?]
