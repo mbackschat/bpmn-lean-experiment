@@ -54,6 +54,15 @@ theorem of_beginsNext {options : ProfileOptions} {loop : MultiInstance} (next : 
   unfold Kernel.Admission.MultiInstance.beginsNext Kernel.Admission.MultiInstance.runsAtOnce at next
   cases mode : loop.mode <;> cases schedule : options.branchSchedule <;> simp_all
 
+/-- What `concurrentInstances` admits of a parallel loop under `orderInvariant`: instances that do not race and, with a
+completion condition, none that completes in the closure beginning them. -/
+theorem instances_of_concurrentInstances {options : ProfileOptions} {loop : MultiInstance} {races completes : Bool}
+    (free : concurrentInstances options loop races completes = none) (scheduled : options.branchSchedule = .orderInvariant)
+    (parallel : loop.mode = .parallel) :
+    races = false ∧ ¬ (loop.completionCondition.isSome = true ∧ completes = true) := by
+  unfold Kernel.Admission.MultiInstance.concurrentInstances Kernel.Admission.MultiInstance.runsAtOnce at free
+  cases races <;> cases completes <;> cases ended : loop.completionCondition.isSome <;> simp_all
+
 /-- Under `MultiInstanceCounters.cibLocals` a loop `activityLoop` admits names no item `loopCounter`
 (`multiInstance.itemNamedLikeCounter`), whatever its work submits. -/
 theorem itemApart_of_activityLoop {options : ProfileOptions} {juel : Bool → Expression → Option String}

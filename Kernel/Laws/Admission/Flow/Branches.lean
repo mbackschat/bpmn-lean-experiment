@@ -145,29 +145,6 @@ theorem levelOnce_of {reading : Reading} {program : Program} (resolve : TargetsR
 
 /-! ## What two units share -/
 
-/-- An element's process is that of the top of its parent chain. -/
-theorem top_process {program : Program} (canonical : Canonical program) (ended : ChainsEnd program) {element : Element}
-    (seated : element ∈ program.elements) {process : CalledProcess} (located : program.processOf element.header = some process) :
-    ∃ top, Laws.Flow.Top program element top ∧ program.processOf top.header = some process := by
-  suffices climbs : ∀ {fuel : Nat} {parent : Option ElementId}, Laws.Flow.ChainEnds program fuel parent →
-      ∀ {element : Element}, element ∈ program.elements → element.header.parent = parent →
-        ∃ top ∈ program.elements, Laws.Flow.Top program element top ∧
-          processAt program element.header.id = processAt program top.header.id by
-    obtain ⟨top, inside, above, same⟩ := climbs (ended element seated) seated rfl
-    rw [processAt_element (canonical.element element seated), processAt_element (canonical.element top inside)] at same
-    exact ⟨top, above, same ▸ located⟩
-  intro fuel parent ends
-  induction ends with
-  | top => exact fun {element} seated top => ⟨element, seated, .inl ⟨top, rfl⟩, rfl⟩
-  | @up _ id scope found _ ih =>
-    intro element seated named
-    have inner : Laws.Flow.Within program element.header.id id := .parent (canonical.element element seated) named
-    obtain ⟨top, inside, above, same⟩ := ih (element?_mem found) rfl
-    refine ⟨top, inside, .inr ?_, (processAt_child canonical ended seated named).trans (element?_header found ▸ same)⟩
-    rcases above with ⟨parentless, rfl⟩ | ⟨⟨within, located⟩, parentless⟩
-    · exact ⟨⟨(element?_header found).symm ▸ inner, canonical.element _ inside⟩, parentless⟩
-    · exact ⟨⟨.trans inner ((element?_header found) ▸ within), located⟩, parentless⟩
-
 /-- What `enclosingAcross` lists, the law says encloses the element. -/
 theorem enclosingAcross_encloses {program : Program} (canonical : Canonical program) (ended : ChainsEnd program)
     {element : Element} (seated : element ∈ program.elements) {found : List ElementId}
@@ -245,14 +222,17 @@ theorem conflict_free {program : Program} (canonical : Canonical program) {own o
           fun acts => apart.1 (interferes_sound canonical (covered checked.1) (covers checked.2) acts),
           fun acts => apart.2 (interferes_sound canonical (covers checked.2) (covered checked.1) acts)⟩
 
+theorem idle_still {program : Program} {unit : Laws.Flow.WorkUnit} (idle : ∀ visit, ¬ unit.start visit)
+    {visit : Laws.Flow.Visit} {chain : List ElementId} : ¬ Laws.Flow.Walked program unit visit chain := by
+  intro walked
+  induction walked with
+  | start begins => exact idle _ begins
+  | _ => assumption
+
 /-- A unit that starts nowhere does nothing, so the empty closure covers it. -/
 theorem idle_covers {program : Program} {unit : Laws.Flow.WorkUnit} (idle : ∀ visit, ¬ unit.start visit)
-    {taken : Laws.Flow.Thing → Prop} : Covers program ((unit.account program).startedBy taken) {} := by
-  have still : ∀ {visit chain}, ¬ Laws.Flow.Walked program unit visit chain := by
-    intro visit chain walked
-    induction walked with
-    | start begins => exact idle _ begins
-    | _ => assumption
+    {taken : Laws.Flow.Thing → Prop} : Covers program ((unit.account program).startedBy taken) { checked := true } := by
+  have still : ∀ {visit chain}, ¬ Laws.Flow.Walked program unit visit chain := idle_still idle
   have quiet : ∀ element, ¬ Laws.Flow.Acts program unit element := by
     rintro element (⟨_, reached⟩ | ⟨⟨_, reached⟩, _⟩) <;> exact still reached
   have unused : ∀ used, ¬ unit.uses program used := by
@@ -277,7 +257,7 @@ theorem idle_covers {program : Program} {unit : Laws.Flow.WorkUnit} (idle : ∀ 
     kept := fun _ ended => ended }
 
 /-- What the empty closure covers is apart from everything. -/
-theorem freed_of_idle {program : Program} {own other : Laws.Flow.Account} (idle : Covers program own {}) :
+theorem freed_of_idle {program : Program} {own other : Laws.Flow.Account} (idle : Covers program own { checked := true }) :
     Freed program own other ∧ Freed program other own := by
   have races : ¬ Laws.Flow.Races own other := by
     rintro ⟨found, with_, mine, ⟨_, races⟩⟩

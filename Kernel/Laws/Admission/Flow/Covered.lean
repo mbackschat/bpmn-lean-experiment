@@ -20,7 +20,8 @@ namespace Kernel.Laws.Admission.Flow
 
 open Kernel Kernel.Laws.IL
 open Kernel.Admission.Flow (Reading Closure chainOf originsOf callerClosure callersOf holdsId mayRemove ancestors
-  declaredIn raisedCodes caughtWithin escapesAlong besidesChecked checkedWalk closureWalk subscriptionNames heldSubscriptions endedBy wokenReads contribution)
+  declaredIn raisedCodes caughtWithin escapesAlong besidesChecked checkedWalk closureWalk
+  declaredChecked localCatchers catchersChecked subscriptionNames heldSubscriptions endedBy wokenReads contribution)
 
 /-! ## Parent chains that end -/
 
@@ -96,6 +97,38 @@ theorem ancestors_top {program : Program} (canonical : Canonical program) (ended
     exact .inr ⟨ancestors_ancestor canonical seated (List.mem_of_getLast? last),
       ancestors_last (ended element seated) (more := program.elements.length) (by omega) top last⟩
 
+/-- An element's process is that of the top of its parent chain. -/
+theorem top_process {program : Program} (canonical : Canonical program) (ended : ChainsEnd program) {element : Element}
+    (seated : element ∈ program.elements) {process : CalledProcess} (located : program.processOf element.header = some process) :
+    ∃ top, Laws.Flow.Top program element top ∧ program.processOf top.header = some process := by
+  suffices climbs : ∀ {fuel : Nat} {parent : Option ElementId}, Laws.Flow.ChainEnds program fuel parent →
+      ∀ {element : Element}, element ∈ program.elements → element.header.parent = parent →
+        ∃ top ∈ program.elements, Laws.Flow.Top program element top ∧
+          processAt program element.header.id = processAt program top.header.id by
+    obtain ⟨top, inside, above, same⟩ := climbs (ended element seated) seated rfl
+    rw [processAt_element (canonical.element element seated), processAt_element (canonical.element top inside)] at same
+    exact ⟨top, above, same ▸ located⟩
+  intro fuel parent ends
+  induction ends with
+  | top => exact fun {element} seated top => ⟨element, seated, .inl ⟨top, rfl⟩, rfl⟩
+  | @up _ id scope found _ ih =>
+    intro element seated named
+    have inner : Laws.Flow.Within program element.header.id id := .parent (canonical.element element seated) named
+    obtain ⟨top, inside, above, same⟩ := ih (element?_mem found) rfl
+    refine ⟨top, inside, .inr ?_, (processAt_child canonical ended seated named).trans (element?_header found ▸ same)⟩
+    rcases above with ⟨parentless, rfl⟩ | ⟨⟨within, located⟩, parentless⟩
+    · exact ⟨⟨(element?_header found).symm ▸ inner, canonical.element _ inside⟩, parentless⟩
+    · exact ⟨⟨.trans inner ((element?_header found) ▸ within), located⟩, parentless⟩
+
+/-- The Calls around an element are the program's own. -/
+theorem callersOf_own {program : Program} {member call : Element} (calls : call ∈ callersOf program member) :
+    call ∈ program.elements := by
+  cases located : program.processOf member.header with
+  | none => rw [callersOf_root located] at calls; cases calls
+  | some process =>
+    rw [callersOf_of located] at calls
+    exact (callers_calls calls).1
+
 /-! ## What a removal settles -/
 
 /-- Every chain of an admitted program is closed within the fuel `chainOf` gives it. -/
@@ -126,18 +159,11 @@ theorem originsOf_settled {program : Program} (element : Element) : (originsOf p
       program.elements.countP (fun other => !holdsId found other) ≤ fuel →
       ∀ member ∈ callerClosure program fuel found, ∀ call ∈ callersOf program member,
         holdsId (callerClosure program fuel found) call = true := by
-    have own : ∀ {member call : Element}, call ∈ callersOf program member → call ∈ program.elements := by
-      intro member call calls
-      cases located : program.processOf member.header with
-      | none => rw [callersOf_root located] at calls; cases calls
-      | some process =>
-        rw [callersOf_of located] at calls
-        exact (callers_calls calls).1
     intro fuel
     induction fuel with
     | zero =>
       intro found few member _ call calls
-      have held := List.countP_eq_zero.mp (Nat.le_zero.mp few) call (own calls)
+      have held := List.countP_eq_zero.mp (Nat.le_zero.mp few) call (callersOf_own calls)
       simpa only [Kernel.Admission.Flow.callerClosure, Bool.not_eq_true', Bool.not_eq_false] using held
     | succ fuel ih =>
       intro found few
@@ -157,7 +183,7 @@ theorem originsOf_settled {program : Program} (element : Element) : (originsOf p
         obtain ⟨call, fresh⟩ := List.exists_mem_of_ne_nil _ fun empty => some_ (List.isEmpty_iff.mpr empty)
         obtain ⟨called, missing⟩ := List.mem_filter.mp fresh
         obtain ⟨member, _, calls⟩ := List.mem_flatMap.mp called
-        refine countP_lt (fun other _ missed => ?_) (own calls) missing ?_
+        refine countP_lt (fun other _ missed => ?_) (callersOf_own calls) missing ?_
         · simp only [Kernel.Admission.Flow.holdsId, List.any_append, Bool.not_or, Bool.and_eq_true] at missed ⊢
           exact missed.1
         · simp only [Kernel.Admission.Flow.holdsId, List.any_append, Bool.not_eq_false', Bool.or_eq_true]
@@ -1011,5 +1037,222 @@ theorem checkedWalk_ends (ends : Laws.Flow.Ends program unit) : (checkedWalk rea
       childless header payload child typed (enteredChildren_iff.mp inside)
 
 end
+
+/-! ## What a completion makes beside itself, listed before any walk checks it
+
+A check begins a walk from what one completion makes (`beyond`), which the walk's checker does not hold to the law. On an
+admitted program the searches it reads settle. -/
+
+/-- The elements declared under a level are closed within the fuel `declaredChecked` gives them. -/
+theorem declaredChecked_settled {reading : Reading} {program : Program} (ground : Grounded reading program) {level : List Element}
+    (seated : ∀ element ∈ level, element ∈ program.elements) : (declaredChecked program level).isSome = true := by
+  have nested : ∀ {level : List Element} {scope element : Element} {header : Header} {payload : ScopePayload},
+      Laws.Flow.DeclaredIn program level scope → scope.scope? = some (header, payload) →
+        Laws.Flow.DeclaredIn program (program.children (some header.id)) element → Laws.Flow.DeclaredIn program level element := by
+    intro level scope element header payload around has inner
+    induction inner with
+    | here child => exact .inside around has child
+    | inside _ has' child ih => exact .inside ih has' child
+  have declared : ∀ {fuel : Nat} {level : List Element} {element : Element}, element ∈ declaredIn program fuel level →
+      Laws.Flow.DeclaredIn program level element := by
+    intro fuel
+    induction fuel with
+    | zero => intro _ _ inside; simp only [declaredIn, List.not_mem_nil] at inside
+    | succ _ ih =>
+      intro level element inside
+      rw [declaredIn] at inside
+      obtain ⟨first, atLevel, either⟩ := List.mem_flatMap.mp inside
+      rcases List.mem_cons.mp either with rfl | further
+      · exact .here atLevel
+      · cases has : first.scope? with
+        | none => simp only [has, Option.map_none, Option.getD_none, List.not_mem_nil] at further
+        | some pair =>
+          simp only [has, Option.map_some, Option.getD_some] at further
+          exact nested (.here atLevel) has (ih further)
+  unfold Kernel.Admission.Flow.declaredChecked
+  simp only
+  split
+  · rfl
+  · rename_i open_
+    refine absurd (Bool.and_eq_true_iff.mpr ⟨List.all_eq_true.mpr fun element atLevel => ?_,
+      List.all_eq_true.mpr fun scope inside => ?_⟩) open_
+    · exact holdsId_of_mem (declaredIn_of ground.canonical ground.headed ground.ended seated (.here atLevel))
+    · cases has : scope.scope? with
+      | none => rfl
+      | some pair =>
+        exact List.all_eq_true.mpr fun child held => holdsId_of_mem
+          (declaredIn_of ground.canonical ground.headed ground.ended seated (.inside (declared inside) has held))
+
+/-- A handler the law says a throw may begin, `handlersOf` lists. -/
+theorem handlersOf_of {reading : Reading} {program : Program} (ground : Grounded reading program) {thrower found : Element}
+    (seated : thrower ∈ program.elements) (holds : Laws.Flow.HandlersOf program thrower found) :
+    found ∈ Kernel.Admission.Flow.handlersOf reading program thrower := by
+  obtain ⟨chain, chained⟩ := Option.isSome_iff_exists.mp (chainOf_settled ground.ended seated)
+  obtain ⟨declared, settled⟩ := Option.isSome_iff_exists.mp
+    (declaredChecked_settled ground (handlerLevel_mem (thrower := thrower) (chain := chain)))
+  obtain ⟨handlers, checked⟩ : ∃ handlers, Kernel.Admission.Flow.handlersChecked reading program thrower = some handlers := by
+    unfold Kernel.Admission.Flow.handlersChecked
+    rw [chained, Option.bind_some, settled, Option.map_some]
+    exact ⟨_, rfl⟩
+  exact handlersOf_sound ground.canonical ground.faithful seated checked holds
+
+/-- A catcher the law says a raise may reach, `catchers` lists at the fuel the walk gives it: the Calls around the raise
+are reached within as many rounds as the program has elements. -/
+theorem catchers_of {reading : Reading} {program : Program} (ground : Grounded reading program) {element : Element}
+    (seated : element ∈ program.elements) {visit : Laws.Flow.Visit} (catcher : Laws.Flow.Catcher program element visit) :
+    ofLaw visit ∈ Kernel.Admission.Flow.catchers reading program element (program.elements.length + 1) := by
+  have level : ∀ {member : Element}, member ∈ program.elements →
+      localCatchers reading program member = some (Kernel.Admission.Flow.catchers.levelCatchers reading program member) := by
+    intro member inside
+    obtain ⟨chain, chained⟩ := Option.isSome_iff_exists.mp (chainOf_settled ground.ended inside)
+    have same := (chainOf_eq chained).1
+    unfold Kernel.Admission.Flow.localCatchers Kernel.Admission.Flow.catchers.levelCatchers
+    rw [chained, Option.map_some, ← same]
+    have last : (((if member.envelope?.isSome then [member] else []) ++ chain).getLast?).getD member = (chain.getLast?).getD member := by
+      split
+      · rw [List.getLast?_append]; cases chain.getLast? <;> rfl
+      · rfl
+    simp only [last]
+  have step : ∀ {member call : Element}, member ∈ program.elements → call ∈ callersOf program member → ∀ fuel,
+      ∀ visit ∈ Kernel.Admission.Flow.Visit.passes call :: Kernel.Admission.Flow.catchers reading program call fuel,
+        visit ∈ Kernel.Admission.Flow.catchers reading program member (fuel + 1) := by
+    intro member call inside calls fuel visit listed
+    cases located : program.processOf member.header with
+    | none => rw [callersOf_root located] at calls; cases calls
+    | some process =>
+      rw [callersOf_of located] at calls
+      obtain ⟨top, above, same⟩ := top_process ground.canonical ground.ended inside located
+      obtain ⟨chain, chained⟩ := Option.isSome_iff_exists.mp (chainOf_settled ground.ended inside)
+      have last : (((if member.envelope?.isSome then [member] else []) ++
+          ancestors program program.elements.length member.header.parent).getLast?).getD member = top := by
+        rw [← (chainOf_eq chained).1, ← top_last ground.canonical inside chained above]
+        split
+        · rw [List.getLast?_append]; cases chain.getLast? <;> rfl
+        · rfl
+      rw [Kernel.Admission.Flow.catchers]
+      simp only [last, same, Option.map_some, Option.getD_some]
+      exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨call, calls, listed⟩)
+  have grows : ∀ {fuel more : Nat} {member : Element}, fuel ≤ more → ∀ visit ∈ Kernel.Admission.Flow.catchers reading program member fuel,
+      visit ∈ Kernel.Admission.Flow.catchers reading program member more := by
+    intro fuel
+    induction fuel with
+    | zero => intro _ _ _ _ inside; simp only [Kernel.Admission.Flow.catchers, List.not_mem_nil] at inside
+    | succ fuel ih =>
+      intro more member bound visit inside
+      obtain ⟨fewer, rfl⟩ : ∃ fewer, more = fewer + 1 := ⟨more - 1, by omega⟩
+      rw [Kernel.Admission.Flow.catchers] at inside ⊢
+      rcases List.mem_append.mp inside with own | outward
+      · exact List.mem_append_left _ own
+      · refine List.mem_append_right _ ?_
+        revert outward
+        cases Kernel.Program.processOf _ _ with
+        | none => exact id
+        | some process =>
+          intro outward
+          obtain ⟨call, calls, listed⟩ := List.mem_flatMap.mp outward
+          refine List.mem_flatMap.mpr ⟨call, calls, ?_⟩
+          rcases List.mem_cons.mp listed with rfl | further
+          · exact List.mem_cons_self
+          · exact List.mem_cons_of_mem _ (ih (Nat.le_of_succ_le_succ bound) _ further)
+  have rounds : ∀ {fuel depth : Nat} {found : List Element}, (∀ member ∈ found, member ∈ program.elements ∧ ∀ rest,
+        ∀ visit ∈ Kernel.Admission.Flow.catchers reading program member rest,
+          visit ∈ Kernel.Admission.Flow.catchers reading program element (depth + rest)) →
+      ∀ member ∈ callerClosure program fuel found, ∀ rest, ∀ visit ∈ Kernel.Admission.Flow.catchers reading program member rest,
+        visit ∈ Kernel.Admission.Flow.catchers reading program element (depth + fuel + rest) := by
+    intro fuel
+    induction fuel with
+    | zero => exact fun held member inside => (held member inside).2
+    | succ fuel ih =>
+      intro depth found held member inside rest visit listed
+      simp only [Kernel.Admission.Flow.callerClosure] at inside
+      split at inside
+      · exact grows (by omega) _ ((held member inside).2 rest visit listed)
+      · rw [show depth + (fuel + 1) + rest = depth + 1 + fuel + rest by omega]
+        refine ih (depth := depth + 1) (fun other grown => ?_) member inside rest visit listed
+        rcases List.mem_append.mp grown with old | fresh
+        · exact ⟨(held other old).1, fun rest visit listed => grows (by omega) _ ((held other old).2 rest visit listed)⟩
+        · obtain ⟨base, baseIn, calls⟩ := List.mem_flatMap.mp (List.mem_filter.mp fresh).1
+          obtain ⟨baseSeated, goes⟩ := held base baseIn
+          refine ⟨callersOf_own calls, fun rest visit listed => ?_⟩
+          rw [show depth + 1 + rest = depth + (rest + 1) by omega]
+          exact goes _ _ (step baseSeated calls rest visit (List.mem_cons_of_mem _ listed))
+  obtain ⟨origins, made⟩ := Option.isSome_iff_exists.mp (originsOf_settled (program := program) element)
+  obtain ⟨_, owned, _⟩ := originsOf_sound seated made
+  have settled : catchersChecked reading program element = some (origins.flatMap fun origin =>
+      ((localCatchers reading program origin).getD []) ++ (callersOf program origin).map Kernel.Admission.Flow.Visit.passes) := by
+    unfold Kernel.Admission.Flow.catchersChecked
+    rw [made, Option.bind_some]
+    exact ite_eq_left (List.all_eq_true.mpr fun origin held => by rw [level (owned origin held)]; rfl)
+  obtain ⟨origin, held, listed⟩ := List.mem_flatMap.mp (catchersChecked_sound ground.canonical ground.faithful seated settled catcher)
+  simp only [Kernel.Admission.Flow.originsOf] at made
+  split at made
+  · cases made
+    have reached := rounds (fuel := program.elements.length) (depth := 0) (found := [element])
+      (fun member inside => by rw [List.mem_singleton.mp inside]; exact ⟨seated, fun _ _ => by simp only [Nat.zero_add]; exact id⟩)
+      origin held 1 (ofLaw visit)
+    rw [Nat.zero_add] at reached
+    refine reached ?_
+    rcases List.mem_append.mp listed with own | passed
+    · rw [level (owned origin held), Option.getD_some] at own
+      rw [Kernel.Admission.Flow.catchers]
+      exact List.mem_append_left _ own
+    · obtain ⟨call, calls, same⟩ := List.mem_map.mp passed
+      exact step (owned origin held) calls 0 _ (same ▸ List.mem_cons_self)
+  · cases made
+
+/-- An Error a run may raise and nothing catches, `contribution` counts as removing the whole instance. -/
+theorem unhandled_counted {reading : Reading} {program : Program} (ground : Grounded reading program) {element : Element}
+    (seated : element ∈ program.elements) {region : Laws.Flow.Region} (unhandled : Laws.Flow.Unhandled program element region) :
+    ∃ withdrawal ∈ (contribution reading program element).withdraws, regionOf withdrawal = region := by
+  obtain ⟨fails, ⟨code, raises, escapes⟩, rfl⟩ := unhandled
+  have escaping := escapesAlong_of ground.canonical ground.headed ground.ended ground.single ground.errors seated
+    (chain := []) ⟨code, raises, escapes, nofun⟩
+  refine ⟨{ source := element.header.id, root := none, inclusive := false, everything := true }, ?_, rfl⟩
+  unfold Kernel.Admission.Flow.escapesAlong at escaping
+  simp only [List.all_nil, Bool.and_true] at escaping
+  simp only [Kernel.Admission.Flow.contribution, Kernel.Admission.Flow.unhandled, Kernel.Admission.Flow.escapes, fails, escaping,
+    BEq.rfl, Bool.and_self, ite_true, List.mem_singleton]
+
+theorem contribution_run {reading : Reading} {program : Program} (faithful : Faithful reading program) (element : Element) :
+    (contribution reading program element).footprint = Laws.Flow.runFootprint program element := by
+  simp only [Kernel.Admission.Flow.contribution, faithful.writes, Laws.Flow.runFootprint]
+
+/-- What the law says a completion makes beside its own way, `beyond` lists. -/
+theorem beyond_of {reading : Reading} {program : Program} (ground : Grounded reading program) {element : Element}
+    (seated : element ∈ program.elements) {visit : Laws.Flow.Visit} (beyond : Laws.Flow.Beyond program element visit) :
+    ofLaw visit ∈ Kernel.Admission.Flow.beyond reading program element true := by
+  unfold Kernel.Admission.Flow.beyond
+  rcases beyond with ⟨raises, catcher⟩ | besides
+  · refine List.mem_append_left _ ?_
+    rw [ite_eq_left (ground.faithful.raises _ raises)]
+    exact catchers_of ground seated catcher
+  refine List.mem_append_right _ ?_
+  unfold Kernel.Admission.Flow.beyond.besides
+  have fellows : ∀ {thrower own : Element} {visit : Kernel.Admission.Flow.Visit}, Laws.Flow.Handler element →
+      thrower ∈ program.elements → Laws.Flow.Compensates thrower → Laws.Flow.HandlersOf program thrower own →
+      own.header.id = element.header.id →
+      visit ∈ (Kernel.Admission.Flow.handlersOf reading program thrower).map Kernel.Admission.Flow.Visit.enters ++ [.completes thrower] →
+      visit ∈ (program.elements.filter fun thrower => reading.compensates thrower &&
+          (Kernel.Admission.Flow.handlersOf reading program thrower).any (·.header.id == element.header.id)).flatMap fun thrower =>
+          (Kernel.Admission.Flow.handlersOf reading program thrower).map Kernel.Admission.Flow.Visit.enters ++ [.completes thrower] := by
+    intro thrower own visit _ member compensates holds same listed
+    refine List.mem_flatMap.mpr ⟨thrower, List.mem_filter.mpr ⟨member, ?_⟩, listed⟩
+    rw [ground.faithful.compensates _ compensates, Bool.true_and]
+    exact List.any_eq_true.mpr ⟨own, handlersOf_of ground member holds, beq_iff_eq.mpr same⟩
+  cases besides with
+  | compensated compensates holds =>
+    refine List.mem_append_left _ (List.mem_append_left _ ?_)
+    rw [ite_eq_left (ground.faithful.compensates _ compensates)]
+    exact List.mem_map.mpr ⟨_, handlersOf_of ground seated holds, rfl⟩
+  | fellow isHandler member compensates ownHolds same holds =>
+    refine List.mem_append_left _ (List.mem_append_right _ ?_)
+    simp only [handler_of ground.faithful isHandler, Bool.and_self, ite_true]
+    exact fellows isHandler member compensates ownHolds same
+      (List.mem_append_left _ (List.mem_map.mpr ⟨_, handlersOf_of ground member holds, rfl⟩))
+  | trigger isHandler member compensates ownHolds same =>
+    refine List.mem_append_left _ (List.mem_append_right _ ?_)
+    simp only [handler_of ground.faithful isHandler, Bool.and_self, ite_true]
+    exact fellows isHandler member compensates ownHolds same (List.mem_append_right _ List.mem_cons_self)
+  | signalled caught => exact List.mem_append_right _ (signalsCaught_mem caught)
 
 end Kernel.Laws.Admission.Flow

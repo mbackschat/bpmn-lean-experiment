@@ -721,6 +721,21 @@ theorem entered_of_admit {program : Program} (admitted : AdmissionRegistry.admit
     exact Laws.Admission.Flow.entered_apart grounded (references_of_admit admitted) member has
       (fanOuts_of_admit admitted scheduled member).entered first second distinct closing pair
 
+/-- **The instances of every parallel loop of an admitted program are apart** (`QueuingMechanism.instances`). -/
+theorem instances_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .instances left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | instances member looped parallel pair =>
+    have passed := findings_nil_of_admit admitted .loopInstances (by simp [Check.sequence])
+    simp only [Check.findings, located, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
+    have free := passed _ member
+    unfold AdmissionRegistry.loopInstances at free
+    rw [show _ = some _ from looped, Option.bind_some] at free
+    obtain ⟨quiet, lasts⟩ := Laws.Admission.MultiInstance.instances_of_concurrentInstances free scheduled parallel
+    exact Laws.Admission.Flow.instances_apart grounded member quiet lasts pair
+
 /-- **Every Escalation throw of an admitted program goes on apart from what it starts beside itself**
 (`QueuingMechanism.escalated`). -/
 theorem escalated_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)

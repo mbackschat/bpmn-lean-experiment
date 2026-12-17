@@ -490,6 +490,14 @@ theorem broadcasts_closed {program : Program} {wakes : List Kernel.Admission.Flo
   simp only [catches_eq waits', Option.any_some,
     sameSignal_of ((Laws.Flow.sameSignal_equivalence program).trans (of_sameSignal held) same)]
 
+/-- A batch holds only the resumptions `broadcasts` was given. -/
+theorem broadcasts_within {program : Program} {wakes : List Kernel.Admission.Flow.Visit}
+    {batch : SignalTrigger × List Kernel.Admission.Flow.Visit}
+    (made : batch ∈ Kernel.Admission.Flow.broadcasts program wakes) : ∀ visit ∈ batch.2, visit ∈ wakes := by
+  unfold Kernel.Admission.Flow.broadcasts at made
+  obtain ⟨first, _, rfl⟩ := List.mem_map.mp made
+  exact fun _ inside => (List.mem_filter.mp inside).1
+
 /-- Every Signal subscription the law says a throw may resume is among those `signalsCaught` lists. -/
 theorem signalsCaught_mem {program : Program} {element : Element} {visit : Laws.Flow.Visit}
     (caught : Laws.Flow.SignalCaught program element visit) : ofLaw visit ∈ Kernel.Admission.Flow.signalsCaught program element := by

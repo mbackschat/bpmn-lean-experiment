@@ -454,6 +454,16 @@ theorem beyondAlong_own {reading : Reading} {program : Program} {element : Eleme
   · obtain ⟨visit, made, rfl⟩ := List.mem_map.mp besides
     exact besides_own visit made
 
+theorem beyond_own {reading : Reading} {program : Program} {element : Element} (member : element ∈ program.elements)
+    {completes : Bool} : ∀ visit ∈ Kernel.Admission.Flow.beyond reading program element completes, Owned program visit :=
+  fun visit inside => by
+    unfold Kernel.Admission.Flow.beyond at inside
+    rcases List.mem_append.mp inside with raised | besides
+    · split at raised
+      · exact catchers_own member visit raised
+      · cases raised
+    · exact besides_own visit besides
+
 theorem onwardAlong_own {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk} {element : Element}
     {chain : List ElementId} :
     ∀ taken ∈ Kernel.Admission.Flow.onwardAlong reading program walk element chain, Owned program taken.1 := fun taken inside => by
@@ -663,6 +673,12 @@ theorem closureWalk_owns {reading : Reading} {program : Program} {walk : Kernel.
   refine search_owns _ _ _ _ _ (fun _ inside => (nomatch inside)) (fun _ inside => (nomatch inside)) fun taken inside => ?_
   obtain ⟨visit, held, rfl⟩ := List.mem_map.mp inside
   exact starts visit held
+
+/-- The resumptions a checked closure lists are the program's own. -/
+theorem checkedWalk_wakes {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk}
+    {begun : List Kernel.Admission.Flow.Visit} (owned : ∀ visit ∈ begun, Owned program visit) :
+    ∀ visit ∈ (checkedWalk reading program walk begun).wakes, Owned program visit :=
+  (closureWalk_owns (reading := reading) (walk := walk) owned).2
 
 /-- Two of the program's own visits with one identifier are one visit. -/
 theorem owned_unique {program : Program} (canonical : Canonical program) {member : Kernel.Admission.Flow.Visit}
