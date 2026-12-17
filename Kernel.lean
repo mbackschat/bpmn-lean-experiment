@@ -319,6 +319,7 @@ public import Kernel.Proofs.Concurrency.EqualHandlers
 public import Kernel.Proofs.Concurrency.EqualHook
 public import Kernel.Proofs.Concurrency.EqualIndex
 public import Kernel.Proofs.Concurrency.EqualInside
+public import Kernel.Proofs.Concurrency.EqualKept
 public import Kernel.Proofs.Concurrency.EqualKeys
 public import Kernel.Proofs.Concurrency.EqualKind
 public import Kernel.Proofs.Concurrency.EqualLawful
