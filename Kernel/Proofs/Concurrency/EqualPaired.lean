@@ -521,9 +521,10 @@ theorem heads_apart {k k' batch batch' : UnitKey} {signal signal' : Signal} (one
   · exact head'.least _ _ head.queued same before
   · exact head.least _ _ head'.queued same.symm after_
 
-/-- **The schedules of one closure agree, off the ghost.** Two signals are paired by the ghost's invariant; what is left of two tokens or
-idle checks is where a group's last signal parts from the other burst (`drains`, one spot where none does, `spots_of_standing`). -/
-theorem schedules_agree_of_ghost (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit ctx.program s) (kinds : ∀ i, UnitKind ctx inv (K i)) (sorted : Sorted K)
+/-- **What the composition asks of one closure, off the ghost** (`schedulesAgree_of`). Two signals are paired by the ghost's invariant; what is
+left of two tokens or idle checks is where a group's last signal parts from the other burst (`drains`, one spot where none does,
+`spots_of_standing`). -/
+theorem supplied_of_ghost (fit : ∀ s, inv s → Fit ctx.program s) (kinds : ∀ i, UnitKind ctx inv (K i)) (sorted : Sorted K)
     {log : RunLog} {start : State} (holds : ∀ d s, Reached ctx log start d s → inv s)
     (steps : Steps Registry.hooks ctx (Covering K) rule log { start with reporting := [] }) (started : StartHolds ctx (Covering K) rule { start with reporting := [] })
     (batched : Batched ctx rule log { start with reporting := [] })
@@ -536,10 +537,9 @@ theorem schedules_agree_of_ghost (lawful : Lawful ctx.program) (fit : ∀ s, inv
       ∃ spot, Spotted ctx rule (Covering K) (fun other => other = itemAt work ∨ ∃ key, other = .signal key) (fun other => other = itemAt work' ∨ ∃ key, other = .signal key) d log' s g spot)
     (strangers : ∀ {d log' s g own own' spot work work'}, Derived Registry.hooks ctx rule none log { start with reporting := [] } (rule.start { start with reporting := [] }) d log' s g →
       work ≠ work' → actEnabled Registry.hooks ctx d (.unit work) s → actEnabled Registry.hooks ctx d (.unit work') s → Bursts s (itemAt work) own → Bursts s (itemAt work') own' →
-      Strangers ctx inv K d s (sideOf ctx rule own d log' s g spot) (sideOf ctx rule own' d log' s g fun y x => (spot x y).swap))
-    {committed : State × RunLog} (run : Runs Registry.hooks ctx log start (.ok committed)) {outcome : Except Failure (State × RunLog)}
-    (other : Runs Registry.hooks ctx log start outcome) : ∃ last, outcome = .ok (committed.1, last) := by
-  refine schedules_agree lawful fit kinds holds (fun d s work work' ⟨log', reach⟩ enabled enabled' apart => ?_) run other
+      Strangers ctx inv K d s (sideOf ctx rule own d log' s g spot) (sideOf ctx rule own' d log' s g fun y x => (spot x y).swap)) :
+    Supplied ctx log start := by
+  refine ⟨inv, ι, K, fit, kinds, holds, fun d s work work' ⟨log', reach⟩ enabled enabled' apart => ?_⟩
   obtain ⟨g, pre⟩ := derived_of_reaches (rule := rule) reach (rule.start _)
   have distinct : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none log { start with reporting := [] } (rule.start { start with reporting := [] }) d' log' a ga → Distinct a :=
     fun derived => (fit _ (holds _ _ ⟨_, derived.reaches⟩)).settled.formed.distinct
