@@ -1,5 +1,6 @@
 module
 
+public import Kernel.Admission.Flow.Check
 public import Kernel.Admission.Flow.Closure
 public import Kernel.Laws.Admission.Flow
 public import Kernel.Laws.Flow.Concurrent
@@ -84,24 +85,31 @@ structure Faithful (reading : Reading) (program : Program) : Prop where
   boundaryWrites : ∀ boundary, reading.fires boundary = catchWrites boundary.subscription
   begins : reading.begins = Kernel.Admission.Flow.handlersBegun reading program
 
-/-- `Reading.begins` holds every handler the law says a Compensation throw or Cancel End may begin, as it does on an
-admitted program (`Check.lean`'s `begins_handlers`). -/
+/-- `Reading.begins` lists, for every Compensation throw and Cancel End, every handler the law says it may begin, as it does on
+an admitted program (`Check.lean`'s `begins_handlers`). -/
 @[expose] def BeginsHandlers (reading : Reading) (program : Program) : Prop :=
   ∀ thrower ∈ program.elements, Laws.Flow.Compensates thrower →
-    ∃ handlers, (thrower.header.id, handlers) ∈ reading.begins ∧
+    ∃ handlers, Kernel.Admission.Flow.tabled reading thrower.header.id = some handlers ∧
       ∀ handler, Laws.Flow.HandlersOf program thrower handler → handler.header.id ∈ handlers
 
-/-- The table of who begins which handler reads nothing of the table itself. -/
-theorem handlersBegun_begins (reading : Reading) (program : Program) (begins : List (ElementId × List ElementId)) :
-    Kernel.Admission.Flow.handlersBegun { reading with begins } program =
-      Kernel.Admission.Flow.handlersBegun reading program := by rfl
+/-- Which elements are handlers reads nothing of the table. -/
+theorem handler_begins (reading : Reading) (begins : List (ElementId × List ElementId)) :
+    handler { reading with begins } = handler reading := by rfl
 
-theorem handlersBegun_mem {reading : Reading} {program : Program} {thrower : Element} (seated : thrower ∈ program.elements)
-    (compensates : reading.compensates thrower = true) :
-    (thrower.header.id, (Kernel.Admission.Flow.handlersOf reading program thrower).map (·.header.id)) ∈
-      Kernel.Admission.Flow.handlersBegun reading program := by
-  unfold Kernel.Admission.Flow.handlersBegun
-  exact List.mem_map.mpr ⟨thrower, List.mem_filter.mpr ⟨seated, compensates⟩, rfl⟩
+/-- What the table lists for a throw is an entry of `Reading.begins`. -/
+theorem tabled_mem {reading : Reading} {thrower : ElementId} {handlers : List ElementId}
+    (listed : Kernel.Admission.Flow.tabled reading thrower = some handlers) : (thrower, handlers) ∈ reading.begins := by
+  unfold Kernel.Admission.Flow.tabled at listed
+  obtain ⟨⟨id, _⟩, found, rfl⟩ := Option.map_eq_some_iff.mp listed
+  have same : id = thrower := beq_iff_eq.mp (List.find?_some (p := fun entry : ElementId × List ElementId => entry.1 == thrower) found)
+  exact same ▸ List.mem_of_find?_eq_some found
+
+/-- A throw with an entry in `Reading.begins` has one the table lists. -/
+theorem tabled_isSome {reading : Reading} {thrower : ElementId} {handlers : List ElementId}
+    (listed : (thrower, handlers) ∈ reading.begins) : (Kernel.Admission.Flow.tabled reading thrower).isSome = true := by
+  unfold Kernel.Admission.Flow.tabled
+  rw [Option.isSome_map]
+  exact List.find?_isSome.mpr ⟨_, listed, beq_iff_eq.mpr rfl⟩
 
 /-! ## Identifiers -/
 
@@ -337,17 +345,29 @@ theorem handler_sound {reading : Reading} {program : Program} (faithful : Faithf
     obtain ⟨⟨header, payload⟩, has, start⟩ := Option.bind_eq_some_iff.mp found
     exact .inr ⟨subscription, ⟨header, payload, has, start⟩, (faithful.compensationStart subscription).mp takes⟩
 
-/-- The handlers the walk's bare search finds, as the checker's search filters them (`handlersChecked`). -/
-theorem handlersOf_eq {reading : Reading} {program : Program} {thrower : Element} :
-    Kernel.Admission.Flow.handlersOf reading program thrower =
-      let chain := ancestors program program.elements.length thrower.header.parent
-      let scope := chain.find? fun scope => !((scope.scope?).bind fun (_, payload) => payload.kind.start?).isSome
-      (declaredIn program program.elements.length (match scope with
-        | some scope => program.children (some scope.header.id)
-        | none => program.siblings ((chain.getLast?).getD thrower).header)).filter fun element =>
-        handler reading element && Kernel.Admission.Flow.handedTo program (scope.map (·.header.id)) element := by
+/-- A handler the table lists for a throw is among the throw's. -/
+theorem handlersOf_mem {reading : Reading} {program : Program} (canonical : Canonical program) {thrower found : Element}
+    {handlers : List ElementId} (listed : Kernel.Admission.Flow.tabled reading thrower.header.id = some handlers)
+    (seated : found ∈ program.elements) (inside : found.header.id ∈ handlers) :
+    found ∈ Kernel.Admission.Flow.handlersOf reading program thrower := by
   unfold Kernel.Admission.Flow.handlersOf
-  rfl
+  rw [listed, Option.getD_some]
+  exact List.mem_filterMap.mpr ⟨_, inside, canonical.element found seated⟩
+
+/-- A handler's completion begins again every handler a throw that may have begun it may begin, and goes on after that throw. -/
+theorem fellows_mem {reading : Reading} {program : Program} {element : Element} {thrower : ElementId} {handlers : List ElementId}
+    (listed : (thrower, handlers) ∈ reading.begins) (own : element.header.id ∈ handlers) :
+    (∀ found ∈ program.elements, handler reading found = true → found.header.id ∈ handlers →
+      .enters found ∈ Kernel.Admission.Flow.fellows reading program element) ∧
+    ∀ found ∈ program.elements, reading.compensates found = true → found.header.id = thrower →
+      .completes found ∈ Kernel.Admission.Flow.fellows reading program element := by
+  have mine : (thrower, handlers) ∈ reading.begins.filter (·.2.contains element.header.id) :=
+    List.mem_filter.mpr ⟨listed, List.contains_iff_mem.mpr own⟩
+  unfold Kernel.Admission.Flow.fellows
+  refine ⟨fun found seated handles inside => List.mem_append_left _ (List.mem_map.mpr ⟨found, List.mem_filter.mpr ⟨seated, ?_⟩, rfl⟩),
+    fun found seated compensates same => List.mem_append_right _ (List.mem_map.mpr ⟨found, List.mem_filter.mpr ⟨seated, ?_⟩, rfl⟩)⟩
+  · exact Bool.and_eq_true_iff.mpr ⟨handles, List.any_eq_true.mpr ⟨_, mine, List.contains_iff_mem.mpr inside⟩⟩
+  · exact Bool.and_eq_true_iff.mpr ⟨compensates, List.any_eq_true.mpr ⟨_, mine, beq_iff_eq.mpr same.symm⟩⟩
 
 /-- A subject the law gives a handler is among those `subjectsOf` lists. -/
 theorem subjectsOf_mem {program : Program} {found : Element} {id : ElementId} (subject : Laws.Flow.SubjectOf program found id) :
@@ -631,12 +651,12 @@ theorem mayHold_of {program : Program} (canonical : Canonical program) {element 
 theorem releasedBy_mem {program : Program} (canonical : Canonical program) {written : NameSet} {element : Element}
     {mayWait : Element → Bool} (seated : element ∈ program.elements) (holds : Laws.Flow.MayHold program element)
     (reads : (Laws.Flow.ReleaseReads program element).meets written = true) (waits : mayWait element = true) :
-    ofLaw (.released element) ∈ Kernel.Admission.Flow.releasedBy program written mayWait := by
-  unfold Kernel.Admission.Flow.releasedBy
-  refine List.mem_map.mpr ⟨element, List.mem_filter.mpr ⟨seated, ?_⟩, rfl⟩
+    ofLaw (.released element) ∈ Kernel.Admission.Flow.releasedBy program (Kernel.Admission.Flow.holders program) written mayWait := by
+  unfold Kernel.Admission.Flow.releasedBy Kernel.Admission.Flow.holders
+  refine List.mem_map.mpr ⟨element, List.mem_filter.mpr ⟨List.mem_filter.mpr ⟨seated, mayHold_of canonical seated holds⟩, ?_⟩, rfl⟩
   have same : releaseReads program element = Laws.Flow.ReleaseReads program element := by
     rw [Laws.IL.releaseReads_eq, Laws.Flow.ReleaseReads]
-  simp only [mayHold_of canonical seated holds, same, reads, waits, Bool.and_self]
+  simp only [same, reads, waits, Bool.and_self]
 
 /-- What an element's run writes, by `running`: its footprint's writes and the reading's. -/
 theorem running_writes {reading : Reading} {program : Program} {element : Element} :
@@ -918,7 +938,7 @@ theorem mayMakeTrue_of {program : Program} {written more : NameSet} {visit : Law
 
 /-- **`usesOf` holds every use of the law** (`Laws.Flow.Uses`), for the elements `completed` lists and the names `written`
 holds: each use the law makes is listed for the same thing, taking it where the law takes it. `handles` is what
-`handlersChecked` settles of the handlers a throw may begin (`Kernel.Laws.Admission.Flow.handlersOf_sound`). -/
+`Reading.begins` lists of the handlers a throw may begin (`Kernel.Laws.Admission.Flow.handlersOf_of`). -/
 theorem usesOf_sound {reading : Reading} {program : Program} (faithful : Faithful reading program)
     (waits : ∀ {element : Element}, Laws.Flow.WaitsGateway element →
       element.gateway?.any (fun (_, payload) => (routing payload).waits) = true)
@@ -1424,9 +1444,10 @@ theorem Counts.step {reading : Reading} {program : Program} {walk : Kernel.Admis
 
 private theorem finished {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk} {found : Closure}
     (counts : Counts reading program walk found) {answer : Closure}
-    (made : answer = { found with footprint := found.footprint.union { reads := wokenReads program found.footprint.writes } }) :
+    (made : answer = Kernel.Admission.Flow.settledReads program found) :
     Counts reading program walk answer ∧ Woken program answer := by
   subst made
+  unfold Kernel.Admission.Flow.settledReads
   have same := footprint_reads found.footprint (wokenReads program found.footprint.writes)
   refine ⟨fun taken inside => (counts taken inside).keep ⟨(footprint_left _ _).1, ?_,
     fun _ => id, fun _ => id, fun _ => id, fun _ => id, id⟩, ?_⟩
@@ -1475,11 +1496,11 @@ private theorem visit_counts {reading : Reading} {program : Program} {walk : Ker
     ⟨reads ran.1, writes ran.2, (NamesWithin.refl _).left.trans added, fun _ inside => removed ▸ List.mem_append_left _ inside,
       (NamesWithin.refl _).right.trans added, fun element same => ⟨begun.2 element same, opens.2 element same⟩, completed.2, ends.2⟩
 
-private theorem search_counts {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk} :
+private theorem search_counts {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk} {held : List Element} :
     ∀ (fuel : Nat) (frontier : List Kernel.Admission.Flow.Task) (seen : List ((Nat × ElementId) × Option ElementId)) (found : Closure)
       (armed : Bool), Counts reading program walk found →
-        Counts reading program walk (Kernel.Admission.Flow.closureWalk.go reading program walk fuel frontier seen found armed) ∧
-          Woken program (Kernel.Admission.Flow.closureWalk.go reading program walk fuel frontier seen found armed) := by
+        Counts reading program walk (Kernel.Admission.Flow.closureWalk.go reading program walk held fuel frontier seen found armed) ∧
+          Woken program (Kernel.Admission.Flow.closureWalk.go reading program walk held fuel frontier seen found armed) := by
   intro fuel
   induction fuel with
   | zero => intro frontier _ found _ counts; cases frontier <;> exact finished counts rfl
@@ -1641,11 +1662,17 @@ private theorem callers_own {program : Program} {process : CalledProcess} :
 private theorem handlersOf_own {reading : Reading} {program : Program} {thrower : Element} :
     ∀ handler ∈ Kernel.Admission.Flow.handlersOf reading program thrower, handler ∈ program.elements := fun _ inside => by
   unfold Kernel.Admission.Flow.handlersOf at inside
-  refine declaredIn_mem ?_ _ (List.mem_filter.mp inside).1
-  intro member held
-  split at held
-  · exact mem_children held
-  · exact mem_siblings held
+  obtain ⟨_, _, found⟩ := List.mem_filterMap.mp inside
+  exact element?_mem found
+
+private theorem fellows_own {reading : Reading} {program : Program} {element : Element} :
+    ∀ visit ∈ Kernel.Admission.Flow.fellows reading program element, Owned program visit := fun visit inside => by
+  unfold Kernel.Admission.Flow.fellows at inside
+  rcases List.mem_append.mp inside with fellow | trigger
+  · obtain ⟨handler, held, rfl⟩ := List.mem_map.mp fellow
+    exact .enters (List.mem_filter.mp held).1
+  · obtain ⟨thrower, held, rfl⟩ := List.mem_map.mp trigger
+    exact .completes (List.mem_filter.mp held).1
 
 private theorem catching_own {program : Program} {picks : Subscription → Bool} :
     ∀ visit ∈ program.elements.flatMap (Kernel.Admission.Flow.catching picks), Owned program visit := fun visit inside => by
@@ -1716,11 +1743,7 @@ private theorem besides_own {reading : Reading} {program : Program} {element : E
         exact .enters (handlersOf_own handler held)
       · cases compensated
     · split at continued
-      · obtain ⟨thrower, throws, either⟩ := List.mem_flatMap.mp continued
-        rcases List.mem_append.mp either with fellow | trigger
-        · obtain ⟨handler, held, rfl⟩ := List.mem_map.mp fellow
-          exact .enters (handlersOf_own handler held)
-        · exact List.mem_singleton.mp trigger ▸ .completes (List.mem_filter.mp throws).1
+      · exact fellows_own visit continued
       · cases continued
   · exact signalsCaught_own visit caught
 
@@ -1801,11 +1824,11 @@ theorem entering_own {reading : Reading} {program : Program} {element : Element}
     · exact List.mem_singleton.mp empty ▸ .completes member
     · cases empty
 
-theorem releasedBy_own {program : Program} {written : NameSet} {mayWait : Element → Bool} :
-    ∀ visit ∈ Kernel.Admission.Flow.releasedBy program written mayWait, Owned program visit := fun visit inside => by
+theorem releasedBy_own {program : Program} {held : List Element} (hosted : ∀ element ∈ held, element ∈ program.elements) {written : NameSet} {mayWait : Element → Bool} :
+    ∀ visit ∈ Kernel.Admission.Flow.releasedBy program held written mayWait, Owned program visit := fun visit inside => by
   unfold Kernel.Admission.Flow.releasedBy at inside
-  obtain ⟨element, held, rfl⟩ := List.mem_map.mp inside
-  exact .released (List.mem_filter.mp held).1
+  obtain ⟨element, listed, rfl⟩ := List.mem_map.mp inside
+  exact .released (hosted _ (List.mem_filter.mp listed).1)
 
 /-- Every resumption `opened` lists is the program's own. -/
 theorem opened_own {program : Program} {element : Element} (member : element ∈ program.elements) {halts : Bool} :
@@ -1912,12 +1935,13 @@ private theorem entryTasks_own {reading : Reading} {program : Program} {walk : K
       · exact passed_own (fun other held => List.mem_singleton.mp held ▸ seated) task raised
       · cases raised
 
-private theorem search_owns {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk} :
+private theorem search_owns {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk} {held : List Element}
+    (hosted : ∀ element ∈ held, element ∈ program.elements) :
     ∀ (fuel : Nat) (frontier : List Kernel.Admission.Flow.Task) (seen : List ((Nat × ElementId) × Option ElementId))
       (found : Closure) (armed : Bool), OwnsAll program found.taken → (∀ visit ∈ found.wakes, Owned program visit) →
         (∀ task ∈ frontier, OwnsTask program task) →
-        OwnsAll program (Kernel.Admission.Flow.closureWalk.go reading program walk fuel frontier seen found armed).taken ∧
-          ∀ visit ∈ (Kernel.Admission.Flow.closureWalk.go reading program walk fuel frontier seen found armed).wakes,
+        OwnsAll program (Kernel.Admission.Flow.closureWalk.go reading program walk held fuel frontier seen found armed).taken ∧
+          ∀ visit ∈ (Kernel.Admission.Flow.closureWalk.go reading program walk held fuel frontier seen found armed).wakes,
             Owned program visit := by
   intro fuel
   induction fuel with
@@ -1960,8 +1984,8 @@ private theorem search_owns {reading : Reading} {program : Program} {walk : Kern
         · exact both (both ownNext ownReleased) (visiting_own conditionalCatches_own)
         · exact both ownNext ownReleased
       have releases : ∀ {written : NameSet} {mayWait : Element → Bool} {fresh : Kernel.Admission.Flow.Visit → Bool},
-          ∀ task ∈ visiting ((Kernel.Admission.Flow.releasedBy program written mayWait).filter fresh) none, OwnsTask program task :=
-        visiting_own fun released held => releasedBy_own released (List.mem_filter.mp held).1
+          ∀ task ∈ visiting ((Kernel.Admission.Flow.releasedBy program held written mayWait).filter fresh) none, OwnsTask program task :=
+        visiting_own fun released inside => releasedBy_own hosted released (List.mem_filter.mp inside).1
       have following : ∀ {element : Element} {entries : List Kernel.Admission.Flow.Entry}, element ∈ program.elements →
           ∀ task ∈ Kernel.Admission.Flow.onwardAlong reading program walk entries element top ++
             ((if reading.raises element = true then [Kernel.Admission.Flow.Task.raise (element, top)] else []) ++
@@ -2010,7 +2034,7 @@ theorem closureWalk_owns {reading : Reading} {program : Program} {walk : Kernel.
     OwnsAll program (Kernel.Admission.Flow.closureWalk reading program walk begun).taken ∧
       ∀ visit ∈ (Kernel.Admission.Flow.closureWalk reading program walk begun).wakes, Owned program visit := by
   unfold Kernel.Admission.Flow.closureWalk
-  exact search_owns _ _ _ _ _ (fun _ inside => (nomatch inside)) (fun _ inside => (nomatch inside)) (visiting_own starts)
+  exact search_owns (fun _ inside => (List.mem_filter.mp inside).1) _ _ _ _ _ (fun _ inside => (nomatch inside)) (fun _ inside => (nomatch inside)) (visiting_own starts)
 
 /-! ## What the walk's readings find, both ways
 
@@ -2568,7 +2592,7 @@ theorem mayRemove_of {reading : Reading} {program : Program} (canonical : Canoni
   | removes removes => exact .inl removes
   | begun seated compensates handles _ located around ih =>
     obtain ⟨handlers, listed, every⟩ := begins _ seated compensates
-    exact .inr (beneath_of canonical (handlersEnded_closed listed (answers ih) (every _ handles)) located
+    exact .inr (beneath_of canonical (handlersEnded_closed (tabled_mem listed) (answers ih) (every _ handles)) located
       ⟨_, canonical.element _ (handlersOf_seated handles)⟩ around)
   | called located processed member calls _ ih =>
     exact ih.imp (.called located processed member calls) (beneath_called canonical located processed member calls)
@@ -3243,15 +3267,13 @@ theorem declaredIn_sound {program : Program} : ∀ {fuel : Nat} {level : List El
         simp only [has, Option.map_some, Option.getD_some] at further
         exact nested (.here atLevel) has (ih further)
 
-/-- What the law says a completion makes beside its own way, `beyond` lists, where `catchers` and `handlersOf` list all
-the law has (`catchers_of`, `handlersOf_of`). -/
+/-- What the law says a completion makes beside its own way, `beyond` lists, where `catchers` and `Reading.begins` list all
+the law has (`catchers_of`, `begins_handlers`). -/
 theorem beyond_lists {reading : Reading} {program : Program} (ground : Grounded reading program) {element : Element}
     (seated : element ∈ program.elements) {visit : Laws.Flow.Visit}
     (caught : Laws.Flow.Catcher program element visit →
       ofLaw visit ∈ Kernel.Admission.Flow.catchers reading program element)
-    (handled : ∀ {thrower found : Element}, thrower ∈ program.elements → Laws.Flow.HandlersOf program thrower found →
-      found ∈ Kernel.Admission.Flow.handlersOf reading program thrower)
-    (beyond : Laws.Flow.Beyond program element visit) :
+    (begins : BeginsHandlers reading program) (beyond : Laws.Flow.Beyond program element visit) :
     ofLaw visit ∈ Kernel.Admission.Flow.beyond reading program element true := by
   unfold Kernel.Admission.Flow.beyond
   rcases beyond with ⟨raises, catcher⟩ | besides
@@ -3260,31 +3282,23 @@ theorem beyond_lists {reading : Reading} {program : Program} (ground : Grounded 
     exact caught catcher
   refine List.mem_append_right _ ?_
   unfold Kernel.Admission.Flow.beyond.besides
-  have fellows : ∀ {thrower own : Element} {visit : Kernel.Admission.Flow.Visit}, Laws.Flow.Handler element →
-      thrower ∈ program.elements → Laws.Flow.Compensates thrower → Laws.Flow.HandlersOf program thrower own →
-      own.header.id = element.header.id →
-      visit ∈ (Kernel.Admission.Flow.handlersOf reading program thrower).map Kernel.Admission.Flow.Visit.enters ++ [.completes thrower] →
-      visit ∈ (program.elements.filter fun thrower => reading.compensates thrower &&
-          (Kernel.Admission.Flow.handlersOf reading program thrower).any (·.header.id == element.header.id)).flatMap fun thrower =>
-          (Kernel.Admission.Flow.handlersOf reading program thrower).map Kernel.Admission.Flow.Visit.enters ++ [.completes thrower] := by
-    intro thrower own visit _ member compensates holds same listed
-    refine List.mem_flatMap.mpr ⟨thrower, List.mem_filter.mpr ⟨member, ?_⟩, listed⟩
-    rw [ground.faithful.compensates _ compensates, Bool.true_and]
-    exact List.any_eq_true.mpr ⟨own, handled member holds, beq_iff_eq.mpr same⟩
   cases besides with
   | compensated compensates holds =>
     refine List.mem_append_left _ (List.mem_append_left _ ?_)
     rw [ite_eq_left (ground.faithful.compensates _ compensates)]
-    exact List.mem_map.mpr ⟨_, handled seated holds, rfl⟩
+    obtain ⟨_, listed, lists⟩ := begins _ seated compensates
+    exact List.mem_map.mpr ⟨_, handlersOf_mem ground.canonical listed (handlersOf_seated holds) (lists _ holds), rfl⟩
   | fellow isHandler member compensates ownHolds same holds =>
     refine List.mem_append_left _ (List.mem_append_right _ ?_)
     simp only [handler_of ground.faithful isHandler, Bool.and_self, ite_true]
-    exact fellows isHandler member compensates ownHolds same
-      (List.mem_append_left _ (List.mem_map.mpr ⟨_, handled member holds, rfl⟩))
+    obtain ⟨_, listed, lists⟩ := begins _ member compensates
+    exact (fellows_mem (tabled_mem listed) (same ▸ lists _ ownHolds)).1 _ (handlersOf_seated holds)
+      (handler_of ground.faithful holds.1) (lists _ holds)
   | trigger isHandler member compensates ownHolds same =>
     refine List.mem_append_left _ (List.mem_append_right _ ?_)
     simp only [handler_of ground.faithful isHandler, Bool.and_self, ite_true]
-    exact fellows isHandler member compensates ownHolds same (List.mem_append_right _ List.mem_cons_self)
+    obtain ⟨_, listed, lists⟩ := begins _ member compensates
+    exact (fellows_mem (tabled_mem listed) (same ▸ lists _ ownHolds)).2 _ member (ground.faithful.compensates _ compensates) rfl
   | signalled caught => exact List.mem_append_right _ (signalsCaught_mem caught)
 
 end Kernel.Laws.Admission.Flow

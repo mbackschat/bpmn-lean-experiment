@@ -1821,7 +1821,7 @@ theorem ran_covers {reading : Reading} {program : Program} (ground : Grounded re
         · exact (footprint_covered ground follows checked reached account).2.trans (footprint_left _ _).2
         · rw [← contribution_run ground.faithful]
           exact (footprint_right _ _).2)
-      (fun other found act _ handles => handlersOf_of ground (ran act).1 handles) uses
+      (fun other found act compensates handles => handlersOf_of ground (ran act).1 compensates handles) uses
     exact ⟨use, List.mem_filter.mpr ⟨listed, leaves used use thing owned⟩, thing, rest⟩
   exact {
     footprint := fun found printed => by
@@ -2031,7 +2031,7 @@ theorem compensating_apart {reading : Reading} {program : Program} (resolve : Ta
   simp only [ground.faithful.compensates thrower compensates, Bool.not_true, Bool.false_eq_true, ite_false] at free
   obtain ⟨between, itself⟩ := handlerPairs_free free
   have listed : ∀ {handler : Element}, Laws.Flow.HandlersOf program thrower handler →
-      handler ∈ Kernel.Admission.Flow.handlersOf reading program thrower := fun holds => handlersOf_of ground seated holds
+      handler ∈ Kernel.Admission.Flow.handlersOf reading program thrower := fun holds => handlersOf_of ground seated compensates holds
   have joins := fun first second => joined_ordered resolve ground (first := first) (second := second)
   by_cases same : first.header.id = second.header.id
   · obtain ⟨rfl, again⟩ := twice.resolve_left fun distinct => distinct same

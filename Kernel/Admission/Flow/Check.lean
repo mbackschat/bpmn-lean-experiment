@@ -42,8 +42,9 @@ def handlerLevel (program : Program) (thrower : Element) (chain : List Element) 
   | some scope => program.children (some scope.header.id)
   | none => program.siblings ((chain.getLast?).getD thrower).header
 
-/-- The handlers a Compensation throw or Cancel End of `thrower` may begin (`handlersOf`), read from a closed chain and
-a closed declared set. -/
+/-- The handlers a Compensation throw or Cancel End of `thrower` may begin: every handler declared under the nearest Scope
+enclosing it that is no Event Sub-Process, or under its process level, whose records may reach it (`handedTo`), read from a
+closed chain and a closed declared set. -/
 def handlersChecked (reading : Reading) (program : Program) (thrower : Element) : Option (List Element) :=
   (chainOf program thrower).bind fun chain =>
     let scope := chain.find? fun scope => !((scope.scope?).bind fun (_, payload) => payload.kind.start?).isSome
@@ -72,20 +73,23 @@ def catchersChecked (reading : Reading) (program : Program) (element : Element) 
         ((localCatchers reading program origin).getD []) ++ (callersOf program origin).map Visit.passes)
     else none
 
-/-- What `element`'s completion makes beside its own way besides the catchers of a raise (`beyond.besides`), from checked
-handlers. -/
+/-- Each Compensation throw and Cancel End of the program with the handlers it may begin, `Reading.begins`. One whose handlers
+`handlersChecked` does not settle has no entry, and the checker refuses a walk that asks for it. -/
+def handlersBegun (reading : Reading) (program : Program) : List (ElementId × List ElementId) :=
+  (program.elements.filter reading.compensates).filterMap fun thrower =>
+    (handlersChecked reading program thrower).map fun handlers => (thrower.header.id, handlers.map (·.header.id))
+
+/-- What `element`'s completion makes besides the catchers of a raise (`beyond.besides`), from the settled handlers
+`Reading.begins` lists. -/
 def besidesChecked (reading : Reading) (program : Program) (element : Element) : Option (List Visit) :=
   let compensated := if reading.compensates element then
-      (handlersChecked reading program element).map (·.map Visit.enters)
+      (tabled reading element.header.id).map fun handlers => (handlers.filterMap program.element?).map Visit.enters
     else some []
-  let throwers := if handler reading element then program.elements.filter reading.compensates else []
-  let continued := if throwers.all fun thrower => (handlersChecked reading program thrower).isSome then
-      some (throwers.flatMap fun thrower =>
-        let handlers := (handlersChecked reading program thrower).getD []
-        if holdsId handlers element then
-          handlers.map Visit.enters ++ [Visit.completes thrower]
-        else [])
-    else none
+  let continued := if handler reading element then
+      if (program.elements.filter reading.compensates).all fun thrower => (tabled reading thrower.header.id).isSome then
+        some (fellows reading program element)
+      else none
+    else some []
   compensated.bind fun compensated => continued.map fun continued =>
     compensated ++ continued ++ signalsCaught program element
 
@@ -158,6 +162,7 @@ each by its identifier and its called instance (`took`), every visit is the prog
 visit's writes may make (`releasedBy`) of what may be held beside the unit or another visit enters, and once a visit writes,
 every Conditional catch, boundary and Event Sub-Process start of the program, the last two outside every called instance. -/
 def walkChecked (reading : Reading) (program : Program) (walk : Walk) (begun : List Visit) (found : Closure) : Bool :=
+  let held := holders program
   let mayWait (element : Element) : Bool :=
     walk.mayWait element || found.taken.any fun other => entered other.1 == some element.header.id
   let written (visit : Taken) : NameSet := ((canonicalVisit program visit.1).map (writesIn reading program walk)).getD {}
@@ -166,9 +171,13 @@ def walkChecked (reading : Reading) (program : Program) (walk : Walk) (begun : L
       (visitSteps reading program walk found.entries visit.2)).any (·.all (took found))) &&
     found.entries.all (fun entry => (entrySteps program found.entries entry).any (·.all (took found))) &&
     found.raises.all (fun raise => (raiseSteps reading program found.entries raise).any (·.all (took found))) &&
-    found.taken.all (fun visit => (visiting (releasedBy program (written visit) mayWait) none).all (took found)) &&
+    found.taken.all (fun visit => (visiting (releasedBy program held (written visit) mayWait) none).all (took found)) &&
     (!(found.taken.any fun visit => !(written visit).names.isEmpty || (written visit).all) ||
       (visiting (conditionalCatches program) none).all (took found))
+
+/-- How many tasks the visits of `found` lead to (`visitSteps`): the search queues each of them, and `walkChecked` looks it up. -/
+def tasksLed (reading : Reading) (program : Program) (walk : Walk) (found : Closure) : Nat :=
+  (found.taken.map fun taken => ((visitSteps reading program walk found.entries taken.2 taken.1).getD []).length).sum
 
 /-- The closure walk from `begun`, its answer checked (`walkChecked`): a closure whose `checked` is false is one the
 search may have cut short, which admission's order checks refuse. Its `withdraws` add the instances an Error ends that no

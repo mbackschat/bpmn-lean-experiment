@@ -555,8 +555,8 @@ def admitAllAnswer (fixture : Json) : Except String Json := do
 
 /-- What a closure walk over a fixture's program costs (`AdmissionRegistry.closureCost`). -/
 def closureVisitsAnswer (program : Program) : Json :=
-  let (visits, checked) := AdmissionRegistry.closureCost program
-  Json.mkObj [("visits", Json.num visits), ("checked", Json.bool checked)]
+  let (visits, tasks, checked) := AdmissionRegistry.closureCost program
+  Json.mkObj [("visits", Json.num visits), ("tasks", Json.num tasks), ("checked", Json.bool checked)]
 
 /-- The answer of the host-facing function a fixture's `entry` names: `admitLocated`, `admitAll`, `closureVisits`,
 `rootStarts`, `refusesSignalVariables`, `publishedReferences`, `publishedNames`,

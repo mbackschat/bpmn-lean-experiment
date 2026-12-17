@@ -1,16 +1,21 @@
 /**
  * What the closure walk costs where called processes nest (issue #361): it takes each visit once per innermost Call, so
- * its visits grow with the model and not with the ways through the Calls. The witness counts visits, not seconds, and
- * the unit pairing holds Lean's walk to the same counts (`packages/differential/test/kernel-unit-pairing.integration-test.ts`).
+ * its visits grow with the model and not with the ways through the Calls. Where throws share their compensation handlers, a
+ * handler's completion leads to each handler and throw once, and not once per throw. The witnesses count visits and the
+ * tasks they lead to, not seconds, and the unit pairing holds Lean's walk to the same counts (`packages/differential/test/kernel-unit-pairing.integration-test.ts`).
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { fixture } from "./lean-paired.ts";
+import { chain, compensateAll, handlerScope, parts, throwing, userTask } from "./compensation-support.ts";
 import { activity, base, callWork, definitionRef, elementId, end, flow, refusalOf, start, text, wired, type Json } from "./admission-refusal-support.ts";
 
 const escalation: Json = { escalation: { payload: { code: "X" } } };
 const error: Json = { error: { payload: { code: "X", message: null } } };
+
+type Cost = Readonly<{ visits: number; tasks: number; checked: boolean }>;
+const costOf = (program: Json): Cost => fixture("closureVisits", [program], {}) as Cost;
 
 /** `levels` called processes below the root, each level calling the next twice in sequence and the last ending with `thrown`. */
 function nested(levels: number, thrown: Json | "none"): Json {
@@ -36,9 +41,21 @@ for (const levels of [8, 16]) {
   test(`a walk through ${String(levels)} levels of doubled Calls takes a number of visits linear in the model`, () => {
     const program = nested(levels, escalation);
     const elements = (program.elements as Json[]).length;
-    const { visits, checked } = fixture("closureVisits", [program], {}) as Readonly<{ visits: number; checked: boolean }>;
+    const { visits, checked } = costOf(program);
     assert.ok(checked, "the walk checker accepts the answer");
     assert.ok(visits <= 4 * elements, `${String(visits)} visits over ${String(elements)} elements`);
+  });
+}
+
+for (const count of [4, 8, 16]) {
+  test(`${String(count)} throws that share ${String(count)} compensation handlers lead each completion to every one of them once`, () => {
+    const names = [...Array(count).keys()].map(String);
+    const { visits, tasks, checked } = costOf(chain(
+      [...names.map((name) => throwing(`T${name}`, compensateAll)), ...names.map((name) => userTask(`A${name}`, `H${name}`))], "none",
+      parts(...names.map((name) => handlerScope(`H${name}`, [])))));
+    assert.ok(checked, "the walk checker accepts the answer");
+    assert.ok(visits <= 8 * count, `${String(visits)} visits`);
+    assert.ok(tasks <= 8 * count * count, `${String(tasks)} tasks`);
   });
 }
 

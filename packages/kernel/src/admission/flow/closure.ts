@@ -84,7 +84,10 @@ export type Reading = Readonly<{
   errorCode: (element: Element) => Readonly<{ code: string | null }> | null;
   catchesError: (subscription: Subscription, code: string | null) => boolean;
   escalates: (element: Element) => boolean;
-  /** Each Compensation throw and Cancel End with the handlers it may begin (`handlersBegun`), read once per admission check. */
+  /**
+   * Each Compensation throw and Cancel End with the handlers it may begin, read once per admission check, since every
+   * completion of a handler asks it of every throw (`handlersBegun`, which leaves out a throw whose handlers are not settled).
+   */
   begins: readonly (readonly [ElementId, readonly ElementId[]])[];
 }>;
 
@@ -322,17 +325,29 @@ export function handedTo(program: Program, level: ElementId | null, element: Ele
   });
 }
 
+/** The handlers `Reading.begins` lists for the throw `thrower`, `null` where it has no entry. */
+export const tabled = (reading: Reading, thrower: Element): readonly ElementId[] | null =>
+  reading.begins.find(([id]) => id === elementHeader(thrower).id)?.[1] ?? null;
+
 /**
- * The handlers a Compensation throw or Cancel End may begin: every handler declared under the nearest Scope enclosing it
- * that is no Event Sub-Process, or under its process level, whose records may reach it (`handedTo`). Which records it
- * finds is the run's; any may be there.
+ * The handlers a Compensation throw or Cancel End may begin, as `Reading.begins` lists them. Which records it finds is the
+ * run's; any may be there.
  */
 export function handlersOf(reading: Reading, program: Program, thrower: Element): Element[] {
-  const enclosing = ancestors(program, elementHeader(thrower).parent);
-  const scope = enclosing.find((candidate) => eventSubProcessStart(candidate) === null) ?? null;
-  const level = scope === null ? programSiblings(program, elementHeader(enclosing.at(-1) ?? thrower)) : programChildren(program, elementHeader(scope).id);
-  const top = scope === null ? null : elementHeader(scope).id;
-  return declaredIn(program, program.elements.length, level).filter((element) => handler(reading, element) && handedTo(program, top, element));
+  return (tabled(reading, thrower) ?? []).flatMap((id) => programElement(program, id) ?? []);
+}
+
+/**
+ * What the completion of the handler `element` makes of the throws that may have begun it: every handler one of them may
+ * begin and each one's continuation, each once however many throws share their handlers.
+ */
+export function fellows(reading: Reading, program: Program, element: Element): Visit[] {
+  const id = elementHeader(element).id;
+  const own = reading.begins.filter(([, handlers]) => handlers.includes(id));
+  const handlers = new Set(own.flatMap(([, listed]) => listed));
+  const throwers = new Set(own.map(([thrower]) => thrower));
+  return [...program.elements.filter((other) => handler(reading, other) && handlers.has(elementHeader(other).id)).map(toEnter),
+    ...program.elements.filter((thrower) => reading.compensates(thrower) && throwers.has(elementHeader(thrower).id)).map(toComplete)];
 }
 
 /**
@@ -416,12 +431,7 @@ export function beyond(reading: Reading, program: Program, element: Element, com
 /** What `beyond` makes besides the catchers of a raise. */
 export function besides(reading: Reading, program: Program, element: Element, completes: boolean): Visit[] {
   const compensated = reading.compensates(element) ? handlersOf(reading, program, element).map(toEnter) : [];
-  const id = elementHeader(element).id;
-  const continued = completes && handler(reading, element)
-    ? program.elements.filter((thrower) => reading.compensates(thrower) &&
-        handlersOf(reading, program, thrower).some((other) => elementHeader(other).id === id))
-      .flatMap((thrower) => [...handlersOf(reading, program, thrower).map(toEnter), toComplete(thrower)])
-    : [];
+  const continued = completes && handler(reading, element) ? fellows(reading, program, element) : [];
   return [...compensated, ...continued, ...signalsCaught(program, element)];
 }
 
@@ -633,16 +643,15 @@ export function mayHold(program: Program, element: Element): boolean {
   return holdsInput(program, element) || loop.all || loop.names.length > 0;
 }
 
-/** The releases of every element that may hold (`mayHold`). */
-export function releasable(program: Program): Visit[] {
-  return program.elements.filter((element) => mayHold(program, element)).map(toRelease);
-}
+/** Every element that may hold (`mayHold`). It reads the program alone, so a walk settles it once and not per visit. */
+export const holders = (program: Program): Element[] => program.elements.filter((element) => mayHold(program, element));
 
-/** The releases a write of `written` may make: of every element that may hold, beside the writer, and whose availability reads such a name. */
-export function releasedBy(program: Program, written: NameSet, mayWait: (element: Element) => boolean = () => true): Visit[] {
-  return program.elements.filter((element) =>
-    mayHold(program, element) && meets(releaseReads(program, element), written) && mayWait(element)).map(toRelease);
-}
+/** The releases of every element that may hold (`mayHold`). */
+export const releasable = (program: Program): Visit[] => holders(program).map(toRelease);
+
+/** The releases a write of `written` may make: of every element that may hold, `held`, beside the writer, and whose availability reads such a name. */
+export const releasedBy = (program: Program, held: readonly Element[], written: NameSet, mayWait: (element: Element) => boolean = () => true): Visit[] =>
+  held.filter((element) => meets(releaseReads(program, element), written) && mayWait(element)).map(toRelease);
 
 /** What a write of `written` evaluates of the open Conditionals: the condition of each it may make true, every name it reads. */
 function wokenReads(program: Program, written: NameSet): NameSet {
@@ -658,7 +667,7 @@ function wokenReads(program: Program, written: NameSet): NameSet {
  * the held occurrences whose availability it may change (`releaseReads`), deletions included.
  */
 export function writeWakes(program: Program, written: NameSet): Visit[] {
-  return [...conditionalCatches(program).filter((visit) => mayMakeTrue(program, written, visit)), ...releasedBy(program, written)];
+  return [...conditionalCatches(program).filter((visit) => mayMakeTrue(program, written, visit)), ...releasedBy(program, holders(program), written)];
 }
 
 /**
@@ -1025,11 +1034,6 @@ function beneath(program: Program, handlers: ReadonlySet<ElementId>, id: Element
 export const mayRemove = (program: Program, withdrawal: Withdrawal, handlers: ReadonlySet<ElementId>, id: ElementId): boolean =>
   (removesChecked(program, withdrawal, id) ?? true) || beneath(program, handlers, id);
 
-/** Each Compensation throw and Cancel End of the program with the handlers it may begin (`handlersOf`): `Reading.begins`. */
-export const handlersBegun = (reading: Reading, program: Program): Reading["begins"] =>
-  program.elements.filter(reading.compensates)
-    .map((thrower) => [elementHeader(thrower).id, handlersOf(reading, program, thrower).map((found) => elementHeader(found).id)]);
-
 /**
  * The handlers the throws `withdrawal` may remove may have begun, with those begun by the throws in such a handler: a
  * throw's handlers run below it (COMPENSATION-SEMANTICS-SPEC I2), also where they are declared outside its Event
@@ -1175,7 +1179,8 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     return activity !== null && workCall(activity[1].work) !== null;
   }).length;
   const size = (program.elements.length + program.flows.length + boundaries + 1) * (calls + 1);
-  let frontier: Task[] = visiting(begun, null);
+  const held = holders(program);
+  const frontier: Task[] = visiting(begun, null);
   const seen = new Set<string>();
   let found: Footprint = { reads: noNames, writes: noNames };
   let ends = false;
@@ -1259,23 +1264,23 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
   };
   // What the writes found release: what may be held beside the unit, or what it began itself.
   const releases = (): Visit[] =>
-    releasedBy(program, found.writes, (element) => (walk.mayWait?.(element) ?? true) || begunIds.includes(elementHeader(element).id));
+    releasedBy(program, held, found.writes, (element) => (walk.mayWait?.(element) ?? true) || begunIds.includes(elementHeader(element).id));
   // Running out of fuel answers what was found, which the walk checker then rejects (`walkChecked`).
-  for (let fuel = 8 * size * size; fuel > 0; fuel -= 1) {
-    const [head, ...rest] = frontier;
+  const fuel = 8 * size * size;
+  for (let at = 0; at < fuel; at += 1) {
+    const head = frontier[at];
     if (head === undefined) break;
-    frontier = rest;
     if (head.tag === TaskTag.Entry) {
       if (entries.some(([call, within]) => call === head.entry[0] && within === head.entry[1])) continue;
       entries.unshift(head.entry);
-      frontier = [...rest, ...entryTasks(reading, program, walk, { taken, entries, raises }, head.entry)];
+      frontier.push(...entryTasks(reading, program, walk, { taken, entries, raises }, head.entry));
       continue;
     }
     if (head.tag === TaskTag.Raise) {
       const [element, within] = head.raise;
       if (raises.some(([other, top]) => elementHeader(other).id === elementHeader(element).id && top === within)) continue;
       raises.unshift(head.raise);
-      frontier = [...rest, ...visiting(levelCatchers(reading, program, element), within), ...passed(passing(program, entries, head.raise))];
+      frontier.push(...visiting(levelCatchers(reading, program, element), within), ...passed(passing(program, entries, head.raise)));
       continue;
     }
     const [visit, top] = head.taken;
@@ -1290,7 +1295,7 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     // Removing a carrier ends its Conditional subscriptions as completing it does.
     found = joined(found, { reads: union(lifetime(visit), endedBy(reading, program, withdraws.slice(0, withdraws.length - withdrawn))), writes: noNames });
     const arms: boolean = !armed && (found.writes.names.length > 0 || found.writes.all);
-    frontier = [...rest, ...next, ...visiting(released, null), ...visiting(arms ? conditionalCatches(program) : [], null)];
+    frontier.push(...next, ...visiting(released, null), ...visiting(arms ? conditionalCatches(program) : [], null));
     armed ||= arms;
   }
   found = joined(found, { reads: wokenReads(program, found.writes), writes: noNames });

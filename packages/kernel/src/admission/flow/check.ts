@@ -34,8 +34,11 @@ import {
   conditionalCatches,
   declaredIn,
   entering,
+  fellows,
   handedTo,
   handler,
+  handlersOf,
+  holders,
   holdsId,
   onwardAlong,
   originsOf,
@@ -43,7 +46,7 @@ import {
   signalsCaught,
   startingSubProcesses,
   stopsAt,
-  toComplete,
+  tabled,
   toEnter,
   toPass,
   usesOf,
@@ -117,7 +120,11 @@ function handlerLevel(program: Program, thrower: Element, chain: readonly Elemen
     : programChildren(program, elementHeader(scope).id);
 }
 
-/** The handlers a Compensation throw or Cancel End of `thrower` may begin, read from a closed chain and a closed declared set. */
+/**
+ * The handlers a Compensation throw or Cancel End of `thrower` may begin: every handler declared under the nearest Scope
+ * enclosing it that is no Event Sub-Process, or under its process level, whose records may reach it (`handedTo`), read from a
+ * closed chain and a closed declared set.
+ */
 function handlersChecked(reading: Reading, program: Program, thrower: Element): Element[] | null {
   const chain = chainOf(program, thrower);
   if (chain === null) return null;
@@ -162,19 +169,26 @@ export function catchersChecked(reading: Reading, program: Program, element: Ele
   return found;
 }
 
-/** What `element`'s completion makes besides the catchers of a raise (`besides`), from checked handlers. */
+/**
+ * Each Compensation throw and Cancel End of the program with the handlers it may begin, `Reading.begins`. One whose handlers
+ * `handlersChecked` does not settle has no entry, and the checker refuses a walk that asks for it.
+ */
+export const handlersBegun = (reading: Reading, program: Program): Reading["begins"] =>
+  program.elements.filter(reading.compensates).flatMap((thrower) => {
+    const handlers = handlersChecked(reading, program, thrower);
+    return handlers === null ? [] : [[elementHeader(thrower).id, handlers.map((found) => elementHeader(found).id)] as const];
+  });
+
+/**
+ * What `element`'s completion makes besides the catchers of a raise (`besides`), from the settled handlers `Reading.begins`
+ * lists.
+ */
 function besidesChecked(reading: Reading, program: Program, element: Element): Visit[] | null {
-  const handlers = reading.compensates(element) ? handlersChecked(reading, program, element) : [];
-  if (handlers === null) return null;
-  const continued: Visit[] = [];
-  if (handler(reading, element)) {
-    for (const thrower of program.elements.filter((other) => reading.compensates(other))) {
-      const begun = handlersChecked(reading, program, thrower);
-      if (begun === null) return null;
-      if (holdsId(begun, element)) continued.push(...begun.map(toEnter), toComplete(thrower));
-    }
-  }
-  return [...handlers.map(toEnter), ...continued, ...signalsCaught(program, element)];
+  const continues = handler(reading, element);
+  if (reading.compensates(element) && tabled(reading, element) === null) return null;
+  if (continues && program.elements.some((thrower) => reading.compensates(thrower) && tabled(reading, thrower) === null)) return null;
+  return [...(reading.compensates(element) ? handlersOf(reading, program, element).map(toEnter) : []),
+    ...(continues ? fellows(reading, program, element) : []), ...signalsCaught(program, element)];
 }
 
 /**
@@ -272,6 +286,7 @@ function taskKey(task: Task): string {
  */
 export function walkChecked(reading: Reading, program: Program, walk: Walk, begun: readonly Visit[], found: Closure): boolean {
   const { taken, entries, raises } = found;
+  const held = holders(program);
   const keys = new Set([...taken.map((visit): Task => ({ tag: TaskTag.Visit, taken: visit })),
     ...entries.map((entry): Task => ({ tag: TaskTag.Entry, entry })), ...raises.map((raise): Task => ({ tag: TaskTag.Raise, raise }))].map(taskKey));
   const holds = (tasks: readonly Task[] | null): boolean => tasks !== null && tasks.every((task) => keys.has(taskKey(task)));
@@ -283,13 +298,17 @@ export function walkChecked(reading: Reading, program: Program, walk: Walk, begu
     const canonical = canonicalVisit(program, visit);
     if (canonical === null || !holds(visitSteps(reading, program, walk, entries, [canonical, top]))) return false;
     const written = writesIn(reading, program, walk, canonical);
-    if (!holds(visiting(releasedBy(program, written, mayWait), null))) return false;
+    if (!holds(visiting(releasedBy(program, held, written, mayWait), null))) return false;
     writes ||= written.names.length > 0 || written.all;
   }
   return entries.every((entry) => holds(entrySteps(program, entries, entry))) &&
     raises.every((raise) => holds(raiseSteps(reading, program, entries, raise))) &&
     (!writes || holds(visiting(conditionalCatches(program), null)));
 }
+
+/** How many tasks the visits of `found` lead to (`visitSteps`): the search queues each of them, and `walkChecked` looks it up. */
+export const tasksLed = (reading: Reading, program: Program, walk: Walk, found: Closure): number =>
+  found.taken.reduce((count, taken) => count + (visitSteps(reading, program, walk, found.entries, taken)?.length ?? 0), 0);
 
 /** The element an entry visit begins, `null` for any other visit. */
 function entered(visit: Visit): ElementId | null {

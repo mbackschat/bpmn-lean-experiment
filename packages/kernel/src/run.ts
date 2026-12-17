@@ -817,8 +817,8 @@ function admitAllAnswer(fixture: unknown): JsonValue {
 
 /** What a closure walk over a fixture's program costs (`closureCost`). */
 function closureVisitsAnswer(program: Program): JsonValue {
-  const [visits, checked] = closureCost(program);
-  return { visits, checked };
+  const [visits, tasks, checked] = closureCost(program);
+  return { visits, tasks, checked };
 }
 
 /** The host-facing functions a fixture's `entry` names, each over the fixture and its `input`. */

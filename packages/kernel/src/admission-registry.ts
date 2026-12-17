@@ -721,7 +721,7 @@ function reading(program: Program): FlowClosure.Reading {
     escalates: (element) => thrownOf(element)?.escalates === true,
     begins: [],
   };
-  return { ...read, begins: FlowClosure.handlersBegun(read, program) };
+  return { ...read, begins: FlowCheck.handlersBegun(read, program) };
 }
 
 /**
@@ -743,12 +743,14 @@ export function closureChecked(program: Program, begun: readonly FlowClosure.Vis
 
 /**
  * What `closureReach`'s walk costs from the entry of the program's first element, the operation count that shows how a walk
- * grows with nested Calls (issue #361): the visits it took, and whether the walk checker accepts them.
+ * grows with nested Calls (issue #361) and with compensation handlers: the visits it took, the tasks they lead to, and
+ * whether the walk checker accepts them.
  */
-export function closureCost(program: Program): readonly [visits: number, checked: boolean] {
+export function closureCost(program: Program): readonly [visits: number, tasks: number, checked: boolean] {
   const begun = program.elements.slice(0, 1).map(FlowClosure.toEnter);
   const found = closureReach(program, begun);
-  return [found.taken.length, closureChecked(program, begun, found)];
+  const tasks = FlowCheck.tasksLed(reading(program), program, { stop: FlowAdmission.awaitsStimulus, ascends: true }, found);
+  return [found.taken.length, tasks, closureChecked(program, begun, found)];
 }
 
 /**

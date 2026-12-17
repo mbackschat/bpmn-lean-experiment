@@ -46,8 +46,8 @@ structure Reading where
   catchesError : Subscription → Option String → Bool := fun _ _ => false
   /-- Whether an element's run raises an Escalation, after which its thrower goes on unless the catcher interrupts it. -/
   escalates : Element → Bool := fun _ => false
-  /-- Each Compensation throw and Cancel End with the handlers it may begin (`handlersBegun`), read once per admission
-  check. -/
+  /-- Each Compensation throw and Cancel End with the handlers it may begin, read once per admission check, since every
+  completion of a handler asks it of every throw (`handlersBegun`, which leaves out a throw whose handlers are not settled). -/
   begins : List (ElementId × List ElementId) := []
 
 /-- One step of a closure walk: an element a token begins, one that completes, a boundary that fires, an element a raise
@@ -257,17 +257,21 @@ def handedTo (program : Program) (level : Option ElementId) (element : Element) 
   (subjectsOf program element).any fun id => (program.element? id).any fun subject =>
     handedUp program level program.elements.length subject.header.parent
 
-/-- The handlers a Compensation throw or Cancel End may begin: every handler declared under the nearest Scope enclosing
-it that is no Event Sub-Process, or under its process level, whose records may reach it (`handedTo`). Which records it
-finds is the run's; any may be there. -/
+/-- The handlers `Reading.begins` lists for the throw `thrower`, `none` where it has no entry. -/
+def tabled (reading : Reading) (thrower : ElementId) : Option (List ElementId) :=
+  (reading.begins.find? (·.1 == thrower)).map (·.2)
+
+/-- The handlers a Compensation throw or Cancel End may begin, as `Reading.begins` lists them. Which records it finds is the
+run's; any may be there. -/
 def handlersOf (reading : Reading) (program : Program) (thrower : Element) : List Element :=
-  let enclosing := (ancestors program program.elements.length thrower.header.parent).find? fun scope =>
-    !((scope.scope?).bind fun (_, payload) => payload.kind.start?).isSome
-  let level := match enclosing with
-    | some scope => program.children (some scope.header.id)
-    | none => program.siblings ((ancestors program program.elements.length thrower.header.parent).getLast?.getD thrower).header
-  (declaredIn program program.elements.length level).filter fun element =>
-    handler reading element && handedTo program (enclosing.map (·.header.id)) element
+  ((tabled reading thrower.header.id).getD []).filterMap program.element?
+
+/-- What the completion of the handler `element` makes of the throws that may have begun it: every handler one of them may
+begin and each one's continuation, each once however many throws share their handlers. -/
+def fellows (reading : Reading) (program : Program) (element : Element) : List Visit :=
+  let own := reading.begins.filter (·.2.contains element.header.id)
+  (program.elements.filter fun other => handler reading other && own.any (·.2.contains other.header.id)).map Visit.enters ++
+    (program.elements.filter fun thrower => reading.compensates thrower && own.any (·.1 == thrower.header.id)).map Visit.completes
 
 /-- The subscriptions a Signal or Conditional catch, boundary or Event Sub-Process start of `element` holds, as visits:
 a catch completes, a boundary fires, an Event Sub-Process begins. -/
@@ -315,11 +319,7 @@ where
   /-- What `beyond` makes besides the catchers of a raise. -/
   besides (reading : Reading) (program : Program) (element : Element) (completes : Bool) : List Visit :=
     let compensated := if reading.compensates element then (handlersOf reading program element).map Visit.enters else []
-    let continued := if completes && handler reading element then
-        (program.elements.filter fun thrower => reading.compensates thrower &&
-          (handlersOf reading program thrower).any (·.header.id == element.header.id)).flatMap fun thrower =>
-          (handlersOf reading program thrower).map Visit.enters ++ [Visit.completes thrower]
-      else []
+    let continued := if completes && handler reading element then fellows reading program element else []
     compensated ++ continued ++ signalsCaught program element
 
 /-- How a walk proceeds: `stop` names the elements that only begin, and `ascends` whether a token ending in a Scope may
@@ -481,15 +481,16 @@ def mayHold (program : Program) (element : Element) : Bool :=
   !((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome && element.envelope?.isSome &&
     (holdsInput program element || loop.all || !loop.names.isEmpty)
 
-/-- The releases of every element that may hold (`mayHold`). -/
-def releasable (program : Program) : List Visit :=
-  (program.elements.filter (mayHold program)).map Visit.released
+/-- Every element that may hold (`mayHold`). It reads the program alone, so a walk settles it once and not per visit. -/
+def holders (program : Program) : List Element := program.elements.filter (mayHold program)
 
-/-- The releases a write of `written` may make: of every element that may hold, beside the writer (`mayWait`), and whose
+/-- The releases of every element that may hold (`mayHold`). -/
+def releasable (program : Program) : List Visit := (holders program).map Visit.released
+
+/-- The releases a write of `written` may make: of every element that may hold, `held`, beside the writer (`mayWait`), and whose
 availability reads such a name. -/
-def releasedBy (program : Program) (written : NameSet) (mayWait : Element → Bool) : List Visit :=
-  (program.elements.filter fun element =>
-    mayHold program element && (releaseReads program element).meets written && mayWait element).map Visit.released
+def releasedBy (program : Program) (held : List Element) (written : NameSet) (mayWait : Element → Bool) : List Visit :=
+  (held.filter fun element => (releaseReads program element).meets written && mayWait element).map Visit.released
 
 /-- What a write of `written` evaluates of the open Conditionals: the condition of each it may make true, every name it
 reads. -/
@@ -501,7 +502,7 @@ def wokenReads (program : Program) (written : NameSet) : NameSet :=
 /-- What one write of `written` may wake: the Conditional resumptions it may make true (`mayMakeTrue`) and the releases
 of the held occurrences whose availability it may change (`releaseReads`), deletions included. -/
 def writeWakes (program : Program) (written : NameSet) : List Visit :=
-  (conditionalCatches program).filter (mayMakeTrue program written) ++ releasedBy program written fun _ => true
+  (conditionalCatches program).filter (mayMakeTrue program written) ++ releasedBy program (holders program) written fun _ => true
 
 /-- Whether a catcher of `element`'s own process level surely takes an Error of `code` (`none`: any code): a boundary
 of it or of an enclosing Activity, or an Event Sub-Process of an enclosing Scope or of the process level, whose trigger
@@ -713,12 +714,6 @@ this answers more than the run removes; where a removal excuses a conflict, `sur
 def mayRemove (program : Program) (withdrawal : Withdrawal) (handlers : List ElementId) (id : ElementId) : Bool :=
   (removesChecked program withdrawal id).getD true || beneath program handlers id
 
-/-- Each Compensation throw and Cancel End of the program with the handlers it may begin (`handlersOf`):
-`Reading.begins`. -/
-def handlersBegun (reading : Reading) (program : Program) : List (ElementId × List ElementId) :=
-  (program.elements.filter reading.compensates).map fun thrower =>
-    (thrower.header.id, (handlersOf reading program thrower).map (·.header.id))
-
 /-- The handlers the throws `withdrawal` may remove may have begun, with those begun by the throws in such a handler: a
 throw's handlers run below it (COMPENSATION-SEMANTICS-SPEC I2), also where they are declared outside its Event
 Sub-Process, so its removal ends them. Each round that adds a handler takes a throw more; once every throw's round has
@@ -812,6 +807,10 @@ def entryTasks (reading : Reading) (program : Program) (walk : Walk) (found : Cl
         [.visit (.completes call, entry.2)] else []) ++
       if found.raises.any (·.2 == some entry.1) then passed [(call, entry.2)] else []
 
+/-- A walk's answer: what it found, reading too what its writes evaluate (`wokenReads`). -/
+def settledReads (program : Program) (found : Closure) : Closure :=
+  { found with footprint := found.footprint.union { reads := wokenReads program found.footprint.writes } }
+
 /-- Walk one closure from `begun`. Every element, boundary and passed host is taken at most once per kind of visit and
 innermost Call (`Taken`); a write arms every Conditional of the program once, since it may resume one in the same
 closure (CIB-EXT-0035). A visit that opens or ends a Conditional subscription, by beginning or completing the element
@@ -837,30 +836,28 @@ A write also evaluates what waits on its names: it releases every held occurrenc
 first such name is written; and it reads the whole condition of each Conditional it may make true (`wokenReads`), so a
 concurrent unit's write of another name that condition reads is a race. -/
 def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : List Visit) : Closure :=
-  let rec go (fuel : Nat) (frontier : List Task) (seen : List ((Nat × ElementId) × Option ElementId)) (found : Closure)
-      (armed : Bool) : Closure :=
-    let woken : Closure :=
-      { found with footprint := found.footprint.union { reads := wokenReads program found.footprint.writes } }
+  let rec go (held : List Element) (fuel : Nat) (frontier : List Task) (seen : List ((Nat × ElementId) × Option ElementId))
+      (found : Closure) (armed : Bool) : Closure :=
     match fuel, frontier with
-    | _, [] => woken
+    | _, [] => settledReads program found
     -- Running out of fuel answers what was found, which the walk checker then rejects (`walkChecked`) unless all that
     -- was left had been taken, so the answer counts what its writes evaluate as any other does.
-    | 0, _ :: _ => woken
+    | 0, _ :: _ => settledReads program found
     | fuel + 1, .entry entry :: rest =>
-      if found.entries.contains entry then go fuel rest seen found armed
+      if found.entries.contains entry then go held fuel rest seen found armed
       else
         let found := { found with entries := entry :: found.entries }
-        go fuel (rest ++ entryTasks reading program walk found entry) seen found armed
+        go held fuel (rest ++ entryTasks reading program walk found entry) seen found armed
     | fuel + 1, .raise raise :: rest =>
-      if found.raises.any fun other => other.1.header.id == raise.1.header.id && other.2 == raise.2 then go fuel rest seen found armed
-      else go fuel (rest ++ (visiting (levelCatchers reading program raise.1) raise.2 ++ passed (passing program found.entries raise)))
+      if found.raises.any fun other => other.1.header.id == raise.1.header.id && other.2 == raise.2 then go held fuel rest seen found armed
+      else go held fuel (rest ++ (visiting (levelCatchers reading program raise.1) raise.2 ++ passed (passing program found.entries raise)))
         seen { found with raises := raise :: found.raises } armed
     | fuel + 1, .visit (visit, top) :: rest =>
-      if seen.contains (visitKey visit, top) then go fuel rest seen found armed
+      if seen.contains (visitKey visit, top) then go held fuel rest seen found armed
       else
         let seen := (visitKey visit, top) :: seen
         -- What the writes found release: what may be held beside the unit, or what it began itself.
-        let releases (found : Closure) : List Visit := releasedBy program found.footprint.writes fun element =>
+        let releases (found : Closure) : List Visit := releasedBy program held found.footprint.writes fun element =>
           walk.mayWait element || found.begun.contains element.header.id
         let before := (releases found).map visitKey
         let found := { found with taken := (visit, top) :: found.taken }
@@ -922,10 +919,10 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
         let arms := !armed && (!found.footprint.writes.names.isEmpty || found.footprint.writes.all)
         let next := next ++ visiting ((releases found).filter fun entry => !before.contains (visitKey entry)) none
         let next := if arms then next ++ visiting (conditionalCatches program) none else next
-        go fuel (rest ++ next) seen found (armed || arms)
+        go held fuel (rest ++ next) seen found (armed || arms)
   let boundaries := program.elements.foldl (fun count element => count + ((element.envelope?.map (·.boundaries.length)).getD 0)) 0
   let calls := (program.elements.filter fun element => (element.activity?.bind fun (_, payload) => payload.work.call?).isSome).length
   let size := (program.elements.length + program.flows.length + boundaries + 1) * (calls + 1)
-  go (8 * size * size) (visiting begun none) [] {} false
+  go (holders program) (8 * size * size) (visiting begun none) [] {} false
 
 end Kernel.Admission.Flow
