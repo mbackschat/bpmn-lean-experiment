@@ -110,7 +110,8 @@ theorem hold_at (own : Of v occurrence.id.ordinal) (placed : occurrence.id.scope
 /-- What opening an item writes: the unit's own cells, and each scan an item of one of `kinds` waiting at the occurrence enters. -/
 inductive ItemWrites (v : UnitKey) (occurrence : Occurrence) (kinds : OpenKind → Prop) : Cell → Prop where
   | own {c} : Owns v c → ItemWrites v occurrence kinds c
-  | scanned {p} {item : OpenItem} : item.element = occurrence.element → item.site = .wait → kinds item.kind → p item = true →
+  | scanned {p} {item : OpenItem} : item.id.occurrence = occurrence.id → item.element = occurrence.element → item.site = .wait → kinds item.kind →
+      p item = true →
       ItemWrites v occurrence kinds (.itemsWhere p)
 
 theorem item_covers {v : UnitKey} {occurrence : Occurrence} {kinds : OpenKind → Prop} {τ : ScopeOccurrenceId} {names : NameSet} {s : State}
@@ -158,7 +159,7 @@ theorem openItem_at (own : Of v occurrence.id.ordinal) (kind : OpenKind) {t : St
     have named : item.id = ⟨occurrence.id, .wait, .fresh v (t.issueNext + 1)⟩ := by rw [← opened]
     simp only [← named] at none_ absent' ⊢
     cases hit : p item with
-    | true => exact .inl ⟨.scanned (item := item) (by rw [← opened]) (by rw [← opened]) (by rw [← opened]; exact opens) hit, fun before => scan_insert item p (before trivial)⟩
+    | true => exact .inl ⟨.scanned (item := item) (by rw [← opened]) (by rw [← opened]) (by rw [← opened]) (by rw [← opened]; exact opens) hit, fun before => scan_insert item p (before trivial)⟩
     | false => exact .inr ⟨scan_other item p hit fun o found => (by rw [none_] at found; cases found),
         scan_other item p hit fun o found => by rw [absent'] at found; cases found⟩
   case attached host => exact .inr ⟨rfl, rfl⟩

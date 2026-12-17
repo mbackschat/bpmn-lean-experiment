@@ -264,8 +264,8 @@ theorem catch_told {ctx : Ctx} {v : UnitKey} {g : FlowId} {e : ElementId} {τ : 
   writes c written := by
     cases written with
     | own owned => exact .own owned
-    | @scanned p item element site opens hit =>
-      refine .opened (item := item) (fun detail waits => ?_) ⟨e, ?_, rfl⟩ hit
+    | @scanned p item anchored element site opens hit =>
+      refine .opened (item := item) (by rw [anchored]; exact ⟨0, rfl⟩) (fun detail waits => ?_) ⟨e, ?_, rfl⟩ hit
       · obtain ⟨signal, declared, named⟩ := kindAt_signal opens waits
         refine ⟨.completes (.event header payload), signal, ⟨_, Laws.IL.element?_mem plain.found,
           .caught (Laws.IL.event?_event header payload) (by simp only [EventPayload.catch?, plain.role]) declared⟩, named, fun id hangs => ?_⟩
