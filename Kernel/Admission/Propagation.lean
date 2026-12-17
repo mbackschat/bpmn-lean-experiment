@@ -41,9 +41,10 @@ def businessKey (site : ThrowSite) : Expression → Option String
   | other => site.eventsExpression "throw.signal.businessKey" other
 
 /-- A Signal throw (PC-SIGNAL-01). The `camunda:in` copies and business key are CIB's (CIB-EXT-0040), admitted with
-the Signal payload CIB installs (`SignalPayload.variables`), refused where a Signal carries no data (BPMN 2.0.2
-§10.5.1). Refused under every profile: `camunda:async`, whose delivery runs in separate jobs; `local="true"`, whose
-locals depend on CIB's execution tree; and Data Input Associations, which CIB never executes. -/
+the Signal payload CIB installs (`SignalPayload.variables`), refused without it, since BPMN 2.0.2 §10.5.1 fills a
+Signal from the throw's Data Input alone. Refused under every profile: `camunda:async`, whose delivery runs in
+separate jobs; `local="true"`, whose locals depend on CIB's execution tree; and Data Input Associations, which CIB
+never executes. -/
 def signalThrow (options : ProfileOptions) (site : ThrowSite) (record : SignalThrow) : Option String :=
   if record.asynchronous then some "throw.signal.asynchronous"
   else if (allVariables record.payload).any id then some "throw.signal.localVariables"

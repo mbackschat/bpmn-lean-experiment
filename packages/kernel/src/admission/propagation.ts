@@ -46,9 +46,10 @@ function businessKey(site: ThrowSite, expression: Expression): string | null {
 
 /**
  * A Signal throw (PC-SIGNAL-01). The `camunda:in` copies and business key are CIB's (CIB-EXT-0040), admitted with the
- * Signal payload CIB installs (`SignalPayload.Variables`), refused where a Signal carries no data (BPMN 2.0.2 §10.5.1).
- * Refused under every profile: `camunda:async`, whose delivery runs in separate jobs; `local="true"`, whose locals
- * depend on CIB's execution tree; and Data Input Associations, which CIB never executes.
+ * Signal payload CIB installs (`SignalPayload.Variables`), refused without it, since BPMN 2.0.2 §10.5.1 fills a
+ * Signal from the throw's Data Input alone. Refused under every profile: `camunda:async`, whose delivery runs in
+ * separate jobs; `local="true"`, whose locals depend on CIB's execution tree; and Data Input Associations, which CIB
+ * never executes.
  */
 function signalThrow(options: ProfileOptions, site: ThrowSite, record: SignalThrow): string | null {
   if (record.asynchronous) return "throw.signal.asynchronous";

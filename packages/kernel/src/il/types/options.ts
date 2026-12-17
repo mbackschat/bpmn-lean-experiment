@@ -562,7 +562,10 @@ export enum SignalNames {
 
 /** What a Signal carries besides its address. */
 export enum SignalPayload {
-  /** BPMN 2.0.2 §10.5.1: a Signal is a broadcast trigger and carries no data to its catchers. */
+  /**
+   * No variables. BPMN 2.0.2 §10.5.1 moves a Signal's data only through a throw's Data Input and a catch's Data
+   * Output, which admission refuses (`throw.signal.dataInput`, `event.outputs`).
+   */
   None = "none",
   /**
    * CIB installs a Signal's variables into the receiving scope and the instance a Signal start creates
