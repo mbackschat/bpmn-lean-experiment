@@ -353,6 +353,7 @@ theorem catch_beside {ctx : Ctx} {v : UnitKey} {g : FlowId} {e : ElementId} {τ 
     | own owned => cases owned
     | placed placed => cases placed
     | source reads => cases reads with | seen reads => cases reads
+  rooted _ := fun ⟨_, _, _, _, removes, _⟩ => removes.elim
   outside _ places _ _ _ _ interior named := by
     cases places
     obtain ⟨element, found, level | active⟩ := interior e named
@@ -384,12 +385,12 @@ theorem catch_confined {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered 
   exact (second.trans (writeEnded_confined unbatched)).trans (.of rfl rfl rfl rfl rfl)
 
 /-- Its account exposes its place, where the program nests it. -/
-theorem catch_exposes {program : Program} {unit : Laws.Flow.WorkUnit} {header : Header} {payload : EventPayload} {g : FlowId} {e : ElementId}
+theorem token_exposes {program : Program} {unit : Laws.Flow.WorkUnit} {header : Header} {payload : EventPayload} {g : FlowId} {e : ElementId}
     (target : program.target? g = some e) (found : program.element? e = some (.event header payload))
     (shared : Laws.Flow.Shared program unit (.enters (.event header payload))) {v : UnitKey} {τ : ScopeOccurrenceId} {s : State}
-    (formed : WellFormed program s) (nests : Nests program s) (queued : s.queuedTokens[v]? = some (.flow g τ)) {names : NameSet} :
-    Exposes program s (unit.account program) (catchEffect τ e names) := fun place places => by
-  cases places
+    (formed : WellFormed program s) (nests : Nests program s) (queued : s.queuedTokens[v]? = some (.flow g τ)) {effect : Bridge.Effect}
+    (placed : ∀ place, effect.places place → place = ⟨τ, e⟩) : Exposes program s (unit.account program) effect := fun place places => by
+  cases placed place places
   obtain ⟨holder, held⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp (queued_stands formed queued))
   have member : holder ∈ s.scopes := by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, held⟩
   have same := formed.distinct.scopesKeyed _ _ held
@@ -407,6 +408,6 @@ theorem catch_owed {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked ct
   token_owed ⟨_, (catch_local declared unmarked unoffered unseeded plain typed at_.toResting fresh (stands_of at_.formed stands)).weaken fun _ keeping => keeping.1,
       catch_told plain stands, .own .taken, fun _ => catch_beside plain stands queued⟩
     (fun at_ queued ran => catch_settled unmarked unoffered at_ queued plain typed ran)
-    fun _ _ ran _ _ outside => catch_confined unmarked unoffered plain typed at_ queued ran (outside _ rfl)
+    fun _ _ ran _ _ outside _ => catch_confined unmarked unoffered plain typed at_ queued ran (outside _ rfl)
 
 end Kernel.Proofs.Concurrency.Equal

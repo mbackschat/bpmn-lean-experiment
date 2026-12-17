@@ -65,6 +65,47 @@ theorem clearRun_other {owner : ScopeOccurrenceId → Option OccurrenceId} {m : 
     dsimp only
     split <;> simp [Std.ExtTreeMap.getElem?_erase, this]
 
+/-- Clearing scope occurrences none of which a run's body is leaves the run. -/
+theorem clearRuns_outside {owner : ScopeOccurrenceId → Option OccurrenceId} {k : OccurrenceId} : ∀ (xs : List ScopeOccurrenceId) {m : MultiInstanceMap},
+    (∀ v, m[k]? = some v → v.scope ∉ xs) → (xs.foldl (clearRun owner) m)[k]? = m[k]?
+  | [], _, _ => rfl
+  | x :: xs, m, apart => by
+    have step : (clearRun owner m x)[k]? = m[k]? := by
+      by_cases named : owner x = some k
+      · unfold clearRun
+        rw [named]
+        dsimp only
+        split
+        · rename_i hit
+          obtain ⟨v, found, same⟩ := (Option.any_eq_true _ _).mp hit
+          exact absurd (eq_of_beq same ▸ List.mem_cons_self) (apart v found)
+        · rfl
+      · exact clearRun_other named
+    exact (clearRuns_outside xs fun v found inside => apart v (step ▸ found) (.tail _ inside)).trans step
+
+/-- Clearing scope occurrences ends a run or leaves it. -/
+theorem clearRuns_shrinks {owner : ScopeOccurrenceId → Option OccurrenceId} {k : OccurrenceId} : ∀ (xs : List ScopeOccurrenceId) (m : MultiInstanceMap),
+    (xs.foldl (clearRun owner) m)[k]? = none ∨ (xs.foldl (clearRun owner) m)[k]? = m[k]?
+  | [], _ => .inr rfl
+  | x :: xs, m => by
+    have step : (clearRun owner m x)[k]? = none ∨ (clearRun owner m x)[k]? = m[k]? := by
+      by_cases named : owner x = some k
+      · unfold clearRun
+        rw [named]
+        dsimp only
+        split
+        · exact .inl (by simp)
+        · exact .inr rfl
+      · exact .inr (clearRun_other named)
+    rcases clearRuns_shrinks xs (clearRun owner m x) with none_ | same
+    · exact .inl none_
+    · exact step.imp same.trans same.trans
+
+theorem clearRuns_kept {owner : ScopeOccurrenceId → Option OccurrenceId} {k : OccurrenceId} (xs : List ScopeOccurrenceId) (m : MultiInstanceMap) :
+    (clearRuns owner m xs)[k]? = none ∨ (clearRuns owner m xs)[k]? = m[k]? := by
+  unfold clearRuns
+  exact clearRuns_shrinks xs m
+
 theorem clearRun_congr {owner : ScopeOccurrenceId → Option OccurrenceId} {m m' : MultiInstanceMap} {x : ScopeOccurrenceId} {k : OccurrenceId}
     (same : m'[k]? = m[k]?) : (clearRun owner m' x)[k]? = (clearRun owner m x)[k]? := by
   by_cases apart : owner x = some k
@@ -105,7 +146,7 @@ inductive Clears (base : ScopeOccurrenceId) (s : State) : Cell → Prop where
   | calls {x : ScopeOccurrenceId} {entry} : below base.segments x.segments = true → s.scopeMap[x]? = some entry → Clears base s (.calls x)
   | owners {x : ScopeOccurrenceId} {entry : ScopeOccurrence} {owner} : below base.segments x.segments = true → s.scopeMap[x]? = some entry → entry.occurrence = some owner → Clears base s (.owners owner)
   | left {x : ScopeOccurrenceId} {entry : ScopeOccurrence} {name} : below base.segments x.segments = true → s.scopeMap[x]? = some entry → entry.calledInstance = some name → Clears base s (.left name)
-  | body {x : ScopeOccurrenceId} {entry : ScopeOccurrence} {owner} : atOrBelow base x = true → s.scopeMap[x]? = some entry → entry.occurrence = some owner → Clears base s (.body owner)
+  | body {owner : OccurrenceId} {run : MultiInstanceRecord} : atOrBelow base run.scope = true → s.slots.multiInstanceMap[owner]? = some run → Clears base s (.body owner)
   | record {id : OccurrenceId} {occurrence} : atOrBelow base id.scope = true → s.occurrenceMap[id]? = some occurrence → Clears base s (.record id)
   | itemOrdinal {id : OccurrenceId} {occurrence} : atOrBelow base id.scope = true → s.occurrenceMap[id]? = some occurrence → Clears base s (.itemOrdinal id)
   | ref {id : OccurrenceId} {occurrence} : atOrBelow base id.scope = true → s.occurrenceMap[id]? = some occurrence → Clears base s (.ref (key s occurrence))
@@ -451,14 +492,12 @@ theorem clear_local (at_ : Clearable base s s) :
     have entry_ := fold_entry (k := owner) (f := clearRun fun body => (s.scopeOf? body).bind (·.occurrence))
       (touches := fun x => (s.scopeOf? x).bind (·.occurrence) = some owner)
       (fun _ _ _ same => clearRun_congr same) (fun _ _ apart => clearRun_other apart) (s.subtree le base)
-    by_cases hit : ∃ x ∈ s.subtree le base, (s.scopeOf? x).bind (·.occurrence) = some owner
-    · obtain ⟨x, inside, named⟩ := hit
-      obtain ⟨entry, stands, named⟩ := Option.bind_eq_some_iff.mp named
-      have w : Clears base s (.body owner) := .body (subtree_atOrBelow inside) (by have := stands; simp only [State.scopeOf?, Option.filter_eq_some_iff] at this; exact this.1) named
+    by_cases hit : ∃ v, s.slots.multiInstanceMap[owner]? = some v ∧ atOrBelow base v.scope = true
+    · obtain ⟨v, found, inside⟩ := hit
+      have w : Clears base s (.body owner) := .body inside found
       exact .inl ⟨w, fun _ => (entry_ s.slots.multiInstanceMap s'.slots.multiInstanceMap).1 (agree _ (.cleared w (fun h => h)))⟩
-    · have apart : ∀ x ∈ s.subtree le base, ¬ (s.scopeOf? x).bind (·.occurrence) = some owner := fun x inside named => hit ⟨x, inside, named⟩
-      exact .inr ⟨(entry_ s.slots.multiInstanceMap s.slots.multiInstanceMap).2 apart,
-        (entry_ s'.slots.multiInstanceMap s'.slots.multiInstanceMap).2 apart⟩
+    · exact .inr ⟨clearRuns_outside _ fun v found inside => hit ⟨v, found, subtree_atOrBelow inside⟩,
+        clearRuns_outside _ fun v found inside => hit ⟨v, (same.bodies _ _ (subtree_atOrBelow inside)).mp found, subtree_atOrBelow inside⟩⟩
   case run key =>
     simp only [Cell.Agree, dropScopes_runMap]
     refine (cut_cell (W := Clears base s (.run key)) (fun _ => rfl) (fun v found cut => ?_) fun w => agree _ (.cleared w (fun h => h))).imp (fun h => ⟨h.1, fun _ => h.2⟩) fun h => h

@@ -36,15 +36,18 @@ structure SameInside (base : ScopeOccurrenceId) (s t : State) : Prop where
   runs : ∀ key : RunKey, atOrBelow base key.scope = true → t.slots.compensation.runMap[key]? = s.slots.compensation.runMap[key]?
   retained : ∀ (issue : Issue) (record : Compensable), atOrBelow base record.scope = true →
     (t.slots.compensation.retained[issue]? = some record ↔ s.slots.compensation.retained[issue]? = some record)
+  bodies : ∀ (id : OccurrenceId) (run : MultiInstanceRecord), atOrBelow base run.scope = true →
+    (t.slots.multiInstanceMap[id]? = some run ↔ s.slots.multiInstanceMap[id]? = some run)
 
 theorem SameInside.refl (base : ScopeOccurrenceId) (s : State) : SameInside base s s :=
-  ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ => .rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ => .rfl⟩
+  ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ => .rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ => .rfl, fun _ _ _ => .rfl⟩
 
 theorem SameInside.trans {base : ScopeOccurrenceId} {s t u : State} (one : SameInside base s t) (two : SameInside base t u) : SameInside base s u :=
   ⟨fun x h => (two.scopes x h).trans (one.scopes x h), fun x h => (two.records x h).trans (one.records x h),
     fun x h => (two.items x h).trans (one.items x h), fun u x h => (two.tokens u x h).trans (one.tokens u x h),
     fun x h => (two.parked x h).trans (one.parked x h), fun x h => (two.held x h).trans (one.held x h),
-    fun x h => (two.runs x h).trans (one.runs x h), fun u x h => (two.retained u x h).trans (one.retained u x h)⟩
+    fun x h => (two.runs x h).trans (one.runs x h), fun u x h => (two.retained u x h).trans (one.retained u x h),
+    fun u x h => (two.bodies u x h).trans (one.bodies u x h)⟩
 
 section Ranges
 

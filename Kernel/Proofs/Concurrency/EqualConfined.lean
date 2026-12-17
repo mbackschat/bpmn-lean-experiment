@@ -25,7 +25,7 @@ theorem outside_of {base x : ScopeOccurrenceId} (outside : ¬ Above x base) : at
 theorem SameInside.of {base : ScopeOccurrenceId} {s t : State} (scopes : t.scopeMap = s.scopeMap) (records : t.occurrenceMap = s.occurrenceMap)
     (items : t.openItems = s.openItems) (tokens : t.queuedTokens = s.queuedTokens) (slots : t.slots = s.slots) : SameInside base s t :=
   ⟨fun _ _ => by rw [scopes], fun _ _ => by rw [records], fun _ _ => by rw [items], fun _ _ _ => by rw [tokens], fun _ _ => by rw [slots], fun _ _ => by rw [slots],
-    fun _ _ => by rw [slots], fun _ _ _ => by rw [slots]⟩
+    fun _ _ => by rw [slots], fun _ _ _ => by rw [slots], fun _ _ _ => by rw [slots]⟩
 
 section Begin
 
@@ -42,7 +42,7 @@ theorem openedTask_confined {s : State} (queued : s.queuedTokens[u]? = some (.fl
   obtain ⟨scopes, _, _, _, items, _, _, _, _, _, _, slots, _⟩ := openedTask_kept (u := u) (f := f) (d := d) (σ := σ) (type_ := type_) s
   obtain ⟨records, tokens, _⟩ := openedTask_maps (u := u) (f := f) (d := d) (σ := σ) (type_ := type_) s
   refine ⟨fun _ _ => by rw [scopes], fun id inside => ?_, fun _ _ => by rw [items], fun unit token inside => ?_, fun _ _ => by rw [slots], fun _ _ => by rw [slots],
-    fun _ _ => by rw [slots], fun _ _ _ => by rw [slots]⟩
+    fun _ _ => by rw [slots], fun _ _ _ => by rw [slots], fun _ _ _ => by rw [slots]⟩
   · have other : (⟨σ, d, .fresh u 0⟩ : OccurrenceId) ≠ id := fun same => outside (atOrBelow_suffix.mp (by rw [← same] at inside; exact inside))
     rw [records]
     simp [Std.ExtTreeMap.getElem?_insert, other]
@@ -62,7 +62,7 @@ theorem openedTask_inside {s s' : State} (same : SameInside base s s') :
   obtain ⟨records', tokens', _⟩ := openedTask_maps (u := u) (f := f) (d := d) (σ := σ) (type_ := type_) s'
   refine ⟨fun x h => by rw [scopes, scopes', same.scopes x h], fun id h => ?_, fun k h => by rw [items, items', same.items k h], fun unit token h => ?_,
     fun id h => by rw [slots, slots', same.parked id h], fun id h => by rw [slots, slots', same.held id h], fun k h => by rw [slots, slots', same.runs k h],
-    fun k v h => by rw [slots, slots']; exact same.retained k v h⟩
+    fun k v h => by rw [slots, slots']; exact same.retained k v h, fun k v h => by rw [slots, slots']; exact same.bodies k v h⟩
   · rw [records, records', Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getElem?_insert, same.records id h]
   · rw [tokens, tokens', Std.ExtTreeMap.getElem?_erase, Std.ExtTreeMap.getElem?_erase]
     split
@@ -74,7 +74,7 @@ end Begin
 theorem openItem_confined {s : State} (kind : OpenKind) {occurrence : Occurrence} {base : ScopeOccurrenceId} (outside : ¬ Above occurrence.id.scope base) :
     SameInside base s (s.openItem kind occurrence) := by
   rw [openItem_eq, putItem_eq]
-  refine ⟨fun _ _ => rfl, fun _ _ => rfl, fun k inside => ?_, fun _ _ _ => .rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ => .rfl⟩
+  refine ⟨fun _ _ => rfl, fun _ _ => rfl, fun k inside => ?_, fun _ _ _ => .rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ => .rfl, fun _ _ _ => .rfl⟩
   have other : (⟨occurrence.id, .wait, .fresh s.issuing (s.issueNext + 1)⟩ : ItemKey) ≠ k := fun same =>
     outside (atOrBelow_suffix.mp (by rw [← same] at inside; exact inside))
   simp [Std.ExtTreeMap.getElem?_insert, other]

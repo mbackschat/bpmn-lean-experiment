@@ -43,7 +43,7 @@ theorem fire_fire_commute {ctx : Ctx} (law : Laws.Flow.Apart ctx.program) (unmar
     queued queued'
     (fire_owed unmarked unoffered absorbs fires typed addressed at_ (signalRun_formed at_.formed at_.between queued ran).2 waiting queued)
     (fire_owed unmarked unoffered absorbs' fires' typed' addressed' at_ (signalRun_formed at_.formed at_.between queued' ran').2 waiting' queued')
-    (fun h => (fire_still h).elim) (fun h => (fire_still h).elim) (fun _ _ h _ => fire_still ⟨_, h⟩)
+    (fun h => (fire_still h).elim) (fun h => (fire_still h).elim) (fun h => (fire_still h).elim)
     (fire_sound acts hears fires.site (Laws.IL.element?_header fires.found)) (fire_sound acts' hears' fires'.site (Laws.IL.element?_header fires'.found))
     (fun _ _ _ _ removes => removes.elim) (fun _ _ _ _ removes => removes.elim) ran ran').2
 
@@ -75,7 +75,7 @@ theorem fire_throw_commute {ctx : Ctx} (declared : Declared ctx) (law : Laws.Flo
     (UnitKey.signalUnit_ne_tokenUnit _ _ _ _) rfl rfl (shaped_signal _ _ _ _) (shaped_token _ _ _) queued queued'
     (fire_owed unmarked unoffered absorbs fires typed addressed at_ (signalRun_formed at_.formed at_.between queued ran).2 waiting queued)
     (throw_owed declared unmarked unoffered unseeded' (absorbs_token ctx q j) throws typedD at_ fresh' (queued_stands at_.formed queued'))
-    (fun h => (idle h).elim) (fun h => (fire_still h).elim) (fun _ _ h _ => fire_still ⟨_, h⟩)
+    (fun h => (idle h).elim) (fun h => (fire_still h).elim) (fun h => (fire_still h).elim)
     (fire_sound acts hears fires.site (Laws.IL.element?_header fires.found)) (throw_sound throws.role walked runs σ d s)
     (fun _ _ _ _ removes => removes.elim) (fun _ _ _ _ removes => removes.elim) ran ran').2
 

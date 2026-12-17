@@ -93,7 +93,7 @@ theorem stands_unrelated {program : Program} {s : State} (formed : WellFormed pr
 
 /-- **What one unit owes at a state**: it is local at a footprint its effect tells of and that reads where it stands, and
 wherever it stands and reads the same it leaves what holds between units; where it runs `beside` a removal, its effect says where its work
-lies, and it leaves alone what every scope occurrence none of that work lies in holds. -/
+lies, and it leaves alone what every scope occurrence holds that none of that work lies in and no removal of its own lies around. -/
 structure Owed (ctx : Ctx) (work : Enabled) (unit : UnitKey) (s : State) (effect : Bridge.Effect) (beside : Prop) : Prop where
   told : ∃ F, LocalAt (Keeping ctx.program s effect) (lift (unitRun Registry.hooks ctx work)) F s ∧ Told ctx.program unit s effect F ∧
     F.reads (seatOf work) ∧ (beside → Beside ctx.program unit s effect F) ∧
@@ -101,7 +101,7 @@ structure Owed (ctx : Ctx) (work : Enabled) (unit : UnitKey) (s : State) (effect
       unitRun Registry.hooks ctx work s' = .ok t → Settled ctx.program t
   fresh : ∀ {t}, unitRun Registry.hooks ctx work s = .ok t → s.transitions.contains unit = false ∧ unit ≠ .ofRoot .seed
   confined : beside → ∀ {t}, unitRun Registry.hooks ctx work s = .ok t → ∀ base, base ∈ s.scopeMap →
-    (∀ place, effect.places place → ¬ Above place.scope base) → SameInside base s t
+    (∀ place, effect.places place → ¬ Above place.scope base) → (∀ gone, Reaches ctx.program s effect gone → ¬ Above base gone) → SameInside base s t
 
 /-- What a token's unit owes, of the move of its token. -/
 theorem token_owed {ctx : Ctx} {unit : UnitKey} {token : Token} {s : State} {effect : Bridge.Effect} {beside : Prop}
@@ -110,7 +110,7 @@ theorem token_owed {ctx : Ctx} {unit : UnitKey} {token : Token} {s : State} {eff
     (settles : ∀ {s t}, Settled ctx.program s → s.queuedTokens[unit]? = some token →
       tokenUnit Registry.hooks ctx unit token s = .ok t → Settled ctx.program t)
     (confined : beside → ∀ {t}, tokenUnit Registry.hooks ctx unit token s = .ok t → ∀ base, base ∈ s.scopeMap →
-      (∀ place, effect.places place → ¬ Above place.scope base) → SameInside base s t) : Owed ctx (.token unit token) unit s effect beside where
+      (∀ place, effect.places place → ¬ Above place.scope base) → (∀ gone, Reaches ctx.program s effect gone → ¬ Above base gone) → SameInside base s t) : Owed ctx (.token unit token) unit s effect beside where
   told := by
     obtain ⟨F, local_, tells, seat, lies⟩ := told
     exact ⟨F, by rw [unitRun_token]; exact local_, tells, seat, lies, fun at_ stands _ ran =>
@@ -119,14 +119,14 @@ theorem token_owed {ctx : Ctx} {unit : UnitKey} {token : Token} {s : State} {eff
   confined holds := fun ran => confined holds (by rw [unitRun_token] at ran; exact ran)
 
 /-- **Two standing units commute where their effects are apart** (`Bridge.Apart'`), in whichever queues they stand and
-whatever the two run: in either order they end in one state, and each stands after the other. At most one of them removes
-(`one`). -/
+whatever the two run: in either order they end in one state, and each stands after the other. Both may remove: what the two
+remove then lies apart (`removals_apart`). -/
 theorem owed_commute {ctx : Ctx} {s t t' : State} (at_ : Settled ctx.program s) {a b : Enabled} {u v : UnitKey} (distinct : u ≠ v)
     (keyed : Keyed a u) (keyed' : Keyed b v) (shaped : Shaped a) (shaped' : Shaped b) (stands : Stands a s) (stands' : Stands b s)
     {own other : Bridge.Effect} {beside beside' : Prop} (owed : Owed ctx a u s own beside)
     (owed' : Owed ctx b v s other beside') (faces : (∃ base, Reaches ctx.program s other base) → beside)
     (faces' : (∃ base, Reaches ctx.program s own base) → beside')
-    (one : ∀ base base', Reaches ctx.program s own base → ¬ Reaches ctx.program s other base') (apart : Bridge.Apart' own other)
+    (called : (∃ base, Reaches ctx.program s own base) → (∃ base, Reaches ctx.program s other base) → CalledOnce s) (apart : Bridge.Apart' own other)
     (ran : unitRun Registry.hooks ctx a s = .ok t) (ran' : unitRun Registry.hooks ctx b s = .ok t') :
     (Stands b t ∧ Stands a t') ∧ ∃ x, unitRun Registry.hooks ctx b t = .ok x ∧ unitRun Registry.hooks ctx a t' = .ok x := by
   obtain ⟨⟨F, localF, told, seat, lies, settles⟩, fresh, confined⟩ := owed
@@ -143,7 +143,7 @@ theorem owed_commute {ctx : Ctx} {s t t' : State} (at_ : Settled ctx.program s) 
     obtain ⟨_, _, found, _⟩ := reaches
     exact Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)
   have here : ∀ effect, Keeping ctx.program s effect s := fun _ => ⟨at_.toResting, fun base _ => .refl base s⟩
-  obtain ⟨apart, apart'⟩ := told_apart at_.formed issuing unrelated ids ids' apart told told' besideU besideV one
+  obtain ⟨apart, apart'⟩ := told_apart at_.formed issuing unrelated ids ids' apart told told' besideU besideV called
   have left : ∀ {f : State → Outcome} {H : Footprint} {effect t}, LocalAt (Keeping ctx.program s effect) (lift f) H s → f s = .ok t →
       ∀ c, ¬ H.writes c → c.Agree s t := fun local_ ran c unwritten => by
     obtain ⟨_, _, kept⟩ := local_ s (here _) (fun c _ => .refl c s) _ () (lift_ok.mpr ran)
@@ -161,10 +161,12 @@ theorem owed_commute {ctx : Ctx} {s t t' : State} (at_ : Settled ctx.program s) 
   have standsT := stands'.kept (sameT _ seat')
   have standsU := stands.kept (sameU _ seat)
   obtain ⟨x, first, second⟩ := units_commute_beside localF localG (here _) (here _)
-    ⟨atT.toResting, fun base reaches => confined (faces ⟨_, reaches⟩) ran base (within reaches) fun _ places =>
-      beside_clear (besideU ⟨_, reaches⟩) out' reaches places⟩
-    ⟨atU.toResting, fun base reaches => confined' (faces' ⟨_, reaches⟩) ran' base (within reaches) fun _ places =>
-      beside_clear (besideV ⟨_, reaches⟩) out reaches places⟩
+    ⟨atT.toResting, fun base reaches => confined (faces ⟨_, reaches⟩) ran base (within reaches)
+      (fun _ places => beside_clear (besideU ⟨_, reaches⟩) out' reaches places)
+      fun gone removes above => removals_apart (besideU ⟨_, reaches⟩) (besideV ⟨_, removes⟩) out out' removes reaches above (List.suffix_refl _)⟩
+    ⟨atU.toResting, fun base reaches => confined' (faces' ⟨_, reaches⟩) ran' base (within reaches)
+      (fun _ places => beside_clear (besideV ⟨_, reaches⟩) out reaches places)
+      fun gone removes above => removals_apart (besideV ⟨_, reaches⟩) (besideU ⟨_, removes⟩) out' out removes reaches above (List.suffix_refl _)⟩
     at_.toRested atT.toRested atU.toRested (fun x _ ran => (settles' atT standsT sameT (lift_ok.mp ran)).toRested)
     (fun x _ ran => (settles atU standsU sameU (lift_ok.mp ran)).toRested) (lift_ok (a := ()).mpr ran) (lift_ok (a := ()).mpr ran') apart apart'
   exact ⟨⟨standsT, standsU⟩, x, lift_ok.mp first, lift_ok.mp second⟩
@@ -180,12 +182,12 @@ theorem concurrent_commute {ctx : Ctx} (law : Laws.Flow.Apart ctx.program) {mech
     {own other : Bridge.Effect} {beside beside' : Prop} (owed : Owed ctx a u s own beside)
     (owed' : Owed ctx b v s other beside') (faces : (∃ base, Reaches ctx.program s other base) → beside)
     (faces' : (∃ base, Reaches ctx.program s own base) → beside')
-    (one : ∀ base base', Reaches ctx.program s own base → ¬ Reaches ctx.program s other base') (sound : Bridge.Sound ctx.program bounded left own)
+    (called : (∃ base, Reaches ctx.program s own base) → (∃ base, Reaches ctx.program s other base) → CalledOnce s) (sound : Bridge.Sound ctx.program bounded left own)
     (sound' : Bridge.Sound ctx.program bounded right other) (exposed : Bridge.ExposedApart ctx.program bounded left right own other)
     (exposed' : Bridge.ExposedApart ctx.program bounded right left other own)
     (ran : unitRun Registry.hooks ctx a s = .ok t) (ran' : unitRun Registry.hooks ctx b s = .ok t') :
     (Stands b t ∧ Stands a t') ∧ ∃ x, unitRun Registry.hooks ctx b t = .ok x ∧ unitRun Registry.hooks ctx a t' = .ok x :=
-  owed_commute at_ distinct keyed keyed' shaped shaped' stands stands' owed owed' faces faces' one
+  owed_commute at_ distinct keyed keyed' shaped shaped' stands stands' owed owed' faces faces' called
     (Bridge.apart'_of_concurrent law concurrent sound sound' exposed exposed') ran ran'
 
 /-! ## What a removal reaches of another unit -/

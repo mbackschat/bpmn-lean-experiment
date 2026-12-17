@@ -397,7 +397,7 @@ theorem opened_clears {program : Program} {s : State} (formed : WellFormed progr
   | calls inside found => exact .inr ⟨nofun, nofun, .calls inside (scopes ▸ found)⟩
   | owners inside found named => exact .inr ⟨nofun, nofun, .owners inside (scopes ▸ found) named⟩
   | left inside found named => exact .inr ⟨nofun, nofun, .left inside (scopes ▸ found) named⟩
-  | body inside found named => exact .inr ⟨nofun, nofun, .body inside (scopes ▸ found) named⟩
+  | body inside found => exact .inr ⟨nofun, nofun, .body inside (slots ▸ found)⟩
   | record inside found =>
     rcases stood found with ⟨rfl, _⟩ | before
     · exact .inl (.record own)
@@ -537,6 +537,51 @@ theorem clearInside_compact {s : State} (at_ : Compact s) (base : ScopeOccurrenc
   · have runs := dropScopes_compact at_.registry (s.subtree le base)
     exact ⟨runs.holders, runs.resumes, runs.triggers, dropRetained_compact at_.registry.retainedIn _⟩
 
+/-- Clearing a scope occurrence leaves alone what one that lies apart of it holds. -/
+theorem clear_confined {base other : ScopeOccurrenceId} {s : State} (at_ : Clearable base s s) (apart : ∀ {x}, Above x base → Above x other → False)
+    (keep : List OccurrenceId) : SameInside other s (s.clearInside le base keep) := by
+  obtain ⟨_, _, kept⟩ := clear_local (le := le) (keep := keep) at_ s at_ (fun c _ => .refl c s) _ () rfl
+  have left : ∀ c, ¬ Clears base s c → c.Agree s (s.clearInside le base keep) := fun c unwritten => ((kept c).2 unwritten).1
+  obtain ⟨draft, made⟩ := clearInside_eq (le := le) s base keep
+  refine ⟨fun x h => left (.scope x) fun clears => ?_, fun x h => left (.record x) fun clears => ?_, fun x h => left (.item x) fun clears => ?_,
+    fun unit token h => ⟨fun found => ?_, fun found => Eq.trans (left (.token unit) fun clears => ?_) found⟩, fun x h => left (.parked x) fun clears => ?_,
+    fun x h => left (.held x) fun clears => ?_, fun x h => left (.run x) fun clears => ?_,
+    fun issue record h => ⟨fun found => ?_, fun found => Eq.trans (left (.retained issue) fun clears => ?_) found⟩,
+    fun id run h => ⟨fun found => ?_, fun found => Eq.trans (left (.body id) fun clears => ?_) found⟩⟩
+  · cases clears with | scope inside _ => exact apart (above_of_below inside) (above_of h)
+  · cases clears with | record inside _ => exact apart (above_of inside) (above_of h)
+  · cases clears with | item inside _ => exact apart (above_of inside) (above_of h)
+  · rw [made] at found
+    dsimp only at found
+    rw [Range.foldl_erase_getElem?] at found
+    split at found
+    · cases found
+    · exact found
+  · cases clears with | token inside stood => cases Option.some.inj (stood.symm.trans found); exact apart (above_of inside) (above_of h)
+  · cases clears with | parked inside _ => exact apart (above_of inside) (above_of h)
+  · cases clears with | held inside _ => exact apart (above_of inside) (above_of h)
+  · cases clears with | run inside _ => exact apart (above_of inside) (above_of h)
+  · rw [made] at found
+    dsimp only at found
+    rw [dropRetainedIn_retained at_.records, Std.ExtTreeMap.getElem?_filter'] at found
+    exact (Option.filter_eq_some_iff.mp found).1
+  · cases clears with | retained inside stood => cases Option.some.inj (stood.symm.trans found); exact apart (above_of_below inside) (above_of h)
+  · rw [made] at found
+    dsimp only at found
+    rcases clearRuns_kept (owner := fun body => (s.scopeOf? body).bind (·.occurrence)) (k := id) (s.subtree le base) s.slots.multiInstanceMap with none_ | same
+    · exact (nomatch found.symm.trans none_)
+    · exact same.symm.trans found
+  · cases clears with | body inside stood => cases Option.some.inj (stood.symm.trans found); exact apart (above_of inside) (above_of h)
+
+/-- Ending the occurrence a unit began leaves alone what every scope occurrence it lies outside of holds. -/
+theorem endedTask_confined {base : ScopeOccurrenceId} {occurrence : Occurrence} (outside : ¬ Above occurrence.id.scope base) (s : State) :
+    SameInside base s (endedTask occurrence s) := by
+  unfold endedTask
+  rw [recordEnd_eq, withoutRecord_eq]
+  refine ⟨fun _ _ => rfl, fun id inside => ?_, fun _ _ => rfl, fun _ _ _ => .rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ => .rfl, fun _ _ _ => .rfl⟩
+  have other : occurrence.id ≠ id := fun same => outside (atOrBelow_suffix.mp (by rw [← same] at inside; exact inside))
+  simp [Std.ExtTreeMap.getElem?_erase, other]
+
 theorem clearInside_signals (s : State) (base : ScopeOccurrenceId) (keep : List OccurrenceId) :
     (s.clearInside le base keep).queuedSignals = s.queuedSignals := by
   obtain ⟨draft, made⟩ := clearInside_eq (le := le) s base keep
@@ -627,6 +672,13 @@ theorem within_of_above {program : Program} {s : State} (formed : WellFormed pro
     rw [atOrBelow_def] at inside
     exact .inr ⟨entry, member, named, by simpa [same, Ne.symm same] using inside⟩
 
+theorem above_of_within {program : Program} {s : State} (formed : WellFormed program s) {x base : ScopeOccurrenceId} (base_ : base ∈ scopeIds s)
+    (within : Laws.State.Within s x base) : Above x base := by
+  have inside := (mem_subtree_scopes formed.distinct.scopesKeyed _ _ _).mp ((subtree_iff (le := fun _ _ => true) formed base_ x).mpr within)
+  rcases inside with rfl | ⟨_, _, _, below_⟩
+  · exact List.suffix_refl _
+  · exact above_of_below below_
+
 theorem terminate_reaches {program : Program} {s : State} (formed : WellFormed program s) {σ : ScopeOccurrenceId} {d : ElementId} {entry : ScopeOccurrence}
     (found : s.scopeMap[σ]? = some entry) {header : Header} (anchors : Removal.Anchors program (terminated header) entry) :
     Reaches program s (terminateEffect σ d entry s) σ :=
@@ -651,18 +703,85 @@ theorem terminate_sound {program : Program} {unit : Laws.Flow.WorkUnit} {header 
     exact ⟨by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩, anchors, (formed.distinct.scopesKeyed _ _ found).symm ▸ reached.1,
       fun same => absurd same reached.2⟩
 
-/-- What the Terminate End's unit owes, where it faces no other removal. -/
+/-- What the unit reaches lies within the scope occurrence it stands in. -/
+theorem terminate_within {program : Program} {s : State} (formed : WellFormed program s) {σ base : ScopeOccurrenceId} {d : ElementId} {entry : ScopeOccurrence}
+    (found : s.scopeMap[σ]? = some entry) (reaches : Reaches program s (terminateEffect σ d entry s) base) : Above base σ := by
+  obtain ⟨holder, _, stands, _, rfl, all⟩ := reaches
+  have standing : ∀ {x : ScopeOccurrenceId} {e}, s.scopeMap[x]? = some e → x ∈ s.scopeMap := fun found =>
+    Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)
+  have σ_ : σ ∈ scopeIds s := List.mem_map.mpr ⟨entry, by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩, formed.distinct.scopesKeyed _ _ found⟩
+  by_cases blank : holder.element = some ⟨""⟩
+  · exact above_of_within formed σ_ (all ⟨base, ⟨"x"⟩⟩ (standing stands) (List.suffix_refl _) (by rw [blank]; simp)).1
+  · exact above_of_within formed σ_ (all ⟨base, ⟨""⟩⟩ (standing stands) (List.suffix_refl _) blank).1
+
+/-- How the unit lies beside another removal: it runs where its token stands, and an Event is no scope occurrence's element. -/
+theorem terminate_beside {ctx : Ctx} {u : UnitKey} {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload}
+    (plain : PlainTerminate ctx f d header payload) {s : State} (formed : WellFormed ctx.program s) (queued : s.queuedTokens[u]? = some (.flow f σ))
+    {entry : ScopeOccurrence} (found : s.scopeMap[σ]? = some entry) (anchors : Removal.Anchors ctx.program (terminated header) entry) {W : Cell → Prop} :
+    Beside ctx.program u s (terminateEffect σ d entry s) ⟨TermReads u σ s, W⟩ where
+  stands _ places := by cases places; exact Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)
+  seat token seated := ⟨⟨σ, d⟩, rfl, by rw [queued] at seated; cases seated; exact (busyScope_flow f σ).symm⟩
+  named _ names := names.elim False.elim False.elim
+  seen _ _ _ reads := by
+    cases reads with
+    | own owned => cases owned
+    | placed placed => cases placed
+    | cleared _ keyed => exact (keyed trivial).elim
+  outside _ places _ _ _ _ interior named := by
+    cases places
+    obtain ⟨element, stands, level | active⟩ := interior d named
+    · rw [plain.found] at stands; cases stands; rw [Laws.IL.scope?_event] at level; cases level
+    · rw [plain.found] at stands; cases stands; rw [Laws.IL.activity?_event] at active; cases active
+  rooted _ reaches := ⟨⟨σ, d⟩, rfl, terminate_reaches formed found anchors, terminate_within formed found reaches⟩
+
+/-- The unit leaves alone what every scope occurrence that lies apart of the one it clears holds. -/
+theorem terminate_confined {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {u : UnitKey} (absorbs : Absorbs ctx u)
+    {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload} (plain : PlainTerminate ctx f d header payload)
+    {type_ : String} (typed : ctx.program.sourceType? d = some type_) {s t : State} (at_ : Settled ctx.program s)
+    (queued : s.queuedTokens[u]? = some (.flow f σ)) (ran : tokenUnit Registry.hooks ctx u (.flow f σ) s = .ok t) {base : ScopeOccurrenceId}
+    (outside : ¬ Above σ base) (around : ¬ Above base σ) : SameInside base s t := by
+  obtain ⟨fresh, unseeded⟩ := ran_fresh ran
+  have stands := queued_stands at_.formed queued
+  have ran' : termRun ctx u f d σ type_ s = .ok (t, ()) := tokenUnit_terminate at_.toResting unmarked unoffered unseeded fresh absorbs plain typed
+    (stands_of at_.formed stands) ▸ lift_ok.mpr ran
+  obtain ⟨a, _, opened, ran⟩ := andThen_split ran'
+  obtain ⟨b, _, clears, ran⟩ := andThen_split ran
+  obtain ⟨c, _, ends_, ran⟩ := andThen_split ran
+  obtain ⟨e, _, ended, last⟩ := andThen_split ran
+  obtain rfl := congrArg Prod.fst (Except.ok.inj opened)
+  have clearable := opened_clearable (u := u) (f := f) (d := d) (type_ := type_) at_.formed (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stands) (.refl σ s)
+  have first := openedTask_confined (d := d) (type_ := type_) queued outside
+  have second := clear_confined (le := ctx.positionLe) clearable (fun one two => (above_linear one two).elim outside around) [⟨σ, d, .fresh u 0⟩]
+  have unbatched : c.batchTokens = [] := by
+    obtain ⟨draft, made⟩ := clearInside_eq (le := ctx.positionLe) (openedTask u f d σ type_ s).1 σ [⟨σ, d, .fresh u 0⟩]
+    rw [ok_state ends_, ok_state clears]
+    simp [endedTask, recordEnd_eq, withoutRecord_eq, made, (openedTask_maps (u := u) (f := f) (d := d) (σ := σ) (type_ := type_) s).2.2.1,
+      show s.batchTokens = [] from congrArg (·.2.2.1) at_.running]
+  have third := endedTask_confined (base := base) (occurrence := begunTask u f d σ) outside b
+  rw [ok_state last, ok_state ended]
+  have clears := ok_state clears
+  have ends_ := ok_state ends_
+  dsimp only at clears ends_
+  rw [← clears] at second
+  rw [← ends_] at third
+  exact (((first.trans second).trans third).trans (.of (by simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq]) (by simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq])
+    (by simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq]) (by simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq, unbatched])
+    (by simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq]))).trans (.of rfl rfl rfl rfl rfl)
+
+/-- What the Terminate End's unit owes, beside another removal or not. -/
 theorem terminate_owed {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {u : UnitKey}
     (unseeded : u ≠ .ofRoot .seed) (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header}
     {payload : EventPayload} (plain : PlainTerminate ctx f d header payload) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
     {s : State} (at_ : Settled ctx.program s) (fresh : s.transitions.contains u = false) {entry : ScopeOccurrence}
-    (found : s.scopeMap[σ]? = some entry) (anchors : Removal.Anchors ctx.program (terminated header) entry) :
-    Owed ctx (.token u (.flow f σ)) u s (terminateEffect σ d entry s) False := by
-  refine token_owed ?_ (fun at_ queued ran => terminate_settled unmarked unoffered at_ absorbs queued plain typed ran) False.elim
+    (found : s.scopeMap[σ]? = some entry) (anchors : Removal.Anchors ctx.program (terminated header) entry) (queued : s.queuedTokens[u]? = some (.flow f σ)) :
+    Owed ctx (.token u (.flow f σ)) u s (terminateEffect σ d entry s) True := by
+  refine token_owed ?_ (fun at_ queued ran => terminate_settled unmarked unoffered at_ absorbs queued plain typed ran)
+    fun _ _ ran _ _ outside gone => terminate_confined unmarked unoffered absorbs plain typed at_ queued ran (outside _ rfl) (gone σ (terminate_reaches at_.formed found anchors))
   have reaches := terminate_reaches (d := d) at_.formed found anchors
   have stands : σ ∈ s.scopeMap := Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)
   refine ⟨_, (terminate_local unmarked unoffered unseeded absorbs plain typed at_.toResting fresh stands).weaken
-    fun _ keeping => ⟨keeping.1, keeping.2 σ reaches⟩, ⟨fun c writes => ?_, fun c reads => ?_⟩, .own .taken, False.elim⟩
+    fun _ keeping => ⟨keeping.1, keeping.2 σ reaches⟩, ⟨fun c writes => ?_, fun c reads => ?_⟩, .own .taken,
+    fun _ => terminate_beside plain at_.formed queued found anchors⟩
   · exact writes.elim .own fun cleared => .removed reaches cleared.1 cleared.2.1 cleared.2.2
   · cases reads with
     | own owned => exact .own owned

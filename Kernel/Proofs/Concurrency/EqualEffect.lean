@@ -114,6 +114,10 @@ structure Told (program : Program) (unit : UnitKey) (s : State) (effect : Effect
   writes : ∀ c, footprint.writes c → Wrote program unit s effect c
   reads : ∀ c, footprint.reads c → Read program unit s effect c
 
+/-- What a unit that removes reaches lies within a scope occurrence it reaches and places its work in. -/
+def RootedRemoval (program : Program) (s : State) (effect : Effect) : Prop :=
+  ∀ base, Reaches program s effect base → ∃ place, effect.places place ∧ Reaches program s effect place.scope ∧ Above base place.scope
+
 /-- **What a unit owes to run beside a removal**: its effect places its token, the names and the items it touches, in
 scope occurrences that stand, and none of its work is of an element a scope occurrence around it is an occurrence of. -/
 structure Beside (program : Program) (unit : UnitKey) (s : State) (effect : Effect) (footprint : Footprint) : Prop where
@@ -124,6 +128,7 @@ structure Beside (program : Program) (unit : UnitKey) (s : State) (effect : Effe
     ∃ place, effect.places place ∧ place.scope = key.occurrence.scope
   outside : ∀ place, effect.places place → ∀ x entry, Above place.scope x → s.scopeMap[x]? = some entry → Interior program entry →
     entry.element ≠ some place.element
+  rooted : RootedRemoval program s effect
 
 /-- No work of `other` lies within a scope occurrence `own` removes the work of. -/
 theorem beside_clear {program : Program} {s : State} {own other : Effect} {v : UnitKey} {G : Footprint} (beside : Beside program v s other G)
@@ -298,7 +303,13 @@ theorem clears_held {program : Program} {s : State} (formed : WellFormed program
   | record => cases clears with | record within _ => exact above_of within
   | itemOrdinal => cases clears with | itemOrdinal within _ => exact above_of within
   | owners => cases clears with | owners _ found at_ => exact (owned found at_).elim
-  | body => cases clears with | body _ found at_ => exact (owned found at_).elim
+  | body =>
+    cases clears with
+    | body _ found =>
+      obtain ⟨standing, entries⟩ := formed.covered.bodies _ _ found
+      obtain ⟨entry, member, same⟩ := List.mem_map.mp standing
+      obtain ⟨_, stands⟩ := mem_scopeList.mp (scopes_eq s ▸ member)
+      exact (owned stands (entries entry member same).2).elim
   | item => cases clears with | item within _ => exact above_of within
   | attached =>
     cases clears with
@@ -323,6 +334,114 @@ theorem clears_held {program : Program} {s : State} (formed : WellFormed program
     cases clears with
     | ref within found => exact above_of (by rw [same_key formed takes.record found same]; exact within)
 
+/-! ## Two removals -/
+
+/-- No called instance is entered twice: a called scope occurrence is named by the key of the occurrence that called it. -/
+def CalledOnce (s : State) : Prop :=
+  ∀ (x y : ScopeOccurrenceId) (one two : ScopeOccurrence) (name : InstanceName), s.scopeMap[x]? = some one → s.scopeMap[y]? = some two →
+    one.calledInstance = some name → two.calledInstance = some name → x = y
+
+/-- Two scope occurrences around one lie one around the other. -/
+theorem above_linear {x base base' : ScopeOccurrenceId} (one : Above x base) (two : Above x base') : Above base base' ∨ Above base' base :=
+  (List.suffix_or_suffix_of_suffix one two).symm
+
+/-- The scope occurrence an owned one's owner runs in is the one directly around it. -/
+theorem owned_parent {program : Program} {s : State} (formed : WellFormed program s) {x : ScopeOccurrenceId} {entry : ScopeOccurrence} {o : OccurrenceId}
+    (found : s.scopeMap[x]? = some entry) (named : entry.occurrence = some o) : x.parent? = some o.scope := by
+  have member : entry ∈ s.scopes := by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩
+  obtain ⟨owner, stands, same, _⟩ := formed.owned.scopeOwners _ member _ named
+  have linked := formed.ownedBelow _ member _ stands (by rw [named, same])
+  rw [ScopeOccurrence.parent_eq, formed.distinct.scopesKeyed _ _ found, ← formed.owned.occurrenceKeys _ stands, same] at linked
+  exact linked
+
+/-- The host of an item stands in the item's own scope occurrence. -/
+theorem attached_scope {program : Program} {s : State} (formed : WellFormed program s) {key : ItemKey} {item : OpenItem} {host : OccurrenceId}
+    (found : s.openItems[key]? = some item) (named : item.attachedTo = some host) : host.scope = key.occurrence.scope := by
+  have member := mem_itemList.mpr ⟨_, found⟩
+  obtain ⟨_, inside, at_, _, scope⟩ := formed.owned.attachments _ member _ named
+  obtain ⟨_, inside', at', _, scope'⟩ := formed.owned.itemOccurrences _ member
+  have here := formed.owned.occurrenceKeys _ inside
+  have there := formed.owned.occurrenceKeys _ inside'
+  rw [at_] at here
+  rw [at', formed.distinct.items _ _ found] at there
+  rw [here, scope, ← scope', ← there]
+
+/-- **Removals of scope occurrences that lie apart clear nothing both**: every entry a removal clears lies within what it
+removes, the compensation registry's included, and the scans and the reports aside no entry lies within two. -/
+theorem clears_apart {program : Program} {s : State} (formed : WellFormed program s) (called : CalledOnce s) {base base' : ScopeOccurrenceId} {c : Cell}
+    (apart : ∀ {x}, Above x base → Above x base' → False) (shared : c ≠ .running) (idled : c ≠ .idled s.issuing) (reported : c ≠ .parkedBy s.issuing)
+    (keyed : ¬ c.Scan) (one : Clears base s c) (two : Clears base' s c) : False := by
+  have around : ∀ {x b : ScopeOccurrenceId} {entry : ScopeOccurrence} {o : OccurrenceId}, State.below b.segments x.segments = true →
+      s.scopeMap[x]? = some entry → entry.occurrence = some o → Above o.scope b := fun {x b entry o} inside found named => by
+    have parent := owned_parent formed found named
+    have below_ := above_of_below inside
+    obtain ⟨_, same⟩ := ScopeOccurrenceId.parent?_eq_some.mp parent
+    unfold Above at below_ ⊢
+    rw [same] at below_ inside
+    rcases List.suffix_cons_iff.mp below_ with whole | rest
+    · exact absurd (below_length inside) (by rw [whole]; exact Nat.lt_irrefl _)
+    · exact rest
+  cases one with
+  | running => exact shared rfl
+  | idled => exact idled rfl
+  | reported => exact reported rfl
+  | run inside _ => cases two with | run inside' _ => exact apart (above_of inside) (above_of inside')
+  | retained inside found =>
+    cases two with
+    | retained inside' found' =>
+      cases Option.some.inj (found.symm.trans found')
+      exact apart (above_of_below inside) (above_of_below inside')
+  | scope inside _ => cases two with | scope inside' _ => exact apart (above_of_below inside) (above_of_below inside')
+  | scopeOrdinal inside _ => cases two with | scopeOrdinal inside' _ => exact apart (above_of_below inside) (above_of_below inside')
+  | occurrenceOrdinal inside _ => cases two with | occurrenceOrdinal inside' _ => exact apart (above_of_below inside) (above_of_below inside')
+  | binding _ inside _ => cases two with | binding _ inside' _ => exact apart (above_of_below inside) (above_of_below inside')
+  | bound inside _ => cases two with | bound inside' _ => exact apart (above_of_below inside) (above_of_below inside')
+  | calls inside _ => cases two with | calls inside' _ => exact apart (above_of_below inside) (above_of_below inside')
+  | owners inside found named => cases two with | owners inside' found' named' => exact apart (around inside found named) (around inside' found' named')
+  | left inside found named =>
+    cases two with
+    | left inside' found' named' =>
+      cases called _ _ _ _ _ found found' named named'
+      exact apart (above_of_below inside) (above_of_below inside')
+  | body inside found =>
+    cases two with
+    | body inside' found' =>
+      cases Option.some.inj (found.symm.trans found')
+      exact apart (above_of inside) (above_of inside')
+  | record inside _ => cases two with | record inside' _ => exact apart (above_of inside) (above_of inside')
+  | itemOrdinal inside _ => cases two with | itemOrdinal inside' _ => exact apart (above_of inside) (above_of inside')
+  | @ref _ occurrence inside found =>
+    generalize same : key s occurrence = k at two
+    cases two with
+    | ref inside' found' =>
+      cases same_key formed found found' same
+      exact apart (above_of inside) (above_of inside')
+  | item inside _ => cases two with | item inside' _ => exact apart (above_of inside) (above_of inside')
+  | itemsWhere => exact keyed trivial
+  | attached inside found named =>
+    cases two with
+    | attached inside' found' named' =>
+      exact apart (above_of inside) ((attached_scope formed found named).symm.trans (attached_scope formed found' named') ▸ above_of inside')
+  | token inside found =>
+    cases two with
+    | token inside' found' =>
+      cases Option.some.inj (found.symm.trans found')
+      exact apart (above_of inside) (above_of inside')
+  | parked inside _ => cases two with | parked inside' _ => exact apart (above_of inside) (above_of inside')
+  | held inside _ => cases two with | held inside' _ => exact apart (above_of inside) (above_of inside')
+  | heldWhere => exact keyed trivial
+
+/-- **What two units remove lies apart**: neither places its work within what the other removes. -/
+theorem removals_apart {program : Program} {s : State} {own other : Effect} {u v : UnitKey} {F G : Footprint} (beside : Beside program u s own F)
+    (beside' : Beside program v s other G) (withdraws : ∀ removed place, ¬ (own.removes removed ∧ other.places place ∧ removed place))
+    (withdraws' : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place)) {base base' : ScopeOccurrenceId}
+    (reaches : Reaches program s own base) (reaches' : Reaches program s other base') {x : ScopeOccurrenceId} (one : Above x base) (two : Above x base') : False := by
+  obtain ⟨place, places, root, within⟩ := beside.rooted base reaches
+  obtain ⟨place', places', root', within'⟩ := beside'.rooted base' reaches'
+  rcases above_linear (x := x) (base := place.scope) (base' := place'.scope) (List.IsSuffix.trans within one) (List.IsSuffix.trans within' two) with inner | inner
+  · exact beside_clear beside withdraws' root' places inner
+  · exact beside_clear beside' withdraws root places' inner
+
 /-- A cell one unit writes is none an effect apart from its own reads. -/
 theorem wrote_unread {program : Program} {s : State} (formed : WellFormed program s) (idle : s.issuing = .ofRoot .seed) {u v : UnitKey}
     (unrelated : Unrelated u v) (freshU : s.transitions.contains u = false ∧ u ≠ .ofRoot .seed)
@@ -332,7 +451,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     (withdraws : ∀ removed place, ¬ (own.removes removed ∧ other.places place ∧ removed place))
     (withdraws' : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
     (besideV : (∃ base, Reaches program s own base) → Beside program v s other G) (besideU : (∃ base, Reaches program s other base) → Beside program u s own F)
-    (one : ∀ base base', Reaches program s own base → ¬ Reaches program s other base')
+    (called : (∃ base, Reaches program s own base) → (∃ base, Reaches program s other base) → CalledOnce s)
     {c : Cell} (shared : c ≠ .running) (reads : G.reads c) (wrote : Wrote program u s own c) (read : Read program v s other c) : False := by
   have newU := untabled_of formed idle freshU.1 freshU.2
   have newV := untabled_of formed idle freshV.1 freshV.2
@@ -395,7 +514,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       obtain rfl := Option.some.inj (takes.stands.symm.trans (one ▸ takes'.stands))
       exact held_apart formed handling takes takes' .item .item
     | removing _ keyed => exact keyed trivial
-  | removed reaches _ _ clears =>
+  | removed reaches idled reported clears =>
     have beside := besideV ⟨_, reaches⟩
     cases read with
     | own owned =>
@@ -416,7 +535,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | held takes held =>
       obtain ⟨place, places, same⟩ := takes.placed
       exact beside_clear beside withdraws reaches places (same ▸ clears_held formed takes clears held)
-    | removing reaches' => exact one _ _ reaches reaches'
+    | removing reaches' keyed _ _ clears' =>
+      exact clears_apart formed (called ⟨_, reaches⟩ ⟨_, reaches'⟩) (removals_apart (besideU ⟨_, reaches'⟩) beside withdraws withdraws' reaches reaches') shared idled reported keyed clears clears'
 
 /-- A keyed cell one unit writes is none an effect apart from its own writes. -/
 theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed program s) (idle : s.issuing = .ofRoot .seed) {u v : UnitKey}
@@ -426,7 +546,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     (withdraws : ∀ removed place, ¬ (own.removes removed ∧ other.places place ∧ removed place))
     (withdraws' : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
     (besideV : (∃ base, Reaches program s own base) → Beside program v s other G) (besideU : (∃ base, Reaches program s other base) → Beside program u s own F)
-    (one : ∀ base base', Reaches program s own base → ¬ Reaches program s other base')
+    (called : (∃ base, Reaches program s own base) → (∃ base, Reaches program s other base) → CalledOnce s)
     {c : Cell} (shared : c ≠ .running) (keyed : ¬ c.Scan) (wrote : Wrote program u s own c) (wrote' : Wrote program v s other c) : False := by
   have newU := untabled_of formed idle freshU.1 freshU.2
   have newV := untabled_of formed idle freshV.1 freshV.2
@@ -462,7 +582,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | removed reaches _ _ clears =>
       obtain ⟨place, places, same⟩ := takes.placed
       exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ clears_held formed takes clears held)
-  | removed reaches _ _ clears =>
+  | removed reaches idled reported clears =>
     have beside := besideV ⟨_, reaches⟩
     cases wrote' with
     | own owned =>
@@ -477,17 +597,18 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | taken takes _ held =>
       obtain ⟨place, places, same⟩ := takes.placed
       exact beside_clear beside withdraws reaches places (same ▸ clears_held formed takes clears held)
-    | removed reaches' => exact one _ _ reaches reaches'
+    | removed reaches' _ _ clears' =>
+      exact clears_apart formed (called ⟨_, reaches⟩ ⟨_, reaches'⟩) (removals_apart (besideU ⟨_, reaches'⟩) beside withdraws withdraws' reaches reaches') shared idled reported keyed clears clears'
 
 /-- **Effects apart, footprints apart**: for any two units, what the diamond's premise says of their effects keeps every cell
 one writes out of what the other touches. A unit that removes asks the other how it lies beside a removal (`Beside`); two
-that both remove are not covered (`one`), since both write the compensation registry. -/
+that both remove lie apart of it (`removals_apart`), and an entry lies within one of them alone (`clears_apart`). -/
 theorem told_apart {program : Program} {s : State} (formed : WellFormed program s) (idle : s.issuing = .ofRoot .seed) {u v : UnitKey}
     (unrelated : Unrelated u v) (freshU : s.transitions.contains u = false ∧ u ≠ .ofRoot .seed)
     (freshV : s.transitions.contains v = false ∧ v ≠ .ofRoot .seed) {own other : Effect} (apart : Apart' own other) {F G : Footprint}
     (told : Told program u s own F) (told' : Told program v s other G)
     (besideU : (∃ base, Reaches program s other base) → Beside program u s own F) (besideV : (∃ base, Reaches program s own base) → Beside program v s other G)
-    (one : ∀ base base', Reaches program s own base → ¬ Reaches program s other base') :
+    (called : (∃ base, Reaches program s own base) → (∃ base, Reaches program s other base) → CalledOnce s) :
     (∀ c, F.writes c → c ≠ .running → ¬ G.reads c ∧ (¬ c.Scan → ¬ G.writes c)) ∧
       ∀ c, G.writes c → c ≠ .running → ¬ F.reads c := by
   have back : Unrelated v u := ⟨unrelated.1.symm, fun index => ⟨(unrelated.2 index).2.2.1, (unrelated.2 index).2.2.2, (unrelated.2 index).1, (unrelated.2 index).2.1⟩⟩
@@ -495,10 +616,10 @@ theorem told_apart {program : Program} {s : State} (formed : WellFormed program 
   have out' := fun removed place => (apart.withdraws removed place).2
   refine ⟨fun c writes shared => ⟨fun reads => ?_, fun keyed writes' => ?_⟩, fun c writes shared reads => ?_⟩
   · exact wrote_unread formed idle unrelated freshU freshV (fun cell both => (apart.footprint cell).1 ⟨both.1, .inl both.2⟩) apart.handling.2
-      out out' besideV besideU one shared reads (told.writes c writes) (told'.reads c reads)
-  · exact wrote_unwritten formed idle unrelated freshU freshV (fun cell both => (apart.footprint cell).1 ⟨both.1, .inr both.2⟩) apart.handling.2 out out' besideV besideU one
+      out out' besideV besideU called shared reads (told.writes c writes) (told'.reads c reads)
+  · exact wrote_unwritten formed idle unrelated freshU freshV (fun cell both => (apart.footprint cell).1 ⟨both.1, .inr both.2⟩) apart.handling.2 out out' besideV besideU called
       shared keyed (told.writes c writes) (told'.writes c writes')
   · exact wrote_unread formed idle back freshV freshU (fun cell both => (apart.footprint cell).2 ⟨both.1, both.2⟩) apart.handling.1 out' out besideU besideV
-      (fun _ _ reaches reaches' => one _ _ reaches' reaches) shared reads (told'.writes c writes) (told.reads c reads)
+      (fun a b => called b a) shared reads (told'.writes c writes) (told.reads c reads)
 
 end Kernel.Proofs.Concurrency.Equal
