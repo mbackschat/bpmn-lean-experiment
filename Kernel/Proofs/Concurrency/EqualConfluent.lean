@@ -90,7 +90,7 @@ structure Duel (S : System σ α δ) (d : δ) (s : σ) (x y : α) (mixed : σ �
   one : Side S d s mixed mine theirs rested rested'
   other : Side S d s mixed theirs mine rested' rested
   /-- Once both are over, what is enabled does not tell which ended last. -/
-  meets : ∀ {us a vs b m}, us ≠ [] → vs ≠ [] → Burst S mine s us a → Burst S theirs s vs b → rested a → rested' b → Burst S mine b us m → Burst S theirs a vs m →
+  meets : ∀ {us a vs b m}, us ≠ [] → vs ≠ [] → Goes S d s us a → Goes S d s vs b → Burst S mine s us a → Burst S theirs s vs b → rested a → rested' b → Burst S mine b us m → Burst S theirs a vs m →
     ∀ u, S.enabled (after S (after S d us) vs) u m ↔ S.enabled (after S (after S d vs) us) u m
 
 section Grid
@@ -216,7 +216,7 @@ theorem completes_any {good : δ → σ → Prop} (keeps : ∀ {d u s m}, good d
           obtain ⟨v', goes, along', _⟩ := duel.other.follows duel.start duel.one.keeps someY ownY ended ownX
           obtain rfl : v = v' := Option.some.inj (acrossX.ends.symm.trans along'.ends)
           refine goes.completes ?_
-          exact complete.redrained (duel.meets someX someY ownX.burst ownY.burst over ended acrossX acrossY)
+          exact complete.redrained (duel.meets someX someY ownX.goes ownY.goes ownX.burst ownY.burst over ended acrossX acrossY)
         · obtain ⟨⟨z, enabledZ⟩, only⟩ := duel.other.holds someY ownY.goes ownY.burst ended
           have ownZ := only z enabledZ
           have enabledZ' := duel.one.lifts someX (.inr ended) ownX.goes ownX.burst over ownY.goes ownY.burst acrossX acrossY ownZ enabledZ
