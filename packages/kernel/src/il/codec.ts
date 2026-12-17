@@ -174,10 +174,10 @@ import {
 import type { Binding } from "../state.js";
 import { decisionResource } from "./codec/decision.js";
 import {
-  accept, bool, entriesFromJson, entryToJson, inductive, int, isObject, list, mapDecoded, members, nat, objVal, objValD,
-  option, pair, refuseDecoding, string, struct, valueCodec, type Codec, type Decoded, type JsonValue,
+  accept, bool, entriesFromJson, entryToJson, inductive, int, isObject, leaf, list, mapDecoded, members, nat, objVal, objValD,
+  option, pair, refuseDecoding, string, struct, valueCodec, type Codec, type Decoded, type JsonValue, ShapeTag, type Shape,
 } from "./codec/value.js";
-export { accept, isObject, mapDecoded, nat, objVal, objValD, refuseDecoding, string, valueCodec, type Decoded, type JsonValue };
+export { accept, isObject, mapDecoded, nat, objVal, objValD, refuseDecoding, string, valueCodec, ShapeTag, type Decoded, type JsonValue, type Shape };
 
 // The kernel IL, in `Kernel.IL.Types` declaration order.
 
@@ -210,6 +210,7 @@ const juelCall: Codec<JuelCall> = {
     }
     return assertNever(call);
   },
+  shape: leaf("x"),
 };
 
 const juelNode = inductive<JuelNode>("JuelNode", {
@@ -768,6 +769,9 @@ export function encodeProgram(value: Program): JsonValue {
 export function decodeJobDefinitionKey(json: unknown): Decoded<JobDefinitionKey> {
   return strictly(jobDefinitionKey.decode, jobDefinitionKey.encode, json);
 }
+
+/** What an element's codec reads (`codec/value.ts#Shape`). */
+export const elementShape: Shape = element.shape;
 
 /** An IL expression, strictly (`Codec.strictly` over Lean's derived `FromJson Expression`). */
 export function decodeExpression(json: unknown): Decoded<Expression> {

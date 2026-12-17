@@ -77,6 +77,8 @@ import { catchWrites, writes } from "./il/footprint.js";
 // The Script Task formats admission accepts, which the host's evaluator must match; `Kernel/AdmissionRegistry.lean`
 // imports `Admission.Work` publicly.
 export { isJavascriptFormat } from "./admission/work.js";
+// The accounts admission compares branches by, which the runner answers for (`run.ts#readsAnswer`).
+export { footprint, heldReads, type NameSet } from "./il/footprint.js";
 
 /** Whether an element is some Activity's or Scope's compensation handler. */
 function associated(program: Program, id: ElementId): boolean {

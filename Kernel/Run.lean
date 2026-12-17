@@ -641,6 +641,13 @@ def decodeAnswer (text : String) : Json :=
   | .ok program => Json.mkObj [("refusal", Json.null), ("encoded", toJson program)]
   | .error message => Json.mkObj [("refusal", Json.str message), ("encoded", Json.null)]
 
+/-- What the IL's accounts say each element of a program reads: as it runs through (`Footprint.footprint`) and through
+the subscriptions it holds (`Footprint.heldReads`). -/
+def readsAnswer (program : Program) : Json :=
+  let named (reads : NameSet) : Json := Json.mkObj [("names", toJson reads.names), ("all", Json.bool reads.all)]
+  Json.arr (program.elements.map fun element => Json.mkObj [("run", named (footprint program element).reads),
+    ("held", named (heldReads element))]).toArray
+
 /-- The answer of one batch case, by its `entry`: a mode of this runner over inline documents. -/
 def batchAnswer (case : Json) : Except String Json := do
   let stimuli := fun (_ : Unit) => do stimuliFromJson (← case.getObjVal? "scenario")
@@ -657,6 +664,7 @@ def batchAnswer (case : Json) : Except String Json := do
       | .ok _ => Json.mkObj [("refusal", Json.null)]
       | .error message => Json.mkObj [("refusal", Json.str message)]
   | "evaluate" => evaluationAnswer case
+  | "reads" => pure (readsAnswer (← program ()))
   | "fixture" => fixtureAnswer (← case.getObjVal? "fixture")
   | other => throw s!"batch-entry-unknown: {other}"
 

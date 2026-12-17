@@ -180,10 +180,14 @@ const subscriptionReads = (subscriptions: readonly Subscription[]): NameSet =>
     return union(found, union(armingReads(subscription.trigger), condition === null ? noNames : expressionReads(condition.condition)));
   }, noNames);
 
+/** What `element`'s own and its boundaries' subscriptions evaluate (`subscriptionReads`). */
+export const heldReads = (element: Element): NameSet =>
+  subscriptionReads([...(elementEnvelope(element)?.boundaries ?? []).map((boundary) => boundary.subscription), ...ownSubscriptions(element)]);
+
 /**
  * What `element` itself reads and writes over its whole run, over-approximated: the IL's one account of its run
  * (`footprint`, with its work's own reads, `workReads`), what its own and its boundaries' subscriptions evaluate
- * (`subscriptionReads`), what it writes when it runs (`writes`) and what its boundaries
+ * (`heldReads`), what it writes when it runs (`writes`) and what its boundaries
  * write when they fire (`catchWrites`), a Multi-Instance element's output data item, every name a User Task installs
  * under `SubmissionRule.InstallsVariables`, and every name for work whose data the model does not show, a plain or
  * Manual Task (none of User, Service, Call, Receive, Script or Business Rule work), as COMPENSATION-SEMANTICS-SPEC D1 (c)
@@ -193,7 +197,7 @@ export function runData(program: Program, element: Element): Footprint {
   const attached = (elementEnvelope(element)?.boundaries ?? []).map((boundary) => boundary.subscription);
   const boundaries = attached.flatMap(catchWrites);
   const item = elementEnvelope(element)?.multiInstance?.outputDataItem ?? null;
-  const caught: Footprint = { reads: subscriptionReads([...attached, ...ownSubscriptions(element)]), writes: union(writes(element), { names: [...boundaries, ...(item === null ? [] : [item])], all: false }) };
+  const caught: Footprint = { reads: heldReads(element), writes: union(writes(element), { names: [...boundaries, ...(item === null ? [] : [item])], all: false }) };
   const activity = elementActivity(element);
   let work: Footprint = { reads: noNames, writes: noNames };
   if (activity !== null) {

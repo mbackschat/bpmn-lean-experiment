@@ -68,6 +68,7 @@ import {
 import { step, stepUnder } from "./step.js";
 import { defaultSchedule, type Schedule } from "./step/order.js";
 export { type Schedule, ScheduleTag } from "./step/order.js";
+export { ShapeTag, elementShape, type Shape } from "./il/codec.js";
 import { publishedScopes, scopeRoleName, statusName, variables, type PublishedScope } from "./publish.js";
 import {
   definitionCapabilities,
@@ -93,7 +94,9 @@ import { messageReceivers } from "./population/messages.js";
 import { reachOccurrence, signalStartReceivers, type OccurrenceReach } from "./population/signals.js";
 import { EvaluationTag } from "./hooks.js";
 import { hooks } from "./registry.js";
-import { admit, admitAll, admitLocated, checkSequence, publishedNames, publishedReferences, type AdmissionRefusal } from "./admission-registry.js";
+import {
+  admit, admitAll, admitLocated, checkSequence, footprint, heldReads, publishedNames, publishedReferences, type AdmissionRefusal, type NameSet,
+} from "./admission-registry.js";
 import { arrayField, field, nullable, referenceJson, requiredString, stimulusOf } from "./run/wire.js";
 import {
   definitionRefFromJson, deploymentSourceFromJson, failureText, harnessRecorded, populationResultJson, receiverJson, stimuliOfPopulation,
@@ -916,6 +919,16 @@ function decodeAnswer(text: string): JsonValue {
   return decoded.ok ? { refusal: null, encoded: encodeProgram(decoded.value) } : { refusal: decoded.refusal, encoded: null };
 }
 
+/**
+ * What the IL's accounts say each element of a program reads: as it runs through (`footprint`) and through the
+ * subscriptions it holds (`heldReads`).
+ */
+function readsAnswer(program: Program): JsonValue {
+  const named = (reads: NameSet): JsonValue => ({ names: reads.names, all: reads.all });
+  return program.elements.map((element) =>
+    ({ run: named(footprint(program, element).reads), held: named(heldReads(element)) }));
+}
+
 /** The batch entries, each a mode of this runner over one case's inline documents. */
 const batchEntries: Readonly<Record<string, (batchCase: unknown) => JsonValue>> = {
   hostView: (batchCase) => hostViewRun(programFromJson(field(batchCase, "program", "batch"), "batch"),
@@ -934,6 +947,7 @@ const batchEntries: Readonly<Record<string, (batchCase: unknown) => JsonValue>> 
     return { refusal: decoded.ok ? null : decoded.refusal };
   },
   evaluate: evaluationAnswer,
+  reads: (batchCase) => readsAnswer(programFromJson(field(batchCase, "program", "batch"), "batch")),
   fixture: (batchCase) => runFixture(field(batchCase, "fixture", "batch")) as JsonValue,
 };
 

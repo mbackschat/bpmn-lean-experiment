@@ -102,9 +102,13 @@ def subscriptionReads (subscriptions : List Subscription) : NameSet :=
   subscriptions.foldl (fun found subscription => found.union ((armingReads subscription.trigger).union
     ((subscription.trigger.condition?.map fun trigger => expressionReads trigger.condition).getD {}))) {}
 
+/-- What `element`'s own and its boundaries' subscriptions evaluate (`subscriptionReads`). -/
+def heldReads (element : Element) : NameSet :=
+  subscriptionReads (((element.envelope?.map (·.boundaries)).getD []).map (·.subscription) ++ ownSubscriptions element)
+
 /-- What `element` itself reads and writes over its whole run, over-approximated: the IL's one account of its run
 (`footprint`, with its work's own reads, `workReads`), what its own and its boundaries' subscriptions evaluate
-(`subscriptionReads`), what it writes when it runs (`writes`) and what its boundaries
+(`heldReads`), what it writes when it runs (`writes`) and what its boundaries
 write when they fire (`catchWrites`), a Multi-Instance element's output data item, every name a User Task installs under
 `SubmissionRule.installsVariables`, and every name for work whose data the model does not show, a plain or Manual Task
 (none of User, Service, Call, Receive, Script or Business Rule work), as COMPENSATION-SEMANTICS-SPEC D1 (c) reads it:
@@ -113,7 +117,7 @@ def runData (program : Program) (element : Element) : Footprint :=
   let attached := ((element.envelope?.map (·.boundaries)).getD []).map (·.subscription)
   let boundaries := attached.flatMap catchWrites
   let item := ((element.envelope?.bind (·.multiInstance)).bind (·.outputDataItem)).toList
-  let caught : Footprint := { reads := subscriptionReads (attached ++ ownSubscriptions element), writes := (writes element).union { names := boundaries ++ item } }
+  let caught : Footprint := { reads := heldReads element, writes := (writes element).union { names := boundaries ++ item } }
   let work : Footprint := match element.activity? with
     | some (_, payload) =>
       let abstract := !(payload.work.isUser || payload.work.isService || payload.work.call?.isSome ||

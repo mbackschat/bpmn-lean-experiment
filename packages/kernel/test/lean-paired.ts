@@ -31,6 +31,7 @@ export {
   UnlistedTrigger, VisitTag, WorkTag,
 } from "@bpmn-lean/kernel";
 export { Check } from "@bpmn-lean/kernel";
+export { ShapeTag } from "@bpmn-lean/kernel/testing";
 
 export const rootScope = "" as ScopeOccurrenceId;
 
@@ -259,5 +260,18 @@ export function evaluate(expression: unknown, variables: readonly unknown[], now
   record(batchCase);
   return kernelTesting.runBatchCase(batchCase);
 }
+
+/** A name set as the IL's accounts give it: the names, or every name. */
+export type Reads = Readonly<{ names: readonly string[]; all: boolean }>;
+
+/** What the IL's accounts say each element of `program` reads, as `kernelRun --batch` answers `reads`. */
+export function elementReads(program: Json): readonly Readonly<{ run: Reads; held: Reads }>[] {
+  const batchCase = { entry: "reads", program };
+  record(batchCase);
+  return kernelTesting.runBatchCase(batchCase) as readonly Readonly<{ run: Reads; held: Reads }>[];
+}
+
+/** The fields of an element as its codec reads them: a program's structure, no behavior Lean could answer. */
+export const elementFields = (): kernelTesting.Shape => kernelTesting.elementShape;
 
 export type { Json as PairedJson };
