@@ -12,6 +12,7 @@ public import Kernel.Step.OfferQueue
 public import Kernel.Step.Finish
 public import Kernel.Step.Context
 public import Kernel.Step.Release
+public import Kernel.Step.Deferred
 public import Kernel.Step.Begin
 
 /-! # Step
@@ -35,7 +36,7 @@ How a micro-step's draft becomes a journalled transition is `Kernel.Step.Commit`
 input's outcome where CIB runs the work in a job is `Kernel.Step.Jobs`; what becomes of a queued signal whose target an
 interruption removed is `Kernel.Step.Stale`; what an input states besides its payload, and the transitions of a command
 and an effect result, are `Kernel.Step.Inputs`; which parked joins a quiescent closure fires is `Kernel.Step.Offer`; the
-context a hook reads is `Kernel.Step.Context`; the counter a begun occurrence numbers on and the feature it is handed
+context a hook reads is `Kernel.Step.Context`; what a deferred action does is `Kernel.Step.Deferred`; the counter a begun occurrence numbers on and the feature it is handed
 to are `Kernel.Step.Begin`.
 -/
 
@@ -222,7 +223,7 @@ def beginRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (trigger : StartTr
   | none => begin hooks ctx { element := start, scope := State.root, trigger } state
 
 /-- Move one token in its own micro-step: route a flow token to the element at the end of its flow; dispatch a deferred
-begin as the `begin` signal it was, with that signal's journal cause. -/
+begin as the `begin` signal it was, with that signal's journal cause; run a deferred action (`runDeferred`). -/
 def moveToken (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (token : Token) (state : State) : Outcome :=
   match token with
   | .flow flow scope =>
@@ -230,6 +231,8 @@ def moveToken (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (token : Token) (stat
   | .begin request =>
     let next := Signal.begin request
     microStep hooks ctx unit (.signal (signalName next)) none State.root (dispatchSignal hooks ctx next) state
+  | .deferred scope action =>
+    microStep hooks ctx unit (.signal "deferred") none scope (fun _ => runDeferred action) state
 
 /-- Complete an idle scope occurrence through the occurrence that owns it: a Scope's by its hook, a called instance's
 root by its Call Activity's, a Multi-Instance body by its feature. -/

@@ -1,13 +1,15 @@
 /**
  * The token stack's entries, transcribed from `Kernel/State/Token.lean`: a closure's queued work (`State.queuedTokens`,
- * `State.batchTokens`), a token on a sequence flow or a deferred begin and the request it carries, with the scope
- * occurrence each keeps busy, the reach position it holds and the flow it arrives on.
+ * `State.batchTokens`), a token on a sequence flow, a deferred begin and the request it carries, or a deferred action, with
+ * the scope occurrence each keeps busy, the reach position it holds and the flow it arrives on.
  */
 import { assertNever, type ElementId, type FlowId } from "../il/types.js";
+import type { Fired } from "./fired.js";
 import { type Binding, noStartTrigger, type StartTrigger } from "./input.js";
+import type { ItemKey } from "./items.js";
 import { type Continuation, flowContinuation, type OccurrenceId, type ScopeOccurrenceId } from "./occurrence.js";
 import type { InstanceFailure } from "./raise.js";
-import { reachKey, ReachKeyTag, type ReachEntry } from "./reach.js";
+import { type OccurrenceName, reachKey, ReachKeyTag, type ReachEntry } from "./reach.js";
 
 /**
  * What `Step.begin` starts: `reserved` names a subscription's reservation to begin instead of a fresh occurrence; for an
@@ -27,35 +29,59 @@ export interface BeginRequest {
   readonly trigger: StartTrigger;
 }
 
-export enum TokenTag { Flow = "flow", Begin = "begin" }
+export enum CancelTargetTag { Occurrence = "occurrence", Element = "element" }
+
+/** Lean's `CancelTarget`: what a deferred cancel removes, one occurrence or every one of an element, named when the cancel runs. */
+export type CancelTarget =
+  | { readonly tag: CancelTargetTag.Occurrence; readonly occurrence: OccurrenceId }
+  | { readonly tag: CancelTargetTag.Element; readonly element: ElementId };
+
+export enum DeferredActionTag { Fire = "fire", Cancel = "cancel", Place = "place" }
+
+/**
+ * Guarded type: `step.ts` owns matching on it. Work a deferred token does when the closure reaches it (Lean's
+ * `DeferredAction`): fire the open item `item`, after re-reading its condition where `recheck` asks; cancel; or place a
+ * begin before or after `element`, below the occurrence `ancestor` where one is named, whose scope occurrence is found
+ * only then, since the work before it may enter or remove one.
+ */
+export type DeferredAction =
+  | { readonly tag: DeferredActionTag.Fire; readonly item: ItemKey; readonly fired: Fired; readonly recheck: boolean }
+  | { readonly tag: DeferredActionTag.Cancel; readonly target: CancelTarget }
+  | { readonly tag: DeferredActionTag.Place; readonly element: ElementId; readonly ancestor: OccurrenceName | null; readonly before: boolean };
+
+export enum TokenTag { Flow = "flow", Begin = "begin", Deferred = "deferred" }
 
 /**
  * One entry of a closure's work stack (`State.queuedTokens`, `State.batchTokens`), which `step.ts` owns matching on: a token on a sequence flow
- * inside a scope occurrence, or a deferred begin, the request of a `begin` signal moved onto the stack, which `step.ts`
- * dispatches as that signal, with its journal cause, when the closure reaches it. Both carry the scope occurrence they
- * keep busy, Lean's `Token.busyScope`: a deferred begin's is the one its request begins in, `request.scope`.
+ * inside a scope occurrence, a deferred begin, the request of a `begin` signal moved onto the stack, which `step.ts`
+ * dispatches as that signal, with its journal cause, when the closure reaches it, or a deferred action, which no flow
+ * brings. Each carries the scope occurrence it keeps busy, Lean's `Token.busyScope`: a deferred begin's is the one its
+ * request begins in, `request.scope`.
  */
 export type Token =
   | { readonly tag: TokenTag.Flow; readonly flow: FlowId; readonly scope: ScopeOccurrenceId }
-  | { readonly tag: TokenTag.Begin; readonly request: BeginRequest; readonly scope: ScopeOccurrenceId };
+  | { readonly tag: TokenTag.Begin; readonly request: BeginRequest; readonly scope: ScopeOccurrenceId }
+  | { readonly tag: TokenTag.Deferred; readonly scope: ScopeOccurrenceId; readonly action: DeferredAction };
 
-/** The flow a token arrives on; a deferred begin arrives on none. */
+/** The flow a token arrives on; a deferred begin or action arrives on none. */
 export function tokenArrivalFlow(token: Token): FlowId | null {
   switch (token.tag) {
     case TokenTag.Flow:
       return token.flow;
     case TokenTag.Begin:
+    case TokenTag.Deferred:
       return null;
   }
   return assertNever(token);
 }
 
-/** Lean's `Token.flowReach`: a flow token is a position of its flow in its scope occurrence; a deferred begin is none. */
+/** Lean's `Token.flowReach`: a flow token is a position of its flow in its scope occurrence; a deferred begin or action is none. */
 export function tokenReach(token: Token): ReachEntry[] {
   switch (token.tag) {
     case TokenTag.Flow:
       return [[token.scope, reachKey(ReachKeyTag.Flow, token.flow)]];
     case TokenTag.Begin:
+    case TokenTag.Deferred:
       return [];
   }
   return assertNever(token);

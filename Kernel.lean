@@ -221,6 +221,7 @@ public import Kernel.Laws.Step.CompactedKeys
 public import Kernel.Laws.Step.Context
 public import Kernel.Laws.Step.Contract
 public import Kernel.Laws.Step.Covers
+public import Kernel.Laws.Step.Deferred
 public import Kernel.Laws.Step.Elements
 public import Kernel.Laws.Step.Ends
 public import Kernel.Laws.Step.EndsFrames
@@ -354,6 +355,7 @@ public import Kernel.State.Called
 public import Kernel.State.Criteria
 public import Kernel.State.Crossing
 public import Kernel.State.Failure
+public import Kernel.State.Fired
 public import Kernel.State.Input
 public import Kernel.State.Issue
 public import Kernel.State.Items
@@ -382,6 +384,7 @@ public import Kernel.Step
 public import Kernel.Step.Begin
 public import Kernel.Step.Commit
 public import Kernel.Step.Context
+public import Kernel.Step.Deferred
 public import Kernel.Step.Finish
 public import Kernel.Step.Idle
 public import Kernel.Step.Inputs

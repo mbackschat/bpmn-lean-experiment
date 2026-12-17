@@ -766,10 +766,10 @@ theorem compensationKeeps_frame {rel : Program → State → Prop} (ops : Proofs
 
 /-- The feature records of `WellFormed` and a property beside it that `Alongside` and `StoresAlongside` gather, from
 those of `WellFormed`. -/
-theorem registeredOps_alongside {rel : State → Prop} (ops : Proofs.Step.RegisteredOps WellFormed)
-    (side : ∀ program, Alongside program rel) (stores : ∀ program, StoresAlongside program rel)
-    (occurs : ∀ program, OccursAlongside program rel) :
-    Proofs.Step.RegisteredOps fun program s => WellFormed program s ∧ rel s :=
+theorem registeredOps_alongside {rel : Program → State → Prop} (ops : Proofs.Step.RegisteredOps WellFormed)
+    (side : ∀ program, Alongside program (rel program)) (stores : ∀ program, StoresAlongside program (rel program))
+    (occurs : ∀ program, OccursAlongside program (rel program)) :
+    Proofs.Step.RegisteredOps fun program s => WellFormed program s ∧ rel program s :=
   { featureOps_frame ops.toFeatureOps (fun program => (side program).toFrameAlongside) occurs with
     multiInstance := fun _ => multiInstanceOps_alongside (side _) (occurs _).instances (ops.multiInstance _)
     compensation := fun _ => compensationOps_alongside (stores _) (ops.compensation _)

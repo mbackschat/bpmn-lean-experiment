@@ -135,6 +135,7 @@ def budgets : List (Name × Nat) := [
   (`Kernel.Population.Command, 2), -- owner decision 2026-12-09 (O-J-5): the sites measured when it became guarded
   (`Kernel.JobPhase, 5), -- owner decision 2026-12-11: the sites measured when it became guarded
   (`Kernel.Token, 4), -- owner decision 2026-12-11: the sites measured when it became guarded
+  (`Kernel.DeferredAction, 1), -- root decision 2026-12-17: the sites measured when it became guarded
   (`Kernel.ItemSite, 6), -- owner decision 2026-12-11: the sites measured when it became guarded
   (`Kernel.InstanceStatus, 2), -- root decision 2026-12-17: the sites measured when it became guarded
   (`Kernel.Iteration, 4), -- root decision 2026-12-17: the sites measured when it became guarded

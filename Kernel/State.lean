@@ -54,20 +54,6 @@ inductive WriteRule where
   /-- The writing scope's own variables, the rule of one Multi-Instance instance's output. -/
   | own
 
-/-- Every write logs, same-value updates and entry writes included (PC-CONDITION-01, PC-CONDITION-04). -/
-structure WriteEvent where
-  scope : ScopeOccurrenceId
-  name : String
-  kind : VariableEvent
-
-/-- What fired a subscription. -/
-inductive Fired where
-  -- guard-exception(3): what a firing carried, handed to the one owner of `Trigger`; it adds no dispatch of its own.
-  | timer (logicalTimeMs : Nat)
-  | message (delivery : DeliveryInput)
-  | signal (firing : SignalFiring)
-  | condition (write : Option WriteEvent)
-
 /-- Guarded type: `Kernel.Step` owns matching on it. The cross-feature protocol: a feature that needs another
 feature's mechanism enqueues a signal, and `Step` hands it to the owning hook before any token moves. -/
 inductive Signal where

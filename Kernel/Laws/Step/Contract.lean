@@ -72,7 +72,7 @@ def beginsOf (signals : List Signal) : List BeginRequest :=
 def deferredOf (tokens : List Token) : List BeginRequest :=
   tokens.filterMap fun
     | .begin request => some request
-    | .flow _ _ => none
+    | .flow _ _ | .deferred _ _ => none
 
 /-- A request's `begin` signal is queued exactly when the request is among the queued begins. -/
 theorem mem_beginsOf {signals : List Signal} {request : BeginRequest} :
@@ -334,27 +334,6 @@ theorem looping_unstarted {program : Program} {element : ElementId}
   | none => rfl
   | some found' => cases found' <;> simp_all [Laws.IL.envelope?_activity, Laws.IL.envelope?_scope, Laws.IL.envelope?_event,
       Laws.IL.envelope?_gateway, Laws.IL.envelope?_start, Laws.IL.start?_activity, Laws.IL.start?_scope]
-
-/-- The flow tokens of `tokens`, each with its scope occurrence, in stack order. -/
-def flowsOf (tokens : List Token) : List (FlowId × ScopeOccurrenceId) :=
-  tokens.filterMap fun
-    | .flow flow scope => some (flow, scope)
-    | .begin _ => none
-
-/-- A flow token is on the stack exactly when its flow and scope occurrence are among `flowsOf`. -/
-theorem mem_flowsOf {tokens : List Token} {flow : FlowId} {scope : ScopeOccurrenceId} :
-    (flow, scope) ∈ flowsOf tokens ↔ Token.flow flow scope ∈ tokens := by
-  simp only [flowsOf, List.mem_filterMap]
-  constructor
-  · rintro ⟨token, member, made⟩
-    cases token with
-    | flow => cases made; exact member
-    | begin => cases made
-  · exact fun member => ⟨_, member, rfl⟩
-
-/-- Stacking tokens adds the flow tokens among them. -/
-theorem flowsOf_append (tokens more : List Token) : flowsOf (tokens ++ more) = flowsOf tokens ++ flowsOf more :=
-  List.filterMap_append
 
 /-- An Event carries its element's header and no envelope. -/
 theorem event?_bare {element : Element} {header : Header} {payload : EventPayload}

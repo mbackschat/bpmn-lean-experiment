@@ -146,8 +146,7 @@ theorem PlacedLane.frame {program : Program} {s t : State} (moved : Proofs.Frame
   · intro run member
     exact held.resumes run (moved.compensation ▸ member)
   · intro flow scope target member ends
-    exact place (held.tokens flow scope target (Laws.Step.mem_flowsOf.mp (moved.flows _
-      (Laws.Step.mem_flowsOf.mpr member))) ends)
+    exact place (held.tokens flow scope target (moved.unbegun _ member (Laws.State.flow_ne_begin _ _)) ends)
   · intro request queued stands
     have old : Queued s request := by
       rcases queued with signalled | deferred

@@ -3,6 +3,7 @@ module
 public import Kernel.Step
 public import Kernel.Laws.Hooks
 public import Kernel.Laws.Step.Context
+public import Kernel.Laws.Step.Deferred
 public import Kernel.Laws.Step.Release
 public import Kernel.Laws.Step.Commit.Derived
 public import Kernel.Laws.Step.Jobs
@@ -477,6 +478,12 @@ theorem moveToken_begin {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {request : 
       (dispatchSignal hooks ctx (.begin request)) state = .ok after := by
   simpa [moveToken] using ran
 
+/-- A committed move of a deferred action is one micro-step whose body runs it (`Step.runDeferred`). -/
+theorem moveToken_deferred {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {scope : ScopeOccurrenceId} {action : DeferredAction}
+    {state after : State} (ran : moveToken hooks ctx unit (.deferred scope action) state = .ok after) :
+    microStep hooks ctx unit (.signal "deferred") none scope (fun _ => runDeferred action) state = .ok after := by
+  simpa [moveToken] using ran
+
 /-- A queued signal runs its work unless what it names is gone (`Step.SignalWork.perform`). -/
 theorem dispatchSignal_eq {hooks : Hooks} {ctx : Ctx} {signal : Signal} {state : State} :
     dispatchSignal hooks ctx signal state = (signalWork hooks ctx signal).perform state := by
@@ -556,6 +563,7 @@ theorem runEnabled_microStep {hooks : Hooks} {ctx : Ctx} {enabled : Enabled} {st
     cases token with
     | flow => exact ⟨_, _, _, _, _, moveToken_flow moved⟩
     | begin => exact ⟨_, _, _, _, _, moveToken_begin moved⟩
+    | deferred => exact ⟨_, _, _, _, _, moveToken_deferred moved⟩
   | idle scope => exact ⟨_, _, _, _, _, (runEnabled_idle ran).2⟩
 
 /-- The work of a `begin` signal is its begin. -/

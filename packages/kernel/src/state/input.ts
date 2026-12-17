@@ -9,6 +9,8 @@ import { type Binding, InputTag, type Issuer, type MessageChannel, type SignalAd
 import { type Answers } from "./request.js";
 /** Re-exported for `token.ts`, as Lean's `Kernel.State.Token` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
+/** Re-exported for `fired.ts`, as Lean's `Kernel.State.Fired` sees `Kernel.State.Key` only through `Kernel.State.Input`. */
+export type { ScopeOccurrenceId } from "./key.js";
 
 /**
  * The public identity of an occurrence: its process instance, the element, its activation number and the counter that

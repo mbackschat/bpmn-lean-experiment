@@ -47,6 +47,7 @@ import {
   batchOf, chosenUnit, defaultSchedule, drawnRound, type Enabled, EnabledTag, emptyRunLog, idleChecks, firstBreadth, rereadRuns, runRecord, type RunLog,
   type Schedule, seededRuns, type TokenQueue, tokenQueueNext, tokenQueueOf, tokenQueueRan, unitCtx,
 } from "./step/order.js";
+import { runDeferred } from "./step/deferred.js";
 import { deferred, effectContinuation, jobFailure, jobRun } from "./step/jobs.js";
 import { advanceClock, admitHeadThen, command, deliverEffectResult, startVariables } from "./step/inputs.js";
 import { perform, requireScope, type SignalRun } from "./step/stale.js";
@@ -300,7 +301,7 @@ function arrive(hooks: Hooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, 
 
 /**
  * Move one token in its own micro-step: route a flow token to the element at the end of its flow; dispatch a deferred
- * begin as the `begin` signal it was, with that signal's journal cause.
+ * begin as the `begin` signal it was, with that signal's journal cause; run a deferred action (`runDeferred`).
  */
 function moveToken(hooks: Hooks, ctx: Ctx, unit: UnitKey, token: Token, state: State): Outcome {
   switch (token.tag) {
@@ -311,6 +312,8 @@ function moveToken(hooks: Hooks, ctx: Ctx, unit: UnitKey, token: Token, state: S
       const next: Signal = { tag: SignalTag.Begin, request: token.request };
       return microStep(hooks, ctx, unit, { tag: CauseTag.Signal, name: signalName(next) }, null, root, dispatchSignal(hooks, ctx, next), state);
     }
+    case TokenTag.Deferred:
+      return microStep(hooks, ctx, unit, { tag: CauseTag.Signal, name: "deferred" }, null, token.scope, () => runDeferred(token.action), state);
   }
   return assertNever(token);
 }

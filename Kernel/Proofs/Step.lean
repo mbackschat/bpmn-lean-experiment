@@ -710,7 +710,7 @@ theorem registered_populationKeeps : Proofs.State.PopulationKeepsWellFormed Regi
 
 The closure relation runs any enabled unit where `Step.settle` runs one (`Concurrency.fire`), and an invariant whose
 phases hold whichever unit runs holds at every state it reaches (`Concurrency.reaches_carries`). The registered phases
-give `WellFormed` there, and the pairs beside it of the parked arrivals, of the running bodies, of the held entries and
+give `WellFormed` there, and the pairs beside it of the queued tokens, of the parked arrivals, of the running bodies, of the held entries and
 of the scope tree's nesting (`reaches_nested`, which the commit keeps, `step_nested`) from their hooks' obligations, as `Laws.Step.settle_parked` and `Laws.Step.settle_bodied` give them over `Step.settle`'s order. Where the
 parked arrivals' pair holds, a join ready at rest is ready in its turn (`registered_ready_in_turn`), so a round fails only
 as a gateway's hook or a firing's micro-step does, with none of `Step.fireJoin`'s or `Step.offerParked`'s invariant failures
@@ -725,6 +725,19 @@ theorem reaches_wellFormed {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.
   Concurrency.reaches_carries contract phases.toClosurePhases Proofs.State.stateFacts
     (Laws.Step.complete_keeps contract bodyPhases pipelinePhases Proofs.State.stateFacts) registered_framing
     (fun _ _ held => held) reach holds between
+
+/-- No deferred action is queued at any state the closure relation reaches under the registered hooks and an
+order-invariant schedule (`Laws.Step.NoDeferred`), so none of its units is one. -/
+theorem reaches_noDeferred {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
+    (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : Laws.State.WellFormed ctx.program state ∧ Laws.Step.NoDeferred ctx.program state) (between : Laws.Step.Between state) :
+    (Laws.State.WellFormed ctx.program after ∧ Laws.Step.NoDeferred ctx.program after) ∧ Laws.Step.Between after :=
+  have contract := registered_contract (Cancellation.registeredOps_alongside registeredOps_wellFormed
+    Proofs.Frame.noDeferred_alongside Proofs.Frame.noDeferred_stores Proofs.Frame.noDeferred_occurs) Proofs.State.stateFacts
+  have phases := Proofs.Frame.phases_alongside phases Proofs.Frame.noDeferred_step fun _ _ _ held => held
+  Concurrency.reaches_carries contract phases.toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_keeps contract phases.toBodyPhases (Proofs.Frame.noDeferred_pipelinePhases pipelinePhases)
+      Proofs.State.stateFacts) registered_framing (fun _ _ held => held.1) reach holds between
 
 /-- The parked arrivals' pair holds at every state the closure relation reaches under the registered hooks, from their
 obligations (`Laws.Step.ParkedHooks`). -/

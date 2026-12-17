@@ -915,6 +915,9 @@ theorem moveToken_concludes {side : Program → State → Prop} (contract : Hook
           (.inr ⟨queue, sideHeld, .inr taken.free, dispatchBegin_stands dispatched⟩) (dispatchBegin_ok dispatched)⟩)
       (moveToken_begin ran)
     exact ⟨mid, _, _, _, kept, concluded⟩
+  | deferred scope action =>
+    obtain ⟨_, _, ran⟩ := (microStep_ok (moveToken_deferred ran)).2.2
+    exact absurd ran.1 runDeferred_refused
 
 /-- A moved token's micro-step runs a unit the closure has not run and that is not the seed's (`Step.microStep`, DC4). -/
 theorem moveToken_fresh {ctx : Ctx} {unit : UnitKey} {token : Token} {state after : State}
@@ -923,6 +926,7 @@ theorem moveToken_fresh {ctx : Ctx} {unit : UnitKey} {token : Token} {state afte
   cases token with
   | flow => exact ⟨(microStep_ok (moveToken_flow ran)).1, (microStep_ok (moveToken_flow ran)).2.1⟩
   | begin => exact ⟨(microStep_ok (moveToken_begin ran)).1, (microStep_ok (moveToken_begin ran)).2.1⟩
+  | deferred => exact ⟨(microStep_ok (moveToken_deferred ran)).1, (microStep_ok (moveToken_deferred ran)).2.1⟩
 
 /-- **`Step.settle`'s micro-step is one under any pick**: its signal is the head in breadth-first key order, which is
 queued, its token the next by the run log, which is queued, and its idle check, offer and completion are ones `FireStep`

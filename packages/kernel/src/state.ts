@@ -48,8 +48,14 @@ import {
 } from "./state/slots.js";
 import { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag } from "./state/raise.js";
 export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag };
-import { type BeginRequest, beginRequest, type Token, tokenArrivalFlow, tokenReach, TokenTag } from "./state/token.js";
-export { type BeginRequest, beginRequest, type Token, tokenArrivalFlow, tokenReach, TokenTag };
+import { type Fired, FiredTag, type WriteEvent } from "./state/fired.js";
+export { type Fired, FiredTag, type WriteEvent };
+import {
+  type BeginRequest, beginRequest, type CancelTarget, CancelTargetTag, type DeferredAction, DeferredActionTag, type Token, tokenArrivalFlow, tokenReach, TokenTag,
+} from "./state/token.js";
+export {
+  type BeginRequest, beginRequest, type CancelTarget, CancelTargetTag, type DeferredAction, DeferredActionTag, type Token, tokenArrivalFlow, tokenReach, TokenTag,
+};
 import {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition,
 } from "./state/journal.js";
@@ -185,19 +191,6 @@ export enum WriteRule {
   /** The writing scope's own variables, the rule of one Multi-Instance instance's output. */
   Own = "own",
 }
-
-/** Every write logs, same-value updates and entry writes included (PC-CONDITION-01, PC-CONDITION-04). */
-export interface WriteEvent { readonly scope: ScopeOccurrenceId; readonly name: string; readonly kind: VariableEvent; }
-
-// guard-exception(3): what a firing carried, handed to the one owner of `Trigger`; it adds no dispatch of its own.
-export enum FiredTag { Timer = "timer", Message = "message", Signal = "signal", Condition = "condition" }
-
-/** What fired a subscription. */
-export type Fired =
-  | { readonly tag: FiredTag.Timer; readonly logicalTimeMs: number }
-  | { readonly tag: FiredTag.Message; readonly delivery: DeliveryInput }
-  | { readonly tag: FiredTag.Signal; readonly firing: SignalFiring }
-  | { readonly tag: FiredTag.Condition; readonly write: WriteEvent | null };
 
 /**
  * Guarded type: `step.ts` owns matching on it. The cross-feature protocol: a feature that needs another feature's

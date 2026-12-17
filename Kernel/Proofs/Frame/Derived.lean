@@ -37,7 +37,7 @@ def Clause.parts : Clause → List Part
   | .triggers => [.queuedSignals, .batchSignals] | .resumes => [.queuedSignals, .batchSignals]
   | .deferred => [.batchTokens] | .queuedSignals => [.queuedSignals] | .queuedTokens => [.queuedTokens]
   | .outboxes => [.outboxes] | .pending => [.queuedSignals, .batchSignals, .compensation] | .instances => [.instances]
-  | .flows => [.queuedTokens, .batchTokens] | .parked => [.parkedMap] | .placings => [.queuedSignals, .batchSignals]
+  | .unbegun => [.queuedTokens, .batchTokens] | .parked => [.parkedMap] | .placings => [.queuedSignals, .batchSignals]
   | .idle => [.busyCount, .idled] | .parkedStep => [.parkedMap, .parkedBy]
   | .reachStep => [.reachIn, .occurrenceMap, .reporting, .compensation]
 
@@ -60,7 +60,7 @@ theorem Clause.holds_of_agree {s t : State} : ∀ c : Clause, (∀ p ∈ c.parts
     exact fun _ pending => by
       unfold Laws.Step.OccurPending Laws.State.allSignals at pending ⊢
       rwa [a.1, a.2.1, a.2.2] at pending
-  case flows => exact fun _ inside => by unfold Laws.State.allQueuedTokens at inside ⊢; rwa [a.1, a.2] at inside
+  case unbegun => exact fun _ inside _ => by unfold Laws.State.allQueuedTokens at inside ⊢; rwa [a.1, a.2] at inside
   case parked => exact fun _ inside => by rwa [FeatureSlots.parked, a] at inside
   case placings => exact fun _ member _ => by unfold Laws.State.allSignals at member ⊢; rwa [a.1, a.2] at member
   case idle => exact .same a.1 a.2
@@ -96,7 +96,7 @@ macro_rules
 def Clause.all : List Clause :=
   [.scopeMap, .scopeOrdinals, .occurrences, .occurrenceOrdinals, .itemOrdinals, .table, .nextOrder, .activations,
     .journal, .transitions, .issuing, .started, .ended, .instanceId, .multiInstances, .compensation, .begins, .triggers,
-    .resumes, .deferred, .queuedSignals, .queuedTokens, .outboxes, .pending, .instances, .flows, .parked, .placings,
+    .resumes, .deferred, .queuedSignals, .queuedTokens, .outboxes, .pending, .instances, .unbegun, .parked, .placings,
     .idle, .parkedStep, .reachStep]
 
 theorem Clause.mem_all : ∀ c : Clause, c ∈ Clause.all := by
@@ -106,7 +106,7 @@ theorem Clause.mem_all : ∀ c : Clause, c ∈ Clause.all := by
 index's report), which an operation writing one of its parts may still keep. -/
 def Clause.relational : Clause → Bool
   | .table | .started | .ended | .occurrences | .multiInstances | .begins | .triggers | .resumes | .deferred | .pending
-  | .flows | .parked | .placings | .idle | .parkedStep | .reachStep => true
+  | .unbegun | .parked | .placings | .idle | .parkedStep | .reachStep => true
   | _ => false
 
 /-- The clauses a change writing the parts `writes` may write: those over a written part, but the relational ones of
