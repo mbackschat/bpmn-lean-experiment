@@ -7,9 +7,9 @@ public import Kernel.Laws.IL.Reads
 import Kernel.Laws.IL.Types.Work
 import all Kernel.Admission.Flow.Closure
 
--- guard-exception(10): the laws read `Admission.Flow.Closure`'s bodies, which only this module may open (guard 5); of its
--- 172 theorems 120 open one and 38 more serve those (2026-12-17). A split needs the search and its readings in two
--- executable modules.
+-- guard-exception(10): guard 5: only this module may open `Admission.Flow.Closure`'s bodies, which these laws read;
+-- 2026-12-17: 3,043 nonblank lines, and of 172 theorems 120 open a body and 38 more serve those. A split needs the search
+-- and its readings in two executable modules.
 
 /-! # Laws of the closure walk's searches: what `Kernel.Admission.Flow.Closure`'s readings mean
 

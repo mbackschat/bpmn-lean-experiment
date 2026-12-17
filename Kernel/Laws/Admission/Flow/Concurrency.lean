@@ -5,8 +5,9 @@ public import Kernel.Laws.Admission.Flow.Check
 public import Kernel.Laws.Admission.Flow.Crossing
 import all Kernel.Admission.Flow.Concurrency
 
--- guard-exception(10): the laws read `Admission.Flow.Concurrency`'s bodies, which only this module may open (guard 5); of
--- its 98 theorems 56 open one (2026-12-17). A split needs each mechanism's check in an executable module of its own.
+-- guard-exception(10): guard 5: only this module may open `Admission.Flow.Concurrency`'s bodies, which these laws read;
+-- 2026-12-17: 2,383 nonblank lines, and 56 of 98 theorems open a body. A split needs each mechanism's check in an
+-- executable module of its own.
 
 /-! # Laws of the concurrency checks: what an admitted program queues together is apart
 
