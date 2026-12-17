@@ -203,12 +203,12 @@ inductive Performed (hooks : Hooks) (ctx : Ctx) : Signal → State → State →
   | onComplete {occurrence : OccurrenceId} {leave : Leave} {writes : List (String × Value)} {rule : WriteRule} {state after : State} :
       complete hooks ctx occurrence leave writes rule state = .ok after →
       Performed hooks ctx (.complete occurrence leave writes rule) state after
-  | onWrite {scope : ScopeOccurrenceId} {writes : List (String × Value)} {rule : WriteRule} {state after : State} :
-      ScopeStands state scope → hooks.writeOutputs ctx scope writes rule state = .ok after →
-      Performed hooks ctx (.write scope writes rule) state after
-  | onRemove {scope : ScopeOccurrenceId} {names : List String} {state after : State} :
-      ScopeStands state scope → hooks.removeVariables ctx scope names state = .ok after →
-      Performed hooks ctx (.remove scope names) state after
+  | onWrite {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer} {state after : State} :
+      ScopeStands state scope → hooks.writeOutputs ctx scope writes writer state = .ok after →
+      Performed hooks ctx (.write scope writes writer) state after
+  | onRemove {scope : ScopeOccurrenceId} {names : List String} {source : WriteSource} {state after : State} :
+      ScopeStands state scope → hooks.removeVariables ctx scope names source state = .ok after →
+      Performed hooks ctx (.remove scope names source) state after
   | onOccur {element : ElementId} {scope : ScopeOccurrenceId} {leave : Leave} {writes : List (String × Value)}
       {rule : WriteRule} {state after : State} : ScopeStands state scope →
       complete hooks ctx (state.reserve element scope).2.id leave writes rule (state.reserve element scope).1 = .ok after →
@@ -248,9 +248,9 @@ inductive Commands (hooks : Hooks) (ctx : Ctx) (state after : State) : Prop wher
   | cancelIncidentProcess :
       hooks.cancelIncidentProcess ctx state = .ok after → Commands hooks ctx state after
   | write {scope : ScopeOccurrenceId} {writes : List (String × Value)} :
-      after = state.signal (.write scope writes .outward) → Commands hooks ctx state after
+      after = state.signal (.write scope writes { rule := .outward, source := .command }) → Commands hooks ctx state after
   | remove {scope : ScopeOccurrenceId} {names : List String} :
-      after = state.signal (.remove scope names) → Commands hooks ctx state after
+      after = state.signal (.remove scope names .command) → Commands hooks ctx state after
 
 /-- What a monadic fold over `Option` keeps of the value it found. -/
 theorem foldlM_finds {α β : Type} {f : Option β → α → Except Failure (Option β)} (property : β → Prop) (items : List α)

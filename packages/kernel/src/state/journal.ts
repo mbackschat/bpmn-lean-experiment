@@ -42,6 +42,20 @@ export interface InstanceFact {
   readonly caller: OccurrenceKey | null;
 }
 
+/** Who wrote a variable (`WriteSource`). */
+export enum WriteSourceTag { Occurrence = "occurrence", Take = "take", Instance = "instance", Command = "command" }
+
+/**
+ * Who wrote a variable, as CIB's history names it (`DefaultHistoryEventProducer.java:416-421`): a flow-node occurrence; a
+ * listener at the take of a sequence flow, which has none; the process instance, for the values it begins with; or a
+ * host's command.
+ */
+export type WriteSource =
+  | { readonly tag: WriteSourceTag.Occurrence; readonly key: OccurrenceKey }
+  | { readonly tag: WriteSourceTag.Take; readonly flow: FlowId; readonly scope: ScopeOccurrenceId }
+  | { readonly tag: WriteSourceTag.Instance; readonly name: InstanceName }
+  | { readonly tag: WriteSourceTag.Command };
+
 /**
  * One micro-step's occurrence facts. `ready` names the occurrences the micro-step leaves in BPMN's Ready state (BPMN
  * 2.0.2 §13.3.2, Fig. 13.2): begun, their InputSet unavailable (§10.4.2); `hooks.ts#hold` is its only writer.

@@ -46,10 +46,10 @@ theorem bodyPhases_bodied (phases : BodyPhases WellFormed) : BodyPhases BodiedIn
   unqueue _ _ unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, holds.2.same rfl rfl⟩
   untoken _ _ unit issuer holds :=
     ⟨phases.untoken _ _ unit issuer holds.1, by rw [takeToken_eq]; exact holds.2.same rfl rfl⟩
-  queueWrite _ _ scope writes rule holds :=
-    ⟨phases.queueWrite _ _ scope writes rule holds.1, by rw [signal_eq]; exact holds.2.same rfl rfl⟩
-  queueRemove _ _ scope names holds :=
-    ⟨phases.queueRemove _ _ scope names holds.1, by rw [signal_eq]; exact holds.2.same rfl rfl⟩
+  queueWrite _ _ scope writes writer holds :=
+    ⟨phases.queueWrite _ _ scope writes writer holds.1, by rw [signal_eq]; exact holds.2.same rfl rfl⟩
+  queueRemove _ _ scope names source holds :=
+    ⟨phases.queueRemove _ _ scope names source holds.1, by rw [signal_eq]; exact holds.2.same rfl rfl⟩
   queueRelease _ _ occurrence holds :=
     ⟨phases.queueRelease _ _ occurrence holds.1, by rw [signal_eq]; exact holds.2.same rfl rfl⟩
   takeHeld _ s id holds := ⟨phases.takeHeld _ _ id holds.1, takeHeld_runsBodied holds.2 id⟩

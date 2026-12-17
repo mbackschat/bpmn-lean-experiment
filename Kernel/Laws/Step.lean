@@ -491,7 +491,7 @@ theorem dispatchSignal_eq {hooks : Hooks} {ctx : Ctx} {signal : Signal} {state :
 
 /-- The work of a `write` signal is its hook. -/
 theorem writeWork_run {hooks : Hooks} {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
-    {rule : WriteRule} : (signalWork hooks ctx (.write scope writes rule)).run = hooks.writeOutputs ctx scope writes rule := by
+    {writer : Writer} : (signalWork hooks ctx (.write scope writes writer)).run = hooks.writeOutputs ctx scope writes writer := by
   simp [signalWork]
 
 /-- A committed signal unit (`Step.runEnabled`) ran under its own key one micro-step of its signal's work, the signal
@@ -575,7 +575,7 @@ theorem beginWork_run {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} :
 theorem standRoot_eq {hooks : Hooks} {ctx : Ctx} {start : ElementId} {payload : StartPayload} {trigger : StartTrigger}
     {state : State} : standRoot hooks ctx start payload trigger state = (requireScope state State.root >>= fun _ =>
       hooks.startValues ctx payload trigger state >>= fun (state, values) =>
-      hooks.writeOutputs ctx State.root values .outward state >>= fun state => offerBegun hooks ctx state >>= fun state =>
+      hooks.writeOutputs ctx State.root values { rule := .outward, source := state.scopeSource State.root } state >>= fun state => offerBegun hooks ctx state >>= fun state =>
       hooks.openRoot ctx state >>= hooks.standBefore ctx start none State.root) := by rfl
 
 /-- `Step.beginRoot` restated. -/
@@ -954,7 +954,7 @@ theorem complete_ok {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Lea
           ((state.startReserved occurrence sourceType).1.closeOwnItems id) = .ok left ∧
         begun = (state.startReserved occurrence sourceType).2 ∧
         hooks.select ctx begun leave left = .ok selected ∧
-        hooks.writeOutputs ctx begun.scope writes rule left = .ok written ∧
+        hooks.writeOutputs ctx begun.scope writes { rule, source := .occurrence (left.keyOf begun) } left = .ok written ∧
         Finishes hooks ctx id begun writes selected written after := by
   unfold complete at ran
   cases found : state.occurrence? id with
@@ -1004,7 +1004,8 @@ structure Continues (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (leave : Lea
   departs : hooks.leave ctx (state.startReserved occurrence sourceType).2
     ((state.startReserved occurrence sourceType).1.closeOwnItems id) = .ok left
   selects : hooks.select ctx (state.startReserved occurrence sourceType).2 leave left = .ok selected
-  wrote : hooks.writeOutputs ctx (state.startReserved occurrence sourceType).2.scope writes rule left = .ok written
+  wrote : hooks.writeOutputs ctx (state.startReserved occurrence sourceType).2.scope writes
+    { rule, source := .occurrence (left.keyOf (state.startReserved occurrence sourceType).2) } left = .ok written
   unraised : selected ≠ .raised
   retains : hooks.completed ctx (state.startReserved occurrence sourceType).2 written = .ok retained
   removed : mid = retained.removeOccurrence ctx.positionLe id
@@ -1244,8 +1245,8 @@ theorem dispatchSignal_ok {hooks : Hooks} {ctx : Ctx} {signal : Signal} {state a
   | begin request => exact .onBegin ran
   | release id => exact .onRelease ran
   | complete occurrence leave writes rule => exact .onComplete ran
-  | write scope writes rule => exact .onWrite (scope_of_present present (by simp [signalWork])) ran
-  | remove scope names => exact .onRemove (scope_of_present present (by simp [signalWork])) ran
+  | write scope writes writer => exact .onWrite (scope_of_present present (by simp [signalWork])) ran
+  | remove scope names source => exact .onRemove (scope_of_present present (by simp [signalWork])) ran
   | occur element scope leave writes rule =>
     simp only [signalWork] at ran
     obtain ⟨_, required, ran⟩ := bind_ok ran

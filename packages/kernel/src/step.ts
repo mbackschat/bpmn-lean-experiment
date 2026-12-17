@@ -29,8 +29,8 @@ import {
 } from "./il/types.js";
 import {
   CauseTag, ContinuationTag, FailureTag, FiredTag, InputTag,
-  InstanceStatus, instanceStatusIsRunning, LeaveTag, SignalTag, Terminal, TokenTag, WriteRule, beginOccurrence, beginRequest,
-  queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
+  InstanceStatus, instanceStatusIsRunning, LeaveTag, SignalTag, Terminal, TokenTag, WriteRule, WriteSourceTag, beginOccurrence, beginRequest,
+  queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, scopeSource, signal as enqueue, startReserved, type BeginRequest,
   type Binding, type Cause, type Fired, type Input, type Token,
   type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type StartTrigger, type State,
@@ -108,7 +108,8 @@ function complete(
   if (!left.ok) return left;
   const selected = hooks.select(ctx, occurrence, requested, left.value);
   if (!selected.ok) return selected;
-  const written = hooks.writeOutputs(ctx, occurrence.scope, writes, rule, left.value);
+  const written = hooks.writeOutputs(ctx, occurrence.scope, writes,
+    { rule, source: { tag: WriteSourceTag.Occurrence, key: keyOf(left.value, occurrence) } }, left.value);
   if (!written.ok) return written;
   const state = written.value;
   const key = keyOf(state, occurrence);
@@ -167,9 +168,9 @@ function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
         occurrences: [], requires: [], acts: [next.occurrence], ready: null,
       };
     case SignalTag.Write:
-      return other((state) => hooks.writeOutputs(ctx, next.scope, next.writes, next.rule, state), [], [], [next.scope]);
+      return other((state) => hooks.writeOutputs(ctx, next.scope, next.writes, next.writer, state), [], [], [next.scope]);
     case SignalTag.Remove:
-      return other((state) => hooks.removeVariables(ctx, next.scope, next.names, state), [], [], [next.scope]);
+      return other((state) => hooks.removeVariables(ctx, next.scope, next.names, next.source, state), [], [], [next.scope]);
     case SignalTag.Occur:
       return other((state) => {
         const missing = requireScope(state, next.scope);
@@ -272,7 +273,8 @@ function standRoot(hooks: Hooks, ctx: Ctx, start: ElementId, payload: StartPaylo
   if (gone !== null) return gone;
   const valued = hooks.startValues(ctx, payload, trigger, state);
   if (!valued.ok) return failedWith(valued.failure);
-  const written = hooks.writeOutputs(ctx, root, valued.value[1], WriteRule.Outward, valued.value[0]);
+  const [started, values] = valued.value;
+  const written = hooks.writeOutputs(ctx, root, values, { rule: WriteRule.Outward, source: scopeSource(started, root) }, started);
   if (!written.ok) return written;
   const offered = offerBegun(hooks, ctx, written.value);
   if (!offered.ok) return offered;

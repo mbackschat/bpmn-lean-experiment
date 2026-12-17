@@ -175,8 +175,8 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
     else if cancellable then hooks.cancelIncidentProcess ctx state
     else .error (.rejected "incident-process-cancellation-unavailable")
   | .setVariables values isLocal =>
-    admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal fun scope => .write scope values .outward
-  | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names
+    admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal fun scope => .write scope values { rule := .outward, source := .command }
+  | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names .command
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Error is H3's
   | .raiseError .. => userTask fun _ => .error (.unsupported "user-task-raise-error")
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Escalation is H3's

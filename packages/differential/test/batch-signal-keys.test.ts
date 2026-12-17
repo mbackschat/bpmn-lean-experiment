@@ -15,7 +15,8 @@ const unit = kernel.unitRoot({ tag: kernel.UnitRootTag.Input });
 const empty: State = kernel.initial("i", []);
 const scope = kernel.orderedEntries(empty.scopes)[0]![0];
 const root = kernel.unitRoot({ tag: kernel.UnitRootTag.Finish, scope, element: "body" as ElementId, ordinal: 0 });
-const named = (name: string): Signal => ({ tag: kernel.SignalTag.Remove, scope, names: [name] });
+const named = (name: string): Signal =>
+  ({ tag: kernel.SignalTag.Remove, scope, names: [name], source: { tag: kernel.WriteSourceTag.Command } });
 
 /** The queue's keys with the name each one's signal removes, the signal `grouped` keyed under `root`. */
 function queued(names: readonly string[], grouped: string | null): (readonly [UnitKey, string])[] {

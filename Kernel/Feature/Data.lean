@@ -201,13 +201,13 @@ def write (ctx : Ctx) (rule : WriteRule) (scope : ScopeOccurrenceId) (state : St
         | .atInstanceRoot => .ok (state.setVariable root name value)
 
 /-- `Hooks.writeOutputs`: apply writes from a scope occurrence, under the writing feature's rule. -/
-def writeOutputs (ctx : Ctx) (scope : ScopeOccurrenceId) (writes : List (String × Value)) (rule : WriteRule) (state : State) :
+def writeOutputs (ctx : Ctx) (scope : ScopeOccurrenceId) (writes : List (String × Value)) (writer : Writer) (state : State) :
     Outcome :=
-  writes.foldlM (write ctx rule scope) state
+  writes.foldlM (write ctx writer.rule scope) state
 
 /-- `Hooks.removeVariables`: delete each name from its declaring occurrence when it is a Scope's item (`itemOwner?`),
 else from the innermost scope that declares it; an undeclared name is nothing to delete. -/
-def removeVariables (ctx : Ctx) (scope : ScopeOccurrenceId) (names : List String) (state : State) : Outcome :=
+def removeVariables (ctx : Ctx) (scope : ScopeOccurrenceId) (names : List String) (_ : WriteSource) (state : State) : Outcome :=
   .ok <| names.foldl (fun state name =>
     match itemOwner? ctx state scope name <|> state.owner? scope name with
     | some owner => state.removeVariable owner name

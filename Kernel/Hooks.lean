@@ -584,10 +584,10 @@ structure Hooks where
   select : Ctx → Occurrence → Leave → State → Except Failure Leave :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "select") -- a registry without the hook
   /-- Data: apply writes from a scope occurrence: a completion's, and `Signal.write`. -/
-  writeOutputs : Ctx → ScopeOccurrenceId → List (String × Value) → WriteRule → State → Outcome :=
+  writeOutputs : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome :=
     fun _ _ _ _ => refuse "writeOutputs"
   /-- Data: `Signal.remove`. -/
-  removeVariables : Ctx → ScopeOccurrenceId → List String → State → Outcome := fun _ _ _ => refuse "removeVariables"
+  removeVariables : Ctx → ScopeOccurrenceId → List String → WriteSource → State → Outcome := fun _ _ _ _ => refuse "removeVariables"
   /-- Compensation: retain the completed occurrence when its element has a handler. -/
   completed : Ctx → Occurrence → State → Outcome := fun _ _ => refuse "completed"
   /-- Flow: leave through flows. -/

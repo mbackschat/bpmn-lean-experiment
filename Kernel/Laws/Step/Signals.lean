@@ -37,8 +37,8 @@ theorem complete_inj {id other : OccurrenceId} {leave leave' : Leave} {writes wr
   Signal.complete.inj same
 
 /-- A queued write is no completion. -/
-theorem write_ne_complete {scope : ScopeOccurrenceId} {written writes : List (String × Value)} {rule rule' : WriteRule}
-    {id : OccurrenceId} {leave : Leave} : Signal.write scope written rule ≠ .complete id leave writes rule' := fun same => by
+theorem write_ne_complete {scope : ScopeOccurrenceId} {written writes : List (String × Value)} {writer : Writer}
+    {rule : WriteRule} {id : OccurrenceId} {leave : Leave} : Signal.write scope written writer ≠ .complete id leave writes rule := fun same => by
   cases same
 
 /-- A queued completion is no begin, reservation or compensation. -/
@@ -49,10 +49,10 @@ theorem complete_apart {id : OccurrenceId} {leave : Leave} {writes : List (Strin
   ⟨fun _ => nofun, fun _ _ _ _ _ => nofun, fun _ _ _ _ _ => nofun⟩
 
 /-- A queued variable write is no begin, reservation or compensation. -/
-theorem write_apart {scope : ScopeOccurrenceId} {writes : List (String × Value)} {rule : WriteRule} :
-    (∀ request, Signal.begin request ≠ .write scope writes rule) ∧
-      (∀ element scope' leave writes' rule', Signal.occur element scope' leave writes' rule' ≠ .write scope writes rule) ∧
-      ∀ scope' activity trigger leave resume, Signal.compensate scope' activity trigger leave resume ≠ .write scope writes rule :=
+theorem write_apart {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer} :
+    (∀ request, Signal.begin request ≠ .write scope writes writer) ∧
+      (∀ element scope' leave writes' rule', Signal.occur element scope' leave writes' rule' ≠ .write scope writes writer) ∧
+      ∀ scope' activity trigger leave resume, Signal.compensate scope' activity trigger leave resume ≠ .write scope writes writer :=
   ⟨fun _ => nofun, fun _ _ _ _ _ => nofun, fun _ _ _ _ _ => nofun⟩
 
 /-- The begins of the requests' begin signals are the requests. -/

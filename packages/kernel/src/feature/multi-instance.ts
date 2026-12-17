@@ -55,6 +55,7 @@ import {
   IterationTag,
   SignalTag,
   WriteRule,
+  occurrenceSource,
   beginRequest,
   committed,
   completeSignal,
@@ -735,7 +736,9 @@ function countInstance(ctx: Ctx, loop: MultiInstance, found: MultiInstanceRun, i
   // there is no write.
   const left = setRun(leaveScope(state, ctxPositionLe(ctx, state), scope), run);
   const counts = counterLocals(ctx, bodyCounts(loop, orderedSize(run.iterations), run.completed));
-  const counted = counts.length === 0 ? left : signal(left, { tag: SignalTag.Write, scope: run.scope, writes: counts, rule: WriteRule.Own });
+  const counted = counts.length === 0 ? left : signal(left, {
+    tag: SignalTag.Write, scope: run.scope, writes: counts, writer: { rule: WriteRule.Own, source: occurrenceSource(left, run.occurrence) },
+  });
   if (stop.value || exhausted) return committed(finish(ctx, loop, run, counted));
   const items = nextItems(ctx, loop, run, index + 1, scope, results, state);
   if (!items.ok) return items;

@@ -174,7 +174,7 @@ def interruptedOutputs (ctx : Ctx) (occurrence : ScopeOccurrence) (parent : Scop
       let outer := (occurrence.parent.map (state.visible ctx.program)).getD []
       let reads := ctx.outputReads state.logicalTimeMs (state.ownVariables occurrence.id) [] outer
       (ctx.requireMappingsWith reads mappings).map fun outputs =>
-        state.signal (.write parent outputs .outward)
+        state.signal (.write parent outputs { rule := .outward, source := state.scopeSource occurrence.id })
   | .none => .ok state
 
 /-- The scope occurrence a Cancel caught at `occurrence` rolls back (I15): the nearest scope occurrence of the

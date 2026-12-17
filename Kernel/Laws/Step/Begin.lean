@@ -200,7 +200,8 @@ theorem begin_ok {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state nex
 /-- A begin writes no start values, or writes them outward from the scope occurrence its occurrence owns. -/
 theorem writeStart_ok {hooks : Hooks} {ctx : Ctx} {occurrence : OccurrenceId} {writes : List (String × Value)} {state after : State}
     (ran : writeStart hooks ctx occurrence writes state = .ok after) : (writes = [] ∧ after = state) ∨ writes ≠ [] ∧
-      ∃ scope, state.localScope? occurrence = some scope ∧ hooks.writeOutputs ctx scope writes .outward state = .ok after := by
+      ∃ scope, state.localScope? occurrence = some scope ∧ hooks.writeOutputs ctx scope writes
+        { rule := .outward, source := state.occurrenceSource occurrence } state = .ok after := by
   unfold writeStart at ran
   split at ran
   · exact .inl ⟨List.isEmpty_iff.mp ‹_›, (Except.ok.inj ran).symm⟩

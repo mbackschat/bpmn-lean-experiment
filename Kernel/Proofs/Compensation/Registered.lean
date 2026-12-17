@@ -730,11 +730,11 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
       fun (start, declared) => (start, Feature.Subscriptions.startInterrupts start declared))
     (catches : hooks.catches = Feature.Subscriptions.catches)
     (mapped : propagation.mappedErrorOutputs = Feature.Work.mappedErrorOutputs Feature.Data.writeOutputs)
-    (caught : ∀ ctx scope writes,
-      propagation.writeCaught ctx scope writes = Feature.Data.writeOutputs ctx scope writes .outward)
+    (caught : ∀ ctx scope writes state, propagation.writeCaught ctx scope writes state =
+      Feature.Data.writeOutputs ctx scope writes { rule := .outward, source := state.scopeSource scope } state)
     (call : ∀ ctx root state, propagation.callOutputs ctx root state = do
-      let (scope, writes) ← Feature.Work.Call.raisedOutputs ctx root state
-      Feature.Data.writeOutputs ctx scope writes .outward state)
+      let (scope, writes, source) ← Feature.Work.Call.raisedOutputs ctx root state
+      Feature.Data.writeOutputs ctx scope writes { rule := .outward, source } state)
     (drop : propagation.dropRuns = Feature.Compensation.dropWithin) : RaiseRegistered hooks propagation where
   arriveThrow := arriveThrow
   raise := raise
@@ -747,7 +747,7 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
   cancelCatches _ caught := Laws.Subscriptions.catches_cancel (catches ▸ caught)
   callOutputs ctx root state _ ran := by
     rw [call] at ran
-    obtain ⟨⟨_, _⟩, _, ran⟩ := Laws.Step.bind_ok ran
+    obtain ⟨⟨_, _, _⟩, _, ran⟩ := Laws.Step.bind_ok ran
     refine Laws.Data.writeOutputs_induction (motive := fun t => Laws.State.Steady state t ∧
       Laws.State.allQueuedTokens t = Laws.State.allQueuedTokens state ∧ Laws.State.allSignals t = Laws.State.allSignals state ∧ t.slots = state.slots) (fun s target name value held => ?_)
       ⟨.refl _, rfl, rfl, rfl⟩ ran
@@ -757,11 +757,11 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
   writeCaught ctx scope writes state _ ran :=
     Laws.Data.writeOutputs_induction (motive := fun t => Laws.State.allSignals t = Laws.State.allSignals state)
       (fun s target name value held => (Laws.State.setVariable_same s target name value).signals.trans held) rfl
-      (caught ctx scope writes ▸ ran)
+      (caught ctx scope writes state ▸ ran)
   mappedErrorOutputs _ _ _ state _ ran := by
     rw [mapped] at ran
     exact Laws.Work.mappedErrorOutputs_keeps (motive := fun t => Laws.State.allSignals t = Laws.State.allSignals state)
-      (fun _ _ _ _ held wrote => Laws.Data.writeOutputs_induction
+      (fun _ _ _ _ _ held wrote => Laws.Data.writeOutputs_induction
         (motive := fun t => Laws.State.allSignals t = Laws.State.allSignals state) (fun s target name value same =>
           (Laws.State.setVariable_same s target name value).signals.trans same) held wrote) rfl ran
   dropRuns ctx scope state := by
@@ -771,7 +771,7 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
 /-- The registered hooks register a raise. -/
 theorem raiseRegistered : ∃ propagation, RaiseRegistered Registry.hooks propagation :=
   ⟨_, raiseRegistered_of Laws.Registry.hooks_arriveThrow Laws.Registry.hooks_raise (by simp only)
-    Laws.Registry.hooks_eventStart Laws.Registry.hooks_catches (by simp only) (fun _ _ _ => by simp only)
+    Laws.Registry.hooks_eventStart Laws.Registry.hooks_catches (by simp only) (fun _ _ _ _ => by simp only)
     (fun _ _ _ => by simp only) (by simp only)⟩
 
 /-- Cancel propagation holds of the registered hooks. -/

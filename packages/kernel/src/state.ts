@@ -57,12 +57,12 @@ export {
   type BeginRequest, beginRequest, type CancelTarget, CancelTargetTag, type DeferredAction, DeferredActionTag, type Token, tokenArrivalFlow, tokenReach, TokenTag,
 };
 import {
-  type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition,
+  type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition, type WriteSource, WriteSourceTag,
 } from "./state/journal.js";
 import { type Draft, draftTransition, emptyDraft } from "./state/draft.js";
 export { type Draft, draftTransition, emptyDraft };
 export {
-  type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition,
+  type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition, type WriteSource, WriteSourceTag,
 };
 export {
   type ActiveIndex, activeMerge, cancelsInstances, insertRun, instanceRunning, type Iteration, iterationList, IterationTag, lookupRun, multiInstanceList,
@@ -194,6 +194,12 @@ export enum WriteRule {
   Own = "own",
 }
 
+/** How a write lands and who makes it. */
+export interface Writer {
+  readonly rule: WriteRule;
+  readonly source: WriteSource;
+}
+
 /**
  * Guarded type: `step.ts` owns matching on it. The cross-feature protocol: a feature that needs another feature's
  * mechanism enqueues a signal, and `Step` hands it to the owning hook before any token moves.
@@ -234,8 +240,8 @@ export type Signal =
       readonly writes: readonly Binding[];
       readonly rule: WriteRule;
     }
-  | { readonly tag: SignalTag.Write; readonly scope: ScopeOccurrenceId; readonly writes: readonly Binding[]; readonly rule: WriteRule }
-  | { readonly tag: SignalTag.Remove; readonly scope: ScopeOccurrenceId; readonly names: readonly string[] }
+  | { readonly tag: SignalTag.Write; readonly scope: ScopeOccurrenceId; readonly writes: readonly Binding[]; readonly writer: Writer }
+  | { readonly tag: SignalTag.Remove; readonly scope: ScopeOccurrenceId; readonly names: readonly string[]; readonly source: WriteSource }
   | {
       readonly tag: SignalTag.Occur;
       readonly element: ElementId;
@@ -704,6 +710,24 @@ export function parentKey(state: State, scope: ScopeOccurrenceId): OccurrenceKey
     if (owner !== null) return keyOf(state, owner);
   }
   return null;
+}
+
+/**
+ * Lean's `State.scopeSource`: the source of a write made for the scope occurrence `scope`, the occurrence that owns the
+ * nearest scope occurrence from it outward (`parentKey`), else its process instance.
+ */
+export function scopeSource(state: State, scope: ScopeOccurrenceId): WriteSource {
+  const owner = parentKey(state, scope);
+  return owner === null ? { tag: WriteSourceTag.Instance, name: instanceOf(state, scope) } : { tag: WriteSourceTag.Occurrence, key: owner };
+}
+
+/**
+ * Lean's `State.occurrenceSource`: the source of a write the occurrence `id` makes; `scopeSource` of its scope occurrence
+ * where it no longer stands, so naming a source refuses nothing.
+ */
+export function occurrenceSource(state: State, id: OccurrenceId): WriteSource {
+  const occurrence = occurrenceOf(state, id);
+  return occurrence === null ? scopeSource(state, occurrenceIdScope(id)) : { tag: WriteSourceTag.Occurrence, key: keyOf(state, occurrence) };
 }
 
 /** Lean's `State.refsOf`: the reference index of `state`'s occurrences, built in one pass, what the bulk renaming writes. */

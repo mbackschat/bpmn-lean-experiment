@@ -219,7 +219,7 @@ def CollectsOnCompletion (hooks : Hooks) : Prop :=
       run ∈ state.slots.multiInstances → run.occurrence = occurrence.id → loop.outputCollection = some name →
       hooks.completeBody ctx header envelope loop occurrence state = .ok after →
       ∃ new, Queues state after new ∧ ∀ queued ∈ new, ∀ writes value, (name, value) ∈ writes →
-        ((∃ id leave rule, queued = .complete id leave writes rule) ∨ ∃ scope rule, queued = .write scope writes rule) →
+        ((∃ id leave rule, queued = .complete id leave writes rule) ∨ ∃ scope writer, queued = .write scope writes writer) →
         ∃ outputs, collectionItems value = some outputs ∧ Collects run (some outputs)) ∧
     ∀ (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence) (writes : List (String × Value)) (state after : State)
       (run : MultiInstanceRun) (loop : MultiInstance) (name : String),

@@ -13,7 +13,7 @@ import * as Subscriptions from "./feature/subscriptions.js";
 import * as Starts from "./feature/starts.js";
 import * as Correlation from "./feature/correlation.js";
 import * as Delivery from "./feature/subscriptions/delivery.js";
-import { FailureTag, WriteRule, failed, type Outcome } from "./state.js";
+import { FailureTag, WriteRule, failed, scopeSource, type Outcome } from "./state.js";
 
 /** What Work reaches of its sub-features: Decision's tables, Correlation's API criteria and a Message payload's bindings. */
 const workHooks: Work.WorkHooks = {
@@ -29,10 +29,13 @@ const subscriptionsHooks: Subscriptions.SubscriptionsHooks = {
 const propagationHooks: Propagation.PropagationHooks = {
   ...Propagation.defaultPropagationHooks,
   mappedErrorOutputs: (ctx, origin, installed, state) => Work.mappedErrorOutputs(Data.writeOutputs, ctx, origin, installed, state),
-  writeCaught: (ctx, scope, writes, state) => Data.writeOutputs(ctx, scope, writes, WriteRule.Outward, state),
+  writeCaught: (ctx, scope, writes, state) =>
+    Data.writeOutputs(ctx, scope, writes, { rule: WriteRule.Outward, source: scopeSource(state, scope) }, state),
   callOutputs: (ctx, root, state) => {
     const passed = Call.raisedOutputs(ctx, root, state);
-    return passed.ok ? Data.writeOutputs(ctx, passed.value[0], passed.value[1], WriteRule.Outward, state) : passed;
+    if (!passed.ok) return passed;
+    const [scope, writes, source] = passed.value;
+    return Data.writeOutputs(ctx, scope, writes, { rule: WriteRule.Outward, source }, state);
   },
   dropRuns: Compensation.dropWithin,
   handlerRecord: Compensation.runningRecord,

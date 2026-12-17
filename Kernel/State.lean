@@ -54,6 +54,11 @@ inductive WriteRule where
   /-- The writing scope's own variables, the rule of one Multi-Instance instance's output. -/
   | own
 
+/-- How a write lands and who makes it. -/
+structure Writer where
+  rule : WriteRule
+  source : WriteSource
+
 /-- Guarded type: `Kernel.Step` owns matching on it. The cross-feature protocol: a feature that needs another
 feature's mechanism enqueues a signal, and `Step` hands it to the owning hook before any token moves. -/
 inductive Signal where
@@ -64,9 +69,9 @@ inductive Signal where
   | complete (occurrence : OccurrenceId) (leave : Leave) (writes : List (String × Value)) (rule : WriteRule)
   /-- Write without ending an occurrence: outputs passed by a non-interrupting Escalation, an external variable
   command (`EscalationHandler:60`, PC-SCOPE-06). -/
-  | write (scope : ScopeOccurrenceId) (writes : List (String × Value)) (rule : WriteRule)
+  | write (scope : ScopeOccurrenceId) (writes : List (String × Value)) (writer : Writer)
   /-- Delete variables, as seen from `scope`. -/
-  | remove (scope : ScopeOccurrenceId) (names : List String)
+  | remove (scope : ScopeOccurrenceId) (names : List String) (source : WriteSource)
   /-- Begin and complete a fresh occurrence of `element` at once: a boundary caught without a reservation, one firing
   of a subscription that stays open. -/
   | occur (element : ElementId) (scope : ScopeOccurrenceId) (leave : Leave) (writes : List (String × Value))
@@ -497,6 +502,20 @@ def parentKey (state : State) (scope : ScopeOccurrenceId) : Option OccurrenceKey
           | some owner => some (state.keyOf owner)
           | none => go rest (scope.up segments) rfl
   go scope.segments scope rfl
+
+/-- The source of a write made for the scope occurrence `scope`: the occurrence that owns the nearest scope occurrence
+from it outward (`parentKey`), else its process instance. -/
+def scopeSource (state : State) (scope : ScopeOccurrenceId) : WriteSource :=
+  match state.parentKey scope with
+  | some owner => .occurrence owner
+  | none => .instance (state.instanceOf scope)
+
+/-- The source of a write the occurrence `id` makes; `scopeSource` of its scope occurrence where it no longer stands, so
+naming a source refuses nothing. -/
+def occurrenceSource (state : State) (id : OccurrenceId) : WriteSource :=
+  match state.occurrence? id with
+  | some occurrence => .occurrence (state.keyOf occurrence)
+  | none => state.scopeSource id.scope
 
 /-- The journal fact that `occurrence` started under `parent`, at the moment it begins. -/
 private def recordStart (state : State) (occurrence : Occurrence) (parent : Option OccurrenceKey) (sourceType : String) :

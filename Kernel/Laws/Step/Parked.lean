@@ -36,8 +36,8 @@ structure ParkedHooks (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) : 
   contract : HookContract hooks hookWrites ParkedInv
   leave : ∀ ctx occurrence state after, ParkedInv ctx.program state → hooks.leave ctx occurrence state = .ok after →
     ∀ w ∈ after.slots.parked, w ∈ state.slots.parked
-  writeOutputs : ∀ ctx scope writes rule state after, ParkedInv ctx.program state →
-    hooks.writeOutputs ctx scope writes rule state = .ok after → ∀ w ∈ after.slots.parked, w ∈ state.slots.parked
+  writeOutputs : ∀ ctx scope writes writer state after, ParkedInv ctx.program state →
+    hooks.writeOutputs ctx scope writes writer state = .ok after → ∀ w ∈ after.slots.parked, w ∈ state.slots.parked
   completed : ∀ ctx occurrence state after, ParkedInv ctx.program state →
     hooks.completed ctx occurrence state = .ok after → ∀ w ∈ after.slots.parked, w ∈ state.slots.parked
 
@@ -89,10 +89,10 @@ theorem bodyPhases_parked (phases : BodyPhases WellFormed) : BodyPhases ParkedIn
   unqueue _ _ unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, holds.2.same rfl rfl allSignals_unqueue⟩
   untoken _ s unit issuer holds :=
     ⟨phases.untoken _ _ unit issuer holds.1, by rw [takeToken_eq]; exact holds.2.same rfl rfl fun _ inside => inside⟩
-  queueWrite _ _ scope writes rule holds :=
-    ⟨phases.queueWrite _ _ scope writes rule holds.1, signal_parkedSound holds.2 fun _ _ => ⟨fun _ _ _ => nofun, nofun⟩⟩
-  queueRemove _ _ scope names holds :=
-    ⟨phases.queueRemove _ _ scope names holds.1, signal_parkedSound holds.2 fun _ _ => ⟨fun _ _ _ => nofun, nofun⟩⟩
+  queueWrite _ _ scope writes writer holds :=
+    ⟨phases.queueWrite _ _ scope writes writer holds.1, signal_parkedSound holds.2 fun _ _ => ⟨fun _ _ _ => nofun, nofun⟩⟩
+  queueRemove _ _ scope names source holds :=
+    ⟨phases.queueRemove _ _ scope names source holds.1, signal_parkedSound holds.2 fun _ _ => ⟨fun _ _ _ => nofun, nofun⟩⟩
   queueRelease _ _ occurrence holds :=
     ⟨phases.queueRelease _ _ occurrence holds.1, signal_parkedSound holds.2 fun _ _ => ⟨fun _ _ _ => nofun, nofun⟩⟩
   takeHeld _ _ id holds :=

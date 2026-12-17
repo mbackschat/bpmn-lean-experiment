@@ -98,7 +98,7 @@ Apart from `HookContract`, so the registered hooks' contract stands unchanged; t
 the feature bodies (K5b): `Data.writeOutputs` only sets variables, `Hooks.cancelled` is the default, and
 `Subscriptions.offerWrites` rekinds items and queues firings. -/
 structure WaitingHooks (hooks : Hooks) : Prop where
-  writeOutputs : ∀ ctx scope writes rule state after, hooks.writeOutputs ctx scope writes rule state = .ok after →
+  writeOutputs : ∀ ctx scope writes writer state after, hooks.writeOutputs ctx scope writes writer state = .ok after →
     WaitFrame state after ∧ after.batchSignals = state.batchSignals
   cancelled : ∀ ctx occurrence state after, hooks.cancelled ctx occurrence state = .ok after →
     after.draft.cancelled = state.draft.cancelled
@@ -151,7 +151,7 @@ runs under another key is a `write` of `k`'s batch, keyed below its root. Reads 
 theorem enabled_write {hooks : Hooks} {ctx : Ctx} {s after : State} {d : Option UnitKey} {idle : List ScopeOccurrence}
     {e : Enabled} {key k : UnitKey} {o : OccurrenceId} (queued : CompletionAt s k o) (shape : Shape s d k)
     (enabled : e ∈ enabledUnits s d idle) (ran : runEnabled hooks ctx e s = .ok (key, after)) (other : k ≠ key) :
-    (∃ scope writes rule, e = .signal key (.write scope writes rule) (batchOf key)) ∧ batchOf key = batchOf k ∧
+    (∃ scope writes writer, e = .signal key (.write scope writes writer) (batchOf key)) ∧ batchOf key = batchOf k ∧
       key ≠ batchOf k := by
   obtain ⟨leave, writes, rule, found⟩ := queued
   obtain ⟨allHeads, -, draining⟩ := enabled_heads (d := d) (idle := idle) found
@@ -266,8 +266,8 @@ to absorb, it noted no cancellation (`Quiet`), and its write notice keeps the fr
 the conclusion the releases behind them (`Offers`), which it keys under the unit, since they are neither completions nor
 readinesses (`GroupsRoots`). -/
 theorem writeUnit_waits {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx : Ctx} {key batch key' : UnitKey}
-    {scope : ScopeOccurrenceId} {writes : List (String × Value)} {rule : WriteRule} {s after : State} (quiet : Quiet s)
-    (ran : runEnabled hooks ctx (.signal key (.write scope writes rule) batch) s = .ok (key', after)) :
+    {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer} {s after : State} (quiet : Quiet s)
+    (ran : runEnabled hooks ctx (.signal key (.write scope writes writer) batch) s = .ok (key', after)) :
     key' = key ∧ WriteLeaves key s after := by
   obtain ⟨same, stepped⟩ := runEnabled_signal ran
   subst key'
@@ -347,8 +347,8 @@ theorem writeUnit_waits {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx 
 /-- A `write` unit establishes (E) vacuously: every waiting completion it leaves was queued before, at another key. -/
 theorem writeUnit_establishes {waits : Work → Bool} {program : Program} {hooks : Hooks} (obligations : WaitingHooks hooks)
     {ctx : Ctx} {key batch key' : UnitKey} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
-    {rule : WriteRule} {s after : State} (quiet : Quiet s) (d : Option UnitKey)
-    (ran : runEnabled hooks ctx (.signal key (.write scope writes rule) batch) s = .ok (key', after)) :
+    {writer : Writer} {s after : State} (quiet : Quiet s) (d : Option UnitKey)
+    (ran : runEnabled hooks ctx (.signal key (.write scope writes writer) batch) s = .ok (key', after)) :
     Establishes waits program s key' d after := by
   obtain ⟨rfl, leaves⟩ := writeUnit_waits obligations quiet ran
   intro k o queued waiting fresh

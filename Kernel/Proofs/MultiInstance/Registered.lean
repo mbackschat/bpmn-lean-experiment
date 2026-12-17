@@ -758,11 +758,11 @@ theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog)
     have left := (beginsKept_phases T log unit).untoken _ s queued issuer ⟨holds.1, holds.2.1⟩
     ⟨left.1, left.2, ⟨(runsFramed_stepAlongside _).untoken s queued issuer holds.1 holds.2.2.1.1,
       fun apart => (holds.2.2.1.2 apart).untoken queued⟩, (continued_stepAlongside _).untoken s queued issuer holds.1 holds.2.2.2⟩
-  queueWrite _ s scope writes rule holds :=
-    have left := (beginsKept_phases T log unit).queueWrite _ s scope writes rule ⟨holds.1, holds.2.1⟩
+  queueWrite _ s scope writes writer holds :=
+    have left := (beginsKept_phases T log unit).queueWrite _ s scope writes writer ⟨holds.1, holds.2.1⟩
     ⟨left.1, left.2, (framedNumbered_frameAlongside _).signal holds.2.2 _⟩
-  queueRemove _ s scope names holds :=
-    have left := (beginsKept_phases T log unit).queueRemove _ s scope names ⟨holds.1, holds.2.1⟩
+  queueRemove _ s scope names source holds :=
+    have left := (beginsKept_phases T log unit).queueRemove _ s scope names source ⟨holds.1, holds.2.1⟩
     ⟨left.1, left.2, (framedNumbered_frameAlongside _).signal holds.2.2 _⟩
   queueRelease _ s occurrence holds :=
     have left := (beginsKept_phases T log unit).queueRelease _ s occurrence ⟨holds.1, holds.2.1⟩

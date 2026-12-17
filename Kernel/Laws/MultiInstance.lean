@@ -90,7 +90,7 @@ the body's counters written or not. -/
 def Counted (le : Issue → Issue → Bool) (state : State) (scope : ScopeOccurrenceId) (next : MultiInstanceRun)
     (counted : State) : Prop :=
   counted = leftWith le state scope next ∨
-    ∃ target writes rule, counted = (leftWith le state scope next).signal (.write target writes rule)
+    ∃ target writes writer, counted = (leftWith le state scope next).signal (.write target writes writer)
 
 /-- What entering instances made of the body's slot record `base`: `next` differs only in the slots
 `MultiInstance.opening` names under the loop's mode, each now active in a scope occurrence `EnteredFor` it, of its
@@ -374,8 +374,8 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
     (∀ run ∈ state.slots.multiInstances, run.occurrence = next.occurrence → run = base) →
     inv (Feature.MultiInstance.setRun state next) ∧
       ∀ id, settled state id → settled (Feature.MultiInstance.setRun state next) id
-  write : ∀ state scope writes rule, inv state → inv (state.signal (.write scope writes rule)) ∧
-    ∀ id, settled state id → settled (state.signal (.write scope writes rule)) id
+  write : ∀ state scope writes writer, inv state → inv (state.signal (.write scope writes writer)) ∧
+    ∀ id, settled state id → settled (state.signal (.write scope writes writer)) id
 
 variable {program : Program} {inv : State → Prop} {settled : State → OccurrenceId → Prop}
 

@@ -481,7 +481,7 @@ theorem returnContinuesCaller {hooks : Hooks} (call : hooks.completeCall = Featu
     ReturnContinuesCaller hooks := by
   intro ctx header payload root occurrence state after _ ran
   rw [call] at ran
-  obtain ⟨passed, rfl | ⟨scope, outputs, rfl⟩, rfl⟩ := Laws.Work.completeCall_queues ran
+  obtain ⟨passed, rfl | ⟨scope, outputs, writer, rfl⟩, rfl⟩ := Laws.Work.completeCall_queues ran
   · rw [Laws.State.signal_eq]
     refine ⟨⟨[.complete occurrence.id .outgoing [] .outward], Laws.State.allSignals_append _ _,
       fun queued member id leave writes rule same => ?_⟩,
@@ -489,7 +489,7 @@ theorem returnContinuesCaller {hooks : Hooks} (call : hooks.completeCall = Featu
     rw [List.mem_singleton.mp member] at same
     exact (Laws.Step.complete_inj same).1.symm
   · simp only [Laws.State.signal_eq]
-    refine ⟨⟨[.write scope outputs .outward, .complete occurrence.id .outgoing [] .outward],
+    refine ⟨⟨[.write scope outputs writer, .complete occurrence.id .outgoing [] .outward],
       by simp [Laws.State.Queues, Laws.State.allSignals],
       fun queued member id leave writes rule same => ?_⟩,
       fun other inside _ => inside, fun item inside _ => Laws.State.items_same inside rfl, rfl⟩

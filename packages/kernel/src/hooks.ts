@@ -104,7 +104,7 @@ import {
   type StartTrigger,
   type State,
   type WaitView,
-  type WriteEvent,
+  type WriteEvent, type WriteSource, type Writer,
   SemanticCause,
   semanticFailure,
   issueNotAfter, type Issue, type IssueTable, type OccurrenceId, type ParkedIndex, type UnitKey, activationCount, ClaimSlotTag,
@@ -959,9 +959,9 @@ export interface Hooks {
    */
   readonly select: (ctx: Ctx, occurrence: Occurrence, leave: Leave, state: State) => Result<Leave>;
   /** Data: apply writes from a scope occurrence: a completion's, and `Signal.write`. */
-  readonly writeOutputs: (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], rule: WriteRule, state: State) => Outcome;
+  readonly writeOutputs: (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], writer: Writer, state: State) => Outcome;
   /** Data: `Signal.remove`. */
-  readonly removeVariables: (ctx: Ctx, scope: ScopeOccurrenceId, names: readonly string[], state: State) => Outcome;
+  readonly removeVariables: (ctx: Ctx, scope: ScopeOccurrenceId, names: readonly string[], source: WriteSource, state: State) => Outcome;
   /** Compensation: retain the completed occurrence when its element has a handler. */
   readonly completed: (ctx: Ctx, occurrence: Occurrence, state: State) => Outcome;
   /** Flow: leave through flows. */

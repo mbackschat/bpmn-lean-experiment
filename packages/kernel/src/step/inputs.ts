@@ -10,7 +10,8 @@ import {
   type Value, ValueTag,
 } from "../il/types.js";
 import {
-  ActivationRole, CommandActionTag, CommandSubjectTag, FailureTag, SignalTag, WriteRule, committed, failed, failedWith, instanceOf, instanceText, localScope, ownScope,
+  ActivationRole, CommandActionTag, CommandSubjectTag, FailureTag, SignalTag, WriteRule, WriteSourceTag, committed, failed, failedWith,
+  instanceOf, instanceText, localScope, ownScope,
   semanticFailure, SemanticCause, signal as enqueue, type CommandInput, type EffectInput, type Issuer, type Occurrence, type OccurrenceRef,
   type Binding, type StartInput,
   type OpenItem, jobSuspension, openIncident, openKindView, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
@@ -105,9 +106,11 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
       });
     case CommandActionTag.SetVariables:
       return admitThen(ctx.program.options.bounds, action.values.map(([, value]) => value),
-        () => variables(action.isLocal, (scope) => ({ tag: SignalTag.Write, scope, writes: action.values, rule: WriteRule.Outward })));
+        () => variables(action.isLocal, (scope) => ({
+          tag: SignalTag.Write, scope, writes: action.values, writer: { rule: WriteRule.Outward, source: { tag: WriteSourceTag.Command } },
+        })));
     case CommandActionTag.RemoveVariables:
-      return variables(action.isLocal, (scope) => ({ tag: SignalTag.Remove, scope, names: action.names }));
+      return variables(action.isLocal, (scope) => ({ tag: SignalTag.Remove, scope, names: action.names, source: { tag: WriteSourceTag.Command } }));
     case CommandActionTag.RaiseError:
       // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Error is H3's
       return userTask(() => failed(FailureTag.Unsupported, "user-task-raise-error"));

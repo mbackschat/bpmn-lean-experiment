@@ -42,7 +42,7 @@ instead; `start-writes-without-scope` is therefore unreachable. -/
 def writeStart (hooks : Hooks) (ctx : Ctx) (occurrence : OccurrenceId) (writes : List (String × Value)) (state : State) : Outcome :=
   if writes.isEmpty then .ok state
   else match state.localScope? occurrence with
-    | some scope => hooks.writeOutputs ctx scope writes .outward state
+    | some scope => hooks.writeOutputs ctx scope writes { rule := .outward, source := state.occurrenceSource occurrence } state
     | none => .error (.semanticFailure .invariant "start-writes-without-scope")
 
 /-- R-69's stage 4a: offer the micro-step's writes no stage offered yet, an Event Sub-Process's start values among them

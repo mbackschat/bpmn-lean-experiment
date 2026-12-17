@@ -37,10 +37,10 @@ theorem bodyPhases_alongside {rel : Program → State → Prop} (phases : Laws.S
     ⟨phases.dequeue _ _ signals holds.1 fewer, (side _).dequeue s signals holds.1 fewer.sublist holds.2⟩
   unqueue _ s unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, (side _).unqueue s unit holds.1 holds.2⟩
   untoken _ s unit issuer holds := ⟨phases.untoken _ _ unit issuer holds.1, (side _).untoken s unit issuer holds.1 holds.2⟩
-  queueWrite _ _ scope writes rule holds :=
-    ⟨phases.queueWrite _ _ scope writes rule holds.1, (side _).toFrameAlongside.signal holds.2 _⟩
-  queueRemove _ _ scope names holds :=
-    ⟨phases.queueRemove _ _ scope names holds.1, (side _).toFrameAlongside.signal holds.2 _⟩
+  queueWrite _ _ scope writes writer holds :=
+    ⟨phases.queueWrite _ _ scope writes writer holds.1, (side _).toFrameAlongside.signal holds.2 _⟩
+  queueRemove _ _ scope names source holds :=
+    ⟨phases.queueRemove _ _ scope names source holds.1, (side _).toFrameAlongside.signal holds.2 _⟩
   queueRelease _ _ occurrence holds :=
     ⟨phases.queueRelease _ _ occurrence holds.1, (side _).toFrameAlongside.signal holds.2 _⟩
   takeHeld _ _ id holds := ⟨phases.takeHeld _ _ id holds.1, (side _).toFrameAlongside.takeHeld holds.2 id⟩

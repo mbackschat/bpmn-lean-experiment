@@ -73,9 +73,9 @@ theorem generate_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settl
 /-- Writing the body's counters keeps what the body keeps while it enters. -/
 theorem written_entering (ops : MultiInstanceOps program inv settled)
     {run : MultiInstanceRun} {state : State} (entering : Entering inv settled run state run.instances [])
-    (scope : ScopeOccurrenceId) (writes : List (String × Value)) (rule : WriteRule) :
-    Entering inv settled run (state.signal (.write scope writes rule)) run.instances [] := by
-  obtain ⟨kept, carry⟩ := ops.write state scope writes rule entering.1
+    (scope : ScopeOccurrenceId) (writes : List (String × Value)) (writer : Writer) :
+    Entering inv settled run (state.signal (.write scope writes writer)) run.instances [] := by
+  obtain ⟨kept, carry⟩ := ops.write state scope writes writer entering.1
   exact entering.frame kept (carry _ entering.2.1) (by rw [Laws.State.signal_eq])
     (by rw [Laws.State.signal_eq]; exact .refl _) (by rw [Laws.State.signal_eq])
 

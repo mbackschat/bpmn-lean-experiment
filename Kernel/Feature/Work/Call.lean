@@ -76,12 +76,13 @@ condition order, as CIB passes them to the Call's execution before it leaves (`P
 def returnFromCall (ctx : Ctx) (_ : Header) (_ : ActivityPayload) (work : CallWork) (root : ScopeOccurrence)
     (owner : Occurrence) (state : State) : Outcome := do
   let outputs ← ctx.requireMappings (state.evalContext ctx.program root.id) (copiedMappings work.outputs)
-  let passed := if outputs.isEmpty then state else state.signal (.write (state.ownScope owner.id owner.scope) outputs .outward)
+  let passed := if outputs.isEmpty then state else state.signal
+    (.write (state.ownScope owner.id owner.scope) outputs { rule := .outward, source := .occurrence (state.keyOf owner) })
   .ok (passed.signal (.complete owner.id .outgoing [] .outward))
 
 /-- What `PropagationHooks.callOutputs` writes when a raised Error or Escalation reaches the called root `root`: its
 Call's output mappings evaluated against the called instance, to be written outward from the Call's scope occurrence, as
-its normal return writes them (CIB-EXT-0034; `tree/OutputVariablesPropagator.java:34-43`,
+its normal return writes them, with the Call as the writer (CIB-EXT-0034; `tree/OutputVariablesPropagator.java:34-43`,
 `CallableElementActivityBehavior.java:133-139`). Only its `camunda:out` mappings pass: CIB reads no Call Data
 Association (CIB-LIM-0013), and BPMN maps no output of a Call that ends abnormally. Only a Data Association's source
 makes a set unavailable (`Ctx.evaluateMappingsWith`), so an unavailable one here is an invariant failure. The writes
@@ -89,13 +90,13 @@ take effect before the search goes on, since an outer Call's outputs read what a
 hands them to `Feature.Data.writeOutputs` instead of queueing a `Signal.write`. Whether the profile selects the pass is
 the search's to decide. -/
 def raisedOutputs (ctx : Ctx) (root : ScopeOccurrence) (state : State) :
-    Except Failure (ScopeOccurrenceId × List (String × Value)) := do
+    Except Failure (ScopeOccurrenceId × List (String × Value) × WriteSource) := do
   let some work := ((root.element.bind ctx.program.element?).bind (·.activity?)).bind (·.2.work.call?)
     | .error (.semanticFailure .invariant "called-root-without-call")
   let some caller := root.parent | .error (.semanticFailure .invariant "called-root-without-caller")
   let passed := (copiedMappings work.outputs).filter (·.dialect != .dataAssociation)
   match ← ctx.evaluateMappings (state.evalContext ctx.program root.id) passed with
-  | some outputs => .ok (caller, outputs)
+  | some outputs => .ok (caller, outputs, (root.occurrence.map state.occurrenceSource).getD (state.scopeSource caller))
   | none => .error (.semanticFailure .invariant "raised-call-outputs-unavailable")
 
 /-- The root-level names a User Task submission inside the called instance of `scope` may carry under the

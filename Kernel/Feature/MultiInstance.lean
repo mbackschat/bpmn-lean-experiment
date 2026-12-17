@@ -428,7 +428,7 @@ def countInstance (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (i
   let left := setRun (state.leaveScope ctx.positionLe scope) run
   let counted := match counterLocals ctx (bodyCounts loop run.iterations.size run.completed) with
     | [] => left
-    | counts => left.signal (.write run.scope counts .own)
+    | counts => left.signal (.write run.scope counts { rule := .own, source := left.occurrenceSource run.occurrence })
   if stop || exhausted then .ok (finish ctx loop run counted)
   else
     let items ← nextItems ctx loop run (index + 1) scope results state

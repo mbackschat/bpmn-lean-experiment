@@ -34,11 +34,15 @@ import {
   FailureTag,
   SignalTag,
   WriteRule,
+  WriteSourceTag,
+  occurrenceSource,
+  scopeSource,
+  type WriteSource,
   beginRequest,
   committed,
   completeSignal,
   failed,
-  instanceOf, calledBy, ownScope,
+  instanceOf, calledBy, keyOf, ownScope,
   instanceRoot,
   leaveOutgoing,
   signal,
@@ -141,14 +145,15 @@ export function returnFromCall(
   const outputs = ctxRequireMappings(ctx, evalContext(state, ctx.program, root.id), copiedMappings(work.outputs));
   if (!outputs.ok) return outputs;
   const passed = outputs.value.length === 0 ? state : signal(state, {
-    tag: SignalTag.Write, scope: ownScope(state, owner.id, owner.scope), writes: outputs.value, rule: WriteRule.Outward });
+    tag: SignalTag.Write, scope: ownScope(state, owner.id, owner.scope), writes: outputs.value,
+    writer: { rule: WriteRule.Outward, source: { tag: WriteSourceTag.Occurrence, key: keyOf(state, owner) } } });
   return committed(signal(passed, completeSignal(owner.id, leaveOutgoing, [], WriteRule.Outward)));
 }
 
 /**
  * What `PropagationHooks.callOutputs` writes when a raised Error or Escalation reaches the called root `root`: its
  * Call's output mappings evaluated against the called instance, to be written outward from the Call's scope occurrence,
- * as its normal return writes them (CIB-EXT-0034; `tree/OutputVariablesPropagator.java:34-43`,
+ * as its normal return writes them, with the Call as the writer (CIB-EXT-0034; `tree/OutputVariablesPropagator.java:34-43`,
  * `CallableElementActivityBehavior.java:133-139`). Only its `camunda:out` mappings pass: CIB reads no Call Data
  * Association (CIB-LIM-0013), and BPMN maps no output of a Call that ends abnormally. Only a Data Association's source
  * makes a set unavailable (`ctxEvaluateMappingsWith`), so an unavailable one here is an invariant failure. The writes
@@ -156,7 +161,7 @@ export function returnFromCall(
  * hands them to `Data.writeOutputs` instead of queueing a write signal. Whether the profile selects the pass is the
  * search's to decide.
  */
-export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Result<readonly [ScopeOccurrenceId, readonly Binding[]]> {
+export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Result<readonly [ScopeOccurrenceId, readonly Binding[], WriteSource]> {
   const element = root.element === null ? null : programElement(ctx.program, root.element);
   const activity = element === null ? null : elementActivity(element);
   const work = activity === null ? null : workCall(activity[1].work);
@@ -167,7 +172,8 @@ export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Re
   const outputs = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, root.id), passed);
   if (!outputs.ok) return outputs;
   if (outputs.value === null) return semanticFailure(SemanticCause.Invariant, "raised-call-outputs-unavailable");
-  return committed([caller, outputs.value] as const);
+  const source = root.occurrence === null ? scopeSource(state, caller) : occurrenceSource(state, root.occurrence);
+  return committed([caller, outputs.value, source] as const);
 }
 
 /**

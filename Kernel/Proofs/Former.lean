@@ -78,9 +78,9 @@ def CalledReadsIsolated : Prop :=
 /-- PC-SCOPE-04 (`CVM-ISOLATE-01`): a write from inside a called instance changes no frame outside it
 (`Laws.Data.OthersKept`). Stated of `Hooks.writeOutputs`. -/
 def CalledWritesIsolated (hooks : Hooks) : Prop :=
-  ∀ (ctx : Ctx) (scope root : ScopeOccurrenceId) (writes : List (String × Value)) (rule : WriteRule) (state after : State),
+  ∀ (ctx : Ctx) (scope root : ScopeOccurrenceId) (writes : List (String × Value)) (writer : Writer) (state after : State),
     WellFormed ctx.program state → CalledRoot state root → Within state scope root →
-    hooks.writeOutputs ctx scope writes rule state = .ok after →
+    hooks.writeOutputs ctx scope writes writer state = .ok after →
     ∀ x entries, state.variables[x]? = some entries → ¬ Within state x root → after.variables[x]? = some entries
 
 /-- PC-SCOPE-04 (`CVM-OUT-01`): an outward write of a name that no occurrence of an item's Scope on the way declares
@@ -96,12 +96,13 @@ receives the write and the root keeps its value (BPMN 2.0.2 §10.4.1; DATA-SEMAN
 writer's instance root (`Laws.State.InstanceRoot`) and no occurrence of the item's Scope lies on the way; the item's
 own clause is `OutputsAtDeclaringOccurrence`. -/
 def OutputsAtNearestOwner (hooks : Hooks) : Prop :=
-  ∀ (ctx : Ctx) (scope root owner : ScopeOccurrenceId) (name : String) (value : Value) (state after : State),
+  ∀ (ctx : Ctx) (scope root owner : ScopeOccurrenceId) (name : String) (value : Value) (source : WriteSource)
+    (state after : State),
     WellFormed ctx.program state → InstanceRoot state scope root →
     (∀ element, ctx.program.itemScope? name = some element → ∀ target, Within state scope target →
       Within state target root → ¬ Laws.Data.OccurrenceOf state target element) →
     Laws.Data.NearestOwner state root scope name owner →
-    hooks.writeOutputs ctx scope [(name, value)] .outward state = .ok after →
+    hooks.writeOutputs ctx scope [(name, value)] { rule := .outward, source } state = .ok after →
     Laws.Data.WritesNearest root scope name value owner state after
 
 /-- PC-SCOPE-04 (`CVM-OUT-01`, BPMN 2.0.2 §10.4.1, DATA-SEMANTICS-SPEC "Scope data"): an outward write of an item a
@@ -111,10 +112,10 @@ write. The instance bound is needed: `Laws.Data.WritesItem` has none, and the se
 at a called root, so from inside a called instance an enclosing Scope of the caller is never written. -/
 def OutputsAtDeclaringOccurrence (hooks : Hooks) : Prop :=
   ∀ (ctx : Ctx) (scope root target : ScopeOccurrenceId) (element : ElementId) (name : String) (value : Value)
-    (state after : State),
+    (source : WriteSource) (state after : State),
     WellFormed ctx.program state → InstanceRoot state scope root → ctx.program.itemScope? name = some element →
     Laws.Data.DeclaringOccurrence state scope element target → Within state target root →
-    hooks.writeOutputs ctx scope [(name, value)] .outward state = .ok after →
+    hooks.writeOutputs ctx scope [(name, value)] { rule := .outward, source } state = .ok after →
     Laws.Data.WritesItem scope element name value target state after
 
 /-- PC-SCOPE-05 (`CALLN-NEST-01`): a scope occurrence with a live child, a nested Call's root among them, is never the
@@ -200,9 +201,10 @@ private theorem outside_kept {program : Program} {scope root x : ScopeOccurrence
 
 theorem calledWritesIsolated {hooks : Hooks} (data : hooks.writeOutputs = Feature.Data.writeOutputs) :
     CalledWritesIsolated hooks := by
-  intro ctx scope root writes rule state after formed called within ran x entries member outside
+  intro ctx scope root writes writer state after formed called within ran x entries member outside
   rw [data] at ran
   rw [Laws.Data.write_outward ran]
+  generalize writer.rule = rule
   refine outside_kept _ (fun s binding formed called within => ?_) writes state formed called within member outside
   have rootPresent : root ∈ scopeIds s := by
     obtain ⟨entry, inside, named, _⟩ := called
@@ -214,7 +216,7 @@ theorem calledWritesIsolated {hooks : Hooks} (data : hooks.writeOutputs = Featur
 
 theorem outputsAtNearestOwner {hooks : Hooks} (data : hooks.writeOutputs = Feature.Data.writeOutputs) :
     OutputsAtNearestOwner hooks := by
-  intro ctx scope root owner name value state after formed inInstance unscoped nearest ran
+  intro ctx scope root owner name value source state after formed inInstance unscoped nearest ran
   rw [data] at ran
   rw [Laws.Data.write_outward ran]
   simp only [List.foldl_cons, List.foldl_nil]
@@ -233,7 +235,7 @@ theorem outputsAtNearestOwner {hooks : Hooks} (data : hooks.writeOutputs = Featu
 
 theorem outputsAtDeclaringOccurrence {hooks : Hooks} (data : hooks.writeOutputs = Feature.Data.writeOutputs) :
     OutputsAtDeclaringOccurrence hooks := by
-  intro ctx scope root target element name value state after formed inInstance item declaring inside ran
+  intro ctx scope root target element name value source state after formed inInstance item declaring inside ran
   rw [data] at ran
   rw [Laws.Data.write_outward ran]
   simp only [List.foldl_cons, List.foldl_nil]

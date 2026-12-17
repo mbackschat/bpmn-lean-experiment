@@ -66,10 +66,10 @@ theorem registeredWrites_completed : ∀ p ∈ Laws.Compensation.completedWrites
 
 /-- `HookContract.writeOutputs` of the registered hooks. -/
 theorem registered_writeOutputs (ops : Operations inv) (facts : StateFacts) :
-    ∀ ctx scope writes rule state after, inv ctx.program state → ScopeStands state scope →
-      Registry.hooks.writeOutputs ctx scope writes rule state = .ok after → inv ctx.program after ∧
+    ∀ ctx scope writes writer state after, inv ctx.program state → ScopeStands state scope →
+      Registry.hooks.writeOutputs ctx scope writes writer state = .ok after → inv ctx.program after ∧
         PipelineFrame registeredWrites state after := by
-  intro ctx scope writes rule state after holds stands ran
+  intro ctx scope writes writer state after holds stands ran
   rw [Laws.Registry.hooks_writeOutputs] at ran
   obtain ⟨kept, scopes, occurrences, items⟩ := Laws.Data.writeOutputs_keeps (dataOps ops facts ctx.program) holds (fun _ => stands)
     ran
@@ -78,9 +78,9 @@ theorem registered_writeOutputs (ops : Operations inv) (facts : StateFacts) :
 
 /-- `HookContract.removeVariables` of the registered hooks. -/
 theorem registered_removeVariables (ops : Operations inv) (facts : StateFacts) :
-    ∀ ctx scope names state after, inv ctx.program state → ScopeStands state scope →
-      Registry.hooks.removeVariables ctx scope names state = .ok after → inv ctx.program after := by
-  intro ctx scope names state after holds _ ran
+    ∀ ctx scope names source state after, inv ctx.program state → ScopeStands state scope →
+      Registry.hooks.removeVariables ctx scope names source state = .ok after → inv ctx.program after := by
+  intro ctx scope names source state after holds _ ran
   rw [Laws.Registry.hooks_removeVariables] at ran
   exact Laws.Data.removeVariables_keeps (dataOps ops facts ctx.program) holds ran
 
@@ -511,17 +511,17 @@ theorem registeredSearch (ops : FeatureOps inv) (compensation : CompensationKeep
     (ctx : Ctx)
     {propagation : Feature.Propagation.PropagationHooks}
     (mapped : propagation.mappedErrorOutputs = Feature.Work.mappedErrorOutputs Feature.Data.writeOutputs)
-    (caught : ∀ ctx scope writes,
-      propagation.writeCaught ctx scope writes = Feature.Data.writeOutputs ctx scope writes .outward)
+    (caught : ∀ ctx scope writes state, propagation.writeCaught ctx scope writes state =
+      Feature.Data.writeOutputs ctx scope writes { rule := .outward, source := state.scopeSource scope } state)
     (call : ∀ ctx root state, propagation.callOutputs ctx root state = do
-      let (scope, writes) ← Feature.Work.Call.raisedOutputs ctx root state
-      Feature.Data.writeOutputs ctx scope writes .outward state)
+      let (scope, writes, source) ← Feature.Work.Call.raisedOutputs ctx root state
+      Feature.Data.writeOutputs ctx scope writes { rule := .outward, source } state)
     (drop : propagation.dropRuns = Feature.Compensation.dropWithin) :
     Laws.Propagation.SearchHooks ctx (inv ctx.program) propagation :=
-  have outward : ∀ scope writes state after, inv ctx.program state →
-      Feature.Data.writeOutputs ctx scope writes .outward state = .ok after →
+  have outward : ∀ scope writes source state after, inv ctx.program state →
+      Feature.Data.writeOutputs ctx scope writes { rule := .outward, source } state = .ok after →
       inv ctx.program after ∧ Laws.State.Steady state after ∧ after.slots.instances = state.slots.instances :=
-    fun _ _ state _ holds ran =>
+    fun _ _ _ state _ holds ran =>
     ⟨(Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) holds (fun same => by cases same) ran).1,
       Laws.Data.writeOutputs_induction (Laws.State.Steady state)
         (fun _ _ _ _ steady => steady.trans (steady_of_same (Laws.State.setVariable_same _ _ _ _))) (.refl _) ran,
@@ -532,14 +532,14 @@ theorem registeredSearch (ops : FeatureOps inv) (compensation : CompensationKeep
       rw [mapped] at ran
       refine Laws.Work.mappedErrorOutputs_keeps (motive := fun s => inv ctx.program s ∧ Laws.State.Steady state s ∧
           s.slots.instances = state.slots.instances)
-        (fun _ _ _ _ ⟨kept, steady, instances⟩ wrote => ?_) ⟨holds, .refl _, rfl⟩ ran
-      obtain ⟨written, more, moreInstances⟩ := outward _ _ _ _ kept wrote
+        (fun _ _ _ _ _ ⟨kept, steady, instances⟩ wrote => ?_) ⟨holds, .refl _, rfl⟩ ran
+      obtain ⟨written, more, moreInstances⟩ := outward _ _ _ _ _ kept wrote
       exact ⟨written, steady.trans more, moreInstances.trans instances⟩
-    writeCaught := fun _ _ _ _ holds ran => outward _ _ _ _ holds (caught _ _ _ ▸ ran)
+    writeCaught := fun _ _ _ _ holds ran => outward _ _ _ _ _ holds (caught _ _ _ _ ▸ ran)
     callOutputs := fun _ _ _ holds ran => by
       rw [call] at ran
-      obtain ⟨⟨scope, writes⟩, _, ran⟩ := Laws.Step.bind_ok ran
-      exact outward _ _ _ _ holds ran
+      obtain ⟨⟨scope, writes, source⟩, _, ran⟩ := Laws.Step.bind_ok ran
+      exact outward _ _ _ _ _ holds ran
     dropRuns := fun scope _ holds => by
       rw [drop]
       exact ⟨(compensation.dropWithin ctx scope _ holds).1, (compensation.dropWithin ctx scope _ holds).2,
@@ -575,8 +575,8 @@ theorem raise_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagat
       searched
 
 /-- Writing a Scope's start values changes the variable sets alone, so it keeps the begin's frame. -/
-theorem writeOutputs_frame {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)} {rule : WriteRule}
-    {state after : State} (ran : Feature.Data.writeOutputs ctx scope writes rule state = .ok after) :
+theorem writeOutputs_frame {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer}
+    {state after : State} (ran : Feature.Data.writeOutputs ctx scope writes writer state = .ok after) :
     Laws.Step.BeginFrame state after := by
   obtain ⟨scopeMap, scopeOrdinals, occurrenceMap, ⟨items, tokens, counters, ⟨signals, instances, slots, issued⟩⟩⟩ :=
     Laws.Data.writeOutputs_induction (fun s => s.scopeMap = state.scopeMap ∧ s.scopeOrdinals = state.scopeOrdinals ∧
@@ -710,7 +710,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   raise ctx _ _ _ _ holds raisable settled popped ran := by
     rw [Laws.Registry.hooks_raise] at ran
     exact raise_keeps (ops.propagation _) (registeredSearch ops compensation facts ctx (by simp only)
-      (fun _ _ _ => by simp only) (fun _ _ _ => by simp only) (by simp only)) holds settled (fun event => (raisable event).2.2)
+      (fun _ _ _ _ => by simp only) (fun _ _ _ => by simp only) (by simp only)) holds settled (fun event => (raisable event).2.2)
       popped ran
   compensate _ _ _ _ _ _ _ _ holds stands resumable pending popped ran := by
     rw [Laws.Registry.hooks_compensate] at ran

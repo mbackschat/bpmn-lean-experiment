@@ -50,6 +50,7 @@ import {
   ResumeTag,
   SignalTag,
   WriteRule,
+  scopeSource,
   beginRequest,
   calledRoot,
   committed,
@@ -293,7 +294,10 @@ function interruptedOutputs(ctx: Ctx, occurrence: ScopeOccurrence, parent: Scope
       const reads = ctxOutputReads(ctx, state.logicalTimeMs, ownVariables(state, occurrence.id), [], outer);
       const outputs = ctxRequireMappingsWith(ctx, reads, mappings);
       if (!outputs.ok) return outputs;
-      return committed(signal(state, { tag: SignalTag.Write, scope: parent, writes: outputs.value, rule: WriteRule.Outward }));
+      return committed(signal(state, {
+        tag: SignalTag.Write, scope: parent, writes: outputs.value,
+        writer: { rule: WriteRule.Outward, source: scopeSource(state, occurrence.id) },
+      }));
     }
     case ErrorPathOutputs.None:
       return committed(state);

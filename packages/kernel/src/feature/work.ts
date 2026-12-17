@@ -68,6 +68,10 @@ import {
   RaisedTag,
   SignalTag,
   WriteRule,
+  WriteSourceTag,
+  occurrenceSource,
+  type WriteSource,
+  type Writer,
   committed,
   completeSignal,
   bindLocals,
@@ -640,7 +644,9 @@ function evaluateDecision(hooks: WorkHooks, ctx: Ctx, payload: ActivityPayload, 
   if (!writes.ok) return writes;
   const written = completionOutputs(ctx, state.logicalTimeMs, LocalValues.ActivityLocals, payload.envelope.outputs, activityScope(ctx, state, occurrence.id, occurrence.scope), writes.value, []);
   if (!written.ok) return failedWith(written.failure);
-  const result = writes.value.length === 0 ? state : signal(state, { tag: SignalTag.Write, scope, writes: writes.value, rule: WriteRule.Outward });
+  const source: WriteSource = { tag: WriteSourceTag.Occurrence, key: keyOf(state, occurrence) };
+  const result = writes.value.length === 0 ? state
+    : signal(state, { tag: SignalTag.Write, scope, writes: writes.value, writer: { rule: WriteRule.Outward, source } });
   return committed(signal(result, completeSignal(occurrence.id, leaveOutgoing, written.value, WriteRule.Outward)));
 }
 
@@ -711,7 +717,10 @@ export function completeUserTask(
     // CIB reads no `outputDataItem` (CIB-LIM-0001) and sets the submission through the instance's task execution
     // (CIB-EXT-0005), so it also reaches its nearest owner or the root; the slot keeps BPMN 2.0.2 §13.3.7.
     const installed = ctx.program.options.submission === SubmissionRule.InstallsVariables
-      ? signal(state, { tag: SignalTag.Write, scope: item.scope, writes: values, rule: WriteRule.Outward })
+      ? signal(state, {
+        tag: SignalTag.Write, scope: item.scope, writes: values,
+        writer: { rule: WriteRule.Outward, source: occurrenceSource(state, item.id.occurrence) },
+      })
       : state;
     return committed(signal(installed, completeSignal(item.id.occurrence, leaveOutgoing, values, WriteRule.Own)));
   }
@@ -722,7 +731,10 @@ export function completeUserTask(
       if (shadowsCounter(ctx, payload.envelope, values)) return failed(FailureTag.Unsupported, "multiInstance.resultShadowsInstance");
       const written = completionOutputs(ctx, state.logicalTimeMs, LocalValues.ActivityLocals, payload.envelope.outputs, outputScope(ctx, state, item), values, []);
       if (!written.ok) return failedWith(written.failure);
-      const installed = signal(state, { tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: values, rule: WriteRule.Outward });
+      const installed = signal(state, {
+        tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: values,
+        writer: { rule: WriteRule.Outward, source: occurrenceSource(state, item.id.occurrence) },
+      });
       return committed(signal(installed, completeSignal(item.id.occurrence, leaveOutgoing, written.value, WriteRule.Outward)));
     }
     case SubmissionRule.OutputSet: {
@@ -799,16 +811,16 @@ function localPlace(ctx: Ctx, element: ElementId, occurrence: OccurrenceId, scop
  * (`PvmExecutionImpl.java:1042-1051`, `:577-609`), so beside another path the value would be lost or misplaced, and the
  * command is refused.
  */
-function localWrites(place: LocalPlace, scope: ScopeOccurrenceId, locals: readonly Binding[], state: State): Outcome {
+function localWrites(place: LocalPlace, source: WriteSource, scope: ScopeOccurrenceId, locals: readonly Binding[], state: State): Outcome {
   if (locals.length === 0) return committed(state);
   switch (place.tag) {
     case LocalPlaceTag.Instance:
       return committed(state);
     case LocalPlaceTag.Frame:
       return committed(place.scope === null ? state
-        : signal(state, { tag: SignalTag.Write, scope: place.scope, writes: locals, rule: WriteRule.Own }));
+        : signal(state, { tag: SignalTag.Write, scope: place.scope, writes: locals, writer: { rule: WriteRule.Own, source } }));
     case LocalPlaceTag.Enclosing:
-      return committed(signal(state, { tag: SignalTag.Write, scope, writes: locals, rule: WriteRule.Own }));
+      return committed(signal(state, { tag: SignalTag.Write, scope, writes: locals, writer: { rule: WriteRule.Own, source } }));
     case LocalPlaceTag.BesidePath:
       // dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
       return failed(FailureTag.Unsupported, "local-variable-beside-path");
@@ -824,12 +836,12 @@ function localWrites(place: LocalPlace, scope: ScopeOccurrenceId, locals: readon
  * (`BpmnExceptionHandler.java:129-154`). A frame's or an instance's leave with it (`mappedErrorOutputs` reads
  * `Origin.patch`).
  */
-function raisedLocals(place: LocalPlace, scope: ScopeOccurrenceId, locals: readonly Binding[], state: State): State {
+function raisedLocals(place: LocalPlace, source: WriteSource, scope: ScopeOccurrenceId, locals: readonly Binding[], state: State): State {
   switch (place.tag) {
     case LocalPlaceTag.Instance: case LocalPlaceTag.Frame: case LocalPlaceTag.BesidePath:
       return state;
     case LocalPlaceTag.Enclosing:
-      return locals.length === 0 ? state : signal(state, { tag: SignalTag.Write, scope, writes: locals, rule: WriteRule.Own });
+      return locals.length === 0 ? state : signal(state, { tag: SignalTag.Write, scope, writes: locals, writer: { rule: WriteRule.Own, source } });
   }
   return assertNever(place);
 }
@@ -876,8 +888,11 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
       const written = completionOutputs(ctx, state.logicalTimeMs, rule, mappings, outputScope(ctx, state, item), own, rest);
       if (!written.ok) return failedWith(written.failure);
       const installed = own.length === 0 ? state
-        : signal(state, { tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: own, rule: WriteRule.Outward });
-      const kept = localWrites(place, item.scope, locals(rest), installed);
+        : signal(state, {
+          tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: own,
+          writer: { rule: WriteRule.Outward, source: occurrenceSource(state, item.id.occurrence) },
+        });
+      const kept = localWrites(place, occurrenceSource(state, item.id.occurrence), item.scope, locals(rest), installed);
       if (!kept.ok) return kept;
       return committed(signal(kept.value, effectCompletion(place, rule, item.id.occurrence, written.value, rest)));
     }
@@ -889,7 +904,7 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
       const owner = occurrenceOf(state, item.id.occurrence);
       if (owner === null) return semanticFailure(SemanticCause.Invariant, "effect-result-without-occurrence");
       const activation = owner.activation;
-      return committed(signal(raisedLocals(place, item.scope, locals(outcome.outputs), state), {
+      return committed(signal(raisedLocals(place, occurrenceSource(state, item.id.occurrence), item.scope, locals(outcome.outputs), state), {
         tag: SignalTag.Raise,
         event: { tag: RaisedTag.Error, code: outcome.code, message: outcome.message },
         origin: {
@@ -932,7 +947,7 @@ function errorExitOutputs(ctx: Ctx, state: State, host: OccurrenceId, origin: Or
 }
 
 /** Apply writes at once, as `Data.writeOutputs` does, which `registry.ts` passes in. */
-export type WriteOutputs = (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], rule: WriteRule, state: State) => Outcome;
+export type WriteOutputs = (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], writer: Writer, state: State) => Outcome;
 
 /**
  * What an Activity that raised a business Error writes as it leaves, once the search for its catcher has decided:
@@ -957,9 +972,10 @@ export function mappedErrorOutputs(write: WriteOutputs, ctx: Ctx, origin: Origin
   const outward = installed.filter(([name]) => !held.includes(name));
   const written = errorExitOutputs(ctx, state, host, origin, envelope, installed);
   if (!written.ok) return failedWith(written.failure);
-  const installedState = outward.length === 0 ? committed(state) : write(ctx, frame ?? origin.scope, outward, WriteRule.Outward, state);
+  const writer: Writer = { rule: WriteRule.Outward, source: occurrenceSource(state, host) };
+  const installedState = outward.length === 0 ? committed(state) : write(ctx, frame ?? origin.scope, outward, writer, state);
   if (!installedState.ok) return installedState;
-  return write(ctx, origin.scope, written.value, WriteRule.Outward, installedState.value);
+  return write(ctx, origin.scope, written.value, writer, installedState.value);
 }
 
 function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, state: State): Outcome {

@@ -45,6 +45,15 @@ structure InstanceFact where
   businessKey : Option String
   caller : Option OccurrenceKey
 
+/-- Who wrote a variable, as CIB's history names it (`DefaultHistoryEventProducer.java:416-421`): a flow-node occurrence; a
+listener at the take of a sequence flow, which has none; the process instance, for the values it begins with; or a
+host's command. -/
+inductive WriteSource where
+  | occurrence (key : OccurrenceKey)
+  | take (flow : FlowId) (scope : ScopeOccurrenceId)
+  | instance (name : InstanceName)
+  | command
+
 /-- One micro-step's occurrence facts. `ready` names the occurrences the micro-step leaves in BPMN's Ready state
 ([BPMN 2.0.2 §13.3.2](../../docs/reference/bpmn-2.0.2/README.md), Fig. 13.2): begun, their InputSet unavailable
 (§10.4.2); `State.hold` is its only writer. `activated` names the held occurrences the micro-step moves from Ready to Active,

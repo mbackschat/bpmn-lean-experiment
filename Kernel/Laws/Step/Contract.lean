@@ -64,7 +64,7 @@ of the `begin` signals and of the deferred begins, each in queue order. -/
 def beginsOf (signals : List Signal) : List BeginRequest :=
   signals.filterMap fun
     | .begin request => some request
-    | .raise _ _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _
+    | .raise _ _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _ _
     | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _
     | .compensationReady _ _ _ | .release _ => none
 
@@ -223,7 +223,7 @@ def occursOf (signals : List Signal) : List ElementId :=
     | .occur element _ _ _ _ => some element
     | .compensate _ _ _ _ resume => resume.bind Resume.occurs?
     | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
-    | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
+    | .remove _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
 
 /-- A release reserves no element, so a proof outside the Signal owners reads this instead of unfolding `occursOf`. -/
 theorem occursOf_release (occurrence : OccurrenceId) : occursOf [Signal.release occurrence] = [] := rfl
@@ -310,7 +310,7 @@ def placing : Signal → Bool
   | .occur _ _ _ _ _ | .raise _ _ => true
   | .complete _ (.flows selected) _ _ => !selected.isEmpty
   | .complete _ .outgoing _ _ | .complete _ .raised _ _ | .begin _ | .write _ _ _
-  | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationReady _ _ _ | .release _ => false
+  | .remove _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationReady _ _ _ | .release _ => false
 
 /-- A completion by no named flow places nothing. -/
 theorem placing_complete {occurrence : OccurrenceId} {leave : Leave} {writes : List (String × Value)} {rule : WriteRule}
@@ -871,14 +871,14 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     hooks.leave ctx occurrence state = .ok after →
     inv ctx.program after ∧ PipelineFrame hookWrites state after ∧
       ∀ item ∈ itemList after.openItems, item.attachedTo ≠ some occurrence.id
-  writeOutputs : ∀ ctx scope writes rule state after, inv ctx.program state → ScopeStands state scope →
-    hooks.writeOutputs ctx scope writes rule state = .ok after → inv ctx.program after ∧ PipelineFrame hookWrites state after
+  writeOutputs : ∀ ctx scope writes writer state after, inv ctx.program state → ScopeStands state scope →
+    hooks.writeOutputs ctx scope writes writer state = .ok after → inv ctx.program after ∧ PipelineFrame hookWrites state after
   /-- A write keeps a begin's frame: an Event Sub-Process start's values are written between its entry and its
   behaviour (`Step.writeStart`, R-69's D5). -/
-  writeFrame : ∀ ctx scope writes rule state after,
-    hooks.writeOutputs ctx scope writes rule state = .ok after → BeginFrame state after
-  removeVariables : ∀ ctx scope names state after, inv ctx.program state → ScopeStands state scope →
-    hooks.removeVariables ctx scope names state = .ok after → inv ctx.program after
+  writeFrame : ∀ ctx scope writes writer state after,
+    hooks.writeOutputs ctx scope writes writer state = .ok after → BeginFrame state after
+  removeVariables : ∀ ctx scope names source state after, inv ctx.program state → ScopeStands state scope →
+    hooks.removeVariables ctx scope names source state = .ok after → inv ctx.program after
   completed : ∀ ctx occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
     hooks.completed ctx occurrence state = .ok after → inv ctx.program after ∧ PipelineFrame hookWrites state after
   /-- A continuation by flows: `Step.continueAfter`, the one caller, hands no raised leave (`Laws.Step.continueAfter_ok`). -/
@@ -954,9 +954,10 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
   untoken : ∀ program state unit, state.issuing = unit → inv program state →
     inv program (state.takeToken unit)
   /-- A variable command queues its write or its removal. -/
-  queueWrite : ∀ program state scope writes rule, inv program state →
-    inv program (state.signal (.write scope writes rule))
-  queueRemove : ∀ program state scope names, inv program state → inv program (state.signal (.remove scope names))
+  queueWrite : ∀ program state scope writes writer, inv program state →
+    inv program (state.signal (.write scope writes writer))
+  queueRemove : ∀ program state scope names source, inv program state →
+    inv program (state.signal (.remove scope names source))
   /-- A firing the closure takes off its queue is no Timer's (`Laws.State.QueueSound.fires`): a job fires only as its
   input's first work (R-01). -/
   fireUntimed : ∀ program state key fired, inv program state → Signal.fire key fired ∈ Laws.State.allSignals state →

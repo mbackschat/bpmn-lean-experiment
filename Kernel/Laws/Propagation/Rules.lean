@@ -204,7 +204,7 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
     Laws.Flow.OccurAnchored inv program state element scope leave →
     inv (state.signal (.occur element scope leave writes rule))
   /-- An interrupted Scope's output mappings. -/
-  write : ∀ state scope writes rule, inv state → inv (state.signal (.write scope writes rule))
+  write : ∀ state scope writes writer, inv state → inv (state.signal (.write scope writes writer))
   /-- An instance end, with a failure exactly when the instance fails: an Error no catcher takes, at its instance's root or
   at a compensation handler's context, or a Terminate End at the root. -/
   endInstance : ∀ state status failure, inv state → (failure.isSome = true ↔ status = .failed) →
@@ -325,7 +325,7 @@ structure QuietSteps (quiet : Signal → Prop) : Prop where
   begin : ∀ request, quiet (.begin request)
   cancel : ∀ occurrence, quiet (.cancel occurrence)
   occur : ∀ element scope leave writes rule, quiet (.occur element scope leave writes rule)
-  write : ∀ scope writes rule, quiet (.write scope writes rule)
+  write : ∀ scope writes writer, quiet (.write scope writes writer)
   fail : ∀ code message occurrence, quiet (.endInstance .failed (some { code, message, occurrence }))
   compensate : ∀ scope activity trigger leave resume, quiet (.compensate scope activity trigger leave resume)
 

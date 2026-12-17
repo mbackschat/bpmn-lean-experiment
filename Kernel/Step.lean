@@ -50,7 +50,7 @@ def signalName : Signal → String
   | .begin _ => "begin"
   | .complete _ _ _ _ => "complete"
   | .write _ _ _ => "write"
-  | .remove _ _ => "remove"
+  | .remove _ _ _ => "remove"
   | .occur _ _ _ _ _ => "occur"
   | .cancel _ => "cancel"
   | .fire _ _ => "fire"
@@ -92,7 +92,7 @@ def complete (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (wr
   let (state, occurrence) := state.startReserved occurrence sourceType
   let state ← hooks.leave ctx occurrence (state.closeOwnItems id)
   let leave ← hooks.select ctx occurrence leave state
-  let state ← hooks.writeOutputs ctx occurrence.scope writes rule state
+  let state ← hooks.writeOutputs ctx occurrence.scope writes { rule, source := .occurrence (state.keyOf occurrence) } state
   let key := state.keyOf occurrence
   match leave with
   | .raised => continueAfter hooks ctx occurrence leave writes ((state.removeOccurrence ctx.positionLe id).recordEnd key .cancelled)
@@ -123,8 +123,8 @@ def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
   | .begin request => { scopes := [request.scope], acts := beginActs request, run := begin hooks ctx request }
   | .complete occurrence leave writes rule =>
     { completion := true, acts := [occurrence], run := complete hooks ctx occurrence leave writes rule }
-  | .write scope writes rule => { requires := [scope], run := hooks.writeOutputs ctx scope writes rule }
-  | .remove scope names => { requires := [scope], run := hooks.removeVariables ctx scope names }
+  | .write scope writes writer => { requires := [scope], run := hooks.writeOutputs ctx scope writes writer }
+  | .remove scope names source => { requires := [scope], run := hooks.removeVariables ctx scope names source }
   | .occur element scope leave writes rule => { scopes := [scope], run := fun state => do
     requireScope state scope
     let (state, occurrence) := state.reserve element scope
@@ -212,7 +212,7 @@ def standRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (payload : StartPa
     (state : State) : Outcome := do
   requireScope state State.root
   let (state, values) ← hooks.startValues ctx payload trigger state
-  let state ← hooks.writeOutputs ctx State.root values .outward state
+  let state ← hooks.writeOutputs ctx State.root values { rule := .outward, source := state.scopeSource State.root } state
   hooks.standBefore ctx start none State.root (← hooks.openRoot ctx (← offerBegun hooks ctx state))
 
 /-- What a start input runs: the start Event's begin in the root, or its job in the begin's place (`standRoot`), whose

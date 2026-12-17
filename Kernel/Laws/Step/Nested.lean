@@ -86,9 +86,9 @@ theorem bodyPhases_nested (phases : BodyPhases WellFormed) : BodyPhases NestedIn
     holds.2.shrink (.of_lists (fun _ inside => inside) (fun _ inside => inside) (fun _ inside => inside)
       fun _ inside => allSignals_unqueue _ inside)⟩
   untoken _ state unit issuer holds := ⟨phases.untoken _ _ unit issuer holds.1, holds.2.shrink (takeToken_shrinks state unit)⟩
-  queueWrite _ _ scope writes rule holds := ⟨phases.queueWrite _ _ scope writes rule holds.1,
+  queueWrite _ _ scope writes writer holds := ⟨phases.queueWrite _ _ scope writes writer holds.1,
     signal_nests holds.2 (fun _ made => by cases made) fun _ _ _ _ _ made => by cases made⟩
-  queueRemove _ _ scope names holds := ⟨phases.queueRemove _ _ scope names holds.1,
+  queueRemove _ _ scope names source holds := ⟨phases.queueRemove _ _ scope names source holds.1,
     signal_nests holds.2 (fun _ made => by cases made) fun _ _ _ _ _ made => by cases made⟩
   queueRelease _ _ occurrence holds := ⟨phases.queueRelease _ _ occurrence holds.1,
     signal_nests holds.2 (fun _ made => by cases made) fun _ _ _ _ _ made => by cases made⟩

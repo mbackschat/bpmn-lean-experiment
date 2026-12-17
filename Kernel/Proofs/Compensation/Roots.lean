@@ -232,8 +232,8 @@ theorem bodyPhases_rooted (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step
       · exact found⟩
   untoken _ _ unit issuer holds :=
     ⟨phases.untoken _ _ unit issuer holds.1, by rw [Laws.State.takeToken_eq]; exact holds.2.same⟩
-  queueWrite _ _ scope writes rule holds := ⟨phases.queueWrite _ _ scope writes rule holds.1, holds.2.signal _⟩
-  queueRemove _ _ scope names holds := ⟨phases.queueRemove _ _ scope names holds.1, holds.2.signal _⟩
+  queueWrite _ _ scope writes writer holds := ⟨phases.queueWrite _ _ scope writes writer holds.1, holds.2.signal _⟩
+  queueRemove _ _ scope names source holds := ⟨phases.queueRemove _ _ scope names source holds.1, holds.2.signal _⟩
   queueRelease _ _ occurrence holds := ⟨phases.queueRelease _ _ occurrence holds.1, holds.2.signal _⟩
   takeHeld _ _ id holds :=
     ⟨phases.takeHeld _ _ id holds.1, by rw [Laws.State.takeHeld_def, Laws.State.dropHeld_eq]; exact holds.2.same⟩
@@ -524,8 +524,8 @@ theorem bodyPhases_finished (phases : Laws.Step.BodyPhases WellFormed) : Laws.St
   unqueue _ _ unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, holds.2.same⟩
   untoken _ _ unit issuer holds :=
     ⟨phases.untoken _ _ unit issuer holds.1, by rw [Laws.State.takeToken_eq]; exact holds.2.same⟩
-  queueWrite _ _ scope writes rule holds := ⟨phases.queueWrite _ _ scope writes rule holds.1, holds.2.signal _⟩
-  queueRemove _ _ scope names holds := ⟨phases.queueRemove _ _ scope names holds.1, holds.2.signal _⟩
+  queueWrite _ _ scope writes writer holds := ⟨phases.queueWrite _ _ scope writes writer holds.1, holds.2.signal _⟩
+  queueRemove _ _ scope names source holds := ⟨phases.queueRemove _ _ scope names source holds.1, holds.2.signal _⟩
   queueRelease _ _ occurrence holds := ⟨phases.queueRelease _ _ occurrence holds.1, holds.2.signal _⟩
   takeHeld _ _ id holds := ⟨phases.takeHeld _ _ id holds.1, by
     rw [Laws.State.takeHeld_def, Laws.State.dropHeld_eq]

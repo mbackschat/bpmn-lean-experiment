@@ -240,7 +240,8 @@ def evaluateDecision (hooks : WorkHooks) (ctx : Ctx) (payload : ActivityPayload)
   let writes ← hooks.runDecision ctx.program work (state.evalContext ctx.program scope).variables
   let written ← completionOutputs ctx state.logicalTimeMs .activityLocals payload.envelope.outputs
     (activityScope ctx state occurrence.id occurrence.scope) writes []
-  let result := if writes.isEmpty then state else state.signal (.write scope writes .outward)
+  let result := if writes.isEmpty then state
+    else state.signal (.write scope writes { rule := .outward, source := .occurrence (state.keyOf occurrence) })
   .ok (result.signal (.complete occurrence.id .outgoing written .outward))
 
 /-- Whether the Activity occurrence `occurrence` begins past an `asyncBefore` boundary of its own, its loop's for an
@@ -386,7 +387,7 @@ def completeUserTask (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item 
     -- CIB reads no `outputDataItem` (CIB-LIM-0001) and sets the submission through the instance's task execution
     -- (CIB-EXT-0005), so it also reaches its nearest owner or the root; the slot keeps BPMN 2.0.2 §13.3.7.
     let installed := if ctx.program.options.submission == .installsVariables then
-        state.signal (.write item.scope values .outward) else state
+        state.signal (.write item.scope values { rule := .outward, source := state.occurrenceSource item.id.occurrence }) else state
     .ok (installed.signal (.complete item.id.occurrence .outgoing values .own))
   | none =>
     match ctx.program.options.submission with
@@ -394,7 +395,8 @@ def completeUserTask (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item 
       -- dynamic-only(extension CIB-LIM-0020): a submission's names are the run's data.
       if shadowsCounter ctx payload.envelope values then .error (.unsupported "multiInstance.resultShadowsInstance")
       let written ← completionOutputs ctx state.logicalTimeMs .activityLocals payload.envelope.outputs (outputScope ctx state item) values []
-      let installed := state.signal (.write (state.ownScope item.id.occurrence item.scope) values .outward)
+      let installed := state.signal (.write (state.ownScope item.id.occurrence item.scope) values
+        { rule := .outward, source := state.occurrenceSource item.id.occurrence })
       .ok (installed.signal (.complete item.id.occurrence .outgoing written .outward))
     | .outputSet =>
       let written ← completionOutputs ctx state.logicalTimeMs .outputSet payload.envelope.outputs (outputScope ctx state item) [] values
@@ -427,14 +429,14 @@ def localPlace (ctx : Ctx) (element : ElementId) (occurrence : OccurrenceId) (sc
 (`effectCompletion`). A join drops a concurrent execution's locals and the last path left merges them
 (`PvmExecutionImpl.java:1042-1051`, `:577-609`), so beside another path the value would be lost or misplaced, and the
 command is refused. -/
-def localWrites (place : LocalPlace) (scope : ScopeOccurrenceId) (locals : List (String × Value)) (state : State) :
-    Outcome :=
+def localWrites (place : LocalPlace) (source : WriteSource) (scope : ScopeOccurrenceId) (locals : List (String × Value))
+    (state : State) : Outcome :=
   if locals.isEmpty then .ok state
   else match place with
     | .instance => .ok state
     | .frame none => .ok state
-    | .frame (some frame) => .ok (state.signal (.write frame locals .own))
-    | .enclosing => .ok (state.signal (.write scope locals .own))
+    | .frame (some frame) => .ok (state.signal (.write frame locals { rule := .own, source }))
+    | .enclosing => .ok (state.signal (.write scope locals { rule := .own, source }))
     -- dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
     | .besidePath => .error (.unsupported "local-variable-beside-path")
 
@@ -444,11 +446,12 @@ Error, the outputs of the Sub-Process it leaves and the path's unhandled end rea
 that path's concurrent execution, which an interruption deletes and `end(true)` removes, merging nothing
 (`BpmnExceptionHandler.java:129-154`). A frame's or an instance's leave with it (`mappedErrorOutputs` reads
 `Origin.patch`). -/
-def raisedLocals (place : LocalPlace) (scope : ScopeOccurrenceId) (locals : List (String × Value)) (state : State) : State :=
+def raisedLocals (place : LocalPlace) (source : WriteSource) (scope : ScopeOccurrenceId) (locals : List (String × Value))
+    (state : State) : State :=
   match place with
   | .instance => state
   | .frame _ => state
-  | .enclosing => if locals.isEmpty then state else state.signal (.write scope locals .own)
+  | .enclosing => if locals.isEmpty then state else state.signal (.write scope locals { rule := .own, source })
   | .besidePath => state
 
 /-- An effect's successful completion. Under `LocalValues.activityLocals` an instance that is its own frame
@@ -476,7 +479,7 @@ is written outward from the frame first, so an output of its name is written aft
 `origin.patch` as a completion's do (`completionOutputs`). Both writes apply at once through `write` (`Data.writeOutputs`),
 so that the interrupted host's outputs the search evaluates next read them; the Activity's removal is Propagation's to
 queue (`hostLeaves`). -/
-def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Value) → WriteRule → State → Outcome)
+def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome)
     (ctx : Ctx) (origin : Origin) (installed : List (String × Value)) (state : State) : Outcome := do
   let some host := origin.host | .error (.semanticFailure .invariant "error-exit-without-host")
   let envelope := (ctx.program.element? origin.element).bind (·.envelope?)
@@ -488,8 +491,9 @@ def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Va
   let written ← match ctx.program.options.errorPathOutputs with
     | .mapped => completionOutputs ctx state.logicalTimeMs ctx.program.options.localValues mappings frameReads installed origin.patch
     | .none => .ok []
-  let state ← if outward.isEmpty then .ok state else write ctx (frame.getD origin.scope) outward .outward state
-  write ctx origin.scope written .outward state
+  let writer : Writer := { rule := .outward, source := state.occurrenceSource host }
+  let state ← if outward.isEmpty then .ok state else write ctx (frame.getD origin.scope) outward writer state
+  write ctx origin.scope written writer state
 
 /-- An effect's result patch is the work's own result, the names `Work.results` gives (a Script Task's result variable),
 which is written to the nearest scope holding each name before the Activity leaves, as `execution.setVariable` does
@@ -516,8 +520,9 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
     let written ←
       completionOutputs ctx state.logicalTimeMs rule mappings (outputScope ctx state item) own rest
     let installed := if own.isEmpty then state
-      else state.signal (.write (state.ownScope item.id.occurrence item.scope) own .outward)
-    let installed ← localWrites place item.scope (locals rest) installed
+      else state.signal (.write (state.ownScope item.id.occurrence item.scope) own
+        { rule := .outward, source := state.occurrenceSource item.id.occurrence })
+    let installed ← localWrites place (state.occurrenceSource item.id.occurrence) item.scope (locals rest) installed
     .ok (installed.signal (effectCompletion place rule item.id.occurrence written rest))
   | .businessFailure code message patch => do
     admitValues ctx.program.options.bounds (patch.map (·.2))
@@ -527,7 +532,7 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
     let some owner := state.occurrence? item.id.occurrence
       | .error (.semanticFailure .invariant "effect-result-without-occurrence")
     let activation := owner.activation
-    .ok ((raisedLocals place item.scope (locals patch) state).signal (.raise (.error code message)
+    .ok ((raisedLocals place (state.occurrenceSource item.id.occurrence) item.scope (locals patch) state).signal (.raise (.error code message)
       { element := item.element, scope := item.scope, activation, thrower := item.id.occurrence, host := some item.id.occurrence
         patch }))
   | .technicalFailure message =>

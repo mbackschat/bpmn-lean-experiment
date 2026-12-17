@@ -74,8 +74,9 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
         else if cancellable then hooks.cancelIncidentProcess ctx state
         else .error (.rejected "incident-process-cancellation-unavailable")
       | .setVariables values isLocal =>
-        admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal fun scope => .write scope values .outward
-      | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names
+        admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal fun scope =>
+          .write scope values { rule := .outward, source := .command }
+      | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names .command
       | .raiseError .. => userTask fun _ => .error (.unsupported "user-task-raise-error")
       | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation")
       | .suspend | .activate => suspension
@@ -176,7 +177,7 @@ theorem advanceClock_ok {at? : Option Nat} {state after : State} (ran : advanceC
 writes made so far and the opening of the root's Event Sub-Process starts, in order. -/
 @[expose] def RootOpened (hooks : Hooks) (ctx : Ctx) (payload : StartPayload) (trigger : StartTrigger) (state opened : State) : Prop :=
   ∃ started values written offered, hooks.startValues ctx payload trigger state = .ok (started, values) ∧
-    hooks.writeOutputs ctx State.root values .outward started = .ok written ∧
+    hooks.writeOutputs ctx State.root values { rule := .outward, source := started.scopeSource State.root } started = .ok written ∧
     offerBegun hooks ctx written = .ok offered ∧ hooks.openRoot ctx offered = .ok opened
 
 /-- A start stood as a job ran in the root, which stood. -/

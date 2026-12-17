@@ -20,7 +20,7 @@ import {
 } from "../il/types.js";
 import {
   ActivationRole, SemanticCause, WriteRule, activationRoleIsBody, beginOccurrence, committed, continuationBody, failedWith,
-  localScope, root, scopeOf, semanticFailure, type BeginRequest, type Binding, type Occurrence, type OccurrenceId,
+  localScope, occurrenceSource, root, scopeOf, semanticFailure, type BeginRequest, type Binding, type Occurrence, type OccurrenceId,
   type Outcome, type Result, type ScopeOccurrenceId, type StartTrigger, type State,
 } from "../state.js";
 import type { Ctx, Hooks, ScopeEntry } from "../hooks.js";
@@ -47,7 +47,8 @@ export function bodyLoop(element: Element, occurrence: Occurrence): readonly [En
 export function writeStart(hooks: Hooks, ctx: Ctx, occurrence: OccurrenceId, writes: readonly Binding[], state: State): Outcome {
   if (writes.length === 0) return committed(state);
   const scope = localScope(state, occurrence);
-  return scope === null ? semanticFailure(SemanticCause.Invariant, "start-writes-without-scope") : hooks.writeOutputs(ctx, scope, writes, WriteRule.Outward, state);
+  return scope === null ? semanticFailure(SemanticCause.Invariant, "start-writes-without-scope")
+    : hooks.writeOutputs(ctx, scope, writes, { rule: WriteRule.Outward, source: occurrenceSource(state, occurrence) }, state);
 }
 
 /**

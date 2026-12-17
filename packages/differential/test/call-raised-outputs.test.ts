@@ -1,7 +1,7 @@
 /**
  * PC-SCOPE-06 (CIB-EXT-0034): when a raised Error or Escalation reaches a called root, the Call's output mappings run
  * against the called instance and are written outward from the Call's scope occurrence, exactly as its normal return
- * writes them; the function yields that scope occurrence and the evaluated outputs (`tree/OutputVariablesPropagator.java:34-43`, `CallableElementActivityBehavior.java:133-139`). The test
+ * writes them; the function yields that scope occurrence, the evaluated outputs and the Call as their writer (`tree/OutputVariablesPropagator.java:34-43`, `CallableElementActivityBehavior.java:133-139`). The test
  * reaches `Work.Call.raisedOutputs` in the built kernel directly, because the search's hook that calls it
  * (`PropagationHooks.callOutputs`) is registered by `Kernel.Registry`, not by this module. The witness is the dispatch
  * model of `scenarios/open-rows/call-exceptional-return`: after `Plan`, the `Route` instance holds `carrier` and has no
@@ -50,7 +50,8 @@ test("a raised event that reaches a called root writes its Call's outputs outwar
   const outcome = raisedOutputs!(context!(hooks, decoded.value), route, after) as Json;
   assert.deepEqual(JSON.parse(JSON.stringify(outcome)), {
     ok: true,
-    value: [scopeParent(route.id), [["carrier", { tag: "string", value: "DHL" }], ["routeSlot", { tag: "null" }]]],
+    value: [scopeParent(route.id), [["carrier", { tag: "string", value: "DHL" }], ["routeSlot", { tag: "null" }]],
+      { tag: "occurrence", key: { processInstanceId: "Instance_1", element: "CallActivity_Route", activation: 1, role: "element" } }],
   });
 });
 

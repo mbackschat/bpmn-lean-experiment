@@ -138,8 +138,8 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     dequeue := fun _ _ _ formed fewer => Laws.State.dequeue_wellFormed formed fewer.sublist
     unqueue := fun _ _ unit _ formed => Laws.State.unqueue_wellFormed formed unit
     untoken := fun _ _ unit _ formed => Laws.State.untoken_wellFormed formed unit
-    queueWrite := fun _ _ scope writes rule formed => queueWrite_wellFormed formed scope writes rule
-    queueRemove := fun _ _ scope names formed => queueRemove_wellFormed formed scope names
+    queueWrite := fun _ _ scope writes writer formed => queueWrite_wellFormed formed scope writes writer
+    queueRemove := fun _ _ scope names source formed => queueRemove_wellFormed formed scope names source
     queueRelease := fun _ _ occurrence formed => queueRelease_wellFormed formed occurrence
     takeHeld := fun _ _ id formed => Laws.State.takeHeld_wellFormed formed id
     recordActivation := fun _ _ occurrence formed => recordActivation_wellFormed formed occurrence
@@ -437,8 +437,8 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     exact ⟨Laws.State.slots_wellFormed formed kept (formed.busy.kept rfl rfl rfl rfl rfl
       (by simp only [Laws.State.keptAlive_eq])) (formed.reach.kept rfl rfl rfl rfl rfl rfl) formed.holders formed.retainedIn formed.resumes
       formed.triggers formed.owned.parkedScopes formed.parkedTargets formed.parkedArrived formed.parkedIndexed slots, fun _ settled => settled⟩
-  write _ scope writes rule formed :=
-    ⟨queueWrite_wellFormed formed scope writes rule, fun _ settled => settled.signal fun _ same => by simp at same⟩
+  write _ scope writes writer formed :=
+    ⟨queueWrite_wellFormed formed scope writes writer, fun _ settled => settled.signal fun _ same => by simp at same⟩
 
 /-- Starts' operations record (`Laws.Starts.StartsOps`) of `WellFormed`. -/
 theorem startsOps : Laws.Starts.StartsOps (Laws.State.WellFormed program) where
@@ -635,15 +635,16 @@ theorem runsOps : Laws.Compensation.RunsOps program (Laws.State.WellFormed progr
 /-- Data's share of the state invariant, measured at P0 (P2's budget rests on it): the registered write and removal
 hooks keep `Laws.State.WellFormed`. -/
 theorem registeredWrites_wellFormed {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
-    {rule : WriteRule} {state after : State} (formed : Laws.State.WellFormed ctx.program state)
+    {writer : Writer} {state after : State} (formed : Laws.State.WellFormed ctx.program state)
     (stands : Laws.Step.ScopeStands state scope)
-    (ran : Registry.hooks.writeOutputs ctx scope writes rule state = .ok after) : Laws.State.WellFormed ctx.program after :=
+    (ran : Registry.hooks.writeOutputs ctx scope writes writer state = .ok after) : Laws.State.WellFormed ctx.program after :=
   (registered_writeOutputs Proofs.State.operations Proofs.State.stateFacts _ _ _ _ _ _ formed stands ran).1
 
-theorem registeredRemovals_wellFormed {ctx : Ctx} {scope : ScopeOccurrenceId} {names : List String} {state after : State}
+theorem registeredRemovals_wellFormed {ctx : Ctx} {scope : ScopeOccurrenceId} {names : List String}
+    {source : WriteSource} {state after : State}
     (formed : Laws.State.WellFormed ctx.program state) (stands : Laws.Step.ScopeStands state scope)
-    (ran : Registry.hooks.removeVariables ctx scope names state = .ok after) : Laws.State.WellFormed ctx.program after :=
-  registered_removeVariables Proofs.State.operations Proofs.State.stateFacts _ _ _ _ _ formed stands ran
+    (ran : Registry.hooks.removeVariables ctx scope names source state = .ok after) : Laws.State.WellFormed ctx.program after :=
+  registered_removeVariables Proofs.State.operations Proofs.State.stateFacts _ _ _ _ _ _ formed stands ran
 
 /-! ## The registered hooks' contract
 

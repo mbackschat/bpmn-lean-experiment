@@ -37,7 +37,7 @@ def Queueable (program : Program) (s : State) : Signal → Prop
   | .raise raised origin => Laws.State.Raisable program s origin ∧
       (∀ host, origin.host = some host → Laws.State.Settled s host) ∧ Laws.State.CancelCounted s raised origin
   | .write _ _ _ => True
-  | .remove _ _ => True
+  | .remove _ _ _ => True
   | .occur _ _ _ _ _ => True
   | .cancel _ => True
   | .fire id fired => Laws.State.FireSound s id fired ∧ ∀ at_, fired ≠ .timer at_
@@ -93,8 +93,8 @@ theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program
 
 /-- A variable command queues its write (`Laws.Step.Phases.queueWrite`). -/
 theorem queueWrite_wellFormed {state : State} (formed : Laws.State.WellFormed program state) (scope : ScopeOccurrenceId)
-    (writes : List (String × Value)) (rule : WriteRule) :
-    Laws.State.WellFormed program (state.signal (.write scope writes rule)) :=
+    (writes : List (String × Value)) (writer : Writer) :
+    Laws.State.WellFormed program (state.signal (.write scope writes writer)) :=
   queue_wellFormed formed trivial
 
 /-- A micro-step's writes queue a release (`Laws.Step.Phases.queueRelease`). -/
@@ -104,7 +104,7 @@ theorem queueRelease_wellFormed {state : State} (formed : Laws.State.WellFormed 
 
 /-- A variable command queues its removal (`Laws.Step.Phases.queueRemove`). -/
 theorem queueRemove_wellFormed {state : State} (formed : Laws.State.WellFormed program state) (scope : ScopeOccurrenceId)
-    (names : List String) : Laws.State.WellFormed program (state.signal (.remove scope names)) :=
+    (names : List String) (source : WriteSource) : Laws.State.WellFormed program (state.signal (.remove scope names source)) :=
   queue_wellFormed formed trivial
 
 /-- No start Event's item waits on a settled occurrence: each holds an unbegun reservation, which stands. -/

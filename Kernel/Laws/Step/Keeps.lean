@@ -481,7 +481,7 @@ theorem signal_keeps (contract : HookContract hooks hookWrites inv) (phases : Bo
         .inl ⟨⟨occurrence, member, rfl, rfl, rfl⟩, fun selected same flow inside => .inr ⟨selected, _, _, inside,
           by rw [named, ← same]; exact head⟩⟩⟩) (.inl ⟨queue, holds, ⟨_, _, _, head⟩, _, _, rfl⟩) ran
   | onWrite stands ran => exact (contract.writeOutputs _ _ _ _ _ _ popped stands ran).1
-  | onRemove stands ran => exact contract.removeVariables _ _ _ _ _ popped stands ran
+  | onRemove stands ran => exact contract.removeVariables _ _ _ _ _ _ popped stands ran
   | onOccur stands ran =>
     obtain ⟨reserved, free⟩ := phases.reserve _ _ _ _ popped stands ⟨queue, holds, .inl ⟨_, _, _, _, head⟩⟩
       ⟨_, _, _, queue, unit, holds, found, rfl⟩
@@ -560,7 +560,7 @@ theorem transition_keeps (contract : HookContract hooks hookWrites inv) (phases 
     | retryJob open_ ran => exact contract.setJobRetries _ _ _ _ _ _ holds open_ ran
     | cancelIncidentProcess ran => exact contract.cancelIncidentProcess _ _ _ holds ran
     | write queued => exact queued ▸ phases.queueWrite _ _ _ _ _ holds
-    | remove queued => exact queued ▸ phases.queueRemove _ _ _ _ holds
+    | remove queued => exact queued ▸ phases.queueRemove _ _ _ _ _ holds
   · subst same
     obtain ⟨_, open_, effect, ran⟩ := deliverEffectResult_ok ran
     exact contract.effectResult _ _ _ _ _ holds open_ effect ran

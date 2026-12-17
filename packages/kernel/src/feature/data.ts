@@ -33,6 +33,8 @@ import {
   HostRequestTag,
   SemanticCause,
   WriteRule,
+  type WriteSource,
+  type Writer,
   answerTo,
   committed,
   instanceRoot,
@@ -351,10 +353,10 @@ function write(ctx: Ctx, rule: WriteRule, scope: ScopeOccurrenceId, state: State
 }
 
 /** `Hooks.writeOutputs`: apply writes from a scope occurrence, under the writing feature's rule. */
-export function writeOutputs(ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], rule: WriteRule, state: State): Outcome {
+export function writeOutputs(ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], writer: Writer, state: State): Outcome {
   let current = state;
   for (const binding of writes) {
-    const next = write(ctx, rule, scope, current, binding);
+    const next = write(ctx, writer.rule, scope, current, binding);
     if (!next.ok) return next;
     current = next.value;
   }
@@ -365,7 +367,7 @@ export function writeOutputs(ctx: Ctx, scope: ScopeOccurrenceId, writes: readonl
  * `Hooks.removeVariables`: delete each name from its declaring occurrence when it is a Scope's item (`itemOwner`), else
  * from the innermost scope that declares it; an undeclared name is nothing to delete.
  */
-export function removeVariables(ctx: Ctx, scope: ScopeOccurrenceId, names: readonly string[], state: State): Outcome {
+export function removeVariables(ctx: Ctx, scope: ScopeOccurrenceId, names: readonly string[], _source: WriteSource, state: State): Outcome {
   return committed(names.reduce((current, name) => {
     const target = itemOwner(ctx, current, scope, name) ?? owner(current, scope, name);
     return target === null ? current : removeVariable(current, target, name);
