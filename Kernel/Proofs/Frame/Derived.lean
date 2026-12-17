@@ -127,6 +127,15 @@ theorem KeptBut.ofOutside {writes : List Part} {kept : List Clause} {s t : State
     · exact absurd (List.mem_filter.mpr ⟨Clause.mem_all c, by simp only [meets, excused]; rfl⟩) out
   · exact fine c (List.contains_iff_mem.mp (Bool.and_eq_true_iff.mp excused).1)
 
+/-- A read set is apart from a change's written clauses, decided over the clauses read rather than over every clause
+(`Clause.written` filters all of them, which the kernel would evaluate for each field of each record). -/
+theorem Clause.apart {reads kept : List Clause} {writes : List Part}
+    (unwritten : (reads.all fun c => !(c.parts.any (· ∈ writes) && !(kept.contains c && c.relational))) = true) :
+    ∀ c ∈ reads, c ∉ Clause.written writes kept := fun c inside written => by
+  have := List.all_eq_true.mp unwritten c inside
+  rw [(List.mem_filter.mp written).2] at this
+  cases this
+
 /-! ## Write sets -/
 
 namespace WriteSet
@@ -330,36 +339,36 @@ theorem FrameAlongside.derive {program : Program} {rel srel : State → Prop} (r
     (emit : Fill reads WriteSet.emit (∀ s occurrence flows, WellFormed program s →
       (∃ entry ∈ s.scopes, entry.id = occurrence.scope) →
       Laws.Flow.LeavesFrom (fun held => WellFormed program held ∧ srel held) program s occurrence (.flows flows) → rel s →
-      rel (s.emit flows occurrence.scope)) := by exact .derived (by decide +kernel))
+      rel (s.emit flows occurrence.scope)) := by exact .derived (Clause.apart (by decide +kernel)))
     (complete : Fill reads WriteSet.signal (∀ s id leave writes rule, CompletesFrom rel program s id leave → rel s →
-      rel (s.signal (.complete id leave writes rule))) := by exact .derived (by decide +kernel))
+      rel (s.signal (.complete id leave writes rule))) := by exact .derived (Clause.apart (by decide +kernel)))
     (park : Fill reads WriteSet.park (∀ s waiting, WellFormed program s → (∃ occurrence ∈ s.occurrences,
       occurrence.id = waiting.occurrence ∧ occurrence.begun = true ∧ occurrence.scope = waiting.occurrence.scope ∧
-        occurrence.incoming = some waiting.flow) → rel s → rel (s.park waiting)) := by exact .derived (by decide +kernel))
+        occurrence.incoming = some waiting.flow) → rel s → rel (s.park waiting)) := by exact .derived (Clause.apart (by decide +kernel)))
     (raise : Fill reads WriteSet.signal (∀ s raised origin, WellFormed program s → raised.isCancel = false →
       (∃ occurrence ∈ s.occurrences, occurrence.element = origin.element ∧ occurrence.scope = origin.scope) → rel s →
-      rel (s.signal (.raise raised origin))) := by exact .derived (by decide +kernel))
+      rel (s.signal (.raise raised origin))) := by exact .derived (Clause.apart (by decide +kernel)))
     (signalBegin : Fill reads WriteSet.signalBegin (∀ s request, WellFormed program s → BeginFits s request →
       Laws.Flow.BeginAnchored (fun t => WellFormed program t ∧ rel t) program s request → rel s →
-      rel (s.signal (.begin request))) := by exact .derived (by decide +kernel))
+      rel (s.signal (.begin request))) := by exact .derived (Clause.apart (by decide +kernel)))
     (enterScope : Fill reads WriteSet.enterScope (∀ {frame} s element parent locals owner, WellFormed program s →
       parent ∈ Laws.State.scopeIds s → Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element parent →
-      rel s → rel (s.enterScope element parent locals owner frame).1) := by exact .derived (by decide +kernel))
+      rel s → rel (s.enterScope element parent locals owner frame).1) := by exact .derived (Clause.apart (by decide +kernel)))
     (reserve : Fill reads WriteSet.reserve (∀ s element scope, WellFormed program s → Laws.Step.ScopeStands s scope →
       Laws.Step.PendingIn rel element → (∃ leave writes rule, Laws.State.Popped (fun t => WellFormed program t ∧ rel t)
         (.occur element scope leave writes rule) s) → rel s → rel (s.reserve element scope).1) :=
-      by exact .derived (by decide +kernel))
+      by exact .derived (Clause.apart (by decide +kernel)))
     (leaveScope : Fill reads WriteSet.leaveScope (∀ le s scope, WellFormed program s → scope ∈ scopeIds s →
-      LeavesOwned s scope → rel s → rel (s.leaveScope le scope)) := by exact .derived (by decide +kernel))
+      LeavesOwned s scope → rel s → rel (s.leaveScope le scope)) := by exact .derived (Clause.apart (by decide +kernel)))
     (clearInside : Fill reads WriteSet.clearInside (∀ le s scope keep, WellFormed program s → scope ∈ scopeIds s →
       (∀ o ∈ s.occurrences, o.id ∈ keep → ¬ Laws.State.StrictlyWithin s o.scope scope) → rel s →
-      rel (s.clearInside le scope keep)) := by exact .derived (by decide +kernel))
+      rel (s.clearInside le scope keep)) := by exact .derived (Clause.apart (by decide +kernel)))
     (disarm : Fill reads WriteSet.disarm (∀ s host, WellFormed program s → rel s → rel (s.disarm host)) :=
-      by exact .derived (by decide +kernel))
+      by exact .derived (Clause.apart (by decide +kernel)))
     (setVariable : Fill reads WriteSet.setVariable (∀ s target name value, WellFormed program s → rel s →
-      rel (s.setVariable target name value)) := by exact .derived (by decide +kernel))
+      rel (s.setVariable target name value)) := by exact .derived (Clause.apart (by decide +kernel)))
     (removeVariable : Fill reads WriteSet.removeVariable (∀ s target name, WellFormed program s → rel s →
-      rel (s.removeVariable target name)) := by exact .derived (by decide +kernel)) :
+      rel (s.removeVariable target name)) := by exact .derived (Clause.apart (by decide +kernel))) :
     FrameAlongside program rel srel where
   frame _ _ moved kept := transfer.unmoved moved kept
   emit := by
