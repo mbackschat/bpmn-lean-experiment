@@ -1,4 +1,6 @@
 /**
+ * What a compensation run does when the work it waits for ends otherwise than by completing while the run stands.
+ *
  * Work of a compensation run that went meanwhile (CIB-LIM-0055): a catcher that interrupts a run's scope occurrence
  * drops the run as soon as it has decided (`Compensation.dropWithin`), while its interruption is still queued, so a
  * handler's completion or a readiness unit that ran before that interruption would find no run. The kernel answers
@@ -48,6 +50,13 @@ const overtaken = { ok: false, failure: { tag: "unsupported", code: "interrupted
 test("a handler's completion and the run's end find the run while it stands", () => {
   const outcome = compensated(hooks);
   assert.ok(outcome.ok && outcome.value.status === "completed");
+});
+
+// No admitted model under the standards profile leaves a handler this way yet, so the mutant ends the one that completes.
+test("a handler that ended without completing has reached a final state, so its run goes on under the standards profile", () => {
+  const outcome = compensated({ ...hooks, handlerCompleted: hooks.handlerEnded });
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.equal(outcome.value.status, "completed");
 });
 
 test("a handler that completes once its run was dropped is work an interruption overtook", () => {

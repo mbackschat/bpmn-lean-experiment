@@ -614,25 +614,18 @@ theorem ready_blocked {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
   simp only [Feature.Compensation.ready, found, joined, pending, readied, blocked,
     Bool.not_true, Bool.false_eq_true, ite_false, ite_true]
 
-/-- A committed `Hooks.handlerEnded` released the handler's context when the handler failure policy is
-`propagatesFromHandler` and the running-context index finds a run holding it (`Compensations.held`, read as the runs by
-`held_any`), and changed nothing otherwise. -/
+/-- A committed `Hooks.handlerEnded` released the handler's context when the running-context index finds a run holding it
+(`Compensations.held`, read as the runs by `held_any`), and changed nothing otherwise. -/
 theorem handlerEnded_spec {ctx : Ctx} {occurrence : Occurrence} {state after : State}
     (ran : Feature.Compensation.handlerEnded ctx occurrence state = .ok after) :
-    (ctx.program.options.compensationHandlerFailure = .propagatesFromHandler ∧
-        state.slots.compensation.held occurrence.scope = true ∧
+    (state.slots.compensation.held occurrence.scope = true ∧
         Feature.Compensation.handlerCompleted ctx occurrence state = .ok after) ∨
-      (¬ (ctx.program.options.compensationHandlerFailure = .propagatesFromHandler ∧
-          state.slots.compensation.held occurrence.scope = true) ∧ after = state) := by
+      (state.slots.compensation.held occurrence.scope ≠ true ∧ after = state) := by
   unfold Feature.Compensation.handlerEnded at ran
   split at ran
-  · rename_i policy
-    split at ran
-    · exact .inl ⟨policy, ‹_›, ran⟩
-    · cases ran
-      exact .inr ⟨fun ⟨_, held⟩ => ‹¬ _› held, rfl⟩
-  all_goals cases ran
-  all_goals exact .inr ⟨fun ⟨chosen, _⟩ => (by simp_all only [reduceCtorEq]), rfl⟩
+  · exact .inl ⟨‹_›, ran⟩
+  · cases ran
+    exact .inr ⟨‹_›, rfl⟩
 
 /-- `Hooks.dropRuns` drops the runs whose scope occurrence lies in `scope`'s subtree and changes nothing else. -/
 theorem dropWithin_spec (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) :

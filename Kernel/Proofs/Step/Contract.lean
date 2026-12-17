@@ -375,7 +375,7 @@ theorem handlerEnded_keeps {inv : State → Prop} {settled : State → Occurrenc
     (ops : Laws.Compensation.RunsOps ctx.program inv settled) {occurrence : Occurrence} {state after : State} (holds : inv state)
     (stands : occurrence.scope ∈ state.scopes.map (·.id))
     (ran : Feature.Compensation.handlerEnded ctx occurrence state = .ok after) : inv after := by
-  rcases Laws.Compensation.handlerEnded_spec ran with ⟨-, -, released⟩ | ⟨-, rfl⟩
+  rcases Laws.Compensation.handlerEnded_spec ran with ⟨-, released⟩ | ⟨-, rfl⟩
   · exact handlerCompleted_keeps ops holds stands released
   · exact holds
 

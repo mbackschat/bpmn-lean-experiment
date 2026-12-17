@@ -101,7 +101,7 @@ theorem handlerEnded_formed (hooks : Hooks) {ctx : Ctx}
     (stands : Laws.Step.ScopeStands s occurrence.scope) (after : WellFormed ctx.program t)
     (ran : Feature.Compensation.handlerEnded ctx occurrence s = .ok t) :
     Formed (DependsIn hooks footprintReads footprintWrites ctx.program) t := by
-  rcases Laws.Compensation.handlerEnded_spec ran with ⟨_, _, completed⟩ | ⟨_, rfl⟩
+  rcases Laws.Compensation.handlerEnded_spec ran with ⟨_, completed⟩ | ⟨_, rfl⟩
   · exact handlerCompleted_formed hooks before formed stands after completed
   · exact formed
 

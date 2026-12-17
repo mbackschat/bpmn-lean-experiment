@@ -413,18 +413,12 @@ children name as the group's context. -/
 def runningRecord (_ : Ctx) (context : ScopeOccurrenceId) (state : State) : Option Compensable :=
   state.slots.compensation.restoredIn? context
 
-/-- `Hooks.handlerEnded`: a handler left without completing, raised away by an event. Under `propagatesFromHandler`
-(I11) the run goes on as `handlerCompleted` does unless the catcher interrupts a scope occurrence holding it, which drops
-the run when the catch is decided (`dropWithin`), before the handler's leave arrives here; with no catcher, or one that
-does not interrupt, the run goes on. Under `failsInstance` the failure that follows ends the instance, so nothing
-changes. -/
+/-- `Hooks.handlerEnded`: a handler left without completing, raised away by an event. It has reached a final state
+(BPMN 2.0.2 §13.3.2) and its record is consumed, so under every profile the run goes on as `handlerCompleted` does (I11),
+unless a catcher that interrupts a scope occurrence holding the run dropped it when the catch was decided (`dropWithin`).
+A handler whose Error ends the instance never arrives here: it goes with the instance (`Propagation.hostLeaves`). -/
 def handlerEnded (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
-  match ctx.program.options.compensationHandlerFailure with
-  | .propagatesFromHandler =>
-    if state.slots.compensation.held occurrence.scope then
-      handlerCompleted ctx occurrence state
-    else .ok state
-  | .failsInstance | .selected _ => .ok state
+  if state.slots.compensation.held occurrence.scope then handlerCompleted ctx occurrence state else .ok state
 
 /-- What an Error raised at `origin`, an effect's reported Error or an Error End Event inside a handler Sub-Process,
 names in the failure of its instance when it leaves the handler context `context` uncaught (COMPH-FAIL-01,
