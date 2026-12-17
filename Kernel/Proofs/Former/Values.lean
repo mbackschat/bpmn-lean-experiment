@@ -46,12 +46,12 @@ def FailedSourcesRead : Prop :=
 
 /-- `ValuesRejectedWhole`, for every hooks record: the values are admitted before any hook runs
 (`Laws.Step.step_refusesValues`), and admission refuses every value outside the domain
-(`Laws.Hooks.inValueDomain_sound`). -/
+(`Laws.State.inValueDomain_sound`). -/
 theorem valuesRejectedWhole (hooks : Hooks) : ValuesRejectedWhole hooks := by
   intro program before input values submits _ outside
   obtain ⟨binding, mem, notIn⟩ := outside
   exact Laws.Step.step_refusesValues submits
-    (Laws.Hooks.admitValues_rejects ⟨binding.2, List.mem_map_of_mem mem, notIn⟩)
+    (Laws.State.admitValues_rejects ⟨binding.2, List.mem_map_of_mem mem, notIn⟩)
 
 /-- `FailedSourcesRead`: `Laws.Hooks.evaluateMappings_failed`, read at the mapping's target; a Call variable's null is
 the one binding of its target, which `lastWrites` keeps. -/

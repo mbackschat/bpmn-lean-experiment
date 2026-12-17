@@ -297,7 +297,7 @@ theorem construct_inDomain {evaluate : EvalContext → Expression → Evaluation
     · cases built
     · split at built
       · cases built
-        exact Laws.Hooks.inValueDomain_sound (by assumption)
+        exact Laws.State.inValueDomain_sound (by assumption)
       · cases built
 
 /-- A Map evaluates one entry per key text, the last of that text in document order, as CIB's parse-time `TreeMap.put`

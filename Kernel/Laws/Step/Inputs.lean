@@ -352,7 +352,7 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
       simp only [subject, occurrences, SeqRight.seqRight, Except.bind]
       split
       · rename_i failure failed
-        exact ⟨"value-outside-domain", by rw [Laws.Hooks.admitValues_error failed]⟩
+        exact ⟨"value-outside-domain", by rw [Laws.State.admitValues_error failed]⟩
       · simp
     | removeVariables names isLocal => simp [subject, occurrences]
     | raiseError code message variables => simp [subject, items]
@@ -389,7 +389,7 @@ theorem step_refusesValues {hooks : Hooks} {program : Program} {before : Option 
       ∃ payload : CommandInput, input = .command payload ∧ ∃ isLocal, payload.action = .setVariables values isLocal)
     (refused : admitValues program.options.bounds (values.map (·.2)) = .error failure) :
     ∃ code, step hooks program before input = .error (.rejected code) := by
-  have rejected := Laws.Hooks.admitValues_error refused
+  have rejected := Laws.State.admitValues_error refused
   subst rejected
   rcases submits with ⟨payload, rfl, rfl⟩ | ⟨payload, rfl, isLocal, action⟩
   · rw [step_eq]

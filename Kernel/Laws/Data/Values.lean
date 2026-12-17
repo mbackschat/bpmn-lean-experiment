@@ -23,7 +23,7 @@ open Kernel
 
 The portable domain of the [data semantics](../../../docs/kernel/semantics/DATA-SEMANTICS-SPEC.md#interpretation)
 ("Values") and of the portable-values contract it cites, stated over `Value` alone and independent of
-`Kernel.Hooks.inValueDomain`. -/
+`Kernel.inValueDomain`. -/
 
 /-- A Decimal in canonical spelling: zero only at scale 0, a signed 64-bit coefficient, scale `0..6`, and no trailing
 zero at a positive scale, so `123450 × 10^-3` is outside rather than normalized. -/
