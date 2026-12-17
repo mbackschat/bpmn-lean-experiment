@@ -25,7 +25,7 @@ checks read bare, `ancestors`, `declaredIn` and `reaches`, never run out on an a
 What the search took, its account counts (`closureWalk_counts`, `Counted`): each visit's names, removals, openings and
 completions, so nothing is taken and left out of the account; and it takes the program's own visits alone
 (`closureWalk_owns`). The readings that free a pair, a broadcast's takings, a removal, an Error's catcher, say no more than
-the law does (`removes_of_may`, `caughtWithin_sound`, `escapesAlong_of`). `Kernel.Laws.Admission.Flow.Check` reads all of it
+the law does (`removes_of_checked`, `caughtWithin_sound`, `escapesAlong_of`). `Kernel.Laws.Admission.Flow.Check` reads all of it
 into `checkedWalk_covers`.
 
 The statements assume admission's well-formed IL, as `Laws.Flow.Walk` does: every program element and boundary is the
@@ -39,9 +39,9 @@ public section
 namespace Kernel.Laws.Admission.Flow
 
 open Kernel Kernel.Laws.IL
-open Kernel.Admission.Flow (Closure Reading Taken Withdrawal ancestors around calledEntry calledLevel callerClosure
+open Kernel.Admission.Flow (Closure Reading Taken Withdrawal ancestors around beneath calledEntry calledLevel callerClosure
   callers callersOf catching caughtWithin chainOf closureWalk conditional conditionalCatches continuing contribution
-  contributionAlong declaredIn earlyEnd endedBy entering escapesAlong firedAlong flowTargets handler heldSubscriptions
+  contributionAlong declaredIn earlyEnd endedBy entering escapesAlong firedAlong flowTargets handler handlersEnded heldSubscriptions
   holdsId interruption leavingOn mayRemove onwardVisits opened originsOf raisedCodes regionHolds removal
   removesChecked routing runsThrough signalled startingSubProcesses subscriptionNames visitKey wokenReads)
 
@@ -81,6 +81,26 @@ structure Faithful (reading : Reading) (program : Program) : Prop where
   interrupts : ∀ element, Laws.Flow.Interrupts element → reading.interrupts element = true
   writes : ∀ element, reading.writes element = Kernel.writes element
   boundaryWrites : ∀ boundary, reading.fires boundary = catchWrites boundary.subscription
+  begins : reading.begins = Kernel.Admission.Flow.handlersBegun reading program
+
+/-- `Reading.begins` holds every handler the law says a Compensation throw or Cancel End may begin, as it does on an
+admitted program (`Check.lean`'s `begins_handlers`). -/
+@[expose] def BeginsHandlers (reading : Reading) (program : Program) : Prop :=
+  ∀ thrower ∈ program.elements, Laws.Flow.Compensates thrower →
+    ∃ handlers, (thrower.header.id, handlers) ∈ reading.begins ∧
+      ∀ handler, Laws.Flow.HandlersOf program thrower handler → handler.header.id ∈ handlers
+
+/-- The table of who begins which handler reads nothing of the table itself. -/
+theorem handlersBegun_begins (reading : Reading) (program : Program) (begins : List (ElementId × List ElementId)) :
+    Kernel.Admission.Flow.handlersBegun { reading with begins } program =
+      Kernel.Admission.Flow.handlersBegun reading program := by rfl
+
+theorem handlersBegun_mem {reading : Reading} {program : Program} {thrower : Element} (seated : thrower ∈ program.elements)
+    (compensates : reading.compensates thrower = true) :
+    (thrower.header.id, (Kernel.Admission.Flow.handlersOf reading program thrower).map (·.header.id)) ∈
+      Kernel.Admission.Flow.handlersBegun reading program := by
+  unfold Kernel.Admission.Flow.handlersBegun
+  exact List.mem_map.mpr ⟨thrower, List.mem_filter.mpr ⟨seated, compensates⟩, rfl⟩
 
 /-! ## Identifiers -/
 
@@ -864,12 +884,11 @@ theorem removesChecked_sound {program : Program} (canonical : Canonical program)
   · simp only [every, ite_true, Option.some.injEq] at checked
     exact checked.symm
 
-/-- A region that removes an element by the law is one admission may remove (`mayRemove`), so an interference check
-reading it refuses at least what the law's `Interferes` names. -/
-theorem mayRemove_of_removes {program : Program} (canonical : Canonical program)
+/-- `removesChecked` answers that a region removes an element the law's region removes, or settles nothing. -/
+theorem removesChecked_of {program : Program} (canonical : Canonical program)
     {withdrawal : Kernel.Admission.Flow.Withdrawal} {id : ElementId}
-    (removes : Laws.Flow.Removes program (regionOf withdrawal) id) : mayRemove program withdrawal id = true := by
-  unfold Kernel.Admission.Flow.mayRemove
+    (removes : Laws.Flow.Removes program (regionOf withdrawal) id) :
+    (removesChecked program withdrawal id).getD true = true := by
   cases checked : removesChecked program withdrawal id with
   | none => rfl
   | some answer => exact removesChecked_sound canonical removes checked
@@ -1335,7 +1354,7 @@ structure Counted (reading : Reading) (program : Program) (walk : Kernel.Admissi
   writes : NamesWithin (ranNames reading program walk visit).writes found.footprint.writes
   lifetime : NamesWithin (lifetimeNames reading program walk visit) found.footprint.reads
   removed : ∀ withdrawal ∈ removedBy reading program walk chain visit, withdrawal ∈ found.withdraws
-  ended : NamesWithin (endedBy program (removedBy reading program walk chain visit)) found.footprint.reads
+  ended : NamesWithin (endedBy reading program (removedBy reading program walk chain visit)) found.footprint.reads
   begun : ∀ element, visit = .enters element → element.header.id ∈ found.begun ∧
     ∀ wakes ∈ opened program element (stopsAt reading walk element), wakes ∈ found.wakes
   completed : ∀ element, (visit = .completes element ∨ (visit = .enters element ∧ stopsAt reading walk element = false)) →
@@ -1408,7 +1427,7 @@ private theorem visit_counts {reading : Reading} {program : Program} {walk : Ker
     {found after : Closure} (counts : Counts reading program walk found) {visit : Kernel.Admission.Flow.Visit}
     {chain : List ElementId} (took : after.taken = (visit, chain) :: found.taken) (base : Footprint)
     (foot : after.footprint = base.union
-      { reads := (lifetimeNames reading program walk visit).union (endedBy program (removedBy reading program walk chain visit)) })
+      { reads := (lifetimeNames reading program walk visit).union (endedBy reading program (removedBy reading program walk chain visit)) })
     (kept : NamesWithin found.footprint.reads base.reads ∧ NamesWithin found.footprint.writes base.writes)
     (ran : NamesWithin (ranNames reading program walk visit).reads base.reads ∧
       NamesWithin (ranNames reading program walk visit).writes base.writes)
@@ -1427,7 +1446,7 @@ private theorem visit_counts {reading : Reading} {program : Program} {walk : Ker
   have writes : ∀ {names : NameSet}, NamesWithin names base.writes → NamesWithin names after.footprint.writes :=
     fun within => foot ▸ within.trans (footprint_left _ _).2
   have added : NamesWithin ((lifetimeNames reading program walk visit).union
-      (endedBy program (removedBy reading program walk chain visit))) after.footprint.reads :=
+      (endedBy reading program (removedBy reading program walk chain visit))) after.footprint.reads :=
     foot ▸ (footprint_right base { reads := _ }).1
   refine counts.step took
     ⟨reads kept.1, writes kept.2, fun _ inside => removed ▸ List.mem_append_right _ inside, begun.1, completed.1, opens.1, ends.1⟩
@@ -2262,15 +2281,6 @@ theorem removal_sound {reading : Reading} {element : Element}
     exact ⟨thrown, ⟨header, payload, typed, throws⟩, ends⟩
   · cases listed
 
-theorem mayRemove_of_surely {program : Program} {withdrawal : Kernel.Admission.Flow.Withdrawal} {id : ElementId}
-    (removes : Kernel.Admission.Flow.surelyRemoves program withdrawal id = true) :
-    Kernel.Admission.Flow.mayRemove program withdrawal id = true := by
-  unfold Kernel.Admission.Flow.surelyRemoves at removes
-  unfold Kernel.Admission.Flow.mayRemove
-  cases settled : Kernel.Admission.Flow.removesChecked program withdrawal id with
-  | none => rfl
-  | some answer => simpa only [settled, Option.getD_some] using removes
-
 /-- The Signal admission reads a throw throws is the law's. -/
 theorem thrownSignal_iff {element : Element} {signal : SignalTrigger} :
     Kernel.Admission.Flow.thrownSignal element = some signal ↔
@@ -2520,12 +2530,155 @@ theorem originsOf_settled {program : Program} (element : Element) : (originsOf p
     exact absurd (List.all_eq_true.mpr fun member inside => List.all_eq_true.mpr fun call calls =>
       closes List.countP_le_length member inside call calls) open_
 
-/-- **A removal settles, and what it removes the law's region removes.** With `removesChecked_sound`, `mayRemove` and
-`surelyRemoves` both read the law's `Removes` on an admitted program. -/
-theorem removes_of_may {program : Program} (canonical : Canonical program) (ended : ChainsEnd program)
-    {withdrawal : Kernel.Admission.Flow.Withdrawal} {id : ElementId} (may : mayRemove program withdrawal id = true) :
+/-- The handlers `handlersEnded` gives hold those of every throw it may remove with them: a round that adds none is such
+a set, and so is the one of every handler. -/
+theorem handlersEnded_closed {reading : Reading} {program : Program} {withdrawal : Kernel.Admission.Flow.Withdrawal}
+    {thrower : ElementId} {handlers : List ElementId} (listed : (thrower, handlers) ∈ reading.begins)
+    (may : mayRemove program withdrawal (handlersEnded reading program withdrawal) thrower = true) {handler : ElementId}
+    (begun : handler ∈ handlers) : handler ∈ handlersEnded reading program withdrawal := by
+  unfold Kernel.Admission.Flow.handlersEnded at may ⊢
+  suffices closes : ∀ fuel found,
+      mayRemove program withdrawal (Kernel.Admission.Flow.handlersEnded.go reading program withdrawal fuel found) thrower =
+        true → handler ∈ Kernel.Admission.Flow.handlersEnded.go reading program withdrawal fuel found from closes _ _ may
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro found _
+    simp only [Kernel.Admission.Flow.handlersEnded.go]
+    exact List.mem_flatMap.mpr ⟨_, listed, begun⟩
+  | succ fuel ih =>
+    intro found may
+    simp only [Kernel.Admission.Flow.handlersEnded.go] at may ⊢
+    split
+    · rename_i none
+      rw [ite_eq_left none] at may
+      cases held : found.contains handler with
+      | true => exact List.contains_iff_mem.mp held
+      | false =>
+        have fresh : handler ∈ ((reading.begins.filter (mayRemove program withdrawal found ·.1)).flatMap (·.2)).filter
+            (!found.contains ·) :=
+          List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨_, List.mem_filter.mpr ⟨listed, may⟩, begun⟩, by simp only [held, Bool.not_false]⟩
+        rw [List.isEmpty_iff.mp none] at fresh
+        cases fresh
+    · rename_i some_
+      rw [ite_eq_right some_] at may
+      exact ih _ may
+
+/-- An element that is a handler, or lies in one, is beneath the handlers. -/
+theorem beneath_of {program : Program} (canonical : Canonical program) {handlers : List ElementId} {handler id : ElementId}
+    {element : Element} (inside : handler ∈ handlers) (located : program.element? id = some element)
+    (scope : ∃ scope, program.element? handler = some scope) (around : id = handler ∨ Laws.Flow.Within program id handler) :
+    beneath program handlers id = true := by
+  unfold Kernel.Admission.Flow.beneath
+  simp only [Bool.and_eq_true, Bool.not_eq_true', located, Option.any_some]
+  refine ⟨List.isEmpty_eq_false_iff.mpr (List.ne_nil_of_mem inside), ?_⟩
+  cases made : originsOf program element with
+  | none => rfl
+  | some origins =>
+    obtain ⟨start, _, _⟩ := originsOf_sound (element?_mem located) made
+    simp only [Option.map_some, Option.getD_some]
+    refine List.any_eq_true.mpr ⟨element, start, ?_⟩
+    cases chained : chainOf program element with
+    | none => rfl
+    | some chain =>
+      simp only [Option.map_some, Option.getD_some]
+      rcases around with rfl | within
+      · exact List.any_eq_true.mpr ⟨element, List.mem_cons_self, by
+          rw [element?_header located]; exact List.contains_iff_mem.mpr inside⟩
+      · obtain ⟨scope, stands⟩ := scope
+        have encloses : Laws.Flow.Ancestor program element scope := by
+          refine ⟨?_, element?_self stands⟩
+          rw [element?_header located, element?_header stands]
+          exact within
+        exact List.any_eq_true.mpr ⟨scope, List.mem_cons_of_mem _ (ancestor_chain canonical (element?_mem located) chained encloses),
+          by rw [element?_header stands]; exact List.contains_iff_mem.mpr inside⟩
+
+theorem handlersOf_seated {program : Program} {thrower found : Element}
+    (holds : Laws.Flow.HandlersOf program thrower found) : found ∈ program.elements := by
+  obtain ⟨_, _, held, ⟨atLevel, declared, _⟩⟩ := holds
+  have levelHeld : ∀ element ∈ held, element ∈ program.elements := by
+    rcases atLevel with ⟨_, _, _, ⟨_, _, made⟩⟩ | ⟨_, _, _, ⟨_, made⟩⟩
+    · exact made ▸ fun _ child => mem_children child
+    · exact made ▸ fun _ sibling => mem_siblings sibling
+  induction declared with
+  | here inside => exact levelHeld _ inside
+  | inside _ _ child => exact mem_children child
+
+/-- A closed set holds the Calls around its members. -/
+theorem callerClosure_least {program : Program} (canonical : Canonical program) {origins : List Element}
+    (inside : ∀ member ∈ origins, member ∈ program.elements)
+    (closed : ∀ member ∈ origins, ∀ call ∈ callersOf program member, holdsId origins call = true) :
+    ∀ {fuel : Nat} {found : List Element}, (∀ member ∈ found, member ∈ origins) →
+      ∀ member ∈ callerClosure program fuel found, member ∈ origins := by
+  intro fuel
+  induction fuel with
+  | zero => exact fun held member => held member
+  | succ _ ih =>
+    intro found held
+    simp only [Kernel.Admission.Flow.callerClosure]
+    split
+    · exact held
+    · refine ih fun member grown => ?_
+      rcases List.mem_append.mp grown with old | fresh
+      · exact held member old
+      · obtain ⟨base, baseIn, calls⟩ := List.mem_flatMap.mp (List.mem_filter.mp fresh).1
+        exact holdsId_mem canonical inside (callersOf_own calls) (closed base (held base baseIn) member calls)
+
+/-- What lies in a called process a Call in a handler calls is beneath the handlers. -/
+theorem beneath_called {program : Program} (canonical : Canonical program) {handlers : List ElementId} {id : ElementId}
+    {element call : Element} {process : CalledProcess} (located : program.element? id = some element)
+    (processed : program.processOf element.header = some process) (member : call ∈ program.elements)
+    (calls : Laws.Flow.Calls program call process) (outer : beneath program handlers call.header.id = true) :
+    beneath program handlers id = true := by
+  unfold Kernel.Admission.Flow.beneath at outer ⊢
+  simp only [Bool.and_eq_true, canonical.element call member, Option.any_some] at outer
+  simp only [Bool.and_eq_true, located, Option.any_some]
+  refine ⟨outer.1, ?_⟩
+  obtain ⟨around, reached⟩ := Option.isSome_iff_exists.mp (originsOf_settled (program := program) call)
+  obtain ⟨origins, made⟩ := Option.isSome_iff_exists.mp (originsOf_settled (program := program) element)
+  obtain ⟨start, inside, closed⟩ := originsOf_sound (element?_mem located) made
+  have held := outer.2
+  simp only [reached, Option.map_some, Option.getD_some] at held
+  simp only [made, Option.map_some, Option.getD_some]
+  obtain ⟨origin, originIn, hits⟩ := List.any_eq_true.mp held
+  refine List.any_eq_true.mpr ⟨origin, ?_, hits⟩
+  have isCaller : call ∈ callersOf program element := by
+    rw [callersOf_of processed]
+    exact calls_callers member calls
+  have callIn : call ∈ origins := holdsId_mem canonical inside member (closed element start call isCaller)
+  unfold Kernel.Admission.Flow.originsOf at reached
+  simp only at reached
+  split at reached
+  · cases reached
+    exact callerClosure_least canonical inside closed (fun other only => List.mem_singleton.mp only ▸ callIn) origin originIn
+  · cases reached
+
+/-- A region that may remove an element by the law is one admission may remove (`mayRemove`), so an interference check
+reading it refuses at least what the law's `Interferes` names. -/
+theorem mayRemove_of {reading : Reading} {program : Program} (canonical : Canonical program) (begins : BeginsHandlers reading program)
+    {withdrawal : Kernel.Admission.Flow.Withdrawal} {id : ElementId}
+    (may : Laws.Flow.MayRemove program (regionOf withdrawal) id) :
+    mayRemove program withdrawal (handlersEnded reading program withdrawal) id = true := by
+  have answers : ∀ {id : ElementId}, Laws.Flow.Removes program (regionOf withdrawal) id ∨
+      beneath program (handlersEnded reading program withdrawal) id = true →
+      mayRemove program withdrawal (handlersEnded reading program withdrawal) id = true := fun either =>
+    Bool.or_eq_true_iff.mpr (either.imp_left (removesChecked_of canonical))
+  refine answers ?_
+  induction may with
+  | removes removes => exact .inl removes
+  | begun seated compensates handles _ located around ih =>
+    obtain ⟨handlers, listed, every⟩ := begins _ seated compensates
+    exact .inr (beneath_of canonical (handlersEnded_closed listed (answers ih) (every _ handles)) located
+      ⟨_, canonical.element _ (handlersOf_seated handles)⟩ around)
+  | called located processed member calls _ ih =>
+    exact ih.imp (.called located processed member calls) (beneath_called canonical located processed member calls)
+
+/-- **A removal settles, and what it removes the law's region removes.** With `removesChecked_sound`, `removesChecked`
+reads the law's `Removes` on an admitted program. -/
+theorem removes_of_checked {program : Program} (canonical : Canonical program) (ended : ChainsEnd program)
+    {withdrawal : Kernel.Admission.Flow.Withdrawal} {id : ElementId} (may : (removesChecked program withdrawal id).getD true = true) :
     Laws.Flow.Removes program (regionOf withdrawal) id := by
-  unfold Kernel.Admission.Flow.mayRemove Kernel.Admission.Flow.removesChecked at may
+  unfold Kernel.Admission.Flow.removesChecked at may
   split at may
   · rename_i every
     exact .everything every
@@ -2599,6 +2752,16 @@ theorem removes_of_may {program : Program} (canonical : Canonical program) (ende
         obtain ⟨origin, held, rfl⟩ := List.mem_map.mp inside
         rw [Option.isSome_map]
         exact chainOf_settled ended (owned origin held)
+
+theorem removes_of_surely {program : Program} (canonical : Canonical program) (ended : ChainsEnd program)
+    {withdrawal : Kernel.Admission.Flow.Withdrawal} {id : ElementId}
+    (surely : Kernel.Admission.Flow.surelyRemoves program withdrawal id = true) :
+    Laws.Flow.Removes program (regionOf withdrawal) id := by
+  refine removes_of_checked canonical ended ?_
+  unfold Kernel.Admission.Flow.surelyRemoves at surely
+  cases settled : removesChecked program withdrawal id with
+  | none => rfl
+  | some answer => simpa only [settled, Option.getD_some] using surely
 
 /-! ## A catcher admission trusts, the law has -/
 
@@ -2918,15 +3081,22 @@ theorem heldSubscriptions_mem {program : Program} {opening : Bool} {element : El
     simp only [routing_waits waits, ite_true]
     exact List.mem_filterMap.mpr ⟨_, targets_mem outgoing targets, by simp only [has, Option.bind_some, listens]⟩
 
+/-- Whether one of `withdrawals` may remove `id`, as `endedBy` asks it. -/
+@[expose] def mayEnd (reading : Reading) (program : Program) (withdrawals : List Kernel.Admission.Flow.Withdrawal) (id : ElementId) : Bool :=
+  (withdrawals.map fun withdrawal => (withdrawal, handlersEnded reading program withdrawal)).any
+    fun (withdrawal, handlers) => mayRemove program withdrawal handlers id
+
 /-- Removing an element one of `withdrawals` may remove reads the condition of every Conditional it carries. -/
-theorem endedBy_holds {program : Program} (canonical : Canonical program) {withdrawals : List Kernel.Admission.Flow.Withdrawal}
+theorem endedBy_holds {reading : Reading} {program : Program} (canonical : Canonical program)
+    (begins : BeginsHandlers reading program) {withdrawals : List Kernel.Admission.Flow.Withdrawal}
     {withdrawal : Kernel.Admission.Flow.Withdrawal} (inside : withdrawal ∈ withdrawals) {id : ElementId} {element : Element}
-    (removes : Laws.Flow.Removes program (regionOf withdrawal) id) (located : program.element? id = some element)
+    (removes : Laws.Flow.MayRemove program (regionOf withdrawal) id) (located : program.element? id = some element)
     {subscription : Subscription} (carries : Laws.Flow.Carries element subscription) {trigger : ConditionTrigger}
     (conditioned : subscription.trigger.condition? = some trigger) :
-    NamesWithin (conditionNames program.options.conditionalRetrigger false trigger) (endedBy program withdrawals) := by
-  have may : withdrawals.any (Kernel.Admission.Flow.mayRemove program · element.header.id) = true :=
-    List.any_eq_true.mpr ⟨withdrawal, inside, by rw [element?_header located]; exact mayRemove_of_removes canonical removes⟩
+    NamesWithin (conditionNames program.options.conditionalRetrigger false trigger) (endedBy reading program withdrawals) := by
+  have may : mayEnd reading program withdrawals element.header.id = true :=
+    List.any_eq_true.mpr ⟨_, List.mem_map.mpr ⟨withdrawal, inside, rfl⟩, by
+      rw [element?_header located]; exact mayRemove_of canonical begins removes⟩
   have some_ : withdrawals.isEmpty = false := List.isEmpty_eq_false_iff.mpr (List.ne_nil_of_mem inside)
   have named : subscription ∈ (((element.envelope?.map (·.boundaries)).getD []).map (·.subscription) ++
       (element.event?.bind (·.2.catch?)).toList ++
@@ -2941,10 +3111,12 @@ theorem endedBy_holds {program : Program} (canonical : Canonical program) {withd
     · refine List.mem_append_right _ ?_
       simp only [has, Option.bind_some, starts, Option.toList_some, List.mem_singleton]
   unfold Kernel.Admission.Flow.endedBy
+  change NamesWithin _ (if withdrawals.isEmpty then {} else program.elements.foldl (fun found element =>
+    if mayEnd reading program withdrawals element.header.id then _ else found) {})
   simp only [some_, Bool.false_eq_true, ite_false]
   refine ((subscriptionNames_holds named).1 trigger conditioned).trans ?_
   have folded := NamesWithin.member (member := element) (members := program.elements)
-    (reads := fun element => if withdrawals.any (Kernel.Admission.Flow.mayRemove program · element.header.id) then
+    (reads := fun element => if mayEnd reading program withdrawals element.header.id then
       subscriptionNames program false ((((element.envelope?.map (·.boundaries)).getD []).map (·.subscription) ++
         (element.event?.bind (·.2.catch?)).toList ++
           ((element.scope?).bind fun (_, payload) => payload.kind.start?).toList).filter Kernel.Admission.Flow.conditional)
@@ -2953,13 +3125,13 @@ theorem endedBy_holds {program : Program} (canonical : Canonical program) {withd
   refine folded.trans ?_
   suffices same : ∀ (rest : List Element) (one two : NameSet), NamesWithin one two →
       NamesWithin (rest.foldl (fun found element => found.union
-        (if withdrawals.any (Kernel.Admission.Flow.mayRemove program · element.header.id) then
+        (if mayEnd reading program withdrawals element.header.id then
           subscriptionNames program false ((((element.envelope?.map (·.boundaries)).getD []).map (·.subscription) ++
             (element.event?.bind (·.2.catch?)).toList ++
               ((element.scope?).bind fun (_, payload) => payload.kind.start?).toList).filter Kernel.Admission.Flow.conditional)
         else {})) one)
         (rest.foldl (fun found element =>
-          if withdrawals.any (Kernel.Admission.Flow.mayRemove program · element.header.id) then
+          if mayEnd reading program withdrawals element.header.id then
             found.union (subscriptionNames program false ((((element.envelope?.map (·.boundaries)).getD []).map (·.subscription) ++
               (element.event?.bind (·.2.catch?)).toList ++
                 ((element.scope?).bind fun (_, payload) => payload.kind.start?).toList).filter Kernel.Admission.Flow.conditional))

@@ -8,11 +8,12 @@
  * instance waits, the work after an Inclusive join, a value-blind equality), and two refusals the narrowed entries "work
  * after a join" and "held body release" must not explain; one row pins the failures the order still chooses between; a seeded row shows
  * the gate fails F7, the loop-item under-refusal of the uncorrected A5 design; and a fixed seed's generated shapes must
- * hold no admitted race, nor must the joins of one round commit two results when the order they fire in is drawn (DC16).
+ * hold no admitted race, those that end a compensating Event Sub-Process beside its handlers included, nor must the joins
+ * of one round commit two results when the order they fire in is drawn (DC16).
  * The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 
 import {
   activity, base, boundary, callWork, catchEvent, definitionRef, duration, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, signal,
@@ -27,7 +28,7 @@ import { arrivalBesideRound, jobReachesJoin, writeBesideCondition } from "../../
 import { FailureTag, type Program } from "@bpmn-lean/kernel";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
 import { checkModel, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus } from "./schedule-oracle.ts";
-import { roundShapes, shapes } from "./schedule-oracle-shapes.ts";
+import { roundShapes, shapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
 
 type Json = Record<string, unknown>;
 type Model = (program: Json) => Json;
@@ -381,21 +382,14 @@ test("schedule oracle: which of two failing branches runs first decides an admit
   assert.deepEqual(ends("rolledBack", null), [JSON.stringify({ tag: FailureTag.RolledBack, code: "activity-no-outgoing-flow" }), unrepresentable]);
 });
 
-/**
- * The fast lane's generated rows: a fixed seed, so a failure replays. One seed in four draws no shape refused with
- * `flow.concurrentInterference` (16 seeds, 2026-12-16), so after a change of the generator the seed may need one that does.
- */
-const generatedSeed = 3;
-const generatedCount = 60;
-const generatedBounds: Bounds = { depth: 2, cap: 720, total: 5_000 };
-
-test(`schedule oracle: ${String(generatedCount)} shapes of seed ${String(generatedSeed)} hold no admitted race`, (t) => {
+/** Holds `drawn` to the gate policy: no admitted race, and at least `least` of them checked, some racing, each of `codes` met. */
+function holdNoAdmittedRace(t: TestContext, drawn: readonly Shape[], least: number, expected: readonly string[]): void {
   const tally = new Map<string, number>();
   const failures: string[] = [];
   const codes = new Map<string | null, number>();
   let checked = 0;
   let races = 0;
-  for (const shape of shapes(generatedSeed, generatedCount)) {
+  for (const shape of drawn) {
     const admission = admissionOf(programOf(shape.json));
     const { code } = admission;
     if (code !== null && !checkedCodes.includes(code)) continue;
@@ -411,10 +405,34 @@ test(`schedule oracle: ${String(generatedCount)} shapes of seed ${String(generat
   }
   t.diagnostic(JSON.stringify(Object.fromEntries(tally)));
   // A lane whose shapes never race, or whose commands never reach a choice, would pass vacuously.
-  assert.ok(checked >= generatedCount / 2, `only ${String(checked)} shapes reached the oracle`);
+  assert.ok(checked >= least, `only ${String(checked)} shapes reached the oracle`);
   assert.ok(races > 0, "no generated shape raced in any order");
-  for (const code of checkedCodes) assert.ok((codes.get(code) ?? 0) > 0, `no generated shape was refused with ${code}`);
+  for (const code of expected) assert.ok((codes.get(code) ?? 0) > 0, `no generated shape was refused with ${code}`);
   assert.deepEqual(failures, []);
+}
+
+/**
+ * The fast lane's generated rows: a fixed seed, so a failure replays. One seed in four draws no shape refused with
+ * `flow.concurrentInterference` (16 seeds, 2026-12-16), so after a change of the generator the seed may need one that does.
+ */
+const generatedSeed = 3;
+const generatedCount = 60;
+const generatedBounds: Bounds = { depth: 2, cap: 720, total: 5_000 };
+
+test(`schedule oracle: ${String(generatedCount)} shapes of seed ${String(generatedSeed)} hold no admitted race`, (t) => {
+  holdNoAdmittedRace(t, shapes(generatedSeed, generatedCount), generatedCount / 2, checkedCodes);
+});
+
+/**
+ * The fast lane's shapes that end an Event Sub-Process beside the handlers it began: a fixed seed, so a failure replays,
+ * and one that draws a Signal resuming both the catch before its Terminate End and a catch in a handler, a race admission
+ * let through until it counted the handler as removed (8 of 119 seeds draw it, 2026-12-17).
+ */
+const undoneSeed = 20;
+const undoneCount = 24;
+
+test(`schedule oracle: ${String(undoneCount)} shapes of seed ${String(undoneSeed)} that end a compensating Event Sub-Process hold no admitted race`, (t) => {
+  holdNoAdmittedRace(t, undoneShapes(undoneSeed, undoneCount), undoneCount / 2, ["flow.concurrentInterference"]);
 });
 
 /** The joins `J…` of the longest run of firings with no other unit between them, in the order they fired. */

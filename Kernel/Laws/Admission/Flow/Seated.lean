@@ -51,17 +51,6 @@ theorem catcher_seated {program : Program} {element : Element} {visit : Laws.Flo
   | caller _ member => exact fun _ => member
   | outward _ member _ _ outer => exact fun _ => outer member
 
-theorem handlersOf_seated {program : Program} {thrower found : Element}
-    (holds : Laws.Flow.HandlersOf program thrower found) : found ∈ program.elements := by
-  obtain ⟨_, _, held, ⟨atLevel, declared, _⟩⟩ := holds
-  have levelHeld : ∀ element ∈ held, element ∈ program.elements := by
-    rcases atLevel with ⟨_, _, _, ⟨_, _, made⟩⟩ | ⟨_, _, _, ⟨_, made⟩⟩
-    · exact made ▸ fun _ child => mem_children child
-    · exact made ▸ fun _ sibling => mem_siblings sibling
-  induction declared with
-  | here inside => exact levelHeld _ inside
-  | inside _ _ child => exact mem_children child
-
 theorem catcherAlong_seated {program : Program} {chain tag : List ElementId} {element : Element}
     {visit : Laws.Flow.Visit} (catcher : Laws.Flow.CatcherAlong program chain element visit tag) :
     element ∈ program.elements → Seated program visit := by

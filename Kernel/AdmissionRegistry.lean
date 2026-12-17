@@ -443,6 +443,7 @@ def reading (program : Program) : Admission.Flow.Reading :=
   let traits (element : Element) : Option Admission.Work.Traits :=
     element.activity?.map fun (_, payload) => Admission.Work.traits payload.work
   let loop (element : Element) : Option MultiInstance := element.envelope?.bind (·.multiInstance)
+  let read : Admission.Flow.Reading :=
   { writes := Kernel.writes
     locals := fun element => ((loop element).map Admission.MultiInstance.loopLocals).getD []
     fires := fun boundary => catchWrites boundary.subscription
@@ -457,6 +458,7 @@ def reading (program : Program) : Admission.Flow.Reading :=
       (thrownOf element).bind (·.errorCode) <|> if (traits element).any (·.raises) then some none else none
     catchesError := Admission.Subscriptions.catchesError
     escalates := fun element => (thrownOf element).any (·.escalates) }
+  { read with begins := Admission.Flow.handlersBegun read program }
 
 /-- What one closure from `begun` may reach and write, ascending out of Scopes and called processes: the walk every
 closure of a run is held to by the closure law (`packages/differential/test/closure-reach.integration-test.ts`). -/
@@ -472,20 +474,20 @@ def closureChecked (program : Program) (begun : List Admission.Flow.Visit) (take
 
 /-- Whether a looping element's instances race one another where they begin: the closure is
 `Admission.Flow`'s, the loop's mode and condition `Admission.MultiInstance`'s. -/
-def loopInstances (program : Program) (element : Element) : Option String :=
+def loopInstances (reading : Admission.Flow.Reading) (program : Program) (element : Element) : Option String :=
   (element.envelope?.bind (·.multiInstance)).bind fun loop =>
-    let closure := Admission.Flow.Concurrency.instanceClosure (reading program) program element
+    let closure := Admission.Flow.Concurrency.instanceClosure reading program element
     Admission.MultiInstance.concurrentInstances program.options loop closure.races closure.completes
 
 /-- Whether a flow is immediate, then its condition, evaluated in its source's enclosing scope, where a looping source's
 instances are gone, then where it may sit, then whether its branch conflicts with a sibling's. -/
-def flow (program : Program) (entry : Flow) : Option String :=
+def flow (reading : Admission.Flow.Reading) (program : Program) (entry : Flow) : Option String :=
   let source := program.element? entry.source
   let here := { site program (source.bind (·.header.parent)) with
     instances := ((source.bind (·.envelope?)).map (Admission.MultiInstance.instanceNames program.options)).getD [] }
   Admission.Flow.immediate entry <|> Admission.Data.flowCondition program.options.evaluator here entry <|>
     Admission.Flow.conditionalOutflow program entry <|>
-    Admission.Scopes.eventSubProcessFlow program entry <|> Admission.Flow.Concurrency.concurrentBranches (reading program) program entry
+    Admission.Scopes.eventSubProcessFlow program entry <|> Admission.Flow.Concurrency.concurrentBranches reading program entry
 
 /-- A called process's deployment, version and version tag are the population's stamps, which `Population.deploy`
 validates against its registry (PC-SCOPE-03); the population has one tenant, so a tenant stays refused
@@ -632,10 +634,10 @@ def Check.findings (program : Program) (check : Check) : List AdmissionRefusal :
   | .decisionResources => unlocated (Admission.Work.Decision.resources program)
   | .calledProcesses => located program.processes (·.definition.key) calledProcessBinding
   | .eventSubProcesses => levelRefusals program fun elements _ => processEventSubProcesses elements
-  | .flows => located program.flows (·.id.value) (flow program)
+  | .flows => located program.flows (·.id.value) (flow (reading program) program)
   | .elements => located program.elements elementId (element program (program.elements.filter (reading program).compensates))
   | .processStarts => levelRefusals program fun elements _ => processStart elements
-  | .loopInstances => located program.elements elementId (AdmissionRegistry.loopInstances program)
+  | .loopInstances => located program.elements elementId (AdmissionRegistry.loopInstances (reading program) program)
   | .fanOut => located program.elements elementId (Admission.Flow.Concurrency.fanOutConflict (reading program) program)
   | .compensationOrder => (Admission.Flow.Order.unorderedRecords (reading program) program).toList.map
       fun (code, subject, others) => { code, element := some subject.value, related := others.map (·.value) }

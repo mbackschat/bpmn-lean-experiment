@@ -693,7 +693,7 @@ function reading(program: Program): FlowClosure.Reading {
     return activity === null ? null : Work.traits(activity[1].work);
   };
   const loop = (element: Element) => elementEnvelope(element)?.multiInstance ?? null;
-  return {
+  const read: FlowClosure.Reading = {
     writes,
     locals: (element) => {
       const found = loop(element);
@@ -719,7 +719,9 @@ function reading(program: Program): FlowClosure.Reading {
     errorCode: (element) => thrownOf(element)?.errorCode ?? (traits(element)?.raises === true ? { code: null } : null),
     catchesError: Subscriptions.catchesError,
     escalates: (element) => thrownOf(element)?.escalates === true,
+    begins: [],
   };
+  return { ...read, begins: FlowClosure.handlersBegun(read, program) };
 }
 
 /**
@@ -743,10 +745,10 @@ export function closureChecked(program: Program, begun: readonly FlowClosure.Vis
  * Whether a looping element's instances race one another where they begin: the closure is `admission/flow/closure.ts`'s, the
  * loop's mode and condition `admission/multi-instance.ts`'s.
  */
-function loopInstances(program: Program, entry: Element): string | null {
+function loopInstances(read: FlowClosure.Reading, program: Program, entry: Element): string | null {
   const loop = elementEnvelope(entry)?.multiInstance ?? null;
   if (loop === null) return null;
-  const closure = Concurrency.instanceClosure(reading(program), program, entry);
+  const closure = Concurrency.instanceClosure(read, program, entry);
   return MultiInstance.concurrentInstances(program.options, loop, closure.races, closure.completes);
 }
 
@@ -754,14 +756,14 @@ function loopInstances(program: Program, entry: Element): string | null {
  * Whether a flow is immediate, then its condition, evaluated in its source's enclosing scope, where a looping source's
  * instances are gone, then where it may sit, then whether its branch conflicts with a sibling's.
  */
-function flow(program: Program, entry: Flow): string | null {
+function flow(read: FlowClosure.Reading, program: Program, entry: Flow): string | null {
   const source = programElement(program, entry.source);
   const envelope = source === null ? null : elementEnvelope(source);
   const here = { ...site(program, source === null ? null : source.header.parent),
     instances: envelope === null ? [] : MultiInstance.instanceNames(program.options, envelope) };
   return FlowAdmission.immediate(entry) ?? Data.flowCondition(program.options.evaluator, here, entry) ??
     FlowAdmission.conditionalOutflow(program, entry) ??
-    Scopes.eventSubProcessFlow(program, entry) ?? Concurrency.concurrentBranches(reading(program), program, entry);
+    Scopes.eventSubProcessFlow(program, entry) ?? Concurrency.concurrentBranches(read, program, entry);
 }
 
 /**
@@ -989,15 +991,23 @@ function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
     case Check.DecisionResources: return unlocated(Decision.resources(program));
     case Check.CalledProcesses: return located(program.processes, (entry) => entry.definition.key, calledProcessBinding);
     case Check.EventSubProcesses: return levelRefusals(program, (elements) => processEventSubProcesses(elements));
-    case Check.Flows: return located(program.flows, (entry) => entry.id, (entry) => flow(program, entry));
+    case Check.Flows: {
+      const read = reading(program);
+      return located(program.flows, (entry) => entry.id, (entry) => flow(read, program, entry));
+    }
     case Check.Elements: {
       const throws = program.elements.filter(reading(program).compensates);
       return located(program.elements, elementId, (entry) => element(program, throws, entry));
     }
     case Check.ProcessStarts: return levelRefusals(program, (elements) => processStart(elements));
-    case Check.LoopInstances: return located(program.elements, elementId, (entry) => loopInstances(program, entry));
-    case Check.FanOut:
-      return located(program.elements, elementId, (entry) => Concurrency.fanOutConflict(reading(program), program, entry));
+    case Check.LoopInstances: {
+      const read = reading(program);
+      return located(program.elements, elementId, (entry) => loopInstances(read, program, entry));
+    }
+    case Check.FanOut: {
+      const read = reading(program);
+      return located(program.elements, elementId, (entry) => Concurrency.fanOutConflict(read, program, entry));
+    }
     case Check.CompensationOrder: {
       const refused = Order.unorderedRecords(reading(program), program);
       return refused === null ? [] : [{ code: refused[0], element: refused[1], related: refused[2], property: null }];

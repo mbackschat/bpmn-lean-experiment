@@ -88,6 +88,8 @@ export type Reading = Readonly<{
   errorCode: (element: Element) => Readonly<{ code: string | null }> | null;
   catchesError: (subscription: Subscription, code: string | null) => boolean;
   escalates: (element: Element) => boolean;
+  /** Each Compensation throw and Cancel End with the handlers it may begin (`handlersBegun`), read once per admission check. */
+  begins: readonly (readonly [ElementId, readonly ElementId[]])[];
 }>;
 
 /**
@@ -1027,9 +1029,50 @@ export function removesChecked(program: Program, withdrawal: Withdrawal, id: Ele
   return removes;
 }
 
-/** Whether `withdrawal` may remove `id`: it does, or `removesChecked` cannot settle it. */
-export const mayRemove = (program: Program, withdrawal: Withdrawal, id: ElementId): boolean =>
-  removesChecked(program, withdrawal, id) ?? true;
+/**
+ * Whether `id` is one of `handlers`, lies in one, or lies in a called process a Call in one calls; a set that is not closed
+ * counts as holding it.
+ */
+function beneath(program: Program, handlers: ReadonlySet<ElementId>, id: ElementId): boolean {
+  const element = handlers.size === 0 ? null : programElement(program, id);
+  if (element === null) return false;
+  const origins = originsOf(program, element);
+  return origins === null || origins.some((origin) => {
+    const chain = chainOf(program, origin);
+    return chain === null || [origin, ...chain].some((enclosing) => handlers.has(elementHeader(enclosing).id));
+  });
+}
+
+/**
+ * Whether `withdrawal`, whose removed throws may have begun `handlers` (`handlersEnded`), may remove `id`: its region holds
+ * it, or `removesChecked` cannot settle that, or such a handler does. Another throw may have begun the handler, so this
+ * answers more than the run removes; where a removal excuses a conflict, `surelyRemoves` is asked.
+ */
+export const mayRemove = (program: Program, withdrawal: Withdrawal, handlers: ReadonlySet<ElementId>, id: ElementId): boolean =>
+  (removesChecked(program, withdrawal, id) ?? true) || beneath(program, handlers, id);
+
+/** Each Compensation throw and Cancel End of the program with the handlers it may begin (`handlersOf`): `Reading.begins`. */
+export const handlersBegun = (reading: Reading, program: Program): Reading["begins"] =>
+  program.elements.filter(reading.compensates)
+    .map((thrower) => [elementHeader(thrower).id, handlersOf(reading, program, thrower).map((found) => elementHeader(found).id)]);
+
+/**
+ * The handlers the throws `withdrawal` may remove may have begun, with those begun by the throws in such a handler: a
+ * throw's handlers run below it (COMPENSATION-SEMANTICS-SPEC I2), also where they are declared outside its Event
+ * Sub-Process, so its removal ends them. Each round that adds a handler takes a throw more; once every throw's round has
+ * passed, every handler is given.
+ */
+export function handlersEnded(reading: Reading, program: Program, withdrawal: Withdrawal): ReadonlySet<ElementId> {
+  let found: ReadonlySet<ElementId> = new Set();
+  for (let left = reading.begins.length; left > 0; left -= 1) {
+    const before = found;
+    const fresh = reading.begins.filter(([thrower]) => mayRemove(program, withdrawal, before, thrower))
+      .flatMap(([, begun]) => begun).filter((handler) => !before.has(handler));
+    if (fresh.length === 0) return before;
+    found = new Set([...before, ...fresh]);
+  }
+  return new Set(reading.begins.flatMap(([, begun]) => begun));
+}
 
 /** Whether `withdrawal` surely removes `id`: `removesChecked` settles that it does. */
 export const surelyRemoves = (program: Program, withdrawal: Withdrawal, id: ElementId): boolean =>
@@ -1081,10 +1124,11 @@ function heldSubscriptions(program: Program, opening: boolean, element: Element)
  * The names of the Conditional subscriptions that `withdrawals` end by removing what carries them: a boundary's host, a
  * catch, an Event Sub-Process.
  */
-function endedBy(program: Program, withdrawals: readonly Withdrawal[]): NameSet {
+function endedBy(reading: Reading, program: Program, withdrawals: readonly Withdrawal[]): NameSet {
   if (withdrawals.length === 0) return noNames;
+  const removals = withdrawals.map((withdrawal) => [withdrawal, handlersEnded(reading, program, withdrawal)] as const);
   return program.elements.reduce((found, element) => {
-    if (!withdrawals.some((withdrawal) => mayRemove(program, withdrawal, elementHeader(element).id))) return found;
+    if (!removals.some(([withdrawal, handlers]) => mayRemove(program, withdrawal, handlers, elementHeader(element).id))) return found;
     const event = elementEvent(element);
     const caught = event === null ? null : eventPayloadCatch(event[1]);
     const start = eventSubProcessStart(element);
@@ -1227,7 +1271,7 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     const next = visited(visit, chain);
     const released = releases().filter((entry) => !before.includes(visitKey(entry))).map((entry) => [entry, []] as const);
     // Removing a carrier ends its Conditional subscriptions as completing it does.
-    found = joined(found, { reads: union(lifetime(visit), endedBy(program, withdraws.slice(0, withdraws.length - withdrawn))), writes: noNames });
+    found = joined(found, { reads: union(lifetime(visit), endedBy(reading, program, withdraws.slice(0, withdraws.length - withdrawn))), writes: noNames });
     const arms: boolean = !armed && (found.writes.names.length > 0 || found.writes.all);
     frontier = [...rest, ...next, ...released, ...(arms ? conditionalCatches(program).map((entry) => [entry, []] as const) : [])];
     armed ||= arms;

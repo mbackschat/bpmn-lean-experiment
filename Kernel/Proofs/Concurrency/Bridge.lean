@@ -70,12 +70,12 @@ structure Sound (program : Program) (bounded : Region → (Place → Prop) → P
   withdraws : ∀ removed, effect.removes removed → ∃ region, account.withdraws region ∧ bounded region removed
 
 /-- **A removal `own`'s effect `e` makes within a region its account withdraws reaches a place of `other`'s work only at
-an element `other`'s account exposes and the region removes** (K5b, per pair of units enabled together): the `exposed`
+an element `other`'s account exposes and the region may remove** (K5b, per pair of units enabled together): the `exposed`
 half of the `withdraws` bridge, stated of the pair since `bounded` reads where a removal lies, not which unit made it. -/
 def ExposedApart (program : Program) (bounded : Region → (Place → Prop) → Prop) (own other : Account) (e e' : Effect) :
     Prop :=
   ∀ region removed place, own.withdraws region → e.removes removed → bounded region removed → e'.places place →
-    removed place → ∃ id, other.exposed id ∧ Removes program region id
+    removed place → ∃ id, other.exposed id ∧ MayRemove program region id
 
 /-! ## The bridges, one per account field -/
 
@@ -120,7 +120,7 @@ element `other` exposes. -/
 theorem bridge_exposed {program : Program} {bounded : Region → (Place → Prop) → Prop} {own other : Account}
     {e e' : Effect} (exposed : ExposedApart program bounded own other e e') {region : Region} {removed : Place → Prop}
     {place : Place} (withdrawn : own.withdraws region) (removes : e.removes removed) (within : bounded region removed)
-    (lies : e'.places place) (reached : removed place) : ∃ id, other.exposed id ∧ Removes program region id :=
+    (lies : e'.places place) (reached : removed place) : ∃ id, other.exposed id ∧ MayRemove program region id :=
   exposed region removed place withdrawn removes within lies reached
 
 /-! ## Assembly -/
