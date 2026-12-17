@@ -316,6 +316,7 @@ public import Kernel.Proofs.Concurrency.EqualThrow
 public import Kernel.Proofs.Concurrency.EqualToken
 public import Kernel.Proofs.Concurrency.EqualUnit
 public import Kernel.Proofs.Concurrency.EqualUnits
+public import Kernel.Proofs.Concurrency.EqualWitness
 public import Kernel.Proofs.Concurrency.EqualWrite
 public import Kernel.Proofs.Concurrency.EqualWriter
 public import Kernel.Proofs.Concurrency.Fans
