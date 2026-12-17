@@ -77,10 +77,6 @@ theorem conditional_kind {kind : OpenKind} {detail : ConditionalWaitDetail} (fou
 
 /-! ## One evaluation -/
 
-/-- The item with its reading recorded. -/
-def noted (item : OpenItem) (detail : ConditionalWaitDetail) (value : Bool) : OpenItem :=
-  { item with kind := .conditional { detail with lastValue := some value } }
-
 /-- What an evaluation under `edge` does: it records the reading, and fires the item where it turned true. -/
 theorem evaluateItem_edge {ctx : Ctx} (edge : ctx.program.options.conditionalRetrigger = .edge) {item : OpenItem} {trigger : ConditionTrigger}
     {s t : State} {fires : Bool} (ran : evaluateItem ctx item trigger s = .ok (t, fires)) :

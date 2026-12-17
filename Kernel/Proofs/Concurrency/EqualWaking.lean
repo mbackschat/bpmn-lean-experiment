@@ -211,6 +211,18 @@ def wakerRun (ctx : Ctx) (u : UnitKey) (f : FlowId) (d : ElementId) (σ : ScopeO
   andThen (lift (wokenEnded ctx u (.arrive f) (some d) σ)) fun _ =>
   fun s => .ok ({ s with reporting := [] }, ())
 
+/-- What a plain Task's behaviour does. By `unfold`: rewriting with the function's equation would put that equation, which
+names every kind a work waits by, among this module's theorems (KD8). -/
+theorem behaveActivity_plain {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload} {occurrence : Occurrence}
+    {inputs : List (String × Value)} {arrived state : State} (work : payload.work = .none) :
+    Feature.Work.behaveActivity hooks ctx header payload occurrence inputs arrived state =
+      (Feature.Work.completionOutputs ctx state.logicalTimeMs .outputSet payload.envelope.outputs
+        (Feature.Work.activityScope ctx state occurrence.id occurrence.scope) [] []).bind fun written =>
+          .ok (state.signal (.complete occurrence.id .outgoing written .outward)) := by
+  unfold Feature.Work.behaveActivity
+  simp only [work]
+  first | done | rfl
+
 /-- The Task's arrival leaves its begun occurrence and its completion queued, or the outputs' failure. -/
 theorem writer_arrives {ctx : Ctx} {s : State} (formed : WellFormed ctx.program s) (unmarked : Unmarked ctx.program)
     (idle : runningOf s = (.ofRoot .seed, 0, [], [], [], [], {})) {u : UnitKey}
@@ -249,7 +261,7 @@ theorem writer_arrives {ctx : Ctx} {s : State} (formed : WellFormed ctx.program 
   simp only [typed, requireScope, stood, ite_true, role, bind, Except.bind, opened', deferred_unmarked unmarked]
   simp only [dispatch, runStages, entryOf, element, bodyLoop?, activityEntry, Laws.Registry.hooks_enterActivity,
     Laws.Registry.hooks_behaveActivity, Laws.Registry.hooks_openTimers, Feature.Work.openTimers, Feature.Work.enterActivity, noInputs, none_, work,
-    bind, Except.bind, Work.call?, Work.user?, Feature.Work.enterLocal, afterEntry, opensBoundaries, noBoundaries, Feature.Work.behaveActivity,
+    bind, Except.bind, Work.call?, Work.user?, Feature.Work.enterLocal, afterEntry, opensBoundaries, noBoundaries, behaveActivity_plain work,
     Laws.IL.envelope?_activity, Option.bind_some, noLoop, Option.map_none, Option.map_some, Option.any_none, List.isEmpty_nil, Option.isNone_none,
     Option.getD_none, List.foldlM_nil, Feature.Work.instanceFrames, Option.isSome_none, Feature.Work.enterInputs, plain.unframed _ element, pure, Except.pure, Bool.not_true, Bool.not_false, Bool.false_and, Bool.and_self, Bool.false_eq_true, ite_true, ite_false, ite_self]
   have framed : Feature.Work.activityScope ctx t ⟨σ, d, .fresh u 0⟩ σ =
