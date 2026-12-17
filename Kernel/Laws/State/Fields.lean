@@ -206,6 +206,8 @@ def slotRows : List Field := [
     slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with begun := 0 } } }⟩,
   ⟨``Kernel.MultiInstanceRecord.completed, .index [``Kernel.MultiInstanceRecord.iterations] fun state => { state with
     slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with completed := 0 } } }⟩,
+  ⟨``Kernel.MultiInstanceRecord.terminated, .index [``Kernel.MultiInstanceRecord.iterations] fun state => { state with
+    slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with terminated := 0 } } }⟩,
   ⟨``Kernel.MultiInstanceRecord.active, .index [``Kernel.MultiInstanceRecord.iterations] fun state => { state with
     slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with active := ∅ } } }⟩,
   ordered ``Kernel.MultiInstanceRecord.results "the result names one sequential body's instances left, one instance after another",
