@@ -245,10 +245,9 @@ theorem conflict_free {program : Program} (canonical : Canonical program) {own o
           fun acts => apart.1 (interferes_sound canonical (covered checked.1) (covers checked.2) acts),
           fun acts => apart.2 (interferes_sound canonical (covers checked.2) (covered checked.1) acts)⟩
 
-/-- A unit that starts nowhere does nothing. -/
-theorem freed_of_idle {program : Program} {unit : Laws.Flow.WorkUnit} (idle : ∀ visit, ¬ unit.start visit)
-    {taken : Laws.Flow.Thing → Prop} {other : Laws.Flow.Account} :
-    Freed program ((unit.account program).startedBy taken) other ∧ Freed program other ((unit.account program).startedBy taken) := by
+/-- A unit that starts nowhere does nothing, so the empty closure covers it. -/
+theorem idle_covers {program : Program} {unit : Laws.Flow.WorkUnit} (idle : ∀ visit, ¬ unit.start visit)
+    {taken : Laws.Flow.Thing → Prop} : Covers program ((unit.account program).startedBy taken) {} := by
   have still : ∀ {visit chain}, ¬ Laws.Flow.Walked program unit visit chain := by
     intro visit chain walked
     induction walked with
@@ -264,34 +263,47 @@ theorem freed_of_idle {program : Program} {unit : Laws.Flow.WorkUnit} (idle : �
       obtain ⟨_, _, _, ⟨reached, _⟩⟩ := written
       exact still reached
     | compensates acts => exact quiet _ acts
-  have unopened : ∀ thing, ¬ (unit.account program).opens thing := by
-    rintro (id | id) opens
-    · obtain ⟨_, _, ⟨_, reached⟩⟩ := opens
-      exact still reached
-    · obtain ⟨_, acts, _⟩ := opens
-      exact quiet _ acts
-  have unended : ∀ thing, ¬ (unit.account program).ends thing := by
-    rintro (id | id) ends
-    · obtain ⟨_, _, ⟨_, acts⟩⟩ := ends
-      exact quiet _ acts
-    · exact ends
-  have unexposed : ∀ id, ¬ (unit.account program).exposed id := by
-    rintro id (⟨_, _, reached⟩ | ⟨used, uses, _⟩)
-    · exact still reached
-    · exact unused used uses
-  have unprinted : ∀ found, ¬ (unit.account program).footprint found := fun _ ⟨_, _, reached, _⟩ => still reached
-  have own : ¬ Laws.Flow.Interferes program ((unit.account program).startedBy taken) other := by
-    rintro (⟨_, _, ⟨_, _, reached, _⟩, _⟩ | ⟨_, ⟨was, uses, _⟩, _⟩)
-    · exact still reached
-    · exact unused was uses
-  have others : ¬ Laws.Flow.Interferes program other ((unit.account program).startedBy taken) := by
-    rintro (⟨_, id, _, ⟨exposed, _⟩⟩ | ⟨_, _, ⟨_, ⟨was, uses, _⟩, _⟩ | ⟨_, opens | ends⟩⟩)
-    · exact unexposed id exposed
-    · exact unused was uses
-    · exact unopened _ opens
-    · exact unended _ ends
-  exact ⟨⟨fun ⟨own, _, printed, _⟩ => unprinted own printed, own, others⟩,
-    ⟨fun ⟨_, own, _, ⟨printed, _⟩⟩ => unprinted own printed, others, own⟩⟩
+  exact {
+    footprint := fun _ ⟨_, _, reached, _⟩ => absurd reached still
+    withdraws := fun _ ⟨_, _, reached, _⟩ => absurd reached still
+    exposed := by
+      rintro id (⟨_, _, reached⟩ | ⟨used, uses, _⟩)
+      · exact absurd reached still
+      · exact absurd uses (unused used)
+    uses := fun _ ⟨was, uses, _⟩ => absurd uses (unused was)
+    opened := fun _ ⟨_, _, ⟨_, reached⟩⟩ => absurd reached still
+    recorded := fun _ ⟨_, acts, _⟩ => absurd acts (quiet _)
+    ended := fun _ ⟨_, _, ⟨_, acts⟩⟩ => absurd acts (quiet _)
+    kept := fun _ ended => ended }
+
+/-- What the empty closure covers is apart from everything. -/
+theorem freed_of_idle {program : Program} {own other : Laws.Flow.Account} (idle : Covers program own {}) :
+    Freed program own other ∧ Freed program other own := by
+  have races : ¬ Laws.Flow.Races own other := by
+    rintro ⟨found, with_, mine, ⟨_, races⟩⟩
+    obtain ⟨reads, writes⟩ := idle.footprint found mine
+    have clash := NamesWithin.races reads writes (.refl _) (.refl _) races
+    rw [empty_races] at clash
+    cases clash
+  have acts : ¬ Laws.Flow.Interferes program own other := by
+    rintro (⟨region, _, withdraws, _⟩ | ⟨used, uses, _⟩)
+    · obtain ⟨_, inside, _⟩ := idle.withdraws region withdraws; cases inside
+    · obtain ⟨_, inside, _⟩ := idle.uses used uses; cases inside
+  have others : ¬ Laws.Flow.Interferes program other own := by
+    rintro (⟨_, id, _, ⟨exposed, _⟩⟩ | ⟨⟨thing, _, _⟩, _, ⟨found, uses, _⟩ | ⟨_, acted⟩⟩)
+    · rcases idle.exposed id exposed with inside | ⟨_, inside, _⟩ <;> cases inside
+    · obtain ⟨_, inside, _⟩ := idle.uses found uses; cases inside
+    · cases thing with
+      | subscriptions id =>
+        rcases acted with opens | ends
+        · cases idle.opened id opens
+        · cases (idle.ended id ends).1
+      | records id =>
+        rcases acted with opens | ends
+        · obtain ⟨_, inside, _⟩ := idle.recorded id opens; cases inside
+        · exact idle.kept id ends
+  exact ⟨⟨races, acts, others⟩, ⟨fun ⟨one, two, mine, ⟨yours, clash⟩⟩ => races ⟨two, one, yours, mine, races_symm clash⟩,
+    others, acts⟩⟩
 
 /-! ## What a broadcast took -/
 
@@ -415,9 +427,9 @@ theorem branchesAgainst_free {reading : Reading} {program : Program} (ground : G
   | wakes signal =>
     obtain ⟨checked, checked'⟩ := conflict_checked first
     by_cases idle : ∀ visit, ¬ (Laws.Flow.wake program own signal).start visit
-    · exact (freed_of_idle idle).1
+    · exact (freed_of_idle (idle_covers idle)).1
     by_cases idle' : ∀ visit, ¬ (Laws.Flow.wake program other signal).start visit
-    · exact (freed_of_idle idle').2
+    · exact (freed_of_idle (idle_covers idle')).2
     obtain ⟨one, woken, subscription, ⟨has, caught, signals, same⟩⟩ := Classical.not_forall_not.mp idle
     obtain ⟨two, woken'⟩ := Classical.not_forall_not.mp idle'
     have listed' := (wakes_listed ground follows checked halts.1 woken).2

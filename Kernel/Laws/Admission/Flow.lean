@@ -715,6 +715,14 @@ theorem canonical_of_references {program : Program} (admitted : Kernel.Admission
     rw [looked, unique_of_nodup_map ids.2.1 located foundListed boundary listed named]
   · cases admitted
 
+/-- `Program.enteredChildren` lists the children the law says a Scope's entry begins. -/
+theorem enteredChildren_iff {program : Program} {id : ElementId} {child : Element} :
+    child ∈ program.enteredChildren id ↔ Laws.Flow.EnteredChildren program id child := by
+  rw [enteredChildren_eq, List.mem_filter]
+  refine and_congr_right fun inside => ?_
+  rw [siblings_child inside]
+  simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true']
+
 /-! ## Flow targets -/
 
 /-- A program `references` admits resolves every flow's target, which bounds `reaches`' rounds (`reaches_settled`). -/

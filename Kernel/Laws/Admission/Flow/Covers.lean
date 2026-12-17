@@ -60,6 +60,11 @@ open Kernel.Admission.Flow (Reading Closure Withdrawal closureWalk checkedWalk r
   | .passes _ => {}
   | .released _ => {}
 
+/-- Whether a token that runs through `element` may end there: it goes on nowhere and, a Scope, begins nothing. -/
+@[expose] def endsHere (program : Program) (element : Element) : Bool :=
+  (Kernel.Admission.Flow.continuing program element ++
+    ((element.scope?).map fun (header, _) => program.enteredChildren header.id).getD []).isEmpty
+
 /-- The answer `found` holds everything the visit `visit` does: what its run reads and writes, the regions it removes, the
 names of what it opens or ends, and the elements it begins and runs. -/
 structure Counted (reading : Reading) (program : Program) (walk : Kernel.Admission.Flow.Walk) (found : Closure)
@@ -73,6 +78,8 @@ structure Counted (reading : Reading) (program : Program) (walk : Kernel.Admissi
     ∀ wakes ∈ opened program element (stopsAt reading walk element), wakes ∈ found.wakes
   completed : ∀ element, (visit = .completes element ∨ (visit = .enters element ∧ stopsAt reading walk element = false)) →
     element.header.id ∈ found.completed
+  ends : ∀ element, visit = .enters element → stopsAt reading walk element = false → endsHere program element = true →
+    found.ends = true
 
 /-- `after` holds what `before` does. -/
 structure Keeps (before after : Closure) : Prop where
@@ -82,6 +89,7 @@ structure Keeps (before after : Closure) : Prop where
   begun : ∀ id ∈ before.begun, id ∈ after.begun
   completed : ∀ id ∈ before.completed, id ∈ after.completed
   wakes : ∀ visit ∈ before.wakes, visit ∈ after.wakes
+  ends : before.ends = true → after.ends = true
 
 theorem Counted.keep {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk} {before after : Closure}
     {visit : Kernel.Admission.Flow.Visit} {chain : List ElementId} (counted : Counted reading program walk before visit chain)
@@ -94,6 +102,7 @@ theorem Counted.keep {reading : Reading} {program : Program} {walk : Kernel.Admi
   begun element same := ⟨keeps.begun _ (counted.begun element same).1, fun wakes inside =>
     keeps.wakes _ ((counted.begun element same).2 wakes inside)⟩
   completed element ran := keeps.completed _ (counted.completed element ran)
+  ends element same goes nowhere := keeps.ends (counted.ends element same goes nowhere)
 
 /-- Every visit `found` took is counted in it. -/
 @[expose] def Counts (reading : Reading) (program : Program) (walk : Kernel.Admission.Flow.Walk) (found : Closure) : Prop :=
@@ -120,7 +129,7 @@ private theorem finished {reading : Reading} {program : Program} {walk : Kernel.
   subst made
   have same := footprint_reads found.footprint (wokenReads program found.footprint.writes)
   refine ⟨fun taken inside => (counts taken inside).keep ⟨(footprint_left _ _).1, ?_,
-    fun _ => id, fun _ => id, fun _ => id, fun _ => id⟩, ?_⟩
+    fun _ => id, fun _ => id, fun _ => id, fun _ => id, id⟩, ?_⟩
   · show NamesWithin _ (found.footprint.union _).writes
     rw [same]
     exact NamesWithin.refl _
@@ -147,7 +156,10 @@ private theorem visit_counts {reading : Reading} {program : Program} {walk : Ker
       ∀ wakes ∈ opened program element (stopsAt reading walk element), wakes ∈ after.wakes)
     (completed : (∀ id ∈ found.completed, id ∈ after.completed) ∧ ∀ element,
       (visit = .completes element ∨ (visit = .enters element ∧ stopsAt reading walk element = false)) →
-        element.header.id ∈ after.completed) : Counts reading program walk after := by
+        element.header.id ∈ after.completed)
+    (ends : (found.ends = true → after.ends = true) ∧ ∀ element, visit = .enters element →
+      stopsAt reading walk element = false → endsHere program element = true → after.ends = true) :
+    Counts reading program walk after := by
   have reads : ∀ {names : NameSet}, NamesWithin names base.reads → NamesWithin names after.footprint.reads :=
     fun within => foot ▸ within.trans (footprint_left _ _).1
   have writes : ∀ {names : NameSet}, NamesWithin names base.writes → NamesWithin names after.footprint.writes :=
@@ -156,9 +168,9 @@ private theorem visit_counts {reading : Reading} {program : Program} {walk : Ker
       (endedBy program (removedBy reading program walk chain visit))) after.footprint.reads :=
     foot ▸ (footprint_right base { reads := _ }).1
   refine counts.step took
-    ⟨reads kept.1, writes kept.2, fun _ inside => removed ▸ List.mem_append_right _ inside, begun.1, completed.1, opens.1⟩
+    ⟨reads kept.1, writes kept.2, fun _ inside => removed ▸ List.mem_append_right _ inside, begun.1, completed.1, opens.1, ends.1⟩
     ⟨reads ran.1, writes ran.2, (NamesWithin.refl _).left.trans added, fun _ inside => removed ▸ List.mem_append_left _ inside,
-      (NamesWithin.refl _).right.trans added, fun element same => ⟨begun.2 element same, opens.2 element same⟩, completed.2⟩
+      (NamesWithin.refl _).right.trans added, fun element same => ⟨begun.2 element same, opens.2 element same⟩, completed.2, ends.2⟩
 
 private theorem search_counts {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk} :
     ∀ (fuel : Nat) (frontier : List Taken) (seen : List ((Nat × ElementId) × List ElementId)) (found : Closure)
@@ -182,24 +194,27 @@ private theorem search_counts {reading : Reading} {program : Program} {walk : Ke
           refine ih _ _ _ _ (visit_counts counts (visit := .fires boundary) (chain := chain) rfl (found.footprint.union { writes := { names := reading.fires boundary } })
             (by dsimp only [lifetimeNames, removedBy]; rw [take_new])
             (footprint_left _ _) (footprint_right _ _) rfl ⟨fun _ => id, fun _ same => (nomatch same)⟩ ⟨fun _ => id, fun _ same => (nomatch same)⟩
-            ⟨fun _ => id, fun _ same => same.elim (fun same => (nomatch same)) fun same => (nomatch same.1)⟩)
+            ⟨fun _ => id, fun _ same => same.elim (fun same => (nomatch same)) fun same => (nomatch same.1)⟩
+            ⟨id, fun _ same => (nomatch same)⟩)
         | passes element =>
           refine ih _ _ _ _ (visit_counts counts (visit := .passes element) (chain := chain) rfl (found.footprint.union (contribution reading program element).footprint)
             (by dsimp only [lifetimeNames, removedBy]; rw [take_new]; rfl)
             (footprint_left _ _) (footprint_right _ _) rfl ⟨fun _ => id, fun _ same => (nomatch same)⟩ ⟨fun _ => id, fun _ same => (nomatch same)⟩
-            ⟨fun _ => id, fun _ same => same.elim (fun same => (nomatch same)) fun same => (nomatch same.1)⟩)
+            ⟨fun _ => id, fun _ same => same.elim (fun same => (nomatch same)) fun same => (nomatch same.1)⟩
+            ⟨id, fun _ same => (nomatch same)⟩)
         | released element =>
           refine ih _ _ _ _ (visit_counts counts (visit := .released element) (chain := chain) rfl (found.footprint)
             (by dsimp only [lifetimeNames, removedBy]; rw [Nat.sub_self, List.take_zero])
             ⟨NamesWithin.refl _, NamesWithin.refl _⟩ ⟨NamesWithin.empty _, NamesWithin.empty _⟩ rfl ⟨fun _ => id, fun _ same => (nomatch same)⟩ ⟨fun _ => id, fun _ same => (nomatch same)⟩
-            ⟨fun _ => id, fun _ same => same.elim (fun same => (nomatch same)) fun same => (nomatch same.1)⟩)
+            ⟨fun _ => id, fun _ same => same.elim (fun same => (nomatch same)) fun same => (nomatch same.1)⟩
+            ⟨id, fun _ same => (nomatch same)⟩)
         | completes element =>
           refine ih _ _ _ _ (visit_counts counts (visit := .completes element) (chain := chain) rfl
             (found.footprint.union (contribution reading program element).footprint)
             (by dsimp only [lifetimeNames, removedBy]; rw [← List.append_assoc, take_new]; rfl)
             (footprint_left _ _) (footprint_right _ _) (List.append_assoc ..).symm ⟨fun _ => id, fun _ same => (nomatch same)⟩
             ⟨fun _ => id, fun _ same => (nomatch same)⟩
-            ⟨fun _ => List.mem_cons_of_mem _, fun _ same => ?_⟩)
+            ⟨fun _ => List.mem_cons_of_mem _, fun _ same => ?_⟩ ⟨id, fun _ same => (nomatch same)⟩)
           rcases same with same | same
           · cases same; exact List.mem_cons_self
           · cases same.1
@@ -219,7 +234,8 @@ private theorem search_counts {reading : Reading} {program : Program} {walk : Ke
               (by dsimp only [lifetimeNames, removedBy]; rw [take_new, halted]; rfl)
               (footprint_left _ _) ?_
               (by dsimp only [removedBy]; rw [halted]; rfl) ⟨fun _ => List.mem_cons_of_mem _, begins⟩
-              ⟨fun _ => List.mem_append_left _, halted ▸ opens⟩ ⟨fun _ => id, fun _ same => ?_⟩)
+              ⟨fun _ => List.mem_append_left _, halted ▸ opens⟩ ⟨fun _ => id, fun _ same => ?_⟩
+              ⟨id, fun _ same goes => by cases same; rw [halted] at goes; cases goes⟩)
             · simp only [ranNames, halted, ite_true]
               exact footprint_right found.footprint { reads := beginReads program element }
             · rcases same with same | ⟨same, runs⟩
@@ -233,7 +249,9 @@ private theorem search_counts {reading : Reading} {program : Program} {walk : Ke
               (by dsimp only [lifetimeNames, removedBy]; rw [← List.append_assoc, take_new, halted]; rfl)
               (footprint_left _ _) ?_
               (by dsimp only [removedBy]; rw [halted]; exact (List.append_assoc ..).symm) ⟨fun _ => List.mem_cons_of_mem _, begins⟩
-              ⟨fun _ => List.mem_append_left _, halted ▸ opens⟩ ⟨fun _ => List.mem_cons_of_mem _, fun _ same => ?_⟩)
+              ⟨fun _ => List.mem_append_left _, halted ▸ opens⟩ ⟨fun _ => List.mem_cons_of_mem _, fun _ same => ?_⟩
+              ⟨fun ended => Bool.or_eq_true_iff.mpr (.inl ended), fun _ same _ nowhere => by
+                cases same; exact Bool.or_eq_true_iff.mpr (.inr nowhere)⟩)
             · simp only [ranNames, halted, Bool.false_eq_true, ite_false]
               exact footprint_right _ _
             · rcases same with same | ⟨same, _⟩

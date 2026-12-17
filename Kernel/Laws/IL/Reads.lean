@@ -191,6 +191,10 @@ theorem NamesWithin.races {own other more wider : Footprint} (reads : NamesWithi
   exact Bool.or_eq_true_iff.mpr ((Bool.or_eq_true_iff.mp races).imp
     (met writes (.union otherReads.left otherWrites.right)) (met otherWrites reads))
 
+/-- What reads and writes nothing races with nothing. -/
+theorem empty_races {other : Footprint} : Footprint.races {} other = false := by
+  simp [Footprint.races, NameSet.meets]
+
 /-- Two footprints that race do in either order. -/
 theorem races_symm {own other : Footprint} (races : own.races other = true) : other.races own = true := by
   have parts : ∀ {left one two : NameSet}, left.meets (one.union two) = true → left.meets one = true ∨ left.meets two = true := by

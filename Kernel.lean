@@ -68,6 +68,7 @@ public import Kernel.Laws.Admission.Flow.Concurrency
 public import Kernel.Laws.Admission.Flow.Covered
 public import Kernel.Laws.Admission.Flow.Covers
 public import Kernel.Laws.Admission.Flow.Level
+public import Kernel.Laws.Admission.Flow.Mechanisms
 public import Kernel.Laws.Admission.Flow.Seated
 public import Kernel.Laws.Admission.MultiInstance
 public import Kernel.Laws.Admission.Profile

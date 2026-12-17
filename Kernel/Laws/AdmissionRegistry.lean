@@ -2,7 +2,7 @@ module
 
 public import Kernel.AdmissionRegistry
 public import Kernel.Laws.Admission.Flow
-public import Kernel.Laws.Admission.Flow.Branches
+public import Kernel.Laws.Admission.Flow.Mechanisms
 public import Kernel.Laws.Admission.Profile
 public import Kernel.Laws.IL.Entered
 public import Kernel.Laws.IL.Nested
@@ -702,5 +702,47 @@ theorem split_of_admit {program : Program} (admitted : AdmissionRegistry.admit p
   | split member forks leaves distinct closing pair =>
     exact Laws.Admission.Flow.branches_apart grounded (references_of_admit admitted) scheduled
       (branches_of_admit admitted member) forks leaves distinct closing pair
+
+/-- An admitted program's elements passed the check of every mechanism that queues at an element. -/
+theorem fanOuts_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {element : Element} (member : element ∈ program.elements) :
+    Laws.Admission.Flow.FanOutsFree (reading program) program element := by
+  have passed := findings_nil_of_admit admitted .fanOut (by simp [Check.sequence])
+  simp only [Check.findings, located, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
+  exact Laws.Admission.Flow.fanOuts_free scheduled (passed element member)
+
+/-- **The children every Scope of an admitted program begins together are apart** (`QueuingMechanism.entered`). -/
+theorem entered_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .entered left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | entered member has first second distinct closing pair =>
+    exact Laws.Admission.Flow.entered_apart grounded (references_of_admit admitted) member has
+      (fanOuts_of_admit admitted scheduled member).entered first second distinct closing pair
+
+/-- **Every Escalation throw of an admitted program goes on apart from what it starts beside itself**
+(`QueuingMechanism.escalated`). -/
+theorem escalated_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .escalated left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | escalated member escalates catcher continues =>
+    exact Laws.Admission.Flow.escalated_apart grounded member
+      (fanOuts_of_admit admitted scheduled member).escalated escalates catcher continues
+
+/-- **The joins one round of an admitted program fires go on apart** (`QueuingMechanism.rejoined`). -/
+theorem rejoined_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .rejoined left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | rejoined member other joins offered distinct =>
+    exact Laws.Admission.Flow.rejoined_apart grounded other
+      (fanOuts_of_admit admitted scheduled member).rejoined joins offered distinct
+  | rejoinedItself member joins holds =>
+    exact Laws.Admission.Flow.rejoined_again (Laws.Admission.Flow.references_resolve (references_of_admit admitted)) grounded member
+      (fanOuts_of_admit admitted scheduled member).rejoined joins holds
 
 end Kernel.Laws.AdmissionRegistry

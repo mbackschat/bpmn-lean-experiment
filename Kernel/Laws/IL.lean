@@ -306,4 +306,9 @@ theorem beginReads_within {program : Program} {element : Element} :
   unfold footprint
   exact (NamesWithin.refl _).left.left
 
+/-- Every mechanism but a split's and a loop's queues at an element. -/
+theorem queuedAt_element {mechanism : QueuingMechanism} (notSplit : mechanism ≠ .split) (notInstances : mechanism ≠ .instances) :
+    mechanism.queuedAt = .element := by
+  cases mechanism <;> first | rfl | exact absurd rfl notSplit | exact absurd rfl notInstances
+
 end Kernel.Laws.IL

@@ -995,6 +995,21 @@ theorem checkedWalk_covers : Covers program (unit.account program) (checkedWalk 
       exact ⟨(acts act).2.1, by simp only [ground.canonical.element element (acts act).1, Option.any_some, hosts]⟩
     kept := fun _ none => none }
 
+/-- A unit a token of which may end, the checked closure says so (`InstanceClosure.completes`). -/
+theorem checkedWalk_ends (ends : Laws.Flow.Ends program unit) : (checkedWalk reading program walk begun).ends = true := by
+  obtain ⟨element, ⟨chain, reached⟩, going, ⟨nowhere, childless⟩⟩ := ends
+  obtain ⟨_, _, counted⟩ := walked_counted ground follows checked reached
+  refine counted.ends element rfl (stop_false ground.faithful (goes_on follows.within going)) ?_
+  unfold endsHere
+  rw [continuing_nil nowhere, List.nil_append]
+  cases typed : element.scope? with
+  | none => rfl
+  | some found =>
+    obtain ⟨header, payload⟩ := found
+    simp only [Option.map_some, Option.getD_some, List.isEmpty_iff]
+    exact List.eq_nil_iff_forall_not_mem.mpr fun child inside =>
+      childless header payload child typed (enteredChildren_iff.mp inside)
+
 end
 
 end Kernel.Laws.Admission.Flow
