@@ -18,6 +18,7 @@ import {
   programBoundary,
   programChildren,
   programElement,
+  triggerIsCompensation,
   type CalledProcess,
   type Element,
   type ElementId,
@@ -238,32 +239,59 @@ export function membership(program: Program): string | null {
 }
 
 /**
+ * The levels whose records a throw in `level` takes, `null` a process level: its own and those outward through Event
+ * Sub-Processes, up to the first level of another kind (COMPENSATION-SEMANTICS-SPEC I2). A Compensation Event Sub-Process
+ * ends the walk: it is its Scope's own handler, whose throws compensate what the Scope kept (§10.7.1).
+ */
+function reachedFrom(program: Program, fuel: number, level: ElementId | null): readonly (ElementId | null)[] {
+  if (fuel === 0) return [];
+  if (level === null) return [null];
+  const element = programElement(program, level);
+  const scope = element === null ? null : elementScope(element);
+  const start = scope === null ? null : eventSubProcessOf(scope[1]);
+  const passed = scope !== null && start !== null && !triggerIsCompensation(start[0].trigger);
+  return [level, ...(passed ? reachedFrom(program, fuel - 1, scope[0].parent) : [])];
+}
+
+/**
  * When a Sub-Process completes, the records retained in it pass to its compensation handler or, without one, to its
  * parent (BPMN 2.0.2 §13.5.5); that implicit compensation is contradictory while BPMN21-403 is open. A subject is
- * refused when the Scope retaining it hands its records to the parent occurrence, where a throw that begins compensation
- * shares that parent, unless `ImplicitCompensation.EverySubProcess` keeps them there as the Scope's group (CIB-INT-0036). A Scope
- * with a handler keeps them for that handler, whose own throws compensate them recursively (§10.7.1). `throws` lists the
- * throws that begin compensation handlers: Compensation throws and Cancel Ends, which compensate their Transaction
+ * refused when the Scope retaining it hands its records to the parent occurrence, whose records a throw that begins
+ * compensation takes (`reachedFrom`), unless `ImplicitCompensation.EverySubProcess` keeps them there as the Scope's group
+ * (CIB-INT-0036). A throw inside the retaining Scope itself, an Event Sub-Process, finds them only in a later occurrence,
+ * which one that interrupts (`interrupts`) never has. A Scope with a handler keeps them for that handler, whose own
+ * throws compensate them recursively (§10.7.1). `throws` lists the throws that begin compensation handlers: Compensation throws and Cancel Ends, which compensate their Transaction
  * (§10.5.5 Cancel Event; `admission/propagation.ts` `throwReading`).
  */
-function handOn(program: Program, throws: readonly Element[], fuel: number, scope: ElementId | null): string | null {
+function handOn(
+  program: Program, interrupts: (payload: ScopePayload) => boolean, throws: readonly Element[], fuel: number, scope: ElementId | null,
+): string | null {
   if (fuel === 0 || scope === null) return null;
   const retaining = programElement(program, scope);
   if (retaining === null) return null;
   if ((elementEnvelope(retaining)?.compensationHandlers.length ?? 0) > 0) return null;
   const parent = elementHeader(retaining).parent;
   switch (program.options.implicitCompensation) {
-    case ImplicitCompensation.Refused:
-      if (throws.some((thrower) => elementHeader(thrower).parent === parent)) return "compensation.implicit";
-      return handOn(program, throws, fuel - 1, parent);
+    case ImplicitCompensation.Refused: {
+      const held = elementScope(retaining);
+      const once = held !== null && interrupts(held[1]);
+      const takes = (thrower: Element): boolean => {
+        const levels = reachedFrom(program, program.elements.length + 1, elementHeader(thrower).parent);
+        return levels.includes(parent) && !(once && levels.includes(scope));
+      };
+      if (throws.some(takes)) return "compensation.implicit";
+      return handOn(program, interrupts, throws, fuel - 1, parent);
+    }
     case ImplicitCompensation.EverySubProcess:
-      return handOn(program, throws, fuel - 1, parent);
+      return handOn(program, interrupts, throws, fuel - 1, parent);
   }
   return assertNever(program.options.implicitCompensation);
 }
 
-export function nestedCompensation(program: Program, throws: readonly Element[], header: Header, envelope: Envelope): string | null {
-  return envelope.compensationHandlers.length === 0 ? null : handOn(program, throws, program.elements.length + 1, header.parent);
+export function nestedCompensation(
+  program: Program, interrupts: (payload: ScopePayload) => boolean, throws: readonly Element[], header: Header, envelope: Envelope,
+): string | null {
+  return envelope.compensationHandlers.length === 0 ? null : handOn(program, interrupts, throws, program.elements.length + 1, header.parent);
 }
 
 /**

@@ -64,6 +64,19 @@ const associating = (container: Json | null) => (program: Json): Json => {
 /** `E` becomes a Compensation End beside the Sub-Process. */
 const compensatingEnd = (program: Json): Json => replace(program, "E", end("E", compensate));
 
+/** `program` beside an Event Sub-Process `V` that a Timer starts, `VS -> VE`, whose End throws `record`. */
+const eventSubProcessEnding = (record: Json | string, program: Json): Json =>
+  withFlows(append(program, scope("V", timerStart), start("VS", duration("PT1S"), [], "V"), end("VE", record, "V")), flow("vv", "VS", "VE"));
+
+/**
+ * `T` becomes an Event Sub-Process `XS -> U -> XE` that a Timer starts, whose User Task `U` is compensable by `H` inside
+ * it and whose End throws untargeted Compensation.
+ */
+const recoveringItself = (interrupting: boolean) => (program: Json): Json =>
+  withFlows(append(task(scope("T", eventSubProcess(duration("PT1S"), interrupting)))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+    start("XS", duration("PT1S"), [], "T"), activity("U", userWork(), { compensationHandlers: ["H"] }, "T"), end("XE", compensate, "T"),
+    activity("H", "manual", { forCompensation: true }, "T")), flow("xu", "XS", "U"), flow("ux", "U", "XE"));
+
 /**
  * `T` becomes a Transaction `XS -> P -> X` whose Cancel End `X` its Cancel boundary `XB` catches, and `P` a Sub-Process
  * `PS -> W -> PE` without a handler whose User Task `W` is compensable by `HW`.
@@ -217,6 +230,21 @@ export const rows: readonly Row[] = [
     description: "a compensable Task in a Sub-Process without a handler, beside a Compensation throw, unless implicit compensation groups it",
     mutate: (program) => compensatingEnd(retaining()(program)),
     control: (program) => compensatingEnd(retaining()(withOptions(program, { implicitCompensation: "everySubProcess" }))),
+  },
+  {
+    // An Event Sub-Process's untargeted throw takes the records of the Scope holding it (COMPENSATION-SEMANTICS-SPEC I2).
+    code: "compensation.implicit",
+    description: "a compensable Task in a Sub-Process without a handler, beside an Event Sub-Process that throws Compensation",
+    mutate: (program) => eventSubProcessEnding(compensate, retaining()(program)),
+    control: (program) => eventSubProcessEnding("none", retaining()(program)),
+  },
+  {
+    // Only a later occurrence of the Event Sub-Process finds the records an earlier one handed on, so one that
+    // interrupts, which runs once, takes its own alone.
+    code: "compensation.implicit",
+    description: "an Event Sub-Process that compensates its own Task and may run again; one that interrupts may",
+    mutate: recoveringItself(false),
+    control: recoveringItself(true),
   },
   {
     // A Cancel End begins the Transaction's handlers as a Compensation throw does (BPMN 2.0.2 §10.5.5 Cancel Event).

@@ -555,7 +555,7 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
         () => Subscriptions.boundaries(program.options, subscriptionReading(program, header.parent),
           { transaction: false, escalation: workIsUser(payload.work) || call !== null }, payload.envelope.boundaries),
         () => boundaryData(program, header, payload.envelope.boundaries),
-        () => Scopes.nestedCompensation(program, throws, header, payload.envelope),
+        () => Scopes.nestedCompensation(program, interruptingEventSubProcess, throws, header, payload.envelope),
         () => Scopes.boundaryDependency(program, header, payload.envelope),
       );
     }
@@ -588,7 +588,7 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
           program.options, subscriptionReading(program, header.parent), { transaction: Scopes.isTransaction(payload), escalation: true },
           payload.envelope.boundaries),
         () => boundaryData(program, header, payload.envelope.boundaries),
-        () => Scopes.nestedCompensation(program, throws, header, payload.envelope),
+        () => Scopes.nestedCompensation(program, interruptingEventSubProcess, throws, header, payload.envelope),
         () => Scopes.boundaryDependency(program, header, payload.envelope),
       );
     }

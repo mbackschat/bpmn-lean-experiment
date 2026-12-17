@@ -342,7 +342,7 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       Admission.Subscriptions.boundaries program.options (subscriptionReading program header.parent)
         { transaction := false, escalation := payload.work.isUser || payload.work.call?.isSome } payload.envelope.boundaries <|>
       boundaryData program header payload.envelope.boundaries <|>
-      Admission.Scopes.nestedCompensation program throws header payload.envelope <|>
+      Admission.Scopes.nestedCompensation program interruptingEventSubProcess throws header payload.envelope <|>
       Admission.Scopes.boundaryDependency program header payload.envelope
   | .scope header payload =>
     envelopeData program header payload.envelope [] <|>
@@ -363,7 +363,7 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       Admission.Subscriptions.boundaries program.options (subscriptionReading program header.parent)
         { transaction := Admission.Scopes.isTransaction payload, escalation := true } payload.envelope.boundaries <|>
       boundaryData program header payload.envelope.boundaries <|>
-      Admission.Scopes.nestedCompensation program throws header payload.envelope <|>
+      Admission.Scopes.nestedCompensation program interruptingEventSubProcess throws header payload.envelope <|>
       Admission.Scopes.boundaryDependency program header payload.envelope
   | .event header payload =>
     Admission.Flow.endOutflow payload <|>
