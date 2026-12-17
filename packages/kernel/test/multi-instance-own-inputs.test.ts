@@ -24,10 +24,10 @@ const cib = {
   multiInstanceCounters: "cibLocals", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt",
 };
 
-type Loop = Readonly<{ mode: "parallel" | "sequential"; work?: Json; input?: string; condition?: Json | null; outflow?: Json }>;
+type Loop = Readonly<{ mode: "parallel" | "sequential"; work?: Json; input?: string; condition?: Json | null; outflow?: Json; output?: string | null }>;
 
-function looping({ mode, work = userWork(), input = "halt", condition = named("halt"), outflow }: Loop): Json {
-  const characteristics = loop({ mode, inputDataItem: null, outputDataItem: null, elementVariable: "item", completionCondition: condition });
+function looping({ mode, work = userWork(), input = "halt", condition = named("halt"), outflow, output = null }: Loop): Json {
+  const characteristics = loop({ mode, inputDataItem: null, outputDataItem: output, elementVariable: "item", completionCondition: condition });
   const flows = outflow === undefined ? [flow("a", "T", "E")] : [{ ...flow("a", "T", "E"), condition: outflow }, flow("b", "T", "E")];
   return wired(withOptions(model(
     [start("S"), activity("T", work, { multiInstance: characteristics, inputs: [mapping(input, said(true))] }), end("E")],
@@ -63,10 +63,13 @@ for (const mode of ["parallel", "sequential"] as const) {
     assert.deepEqual([state.status, open(state)], ["completed", []]);
   });
 
-  test(`a submission naming a looping User Task's own input stays with the instance (${mode})`, () => {
-    const state = run(looping({ mode, condition: null }), [completed([{ name: "halt", value: { kind: "string", value: "late" } }])]);
-    assert.deepEqual(atRoot(state, "halt"), { tag: "bool", value: false });
-  });
+  for (const output of [null, "halt"]) {
+    const submitted = output === null ? "a submission" : "an output data item";
+    test(`${submitted} naming a looping User Task's own input stays with the instance (${mode})`, () => {
+      const late = completed([{ name: "halt", value: { kind: "string", value: "late" } }]);
+      assert.deepEqual(atRoot(run(looping({ mode, condition: null, output }), [late]), "halt"), { tag: "bool", value: false });
+    });
+  }
 
   test(`an outgoing condition of a looping Activity may not read what only an instance holds (${mode})`, () => {
     const refusal = (outflow: Json): string | null => {
