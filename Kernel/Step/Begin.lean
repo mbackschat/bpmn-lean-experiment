@@ -7,16 +7,18 @@ public import Kernel.Step.Stale
 
 /-! # Step: the begin pipeline
 
-What a begin makes of its occurrence, in R-69's stage order: the counter it numbers on (`roleOf`), the feature it is
-handed to, or for a Multi-Instance body the Multi-Instance feature (`dispatch`), and, for the families whose entry
-creates subscriptions, the stages of the begin's own micro-step: the entry (`Hooks.enterActivity`, `Hooks.enterSubProcess`,
-`Hooks.enterBody`), an Event Sub-Process start's values (`writeStart`), the offer of the writes made so far to the items
-already open (`offerBegun`), the opening of every subscription the entry created with its first Conditional evaluation
-(`Hooks.armBegun`), and the behaviour, which runs only while no firing of that evaluation interrupts the occurrence
-(`afterEntry`). The start listeners' stage is empty: the kernel admits no listener. Every begin, queued, deferred or a
-held occurrence's release (`Step.rearrive`), runs through it, and so does a staged instance's release (R-01), whose
-staging opened nothing. Split from `Kernel.Step` along that contract (guard 10); the one module besides `Kernel.Step`
-that calls pipeline hooks (`Hooks.writeOutputs`, `Hooks.written`, guard 17).
+What a begin makes of its occurrence, in R-69's stage order, one unit for every element kind (`runStages`): the counter it
+numbers on (`roleOf`), then its element's entry (`entryOf`), which evaluates the inputs, enters the scope occurrence the
+element has, writes an Event Sub-Process start's values (`writeStart`) and opens a catch Event's own item, or holds the
+occurrence; then what the entry leaves (`Proceeds`, `afterEntry`): the offer of the writes made so far to the items already
+open (`offerBegun`), the opening of everything else the begin opens, subscriptions first and an Activity's own Timers after
+its boundaries (`Hooks.openBegun`, `Hooks.openTimers`), the first evaluation of the Conditionals it opened
+(`Hooks.evaluateBegun`), and the behaviour, which runs only while no firing of that evaluation interrupts the occurrence. A
+start listener (R-18) belongs between the Timers and that evaluation: CIB runs it once the scope's subscriptions and Timers stand and before it
+dispatches the delayed events (`PvmAtomicOperationActivityExecute.java:42-61`). Every begin, queued, deferred or a held
+occurrence's release (`Step.rearrive`), runs through here, and so does a staged instance's release (R-01), whose staging
+opened nothing. Split from `Kernel.Step` along that contract (guard 10); the one module besides `Kernel.Step` that calls
+pipeline hooks (`Hooks.writeOutputs`, `Hooks.written`, guard 17).
 -/
 
 public section
@@ -46,7 +48,7 @@ def writeStart (hooks : Hooks) (ctx : Ctx) (occurrence : OccurrenceId) (writes :
 /-- R-69's stage 4a: offer the micro-step's writes no stage offered yet, an Event Sub-Process's start values among them
 (`writeStart`), to the open Conditional items (`Hooks.written`), and mark them offered (`Draft.offered`), so
 `Step.conclude` does not offer them again. It runs before the begin opens its own items, which see those writes at their
-first evaluation instead (`Hooks.armBegun`): a write is offered only to the items open when it was made. CIB dispatches
+first evaluation instead (`Hooks.evaluateBegun`): a write is offered only to the items open when it was made. CIB dispatches
 the variable events it delayed to the Conditionals outside the begun scope, skipped as starting, before it evaluates the
 begun scope's own (`PvmExecutionImpl.java:2215-2223`). The releases those writes make stay `conclude`'s (`queueReleases`),
 which reads every write. -/
@@ -54,17 +56,35 @@ def offerBegun (hooks : Hooks) (ctx : Ctx) (state : State) : Outcome := do
   let offered ← hooks.written ctx (state.writes.drop state.draft.offered) state
   .ok { offered with draft := { offered.draft with offered := state.writes.length } }
 
+/-- What an entry that proceeded leaves to its begin's later stages: whether the begin opens the occurrence's boundaries or
+arms, the scope occurrence whose Event Sub-Process starts it opens, the Timers of its own the Activity opens, and the
+behaviour. -/
+structure Proceeds where
+  boundaries : Bool := false
+  opened : Option ScopeOccurrenceId := none
+  timers : State → Outcome := .ok
+  behave : State → Outcome
+
 /-- Stages 2 to 5 of a begin whose entry proceeded: offer the writes made so far to the items already open (stage 4a,
-`offerBegun`); open the begun occurrence's boundaries when `boundaries` asks and the Event Sub-Process starts of the scope
-occurrence `opened` its entry entered, evaluating their Conditionals once (stages 2 and 4b, `Hooks.armBegun`); then the
-behaviour `behave`, unless a firing of that evaluation interrupts the occurrence
-(`PvmAtomicOperationActivityExecute.java:42-61`). A stage-4a firing is queued, and its removal behind it, so it suppresses
-no behaviour. With nothing to open the behaviour runs on the entered state, and `Step.conclude` offers the writes. -/
-def afterEntry (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (boundaries : Bool)
-    (opened : Option ScopeOccurrenceId) (behave : State → Outcome) (state : State) : Outcome := do
-  if !boundaries && opened.isNone then behave state else
-  let (armed, interrupted) ← hooks.armBegun ctx occurrence boundaries opened (← offerBegun hooks ctx state)
-  if interrupted then .ok armed else behave armed
+`offerBegun`); open what the begin opens, unevaluated (stage 2, `Hooks.openBegun`, then `next.timers`); evaluate the
+Conditionals among it once (stage 4b, `Hooks.evaluateBegun`); then the behaviour, unless a firing of that evaluation
+interrupts the occurrence (`PvmAtomicOperationActivityExecute.java:42-61`). So an interrupted task has spent the numbers
+of the Timers it opened, as CIB has created and deleted their jobs. A stage-4a firing is queued, and its removal behind
+it, so it suppresses no behaviour. With no Conditional to open nothing is evaluated, and `Step.conclude` offers the
+writes. -/
+def afterEntry (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (next : Proceeds) (state : State) : Outcome := do
+  if !next.boundaries && next.opened.isNone then next.behave (← next.timers state) else
+  let opened ← hooks.openBegun ctx occurrence next.boundaries next.opened (← offerBegun hooks ctx state)
+  let (evaluated, interrupted) ← hooks.evaluateBegun ctx occurrence next.boundaries next.opened (← next.timers opened)
+  if interrupted then .ok evaluated else next.behave evaluated
+
+/-- The one begin unit, for every element kind: its entry `enter`, then, unless the entry held the occurrence, the
+later stages (`afterEntry`). -/
+def runStages (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (enter : State → Except Failure (State × Option Proceeds))
+    (state : State) : Outcome := do
+  match ← enter state with
+  | (held, none) => .ok held
+  | (entered, some next) => afterEntry hooks ctx occurrence next entered
 
 /-- Whether a begin opens the boundaries of an occurrence whose element carries `envelope`: any it declares, but on a
 Multi-Instance instance, whose boundaries are its body's. -/
@@ -79,80 +99,80 @@ scope occurrence its begin entered. -/
 def startsInstance (state : State) (scope : ScopeOccurrenceId) : Bool :=
   (state.scopeOf? scope).any fun entry => entry.id == State.root || entry.calledInstance.isSome
 
-/-- The begin of a start Event's occurrence: for an instance's start, `afterEntry` over the root's Event Sub-Process
-starts with the start Event's arrival as its behaviour; any other start Event arrives at once. -/
-def beginStart (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPayload) (trigger : StartTrigger)
-    (occurrence : Occurrence) (state : State) : Outcome :=
-  afterEntry hooks ctx occurrence false (if startsInstance state occurrence.scope then some occurrence.scope else none)
-    (hooks.arriveStart ctx header payload trigger occurrence) state
+/-- The entry of a start Event's occurrence: an instance's start opens the root's Event Sub-Process starts. -/
+def startEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPayload) (trigger : StartTrigger)
+    (occurrence : Occurrence) (state : State) : Except Failure (State × Option Proceeds) :=
+  .ok (state, some { opened := if startsInstance state occurrence.scope then some occurrence.scope else none
+                     behave := hooks.arriveStart ctx header payload trigger occurrence })
 
-/-- The begin of a Gateway occurrence: its arrival, then, for an Event-Based Gateway, `afterEntry` over its arms with no
-behaviour left (CIB creates the arms' subscriptions as the gateway's activity starts and evaluates their Conditionals in
-`PvmAtomicOperationActivityExecute`; `EventBasedGatewayActivityBehavior.execute` does nothing). -/
-def beginGateway (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : GatewayPayload) (occurrence : Occurrence)
-    (state : State) : Outcome := do
-  let (arrived, arms) ← hooks.arriveGateway ctx header payload occurrence state
-  afterEntry hooks ctx occurrence arms none .ok arrived
+/-- The entry of a Gateway occurrence: an Event-Based Gateway's begin opens its arms. A join's arrival parks, or fires where
+the profile fires in place, as its behaviour. -/
+def gatewayEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : GatewayPayload) (occurrence : Occurrence)
+    (state : State) : Except Failure (State × Option Proceeds) :=
+  .ok (state, some { boundaries := hooks.opensArms ctx header payload occurrence, behave := hooks.arriveGateway ctx header payload occurrence })
 
-/-- The begin of an Activity occurrence of any work kind: its entry, then, unless held, `afterEntry` over its boundaries
-with its behaviour (CIB's `PvmAtomicOperationActivityExecute` runs for every activity behaviour). -/
-def beginActivity (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ActivityPayload) (occurrence : Occurrence)
-    (state : State) : Outcome := do
-  match ← hooks.enterActivity ctx header payload occurrence state with
-  | (held, none) => .ok held
-  | (entered, some inputs) =>
-    afterEntry hooks ctx occurrence (opensBoundaries payload.envelope) none
-      (hooks.behaveActivity ctx header payload occurrence inputs state) entered
+/-- The entry of an Activity occurrence of any work kind. -/
+def activityEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ActivityPayload) (occurrence : Occurrence)
+    (state : State) : Except Failure (State × Option Proceeds) := do
+  let (entered, inputs) ← hooks.enterActivity ctx header payload occurrence state
+  .ok (entered, inputs.map fun inputs =>
+    { boundaries := opensBoundaries payload.envelope, timers := hooks.openTimers ctx payload occurrence
+      behave := hooks.behaveActivity ctx header payload occurrence inputs state })
 
-/-- The begin of a Scope occurrence: its entry, an Event Sub-Process start's values (`writeStart`), then `afterEntry`
-over its boundaries and the starts of the scope occurrence it entered, with its behaviour. -/
-def beginScope (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : Occurrence)
-    (entry : ScopeEntry) (writes : List (String × Value)) (state : State) : Outcome := do
+/-- The entry of a Scope occurrence, with an Event Sub-Process start's values (`writeStart`). -/
+def scopeEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : Occurrence)
+    (entry : ScopeEntry) (writes : List (String × Value)) (state : State) : Except Failure (State × Option Proceeds) := do
   match ← hooks.enterSubProcess ctx header payload occurrence entry state with
-  | (held, none) => .ok held
+  | (held, none) => .ok (held, none)
   | (entered, some scope) =>
-    afterEntry hooks ctx occurrence (opensBoundaries payload.envelope) (some scope)
-      (hooks.behaveSubProcess ctx header payload entry scope) (← writeStart hooks ctx occurrence.id writes entered)
+    .ok (← writeStart hooks ctx occurrence.id writes entered,
+      some { boundaries := opensBoundaries payload.envelope, opened := some scope
+             behave := hooks.behaveSubProcess ctx header payload entry scope })
 
-/-- The begin of a Multi-Instance body: its entry, then `afterEntry` over its boundaries, with its count read and its
-instances' begins as its behaviour. Its body scope occurrence has no Event Sub-Process starts of its own: each instance's are opened by the
-instance's begin. -/
-def beginBody (hooks : Hooks) (ctx : Ctx) (header : Header) (envelope : Envelope) (loop : MultiInstance)
-    (occurrence : Occurrence) (state : State) : Outcome := do
-  match ← hooks.enterBody ctx header envelope loop occurrence state with
-  | (done, none) => .ok done
-  | (entered, some scope) =>
-    afterEntry hooks ctx occurrence (!envelope.boundaries.isEmpty) none
-      (hooks.behaveBody ctx header envelope loop occurrence scope) entered
+/-- The entry of a Multi-Instance body. -/
+def bodyEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (envelope : Envelope) (loop : MultiInstance)
+    (occurrence : Occurrence) (state : State) : Except Failure (State × Option Proceeds) := do
+  let (entered, scope) ← hooks.enterBody ctx header envelope loop occurrence state
+  .ok (entered, scope.map fun scope =>
+    { boundaries := !envelope.boundaries.isEmpty, behave := hooks.behaveBody ctx header envelope loop occurrence scope })
 
-/-- Dispatch a begun occurrence to its element's feature, through the begin pipeline for an Activity, a Scope and a
-Multi-Instance body; each instance of a body runs as an ordinary occurrence of the element. A begin of any other
-family carries no start values: only an Event Sub-Process's begin does (`Feature.Subscriptions.fireEventStart`), so
-one elsewhere is the invariant failure `writeStart` would raise. -/
-def dispatch (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : ScopeEntry) (trigger : StartTrigger)
-    (writes : List (String × Value)) (state : State) : Outcome :=
-  let written (arrived : Outcome) : Outcome :=
-    if writes.isEmpty then arrived else .error (.semanticFailure .invariant "start-writes-without-scope")
-  let toElement (element : Element) : Outcome :=
+/-- The entry of an Event occurrence: a catch opens its own item (D5), a throw and a Link open nothing. -/
+def eventEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : EventPayload) (occurrence : Occurrence)
+    (state : State) : Except Failure (State × Option Proceeds) :=
+  match payload.role with
+  | .catch subscription => do
+    .ok (← hooks.openCatch ctx subscription occurrence state, some { behave := hooks.behaveCatch ctx occurrence })
+  | .throw thrown => .ok (state, some { behave := hooks.arriveThrow ctx header payload thrown occurrence })
+  | .linkCatch _ => .ok (state, some { behave := hooks.arriveLink ctx header payload occurrence })
+  | .linkThrow _ => .ok (state, some { behave := hooks.arriveLink ctx header payload occurrence })
+
+/-- The entry a begun occurrence's element gives its begin (`runStages`). A begin of any family but a Scope carries no start
+values: only an Event Sub-Process's begin does (`Feature.Subscriptions.fireEventStart`), so one elsewhere is the
+invariant failure `writeStart` would raise. -/
+def entryOf (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : ScopeEntry) (trigger : StartTrigger)
+    (writes : List (String × Value)) (state : State) : Except Failure (State × Option Proceeds) :=
+  let written (entered : Except Failure (State × Option Proceeds)) : Except Failure (State × Option Proceeds) :=
+    if writes.isEmpty then entered else .error (.semanticFailure .invariant "start-writes-without-scope")
+  let toElement (element : Element) : Except Failure (State × Option Proceeds) :=
     match element with
-    | .activity header payload => written (beginActivity hooks ctx header payload occurrence state)
-    | .scope header payload => beginScope hooks ctx header payload occurrence entry writes state
-    | .gateway header payload => written (beginGateway hooks ctx header payload occurrence state)
+    | .activity header payload => written (activityEntry hooks ctx header payload occurrence state)
+    | .scope header payload => scopeEntry hooks ctx header payload occurrence entry writes state
+    | .gateway header payload => written (gatewayEntry hooks ctx header payload occurrence state)
     | .start header payload =>
       if occurrence.incoming.isSome then .error (.semanticFailure .invariant "flow-into-start-event")
-      else written (beginStart hooks ctx header payload trigger occurrence state)
-    | .event header payload =>
-      match payload.role with
-      | .catch subscription => written (hooks.arriveCatch ctx header payload subscription occurrence state)
-      | .throw thrown => written (hooks.arriveThrow ctx header payload thrown occurrence state)
-      | .linkCatch _ => written (hooks.arriveLink ctx header payload occurrence state)
-      | .linkThrow _ => written (hooks.arriveLink ctx header payload occurrence state)
+      else written (startEntry hooks ctx header payload trigger occurrence state)
+    | .event header payload => written (eventEntry hooks ctx header payload occurrence state)
   match ctx.program.element? occurrence.element with
   | none => .error (.semanticFailure .invariant "begin-without-element")
   | some element =>
     match bodyLoop? element occurrence with
-    | some (envelope, loop) => written (beginBody hooks ctx element.header envelope loop occurrence state)
+    | some (envelope, loop) => written (bodyEntry hooks ctx element.header envelope loop occurrence state)
     | none => toElement element
+
+/-- Dispatch a begun occurrence: the one begin unit over its element's entry. -/
+def dispatch (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : ScopeEntry) (trigger : StartTrigger)
+    (writes : List (String × Value)) (state : State) : Outcome :=
+  runStages hooks ctx occurrence (entryOf hooks ctx occurrence entry trigger writes) state
 
 /-- The counter an occurrence numbers under: a Multi-Instance Activity's body apart from its instances. -/
 def roleOf (program : Program) (request : BeginRequest) : ActivationRole :=

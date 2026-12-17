@@ -54,7 +54,7 @@ def PublicIdsApart (program : Program) : Prop :=
 of its input list (`copiedMappings`, its `variables="all"` entries being refused at admission) evaluated against what
 the Call's scope occurrence sees. Stated of a Call's begin, its entry `Hooks.enterActivity` and its behaviour
 `Hooks.behaveActivity` on the state the entry left, which `Step` runs when the Call's occurrence begins; a Call with
-boundaries runs their arming `Hooks.armBegun` between them (R-69), within `Laws.Subscriptions.ArmFrame`. The
+boundaries opens and evaluates them between the two (`Hooks.openBegun`, `Hooks.evaluateBegun`, R-69), within `Laws.Step.ArmFrame`. The
 failed-source half is `FailedSourcesRead`.
 
 P0 stated it for some mappings, which any list of literal mappings rebuilding the installed frame witnesses, so it is

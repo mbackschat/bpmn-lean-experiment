@@ -103,7 +103,7 @@ function implicitStart(ctx: Ctx, scope: ElementId): Result<readonly ElementId[]>
 /**
  * Enter the Scope's occurrence with its input mappings as locals, answering the scope occurrence it entered, or, where a
  * Data Association's source is unavailable, do what `unavailable` says. Its boundaries and Event Sub-Process starts are
- * opened by its begin after the entry (R-69, `step/begin.ts#beginScope`), its start Event begun by `behaveSubProcess`
+ * opened by its begin after the entry (R-69, `step/begin.ts#scopeEntry`), its start Event begun by `behaveSubProcess`
  * after them.
  */
 function enter(

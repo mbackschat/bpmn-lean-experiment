@@ -8,8 +8,9 @@ import all Kernel.Step.Begin
 
 /-! # Laws of the begin pipeline
 
-What a committed stage of R-69's begin pipeline (`Kernel.Step.Begin`) ran: an entry, then, unless it held, the opening
-of the begun occurrence's subscriptions (`Hooks.armBegun`) and its behaviour. `Kernel.Laws.Step` reads a begin through
+What a committed stage of R-69's begin pipeline (`Kernel.Step.Begin`) ran: an entry, then, unless it held, the opening of
+what the begun occurrence opens (`Hooks.openBegun`, `Hooks.openTimers`), its first evaluation (`Hooks.evaluateBegun`) and its
+behaviour. `Kernel.Laws.Step` reads a begin through
 these. Nothing executable imports this module.
 -/
 
@@ -28,29 +29,49 @@ theorem offerBegun_ok {hooks : Hooks} {ctx : Ctx} {state after : State} (ran : o
   obtain ⟨offered, offering, ran⟩ := bind_ok ran
   exact ⟨offered, offering, (Except.ok.inj ran).symm⟩
 
-/-- What a committed `afterEntry` ran: the behaviour on the entered state, with nothing to open, or the offer of the
-writes made so far, the opening and then, unless a firing of the opening interrupts the occurrence, the behaviour on the
-opened state. -/
-theorem afterEntry_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {boundaries : Bool}
-    {opened : Option ScopeOccurrenceId} {behave : State → Outcome} {state after : State}
-    (ran : afterEntry hooks ctx occurrence boundaries opened behave state = .ok after) :
-    behave state = .ok after ∨ ∃ offered armed interrupted, offerBegun hooks ctx state = .ok offered ∧
-      hooks.armBegun ctx occurrence boundaries opened offered = .ok (armed, interrupted) ∧
-        (after = armed ∨ behave armed = .ok after) := by
+/-- What a committed `afterEntry` ran: with nothing to open, the Timers and the behaviour; or the offer of the writes made
+so far, the opening, the Timers, the first evaluation and then, unless a firing of it interrupts the occurrence, the
+behaviour on the state it left. -/
+theorem afterEntry_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {next : Proceeds} {state after : State}
+    (ran : afterEntry hooks ctx occurrence next state = .ok after) :
+    (∃ timed, next.timers state = .ok timed ∧ next.behave timed = .ok after) ∨
+      ∃ offered opened timed evaluated interrupted, offerBegun hooks ctx state = .ok offered ∧
+        hooks.openBegun ctx occurrence next.boundaries next.opened offered = .ok opened ∧ next.timers opened = .ok timed ∧
+          hooks.evaluateBegun ctx occurrence next.boundaries next.opened timed = .ok (evaluated, interrupted) ∧
+            (after = evaluated ∨ next.behave evaluated = .ok after) := by
   unfold afterEntry at ran
   split at ran
-  · exact .inl ran
+  · obtain ⟨timed, timing, ran⟩ := bind_ok ran
+    exact .inl ⟨timed, timing, ran⟩
   · obtain ⟨offered, offering, ran⟩ := bind_ok ran
-    obtain ⟨⟨armed, interrupted⟩, arming, ran⟩ := bind_ok ran
+    obtain ⟨opened, opening, ran⟩ := bind_ok ran
+    obtain ⟨timed, timing, ran⟩ := bind_ok ran
+    obtain ⟨⟨evaluated, interrupted⟩, evaluation, ran⟩ := bind_ok ran
+    refine .inr ⟨offered, opened, timed, evaluated, interrupted, offering, opening, timing, evaluation, ?_⟩
     dsimp only at ran
     split at ran
-    · exact .inr ⟨offered, armed, interrupted, offering, arming, .inl (Except.ok.inj ran).symm⟩
-    · exact .inr ⟨offered, armed, interrupted, offering, arming, .inr ran⟩
+    · exact .inl (Except.ok.inj ran).symm
+    · exact .inr ran
 
-/-- With nothing to open, `afterEntry` is its behaviour. -/
-theorem afterEntry_idle (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (behave : State → Outcome) (state : State) :
-    afterEntry hooks ctx occurrence false none behave state = behave state := by
-  unfold afterEntry; rfl
+/-- **The begin unit, stated once over its stages**: a committed begin of any element kind ran its entry and, unless the
+entry held the occurrence, the later stages. -/
+theorem runStages_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence}
+    {enter : State → Except Failure (State × Option Proceeds)} {state after : State}
+    (ran : runStages hooks ctx occurrence enter state = .ok after) :
+    ∃ entered result, enter state = .ok (entered, result) ∧ ((result = none ∧ after = entered) ∨
+      ∃ next, result = some next ∧ afterEntry hooks ctx occurrence next entered = .ok after) := by
+  unfold runStages at ran
+  obtain ⟨⟨entered, result⟩, entering, ran⟩ := bind_ok ran
+  refine ⟨entered, result, entering, ?_⟩
+  rcases result with _ | next
+  · cases ran; exact .inl ⟨rfl, rfl⟩
+  · exact .inr ⟨next, rfl, ran⟩
+
+/-- A begin reads its entry at the begun state alone. -/
+theorem runStages_congr {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence}
+    {enter enter' : State → Except Failure (State × Option Proceeds)} {state : State} (same : enter state = enter' state) :
+    runStages hooks ctx occurrence enter state = runStages hooks ctx occurrence enter' state := by
+  unfold runStages; rw [same]
 
 /-- A start Event that starts its instance (`startsInstance`) begins in a scope occurrence the state finds. -/
 theorem startsInstance_found {state : State} {scope : ScopeOccurrenceId} (starts : startsInstance state scope = true) :
@@ -60,61 +81,91 @@ theorem startsInstance_found {state : State} {scope : ScopeOccurrenceId} (starts
   | none => rw [found] at starts; cases starts
   | some entry => exact ⟨entry, rfl⟩
 
-theorem beginStart_eq (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPayload) (trigger : StartTrigger)
-    (occurrence : Occurrence) (state : State) :
-    beginStart hooks ctx header payload trigger occurrence state =
-      afterEntry hooks ctx occurrence false (if startsInstance state occurrence.scope then some occurrence.scope else none)
-        (hooks.arriveStart ctx header payload trigger occurrence) state := by
-  unfold beginStart; rfl
+theorem startEntry_eq (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPayload) (trigger : StartTrigger)
+    (occurrence : Occurrence) (state : State) : startEntry hooks ctx header payload trigger occurrence state =
+      .ok (state, some { opened := if startsInstance state occurrence.scope then some occurrence.scope else none
+                         behave := hooks.arriveStart ctx header payload trigger occurrence }) := by
+  unfold startEntry; rfl
 
-/-- What a committed `beginActivity` ran: the entry, and unless it held, `afterEntry` with the behaviour. -/
-theorem beginActivity_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
-    {occurrence : Occurrence} {state after : State}
-    (ran : beginActivity hooks ctx header payload occurrence state = .ok after) :
-    ∃ entered result, hooks.enterActivity ctx header payload occurrence state = .ok (entered, result) ∧
-      ((result = none ∧ after = entered) ∨ ∃ inputs, result = some inputs ∧
-        afterEntry hooks ctx occurrence (opensBoundaries payload.envelope) none
-          (hooks.behaveActivity ctx header payload occurrence inputs state) entered = .ok after) := by
-  unfold beginActivity at ran
-  obtain ⟨⟨entered, result⟩, entry, ran⟩ := bind_ok ran
-  refine ⟨entered, result, entry, ?_⟩
-  rcases result with _ | inputs
-  · cases ran; exact .inl ⟨rfl, rfl⟩
-  · exact .inr ⟨inputs, rfl, ran⟩
+theorem gatewayEntry_eq (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : GatewayPayload) (occurrence : Occurrence)
+    (state : State) : gatewayEntry hooks ctx header payload occurrence state =
+      .ok (state, some { boundaries := hooks.opensArms ctx header payload occurrence
+                         behave := hooks.arriveGateway ctx header payload occurrence }) := by
+  unfold gatewayEntry; rfl
 
-/-- What a committed `beginScope` ran: the entry, and unless it held, the start values and `afterEntry` with the
-behaviour. -/
-theorem beginScope_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : ScopePayload}
+/-- A Gateway's begin that opens nothing is its behaviour. -/
+theorem gatewayBegin_idle {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : GatewayPayload} {occurrence : Occurrence}
+    {state after : State} (idle : hooks.opensArms ctx header payload occurrence = false)
+    (ran : runStages hooks ctx occurrence (gatewayEntry hooks ctx header payload occurrence) state = .ok after) :
+    hooks.arriveGateway ctx header payload occurrence state = .ok after := by
+  unfold runStages gatewayEntry afterEntry at ran
+  simpa [idle, bind, Except.bind] using ran
+
+/-- What a committed `activityEntry` ran: the entry hook, and what it leaves unless it held. -/
+theorem activityEntry_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
+    {occurrence : Occurrence} {state entered : State} {result : Option Proceeds}
+    (ran : activityEntry hooks ctx header payload occurrence state = .ok (entered, result)) :
+    ∃ inputs, hooks.enterActivity ctx header payload occurrence state = .ok (entered, inputs) ∧
+      result = inputs.map fun inputs => { boundaries := opensBoundaries payload.envelope
+                                          timers := hooks.openTimers ctx payload occurrence
+                                          behave := hooks.behaveActivity ctx header payload occurrence inputs state } := by
+  unfold activityEntry at ran
+  obtain ⟨⟨_, inputs⟩, entry, ran⟩ := bind_ok ran
+  cases ran
+  exact ⟨inputs, entry, rfl⟩
+
+/-- What a committed `scopeEntry` ran: the entry hook, and unless it held, the start values. -/
+theorem scopeEntry_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : ScopePayload}
     {occurrence : Occurrence} {entry : ScopeEntry} {writes : List (String × Value)} {state after : State}
-    (ran : beginScope hooks ctx header payload occurrence entry writes state = .ok after) :
-    ∃ entered result, hooks.enterSubProcess ctx header payload occurrence entry state = .ok (entered, result) ∧
-      ((result = none ∧ after = entered) ∨ ∃ scope written, result = some scope ∧
-        writeStart hooks ctx occurrence.id writes entered = .ok written ∧
-        afterEntry hooks ctx occurrence (opensBoundaries payload.envelope) (some scope)
-          (hooks.behaveSubProcess ctx header payload entry scope) written = .ok after) := by
-  unfold beginScope at ran
-  obtain ⟨⟨entered, result⟩, entry_, ran⟩ := bind_ok ran
-  refine ⟨entered, result, entry_, ?_⟩
-  rcases result with _ | scope
-  · cases ran; exact .inl ⟨rfl, rfl⟩
+    {result : Option Proceeds} (ran : scopeEntry hooks ctx header payload occurrence entry writes state = .ok (after, result)) :
+    ∃ entered scope?, hooks.enterSubProcess ctx header payload occurrence entry state = .ok (entered, scope?) ∧
+      ((scope? = none ∧ result = none ∧ after = entered) ∨ ∃ scope, scope? = some scope ∧
+        writeStart hooks ctx occurrence.id writes entered = .ok after ∧
+        result = some { boundaries := opensBoundaries payload.envelope, opened := some scope
+                        behave := hooks.behaveSubProcess ctx header payload entry scope }) := by
+  unfold scopeEntry at ran
+  obtain ⟨⟨entered, scope?⟩, entering, ran⟩ := bind_ok ran
+  refine ⟨entered, scope?, entering, ?_⟩
+  rcases scope? with _ | scope
+  · cases ran; exact .inl ⟨rfl, rfl, rfl⟩
   · obtain ⟨written, write, ran⟩ := bind_ok ran
-    exact .inr ⟨scope, written, rfl, write, ran⟩
+    cases ran
+    exact .inr ⟨scope, rfl, write, rfl⟩
 
-/-- What a committed `beginBody` ran: the entry, and unless it held the body, `afterEntry` with the body's behaviour in
-the scope occurrence the entry entered. -/
-theorem beginBody_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
-    {occurrence : Occurrence} {state after : State}
-    (ran : beginBody hooks ctx header envelope loop occurrence state = .ok after) :
-    ∃ entered result, hooks.enterBody ctx header envelope loop occurrence state = .ok (entered, result) ∧
-      ((result = none ∧ after = entered) ∨ ∃ scope, result = some scope ∧
-        afterEntry hooks ctx occurrence (!envelope.boundaries.isEmpty) none
-          (hooks.behaveBody ctx header envelope loop occurrence scope) entered = .ok after) := by
-  unfold beginBody at ran
-  obtain ⟨⟨entered, result⟩, entry, ran⟩ := bind_ok ran
-  refine ⟨entered, result, entry, ?_⟩
-  rcases result with _ | scope
-  · cases ran; exact .inl ⟨rfl, rfl⟩
-  · exact .inr ⟨scope, rfl, ran⟩
+/-- What a committed `bodyEntry` ran: the entry hook, and what it leaves unless it held the body. -/
+theorem bodyEntry_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
+    {occurrence : Occurrence} {state entered : State} {result : Option Proceeds}
+    (ran : bodyEntry hooks ctx header envelope loop occurrence state = .ok (entered, result)) :
+    ∃ scope, hooks.enterBody ctx header envelope loop occurrence state = .ok (entered, scope) ∧
+      result = scope.map fun scope => { boundaries := !envelope.boundaries.isEmpty
+                                        behave := hooks.behaveBody ctx header envelope loop occurrence scope } := by
+  unfold bodyEntry at ran
+  obtain ⟨⟨_, scope⟩, entry, ran⟩ := bind_ok ran
+  cases ran
+  exact ⟨scope, entry, rfl⟩
+
+/-- What a committed catch Event's entry ran: the opening of its own item, unevaluated. -/
+theorem eventEntry_catch {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : EventPayload} {subscription : Subscription}
+    {occurrence : Occurrence} {state entered : State} {result : Option Proceeds} (role : payload.role = .catch subscription)
+    (ran : eventEntry hooks ctx header payload occurrence state = .ok (entered, result)) :
+    hooks.openCatch ctx subscription occurrence state = .ok entered ∧
+      result = some { behave := hooks.behaveCatch ctx occurrence } := by
+  simp only [eventEntry, role] at ran
+  obtain ⟨_, opening, ran⟩ := bind_ok ran
+  cases ran
+  exact ⟨opening, rfl⟩
+
+theorem eventEntry_throw {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : EventPayload} {thrown : Throw}
+    {occurrence : Occurrence} {state : State} (role : payload.role = .throw thrown) :
+    eventEntry hooks ctx header payload occurrence state =
+      .ok (state, some { behave := hooks.arriveThrow ctx header payload thrown occurrence }) := by
+  simp only [eventEntry, role]
+
+theorem eventEntry_link {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : EventPayload}
+    {occurrence : Occurrence} {state : State} (role : ∃ name, payload.role = .linkCatch name ∨ payload.role = .linkThrow name) :
+    eventEntry hooks ctx header payload occurrence state =
+      .ok (state, some { behave := hooks.arriveLink ctx header payload occurrence }) := by
+  obtain ⟨name, role | role⟩ := role <;> simp only [eventEntry, role]
 
 /-- A committed begin issued the occurrence `State.beginOccurrence` makes, numbered under `Step.roleOf`, and ran its
 begin pipeline (`dispatch`), which writes its start's values. -/
@@ -168,23 +219,15 @@ theorem roleOf_body {program : Program} {request : BeginRequest} : roleOf progra
   generalize (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = loops
   cases request.continuation <;> cases loops <;> simp
 
-/-- An occurrence of a Gateway goes to its begin (`beginGateway`): a Gateway has no envelope, so no loop wraps it, and
-its begin carries no start values. -/
+/-- An occurrence of a Gateway goes to its begin: a Gateway has no envelope, so no loop wraps it, and its begin carries no
+start values. -/
 theorem dispatch_gateway {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {entry : ScopeEntry}
     {trigger : StartTrigger} {state : State} {header : Header} {payload : GatewayPayload}
     (element : ctx.program.element? occurrence.element = some (.gateway header payload)) :
-    dispatch hooks ctx occurrence entry trigger [] state = beginGateway hooks ctx header payload occurrence state := by
-  simp [dispatch, element, bodyLoop?, Laws.IL.envelope?_gateway]
-
-/-- What a committed `beginGateway` ran: the Gateway's arrival, then `afterEntry` over its arms when it asked. -/
-theorem beginGateway_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : GatewayPayload}
-    {occurrence : Occurrence} {state after : State}
-    (ran : beginGateway hooks ctx header payload occurrence state = .ok after) :
-    ∃ arrived arms, hooks.arriveGateway ctx header payload occurrence state = .ok (arrived, arms) ∧
-      afterEntry hooks ctx occurrence arms none .ok arrived = .ok after := by
-  unfold beginGateway at ran
-  obtain ⟨⟨arrived, arms⟩, arriving, ran⟩ := bind_ok ran
-  exact ⟨arrived, arms, arriving, ran⟩
+    dispatch hooks ctx occurrence entry trigger [] state =
+      runStages hooks ctx occurrence (gatewayEntry hooks ctx header payload occurrence) state := by
+  unfold dispatch
+  exact runStages_congr (by simp [entryOf, element, bodyLoop?, Laws.IL.envelope?_gateway])
 
 /-- A committed begin began in a scope occurrence that stands (`Step.requireScope`). -/
 theorem begin_scope {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state next : State}
@@ -201,61 +244,72 @@ numbered as a body. -/
 theorem dispatch_unstarted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {entry : ScopeEntry}
     {trigger : StartTrigger} {writes : List (String × Value)} {state after : State}
     (ran : dispatch hooks ctx occurrence entry trigger writes state = .ok after) :
-    (∃ header payload, beginStart hooks ctx header payload trigger occurrence state = .ok after) ∨
+    (∃ header payload, runStages hooks ctx occurrence (startEntry hooks ctx header payload trigger occurrence) state = .ok after) ∨
       BodyArrives hooks ctx occurrence state after ∨
       ((ctx.program.element? occurrence.element).bind (·.start?) = none ∧ (occurrence.role = .multiInstanceBody →
         ((ctx.program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance) = none) ∧
         Arrives hooks ctx occurrence entry writes state after) := by
   unfold dispatch at ran
-  dsimp only at ran
-  have unwritten : ∀ {arrived : Outcome}, (if writes.isEmpty then arrived
-      else .error (.semanticFailure .invariant "start-writes-without-scope")) = .ok after → arrived = .ok after :=
-    fun ran => by split at ran; exact ran; cases ran
+  -- a begin whose entry is `enter` at the begun state is the begin of `enter`
+  have staged : ∀ {enter : State → Except Failure (State × Option Proceeds)},
+      entryOf hooks ctx occurrence entry trigger writes state = enter state →
+      runStages hooks ctx occurrence enter state = .ok after := fun same => runStages_congr same ▸ ran
+  obtain ⟨_, _, entering, -⟩ := runStages_ok ran
+  unfold entryOf at entering staged
+  dsimp only at entering staged
+  have unwritten : ∀ {entered : Except Failure (State × Option Proceeds)} {found}, (if writes.isEmpty then entered
+      else .error (.semanticFailure .invariant "start-writes-without-scope")) = .ok found → writes.isEmpty = true :=
+    fun ran => by split at ran; assumption; cases ran
   cases known : ctx.program.element? occurrence.element with
-  | none => simp [known] at ran
+  | none => simp [known] at entering
   | some element =>
-    simp only [known] at ran
+    simp only [known] at entering staged
     cases loop : bodyLoop? element occurrence with
     | some pair =>
-      simp only [loop] at ran; unfold bodyLoop? at loop; split at loop
+      simp only [loop] at entering staged
+      simp only [unwritten entering, ite_true] at staged
+      unfold bodyLoop? at loop; split at loop
       · obtain ⟨_, found, picked⟩ := Option.bind_eq_some_iff.mp loop
         obtain ⟨_, carried, rfl⟩ := Option.map_eq_some_iff.mp picked
         have named := Laws.IL.element?_header known
-        exact .inr (.inl ⟨_, _, _, beq_iff_eq.mp ‹_›, named, by simp [named, known, found, carried], unwritten ran⟩)
+        exact .inr (.inl ⟨_, _, _, beq_iff_eq.mp ‹_›, named, by simp [named, known, found, carried], staged rfl⟩)
       · cases loop
     | none =>
-      simp only [loop] at ran
+      simp only [loop] at entering staged
       have single : occurrence.role = .multiInstanceBody →
           ((some element).bind (·.envelope?)).bind (·.multiInstance) = none := fun body => by
         simpa [bodyLoop?, body] using loop
       cases element with
       | start header payload =>
-        dsimp only at ran
-        split at ran
-        · simp at ran
-        · exact .inl ⟨_, _, unwritten ran⟩
+        dsimp only at entering staged
+        split at entering
+        · simp at entering
+        · rename_i unflowed
+          simp only [unflowed, unwritten entering, ite_true, Bool.false_eq_true, ite_false] at staged
+          exact .inl ⟨_, _, staged rfl⟩
       | activity header payload =>
+        simp only [unwritten entering, ite_true] at staged
         exact .inr (.inr ⟨by simp [Laws.IL.start?_activity], single, .atActivity (Laws.IL.header_activity header payload ▸
-          Laws.IL.element?_header known) (by rw [known]; exact Laws.IL.activity?_activity header payload) (unwritten ran)⟩)
+          Laws.IL.element?_header known) (by rw [known]; exact Laws.IL.activity?_activity header payload) (staged rfl)⟩)
       | scope header payload => exact .inr (.inr ⟨by simp [Laws.IL.start?_scope], single,
-          .atScope (Laws.IL.header_scope header payload ▸ Laws.IL.element?_header known) ran⟩)
-      | gateway header payload => exact .inr (.inr ⟨by simp [Laws.IL.start?_gateway], single,
-          .atGateway (by rw [known]; exact Laws.IL.gateway?_gateway header payload) (unwritten ran)⟩)
+          .atScope (Laws.IL.header_scope header payload ▸ Laws.IL.element?_header known) (staged rfl)⟩)
+      | gateway header payload =>
+        simp only [unwritten entering, ite_true] at staged
+        exact .inr (.inr ⟨by simp [Laws.IL.start?_gateway], single,
+          .atGateway (by rw [known]; exact Laws.IL.gateway?_gateway header payload) (staged rfl)⟩)
       | event header payload =>
         refine .inr (.inr ⟨by simp [Laws.IL.start?_event], single, ?_⟩)
-        dsimp only at ran
+        simp only [unwritten entering, ite_true] at staged
         cases role : payload.role with
         | «catch» subscription =>
-          simp only [role] at ran
           exact .atCatch (.inr ⟨_, Laws.IL.element?_mem known, Laws.IL.element?_header known,
             Laws.IL.envelope?_event header payload, .inl (by simp [Laws.IL.event?_event, Laws.IL.catch?_catch role])⟩)
-            (by simp [known, Laws.IL.event?_event, Laws.IL.catch?_catch role]) (unwritten ran)
+            (by simp [known, Laws.IL.event?_event, Laws.IL.catch?_catch role]) role (staged rfl)
         | «throw» thrown =>
-          simp only [role] at ran
           exact .atThrow (Laws.IL.element?_event known) (by rw [known, Option.bind_some, Laws.IL.event?_event]; rfl)
-            (unwritten ran)
-        | linkCatch name => simp only [role] at ran; exact .atLink ⟨_, known, Laws.IL.header_event _ _⟩ (unwritten ran)
-        | linkThrow name => simp only [role] at ran; exact .atLink ⟨_, known, Laws.IL.header_event _ _⟩ (unwritten ran)
+            role (staged rfl)
+        | linkCatch name => exact .atLink ⟨_, known, Laws.IL.header_event _ _⟩ ⟨name, .inl role⟩ (staged rfl)
+        | linkThrow name => exact .atLink ⟨_, known, Laws.IL.header_event _ _⟩ ⟨name, .inr role⟩ (staged rfl)
 
 /-- The reservations a begin acts on (`Step.beginActs`): a Multi-Instance instance's release names its reservation. -/
 theorem beginActs_eq (request : BeginRequest) :

@@ -14,10 +14,10 @@ and gets the begin's frame (`BeginFrame`) from it. Nothing executable imports th
 
 namespace Kernel.Laws.Step
 
-/-- What an arming inside a begin (`Feature.Subscriptions.armBegun`) changes against the state `before` it began from:
+/-- What an opening or a first evaluation inside a begin changes against the state `before` it began from:
 it adds fresh unbegun reservations and items on them, hung only on occurrences begun before, rekinds items in place and
-queues only firings; scope occurrences, feature slots, tokens and counters stay. Transitive, so each subscription of
-the arming proves it alone (`ArmFrame.trans`), and it gives the begin's frame (`ArmFrame.begin`). -/
+queues only firings; scope occurrences, feature slots, tokens and counters stay. Transitive, so each item
+opened proves it alone (`ArmFrame.trans`), and it gives the begin's frame (`ArmFrame.begin`). -/
 structure ArmFrame (before after : State) : Prop where
   scopeMap : after.scopeMap = before.scopeMap
   scopeOrdinals : after.scopeOrdinals = before.scopeOrdinals
@@ -63,16 +63,18 @@ theorem ArmFrame.trans {a b c : State} (first : ArmFrame a b) (second : ArmFrame
       · rw [begun] at unbegun
         cases unbegun
 
-/-- An arming's frame is the begin's: its reservations are fresh and unbegun, so no settled occurrence or beginnable
+/-- An opening's frame is the begin's: its reservations are fresh and unbegun, so no settled occurrence or beginnable
 reservation reads them, and it queues no begin and no completion. -/
 theorem ArmFrame.begin {before after : State} (frame : ArmFrame before after) : BeginFrame before after := by
   have queued : ∀ request, Laws.State.Queued after request → Laws.State.Queued before request :=
     fun _ held => queued_unfired frame.signals frame.tokens held
   have scopes : after.scopes = before.scopes := Laws.State.scopes_congr frame.scopeMap
-  refine ⟨scopes, frame.kept, fun occurrence inside issued => ?_, frame.slots, frame.grows,
+  refine ⟨scopes, frame.kept, fun occurrence inside issued => ?_, frame.slots, frame.grows, frame.issued,
     fun _ settled => settled.transport frame.issued (fun occurrence inside _ => ?_) queued,
     fun scope id ready free => ⟨beginnable_grow ready frame.issued frame.added frame.items scopes
-      frame.instances, unclaimed_unfired frame.slots frame.signals frame.tokens free⟩⟩
+      frame.instances, unclaimed_unfired frame.slots frame.signals frame.tokens free⟩,
+    .of_scopes scopes frame.grows frame.instances frame.slots fun _ inside => (frame.signals _ inside).imp_right
+      fun ⟨_, _, same⟩ => same ▸ ⟨fun _ _ _ _ _ => nofun, fun _ _ => nofun⟩⟩
   · rcases frame.added occurrence inside with old | ⟨fresh, _⟩
     · exact old
     · exact absurd issued fresh

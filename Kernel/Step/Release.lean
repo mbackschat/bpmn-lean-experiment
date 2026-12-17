@@ -47,17 +47,17 @@ the list. -/
 def recordActivation (state : State) (occurrence : Occurrence) : State :=
   { state with draft := { state.draft with activated := state.draft.activated ++ [state.keyOf occurrence] } }
 
-/-- The begin pipeline a released occurrence runs again (`Step.beginActivity`, `Step.beginScope`): an Activity's or a
+/-- The begin pipeline a released occurrence runs again (`Step.runStages`): an Activity's or a
 Scope's, the only elements whose entry holds (`Feature.Work.enterActivity`, `Feature.Scopes.enterSubProcess`), so the
 subscriptions its entry creates are opened only once it is released. No Event Sub-Process is ever held, since its arrival
 refuses an unavailable input (`Feature.Scopes.enterSubProcess`), so its arrival needs no start entry. -/
 def rearrive (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
   match (ctx.program.element? occurrence.element).bind (·.activity?),
       (ctx.program.element? occurrence.element).bind (·.scope?) with
-  | some (header, payload), _ => beginActivity hooks ctx header payload occurrence state
+  | some (header, payload), _ => runStages hooks ctx occurrence (activityEntry hooks ctx header payload occurrence) state
   | none, some (header, payload) =>
     if (ctx.eventStart payload).isSome then .error (.semanticFailure .invariant "held-event-subprocess")
-    else beginScope hooks ctx header payload occurrence {} [] state
+    else runStages hooks ctx occurrence (scopeEntry hooks ctx header payload occurrence {} []) state
   | none, none => .error (.semanticFailure .invariant "held-occurrence-unarrivable")
 
 /-- The unit of `Signal.release`. An occurrence no longer held, withdrawn by an interruption or released already, changes

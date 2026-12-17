@@ -159,45 +159,12 @@ def waitKind (ctx : Ctx) (arming : Arming) (subscription : Subscription) : Excep
   -- Admission refuses every unlisted definition (`Kernel.Admission.Subscriptions.unlisted`).
   | .unlisted _ => .error (.semanticFailure .invariant "subscription-unlisted-trigger")
 
-/-- Open a subscription's item and, when `evaluate`, evaluate it once if Conditional; the item comes back when that
-evaluation fired it. -/
+/-- Open a subscription's item, unevaluated; a trigger that propagation delivers opens none. -/
 def subscribe (ctx : Ctx) (arming : Arming) (state : State) (subscription : Subscription) (element : ElementId)
-    (scope : ScopeOccurrenceId) (site : ItemSite) (evaluate : Bool := true) :
-    Except Failure (State × Option OpenItem) := do
+    (scope : ScopeOccurrenceId) (site : ItemSite) : Outcome := do
   match ← waitKind ctx arming subscription with
-  | none => pure (state, none)
-  | some kind =>
-    let (state, item) := state.openSubscription kind element scope site
-    let (state, fired) ← if evaluate then armed ctx subscription item state else pure (state, false)
-    pure (state, if fired then some item else none)
-
-/-- The scope occurrence the occurrence `host` opened whose Event Sub-Process starts the same begin opens (`armBegun`): a
-Sub-Process's own scope (`Scopes.enter`). The host's boundaries and those starts are enabled together (BPMN 2.0.2
-§13.5.3, §13.5.4), so the arming evaluates them as one evaluation, and their contests join (SUBSCRIPTIONS-SPEC
-"Conditions", CIB-LIM-0053). A Call's called root is no such scope: its starts are opened by its start Event's begin
-(`Step.beginStart`), inside the Call's behaviour, after the Call's begin evaluated its boundaries, as CIB starts the
-called instance from `CallActivityBehavior.execute`. A Multi-Instance body opens no such scope: its instances' scopes are
-opened when the instances begin, in later micro-steps. -/
-def enabledWith (ctx : Ctx) (state : State) (host : OccurrenceId) : Option ScopeOccurrenceId :=
-  ((state.ownedBy host).find? fun opened =>
-    ((opened.element.bind ctx.program.element?).bind (·.scope?)).isSome).map (·.id)
-
-/-- The Conditional boundaries of the occurrence that opened `scope`, evaluated at `scope`'s opening when they are
-enabled with its Event Sub-Process starts (`enabledWith`); the ones that hold come back in declaration order. The host's
-items are read off the attachment index (`State.attachedItems`, DC21) and only they are ordered (`inOpenOrder`), never
-every open item: the order the whole map's sort gives them (`Laws.State.attachedItems_eq`). -/
-def enabledBoundaries (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) : Except Failure (State × List OpenItem) :=
-  match (state.scopeOf? scope).bind (·.occurrence) with
-  | some host =>
-    if enabledWith ctx state host != some scope then .ok (state, []) else
-    ((inOpenOrder ctx.positionLe (state.attachedItems host)).filter fun item => (ctx.program.boundary? item.element).isSome).foldlM
-      (fun (state, fired) item =>
-        match itemCondition? ctx item with
-        | none => pure (state, fired)
-        | some trigger => do
-          let (state, fires) ← evaluateItem ctx item trigger state
-          pure (state, if fires then fired ++ [item] else fired)) (state, [])
-  | none => .ok (state, [])
+  | none => pure state
+  | some kind => pure (state.openSubscription kind element scope site).1
 
 /-- What the variables visible from `scope`'s parent read, without `scope`'s own: none at a root or a called root,
 whose start or call variables CIB sets after it subscribes (`PvmExecutionImpl.java:278-286`). -/
@@ -210,16 +177,6 @@ def enclosingContext (program : Program) (state : State) (scope : ScopeOccurrenc
 def startEvent? (ctx : Ctx) (eventSubProcess : ElementId) : Option ElementId :=
   (ctx.program.children (some eventSubProcess)).findSome? fun child => child.start?.map (·.1.id)
 
-/-- Subscribe each of one arming's subscriptions in order, then fire what its contests resolve to (`resolveContests`),
-`prior` the items the same evaluation already found true; answers the firings. -/
-def subscribeFired {α : Type} (ctx : Ctx) (state : State) (prior : List OpenItem) (entries : List α)
-    (each : State → α → Except Failure (State × Option OpenItem)) : Except Failure (State × List OpenItem) := do
-  let (state, fired) ← entries.foldlM (fun (state, fired) entry => do
-    let (state, item) ← each state entry
-    pure (state, fired ++ item.toList)) (state, prior)
-  let firings ← resolveContests ctx state [] fired
-  pure (fireAll none firings state, firings)
-
 /-- Whether firing `item` interrupts the begun occurrence `host`: an interrupting boundary of it, or a withdrawal whose
 region holds its scope occurrence or the scope occurrence `opened` its entry entered (`PvmExecutionImpl.java:2108`: the
 behaviour runs only while the execution is still on the same activity instance). -/
@@ -228,13 +185,11 @@ def interrupts (ctx : Ctx) (state : State) (host : Occurrence) (opened : Option 
   (withdrawal ctx item).any fun withdraw =>
     withdraw.removes host.id || (withdraw.region state).contains host.scope || opened.any (withdraw.region state).contains
 
-/-- The opening of an Event-Based Gateway's arms inside the begin of its occurrence `host`: one subscription per arm, the
-catch Events the gateway's outgoing flows reach, attached to the occurrence in its scope occurrence; answers the
-firings. A Receive Task arm would need the work feature's wait and is refused (`gateway.eventBased.receiveArm` at
-admission). -/
-def gatewayArms (ctx : Ctx) (host : Occurrence) (payload : GatewayPayload) (state : State) :
-    Except Failure (State × List OpenItem) :=
-  subscribeFired ctx state [] payload.outgoing fun state flow =>
+/-- Open an Event-Based Gateway's arms inside the begin of its occurrence `host`: one subscription per arm, the catch
+Events the gateway's outgoing flows reach, attached to the occurrence in its scope occurrence. A Receive Task arm would
+need the work feature's wait and is refused (`gateway.eventBased.receiveArm` at admission). -/
+def gatewayArms (ctx : Ctx) (host : Occurrence) (payload : GatewayPayload) (state : State) : Outcome :=
+  payload.outgoing.foldlM (init := state) fun state flow =>
     let arm := (ctx.program.target? flow).bind ctx.program.element? |>.bind fun target =>
       target.event?.bind fun (header, event) => event.catch?.map (header.id, ·)
     match arm with
@@ -243,102 +198,92 @@ def gatewayArms (ctx : Ctx) (host : Occurrence) (payload : GatewayPayload) (stat
         (.arm host.id)
     | none => .error (.unsupported "gateway-event-based-receive-arm")
 
-/-- The opening, inside its begin when `boundaries` asks, of what a begun occurrence's element attaches to it: an
-Activity's boundaries, or an Event-Based Gateway's arms (`gatewayArms`, asked for by
-`Flow.arriveGateway`); answers the firings. -/
-def armHost (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (state : State) :
-    Except Failure (State × List OpenItem) :=
-  if !boundaries then pure (state, []) else
-    match (ctx.program.element? host.element).bind (·.envelope?) with
-    | none =>
-      match (ctx.program.element? host.element).bind (·.gateway?) with
-      | some (_, payload) => gatewayArms ctx host payload state
-      | none => .error (.semanticFailure .invariant "arm-without-envelope")
-    | some envelope =>
-      let evaluate := envelope.multiInstance.isSome || (enabledWith ctx state host.id).isNone
-      subscribeFired ctx state [] envelope.boundaries fun state boundary =>
-        let arming : Arming :=
-          { values := state.evalContext ctx.program (state.ownScope host.id host.scope),
-            names := state.evalContext ctx.program host.scope, repeats := !boundary.interrupting }
-        subscribe ctx arming state boundary.subscription boundary.id host.scope (.boundary host.id) evaluate
+/-- Open, when `boundaries` asks, what a begun occurrence's element attaches to it: an Activity's boundaries, or an
+Event-Based Gateway's arms (`gatewayArms`). -/
+def openHost (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (state : State) : Outcome :=
+  if !boundaries then .ok state else
+  match (ctx.program.element? host.element).bind (·.envelope?) with
+  | none =>
+    match (ctx.program.element? host.element).bind (·.gateway?) with
+    | some (_, payload) => gatewayArms ctx host payload state
+    | none => .error (.semanticFailure .invariant "arm-without-envelope")
+  | some envelope =>
+    envelope.boundaries.foldlM (init := state) fun state boundary =>
+      let arming : Arming :=
+        { values := state.evalContext ctx.program (state.ownScope host.id host.scope),
+          names := state.evalContext ctx.program host.scope, repeats := !boundary.interrupting }
+      subscribe ctx arming state boundary.subscription boundary.id host.scope (.boundary host.id)
 
-/-- The item standing open on the start Event `start` in `scope`, evaluated if Conditional; it comes back when that
-evaluation fires it. An interrupting start that fired while the root's start stood its job withdrew that job
-(`fireEventStart`), so at the job's run each start still has its one item. -/
-def evaluateStanding (ctx : Ctx) (start : ElementId) (scope : ScopeOccurrenceId) (state : State) :
-    Except Failure (State × Option OpenItem) :=
-  let standing := (itemsIn state.elements state.openItems (·.byElement) start.value).find? fun item =>
-    item.scope == scope && item.passive
-  match standing, conditionOf? ctx start with
-  | some item, some trigger => do
-    let (state, fires) ← evaluateItem ctx item trigger state
-    pure (state, if fires then some item else none)
-  | _, _ => .ok (state, none)
-
-/-- The item an Event Sub-Process's start opens in `scope`, none for a start that opens none, evaluated under `evaluate`
-if Conditional. A start that opens no item needs no start Event: a Compensation Event Sub-Process's trigger is carried
-by its `ScopeKind`. -/
-def openStart (ctx : Ctx) (scope : ScopeOccurrenceId) (evaluate : Bool) (state : State) (start : Option ElementId)
-    (subscription : Subscription) (interrupting : Bool) : Except Failure (State × Option OpenItem) := do
+/-- Open the item of an Event Sub-Process's start in `scope`, none for a start that opens none. Such a start needs no
+start Event: a Compensation Event Sub-Process's trigger is carried by its `ScopeKind`. -/
+def openStart (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) (start : Option ElementId)
+    (subscription : Subscription) (interrupting : Bool) : Outcome := do
   let arming : Arming :=
     { values := state.evalContext ctx.program scope, names := enclosingContext ctx.program state scope
       repeats := !interrupting }
   match start, ← waitKind ctx arming subscription with
-  | some start, _ => subscribe ctx arming state subscription start scope .start evaluate
-  | none, none => .ok (state, none)
+  | some start, _ => subscribe ctx arming state subscription start scope .start
+  | none, none => .ok state
   | none, some _ => .error (.semanticFailure .invariant "event-subprocess-without-start")
 
-/-- What `armStarts` does with each Event Sub-Process start of a scope occurrence. Only the root of an instance whose
-start stands its `asyncBefore` (`Program.standingStart?`) takes the two halves apart: `opens` at the firing,
-`evaluates` in the job's run. -/
-inductive StartsStage where
-  | arms
-  | opens
-  | evaluates
-
-/-- The opening of the Event Sub-Process starts of the scope occurrence `scope` (`State.childrenOf`: a called root's are
-its called process's) as passive items on their start Events, their evaluation, or both (`StartsStage`), with `prior`
-the items the same evaluation already found true; answers the firings. -/
-def armStarts (ctx : Ctx) (stage : StartsStage) (scope : ScopeOccurrenceId) (prior : List OpenItem) (state : State) :
-    Except Failure (State × List OpenItem) :=
-  subscribeFired ctx state prior (state.childrenOf ctx.program scope) fun state child =>
+/-- Open the Event Sub-Process starts of the scope occurrence `scope` (`State.childrenOf`: a called root's are its called
+process's) as passive items on their start Events. -/
+def openStarts (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) : Outcome :=
+  (state.childrenOf ctx.program scope).foldlM (init := state) fun state child =>
     match child.scope?.bind fun (header, payload) => (ctx.eventStart payload).map (header.id, ·) with
-    | none => .ok (state, none)
+    | none => .ok state
     | some (eventSubProcess, subscription, interrupting) =>
-      let start := startEvent? ctx eventSubProcess
-      match stage with
-      | .arms => openStart ctx scope true state start subscription interrupting
-      | .opens => openStart ctx scope false state start subscription interrupting
-      | .evaluates => (start.map fun start => evaluateStanding ctx start scope state).getD (.ok (state, none))
+      openStart ctx scope state (startEvent? ctx eventSubProcess) subscription interrupting
 
-/-- The Event Sub-Process starts of the scope occurrence `opened` a begun occurrence's entry entered, after the
-Conditional boundaries enabled with them (`enabledBoundaries`); answers the firings. -/
-def armOpened (ctx : Ctx) (stage : StartsStage) (opened : Option ScopeOccurrenceId) (state : State) :
-    Except Failure (State × List OpenItem) :=
-  match opened with
-  | none => pure (state, [])
-  | some scope => do
-    let (state, enabled) ← enabledBoundaries ctx scope state
-    armStarts ctx stage scope enabled state
-
-/-- `Hooks.openRoot`: open the root's Event Sub-Process starts, evaluating none. -/
+/-- `Hooks.openRoot`: open the root's Event Sub-Process starts. -/
 def openRoot (ctx : Ctx) (state : State) : Outcome :=
-  (·.1) <$> armStarts ctx .opens State.root [] state
+  openStarts ctx State.root state
 
-/-- What the begin of `host` does with the Event Sub-Process starts of the scope occurrence `opened`: the root's, opened
-when its start stood as a job (`openRoot`), it only evaluates. -/
-def startsStage (ctx : Ctx) (host : Occurrence) (opened : Option ScopeOccurrenceId) : StartsStage :=
-  if opened == some State.root && (ctx.program.standingStart? host.element).isSome then .evaluates else .arms
+/-- `Hooks.openBegun`: open, inside the begin of `host`, what its element attaches to it when `boundaries` asks
+(`openHost`), then the Event Sub-Process starts of the scope occurrence `opened` its entry entered (`openStarts`). The
+root's starts stand already where the root's start stood as a job (`openRoot`, `Program.standingStart?`). -/
+def openBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : Option ScopeOccurrenceId) (state : State) :
+    Outcome := do
+  let state ← openHost ctx host boundaries state
+  match opened with
+  | none => pure state
+  | some scope =>
+    if scope == State.root && (ctx.program.standingStart? host.element).isSome then pure state
+    else openStarts ctx scope state
 
-/-- `Hooks.armBegun`: open, inside the begin of `host` (R-69's stage 2), its boundaries when `boundaries` asks
-(`armHost`), then the Event Sub-Process starts of the scope occurrence `opened` its entry entered (`armOpened`), each
-evaluating its Conditionals once (stage 4b) and queueing its firings; the answer is whether one of them interrupts
-`host` (`interrupts`), whose behaviour then does not run (`PvmAtomicOperationActivityExecute.java:42-61`). -/
-def armBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : Option ScopeOccurrenceId) (state : State) :
+/-- The items standing on the Event Sub-Process starts of the scope occurrence `scope`, in the starts' order. An
+interrupting start that fired while the root's start stood as a job withdrew that job (`fireEventStart`), so at the job's
+run each start still has its one item. -/
+def standingStarts (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : List OpenItem :=
+  (state.childrenOf ctx.program scope).filterMap fun child => do
+    let (header, payload) ← child.scope?
+    let _ ← ctx.eventStart payload
+    let start ← startEvent? ctx header.id
+    (itemsIn state.elements state.openItems (·.byElement) start.value).find? fun item => item.scope == scope && item.passive
+
+/-- Evaluate each Conditional item of `items` once, in order; answers those that fire. -/
+def evaluateItems (ctx : Ctx) (items : List OpenItem) (state : State) : Except Failure (State × List OpenItem) :=
+  items.foldlM (fun (state, fired) item =>
+    match itemCondition? ctx item with
+    | none => pure (state, fired)
+    | some trigger => do
+      let (state, fires) ← evaluateItem ctx item trigger state
+      pure (state, if fires then fired ++ [item] else fired)) (state, [])
+
+/-- `Hooks.evaluateBegun`: the first evaluation (R-69's stage 4b) of the Conditionals the begin of `host` opened, its
+boundaries or arms when `boundaries` asks and the Event Sub-Process starts of the scope occurrence `opened`; the answer
+is whether a firing interrupts `host` (`interrupts`). The host's items and those starts are enabled together (BPMN 2.0.2
+§13.5.3, §13.5.4), so it is one evaluation, whose contests join (SUBSCRIPTIONS-SPEC "Conditions", CIB-LIM-0053). A
+Call's called root opens nothing here: its starts belong to its start Event's begin, inside the Call's behaviour, as CIB
+starts the called instance from `CallActivityBehavior.execute`; nor does a Multi-Instance body, whose instances' scopes
+open as they begin. The items are read off the state (`State.attachedItems`, DC21) and ordered as they were opened. -/
+def evaluateBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : Option ScopeOccurrenceId) (state : State) :
     Except Failure (State × Bool) := do
-  let (state, hostFired) ← armHost ctx host boundaries state
-  let (state, scopeFired) ← armOpened ctx (startsStage ctx host opened) opened state
-  pure (state, (hostFired ++ scopeFired).any (interrupts ctx state host opened))
+  let attached := if boundaries then inOpenOrder ctx.positionLe (state.attachedItems host.id) else []
+  let (state, fired) ← evaluateItems ctx (attached ++ (opened.map (standingStarts ctx state)).getD []) state
+  let firings ← resolveContests ctx state [] fired
+  let state := fireAll none firings state
+  pure (state, firings.any (interrupts ctx state host opened))
 
 /-! ## Root start triggers -/
 
@@ -611,20 +556,18 @@ def trigger (hooks : SubscriptionsHooks) (ctx : Ctx) (item : OpenItem) (fired : 
   -- A timeout's Timer stands at its User Task, whose firings `Step.fireItem` hands to `Hooks.triggerActivity`.
   | .timeout _ _ => .error (.semanticFailure .invariant "trigger-without-subscription")
 
-/-- `Hooks.arriveCatch`: the catch Event's occurrence waits on its subscription. -/
-def arriveCatch (ctx : Ctx) (_ : Header) (_ : EventPayload) (subscription : Subscription) (occurrence : Occurrence)
-    (state : State) : Outcome := do
+/-- `Hooks.openCatch`: the catch Event's occurrence waits on its subscription, its item opened and not yet evaluated. -/
+def openCatch (ctx : Ctx) (subscription : Subscription) (occurrence : Occurrence) (state : State) : Outcome := do
   match ← waitKind ctx { values := state.evalContext ctx.program occurrence.scope } subscription with
-  | some kind =>
-    let (state, key) := state.openItemKey kind occurrence
-    match state.openItems[key]? with
-    | some item => do
-      let (state, fires) ← armed ctx subscription item state
-      pure (if fires then fireAll none [item] state else state)
-    | none => .ok state
+  | some kind => .ok (state.openItem kind occurrence)
   -- Admission refuses every trigger reaching here (`event.catch.error`, `.escalation`, `.compensation`, `.cancel`); the
   -- code names the first.
   | none => .error (.unsupported "event-catch-error")
+
+/-- `Hooks.behaveCatch`: the catch Event's own item, evaluated once where it is Conditional and fired when it holds. -/
+def behaveCatch (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome := do
+  let (state, fired) ← evaluateItems ctx (state.ownItems occurrence.id) state
+  pure (fireAll none fired state)
 
 /-- `Hooks.leave`: a completing occurrence's attached items go. -/
 def leave (_ : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=

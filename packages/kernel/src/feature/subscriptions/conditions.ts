@@ -21,7 +21,6 @@ import {
   type ConditionTrigger,
   type ElementId,
   type Expression,
-  type Subscription,
 } from "../../il/types.js";
 import {
   FailureTag,
@@ -118,15 +117,6 @@ export function evaluateItem(ctx: Ctx, item: OpenItem, condition: ConditionTrigg
     }
   }
   return assertNever(ctx.program.options.conditionalRetrigger);
-}
-
-/**
- * What an item does once open: a Conditional one is evaluated at once, where no filter applies
- * (`ConditionalEventDefinition.java:112-113`). The flag says whether it fires.
- */
-export function armed(ctx: Ctx, subscription: Subscription, item: OpenItem, state: State): Result<readonly [State, boolean]> {
-  const condition = triggerCondition(subscription.trigger);
-  return condition === null ? committed([state, false]) : evaluateItem(ctx, item, condition, state);
 }
 
 /**

@@ -90,6 +90,29 @@ test("a malformed Timer on a plain Task rolls back the begin that opens it", () 
   assert.deepEqual(result.inputFailures, [{ commandId: "start", outcome: "rolledBack", code: "timer-duration" }]);
 });
 
+test("a begin opens everything before it evaluates anything: a later malformed Timer is the failure, not an earlier condition", () => {
+  // CIB creates every Timer of the scope (`ExecutionEntity.java:417-425`) before its first evaluation: an Activity's
+  // (`PvmAtomicOperationActivityExecute.java:42-61`), a gateway's (`EventBasedGatewayActivityBehavior.java:31-46`) or an
+  // instance's (`PvmAtomicOperationProcessStart.java:62-77`).
+  const options = { ...conditional, malformedTimer: "rollsBackArming" };
+  const routes = ["Bad", "Late"].map((id): [Json[], Json[]] =>
+    [[activity(`${id}U`, userWork()), end(`${id}E`)], [flow(`${id}1`, id, `${id}U`), flow(`${id}2`, `${id}U`, `${id}E`)]]);
+  const [elements, flows] = [routes.flatMap(([found]) => found), routes.flatMap(([, found]) => found)];
+  const bounded = withVariables(model("Bounded", [start("S"), activity("T", userWork(), {
+    boundaries: [boundary("Bad", holds("n"), { outgoing: ["Bad1"] }), boundary("Late", duration("soon"), { outgoing: ["Late1"] })],
+  }), end("E"), ...elements], [flow("s", "S", "T"), flow("t", "T", "E"), ...flows], options), ["n"]);
+  const armed = withVariables(model("Armed", [start("S"), gateway("G", eventBased()), catchEvent("Bad", holds("n")), catchEvent("Late", duration("soon")),
+    ...elements], [flow("s", "S", "G"), flow("g1", "G", "Bad"), flow("g2", "G", "Late"), ...flows], options), ["n"]);
+  const started_ = (id: string, trigger: Json): Json[] =>
+    [scope(id, eventSubProcess(trigger, true)), start(`${id}S`, trigger, [], id), end(`${id}E`, "none", id)];
+  const rooted = withVariables(model("Rooted", [start("S"), activity("T", userWork()), end("E"), ...started_("Bad", holds("n")), ...started_("Late", duration("soon"))],
+    [flow("s", "S", "T"), flow("t", "T", "E"), flow("Bad1", "BadS", "BadE"), flow("Late1", "LateS", "LateE")], options), ["n"]);
+  for (const program of [bounded, armed, rooted]) {
+    assert.deepEqual(populate([program], [started([["n", int(1)]])]).inputFailures,
+      [{ commandId: "start", outcome: "rolledBack", code: "timer-duration" }]);
+  }
+});
+
 test("a root whose interrupting Conditional Event Sub-Process start holds at instance start never reaches its start Event", () => {
   const program = withVariables(model("Rooted", [start("S"), activity("T", userWork()), end("E"),
     scope("H", eventSubProcess(holds("hit"), true)), start("HS", holds("hit"), [], "H"), activity("HU", userWork(), {}, "H"), end("HE", "none", "H")],

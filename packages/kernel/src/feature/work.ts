@@ -44,7 +44,7 @@ import {
   type MultiInstance,
   type Program,
   type RuleWork,
-  type TaskTimeout,
+  workUser,
   type TimerTrigger,
   type UserWork,
   type Value,
@@ -138,12 +138,12 @@ function openWork(kind: OpenKind, occurrence: Occurrence, state: State): State {
 }
 
 /**
- * Lean's `openTimeouts`: the Timers of a User Task's timeout listeners (R-N4), each on the task's job counter and hanging on
- * the task, opened as the task is, in declaration order (`ExecutionEntity.java:418-424`).
+ * `Hooks.openTimers`: the Timers of a User Task's timeout listeners (R-N4), each on the task's job counter and hanging on
+ * the task, opened by its begin after its boundaries, in declaration order (`ExecutionEntity.java:417-425`).
  */
-function openTimeouts(hooks: WorkHooks, ctx: Ctx, occurrence: Occurrence, timeouts: readonly TaskTimeout[], state: State): Outcome {
+export function openTimers(hooks: WorkHooks, ctx: Ctx, payload: ActivityPayload, occurrence: Occurrence, state: State): Outcome {
   let opened = state;
-  for (const timeout of timeouts) {
+  for (const timeout of workUser(payload.work)?.timeouts ?? []) {
     const context = evalContext(opened, ctx.program, ownScope(opened, occurrence.id, occurrence.scope));
     const detail = hooks.timeoutDetail(ctx, context, timeout.trigger);
     if (!detail.ok) return failedWith(detail.failure);
@@ -554,8 +554,7 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
     case WorkTag.User: {
       const detail = userTaskDetail(ctx, evalContext(entered, ctx.program, ownScope(entered, occurrence.id, occurrence.scope)), work.payload, inputs);
       if (!detail.ok) return failedWith(detail.failure);
-      return openTimeouts(hooks, ctx, occurrence, work.payload.timeouts,
-        openWork({ tag: OpenKindTag.UserTask, detail: detail.value }, occurrence, entered));
+      return committed(openWork({ tag: OpenKindTag.UserTask, detail: detail.value }, occurrence, entered));
     }
     case WorkTag.Receive: {
       if (!begunByToken) return failed(FailureTag.Unsupported, "scope-implicit-start");

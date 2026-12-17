@@ -11,7 +11,7 @@ import { decodeProgram, definitionCapabilities, hostViewJson, step, stimulusFrom
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, boundary, computed, cycle, duration, end, flow, replace, userWork, variable, withFlows, withOptions, wired,
+  activity, append, base, boundary, computed, cycle, duration, end, flow, juel, replace, userWork, variable, withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -120,6 +120,38 @@ test("a timeout takes its number on the task's job counter between its asyncBefo
   const after = committed(run(program, begin(), fire(0), complete));
   assert.deepEqual(waits(after), ["T:job"]);
   assert.equal(committed(run(program, begin(), fire(0), complete, fire(0, 3))).status, "completed");
+});
+
+/** `T` with `timeouts` and the interrupting Conditional boundary `Hit` (`${hit}`), whose route `BT` leads back into `T`. */
+const interruptible = (timeouts: Json[], user: Json = {}): Program => {
+  const hit = boundary("Hit", { condition: { payload: { condition: juel({ identifier: { name: "hit" } }), variableName: null, variableEvents: [] } } },
+    { outgoing: ["b1"] });
+  const json = withFlows(append(replace(base(), "T", activity("T", userWork({ timeouts, ...user }), { boundaries: [hit] })),
+    activity("BT", userWork())), flow("b1", "Hit", "BT"), flow("b2", "BT", "T"));
+  const decoded = decodeProgram(wired(withOptions(json, { evaluator: "juel", conditionalRetrigger: "eachWrite", submission: "installsVariables" })));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return decoded.value;
+};
+const hitting = (value: boolean): Json[] => [{ name: "hit", value: { kind: "boolean", value } }];
+
+test("a task its first Conditional evaluation interrupts had created its timeouts: none stays open and their numbers are spent", () => {
+  // CIB creates the timeout jobs with the boundaries' (`ExecutionEntity.java:417-425`), then evaluates the Conditionals
+  // and skips the interrupted task's behaviour (`PvmAtomicOperationActivityExecute.java:42-61`).
+  const program = interruptible([timeout("L", duration("PT10S"))]);
+  assert.deepEqual(waits(committed(run(program, begin(hitting(true))))), ["BT:userTask"]);
+  const back: Json = { kind: "command", occurrence: at("BT"), action: { kind: "completeUserTask", values: hitting(false) } };
+  assert.deepEqual(waits(committed(run(program, begin(hitting(true)), back))), ["Hit:conditional", "T:timer@10000/L", "T:userTask"]);
+  assert.equal(run(program, begin(hitting(true)), back, fire(10000, 1)).ok, false);
+  assert.deepEqual(waits(committed(run(program, begin(hitting(true)), back, fire(10000, 2)))), ["Hit:conditional", "T:userTask"]);
+});
+
+test("a timeout's malformed Timer refuses the begin before its Conditionals are evaluated and before the task's details are read", () => {
+  const broken = [timeout("L", duration("soon"))];
+  const outside = { tag: "unsupported", code: "timer-duration" };
+  assert.deepEqual(refused(run(interruptible(broken), begin(hitting(true)))), outside);
+  const unassigned = { assignee: computed(juel({ identifier: { name: "missing" } })) };
+  assert.deepEqual(refused(run(interruptible(broken, unassigned), begin(hitting(false)))), outside);
+  assert.notDeepEqual(refused(run(interruptible([], unassigned), begin(hitting(false)))), outside);
 });
 
 test("the published wait and the job definitions do not name a timeout's listener", () => {

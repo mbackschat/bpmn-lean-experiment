@@ -150,9 +150,9 @@ values. -/
 theorem rearrive_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {state after : State}
     (ran : rearrive hooks ctx occurrence state = .ok after) :
     (∃ header payload, (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload) ∧
-      beginActivity hooks ctx header payload occurrence state = .ok after) ∨
+      runStages hooks ctx occurrence (activityEntry hooks ctx header payload occurrence) state = .ok after) ∨
     (∃ header payload, (ctx.program.element? occurrence.element).bind (·.scope?) = some (header, payload) ∧
-      beginScope hooks ctx header payload occurrence {} [] state = .ok after) := by
+      runStages hooks ctx occurrence (scopeEntry hooks ctx header payload occurrence {} []) state = .ok after) := by
   unfold rearrive at ran
   split at ran
   · exact .inl ⟨_, _, ‹_›, ran⟩

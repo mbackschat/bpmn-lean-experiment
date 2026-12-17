@@ -50,13 +50,6 @@ def evaluateItem (ctx : Ctx) (item : OpenItem) (trigger : ConditionTrigger) (sta
     let recorded := state.rekindItem item.id (.conditional { detail with lastValue := some value })
     .ok (recorded, value && detail.lastValue != some true)
 
-/-- What an item does once open: a Conditional one is evaluated at once, where no filter applies
-(`ConditionalEventDefinition.java:112-113`). The flag says whether it fires. -/
-def armed (ctx : Ctx) (subscription : Subscription) (item : OpenItem) (state : State) : Except Failure (State × Bool) :=
-  match subscription.trigger.condition? with
-  | some trigger => evaluateItem ctx item trigger state
-  | none => .ok (state, false)
-
 /-- Enqueue the firing of each of `items`, in order, for the offered write `write` (`none` at arming). A firing goes
 through `Signal.fire`, so one that an earlier firing withdrew finds nothing to fire. -/
 def fireAll (write : Option WriteEvent) (items : List OpenItem) (state : State) : State :=

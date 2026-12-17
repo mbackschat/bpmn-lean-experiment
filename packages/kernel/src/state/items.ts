@@ -62,7 +62,7 @@ export type ItemSite =
   | { readonly tag: ItemSiteTag.Staged }
   /**
    * The Timer of the timeout listener `listener` on the User Task occurrence `task` (R-N4), on the task's job counter
-   * (`openTimeouts` in `feature/work.ts`): CIB's job of the task's activity, which leaves the task waiting when it runs
+   * (`openTimers` in `feature/work.ts`): CIB's job of the task's activity, which leaves the task waiting when it runs
    * (`TimerTaskListenerJobHandler.java:38-54`) and goes with it.
    */
   | { readonly tag: ItemSiteTag.Timeout; readonly task: OccurrenceId; readonly listener: string };

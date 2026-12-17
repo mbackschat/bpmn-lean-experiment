@@ -216,18 +216,18 @@ parked join's offer reads, only its own join slot (`change`), and an offer that 
 other slots (`again`), each where the incoming flows the gateway lists lead to it. `Kernel.Laws.Flow` proves both of Flow's
 hook (`Laws.Flow.join_turn`, `Laws.Flow.fires_after`). -/
 structure JoinTurns (hooks : Hooks) : Prop where
-  change : ∀ {ctx : Ctx} {header : Header} {payload : GatewayPayload} {o : Occurrence} {s r : State} {arms : Bool},
+  change : ∀ {ctx : Ctx} {header : Header} {payload : GatewayPayload} {o : Occurrence} {s r : State},
     ctx.program.options.branchSchedule = .orderInvariant → ReachPositive s.reachIn →
     ParkedTargets ctx.program s.slots.parkedMap → (∀ flow ∈ payload.incoming, ctx.program.target? flow = some header.id) →
-    s.slots.parkedMap.contains o.id = true → hooks.arriveGateway ctx header payload o s = .ok (r, arms) →
+    s.slots.parkedMap.contains o.id = true → hooks.arriveGateway ctx header payload o s = .ok r →
     JoinsFired (· = { scope := o.scope, element := header.id }) s r ∧ QueuesCompletions s r
   again : ∀ {ctx : Ctx} {fired : SlotKey → Prop} {header : Header} {payload : GatewayPayload} {o o' : Occurrence}
-    {s t r : State} {arms : Bool}, JoinsFired fired s t → ¬ fired { scope := o.scope, element := header.id } →
+    {s t r : State}, JoinsFired fired s t → ¬ fired { scope := o.scope, element := header.id } →
     ParkedTargets ctx.program s.slots.parkedMap → (∀ flow ∈ payload.incoming, ctx.program.target? flow = some header.id) →
     s.slots.parkedMap.contains o.id = true → t.slots.parkedMap.contains o'.id = true → o'.scope = o.scope →
-    o'.incoming.isSome = true → hooks.arriveGateway ctx header payload o s = .ok (r, arms) →
+    o'.incoming.isSome = true → hooks.arriveGateway ctx header payload o s = .ok r →
     r.batchSignals ≠ s.batchSignals →
-    ∃ r', hooks.arriveGateway ctx header payload o' t = .ok (r', arms) ∧ r'.batchSignals ≠ t.batchSignals
+    ∃ r', hooks.arriveGateway ctx header payload o' t = .ok r' ∧ r'.batchSignals ≠ t.batchSignals
 
 /-- A gateway's view carries its element's header and incoming flows. -/
 theorem gateway?_enters {element : Element} {header : Header} {payload : GatewayPayload}
@@ -277,7 +277,7 @@ theorem offerSlot_stays (turns : JoinTurns hooks) {fired : SlotKey → Prop}
   obtain ⟨parked, here⟩ := slotPick_slot invariant formed.parkedIndexed picked
   obtain ⟨parked', -⟩ := slotPick_slot invariant formed'.parkedIndexed picked'
   obtain ⟨gateway, scope, occurrence, offered⟩ := found
-  obtain ⟨header, payload, o, ⟨unit, arms, offer, ⟨-, queued⟩⟩⟩ := offerParked_ran fires
+  obtain ⟨header, payload, o, ⟨unit, offer, ⟨-, queued⟩⟩⟩ := offerParked_ran fires
   obtain ⟨flows, same, -, ⟨inS, arrived⟩⟩ := slot_gateway formed ends parked here offer.gateway offer.found
   obtain ⟨stands, named⟩ := occurrence?_some offer.found
   have stands' : o ∈ t.occurrences := by rw [occurrences_eq, change.records, ← occurrences_eq]; exact stands
@@ -310,7 +310,7 @@ theorem fireJoin_changes (turns : JoinTurns hooks) (notices : NoticesDrained hoo
   | some w =>
   rw [offerSlot_some picked] at fires
   obtain ⟨parked, here⟩ := slotPick_slot invariant formed.parkedIndexed picked
-  obtain ⟨header, payload, o, ⟨own, arms, offer, ⟨named, -⟩⟩⟩ := offerParked_ran fires
+  obtain ⟨header, payload, o, ⟨own, offer, ⟨named, -⟩⟩⟩ := offerParked_ran fires
   subst named
   have units : own = unit := Option.some.inj (offer.keyed.symm.trans keyed)
   subst units

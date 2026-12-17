@@ -506,11 +506,7 @@ theorem placedOccursAlongside (program : Program) : OccursAlongside program (Pla
       exact unnamed⟩)
   raise s _ occurrence formed raises held refs := (held refs).signalled (.ofRaise (by
     obtain ⟨base, begun, how⟩ := raises
-    obtain ⟨before, request, role, rest⟩ := begun
-    obtain ⟨sourceType, -, -, ran⟩ := rest
-    have made : occurrence ∈ base.occurrences := by
-      have made := (Laws.State.beginOccurrence_mem before request role sourceType).1
-      rwa [ran] at made
+    obtain ⟨_, -, -, made⟩ := begun
     have member : occurrence ∈ s.occurrences := by
       rcases how with rfl | ⟨_, rfl⟩
       · exact made

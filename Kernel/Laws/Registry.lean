@@ -74,7 +74,15 @@ theorem hooks_behaveSubProcess : Registry.hooks.behaveSubProcess = Feature.Scope
 theorem hooks_openRoot : Registry.hooks.openRoot = Feature.Subscriptions.openRoot := by
   simp only [Registry.hooks]
 
-theorem hooks_armBegun : Registry.hooks.armBegun = Feature.Subscriptions.armBegun := by
+theorem hooks_openBegun : Registry.hooks.openBegun = Feature.Subscriptions.openBegun := by
+  simp only [Registry.hooks]
+
+/-- Work opens an Activity's own Timers. -/
+theorem hooks_openTimers : Registry.hooks.openTimers = Feature.Work.openTimers Registry.workHooks := by
+  simp only [Registry.hooks]
+
+/-- Subscriptions evaluates the Conditionals a begin opened. -/
+theorem hooks_evaluateBegun : Registry.hooks.evaluateBegun = Feature.Subscriptions.evaluateBegun := by
   simp only [Registry.hooks]
 
 /-- Scopes completes every idle Scope. -/
@@ -142,8 +150,16 @@ theorem hooks_handlerCompleted : Registry.hooks.handlerCompleted = Feature.Compe
 theorem hooks_handlerEnded : Registry.hooks.handlerEnded = Feature.Compensation.handlerEnded := by
   simp only [Registry.hooks]
 
-/-- Subscriptions arrives at every catch Event. -/
-theorem hooks_arriveCatch : Registry.hooks.arriveCatch = Feature.Subscriptions.arriveCatch := by
+/-- Subscriptions opens every catch Event's own item. -/
+theorem hooks_openCatch : Registry.hooks.openCatch = Feature.Subscriptions.openCatch := by
+  simp only [Registry.hooks]
+
+/-- Subscriptions behaves as every catch Event. -/
+theorem hooks_behaveCatch : Registry.hooks.behaveCatch = Feature.Subscriptions.behaveCatch := by
+  simp only [Registry.hooks]
+
+/-- Flow says which Gateway's begin opens arms. -/
+theorem hooks_opensArms : Registry.hooks.opensArms = Feature.Flow.opensArms := by
   simp only [Registry.hooks]
 
 /-- Work answers every delivery to an Activity. -/

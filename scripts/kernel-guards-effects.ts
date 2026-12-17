@@ -324,6 +324,7 @@ const absentAnswers: Readonly<Record<string, Readonly<Record<HookLanguage, RegEx
   catches: { lean: /^none$/u, typeScript: /^null$/u },
   eventStart: { lean: /^none$/u, typeScript: /^null$/u },
   competes: { lean: /^false$/u, typeScript: /^false$/u },
+  opensArms: { lean: /^false$/u, typeScript: /^false$/u },
   startsFired: { lean: /^\.ok \[ \]$/u, typeScript: /^committed \( \[ \] \)$/u },
   evaluate: { lean: /^\.failure(?: |$)/u, typeScript: /^\( \{ tag : EvaluationTag \. Failure(?: |$)/u },
   construct: { lean: /^\.unsupported(?: |$)/u, typeScript: /^\( \{ tag : EvaluationTag \. Unsupported(?: |$)/u },

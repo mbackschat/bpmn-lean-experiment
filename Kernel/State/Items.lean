@@ -65,11 +65,11 @@ match it, and every other module reads it through `host?`, `passive` and `role`.
 inductive ItemSite where
   /-- What a begun occurrence waits on (`State.openItem`). -/
   | wait
-  /-- A boundary's subscription on its host occurrence (`Feature.Subscriptions.armHost`). -/
+  /-- A boundary's subscription on its host occurrence (`Feature.Subscriptions.openHost`). -/
   | boundary (host : OccurrenceId)
   /-- An Event-Based Gateway arm's subscription on the gateway's occurrence (`Feature.Subscriptions.gatewayArms`). -/
   | arm (gateway : OccurrenceId)
-  /-- An Event Sub-Process start's subscription in the scope occurrence it may interrupt (`Feature.Subscriptions.armOpened`):
+  /-- An Event Sub-Process start's subscription in the scope occurrence it may interrupt (`Feature.Subscriptions.openStarts`):
   it keeps no scope occurrence alive and is removed when its scope completes. -/
   | start
   /-- An asynchronous continuation's job, on its element's job counter (`Feature.Flow.openJob`). -/
@@ -78,7 +78,7 @@ inductive ItemSite where
   (`State.openInstanceJob`): its run begins that reservation. -/
   | staged
   /-- The Timer of the timeout listener `listener` on the User Task occurrence `task` (R-N4), on the task's job counter
-  (`Feature.Work.openTimeouts`): CIB's job of the task's activity, which leaves the task waiting when it runs
+  (`Feature.Work.openTimers`): CIB's job of the task's activity, which leaves the task waiting when it runs
   (`TimerTaskListenerJobHandler.java:38-54`) and goes with it. -/
   | timeout (task : OccurrenceId) (listener : String)
 

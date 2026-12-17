@@ -11,7 +11,7 @@
  *   same scope occurrence can reach an incoming flow that holds none; it consumes one token from each filled flow. A
  *   split takes every true candidate, else the default.
  * - Event-Based (§13.4.4): the gateway's occurrence stays open and its begin opens the arms
- *   (`step/begin.ts#beginGateway`); the arm that fires completes it.
+ *   (`step/begin.ts#gatewayEntry`); the arm that fires completes it.
  *
  * Each token that reaches a join is its own occurrence, parked in `state.slots.parked` until the join fires; then every
  * consumed occurrence completes, one with the outgoing flows and the others with none, since a join ends one activity
@@ -494,40 +494,46 @@ function join(
   return committed(signalComplete(ended, firing, leaveFlows(selected.value)));
 }
 
-/** An arrival that opens nothing: the Gateway's arrival `arrived` with `false` for its begin (Lean's `(·, false) <$>`). */
-function unarmed(arrived: Outcome): Result<readonly [State, boolean]> {
-  return arrived.ok ? committed([arrived.value, false]) : failedWith(arrived.failure);
-}
-
 /**
- * `Hooks.arriveGateway`: an Exclusive Gateway's choice, a Parallel or Inclusive join, or an Event-Based Gateway, which
- * waits on its arms and asks its begin to open them (`true`).
+ * What an occurrence runs at its Gateway: an Exclusive Gateway's choice, or a Parallel or Inclusive join; `null` at an
+ * Event-Based Gateway, which waits on its arms: what CIB's behaviour does there, the first evaluation of its Conditional
+ * arms (`EventBasedGatewayActivityBehavior.java:31-46`), is the begin's (`Hooks.evaluateBegun`). The one reading of the
+ * kind, so what opens arms and what runs cannot part.
  */
-export function arriveGateway(
-  ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence, state: State,
-): Result<readonly [State, boolean]> {
+function gatewayRun(ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence): ((state: State) => Outcome) | null {
   const scope = occurrence.scope;
   const kind = payload.kind;
   switch (kind.tag) {
     case GatewayKindTag.Exclusive:
-      return unarmed(exclusive(ctx, kind.candidates, kind.default, occurrence, state));
+      return (state) => exclusive(ctx, kind.candidates, kind.default, occurrence, state);
     case GatewayKindTag.Parallel:
-      return unarmed(join(ctx, occurrence, payload.incoming, state,
+      return (state) => join(ctx, occurrence, payload.incoming, state,
         (parked) => filled(parked, payload.incoming, scope).length === payload.incoming.length,
-        () => committed(payload.outgoing)));
+        () => committed(payload.outgoing));
     case GatewayKindTag.Inclusive:
-      return unarmed(join(ctx, occurrence, payload.incoming, state,
+      return (state) => join(ctx, occurrence, payload.incoming, state,
         (parked) => {
           const full = filled(parked, payload.incoming, scope);
           const empty = payload.incoming.filter((flow) => !full.includes(flow));
           return !reaches(ctx, header.id, empty, positions(ctx, parked, header.id, scope));
         },
-        (current) => inclusiveFlows(ctx, kind.candidates, kind.default, payload.outgoing, scope, current)));
+        (current) => inclusiveFlows(ctx, kind.candidates, kind.default, payload.outgoing, scope, current));
     case GatewayKindTag.EventBased:
       // Admission admits only a non-instantiating gateway (`gateway.eventBased.instantiate`).
-      return committed([state, true]);
+      return null;
   }
   return assertNever(kind);
+}
+
+/** `Hooks.opensArms`: a Gateway that runs nothing waits on its arms, which its begin opens. */
+export function opensArms(ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence): boolean {
+  return gatewayRun(ctx, header, payload, occurrence) === null;
+}
+
+/** `Hooks.arriveGateway`: what the occurrence runs at its Gateway (`gatewayRun`). */
+export function arriveGateway(ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence, state: State): Outcome {
+  const run = gatewayRun(ctx, header, payload, occurrence);
+  return run === null ? committed(state) : run(state);
 }
 
 /**

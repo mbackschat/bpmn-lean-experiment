@@ -30,6 +30,18 @@ def triggersOf (signals : List Signal) : List (OccurrenceName ⊕ Origin) :=
     | .begin _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _
     | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
 
+/-- An origin a queue carries is a queued Cancel raise's. -/
+theorem origin_triggersOf {signals : List Signal} {origin : Origin} (inside : .inr origin ∈ triggersOf signals) :
+    ∃ event, Signal.raise event origin ∈ signals ∧ event.isCancel = true := by
+  obtain ⟨signal, member, carries⟩ := List.mem_filterMap.mp inside
+  cases signal with
+  | raise event found =>
+    dsimp only at carries
+    split at carries
+    · cases carries; exact ⟨event, member, ‹_›⟩
+    · cases carries
+  | _ => cases carries
+
 /-- An empty queue carries no trigger. -/
 theorem triggersOf_nil : triggersOf [] = [] := rfl
 

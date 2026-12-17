@@ -556,7 +556,7 @@ def admittedStartsFired (hooks : Hooks) (ctx : Ctx) (input : StartInput) : Excep
   admitValues ctx.program.options.bounds (input.variables.map (·.2)) *> hooks.startsFired ctx input
 
 /-- One input. `none` is the state before the instance starts; only a start applies to it. The start Event's begin
-opens the root's Event Sub-Process starts first (`Step.beginStart`). Every hook of the input's closure reads its
+opens the root's Event Sub-Process starts first (`Step.startEntry`). Every hook of the input's closure reads its
 ranking of competing Conditional items and evaluates as its issuer. -/
 def step (hooks : Hooks) (program : Program) (before : Option State) (input : Input) : Outcome :=
   let ctx := { issuerContext hooks program (inputHead input).2.2.2 (inputAnswers input) with

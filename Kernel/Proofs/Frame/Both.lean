@@ -37,8 +37,7 @@ private theorem rollsBack_mono {trigger : OccurrenceName} {state : State} (back 
 
 private theorem begunFrom_mono {state : State} {occurrence : Occurrence} (begun : Laws.State.BegunFrom inv state occurrence) :
     Laws.State.BegunFrom weaker state occurrence :=
-  let ⟨before, request, role, ⟨sourceType, held, rest⟩⟩ := begun
-  ⟨before, request, role, sourceType, implies before held, rest⟩
+  begun.imp implies
 
 private theorem raisesFrom_mono {occurrence : Occurrence} {state : State} (raises : Laws.State.RaisesFrom inv occurrence state) :
     Laws.State.RaisesFrom weaker occurrence state :=

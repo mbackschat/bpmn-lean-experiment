@@ -626,9 +626,12 @@ theorem beginOccurrence_role_reserved {state : State} {request : BeginRequest} (
 /-- `beginOccurrence` holds the occurrence it begins, begun. -/
 theorem beginOccurrence_mem (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
     (state.beginOccurrence request role sourceType).2 ∈ (state.beginOccurrence request role sourceType).1.occurrences ∧
-      (state.beginOccurrence request role sourceType).2.begun = true := by
-  simp only [State.beginOccurrence, State.recordStart]
-  (split <;> try split) <;> simp [State.activate, State.issueOccurrence, State.issue, occurrences_eq, mem_occurrenceList_insert_self]
+      (state.beginOccurrence request role sourceType).2.begun = true ∧
+      (state.beginOccurrence request role sourceType).2.scope = request.scope ∧
+      (state.beginOccurrence request role sourceType).1.scopes = state.scopes := by
+  refine ⟨?_, ?_, ?_, scopes_congr (beginOccurrence_keeps state request role sourceType).1⟩ <;>
+    simp only [State.beginOccurrence, State.recordStart]
+  · (split <;> try split) <;> simp [State.activate, State.issueOccurrence, State.issue, occurrences_eq, mem_occurrenceList_insert_self]
 
 /-- `startReserved` holds the occurrence it starts, begun, under its identity and in its scope occurrence, and keeps
 the scope occurrences. -/

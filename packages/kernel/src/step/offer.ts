@@ -66,7 +66,7 @@ export function offerParked(hooks: Hooks, ctx: Ctx, state: State, waiting: Parke
   if (unit === null) return semanticFailure(SemanticCause.Invariant, "offer-unit-unkeyed");
   const offered = hooks.arriveGateway(ctx, gateway[0], gateway[1], occurrence, { ...state, issuing: issuerFor(state, unit), issueNext: 0 });
   if (!offered.ok) return failedWith(offered.failure);
-  const [arrived] = offered.value;
+  const arrived = offered.value;
   return committed(arrived.batchSignals.length === 0 ? null
     : { gateway: gateway[0].id, scope: waiting.scope, occurrence: occurrence.id, unit, state: arrived });
 }

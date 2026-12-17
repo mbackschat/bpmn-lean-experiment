@@ -13,7 +13,7 @@ leaves through `outflow`. Gateway semantics follow [BPMN 2.0.2 §13.4](../../doc
 - Inclusive (§13.4.3): a join fires once at least one incoming flow holds a token and no token still upstream in
   the same scope occurrence can reach an incoming flow that holds none; it consumes one token from each filled
   flow. A split takes every true candidate, else the default.
-- Event-Based (§13.4.4): the gateway's occurrence stays open and its begin opens the arms (`Step.beginGateway`); the arm that fires
+- Event-Based (§13.4.4): the gateway's occurrence stays open and its begin opens the arms (`Step.gatewayEntry`); the arm that fires
   completes it.
 
 Each token that reaches a join is its own occurrence, parked in `state.slots.parked` until the join fires; then every
@@ -181,25 +181,34 @@ def join (ctx : Ctx) (occurrence : Occurrence) (incoming : List FlowId) (state :
       let others := (consumed.map (·.occurrence)).filter (· != firing)
       .ok (signalComplete (others.foldl (signalComplete · · (.flows [])) unparked) firing (.flows selected))
 
-/-- `Hooks.arriveGateway`: an Exclusive Gateway's choice, a Parallel or Inclusive join, or an Event-Based Gateway, which
-waits on its arms and asks its begin to open them (`true`). -/
-def arriveGateway (ctx : Ctx) (header : Header) (payload : GatewayPayload) (occurrence : Occurrence) (state : State) :
-    Except Failure (State × Bool) :=
+/-- What an occurrence runs at its Gateway: an Exclusive Gateway's choice, or a Parallel or Inclusive join; nothing at an
+Event-Based Gateway, which waits on its arms: what CIB's behaviour does there, the first evaluation of its Conditional arms
+(`EventBasedGatewayActivityBehavior.java:31-46`), is the begin's (`Hooks.evaluateBegun`). The one reading of the kind, so
+what opens arms and what runs cannot part. -/
+def gatewayRun (ctx : Ctx) (header : Header) (payload : GatewayPayload) (occurrence : Occurrence) : Option (State → Outcome) :=
   let scope := occurrence.scope
   match payload.kind with
-  | .exclusive candidates default => (·, false) <$> exclusive ctx candidates default occurrence state
+  | .exclusive candidates default => some (exclusive ctx candidates default occurrence)
   | .parallel =>
-    (·, false) <$> join ctx occurrence payload.incoming state
+    some fun state => join ctx occurrence payload.incoming state
       (fun parked => (filled parked payload.incoming scope).length == payload.incoming.length)
       (fun _ => .ok payload.outgoing)
   | .inclusive candidates default =>
-    (·, false) <$> join ctx occurrence payload.incoming state
+    some fun state => join ctx occurrence payload.incoming state
       (fun parked =>
         let empty := payload.incoming.filter (!(filled parked payload.incoming scope).contains ·)
         !reaches ctx header.id empty (positions ctx parked header.id scope))
       (inclusiveFlows ctx candidates default payload.outgoing scope)
   -- Admission admits only a non-instantiating gateway (`gateway.eventBased.instantiate`).
-  | .eventBased _ => .ok (state, true)
+  | .eventBased _ => none
+
+/-- `Hooks.opensArms`: a Gateway that runs nothing waits on its arms, which its begin opens. -/
+def opensArms (ctx : Ctx) (header : Header) (payload : GatewayPayload) (occurrence : Occurrence) : Bool :=
+  (gatewayRun ctx header payload occurrence).isNone
+
+/-- `Hooks.arriveGateway`: what the occurrence runs at its Gateway (`gatewayRun`). -/
+def arriveGateway (ctx : Ctx) (header : Header) (payload : GatewayPayload) (occurrence : Occurrence) : State → Outcome :=
+  (gatewayRun ctx header payload occurrence).getD .ok
 
 /-- Whether a leave of `takes` flows takes them last first (`Ctx.takeOrder`): an `undecided` order is refused once it
 has two or more takes to order, and decides nothing for one. -/

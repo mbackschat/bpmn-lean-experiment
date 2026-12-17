@@ -94,11 +94,9 @@ theorem exclusiveArrival : ExclusiveArrival := by
   obtain ⟨isGateway, inScope, onFlow, _⟩ := fresh
   obtain ⟨scopes, variables, time⟩ := keeps
   rw [Laws.Step.dispatch_gateway (isGateway ▸ element)] at dispatched
-  obtain ⟨arrived, arms, arriving, staged⟩ := Laws.Step.beginGateway_ok dispatched
+  have arriving := Laws.Step.gatewayBegin_idle (by rw [Laws.Registry.hooks_opensArms]; exact Laws.Flow.opensArms_exclusive kind)
+    dispatched
   rw [Laws.Registry.hooks_arriveGateway] at arriving
-  cases Laws.Flow.arriveGateway_exclusive_unarmed kind arriving
-  rw [Laws.Step.afterEntry_idle] at staged
-  cases staged
   obtain ⟨taken, evaluated, signalled, takes⟩ := Laws.Flow.arriveGateway_exclusive kind arriving
   rw [inScope, Laws.Hooks.evalContext_eq, Laws.State.visible_congr (s := state) scopes variables,
     time] at takes
@@ -469,7 +467,7 @@ theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program
 /-- An occurrence a throw began is numbered under its element's own counter. -/
 theorem begunFrom_role {inv : State → Prop} {state : State} {occurrence : Occurrence}
     (begun : Laws.State.BegunFrom inv state occurrence) : occurrence.role = .element :=
-  let ⟨_, _, _, ⟨_, _, throws, _⟩⟩ := begun; throws.role
+  let ⟨_, ⟨_, _, _, ⟨_, _, throws, _⟩⟩, _⟩ := begun; throws.role
 
 /-- A caught Cancel's compensation takes a counted trigger: the thrower of the Cancel raise it was taken off, which
 `WellFormed` keeps counted while the raise is queued and its scope occurrence stands (`Laws.State.CancelCounted`). -/
@@ -653,9 +651,6 @@ proved (`registered_contract`), and the state-invariant lane's statements follow
 theorem registeredOps_wellFormed : RegisteredOps Laws.State.WellFormed where
   operations := Proofs.State.operations
   issuer _ _ formed := formed.issuer
-  opens _ _ kind element _ site formed stands _ member :=
-    have ⟨entry, inside, named⟩ := stands
-    Laws.State.openSubscription_mem formed member kind element (List.mem_map.mpr ⟨entry, inside, named⟩) site
   indexed _ _ formed := ⟨formed.rangeKeyed, formed.attached⟩
   work _ := workOps
   flow _ := flowOps

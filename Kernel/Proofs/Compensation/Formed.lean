@@ -728,40 +728,79 @@ theorem queuedTriggers_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (i
   unfold queuedTriggers
   rw [triggers, queuedTrigger_congr scopes instanceId]
 
+/-- What a begin's stages keep (`Laws.State.StagesKept`) adds no queued trigger: a scope occurrence they enter was never
+issued, so no raise queued before names it. -/
+theorem queuedTriggers_stages {s t : State} (kept : Laws.State.StagesKept s t)
+    (issued : ∀ event origin, Signal.raise event origin ∈ Laws.State.allSignals s → event.isCancel = true →
+      Laws.State.ScopeIssued s origin.scope) {trigger : OccurrenceName}
+    (held : trigger ∈ queuedTriggers t) : trigger ∈ queuedTriggers s := by
+  unfold queuedTriggers at held ⊢
+  obtain ⟨source, inside, carried⟩ := List.mem_filterMap.mp held
+  have stood : source ∈ Laws.Step.triggersOf (Laws.State.allSignals s) := by
+    obtain ⟨signal, queued, carries⟩ := List.mem_filterMap.mp inside
+    rcases kept.signals signal queued with old | quiet
+    · exact List.mem_filterMap.mpr ⟨signal, old, carries⟩
+    · have none_ := Laws.Step.triggersOf_untriggered (signals := [signal]) (fun _ one => List.mem_singleton.mp one ▸ quiet)
+      have : source ∈ Laws.Step.triggersOf [signal] := List.mem_filterMap.mpr ⟨signal, List.mem_cons_self, carries⟩
+      rw [none_] at this
+      cases this
+  refine List.mem_filterMap.mpr ⟨source, stood, ?_⟩
+  cases source with
+  | inl trigger => exact carried
+  | inr origin =>
+    obtain ⟨event, queued, cancel⟩ := Laws.Step.origin_triggersOf stood
+    unfold queuedTrigger at carried ⊢
+    dsimp only at carried ⊢
+    split at carried
+    · rename_i here
+      have before := (kept.scopes _ here).resolve_right fun fresh => fresh (issued event origin queued cancel)
+      rw [if_pos before, ← kept.instances _ before]
+      exact carried
+    · cases carried
+
 /-- The trigger a throw takes from its occurrence is fresh in a state that holds what the state its begin left held:
 a begin from a state that kept `Formed` began an unbegun reservation, whose key no held trigger names
 (`TriggersApart.unreserved`), or issued afresh above every counted activation (`Laws.State.Activated.fresh`); no other
 occurrence carries the thrower's key (`Laws.State.Distinct.keys`), and its counter counted it. The thrower stands. -/
 theorem thrower_fresh {program : Program} {precedes : Compensable → Compensable → Prop} {base t : State}
     {occurrence : Occurrence}
-    (begun : Laws.State.BegunFrom (fun u => WellFormed program u ∧ Formed precedes u) base occurrence)
+    (begunFrom : Laws.State.BegunFrom (fun u => WellFormed program u ∧ Formed precedes u) base occurrence)
     (well : WellFormed program t) (occurrences : t.occurrences = base.occurrences)
     (scopes : t.scopeMap = base.scopeMap)
     (instanceId : t.instanceId = base.instanceId) (compensation : t.slots.compensation = base.slots.compensation)
     (triggers : Laws.Step.triggersOf (Laws.State.allSignals t) = Laws.Step.triggersOf (Laws.State.allSignals base)) :
     occurrence ∈ t.occurrences ∧ FreshTrigger t { processInstanceId := t.instanceOf occurrence.scope,
                                                   element := occurrence.element, activation := occurrence.activation, role := .element } := by
-  obtain ⟨before, request, rest⟩ := begun
+  obtain ⟨begunIn, ⟨before, request, rest⟩, ⟨kept, stands⟩⟩ := begunFrom
   obtain ⟨role, sourceType, holds, rest⟩ := rest
   obtain ⟨began, made⟩ := rest
   have begins := Laws.State.beginOccurrence_begins (state := before) request (fun _ => holds.1.distinct.occurrencesKeyed) role sourceType
   rw [made] at begins
-  have instances : ∀ x, t.instanceOf x = before.instanceOf x := fun x =>
-    (Laws.State.instanceOf_congr scopes instanceId x).trans (begins.instances x)
+  have present : occurrence.scope ∈ scopeIds begunIn := by
+    rw [scopeIds, Laws.State.scopes_congr begins.scopeMap, begins.scope]; exact began.scope
+  have instances : t.instanceOf occurrence.scope = before.instanceOf occurrence.scope :=
+    ((Laws.State.instanceOf_congr scopes instanceId _).trans (kept.instances _ present)).trans (begins.instances _)
+  have grows : Laws.State.ScopeGrows before begunIn :=
+    .of_same (by simp only [Laws.State.standingKeys, Laws.State.scopes_congr begins.scopeMap]) begins.scopeOrdinals
+      (begins.table holds.1.issuer)
+  have issued : ∀ event origin, Signal.raise event origin ∈ Laws.State.allSignals begunIn → event.isCancel = true →
+      Laws.State.ScopeIssued begunIn origin.scope := fun event origin queued cancel =>
+    grows.issued (holds.1.queue.cancels event origin (begins.signals ▸ queued) cancel).1
   have keyOf : triggerKey { processInstanceId := t.instanceOf occurrence.scope, element := occurrence.element,
                             activation := occurrence.activation, role := .element } = Laws.State.key t occurrence := by
     unfold triggerKey Laws.State.key
     rw [began.role]
   have member : occurrence ∈ t.occurrences := by
     rw [occurrences]
-    exact begins.begun_mem
+    exact stands
   -- every trigger `t` holds is one the begin's state held, and names another key than the thrower's
   have held : ∀ trigger ∈ t.slots.compensation.runs.map (·.trigger) ++ queuedTriggers t,
       triggerKey trigger ≠ Laws.State.key t occurrence := fun trigger inside => by
-    have queued : queuedTriggers t = queuedTriggers before :=
-      queuedTriggers_congr (scopes.trans begins.scopeMap) (instanceId.trans begins.instanceId)
-        (by rw [triggers, begins.signals])
-    rw [queued, compensation, begins.slots] at inside
+    have queued : queuedTriggers begunIn = queuedTriggers before :=
+      queuedTriggers_congr begins.scopeMap begins.instanceId (by rw [begins.signals])
+    replace inside : trigger ∈ before.slots.compensation.runs.map (·.trigger) ++ queuedTriggers before := by
+      rw [compensation, kept.slots, begins.slots, queuedTriggers_congr scopes instanceId triggers] at inside
+      exact List.mem_append.mpr ((List.mem_append.mp inside).imp_right fun held => queued ▸ queuedTriggers_stages kept issued held)
     rw [← keyOf]
     rcases begins.source with ⟨reserved, taken⟩ | ⟨reserved, taken⟩ | issued
     · obtain ⟨unbegun, -, placed, -⟩ := (began.reserved reserved.id taken.named).2 reserved taken.member rfl

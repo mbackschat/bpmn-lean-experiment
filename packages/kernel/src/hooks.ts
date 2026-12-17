@@ -1006,7 +1006,7 @@ export interface Hooks {
   /** Starts: what a start Event's trigger writes, with the state at its logical time (`startValues` in `feature/starts.ts`). */
   readonly startValues: (ctx: Ctx, payload: StartPayload, trigger: StartTrigger, state: State) => Result<readonly [State, readonly Binding[]]>;
   /**
-   * Work: an Activity occurrence's entry, the first stage of its begin (R-69, `step/begin.ts#beginActivity`): its inputs
+   * Work: an Activity occurrence's entry, the first stage of its begin (R-69, `step/begin.ts#activityEntry`): its inputs
    * evaluated and its local scope entered, or the occurrence held (`null`).
    */
   readonly enterActivity: (
@@ -1039,14 +1039,17 @@ export interface Hooks {
   readonly behaveSubProcess: (
     ctx: Ctx, header: Header, payload: ScopePayload, entry: ScopeEntry, scope: ScopeOccurrenceId, state: State) => Outcome;
   /**
-   * Flow: a Gateway occurrence's arrival, and whether its begin opens the Gateway's arms (an Event-Based Gateway's,
-   * R-69's stage 2, `step/begin.ts#beginGateway`); a join's offer ignores the answer.
+   * Flow: a Gateway occurrence's behaviour, its begin's last stage, and what a parked join's offer runs again
+   * (`step/offer.ts#offerParked`), which is no begin.
    */
-  readonly arriveGateway: (
-    ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence, state: State) => Result<readonly [State, boolean]>;
-  /** Subscriptions. */
-  readonly arriveCatch: (
-    ctx: Ctx, header: Header, payload: EventPayload, subscription: Subscription, occurrence: Occurrence, state: State) => Outcome;
+  readonly arriveGateway: (ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence, state: State) => Outcome;
+  /** Subscriptions: a catch Event's own opening (R-69's stage 2, D5): its subscription's item, unevaluated. */
+  readonly openCatch: (ctx: Ctx, subscription: Subscription, occurrence: Occurrence, state: State) => Outcome;
+  /**
+   * Subscriptions: a catch Event's behaviour: its own item evaluated once where it is Conditional
+   * (`IntermediateConditionalEventBehavior.execute`), and fired when it holds.
+   */
+  readonly behaveCatch: (ctx: Ctx, occurrence: Occurrence, state: State) => Outcome;
   /** Propagation. */
   readonly arriveThrow: (
     ctx: Ctx, header: Header, payload: EventPayload, thrown: Throw, occurrence: Occurrence, state: State) => Outcome;
@@ -1081,15 +1084,21 @@ export interface Hooks {
   /** Subscriptions: any other message or timer subscription fired. */
   readonly trigger: (ctx: Ctx, item: OpenItem, fired: Fired, state: State) => Outcome;
   /**
-   * Subscriptions: open, inside a begin (R-69 stages 2 and 4b), the begun occurrence's boundaries when asked and the Event
-   * Sub-Process starts of the scope occurrence its entry opened, evaluating their Conditionals once, and answer whether a
-   * firing that evaluation queued interrupts the begun occurrence, whose behaviour then does not run.
+   * Subscriptions: open, inside a begin (R-69 stage 2), the begun occurrence's boundaries or arms when asked and the Event
+   * Sub-Process starts of the scope occurrence its entry opened, evaluating none.
    */
-  readonly armBegun: (
+  readonly openBegun: (ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, state: State) => Outcome;
+  /** Work: open the Timers an Activity's begin opens itself, the last of R-69's stage 2: a User Task's timeouts. */
+  readonly openTimers: (ctx: Ctx, payload: ActivityPayload, occurrence: Occurrence, state: State) => Outcome;
+  /**
+   * Subscriptions: the first evaluation, inside a begin (R-69 stage 4b), of the Conditionals `openBegun` opened, and
+   * whether a firing it queued interrupts the begun occurrence, whose behaviour then does not run.
+   */
+  readonly evaluateBegun: (
     ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, state: State) => Result<readonly [State, boolean]>;
   /**
    * Subscriptions: open the root's Event Sub-Process starts, evaluating none, ahead of the job its start Event stands as
-   * (`programStandingStart`), whose run evaluates them (`armBegun`).
+   * (`programStandingStart`), whose run evaluates them (`evaluateBegun`).
    */
   readonly openRoot: (ctx: Ctx, state: State) => Outcome;
   /** Propagation: `Signal.raise`. */
@@ -1146,6 +1155,8 @@ export interface Hooks {
   readonly construct: (issuer: Issuer | null, context: EvalContext, nodes: readonly ParameterNode[]) => Evaluation;
   /** Subscriptions: `Ctx.catches`. */
   readonly catches: (raised: Raised, trigger: Trigger) => Catch | null;
+  /** Flow: whether a Gateway's begin opens its arms (an Event-Based Gateway's, R-69's stage 2). */
+  readonly opensArms: (ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence) => boolean;
   /** Scopes: `Ctx.eventStart`. */
   readonly eventStart: (payload: ScopePayload) => readonly [Subscription, boolean] | null;
   /**
@@ -1179,8 +1190,9 @@ export const defaultHooks: Hooks = {
   behaveBody: () => refuse("multiInstance"),
   enterSubProcess: () => semanticFailure(SemanticCause.Invariant, "scope"),
   behaveSubProcess: () => refuse("scope"),
-  arriveGateway: () => semanticFailure(SemanticCause.Invariant, "gateway"),
-  arriveCatch: () => refuse("catchEvent"),
+  arriveGateway: () => refuse("gateway"),
+  openCatch: () => refuse("catchEvent"),
+  behaveCatch: () => refuse("catchEvent"),
   arriveThrow: () => refuse("throwEvent"),
   arriveLink: () => refuse("linkEvent"),
   completeScope: () => refuse("completeScope"),
@@ -1193,7 +1205,9 @@ export const defaultHooks: Hooks = {
   setJobRetries: () => refuse("setJobRetries"),
   triggerActivity: () => refuse("triggerActivity"),
   trigger: () => refuse("trigger"),
-  armBegun: () => semanticFailure(SemanticCause.Invariant, "armBegun"),
+  openBegun: () => refuse("openBegun"),
+  openTimers: () => refuse("openTimers"),
+  evaluateBegun: () => semanticFailure(SemanticCause.Invariant, "evaluateBegun"),
   openRoot: () => refuse("openRoot"),
   raise: () => refuse("raise"),
   compensate: () => refuse("compensate"),
@@ -1214,6 +1228,7 @@ export const defaultHooks: Hooks = {
   // a registry that builds no structured value answers this for a source admission admitted.
   construct: () => ({ tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter" }),
   catches: () => null,
+  opensArms: () => false,
   eventStart: () => null,
   competes: () => false,
   startsFired: () => committed([]),

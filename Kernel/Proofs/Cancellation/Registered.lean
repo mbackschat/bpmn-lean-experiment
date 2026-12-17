@@ -743,7 +743,6 @@ theorem featureOps_frame {rel : Program → State → Prop} (ops : Proofs.Step.F
     Proofs.Step.FeatureOps fun program s => WellFormed program s ∧ rel program s where
   operations := operations_alongside side ops.operations
   issuer program s holds := ops.issuer program s holds.1
-  opens program s kind element scope site holds := ops.opens program s kind element scope site holds.1
   indexed program s holds := ops.indexed program s holds.1
   work _ := workOps_alongside (side _) (occurs _) (ops.work _)
   flow _ := flowOps_alongside (side _) (occurs _) (ops.flow _)

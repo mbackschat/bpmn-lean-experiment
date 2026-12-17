@@ -87,7 +87,7 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
     (∃ item ∈ itemList state.openItems, item.id = id ∧ item.kind.view.conditional.isSome = true) →
     inv (state.rekindItem id (.conditional detail))
   disarm : ∀ state host, inv state → inv (state.disarm host)
-  /-- A catch Event's Timer item (`Hooks.arriveCatch`) for a begun occurrence that stands, of an element the program
+  /-- A catch Event's Timer item (`Hooks.openCatch`) for a begun occurrence that stands, of an element the program
   declares no start Event, on a catching element without an envelope (`Laws.IL.Reservable`), repeating only where a
   Timer may (`Laws.State.Repeatable`), numbered under its element's counter. -/
   openTimer : ∀ state (detail : TimerDetail) occurrence, inv state → occurrence ∈ state.occurrences →
@@ -211,19 +211,6 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
     item.scope.parent? = some run →
     inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
       (.begin { element := item.element, scope := item.scope, continuation := .compensation run }))
-
-/-- A monadic left fold in `Except` keeps what each step keeps of the items folded. -/
-private theorem foldlM_holds {α β : Type} {holds : β → Prop} {f : β → α → Except Failure β} :
-    ∀ (items : List α), (∀ b a after, a ∈ items → holds b → f b a = .ok after → holds after) →
-      ∀ (b after : β), holds b → items.foldlM f b = .ok after → holds after
-  | [], _, b, after, start, ran => by
-    simp only [List.foldlM_nil] at ran
-    exact (Except.ok.inj ran) ▸ start
-  | a :: rest, each, b, after, start, ran => by
-    simp only [List.foldlM_cons] at ran
-    obtain ⟨mid, stepped, ran⟩ := ok_bind ran
-    exact foldlM_holds rest (fun b a after inside => each b a after (List.mem_cons_of_mem _ inside)) mid after
-      (each _ _ _ List.mem_cons_self start stepped) ran
 
 /-- `Hooks.leave` keeps `inv` and is the completing occurrence's disarming. -/
 theorem leave_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {occurrence : Occurrence}
@@ -481,26 +468,6 @@ theorem retriesExhausted_timer {detail : TimerDetail} (open_ : detail.incidentOp
   unfold Feature.Subscriptions.retriesExhausted
   simp [(Laws.State.timer_incident_unfired open_).2.2, open_]
 
-/-- An item's evaluation at arming keeps `inv`. -/
-theorem armed_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {subscription : Subscription}
-    {item : OpenItem} {state after : State} {fires : Bool} (holds : inv state) (stored : Stored state item)
-    (ran : Feature.Subscriptions.armed ctx subscription item state = .ok (after, fires)) : inv after := by
-  unfold Feature.Subscriptions.armed at ran
-  split at ran
-  · exact evaluateItem_keeps ops holds stored ran
-  · cases ran
-    exact holds
-
-/-- An arming's evaluation fires only a Conditional item, and keeps every item stored. -/
-theorem armed_fired {ctx : Ctx} {subscription : Subscription} {evaluated : OpenItem} {state after : State} {fires : Bool}
-    (ran : Feature.Subscriptions.armed ctx subscription evaluated state = .ok (after, fires)) :
-    (fires = true → evaluated.kind.view.conditional.isSome = true) ∧ ∀ item, Stored state item → Stored after item := by
-  unfold Feature.Subscriptions.armed at ran
-  split at ran
-  · exact ⟨fun fired => evaluateItem_fires (fired ▸ ran), fun _ stored => evaluateItem_stored ran stored⟩
-  · cases ran
-    exact ⟨nofun, fun _ => id⟩
-
 /-- A Timer's detail repeats only under an arming that repeats (`Arming.repeats`). -/
 theorem timerDetail_repeats {ctx : Ctx} {arming : Feature.Subscriptions.Arming} {trigger : TimerTrigger}
     {detail : TimerDetail} (ran : Feature.Subscriptions.timerDetail ctx arming trigger = .ok detail)
@@ -573,67 +540,25 @@ theorem waitKind_subscribe {inv : State → Prop} (ops : SubscriptionsOps progra
     exact ops.subscribeConditional _ _ _ _ _ holds subscribed stands hangs reservable declared anchored
   all_goals cases ran
 
-/-- `Hooks.arriveCatch` keeps `inv` for a begun occurrence that stands, of a catching element without an envelope. -/
-theorem arriveCatch_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {header : Header}
-    {payload : EventPayload} {subscription : Subscription} {occurrence : Occurrence} {state after : State}
+/-- `Hooks.openCatch` keeps `inv` for a begun occurrence that stands, of a catching element without an envelope, which
+stands after it in the same scope occurrences. -/
+theorem openCatch_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
+    {subscription : Subscription} {occurrence : Occurrence} {state after : State}
     (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (unstarted : (ctx.program.element? occurrence.element).bind (·.start?) = none) (role : occurrence.role = .element)
     (reservable : Laws.IL.Reservable ctx.program occurrence.element)
     (caught : Laws.State.Declares ctx.program .wait occurrence.element)
-    (ran : Feature.Subscriptions.arriveCatch ctx header payload subscription occurrence state = .ok after) :
-    inv after := by
-  unfold Feature.Subscriptions.arriveCatch at ran
+    (ran : Feature.Subscriptions.openCatch ctx subscription occurrence state = .ok after) :
+    inv after ∧ occurrence ∈ after.occurrences ∧ after.scopes = state.scopes := by
+  unfold Feature.Subscriptions.openCatch at ran
   obtain ⟨kind?, _, ran⟩ := ok_bind ran
   split at ran
-  · have opened := waitKind_openItem ops ‹_› holds member begun unstarted role reservable caught
-      fun repeated => by simp at repeated
-    rw [← Laws.State.openItemKey_fst] at opened
-    dsimp only at ran
-    split at ran
-    · obtain ⟨⟨evaluated, fires⟩, evaluation, ran⟩ := ok_bind ran
-      have kept := armed_keeps ops opened (.of_mem (Laws.State.mem_itemList.mpr ⟨_, ‹_›⟩)) evaluation
-      cases ran
-      split
-      · refine fireAll_keeps ops _ _ _ kept fun _ inside => ?_
-        rw [List.mem_singleton.mp inside]
-        have ⟨conditional, stays⟩ := armed_fired evaluation
-        exact (stays _ (.of_mem (Laws.State.mem_itemList.mpr ⟨_, ‹_›⟩))).fireable (conditional ‹_›) rfl
-      · exact kept
-    · cases ran
-      exact opened
   · cases ran
-
-/-- An evaluated Conditional item keeps the scope occurrences, the occurrences and the instance entries. -/
-theorem evaluateItem_frame {ctx : Ctx} {item : OpenItem} {trigger : ConditionTrigger} {state after : State}
-    {fires : Bool} (ran : Feature.Subscriptions.evaluateItem ctx item trigger state = .ok (after, fires)) :
-    after.scopes = state.scopes ∧ after.occurrences = state.occurrences ∧
-      after.slots.instances = state.slots.instances := by
-  unfold Feature.Subscriptions.evaluateItem at ran
-  simp only [bind, Except.bind, Laws.State.rekindItem_eq] at ran
-  repeat' split at ran
-  all_goals cases ran
-  all_goals exact ⟨rfl, rfl, rfl⟩
-
-/-- An item's evaluation keeps every scope-key history. -/
-theorem evaluateItem_grows {ctx : Ctx} {item : OpenItem} {trigger : ConditionTrigger} {state after : State}
-    {fires : Bool} (ran : Feature.Subscriptions.evaluateItem ctx item trigger state = .ok (after, fires)) :
-    Laws.State.ScopeGrows state after := by
-  unfold Feature.Subscriptions.evaluateItem at ran
-  simp only [bind, Except.bind, Laws.State.rekindItem_eq] at ran
-  repeat' split at ran
-  all_goals cases ran
-  all_goals exact .of_same rfl rfl (.of_eq rfl)
-
-/-- An item's evaluation at arming keeps the scope occurrences, the occurrences and the instance entries. -/
-theorem armed_frame {ctx : Ctx} {subscription : Subscription} {item : OpenItem} {state after : State} {fires : Bool}
-    (ran : Feature.Subscriptions.armed ctx subscription item state = .ok (after, fires)) :
-    after.scopes = state.scopes ∧ after.occurrences = state.occurrences ∧
-      after.slots.instances = state.slots.instances := by
-  unfold Feature.Subscriptions.armed at ran
-  split at ran
-  · exact evaluateItem_frame ran
+    refine ⟨waitKind_openItem ops ‹_› holds member begun unstarted role reservable caught
+      fun repeated => by simp at repeated, ?_⟩
+    rw [Laws.State.openItem_eq, Laws.State.putItem_eq]
+    exact ⟨member, rfl⟩
   · cases ran
-    exact ⟨rfl, rfl, rfl⟩
 
 /-- What an arming keeps beside `inv` while it opens subscriptions: its scope occurrence stands, and its host, if any,
 is begun there. -/
@@ -687,224 +612,162 @@ theorem startEvent_declared {ctx : Ctx} {eventSubProcess start : ElementId}
   rw [typed]
   simp [← headed, Laws.IL.children_parent member]
 
-/-- `subscribe` of an element anchored where it subscribes keeps `inv`, the arming's scope occurrence and host, the
-scope occurrences and the instance entries. -/
-theorem subscribe_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {arming : Feature.Subscriptions.Arming}
-    {state after : State} {subscription : Subscription} {element : ElementId} {scope : ScopeOccurrenceId}
-    {site : ItemSite} {host : Option OccurrenceId} {evaluate : Bool} {fired : Option OpenItem} (holds : inv state)
-    (hostOf : site.host? = host) (subscribed : site.role = .element)
-    (hosted : Hosted scope host state) (reservable : Laws.IL.Reservable program element)
+/-! ## An opening inside a begin -/
+
+/-- What an opening inside a begin keeps, subscription by subscription, of the state `start` it began from: `inv`, its
+scope occurrence and host (`Hosted`), and the arming's frame, which gives its anchors (`Laws.Flow.Anchored.held`). -/
+structure Opening (inv : State → Prop) (scope : ScopeOccurrenceId) (host : Option OccurrenceId) (start state : State) :
+    Prop where
+  holds : inv state
+  hosted : Hosted scope host state
+  frame : ArmFrame start state
+
+/-- What anchored `element` in `scope` when the opening began anchors it at each of its subscriptions. -/
+theorem Opening.anchored {inv : State → Prop} {scope : ScopeOccurrenceId} {host : Option OccurrenceId}
+    {start state : State} (kept : Opening inv scope host start state) {element : ElementId}
+    (anchors : Laws.State.ScopeGrows start state → (∀ entry ∈ state.scopes, entry ∈ start.scopes) →
+      state.slots.instances = start.slots.instances → Laws.Flow.Anchored inv program state element scope) :
+    Laws.Flow.Anchored inv program state element scope :=
+  anchors kept.frame.grows (fun _ inside => Laws.State.scopes_congr kept.frame.scopeMap ▸ inside)
+    (congrArg (·.instances) kept.frame.slots)
+
+/-- `subscribe` of an element anchored where it subscribes keeps the opening. -/
+theorem subscribe_opening {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx}
+    {arming : Feature.Subscriptions.Arming} {start state after : State} {subscription : Subscription}
+    {element : ElementId} {scope : ScopeOccurrenceId} {site : ItemSite} {host : Option OccurrenceId}
+    (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (hostOf : site.host? = host) (subscribed : site.role = .element)
+    (kept : Opening inv scope host start state) (reservable : Laws.IL.Reservable program element)
     (declared : Laws.State.Declares program site element)
     (repeating : arming.repeats = true → Laws.State.Repeatable program element)
     (anchored : Laws.Flow.Anchored inv program state element scope)
-    (ran : Feature.Subscriptions.subscribe ctx arming state subscription element scope site evaluate =
-      .ok (after, fired)) :
-    inv after ∧ Hosted scope host after ∧ after.scopes = state.scopes ∧ after.slots.instances = state.slots.instances := by
+    (ran : Feature.Subscriptions.subscribe ctx arming state subscription element scope site = .ok after) :
+    Opening inv scope host start after := by
   unfold Feature.Subscriptions.subscribe at ran
-  obtain ⟨kind?, _, ran⟩ := ok_bind ran
+  obtain ⟨kind?, waits, ran⟩ := ok_bind ran
   split at ran
   · cases ran
-    exact ⟨holds, hosted, rfl, rfl⟩
-  · have opened := waitKind_subscribe ops ‹_› holds hosted.1 (fun id hung => hosted.2 id (hostOf ▸ hung)) reservable
-      declared repeating anchored subscribed
-    obtain ⟨scopes, occurrences, instances⟩ := ops.subscribed state ‹_› element scope site holds
-    have kept := hosted.congr scopes occurrences
-    dsimp only at ran
-    split at ran
-    · obtain ⟨⟨evaluated, fires⟩, evaluation, ran⟩ := ok_bind ran
-      cases ran
-      obtain ⟨scopesKept, occurrencesKept, instancesKept⟩ := armed_frame evaluation
-      exact ⟨armed_keeps ops opened (.of_mem (Laws.State.openSubscription_item_mem _ _ _ _ _)) evaluation,
-        kept.congr scopesKept fun _ member => occurrencesKept ▸ member,
-        scopesKept.trans scopes, instancesKept.trans instances⟩
-    · cases ran
-      exact ⟨opened, kept, scopes, instances⟩
+    exact kept
+  · rename_i kind
+    cases ran
+    obtain ⟨entry, present, same⟩ := kept.hosted.1
+    have opened := openSubscription_armFrame (issuer _ kept.holds) kind element (List.mem_map.mpr ⟨entry, present, same⟩) site
+      fun id hung =>
+        have ⟨occurrence, standing, named, begun⟩ := kept.hosted.2 id (hostOf ▸ hung)
+        ⟨occurrence, standing, named, begun.1⟩
+    exact ⟨waitKind_subscribe ops waits kept.holds kept.hosted.1 (fun id hung => kept.hosted.2 id (hostOf ▸ hung)) reservable
+      declared repeating anchored subscribed, kept.hosted.congr (Laws.State.scopes_congr opened.scopeMap) opened.kept,
+      kept.frame.trans opened⟩
 
-/-- Opening a subscription in a scope occurrence that stands keeps every open item of a state where `inv` holds open:
-its reservation is fresh, so its key is no open item's (`Laws.State.openSubscription_mem`). -/
-def OpensKeep (inv : State → Prop) : Prop :=
-  ∀ state kind element scope site, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
-    ∀ item ∈ itemList state.openItems, item ∈ itemList (state.openSubscription kind element scope site).1.openItems
+/-- The Event Sub-Process starts of a scope occurrence that stands, opened, keep `inv` and an arming's frame: the scope
+occurrence anchors them. -/
+theorem openStarts_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
+    {scope : ScopeOccurrenceId} {state after : State} (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (holds : inv state)
+    (stands : ∃ entry ∈ state.scopes, entry.id = scope)
+    (ran : Feature.Subscriptions.openStarts ctx scope state = .ok after) : inv after ∧ ArmFrame state after := by
+  unfold Feature.Subscriptions.openStarts at ran
+  have opening := foldlM_holds (holds := Opening inv scope none state) _ ?_ _ _ ⟨holds, ⟨stands, nofun⟩, .refl _⟩ ran
+  · exact ⟨opening.holds, opening.frame⟩
+  intro current child next inside kept opened
+  dsimp only at opened
+  split at opened
+  · cases opened
+    exact kept
+  rename_i eventSubProcess subscription interrupting typed
+  obtain ⟨⟨header, payload⟩, declared, started⟩ := Option.bind_eq_some_iff.mp typed
+  obtain ⟨_, -, same⟩ := Option.map_eq_some_iff.mp started
+  have named : child.header.id = eventSubProcess := by
+    rw [Laws.Step.scope?_header declared]
+    exact congrArg Prod.fst same
+  unfold Feature.Subscriptions.openStart at opened
+  obtain ⟨kind?, _, opened⟩ := ok_bind opened
+  split at opened
+  · rename_i start _ found _
+    exact subscribe_opening ops issuer (by simp) (by simp) kept (startEvent_reservable found) (startEvent_declared found)
+      (fun _ => startEvent_repeatable found)
+      (kept.anchored fun grows scopes instances => Laws.Flow.Anchored.held holds grows scopes
+        (fun _ _ held => instances ▸ held) (startEvent_child found)
+        (.inl (.inr (.inr (.inl ⟨stands, child, inside, named⟩))))) opened
+  · cases opened
+    exact kept
+  · cases opened
 
-/-- A subscription in a scope occurrence that stands keeps every item stored, and fires only a Conditional item it
-keeps stored. -/
-theorem subscribe_stored {inv : State → Prop} {ctx : Ctx} {arming : Feature.Subscriptions.Arming} {state after : State}
-    {subscription : Subscription} {element : ElementId} {scope : ScopeOccurrenceId} {site : ItemSite} {evaluate : Bool}
-    {fired : Option OpenItem} (opens : OpensKeep inv) (holds : inv state) (stands : ∃ entry ∈ state.scopes, entry.id = scope)
-    (ran : Feature.Subscriptions.subscribe ctx arming state subscription element scope site evaluate =
-      .ok (after, fired)) :
-    (∀ item, Stored state item → Stored after item) ∧
-      ∀ item, fired = some item → item.kind.view.conditional.isSome = true ∧ Stored after item := by
-  unfold Feature.Subscriptions.subscribe at ran
-  obtain ⟨kind?, _, ran⟩ := ok_bind ran
+/-- `Hooks.openRoot` keeps `inv` and an arming's frame for a root that stands. -/
+theorem openRoot_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {state after : State}
+    (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (holds : inv state)
+    (stands : ∃ entry ∈ state.scopes, entry.id = State.root)
+    (ran : Feature.Subscriptions.openRoot ctx state = .ok after) : inv after ∧ ArmFrame state after := by
+  unfold Feature.Subscriptions.openRoot at ran
+  exact openStarts_frame ops issuer holds stands ran
+
+/-- What a begun occurrence's element attaches to it, opened, keeps `inv` and an arming's frame, the occurrence standing in
+a scope occurrence that stands: the occurrence anchors its boundaries, or the catch Events its Gateway's flows reach. -/
+theorem openHost_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {host : Occurrence}
+    {boundaries : Bool} {state after : State} (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (holds : inv state)
+    (member : host ∈ state.occurrences) (begun : host.begun = true) (stands : ∃ entry ∈ state.scopes, entry.id = host.scope)
+    (ran : Feature.Subscriptions.openHost ctx host boundaries state = .ok after) : inv after ∧ ArmFrame state after := by
+  have start : Opening inv host.scope (some host.id) state state :=
+    ⟨holds, ⟨stands, fun id same => by cases same; exact ⟨host, member, rfl, begun, rfl⟩⟩, .refl _⟩
+  unfold Feature.Subscriptions.openHost at ran
   split at ran
   · cases ran
-    exact ⟨fun _ => id, fun _ none_ => by cases none_⟩
-  · rename_i kind _
-    have kept : ∀ item, Stored state item → Stored (state.openSubscription kind element scope site).1 item :=
-      fun item stored conditional =>
-        let ⟨found, member, named, waits⟩ := stored conditional
-        ⟨found, opens _ _ _ _ _ holds stands found member, named, waits⟩
-    dsimp only at ran
-    split at ran
-    · obtain ⟨⟨evaluated, fires⟩, evaluation, ran⟩ := ok_bind ran
-      cases ran
-      have ⟨conditional, stays⟩ := armed_fired evaluation
-      refine ⟨fun item stored => stays item (kept item stored), fun item fired => ?_⟩
-      split at fired
-      · cases fired
-        exact ⟨conditional ‹_›, stays _ (.of_mem (Laws.State.openSubscription_item_mem _ _ _ _ _))⟩
-      · cases fired
-    · cases ran
-      exact ⟨kept, fun _ none_ => by cases none_⟩
-
-/-- A subscription keeps every scope-key history: its reservation and item, and an evaluation, enter no scope
-occurrence. -/
-theorem subscribe_grows {ctx : Ctx} {arming : Feature.Subscriptions.Arming} {state after : State}
-    {subscription : Subscription} {element : ElementId} {scope : ScopeOccurrenceId} {site : ItemSite}
-    {evaluate : Bool} {fired : Option OpenItem} (fresh : Laws.State.IssuerFresh state)
-    (ran : Feature.Subscriptions.subscribe ctx arming state subscription element scope site evaluate =
-      .ok (after, fired)) : Laws.State.ScopeGrows state after := by
-  unfold Feature.Subscriptions.subscribe at ran
-  obtain ⟨kind?, _, ran⟩ := ok_bind ran
-  split at ran
-  · cases ran
-    exact .refl _
-  · have opened := Laws.State.openSubscription_grows state ‹_› element scope site fresh
-    dsimp only at ran
-    split at ran
-    · obtain ⟨⟨evaluated, fires⟩, evaluation, ran⟩ := ok_bind ran
-      cases ran
-      unfold Feature.Subscriptions.armed at evaluation
-      split at evaluation
-      · exact opened.trans (evaluateItem_grows evaluation)
-      · cases evaluation
-        exact opened
-    · cases ran
-      exact opened
-
-/-- An arming's subscription keeps `inv`, its scope occurrence and host, and the scope occurrences and instance entries
-of the state `start` the arming began from. -/
-theorem subscribe_covers {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx}
-    {arming : Feature.Subscriptions.Arming} {start state after : State} {subscription : Subscription}
-    {element : ElementId} {scope : ScopeOccurrenceId} {site : ItemSite} {host : Option OccurrenceId} {evaluate : Bool}
-    {fired : Option OpenItem} (hostOf : site.host? = host) (subscribed : site.role = .element)
-    (kept : inv state ∧ Hosted scope host state ∧ state.scopes = start.scopes ∧
-      state.slots.instances = start.slots.instances)
-    (reservable : Laws.IL.Reservable program element) (declared : Laws.State.Declares program site element)
-    (repeating : arming.repeats = true → Laws.State.Repeatable program element)
-    (anchored : Laws.Flow.Anchored inv program state element scope)
-    (ran : Feature.Subscriptions.subscribe ctx arming state subscription element scope site evaluate =
-      .ok (after, fired)) :
-    inv after ∧ Hosted scope host after ∧ after.scopes = start.scopes ∧ after.slots.instances = start.slots.instances :=
-  have next := subscribe_keeps ops kept.1 hostOf subscribed kept.2.1 reservable declared repeating anchored ran
-  ⟨next.1, next.2.1, next.2.2.1.trans kept.2.2.1, next.2.2.2.trans kept.2.2.2⟩
-
-/-- `subscribeFired` keeps `inv` when each subscription keeps it and what the arming keeps beside it. -/
-theorem subscribeFired_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {α : Type} {ctx : Ctx}
-    {state after : State} {prior : List OpenItem} {entries : List α} {answered : List OpenItem}
-    {each : State → α → Except Failure (State × Option OpenItem)} (stable : State → Prop)
-    (holds : inv state ∧ stable state)
-    (found : ∀ item ∈ prior, item.kind.view.conditional.isSome = true ∧ Stored state item)
-    (step : ∀ current entry next fired, entry ∈ entries → inv current ∧ stable current →
-      each current entry = .ok (next, fired) → inv next ∧ stable next)
-    (stores : ∀ current entry next fired, entry ∈ entries → inv current ∧ stable current →
-      each current entry = .ok (next, fired) → (∀ item, Stored current item → Stored next item) ∧
-        ∀ item, fired = some item → item.kind.view.conditional.isSome = true ∧ Stored next item)
-    (ran : Feature.Subscriptions.subscribeFired ctx state prior entries each = .ok (after, answered)) : inv after := by
-  unfold Feature.Subscriptions.subscribeFired at ran
-  obtain ⟨⟨subscribed, fired⟩, folded, ran⟩ := ok_bind ran
-  obtain ⟨firings, resolved, ran⟩ := ok_bind ran
-  cases ran
-  have kept := foldlM_holds (holds := fun pair => (inv pair.1 ∧ stable pair.1) ∧
-    ∀ item ∈ pair.2, item.kind.view.conditional.isSome = true ∧ Stored pair.1 item) _ ?step _ _ ⟨holds, found⟩ folded
-  case step =>
-    intro ⟨current, earlier⟩ entry next inside kept stepped
-    obtain ⟨⟨opened, item⟩, subscribing, stepped⟩ := ok_bind stepped
-    cases stepped
-    have ⟨stays, new⟩ := stores _ _ _ _ inside kept.1 subscribing
-    refine ⟨step _ _ _ _ inside kept.1 subscribing, fun other member => ?_⟩
-    rcases List.mem_append.mp member with old | added
-    · exact ⟨(kept.2 other old).1, stays other (kept.2 other old).2⟩
-    · cases item with
-      | none => cases added
-      | some item => exact new other (by rw [List.mem_singleton.mp added])
-  refine fireAll_keeps ops _ _ _ kept.1.1 fun item inside => ?_
-  obtain ⟨source, member, same⟩ := resolveContests_keys resolved item inside
-  exact (kept.2 source member).2.fireable (kept.2 source member).1 same
-
-/-- The Conditional boundaries evaluated at a scope's opening keep `inv` and the scope occurrences and occurrences. -/
-theorem enabledBoundaries_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx}
-    {scope : ScopeOccurrenceId} {state after : State} {fired : List OpenItem} (holds : inv state)
-    (ran : Feature.Subscriptions.enabledBoundaries ctx scope state = .ok (after, fired)) :
-    inv after ∧ after.scopes = state.scopes ∧ after.occurrences = state.occurrences ∧
-      ∀ item ∈ fired, item.kind.view.conditional.isSome = true ∧ Stored after item := by
-  unfold Feature.Subscriptions.enabledBoundaries at ran
+    exact ⟨holds, .refl _⟩
   split at ran
   · split at ran
+    · rename_i payload gated
+      obtain ⟨located, locatedIs, typed⟩ := Option.bind_eq_some_iff.mp gated
+      unfold Feature.Subscriptions.gatewayArms at ran
+      have opening := foldlM_holds (holds := Opening inv host.scope (some host.id) state) _ ?_ _ _ start ran
+      · exact ⟨opening.holds, opening.frame⟩
+      intro current flow next inside kept opened
+      dsimp only at opened
+      split at opened
+      · rename_i element subscription arm
+        exact subscribe_opening ops issuer (by simp) (by simp) kept (gatewayArm_reservable arm) (gatewayArm_declared arm)
+          (fun repeated => by simp at repeated)
+          (kept.anchored fun grows scopes instances => Laws.Flow.Anchored.held holds grows scopes
+            (fun _ _ held => instances ▸ held)
+            (.inr (.inr (.inr (.inr (.inl ⟨flow, .inl ⟨located, locatedIs, .inr (.inr ⟨_, payload, typed, .inl inside⟩)⟩,
+              gatewayArm_target arm⟩)))))
+            (.inl (.inl ⟨host, member, rfl, rfl⟩))) opened
+      · cases opened
     · cases ran
-      exact ⟨holds, rfl, rfl, fun _ inside => by cases inside⟩
-    · rename_i host _ _
-      have open_ : ∀ item ∈ (inOpenOrder ctx.positionLe (state.attachedItems host)).filter
-          (fun item => (ctx.program.boundary? item.element).isSome), Stored state item := fun item inside => by
-        have attached := (List.mem_filter.mp inside).1
-        rw [Laws.State.mem_inOpenOrder, Laws.State.attachedItems_def, Laws.State.itemsIn_def] at attached
-        obtain ⟨key, -, filtered⟩ := List.mem_filterMap.mp attached
-        exact .of_mem (Laws.State.mem_itemList.mpr ⟨key, (Option.filter_eq_some_iff.mp filtered).1⟩)
-      have kept := foldlM_holds (holds := fun pair => ((inv pair.1 ∧ pair.1.scopes = state.scopes ∧
-        pair.1.occurrences = state.occurrences) ∧ ∀ item ∈ (inOpenOrder ctx.positionLe
-          (state.attachedItems host)).filter (fun item => (ctx.program.boundary? item.element).isSome), Stored pair.1 item) ∧
-            ∀ item ∈ pair.2, item.kind.view.conditional.isSome = true ∧ Stored pair.1 item)
-        _ ?_ _ _ ⟨⟨⟨holds, rfl, rfl⟩, open_⟩, fun _ inside => by cases inside⟩ ran
-      · exact ⟨kept.1.1.1, kept.1.1.2.1, kept.1.1.2.2, kept.2⟩
-      intro ⟨current, earlier⟩ item next inside ⟨⟨⟨kept, scopes, occurrences⟩, stored⟩, found⟩ stepped
-      dsimp only at stepped
-      split at stepped
-      · cases stepped
-        exact ⟨⟨⟨kept, scopes, occurrences⟩, stored⟩, found⟩
-      · obtain ⟨⟨evaluated, fires⟩, evaluation, stepped⟩ := ok_bind stepped
-        cases stepped
-        obtain ⟨scopesKept, occurrencesKept, -⟩ := evaluateItem_frame evaluation
-        refine ⟨⟨⟨evaluateItem_keeps ops kept (stored item inside) evaluation, scopesKept.trans scopes,
-          occurrencesKept.trans occurrences⟩, fun other member => evaluateItem_stored evaluation (stored other member)⟩,
-          fun other member => ?_⟩
-        split at member
-        · rcases List.mem_append.mp member with old | new
-          · exact ⟨(found other old).1, evaluateItem_stored evaluation (found other old).2⟩
-          · rw [List.mem_singleton.mp new]
-            exact ⟨evaluateItem_fires (‹fires = true› ▸ evaluation), evaluateItem_stored evaluation (stored item inside)⟩
-        · exact ⟨(found other member).1, evaluateItem_stored evaluation (found other member).2⟩
+  · rename_i envelope found
+    obtain ⟨located, locatedIs, has⟩ := Option.bind_eq_some_iff.mp found
+    have opening := foldlM_holds (holds := Opening inv host.scope (some host.id) state) _ ?_ _ _ start ran
+    · exact ⟨opening.holds, opening.frame⟩
+    intro current boundary next inside kept opened
+    exact subscribe_opening ops issuer (by simp) (by simp) kept (.inl (Laws.IL.boundaryOf_envelope found inside))
+      (show Laws.State.Declares ctx.program (.boundary host.id) boundary.id from
+        Laws.IL.boundary?_isSome (Laws.IL.element?_mem locatedIs) has inside)
+      (fun _ => .inl (Laws.IL.boundaryOf_envelope found inside))
+      (kept.anchored fun grows scopes instances => Laws.Flow.Anchored.held holds grows scopes
+        (fun _ _ held => instances ▸ held)
+        (.inr (.inr (.inr (.inl ⟨located, envelope, locatedIs, has, boundary, inside, rfl⟩))))
+        (.inl (.inl ⟨host, member, rfl, rfl⟩))) opened
+
+/-- `Hooks.openBegun` keeps `inv` and an arming's frame for a begun host that stands in a scope occurrence that stands,
+and a scope occurrence its entry entered that stands. -/
+theorem openBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {host : Occurrence}
+    {boundaries : Bool} {opened : Option ScopeOccurrenceId} {state after : State}
+    (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (holds : inv state) (member : host ∈ state.occurrences)
+    (begun : host.begun = true) (stands : ∃ entry ∈ state.scopes, entry.id = host.scope)
+    (entered : ∀ scope, opened = some scope → ∃ entry ∈ state.scopes, entry.id = scope)
+    (ran : Feature.Subscriptions.openBegun ctx host boundaries opened state = .ok after) :
+    inv after ∧ ArmFrame state after := by
+  unfold Feature.Subscriptions.openBegun at ran
+  obtain ⟨hosting, attaching, ran⟩ := ok_bind ran
+  have first := openHost_frame ops issuer holds member begun stands attaching
+  split at ran
   · cases ran
-    exact ⟨holds, rfl, rfl, fun _ inside => by cases inside⟩
+    exact first
+  · split at ran
+    · cases ran
+      exact first
+    · have second := openStarts_frame ops issuer first.1
+        (Laws.State.scopes_congr first.2.scopeMap ▸ entered _ rfl) ran
+      exact ⟨second.1, first.2.trans second.2⟩
 
-/-- `subscribeFired` keeps `inv` and what the arming keeps beside it, when queuing a signal keeps that too. -/
-theorem subscribeFired_frame {inv : State → Prop} (ops : SubscriptionsOps program inv) {α : Type} {ctx : Ctx}
-    {state after : State} {prior : List OpenItem} {entries : List α} {answered : List OpenItem}
-    {each : State → α → Except Failure (State × Option OpenItem)} (stable : State → Prop)
-    (holds : inv state ∧ stable state)
-    (found : ∀ item ∈ prior, item.kind.view.conditional.isSome = true ∧ Stored state item)
-    (step : ∀ current entry next fired, entry ∈ entries → inv current ∧ stable current →
-      each current entry = .ok (next, fired) → inv next ∧ stable next)
-    (stores : ∀ current entry next fired, entry ∈ entries → inv current ∧ stable current →
-      each current entry = .ok (next, fired) → (∀ item, Stored current item → Stored next item) ∧
-        ∀ item, fired = some item → item.kind.view.conditional.isSome = true ∧ Stored next item)
-    (signalled : ∀ current key write, stable current → stable (current.signal (.fire key (.condition write))))
-    (ran : Feature.Subscriptions.subscribeFired ctx state prior entries each = .ok (after, answered)) :
-    inv after ∧ stable after := by
-  refine ⟨subscribeFired_keeps ops stable holds found step stores ran, ?_⟩
-  unfold Feature.Subscriptions.subscribeFired at ran
-  obtain ⟨⟨subscribed, fired⟩, folded, ran⟩ := ok_bind ran
-  obtain ⟨firings, _, ran⟩ := ok_bind ran
-  cases ran
-  have kept := foldlM_holds (holds := fun pair => inv pair.1 ∧ stable pair.1) _
-    (fun ⟨current, earlier⟩ entry next inside kept stepped => by
-      obtain ⟨⟨opened, item⟩, subscribing, stepped⟩ := ok_bind stepped
-      cases stepped
-      exact step _ _ _ _ inside kept subscribing) _ _ holds folded
-  unfold Feature.Subscriptions.fireAll
-  exact foldl_inv (P := stable) _ (fun current item _ held => signalled current _ _ held) _ kept.2
-
-/-! ## The frame of an arming inside a begin -/
+/-! ## The first evaluation inside a begin -/
 
 /-- An item's evaluation keeps an arming's frame. -/
 theorem evaluateItem_armFrame {ctx : Ctx} {item : OpenItem} {trigger : ConditionTrigger} {state after : State}
@@ -916,325 +779,6 @@ theorem evaluateItem_armFrame {ctx : Ctx} {item : OpenItem} {trigger : Condition
   all_goals cases ran
   all_goals first | exact .refl _ | exact .rekind _ _ _
 
-/-- A subscription of an arming keeps its frame, under a well-formed issuer, in a scope occurrence that stands, hung on
-nothing or on a begun occurrence. -/
-theorem subscribe_armFrame {ctx : Ctx} {arming : Feature.Subscriptions.Arming} {state after : State}
-    {subscription : Subscription} {element : ElementId} {scope : ScopeOccurrenceId} {site : ItemSite}
-    {evaluate : Bool} {fired : Option OpenItem} (fresh : Laws.State.IssuerFresh state)
-    (stands : scope ∈ Laws.State.standingKeys state)
-    (hosted : ∀ host, site.host? = some host → ∃ occurrence ∈ state.occurrences, occurrence.id = host ∧
-      occurrence.begun = true)
-    (ran : Feature.Subscriptions.subscribe ctx arming state subscription element scope site evaluate =
-      .ok (after, fired)) : ArmFrame state after := by
-  unfold Feature.Subscriptions.subscribe at ran
-  obtain ⟨kind?, _, ran⟩ := ok_bind ran
-  split at ran
-  · cases ran
-    exact .refl _
-  · have opened := openSubscription_armFrame fresh ‹_› element stands site hosted
-    dsimp only at ran
-    split at ran
-    · obtain ⟨⟨evaluated, fires⟩, evaluation, ran⟩ := ok_bind ran
-      cases ran
-      unfold Feature.Subscriptions.armed at evaluation
-      split at evaluation
-      · exact opened.trans (evaluateItem_armFrame evaluation)
-      · cases evaluation
-        exact opened
-    · cases ran
-      exact opened
-
-/-- The Conditional boundaries evaluated at a scope's opening keep its frame. -/
-theorem enabledBoundaries_armFrame {ctx : Ctx} {scope : ScopeOccurrenceId} {state after : State}
-    {fired : List OpenItem} (ran : Feature.Subscriptions.enabledBoundaries ctx scope state = .ok (after, fired)) :
-    ArmFrame state after := by
-  unfold Feature.Subscriptions.enabledBoundaries at ran
-  split at ran
-  · split at ran
-    · cases ran
-      exact .refl _
-    · refine foldlM_holds (holds := fun pair => ArmFrame state pair.1) _ ?_ _ _ (.refl _) ran
-      intro ⟨current, earlier⟩ item next _ kept stepped
-      dsimp only at stepped
-      split at stepped
-      · cases stepped
-        exact kept
-      · obtain ⟨⟨evaluated, fires⟩, evaluation, stepped⟩ := ok_bind stepped
-        cases stepped
-        exact kept.trans (evaluateItem_armFrame evaluation)
-  · cases ran
-    exact .refl _
-
-/-- An Event Sub-Process start's item found for evaluation is an open item. -/
-theorem evaluateStanding_ran {ctx : Ctx} {start : ElementId} {scope : ScopeOccurrenceId} {state after : State}
-    {fired : Option OpenItem} (ran : Feature.Subscriptions.evaluateStanding ctx start scope state = .ok (after, fired)) :
-    (after = state ∧ fired = none) ∨ ∃ item trigger fires, Stored state item ∧
-      Feature.Subscriptions.evaluateItem ctx item trigger state = .ok (after, fires) ∧
-        fired = if fires then some item else none := by
-  unfold Feature.Subscriptions.evaluateStanding at ran
-  dsimp only at ran
-  split at ran
-  · rename_i item trigger found _
-    obtain ⟨⟨evaluated, fires⟩, evaluation, ran⟩ := ok_bind ran
-    cases ran
-    have member := List.mem_of_find?_eq_some found
-    rw [Laws.State.itemsIn_def] at member
-    obtain ⟨key, -, filtered⟩ := List.mem_filterMap.mp member
-    exact .inr ⟨item, trigger, fires,
-      .of_mem (Laws.State.mem_itemList.mpr ⟨key, (Option.filter_eq_some_iff.mp filtered).1⟩), evaluation, rfl⟩
-  · cases ran
-    exact .inl ⟨rfl, rfl⟩
-
-/-- The Event Sub-Process starts of a scope occurrence that stands, opened, evaluated or both, keep `inv` and an
-arming's frame: the scope occurrence anchors them. -/
-theorem armStarts_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
-    {stage : Feature.Subscriptions.StartsStage} {scope : ScopeOccurrenceId} {prior : List OpenItem}
-    {state after : State} {fired : List OpenItem} (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (opens : OpensKeep inv)
-    (holds : inv state) (stands : ∃ entry ∈ state.scopes, entry.id = scope)
-    (found : ∀ item ∈ prior, item.kind.view.conditional.isSome = true ∧ Stored state item)
-    (ran : Feature.Subscriptions.armStarts ctx stage scope prior state = .ok (after, fired)) :
-    inv after ∧ ArmFrame state after := by
-  unfold Feature.Subscriptions.armStarts at ran
-  have result := subscribeFired_frame ops (fun current => (Hosted scope none current ∧ current.scopes = state.scopes ∧
-      current.slots.instances = state.slots.instances) ∧ Laws.State.ScopeGrows state current ∧ ArmFrame state current)
-    ⟨holds, ⟨⟨stands, nofun⟩, rfl, rfl⟩, .refl _, .refl _⟩ found
-    (fun current child _ _ inside held subscribing => ?_) (fun current child _ _ _ held subscribing => ?_)
-    (fun current key write held => by
-      have fired := held.2.2.fire key (.condition write)
-      rw [Laws.State.signal_eq] at fired ⊢
-      exact ⟨held.1, held.2.1, fired⟩) ran
-  · exact ⟨result.1, result.2.2.2⟩
-  rotate_left
-  · dsimp only at subscribing
-    split at subscribing
-    · cases subscribing
-      exact ⟨fun _ => id, fun _ none_ => by cases none_⟩
-    rename_i eventSubProcess subscription interrupting _
-    have opened : ∀ {evaluate next answered}, Feature.Subscriptions.openStart ctx scope evaluate current
-        (Feature.Subscriptions.startEvent? ctx eventSubProcess) subscription interrupting = .ok (next, answered) →
-          (∀ item, Stored current item → Stored next item) ∧
-            ∀ item, answered = some item → item.kind.view.conditional.isSome = true ∧ Stored next item := by
-      intro evaluate next answered entering
-      unfold Feature.Subscriptions.openStart at entering
-      obtain ⟨kind?, _, entering⟩ := ok_bind entering
-      split at entering
-      · exact subscribe_stored opens held.1 held.2.1.1.1 entering
-      · cases entering
-        exact ⟨fun _ => id, fun _ none_ => by cases none_⟩
-      · cases entering
-    split at subscribing
-    · exact opened subscribing
-    · exact opened subscribing
-    cases started : Feature.Subscriptions.startEvent? ctx eventSubProcess with
-    | none =>
-      simp only [started, Option.map_none, Option.getD_none] at subscribing
-      cases subscribing
-      exact ⟨fun _ => id, fun _ none_ => by cases none_⟩
-    | some start =>
-      simp only [started, Option.map_some, Option.getD_some] at subscribing
-      rcases evaluateStanding_ran subscribing with ⟨rfl, rfl⟩ | ⟨item, trigger, fires, ⟨stored, evaluation, rfl⟩⟩
-      · exact ⟨fun _ => id, fun _ none_ => by cases none_⟩
-      · refine ⟨fun _ => evaluateItem_stored evaluation, fun other answered => ?_⟩
-        split at answered
-        · cases answered
-          exact ⟨evaluateItem_fires (‹fires = true› ▸ evaluation), evaluateItem_stored evaluation stored⟩
-        · cases answered
-  dsimp only at subscribing
-  split at subscribing
-  · cases subscribing
-    exact held
-  rename_i eventSubProcess subscription interrupting typed
-  obtain ⟨⟨header, payload⟩, declared, started⟩ := Option.bind_eq_some_iff.mp typed
-  obtain ⟨_, -, same⟩ := Option.map_eq_some_iff.mp started
-  have named : child.header.id = eventSubProcess := by
-    rw [Laws.Step.scope?_header declared]
-    exact congrArg Prod.fst same
-  have opened : ∀ {evaluate next answered}, Feature.Subscriptions.openStart ctx scope evaluate current
-      (Feature.Subscriptions.startEvent? ctx eventSubProcess) subscription interrupting = .ok (next, answered) →
-        inv next ∧ (Hosted scope none next ∧ next.scopes = state.scopes ∧ next.slots.instances = state.slots.instances) ∧
-          Laws.State.ScopeGrows state next ∧ ArmFrame state next := by
-    intro evaluate next answered entering
-    unfold Feature.Subscriptions.openStart at entering
-    obtain ⟨kind?, _, entering⟩ := ok_bind entering
-    split at entering
-    · rename_i start _ found _
-      have next := subscribe_covers ops (by simp) (by simp) ⟨held.1, held.2.1⟩ (startEvent_reservable found)
-        (startEvent_declared found) (fun _ => startEvent_repeatable found)
-        (Laws.Flow.Anchored.held holds held.2.2.1 (fun _ inside => held.2.1.2.1 ▸ inside)
-          (fun _ _ inside => held.2.1.2.2 ▸ inside) (startEvent_child found)
-          (.inl (.inr (.inr (.inl ⟨stands, child, inside, named⟩))))) entering
-      have standing : scope ∈ Laws.State.standingKeys _ :=
-        have ⟨entry, present, same⟩ := held.2.1.1.1
-        List.mem_map.mpr ⟨entry, present, same⟩
-      exact ⟨next.1, next.2, held.2.2.1.trans (subscribe_grows (issuer _ held.1) entering),
-        held.2.2.2.trans (subscribe_armFrame (issuer _ held.1) standing (fun _ none_ => by simp at none_) entering)⟩
-    · cases entering
-      exact held
-    · cases entering
-  split at subscribing
-  · exact opened subscribing
-  · exact opened subscribing
-  cases started : Feature.Subscriptions.startEvent? ctx eventSubProcess with
-  | none =>
-    simp only [started, Option.map_none, Option.getD_none] at subscribing
-    cases subscribing
-    exact held
-  | some start =>
-    simp only [started, Option.map_some, Option.getD_some] at subscribing
-    rcases evaluateStanding_ran subscribing with ⟨rfl, _⟩ | ⟨item, trigger, fires, ⟨stored, evaluation, _⟩⟩
-    · exact held
-    · obtain ⟨scopes, occurrences, instances⟩ := evaluateItem_frame evaluation
-      exact ⟨evaluateItem_keeps ops held.1 stored evaluation,
-        ⟨held.2.1.1.congr scopes fun _ inside => occurrences ▸ inside, scopes.trans held.2.1.2.1,
-          instances.trans held.2.1.2.2⟩,
-        held.2.2.1.trans (evaluateItem_grows evaluation), held.2.2.2.trans (evaluateItem_armFrame evaluation)⟩
-
-/-- `Hooks.openRoot` keeps `inv` and an arming's frame for a root that stands. -/
-theorem openRoot_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {state after : State}
-    (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (opens : OpensKeep inv) (holds : inv state)
-    (stands : ∃ entry ∈ state.scopes, entry.id = State.root)
-    (ran : Feature.Subscriptions.openRoot ctx state = .ok after) : inv after ∧ ArmFrame state after := by
-  unfold Feature.Subscriptions.openRoot at ran
-  simp only [Functor.map, Except.map] at ran
-  split at ran <;> cases ran
-  rename_i arming
-  exact armStarts_frame ops issuer opens holds stands (fun _ inside => by cases inside) arming
-
-/-- A begin's work on the Event Sub-Process starts of the scope occurrence its entry opened keeps `inv` and an arming's
-frame for a scope occurrence that stands. -/
-theorem armOpened_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
-    {stage : Feature.Subscriptions.StartsStage} {scope : ScopeOccurrenceId}
-    {state after : State} {fired : List OpenItem} (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (opens : OpensKeep inv)
-    (holds : inv state) (stands : ∃ entry ∈ state.scopes, entry.id = scope)
-    (ran : Feature.Subscriptions.armOpened ctx stage (some scope) state = .ok (after, fired)) :
-    inv after ∧ ArmFrame state after := by
-  unfold Feature.Subscriptions.armOpened at ran
-  obtain ⟨⟨evaluated, boundaries⟩, evaluation, ran⟩ := ok_bind ran
-  obtain ⟨kept, scopes, _, found⟩ := enabledBoundaries_keeps ops holds evaluation
-  have result := armStarts_frame ops issuer opens kept (scopes ▸ stands) found ran
-  exact ⟨result.1, (enabledBoundaries_armFrame evaluation).trans result.2⟩
-
-/-- An Event-Based Gateway's arms opened inside its occurrence's begin keep `inv` and an arming's frame, the occurrence
-begun and standing in a scope occurrence that stands, which anchors the catch Events its flows reach. -/
-theorem gatewayArms_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {host : Occurrence}
-    {header : Header} {payload : GatewayPayload} {state after : State} {fired : List OpenItem}
-    (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (opens : OpensKeep inv) (holds : inv state)
-    (member : host ∈ state.occurrences) (begun : host.begun = true) (stands : ∃ entry ∈ state.scopes, entry.id = host.scope)
-    (found : (ctx.program.element? host.element).bind (·.gateway?) = some (header, payload))
-    (ran : Feature.Subscriptions.gatewayArms ctx host payload state = .ok (after, fired)) :
-    inv after ∧ after.scopes = state.scopes ∧ ArmFrame state after := by
-  unfold Feature.Subscriptions.gatewayArms at ran
-  obtain ⟨located, locatedIs, typed⟩ := Option.bind_eq_some_iff.mp found
-  have hosted : Hosted host.scope (some host.id) state :=
-    ⟨stands, fun id same => by cases same; exact ⟨host, member, rfl, begun, rfl⟩⟩
-  have framed := subscribeFired_frame ops (fun current => (Hosted host.scope (some host.id) current ∧
-      current.scopes = state.scopes ∧ current.slots.instances = state.slots.instances) ∧
-      Laws.State.ScopeGrows state current ∧ ArmFrame state current)
-    ⟨holds, ⟨hosted, rfl, rfl⟩, .of_same rfl rfl (.of_eq rfl), .refl _⟩
-    (fun _ inside => by cases inside)
-    (fun current flow _ _ inside kept subscribing => by
-      dsimp only at subscribing
-      split at subscribing
-      · rename_i element subscription arm
-        have next := subscribe_covers ops (by simp) (by simp) ⟨kept.1, kept.2.1⟩ (gatewayArm_reservable arm)
-          (gatewayArm_declared arm) (fun repeated => by simp at repeated)
-          (Laws.Flow.Anchored.held holds kept.2.2.1 (fun _ held => kept.2.1.2.1 ▸ held)
-            (fun _ _ held => kept.2.1.2.2 ▸ held)
-            (.inr (.inr (.inr (.inr (.inl ⟨flow, .inl ⟨located, locatedIs, .inr (.inr ⟨_, payload, typed, .inl inside⟩)⟩,
-              gatewayArm_target arm⟩)))))
-            (.inl (.inl ⟨host, member, rfl, rfl⟩))) subscribing
-        have standing : host.scope ∈ Laws.State.standingKeys current :=
-          have ⟨entry, present, same⟩ := kept.2.1.1.1
-          List.mem_map.mpr ⟨entry, present, same⟩
-        have begunHost : ∀ id, ItemSite.host? (.arm host.id) = some id → ∃ occurrence ∈ current.occurrences,
-            occurrence.id = id ∧ occurrence.begun = true := fun id named =>
-          have ⟨occurrence, present, same, ⟨flag, _⟩⟩ := kept.2.1.1.2 id (by simpa using named)
-          ⟨occurrence, present, same, flag⟩
-        exact ⟨next.1, next.2, kept.2.2.1.trans (subscribe_grows (issuer _ kept.1) subscribing),
-          kept.2.2.2.trans (subscribe_armFrame (issuer _ kept.1) standing begunHost subscribing)⟩
-      · cases subscribing)
-    (fun _ _ _ _ _ kept subscribing => by
-      dsimp only at subscribing
-      split at subscribing
-      · exact subscribe_stored opens kept.1 kept.2.1.1.1 subscribing
-      · cases subscribing)
-    (fun current key write kept => by
-      have fired := kept.2.2.fire key (.condition write)
-      rw [Laws.State.signal_eq] at fired ⊢
-      exact ⟨kept.1, kept.2.1, fired⟩)
-    ran
-  exact ⟨framed.1, framed.2.1.2.1, framed.2.2.2⟩
-
-/-- `Hooks.armBegun` keeps `inv` and an arming's frame for a begun host that stands in a scope occurrence that stands, and a scope occurrence
-its entry entered that stands: the host anchors the boundaries or arms it opens, and the entered scope occurrence anchors
-its Event Sub-Process starts (`armOpened_frame`). -/
-theorem armBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {host : Occurrence}
-    {boundaries : Bool} {opened : Option ScopeOccurrenceId} {state after : State} {interrupted : Bool}
-    (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (opens : OpensKeep inv) (holds : inv state)
-    (member : host ∈ state.occurrences) (begun : host.begun = true) (stands : ∃ entry ∈ state.scopes, entry.id = host.scope)
-    (entered : ∀ scope, opened = some scope → ∃ entry ∈ state.scopes, entry.id = scope)
-    (ran : Feature.Subscriptions.armBegun ctx host boundaries opened state = .ok (after, interrupted)) :
-    inv after ∧ ArmFrame state after := by
-  unfold Feature.Subscriptions.armBegun at ran
-  obtain ⟨⟨armed, hostFired⟩, boundaried, ran⟩ := ok_bind ran
-  have first : inv armed ∧ armed.scopes = state.scopes ∧ ArmFrame state armed := by
-    unfold Feature.Subscriptions.armHost at boundaried
-    split at boundaried
-    · cases boundaried
-      exact ⟨holds, rfl, .refl _⟩
-    split at boundaried
-    · split at boundaried
-      · rename_i payload gated
-        exact gatewayArms_frame ops issuer opens holds member begun stands gated boundaried
-      · cases boundaried
-    rename_i envelope found
-    obtain ⟨located, locatedIs, has⟩ := Option.bind_eq_some_iff.mp found
-    have hosted : Hosted host.scope (some host.id) state :=
-      ⟨stands, fun id same => by cases same; exact ⟨host, member, rfl, begun, rfl⟩⟩
-    have framed := subscribeFired_frame ops (fun current => (Hosted host.scope (some host.id) current ∧
-        current.scopes = state.scopes ∧ current.slots.instances = state.slots.instances) ∧
-        Laws.State.ScopeGrows state current ∧ ArmFrame state current)
-      ⟨holds, ⟨hosted, rfl, rfl⟩, .of_same rfl rfl (.of_eq rfl), .refl _⟩
-      (fun _ inside => by cases inside)
-      (fun current boundary _ _ inside kept subscribing =>
-        have next := subscribe_covers ops (by simp) (by simp) ⟨kept.1, kept.2.1⟩
-          (.inl (Laws.IL.boundaryOf_envelope found inside))
-          (show Laws.State.Declares ctx.program (.boundary host.id) boundary.id from
-            Laws.IL.boundary?_isSome (Laws.IL.element?_mem locatedIs) has inside)
-          (fun _ => .inl (Laws.IL.boundaryOf_envelope found inside))
-          (Laws.Flow.Anchored.held holds kept.2.2.1 (fun _ held => kept.2.1.2.1 ▸ held)
-            (fun _ _ held => kept.2.1.2.2 ▸ held)
-            (.inr (.inr (.inr (.inl ⟨located, envelope, locatedIs, has, boundary, inside, rfl⟩))))
-            (.inl (.inl ⟨host, member, rfl, rfl⟩))) subscribing
-        have standing : host.scope ∈ Laws.State.standingKeys current :=
-          have ⟨entry, present, same⟩ := kept.2.1.1.1
-          List.mem_map.mpr ⟨entry, present, same⟩
-        have begunHost : ∀ id, ItemSite.host? (.boundary host.id) = some id → ∃ occurrence ∈ current.occurrences,
-            occurrence.id = id ∧ occurrence.begun = true := fun id named =>
-          have ⟨occurrence, present, same, ⟨flag, _⟩⟩ := kept.2.1.1.2 id (by simpa using named)
-          ⟨occurrence, present, same, flag⟩
-        ⟨next.1, next.2, kept.2.2.1.trans (subscribe_grows (issuer _ kept.1) subscribing),
-          kept.2.2.2.trans (subscribe_armFrame (issuer _ kept.1) standing begunHost subscribing)⟩)
-      (fun _ _ _ _ _ kept subscribing => subscribe_stored opens kept.1 kept.2.1.1.1 subscribing)
-      (fun current key write kept => by
-        have fired := kept.2.2.fire key (.condition write)
-        rw [Laws.State.signal_eq] at fired ⊢
-        exact ⟨kept.1, kept.2.1, fired⟩)
-      boundaried
-    exact ⟨framed.1, framed.2.1.2.1, framed.2.2.2⟩
-  dsimp only at ran
-  obtain ⟨⟨opening, scopeFired⟩, scoping, ran⟩ := ok_bind ran
-  cases ran
-  cases opened with
-  | none =>
-    unfold Feature.Subscriptions.armOpened at scoping
-    cases scoping
-    exact ⟨first.1, first.2.2⟩
-  | some scope =>
-  obtain ⟨scopeEntry, inside, named⟩ := entered scope rfl
-  have second := armOpened_frame ops issuer opens first.1 ⟨scopeEntry, first.2.1 ▸ inside, named⟩ scoping
-  exact ⟨second.1, first.2.2.trans second.2⟩
-
 /-- Queuing firings keeps an arming's frame. -/
 theorem fireAll_armFrame {before state : State} (frame : ArmFrame before state) (write : Option WriteEvent)
     (items : List OpenItem) : ArmFrame before (Feature.Subscriptions.fireAll write items state) := by
@@ -1242,6 +786,82 @@ theorem fireAll_armFrame {before state : State} (frame : ArmFrame before state) 
   induction items generalizing state with
   | nil => exact frame
   | cons item rest next => exact next (frame.fire _ _)
+
+/-- Evaluating items the state stores keeps `inv` and an arming's frame, and what fires is Conditional and still stored. -/
+theorem evaluateItems_frame {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {items fired : List OpenItem}
+    {state after : State} (holds : inv state) (stored : ∀ item ∈ items, Stored state item)
+    (ran : Feature.Subscriptions.evaluateItems ctx items state = .ok (after, fired)) :
+    inv after ∧ ArmFrame state after ∧ ∀ item ∈ fired, item.kind.view.conditional.isSome = true ∧ Stored after item := by
+  unfold Feature.Subscriptions.evaluateItems at ran
+  have kept := foldlM_holds (holds := fun pair => (inv pair.1 ∧ ArmFrame state pair.1 ∧ ∀ item ∈ items, Stored pair.1 item) ∧
+    ∀ item ∈ pair.2, item.kind.view.conditional.isSome = true ∧ Stored pair.1 item) _ ?_ _ _
+    ⟨⟨holds, .refl _, stored⟩, fun _ inside => by cases inside⟩ ran
+  · exact ⟨kept.1.1, kept.1.2.1, kept.2⟩
+  intro ⟨current, earlier⟩ item next inside ⟨⟨kept, frame, stored⟩, found⟩ stepped
+  dsimp only at stepped
+  split at stepped
+  · cases stepped
+    exact ⟨⟨kept, frame, stored⟩, found⟩
+  · obtain ⟨⟨evaluated, fires⟩, evaluation, stepped⟩ := ok_bind stepped
+    cases stepped
+    refine ⟨⟨evaluateItem_keeps ops kept (stored item inside) evaluation, frame.trans (evaluateItem_armFrame evaluation),
+      fun other member => evaluateItem_stored evaluation (stored other member)⟩, fun other member => ?_⟩
+    dsimp only at member
+    split at member
+    · rcases List.mem_append.mp member with old | new
+      · exact ⟨(found other old).1, evaluateItem_stored evaluation (found other old).2⟩
+      · rw [List.mem_singleton.mp new]
+        exact ⟨evaluateItem_fires (‹fires = true› ▸ evaluation), evaluateItem_stored evaluation (stored item inside)⟩
+    · exact ⟨(found other member).1, evaluateItem_stored evaluation (found other member).2⟩
+
+/-- `Hooks.behaveCatch` keeps `inv` from any state that keeps it: it evaluates and fires items the state stores. -/
+theorem behaveCatch_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
+    {occurrence : Occurrence} {state after : State} (holds : inv state)
+    (ran : Feature.Subscriptions.behaveCatch ctx occurrence state = .ok after) : inv after := by
+  unfold Feature.Subscriptions.behaveCatch at ran
+  obtain ⟨⟨evaluated, fired⟩, evaluation, ran⟩ := ok_bind ran
+  cases ran
+  obtain ⟨kept, _, found⟩ := evaluateItems_frame ops holds (fun item inside => .of_mem (by
+    rw [Laws.State.ownItems_def] at inside
+    obtain ⟨_, held⟩ := Kernel.Laws.State.Range.mem_rangeValues inside
+    exact Laws.State.mem_itemList.mpr ⟨_, held⟩)) evaluation
+  exact fireAll_keeps ops _ _ _ kept fun item inside => (found item inside).2.fireable (found item inside).1 rfl
+
+/-- An item an index reads off the state is one the state stores. -/
+private theorem itemsIn_stored {κ : Type} [Ord κ] [Std.TransOrd κ] [DecidableEq κ] {index : ItemIndex κ} {named : OpenItem → Option κ} {k : κ}
+    {state : State} {item : OpenItem} (inside : item ∈ itemsIn index state.openItems named k) : Stored state item := by
+  rw [Laws.State.itemsIn_def] at inside
+  obtain ⟨key, -, filtered⟩ := List.mem_filterMap.mp inside
+  exact .of_mem (Laws.State.mem_itemList.mpr ⟨key, (Option.filter_eq_some_iff.mp filtered).1⟩)
+
+/-- `Hooks.evaluateBegun` keeps `inv` and an arming's frame from any state that keeps it: it evaluates and fires items the
+state stores. -/
+theorem evaluateBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {host : Occurrence}
+    {boundaries : Bool} {opened : Option ScopeOccurrenceId} {state after : State} {interrupted : Bool} (holds : inv state)
+    (ran : Feature.Subscriptions.evaluateBegun ctx host boundaries opened state = .ok (after, interrupted)) :
+    inv after ∧ ArmFrame state after := by
+  unfold Feature.Subscriptions.evaluateBegun at ran
+  obtain ⟨⟨evaluated, fired⟩, evaluation, ran⟩ := ok_bind ran
+  obtain ⟨firings, resolved, ran⟩ := ok_bind ran
+  cases ran
+  obtain ⟨kept, frame, found⟩ := evaluateItems_frame ops holds (fun item inside => by
+    rcases List.mem_append.mp inside with attached | standing
+    · split at attached
+      · rw [Laws.State.mem_inOpenOrder, Laws.State.attachedItems_def] at attached
+        exact itemsIn_stored attached
+      · cases attached
+    · cases opened with
+      | none => cases standing
+      | some scope =>
+        unfold Feature.Subscriptions.standingStarts at standing
+        obtain ⟨child, -, standing⟩ := List.mem_filterMap.mp standing
+        obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
+        obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
+        obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
+        exact itemsIn_stored (List.mem_of_find?_eq_some standing)) evaluation
+  refine ⟨fireAll_keeps ops _ _ _ kept fun item inside => ?_, fireAll_armFrame frame _ _⟩
+  obtain ⟨source, member, same⟩ := resolveContests_keys resolved item inside
+  exact (found source member).2.fireable (found source member).1 same
 
 /-- `Hooks.written` keeps an arming's frame: it evaluates open items in place and queues their firings. -/
 theorem offerWrites_armFrame {ctx : Ctx} {writes : List WriteEvent} {state after : State}

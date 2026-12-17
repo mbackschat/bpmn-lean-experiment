@@ -256,11 +256,11 @@ def enterActivity (ctx : Ctx) (header : Header) (payload : ActivityPayload) (occ
 def openWork (kind : OpenKind) (occurrence : Occurrence) (state : State) : State :=
   state.openItem kind occurrence
 
-/-- The Timers of a User Task's timeout listeners (R-N4), each on the task's job counter and hanging on the task, opened as
-the task is, in declaration order (`ExecutionEntity.java:418-424`). -/
-def openTimeouts (hooks : WorkHooks) (ctx : Ctx) (occurrence : Occurrence) (timeouts : List TaskTimeout) (state : State) :
+/-- `Hooks.openTimers`: the Timers of a User Task's timeout listeners (R-N4), each on the task's job counter and hanging on
+the task, opened by its begin after its boundaries, in declaration order (`ExecutionEntity.java:417-425`). -/
+def openTimers (hooks : WorkHooks) (ctx : Ctx) (payload : ActivityPayload) (occurrence : Occurrence) (state : State) :
     Outcome :=
-  timeouts.foldlM (init := state) fun state timeout => do
+  ((payload.work.user?.map (·.timeouts)).getD []).foldlM (init := state) fun state timeout => do
     let detail ← hooks.timeoutDetail ctx (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope)) timeout.trigger
     .ok (state.openSubscription (.timer detail) occurrence.element occurrence.scope (.timeout occurrence.id timeout.id)).1
 
@@ -297,7 +297,7 @@ def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
   | .manual => .ok (complete state)
   | .user task => do
     let detail ← userTaskDetail ctx (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope)) task inputs
-    openTimeouts hooks ctx occurrence task.timeouts (openWork (.userTask detail) occurrence state)
+    .ok (openWork (.userTask detail) occurrence state)
   | .receive work => do
     if !begunByToken then .error (.unsupported "scope-implicit-start") else
     .ok (openWork (.message { channel := work.message.channel, payload := !work.dataOutputs.isEmpty }) occurrence state)

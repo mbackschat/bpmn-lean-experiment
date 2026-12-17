@@ -57,14 +57,13 @@ def hooks : Hooks :=
   { arriveStart := Feature.Starts.arriveStart startsHooks
     startValues := Feature.Starts.startValues startsHooks
     enterActivity := Feature.Work.enterActivity
+    openTimers := Feature.Work.openTimers workHooks
     behaveActivity := Feature.Work.behaveActivity workHooks
-    enterBody := Feature.MultiInstance.enterBody
-    behaveBody := Feature.MultiInstance.behaveBody
-    enterSubProcess := Feature.Scopes.enterSubProcess
-    behaveSubProcess := Feature.Scopes.behaveSubProcess
-    arriveGateway := Feature.Flow.arriveGateway
+    enterBody := Feature.MultiInstance.enterBody, behaveBody := Feature.MultiInstance.behaveBody
+    enterSubProcess := Feature.Scopes.enterSubProcess, behaveSubProcess := Feature.Scopes.behaveSubProcess
+    opensArms := Feature.Flow.opensArms, arriveGateway := Feature.Flow.arriveGateway
     arriveLink := Feature.Flow.arriveLink
-    arriveCatch := Feature.Subscriptions.arriveCatch
+    openCatch := Feature.Subscriptions.openCatch, behaveCatch := Feature.Subscriptions.behaveCatch
     arriveThrow := Feature.Propagation.arriveThrow
     completeScope := Feature.Scopes.completeScope
     completeCall := Feature.Work.completeCall
@@ -76,7 +75,8 @@ def hooks : Hooks :=
     setJobRetries := Feature.Subscriptions.setJobRetries
     triggerActivity := Feature.Work.triggerActivity workHooks
     trigger := Feature.Subscriptions.trigger subscriptionsHooks
-    armBegun := Feature.Subscriptions.armBegun
+    openBegun := Feature.Subscriptions.openBegun
+    evaluateBegun := Feature.Subscriptions.evaluateBegun
     openRoot := Feature.Subscriptions.openRoot
     raise := Feature.Propagation.raise propagationHooks
     compensate := Feature.Compensation.compensate

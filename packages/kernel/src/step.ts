@@ -539,7 +539,7 @@ export function admittedStartsFired(hooks: Hooks, ctx: Ctx, input: StartInput): 
 
 /**
  * One input, run on `before` in the kernel's own closure order. `null` is the state before the instance starts; only a
- * start applies to it. The start Event's begin opens the root's Event Sub-Process starts first (`step/begin.ts#beginStart`). Every hook of
+ * start applies to it. The start Event's begin opens the root's Event Sub-Process starts first (`step/begin.ts#startEntry`). Every hook of
  * the input's closure reads its ranking of competing Conditional items and evaluates as its issuer.
  */
 export function step(hooks: Hooks, program: Program, before: State | null, input: Input): Outcome {

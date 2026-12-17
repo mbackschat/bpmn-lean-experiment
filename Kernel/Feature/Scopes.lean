@@ -46,7 +46,7 @@ def implicitStart (ctx : Ctx) (scope : ElementId) : Except Failure (List Element
 
 /-- Enter the Scope's occurrence with its input mappings as locals, answering the scope occurrence it entered, or, where
 a Data Association's source is unavailable, do what `unavailable` says. Its boundaries and Event Sub-Process starts are
-opened by its begin after the entry (R-69, `Step.beginScope`), its start Event begun by `behaveSubProcess` after them. -/
+opened by its begin after the entry (R-69, `Step.scopeEntry`), its start Event begun by `behaveSubProcess` after them. -/
 def enter (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : Occurrence)
     (unavailable : Except Failure (State × Option ScopeOccurrenceId)) (state : State) :
     Except Failure (State × Option ScopeOccurrenceId) := do

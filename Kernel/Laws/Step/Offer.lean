@@ -214,8 +214,8 @@ theorem offerParked_ok {hooks : Hooks} {ctx : Ctx} {state : State} {waiting : Pa
         element.gateway? = some (header, payload)) ∧
       state.occurrence? id = some occurrence ∧ occurrence.id = named ∧ ∃ unit,
         UnitKey.offerUnit? occurrence.id (offerRound state occurrence.id) = some unit ∧
-          ∃ arms, hooks.arriveGateway ctx header payload occurrence { state with issuing := unit, issueNext := 0 } =
-            .ok (offered, arms) := by
+          hooks.arriveGateway ctx header payload occurrence { state with issuing := unit, issueNext := 0 } =
+            .ok offered := by
   unfold offerParked at stepped
   split at stepped
   · simp only [reduceCtorEq] at stepped
@@ -240,7 +240,7 @@ theorem offerParked_ok {hooks : Hooks} {ctx : Ctx} {state : State} {waiting : Pa
         simp only [Prod.mk.injEq] at same
         obtain ⟨-, -, rfl, rfl⟩ := same
         exact ⟨_, _, _, _, ⟨last, listed _ kept.1, rfl, element, sameTarget ▸ targeted, isGateway⟩, found, rfl, unit,
-          keyed, _, offering⟩
+          keyed, offering⟩
     · simp only [reduceCtorEq] at stepped
 
 /-- A join slot that fires is the offer of one parked arrival (`offerParked`). -/
@@ -262,8 +262,8 @@ as it is. -/
   ∀ (ctx ctx' : Ctx) (header : Header) (payload : GatewayPayload) (o o' : Occurrence) (s t r : State),
     ctx'.program = ctx.program → o'.incoming = o.incoming → Laws.State.OfferAgree s t o.scope o'.scope →
     s.slots.parkedMap.contains o.id = true → t.slots.parkedMap.contains o'.id = true →
-    ∀ arms, hooks.arriveGateway ctx header payload o s = .ok (r, arms) → r.batchSignals = s.batchSignals →
-      hooks.arriveGateway ctx' header payload o' t = .ok (t, arms)
+    hooks.arriveGateway ctx header payload o s = .ok r → r.batchSignals = s.batchSignals →
+      hooks.arriveGateway ctx' header payload o' t = .ok t
 
 /-- `State.occurrence?` finds the record of the key it is asked. -/
 theorem occurrence_id {s : State} {id : OccurrenceId} {o : Occurrence} (found : s.occurrence? id = some o) : o.id = id := by
@@ -305,18 +305,18 @@ theorem offerParked_failed {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked} 
 /-- The gateway hook's run an offer of the parked arrival `w` is: of the gateway its flow leads to, for its record, as
 the offer's unit. -/
 structure OfferRan (hooks : Hooks) (ctx : Ctx) (s : State) (w : Parked) (header : Header) (payload : GatewayPayload)
-    (o : Occurrence) (unit : UnitKey) (r : State) (arms : Bool) : Prop where
+    (o : Occurrence) (unit : UnitKey) (r : State) : Prop where
   gateway : ∃ element, (ctx.program.target? w.flow).bind ctx.program.element? = some element ∧
     element.gateway? = some (header, payload)
   found : s.occurrence? w.occurrence = some o
   keyed : UnitKey.offerUnit? o.id (offerRound s o.id) = some unit
-  ran : hooks.arriveGateway ctx header payload o { s with issuing := unit, issueNext := 0 } = .ok (r, arms)
+  ran : hooks.arriveGateway ctx header payload o { s with issuing := unit, issueNext := 0 } = .ok r
 
 /-- An offer that fires is a run of the gateway's hook that queued a signal. -/
 theorem offerParked_ran {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked} {gateway : ElementId}
     {scope : ScopeOccurrenceId} {occurrence : OccurrenceId} {offered : State}
     (offers : offerParked hooks ctx s w [w] = .ok (some (gateway, scope, occurrence, offered))) :
-    ∃ header payload o unit arms, OfferRan hooks ctx s w header payload o unit offered arms ∧ o.id = occurrence ∧
+    ∃ header payload o unit, OfferRan hooks ctx s w header payload o unit offered ∧ o.id = occurrence ∧
       offered.batchSignals.isEmpty = false := by
   unfold offerParked at offers
   split at offers
@@ -329,18 +329,17 @@ theorem offerParked_ran {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked} {ga
     rotate_left
     · cases offers
     rename_i unit keyed
-    obtain ⟨⟨r, arms⟩, ran, made⟩ := bind_ok offers
-    dsimp only at made
+    obtain ⟨r, ran, made⟩ := bind_ok offers
     split at made
     · cases made
     · rename_i grew
       cases made
-      exact ⟨header, payload, o, unit, arms, ⟨⟨element, targeted, isGateway⟩, found, keyed, ran⟩, rfl, by simpa using grew⟩
+      exact ⟨header, payload, o, unit, ⟨⟨element, targeted, isGateway⟩, found, keyed, ran⟩, rfl, by simpa using grew⟩
   · cases offers
 
 /-- A run of the gateway's hook that queued a signal is an offer that fires. -/
 theorem offerParked_fires {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked} {header : Header} {payload : GatewayPayload}
-    {o : Occurrence} {unit : UnitKey} {r : State} {arms : Bool} (offer : OfferRan hooks ctx s w header payload o unit r arms)
+    {o : Occurrence} {unit : UnitKey} {r : State} (offer : OfferRan hooks ctx s w header payload o unit r)
     (grew : r.batchSignals.isEmpty = false) :
     offerParked hooks ctx s w [w] = .ok (some (header.id, w.occurrence.scope, o.id, r)) := by
   obtain ⟨element, targeted, isGateway⟩ := offer.gateway
@@ -387,8 +386,7 @@ theorem offerParked_refused_congr {hooks : Hooks} (stable : OfferStable hooks) {
     simp only [keyed, bind, Except.bind] at refused
     cases ran : hooks.arriveGateway ctx header payload o { s with issuing := unit, issueNext := 0 } with
     | error failure => simp only [ran, reduceCtorEq] at refused
-    | ok pair =>
-    obtain ⟨r, arms⟩ := pair
+    | ok r =>
     simp only [ran] at refused
     have same : r.batchSignals = s.batchSignals := by
       split at refused
@@ -405,7 +403,7 @@ theorem offerParked_refused_congr {hooks : Hooks} (stable : OfferStable hooks) {
     | some unit' =>
     simp only [bind, Except.bind]
     rw [stable ctx ctx' header payload o o' { s with issuing := unit, issueNext := 0 }
-      { t with issuing := unit', issueNext := 0 } r program incoming' agree parkedS parkedT arms ran same]
+      { t with issuing := unit', issueNext := 0 } r program incoming' agree parkedS parkedT ran same]
     have empty : t.batchSignals.isEmpty = true := by simp only [unbatchedT, List.isEmpty_nil]
     simp only [empty, ↓reduceIte]
   · cases refused

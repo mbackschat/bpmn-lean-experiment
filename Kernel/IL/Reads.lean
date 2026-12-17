@@ -102,7 +102,7 @@ def decisionInputs (program : Program) (work : RuleWork) : Option (List String) 
 
 /-- What a User Task reads as it opens: every field it publishes (`Kernel.Feature.Work.userTaskDetail`), its
 description only where the profile publishes one (`TaskDescription.published`), and the schedule of each timeout it opens
-(`Kernel.Feature.Work.openTimeouts`): its begin evaluates them all, and a timeout is no subscription for `armingReads`. -/
+(`Kernel.Feature.Work.openTimers`): its begin evaluates them all, and a timeout is no subscription for `armingReads`. -/
 def userReads (options : ProfileOptions) (task : UserWork) : NameSet :=
   valuesRead ([task.name, task.assignee, task.dueDate, task.followUpDate, task.priority,
     if options.taskDescription = .published then task.description else none].filterMap id ++

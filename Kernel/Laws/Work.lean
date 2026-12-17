@@ -5,6 +5,7 @@ public import Kernel.Feature.Work
 public import Kernel.Laws.Flow.Sources
 public import Kernel.Laws.Hooks
 public import Kernel.Laws.State.Sited
+public import Kernel.Laws.Step.Arm
 import Kernel.Laws.State.Crossing
 import Kernel.Laws.IL.Types.Work
 import Kernel.Laws.Step.Elements
@@ -240,7 +241,7 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
     occurrence.role = .element → ((program.element? occurrence.element).bind (·.activity?)).isSome = true →
     inv (state.openItem (.userTask detail) occurrence) ∧ (state.openItem (.userTask detail) occurrence).occurrences = state.occurrences
   /-- The Timer of a timeout listener its User Task declares (R-N4), hanging on the task's begun occurrence that stands, its
-  reservation on the task's job counter (`Feature.Work.openTimeouts`); it keeps the occurrences there. -/
+  reservation on the task's job counter (`Feature.Work.openTimers`); it keeps the occurrences there. -/
   openTimeout : ∀ state (detail : TimerDetail) occurrence listener, inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true → (Laws.IL.timeoutsOf program occurrence.element).any (·.id == listener) = true →
     inv (state.openSubscription (.timer detail) occurrence.element occurrence.scope (.timeout occurrence.id listener)).1 ∧
@@ -553,24 +554,31 @@ theorem enterActivity_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ct
     | exact ⟨ops.hold _ _ holds member, nofun⟩
     | exact ⟨(enterLocal_keeps ops holds member begun named).1, fun _ => (enterLocal_keeps ops holds member begun named).2⟩
 
-/-- A User Task's timeout Timers keep `inv`, each of a listener the task declares. -/
-theorem openTimeouts_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHooks} {ctx : Ctx} (ops : WorkOps ctx.program inv)
-    {occurrence : Occurrence} (begun : occurrence.begun = true) : ∀ (timeouts : List TaskTimeout) {state after : State},
-      (∀ timeout ∈ timeouts, timeout ∈ Laws.IL.timeoutsOf ctx.program occurrence.element) → inv state →
-      occurrence ∈ state.occurrences → Feature.Work.openTimeouts hooks ctx occurrence timeouts state = .ok after → inv after
-  | [], _, _, _, holds, _, ran => by
-    unfold Feature.Work.openTimeouts at ran
-    cases ran; exact holds
-  | timeout :: rest, state, after, declared, holds, member, ran => by
-    unfold Feature.Work.openTimeouts at ran
-    rw [List.foldlM_cons] at ran
-    obtain ⟨opened, made, ran⟩ := Laws.ok_bind ran
-    obtain ⟨detail, _, made⟩ := Laws.ok_bind made
-    cases made
-    have next := ops.openTimeout state detail occurrence timeout.id holds member begun
-      (List.any_eq_true.mpr ⟨timeout, declared timeout List.mem_cons_self, by simp⟩)
-    exact openTimeouts_keeps ops begun rest (fun other inside => declared other (List.mem_cons_of_mem _ inside)) next.1 next.2
-      (by unfold Feature.Work.openTimeouts; exact ran)
+/-- `Hooks.openTimers` keeps `inv` and an opening's frame for a begun Activity that stands in a scope occurrence that stands:
+each Timer is of a listener its task declares. -/
+theorem openTimers_frame {inv : State → Prop} {hooks : Feature.Work.WorkHooks} {ctx : Ctx} (ops : WorkOps ctx.program inv)
+    (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) {header : Header} {payload : ActivityPayload} {occurrence : Occurrence}
+    {state after : State} (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    (stands : occurrence.scope ∈ Laws.State.standingKeys state)
+    (activity : (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload))
+    (ran : Feature.Work.openTimers hooks ctx payload occurrence state = .ok after) :
+    inv after ∧ Laws.Step.ArmFrame state after := by
+  have listed : (payload.work.user?.map (·.timeouts)).getD [] = Laws.IL.timeoutsOf ctx.program occurrence.element := by
+    unfold Laws.IL.timeoutsOf
+    rw [activity]
+    cases found : payload.work.user? <;> simp [found]
+  unfold Feature.Work.openTimers at ran
+  rw [listed] at ran
+  refine Laws.foldlM_holds (holds := fun current => inv current ∧ Laws.Step.ArmFrame state current) _
+    (fun current timeout next declared kept made => ?_) _ _ ⟨holds, .refl _⟩ ran
+  obtain ⟨detail, _, made⟩ := Laws.ok_bind made
+  cases made
+  have standing := kept.2.kept _ member
+  exact ⟨(ops.openTimeout current detail occurrence timeout.id kept.1 standing begun
+      (List.any_eq_true.mpr ⟨timeout, declared, by simp⟩)).1,
+    kept.2.trans (Laws.Step.openSubscription_armFrame (issuer _ kept.1) _ _
+      (by simpa only [Laws.State.standingKeys, Laws.State.scopes_congr kept.2.scopeMap] using stands) _
+      fun host hung => ⟨occurrence, standing, by simpa using hung, begun⟩)⟩
 
 /-- `Hooks.behaveActivity` keeps `inv` for a begun occurrence that owns no called root, run on a state that kept `inv`
 and holds the occurrence. -/
@@ -591,9 +599,8 @@ theorem behaveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHo
     | (cases ran; done)
     | (cases ran; exact ops.completeBegun _ _ _ _ _ holds member begun fun _ same => by cases same)
     | (rename_i detail _
-       have opened := ops.openUserTask _ detail _ holds member begun unstarted role isActivity
-       exact openTimeouts_keeps ops begun _ (fun _ inside => by
-         rw [Laws.IL.timeouts_user activity ‹payload.work = .user _›]; exact inside) opened.1 (opened.2 ▸ member) ran)
+       cases ran
+       exact (ops.openUserTask _ detail _ holds member begun unstarted role isActivity).1)
     | (cases ran; exact (ops.openMessage _ _ _ holds member begun unstarted role isActivity).1)
     | (cases ran; exact crossedEffect_keeps ops holds member begun unstarted role isActivity _)
     | exact evaluateDecision_keeps ops holds member begun ran

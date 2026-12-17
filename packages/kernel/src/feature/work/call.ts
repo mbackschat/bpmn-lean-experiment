@@ -94,7 +94,7 @@ export function inputsUnavailable(ctx: Ctx, work: CallWork, occurrence: Occurren
 
 /**
  * Start the called instance: enter its root and begin its none start, whose begin opens the called process's Event
- * Sub-Process starts (`step/begin.ts#beginStart`); the Call's begin opened its boundaries. A called instance's
+ * Sub-Process starts (`step/begin.ts#startEntry`); the Call's begin opened its boundaries. A called instance's
  * identifier embeds its caller's and the Call's activation (`calledInstanceId`), so a deep enough chain of Calls
  * outgrows `Bounds.instanceIdentityBytes` (OD14): under `declarationDepthFirst` it is refused before anything is
  * evaluated, by the identifier its activation's provisional number gives (`ctxNameFits`); under `orderInvariant`, where

@@ -592,7 +592,7 @@ structure Hooks where
   /-- Starts: what a start Event's trigger writes, with the state at its logical time (`Feature.Starts.startValues`). -/
   startValues : Ctx → StartPayload → StartTrigger → State → Except Failure (State × List (String × Value)) :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "startValues")
-  /-- Work: an Activity occurrence's entry, the first stage of its begin (R-69, `Step.beginActivity`): its inputs
+  /-- Work: an Activity occurrence's entry, the first stage of its begin (R-69, `Step.activityEntry`): its inputs
   evaluated and its local scope entered, or the occurrence held (`none`). -/
   enterActivity : Ctx → Header → ActivityPayload → Occurrence → State →
       Except Failure (State × Option (List (String × Value))) :=
@@ -618,13 +618,15 @@ structure Hooks where
   /-- Scopes: an entered Scope's behaviour, its start Event begun inside the scope occurrence it entered. -/
   behaveSubProcess : Ctx → Header → ScopePayload → ScopeEntry → ScopeOccurrenceId → State → Outcome :=
     fun _ _ _ _ _ => refuse "scope"
-  /-- Flow: a Gateway occurrence's arrival, and whether its begin opens the Gateway's arms (an Event-Based Gateway's,
-  R-69's stage 2, `Step.beginGateway`); a join's offer ignores the answer. -/
-  arriveGateway : Ctx → Header → GatewayPayload → Occurrence → State → Except Failure (State × Bool) :=
-    fun _ _ _ _ _ => .error (.semanticFailure .invariant "gateway")
-  /-- Subscriptions. -/
-  arriveCatch : Ctx → Header → EventPayload → Subscription → Occurrence → State → Outcome :=
-    fun _ _ _ _ _ => refuse "catchEvent"
+  /-- Flow: a Gateway occurrence's behaviour, its begin's last stage, and what a parked join's offer runs again
+  (`Step.offerParked`), which is no begin. -/
+  arriveGateway : Ctx → Header → GatewayPayload → Occurrence → State → Outcome :=
+    fun _ _ _ _ => refuse "gateway"
+  /-- Subscriptions: a catch Event's own opening (R-69's stage 2, D5): its subscription's item, unevaluated. -/
+  openCatch : Ctx → Subscription → Occurrence → State → Outcome := fun _ _ _ => refuse "catchEvent"
+  /-- Subscriptions: a catch Event's behaviour: its own item evaluated once where it is Conditional
+  (`IntermediateConditionalEventBehavior.execute`), and fired when it holds. -/
+  behaveCatch : Ctx → Occurrence → State → Outcome := fun _ _ => refuse "catchEvent"
   /-- Propagation. -/
   arriveThrow : Ctx → Header → EventPayload → Throw → Occurrence → State → Outcome :=
     fun _ _ _ _ _ => refuse "throwEvent"
@@ -657,13 +659,17 @@ structure Hooks where
   /-- Subscriptions: any other message or timer subscription fired (catch Events, boundaries, Event Sub-Process
   starts, Event-Based Gateway arms). -/
   trigger : Ctx → OpenItem → Fired → State → Outcome := fun _ _ _ => refuse "trigger"
-  /-- Subscriptions: open, inside a begin (R-69 stages 2 and 4b), the begun occurrence's boundaries when asked and the
-  Event Sub-Process starts of the scope occurrence its entry opened, evaluating their Conditionals once, and answer
-  whether a firing that evaluation queued interrupts the begun occurrence, whose behaviour then does not run. -/
-  armBegun : Ctx → Occurrence → Bool → Option ScopeOccurrenceId → State → Except Failure (State × Bool) :=
-    fun _ _ _ _ _ => .error (.semanticFailure .invariant "armBegun")
+  /-- Subscriptions: open, inside a begin (R-69 stage 2), the begun occurrence's boundaries or arms when asked and the
+  Event Sub-Process starts of the scope occurrence its entry opened, evaluating none. -/
+  openBegun : Ctx → Occurrence → Bool → Option ScopeOccurrenceId → State → Outcome := fun _ _ _ _ => refuse "openBegun"
+  /-- Work: open the Timers an Activity's begin opens itself, the last of R-69's stage 2: a User Task's timeouts. -/
+  openTimers : Ctx → ActivityPayload → Occurrence → State → Outcome := fun _ _ _ => refuse "openTimers"
+  /-- Subscriptions: the first evaluation, inside a begin (R-69 stage 4b), of the Conditionals `openBegun` opened, and
+  whether a firing it queued interrupts the begun occurrence, whose behaviour then does not run. -/
+  evaluateBegun : Ctx → Occurrence → Bool → Option ScopeOccurrenceId → State → Except Failure (State × Bool) :=
+    fun _ _ _ _ _ => .error (.semanticFailure .invariant "evaluateBegun")
   /-- Subscriptions: open the root's Event Sub-Process starts, evaluating none, ahead of the job its start Event stands
-  as (`Program.standingStart?`), whose run evaluates them (`armBegun`). -/
+  as (`Program.standingStart?`), whose run evaluates them (`evaluateBegun`). -/
   openRoot : Ctx → State → Outcome := fun _ => refuse "openRoot"
   /-- Propagation: `Signal.raise`. -/
   raise : Ctx → Raised → Origin → State → Outcome := fun _ _ _ => refuse "raise"
@@ -716,6 +722,8 @@ structure Hooks where
   construct : Option Issuer → EvalContext → List ParameterNode → Evaluation :=
     -- a registry that builds no structured value answers this for a source admission admitted.
     fun _ _ _ => .unsupported "mapping.structuredParameter"
+  /-- Flow: whether a Gateway's begin opens its arms (an Event-Based Gateway's, R-69's stage 2). -/
+  opensArms : Ctx → Header → GatewayPayload → Occurrence → Bool := fun _ _ _ _ => false
   /-- Subscriptions: `Ctx.catches`. -/
   catches : Raised → Trigger → Option Catch := fun _ _ => none
   /-- Scopes: `Ctx.eventStart`. -/

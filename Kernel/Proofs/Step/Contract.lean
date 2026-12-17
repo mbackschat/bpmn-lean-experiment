@@ -126,8 +126,6 @@ structure FeatureOps (inv : Program → State → Prop) : Prop where
   operations : Laws.Step.Operations inv
   /-- The issuer is fresh (DC12): a subscription's reservation takes the next issue, which the table does not hold. -/
   issuer : ∀ program s, inv program s → Laws.State.IssuerFresh s
-  /-- A subscription keeps the open items open, which a firing it arms names (`Laws.Subscriptions.Fireable`). -/
-  opens : ∀ program, Laws.Subscriptions.OpensKeep (inv program)
   /-- The open items are range-keyed and indexed by the occurrence they are attached to (`State.disarm`). -/
   indexed : ∀ program s, inv program s → Laws.State.RangeKeyed s ∧ Laws.State.AttachedIndexed s
   work : ∀ program, Laws.Work.WorkOps program (inv program)
@@ -585,19 +583,6 @@ theorem raise_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagat
   · exact Laws.Propagation.searchScopes_keeps ops search popped _ _ _ _ _ holds settled thrown (.refl _) (.inl rfl)
       searched
 
-/-- `HookContract.armBegun` of the registered hooks: the opening of a begun occurrence's boundaries and of its entered
-scope occurrence's Event Sub-Process starts keeps `inv` and the begin's frame. -/
-theorem registered_armBegun {inv : Program → State → Prop} (ops : FeatureOps inv) {ctx : Ctx} {host : Occurrence}
-    {boundaries : Bool} {opened : Option ScopeOccurrenceId} {state after : State} {interrupted : Bool}
-    (holds : inv ctx.program state) (member : host ∈ state.occurrences) (begun : host.begun = true)
-    (stands : Laws.Step.ScopeStands state host.scope)
-    (entered : ∀ scope, opened = some scope → Laws.Step.ScopeStands state scope)
-    (ran : Feature.Subscriptions.armBegun ctx host boundaries opened state = .ok (after, interrupted)) :
-    inv ctx.program after ∧ Laws.Step.BeginFrame state after := by
-  have armed := Laws.Subscriptions.armBegun_frame (ops.subscriptions _) (ops.issuer _) (ops.opens _) holds member begun
-    stands entered ran
-  exact ⟨armed.1, armed.2.begin⟩
-
 /-- Writing a Scope's start values changes the variable sets alone, so it keeps the begin's frame. -/
 theorem writeOutputs_frame {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)} {rule : WriteRule}
     {state after : State} (ran : Feature.Data.writeOutputs ctx scope writes rule state = .ok after) :
@@ -667,19 +652,30 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     exact Laws.Starts.startValues_clock ran
   openRoot _ _ _ holds stands ran := by
     rw [Laws.Registry.hooks_openRoot] at ran
-    have opened := Laws.Subscriptions.openRoot_frame (ops.subscriptions _) (ops.issuer _) (ops.opens _) holds stands ran
+    have opened := Laws.Subscriptions.openRoot_frame (ops.subscriptions _) (ops.issuer _) holds stands ran
     exact ⟨opened.1, opened.2.begin⟩
-  armBegun _ _ _ _ _ _ _ holds member begun stands entered ran := by
-    rw [Laws.Registry.hooks_armBegun] at ran
-    exact registered_armBegun ops holds member begun stands entered ran
-  arriveGateway _ _ _ _ _ _ _ holds member begun named ran := by
+  openBegun _ _ _ _ _ _ holds member begun stands entered ran := by
+    rw [Laws.Registry.hooks_openBegun] at ran
+    have opened := Laws.Subscriptions.openBegun_frame (ops.subscriptions _) (ops.issuer _) holds member begun stands entered ran
+    exact ⟨opened.1, opened.2.begin⟩
+  openTimers _ _ _ _ _ _ holds member begun stands activity ran := by
+    rw [Laws.Registry.hooks_openTimers] at ran
+    have opened := Laws.Work.openTimers_frame (ops.work _) (ops.issuer _) holds member begun
+      (have ⟨entry, inside, named⟩ := stands; List.mem_map.mpr ⟨entry, inside, named⟩) activity ran
+    exact ⟨opened.1, opened.2.begin⟩
+  evaluateBegun _ _ _ _ _ _ _ holds ran := by
+    rw [Laws.Registry.hooks_evaluateBegun] at ran
+    have evaluated := Laws.Subscriptions.evaluateBegun_frame (ops.subscriptions _) holds ran
+    exact ⟨evaluated.1, evaluated.2.begin⟩
+  arriveGateway _ _ _ _ _ _ holds member begun named ran := by
     rw [Laws.Registry.hooks_arriveGateway] at ran
-    have kept := Laws.Flow.arriveGateway_keeps (ops.join _) holds member begun named ran
-    exact ⟨kept.1, fun arms => have ⟨same, inside⟩ := kept.2 arms
-      ⟨same, have ⟨entry, present, named⟩ := List.mem_map.mp inside; ⟨entry, present, named⟩⟩⟩
-  arriveCatch _ _ _ _ _ _ _ holds member begun unstarted role reservable caught ran := by
-    rw [Laws.Registry.hooks_arriveCatch] at ran
-    exact Laws.Subscriptions.arriveCatch_keeps (ops.subscriptions _) holds member begun unstarted role reservable caught ran
+    exact Laws.Flow.arriveGateway_keeps (ops.join _) holds member begun named ran
+  openCatch _ _ _ _ _ holds member begun unstarted role reservable caught ran := by
+    rw [Laws.Registry.hooks_openCatch] at ran
+    exact Laws.Subscriptions.openCatch_keeps (ops.subscriptions _) holds member begun unstarted role reservable caught ran
+  behaveCatch _ _ _ _ holds ran := by
+    rw [Laws.Registry.hooks_behaveCatch] at ran
+    exact Laws.Subscriptions.behaveCatch_keeps (ops.subscriptions _) holds ran
   arriveThrow _ _ _ _ _ _ _ holds member begun unstarted role named event begunFrom ran := by
     rw [Laws.Registry.hooks_arriveThrow] at ran
     exact Laws.Propagation.arriveThrow_keeps (ops.propagation _) holds member begun unstarted role named event begunFrom
@@ -765,8 +761,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     exact Laws.Subscriptions.offerWrites_keeps (ops.subscriptions _) holds ran
   writtenFrame _ _ _ _ ran := by
     rw [Laws.Registry.hooks_written] at ran
-    have frame := Laws.Subscriptions.offerWrites_armFrame ran
-    exact ⟨frame.begin, frame.issued⟩
+    exact (Laws.Subscriptions.offerWrites_armFrame ran).begin
   delivered := registered_delivered
   select _ _ _ _ _ picked := by
     rw [Laws.Registry.hooks_select] at picked
@@ -794,7 +789,7 @@ end Contract
 /-- **The registered hooks are offer-stable** (`Laws.Step.OfferStable`): the Gateway hook refuses an offer only by what
 `Laws.Flow.arriveGateway_refused_congr` reads. -/
 theorem registered_offerStable : Laws.Step.OfferStable Registry.hooks :=
-  fun _ _ _ _ _ _ _ _ _ program incoming' agree parkedS parkedT _ ran same => by
+  fun _ _ _ _ _ _ _ _ _ program incoming' agree parkedS parkedT ran same => by
     rw [Laws.Registry.hooks_arriveGateway] at ran ⊢
     exact Laws.Flow.arriveGateway_refused_congr program incoming' agree parkedS parkedT ran same
 
