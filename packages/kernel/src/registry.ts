@@ -59,6 +59,7 @@ export const hooks: Hooks = {
   arriveGateway: Flow.arriveGateway,
   arriveLink: Flow.arriveLink,
   opensArms: Flow.opensArms,
+  enterEvent: Work.enterEvent,
   openCatch: Subscriptions.openCatch,
   behaveCatch: Subscriptions.behaveCatch,
   arriveThrow: Propagation.arriveThrow,

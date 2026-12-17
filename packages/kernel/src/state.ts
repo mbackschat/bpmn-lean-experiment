@@ -13,7 +13,7 @@
  * (guard 17).
  */
 import {
-  VariableEvent, assertNever, definitionRefEquals, programChildren, programItemScope, programProcessChildren,
+  VariableEvent, assertNever, definitionRefEquals, elementEvent, programChildren, programElement, programItemScope, programProcessChildren,
   type Element, type ElementId, type FlowId, type Program,
 } from "./il/types.js";
 import { type Binding, JobPhaseTag, type OpenKind, OpenKindTag } from "./state/wait.js";
@@ -68,7 +68,7 @@ import {
   freshIssueOf, signalUnit, tokenUnit, type UnitKey,
 } from "./state/key.js";
 import {
-  type Continuation, ContinuationTag, continuationBody, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
+  type Continuation, ContinuationTag, continuationBody, continuationHome, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
   scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf, scopeList, scopeMapOf, itemOrdinalsOf, slotOrdinalsOf,
   type OrderedMap, orderedAny, orderedEntries, orderedErase, orderedGet, orderedHas, orderedInsert, orderedInsertIfNew, orderedPut, orderedSize,
   orderedFilter, orderedFind, orderedSelect, orderedValues, orderedMaxKey, orderedMinKey, orderedGetD, orderedMapValues, orderedModify,
@@ -752,6 +752,8 @@ export function recordEnd(state: State, key: OccurrenceKey, terminal: Terminal):
  * Begin what `request` names: its reservation, placed in the request's scope, or a fresh occurrence numbered under
  * `role`. A reservation keeps its activation, so an armed subscription's number is its occurrence's number; one keyed
  * in another scope occurrence (an Event Sub-Process start, reserved in the parent) takes the unit's next issue there (DC26).
+ * Its published parent is looked up from the scope occurrence it is published in, a compensation handler's being its
+ * continuation's (`continuationHome`).
  */
 export function beginOccurrence(
   state: State,
@@ -759,7 +761,7 @@ export function beginOccurrence(
   role: ActivationRole,
   sourceType: string,
 ): readonly [State, Occurrence] {
-  const parent = parentKey(state, request.scope);
+  const parent = parentKey(state, continuationHome(request.continuation) ?? request.scope);
   const reserved = request.reserved === null ? null : occurrenceOf(state, request.reserved);
   let current = state;
   let occurrence: Occurrence;
@@ -1009,4 +1011,31 @@ export function visible(state: State, program: Program, scope: ScopeOccurrenceId
     current = scopeParent(frame);
   }
   return out;
+}
+
+/**
+ * Lean's `State.eventFrame`: whether the scope occurrence `entry` is an Event's frame (R-16), which holds the Event's locals
+ * and is no level of the process: nothing but a compensation run a throw started lies in one.
+ */
+export function eventFrame(program: Program, entry: ScopeOccurrence): boolean {
+  if (entry.calledInstance !== null || entry.element === null) return false;
+  const element = programElement(program, entry.element);
+  return element !== null && elementEvent(element) !== null;
+}
+
+/**
+ * Lean's `State.publishedIn`: the scope occurrence a compensation handler begun in a context below `scope` is published
+ * in: the nearest from `scope` outward that is neither an Event's frame nor without an occurrence of its own, as a context
+ * is. CIB reads a handler's parent activity instance past the throwing execution
+ * (`DefaultHistoryEventProducer.java:104-105`, `CompensationBehavior#getParentActivityInstanceId`), though the handler runs
+ * below it and reads its locals.
+ */
+export function publishedIn(state: State, program: Program, scope: ScopeOccurrenceId): ScopeOccurrenceId {
+  for (let current = scope; ;) {
+    const entry = scopeOf(state, current);
+    const outer = current === root ? null : scopeParent(current);
+    const passed = entry !== null && entry.calledInstance === null && (entry.occurrence === null || eventFrame(program, entry));
+    if (!passed || outer === null || !stands(state, outer)) return current;
+    current = outer;
+  }
 }

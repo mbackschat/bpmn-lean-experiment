@@ -57,7 +57,7 @@ function continuationRekey(
     case ContinuationTag.MultiInstance:
       return { ...continuation, body: occurrence(continuation.body) };
     case ContinuationTag.Compensation:
-      return { ...continuation, run: scope(continuation.run) };
+      return { ...continuation, home: scope(continuation.home) };
   }
   return assertNever(continuation);
 }

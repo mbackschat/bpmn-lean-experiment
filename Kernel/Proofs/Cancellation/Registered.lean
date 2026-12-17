@@ -704,10 +704,10 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
           (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
             (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by
               cases same; cases inside) (side.closeItem holds.2 item.id))⟩
-  jobHandler s item run holds member site parented :=
+  jobHandler s item run home holds member site parented published :=
     have completed := ops.closeComplete s item (.flows []) [] holds.1 member (Laws.State.job_unstaged site)
       fun _ same _ inside => by cases same; cases inside
-    ⟨ops.jobHandler s item run holds.1 member site parented,
+    ⟨ops.jobHandler s item run home holds.1 member site parented published,
       side.signalBegin _ _ completed (.handler rfl rfl)
         ⟨item_anchored holds.1 member (fun _ inside => by
             rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact inside) (.inl rfl),

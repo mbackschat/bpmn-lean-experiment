@@ -560,13 +560,19 @@ theorem businessKey_call {work : CallWork} (same : SameAt (callReads work) left 
     ∀ expression, work.businessKeys.getLast? = some expression → SameAt (expressionReads expression) left right :=
   fun _ last => SameAt.member same (List.mem_of_getLast? last)
 
+/-- An Event's input mappings are read as it begins. -/
+theorem eventInputReads_begins {header : Header} {payload : EventPayload} (event : element.event? = some (header, payload))
+    (same : SameAt (beginReads program element) left right) : SameAt (mappingReads payload.envelope.inputs) left right := by
+  have read := SameAt.right (SameAt.right (SameAt.right same))
+  simpa only [eventInputReads, event, Option.map_some, Option.getD_some] using read
+
 /-- A Signal throw's name, payload and business key are read as its element begins. -/
 theorem throwReads_begins {header : Header} {payload : EventPayload} {record : SignalThrow}
     (event : element.event? = some (header, payload)) (throws : payload.throw? = some (.signal record))
     (same : SameAt (beginReads program element) left right) :
     SameAt (valuesRead record.name.toList) left right ∧ SameAt (copyReads record.payload) left right ∧
       ∀ expression, record.businessKey = some expression → SameAt (expressionReads expression) left right := by
-  have read := SameAt.right (SameAt.right same)
+  have read := SameAt.left (SameAt.right (SameAt.right same))
   simp only [throwReads, event, throws, broadcast_signal, Option.map_some, Option.bind_some, Option.getD_some] at read
   refine ⟨read.left, read.right.left, fun expression key => ?_⟩
   simpa only [key, Option.map_some, Option.getD_some] using read.right.right

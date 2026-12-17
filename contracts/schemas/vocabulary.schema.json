@@ -161,7 +161,7 @@
     "scopeRole": {
       "enum": [
         "processInstance",
-        "activity",
+        "element",
         "multiInstanceBody",
         "multiInstanceInstance",
         "multiInstanceInstanceJob",

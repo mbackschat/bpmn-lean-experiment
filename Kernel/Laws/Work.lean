@@ -232,8 +232,9 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
     element = occurrence.element →
     inv (state.enterScope element occurrence.scope locals (some occurrence.id) true).1 ∧
       (state.enterScope element occurrence.scope locals (some occurrence.id) true).1.occurrences = state.occurrences ∧
-      ∀ root ∈ (state.enterScope element occurrence.scope locals (some occurrence.id) true).1.scopes,
-        root.calledInstance.isSome → root ∈ state.scopes
+      (∀ root ∈ (state.enterScope element occurrence.scope locals (some occurrence.id) true).1.scopes,
+        root.calledInstance.isSome → root ∈ state.scopes) ∧
+      Laws.State.StagesKept state (state.enterScope element occurrence.scope locals (some occurrence.id) true).1
   /-- An Activity's User Task item for a begun occurrence that stands, of an element the program declares no start
   Event, numbered under its element's counter; it keeps the occurrences. -/
   openUserTask : ∀ state (detail : UserTaskDetail) occurrence, inv state → occurrence ∈ state.occurrences →
@@ -546,8 +547,23 @@ theorem enterLocal_keeps {inv : State → Prop} (ops : WorkOps program inv) {hea
     exact ⟨ops.bind _ _ _ holds member, by rw [same.occurrences]; exact member, fun _ inside _ => by rw [same.scopes] at inside; exact inside⟩
   split
   · exact ⟨holds, member, fun _ inside _ => inside⟩
-  · obtain ⟨entered, same, called⟩ := ops.enter state header.id inputs occurrence holds member begun named
+  · obtain ⟨entered, same, called, _⟩ := ops.enter state header.id inputs occurrence holds member begun named
     exact ⟨entered, same ▸ member, called⟩
+
+/-- An Event's frame with its inputs keeps `inv`, its begun occurrence and what a throw's trigger reads. -/
+theorem enterEvent_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.program inv) {header : Header} {payload : EventPayload}
+    {occurrence : Occurrence} {state after : State} (holds : inv state) (member : occurrence ∈ state.occurrences)
+    (begun : occurrence.begun = true) (named : header.id = occurrence.element)
+    (ran : Feature.Work.enterEvent ctx header payload occurrence state = .ok after) :
+    inv after ∧ occurrence ∈ after.occurrences ∧ Laws.State.StagesKept state after := by
+  unfold Feature.Work.enterEvent at ran
+  obtain ⟨inputs, _, ran⟩ := ok_bind ran
+  cases ran
+  unfold Feature.Work.enterInputs
+  split
+  · exact ⟨holds, member, .refl _⟩
+  · obtain ⟨entered, same, _, kept⟩ := ops.enter state header.id inputs occurrence holds member begun named
+    exact ⟨entered, same ▸ member, kept⟩
 
 /-- The job a crossing numbers changes only the issue table, so it keeps the occurrences. -/
 theorem crossJob_occurrences (program : Program) (state : State) (occurrence : Occurrence) :

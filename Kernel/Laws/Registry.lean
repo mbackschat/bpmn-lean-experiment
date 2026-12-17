@@ -150,6 +150,10 @@ theorem hooks_handlerCompleted : Registry.hooks.handlerCompleted = Feature.Compe
 theorem hooks_handlerEnded : Registry.hooks.handlerEnded = Feature.Compensation.handlerEnded := by
   simp only [Registry.hooks]
 
+/-- Work enters every Event's frame. -/
+theorem hooks_enterEvent : Registry.hooks.enterEvent = Feature.Work.enterEvent := by
+  simp only [Registry.hooks]
+
 /-- Subscriptions opens every catch Event's own item. -/
 theorem hooks_openCatch : Registry.hooks.openCatch = Feature.Subscriptions.openCatch := by
   simp only [Registry.hooks]

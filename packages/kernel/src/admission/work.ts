@@ -393,8 +393,8 @@ function eventPosition(site: EventSite, element: Element, payload: EventPayload)
 }
 
 /**
- * What an Event's or Gateway's envelope carries (`EventEnvelope`), none of which the kernel reads, so each is refused
- * while carried (AD3): an End's output parameters, which CIB refuses at deployment (`BpmnParse.java:4851-4853`), first
+ * What an Event's or Gateway's envelope carries (`EventEnvelope`), each refused while carried (AD3), since the kernel
+ * reads none of it but an Event's inputs (`enterEvent` in `feature/work.ts`), whose admission is a stage of its own (R-16): an End's output parameters, which CIB refuses at deployment (`BpmnParse.java:4851-4853`), first
  * (`event.inputOutput.endOutput`); then any parameter (`event.inputOutput`), which would make the Event a variable
  * scope (`:4800-4815`), whatever its source, so a structured one gets this code before any mapping rule reads it, and
  * whose lifting widens `ctxRerunsOutputs` (CIB-LIM-0006) to an intermediate Event with outputs, which CIB admits

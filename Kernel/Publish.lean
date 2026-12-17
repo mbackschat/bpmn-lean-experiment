@@ -18,8 +18,8 @@ namespace Kernel.Publish
 def variables (state : State) : List (String × Value) :=
   state.ownVariables State.root
 
-/-- What a published variable scope is. A scope is named by the occurrence it belongs to: `activity` is an Activity
-occurrence's own scope (a Sub-Process's, or an Activity's local variables), `multiInstanceBody` a Multi-Instance body's;
+/-- What a published variable scope is. A scope is named by the occurrence it belongs to: `element` is an occurrence's own
+scope (a Sub-Process's, or an Activity's or Event's local variables), `multiInstanceBody` a Multi-Instance body's;
 a `multiInstanceInstance` has no occurrence of its own and is named by the instance occurrence it hosts. A restored
 compensation context, a handler's or a group's, is named by the subject occurrence whose snapshot it restores (its
 record's `Compensable.occurrence`): `compensationContext` for an Activity's or a Multi-Instance instance's,
@@ -27,7 +27,7 @@ record's `Compensable.occurrence`): `compensationContext` for an Activity's or a
 activation. A called instance's root is a `processInstance`. -/
 inductive ScopeRole where
   | processInstance
-  | activity
+  | element
   | multiInstanceBody
   | multiInstanceInstance
   /-- A Multi-Instance instance's scope occurrence once the instance completed and while its `asyncAfter` job stands
@@ -39,7 +39,7 @@ inductive ScopeRole where
 
 def scopeRoleName : ScopeRole → String
   | .processInstance => "processInstance"
-  | .activity => "activity"
+  | .element => "element"
   | .multiInstanceBody => "multiInstanceBody"
   | .multiInstanceInstance => "multiInstanceInstance"
   | .multiInstanceInstanceJob => "multiInstanceInstanceJob"
@@ -48,7 +48,7 @@ def scopeRoleName : ScopeRole → String
 
 def scopeRoleRank : ScopeRole → Nat
   | .processInstance => 0
-  | .activity => 1
+  | .element => 1
   | .multiInstanceBody => 2
   | .multiInstanceInstance => 3
   | .multiInstanceBodyCompensationContext => 4
@@ -120,7 +120,7 @@ def publishedScope (state : State) (scope : ScopeOccurrence) (here : List Occurr
     match state.occurrence? id with
     | some owner =>
       .ok (some { processInstanceId, element := some owner.element, activation := owner.activation.number, variables
-                  role := if owner.role.isBody then .multiInstanceBody else .activity })
+                  role := if owner.role.isBody then .multiInstanceBody else .element })
     | none => .error "published-scope-owner-gone"
   | none, some element, none =>
     match state.slots.compensation.restoredIn? scope.id with

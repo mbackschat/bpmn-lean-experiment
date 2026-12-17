@@ -14,11 +14,16 @@ public section
 
 namespace Kernel.Feature.Subscriptions
 
-/-- `ownScope` of an open item: its host's own scope, else the item's scope. -/
+/-- The occurrence whose own scope occurrence an open item's condition reads from: the host it is attached to, else its
+own, a catch Event's. -/
+def homeOwner (item : OpenItem) : OccurrenceId :=
+  item.attachedTo.getD item.id.occurrence
+
+/-- `ownScope` of an open item: its host's own scope or the catch's frame (R-16), else the item's scope. CIB evaluates a
+catch's condition on the catch's own execution, once its input parameters are there
+(`IntermediateConditionalEventBehavior.java:47`). -/
 def homeScope (state : State) (item : OpenItem) : ScopeOccurrenceId :=
-  match item.attachedTo with
-  | some host => state.ownScope host item.scope
-  | none => item.scope
+  state.ownScope (homeOwner item) item.scope
 
 /-- A predicate's reading. An unknown variable or property makes it false where the read is reached, as CIB's
 `UelExpressionCondition.tryEvaluate` swallows `PropertyNotFoundException` (`:57-67`); a non-Boolean result, `null`
@@ -157,8 +162,9 @@ def overtakes (ctx : Ctx) (state : State) (sequence : List OpenItem) : Bool :=
 
 /-- The firings of one evaluation (one arming, or one offered write) in order. Of `fired`, the items it found true in
 evaluation order, two compete when firing one withdraws the other (`withdrawnBy`), and a contest is a connected set of
-competing items: which fires and in which order is a choice neither BPMN (§13.4.4 gives simultaneous triggers no
-order) nor CIB (CIB-LIM-0053) makes, so the input's ranking decides it (`walk`) and the kernel takes none. An
+competing items: which fires and in which order is a choice neither BPMN, which states no order for simultaneous triggers
+(§13.4.4 says only that the first one of an Event-Based Gateway's arms wins), nor CIB (CIB-LIM-0053) makes, so the
+input's ranking decides it (`walk`) and the kernel takes none. An
 uncontested item fires at its place in evaluation order, a contest at the place of its first member. `earlier` are
 the firings earlier writes of the micro-step enqueued; an item one of their withdrawing firings (`pending`) withdraws,
 a member of this evaluation's contests or not, takes part in none: that firing runs first and leaves it nothing to
@@ -227,12 +233,12 @@ def conditionalWithin (ctx : Ctx) (state : State) (write : WriteEvent) : TreeMap
       else keys
     | none => keys) ∅
 
-/-- `conditionalWithin` with the keys of the items attached to the owner of the write's scope occurrence, whose home
-scope it may be (`homeScope`). -/
+/-- `conditionalWithin` with the keys of the items attached to the owner of the write's scope occurrence and of its own
+items, whose home scope it may be (`homeScope`). -/
 def candidateKeys (ctx : Ctx) (state : State) (write : WriteEvent) : TreeMap ItemKey Unit compare :=
   match (state.scopeOf? write.scope).bind (·.occurrence) with
   | some host =>
-    (state.attachedItems host).foldl (fun (keys : TreeMap ItemKey Unit compare) (item : OpenItem) => keys.insert item.id ())
+    (state.attachedItems host ++ state.ownItems host).foldl (fun (keys : TreeMap ItemKey Unit compare) (item : OpenItem) => keys.insert item.id ())
       (conditionalWithin ctx state write)
   | none => conditionalWithin ctx state write
 

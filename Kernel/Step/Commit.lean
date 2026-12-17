@@ -44,7 +44,7 @@ def _root_.Kernel.Continuation.rekey (occurrence : OccurrenceId → OccurrenceId
     (scope : ScopeOccurrenceId → ScopeOccurrenceId) : Continuation → Continuation
   | .flow => .flow
   | .multiInstance body => .multiInstance (occurrence body)
-  | .compensation run => .compensation (scope run)
+  | .compensation home => .compensation (scope home)
 
 /-- The renaming an assignment defines: an assigned fresh issue's committed ordinal, every other issue itself. -/
 def renameBy (assigned : TreeMap Issue Nat compare) (issue : Issue) : Issue :=

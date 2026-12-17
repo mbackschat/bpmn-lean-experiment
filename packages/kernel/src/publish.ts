@@ -36,8 +36,8 @@ export function variables(state: State): readonly Binding[] {
 }
 
 /**
- * What a published variable scope is. A scope is named by the occurrence it belongs to: `activity` is an Activity
- * occurrence's own scope (a Sub-Process's, or an Activity's local variables), `multiInstanceBody` a Multi-Instance
+ * What a published variable scope is. A scope is named by the occurrence it belongs to: `element` is an occurrence's own
+ * scope (a Sub-Process's, or an Activity's or Event's local variables), `multiInstanceBody` a Multi-Instance
  * body's; a `multiInstanceInstance` has no occurrence of its own and is named by the instance occurrence it hosts. A
  * restored compensation context, a handler's or a group's, is named by the subject occurrence whose snapshot it restores
  * (its record's `occurrence`): `compensationContext` for an Activity's or a Multi-Instance instance's,
@@ -46,7 +46,7 @@ export function variables(state: State): readonly Binding[] {
  */
 export enum ScopeRole {
   ProcessInstance = "processInstance",
-  Activity = "activity",
+  Element = "element",
   MultiInstanceBody = "multiInstanceBody",
   MultiInstanceInstance = "multiInstanceInstance",
   /** A Multi-Instance instance's scope occurrence once the instance completed and while its `asyncAfter` job stands
@@ -60,8 +60,8 @@ export function scopeRoleName(role: ScopeRole): string {
   switch (role) {
     case ScopeRole.ProcessInstance:
       return "processInstance";
-    case ScopeRole.Activity:
-      return "activity";
+    case ScopeRole.Element:
+      return "element";
     case ScopeRole.MultiInstanceBody:
       return "multiInstanceBody";
     case ScopeRole.MultiInstanceInstance:
@@ -80,7 +80,7 @@ function scopeRoleRank(role: ScopeRole): number {
   switch (role) {
     case ScopeRole.ProcessInstance:
       return 0;
-    case ScopeRole.Activity:
+    case ScopeRole.Element:
       return 1;
     case ScopeRole.MultiInstanceBody:
       return 2;
@@ -182,7 +182,7 @@ function publishedScope(state: State, scope: ScopeOccurrence, here: readonly Occ
       processInstanceId,
       element: owner.element,
       activation: issueNumber(owner.activation),
-      role: activationRoleIsBody(owner.role) ? ScopeRole.MultiInstanceBody : ScopeRole.Activity,
+      role: activationRoleIsBody(owner.role) ? ScopeRole.MultiInstanceBody : ScopeRole.Element,
       variables: entries,
     });
   }

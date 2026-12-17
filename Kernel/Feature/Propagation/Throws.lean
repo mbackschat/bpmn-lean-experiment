@@ -34,7 +34,9 @@ def throwerRef (state : State) (origin : Origin) : OccurrenceName :=
     role := .element }
 
 /-- A Compensation throw compensates the Activities retained in its scope occurrence, or only its `activityRef`'s, and
-continues once all handlers have completed; only the synchronous form is implemented (`throw.compensation.asynchronous`
+continues once all handlers have completed. The run lies in the throw's own frame (R-16), so a handler reads the throw's
+inputs and a write of such a name ends with the throw, as CIB's compensating executions are the throwing one's children
+(`CompensationUtil.java:55-76`); only the synchronous form is implemented (`throw.compensation.asynchronous`
 at admission). -/
 def throwCompensation (header : Header) (payload : EventPayload) (thrown : CompensationThrow) (occurrence : Occurrence)
     (state : State) : Outcome :=
@@ -42,7 +44,7 @@ def throwCompensation (header : Header) (payload : EventPayload) (thrown : Compe
   else
     let triggered := throwerRef state
       { element := header.id, scope := occurrence.scope, activation := occurrence.activation, thrower := occurrence.id }
-    .ok (state.signal (.compensate occurrence.scope thrown.activity triggered none
+    .ok (state.signal (.compensate (state.ownScope occurrence.id occurrence.scope) thrown.activity triggered none
       (some (.complete occurrence.id (throwLeave payload)))))
 
 /-! ## Signal throws (PC-SIGNAL-01)
@@ -122,9 +124,10 @@ runs after that command, so which receivers exist when it is thrown depends on w
 branch schedule runs the crossed side first when it is declared first (CIB-LIM-0139). -/
 def throwSignal (ctx : Ctx) (payload : EventPayload) (record : SignalThrow) (origin : Origin) (occurrence : Occurrence)
     (state : State) : Outcome := do
-  let context := state.evalContext ctx.program occurrence.scope
+  let inside := state.ownScope occurrence.id occurrence.scope
+  let context := state.evalContext ctx.program inside
   let businessKey ← ctx.evaluateBusinessKey context "signal-business-key-type" record.businessKey
-  let variables ← signalPayload ctx context (state.visible ctx.program occurrence.scope) record
+  let variables ← signalPayload ctx context (state.visible ctx.program inside) record
   let address ← thrownAddress ctx context record
   -- dynamic-only(mechanism CIB-LIM-0139): whether a closure crossed a boundary before the throw depends on the run's data and order
   if crossed ctx.program state then .error (.unsupported "signal-after-async-boundary")

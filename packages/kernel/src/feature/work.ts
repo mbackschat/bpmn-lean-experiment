@@ -39,6 +39,7 @@ import {
   programElement,
   type ActivityPayload,
   type Envelope,
+  type EventPayload,
   type Header,
   type Mapping,
   type MultiInstance,
@@ -113,7 +114,7 @@ import {
   requested,
 } from "../state.js";
 import {
-  EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxLastPath, ctxOutputReads, ctxRecordedIssuer, deliveryTriggerChannel, evalContext, hold,
+  EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxLastPath, ctxOutputReads, ctxRecordedIssuer, ctxRequireMappings, deliveryTriggerChannel, evalContext, hold,
   behind, cutCause, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, stateCrossJob, type Ctx,
 } from "../hooks.js";
 import { rekindItem } from "../state/summarized.js";
@@ -474,9 +475,9 @@ function instanceFrames(payload: ActivityPayload): boolean {
 }
 
 /**
- * Enter the Activity's frame, a scope occurrence of its own holding its inputs (CIB-EXT-0015): where it has inputs, and
- * where `framed` says it has one without any (`programFramesElement`). The completion pipeline disposes of it with the
- * Activity.
+ * Enter an Activity's or Event's frame, a scope occurrence of its own holding its inputs (CIB-EXT-0015): where it has
+ * inputs, and where `framed` says it has one without any (`programFramesElement`). The completion pipeline disposes of it
+ * with the occurrence.
  */
 function enterInputs(framed: boolean, header: Header, inputs: readonly Binding[], occurrence: Occurrence, state: State): State {
   return inputs.length === 0 && !framed ? state : enterScope(state, header.id, occurrence.scope, inputs, occurrence.id, true)[0];
@@ -540,6 +541,17 @@ export function enterActivity(
   const call = workCall(payload.work);
   if (call !== null && Call.inputsUnavailable(ctx, call, occurrence, state)) return committed([hold(state, occurrence), null]);
   return committed([enterLocal(ctx.program, header, payload, evaluated.value, occurrence, state), evaluated.value]);
+}
+
+/**
+ * `Hooks.enterEvent`: an Event's frame with its inputs (R-16), which read the enclosing scope occurrence as an Activity's
+ * do. An Event has no InputSet to wait for, so a source without a value fails the command (`ctxRequireMappings`).
+ */
+export function enterEvent(ctx: Ctx, header: Header, payload: EventPayload, occurrence: Occurrence, state: State): Outcome {
+  const inputs = ctxRequireMappings(ctx, evalContext(state, ctx.program, occurrence.scope), payload.envelope.inputs);
+  if (!inputs.ok) return failedWith(inputs.failure);
+  const framed = programFramesElement(ctx.program, { tag: ElementTag.Event, header, payload });
+  return committed(enterInputs(framed, header, inputs.value, occurrence, state));
 }
 
 /**
@@ -747,15 +759,7 @@ function activityScope(ctx: Ctx, state: State, occurrence: OccurrenceId, scope: 
   return assertNever(ctx.program.options.outputContext);
 }
 
-/**
- * What an effect result value no output mapping consumes becomes: the OutputSet's, so refused, or a local of the Activity,
- * as the profile says (CIB-EXT-0015). A throw Event's effect keeps the OutputSet reading until an Event has a frame (R-16).
- */
-function unconsumed(ctx: Ctx, envelope: Envelope | null): LocalValues {
-  return envelope === null ? LocalValues.OutputSet : ctx.program.options.localValues;
-}
-
-/** Where the local values of an Activity's occurrence live (`localPlace`). */
+/** Where the local values of an Activity's or throw Event's occurrence live (`localPlace`). */
 enum LocalPlaceTag {
   /** The scope occurrence of the loop instance itself (`instanceFrames`). */
   Instance = "instance",
@@ -853,11 +857,12 @@ function effectCompletion(place: LocalPlace, rule: LocalValues, occurrence: Occu
  * (CIB-EXT-0013, CIB-CFG-0008). An unsupported result ends the input as `unsupported` with the host's code.
  */
 export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, state: State): Outcome {
-  // A throw Event's effect has no envelope and so no output mappings (PC-MESSAGE-09).
+  // A throw Event's effect has no envelope and so no output mappings (PC-MESSAGE-09): every result value it returns is a
+  // local of the throw, or the OutputSet's and so refused, as the profile says for an Activity's (CIB-EXT-0015, R-16).
   const element = programElement(ctx.program, item.element);
   const envelope = element === null ? null : elementEnvelope(element);
   const mappings = envelope?.outputs ?? [];
-  const rule = unconsumed(ctx, envelope);
+  const rule = ctx.program.options.localValues;
   const place = localPlace(ctx, item.element, item.id.occurrence, item.scope, state);
   const locals = (values: readonly Binding[]): readonly Binding[] => rule === LocalValues.OutputSet ? [] : values;
   switch (outcome.tag) {
@@ -918,7 +923,7 @@ function errorExitOutputs(ctx: Ctx, state: State, host: OccurrenceId, origin: Or
   installed: readonly Binding[]): Result<readonly Binding[]> {
   switch (ctx.program.options.errorPathOutputs) {
     case ErrorPathOutputs.Mapped:
-      return completionOutputs(ctx, state.logicalTimeMs, unconsumed(ctx, envelope), envelope?.outputs ?? [],
+      return completionOutputs(ctx, state.logicalTimeMs, ctx.program.options.localValues, envelope?.outputs ?? [],
         activityScope(ctx, state, host, origin.scope), installed, origin.patch);
     case ErrorPathOutputs.None:
       return committed([]);

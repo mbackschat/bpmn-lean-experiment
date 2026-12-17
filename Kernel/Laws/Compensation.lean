@@ -341,7 +341,9 @@ theorem beginHandler_spec {ctx : Ctx} {trigger : OccurrenceName} {scope : ScopeO
             ((entered.retain [] (Feature.Compensation.begunChildren record context)).openHandlerJob
               (entered.retain [] (Feature.Compensation.begunChildren record context)).logicalTimeMs handler context).1
           else (entered.retain [] (Feature.Compensation.begunChildren record context)).signal
-            (.begin { element := handler, scope := context, continuation := .compensation scope })) := by
+            (.begin { element := handler, scope := context,
+                      continuation := .compensation ((entered.retain [] (Feature.Compensation.begunChildren record context)).publishedIn
+                        ctx.program scope) })) := by
   cases fuel with
   | zero => simp only [Feature.Compensation.beginHandler, reduceCtorEq] at ran
   | succ less =>
@@ -643,7 +645,7 @@ theorem visibleScopes_mem {ctx : Ctx} {state : State} {scope x : ScopeOccurrence
   · exact .inr ⟨entry, (Laws.State.scopeOf?_some found).1, (Laws.State.scopeOf?_some found).2⟩
 
 /-- Every scope occurrence a throw in `scope` sees lies in its process instance: it climbs only out of Event
-Sub-Processes, whose scope occurrences call no instance. -/
+Sub-Processes and the throw's frame, whose scope occurrences call no instance. -/
 theorem visibleScopes_linked {ctx : Ctx} {state : State} {scope at_ : ScopeOccurrenceId}
     (seen : at_ ∈ Feature.Compensation.visibleScopes ctx state scope) : InstanceLinked ctx.program state at_ scope := by
   unfold Feature.Compensation.visibleScopes at seen
@@ -672,13 +674,14 @@ theorem visibleScopes_linked {ctx : Ctx} {state : State} {scope at_ : ScopeOccur
         exact .refl _
       have member := (Laws.State.scopeOf?_some found).1
       have named : entry.id = id := (Laws.State.scopeOf?_some found).2
-      simp only [Bool.and_eq_true, Option.any_eq_true] at climbing
-      obtain ⟨-, payload, scopeOf, -⟩ := climbing
-      rcases elementOf : entry.element with _ | element
-      · simp only [elementOf, Option.bind_none, reduceCtorEq] at scopeOf
-      have uncalled : Uncalled ctx.program state entry :=
-        .inr (.inl ⟨element, elementOf, by simp only [elementOf, Option.bind_some] at scopeOf; simp only [scopeOf,
+      simp only [Bool.and_eq_true, Bool.or_eq_true, Option.any_eq_true, Option.any_some] at climbing
+      have uncalled : Uncalled ctx.program state entry := by
+        rcases climbing.2 with ⟨payload, scopeOf, -⟩ | frame
+        · rcases elementOf : entry.element with _ | element
+          · simp only [elementOf, Option.bind_none, reduceCtorEq] at scopeOf
+          exact .inr (.inl ⟨element, elementOf, by simp only [elementOf, Option.bind_some] at scopeOf; simp only [scopeOf,
             Option.isSome_some]⟩)
+        · exact .inl (Laws.State.eventFrame_uncalled frame)
       exact (climbs parent deeper).trans (named ▸ (InstanceLinked.parent entry parent member parentOf uncalled).symm)
     · simp only [List.mem_singleton] at seen
       rw [seen]

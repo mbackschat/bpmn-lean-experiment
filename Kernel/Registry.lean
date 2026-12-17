@@ -62,7 +62,7 @@ def hooks : Hooks :=
     enterBody := Feature.MultiInstance.enterBody, behaveBody := Feature.MultiInstance.behaveBody
     enterSubProcess := Feature.Scopes.enterSubProcess, behaveSubProcess := Feature.Scopes.behaveSubProcess
     opensArms := Feature.Flow.opensArms, arriveGateway := Feature.Flow.arriveGateway
-    arriveLink := Feature.Flow.arriveLink
+    arriveLink := Feature.Flow.arriveLink, enterEvent := Feature.Work.enterEvent
     openCatch := Feature.Subscriptions.openCatch, behaveCatch := Feature.Subscriptions.behaveCatch
     arriveThrow := Feature.Propagation.arriveThrow
     completeScope := Feature.Scopes.completeScope

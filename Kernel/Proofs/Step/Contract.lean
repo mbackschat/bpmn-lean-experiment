@@ -661,6 +661,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   arriveGateway _ _ _ _ _ _ holds member begun named ran := by
     rw [Laws.Registry.hooks_arriveGateway] at ran
     exact Laws.Flow.arriveGateway_keeps (ops.join _) holds member begun named ran
+  enterEvent _ _ _ _ _ _ holds member begun named ran := by
+    rw [Laws.Registry.hooks_enterEvent] at ran
+    exact Laws.Work.enterEvent_keeps (ops.work _) holds member begun named ran
   openCatch _ _ _ _ _ holds member begun unstarted role reservable caught ran := by
     rw [Laws.Registry.hooks_openCatch] at ran
     exact Laws.Subscriptions.openCatch_keeps (ops.subscriptions _) holds member begun unstarted role reservable caught ran

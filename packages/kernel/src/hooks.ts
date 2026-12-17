@@ -1062,6 +1062,8 @@ export interface Hooks {
    * (`step/offer.ts#offerParked`), which is no begin.
    */
   readonly arriveGateway: (ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence, state: State) => Outcome;
+  /** Work: a catching or throwing Event's frame with its inputs (R-16), or the state unchanged where it has none. */
+  readonly enterEvent: (ctx: Ctx, header: Header, payload: EventPayload, occurrence: Occurrence, state: State) => Outcome;
   /** Subscriptions: a catch Event's own opening (R-69's stage 2, D5): its subscription's item, unevaluated. */
   readonly openCatch: (ctx: Ctx, subscription: Subscription, occurrence: Occurrence, state: State) => Outcome;
   /**
@@ -1210,6 +1212,7 @@ export const defaultHooks: Hooks = {
   enterSubProcess: () => semanticFailure(SemanticCause.Invariant, "scope"),
   behaveSubProcess: () => refuse("scope"),
   arriveGateway: () => refuse("gateway"),
+  enterEvent: () => refuse("event"),
   openCatch: () => refuse("catchEvent"),
   behaveCatch: () => refuse("catchEvent"),
   arriveThrow: () => refuse("throwEvent"),

@@ -540,10 +540,11 @@ def recordEnd (state : State) (key : OccurrenceKey) (terminal : Terminal) : Stat
 
 /-- Begin what `request` names: its reservation, placed in the request's scope and re-keyed there when its key leads
 with another scope occurrence (DC26), or a fresh occurrence numbered under `role`. A reservation keeps its activation,
-so an armed subscription's number is its occurrence's number. -/
+so an armed subscription's number is its occurrence's number. Its published parent is looked up from the scope occurrence
+it is published in, a compensation handler's being its continuation's (`Continuation.home?`). -/
 def beginOccurrence (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
     State × Occurrence :=
-  let parent := state.parentKey request.scope
+  let parent := state.parentKey (request.continuation.home?.getD request.scope)
   let reservedOccurrence := request.reserved.bind state.occurrence?
   let (state, occurrence) :=
     match reservedOccurrence with
@@ -736,6 +737,25 @@ def visible (state : State) (program : Program) (scope : ScopeOccurrenceId) : Li
     | _ :: rest, scope, segments =>
       state.frame program scope ++
         if state.calledRoot scope then [] else if state.stands scope then go rest (scope.up segments) rfl else []
+  go scope.segments scope rfl
+
+/-- Whether the scope occurrence `entry` is an Event's frame (R-16), which holds the Event's locals and is no level of the
+process: nothing but a compensation run a throw started lies in one. -/
+def eventFrame (program : Program) (entry : ScopeOccurrence) : Bool :=
+  entry.calledInstance.isNone && ((entry.element.bind program.element?).bind (·.event?)).isSome
+
+/-- The scope occurrence a compensation handler begun in a context below `scope` is published in: the nearest from
+`scope` outward that is neither an Event's frame nor without an occurrence of its own, as a context is. CIB reads a
+handler's parent activity instance past the throwing execution (`DefaultHistoryEventProducer.java:104-105`,
+`CompensationBehavior#getParentActivityInstanceId`), though the handler runs below it and reads its locals. -/
+def publishedIn (state : State) (program : Program) (scope : ScopeOccurrenceId) : ScopeOccurrenceId :=
+  let rec go : (segments : List ScopeSegment) → (scope : ScopeOccurrenceId) → scope.segments = segments →
+      ScopeOccurrenceId
+    | [], scope, _ => scope
+    | _ :: rest, scope, segments =>
+      let passed := (state.scopeOf? scope).any fun entry =>
+        entry.calledInstance.isNone && (entry.occurrence.isNone || eventFrame program entry)
+      if passed && state.stands (scope.up segments) then go rest (scope.up segments) rfl else scope
   go scope.segments scope rfl
 
 end State

@@ -327,28 +327,42 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
     exact afterEntry_keeps contract phases holds member begun standing (fun _ none_ => by cases none_) (untimed_keeps _)
       (fun _ _ armedHolds frame arrived => contract.arriveGateway _ _ _ _ _ _ armedHolds
         (frame.occurrences _ member) begun ⟨element, gateway, .inl found⟩ arrived) staged
-  | atCatch reservable caught isCatch ran =>
+  | atCatch named reservable caught isCatch ran =>
     obtain ⟨_, _, entering, stages⟩ := runStages_ok ran
-    obtain ⟨opening, rfl⟩ := eventEntry_catch isCatch entering
-    obtain ⟨openedHolds, stands, scopes⟩ :=
-      contract.openCatch _ _ _ _ _ holds member begun unstarted role reservable caught opening
+    obtain ⟨⟨between, order⟩, rfl⟩ := eventEntry_catch isCatch entering
+    obtain ⟨entry, inside, entryNamed⟩ := standing
+    have present : occurrence.scope ∈ Laws.State.scopeIds state := List.mem_map.mpr ⟨entry, inside, entryNamed⟩
+    -- Either order keeps `inv`, the occurrence and its scope occurrence standing.
+    obtain ⟨enteredHolds, stands, still⟩ : inv ctx.program _ ∧ occurrence ∈ _ ∧ occurrence.scope ∈ Laws.State.scopeIds _ := by
+      rcases order with ⟨entered, opening⟩ | ⟨opening, entered⟩
+      · obtain ⟨framed, framedStands, kept⟩ := contract.enterEvent _ _ _ _ _ _ holds member begun named entered
+        obtain ⟨opened, openedStands, scopes⟩ :=
+          contract.openCatch _ _ _ _ _ framed framedStands begun unstarted role reservable caught opening
+        exact ⟨opened, openedStands, by rw [Laws.State.scopeIds, scopes]; exact kept.stand _ present⟩
+      · obtain ⟨opened, openedStands, scopes⟩ :=
+          contract.openCatch _ _ _ _ _ holds member begun unstarted role reservable caught opening
+        obtain ⟨framed, framedStands, kept⟩ := contract.enterEvent _ _ _ _ _ _ opened openedStands begun named entered
+        exact ⟨framed, framedStands, kept.stand _ (by rw [Laws.State.scopeIds, scopes]; exact present)⟩
     rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
     · cases absent
     cases proceeding
-    obtain ⟨entry, inside, entryNamed⟩ := standing
-    exact afterEntry_keeps contract phases openedHolds stands begun ⟨entry, scopes ▸ inside, entryNamed⟩
+    exact afterEntry_keeps contract phases enteredHolds stands begun (List.mem_map.mp still)
       (fun _ none_ => by cases none_) (untimed_keeps _)
       (fun _ _ armedHolds _ behaved => contract.behaveCatch _ _ _ _ armedHolds behaved) staged
   | atThrow named event isThrow ran =>
     obtain ⟨_, _, entering, stages⟩ := runStages_ok ran
-    rw [eventEntry_throw isThrow] at entering
-    cases entering
+    obtain ⟨entered, rfl⟩ := eventEntry_throw isThrow entering
+    obtain ⟨enteredHolds, stands, kept⟩ := contract.enterEvent _ _ _ _ _ _ holds member begun named entered
     rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
     · cases absent
     cases proceeding
-    exact afterEntry_keeps contract phases holds member begun standing (fun _ none_ => by cases none_) (untimed_keeps _)
-      (fun _ _ armedHolds frame thrown => contract.arriveThrow _ _ _ _ _ _ _ armedHolds (frame.occurrences _ member)
-        begun unstarted role named event ((begunFrom role).stages frame.kept (frame.occurrences _ member)) thrown) staged
+    obtain ⟨entry, inside, entryNamed⟩ := standing
+    exact afterEntry_keeps contract phases enteredHolds stands begun
+      (List.mem_map.mp (kept.stand _ (List.mem_map.mpr ⟨entry, inside, entryNamed⟩))) (fun _ none_ => by cases none_)
+      (untimed_keeps _)
+      (fun _ _ armedHolds frame thrown => contract.arriveThrow _ _ _ _ _ _ _ armedHolds (frame.occurrences _ stands)
+        begun unstarted role named event (((begunFrom role).stages kept stands).stages frame.kept (frame.occurrences _ stands))
+        thrown) staged
   | atLink named isLink ran =>
     obtain ⟨_, _, entering, stages⟩ := runStages_ok ran
     rw [eventEntry_link isLink] at entering

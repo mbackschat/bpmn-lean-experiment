@@ -48,14 +48,17 @@ import {
 } from "../../state.js";
 import { rekindItem } from "../../state/summarized.js";
 import {
-  EvaluationTag, attachedItems, ctxPositionLe, disarm, evalContext, inSubtree, inside, itemKeysWithin, subscriptionOf, withdrawHost,
+  EvaluationTag, attachedItems, ctxPositionLe, disarm, evalContext, inSubtree, inside, itemKeysWithin, ownItems, subscriptionOf, withdrawHost,
   withdrawInside, withdrawOccurrence, type Ctx,
 } from "../../hooks.js";
 
-/** `ownScope` of an open item: its host's own scope, else the item's scope. */
+/**
+ * `ownScope` of an open item: its host's own scope or a catch Event's frame (R-16), else the item's scope. CIB evaluates a
+ * catch's condition on the catch's own execution, once its input parameters are there
+ * (`IntermediateConditionalEventBehavior.java:47`).
+ */
 function homeScope(state: State, item: OpenItem): ScopeOccurrenceId {
-  const host = openItemAttachedTo(item);
-  return host === null ? item.scope : ownScope(state, host, item.scope);
+  return ownScope(state, openItemAttachedTo(item) ?? item.id.occurrence, item.scope);
 }
 
 /**
@@ -289,8 +292,9 @@ function overtakes(ctx: Ctx, state: State, sequence: readonly OpenItem[]): boole
 /**
  * The firings of one evaluation (one arming, or one offered write) in order. Of `fired`, the items it found true in
  * evaluation order, two compete when firing one withdraws the other (`withdrawnBy`), and a contest is a connected set of
- * competing items: which fires and in which order is a choice neither BPMN (§13.4.4 gives simultaneous triggers no
- * order) nor CIB (CIB-LIM-0053) makes, so the input's ranking decides it (`walk`) and the kernel takes none. An
+ * competing items: which fires and in which order is a choice neither BPMN, which states no order for simultaneous
+ * triggers (§13.4.4 says only that the first one of an Event-Based Gateway's arms wins), nor CIB (CIB-LIM-0053) makes, so
+ * the input's ranking decides it (`walk`) and the kernel takes none. An
  * uncontested item fires at its place in evaluation order, a contest at the place of its first member. `earlier` are
  * the firings earlier writes of the micro-step enqueued; an item one of their withdrawing firings (`pending`) withdraws,
  * a member of this evaluation's contests or not, takes part in none: that firing runs first and leaves it nothing to
@@ -369,7 +373,7 @@ function depth(state: State, item: OpenItem): number {
 /**
  * Lean's `candidateKeys`: the keys of the open items of each element whose Conditional trigger passes `write`, keyed
  * within the write's scope occurrence (one key range of the element index per such element, DC21), with those of the
- * items attached to the occurrence that owns it, whose home scope it may be (`homeScope`), each once, in key order. The
+ * items attached to the occurrence that owns it and its own, whose home scope it may be (`homeScope`), each once, in key order. The
  * fold visits one entry per element that holds an open item, bounded by the program's elements, not by the items.
  */
 function candidateKeys(ctx: Ctx, state: State, write: WriteEvent): ItemKey[] {
@@ -380,7 +384,7 @@ function candidateKeys(ctx: Ctx, state: State, write: WriteEvent): ItemKey[] {
     return condition !== null && passes(condition, write) ? itemKeysWithin(items, write.scope).reduce(add, keys) : keys;
   }, null);
   const host = scopeOf(state, write.scope)?.occurrence ?? null;
-  const keys = host === null ? within : attachedItems(state, host).map((item) => item.id).reduce(add, within);
+  const keys = host === null ? within : [...attachedItems(state, host), ...ownItems(state, host)].map((item) => item.id).reduce(add, within);
   return orderedEntries(keys).map(([key]) => key);
 }
 

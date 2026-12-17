@@ -632,6 +632,8 @@ structure Hooks where
   (`Step.offerParked`), which is no begin. -/
   arriveGateway : Ctx → Header → GatewayPayload → Occurrence → State → Outcome :=
     fun _ _ _ _ => refuse "gateway"
+  /-- Work: a catching or throwing Event's frame with its inputs (R-16), or the state unchanged where it has none. -/
+  enterEvent : Ctx → Header → EventPayload → Occurrence → State → Outcome := fun _ _ _ _ => refuse "event"
   /-- Subscriptions: a catch Event's own opening (R-69's stage 2, D5): its subscription's item, unevaluated. -/
   openCatch : Ctx → Subscription → Occurrence → State → Outcome := fun _ _ _ => refuse "catchEvent"
   /-- Subscriptions: a catch Event's behaviour: its own item evaluated once where it is Conditional

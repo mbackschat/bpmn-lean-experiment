@@ -53,6 +53,7 @@ import {
   leaveOutgoing,
   openItem,
   openKindView,
+  ownScope,
   OpenKindTag,
   semanticFailure,
   signal,
@@ -103,8 +104,10 @@ export function throwerRef(state: State, origin: Origin): OccurrenceName {
 
 /**
  * A Compensation throw compensates the Activities retained in its scope occurrence, or only its `activityRef`'s, and
- * continues once all handlers have completed; only the synchronous form is implemented (`throw.compensation.asynchronous`
- * at admission).
+ * continues once all handlers have completed. The run lies in the throw's own frame (R-16), so a handler reads the throw's
+ * inputs and a write of such a name ends with the throw, as CIB's compensating executions are the throwing one's children
+ * (`CompensationUtil.java:55-76`); only the synchronous form is implemented (`throw.compensation.asynchronous` at
+ * admission).
  */
 function throwCompensation(header: Header, payload: EventPayload, thrown: CompensationThrow, occurrence: Occurrence, state: State): Outcome {
   if (!thrown.waitForCompletion) return failed(FailureTag.Unsupported, "throw-compensation-asynchronous");
@@ -113,7 +116,7 @@ function throwCompensation(header: Header, payload: EventPayload, thrown: Compen
   });
   return committed(signal(state, {
     tag: SignalTag.Compensate,
-    scope: occurrence.scope,
+    scope: ownScope(state, occurrence.id, occurrence.scope),
     activity: thrown.activity,
     trigger: triggered,
     leave: null,
@@ -260,10 +263,11 @@ function thrownFiring(address: SignalAddress, variables: readonly Binding[]): Si
  * the job each lies, and the branch schedule runs the crossed side first when it is declared first (CIB-LIM-0139).
  */
 function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origin: Origin, occurrence: Occurrence, state: State): Outcome {
-  const context = evalContext(state, ctx.program, occurrence.scope);
+  const inside = ownScope(state, occurrence.id, occurrence.scope);
+  const context = evalContext(state, ctx.program, inside);
   const businessKey = ctxEvaluateBusinessKey(ctx, context, "signal-business-key-type", record.businessKey);
   if (!businessKey.ok) return failedWith(businessKey.failure);
-  const variables = signalPayload(ctx, context, visible(state, ctx.program, occurrence.scope), record);
+  const variables = signalPayload(ctx, context, visible(state, ctx.program, inside), record);
   if (!variables.ok) return failedWith(variables.failure);
   const address = thrownAddress(ctx, context, record);
   if (!address.ok) return failedWith(address.failure);

@@ -58,11 +58,13 @@ import {
   compensationsRestoredIn,
   completeSignal,
   enterScope,
+  eventFrame,
   openHandlerJob,
   failed,
   idle,
   instanceOf,
   keyOf,
+  publishedIn,
   issuePosition,
   compareIssue,
   orderedErase,
@@ -404,7 +406,9 @@ function beginHandler(
   if (programStandsHandler(ctx.program, handler)) return committed([openHandlerJob(stored, stored.logicalTimeMs, handler, context)[0], context]);
   return committed([signal(stored, {
     tag: SignalTag.Begin,
-    request: beginRequest({ element: handler, scope: context, continuation: { tag: ContinuationTag.Compensation, run: scope } }),
+    request: beginRequest({
+      element: handler, scope: context, continuation: { tag: ContinuationTag.Compensation, home: publishedIn(stored, ctx.program, scope) },
+    }),
   }), context]);
 }
 
@@ -503,9 +507,10 @@ function release(ctx: Ctx, context: ScopeOccurrenceId, state: State, fuel: numbe
 /**
  * The scope occurrences whose records a throw in `scope` sees (I2, D15): the Activities "visible" from it, those at its
  * own level or, from a Compensation Event Sub-Process, in the Sub-Process containing it (BPMN 2.0.2 Tables 10.88 and
- * 10.89). The walk goes outward from `scope` through Event Sub-Process occurrences up to and including the first scope
- * occurrence of another kind, as CIB's does (`CompensationUtil.java:184-206`); a compensation handler's context ends
- * it, included, since `beginHandler` moved the records of the handler's subject there.
+ * 10.89). The walk goes outward from `scope` through the throw's own frame (`eventFrame`), which is no level of the process,
+ * and Event Sub-Process occurrences up to and including the first scope occurrence of another kind, as CIB's does
+ * (`CompensationUtil.java:184-206`); a compensation handler's context ends it, included, since `beginHandler` moved the
+ * records of the handler's subject there.
  */
 function visibleScopes(ctx: Ctx, state: State, scope: ScopeOccurrenceId): ScopeOccurrenceId[] {
   const go = (fuel: number, id: ScopeOccurrenceId): ScopeOccurrenceId[] => {
@@ -516,7 +521,8 @@ function visibleScopes(ctx: Ctx, state: State, scope: ScopeOccurrenceId): ScopeO
     const eventSubProcess = payload !== null && ctx.eventStart(payload[1]) !== null;
     const parent = scopeOccurrenceParent(entry);
     if (parent === null) return [id];
-    return ctx.scopeRole(state, id) !== ScopeRole.CompensationHandler && eventSubProcess ? [id, ...go(fuel - 1, parent)] : [id];
+    const passed = eventSubProcess || (entry !== null && eventFrame(ctx.program, entry));
+    return ctx.scopeRole(state, id) !== ScopeRole.CompensationHandler && passed ? [id, ...go(fuel - 1, parent)] : [id];
   };
   return go(orderedSize(state.scopes) + 1, scope);
 }

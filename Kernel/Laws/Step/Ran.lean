@@ -178,7 +178,7 @@ inductive Arrives (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry :
       (ctx.program.element? occurrence.element).bind (·.gateway?) = some (header, payload) →
       runStages hooks ctx occurrence (gatewayEntry hooks ctx header payload occurrence) state = .ok after →
       Arrives hooks ctx occurrence entry writes state after
-  | atCatch {header : Header} {payload : EventPayload} {subscription : Subscription} :
+  | atCatch {header : Header} {payload : EventPayload} {subscription : Subscription} : header.id = occurrence.element →
       Laws.IL.Reservable ctx.program occurrence.element → (((ctx.program.element? occurrence.element).bind (·.event?)).bind (·.2.catch?)).isSome = true →
       payload.role = .catch subscription → runStages hooks ctx occurrence (eventEntry hooks ctx header payload occurrence) state = .ok after →
       Arrives hooks ctx occurrence entry writes state after

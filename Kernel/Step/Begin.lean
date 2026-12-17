@@ -136,13 +136,20 @@ def bodyEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (envelope : Envelope
   .ok (entered, scope.map fun scope =>
     { boundaries := !envelope.boundaries.isEmpty, behave := hooks.behaveBody ctx header envelope loop occurrence scope })
 
-/-- The entry of an Event occurrence: a catch opens its own item (D5), a throw and a Link open nothing. -/
+/-- The entry of an Event occurrence: a catch opens its own item (D5), a throw opens nothing, and both enter their frame
+with their inputs (`Hooks.enterEvent`, R-16). A throw acts after it, and a Timer takes its time from it; any other catch
+subscribes first, so its name reads outside the frame, as CIB declares an event scope's subscriptions before it runs the
+input mapping and its Timers after (`PvmExecutionImpl.java:1304-1318`). A Link has neither. -/
 def eventEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : EventPayload) (occurrence : Occurrence)
     (state : State) : Except Failure (State × Option Proceeds) :=
+  let enter := hooks.enterEvent ctx header payload occurrence
   match payload.role with
   | .catch subscription => do
-    .ok (← hooks.openCatch ctx subscription occurrence state, some { behave := hooks.behaveCatch ctx occurrence })
-  | .throw thrown => .ok (state, some { behave := hooks.arriveThrow ctx header payload thrown occurrence })
+    let openOwn := hooks.openCatch ctx subscription occurrence
+    let entered ← if subscription.trigger.timer?.isSome then openOwn (← enter state) else enter (← openOwn state)
+    .ok (entered, some { behave := hooks.behaveCatch ctx occurrence })
+  | .throw thrown => do
+    .ok (← enter state, some { behave := hooks.arriveThrow ctx header payload thrown occurrence })
   | .linkCatch _ => .ok (state, some { behave := hooks.arriveLink ctx header payload occurrence })
   | .linkThrow _ => .ok (state, some { behave := hooks.arriveLink ctx header payload occurrence })
 

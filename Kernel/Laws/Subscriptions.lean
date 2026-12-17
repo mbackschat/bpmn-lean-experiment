@@ -3,6 +3,7 @@ module
 public import Kernel.Hooks
 public import Kernel.Laws.Hooks
 import Kernel.Laws.State.Attached
+import Kernel.Laws.Hooks.Refs
 public import Kernel.Laws.State.Parts
 public import Kernel.Laws.State.Subtree
 public import Kernel.Laws.Except
@@ -205,12 +206,12 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
     inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
       (.begin { element := item.element, scope := item.scope, incoming }))
   /-- A Compensation Event Sub-Process's job (R-07) ran at its site (`Feature.Subscriptions.fireJob`): its item closed, its
-  anchor completed by no flow, and the handler begun afresh in the item's context, continuing into the run whose scope
-  occurrence that context's key is a child of. -/
-  jobHandler : ∀ state item run, inv state → item ∈ itemList state.openItems → item.site = .job →
-    item.scope.parent? = some run →
+  anchor completed by no flow, and the handler begun afresh in the item's context, published in the run's scope
+  occurrence, whose child key that context has, or in one that stands (`Laws.State.publishedIn_from`). -/
+  jobHandler : ∀ state item run home, inv state → item ∈ itemList state.openItems → item.site = .job →
+    item.scope.parent? = some run → (home = run ∨ state.stands home = true) →
     inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
-      (.begin { element := item.element, scope := item.scope, continuation := .compensation run }))
+      (.begin { element := item.element, scope := item.scope, continuation := .compensation home }))
 
 /-- `Hooks.leave` keeps `inv` and is the completing occurrence's disarming. -/
 theorem leave_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {occurrence : Occurrence}
@@ -1015,7 +1016,8 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
       · split at ran
         · split at ran
           · cases ran
-            exact ops.jobHandler _ _ _ holds member ‹item.site = _› ‹item.scope.parent? = some _›
+            exact ops.jobHandler _ _ _ _ holds member ‹item.site = _› ‹item.scope.parent? = some _›
+              (Laws.State.publishedIn_from _ _ _)
           · cases ran
         · cases ran
     · cases ran
@@ -1147,7 +1149,8 @@ theorem fireJob_handler {ctx : Ctx} {state : State} {item : OpenItem} {job : Job
     (found : item.kind.view.job = some job) (phase : job.phase = .handler) :
     ∃ run, item.scope.parent? = some run ∧ Feature.Subscriptions.fireJob ctx item job state =
       .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
-        (.begin { element := item.element, scope := item.scope, continuation := .compensation run })) := by
+        (.begin { element := item.element, scope := item.scope
+                  continuation := .compensation (state.publishedIn ctx.program run) })) := by
   obtain ⟨_, stands⟩ := Laws.State.job_stands formed member found
   rw [phase] at stands
   obtain ⟨segment, top, named⟩ := Option.map_eq_some_iff.mp (Laws.State.stands_handler.mp stands).2
@@ -1534,7 +1537,8 @@ theorem conditionalWithin_offered {ctx : Ctx} {s : State} {write : WriteEvent} {
 
 /-- **Offering a write by index** (`Feature.Subscriptions.writeCandidates`) offers it to today's filter of the open items, in
 the same key order, in every well-formed state: an item whose home scope lies in the write's subtree is keyed within the
-write's scope occurrence, or is attached to the occurrence that owns it (`Owned.attachments`, `OwnedBelow`). -/
+write's scope occurrence, or is attached to the occurrence that owns it or is its own (`Owned.attachments`,
+`Owned.itemOccurrences`, `OwnedBelow`). -/
 theorem offered_eq {program : Program} (ctx : Ctx) {s : State} (formed : WellFormed program s) (write : WriteEvent) :
     Feature.Subscriptions.writeCandidates ctx s write = (itemList s.openItems).filterMap (Feature.Subscriptions.offer ctx s write) := by
   unfold Feature.Subscriptions.writeCandidates
@@ -1558,35 +1562,45 @@ theorem offered_eq {program : Program} (ctx : Ctx) {s : State} (formed : WellFor
       · simp at selected
   have byRange := fun (within : State.atOrBelow write.scope item.scope = true) =>
     conditionalWithin_offered (mem_conditionalWithin ready formed.elements found condition passed within)
-  unfold Feature.Subscriptions.homeScope at walked
-  cases hung : item.attachedTo with
-  | none =>
-    simp only [hung] at walked
-    exact byRange (inSubtree_within walked)
-  | some host =>
-    simp only [hung, ownScope_eq] at walked
-    cases local_ : (s.ownedBy host).find? (·.calledInstance.isNone) with
+  -- The occurrence the item's home scope is looked up from stands in the item's scope occurrence.
+  obtain ⟨occurrence, present, named, placed⟩ : ∃ occurrence ∈ s.occurrences,
+      occurrence.id = Feature.Subscriptions.homeOwner item ∧ occurrence.scope = item.scope := by
+    unfold Feature.Subscriptions.homeOwner
+    cases hung : item.attachedTo with
     | none =>
-      rw [local_] at walked
-      exact byRange (inSubtree_within walked)
-    | some entry =>
-      rw [local_] at walked
-      simp only [Option.map_some, Option.getD_some] at walked
-      have within := inSubtree_within walked
-      obtain ⟨inScopes, owner⟩ := mem_ownedBy (List.mem_of_find?_eq_some local_)
-      by_cases same : entry.id = write.scope
-      · have stands : s.scopeOf? write.scope = some entry := by
-          rw [← same]; exact scopeOf?_of_mem formed.distinct.scopesKeyed inScopes
-        unfold Feature.Subscriptions.candidateKeys
-        rw [stands, Option.bind_some, owner]
-        refine (mem_foldl_insert_id _).mpr (.inl ?_)
-        rw [attachedItems_eq formed.attached host]
-        refine List.mem_map.mpr ⟨item, List.mem_filter.mpr ⟨listed, by simp [hung]⟩, keyed⟩
-      · obtain ⟨occurrence, present, named, facts⟩ := formed.owned.attachments item listed host hung
-        have placed := facts.2
-        have link := formed.ownedBelow entry inScopes occurrence present (by rw [owner, named])
-        have up : entry.id.parent? = some item.scope := by rw [← placed]; exact link
-        exact byRange (atOrBelow_parent up within same)
+      obtain ⟨occurrence, present, named, rest⟩ := formed.owned.itemOccurrences item listed
+      exact ⟨occurrence, present, named, rest.2⟩
+    | some host =>
+      obtain ⟨occurrence, present, named, rest⟩ := formed.owned.attachments item listed host hung
+      exact ⟨occurrence, present, named, rest.2⟩
+  simp only [Feature.Subscriptions.homeScope, ownScope_eq] at walked
+  cases local_ : (s.ownedBy (Feature.Subscriptions.homeOwner item)).find? (·.calledInstance.isNone) with
+  | none =>
+    rw [local_] at walked
+    exact byRange (inSubtree_within walked)
+  | some entry =>
+    rw [local_] at walked
+    simp only [Option.map_some, Option.getD_some] at walked
+    have within := inSubtree_within walked
+    obtain ⟨inScopes, owner⟩ := mem_ownedBy (List.mem_of_find?_eq_some local_)
+    by_cases same : entry.id = write.scope
+    · have stands : s.scopeOf? write.scope = some entry := by
+        rw [← same]; exact scopeOf?_of_mem formed.distinct.scopesKeyed inScopes
+      unfold Feature.Subscriptions.candidateKeys
+      rw [stands, Option.bind_some, owner]
+      refine (mem_foldl_insert_id _).mpr (.inl ?_)
+      refine List.mem_map.mpr ⟨item, List.mem_append.mpr ?_, keyed⟩
+      unfold Feature.Subscriptions.homeOwner
+      cases hung : item.attachedTo with
+      | none =>
+        rw [Laws.Hooks.ownItems_eq_filter formed.distinct.items]
+        exact .inr (List.mem_filter.mpr ⟨listed, by simp⟩)
+      | some host =>
+        rw [attachedItems_eq formed.attached]
+        exact .inl (List.mem_filter.mpr ⟨listed, by simp [hung]⟩)
+    · have link := formed.ownedBelow entry inScopes occurrence present (by rw [owner, named])
+      have up : entry.id.parent? = some item.scope := by rw [← placed]; exact link
+      exact byRange (atOrBelow_parent up within same)
 
 end Offered
 

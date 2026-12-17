@@ -20,15 +20,24 @@ inductive Continuation where
   | flow
   /-- One instance of the Multi-Instance body occurrence `body`. -/
   | multiInstance (body : OccurrenceId)
-  /-- A compensation handler of the run in that scope occurrence. -/
-  | compensation (run : ScopeOccurrenceId)
+  /-- A compensation handler, published in the scope occurrence `home` (`State.publishedIn`), which its context lies in
+  but need not be the context's parent. -/
+  | compensation (home : ScopeOccurrenceId)
 
-/-- The Multi-Instance body occurrence an instance's occurrence completes into, `none` for any other continuation: the
-type's one reader outside `Kernel.Step`, kept beside the type so the state's laws read it too (guard 1). -/
+/-- The Multi-Instance body occurrence an instance's occurrence completes into, `none` for any other continuation:
+with `home?`, the type's readers outside `Kernel.Step`, kept beside the type so the state's laws read them too
+(guard 1). -/
 def Continuation.body? : Continuation → Option OccurrenceId
   | .multiInstance body => some body
   | .flow => none
   | .compensation _ => none
+
+/-- The scope occurrence a compensation handler is published in, `none` for any other continuation, whose occurrence is
+published where it begins; beside the type as `body?` is. -/
+def Continuation.home? : Continuation → Option ScopeOccurrenceId
+  | .compensation home => some home
+  | .flow => none
+  | .multiInstance _ => none
 
 /-- One flow-node occurrence, from its issue until it ends. `activation` counts the activations of `element` in its
 process instance under `role`, from 1: a pending issue of the unit that began it (`State.activate`) until the commit

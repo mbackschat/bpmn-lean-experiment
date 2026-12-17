@@ -1239,7 +1239,7 @@
             },
             "role": {
               "enum": [
-                "activity",
+                "element",
                 "multiInstanceBody",
                 "multiInstanceInstance",
                 "multiInstanceInstanceJob",

@@ -144,22 +144,37 @@ theorem bodyEntry_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {envelope : E
   cases ran
   exact ⟨scope, entry, rfl⟩
 
-/-- What a committed catch Event's entry ran: the opening of its own item, unevaluated. -/
+/-- What a committed catch Event's entry ran: the opening of its own item, unevaluated, and its frame's entry, in either
+order. -/
 theorem eventEntry_catch {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : EventPayload} {subscription : Subscription}
     {occurrence : Occurrence} {state entered : State} {result : Option Proceeds} (role : payload.role = .catch subscription)
     (ran : eventEntry hooks ctx header payload occurrence state = .ok (entered, result)) :
-    hooks.openCatch ctx subscription occurrence state = .ok entered ∧
+    (∃ between, (hooks.enterEvent ctx header payload occurrence state = .ok between ∧
+        hooks.openCatch ctx subscription occurrence between = .ok entered) ∨
+      (hooks.openCatch ctx subscription occurrence state = .ok between ∧
+        hooks.enterEvent ctx header payload occurrence between = .ok entered)) ∧
       result = some { behave := hooks.behaveCatch ctx occurrence } := by
   simp only [eventEntry, role] at ran
-  obtain ⟨_, opening, ran⟩ := bind_ok ran
-  cases ran
-  exact ⟨opening, rfl⟩
+  split at ran
+  · obtain ⟨between, entering, ran⟩ := bind_ok ran
+    obtain ⟨_, opening, ran⟩ := bind_ok ran
+    cases ran
+    exact ⟨⟨between, .inl ⟨entering, opening⟩⟩, rfl⟩
+  · obtain ⟨between, opening, ran⟩ := bind_ok ran
+    obtain ⟨_, entering, ran⟩ := bind_ok ran
+    cases ran
+    exact ⟨⟨between, .inr ⟨opening, entering⟩⟩, rfl⟩
 
+/-- What a committed throw Event's entry ran: its frame's entry. -/
 theorem eventEntry_throw {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : EventPayload} {thrown : Throw}
-    {occurrence : Occurrence} {state : State} (role : payload.role = .throw thrown) :
-    eventEntry hooks ctx header payload occurrence state =
-      .ok (state, some { behave := hooks.arriveThrow ctx header payload thrown occurrence }) := by
-  simp only [eventEntry, role]
+    {occurrence : Occurrence} {state entered : State} {result : Option Proceeds} (role : payload.role = .throw thrown)
+    (ran : eventEntry hooks ctx header payload occurrence state = .ok (entered, result)) :
+    hooks.enterEvent ctx header payload occurrence state = .ok entered ∧
+      result = some { behave := hooks.arriveThrow ctx header payload thrown occurrence } := by
+  simp only [eventEntry, role] at ran
+  obtain ⟨_, entering, ran⟩ := bind_ok ran
+  cases ran
+  exact ⟨entering, rfl⟩
 
 theorem eventEntry_link {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : EventPayload}
     {occurrence : Occurrence} {state : State} (role : ∃ name, payload.role = .linkCatch name ∨ payload.role = .linkThrow name) :
@@ -302,7 +317,7 @@ theorem dispatch_unstarted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence}
         simp only [unwritten entering, ite_true] at staged
         cases role : payload.role with
         | «catch» subscription =>
-          exact .atCatch (.inr ⟨_, Laws.IL.element?_mem known, Laws.IL.element?_header known,
+          exact .atCatch (Laws.IL.element?_event known) (.inr ⟨_, Laws.IL.element?_mem known, Laws.IL.element?_header known,
             Laws.IL.envelope?_event header payload, .inl (by simp [Laws.IL.event?_event, Laws.IL.catch?_catch role])⟩)
             (by simp [known, Laws.IL.event?_event, Laws.IL.catch?_catch role]) role (staged rfl)
         | «throw» thrown =>

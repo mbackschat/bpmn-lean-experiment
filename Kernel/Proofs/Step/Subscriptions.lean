@@ -243,7 +243,7 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     bareBegin_wellFormed (fired_complete closed fired (Laws.State.job_unstaged site) (.flows []) [] .outward) rfl
       (by rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact formed.owned.itemScopes item member) .flow
-  jobHandler state item _ formed member site parented :=
+  jobHandler state item _ _ formed member site parented published :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     have ⟨entry, inside, named⟩ := List.mem_map.mp (formed.owned.itemScopes item member)
     have kept : Laws.State.ScopeGrows state
@@ -251,7 +251,11 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
       rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact .of_same rfl rfl (.refl _)
     bareBegin_wellFormed (fired_complete closed fired (Laws.State.job_unstaged site) (.flows []) [] .outward) rfl
       (by rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact formed.owned.itemScopes item member)
-      (.compensation (kept.issued ((named ▸ formed.issued.scopes entry inside).of_parent? parented)))
+      (.compensation (kept.issued (by
+        rcases published with rfl | stands
+        · exact (named ▸ formed.issued.scopes entry inside).of_parent? parented
+        · obtain ⟨home, standsIn, rfl⟩ := Laws.State.mem_of_stands stands
+          exact formed.issued.scopes home standsIn)))
 
 /-- Only a Timer's view names a deadline (`Laws.State.undated`), so an item a deadline names is a subscription's.
 `OpenKind`'s cases are told apart here, its dispatch owner. -/

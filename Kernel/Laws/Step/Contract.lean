@@ -816,6 +816,12 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   arriveGateway : ∀ ctx header payload occurrence state after, inv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true → Laws.Flow.GatewayOf ctx.program state occurrence header payload →
     hooks.arriveGateway ctx header payload occurrence state = .ok after → inv ctx.program after
+  /-- An Event's frame, entered by its begin's entry for the occurrence just begun, which stands after it: what a throw's
+  trigger reads is kept (`Laws.State.StagesKept`). -/
+  enterEvent : ∀ ctx header payload occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
+    occurrence.begun = true → header.id = occurrence.element →
+    hooks.enterEvent ctx header payload occurrence state = .ok after →
+    inv ctx.program after ∧ occurrence ∈ after.occurrences ∧ Laws.State.StagesKept state after
   /-- A catch Event's own item, opened by its begin's entry for the occurrence just begun, which stands after it. -/
   openCatch : ∀ ctx subscription occurrence state after, inv ctx.program state →
     occurrence ∈ state.occurrences →

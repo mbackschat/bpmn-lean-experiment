@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.State.Enter
+public import Kernel.Laws.State.Triggers
 
 /-! # Laws of the kernel state: queuing a begin that claims reservations
 
@@ -361,5 +362,37 @@ theorem enterScope_inner {frame : Bool} {s : State} (formed : WellFormed program
     rw [← entryId, child, kept _ present, kept _ (formed.owned.occurrenceScopes found (occurrences ▸ inside))]
     exact instance_ present
   · exact unclaimed id ⟨unnamed, uncompleted, unslotted⟩
+
+/-- Entering a begun occurrence's frame keeps what a throw's trigger reads (`StagesKept`): the entered key was never
+issued, and every scope occurrence that stood stays in its process instance. -/
+theorem enterScope_stages {frame : Bool} {s : State} (formed : WellFormed program s) (element : ElementId)
+    (locals : List (String × Value)) {occurrence : Occurrence} (member : occurrence ∈ s.occurrences)
+    (begun : occurrence.begun = true) :
+    StagesKept s (s.enterScope element occurrence.scope locals (some occurrence.id) frame).1 := by
+  have present := formed.owned.occurrenceScopes occurrence member
+  have formedAfter := enterScope_wellFormed (frame := frame) formed element present locals
+    fun id named => ⟨occurrence, member, Option.some.inj named, begun, rfl⟩
+  obtain ⟨unissued, _, grows⟩ := enterScope_fresh (frame := frame) formed.historic formed.issuer element present locals (some occurrence.id)
+  have named : (s.enterScope element occurrence.scope locals (some occurrence.id) frame).1.instanceId = s.instanceId := by
+    rw [enterScope_eq]
+  have grown : ∀ found ∈ s.scopes, found ∈ (s.enterScope element occurrence.scope locals (some occurrence.id) frame).1.scopes :=
+    fun found inside => by
+      rw [enterScope_eq, scopes_eq]
+      exact (mem_scopeList_insert_at (new := { id := occurrence.scope.child element (.fresh s.issuing s.issueNext), element := some element, position := .fresh s.issuing (s.issueNext + 1), occurrence := some occurrence.id, frame }) formed.distinct.scopesKeyed rfl).mpr
+        (.inr ⟨(scopes_eq s) ▸ inside, scopes_fresh formed found inside⟩)
+  refine ⟨fun x inside => ?_, fun x inside => ?_, grows, fun x stands => ?_, by rw [enterScope_eq], fun _ inside => .inl ?_⟩
+  · obtain ⟨found, stood, same⟩ := List.mem_map.mp inside
+    exact List.mem_map.mpr ⟨found, grown found stood, same⟩
+  · obtain ⟨found, stood, rfl⟩ := List.mem_map.mp inside
+    have key : (s.enterScope element occurrence.scope locals (some occurrence.id) frame).2 =
+        occurrence.scope.child element (.fresh s.issuing s.issueNext) := by rw [enterScope_eq]
+    rw [enterScope_eq] at stood
+    rcases mem_scopeList_insert_cases stood with old | new
+    · exact .inl (List.mem_map.mpr ⟨found, old, rfl⟩)
+    · exact .inr (by rw [new]; exact key ▸ unissued)
+  · exact instanceOf_kept formed formedAfter.distinct.scopesKeyed
+      (fun found inside orphan => (formedAfter.rooted.2.1 found inside).mp orphan) named stands
+      fun found inside _ => grown found inside
+  · rw [enterScope_eq] at inside; exact inside
 
 end Kernel.Laws.State

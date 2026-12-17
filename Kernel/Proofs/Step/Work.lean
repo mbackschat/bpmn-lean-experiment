@@ -104,14 +104,14 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
   housed _ _ formed member := housed_of formed member
   hold _ _ formed member := hold_wellFormed formed member
   bind _ _ occurrence formed member := Laws.State.bindLocals_wellFormed formed (formed.owned.occurrenceScopes occurrence member)
-  enter _ element locals occurrence formed member begun _ :=
-    ⟨Laws.State.enterScope_wellFormed formed element (formed.owned.occurrenceScopes occurrence member) locals
-      fun _ named => ⟨occurrence, member, Option.some.inj named, begun, rfl⟩, by rw [Laws.State.enterScope_eq],
-      fun root inside called => by
+  enter _ element locals _ formed member begun _ :=
+    ⟨Laws.State.enterScope_wellFormed formed element (formed.owned.occurrenceScopes _ member) locals
+      fun _ named => ⟨_, member, Option.some.inj named, begun, rfl⟩, by rw [Laws.State.enterScope_eq],
+      (fun root inside called => by
         rw [Laws.State.enterScope_eq] at inside
         rcases Laws.State.mem_scopeList_insert_cases inside with old | rfl
         · exact old
-        · cases called⟩
+        · cases called), Laws.State.enterScope_stages formed element locals member begun⟩
   openUserTask _ detail _ formed member begun unstarted role activity :=
     have sited := Laws.State.userTask_sited detail activity
     ⟨Laws.State.openItem_wellFormed formed _ member begun unstarted role sited.1 sited.2 fun _ => .inl activity,

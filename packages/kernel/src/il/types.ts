@@ -265,7 +265,8 @@ export const noPriorities: Priorities = { job: null, task: null };
  * `camunda:inputOutput` parameters, which CIB parses only on an intermediate catch or throw and an End
  * (`BpmnParse.java:782`, `:1426`, `:2135`, `:3217`), refusing an End's outputs at deployment (`:4851-4853`), and with
  * which the Event becomes a variable scope (`:4800-4815`), each list in document order with a structured parameter as a
- * mapping whose source is structured (`MappingSource`). The reader fills the parameters only where CIB parses them.
+ * mapping whose source is structured (`MappingSource`). The reader fills the parameters only where CIB parses them. An
+ * Event's begin evaluates its inputs into its frame (`enterEvent` in `feature/work.ts`); its outputs nothing evaluates.
  * Admission refuses each (`admission/work.ts` `eventEnvelope`); a Message throw refuses its own parameters and
  * continuations first (`throw.message.ioMapping`, `throw.message.asynchronous`).
  */

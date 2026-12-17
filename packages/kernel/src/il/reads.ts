@@ -207,15 +207,21 @@ export function armingReads(trigger: Trigger): NameSet {
   return valuesRead([view.timer?.schedule.value ?? null, view.message?.name ?? null, view.signal?.name ?? null]);
 }
 
+/** Lean's `eventInputReads`: what an Event's input mappings read, which its frame's entry evaluates (`enterEvent`). */
+function eventInputReads(element: Element): NameSet {
+  const event = elementEvent(element);
+  return event === null ? noNames : mappingReads(event[1].envelope.inputs);
+}
+
 /**
- * What `element` reads when it begins: its input mappings, every name for a Multi-Instance definition, whose count,
- * collection and condition it evaluates then or later in the closure, what its work reads (`workReads`) and what its
- * throw reads (`throwReads`). What the subscriptions its begin opens evaluate is `armingReads`'s.
+ * What `element` reads when it begins: its input mappings (an Event's `eventInputReads`), every name for a Multi-Instance
+ * definition, whose count, collection and condition it evaluates then or later in the closure, what its work reads
+ * (`workReads`) and what its throw reads (`throwReads`). What the subscriptions its begin opens evaluate is `armingReads`'s.
  */
 export function beginReads(program: Program, element: Element): NameSet {
   const envelope = elementEnvelope(element);
   const own = envelope === null ? noNames : union(mappingReads(envelope.inputs), { names: [], all: envelope.multiInstance !== null });
-  return union(own, union(workReads(program, element), throwReads(element)));
+  return union(own, union(workReads(program, element), union(throwReads(element), eventInputReads(element))));
 }
 
 /**

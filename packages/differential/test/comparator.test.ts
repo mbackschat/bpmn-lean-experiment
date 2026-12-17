@@ -142,7 +142,7 @@ test("compares a command's code between the two kernels only, never against reta
 test("compares a state's variable scopes between the two kernels only, never against retained CIB evidence", () => {
   const scoped = (value: number) => {
     const result = recut([], null);
-    const scope = { scope: { processInstanceId: "Instance_1", role: "activity", elementId: "Sub", activation: 1 },
+    const scope = { scope: { processInstanceId: "Instance_1", role: "element", elementId: "Sub", activation: 1 },
       variables: [{ name: "item", value: { kind: "integer", value } }] };
     return { ...result, trace: result.trace.map((entry) => entry.kind === "state" ? { ...entry, scopes: [scope] } : entry) };
   };

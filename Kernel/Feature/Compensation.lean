@@ -261,7 +261,7 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
           -- compensating execution holds it before the Event Sub-Process's scope exists; the job's run begins the
           -- handler there (`Feature.Subscriptions.fireJob`).
           .ok (if ctx.program.standsHandler handler then (state.openHandlerJob state.logicalTimeMs handler context).1
-            else state.signal (.begin { element := handler, scope := context, continuation := .compensation scope }), context)
+            else state.signal (.begin { element := handler, scope := context, continuation := .compensation (state.publishedIn ctx.program scope) }), context)
 
 /-- Start every pending handler of the run `trigger` started in `scope` that no pending or running handler of that run
 succeeds, but a join whose readiness is queued, and queue the readiness of every join that may now start
@@ -326,9 +326,10 @@ end
 
 /-- The scope occurrences whose records a throw in `scope` sees (I2, D15): the Activities "visible" from it, those at
 its own level or, from a Compensation Event Sub-Process, in the Sub-Process containing it (BPMN 2.0.2 Tables 10.88 and
-10.89). The walk goes outward from `scope` through Event Sub-Process occurrences up to and including the first scope
-occurrence of another kind, as CIB's does (`CompensationUtil.java:184-206`); a compensation handler's context ends it,
-included, since `beginHandler` moved the records of the handler's subject there. -/
+10.89). The walk goes outward from `scope` through the throw's own frame (`State.eventFrame`), which is no level of the
+process, and Event Sub-Process occurrences up to and including the first scope occurrence of another kind, as CIB's does
+(`CompensationUtil.java:184-206`); a compensation handler's context ends it, included, since `beginHandler` moved the
+records of the handler's subject there. -/
 def visibleScopes (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : List ScopeOccurrenceId :=
   let rec go : Nat → ScopeOccurrenceId → List ScopeOccurrenceId
     | 0, _ => []
@@ -338,7 +339,9 @@ def visibleScopes (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : List
         fun (_, payload) => (ctx.eventStart payload).isSome
       match entry.bind (·.parent) with
       | some parent =>
-        if ctx.scopeRole state id != .compensationHandler && eventSubProcess then id :: go fuel parent else [id]
+        if ctx.scopeRole state id != .compensationHandler &&
+            (eventSubProcess || entry.any (State.eventFrame ctx.program)) then id :: go fuel parent
+        else [id]
       | none => [id]
   go (state.scopeMap.size + 1) scope
 
