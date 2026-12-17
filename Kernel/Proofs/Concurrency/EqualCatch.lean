@@ -2,6 +2,7 @@ module
 
 public import Kernel.Proofs.Concurrency.EqualToken
 public import Kernel.Proofs.Concurrency.EqualConfined
+public import Kernel.Laws.Subscriptions
 
 /-! # Spike: the unit of a token that begins a catch Event
 
@@ -24,6 +25,11 @@ structure PlainCatch (ctx : Ctx) (flow : FlowId) (element : ElementId) (header :
   role : payload.role = .catch subscription
   unconditioned : Feature.Subscriptions.conditionOf? ctx element = none
   before : (Element.event header payload).jobBefore = false
+
+/-- The hooks that run a catch are the subscriptions feature's. -/
+structure Binds (hooks : Hooks) : Prop where
+  opens : hooks.openCatch = Feature.Subscriptions.openCatch
+  behaves : hooks.behaveCatch = Feature.Subscriptions.behaveCatch
 
 /-- The unit: the begin, the item its subscription opens, and the end. -/
 def catchRun (ctx : Ctx) (v : UnitKey) (g : FlowId) (e : ElementId) (τ : ScopeOccurrenceId) (type_ : String) (subscription : Subscription) :
@@ -50,15 +56,13 @@ theorem openItem_own {program : Program} {s t : State} (formed : WellFormed prog
     have keyed := formed.distinct.items _ _ held
     exact absurd ((congrArg ItemKey.occurrence keyed).trans named) (unwaited formed absent _ (mem_itemList.mpr ⟨_, held⟩)).1
 
-theorem tokenUnit_catch {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (unmarked : Unmarked ctx.program)
-    (unoffered : Unoffered ctx) {v : UnitKey} (unseeded : v ≠ .ofRoot .seed) (fresh : s.transitions.contains v = false)
+theorem tokenUnit_catch {hooks : Hooks} (binds : Binds hooks) {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (unmarked : Unmarked ctx.program)
+    (unoffered : Unoffered hooks ctx) {v : UnitKey} (unseeded : v ≠ .ofRoot .seed) (fresh : s.transitions.contains v = false)
     {g : FlowId} {τ : ScopeOccurrenceId} {e : ElementId} {header : Header} {payload : EventPayload} {subscription : Subscription}
     (plain : PlainCatch ctx g e header payload subscription) {type_ : String} (typed : ctx.program.sourceType? e = some type_)
     (stands : s.stands τ = true) :
-    lift (tokenUnit Registry.hooks ctx v (.flow g τ)) s = catchRun ctx v g e τ type_ subscription s := by
-  have run := at_.running
-  simp only [runningOf, Prod.mk.injEq] at run
-  obtain ⟨_, _, _, signals, _⟩ := run
+    lift (tokenUnit hooks ctx v (.flow g τ)) s = catchRun ctx v g e τ type_ subscription s := by
+  have signals : s.batchSignals = [] := congrArg (·.2.2.2.1) at_.running
   have issuing : s.issuing = .ofRoot .seed := congrArg Prod.fst at_.running
   have absent := absent_record at_.formed (untabled_of at_.formed issuing fresh unseeded) (id := (begunTask v g e τ).id) ⟨0, rfl⟩
   have named := openedTask_eq v g e τ type_ s
@@ -74,17 +78,17 @@ theorem tokenUnit_catch {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (u
   have empty : (s.takeToken v).batchSignals.length = 0 := by simp [takeToken_eq, signals]
   unfold lift tokenUnit catchRun
   rw [moveToken_begins plain.target plain.found plain.before seed unseeded, begin_catch plain.found plain.role typed stood opened rfl]
-  simp only [deferred_unmarked unmarked, Laws.Registry.hooks_openCatch, Laws.Registry.hooks_behaveCatch, Laws.Subscriptions.openCatch_waits, andThen, opened, empty]
+  simp only [deferred_unmarked unmarked, binds.opens, binds.behaves, Laws.Subscriptions.openCatch_waits, andThen, opened, empty]
   cases waits : waitingAt ctx subscription τ t with
   | error e => simp only [begunTask, waits, Except.map, Except.bind]
   | ok kind =>
     have quiet : Feature.Subscriptions.behaveCatch ctx (begunTask v g e τ) (t.openItem kind (begunTask v g e τ)) = .ok (t.openItem kind (begunTask v g e τ)) :=
       Laws.Subscriptions.behaveCatch_quiet fun item inside => by
         rw [openItem_own at_.formed absent items kind item inside]; exact plain.unconditioned
-    have written := (begun.openItem kind).toWritten
+    have ended := (begun.openItem kind).toWritten
     have scope : (begunTask v g e τ).scope = τ := rfl
-    simp only [scope, waits, Except.map, Except.bind, quiet, absorb_quiet (show (t.openItem kind (begunTask v g e τ)).batchSignals.drop 0 = [] by rw [written.signals]; rfl),
-      conclude_written unoffered written]
+    simp only [scope, waits, Except.map, Except.bind, quiet, absorb_quiet (show (t.openItem kind (begunTask v g e τ)).batchSignals.drop 0 = [] by rw [ended.signals]; rfl),
+      conclude_written unoffered ended]
 
 /-- What the catch waits for reads the names its subscription's opening evaluates. -/
 theorem waitingAt_names {ctx : Ctx} (declared : Declared ctx) {subscription : Subscription} {τ : ScopeOccurrenceId} {s s' : State}
@@ -96,12 +100,12 @@ theorem waitingAt_names {ctx : Ctx} (declared : Declared ctx) {subscription : Su
   rw [Laws.Subscriptions.waitKind_reads declared (values := s.evalContext ctx.program τ) (names := s.evalContext ctx.program τ) alike alike]
 
 /-- **The whole unit of a token that begins a catch Event is local**, at what it owns and the names its opening evaluates. -/
-theorem catch_local {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {v : UnitKey}
+theorem catch_local {hooks : Hooks} (binds : Binds hooks) {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered hooks ctx) {v : UnitKey}
     (unseeded : v ≠ .ofRoot .seed) {g : FlowId} {τ : ScopeOccurrenceId} {e : ElementId} {header : Header} {payload : EventPayload}
     {subscription : Subscription} (plain : PlainCatch ctx g e header payload subscription) {type_ : String}
     (typed : ctx.program.sourceType? e = some type_) {s : State} (at_ : Resting ctx.program s)
     (fresh : s.transitions.contains v = false) (stands : s.stands τ = true) :
-    LocalAt (Resting ctx.program) (lift (tokenUnit Registry.hooks ctx v (.flow g τ)))
+    LocalAt (Resting ctx.program) (lift (tokenUnit hooks ctx v (.flow g τ)))
       ⟨ReaderReads v τ (armingReads subscription.trigger) s, ItemWrites v (begunTask v g e τ) fun kind => waitingAt ctx subscription τ s = .ok kind⟩ s := by
   have issuing : s.issuing = .ofRoot .seed := congrArg Prod.fst at_.running
   have untabled := untabled_of at_.formed issuing fresh unseeded
@@ -111,7 +115,9 @@ theorem catch_local {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked c
   · have kept := openedTask_kept (u := v) (f := g) (d := e) (σ := τ) (type_ := type_) s
     have opened := openedTask_begun at_ (u := v) (f := g) (d := e) (σ := τ) (type_ := type_)
     generalize begun : (openedTask v g e τ type_ s).1 = t at kept opened
-    obtain ⟨scopes, variables, clock, _, items, _, _, _, writes, _, _, _, _⟩ := kept
+    obtain ⟨scopes, variables, clock, kept⟩ := kept
+    have items := kept.2.1
+    have writes := kept.2.2.2.2.2.1
     have same : waitingAt ctx subscription τ t = waitingAt ctx subscription τ s := by
       unfold waitingAt
       simp only [Laws.Hooks.evalContext_eq, visible_congr scopes variables ctx.program τ, clock]
@@ -146,7 +152,7 @@ theorem catch_local {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked c
   · have ran := agree _ (.own .transition)
     have scope := agree _ (.placed (.scope (List.suffix_refl _)))
     simp only [Cell.Agree] at ran scope
-    exact tokenUnit_catch at' unmarked unoffered unseeded
+    exact tokenUnit_catch binds at' unmarked unoffered unseeded
       (by rw [← fresh, Std.ExtTreeMap.contains_eq_isSome_getElem?, Std.ExtTreeMap.contains_eq_isSome_getElem?, ran]) plain typed
       ((stands_congr scope).trans stands)
 
@@ -233,14 +239,14 @@ theorem catchRun_indexes {ctx : Ctx} {v : UnitKey} {g : FlowId} {e : ElementId} 
   exact ⟨compact.congr rfl rfl rfl rfl rfl, bound.frame rfl rfl, writeEnded_running (ctx := ctx) begun.toWritten⟩
 
 /-- The unit leaves what it found between units. -/
-theorem catch_settled {ctx : Ctx} {s t : State} (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) (at_ : Settled ctx.program s)
+theorem catch_settled {hooks : Hooks} (binds : Binds hooks) {ctx : Ctx} (forms : Forms hooks ctx) {s t : State} (unmarked : Unmarked ctx.program) (unoffered : Unoffered hooks ctx) (at_ : Settled ctx.program s)
     {v : UnitKey} {g : FlowId} {τ : ScopeOccurrenceId}
     (queued : s.queuedTokens[v]? = some (.flow g τ)) {e : ElementId} {header : Header} {payload : EventPayload} {subscription : Subscription}
     (plain : PlainCatch ctx g e header payload subscription) {type_ : String} (typed : ctx.program.sourceType? e = some type_)
-    (ran : tokenUnit Registry.hooks ctx v (.flow g τ) s = .ok t) : Settled ctx.program t := by
-  obtain ⟨formed, between⟩ := tokenUnit_formed at_.formed at_.between queued ran
+    (ran : tokenUnit hooks ctx v (.flow g τ) s = .ok t) : Settled ctx.program t := by
+  obtain ⟨formed, between⟩ := forms at_.formed at_.between queued ran
   obtain ⟨fresh, unseeded⟩ := ran_fresh ran
-  have staged := tokenUnit_catch at_.toResting unmarked unoffered unseeded fresh plain typed
+  have staged := tokenUnit_catch binds at_.toResting unmarked unoffered unseeded fresh plain typed
     (stands_of at_.formed (queued_stands at_.formed queued))
   have ran' : catchRun ctx v g e τ type_ subscription s = .ok (t, ()) := staged ▸ lift_ok.mpr ran
   obtain ⟨compact, bound, running⟩ := catchRun_indexes at_.toResting ran'
@@ -259,7 +265,9 @@ theorem catch_beside {ctx : Ctx} {v : UnitKey} {g : FlowId} {e : ElementId} {τ 
     | own owned => cases owned
     | placed placed => cases placed
     | source reads => cases reads with | seen reads => cases reads
-  rooted _ := fun ⟨_, _, _, _, removes, _⟩ => removes.elim
+  rooted _ reaches := by
+    obtain ⟨_, _, _, unremoving⟩ := reaches
+    exact unremoving.2.1.elim
   outside _ places _ _ _ _ interior named := by
     cases places
     obtain ⟨element, found, level | active⟩ := interior e named
@@ -267,13 +275,13 @@ theorem catch_beside {ctx : Ctx} {v : UnitKey} {g : FlowId} {e : ElementId} {τ 
     · rw [plain.found] at found; cases found; rw [Laws.IL.activity?_event] at active; cases active
 
 /-- The unit leaves alone what every scope occurrence its token lies outside of holds. -/
-theorem catch_confined {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {v : UnitKey} {g : FlowId} {e : ElementId}
+theorem catch_confined {hooks : Hooks} (binds : Binds hooks) {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered hooks ctx) {v : UnitKey} {g : FlowId} {e : ElementId}
     {τ : ScopeOccurrenceId} {header : Header} {payload : EventPayload} {subscription : Subscription}
     (plain : PlainCatch ctx g e header payload subscription) {type_ : String} (typed : ctx.program.sourceType? e = some type_) {s t : State}
-    (at_ : Settled ctx.program s) (queued : s.queuedTokens[v]? = some (.flow g τ)) (ran : tokenUnit Registry.hooks ctx v (.flow g τ) s = .ok t)
+    (at_ : Settled ctx.program s) (queued : s.queuedTokens[v]? = some (.flow g τ)) (ran : tokenUnit hooks ctx v (.flow g τ) s = .ok t)
     {base : ScopeOccurrenceId} (outside : ¬ Above τ base) : SameInside base s t := by
   obtain ⟨fresh, unseeded⟩ := ran_fresh ran
-  have ran' : catchRun ctx v g e τ type_ subscription s = .ok (t, ()) := tokenUnit_catch at_.toResting unmarked unoffered unseeded fresh plain typed
+  have ran' : catchRun ctx v g e τ type_ subscription s = .ok (t, ()) := tokenUnit_catch binds at_.toResting unmarked unoffered unseeded fresh plain typed
     (stands_of at_.formed (queued_stands at_.formed queued)) ▸ lift_ok.mpr ran
   obtain ⟨a, _, opened, ran⟩ := andThen_split ran'
   obtain ⟨a', kind, read, ran⟩ := andThen_split ran
@@ -304,16 +312,16 @@ theorem token_exposes {program : Program} {unit : Laws.Flow.WorkUnit} {header : 
     nests.2.flows g τ (mem_allQueuedTokens_of queued) e target holder member same⟩
 
 /-- What the catch's unit owes, beside a removal or not. -/
-theorem catch_owed {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {v : UnitKey}
+theorem catch_owed {hooks : Hooks} (binds : Binds hooks) {ctx : Ctx} (forms : Forms hooks ctx) (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered hooks ctx) {v : UnitKey}
     (unseeded : v ≠ .ofRoot .seed) {g : FlowId} {τ : ScopeOccurrenceId} {e : ElementId} {header : Header} {payload : EventPayload}
     {subscription : Subscription} (plain : PlainCatch ctx g e header payload subscription) {type_ : String}
     (typed : ctx.program.sourceType? e = some type_) {s : State} (at_ : Settled ctx.program s) (fresh : s.transitions.contains v = false)
     (queued : s.queuedTokens[v]? = some (.flow g τ)) :
-    Owed ctx (.token v (.flow g τ)) v s (catchEffect τ e (armingReads subscription.trigger)) True :=
+    Owed hooks ctx (.token v (.flow g τ)) v s (catchEffect τ e (armingReads subscription.trigger)) True :=
   have stands := queued_stands at_.formed queued
-  token_owed ⟨_, (catch_local declared unmarked unoffered unseeded plain typed at_.toResting fresh (stands_of at_.formed stands)).weaken fun _ keeping => keeping.1,
+  token_owed ⟨_, (catch_local binds declared unmarked unoffered unseeded plain typed at_.toResting fresh (stands_of at_.formed stands)).weaken fun _ keeping => keeping.1,
       catch_told plain stands, .own .taken, fun _ => catch_beside plain stands queued⟩
-    (fun at_ queued ran => catch_settled unmarked unoffered at_ queued plain typed ran)
-    fun _ _ ran _ _ outside _ => catch_confined unmarked unoffered plain typed at_ queued ran (outside _ rfl)
+    (fun at_ queued ran => catch_settled binds forms unmarked unoffered at_ queued plain typed ran)
+    fun _ _ ran _ _ outside _ => catch_confined binds unmarked unoffered plain typed at_ queued ran (outside _ rfl)
 
 end Kernel.Proofs.Concurrency.Equal

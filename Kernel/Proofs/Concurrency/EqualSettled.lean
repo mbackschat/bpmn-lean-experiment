@@ -57,7 +57,7 @@ theorem declared_input (program : Program) (before : Option State) (input : Inpu
   cases input <;> dsimp only <;> (try split) <;> exact ⟨made.expression, made.construct⟩
 
 /-- A program that subscribes to no condition is offered no write. -/
-theorem unoffered_of {ctx : Ctx} (none_ : ∀ id, Feature.Subscriptions.conditionOf? ctx id = none) : Unoffered ctx := by
+theorem unoffered_of {ctx : Ctx} (none_ : ∀ id, Feature.Subscriptions.conditionOf? ctx id = none) : Unoffered Registry.hooks ctx := by
   intro writes t
   have no : ∀ (s : State) write, Feature.Subscriptions.writeCandidates ctx s write = [] := fun s write => by
     unfold Feature.Subscriptions.writeCandidates
@@ -105,10 +105,10 @@ section Queued
 
 variable {program : Program} {s : State}
 
-theorem ran_fresh {ctx : Ctx} {unit : UnitKey} {token : Token} {t : State} (ran : tokenUnit Registry.hooks ctx unit token s = .ok t) :
+theorem ran_fresh {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {token : Token} {t : State} (ran : tokenUnit hooks ctx unit token s = .ok t) :
     s.transitions.contains unit = false ∧ unit ≠ .ofRoot .seed := by
   unfold tokenUnit at ran
-  cases moved : moveToken Registry.hooks ctx unit token (s.takeToken unit) with
+  cases moved : moveToken hooks ctx unit token (s.takeToken unit) with
   | error e => rw [moved] at ran; cases ran
   | ok a =>
     have fresh := moveToken_fresh moved
@@ -142,6 +142,11 @@ end Queued
 
 /-! ## Each unit leaves what it found between units -/
 
+/-- A queued token's unit keeps the state's invariant, under hooks that keep it. -/
+def Forms (hooks : Hooks) (ctx : Ctx) : Prop :=
+  ∀ {s t : State}, WellFormed ctx.program s → Between s → ∀ {unit : UnitKey} {token : Token}, s.queuedTokens[unit]? = some token →
+    tokenUnit hooks ctx unit token s = .ok t → WellFormed ctx.program t ∧ Between t
+
 /-- The registered contracts: a queued token's unit keeps the state's invariant. -/
 theorem tokenUnit_formed {ctx : Ctx} {s t : State} (formed : WellFormed ctx.program s) (between : Between s) {unit : UnitKey} {token : Token}
     (queued : s.queuedTokens[unit]? = some token)
@@ -158,10 +163,10 @@ theorem tokenUnit_formed {ctx : Ctx} {s t : State} (formed : WellFormed ctx.prog
       (fun _ _ held => held) formed between (.token (nomatch ·) queued moved)
     exact ⟨Proofs.Step.phases.unreport _ _ kept, beside.untabled, beside.seed, beside.seeded⟩
 
-theorem tokenUnit_unreported {ctx : Ctx} {s t : State} {unit : UnitKey} {token : Token}
-    (ran : tokenUnit Registry.hooks ctx unit token s = .ok t) : t.reporting = [] := by
+theorem tokenUnit_unreported {hooks : Hooks} {ctx : Ctx} {s t : State} {unit : UnitKey} {token : Token}
+    (ran : tokenUnit hooks ctx unit token s = .ok t) : t.reporting = [] := by
   unfold tokenUnit at ran
-  cases moved : moveToken Registry.hooks ctx unit token (s.takeToken unit) with
+  cases moved : moveToken hooks ctx unit token (s.takeToken unit) with
   | error e => rw [moved] at ran; cases ran
   | ok a => rw [moved] at ran; cases ran; rfl
 

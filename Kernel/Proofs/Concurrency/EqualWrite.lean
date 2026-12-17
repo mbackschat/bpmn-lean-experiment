@@ -177,7 +177,7 @@ theorem releases_names {ctx : Ctx} {writes : List WriteEvent} {s s' : State}
 /-! ## The end of a writing unit -/
 
 /-- No open Conditional is offered a write: the part of `conclude` whose reads no account records. -/
-def Unoffered (ctx : Ctx) : Prop := ∀ writes t, Registry.hooks.written ctx writes t = .ok t
+def Unoffered (hooks : Hooks) (ctx : Ctx) : Prop := ∀ writes t, hooks.written ctx writes t = .ok t
 
 /-- A state a writing body leaves: no signal or intent batched and nothing cancelled; tokens it may have emitted. -/
 structure Written (s : State) : Prop where
@@ -190,21 +190,21 @@ def writeEnded (ctx : Ctx) (unit : UnitKey) (cause : Cause) (element : Option El
   { (({ journalDraft unit cause element owner s with batchSignals := (releases ctx s.writes s).map (.release ·.id) } : State).queueBatch unit)
     with issuing := .ofRoot .seed, issueNext := 0 }
 
-theorem groupKey_release (ctx : Ctx) (s : State) (id : OccurrenceId) :
-    groupKey? ctx s (signalWork Registry.hooks ctx (.release id)) = .ok none := by
-  have : finishOf? ctx s (signalWork Registry.hooks ctx (.release id)) = none := by
+theorem groupKey_release {hooks : Hooks} (ctx : Ctx) (s : State) (id : OccurrenceId) :
+    groupKey? ctx s (signalWork hooks ctx (.release id)) = .ok none := by
+  have : finishOf? ctx s (signalWork hooks ctx (.release id)) = none := by
     unfold finishOf? signalWork; cases ctx.program.options.branchSchedule <;> rfl
-  have quiet : readyKey? s (signalWork Registry.hooks ctx (.release id)) = .ok none := by unfold readyKey? signalWork; rfl
+  have quiet : readyKey? s (signalWork hooks ctx (.release id)) = .ok none := by unfold readyKey? signalWork; rfl
   simp only [groupKey?, finishKey?, this, quiet, bind, Except.bind]
 
-theorem conclude_written {ctx : Ctx} (unoffered : Unoffered ctx) {unit : UnitKey} {cause : Cause} {element : Option ElementId}
+theorem conclude_written {hooks : Hooks} {ctx : Ctx} (unoffered : Unoffered hooks ctx) {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {s : State} (written : Written s) :
-    conclude Registry.hooks ctx unit cause element owner s = .ok (writeEnded ctx unit cause element owner s) := by
+    conclude hooks ctx unit cause element owner s = .ok (writeEnded ctx unit cause element owner s) := by
   obtain ⟨signals, intents, cancelled⟩ := written
   have same : releases ctx s.writes (journalDraft unit cause element owner s) = releases ctx s.writes s :=
     releases_names fun c reads => by cases reads <;> simp [Cell.Agree, journalDraft_eq]
   have grouped : ∀ (t : State) (found : List Occurrence), (found.map fun o => Signal.release o.id).mapM (fun signal =>
-      groupKey? ctx t (signalWork Registry.hooks ctx signal)) = .ok (found.map fun _ => none) := by
+      groupKey? ctx t (signalWork hooks ctx signal)) = .ok (found.map fun _ => none) := by
     intro t found
     induction found with
     | nil => rfl

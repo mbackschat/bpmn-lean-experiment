@@ -143,7 +143,7 @@ theorem complete_wait {ctx : Ctx} {a : State} (unmarked : Unmarked ctx.program) 
 
 /-! ## The unit is its stages -/
 
-theorem unitRun_fire {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx)
+theorem unitRun_fire {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx)
     {w : UnitKey} (unseeded : w ≠ .ofRoot .seed) (fresh : s.transitions.contains w = false) (absorbs : Absorbs ctx w) {item : OpenItem}
     {occurrence : Occurrence} {firing : SignalFiring} {header : Header} {payload : EventPayload} {subscription : Subscription} {out : FlowId}
     (plain : PlainFire ctx item occurrence firing header payload subscription out) {type_ : String}
@@ -394,7 +394,7 @@ theorem resumed_issuing {w : UnitKey} {item : OpenItem} {occurrence : Occurrence
   simp [resumed, leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, closeItem_eq]
 
 /-- **The unit of a firing that resumes a waiting catch is local**, at what it owns and what the waiting occurrence holds. -/
-theorem fire_local {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {w : UnitKey} (unseeded : w ≠ .ofRoot .seed)
+theorem fire_local {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {w : UnitKey} (unseeded : w ≠ .ofRoot .seed)
     (absorbs : Absorbs ctx w) {item : OpenItem} {occurrence : Occurrence} {firing : SignalFiring} {header : Header} {payload : EventPayload}
     {subscription : Subscription} {out : FlowId} (plain : PlainFire ctx item occurrence firing header payload subscription out) {type_ : String}
     (typed : ctx.program.sourceType? item.element = some type_) {s : State} (at_ : Resting ctx.program s) (fresh : s.transitions.contains w = false)
@@ -516,13 +516,13 @@ theorem signalRun_formed {ctx : Ctx} {s t : State} (formed : WellFormed ctx.prog
     exact ⟨⟨Proofs.Step.phases.unreport _ _ kept, ⟨beside.untabled, beside.seed, beside.seeded⟩, rfl⟩, fireStep_fresh step⟩
 
 /-- What the firing's unit owes. -/
-theorem fire_owed {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {w batch : UnitKey} (absorbs : Absorbs ctx w)
+theorem fire_owed {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {w batch : UnitKey} (absorbs : Absorbs ctx w)
     {item : OpenItem} {occurrence : Occurrence} {firing : SignalFiring} {header : Header} {payload : EventPayload} {subscription : Subscription}
     {out : FlowId} (plain : PlainFire ctx item occurrence firing header payload subscription out) {type_ : String}
     (typed : ctx.program.sourceType? item.element = some type_) (addressed : Addressed ctx.program item) {s : State} (at_ : Settled ctx.program s)
     (fresh : s.transitions.contains w = false ∧ w ≠ .ofRoot .seed) (waiting : Waiting item occurrence s)
     (queued : s.queuedSignals[w]? = some (.fire item.id (.signal firing))) :
-    Owed ctx (.signal w (.fire item.id (.signal firing)) batch) w s (fireEffect ctx.program item occurrence) False where
+    Owed Registry.hooks ctx (.signal w (.fire item.id (.signal firing)) batch) w s (fireEffect ctx.program item occurrence) False where
   told := ⟨_, (fire_local unmarked unoffered fresh.2 absorbs plain typed at_.toResting fresh.1 waiting batch).weaken fun _ keeping => keeping.1,
     fire_told at_.formed waiting addressed plain.site, .own .taking, False.elim, fun {s' t} at' stands agree ran => by
       obtain ⟨⟨formed, between, quiet⟩, fresh', _⟩ := signalRun_formed at'.formed at'.between stands ran

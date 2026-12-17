@@ -149,7 +149,7 @@ structure Owes (ctx : Ctx) (unit : Laws.Flow.WorkUnit) (s : State) (work : Enabl
   keyed : Keyed work key
   shaped : Shaped work
   stands : Stands work s
-  owed : Owed ctx work key s effect False
+  owed : Owed Registry.hooks ctx work key s effect False
   sound : ∀ {bounded}, Bridge.Sound ctx.program bounded (unit.account ctx.program) effect
   still : ∀ removed, ¬ effect.removes removed
 
@@ -158,7 +158,7 @@ theorem Owes.reaches {ctx : Ctx} {unit : Laws.Flow.WorkUnit} {s : State} {work :
 
 variable {ctx : Ctx}
 
-theorem throw_owes (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {unit : Laws.Flow.WorkUnit} {s t : State}
+theorem throw_owes (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {unit : Laws.Flow.WorkUnit} {s t : State}
     (at_ : Settled ctx.program s) {p : UnitKey} {i : Nat} {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload}
     {record : SignalThrow} {out : FlowId} (plain : PlainThrow ctx f d header payload record out) {chain : List ElementId}
     (walked : Laws.Flow.Walked ctx.program unit (.enters (.event header payload)) chain) (runs : ¬ Laws.Flow.Stops unit.walk (.event header payload))
@@ -170,7 +170,7 @@ theorem throw_owes (declared : Declared ctx) (unmarked : Unmarked ctx.program) (
   exact { keyed := rfl, shaped := shaped_token _ _ _, stands := queued, still := fun _ h => h, sound := throw_sound plain.role walked runs _ _ _
           owed := throw_owed declared unmarked unoffered unseeded (absorbs_token ctx _ _) plain typed at_ fresh (queued_stands at_.formed queued) }
 
-theorem catch_owes (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {unit : Laws.Flow.WorkUnit} {s t : State}
+theorem catch_owes (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {unit : Laws.Flow.WorkUnit} {s t : State}
     (at_ : Settled ctx.program s) {p : UnitKey} {i : Nat} {g : FlowId} {τ : ScopeOccurrenceId} {e : ElementId} {header : Header} {payload : EventPayload}
     {subscription : Subscription} (plain : PlainCatch ctx g e header payload subscription) {chain : List ElementId}
     (walked : Laws.Flow.Walked ctx.program unit (.enters (.event header payload)) chain) {type_ : String} (typed : ctx.program.sourceType? e = some type_)
@@ -178,12 +178,12 @@ theorem catch_owes (declared : Declared ctx) (unmarked : Unmarked ctx.program) (
     Owes ctx unit s (.token (p.tokenUnit i) (.flow g τ)) (p.tokenUnit i) (catchEffect τ e (armingReads subscription.trigger)) := by
   rw [unitRun_token] at ran
   obtain ⟨fresh, unseeded⟩ := ran_fresh ran
-  have owed := catch_owed declared unmarked unoffered unseeded plain typed at_ fresh queued
+  have owed := catch_owed registered_binds tokenUnit_formed declared unmarked unoffered unseeded plain typed at_ fresh queued
   obtain ⟨F, local_, told, seat, _, settles⟩ := owed.told
   exact { keyed := rfl, shaped := shaped_token _ _ _, stands := queued, still := fun _ h => h, sound := catch_sound plain.role walked (Laws.IL.element?_header plain.found) _
           owed := ⟨⟨F, local_, told, seat, False.elim, settles⟩, owed.fresh, False.elim⟩ }
 
-theorem fire_owes (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {unit : Laws.Flow.WorkUnit} {s t : State}
+theorem fire_owes (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {unit : Laws.Flow.WorkUnit} {s t : State}
     (at_ : Settled ctx.program s) {p batch : UnitKey} {i : Nat} {item : OpenItem} {occurrence : Occurrence} {firing : SignalFiring} {header : Header}
     {payload : EventPayload} {subscription : Subscription} {out : FlowId} (plain : PlainFire ctx item occurrence firing header payload subscription out)
     {thrower : Element} (acts : Laws.Flow.Acts ctx.program unit thrower)
@@ -200,7 +200,7 @@ theorem fire_owes (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) 
   still _ h := h
 
 /-- **Every item that lies in a unit of work owes itself to that unit's account**, whichever unit runs beside it. -/
-theorem Lies.owes (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {unit : Laws.Flow.WorkUnit} {s t : State}
+theorem Lies.owes (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {unit : Laws.Flow.WorkUnit} {s t : State}
     (at_ : Settled ctx.program s) {work : Enabled} {key : UnitKey} (lies : Lies ctx unit s work key) (ran : unitRun Registry.hooks ctx work s = .ok t) :
     ∃ effect, Owes ctx unit s work key effect ∧ ∀ {item occurrence}, Waiting item occurrence s → ∀ {i : Nat} {p batch : UnitKey} {firing : SignalFiring},
       work = .signal (p.signalUnit i) (.fire item.id (.signal firing)) batch → effect = fireEffect ctx.program item occurrence := by
@@ -217,7 +217,7 @@ theorem Lies.owes (declared : Declared ctx) (unmarked : Unmarked ctx.program) (u
     rfl
 
 /-- An item's unit leaves what holds between units. -/
-theorem Lies.settles (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {unit : Laws.Flow.WorkUnit} {s t : State}
+theorem Lies.settles (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {unit : Laws.Flow.WorkUnit} {s t : State}
     (at_ : Settled ctx.program s) {work : Enabled} {key : UnitKey} (lies : Lies ctx unit s work key) (ran : unitRun Registry.hooks ctx work s = .ok t) :
     Settled ctx.program t := by
   obtain ⟨_, owes, _⟩ := lies.owes declared unmarked unoffered at_ ran
@@ -226,7 +226,7 @@ theorem Lies.settles (declared : Declared ctx) (unmarked : Unmarked ctx.program)
 
 /-- A unit leaves every cell its effect does not tell it writes. -/
 theorem Owed.leaves {work : Enabled} {unit : UnitKey} {s t : State} {effect : Bridge.Effect} {beside : Prop} (at_ : Settled ctx.program s)
-    (owed : Owed ctx work unit s effect beside) (ran : unitRun Registry.hooks ctx work s = .ok t) {c : Cell}
+    (owed : Owed Registry.hooks ctx work unit s effect beside) (ran : unitRun Registry.hooks ctx work s = .ok t) {c : Cell}
     (unwritten : ¬ Wrote ctx.program unit s effect c) : c.Agree s t := by
   obtain ⟨F, local_, told, _⟩ := owed.told
   obtain ⟨_, _, kept⟩ := local_ s ⟨at_.toResting, fun base _ => .refl base s⟩ (fun c _ => .refl c s) _ () (lift_ok.mpr ran)
@@ -244,7 +244,7 @@ theorem Waiting.takes {program : Program} {item : OpenItem} {occurrence : Occurr
   placed := ⟨_, rfl, (waiting.lies formed).1⟩
 
 /-- **A Signal throw leaves every open receiver as it stood**, so the firing it queues lies in the throw's own unit of work. -/
-theorem throw_born (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {unit : Laws.Flow.WorkUnit} {s t : State}
+theorem throw_born (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {unit : Laws.Flow.WorkUnit} {s t : State}
     (at_ : Settled ctx.program s) {p : UnitKey} {i : Nat} {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload}
     {record : SignalThrow} {out : FlowId} (throws : PlainThrow ctx f d header payload record out) {chain : List ElementId}
     (walked : Laws.Flow.Walked ctx.program unit (.enters (.event header payload)) chain) (runs : ¬ Laws.Flow.Stops unit.walk (.event header payload))
@@ -298,7 +298,7 @@ theorem Lies.beside {unit unit' : Laws.Flow.WorkUnit}
       (by rintro rfl; cases held) read
 
 /-- Two items of two units of work the law holds concurrent commute, whatever the two run, and each stays in its unit of work. -/
-theorem lies_commute (declared : Declared ctx) (law : Laws.Flow.Apart ctx.program) (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx)
+theorem lies_commute (declared : Declared ctx) (law : Laws.Flow.Apart ctx.program) (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx)
     {mechanism : QueuingMechanism} {unit unit' : Laws.Flow.WorkUnit}
     (concurrent : Laws.Flow.Concurrent ctx.program mechanism (unit.account ctx.program) (unit'.account ctx.program)) {s t t' : State}
     (at_ : Settled ctx.program s) {a b : Enabled} {u v : UnitKey} (lies : Lies ctx unit s a u) (lies' : Lies ctx unit' s b v) (distinct : u ≠ v)
@@ -318,7 +318,7 @@ def Within (ctx : Ctx) (unit : Laws.Flow.WorkUnit) (root : UnitKey) (s : State) 
 
 /-- **Two runs of two units of work the law holds concurrent commute**, of any length and with whatever each unit queues: the two
 accounts cover every unit of either run where it lies in the walk, and each pair is told apart by the one step its two run. -/
-theorem concurrent_runs_commute (declared : Declared ctx) (law : Laws.Flow.Apart ctx.program) (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx)
+theorem concurrent_runs_commute (declared : Declared ctx) (law : Laws.Flow.Apart ctx.program) (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx)
     {mechanism : QueuingMechanism} {unit unit' : Laws.Flow.WorkUnit}
     (concurrent : Laws.Flow.Concurrent ctx.program mechanism (unit.account ctx.program) (unit'.account ctx.program)) {root root' : UnitKey}
     (apart : ¬ Under root root' ∧ ¬ Under root' root) {s t t' : State} (at_ : Settled ctx.program s) {as bs : List (Enabled × UnitKey)}

@@ -429,7 +429,7 @@ def catchUnit' : UnitKey := input0.tokenUnit 1
 abbrev ctx2 : Ctx := ctxOf terminating
 
 theorem unmarked2 : Unmarked terminating := unmarked_of terminating_admitted rfl
-theorem unoffered2 : Unoffered ctx2 := unoffered_of (unconditional_of (by decide +kernel) (by decide +kernel))
+theorem unoffered2 : Unoffered Registry.hooks ctx2 := unoffered_of (unconditional_of (by decide +kernel) (by decide +kernel))
 
 /-- The scope occurrence the Sub-Process's begin enters. -/
 def innerOf (v : UnitKey) : ScopeOccurrenceId := State.root.child ⟨"U"⟩ (.fresh v 2)
@@ -890,7 +890,7 @@ theorem ranTerminate : ∃ t, tokenUnit Registry.hooks ctx2 innerUnit (.flow ⟨
   exact ⟨_, lift_ok.mp staged⟩
 
 theorem ranCatch : ∃ t, tokenUnit Registry.hooks ctx2 catchUnit' (.flow ⟨"c"⟩ State.root) r3 = .ok t := by
-  have staged := tokenUnit_catch settled3.toResting unmarked2 unoffered2 (by decide +kernel) transitions3.2 catches2
+  have staged := tokenUnit_catch registered_binds settled3.toResting unmarked2 unoffered2 (by decide +kernel) transitions3.2 catches2
     (type_ := "bpmn:IntermediateCatchEvent") rfl stoodRoot3
   exact ⟨_, lift_ok.mp staged⟩
 

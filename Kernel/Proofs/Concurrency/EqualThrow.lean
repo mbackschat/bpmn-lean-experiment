@@ -148,7 +148,7 @@ theorem complete_throw {ctx : Ctx} {s : State} (formed : WellFormed ctx.program 
 
 /-! ## Its end -/
 
-theorem conclude_batched {ctx : Ctx} (unoffered : Unoffered ctx) {unit : UnitKey} {cause : Cause} {element : Option ElementId}
+theorem conclude_batched {ctx : Ctx} (unoffered : Unoffered Registry.hooks ctx) {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {s : State} (unwritten : s.writes = []) (clean : s.draft.cancelled = [])
     (ungrouped : ∀ signal ∈ s.batchSignals,
       groupKey? ctx (journalDraft unit cause element owner s) (signalWork Registry.hooks ctx signal) = .ok none) :
@@ -214,7 +214,7 @@ theorem throwSignal_heard {ctx : Ctx} (unmarked : Unmarked ctx.program) {payload
           | cons first rest => simp [noted, signal_eq, unbatched]
 
 theorem tokenUnit_throw {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (unmarked : Unmarked ctx.program)
-    (unoffered : Unoffered ctx) {u : UnitKey} (unseeded : u ≠ .ofRoot .seed) (fresh : s.transitions.contains u = false) (absorbs : Absorbs ctx u)
+    (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey} (unseeded : u ≠ .ofRoot .seed) (fresh : s.transitions.contains u = false) (absorbs : Absorbs ctx u)
     {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload} {record : SignalThrow} {out : FlowId}
     (plain : PlainThrow ctx f d header payload record out) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
     (stands : s.stands σ = true) :
@@ -361,7 +361,7 @@ theorem noted_standing {occurrence : Occurrence} {u : UnitKey} {found : Heard} {
 
 /-- **The unit of a token that begins a Signal throw is local**, at what it owns, the names its element reads as it begins,
 and the open subscriptions of the Signal it throws. -/
-theorem throw_local {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {u : UnitKey}
+theorem throw_local {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey}
     (unseeded : u ≠ .ofRoot .seed) (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header}
     {payload : EventPayload} {record : SignalThrow} {out : FlowId} (plain : PlainThrow ctx f d header payload record out) {type_ : String}
     (typed : ctx.program.sourceType? d = some type_) {s : State} (at_ : Resting ctx.program s)
@@ -584,7 +584,7 @@ theorem throwRun_indexes {ctx : Ctx} {u : UnitKey} {f : FlowId} {d : ElementId} 
   exact ⟨compact.congr rfl rfl rfl rfl rfl, bound.frame rfl rfl, by simp [runningOf, batchEnded, queueBatch_grouped_eq, journalDraft_eq]⟩
 
 /-- The unit leaves what it found between units. -/
-theorem throw_settled {ctx : Ctx} {s t : State} (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) (at_ : Settled ctx.program s)
+theorem throw_settled {ctx : Ctx} {s t : State} (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) (at_ : Settled ctx.program s)
     {u : UnitKey} (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId}
     (queued : s.queuedTokens[u]? = some (.flow f σ)) {d : ElementId} {header : Header} {payload : EventPayload} {record : SignalThrow}
     {out : FlowId} (plain : PlainThrow ctx f d header payload record out) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
@@ -597,12 +597,12 @@ theorem throw_settled {ctx : Ctx} {s t : State} (unmarked : Unmarked ctx.program
   exact { formed, compact, quiet := tokenUnit_unreported ran, running, bound, between }
 
 /-- What the throw's unit owes. -/
-theorem throw_owed {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {u : UnitKey}
+theorem throw_owed {ctx : Ctx} (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey}
     (unseeded : u ≠ .ofRoot .seed) (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header}
     {payload : EventPayload} {record : SignalThrow} {out : FlowId} (plain : PlainThrow ctx f d header payload record out) {type_ : String}
     (typed : ctx.program.sourceType? d = some type_) {s : State} (at_ : Settled ctx.program s) (fresh : s.transitions.contains u = false)
     (stands : σ ∈ s.scopeMap) :
-    Owed ctx (.token u (.flow f σ)) u s (throwEffect ctx σ d (beginReads ctx.program (.event header payload)) record s) False :=
+    Owed Registry.hooks ctx (.token u (.flow f σ)) u s (throwEffect ctx σ d (beginReads ctx.program (.event header payload)) record s) False :=
   token_owed ⟨_, (throw_local declared unmarked unoffered unseeded absorbs plain typed at_.toResting fresh (stands_of at_.formed stands)).weaken
       fun _ keeping => keeping.1, throw_told at_.formed stands, .own .taken, False.elim⟩
     (fun at_ queued ran => throw_settled unmarked unoffered at_ absorbs queued plain typed ran) False.elim

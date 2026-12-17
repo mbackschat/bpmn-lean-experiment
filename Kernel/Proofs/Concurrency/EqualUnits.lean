@@ -13,6 +13,9 @@ namespace Kernel.Proofs.Concurrency.Equal
 open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step
 open Kernel.Laws.Hooks (Declared)
 
+/-- The registry runs a catch by the subscriptions feature. -/
+theorem registered_binds : Binds Registry.hooks := ⟨Laws.Registry.hooks_openCatch, Laws.Registry.hooks_behaveCatch⟩
+
 /-- **A Signal throw and a catch that begin concurrently commute on the registered hooks, from the admission law.** Of an
 `Apart` program, two queued tokens whose units of work the law holds concurrent, the one running into a Signal throw and the other into a catch: each stays enabled after the other, and the two orders end in one
 state. -/
@@ -38,7 +41,7 @@ theorem throw_catch_commute {ctx : Ctx} (declared : Declared ctx) (law : Laws.Fl
   simp only [← unitRun_token] at ran ran' ⊢
   exact concurrent_commute (a := .token _ (.flow f σ)) (b := .token _ (.flow g τ)) law concurrent (bounded := fun _ _ => True) at_ distinct rfl rfl (shaped_token _ _ _) (shaped_token _ _ _) queued queued'
     (throw_owed declared unmarked unoffered unseeded (absorbs_token ctx p i) throws typedD at_ fresh (queued_stands at_.formed queued))
-    (catch_owed declared unmarked unoffered unseeded' catches typedE at_ fresh' queued')
+    (catch_owed registered_binds tokenUnit_formed declared unmarked unoffered unseeded' catches typedE at_ fresh' queued')
     idle' (fun h => (idle h).elim) (fun h => (idle h).elim)
     (throw_sound throws.role walked runs σ d s) (catch_sound catches.role walked' (Laws.IL.element?_header catches.found) τ)
     (fun _ _ _ _ removes => removes.elim) (fun _ _ _ _ removes => removes.elim) ran ran'
@@ -68,7 +71,7 @@ theorem terminate_catch_commute {ctx : Ctx} (declared : Declared ctx) (law : Law
   simp only [← unitRun_token] at ran ran' ⊢
   exact concurrent_commute (a := .token _ (.flow f σ)) (b := .token _ (.flow g τ)) law concurrent at_ distinct rfl rfl (shaped_token _ _ _) (shaped_token _ _ _) queued queued'
     (terminate_owed unmarked unoffered unseeded (absorbs_token ctx p i) terminates typedD at_ fresh found anchors queued)
-    (catch_owed declared unmarked unoffered unseeded' catches typedE at_ fresh' queued')
+    (catch_owed registered_binds tokenUnit_formed declared unmarked unoffered unseeded' catches typedE at_ fresh' queued')
     (fun _ => trivial) (fun _ => trivial) (fun _ h => (idle h).elim)
     (terminate_sound terminates.role walked at_.formed d found anchors) (catch_sound catches.role shared (Laws.IL.element?_header catches.found) τ)
     (exposed_apart il nests.1 at_.formed (token_exposes catches.target catches.found shared at_.formed nests queued' fun _ h => h))

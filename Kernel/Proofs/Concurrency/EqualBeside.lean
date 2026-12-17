@@ -61,7 +61,7 @@ theorem leftTask_confined {base : ScopeOccurrenceId} {occurrence : Occurrence} {
 variable {ctx : Ctx}
 
 /-- The unit leaves alone what every scope occurrence its token lies outside of holds, whomever it reaches. -/
-theorem throw_confined (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {u : UnitKey} (absorbs : Absorbs ctx u) {f : FlowId}
+theorem throw_confined (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey} (absorbs : Absorbs ctx u) {f : FlowId}
     {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload} {record : SignalThrow} {out : FlowId}
     (plain : PlainThrow ctx f d header payload record out) {type_ : String} (typed : ctx.program.sourceType? d = some type_) {s t : State}
     (at_ : Settled ctx.program s) (queued : s.queuedTokens[u]? = some (.flow f σ)) (ran : tokenUnit Registry.hooks ctx u (.flow f σ) s = .ok t)
@@ -148,11 +148,11 @@ theorem throw_beside {u : UnitKey} {f : FlowId} {σ : ScopeOccurrenceId} {d : El
   rooted _ := fun ⟨_, _, _, _, removes, _⟩ => removes.elim
 
 /-- What the throw's unit owes, beside a removal or not, whoever it reaches. -/
-theorem throw_owed_beside (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {u : UnitKey} (unseeded : u ≠ .ofRoot .seed)
+theorem throw_owed_beside (declared : Declared ctx) (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey} (unseeded : u ≠ .ofRoot .seed)
     (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload} {record : SignalThrow}
     {out : FlowId} (plain : PlainThrow ctx f d header payload record out) {type_ : String} (typed : ctx.program.sourceType? d = some type_) {s : State}
     (at_ : Settled ctx.program s) (fresh : s.transitions.contains u = false) (queued : s.queuedTokens[u]? = some (.flow f σ)) (unnested : Unnested ctx.program s) :
-    Owed ctx (.token u (.flow f σ)) u s (throwEffect ctx σ d (beginReads ctx.program (.event header payload)) record s) True :=
+    Owed Registry.hooks ctx (.token u (.flow f σ)) u s (throwEffect ctx σ d (beginReads ctx.program (.event header payload)) record s) True :=
   have stands := queued_stands at_.formed queued
   token_owed ⟨_, (throw_local declared unmarked unoffered unseeded absorbs plain typed at_.toResting fresh (stands_of at_.formed stands)).weaken
       fun _ keeping => keeping.1, throw_told at_.formed stands, .own .taken, fun _ => throw_beside plain at_.formed queued unnested⟩

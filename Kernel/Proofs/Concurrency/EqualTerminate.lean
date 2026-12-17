@@ -193,7 +193,7 @@ theorem complete_ended {ctx : Ctx} (unmarked : Unmarked ctx.program) {u : UnitKe
 /-! ## Its end -/
 
 /-- `conclude_ungrouped` for a unit that cancelled, of which the registry tells no feature. -/
-theorem conclude_cancelled {ctx : Ctx} (unoffered : Unoffered ctx) {unit : UnitKey} {cause : Cause} {element : Option ElementId}
+theorem conclude_cancelled {ctx : Ctx} (unoffered : Unoffered Registry.hooks ctx) {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {s : State} (unwritten : s.writes = []) (unbatched : s.batchSignals = []) :
     conclude Registry.hooks ctx unit cause element owner s = .ok (batchEnded unit cause element owner s) := by
   have quiet : ∀ (gone : List Occurrence) (t : State), gone.foldlM (fun state occurrence => Registry.hooks.cancelled ctx occurrence state) t = .ok t := by
@@ -271,7 +271,7 @@ theorem opened_ready {program : Program} {s : State} (formed : WellFormed progra
     · exact ready.occurrenceScopes o (by rw [occurrences_eq]; exact mem_occurrenceList.mpr ⟨k, found⟩)
 
 theorem tokenUnit_terminate {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (unmarked : Unmarked ctx.program)
-    (unoffered : Unoffered ctx) {u : UnitKey} (unseeded : u ≠ .ofRoot .seed) (fresh : s.transitions.contains u = false) (absorbs : Absorbs ctx u)
+    (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey} (unseeded : u ≠ .ofRoot .seed) (fresh : s.transitions.contains u = false) (absorbs : Absorbs ctx u)
     {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload}
     (plain : PlainTerminate ctx f d header payload) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
     (stands : s.stands σ = true) :
@@ -440,7 +440,7 @@ theorem opened_clearable {program : Program} {s s' : State} (formed : WellFormed
 
 /-- **The whole unit of a token that begins a Terminate End is local**, at what it owns, where it stands and what stands in
 the scope occurrence it clears. -/
-theorem terminate_local {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {u : UnitKey}
+theorem terminate_local {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey}
     (unseeded : u ≠ .ofRoot .seed) (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header}
     {payload : EventPayload} (plain : PlainTerminate ctx f d header payload) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
     {s : State} (at_ : Resting ctx.program s) (fresh : s.transitions.contains u = false) (stands : σ ∈ s.scopeMap) :
@@ -623,7 +623,7 @@ theorem termRun_indexes {ctx : Ctx} {u : UnitKey} {f : FlowId} {d : ElementId} {
     by rw [← signalsC]; simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq, batchC]⟩
 
 /-- The unit leaves what it found between units. -/
-theorem terminate_settled {ctx : Ctx} {s t : State} (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) (at_ : Settled ctx.program s)
+theorem terminate_settled {ctx : Ctx} {s t : State} (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) (at_ : Settled ctx.program s)
     {u : UnitKey} (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId}
     (queued : s.queuedTokens[u]? = some (.flow f σ)) {d : ElementId} {header : Header} {payload : EventPayload}
     (plain : PlainTerminate ctx f d header payload) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
@@ -735,7 +735,7 @@ theorem terminate_beside {ctx : Ctx} {u : UnitKey} {f : FlowId} {σ : ScopeOccur
   rooted _ reaches := ⟨⟨σ, d⟩, rfl, terminate_reaches formed found anchors, terminate_within formed found reaches⟩
 
 /-- The unit leaves alone what every scope occurrence that lies apart of the one it clears holds. -/
-theorem terminate_confined {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {u : UnitKey} (absorbs : Absorbs ctx u)
+theorem terminate_confined {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey} (absorbs : Absorbs ctx u)
     {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload} (plain : PlainTerminate ctx f d header payload)
     {type_ : String} (typed : ctx.program.sourceType? d = some type_) {s t : State} (at_ : Settled ctx.program s)
     (queued : s.queuedTokens[u]? = some (.flow f σ)) (ran : tokenUnit Registry.hooks ctx u (.flow f σ) s = .ok t) {base : ScopeOccurrenceId}
@@ -769,12 +769,12 @@ theorem terminate_confined {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffe
     (by simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq]))).trans (.of rfl rfl rfl rfl rfl)
 
 /-- What the Terminate End's unit owes, beside another removal or not. -/
-theorem terminate_owed {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered ctx) {u : UnitKey}
+theorem terminate_owed {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {u : UnitKey}
     (unseeded : u ≠ .ofRoot .seed) (absorbs : Absorbs ctx u) {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header}
     {payload : EventPayload} (plain : PlainTerminate ctx f d header payload) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
     {s : State} (at_ : Settled ctx.program s) (fresh : s.transitions.contains u = false) {entry : ScopeOccurrence}
     (found : s.scopeMap[σ]? = some entry) (anchors : Removal.Anchors ctx.program (terminated header) entry) (queued : s.queuedTokens[u]? = some (.flow f σ)) :
-    Owed ctx (.token u (.flow f σ)) u s (terminateEffect σ d entry s) True := by
+    Owed Registry.hooks ctx (.token u (.flow f σ)) u s (terminateEffect σ d entry s) True := by
   refine token_owed ?_ (fun at_ queued ran => terminate_settled unmarked unoffered at_ absorbs queued plain typed ran)
     fun _ _ ran _ _ outside gone => terminate_confined unmarked unoffered absorbs plain typed at_ queued ran (outside _ rfl) (gone σ (terminate_reaches at_.formed found anchors))
   have reaches := terminate_reaches (d := d) at_.formed found anchors
