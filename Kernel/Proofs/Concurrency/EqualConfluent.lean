@@ -63,14 +63,14 @@ inductive Burst (S : System σ α δ) (mine : σ → α → Prop) : σ → List 
   | nil {s} : Burst S mine s [] s
   | snoc {s us m u t} : Burst S mine s us m → mine m u → S.run u m = some t → Burst S mine s (us ++ [u]) t
 
-/-- What ran enabled, and of the one burst. -/
-inductive Own (S : System σ α δ) (mine : σ → α → Prop) : δ → σ → List α → σ → Prop where
-  | nil {d s} : Own S mine d s [] s
-  | snoc {d s us m u t} : Own S mine d s us m → S.enabled (after S d us) u m → mine m u → S.run u m = some t → Own S mine d s (us ++ [u]) t
+/-- What ran enabled, and of the one burst, which was not over. -/
+inductive Own (S : System σ α δ) (mine : σ → α → Prop) (rested : σ → Prop) : δ → σ → List α → σ → Prop where
+  | nil {d s} : Own S mine rested d s [] s
+  | snoc {d s us m u t} : Own S mine rested d s us m → (us = [] ∨ ¬ rested m) → S.enabled (after S d us) u m → mine m u → S.run u m = some t → Own S mine rested d s (us ++ [u]) t
 
 /-- **One side of two bursts that may start in `s`**: `mine` the units of the one, `theirs` of the other, `rested` where the one is
 over. `cell` is the one fact about two units; the others say which units the system enables. -/
-structure Side (S : System σ α δ) (d : δ) (s : σ) (mixed : σ → Prop) (mine theirs : σ → α → Prop) (rested : σ → Prop) : Prop where
+structure Side (S : System σ α δ) (d : δ) (s : σ) (mixed : σ → Prop) (mine theirs : σ → α → Prop) (rested rested' : σ → Prop) : Prop where
   keeps : ∀ {m u a}, mixed m → mine m u → S.run u m = some a → mixed a
   /-- A unit of the one leaves a unit of the other standing, with the same outcome, and the two run in either order to one state. -/
   cell : ∀ {m u v a}, mixed m → mine m u → theirs m v → S.run u m = some a → theirs a v ∧ (S.run v m = none → S.run v a = none) ∧
@@ -78,8 +78,8 @@ structure Side (S : System σ α δ) (d : δ) (s : σ) (mixed : σ → Prop) (mi
   /-- Until the burst is over something is enabled, and only units of it. -/
   holds : ∀ {us a}, us ≠ [] → Goes S d s us a → Burst S mine s us a → ¬ rested a →
     (∃ u, S.enabled (after S d us) u a) ∧ ∀ u, S.enabled (after S d us) u a → mine a u
-  /-- Once it is over, the other's units are enabled as they were without it. -/
-  lifts : ∀ {us a vs b m v}, us ≠ [] → Goes S d s us a → Burst S mine s us a → rested a → Goes S d s vs b → Burst S theirs s vs b → Burst S mine b us m →
+  /-- Once it is over, the other's units, until the other is over, are enabled as they were without it. -/
+  lifts : ∀ {us a vs b m v}, us ≠ [] → (vs = [] ∨ ¬ rested' b) → Goes S d s us a → Burst S mine s us a → rested a → Goes S d s vs b → Burst S theirs s vs b → Burst S mine b us m →
     Burst S theirs a vs m → theirs b v → S.enabled (after S d vs) v b → S.enabled (after S (after S d us) vs) v m
 
 /-- **Two bursts that may start in `s`, by `x` and by `y`, commute.** -/
@@ -87,23 +87,23 @@ structure Duel (S : System σ α δ) (d : δ) (s : σ) (x y : α) (mixed : σ �
   start : mixed s
   first : mine s x
   second : theirs s y
-  one : Side S d s mixed mine theirs rested
-  other : Side S d s mixed theirs mine rested'
+  one : Side S d s mixed mine theirs rested rested'
+  other : Side S d s mixed theirs mine rested' rested
   /-- Once both are over, what is enabled does not tell which ended last. -/
-  meets : ∀ {us a vs b m}, us ≠ [] → vs ≠ [] → Burst S mine s us a → Burst S theirs s vs b → rested a → rested' b → Burst S mine b us m →
+  meets : ∀ {us a vs b m}, us ≠ [] → vs ≠ [] → Burst S mine s us a → Burst S theirs s vs b → rested a → rested' b → Burst S mine b us m → Burst S theirs a vs m →
     ∀ u, S.enabled (after S (after S d us) vs) u m ↔ S.enabled (after S (after S d vs) us) u m
 
 section Grid
 
-variable {d : δ} {s : σ} {mixed : σ → Prop} {mine theirs : σ → α → Prop} {rested : σ → Prop}
+variable {d : δ} {s : σ} {mixed : σ → Prop} {mine theirs : σ → α → Prop} {rested rested' : σ → Prop}
 
-theorem Side.mixes (side : Side S d s mixed mine theirs rested) {b m : σ} {us : List α} (burst : Burst S mine b us m) : mixed b → mixed m := by
+theorem Side.mixes (side : Side S d s mixed mine theirs rested rested') {b m : σ} {us : List α} (burst : Burst S mine b us m) : mixed b → mixed m := by
   induction burst with
   | nil => exact id
   | snoc _ own ran ih => exact fun at_ => side.keeps (ih at_) own ran
 
 /-- A burst leaves a unit of the other standing with its outcome, and may run after it. -/
-theorem Side.strips (side : Side S d s mixed mine theirs rested) {b m : σ} {us : List α} (burst : Burst S mine b us m) {v : α} (at_ : mixed b)
+theorem Side.strips (side : Side S d s mixed mine theirs rested rested') {b m : σ} {us : List α} (burst : Burst S mine b us m) {v : α} (at_ : mixed b)
     (stands : theirs b v) : theirs m v ∧ (S.run v b = none → S.run v m = none) ∧
       ∀ b', S.run v b = some b' → ∃ m', S.run v m = some m' ∧ Burst S mine b' us m' := by
   induction burst with
@@ -122,34 +122,36 @@ theorem Burst.ends {b m : σ} {us : List α} (burst : Burst S mine b us m) : us.
   | nil => rfl
   | snoc _ _ ran ih => rw [List.foldlM_append, ih]; simp [ran]
 
-theorem Own.goes {us : List α} {t : σ} (own : Own S mine d s us t) : Goes S d s us t := by
+theorem Burst.still {b m : σ} (burst : Burst S mine b [] m) : m = b := (Option.some.inj burst.ends).symm
+
+theorem Own.goes {us : List α} {t : σ} (own : Own S mine rested d s us t) : Goes S d s us t := by
   induction own with
   | nil => exact .nil
-  | snoc _ enabled _ ran ih => exact ih.snoc enabled ran
+  | snoc _ _ enabled _ ran ih => exact ih.snoc enabled ran
 
-theorem Own.burst {us : List α} {t : σ} (own : Own S mine d s us t) : Burst S mine s us t := by
+theorem Own.burst {us : List α} {t : σ} (own : Own S mine rested d s us t) : Burst S mine s us t := by
   induction own with
   | nil => exact .nil
-  | snoc _ _ mine_ ran ih => exact ih.snoc mine_ ran
+  | snoc _ _ _ mine_ ran ih => exact ih.snoc mine_ ran
 
-theorem Own.mixes {us : List α} {t : σ} (own : Own S mine d s us t) (keeps : ∀ {m u a}, mixed m → mine m u → S.run u m = some a → mixed a)
+theorem Own.mixes {us : List α} {t : σ} (own : Own S mine rested d s us t) (keeps : ∀ {m u a}, mixed m → mine m u → S.run u m = some a → mixed a)
     (at_ : mixed s) : mixed t := by
   induction own with
   | nil => exact at_
-  | snoc _ _ mine_ ran ih => exact keeps ih mine_ ran
+  | snoc _ _ _ mine_ ran ih => exact keeps ih mine_ ran
 
 /-- Once the one burst is over, the other runs after it, enabled as it was without it. -/
-theorem Side.follows (side : Side S d s mixed mine theirs rested) (at_ : mixed s) (back : ∀ {m u a}, mixed m → theirs m u → S.run u m = some a → mixed a)
-    {us : List α} {a : σ} (some_ : us ≠ []) (ran : Own S mine d s us a) (over : rested a) {vs : List α} {b : σ} (other : Own S theirs d s vs b) :
+theorem Side.follows (side : Side S d s mixed mine theirs rested rested') (at_ : mixed s) (back : ∀ {m u a}, mixed m → theirs m u → S.run u m = some a → mixed a)
+    {us : List α} {a : σ} (some_ : us ≠ []) (ran : Own S mine rested d s us a) (over : rested a) {vs : List α} {b : σ} (other : Own S theirs rested' d s vs b) :
     ∃ m, Goes S (after S d us) a vs m ∧ Burst S theirs a vs m ∧ Burst S mine b us m := by
   induction other with
   | nil => exact ⟨a, .nil, .nil, ran.burst⟩
-  | @snoc vs m v t before enabled own ranV ih =>
+  | @snoc vs m v t before open_ enabled own ranV ih =>
     obtain ⟨m', goes, along, across⟩ := ih
     have mixedM : mixed m := before.mixes back at_
     obtain ⟨stands, _, strip⟩ := side.strips across mixedM own
     obtain ⟨t', ranV', across'⟩ := strip t ranV
-    exact ⟨t', goes.snoc (side.lifts some_ ran.goes ran.burst over before.goes before.burst across along own enabled) ranV', along.snoc stands ranV', across'⟩
+    exact ⟨t', goes.snoc (side.lifts some_ open_ ran.goes ran.burst over before.goes before.burst across along own enabled) ranV', along.snoc stands ranV', across'⟩
 
 end Grid
 
@@ -176,8 +178,8 @@ theorem completes_any {good : δ → σ → Prop} (keeps : ∀ {d u s m}, good d
     · subst same; exact ⟨n', m, rfl, ranX, rest⟩
     obtain ⟨mixed, mine, theirs, rested, rested', duel⟩ := duels at_ enabledX enabledY same
     -- The burst of `x`, read off the complete schedule.
-    have burst : ∀ (k : Nat) {us a}, us ≠ [] → Own S mine d s us a → Completes S (after S d us) a k e →
-        ∃ xs a' k', xs ≠ [] ∧ Own S mine d s xs a' ∧ rested a' ∧ Completes S (after S d xs) a' k' e ∧ xs.length + k' = us.length + k := by
+    have burst : ∀ (k : Nat) {us a}, us ≠ [] → Own S mine rested d s us a → Completes S (after S d us) a k e →
+        ∃ xs a' k', xs ≠ [] ∧ Own S mine rested d s xs a' ∧ rested a' ∧ Completes S (after S d xs) a' k' e ∧ xs.length + k' = us.length + k := by
       intro k
       induction k with
       | zero =>
@@ -194,42 +196,42 @@ theorem completes_any {good : δ → σ → Prop} (keeps : ∀ {d u s m}, good d
         · cases complete with
           | @step _ u _ m _ _ enabled ran rest =>
             obtain ⟨xs, a', k', facts⟩ := ihk (us := us ++ [u]) (by simp)
-              (own.snoc enabled ((duel.one.holds some_ own.goes own.burst over).2 u enabled) ran) (by rw [after_snoc]; exact rest)
+              (own.snoc (.inr over) enabled ((duel.one.holds some_ own.goes own.burst over).2 u enabled) ran) (by rw [after_snoc]; exact rest)
             exact ⟨xs, a', k', facts.1, facts.2.1, facts.2.2.1, facts.2.2.2.1, by have := facts.2.2.2.2; simp at this; omega⟩
     obtain ⟨xs, a, k, someX, ownX, over, completeA, length⟩ := burst n' (us := [x]) (by simp)
-      (.snoc (us := []) .nil enabledX duel.first ranX) (by simpa [after] using rest)
+      (.snoc (us := []) .nil (.inl rfl) enabledX duel.first ranX) (by simpa [after] using rest)
     have length : xs.length + k = n' + 1 := by simp at length; omega
     have positive : 0 < xs.length := List.length_pos_iff.mpr someX
     have goodA := along at_ ownX.goes
     -- The other burst, grown beside the complete schedule until it is over.
-    have grown : ∀ (j : Nat) {ys b v}, ys ≠ [] → Own S theirs d s ys b → Burst S mine b xs v → Own S theirs (after S d xs) a ys v →
+    have grown : ∀ (j : Nat) {ys b v}, ys ≠ [] → Own S theirs rested' d s ys b → Burst S mine b xs v → Goes S (after S d xs) a ys v → Burst S theirs a ys v →
         Completes S (after S (after S d xs) ys) v j e → j < n' + 1 → Completes S (after S d ys) b (xs.length + j) e := by
       intro j
       induction j using Nat.strongRecOn with
       | ind j ihj =>
-        intro ys b v someY ownY acrossX acrossY complete less
+        intro ys b v someY ownY acrossX goesA acrossY complete less
         have mixedB := duel.other.mixes ownY.burst duel.start
         by_cases ended : rested' b
         · -- The other burst is over, so the first may follow it.
           obtain ⟨v', goes, along', _⟩ := duel.other.follows duel.start duel.one.keeps someY ownY ended ownX
           obtain rfl : v = v' := Option.some.inj (acrossX.ends.symm.trans along'.ends)
           refine goes.completes ?_
-          exact complete.redrained (duel.meets someX someY ownX.burst ownY.burst over ended acrossX)
+          exact complete.redrained (duel.meets someX someY ownX.burst ownY.burst over ended acrossX acrossY)
         · obtain ⟨⟨z, enabledZ⟩, only⟩ := duel.other.holds someY ownY.goes ownY.burst ended
           have ownZ := only z enabledZ
-          have enabledZ' := duel.one.lifts someX ownX.goes ownX.burst over ownY.goes ownY.burst acrossX acrossY.burst ownZ enabledZ
-          obtain ⟨j', v', rfl, ranZ', complete'⟩ := ih j (by omega) (along goodA acrossY.goes) complete enabledZ'
+          have enabledZ' := duel.one.lifts someX (.inr ended) ownX.goes ownX.burst over ownY.goes ownY.burst acrossX acrossY ownZ enabledZ
+          obtain ⟨j', v', rfl, ranZ', complete'⟩ := ih j (by omega) (along goodA goesA) complete enabledZ'
           obtain ⟨stands, fails, strip⟩ := duel.one.strips acrossX mixedB ownZ
           cases ranZ : S.run z b with
           | none => rw [fails ranZ] at ranZ'; cases ranZ'
           | some b' =>
             obtain ⟨v'', ranV, acrossX'⟩ := strip b' ranZ
             rw [ranZ'] at ranV; cases ranV
-            have next := ihj j' (by omega) (ys := ys ++ [z]) (by simp) (ownY.snoc enabledZ ownZ ranZ) acrossX'
-              (acrossY.snoc enabledZ' stands ranZ') (by rw [after_snoc]; exact complete') (by omega)
+            have next := ihj j' (by omega) (ys := ys ++ [z]) (by simp) (ownY.snoc (.inr ended) enabledZ ownZ ranZ) acrossX'
+              (goesA.snoc enabledZ' ranZ') (acrossY.snoc stands ranZ') (by rw [after_snoc]; exact complete') (by omega)
             rw [after_snoc] at next
             exact .step enabledZ ranZ next
-    have enabledY' := duel.one.lifts someX ownX.goes ownX.burst over .nil .nil ownX.burst .nil duel.second enabledY
+    have enabledY' := duel.one.lifts someX (.inl rfl) ownX.goes ownX.burst over .nil .nil ownX.burst .nil duel.second enabledY
     obtain ⟨k', v, rfl, ranY', complete'⟩ := ih k (by omega) goodA completeA enabledY'
     obtain ⟨stands, fails, strip⟩ := duel.one.strips ownX.burst duel.start duel.second
     cases ranY : S.run y s with
@@ -237,8 +239,8 @@ theorem completes_any {good : δ → σ → Prop} (keeps : ∀ {d u s m}, good d
     | some t =>
       obtain ⟨v', ranV, acrossX⟩ := strip t ranY
       rw [ranY'] at ranV; cases ranV
-      have next := grown k' (ys := [y]) (by simp) (.snoc (us := []) .nil enabledY duel.second ranY) acrossX
-        (.snoc (us := []) .nil enabledY' stands ranY') (by simpa [after] using complete') (by omega)
+      have next := grown k' (ys := [y]) (by simp) (.snoc (us := []) .nil (.inl rfl) enabledY duel.second ranY) acrossX
+        (.snoc (us := []) .nil enabledY' ranY') (.snoc (us := []) .nil stands ranY') (by simpa [after] using complete') (by omega)
       exact ⟨xs.length + k', t, by omega, rfl, by simpa [after] using next⟩
 
 /-- **Two complete schedules from one state end in one state**, after as many units, and none fails. -/
