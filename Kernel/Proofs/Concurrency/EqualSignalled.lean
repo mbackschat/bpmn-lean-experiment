@@ -17,7 +17,7 @@ namespace Kernel.Proofs.Concurrency.Equal
 open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step Kernel.Feature.Propagation Kernel.Proofs.Concurrency.Ghost Kernel.Proofs.Concurrency.Paired
 open Kernel.Laws.Flow (Visit)
 
-variable {ctx : Ctx} {G : Groups} {cover : State → Laws.Flow.Account → Item → Prop} {fans : Fans ctx.program} {d' : Option UnitKey}
+variable {ctx : Ctx} {G G' : Groups} {cover : State → Laws.Flow.Account → Item → Prop} {fans : Fans ctx.program} {d' : Option UnitKey}
   {u : UnitKey} {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload} {record : SignalThrow} {out : FlowId} {s t : State}
 
 /-- The branch a broadcast's signal at a place takes: its receiver's resumption, and behind them the completion's continuation. -/
@@ -84,20 +84,20 @@ theorem throw_thrown (unmarked : Unmarked ctx.program) (unoffered : Unoffered Re
 
 /-- What the accounts and the groups say of a broadcast: what its branches cover, and that a group the thrower ran in, still to end, keeps the
 thrower and lets no receiver inside it remove it. -/
-structure Broadcast (G : Groups) (cover : State → Laws.Flow.Account → Item → Prop) (s t : State) (u : UnitKey) (New : Item → Prop) (fan : FanOut ctx.program) (tag : Item → Tag) : Prop where
+structure Broadcast (G G' : Groups) (cover : State → Laws.Flow.Account → Item → Prop) (s t : State) (u : UnitKey) (New : Item → Prop) (fan : FanOut ctx.program) (tag : Item → Tag) : Prop where
   tags : ∀ y, New y → fan.tags (tag y)
   continues : fan.tags .continuation
-  opens : ∀ z, G.Held t z → ¬ G.Held s z → Active t z
-  gone : ¬ G.owed t (.token u)
-  stays : ∀ y, Active s y → G.Held t y → ¬ Ends y ∨ (∃ key, y = .signal key) → Active t y
-  kept : ∀ y account, G.Held s y → G.Held t y → G.Covers cover s account y → G.Covers cover t account y
-  clear : ∀ x y, G.Held s x → G.Held s y → G.Held t x → G.Held t y → G.Clear t x y → G.Clear s x y
+  opens : ∀ z, G'.Held t z → ¬ G.Held s z → Active t z
+  gone : ¬ G'.owed t (.token u)
+  stays : ∀ y, Active s y → G'.Held t y → ¬ Ends y ∨ (∃ key, y = .signal key) → Active t y
+  kept : ∀ y account, G.Held s y → G'.Held t y → G.Covers cover s account y → G'.Covers cover t account y
+  clear : ∀ x y, G.Held s x → G.Held s y → G'.Held t x → G'.Held t y → G'.Clear t x y → G.Clear s x y
   ended : ∀ y, New y → ¬ Ends y
   arms : ∀ x y, New x → New y → x ≠ y → cover t (fan.arm (tag x) (tag y)) x
   lies : ∀ x account, New x → cover s account (.token u) → cover t account x
-  remains : ∀ z, G.owed s z → G.Held t z → G.within s z (.token u) → ∀ x, New x → tag x = .continuation → G.within t z x
-  spares : ∀ x z, New x → G.owed s z → G.Held t z → G.within s z (.token u) → ¬ G.within t z x →
-    (¬ fan.ordered .continuation (tag x) ∧ ¬ fan.ordered (tag x) .continuation) ∧ G.Covers cover t (fan.arm .continuation (tag x)) z ∧ cover t (fan.arm (tag x) .continuation) x
+  remains : ∀ z, G.owed s z → G'.Held t z → G.within s z (.token u) → ∀ x, New x → tag x = .continuation → G'.within t z x
+  spares : ∀ x z, New x → G.owed s z → G'.Held t z → G.within s z (.token u) → ¬ G'.within t z x →
+    (¬ fan.ordered .continuation (tag x) ∧ ¬ fan.ordered (tag x) .continuation) ∧ G'.Covers cover t (fan.arm .continuation (tag x)) z ∧ cover t (fan.arm (tag x) .continuation) x
 
 open Classical in
 /-- **The birth at a Signal throw**, in every state and whatever its Signal reaches. -/
@@ -105,9 +105,9 @@ theorem throw_turn (unmarked : Unmarked ctx.program) (unoffered : Unoffered Regi
     (plain : PlainThrow ctx f d header payload record out) {type_ : String} (typed : ctx.program.sourceType? d = some type_)
     (at_ : Settled ctx.program s) (queued : s.queuedTokens[u]? = some (.flow f σ)) (ran : tokenUnit Registry.hooks ctx u (.flow f σ) s = .ok t)
     (visitOf : OpenItem → Visit) (fan : FanOut ctx.program) (grouped : Grouped G s) :
-    ∃ heard : Heard, let visits := heard.receivers.map visitOf; ∀ said : Broadcast (ctx := ctx) G cover s t u (Thrown u out σ visits t) fan (fun y => thrownTag visits (placeOf u visits y)),
+    ∃ heard : Heard, let visits := heard.receivers.map visitOf; ∀ said : Broadcast (ctx := ctx) G G' cover s t u (Thrown u out σ visits t) fan (fun y => thrownTag visits (placeOf u visits y)),
       (∀ y new, fans.ext d' (.token u) s t y = [⟨fan, u, _, said.tags y new⟩]) → fans.own d' (.token u) s t [⟨fan, u, .continuation, said.continues⟩] →
-      Turn G cover fans d' (.token u) s t (.token u) := by
+      Turn G G' cover fans d' (.token u) s t (.token u) := by
   obtain ⟨heard, spent, lives⟩ := throw_thrown unmarked unoffered absorbs plain typed at_ queued ran visitOf
   refine ⟨heard, ?_⟩
   intro visits said ext own

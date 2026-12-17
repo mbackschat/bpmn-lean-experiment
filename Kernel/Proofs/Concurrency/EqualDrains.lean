@@ -87,18 +87,18 @@ theorem home_push {first : Item} {key : UnitKey} {step : UnitStep} (not : ¬ G.H
 
 section Drain
 
-variable {inv : State → Prop} {ι : Type} {K : ι → Cover} {rule : Rule ctx.program} {fans : Fans ctx.program} {begin_ : State → Lineage ctx.program}
+variable {G : Option UnitKey → Groups} {inv : State → Prop} {ι : Type} {K : ι → Cover} {rule : Rule ctx.program} {fans : Fans ctx.program} {begin_ : State → Lineage ctx.program}
   {rest : ClosureUnit → State → State → Lineage ctx.program → Lineage ctx.program} {first : RunLog} {start : State} {d : Option UnitKey} {log : RunLog}
 
 /-- **What the unit keys say**, of every closure and of no feature: a unit's signals and the groups it opens have keys below its own, no
 live token or idle check is keyed below a signal held, what the ghost no longer holds does not come again, and two live units have two keys. -/
-structure Keys (ctx : Ctx) (G : Groups) (rule : Rule ctx.program) (first : RunLog) (start : State) : Prop where
+structure Keys (ctx : Ctx) (G : Option UnitKey → Groups) (rule : Rule ctx.program) (first : RunLog) (start : State) : Prop where
   child : ∀ {d log s g unit keys after p key}, Derived Registry.hooks ctx rule none first start (rule.start start) d log s g → fire Registry.hooks ctx d unit s = some (.ok (keys, after)) →
-    itemOf unit = some p → ¬ G.Held s (.signal key) → G.Held after (.signal key) → ∃ own step, KeyOf p own ∧ key = own.push step
+    itemOf unit = some p → ¬ (G d).Held s (.signal key) → (G unit.draining).Held after (.signal key) → ∃ own step, KeyOf p own ∧ key = own.push step
   unowed : ∀ {d log s g x key above}, Derived Registry.hooks ctx rule none first start (rule.start start) d log s g → Active s x → (∀ k, x ≠ .signal k) → KeyOf x key → above <:+ key.path →
-    ¬ G.Held s (.signal (keyAt key.root above))
+    ¬ (G d).Held s (.signal (keyAt key.root above))
   once : ∀ {d log s g own d' log' a ga unit keys after p x}, Derived Registry.hooks ctx rule none first start (rule.start start) d log s g → Trail ctx rule own d log s g d' log' a ga →
-    fire Registry.hooks ctx d' unit a = some (.ok (keys, after)) → itemOf unit = some p → G.Held s x → ¬ G.Held a x → ¬ G.Held after x
+    fire Registry.hooks ctx d' unit a = some (.ok (keys, after)) → itemOf unit = some p → (G d).Held s x → ¬ (G d').Held a x → ¬ (G unit.draining).Held after x
   apart : ∀ {d log s g x y key}, Derived Registry.hooks ctx rule none first start (rule.start start) d log s g → Active s x → Active s y → KeyOf x key → KeyOf y key → x = y
 
 theorem keyOf_unique {key key' : UnitKey} (one : KeyOf x key) (other : KeyOf x key') : key = key' := by
@@ -115,7 +115,7 @@ theorem Bursts.inside (bursts : Bursts s x0 own) (mine : own x) : x = x0 ∨ ∃
   | batch => exact .inr (mine.imp fun _ both => both.1)
 
 /-- The home of what is held where the burst starts is the item itself. -/
-theorem home_self (bursts : Bursts s x0 own) (held : G.Held s x) (mine : own x) : home G s x0 x = x := by
+theorem home_self (bursts : Bursts s x0 own) (held : (G d).Held s x) (mine : own x) : home (G d) s x0 x = x := by
   rcases bursts.inside mine with rfl | ⟨key, rfl⟩
   · cases x with
     | signal => exact home_signal held
@@ -125,8 +125,8 @@ theorem home_self (bursts : Bursts s x0 own) (held : G.Held s x) (mine : own x) 
 /-- A signal the burst queues, or a group it opens, has its parent's home. -/
 theorem home_child (keyed : Keys ctx G rule first start) (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g) (bursts : Bursts s x0 own)
     (active0 : Active s x0) {d' log' a ga unit keys} (trail : Trail ctx rule own d log s g d' log' a ga) (fired : fire Registry.hooks ctx d' unit a = some (.ok (keys, after)))
-    (named : itemOf unit = some p) (mine : own p) (new : ¬ G.Held a x) (held : G.Held after x) (inside : own x) : home G s x0 x = home G s x0 p := by
-  have notHeld : ¬ G.Held s x := fun was => keyed.once pre trail fired named was new held
+    (named : itemOf unit = some p) (mine : own p) (new : ¬ (G d').Held a x) (held : (G unit.draining).Held after x) (inside : own x) : home (G d) s x0 x = home (G d) s x0 p := by
+  have notHeld : ¬ (G d).Held s x := fun was => keyed.once pre trail fired named was new held
   rcases bursts.inside inside with rfl | ⟨key, rfl⟩
   · exact absurd (.inl active0) notHeld
   obtain ⟨above, step, keyedP, rfl⟩ := keyed.child (trail.derived pre) fired named new held
@@ -137,7 +137,7 @@ theorem home_child (keyed : Keys ctx G rule first start) (pre : Derived Registry
     rfl
   | token | idle | parked =>
     obtain rfl := (bursts.inside mine).resolve_right fun ⟨_, same⟩ => by cases same
-    have none_ : seat (fun k => G.Held s (.signal k)) above.root above.path = none :=
+    have none_ : seat (fun k => (G d).Held s (.signal k)) above.root above.path = none :=
       seat_none fun _ suffix => keyed.unowed pre active0 (fun _ same => by cases same) keyedP suffix
     rw [none_]
     rfl
@@ -146,14 +146,14 @@ theorem home_child (keyed : Keys ctx G rule first start) (pre : Derived Registry
 theorem Trail.homed (turns : Turns ctx G cover fans begin_ rest first start) (keyed : Keys ctx G (gathered fans begin_ rest) first start)
     (pre : Derived Registry.hooks ctx (gathered fans begin_ rest) none first start (begin_ start) d log s g) (bursts : Bursts s x0 own) (active0 : Active s x0)
     {d' log' a ga} (trail : Trail ctx (gathered fans begin_ rest) own d log s g d' log' a ga) :
-    ∀ x, own x → G.Held a x → own (home G s x0 x) ∧ ∀ spot, At (G.Covers cover s) g (home G s x0 x) spot → At (G.Covers cover a) ga x spot := by
+    ∀ x, own x → (G d').Held a x → own (home (G d) s x0 x) ∧ ∀ spot, At ((G d).Covers cover s) g (home (G d) s x0 x) spot → At ((G d').Covers cover a) ga x spot := by
   induction trail with
   | refl => exact fun x inside held => ⟨(home_self bursts held inside).symm ▸ inside, fun spot there => home_self bursts held inside ▸ there⟩
   | @snoc d' log' a ga unit keys after p trail running fired named mine ih =>
     intro x inside held
     have derived := trail.derived pre
     have turn := turns.turn derived running fired named
-    by_cases was : G.Held a x
+    by_cases was : (G d').Held a x
     · exact ⟨(ih x inside was).1, fun spot there => kept_at turn named (turns.grouped derived) was held ((ih x inside was).2 spot there)⟩
     · rw [home_child keyed pre bursts active0 trail fired named mine was held inside]
       obtain ⟨own_, there_⟩ := ih p mine (.inl turn.consumed.1)
@@ -172,8 +172,8 @@ theorem Trail.beside (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit c
     (active0 : Active s x0) (stands : Active s y0) (other : ¬ own y0) (foes : ∀ x, own x → ¬ Mates s x y0)
     {d' log' a ga} (trail : Trail ctx (gathered fans begin_ rest) own d log s g d' log' a ga) :
     (Active a y0 ∧ ∀ account, Covering K s account y0 → Covering K a account y0) ∧
-      (∀ x, own x → G.Held a x → Active a x ∨ ¬ G.Held s x → G.Clear s (home G s x0 x) y0) ∧
-      ∀ x, G.Held s x → G.Held a x → G.Clear a x y0 → G.Clear s x y0 := by
+      (∀ x, own x → (G d').Held a x → Active a x ∨ ¬ (G d).Held s x → (G d).Clear s (home (G d) s x0 x) y0) ∧
+      ∀ x, (G d).Held s x → (G d').Held a x → (G d').Clear a x y0 → (G d).Clear s x y0 := by
   induction trail with
   | refl =>
     refine ⟨⟨stands, fun _ covered => covered⟩, fun x inside held either => ?_, fun _ _ _ clear => clear⟩
@@ -200,15 +200,15 @@ theorem Trail.beside (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit c
       exact other (keyed.apart derived activeP stood (same ▸ keyOf_keyed ((kinds i).keyed lies)) (same' ▸ keyOf_keyed ((kinds j).keyed lies')) ▸ mine)
     obtain ⟨keeps, _⟩ := kinds_commute lawful fit (kinds i) (kinds j) ⟨_, Branch.concurrent met.sibling free⟩ at_ lies lies' distinct ran
     have stood' : Active after y0 := same' ▸ active_of_ready ((kinds j).ready (keeps _ lies'))
-    have back' : ∀ x, G.Held s x → G.Held after x → G.Clear after x y0 → G.Clear s x y0 := fun x was held clear => by
-      have between : G.Held a x := Classical.byContradiction fun not => keyed.once pre trail fired named was not held
+    have back' : ∀ x, (G d).Held s x → (G unit.draining).Held after x → (G unit.draining).Clear after x y0 → (G d).Clear s x y0 := fun x was held clear => by
+      have between : (G d').Held a x := Classical.byContradiction fun not => keyed.once pre trail fired named was not held
       exact back x was between (turn.clear x y0 between (.inl stood) held (.inl stood') clear)
     refine ⟨⟨stood', fun account covered => ?_⟩, fun x inside held either => ?_, back'⟩
     · obtain ⟨j', work'', key'', same'', lies''⟩ := covers account covered
       obtain ⟨rfl, rfl, rfl⟩ := sorted lies' lies'' (same'.trans same''.symm)
       exact ⟨_, _, _, same', keeps _ lies''⟩
-    · by_cases was : G.Held a x
-      · by_cases live : Active a x ∨ ¬ G.Held s x
+    · by_cases was : (G d').Held a x
+      · by_cases live : Active a x ∨ ¬ (G d).Held s x
         · exact clears x inside was live
         · obtain ⟨notLive, heldS⟩ := not_or.mp live
           have heldS := Classical.not_not.mp heldS
@@ -221,10 +221,10 @@ theorem Trail.beside (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit c
 /-! ## The spots of two bursts -/
 
 /-- Two bursts end no one group, and none that holds one the other ends. -/
-def Rivals (ctx : Ctx) (G : Groups) (rule : Rule ctx.program) (first : RunLog) (start : State) : Prop :=
+def Rivals (ctx : Ctx) (G : Option UnitKey → Groups) (rule : Rule ctx.program) (first : RunLog) (start : State) : Prop :=
   ∀ {d log s g x0 y0 x y own own'}, Derived Registry.hooks ctx rule none first start (rule.start start) d log s g → Bursts s x0 own → Bursts s y0 own' → Active s x0 → Active s y0 →
     (∀ x y, own x → own' y → Active s x → Active s y → x ≠ y ∧ ¬ Mates s x y) → Comes ctx rule own d log s g x → Comes ctx rule own' d log s g y →
-    G.owed s (home G s x0 x) → G.owed s (home G s y0 y) → G.Clear s (home G s x0 x) (home G s y0 y)
+    (G d).owed s (home (G d) s x0 x) → (G d).owed s (home (G d) s y0 y) → (G d).Clear s (home (G d) s x0 x) (home (G d) s y0 y)
 
 open Classical in
 /-- **Two bursts part pair by pair**: each pair where its two homes part, a group either burst ends among them. Two tokens or idle checks, each
@@ -236,37 +236,37 @@ theorem Turns.spotted (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit 
     (active0 : Active s x0) (active0' : Active s y0) (foes : ∀ x y, own x → own' y → Active s x → Active s y → x ≠ y ∧ ¬ Mates s x y) :
     ∃ spot, Spotted ctx (gathered fans begin_ rest) first start (Covering K) own own' d log s g spot := by
   have met := (turns.partings pre).met
-  have homed : ∀ {x0 x : Item} {own : Item → Prop}, Bursts s x0 own → Active s x0 → Comes ctx (gathered fans begin_ rest) own d log s g x → own (home G s x0 x) :=
+  have homed : ∀ {x0 x : Item} {own : Item → Prop}, Bursts s x0 own → Active s x0 → Comes ctx (gathered fans begin_ rest) own d log s g x → own (home (G d) s x0 x) :=
     fun bursts active0 ⟨inside, _, _, _, _, trail, active⟩ => (trail.homed turns keyed pre bursts active0 _ inside (.inl active)).1
   have side : ∀ {x0 x y : Item} {own own' : Item → Prop}, Bursts s x0 own → Active s x0 → (∀ x y, own x → own' y → Active s x → Active s y → x ≠ y ∧ ¬ Mates s x y) →
-      Comes ctx (gathered fans begin_ rest) own d log s g x → own' y → Active s y → G.Clear s (home G s x0 x) y :=
+      Comes ctx (gathered fans begin_ rest) own d log s g x → own' y → Active s y → (G d).Clear s (home (G d) s x0 x) y :=
     fun bursts active0 foes ⟨inside, _, _, _, _, trail, active⟩ other stands => (trail.beside lawful fit kinds sorted turns keyed holds pre bursts active0 stands
       (fun mine => (foes _ _ mine other stands stands).1 rfl) fun _ mine mates => (foes _ _ mine other mates.1 stands).2 mates).2.1 _ inside (.inl active) (.inl active)
   have clear : ∀ x y, Comes ctx (gathered fans begin_ rest) own d log s g x → Comes ctx (gathered fans begin_ rest) own' d log s g y →
-      G.Clear s (home G s x0 x) (home G s y0 y) := fun x y comes comes' => by
-    rcases home_held (G := G) active0' y with live | owed
+      (G d).Clear s (home (G d) s x0 x) (home (G d) s y0 y) := fun x y comes comes' => by
+    rcases home_held (G := G d) active0' y with live | owed
     · exact side bursts active0 foes comes (homed bursts' active0' comes') live
-    rcases home_held (G := G) active0 x with live | owed'
+    rcases home_held (G := G d) active0 x with live | owed'
     · exact (side bursts' active0' (fun y x inY inX activeY activeX => ⟨Ne.symm (foes x y inX inY activeX activeY).1, fun mates => (foes x y inX inY activeX activeY).2 mates.symm⟩)
         comes' (homed bursts active0 comes) live).symm
     · exact rivals pre bursts bursts' active0 active0' foes comes comes' owed' owed
   obtain ⟨spare, _⟩ := met x0 y0 (.inl active0) (.inl active0') ((turns.grouped pre).clear active0 active0' (foes x0 y0 bursts.begins bursts'.begins active0 active0').1)
   -- The spot of a pair is chosen by the two homes alone, so an item born keeps its parent's.
-  let spot : Item → Item → Spot ctx.program := fun x y => if found : ∃ spot, Met G (Covering K) s g (home G s x0 x) (home G s y0 y) spot then found.choose else spare
+  let spot : Item → Item → Spot ctx.program := fun x y => if found : ∃ spot, Met (G d) (Covering K) s g (home (G d) s x0 x) (home (G d) s y0 y) spot then found.choose else spare
   have at_ : ∀ x y, Comes ctx (gathered fans begin_ rest) own d log s g x → Comes ctx (gathered fans begin_ rest) own' d log s g y →
-      Met G (Covering K) s g (home G s x0 x) (home G s y0 y) (spot x y) := fun x y comes comes' => by
+      Met (G d) (Covering K) s g (home (G d) s x0 x) (home (G d) s y0 y) (spot x y) := fun x y comes comes' => by
     have found := met _ _ (home_held active0 x) (home_held active0' y) (clear x y comes comes')
     simp only [spot, dif_pos found]
     exact found.choose_spec
-  have spots : ∀ {x0 : Item} {own : Item → Prop} (_ : Bursts s x0 own) (_ : Active s x0) (place : Item → Spot ctx.program) (_ : ∀ {x x'}, home G s x0 x = home G s x0 x' → place x = place x')
-      (_ : ∀ x, Comes ctx (gathered fans begin_ rest) own d log s g x → At (G.Covers (Covering K) s) g (home G s x0 x) (place x)),
+  have spots : ∀ {x0 : Item} {own : Item → Prop} (_ : Bursts s x0 own) (_ : Active s x0) (place : Item → Spot ctx.program) (_ : ∀ {x x'}, home (G d) s x0 x = home (G d) s x0 x' → place x = place x')
+      (_ : ∀ x, Comes ctx (gathered fans begin_ rest) own d log s g x → At ((G d).Covers (Covering K) s) g (home (G d) s x0 x) (place x)),
       Spots ctx (gathered fans begin_ rest) first start (Covering K) own d log s g place := fun bursts active0 place same there => {
     starts := fun item inside active => by
       have := there item ⟨inside, _, _, _, _, .refl, active⟩
       rw [home_self bursts (.inl active) inside] at this
       exact this.live active
     born := fun _ trail _ fired named mine inside active _ born => by
-      have new : ¬ G.Held _ _ := fun held => held.elim born.2.1 fun owed => born.2.2 ((turns.grouped (trail.derived pre)).ends _ owed)
+      have new : ¬ (G _).Held _ _ := fun held => held.elim born.2.1 fun owed => born.2.2 ((turns.grouped (trail.derived pre)).ends _ owed)
       refine ⟨same (home_child keyed pre bursts active0 trail fired named mine new (.inl active) inside), fun rest _ => ?_⟩
       simp [gathered]
     rooted := fun _ trail running fired named mine inside active _ =>

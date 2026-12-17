@@ -490,7 +490,7 @@ theorem Next.new (goes : Next stage key next) {k : UnitKey} {f : String} (member
 theorem Next.later (goes : Next stage key next) : next ≠ .start := by cases goes <;> intro same <;> cases same
 
 /-- The split's birth: it is spent, and its two tokens part at its fan-out. -/
-theorem turn_ (goes : Next stage key next) : Turn groupless (Covering fun _ : Unit => Catching ctx') (fans' closes) d (.token key) stage.state next.state (.token key) where
+theorem turn_ (goes : Next stage key next) : Turn groupless groupless (Covering fun _ : Unit => Catching ctx') (fans' closes) d (.token key) stage.state next.state (.token key) where
   consumed := ⟨let ⟨_, member⟩ := goes.consumed.1; token_active member, fun held => by
     obtain ⟨k, f, same, member⟩ := active_token (held_active.mp held)
     cases same
@@ -557,7 +557,7 @@ theorem derived_stands {d : Option UnitKey} {log : RunLog} {s : State} {g : Line
     (derived : Derived Registry.hooks ctx' (rule' closes) none log0 { q0 with reporting := [] } ((rule' closes).start { q0 with reporting := [] }) d log s g) : Stands s :=
   reaches_stands ⟨.start, rfl⟩ derived.reaches
 
-theorem turns_ : Turns ctx' groupless (Covering fun _ : Unit => Catching ctx') (fans' closes) (fun _ x l => x = .token key0 ∧ l = []) (fun _ _ _ g => g) log0 { q0 with reporting := [] } where
+theorem turns_ : Turns ctx' (fun _ => groupless) (Covering fun _ : Unit => Catching ctx') (fans' closes) (fun _ x l => x = .token key0 ∧ l = []) (fun _ _ _ g => g) log0 { q0 with reporting := [] } where
   grouped := fun _ => ⟨fun _ owed => owed.elim, fun _ _ _ _ within => within⟩
   begins := by
     have only : ∀ {x}, Active q0 x → x = .token key0 := fun active => by
@@ -585,7 +585,7 @@ theorem trail_later {own : Item → Prop} {d d' : Option UnitKey} {log log' : Ru
     obtain ⟨_, next, _, goes, same⟩ := fires_next fired
     exact ⟨⟨next, same⟩, .inr ⟨next, goes.later, same⟩⟩
 
-theorem keys_ : Keys ctx' groupless (rule' closes) log0 { q0 with reporting := [] } where
+theorem keys_ : Keys ctx' (fun _ => groupless) (rule' closes) log0 { q0 with reporting := [] } where
   child := fun derived fired _ _ held => by
     obtain ⟨_, rfl⟩ := derived_stands closes derived
     obtain ⟨_, next, _, _, rfl⟩ := fires_next fired
@@ -619,7 +619,7 @@ that run in either order: so the schedules of the closure agree, and no premise 
 public theorem fan_witness : Supplied ctx' log0 q0 := by
   obtain ⟨closing, closes⟩ := closing_of catching ⟨"S"⟩
   have lawful : Lawful ctx'.program := lawful_of_admit (program := catching) catching_admitted (apart_of_admit catching_admitted rfl)
-  refine supplied_of_turns (G := groupless) (K := fun _ : Unit => Catching ctx') lawful fit_ (fun _ => kinds_) sorted_ (fun _ _ ⟨_, reach⟩ => reaches_stands ⟨.start, rfl⟩ reach) (turns_ closes) (keys_ closes)
+  refine supplied_of_turns (G := fun _ => groupless) (K := fun _ : Unit => Catching ctx') lawful fit_ (fun _ => kinds_) sorted_ (fun _ _ ⟨_, reach⟩ => reaches_stands ⟨.start, rfl⟩ reach) (turns_ closes) (keys_ closes)
     (fun _ _ _ _ _ _ _ _ owed => owed.elim) ?_
   intro d log s g own own' spot work work' derived apart enabled enabled' bursts bursts'
   obtain ⟨stage, rfl⟩ := derived_stands closes derived
