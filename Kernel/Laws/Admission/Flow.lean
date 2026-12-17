@@ -3,6 +3,7 @@ module
 public import Kernel.Admission.Flow.Check
 public import Kernel.Laws.Admission.Flow.Closure
 public import Kernel.Laws.Admission.Flow.Seated
+public import Kernel.Laws.Step.Kinds
 import all Kernel.Admission.Flow
 import all Kernel.Admission.Flow.Check
 
@@ -868,18 +869,6 @@ theorem leaving_iff {program : Program} {source : ElementId} {flow : FlowId} :
         Option.some.injEq, Prod.mk.injEq]
       exact ⟨fun held => ⟨host, boundary, ⟨rfl, rfl⟩, held⟩, fun ⟨_, _, ⟨⟨rfl, rfl⟩, held⟩⟩ => held⟩
     | none => simp
-
-/-- A Gateway is no Event and carries no boundary. -/
-theorem bare_of_gateway {element : Element} (gateway : element.gateway?.isSome = true) :
-    element.event? = none ∧ element.envelope? = none := by
-  cases element <;> simp_all [Laws.IL.gateway?_activity, Laws.IL.gateway?_scope, Laws.IL.gateway?_event,
-    Laws.IL.gateway?_start, Laws.IL.event?_gateway, Laws.IL.envelope?_gateway]
-
-/-- A Gateway's incoming flows are its payload's. -/
-theorem incoming_of_gateway {element : Element} {header : Header} {payload : GatewayPayload}
-    (gateway : element.gateway? = some (header, payload)) : element.incoming = payload.incoming := by
-  cases element <;> simp_all [Laws.IL.gateway?_gateway, Laws.IL.gateway?_activity, Laws.IL.gateway?_scope,
-    Laws.IL.gateway?_event, Laws.IL.gateway?_start, Laws.IL.incoming_gateway]
 
 /-- The default flow an element's envelope names is one of its outgoing flows (DC18). -/
 theorem defaultFlow_of_references {program : Program} (admitted : Kernel.Admission.Flow.references program = [])

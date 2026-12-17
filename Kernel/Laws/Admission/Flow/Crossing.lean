@@ -145,15 +145,6 @@ theorem places_meet {program : Program} (chained : ChainsEnd program) {left righ
 
 /-! ## One level's steps -/
 
-theorem event_header {element : Element} {header : Header} {payload : EventPayload}
-    (has : element.event? = some (header, payload)) : header = element.header := by
-  cases element with
-  | event own carried => rw [event?_event] at has; cases has; rw [header_event]
-  | activity _ _ => rw [event?_activity] at has; cases has
-  | scope _ _ => rw [event?_scope] at has; cases has
-  | gateway _ _ => rw [event?_gateway] at has; cases has
-  | start _ _ => rw [event?_start] at has; cases has
-
 /-- A boundary Event an element declares is the one its identifier finds, on that element, and names no element. -/
 theorem boundary_at {program : Program} (admitted : Kernel.Admission.Flow.references program = []) {host : Element}
     (seated : host ∈ program.elements) {envelope : Envelope} (has : host.envelope? = some envelope) {boundary : Boundary}
@@ -189,7 +180,7 @@ theorem parent_step {program : Program} (admitted : Kernel.Admission.Flow.refere
   · cases located.symm.trans located'
     rcases onward with leaves | ⟨_, _, _, ⟨other, has, _, ⟨sibling, _, leaves⟩⟩⟩
     · exact along (outgoing_of_references admitted located leaves) (.inl located)
-    · rw [event_header has] at sibling
+    · rw [Laws.Step.event?_header has] at sibling
       have found := canonical.element other (mem_siblings sibling)
       exact (along (outgoing_of_references admitted found leaves) (.inl found)).trans (levelled element here other sibling)
   · rw [located] at absent; cases absent

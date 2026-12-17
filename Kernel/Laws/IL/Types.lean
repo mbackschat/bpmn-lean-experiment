@@ -187,26 +187,6 @@ theorem calledProcessFor_same {program : Program} {resolution : CalledElementRes
   unfold Program.calledProcessFor at member ⊢
   exact List.mem_filter.mpr ⟨declared, same ▸ (List.mem_filter.mp member).2⟩
 
-/-- An element is of one kind: an Activity is no Scope. -/
-theorem scope?_of_activity {element : Element} {has : Header × ActivityPayload} (activity : element.activity? = some has) :
-    element.scope? = none := by
-  cases element <;> simp_all only [Element.activity?, Element.scope?, reduceCtorEq]
-
-/-- A start Event is no Scope. -/
-theorem scope?_of_start {element : Element} (start : element.start?.isSome = true) : element.scope? = none := by
-  cases element <;> simp_all only [Element.start?, Element.scope?, Option.isSome_none, Bool.false_eq_true]
-
-/-- A start Event is no Activity and holds no boundary. -/
-theorem activity?_of_start {element : Element} (start : element.start?.isSome = true) :
-    element.activity? = none ∧ element.envelope? = none := by
-  cases element <;> simp_all only [Element.start?, Element.activity?, Element.envelope?, Option.isSome_none, Bool.false_eq_true,
-    and_self]
-
-/-- An Event is no Activity. -/
-theorem activity?_of_event {element : Element} {has : Header × EventPayload} (event : element.event? = some has) :
-    element.activity? = none := by
-  cases element <;> simp_all only [Element.event?, Element.activity?, reduceCtorEq]
-
 /-- A start Event is no Activity, so an Activity's item is never a start Event's. -/
 theorem activity?_start (header : Header) (payload : StartPayload) : (Element.start header payload).activity? = none := by
   simp only [Element.activity?]

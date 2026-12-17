@@ -536,7 +536,7 @@ theorem stoppingAt_halts {reading : Reading} {program : Program} (canonical : Ca
   · rcases joins _ closes with named | ⟨gate, inside, same, gateway⟩
     · exact .inl (halts (by simp only [named, Option.any_some, beq_self_eq_true, Bool.or_true]))
     · cases unique canonical inside seated same
-      exact .inr (bare_of_gateway gateway)
+      exact .inr (Laws.Step.gateway?_alone gateway)
 
 /-! ## Levels that hold one token at a time -/
 
@@ -1119,8 +1119,7 @@ theorem branches_apart {reading : Reading} {program : Program} (ground : Grounde
       (Laws.Flow.branch program flow.source join other) left right) : Freed program left right := by
   have resolve := references_resolve admitted
   have canonical := ground.canonical
-  unfold Kernel.Admission.Flow.Concurrency.concurrentBranches at free
-  simp only [scheduled] at free
+  rw [concurrentBranches_scheduled scheduled] at free
   have concurrent : (((program.element? flow.source).bind (·.gateway?)).all fun (_, payload) => (routing payload).concurrent) = true := by
     rcases forks with none | ⟨element, found, none | ⟨header, payload, gateway, forking⟩⟩
     · simp only [none, Option.bind_none, Option.all_none]

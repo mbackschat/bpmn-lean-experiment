@@ -459,7 +459,7 @@ private theorem raisedCodes_holds {reading : Reading} {program : Program} (canon
       rw [raisedCodes]
       rcases raised with ⟨record, throws, rfl⟩ | ⟨work, works, kind, rfl⟩
       · obtain ⟨header, payload, isEvent, throwing⟩ := throws
-        simp only [activity?_of_event isEvent, Option.bind_none, errors.thrown element record ⟨header, payload, isEvent, throwing⟩, Option.toList_some,
+        simp only [Laws.Step.event?_activity? (Option.isSome_iff_exists.mpr ⟨_, isEvent⟩), Option.bind_none, errors.thrown element record ⟨header, payload, isEvent, throwing⟩, Option.toList_some,
           List.mem_singleton]
       · have coded := errors.work element work works kind
         obtain ⟨header, payload, isActivity, rfl⟩ := works
@@ -695,13 +695,13 @@ theorem heldSubscriptions_mem {program : Program} {opening : Bool} {element : El
     rcases opens with ⟨header, payload, isScope, rfl⟩ | ⟨header, payload, work, ⟨process, isActivity, called, ⟨bound, rfl⟩⟩⟩
     · simp only [isScope]
       exact starts inside starting
-    · simp only [scope?_of_activity isActivity]
+    · simp only [Laws.Step.activity?_scope? (Option.isSome_iff_exists.mpr ⟨_, isActivity⟩)]
       refine List.mem_append_left _ (starts (calledLevel_mem ⟨work, ?_, process, bound, rfl⟩ inside) starting)
       simp only [isActivity, Option.bind_some, called]
   | root opens rooted inside starting =>
     obtain ⟨starts', parentless, outside⟩ := rooted
     refine List.mem_append_left _ (List.mem_append_right _ ?_)
-    simp only [scope?_of_start starts']
+    simp only [(Laws.Step.start?_alone starts').2.1]
     refine List.mem_append_right _ ?_
     simp only [opens, starts', parentless, outside, Option.isNone_none, Bool.not_false, Bool.and_self, ite_true]
     exact starts inside starting
@@ -1044,7 +1044,7 @@ theorem unhandled_counted {reading : Reading} {program : Program} (ground : Grou
     ∃ withdrawal ∈ (contribution reading program element).withdraws, regionOf withdrawal = region := by
   obtain ⟨fails, ⟨code, raises, escapes⟩, rfl⟩ := unhandled
   have escaping := escapesAlong_of ground.canonical ground.headed ground.ended ground.single ground.errors seated
-    (chain := []) ⟨code, raises, escapes, nofun⟩
+    (chain := []) ⟨code, raises, escapes, fun _ inside => nomatch inside⟩
   refine ⟨{ source := element.header.id, root := none, inclusive := false, everything := true }, ?_, rfl⟩
   unfold Kernel.Admission.Flow.escapesAlong at escaping
   simp only [List.all_nil, Bool.and_true] at escaping

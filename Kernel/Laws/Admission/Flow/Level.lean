@@ -497,7 +497,7 @@ theorem feeds {program : Program} (admitted : Kernel.Admission.Flow.references p
       exact mem_onward_iff.mpr (.inl leaves)
     · rw [leavingOn_boundary found held]
       exact leaves
-  · rw [incoming_of_gateway gateway]
+  · rw [Laws.Step.gateway?_incoming gateway]
     exact enters
 
 theorem spread_free {program : Program} {blocked : ElementId → Prop} {first id : ElementId}

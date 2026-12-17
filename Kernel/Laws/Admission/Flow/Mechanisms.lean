@@ -41,9 +41,7 @@ structure FanOutsFree (reading : Reading) (program : Program) (element : Element
 theorem fanOuts_free {reading : Reading} {program : Program} {element : Element}
     (scheduled : program.options.branchSchedule = .orderInvariant) (free : fanOutConflict reading program element = none) :
     FanOutsFree reading program element := by
-  unfold Kernel.Admission.Flow.Concurrency.fanOutConflict at free
-  rw [scheduled] at free
-  have each := List.findSome?_eq_none_iff.mp free
+  have each := fanOutConflict_scheduled scheduled free
   have queued : ∀ mechanism : QueuingMechanism, mechanism ≠ .split → mechanism ≠ .instances →
       Kernel.Admission.Flow.Concurrency.mechanismConflict mechanism reading program element = none := fun mechanism one two =>
     each mechanism (List.mem_filter.mpr ⟨Laws.Flow.mechanism_mem_all mechanism, beq_iff_eq.mpr (queuedAt_element one two)⟩)
@@ -992,7 +990,7 @@ theorem opensLevel_cases {program : Program} {element : Element} {level : List E
   rcases opens with scoped_ | ⟨header, payload, work, ⟨process, has, call, ⟨bound, rfl⟩⟩⟩
   · exact .inl scoped_
   · refine .inr ⟨?_, work, by simp only [has, Option.bind_some, call], process, bound, rfl⟩
-    exact scope?_of_activity has
+    exact Laws.Step.activity?_scope? (Option.isSome_iff_exists.mpr ⟨_, has⟩)
 
 theorem calledLevel_opens {program : Program} {element : Element} {level : List Element}
     (called : Laws.Flow.CalledLevel program element level) : Laws.Flow.OpensLevel program element level := by
@@ -1019,12 +1017,12 @@ theorem opening_iff {program : Program} {element child : Element} : Laws.Flow.Op
       · have unrooted : ¬ Laws.Flow.RootStart program element := by
           rintro ⟨begins, _⟩
           obtain ⟨_, call, _⟩ := called
-          rw [(activity?_of_start begins).1] at call
+          rw [(Laws.Step.start?_alone begins).1] at call
           cases call
         simp only [none, ite_eq_right (fun root => unrooted (rootStart_iff.mp root))]
         exact calledStarts_iff.mpr ⟨_, called, inside, _, _, starts, plain⟩
     | root root =>
-      rw [scope?_of_start root.1]
+      rw [(Laws.Step.start?_alone root.1).2.1]
       simp only [ite_eq_left (rootStart_iff.mpr root), List.mem_singleton]
   · intro inside
     split at inside
@@ -1068,7 +1066,7 @@ theorem armed_mem {program : Program} {element : Element} (seated : element ∈ 
     · exact List.mem_append_left _ (listed has inside picked)
     · split
       · rename_i root
-        rw [(activity?_of_start (rootStart_iff.mp root).1).2] at has
+        rw [(Laws.Step.start?_alone (rootStart_iff.mp root).1).2.2] at has
         cases has
       · exact List.mem_append_left _ (listed has inside picked)
   | start opens inside starting picked =>
@@ -1079,7 +1077,7 @@ theorem armed_mem {program : Program} {element : Element} (seated : element ∈ 
     · have unrooted : ¬ Laws.Flow.RootStart program element := by
         rintro ⟨begins, _⟩
         obtain ⟨_, call, _⟩ := called
-        rw [(activity?_of_start begins).1] at call
+        rw [(Laws.Step.start?_alone begins).1] at call
         cases call
       refine ⟨?_, ?_⟩
       · obtain ⟨_, _, _, ⟨_, rfl⟩⟩ := called
@@ -1088,7 +1086,7 @@ theorem armed_mem {program : Program} {element : Element} (seated : element ∈ 
         exact List.mem_append_right _ (starts (calledLevel_mem called inside) starting picked)
   | root root inside starting picked =>
     refine ⟨mem_siblings inside, ?_⟩
-    rw [scope?_of_start root.1]
+    rw [(Laws.Step.start?_alone root.1).2.1]
     simp only [ite_eq_left (rootStart_iff.mpr root)]
     exact starts inside starting picked
 

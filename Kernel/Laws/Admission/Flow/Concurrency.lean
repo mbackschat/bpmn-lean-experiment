@@ -199,4 +199,33 @@ theorem interferes_sound {program : Program} (canonical : Canonical program) {ow
   · obtain ⟨use, inside, thing, ⟨named, takes⟩⟩ := covered.uses used uses
     exact .inr (List.any_eq_true.mpr ⟨use, inside, contends_sound canonical covers thing named takes contends⟩)
 
+/-! ## What each check searches under the order-invariant schedule -/
+
+theorem concurrentBranches_scheduled {reading : Reading} {program : Program} {flow : Flow}
+    (scheduled : program.options.branchSchedule = .orderInvariant) :
+    Kernel.Admission.Flow.Concurrency.concurrentBranches reading program flow =
+      if !((program.element? flow.source).bind (·.gateway?)).all fun (_, payload) =>
+        (Kernel.Admission.Flow.routing payload).concurrent then none
+      else
+        let origin := program.element? flow.source <|> (program.boundary? flow.source).map (·.1)
+        let walk := Kernel.Admission.Flow.Concurrency.stoppingAt ((Kernel.Admission.Flow.Level.sourceBlock program flow.source).map (·.1))
+          (Kernel.Admission.Flow.Concurrency.sharedBy program origin origin)
+        let branch (start : FlowId) : Kernel.Admission.Flow.Closure := Kernel.Admission.Flow.checkedWalk reading program
+          { walk with mayWait := Kernel.Admission.Flow.Concurrency.heldBeside reading program flow.source }
+          ((Kernel.Admission.Flow.flowTargets program [start]).map Kernel.Admission.Flow.Visit.enters)
+        Kernel.Admission.Flow.Concurrency.branchesAgainst reading program walk (branch flow.id)
+          (((Kernel.Admission.Flow.leaving program flow.source).filter (· != flow.id)).map branch) := by
+  unfold Kernel.Admission.Flow.Concurrency.concurrentBranches
+  simp only [scheduled]
+
+/-- The check that finds nothing at an element found nothing for any mechanism that queues there. -/
+theorem fanOutConflict_scheduled {reading : Reading} {program : Program} {element : Element}
+    (scheduled : program.options.branchSchedule = .orderInvariant)
+    (free : Kernel.Admission.Flow.Concurrency.fanOutConflict reading program element = none) :
+    ∀ mechanism ∈ QueuingMechanism.all.filter (·.queuedAt == .element),
+      Kernel.Admission.Flow.Concurrency.mechanismConflict mechanism reading program element = none := by
+  unfold Kernel.Admission.Flow.Concurrency.fanOutConflict at free
+  rw [scheduled] at free
+  exact List.findSome?_eq_none_iff.mp free
+
 end Kernel.Laws.Admission.Flow

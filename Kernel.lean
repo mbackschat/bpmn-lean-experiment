@@ -233,6 +233,7 @@ public import Kernel.Laws.Step.Indexed
 public import Kernel.Laws.Step.Inputs
 public import Kernel.Laws.Step.Jobs
 public import Kernel.Laws.Step.Keeps
+public import Kernel.Laws.Step.Kinds
 public import Kernel.Laws.Step.Multiplicity
 public import Kernel.Laws.Step.Nested
 public import Kernel.Laws.Step.Offer

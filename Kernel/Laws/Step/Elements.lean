@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.IL.Types
+public import Kernel.Laws.Step.Kinds
 
 /-! # Laws of the step function: what an element's typed views carry
 
@@ -81,10 +81,5 @@ theorem envelope?_some {element : Element} {envelope : Envelope} (typed : elemen
       ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope := by
   cases element <;> simp_all [Laws.IL.envelope?_activity, Laws.IL.envelope?_scope, Laws.IL.envelope?_event,
     Laws.IL.envelope?_gateway, Laws.IL.envelope?_start] <;> exact ⟨_, _, ⟨rfl, rfl⟩, typed⟩
-
-/-- An Activity is no Scope. -/
-theorem activity?_scope? {element : Element} (typed : element.activity?.isSome) : element.scope? = none := by
-  cases element <;> simp_all [Laws.IL.activity?_activity, Laws.IL.scope?_activity, Laws.IL.activity?_scope,
-    Laws.IL.activity?_event, Laws.IL.activity?_gateway, Laws.IL.activity?_start]
 
 end Kernel.Laws.Step

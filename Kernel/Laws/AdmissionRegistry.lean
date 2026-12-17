@@ -639,7 +639,7 @@ theorem exact (program : Program) : Laws.Admission.Flow.Exact (reading program) 
     have quiet : element.event? = none := by
       cases event : element.event? with
       | none => rfl
-      | some _ => rw [Laws.IL.activity?_of_event event] at has; cases has
+      | some _ => rw [Laws.Step.event?_activity? (Option.isSome_iff_exists.mpr ⟨_, event⟩)] at has; cases has
     have raises := Laws.Admission.Work.traits_raises (kind.imp id .inl)
     simp only [reading, quiet, Option.bind_none, has, Option.map_some, Option.any_some, raises, ite_true,
       Option.orElse_eq_orElse, Option.orElse_eq_or, Option.none_or]
