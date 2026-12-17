@@ -159,6 +159,7 @@ public import Kernel.Laws.State.Key
 public import Kernel.Laws.State.KeyOrder
 public import Kernel.Laws.State.Keyed
 public import Kernel.Laws.State.Map
+public import Kernel.Laws.State.MultiInstanceRun
 public import Kernel.Laws.State.Nested
 public import Kernel.Laws.State.Occurrence
 public import Kernel.Laws.State.Owners
@@ -360,6 +361,7 @@ public import Kernel.State.Journal
 public import Kernel.State.Key
 public import Kernel.State.KeyOrder
 public import Kernel.State.Map
+public import Kernel.State.MultiInstanceRun
 public import Kernel.State.Occurrence
 public import Kernel.State.ParkedOrder
 public import Kernel.State.Raise

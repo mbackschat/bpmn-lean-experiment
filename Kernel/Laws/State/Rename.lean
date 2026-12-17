@@ -525,7 +525,7 @@ theorem renameSlots_bodies_of {r : Issue → Issue} {slots : FeatureSlots} {run 
     ∃ old, old ∈ slots.multiInstances ∧ renamedBody r old = run := by
   rw [multiInstances_eq, renameSlots_eq, mem_multiInstanceList] at member
   obtain ⟨k, v, found, renamed⟩ := Keyed.rekey_getElem? member
-  refine ⟨v.toRun k, mem_multiInstanceList.mpr (by simpa only [run_occurrence, record_run] using found), ?_⟩
+  refine ⟨v.asRun k, mem_multiInstanceList.mpr (by simpa only [run_occurrence, record_run] using found), ?_⟩
   rw [← run_record run, ← renamed.1, ← renamed.2]
   simp only [run_eq]
 

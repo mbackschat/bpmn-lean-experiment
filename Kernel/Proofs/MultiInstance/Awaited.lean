@@ -303,8 +303,8 @@ theorem compact_body_kept {schedule : BranchSchedule} {start : State} {log : Run
   have found := Laws.State.Keyed.rekey_getElem?_of
     (g := Laws.State.renamedRecord (Laws.Step.commitRenaming schedule start log u))
     (fun a b a' b' aFound bFound same => covers.bodies.apart a a' b b' aFound bFound same) member
-  have same : Laws.State.renamedBody (Laws.Step.commitRenaming schedule start log u) (run.toRecord.toRun run.occurrence) =
-      (Laws.State.renamedRecord (Laws.Step.commitRenaming schedule start log u) run.toRecord).toRun
+  have same : Laws.State.renamedBody (Laws.Step.commitRenaming schedule start log u) (run.asRecord.asRun run.occurrence) =
+      (Laws.State.renamedRecord (Laws.Step.commitRenaming schedule start log u) run.asRecord).asRun
         (renameId (Laws.Step.commitRenaming schedule start log u) run.occurrence) := by
     simp only [Laws.State.run_eq]
   rw [Laws.State.run_record] at same

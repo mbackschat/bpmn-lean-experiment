@@ -668,7 +668,7 @@ def misplacedRun : MultiInstanceRun :=
 theorem misplaced_run_rejected :
     ¬ PlacedLane { program with elements := [] } { placedState definition with
         slots := { (placedState definition).slots with
-          multiInstanceMap := (∅ : MultiInstanceMap).insert misplacedRun.occurrence misplacedRun.toRecord } } :=
+          multiInstanceMap := (∅ : MultiInstanceMap).insert misplacedRun.occurrence misplacedRun.asRecord } } :=
   fun lane => placed_misplaced (definition := definition)
     (lane.runs _ (Laws.State.mem_multiInstanceList_single.mpr rfl) (placed_present definition))
     (placed_calledRoot (definition := definition) rfl) (by simp [placedState])

@@ -52,7 +52,7 @@ theorem setRun_occurPending (state : State) (next : MultiInstanceRun) (element :
 /-- The records after setting `next`: `next`'s under its body occurrence's key, in place of the one there. -/
 theorem setRun_runs (state : State) (next : MultiInstanceRun) :
     (Feature.MultiInstance.setRun state next).slots.multiInstanceMap =
-      state.slots.multiInstanceMap.insert next.occurrence next.toRecord := by
+      state.slots.multiInstanceMap.insert next.occurrence next.asRecord := by
   unfold Feature.MultiInstance.setRun
   rfl
 
@@ -73,7 +73,7 @@ theorem setRun_size (state : State) (next : MultiInstanceRun)
     cases found : state.slots.multiInstanceMap[next.occurrence]? with
     | none => rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, found]; rfl
     | some record =>
-      have member : record.toRun next.occurrence ∈ state.slots.multiInstances := by
+      have member : record.asRun next.occurrence ∈ state.slots.multiInstances := by
         rw [Laws.State.multiInstances_eq, Laws.State.mem_multiInstanceList]
         simpa only [Laws.State.run_occurrence, Laws.State.record_run] using found
       exact absurd (Laws.State.run_occurrence record next.occurrence) (unrun _ member)

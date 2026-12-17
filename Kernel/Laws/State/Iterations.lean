@@ -473,11 +473,11 @@ theorem Coherent.idle {run : MultiInstanceRun} (coherent : Coherent run) :
 
 /-- A coherent run's end cancels instances (`MultiInstanceRecord.cancelsInstances`) exactly when one is still running. -/
 theorem Coherent.cancelsInstances_iff {record : MultiInstanceRecord} {occurrence : OccurrenceId}
-    (coherent : Coherent (record.toRun occurrence)) :
-    record.cancelsInstances = true ↔ ∃ scope, Iteration.active scope ∈ (record.toRun occurrence).instances := by
+    (coherent : Coherent (record.asRun occurrence)) :
+    record.cancelsInstances = true ↔ ∃ scope, Iteration.active scope ∈ (record.asRun occurrence).instances := by
   have idle := coherent.idle
-  rw [show (record.toRun occurrence).begun = record.begun by rw [run_eq],
-    show (record.toRun occurrence).completed = record.completed by rw [run_eq]] at idle
+  rw [show (record.asRun occurrence).begun = record.begun by rw [run_eq],
+    show (record.asRun occurrence).completed = record.completed by rw [run_eq]] at idle
   rw [bne_iff_ne, Ne, eq_comm, ← Classical.not_forall_not]
   exact not_congr idle
 
@@ -845,7 +845,7 @@ theorem instanceRunning_eq {owner : ScopeOccurrenceId → Option OccurrenceId} {
       | none => rw [found] at running; cases running
       | some v =>
         rw [found] at running
-        refine ⟨v.toRun key, mem_multiInstanceList.mpr (by simp [found]), ?_⟩
+        refine ⟨v.asRun key, mem_multiInstanceList.mpr (by simp [found]), ?_⟩
         simpa using running
   · rintro ⟨run, member, holds⟩
     have formed := coherent run member
@@ -855,9 +855,9 @@ theorem instanceRunning_eq {owner : ScopeOccurrenceId → Option OccurrenceId} {
     have up : owner run.scope = some run.occurrence := by
       have := owned _ _ found; rwa [record_scope] at this
     rw [parent, Option.bind_some, up]
-    have same : run.toRecord.active = run.active := by
+    have same : run.asRecord.active = run.active := by
       conv => rhs; rw [← run_record run]
-      rw [toRun_active]
+      rw [asRun_active]
     simp only [found, Option.any_some]
     simpa [same] using holds
 

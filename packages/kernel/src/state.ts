@@ -32,14 +32,19 @@ export {
   type SignalFiring, SignalReach, type StartInput, type StartTrigger, StartTriggerTag, type TimerInput, type CancelInstanceInput,
 } from "./state/input.js";
 import {
+  type ActiveIndex, activeMerge, cancelsInstances, insertRun, instanceRunning, type Iteration, iterationList, IterationTag, lookupRun, multiInstanceList,
+  type MultiInstanceMap, multiInstanceMapOf, type MultiInstanceRun, runActiveIndex, runAwait, runAwaiting, runAwaitingList, runAwaitingOf, runBeginAt, runFill,
+  runIndexes, waitingFor,
+} from "./state/multi-instance-run.js";
+import {
   type Compensable, type CompensableChild, type Records, recordsOfSorted, joinsList, joinsOfList, runningOfSorted, instancesList, instancesOfList, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
   compareRunKey, compensationsHolder, compensationsMoveRuns, compensationsPutReach, compensationsPutRun, compensationsRemoveReach, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
   compensationsDropRetainedIn, compensationsRetainedWithin, retainedOf, retainedReindex, type RetainedIndex,
-  featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
-  type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
-  type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, insertRun, lookupRun, cancelsInstances, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, runAwait, runAwaiting, runAwaitingList, runAwaitingOf, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
-  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, instanceRunning, multiInstanceList,
-  multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
+  featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData,
+  type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
+  type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, putRun, insertVariable, insertVariableIfNew, ResumeTag,
+  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf,
+  type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 } from "./state/slots.js";
 import { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag } from "./state/raise.js";
 export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag };
@@ -52,14 +57,19 @@ export {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition,
 };
 export {
+  type ActiveIndex, activeMerge, cancelsInstances, insertRun, instanceRunning, type Iteration, iterationList, IterationTag, lookupRun, multiInstanceList,
+  type MultiInstanceMap, multiInstanceMapOf, type MultiInstanceRun, runActiveIndex, runAwait, runAwaiting, runAwaitingList, runAwaitingOf, runBeginAt, runFill,
+  runIndexes, waitingFor,
+};
+export {
   type Compensable, type CompensableChild, type Records, recordsOfSorted, joinsList, joinsOfList, runningOfSorted, instancesList, instancesOfList, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
   compareRunKey, compensationsHolder, compensationsMoveRuns, compensationsPutReach, compensationsPutRun, compensationsRemoveReach, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
   compensationsDropRetainedIn, compensationsRetainedWithin, retainedOf, retainedReindex, type RetainedIndex,
-  featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
-  type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
-  type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, insertRun, lookupRun, cancelsInstances, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, runAwait, runAwaiting, runAwaitingList, runAwaitingOf, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
-  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, instanceRunning, multiInstanceList,
-  multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
+  featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData,
+  type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
+  type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, putRun, insertVariable, insertVariableIfNew, ResumeTag,
+  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf,
+  type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 };
 
 import {

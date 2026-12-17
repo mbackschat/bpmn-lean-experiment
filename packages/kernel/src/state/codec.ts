@@ -100,7 +100,7 @@ function wireMultiInstanceRun(whole: MultiInstanceRun): WireMultiInstanceRun {
 function stateMultiInstanceRun({ instances, awaiting, ...run }: WireMultiInstanceRun): MultiInstanceRun {
   const indexes = runIndexes(instances);
   if (awaiting === undefined) return { ...run, ...indexes };
-  // `runAwait` never leaves an empty map, so a present list is never empty (`withAwaiting` in `state/slots.ts`).
+  // `runAwait` never leaves an empty map, so a present list is never empty (`withAwaiting` in `state/multi-instance-run.ts`).
   if (awaiting.length === 0) throw new Error("state-decode-unsorted: slots.multiInstances.awaiting");
   return { ...run, ...indexes, awaiting: wireKeyed("slots.multiInstances.awaiting", runAwaitingOf(awaiting)) };
 }

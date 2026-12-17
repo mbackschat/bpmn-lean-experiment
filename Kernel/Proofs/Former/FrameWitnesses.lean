@@ -362,7 +362,7 @@ def leftRunRecord : MultiInstanceRun :=
     strings := false, iterations := ∅ }
 
 /-- `leftRunRecord` alone. -/
-def leftRuns : MultiInstanceMap := (∅ : MultiInstanceMap).insert leftRunRecord.occurrence leftRunRecord.toRecord
+def leftRuns : MultiInstanceMap := (∅ : MultiInstanceMap).insert leftRunRecord.occurrence leftRunRecord.asRecord
 
 /-- The process root and `leftRunRecord`, whose `leftKey` was issued and left. -/
 def leftRun : State :=

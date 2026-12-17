@@ -93,7 +93,7 @@ def entered : State :=
     occurrenceMap := enteredOccurrences
     variables := ((∅ : TreeMap ScopeOccurrenceId Variables compare).insert firstScope (Variables.ofBindings firstLocals)).insert
       secondScope (Variables.ofBindings secondLocals)
-    slots := { multiInstanceMap := (∅ : MultiInstanceMap).insert running.occurrence running.toRecord } }
+    slots := { multiInstanceMap := (∅ : MultiInstanceMap).insert running.occurrence running.asRecord } }
 
 theorem entered_second : entered.variables[secondScope]? = some (Variables.ofBindings secondLocals) :=
   Std.ExtTreeMap.getElem?_insert_self

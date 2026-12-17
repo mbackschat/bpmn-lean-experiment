@@ -463,7 +463,7 @@ theorem SlotsWithin.same {before after : State} (same : after.slots = before.slo
 /-- A record a narrower slot set keeps was there before. -/
 theorem SlotsWithin.records {before after : State} (slots : SlotsWithin before after) {k : OccurrenceId}
     {v : MultiInstanceRecord} (found : after.slots.multiInstanceMap[k]? = some v) : before.slots.multiInstanceMap[k]? = some v := by
-  have member := slots.bodies _ (show v.toRun k ∈ multiInstanceList after.slots.multiInstanceMap from
+  have member := slots.bodies _ (show v.asRun k ∈ multiInstanceList after.slots.multiInstanceMap from
     mem_multiInstanceList.mpr (by simpa only [run_occurrence, record_run] using found))
   simpa only [run_occurrence, record_run] using mem_multiInstanceList.mp member
 

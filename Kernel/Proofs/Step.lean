@@ -308,7 +308,7 @@ private theorem bodyLinked {state : State} (formed : Laws.State.WellFormed progr
     ∃ entry ∈ state.scopes, entry.id = run.scope ∧ entry.parent = some run.occurrence.scope ∧
       entry.occurrence = some run.occurrence := by
   rw [Laws.State.multiInstances_eq, Laws.State.mem_multiInstanceList] at member
-  obtain ⟨standing, parent⟩ := formed.covered.bodies run.occurrence run.toRecord member
+  obtain ⟨standing, parent⟩ := formed.covered.bodies run.occurrence run.asRecord member
   rw [Laws.State.record_scope] at standing parent
   obtain ⟨entry, inside, named⟩ := List.mem_map.mp standing
   exact ⟨entry, inside, named, parent entry inside named⟩

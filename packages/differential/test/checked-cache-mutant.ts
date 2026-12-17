@@ -66,15 +66,15 @@ const mutants: Readonly<Record<string, Mutant>> = {
     to: "const elements = indexes.elements;",
   },
   "Kernel.MultiInstanceRecord.begun": {
-    module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "runBeginAt",
+    module: /\/packages\/kernel\/dist\/state\/multi-instance-run\.js$/u, writer: "runBeginAt",
     from: "begun: run.begun + 1,", to: "begun: run.begun,",
   },
   "Kernel.MultiInstanceRecord.completed": {
-    module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "runFill",
+    module: /\/packages\/kernel\/dist\/state\/multi-instance-run\.js$/u, writer: "runFill",
     from: "completed: run.completed + 1,", to: "completed: run.completed,",
   },
   "Kernel.MultiInstanceRecord.active": {
-    module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "runFill",
+    module: /\/packages\/kernel\/dist\/state\/multi-instance-run\.js$/u, writer: "runFill",
     from: "active: scope === null ? run.active : activeDrop(run.active, scope, index),", to: "active: run.active,",
   },
   "Kernel.Compensations.holders": {

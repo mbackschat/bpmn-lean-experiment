@@ -130,9 +130,9 @@ export const mutants: Readonly<Record<string, Mutant>> = {
   "multi-instance-records": {
     mechanism: "Multi-Instance record index", witness: "record",
     edits: [
-      answered("multi-instance-records", "state/slots.js", "orderedGet(runs, body, compareOccurrenceId)?.scope === scope",
+      answered("multi-instance-records", "state/multi-instance-run.js", "orderedGet(runs, body, compareOccurrenceId)?.scope === scope",
         "__cw.scanGet(runs, body, compareOccurrenceId)?.scope === scope"),
-      answered("multi-instance-records", "state/slots.js", "orderedGet(runs, body, compareOccurrenceId)?.active",
+      answered("multi-instance-records", "state/multi-instance-run.js", "orderedGet(runs, body, compareOccurrenceId)?.active",
         "__cw.scanGet(runs, body, compareOccurrenceId)?.active"),
     ],
   },
