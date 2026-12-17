@@ -28,6 +28,18 @@ theorem suspended?_occur (element : ElementId) (scope : ScopeOccurrenceId) (leav
     (Resume.occur element scope leave).suspended? = some { element, scope, leave } := by
   unfold Resume.suspended?; rfl
 
+theorem complete_ne_occur {occurrence : OccurrenceId} {element : ElementId} {scope : ScopeOccurrenceId} {leave left : Leave} :
+    Resume.complete occurrence leave ≠ .occur element scope left := nofun
+
+/-- The element a resume begins a fresh occurrence of, none for one that completes an occurrence. -/
+def _root_.Kernel.Resume.occurs? : Resume → Option ElementId
+  | .complete _ _ => none
+  | .occur element _ _ => some element
+
+theorem occurs?_eq {resume : Resume} {element : ElementId} :
+    resume.occurs? = some element ↔ ∃ scope leave, resume = .occur element scope leave := by
+  cases resume <;> simp [Resume.occurs?]
+
 theorem suspendedReach_def (waiting : Suspended) : waiting.reach = match waiting.leave with
     | .outgoing => [(waiting.scope, .element waiting.element)]
     | .flows selected => selected.map fun sequenceFlow => (waiting.scope, .flow sequenceFlow)

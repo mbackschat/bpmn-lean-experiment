@@ -291,8 +291,8 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
     intro run member id leave resumed
     obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
     obtain ⟨old, was, renamed⟩ := resume_renamed resumed
-    rcases old with ⟨i, l⟩ | ⟨_, _, _⟩ <;> simp at renamed
-    exact renamed.2 ▸ held.resumes run runIn i l was
+    obtain ⟨i, rfl, -⟩ := renameResume_completes.mp renamed
+    exact held.resumes run runIn i leave was
   case tokens => intro _ _ _ queued; rw [quiet.2] at queued; cases queued
   case begins => intro request queued; exact absurd queued (quiet_queued quiet)
   case occurs =>
@@ -301,11 +301,10 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
     · rw [resumes] at resumed; cases resumed
     obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
     obtain ⟨old, was, renamed⟩ := resume_renamed resumed
-    rcases old with ⟨_, _⟩ | ⟨element', scope', leave'⟩ <;> simp at renamed
-    obtain ⟨rfl, rfl, rfl⟩ := renamed
-    have at' : OccurAt state element' scope' leave' := .inr (.inr ⟨run, runIn, was⟩)
-    obtain ⟨placed, flows⟩ := held.occurs element' scope' leave' at'
-    have scopeIssued := held.issued scope' (.inl ⟨element', leave', at'⟩)
+    obtain ⟨scope', rfl, rfl⟩ := renameResume_occurs.mp renamed
+    have at' : OccurAt state element scope' leave := .inr (.inr ⟨run, runIn, was⟩)
+    obtain ⟨placed, flows⟩ := held.occurs element scope' leave at'
+    have scopeIssued := held.issued scope' (.inl ⟨element, leave, at'⟩)
     exact ⟨fun inside => place (placed (present scopeIssued inside)) (present scopeIssued inside), flows⟩
   case completes => intro _ _ _ _ signal; rw [quiet.1] at signal; cases signal
   case compensates => intro _ _ resumed; rw [resumes] at resumed; cases resumed
@@ -361,9 +360,8 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
       · rw [resumes] at resumed; cases resumed
       obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
       obtain ⟨old, was, renamed⟩ := resume_renamed resumed
-      rcases old with ⟨_, _⟩ | ⟨element', scope', leave'⟩ <;> simp at renamed
-      obtain ⟨rfl, rfl, rfl⟩ := renamed
-      exact compact_scopeIssued ran counted' rooted (held.issued scope' (.inl ⟨element', leave', .inr (.inr ⟨run, runIn, was⟩)⟩))
+      obtain ⟨scope', rfl, rfl⟩ := renameResume_occurs.mp renamed
+      exact compact_scopeIssued ran counted' rooted (held.issued scope' (.inl ⟨_, _, .inr (.inr ⟨run, runIn, was⟩)⟩))
     · rw [quiet.1] at signal; cases signal
     · obtain ⟨k, found⟩ := Keyed.mem_values_iff.mp member
       obtain ⟨old, y, yFound, rest⟩ := compact_retained_of ran moved found

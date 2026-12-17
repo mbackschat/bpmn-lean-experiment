@@ -610,4 +610,17 @@ theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId �
       · exact Laws.State.openHandlerJob_shape s _ handler _
       · exact ⟨(ops.signalled s _).1, (ops.signalled s _).2.2⟩
 
+/-- What a run whose handlers have completed queues to resume its thrower (`advance_spec`) triggers no compensation,
+whichever way it resumes. -/
+theorem resumed_untriggered {onEnd : RunEnd} {ended after : State}
+    (completes : ∀ occurrence leave, onEnd = .resume (some (.complete occurrence leave)) →
+      after = ended.signal (.complete occurrence leave [] .outward))
+    (occurs : ∀ element at_ leave, onEnd = .resume (some (.occur element at_ leave)) →
+      after = ended.signal (.occur element at_ leave [] .outward))
+    {resume : Resume} (resumed : onEnd = .resume (some resume)) :
+    ∃ signal, Laws.State.Untriggered signal ∧ after = ended.signal signal := by
+  cases resume with
+  | complete occurrence leave => exact ⟨_, Laws.Step.untriggered_complete _ _ _ _, completes _ _ resumed⟩
+  | occur element at_ leave => exact ⟨_, Laws.Step.untriggered_occur _ _ _ _ _, occurs _ _ _ resumed⟩
+
 end Kernel.Laws.Compensation

@@ -397,6 +397,43 @@ theorem renameCompensable_eq (r : Issue → Issue) (record : Compensable) :
     renameResume r (.occur element scope leave) = .occur element (renameScope r scope) leave := by
   simp only [renameResume]
 
+/-- A resume renamed to complete an occurrence completed one, renamed. -/
+theorem renameResume_completes {r : Issue → Issue} {resume : Resume} {occurrence : OccurrenceId} {leave : Leave} :
+    renameResume r resume = .complete occurrence leave ↔ ∃ old, resume = .complete old leave ∧ renameId r old = occurrence := by
+  constructor
+  · intro same
+    cases resume with
+    | complete old left =>
+      rw [renameResume_complete] at same
+      obtain ⟨rfl, rfl⟩ := Resume.complete.inj same
+      exact ⟨old, rfl, rfl⟩
+    | occur => rw [renameResume_occur] at same; cases same
+  · rintro ⟨old, rfl, rfl⟩
+    exact renameResume_complete r old leave
+
+/-- A resume renamed to begin a fresh occurrence began one of the same element, in the scope occurrence renamed. -/
+theorem renameResume_occurs {r : Issue → Issue} {resume : Resume} {element : ElementId} {scope : ScopeOccurrenceId} {leave : Leave} :
+    renameResume r resume = .occur element scope leave ↔ ∃ old, resume = .occur element old leave ∧ renameScope r old = scope := by
+  constructor
+  · intro same
+    cases resume with
+    | complete => rw [renameResume_complete] at same; cases same
+    | occur named old left =>
+      rw [renameResume_occur] at same
+      obtain ⟨rfl, rfl, rfl⟩ := Resume.occur.inj same
+      exact ⟨old, rfl, rfl⟩
+  · rintro ⟨old, rfl, rfl⟩
+    exact renameResume_occur r element old leave
+
+/-- A renaming that fixes the occurrence or the scope occurrence a resume names fixes the resume. -/
+theorem renameResume_fixed {r : Issue → Issue} {resume : Resume}
+    (completes : ∀ occurrence leave, resume = .complete occurrence leave → renameId r occurrence = occurrence)
+    (occurs : ∀ element scope leave, resume = .occur element scope leave → renameScope r scope = scope) :
+    renameResume r resume = resume := by
+  cases resume with
+  | complete occurrence leave => rw [renameResume_complete, completes occurrence leave rfl]
+  | occur element scope leave => rw [renameResume_occur, occurs element scope leave rfl]
+
 @[simp] theorem renameRunEnd_resume (r : Issue → Issue) (waiting : Option Resume) :
     renameRunEnd r (.resume waiting) = .resume (waiting.map (renameResume r)) := by
   simp only [renameRunEnd]

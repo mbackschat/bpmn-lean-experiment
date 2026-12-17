@@ -389,13 +389,10 @@ theorem advance_ended {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
       | some occurrence => exact .inr ⟨_, Laws.Step.untriggered_cancel occurrence, rfl⟩
     subst droppedEq
     have ungrouped := (idle run first).2.2
-    rcases resumed : run.onEnd with (_ | ⟨occurrence, leave⟩ | ⟨element, at_, leave⟩) | _
+    rcases resumed : run.onEnd with (_ | resume) | _
     · rw [resumedNone resumed, quieted.slots]
       exact ⟨rfl, Laws.Compensation.runList_erase_isRun _ _ _⟩
-    · have last : Quieted ended t := .inr ⟨_, Laws.Step.untriggered_complete _ _ _ _, resumedComplete _ _ resumed⟩
-      rw [last.slots, quieted.slots]
-      exact ⟨rfl, Laws.Compensation.runList_erase_isRun _ _ _⟩
-    · have last : Quieted ended t := .inr ⟨_, Laws.Step.untriggered_occur _ _ _ _ _, resumedOccur _ _ _ resumed⟩
+    · have last : Quieted ended t := .inr (Laws.Compensation.resumed_untriggered resumedComplete resumedOccur resumed)
       rw [last.slots, quieted.slots]
       exact ⟨rfl, Laws.Compensation.runList_erase_isRun _ _ _⟩
     · rw [resumed] at ungrouped

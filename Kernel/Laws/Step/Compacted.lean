@@ -924,12 +924,8 @@ theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (c
     resumed := fun run member occurrence leave resume => by
       obtain ⟨old, inside, rfl⟩ := compact_runs_of ran moved member
       obtain ⟨original, was, same⟩ := Option.map_eq_some_iff.mp ((renamedRun_resume _ _).symm.trans resume)
-      cases original with
-      | complete a l =>
-        simp only [renameResume_complete, Resume.complete.injEq] at same
-        obtain ⟨rfl, rfl⟩ := same
-        exact renamedSettled (settled.resumed old inside a l was)
-      | occur => simp at same
+      obtain ⟨a, rfl, rfl⟩ := renameResume_completes.mp same
+      exact renamedSettled (settled.resumed old inside a leave was)
     queued := fun _ _ _ _ _ _ queued => by rw [quiet.1] at queued; cases queued
     placed := fun run member scope active => by
       obtain ⟨old, inside, rfl⟩ := compact_bodies ran member

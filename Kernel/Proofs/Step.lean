@@ -543,7 +543,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
   rollBack le state scope _ _ _ parent _ formed stands host _ rolls _ _ := queue_wellFormed
     (Laws.State.clearAll_wellFormed formed (List.mem_map.mpr stands)) ⟨fun _ same => by
       cases same
-      refine ⟨fun _ _ wrong => (by cases wrong), fun waiting held => ?_⟩
+      refine ⟨fun _ _ wrong => absurd wrong.symm Laws.State.complete_ne_occur, fun waiting held => ?_⟩
       simp only [Option.bind_some, Laws.State.suspended?_occur, Option.some.injEq] at held
       subst held
       obtain ⟨entry, inside, link, -⟩ := host

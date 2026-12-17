@@ -846,14 +846,10 @@ theorem advance_formed {precedes : Compensable → Compensable → Prop} {ctx : 
         other ∈ s.slots.compensation.runs ∧ ¬ Keyed scope trigger other := fun other inside => by
       rw [runsEnded, List.mem_filter, Bool.not_eq_true', isRun_false] at inside
       exact inside
-    rcases resumed : run.onEnd with (_ | ⟨occurrence, leave⟩ | ⟨element, at_, leave⟩) | _
+    rcases resumed : run.onEnd with (_ | resume) | _
     · rw [resumedNone resumed]
       exact advanceFormed_filtered tameEnded movesEnded countedEnded runsEnded retainedEnded scopesEnded
-    · have last : Quieted ended t := .inr ⟨_, Laws.Step.untriggered_complete _ _ _ _, resumedComplete _ _ resumed⟩
-      exact advanceFormed_filtered (last.tame tameEnded) (movesEnded.trans last.moves)
-        (fun n => by rw [last.slots]; exact countedEnded n) (by rw [last.slots]; exact runsEnded)
-        (by rw [last.slots]; exact retainedEnded) ((quieted_scopes last).trans scopesEnded)
-    · have last : Quieted ended t := .inr ⟨_, Laws.Step.untriggered_occur _ _ _ _ _, resumedOccur _ _ _ resumed⟩
+    · have last : Quieted ended t := .inr (Laws.Compensation.resumed_untriggered resumedComplete resumedOccur resumed)
       exact advanceFormed_filtered (last.tame tameEnded) (movesEnded.trans last.moves)
         (fun n => by rw [last.slots]; exact countedEnded n) (by rw [last.slots]; exact runsEnded)
         (by rw [last.slots]; exact retainedEnded) ((quieted_scopes last).trans scopesEnded)

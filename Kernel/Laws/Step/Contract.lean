@@ -221,8 +221,7 @@ def PendingIn (rel : State → Prop) (element : ElementId) : Prop :=
 def occursOf (signals : List Signal) : List ElementId :=
   signals.filterMap fun
     | .occur element _ _ _ _ => some element
-    | .compensate _ _ _ _ (some (.occur element _ _)) => some element
-    | .compensate _ _ _ _ (some (.complete _ _)) | .compensate _ _ _ _ none
+    | .compensate _ _ _ _ resume => resume.bind Resume.occurs?
     | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
     | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
 
@@ -241,9 +240,9 @@ theorem mem_occursOf {signals : List Signal} {element : ElementId} :
     cases signal with
     | occur => cases made; exact .inl ⟨_, _, _, _, member⟩
     | compensate scope activity trigger leave resume =>
-      rcases resume with _ | ⟨_, _⟩ | ⟨_, _, _⟩
-      all_goals first | cases made | skip
-      exact .inr ⟨_, _, _, _, _, _, member⟩
+      obtain ⟨waiting, held, reserved⟩ := Option.bind_eq_some_iff.mp made
+      obtain ⟨_, _, resumes⟩ := Laws.State.occurs?_eq.mp reserved
+      exact .inr ⟨_, _, _, _, _, _, resumes ▸ held ▸ member⟩
     | _ => cases made
   · rintro (queued | resumed)
     · obtain ⟨_, _, _, rest⟩ := queued

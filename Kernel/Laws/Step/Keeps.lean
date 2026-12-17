@@ -1134,7 +1134,8 @@ theorem orderJournal_occurPending {schedule : BranchSchedule} {program : Program
   obtain ⟨at_, leave, resumed⟩ := resume
   obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
   rw [Laws.State.renamedRun_resume] at resumed
-  rcases was : run.resume with _ | (⟨_, _⟩ | ⟨element', scope', leave'⟩) <;> simp [was] at resumed
-  exact .inr (.inr ⟨run, runIn, scope', leave', by rw [was, resumed.1]⟩)
+  obtain ⟨old, was, renamed⟩ := Option.map_eq_some_iff.mp resumed
+  obtain ⟨scope, rfl, -⟩ := Laws.State.renameResume_occurs.mp renamed
+  exact .inr (.inr ⟨run, runIn, scope, leave, was⟩)
 
 end Kernel.Laws.Step
