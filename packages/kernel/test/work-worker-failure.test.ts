@@ -18,8 +18,8 @@ import { admit, decodeProgram, rootScope, step, stimulusFromJson, valuesOf, vari
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, boundary, catchEvent, end, errorTrigger, flow, gateway, juel, mapping, replace, serviceWork, variable, withFlows,
-  withOptions, wired,
+  activity, append, base, boundary, catchEvent, end, errorTrigger, externalWork, flow, gateway, juel, mapping, replace, serviceWork, variable,
+  withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -30,11 +30,11 @@ const options = {
 
 const flagged: Json = { condition: { payload: { condition: juel({ identifier: { name: "flag" } }), variableName: null, variableEvents: [] } } };
 
-function admitted(over: Json = {}): Program {
+function admitted(over: Json = {}, work: Json = externalWork()): Program {
   const envelope = { outputs: [mapping("flag", variable("r"))] };
   const json = withFlows(
     append(replace(base(), "T", gateway("P", "parallel", { outgoing: ["p1", "p2"] })),
-      activity("W", serviceWork(), envelope), end("ET"), catchEvent("C", flagged), end("EC")),
+      activity("W", work, envelope), end("ET"), catchEvent("C", flagged), end("EC")),
     flow("p0", "S", "P"), flow("pe", "P", "E"), flow("p1", "P", "W"), flow("p2", "P", "C"), flow("w1", "W", "ET"), flow("c1", "C", "EC"));
   const decoded = decodeProgram(wired(withOptions({ ...json, variables: ["flag"] }, { ...options, ...over })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
@@ -45,12 +45,10 @@ function admitted(over: Json = {}): Program {
 /** `admitted`'s fork with `W` an external task declaring `definitions`, caught by its Error boundary `B` on `E-42`, which
  * keeps the Error's message in `msg`. */
 function erring(definitions: Json[]): Program {
-  const work = serviceWork() as { service: { payload: Json } };
-  const declared = { family: "externalTask", text: "invoices", topic: { literal: { value: "invoices" } }, errorDefinitions: definitions };
   const caught = { boundaries: [boundary("B", errorTrigger({ code: "E-42", messageVariable: "msg" }), { outgoing: ["b1"] })] };
   const json = withFlows(
     append(replace(base(), "T", gateway("P", "parallel", { outgoing: ["p1", "p2"] })),
-      activity("W", { service: { payload: { ...work.service.payload, declared } } }, caught), end("ET"), catchEvent("C", flagged), end("EC"),
+      activity("W", externalWork(definitions), caught), end("ET"), catchEvent("C", flagged), end("EC"),
       end("EB")),
     flow("p0", "S", "P"), flow("pe", "P", "E"), flow("p1", "P", "W"), flow("p2", "P", "C"), flow("w1", "W", "ET"), flow("c1", "C", "EC"),
     flow("b1", "B", "EB"));
@@ -136,6 +134,11 @@ test("the worker's locals land in the task's frame, which its variables pass thr
   const holders = variablesOf(failed.value.variables).map(([scope, entries]) => [scope, entries.map(([name]) => name)] as const);
   assert.deepEqual(holders.filter(([scope]) => scope === rootScope), [[rootScope, ["flag"]]]);
   assert.deepEqual(holders.filter(([scope, names]) => scope !== rootScope && names.length > 0).map(([, names]) => names), [["w"]]);
+});
+
+test("a worker's report on an effect that is no external task is rejected, as CIB has no such report there", () => {
+  assert.deepEqual(run(admitted({}, serviceWork()), [begin, report(1)]),
+    { ok: false, failure: { tag: "rejected", code: "effect-worker-report-not-external" } });
 });
 
 test("under the host-failure reading a worker's report is unsupported, as any technical failure is", () => {

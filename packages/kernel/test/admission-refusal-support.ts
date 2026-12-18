@@ -117,6 +117,12 @@ export const userWork = (over: Json = {}): Json => ({
 /** Service work; `taskDefinition` marks a Task's `bpmnLean:taskDefinition` extension. */
 export const serviceWork = (protocol = "http", operation = "get", delegateRoot: string | null = null, taskDefinition = false): Json =>
   ({ service: { payload: { protocol, operation, keyed: false, declared: null, delegateRoot, resultVariable: null, fields: [], taskDefinition, properties: [], connector: null } } });
+/** Service work bound as `serviceWork()`'s and declared an external task of topic `invoices`, with `errorDefinitions`. */
+export const externalWork = (errorDefinitions: Json[] = []): Json => {
+  const work = serviceWork() as { service: { payload: Json } };
+  const declared = { family: "externalTask", text: "invoices", topic: { literal: { value: "invoices" } }, errorDefinitions };
+  return { service: { payload: { ...work.service.payload, declared } } };
+};
 export const receiveWork = (over: Json = {}, instantiate = false, data: Json = {}): Json =>
   ({ receive: { payload: { message: messageBody(over), instantiate, dataOutputs: [], outputSets: 0, ...data } } });
 /**

@@ -14,13 +14,13 @@ import { test } from "node:test";
 import { decodeProgram, rootScope, step, stimulusFromJson, variablesOf } from "./lean-paired.ts";
 import type { Outcome, State } from "@bpmn-lean/kernel";
 
-import { activity, base, mapping, serviceWork, task, variable, withOptions, wired } from "./admission-refusal-support.ts";
+import { activity, base, externalWork, mapping, serviceWork, task, variable, withOptions, wired } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
 function resultWithReceipt(envelope: Json, localValues: string, outcome: Json = {
   kind: "success", outputs: [{ name: "receipt", value: { kind: "string", value: "r-1" } }],
-}): Outcome {
-  const decoded = decodeProgram(wired(withOptions(task(activity("T", serviceWork(), envelope))(base()), {
+}, work: Json = serviceWork()): Outcome {
+  const decoded = decodeProgram(wired(withOptions(task(activity("T", work, envelope))(base()), {
     localValues, undeclaredWrite: "atInstanceRoot",
   })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
@@ -63,21 +63,27 @@ const workerLocal = (outputs: Json[]): Json => ({
   kind: "success", outputs, locals: [{ name: "w", value: { kind: "string", value: "local" } }],
 });
 
-test("a worker's local ends with a mapped task, read by its outputs, and lands outside one without mappings", () => {
+test("a worker's locals on an effect that is no external task are rejected, as CIB has no such report there", () => {
+  assert.deepEqual(resultWithReceipt({}, "activityLocals", workerLocal([])),
+    { ok: false, failure: { tag: "rejected", code: "effect-worker-report-not-external" } });
+});
+
+// An external task is always a scope (`BpmnParse.java:2553-2556`), so a worker's local ends with it.
+test("a worker's local ends with the external task, mapped or not, and its outputs read it", () => {
   const copied = { inputs: [mapping("correlationId", variable("order"))], outputs: [mapping("copied", variable("w"))] };
-  assert.deepEqual(rootNames(resultWithReceipt(copied, "activityLocals", workerLocal([]))), ["copied", "order"]);
-  assert.deepEqual(rootNames(resultWithReceipt({}, "activityLocals", workerLocal([]))), ["order", "w"]);
+  assert.deepEqual(rootNames(resultWithReceipt(copied, "activityLocals", workerLocal([]), externalWork())), ["copied", "order"]);
+  assert.deepEqual(rootNames(resultWithReceipt({}, "activityLocals", workerLocal([]), externalWork())), ["order"]);
 });
 
 test("a worker's local follows the result's value of its name, which it replaces", () => {
   const outputs = [{ name: "w", value: { kind: "string", value: "variable" } }];
-  const final = resultWithReceipt({}, "activityLocals", workerLocal(outputs));
+  const final = resultWithReceipt({ outputs: [mapping("copied", variable("w"))] }, "activityLocals", workerLocal(outputs), externalWork());
   assert.ok(final.ok);
-  assert.deepEqual(new Map(variablesOf(final.value.variables)).get(rootScope)?.find(([name]) => name === "w")?.[1],
+  assert.deepEqual(new Map(variablesOf(final.value.variables)).get(rootScope)?.find(([name]) => name === "copied")?.[1],
     { tag: "string", value: "local" });
 });
 
 test("the OutputSet reading rejects a worker's local as it rejects any undeclared value", () => {
-  assert.deepEqual(resultWithReceipt({}, "outputSet", workerLocal([])),
+  assert.deepEqual(resultWithReceipt({}, "outputSet", workerLocal([]), externalWork()),
     { ok: false, failure: { tag: "rejected", code: "undeclared-output" } });
 });

@@ -3482,7 +3482,7 @@ A worker's failure report (`handleFailure`, `ExternalTaskEntity.java:402-422`) i
 
 **Evidence:** The cited pinned source (**H**, 2026-12-18); `packages/kernel/test/work-effect-result-values.test.ts`, `packages/kernel/test/work-worker-failure.test.ts`, `packages/kernel/test/admission-refusals-work.test.ts`.
 
-**Boundary:** A worker's locals on a success, its failure report and the task's error definitions on an open external task of a Service Task. Not covered: the retry timeout and the report on a task in incident, which [CIB-LIM-0090](#cib-lim-0090--an-external-task-is-performed-through-the-effect-contract-never-through-cibs-fetch-and-lock-protocol) keeps; an external Send Task or Message throw, refused (`work.send`, `throw.message.implementation`); a local named like the work's own result, which the completion refuses as `duplicate-output`.
+**Boundary:** A worker's locals on a success, its failure report and the task's error definitions on an open external task of a Service Task; a report on any other effect, a delegate's or a script's, which CIB has no worker for, is rejected (`effect-worker-report-not-external`) rather than given a meaning. Not covered: the retry timeout and the report on a task in incident, which [CIB-LIM-0090](#cib-lim-0090--an-external-task-is-performed-through-the-effect-contract-never-through-cibs-fetch-and-lock-protocol) keeps; an external Send Task or Message throw, refused (`work.send`, `throw.message.implementation`); a local named like the work's own result, which the completion refuses as `duplicate-output`.
 
 ## Permitted operational-detail register
 

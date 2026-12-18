@@ -593,9 +593,14 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
   const place = localPlace(ctx, item.element, item.id.occurrence, item.scope, state);
   const locals = (values: readonly Binding[]): readonly Binding[] => rule === LocalValues.OutputSet ? [] : values;
   const activity = element === null ? null : elementActivity(element);
-  const definitions = (activity === null ? null : workService(activity[1].work))?.declared?.errorDefinitions ?? [];
+  const declared = (activity === null ? null : workService(activity[1].work))?.declared ?? null;
+  const definitions = declared?.errorDefinitions ?? [];
+  // Only an external task's worker reports beyond the result (CIB-EXT-0066): a report on another effect would give it a
+  // meaning CIB has none for, so the input is rejected.
+  const external = declared?.family === ImplementationFamily.ExternalTask;
   switch (outcome.tag) {
     case EffectOutcomeTag.Success: {
+      if (outcome.locals.length > 0 && !external) return failed(FailureTag.Rejected, "effect-worker-report-not-external");
       const admitted = admitValues(ctx.program.options.bounds, [...outcome.outputs, ...outcome.locals].map(([, value]) => value));
       if (!admitted.ok) return failedWith(admitted.failure);
       const defined = definedError(ctx, workerReads(ctx, state, item, outcome.outputs, outcome.locals), false, definitions);
@@ -635,6 +640,7 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
         // no Conditional item is offered the writes (`Writer.offered`); it stores its message and sets the task's retries to
         // its absolute count, opening the incident at 0 (`ExternalTaskEntity.java:402-422`, `:443-453`; R-N3 E3, E4, E7).
         const worker = outcome.worker;
+        if (!external) return failed(FailureTag.Rejected, "effect-worker-report-not-external");
         switch (ctx.program.options.technicalFailure) {
           case TechnicalFailure.HostFailure:
             // dynamic-only(mechanism PLAN:P2): a host failure is an input; no admission can tell whether it will arrive.
@@ -671,8 +677,7 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
         // An external task's result is its worker's client command, not a job's run: CIB rolls the command back on a
         // failed continuation, the task stays locked and no retry is spent (`HandleExternalTaskCmd.java:21-23`, CIB-DEV-0018).
         case FailureCauseTag.Continuation: {
-          const service = activity === null ? null : workService(activity[1].work);
-          if (service?.declared?.family === ImplementationFamily.ExternalTask) return failed(FailureTag.RolledBack, outcome.cause.code);
+          if (external) return failed(FailureTag.RolledBack, outcome.cause.code);
           return technicalFailure(ctx, item, null, state);
         }
         case FailureCauseTag.Reported:

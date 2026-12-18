@@ -449,9 +449,14 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
   let rule := ctx.program.options.localValues
   let place := localPlace ctx item.element item.id.occurrence item.scope state
   let locals (values : List (String × Value)) := if rule == .outputSet then [] else values
-  let definitions := ((activity.bind (·.work.service?)).bind (·.declared)).elim [] (·.errorDefinitions)
+  let declared := (activity.bind (·.work.service?)).bind (·.declared)
+  let definitions := declared.elim [] (·.errorDefinitions)
+  -- Only an external task's worker reports beyond the result (CIB-EXT-0066): a report on another effect would give it a
+  -- meaning CIB has none for, so the input is rejected.
+  let external := declared.any (·.family == .externalTask)
   match outcome with
   | .success patch workerLocals => do
+    if !workerLocals.isEmpty && !external then .error (.rejected "effect-worker-report-not-external")
     admitValues ctx.program.options.bounds ((patch ++ workerLocals).map (·.2))
     if let some code ← definedError ctx (workerReads ctx state item patch workerLocals) false definitions then
       return ← raiseFrom ctx item place code (item.kind.view.effect.bind (·.errorMessage)) patch workerLocals state
@@ -477,6 +482,7 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
   -- Conditional item is offered the writes (`Writer.offered`); it stores its message and sets the task's retries to its
   -- absolute count, opening the incident at 0 (`ExternalTaskEntity.java:402-422`, `:443-453`; R-N3 E3, E4, E7).
   | .technicalFailure message (some worker) _ => do
+    if !external then .error (.rejected "effect-worker-report-not-external")
     match ctx.program.options.technicalFailure with
     -- dynamic-only(mechanism PLAN:P2): a host failure is an input; no admission can tell whether it will arrive.
     | .hostFailure => .error (.unsupported "effect-technical-failure")
@@ -503,7 +509,7 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
   -- An external task's result is its worker's client command, not a job's run: CIB rolls the command back on a failed
   -- continuation, the task stays locked and no retry is spent (`HandleExternalTaskCmd.java:21-23`, CIB-DEV-0018).
   | .technicalFailure _ none (.continuation code) =>
-    if (activity.bind (·.work.service?)).any (·.declared.any (·.family == .externalTask)) then .error (.rolledBack code)
+    if external then .error (.rolledBack code)
     else technicalFailure ctx item none state
   | .technicalFailure message none .reported => technicalFailure ctx item message state
 
