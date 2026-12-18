@@ -150,6 +150,7 @@ public import Kernel.Laws.State.Fire
 public import Kernel.Laws.State.Frames
 public import Kernel.Laws.State.Held
 public import Kernel.Laws.State.History
+public import Kernel.Laws.State.Identity
 public import Kernel.Laws.State.Initial
 public import Kernel.Laws.State.InstanceAfterJob
 public import Kernel.Laws.State.Invariant
