@@ -75,7 +75,9 @@ def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurre
 written by signals of their own ahead of the completion, so the Call's outgoing conditions read them whatever the
 condition order, as CIB passes them to the Call's execution before it leaves (`PvmAtomicOperationProcessEnd.java:61,90`,
 `CallableElementActivityBehavior.java:132-159`): the outward ones first, then those marked local, which `locals` places
-where the Call's own locals live (R-50), as CIB evaluates and sets the two lists in that order (`:135-139`). -/
+where the Call's own locals live (R-50), as CIB evaluates and sets the two lists in that order (`:135-139`). The Call
+then completes with the empty submission, so its output parameters run as any Activity's do as it leaves (R-56,
+CIB-EXT-0031, `ExecutionEntity.java:518-525`). -/
 def returnFromCall (ctx : Ctx) (_ : Header) (_ : ActivityPayload) (work : CallWork) (root : ScopeOccurrence)
     (owner : Occurrence) (locals : List (String × Value) → State → Outcome) (state : State) : Outcome := do
   let copies := copiedMappings work.outputs
@@ -84,7 +86,7 @@ def returnFromCall (ctx : Ctx) (_ : Header) (_ : ActivityPayload) (work : CallWo
   let passed := if outputs.isEmpty then state else state.signal
     (.write (state.ownScope owner.id owner.scope) outputs { rule := .outward, source := .occurrence (state.keyOf owner) })
   let passed ← locals own passed
-  .ok (passed.signal (.complete owner.id .outgoing (.values []) .outward))
+  .ok (passed.signal (.complete owner.id .outgoing (.activity .outputSet [] []) .outward))
 
 /-- What `PropagationHooks.callOutputs` writes when a raised Error or Escalation reaches the called root `root`: its
 Call's output mappings evaluated against the called instance, to be written outward from the Call's own frame

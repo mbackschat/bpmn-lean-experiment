@@ -13,8 +13,8 @@ import { decodeProgram, hostView, rootScope, step, stimulusFromJson, valuesOf, v
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, callWork, definitionRef, end, literalValue, mapping, receiveWork, scriptWork, start, task, text,
-  variable, wired, withFlows, withOptions, flow,
+  activity, append, base, boundary, callWork, definitionRef, end, escalationTrigger, literalValue, mapping, receiveWork, scriptWork,
+  start, task, text, userWork, variable, wired, withFlows, withOptions, flow,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -75,3 +75,28 @@ test("a Call evaluates its camunda:in copies and business key in its own frame",
   });
   assert.ok(delivered.ok, JSON.stringify(delivered));
 });
+
+/**
+ * R-56 (c): `T` copies `c = "copied"` out of `Called` and maps the output parameter `p` from it, which CIB runs as the
+ * Call's execution ends, after the copies (`ExecutionEntity.java:518-525`); with `raising`, `Called` ends in the
+ * Escalation `X`, which `T`'s interrupting boundary `B` catches into the User Task `W`, and the cancel that destroys
+ * the Call's execution runs `p` as well (`PvmAtomicOperationCancelActivity.java:60`).
+ */
+function returning(raising: boolean): State {
+  const env = { outputs: [mapping("p", variable("c"))], boundaries: raising ? [boundary("B", escalationTrigger({ code: "X" }))] : [] };
+  const called = withFlows(
+    append(task(activity("T", callWork({ outputs: [mapping("c", literalValue(str("copied")))] }), env))(base()),
+      start("CS"), end("CE", raising ? { escalation: { payload: { code: "X" } } } : "none"), activity("W", userWork())),
+    flow("CS_out", "CS", "CE"), ...(raising ? [flow("fb", "B", "W")] : []));
+  return started(decoded(withOptions({
+    ...called,
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
+  }, { undeclaredWrite: "atInstanceRoot", outputContext: "activityScope", raisedCallOutputs: "atCalledRoot", errorPathOutputs: "mapped" })));
+}
+
+for (const raising of [false, true]) {
+  test(`a Call runs its output parameters ${raising ? "when its own interrupting boundary catches" : "as it returns"}, after its out copies`, () => {
+    const root = new Map(variablesOf(returning(raising).variables)).get(rootScope);
+    assert.deepEqual(root, [["c", { tag: "string", value: "copied" }], ["p", { tag: "string", value: "copied" }]]);
+  });
+}

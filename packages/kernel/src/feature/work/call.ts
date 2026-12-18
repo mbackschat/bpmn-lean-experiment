@@ -22,6 +22,7 @@ import {
   programProcessChildren,
   programPublicId,
   workCall,
+  LocalValues,
   type ActivityPayload,
   type CallWork,
   type CalledProcess,
@@ -56,7 +57,7 @@ import {
   SemanticCause,
   semanticFailure,
   scopeOf,
-  outputValues,
+  activityOutputs,
 } from "../../state.js";
 import { enterCalled } from "../../state/called.js";
 import { ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, ctxRequireMappings, evalContext, type Ctx } from "../../hooks.js";
@@ -134,6 +135,8 @@ export function invoke(ctx: Ctx, header: Header, work: CallWork, occurrence: Occ
  * condition order, as CIB passes them to the Call's execution before it leaves (`PvmAtomicOperationProcessEnd.java:61,90`,
  * `CallableElementActivityBehavior.java:132-159`): the outward ones first, then those marked local, which `locals`
  * places where the Call's own locals live (R-50), as CIB evaluates and sets the two lists in that order (`:135-139`).
+ * The Call then completes with the empty submission, so its output parameters run as any Activity's do as it leaves
+ * (R-56, CIB-EXT-0031, `ExecutionEntity.java:518-525`).
  */
 export function returnFromCall(
   ctx: Ctx,
@@ -155,7 +158,7 @@ export function returnFromCall(
     writer: { rule: WriteRule.Outward, source: { tag: WriteSourceTag.Occurrence, key: keyOf(state, owner) } } });
   const passed = locals(own.value, outward);
   if (!passed.ok) return passed;
-  return committed(signal(passed.value, completeSignal(owner.id, leaveOutgoing, outputValues([]), WriteRule.Outward)));
+  return committed(signal(passed.value, completeSignal(owner.id, leaveOutgoing, activityOutputs(LocalValues.OutputSet, [], []), WriteRule.Outward)));
 }
 
 /**

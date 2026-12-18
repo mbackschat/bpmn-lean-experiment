@@ -86,6 +86,7 @@ import {
   exitOwner,
   stands,
   callerFrame,
+  occurrenceSource,
 } from "../state.js";
 import {
   ScopeRole, boundaryFire, clearInside, disarm, failExit, ctxLastPath, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRerunsOutputs,
@@ -367,19 +368,24 @@ function catchDecided(hooks: PropagationHooks, ctx: Ctx, origin: Origin, scope: 
  */
 function interruptedOutputs(ctx: Ctx, occurrence: ScopeOccurrence, parent: ScopeOccurrenceId, state: State): Outcome {
   const element = occurrence.element === null ? null : programElement(ctx.program, occurrence.element);
-  const mappings = (element === null ? null : elementScope(element))?.[1].envelope.outputs ?? [];
+  const called = calledRoot(state, occurrence.id);
+  const mappings = (called ? (element === null ? null : elementEnvelope(element))?.outputs
+    : (element === null ? null : elementScope(element))?.[1].envelope.outputs) ?? [];
   const selected = ctx.program.options.errorPathOutputs;
   switch (selected) {
     case ErrorPathOutputs.Mapped: {
       if (mappings.length === 0) return committed(state);
+      const frame = occurrence.occurrence === null ? null : localScope(state, occurrence.occurrence);
+      const own = called ? (frame === null ? [] : ownVariables(state, frame)) : ownVariables(state, occurrence.id);
+      const source = called && occurrence.occurrence !== null ? occurrenceSource(state, occurrence.occurrence) : scopeSource(state, occurrence.id);
       const above = scopeOccurrenceParent(occurrence);
       const outer = above === null ? [] : visible(state, ctx.program, above);
-      const reads = ctxOutputReads(ctx, state.logicalTimeMs, ownVariables(state, occurrence.id), [], outer);
+      const reads = ctxOutputReads(ctx, state.logicalTimeMs, own, [], outer);
       const outputs = ctxRequireMappingsWith(ctx, reads, mappings);
       if (!outputs.ok) return outputs;
       return committed(signal(state, {
         tag: SignalTag.Write, scope: parent, writes: outputs.value,
-        writer: { rule: WriteRule.Outward, source: scopeSource(state, occurrence.id) },
+        writer: { rule: WriteRule.Outward, source },
       }));
     }
     case ErrorPathOutputs.None:

@@ -224,18 +224,28 @@ then destroys the executions below it, leaf first, and the Scope's own last, eac
 (`BpmnExceptionHandler.java:146-153`, `PvmAtomicOperationDeleteCascade.java:37-66`, `ExecutionEntity.java:521-525`,
 `OutputParameter.execute`, CIB-EXT-0016). Both writes have applied (`catchDecided`), so the mappings read the state as
 they find it. `destroy` runs the same parameter list as a normal completion (`IoMapping.java:44-48`), so the outputs
-read as `Scopes.completeScope`'s do: under `OutputContext.activityScope` a later one reads an earlier one's write. -/
+read as `Scopes.completeScope`'s do: under `OutputContext.activityScope` a later one reads an earlier one's write. A
+called root the Call's own boundary interrupts stands for the Call (R-56): the Call's output parameters run over its own
+frame, after its raised output copies (`callOutputs`), as CIB's cancel destroys the Call's execution, with the Call as
+the writer. -/
 def interruptedOutputs (ctx : Ctx) (occurrence : ScopeOccurrence) (parent : ScopeOccurrenceId) (state : State) :
     Outcome :=
-  let mappings := (((occurrence.element.bind ctx.program.element?).bind (·.scope?)).map (·.2.envelope.outputs)).getD []
+  let element := occurrence.element.bind ctx.program.element?
+  let called := state.calledRoot occurrence.id
+  let mappings := (if called then (element.bind (·.envelope?)).map (·.outputs)
+    else (element.bind (·.scope?)).map (·.2.envelope.outputs)).getD []
   match ctx.program.options.errorPathOutputs with
   | .mapped =>
     if mappings.isEmpty then .ok state
     else
+      let own := if called then ((occurrence.occurrence.bind state.localScope?).map state.ownVariables).getD []
+        else state.ownVariables occurrence.id
+      let source := if called then (occurrence.occurrence.map state.occurrenceSource).getD (state.scopeSource occurrence.id)
+        else state.scopeSource occurrence.id
       let outer := (occurrence.parent.map (state.visible ctx.program)).getD []
-      let reads := ctx.outputReads state.logicalTimeMs (state.ownVariables occurrence.id) [] outer
+      let reads := ctx.outputReads state.logicalTimeMs own [] outer
       (ctx.requireMappingsWith reads mappings).map fun outputs =>
-        state.signal (.write parent outputs { rule := .outward, source := state.scopeSource occurrence.id })
+        state.signal (.write parent outputs { rule := .outward, source })
   | .none => .ok state
 
 /-- The scope occurrence a Cancel caught at `occurrence` rolls back (I15): the nearest scope occurrence of the

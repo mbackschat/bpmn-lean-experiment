@@ -601,7 +601,7 @@ private theorem returnFromCall_passed {ctx : Ctx} {header : Header} {payload : A
         (state.occurrenceSource owner.id) owner.scope) state = .ok after) :
     ∃ first passed, (first = state ∨ ∃ target writes writer, first = state.signal (.write target writes writer)) ∧
       (passed = first ∨ ∃ target writes writer, passed = first.signal (.write target writes writer)) ∧
-      after = passed.signal (.complete owner.id .outgoing (.values []) .outward) := by
+      after = passed.signal (.complete owner.id .outgoing (.activity .outputSet [] []) .outward) := by
   unfold Feature.Work.Call.returnFromCall at ran
   obtain ⟨_, _, ran⟩ := ok_bind ran
   obtain ⟨_, _, ran⟩ := ok_bind ran
@@ -1001,7 +1001,7 @@ theorem completeCall_queues {ctx : Ctx} {header : Header} {payload : ActivityPay
     {owner : Occurrence} {state after : State}
     (ran : Feature.Work.completeCall ctx header payload root owner state = .ok after) :
     ∃ queued : List Signal, (∀ signal ∈ queued, ∃ scope outputs writer, signal = .write scope outputs writer) ∧
-      after = { state with batchSignals := state.batchSignals ++ (queued ++ [.complete owner.id .outgoing (.values []) .outward]) } := by
+      after = { state with batchSignals := state.batchSignals ++ (queued ++ [.complete owner.id .outgoing (.activity .outputSet [] []) .outward]) } := by
   unfold Feature.Work.completeCall at ran
   split at ran
   · obtain ⟨first, passed, made, rest⟩ := returnFromCall_passed ran

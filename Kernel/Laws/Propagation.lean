@@ -324,9 +324,10 @@ theorem interruptedOutputs_keeps {inv : State → Prop} {ctx : Ctx} (ops : Propa
   dsimp only at ran
   repeat' split at ran
   all_goals first | (cases ran; exact ⟨holds, rfl⟩) | skip
-  obtain ⟨outputs, _, made⟩ := ok_map ran
-  subst made
-  exact ⟨ops.write _ _ _ _ holds, (ops.signalFrame _ _).1⟩
+  all_goals
+    obtain ⟨outputs, _, made⟩ := ok_map ran
+    subst made
+    exact ⟨ops.write _ _ _ _ holds, (ops.signalFrame _ _).1⟩
 
 /-- An Error exit's detour records the catch it was taken at (R-22): the compensation it queues resumes by re-raising
 toward `catcher` and `element`, the scope occurrence and the catcher the search decided at, which a re-raise is offered
@@ -929,9 +930,10 @@ theorem interruptedOutputs_quiet {occurrence : ScopeOccurrence} {parent : ScopeO
   dsimp only at ran
   repeat' split at ran
   all_goals first | (cases ran; exact .refl _) | skip
-  obtain ⟨outputs, _, made⟩ := ok_map ran
-  subst made
-  exact (Appends.refl _).signal facts (steps.write _ _ _)
+  all_goals
+    obtain ⟨outputs, _, made⟩ := ok_map ran
+    subst made
+    exact (Appends.refl _).signal facts (steps.write _ _ _)
 
 include facts steps calm in
 /-- An Error exit's detour appends no observable fact but its compensation's signal. -/

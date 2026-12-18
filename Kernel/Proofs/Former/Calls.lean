@@ -633,7 +633,7 @@ theorem returnContinuesCaller {hooks : Hooks} (call : hooks.completeCall = Featu
   intro ctx header payload root occurrence state after _ ran
   rw [call] at ran
   obtain ⟨queued, written, rfl⟩ := Laws.Work.completeCall_queues ran
-  refine ⟨⟨queued ++ [.complete occurrence.id .outgoing (.values []) .outward],
+  refine ⟨⟨queued ++ [.complete occurrence.id .outgoing (.activity .outputSet [] []) .outward],
     by unfold Laws.State.Queues; exact Laws.State.allSignals_append _ _,
     fun signal member id leave writes rule same => ?_⟩,
     fun other inside _ => inside, fun item inside _ => Laws.State.items_same inside rfl, rfl⟩
