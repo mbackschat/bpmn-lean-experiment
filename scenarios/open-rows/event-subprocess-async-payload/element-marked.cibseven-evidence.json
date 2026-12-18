@@ -78,10 +78,6 @@
         "afterCommandId": "s02-deliver-StartEvent_Alert",
         "tasks": [
           {
-            "elementId": "Inspect",
-            "name": "Inspect"
-          },
-          {
             "elementId": "Wait",
             "name": "Wait"
           }
@@ -295,28 +291,6 @@
           {
             "id": {
               "processInstanceId": "Instance_1",
-              "elementId": "Inspect",
-              "activation": 1
-            },
-            "definition": null,
-            "detail": {
-              "kind": "userTask",
-              "name": "Inspect",
-              "assignee": null,
-              "candidateUsers": [],
-              "candidateGroups": [],
-              "formKey": null,
-              "formFields": [],
-              "dueDate": null,
-              "followUpDate": null,
-              "priority": null,
-              "inputs": []
-            },
-            "input": "command"
-          },
-          {
-            "id": {
-              "processInstanceId": "Instance_1",
               "elementId": "StartEvent_Alert",
               "activation": 1
             },
@@ -353,13 +327,29 @@
               "inputs": []
             },
             "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Watch",
+              "activation": 1,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "before",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
           }
         ]
       },
       {
         "kind": "command",
         "commandId": "s03-run-Watch-job",
-        "outcome": "rejected"
+        "outcome": "committed"
       },
       {
         "kind": "state",
