@@ -100,11 +100,6 @@ def asQuery {α : Type} (run : State → Except Failure α) : State → Except F
 /-- No requirement beyond the bound. -/
 def NoExtra (_ : Effect) : Prop := True
 
-/-- **An idle check's completion places its work in the scope occurrence it completes and removes all of it**
-(`Idle.IdleCovers`' `idleAt` and `idleRemoves`). -/
-def IdleAt (scope : ScopeOccurrenceId) (element : ElementId) (effect : Effect) : Prop :=
-  effect.places ⟨scope, element⟩ ∧ ∃ removed, effect.removes removed ∧ ∀ element', removed ⟨scope, element'⟩
-
 /-! ## The record -/
 
 /-- **Each hook's footprint soundness** (KD2′), one clause per `Hooks` field a closure unit runs, each a `HookBound` at
@@ -164,12 +159,14 @@ structure HookSound (hooks : Hooks) (Holds : Program → State → Prop)
   arriveLink : ∀ ctx header payload occurrence s, Holds ctx.program s →
     HookBound ctx.program (Holds ctx.program) bounded (EntersAt ctx.program header.id) NoExtra
       (asStep (hooks.arriveLink ctx header payload occurrence)) s
-  /-- An idle check's completion of a Sub-Process, an Event Sub-Process or the like. -/
+  /-- An idle check's completion of a Sub-Process, an Event Sub-Process or the like. It only queues the owner's
+  completion: the removal of the scope occurrence and the place `Idle.IdleCovers`' `idleAt` and `idleRemoves` name belong
+  to the idle check's unit, whose absorbed completion `Step` runs, so they are no clause here. -/
   completeScope : ∀ ctx header payload scope occurrence s, Holds ctx.program s →
-    HookBound ctx.program (Holds ctx.program) bounded (CompletesAt ctx.program header.id) (IdleAt scope.id header.id)
+    HookBound ctx.program (Holds ctx.program) bounded (CompletesAt ctx.program header.id) NoExtra
       (asStep (hooks.completeScope ctx header payload scope occurrence)) s
   completeCall : ∀ ctx header payload scope occurrence s, Holds ctx.program s →
-    HookBound ctx.program (Holds ctx.program) bounded (CompletesAt ctx.program header.id) (IdleAt scope.id header.id)
+    HookBound ctx.program (Holds ctx.program) bounded (CompletesAt ctx.program header.id) NoExtra
       (asStep (hooks.completeCall ctx header payload scope occurrence)) s
   completeBody : ∀ ctx header envelope loop occurrence s, Holds ctx.program s →
     HookBound ctx.program (Holds ctx.program) bounded (CompletesAt ctx.program header.id) NoExtra
