@@ -17,7 +17,7 @@
  * is queued: several Conditional items can be true in one step, and a firing queued after this one must find them
  * closed (BPMN 2.0.2 §10.5.6: a gateway takes only its first event).
  */
-import { programJobPrioritySource,
+import { programJobPrioritySource, programStandingEventStart,
   untypedNull,
   MalformedTimer,
   MessageNames,
@@ -807,7 +807,8 @@ function fireCatch(
  * receiver of the same stimulus finds them gone; a non-interrupting one continues as `afterFiring` says. The scopes
  * feature starts the occurrence, which begins the start Event with the reservation, if any; the values the firing
  * admitted are written outward from the new occurrence once it is entered (`step.ts#writeStart`), never installed as
- * its locals.
+ * its locals. A start that stands its `asyncBefore` as a job (`programStandingEventStart`, R-37) hands the Event
+ * Sub-Process no reservation: an interrupting one's goes with the scope occurrence it clears; a closed Timer's is refused.
  */
 function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: ElementId, item: OpenItem, fired: Fired, state: State): Outcome {
   const element = programElement(ctx.program, eventSubProcess);
@@ -818,9 +819,18 @@ function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: El
   const admitted = admitFiring(hooks, ctx, subscription, item, fired, state);
   if (!admitted.ok) return failedWith(admitted.failure);
   const [current, values] = admitted.value;
-  const [after, inner] = interrupting
-    ? [withdrawHeld(withdrawInside(withdrawHost(closeItem(current, item.id), item.scope), item.scope), item.scope), item.id.occurrence] as const
-    : afterFiring(current, item);
+  const standing = programStandingEventStart(ctx.program, eventSubProcess) === item.element;
+  if (interrupting) {
+    const cleared = withdrawHeld(withdrawInside(withdrawHost(closeItem(current, item.id), item.scope), item.scope), item.scope);
+    return committed(signal(cleared, {
+      tag: SignalTag.Begin,
+      request: beginRequest({ element: eventSubProcess, scope: item.scope, writes: values, inner: standing ? null : item.id.occurrence }),
+    }));
+  }
+  const [after, inner] = afterFiring(current, item);
+  // dynamic-only(mechanism CIB-LIM-0139): admission refuses every start's mark (`job.asynchronous.start`); dropping the
+  // closed Timer's reservation (R-37) is a removal of a record no frame record carries.
+  if (standing && inner !== null) return failed(FailureTag.Unsupported, "job.asynchronous.repeatingTimerStart");
   return committed(signal(after, {
     tag: SignalTag.Begin,
     request: beginRequest({ element: eventSubProcess, scope: item.scope, writes: values, inner }),

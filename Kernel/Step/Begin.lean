@@ -165,6 +165,15 @@ def activityEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : Activ
     { boundaries := opensBoundaries payload.envelope, timers := hooks.openTimers ctx payload occurrence
       behave := hooks.behaveActivity ctx header payload occurrence inputs state })
 
+/-- What an entered Scope's occurrence runs: its start's begin (`Hooks.behaveSubProcess`), or, where its start stands its
+`asyncBefore` as a job (`Program.standingEventStart?`, R-37), that job in the begin's place (`Hooks.standBefore`), whose run
+begins the start afresh in the entered scope occurrence. -/
+def scopeBehave (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePayload) (entry : ScopeEntry)
+    (scope : ScopeOccurrenceId) : State → Outcome :=
+  match ctx.program.standingEventStart? header.id with
+  | some start => hooks.standBefore ctx start none scope
+  | none => hooks.behaveSubProcess ctx header payload entry scope
+
 /-- The entry of a Scope occurrence, with an Event Sub-Process start's values (`writeStart`). -/
 def scopeEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : Occurrence)
     (entry : ScopeEntry) (writes : List (String × Value)) (state : State) : Except Failure (State × Option Proceeds) := do
@@ -173,7 +182,7 @@ def scopeEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePay
   | (entered, some scope) =>
     .ok (← writeStart hooks ctx occurrence.id writes entered,
       some { boundaries := opensBoundaries payload.envelope, opened := some scope
-             behave := hooks.behaveSubProcess ctx header payload entry scope })
+             behave := scopeBehave hooks ctx header payload entry scope })
 
 /-- The entry of a Multi-Instance body. -/
 def bodyEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (envelope : Envelope) (loop : MultiInstance)

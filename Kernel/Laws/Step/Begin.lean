@@ -232,6 +232,14 @@ theorem activityEntry_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload 
   cases ran
   exact ⟨inputs, entry, rfl⟩
 
+/-- An entered Scope's behaviour: its start's job where the start stands one (R-37), else its start's begin. -/
+theorem scopeBehave_eq {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : ScopePayload} {entry : ScopeEntry}
+    {scope : ScopeOccurrenceId} : scopeBehave hooks ctx header payload entry scope =
+      match ctx.program.standingEventStart? header.id with
+      | some start => hooks.standBefore ctx start none scope
+      | none => hooks.behaveSubProcess ctx header payload entry scope := by
+  unfold scopeBehave; rfl
+
 /-- What a committed `scopeEntry` ran: the entry hook, and unless it held, the start values. -/
 theorem scopeEntry_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : ScopePayload}
     {occurrence : Occurrence} {entry : ScopeEntry} {writes : List (String × Value)} {state after : State}
@@ -240,7 +248,7 @@ theorem scopeEntry_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : S
       ((scope? = none ∧ result = none ∧ after = entered) ∨ ∃ scope, scope? = some scope ∧
         writeStart hooks ctx occurrence.id writes entered = .ok after ∧
         result = some { boundaries := opensBoundaries payload.envelope, opened := some scope
-                        behave := hooks.behaveSubProcess ctx header payload entry scope }) := by
+                        behave := scopeBehave hooks ctx header payload entry scope }) := by
   unfold scopeEntry at ran
   obtain ⟨⟨entered, scope?⟩, entering, ran⟩ := bind_ok ran
   refine ⟨entered, scope?, entering, ?_⟩

@@ -959,6 +959,15 @@ def standingStart? (program : Program) (id : ElementId) : Option StartPayload :=
   (program.children none).findSome? fun child => child.start?.bind fun (header, payload) =>
     if header.id == id && payload.envelope.asyncBefore then some payload else none
 
+/-- The triggered start Event of the Event Sub-Process `scope` where its `asyncBefore` stands as a job (R-37): its job
+stands inside the scope occurrence the firing entered, in place of the start's begin, and its run begins the start
+afresh there, as CIB creates the start's job once the Event Sub-Process's scope execution exists
+(`PvmExecutionImpl.java:632-648`). Read off the Event Sub-Process's children, so the job's element is one the entered scope
+occurrence declares. A start no subscription triggers, an embedded Sub-Process's, is none. -/
+def standingEventStart? (program : Program) (scope : ElementId) : Option ElementId :=
+  (program.children (some scope)).findSome? fun child => child.start?.bind fun (header, payload) =>
+    if payload.subscription.isSome && payload.envelope.asyncBefore then some header.id else none
+
 /-- Whether the process an instance runs declares the item `name`: the root process for `none`, else the called
 process of the definition its Call bound. -/
 def declares (program : Program) (definition : Option DefinitionRef) (name : String) : Bool :=

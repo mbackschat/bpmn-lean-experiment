@@ -439,7 +439,9 @@ Sub-Process it interrupts (`State.withdrawHost`, CIB-INT-0044) and every item in
 receiver of the same stimulus finds them gone; a non-interrupting one continues as `afterFiring` says. The scopes
 feature starts the occurrence, which begins the start Event with the reservation, if any; the values
 the firing admitted are written outward from the new occurrence once it is entered (`Step.writeStart`), never installed
-as its locals. -/
+as its locals. A start that stands its `asyncBefore` as a job (`Program.standingEventStart?`, R-37) hands the Event
+Sub-Process no reservation, since the job's run begins the start afresh: an interrupting one's reservation goes with the
+scope occurrence it clears, as it lies there; a closed Timer's, which nothing would clear, is refused. -/
 def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : ElementId) (item : OpenItem) (fired : Fired) (state : State) :
     Outcome := do
   let start := (ctx.program.element? eventSubProcess).bind (·.scope?) |>.bind fun (_, payload) => ctx.eventStart payload
@@ -447,12 +449,17 @@ def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : E
   | none => .error (.semanticFailure .invariant "event-start-without-event-subprocess")
   | some (subscription, interrupting) =>
     let (state, values) ← admitFiring hooks ctx subscription item fired state
-    let (state, inner) :=
-      if interrupting then
-        ((((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope,
-          some item.id.occurrence)
-      else afterFiring state item
-    .ok (state.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values, inner }))
+    let standing := ctx.program.standingEventStart? eventSubProcess == some item.element
+    if interrupting then
+      let cleared := (((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope
+      .ok (cleared.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values
+                                    inner := if standing then none else some item.id.occurrence }))
+    else
+      let (state, inner) := afterFiring state item
+      -- dynamic-only(mechanism CIB-LIM-0139): admission refuses every start's mark (`job.asynchronous.start`); dropping
+      -- the closed Timer's reservation (R-37) is a removal of a record no frame record (`FrameAlongside`) carries.
+      if standing && inner.isSome then .error (.unsupported "job.asynchronous.repeatingTimerStart")
+      else .ok (state.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values, inner }))
 
 /-- A Multi-Instance instance's job ran (R-01): its item closes and the instance's staged reservation, which the job
 stands on, begins in the instance's scope occurrence, continuing into its body as the reservation says. The run is its

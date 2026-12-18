@@ -1321,6 +1321,18 @@ export function programChildren(program: Program, parent: ElementId | null): rea
 }
 
 /**
+ * Lean's `Program.standingEventStart?`: the triggered start Event of the Event Sub-Process `scope` where its `asyncBefore`
+ * stands as a job (R-37), inside the scope occurrence the firing entered, in place of the start's begin.
+ */
+export function programStandingEventStart(program: Program, scope: ElementId): ElementId | null {
+  for (const child of programChildren(program, scope)) {
+    const start = elementStart(child);
+    if (start !== null && start[1].subscription !== null && start[1].envelope.asyncBefore) return start[0].id;
+  }
+  return null;
+}
+
+/**
  * Lean's `Program.standingStart?`: the start Event `id` of the root process where its `asyncBefore` stands as a job
  * (R-37): the instance starts with that job in place of the start's begin, as CIB makes the process start the job's
  * operation (`PvmAtomicOperationProcessStart.java:31-38`). Read off the root's children, so the job's element is one the

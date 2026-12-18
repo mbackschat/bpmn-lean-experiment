@@ -14,7 +14,8 @@
  * (`Hooks.writeOutputs`, `Hooks.written`, guard 17).
  */
 import {
-  ElementTag, EventRoleTag, assertNever, elementEnvelope, elementHeader, programElement, programSourceType, triggerTimer,
+  ElementTag, EventRoleTag, assertNever, elementEnvelope, elementHeader, programElement, programSourceType,
+  programStandingEventStart, triggerTimer,
   type ActivityPayload, type Element, type Envelope, type EventPayload, type GatewayPayload, type Header, type MultiInstance, type Program,
   type FlowId, type ScopePayload, type StartPayload,
 } from "../il/types.js";
@@ -239,8 +240,21 @@ export function scopeEntry(
   if (scope === null) return committed([after, null]);
   const written = writeStart(hooks, ctx, occurrence.id, writes, after);
   if (!written.ok) return failedWith(written.failure);
-  return committed([written.value, proceeds((current) => hooks.behaveSubProcess(ctx, header, payload, entry, scope, current),
+  return committed([written.value, proceeds(scopeBehave(hooks, ctx, header, payload, entry, scope),
     { boundaries: opensBoundaries(payload.envelope), opened: scope })]);
+}
+
+/**
+ * Lean's `scopeBehave`: what an entered Scope's occurrence runs, its start's begin, or, where its start stands its
+ * `asyncBefore` as a job (`programStandingEventStart`, R-37), that job in the begin's place.
+ */
+function scopeBehave(
+  hooks: Hooks, ctx: Ctx, header: Header, payload: ScopePayload, entry: ScopeEntry, scope: ScopeOccurrenceId,
+): (state: State) => Outcome {
+  const start = programStandingEventStart(ctx.program, header.id);
+  return start === null
+    ? (current) => hooks.behaveSubProcess(ctx, header, payload, entry, scope, current)
+    : (current) => hooks.standBefore(ctx, start, null, scope, current);
 }
 
 /** The entry of a Multi-Instance body. */

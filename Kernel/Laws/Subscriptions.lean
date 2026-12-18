@@ -183,6 +183,12 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
     item.site = .start → ((program.element? item.element).bind (·.start?)).isSome = true → Laws.Flow.Linked program item.element element →
     inv (((((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope).signal
       (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence }))
+  /-- An interrupting start that stands its `asyncBefore` as a job (R-37), as `insideBegin`, its Event Sub-Process begun
+  with no reservation: the start's goes with the scope occurrence the begin clears, as it lies there. -/
+  insideStand : ∀ state item element writes, inv state → item ∈ itemList state.openItems →
+    item.site = .start → Laws.Flow.Linked program item.element element →
+    inv (((((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope).signal
+      (.begin { element, scope := item.scope, writes }))
   closeBegin : ∀ state item element writes, inv state → item ∈ itemList state.openItems →
     item.site = .start → ((program.element? item.element).bind (·.start?)).isSome = true → Laws.Flow.Linked program item.element element →
     inv ((state.closeItem item.id).signal (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence }))
@@ -1308,8 +1314,11 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
         dsimp only at ran
         split at ran
         · cases ran
-          exact ops.insideBegin _ _ _ _ holds member ‹item.site = _› start linked
-        · rcases afterFiring_cases state item with same | same | ⟨detail, timed, same⟩ <;> rw [same] at ran <;> cases ran
+          split
+          · exact ops.insideStand _ _ _ _ holds member ‹item.site = _› linked
+          · exact ops.insideBegin _ _ _ _ holds member ‹item.site = _› start linked
+        · rcases afterFiring_cases state item with same | same | ⟨detail, timed, same⟩ <;> rw [same] at ran <;>
+            split at ran <;> cases ran
           · exact ops.bareBegin _ _ _ _ holds member linked
           · exact ops.closeBegin _ _ _ _ holds member ‹item.site = _› start linked
           · exact ops.reopenBegin _ _ _ _ _ holds member timed ‹item.site = _› start reservable repeatable linked

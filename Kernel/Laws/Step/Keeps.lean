@@ -265,8 +265,13 @@ theorem beginScope_keeps (contract : HookContract hooks hookWrites inv) (phases 
   refine afterEntry_keeps contract phases writtenHolds (writtenFrame.occurrences _ stands) begun
     (writtenFrame.scopeStands standing) (fun _ same => by cases same; exact (writtenFrame.entered isEntered).stands) (untimed_keeps _)
     (fun armed _ armedHolds frame behaved => ?_) staged
-  exact contract.behaveSubProcess _ _ _ _ _ _ _ _ armedHolds named (frame.entered (writtenFrame.entered isEntered))
-    (frame.ready (writtenFrame.ready ready)) behaved
+  dsimp only at behaved
+  rw [scopeBehave_eq] at behaved
+  split at behaved
+  · exact contract.standBefore _ _ _ _ _ _ armedHolds (frame.entered (writtenFrame.entered isEntered)).stands
+      (fun _ same => by cases same) behaved
+  · exact contract.behaveSubProcess _ _ _ _ _ _ _ _ armedHolds named (frame.entered (writtenFrame.entered isEntered))
+      (frame.ready (writtenFrame.ready ready)) behaved
 
 /-- A Multi-Instance body's begin keeps `inv` for a body occurrence `Step.begin` has just begun, its start the draft's
 newest and no running body keyed by it, which its behaviour reads of the begun state. -/

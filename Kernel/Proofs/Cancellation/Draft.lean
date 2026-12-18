@@ -101,6 +101,11 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
     rcases Laws.State.withdrawHost_cases (s.closeItem item.id) item.scope with eq | ⟨host, eq⟩ <;> rw [eq]
     · rw [closeItem_journal]; exact same
     · rw [disarm_journal, closeItem_journal]; exact same
+  insideStand s item _ _ same _ _ _ := by
+    rw [signal_journal, withdrawHeld_journal, withdrawInside_journal]
+    rcases Laws.State.withdrawHost_cases (s.closeItem item.id) item.scope with eq | ⟨host, eq⟩ <;> rw [eq]
+    · rw [closeItem_journal]; exact same
+    · rw [disarm_journal, closeItem_journal]; exact same
   closeBegin s _ _ _ same _ _ _ _ := by rw [signal_journal, closeItem_journal]; exact same
   reopenBegin s _ _ _ _ same _ _ _ _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
   bareBegin s _ _ _ same _ _ := by rw [signal_journal]; exact same

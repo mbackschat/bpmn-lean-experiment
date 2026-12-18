@@ -226,6 +226,16 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawInside_fired hosted.1 hosted.2 item.scope
     obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawHeld_fired withdrawn kept item.scope
     exact fired_begin withdrawn kept site start element writes
+  insideStand state item _ _ formed member _ _ := by
+    obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
+    have hosted : Laws.State.WellFormed program ((state.closeItem item.id).withdrawHost item.scope) ∧
+        Laws.State.Fired program ((state.closeItem item.id).withdrawHost item.scope) item := by
+      rcases Laws.State.withdrawHost_cases (state.closeItem item.id) item.scope with same | ⟨host, same⟩ <;> rw [same]
+      · exact ⟨closed, fired⟩
+      · exact ⟨Laws.State.disarm_wellFormed closed host, Laws.State.disarm_fired fired host⟩
+    obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawInside_fired hosted.1 hosted.2 item.scope
+    obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawHeld_fired withdrawn kept item.scope
+    exact bareBegin_wellFormed withdrawn rfl kept.1 .flow
   closeBegin _ _ element writes formed member site start _ :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     fired_begin closed fired site start element writes

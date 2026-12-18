@@ -701,6 +701,34 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
           rw [(Laws.State.withdrawHeld_steady _ item.scope).occurrences, Laws.State.withdrawInside_eq]
           exact hosted.2.2.2 o (by rw [Laws.State.closeItem_eq]; exact inside) placed) linked)
         (side.withdrawHeld (side.withdrawInside hosted.2.2.1 item.scope) item.scope)⟩
+  insideStand s item element locals holds member site linked :=
+    have ⟨closed, fired⟩ := Laws.State.closeItem_fired holds.1 member
+    have hosted : WellFormed program ((s.closeItem item.id).withdrawHost item.scope) ∧
+        Laws.State.Fired program ((s.closeItem item.id).withdrawHost item.scope) item ∧
+        rel ((s.closeItem item.id).withdrawHost item.scope) ∧
+        ∀ o ∈ (s.closeItem item.id).occurrences, o.scope = item.scope →
+          o ∈ ((s.closeItem item.id).withdrawHost item.scope).occurrences := by
+      rw [Laws.State.withdrawHost_def]
+      split
+      · exact ⟨closed, fired, side.closeItem holds.2 item.id, fun _ inside _ => inside⟩
+      · split
+        · rename_i host found
+          obtain ⟨entry, looked, named⟩ := Option.bind_eq_some_iff.mp found
+          have stands := Laws.State.scopeOf?_some looked
+          obtain ⟨owner, ownerIn, ownerId, _⟩ := closed.owned.scopeOwners entry stands.1 host named
+          subst ownerId
+          refine ⟨Laws.State.disarm_wellFormed closed _, Laws.State.disarm_fired fired _,
+            side.disarm _ _ closed (side.closeItem holds.2 item.id),
+            fun o inside placed => disarm_keeps_owned closed ownerIn stands.1 named inside ?_⟩
+          rw [placed, stands.2]
+        · exact ⟨closed, fired, side.closeItem holds.2 item.id, fun _ inside _ => inside⟩
+    ⟨ops.insideStand s item element locals holds.1 member site linked,
+      side.signalBegin _ _ (Laws.State.withdrawHeld_wellFormed
+          (Laws.State.withdrawInside_fired hosted.1 hosted.2.1 item.scope).1 item.scope) (.fresh rfl rfl)
+        (item_begins_reserved holds.1 member (fun o inside named placed => by
+          rw [(Laws.State.withdrawHeld_steady _ item.scope).occurrences, Laws.State.withdrawInside_eq]
+          exact hosted.2.2.2 o (by rw [Laws.State.closeItem_eq]; exact inside) placed) linked)
+        (side.withdrawHeld (side.withdrawInside hosted.2.2.1 item.scope) item.scope)⟩
   closeBegin s item element locals holds member site start linked :=
     ⟨ops.closeBegin s item element locals holds.1 member site start linked,
       side.signalBegin _ _ (Laws.State.closeItem_fired holds.1 member).1 (.fresh rfl rfl)
