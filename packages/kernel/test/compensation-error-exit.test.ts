@@ -8,9 +8,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { boundary, end, errorTrigger, eventSubProcess, flow, scope, start } from "./admission-refusal-support.ts";
+import { boundary, end, errorTrigger, eventSubProcess, flow, message, scope, start, text } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
-import { chain, complete, drive, handlerTask, parts, raiseError, userTask, waiting } from "./compensation-support.ts";
+import { chain, compensateAll, complete, drive, handlerTask, instance, parts, raiseError, throwing, userTask, waiting } from "./compensation-support.ts";
 
 const compensates: Json = { errorExitCompensation: "compensatesContained" };
 const drops: Json = { errorExitCompensation: "drops" };
@@ -63,4 +63,57 @@ test("an Error leaving an Event Sub-Process re-raises to the catch its throw dec
   assert.deepEqual(waiting(drive(program)), ["A"]);
   assert.deepEqual(waiting(drive(program, complete("A"))), ["HA"]);
   assert.deepEqual(waiting(drive(program, complete("A"), complete("HA"))), ["Caught"]);
+});
+
+// INTERP-R-22-Q1 (accepted 2026-12-18): an Error exit compensates per left occurrence, across levels innermost first, so
+// the run at a non-interrupting Event Sub-Process `N` the Error leaves takes only `N`'s records, never those of the
+// Sub-Process `P` holding it, which `visibleScopes` (D15) would add for a throw. As models these witnesses run only once
+// admission lifts `compensatesContained`.
+const go = message({ messageRef: "M", name: text("go") });
+const delivered: Json = {
+  kind: "deliver", occurrence: { processInstanceId: instance, elementId: "NS", activation: 1 },
+  trigger: { kind: "message", channel: { kind: "directMessage", messageId: "M" } },
+};
+
+/** `P` running `PS -> T -> W`, `T` compensable by `HT`, beside `N`, started by `go`, running `NS -> U -> NX`, where `U` is compensable by `HU` and the End `NX` raises `err`; `caught` adds the level that catches `err`. */
+function nested(caught: "eventSubProcess" | "eventSubProcessThrows" | "boundary"): Json {
+  const err = errorTrigger({ code: "err" });
+  const boundaries = caught === "boundary" ? [boundary("BX", err)] : [];
+  const body = caught === "eventSubProcessThrows" ? throwing("XB", compensateAll, "X") : userTask("XB", null, "X");
+  const handler: Json[] = caught === "boundary"
+    ? [userTask("Caught"), end("EC")]
+    : [scope("X", eventSubProcess(err, true), {}, {}, "P"), start("XS", err, [], "X"), body, end("XE", "none", "X")];
+  const handlerFlows = caught === "boundary"
+    ? [flow("c0", "BX", "Caught"), flow("c1", "Caught", "EC")]
+    : [flow("x0", "XS", "XB"), flow("x1", "XB", "XE")];
+  return chain([scope("P", "embedded", {}, { boundaries })], "none", parts({
+    elements: [
+      start("PS", null, [], "P"), userTask("T", "HT", "P"), userTask("W", null, "P"), end("PE", "none", "P"), handlerTask("HT", "P"),
+      scope("N", eventSubProcess(go, false), {}, {}, "P"), start("NS", go, [], "N"), userTask("U", "HU", "N"),
+      end("NX", raiseError("err"), "N"), handlerTask("HU", "N"), ...handler,
+    ],
+    flows: [
+      flow("p0", "PS", "T"), flow("p1", "T", "W"), flow("p2", "W", "PE"), flow("n0", "NS", "U"), flow("n1", "U", "NX"), ...handlerFlows,
+    ],
+  }), compensates);
+}
+
+test("an Error leaving an Event Sub-Process compensates only its own level, not the Sub-Process an Event Sub-Process of which catches it", () => {
+  const program = nested("eventSubProcess");
+  const thrown = [complete("T"), delivered, complete("U")];
+  assert.deepEqual(waiting(drive(program, ...thrown)), ["HU", "NS", "W"]);
+  assert.deepEqual(waiting(drive(program, ...thrown, complete("HU"))), ["XB"]);
+});
+
+test("the catching Event Sub-Process's own Compensation throw still finds the records of the Sub-Process it handles", () => {
+  const program = nested("eventSubProcessThrows");
+  assert.deepEqual(waiting(drive(program, complete("T"), delivered, complete("U"), complete("HU"))), ["HT"]);
+});
+
+test("an Error leaving both an Event Sub-Process and its Sub-Process compensates the inner level before the outer", () => {
+  const program = nested("boundary");
+  const thrown = [complete("T"), delivered, complete("U")];
+  assert.deepEqual(waiting(drive(program, ...thrown)), ["HU", "NS", "W"]);
+  assert.deepEqual(waiting(drive(program, ...thrown, complete("HU"))), ["HT"]);
+  assert.deepEqual(waiting(drive(program, ...thrown, complete("HU"), complete("HT"))), ["Caught"]);
 });

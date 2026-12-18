@@ -658,7 +658,7 @@ theorem compensate_opened (before : WellFormed ctx.program s) (formed : Formed p
     (stands : Laws.Step.ScopeStands s scope) (fresh : FreshCall s scope trigger) (carried : Carried given [] s)
     (taken : List Compensable)
     (perm : taken.Perm (s.slots.compensation.retained.values.filter fun record =>
-      (Feature.Compensation.visibleScopes ctx s scope).contains record.scope && activity.all (· == record.subject))) :
+      (Feature.Compensation.coveredScopes ctx s scope trigger).contains record.scope && activity.all (· == record.subject))) :
     let opened := s.startRun (compensateRun ctx scope trigger leave resume taken)
     Tame opened ∧ RunsReadied precedes opened ∧ scope ∈ scopeIds opened ∧ AdvanceFree opened scope trigger ∧
       (opened.slots.compensation.runMap[({ scope, trigger } : RunKey)]?).isSome ∧ Carried given [] opened := by
@@ -711,7 +711,7 @@ theorem compensate_held (orders : ∀ record other, Feature.Compensation.precede
   have carried := carried_of before formed held
   have advanced : ∀ taken : List Compensable,
       taken.Perm (s.slots.compensation.retained.values.filter fun record =>
-        (Feature.Compensation.visibleScopes ctx s scope).contains record.scope && activity.all (· == record.subject)) →
+        (Feature.Compensation.coveredScopes ctx s scope trigger).contains record.scope && activity.all (· == record.subject)) →
       (∀ t, Feature.Compensation.advance ctx scope trigger (s.startRun
           { trigger, scope, pending := Feature.Compensation.recordsOf taken, leave, onEnd := .resume resume,
             joins := Feature.Compensation.joinsOf ctx taken }) (Feature.Compensation.runBound ctx scope) = .ok t →
@@ -1191,7 +1191,7 @@ theorem compensate_shape {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opt
     (formed : Formed (Depends ctx.program (footprintReads ctx) (footprintWrites ctx)) state)
     (fresh : FreshCall state scope trigger)
     (ran : Feature.Compensation.compensate ctx scope activity trigger leave resume state = .ok after) :
-    ∃ taken : List Compensable, TakesOut (· ∈ Feature.Compensation.visibleScopes ctx state scope) activity
+    ∃ taken : List Compensable, TakesOut (· ∈ Feature.Compensation.coveredScopes ctx state scope trigger) activity
         state.slots.compensation
         { state.slots.compensation.putRun
             { trigger, scope, pending := Feature.Compensation.recordsOf taken, leave, onEnd := .resume resume,
@@ -1228,7 +1228,7 @@ theorem compensate_shape {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opt
     exact (Laws.State.Keyed.values_nodup keyed).sublist (List.filter_sublist.map _)
   have pending : run.pending = Laws.State.Keyed.ofList (·.completion) taken := Laws.Compensation.recordsOf_eq taken
   have takes := Laws.Compensation.startRun_takesOut (run := run) keyed
-    (Laws.Compensation.compensate_selects ctx state scope activity) selected rfl
+    (Laws.Compensation.compensate_selects ctx state scope trigger activity) selected rfl
   rw [startRun_opened] at advanced takes
   have firstNew : ∀ other, FirstOf (Keyed scope trigger) (opened state run).slots.compensation.runs other →
       other = run := fun other first => by
@@ -1249,7 +1249,7 @@ theorem compensate_shape {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opt
   have inPending : record ∈ run.pending.values := (Laws.Compensation.mem_recordsOf distinct).mpr held
   have stands : scope ∈ Laws.State.scopeIds state := by
     obtain ⟨retainedIn, covered, _⟩ := (takes.1 record).1 inPending
-    rcases Laws.Compensation.visibleScopes_mem covered with same | ⟨entry, inside, named⟩
+    rcases Laws.Compensation.visibleScopes_mem (Laws.Compensation.coveredScopes_visible covered) with same | ⟨entry, inside, named⟩
     · rw [← same]; exact formed.retained record retainedIn
     · exact List.mem_map.mpr ⟨entry, inside, named⟩
   have issued : Laws.State.ScopeIssued state scope := by

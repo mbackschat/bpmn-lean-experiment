@@ -111,6 +111,8 @@ import {
   activationRoleIsBody,
   activationRoleIsElement,
   activationRoleIsJob,
+  activationRoleSharesCounter,
+  spelledRole,
   cancelsInstances,
   lookupRun,
   outputValues,
@@ -552,7 +554,18 @@ function visibleScopes(ctx: Ctx, state: State, scope: ScopeOccurrenceId): ScopeO
 }
 
 /**
- * `Signal.compensate`: take into a new run in `scope` every record the throw sees (`visibleScopes`), or only
+ * Lean's `coveredScopes`: the scope occurrences whose records a run that `trigger` starts in `scope` takes: an Error
+ * exit's (R-22), whose trigger is issued on the `errorExit` counter, only the level the Error leaves, "all contained
+ * Activities of that Sub-Process" (BPMN 2.0.2 §10.7.3), per left occurrence and across levels innermost first, so an
+ * Event Sub-Process the Error leaves never takes the records of a parent its catch keeps (INTERP-R-22-Q1); a throw
+ * every scope it sees (`visibleScopes`, D15), which is no level an Error leaves.
+ */
+function coveredScopes(ctx: Ctx, state: State, scope: ScopeOccurrenceId, trigger: OccurrenceName): ScopeOccurrenceId[] {
+  return activationRoleSharesCounter(spelledRole(trigger), ActivationRole.ErrorExit) ? [scope] : visibleScopes(ctx, state, scope);
+}
+
+/**
+ * `Signal.compensate`: take into a new run in `scope` every record its trigger covers (`coveredScopes`), or only
  * `activity`'s when one is named (I3). A run in progress does not hold it back: the records that run claimed, pending
  * ones included, are Compensating from its trigger (BPMN 2.0.2 §13.5.5, Figure 13.2) and no longer retained, so the
  * new run takes only what is left, an empty set included (COMPH-EXCLUSIVE-01, #103).
@@ -567,7 +580,7 @@ export function compensate(
   state: State,
 ): Outcome {
   const compensation = state.slots.compensation;
-  const covered = visibleScopes(ctx, state, scope);
+  const covered = coveredScopes(ctx, state, scope, trigger);
   const selected = mergeSort(compensationsRetainedWithin(compensation, covered)
     .filter((record) => activity === null || activity === record.subject), retainedBefore(ctx, state));
   return advance(ctx, scope, trigger,

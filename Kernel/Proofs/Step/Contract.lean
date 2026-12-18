@@ -405,7 +405,8 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
   have chosen : ∀ record ∈ taken, record ∈ state.slots.compensation.retained.values ∧
       record.scope ∈ Feature.Compensation.visibleScopes ctx state scope := fun record member => by
     obtain ⟨present, test⟩ := List.mem_filter.mp (perm.subset member)
-    exact ⟨present, ((Laws.Compensation.compensate_selects ctx state scope activity record).mp test).1⟩
+    exact ⟨present, Laws.Compensation.coveredScopes_visible
+      ((Laws.Compensation.compensate_selects ctx state scope trigger activity record).mp test).1⟩
   have listed : ∀ (k : Issue) (held : Compensable), (Feature.Compensation.recordsOf taken)[k]? = some held →
       held ∈ taken ∧ held.completion = k := fun k held found => by
     rw [Laws.Compensation.recordsOf_eq] at found

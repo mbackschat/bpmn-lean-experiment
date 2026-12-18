@@ -178,7 +178,7 @@ theorem compensate_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opti
     (ran : Feature.Compensation.compensate ctx scope activity trigger leave resume state = .ok after) :
     ∃ taken : List Compensable,
       taken.Perm (state.slots.compensation.retained.values.filter fun record =>
-        (Feature.Compensation.visibleScopes ctx state scope).contains record.scope && activity.all (· == record.subject)) ∧
+        (Feature.Compensation.coveredScopes ctx state scope trigger).contains record.scope && activity.all (· == record.subject)) ∧
       Feature.Compensation.advance ctx scope trigger (state.startRun
         { trigger, scope, pending := Feature.Compensation.recordsOf taken, leave, onEnd := .resume resume,
           joins := Feature.Compensation.joinsOf ctx taken }) (Feature.Compensation.runBound ctx scope) = .ok after := by
@@ -189,10 +189,11 @@ theorem compensate_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opti
 
 /-- The records `Hooks.compensate` selects are those in a scope occurrence it sees, the named Activity's only when it
 names one. -/
-theorem compensate_selects (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (activity : Option ElementId)
-    (record : Compensable) :
-    ((Feature.Compensation.visibleScopes ctx state scope).contains record.scope && activity.all (· == record.subject)) = true ↔
-      record.scope ∈ Feature.Compensation.visibleScopes ctx state scope ∧
+theorem compensate_selects (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (trigger : OccurrenceName)
+    (activity : Option ElementId) (record : Compensable) :
+    ((Feature.Compensation.coveredScopes ctx state scope trigger).contains record.scope &&
+        activity.all (· == record.subject)) = true ↔
+      record.scope ∈ Feature.Compensation.coveredScopes ctx state scope trigger ∧
         ∀ named, activity = some named → record.subject = named := by
   rcases activity with _ | named
   · simp
@@ -890,7 +891,7 @@ theorem compensate_missing {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : O
     (ran : Missing (Feature.Compensation.compensate ctx scope activity trigger leave resume state)) :
     ∃ taken : List Compensable,
       taken.Perm (state.slots.compensation.retained.values.filter fun record =>
-        (Feature.Compensation.visibleScopes ctx state scope).contains record.scope && activity.all (· == record.subject)) ∧
+        (Feature.Compensation.coveredScopes ctx state scope trigger).contains record.scope && activity.all (· == record.subject)) ∧
       Missing (Feature.Compensation.advance ctx scope trigger (state.startRun
         { trigger, scope, pending := Feature.Compensation.recordsOf taken, leave, onEnd := .resume resume,
           joins := Feature.Compensation.joinsOf ctx taken }) (Feature.Compensation.runBound ctx scope)) := by
@@ -1002,6 +1003,18 @@ theorem exitRetained_spec {ctx : Ctx} {origin : Origin} {catcher level : ScopeOc
         · cases named
         · obtain ⟨parent, -, next⟩ := Option.bind_eq_some_iff.mp named
           exact more parent next
+
+/-- A run's trigger covers its own scope occurrence first, and never one its throw would not see. -/
+theorem coveredScopes_visible {ctx : Ctx} {state : State} {scope x : ScopeOccurrenceId} {trigger : OccurrenceName}
+    (covered : x ∈ Feature.Compensation.coveredScopes ctx state scope trigger) :
+    x ∈ Feature.Compensation.visibleScopes ctx state scope := by
+  unfold Feature.Compensation.coveredScopes at covered
+  split at covered
+  · rw [List.mem_singleton.mp covered]
+    unfold Feature.Compensation.visibleScopes
+    simp only [Feature.Compensation.visibleScopes.go]
+    split <;> (try split) <;> simp
+  · exact covered
 
 /-- A throw in `scope` sees only `scope` itself unless `scope` stands: the walk outward starts from its entry. -/
 theorem visibleScopes_mem {ctx : Ctx} {state : State} {scope x : ScopeOccurrenceId}
