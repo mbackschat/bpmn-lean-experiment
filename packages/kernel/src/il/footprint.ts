@@ -32,6 +32,7 @@ import {
   workIsUser,
   workReceive,
   workResults,
+  workUser,
   type ConditionTrigger,
   type Element,
   type ElementId,
@@ -134,19 +135,21 @@ function ownSubscriptions(element: Element): Subscription[] {
 /**
  * What `element` writes when it runs, beside its envelope's and a Call's outputs and an Event Sub-Process start's
  * delivered variables, which need the program's options (`footprint`), and what a boundary writes when it fires
- * (`catchWrites`): its work's results, its catch's or start's writes, what its Signal throw's receivers install, a
- * Signal's `camunda:in` targets or every name (CIB-EXT-0043), and its loop's output collection. A loop's counters and
- * items stay in scope occurrences of its own.
+ * (`catchWrites`): its work's results, a User Task's properties' targets, which its entry writes (R-51), its catch's or
+ * start's writes, what its Signal throw's receivers install, a Signal's `camunda:in` targets or every name
+ * (CIB-EXT-0043), and its loop's output collection. A loop's counters and items stay in scope occurrences of its own.
  */
 export function writes(element: Element): NameSet {
   const activity = elementActivity(element);
+  const user = activity === null ? null : workUser(activity[1].work);
   const event = elementEvent(element);
   const caught = ownSubscriptions(element);
   const record = event === null ? null : eventPayloadThrow(event[1]);
   const thrown = record === null ? null : throwView(record);
   const collection = elementEnvelope(element)?.multiInstance?.outputCollection ?? null;
   return {
-    names: [...(activity === null ? [] : workResults(activity[1].work)), ...caught.flatMap(catchWrites), ...(thrown?.installs ?? []),
+    names: [...(activity === null ? [] : workResults(activity[1].work)), ...(user?.properties.map((property) => property.target) ?? []),
+      ...caught.flatMap(catchWrites), ...(thrown?.installs ?? []),
       ...(collection === null ? [] : [collection])],
     all: thrown?.installsAll === true,
   };

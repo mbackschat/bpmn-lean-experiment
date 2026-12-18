@@ -68,11 +68,12 @@ def ownSubscriptions (element : Element) : List Subscription :=
 
 /-- What `element` writes when it runs, beside its envelope's and a Call's outputs and an Event Sub-Process start's
 delivered variables, which need the program's options (`footprint`), and what a boundary writes when it fires
-(`catchWrites`): its work's results, its catch's or start's writes, what its Signal throw's receivers install, a
-Signal's `camunda:in` targets or every name (CIB-EXT-0043), and its loop's output collection. A loop's counters and
-items stay in scope occurrences of its own. -/
+(`catchWrites`): its work's results, a User Task's properties' targets, which its entry writes (R-51), its catch's or
+start's writes, what its Signal throw's receivers install, a Signal's `camunda:in` targets or every name
+(CIB-EXT-0043), and its loop's output collection. A loop's counters and items stay in scope occurrences of its own. -/
 def writes (element : Element) : NameSet :=
-  let work := (element.activity?.map fun (_, payload) => payload.work.results).getD []
+  let work := (element.activity?.map fun (_, payload) => payload.work.results ++
+    ((payload.work.user?.map fun task => task.properties.map (·.target)).getD [])).getD []
   let caught := ownSubscriptions element
   let thrown := (element.event?.bind (·.2.throw?)).map throwView
   let collection := ((element.envelope?).bind (·.multiInstance)).bind (·.outputCollection)

@@ -64,7 +64,7 @@ def startReading : ScopePayload → Option (Subscription × Bool) := fun payload
 def hooks : Hooks :=
   { arriveStart := Feature.Starts.arriveStart startsHooks
     startValues := Feature.Starts.startValues startsHooks
-    enterActivity := Feature.Work.enterActivity
+    enterActivity := Feature.Work.enterActivity Feature.Data.writeOutputs
     openTimers := Feature.Work.openTimers workHooks
     behaveActivity := Feature.Work.behaveActivity workHooks
     enterBody := Feature.MultiInstance.enterBody, behaveBody := Feature.MultiInstance.behaveBody

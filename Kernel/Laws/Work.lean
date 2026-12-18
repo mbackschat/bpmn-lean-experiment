@@ -812,12 +812,30 @@ theorem invoke_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.progr
        have top := findSome?_start (by assumption)
        exact called_keeps ops holds member begun role isActivity unowned _ _ _ listed _ top)
 
-/-- `Hooks.enterActivity` keeps `inv`; an entry that proceeds keeps the begun occurrence and adds no called root. -/
-theorem enterActivity_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.program inv) {header : Header}
-    {payload : ActivityPayload} {occurrence : Occurrence} {state after : State}
+/-- What a User Task's properties write (`Feature.Work.enterProperties`) goes through `write`, outward only: whatever
+those writes keep, it keeps. -/
+theorem enterProperties_keeps {motive : State → Prop}
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} {ctx : Ctx}
+    {occurrence : Occurrence} {properties : List Mapping} {state after : State}
+    (writes : ∀ scope values source s next, motive s → write ctx scope values { rule := .outward, source } s = .ok next →
+      motive next)
+    (holds : motive state) (ran : Feature.Work.enterProperties write ctx occurrence properties state = .ok after) :
+    motive after := by
+  unfold Feature.Work.enterProperties at ran
+  refine Laws.foldlM_holds (holds := motive) _ (fun _ _ _ _ kept made => ?_) _ _ holds ran
+  obtain ⟨_, _, made⟩ := ok_bind made
+  exact writes _ _ _ _ _ kept made
+
+/-- `Hooks.enterActivity` keeps `inv`, given that its outward writes keep it and leave the occurrences and the scope
+occurrences; an entry that proceeds keeps the begun occurrence and adds no called root. -/
+theorem enterActivity_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.program inv)
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
+    (writes : ∀ scope values source s next, inv s → write ctx scope values { rule := .outward, source } s = .ok next →
+      inv next ∧ next.occurrences = s.occurrences ∧ next.scopes = s.scopes)
+    {header : Header} {payload : ActivityPayload} {occurrence : Occurrence} {state after : State}
     {entered : Option (List (String × Value))} (holds : inv state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true) (named : header.id = occurrence.element)
-    (ran : Feature.Work.enterActivity ctx header payload occurrence state = .ok (after, entered)) :
+    (ran : Feature.Work.enterActivity write ctx header payload occurrence state = .ok (after, entered)) :
     inv after ∧ (entered.isSome → occurrence ∈ after.occurrences ∧
       ∀ root ∈ after.scopes, root.calledInstance.isSome → root ∈ state.scopes) := by
   unfold Feature.Work.enterActivity at ran
@@ -827,6 +845,15 @@ theorem enterActivity_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ct
   all_goals first
     | exact ⟨ops.hold _ _ holds member, nofun⟩
     | exact ⟨(enterLocal_keeps ops holds member begun named).1, fun _ => (enterLocal_keeps ops holds member begun named).2⟩
+    | skip
+  obtain ⟨kept, occurrences, scopes⟩ := enterProperties_keeps
+    (motive := fun s => inv s ∧ s.occurrences = state.occurrences ∧ s.scopes = state.scopes)
+    (fun _ _ _ _ _ held wrote =>
+      have next := writes _ _ _ _ _ held.1 wrote
+      ⟨next.1, next.2.1.trans held.2.1, next.2.2.trans held.2.2⟩) ⟨holds, rfl, rfl⟩ ‹_›
+  exact ⟨(enterLocal_keeps ops kept (occurrences ▸ member) begun named).1,
+    fun _ => ⟨(enterLocal_keeps ops kept (occurrences ▸ member) begun named).2.1,
+      fun root inside called => scopes ▸ (enterLocal_keeps ops kept (occurrences ▸ member) begun named).2.2 root inside called⟩⟩
 
 /-- `Hooks.openTimers` keeps `inv` and an opening's frame for a begun Activity that stands in a scope occurrence that stands:
 each Timer is of a listener its task declares. -/
@@ -959,20 +986,23 @@ theorem enterLocal_call {program : Program} {header : Header} {payload : Activit
   unfold Feature.Work.enterLocal
   simp [Feature.Work.instanceFrames, called]
 
-/-- What `Hooks.enterActivity` leaves: the occurrence held, or its inputs kept as locals. -/
-theorem enterActivity_eq {ctx : Ctx} {header : Header} {payload : ActivityPayload} {occurrence : Occurrence}
+/-- What `Hooks.enterActivity` leaves: the occurrence held, or its inputs kept as locals on the state its properties'
+writes left, which is the state it found for an Activity that is no User Task. -/
+theorem enterActivity_eq {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
+    {ctx : Ctx} {header : Header} {payload : ActivityPayload} {occurrence : Occurrence}
     {state after : State} {result : Option (List (String × Value))}
-    (ran : Feature.Work.enterActivity ctx header payload occurrence state = .ok (after, result)) :
+    (ran : Feature.Work.enterActivity write ctx header payload occurrence state = .ok (after, result)) :
     (after = state.hold occurrence ∧ result = none) ∨
-      ∃ inputs, result = some inputs ∧
-        after = Feature.Work.enterLocal ctx.program header payload inputs occurrence state := by
+      ∃ inputs written, result = some inputs ∧ (payload.work.user? = none → written = state) ∧
+        after = Feature.Work.enterLocal ctx.program header payload inputs occurrence written := by
   unfold Feature.Work.enterActivity at ran
   simp only [bind, Except.bind] at ran
   repeat' split at ran
   all_goals cases ran
   all_goals first
     | exact .inl ⟨rfl, rfl⟩
-    | exact .inr ⟨_, rfl, rfl⟩
+    | exact .inr ⟨_, _, rfl, fun _ => rfl, rfl⟩
+    | exact .inr ⟨_, _, rfl, fun absent => by simp [absent] at *, rfl⟩
 
 /-- A Call's behaviour invokes the called instance: it enters the called root of the process it selects with the called
 initiator's binding (`Call.calledInitiator`) ahead of the Call's inputs evaluated against what the Call's own frame sees
@@ -1002,10 +1032,11 @@ theorem behaveActivity_call {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header
 /-- A Call's begin whose entry proceeded entered the Activity's inputs as its own scope occurrence
 (`Feature.Work.enterInputs`), and its behaviour on the state the entry left invokes the called instance as
 `behaveActivity_call` says. -/
-theorem beginCall_eq {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
-    {work : CallWork} {occurrence : Occurrence} {inputs : List (String × Value)}
+theorem beginCall_eq {hooks : Feature.Work.WorkHooks}
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} {ctx : Ctx} {header : Header}
+    {payload : ActivityPayload} {work : CallWork} {occurrence : Occurrence} {inputs : List (String × Value)}
     {state entered after : State} (called : payload.work.call? = some work)
-    (entry : Feature.Work.enterActivity ctx header payload occurrence state = .ok (entered, some inputs))
+    (entry : Feature.Work.enterActivity write ctx header payload occurrence state = .ok (entered, some inputs))
     (ran : Feature.Work.behaveActivity hooks ctx header payload occurrence inputs state entered = .ok after) :
     ∃ framed inputs process initiator installed start key,
       entered = Feature.Work.enterInputs framed header inputs occurrence state ∧
@@ -1016,8 +1047,10 @@ theorem beginCall_eq {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Head
             (.begin { element := start,
                       scope := (entered.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).2 })
     := by
-  rcases enterActivity_eq entry with ⟨_, absent⟩ | ⟨_, _, rfl⟩
+  rcases enterActivity_eq entry with ⟨_, absent⟩ | ⟨_, proceeded⟩
   · cases absent
+  obtain ⟨_, _, unwritten, rfl⟩ := proceeded
+  obtain rfl := unwritten (by rw [work_call called]; exact Laws.IL.user?_call work)
   obtain ⟨process, initiator, invoked⟩ := behaveActivity_call called ran
   obtain ⟨installed, start, invoked⟩ := invoked
   obtain ⟨key, selected, initiated, invoked⟩ := invoked

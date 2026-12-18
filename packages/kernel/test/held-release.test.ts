@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, hostViewJson, valuesOf } from "./lean-paired.ts";
+import { decodeProgram, hostViewJson, rootScope, valuesOf, variablesOf } from "./lean-paired.ts";
 
 import {
   activity, append, base, boundary, callWork, catchEvent, definitionRef, duration, end, errorTrigger, eventSubProcess, flow, gateway, juel, loop, mapping, scope,
@@ -283,4 +283,18 @@ test("a Call's return with an unavailable output source fails the instance as a 
   assert.ok(called !== undefined, JSON.stringify(waits));
   const outcome = driveFrom(program, [], { kind: "command", occurrence: called.id, action: { kind: "completeUserTask", values: [] } });
   assert.deepEqual(JSON.parse(JSON.stringify(outcome)), { ok: false, failure: { tag: "semanticFailure", cause: "model", code: "mapping-source-unavailable" } });
+});
+
+/**
+ * R-51: a held User Task's entry wrote no property (`work-user-task-properties.test.ts`), so its release, which begins it
+ * again, writes each, reading the state the release finds: `W` writes `late` with the name that releases `T`, and `T`'s
+ * property copies it.
+ */
+test("a held User Task writes its property at its release, from the state the release finds", () => {
+  const held = activity("T", userWork({ properties: [mapping("copy", variable("late"))] }), { inputs: reads("missing") });
+  const { open, held: stillHeld, state } = run(forked(held), [], write("W", [["late", str("now")], ["missing", str("here")]]));
+  assert.deepEqual(open, ["T", "W"]);
+  assert.equal(stillHeld, 0);
+  assert.deepEqual(new Map(variablesOf(state.variables)).get(rootScope),
+    [["copy", { tag: "string", value: "now" }], ["late", { tag: "string", value: "now" }], ["missing", { tag: "string", value: "here" }]]);
 });

@@ -206,8 +206,9 @@ theorem hooks_completeCall : Registry.hooks.completeCall = Feature.Work.complete
 theorem hooks_completeBody : Registry.hooks.completeBody = Feature.MultiInstance.completeBody := by
   simp only [Registry.hooks]
 
-/-- Work enters every Activity that begins. -/
-theorem hooks_enterActivity : Registry.hooks.enterActivity = Feature.Work.enterActivity := by
+/-- Work enters every Activity that begins, writing a User Task's properties through Data. -/
+theorem hooks_enterActivity :
+    Registry.hooks.enterActivity = Feature.Work.enterActivity Feature.Data.writeOutputs := by
   simp only [Registry.hooks]
 
 /-- Work runs every entered Activity's behaviour, with the registry's decision runner. -/

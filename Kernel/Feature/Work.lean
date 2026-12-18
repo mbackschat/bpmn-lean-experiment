@@ -97,19 +97,45 @@ instance (`behind`), where CIB runs its delegate in a job, so its effect records
 def asyncBefore (ctx : Ctx) (state : State) (occurrence : Occurrence) : Bool :=
   behind ctx.program (state.keyOf occurrence)
 
+/-- A User Task's properties as its entry writes them (R-51): each in document order, its source read where the task
+stands and its value set outward from there with the task as writer, as CIB's `VariableDeclaration.initialize` runs each
+one's non-local `setVariable` as the task's scope is created, before its input mappings (`VariableDeclaration.java:44-75`,
+`ExecutionEntity.java:394-398`), so a later property reads an earlier one's write. An absent source rolls the command
+back (`:49-52`), as an `ioParameter` mapping's does. Each write applies at once through `write`, since the inputs
+evaluated next may read it. -/
+def enterProperties (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) (ctx : Ctx)
+    (occurrence : Occurrence) (properties : List Mapping) (state : State) : Outcome :=
+  properties.foldlM (init := state) fun state property => do
+    let values ← ctx.requireMappings (state.evalContext ctx.program occurrence.scope) [property]
+    write ctx occurrence.scope values { rule := .outward, source := .occurrence (state.keyOf occurrence) } state
+
 /-- An Activity's occurrence began. An input mapping whose source is unavailable, its own or a Call's copied one
 (`Call.inputsUnavailable`), makes the InputSet unavailable, and the occurrence waits for it ([BPMN 2.0.2 §10.4.2](../../docs/reference/bpmn-2.0.2/README.md)), held in
 `FeatureSlots.held` until its scope occurrence is cleared, whether a token, a Scope's implicit start or a compensation
 run began it (#104). A handler and a Multi-Instance instance count as begun by a token, so they may receive a Message or call a process; another
 occurrence no token began may do a task without work, a User Task or a Service Task (`scope.implicitStart` at
 admission). A `camunda:inputParameter`, whose unresolved expression is no unavailable Data Input, rolls the command back
-instead of holding (`Ctx.evaluateMappings`). -/
-def enterActivity (ctx : Ctx) (header : Header) (payload : ActivityPayload) (occurrence : Occurrence) (state : State) :
+instead of holding (`Ctx.evaluateMappings`). A User Task with properties decides its hold on its Data Input
+Associations alone, the only mappings that hold, on the state the entry found; one that proceeds writes the properties
+through `write` (`enterProperties`) and only then evaluates its inputs, which may read them, so a held occurrence has
+written nothing and its release writes once (R-51). A property admission lets pass never feeds a Data Input
+Association, so the inputs find every source the hold found. -/
+def enterActivity (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) (ctx : Ctx)
+    (header : Header) (payload : ActivityPayload) (occurrence : Occurrence) (state : State) :
     Except Failure (State × Option (List (String × Value))) := do
-  let some inputs ← ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) payload.envelope.inputs
-    | .ok (state.hold occurrence, none)
-  if payload.work.call?.any (Call.inputsUnavailable ctx · occurrence state) then .ok (state.hold occurrence, none) else
-  .ok (enterLocal ctx.program header payload inputs occurrence state, some inputs)
+  let found := state.evalContext ctx.program occurrence.scope
+  let properties := (payload.work.user?.map (·.properties)).getD []
+  if properties.isEmpty then
+    let some inputs ← ctx.evaluateMappings found payload.envelope.inputs | .ok (state.hold occurrence, none)
+    if payload.work.call?.any (Call.inputsUnavailable ctx · occurrence state) then .ok (state.hold occurrence, none) else
+    .ok (enterLocal ctx.program header payload inputs occurrence state, some inputs)
+  else
+    let associations := payload.envelope.inputs.filter fun mapping => decide (mapping.dialect = .dataAssociation)
+    let some _ ← ctx.evaluateMappings found associations | .ok (state.hold occurrence, none)
+    let written ← enterProperties write ctx occurrence properties state
+    let some inputs ← ctx.evaluateMappings (written.evalContext ctx.program occurrence.scope) payload.envelope.inputs
+      | .error (.semanticFailure .invariant "property-made-inputs-unavailable")
+    .ok (enterLocal ctx.program header payload inputs occurrence written, some inputs)
 
 /-- `Hooks.enterEvent`: an Event's frame with its inputs (R-16), which read the enclosing scope occurrence as an
 Activity's do. An Event has no InputSet to wait for, so a source without a value fails the command

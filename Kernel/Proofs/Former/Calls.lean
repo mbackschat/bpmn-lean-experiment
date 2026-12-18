@@ -593,7 +593,8 @@ private theorem enterInputs_facts {program : Program} {framed : Bool} {header : 
         exact absurd same.2 (by omega)
 
 theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks}
-    (enter : hooks.enterActivity = Feature.Work.enterActivity)
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
+    (enter : hooks.enterActivity = Feature.Work.enterActivity write)
     (behave : hooks.behaveActivity = Feature.Work.behaveActivity workHooks) : CallInstallsSnapshot hooks := by
   intro ctx header payload work occurrence _ state _ after root formed called entry ran inside isCalled _ fresh
   rw [enter] at entry

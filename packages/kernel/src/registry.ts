@@ -54,7 +54,7 @@ export const hooks: Hooks = {
   ...defaultHooks,
   arriveStart: (ctx, header, payload, trigger, occurrence, state) => Starts.arriveStart(startsHooks, ctx, header, payload, trigger, occurrence, state),
   startValues: (ctx, payload, trigger, state) => Starts.startValues(startsHooks, ctx, payload, trigger, state),
-  enterActivity: Work.enterActivity,
+  enterActivity: (ctx, header, payload, occurrence, state) => Work.enterActivity(Data.writeOutputs, ctx, header, payload, occurrence, state),
   behaveActivity: (ctx, header, payload, occurrence, inputs, arrived, state) =>
     Work.behaveActivity(workHooks, ctx, header, payload, occurrence, inputs, arrived, state),
   enterBody: MultiInstance.enterBody,

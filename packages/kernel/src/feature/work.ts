@@ -32,6 +32,7 @@ import {
   type EventPayload,
   type Header,
   type Mapping,
+  MappingDialect,
   type MultiInstance,
   type Program,
   type RuleWork,
@@ -251,17 +252,56 @@ function asyncBefore(ctx: Ctx, state: State, occurrence: Occurrence): boolean {
  * Multi-Instance instance count as begun by a token, so they may receive a Message or call a process; another
  * occurrence no token began may do a task without work, a User Task or a Service Task (`scope.implicitStart` at
  * admission). A `camunda:inputParameter`, whose unresolved expression is no unavailable Data Input, rolls the command
- * back instead of holding (`ctxEvaluateMappings`).
+ * back instead of holding (`ctxEvaluateMappings`). A User Task with properties decides its hold on its Data Input
+ * Associations alone, the only mappings that hold, on the state the entry found; one that proceeds writes the properties
+ * through `write` (`enterProperties`) and only then evaluates its inputs, which may read them, so a held occurrence has
+ * written nothing and its release writes once (R-51). A property admission lets pass never feeds a Data Input
+ * Association, so the inputs find every source the hold found.
  */
 export function enterActivity(
-  ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence, state: State,
+  write: WriteOutputs, ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence, state: State,
 ): Result<readonly [State, readonly Binding[] | null]> {
-  const evaluated = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, occurrence.scope), payload.envelope.inputs);
-  if (!evaluated.ok) return failedWith(evaluated.failure);
-  if (evaluated.value === null) return committed([hold(state, occurrence), null]);
-  const call = workCall(payload.work);
-  if (call !== null && Call.inputsUnavailable(ctx, call, occurrence, state)) return committed([hold(state, occurrence), null]);
-  return committed([enterLocal(ctx.program, header, payload, evaluated.value, occurrence, state), evaluated.value]);
+  const found = evalContext(state, ctx.program, occurrence.scope);
+  const properties = workUser(payload.work)?.properties ?? [];
+  if (properties.length === 0) {
+    const evaluated = ctxEvaluateMappings(ctx, found, payload.envelope.inputs);
+    if (!evaluated.ok) return failedWith(evaluated.failure);
+    if (evaluated.value === null) return committed([hold(state, occurrence), null]);
+    const call = workCall(payload.work);
+    if (call !== null && Call.inputsUnavailable(ctx, call, occurrence, state)) return committed([hold(state, occurrence), null]);
+    return committed([enterLocal(ctx.program, header, payload, evaluated.value, occurrence, state), evaluated.value]);
+  }
+  const associations = payload.envelope.inputs.filter((mapping) => mapping.dialect === MappingDialect.DataAssociation);
+  const available = ctxEvaluateMappings(ctx, found, associations);
+  if (!available.ok) return failedWith(available.failure);
+  if (available.value === null) return committed([hold(state, occurrence), null]);
+  const written = enterProperties(write, ctx, occurrence, properties, state);
+  if (!written.ok) return written;
+  const inputs = ctxEvaluateMappings(ctx, evalContext(written.value, ctx.program, occurrence.scope), payload.envelope.inputs);
+  if (!inputs.ok) return failedWith(inputs.failure);
+  if (inputs.value === null) return semanticFailure(SemanticCause.Invariant, "property-made-inputs-unavailable");
+  return committed([enterLocal(ctx.program, header, payload, inputs.value, occurrence, written.value), inputs.value]);
+}
+
+/**
+ * A User Task's properties as its entry writes them (R-51): each in document order, its source read where the task
+ * stands and its value set outward from there with the task as writer, as CIB's `VariableDeclaration.initialize` runs
+ * each one's non-local `setVariable` as the task's scope is created, before its input mappings
+ * (`VariableDeclaration.java:44-75`, `ExecutionEntity.java:394-398`), so a later property reads an earlier one's write.
+ * An absent source rolls the command back (`:49-52`), as an `ioParameter` mapping's does. Each write applies at once
+ * through `write`, since the inputs evaluated next may read it.
+ */
+function enterProperties(write: WriteOutputs, ctx: Ctx, occurrence: Occurrence, properties: readonly Mapping[], state: State): Outcome {
+  let current = state;
+  for (const property of properties) {
+    const values = ctxRequireMappings(ctx, evalContext(current, ctx.program, occurrence.scope), [property]);
+    if (!values.ok) return failedWith(values.failure);
+    const source: WriteSource = { tag: WriteSourceTag.Occurrence, key: keyOf(current, occurrence) };
+    const next = write(ctx, occurrence.scope, values.value, { rule: WriteRule.Outward, source }, current);
+    if (!next.ok) return next;
+    current = next.value;
+  }
+  return committed(current);
 }
 
 /**
