@@ -20,6 +20,7 @@ import {
   variable, wired, withEventSubProcessStart, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
+import { chain, compensateAll, complete, driveFrom, parts, throwing, userTask } from "./compensation-support.ts";
 
 const cibOptions = {
   evaluator: "juel", undeclaredWrite: "atInstanceRoot", outputContext: "activityScope", submission: "installsVariables", structuredParameters: "built",
@@ -341,4 +342,18 @@ test("an end listener's write that fires an interrupting Conditional around the 
   const quiet = step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", writes: [] })]));
   assert.ok(quiet.ok, JSON.stringify(quiet));
   assert.deepEqual([began(quiet.value, "HE"), began(quiet.value, "PE"), wrote(quiet.value, "y")], [false, true, true]);
+});
+
+test("a compensation handler's end listener that raises rolls the input back as listener-compensation-raised", () => {
+  // CIB ends a handler its compensation throw ran by `endCompensation` (`BpmnActivityBehavior.java:120-122`), whose
+  // `FIRE_ACTIVITY_END` handles no listener failure as a BPMN error (`AbstractPvmEventAtomicOperation.java:43,62`).
+  const H = activity("H", userWork(), { incoming: [], outgoing: [], forCompensation: true, listeners: [handler("end")] });
+  const raw = chain([userTask("A", "H"), throwing("C", compensateAll)], "none", parts({ elements: [H], flows: [] }), cibOptions);
+  const asked = driveFrom(raw, [], complete("A"), complete("H"));
+  assert.ok(!asked.ok && asked.failure.tag === "request", JSON.stringify(asked));
+  const request = (asked.failure as unknown as { request: { payload: Json } }).request.payload;
+  assert.deepEqual([request.holder, request.event, request.position], ["H", "end", 0]);
+  const answers = [{ kind: "listener", request: { ...request, bindings: [] }, answer: raising("E1") }];
+  assert.deepEqual(driveFrom(raw, [], complete("A"), { ...complete("H"), answers }),
+    { ok: false, failure: { tag: "rolledBack", code: "listener-compensation-raised" } });
 });

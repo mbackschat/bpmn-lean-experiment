@@ -95,7 +95,7 @@ import {
   orderedFilter, orderedFind, orderedSelect, orderedValues, orderedMaxKey, orderedMinKey, orderedGetD, orderedMapValues, orderedModify,
 } from "./state/occurrence.js";
 export {
-  type Continuation, ContinuationTag, continuationBody, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
+  type Continuation, ContinuationTag, continuationBody, continuationHome, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
   scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf, scopeList, scopeMapOf, itemOrdinalsOf, slotOrdinalsOf,
 };
 import {

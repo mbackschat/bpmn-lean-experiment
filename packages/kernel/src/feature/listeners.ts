@@ -11,7 +11,7 @@ import {
 } from "../il/types.js";
 import { Listened, type Ctx } from "../hooks.js";
 import {
-  ActivationRole, activationRoleIsBody, type Binding, committed, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
+  ActivationRole, activationRoleIsBody, type Binding, committed, continuationHome, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
   type Issue, ListenerEvent, type ListenerHolder, ListenerHolderTag, listenerAnswer, listenerAnswers, listenerKey, type ListenerRequest, localScope, type Occurrence,
   type OccurrenceName, type Outcome, positionUnit, RaisedTag, type Result, type ScopeOccurrenceId,
   requested, roleMember, scopeSource, signal, SignalTag, type State, visible, WriteRule, type WriteSource,
@@ -167,7 +167,11 @@ export function listenersAt(ctx: Ctx, occurrence: Occurrence, leave: Leave | nul
   return assertNever(leave);
 }
 
-/** Lean's `listen`: `Hooks.listen`. */
+/**
+ * Lean's `listen`: `Hooks.listen`. A compensation handler's end listener that raises rolls the input back
+ * (`listener-compensation-raised`): CIB ends a handler its compensation throw ran by `endCompensation`, whose
+ * `FIRE_ACTIVITY_END` handles no listener failure as a BPMN error.
+ */
 export function listen(
   hooks: ListenersHooks, ctx: Ctx, occurrence: Occurrence, leave: Leave | null, state: State,
 ): Result<readonly [State, Listened]> {
@@ -179,6 +183,7 @@ export function listen(
   if (raised === null) return committed([after, Listened.Ran] as const);
   const [code, message] = raised;
   const ended = event === ListenerEvent.End || event === ListenerEvent.CancelledEnd;
+  if (ended && continuationHome(occurrence.continuation) !== null) return failed(FailureTag.RolledBack, "listener-compensation-raised");
   return committed([signal(ended ? markEndRaised(after, occurrence.id) : after, {
     tag: SignalTag.Raise,
     event: { tag: RaisedTag.Error, code, message },

@@ -109,8 +109,14 @@ theorem listen_keeps {program : Program} {inv : State → Prop} {taken : FlowId 
   cases raised with
   | none => cases ran; exact ⟨kept, fun _ => moved⟩
   | some error =>
-    cases ran
-    exact ⟨ops.raise _ _ _ _ _ kept (frames.occurrences moved _ member) begun, fun not => (not rfl).elim⟩
+    cases home : occurrence.continuation.home?.isSome
+    · simp only [home, Bool.and_false, Bool.false_eq_true, ↓reduceIte] at ran
+      cases ran
+      exact ⟨ops.raise _ _ _ _ _ kept (frames.occurrences moved _ member) begun, fun not => (not rfl).elim⟩
+    · revert ran
+      simp only [home, Bool.and_true]
+      split <;> simp only [Bool.false_eq_true, ↓reduceIte] <;> intro ran <;> cases ran
+      exact ⟨ops.raise _ _ _ _ false kept (frames.occurrences moved _ member) begun, fun not => (not rfl).elim⟩
 
 /-- A flow's take listeners keep `inv`, and where none raised `frame`, from a state the caller's `taken` describes, which
 their writes keep: they write at the token's scope occurrence, and a raise is `ListenersOps.raiseTaken`'s. -/

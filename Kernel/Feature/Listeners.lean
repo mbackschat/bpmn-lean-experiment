@@ -115,7 +115,10 @@ def listenersAt (ctx : Ctx) (occurrence : Occurrence) (leave : Option Leave) : L
   | some .raised => (.end false, [])
   | some .outgoing | some (.flows _) => (.end false, declared "end")
 
-/-- `Hooks.listen`. -/
+/-- `Hooks.listen`. A compensation handler's end listener that raises rolls the input back
+(`listener-compensation-raised`): CIB ends a handler its compensation throw ran by `endCompensation`
+(`BpmnActivityBehavior.java:120-122`), whose `FIRE_ACTIVITY_END` handles no listener failure as a BPMN error
+(`AbstractPvmEventAtomicOperation.java:43,62`). -/
 def listen (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Option Leave) (state : State) :
     Except Failure (State × Listened) :=
   match listenersAt ctx occurrence leave with
@@ -124,6 +127,7 @@ def listen (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrence) (leave
     match ← runListeners hooks ctx occurrence event 0 listeners state with
     | (state, none) => .ok (state, .ran)
     | (state, some (code, message)) =>
+      if event matches .end _ && occurrence.continuation.home?.isSome then .error (.rolledBack "listener-compensation-raised") else
       let state := if event matches .end _ then state.markEndRaised occurrence.id else state
       .ok (state.signal (.raise (.error code message)
         { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
