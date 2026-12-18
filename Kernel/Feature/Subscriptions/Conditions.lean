@@ -225,6 +225,15 @@ def conditionOf? (ctx : Ctx) (id : ElementId) : Option ConditionTrigger :=
 def itemCondition? (ctx : Ctx) (item : OpenItem) : Option ConditionTrigger :=
   conditionOf? ctx item.element
 
+/-- Evaluate each Conditional item of `items` once, in order; answers those that fire. -/
+def evaluateItems (ctx : Ctx) (items : List OpenItem) (state : State) : Except Failure (State × List OpenItem) :=
+  items.foldlM (fun (state, fired) item =>
+    match itemCondition? ctx item with
+    | none => pure (state, fired)
+    | some trigger => do
+      let (state, fires) ← evaluateItem ctx item trigger state
+      pure (state, if fires then fired ++ [item] else fired)) (state, [])
+
 /-- `Hooks.competes`: whether some element or boundary whose public identity is `element` opens a Conditional item, a
 catch, an Event-Based Gateway arm, a boundary or an Event Sub-Process start, interrupting or not. -/
 def competes (ctx : Ctx) (element : ElementId) : Bool :=

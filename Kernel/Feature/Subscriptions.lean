@@ -272,15 +272,6 @@ def standingStarts (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : Lis
     let start ← startEvent? ctx header.id
     (itemsIn state.elements state.openItems (·.byElement) start.value).find? fun item => item.scope == scope && item.passive
 
-/-- Evaluate each Conditional item of `items` once, in order; answers those that fire. -/
-def evaluateItems (ctx : Ctx) (items : List OpenItem) (state : State) : Except Failure (State × List OpenItem) :=
-  items.foldlM (fun (state, fired) item =>
-    match itemCondition? ctx item with
-    | none => pure (state, fired)
-    | some trigger => do
-      let (state, fires) ← evaluateItem ctx item trigger state
-      pure (state, if fires then fired ++ [item] else fired)) (state, [])
-
 /-- Whether `item` is one the begin of `host` opens: hung on it, its own, or a start in the scope occurrence it entered. -/
 def opensItem (host : Occurrence) (opened : Option ScopeOccurrenceId) (item : OpenItem) : Bool :=
   item.id.occurrence == host.id || item.attachedTo == some host.id || opened.any (item.scope == ·)
