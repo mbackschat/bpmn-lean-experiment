@@ -117,7 +117,7 @@ export function evaluateStart(
  * `fanOut []` when none held. A selector naming no registered deployment is `rejected definition-not-deployed`, a scope
  * without a Conditional start `rejected no-conditional-start` and an `order` naming other starts
  * `rejected discovery-order-mismatch`; a variable marked transient is `rejected transient-variables-not-admitted` before
- * any of it.
+ * any of it, then a tenant selector `unsupported command-tenant-selector`.
  */
 export function evaluateConditions(
   hooks: Hooks,
@@ -129,6 +129,8 @@ export function evaluateConditions(
   const rejected = (code: string): Refusable<readonly [readonly Instance[], Resolution]> =>
     ({ ok: true, value: [instances, { tag: ResolutionTag.Rejected, code }] });
   if ((evaluation.transients ?? []).length > 0) return rejected("transient-variables-not-admitted");
+  // dynamic-only(extension CIB-LIM-0033): a command, which no admission sees; the population has one tenant
+  if (evaluation.tenant !== undefined) return { ok: true, value: [instances, { tag: ResolutionTag.Unsupported, code: "command-tenant-selector" }] };
   const scope = selected(registry, evaluation.definition);
   if (scope === undefined) return rejected("definition-not-deployed");
   const starts = conditionalStarts(registry, scope);

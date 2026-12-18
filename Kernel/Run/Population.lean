@@ -99,6 +99,15 @@ def selectorFromJson : Option Json → Except String (Option Population.Definiti
     | some _ => (some ∘ .processKey) <$> json.getObjValAs? String "processKey"
     | none => (some ∘ .deployment) <$> json.getObjValAs? Nat "deploymentId"
 
+/-- A command's tenant selector: `{tenantId}` one tenant, `{withoutTenantId: true}` none; absent, every tenant. -/
+def tenantFromJson : Option Json → Except String (Option Population.TenantSelector)
+  | none => pure none
+  | some json =>
+    match optional json "tenantId", optional json "withoutTenantId" with
+    | some _, none => (some ∘ .tenant) <$> json.getObjValAs? String "tenantId"
+    | none, some (.bool true) => pure (some .withoutTenant)
+    | _, _ => harnessRefusal "population-tenant-selector" "a tenant selector names a tenant or none"
+
 /-- A discovery order's entry: `{kind: "occurrence", occurrence}` or `{kind: "start", deploymentId, startEvent}`. -/
 def receiverFromJson (json : Json) : Except String Population.Receiver := do
   match ← json.getObjValAs? String "kind" with
@@ -144,7 +153,8 @@ def publicationFromJson (json : Json) : Except String Population.Publication := 
          localVariables := ← Codec.optionalBindings json "localVariables"
          triggeredScopeVariables := ← Codec.optionalBindings json "triggeredScopeVariables"
          cardinality := ← cardinalityFromJson (optional json "cardinality")
-         transients := ← Codec.optionalTransients json }
+         transients := ← Codec.optionalTransients json
+         tenant := ← tenantFromJson (optional json "tenant") }
 
 /-- A population command step, or `none` for another step kind. -/
 def populationCommandFromJson (json : Json) : String → Except String (Option Population.Command)
@@ -153,7 +163,8 @@ def populationCommandFromJson (json : Json) : String → Except String (Option P
     pure (some (.broadcast { commandId := ← json.getObjValAs? String "commandId"
                              address := ← Codec.signalAddressFromJson (← json.getObjVal? "address")
                              variables := ← Codec.bindingsAt json "variables", order := ← orderFromJson json
-                             issuer := ← Codec.optionalIssuer json, transients := ← Codec.optionalTransients json }))
+                             issuer := ← Codec.optionalIssuer json, transients := ← Codec.optionalTransients json
+                             tenant := ← tenantFromJson (optional json "tenant") }))
   | "evaluateConditions" => do
     pure (some (.evaluateConditions { commandId := ← json.getObjValAs? String "commandId"
                                       definition := ← selectorFromJson (optional json "definition")
@@ -161,7 +172,8 @@ def populationCommandFromJson (json : Json) : String → Except String (Option P
                                       businessKey := ← businessKeyOf json
                                       order := ← orderFromJson json
                                       issuer := ← Codec.optionalIssuer json
-                                      transients := ← Codec.optionalTransients json }))
+                                      transients := ← Codec.optionalTransients json
+                                      tenant := ← tenantFromJson (optional json "tenant") }))
   | "timerStart" => do
     pure (some (.timerStart { commandId := ← json.getObjValAs? String "commandId"
                               deploymentId := ← json.getObjValAs? Nat "deploymentId"

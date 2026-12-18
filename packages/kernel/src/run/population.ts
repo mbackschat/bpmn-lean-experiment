@@ -56,6 +56,7 @@ import {
   type Stimulus,
   type WithdrawalResult,
 } from "../population.js";
+import { TenantSelectorTag, type TenantSelector } from "../population/contract.js";
 import { arrayField, field, referenceJson, requiredString, stimulusOf, type ScenarioStimulus } from "./wire.js";
 /** A scenario's BPMN resource (`{id, sha256, sourceOverlay}`) under the scenario's profile. */
 export function definitionRefFromJson(resource: unknown, profile: string, where: string): DeploymentRef {
@@ -215,7 +216,19 @@ export function publicationFromJson(json: unknown, where: string): Publication {
     triggeredScopeVariables: decoded(decodeOptionalBindings(json, "triggeredScopeVariables"), where),
     cardinality: cardinalityFromJson(optional(json, "cardinality"), where),
     ...decoded(decodeOptionalTransients(json), where),
+    ...tenantOf(json, where),
   };
+}
+
+/** A command's tenant selector: `{tenantId}` one tenant, `{withoutTenantId: true}` none; absent, every tenant. */
+function tenantOf(json: unknown, where: string): { readonly tenant?: TenantSelector } {
+  const selector = optional(json, "tenant");
+  if (selector === undefined) return {};
+  const id = optional(selector, "tenantId");
+  const without = optional(selector, "withoutTenantId");
+  if (id !== undefined && without === undefined) return { tenant: { tag: TenantSelectorTag.Tenant, id: requiredString(selector, "tenantId", where) } };
+  if (id === undefined && without === true) return { tenant: { tag: TenantSelectorTag.WithoutTenant } };
+  return harnessRefusal(where, "population-tenant-selector", "a tenant selector names a tenant or none");
 }
 
 const commands = kindTable<CommandTag, (json: unknown, where: string) => Command>({
@@ -225,7 +238,7 @@ const commands = kindTable<CommandTag, (json: unknown, where: string) => Command
     broadcast: {
       commandId: requiredString(json, "commandId", where), address: decoded(decodeSignalAddress(field(json, "address", where)), where),
       variables: decoded(decodeBindings(json, "variables"), where), order: orderFromJson(json, where),
-      issuer: decoded(decodeOptionalIssuer(json), where), ...decoded(decodeOptionalTransients(json), where),
+      issuer: decoded(decodeOptionalIssuer(json), where), ...decoded(decodeOptionalTransients(json), where), ...tenantOf(json, where),
     },
   }),
   [CommandTag.EvaluateConditions]: (json, where) => ({
@@ -233,7 +246,7 @@ const commands = kindTable<CommandTag, (json: unknown, where: string) => Command
     evaluation: {
       commandId: requiredString(json, "commandId", where), definition: selectorFromJson(optional(json, "definition"), where),
       variables: decoded(decodeBindings(json, "variables"), where), businessKey: businessKeyOf(json, where), order: orderFromJson(json, where),
-      issuer: decoded(decodeOptionalIssuer(json), where), ...decoded(decodeOptionalTransients(json), where),
+      issuer: decoded(decodeOptionalIssuer(json), where), ...decoded(decodeOptionalTransients(json), where), ...tenantOf(json, where),
     },
   }),
   [CommandTag.TimerStart]: (json, where) => ({

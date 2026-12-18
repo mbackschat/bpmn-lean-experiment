@@ -638,7 +638,8 @@ export function cascadeCommitted(
  * (`startedInstanceId`) and carrying no business key. A broadcast with variables that reaches a program under
  * `signalPayload = none` is `rejected broadcast-variables-not-admitted` before any receiver, an `order` that is no
  * permutation of the snapshot `rejected discovery-order-mismatch`, and a variable marked transient
- * `rejected transient-variables-not-admitted` before anything else.
+ * `rejected transient-variables-not-admitted` before anything else, then a tenant selector
+ * `unsupported command-tenant-selector`.
  */
 export function broadcast(
   hooks: Hooks,
@@ -650,6 +651,8 @@ export function broadcast(
   const rejected = (code: string): Refusable<readonly [readonly Instance[], Resolution]> =>
     ({ ok: true, value: [instances, { tag: ResolutionTag.Rejected, code }] });
   if ((sent.transients ?? []).length > 0) return rejected("transient-variables-not-admitted");
+  // dynamic-only(extension CIB-LIM-0033): a command, which no admission sees; the population has one tenant
+  if (sent.tenant !== undefined) return { ok: true, value: [instances, { tag: ResolutionTag.Unsupported, code: "command-tenant-selector" }] };
   const emission: Emission = {
     address: sent.address, variables: sent.variables, businessKey: null, origin: null, emitter: null, issuer: sent.issuer,
   };

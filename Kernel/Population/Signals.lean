@@ -348,10 +348,13 @@ def cascadeCommitted (hooks : Hooks) (registry : List Deployment) (commandId : S
 (`startedInstanceId`) and carrying no business key. A broadcast with variables that reaches a program under
 `signalPayload = none` is `rejected broadcast-variables-not-admitted` before any receiver, an `order` that is no
 permutation of the snapshot `rejected discovery-order-mismatch`, and a variable marked transient
-`rejected transient-variables-not-admitted` before anything else. -/
+`rejected transient-variables-not-admitted` before anything else, then a tenant selector
+`unsupported command-tenant-selector`. -/
 def broadcast (hooks : Hooks) (registry : List Deployment) (instances : List Instance) (atMs : Nat) (sent : Broadcast) :
     Except String (List Instance × Resolution) := do
   if !sent.transients.isEmpty then return (instances, .rejected "transient-variables-not-admitted")
+  -- dynamic-only(extension CIB-LIM-0033): a command, which no admission sees; the population has one tenant
+  if sent.tenant.isSome then return (instances, .unsupported "command-tenant-selector")
   let emission : Emission := { address := sent.address, variables := sent.variables, businessKey := none, issuer := sent.issuer }
   let (snapshot, programs) := receiversOf hooks registry instances emission
   if !sent.variables.isEmpty && programs.any (·.options.signalPayload == SignalPayload.none) then

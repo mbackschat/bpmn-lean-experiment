@@ -283,6 +283,8 @@ export function publicationFormRefusal(publication: Publication): Failure | null
     // dynamic-only(mechanism PLAN:H3): a command, which no admission sees; a triggered scope's variables are H3's
     return { tag: FailureTag.Unsupported, code: "publication-variables-triggered-scope" };
   }
+  // dynamic-only(extension CIB-LIM-0033): a command, which no admission sees; the population has one tenant
+  if (publication.tenant !== undefined) return { tag: FailureTag.Unsupported, code: "command-tenant-selector" };
   return null;
 }
 

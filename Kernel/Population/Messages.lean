@@ -134,6 +134,9 @@ def publicationFormRefusal (publication : Publication) : Option Failure :=
   else if !publication.triggeredScopeVariables.isEmpty then
     -- dynamic-only(mechanism PLAN:H3): a command, which no admission sees; a triggered scope's variables are H3's
     some (.unsupported "publication-variables-triggered-scope")
+  else if publication.tenant.isSome then
+    -- dynamic-only(extension CIB-LIM-0033): a command, which no admission sees; the population has one tenant
+    some (.unsupported "command-tenant-selector")
   else none
 
 /-- A publication's command-level refusal as its resolution: its criteria's (`criteriaRefusal`, `startCriteriaRefusal`)

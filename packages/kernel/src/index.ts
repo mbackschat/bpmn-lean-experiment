@@ -119,11 +119,12 @@ export {
   PublishMode,
   ReceiverTag,
   ResolutionTag,
+  TenantSelectorTag,
   cascadeInstanceId,
   jobPriorityOverrideCode,
   startedInstanceId,
 } from "./population/contract.js";
 export type {
   Command, DefinitionSelector, Deployment, DeploymentRef, FanOutEntry, Instance, JobPriorityOverrideCommand, MessageAddress,
-  Publication, Receiver, Resolution, Stimulus,
+  Publication, Receiver, Resolution, Stimulus, TenantSelector,
 } from "./population/contract.js";
