@@ -807,4 +807,41 @@ theorem retryCycleOf_timeout {program : Program} {item : OpenItem} {task : Occur
   rw [site, Laws.State.listener_timeout]
   rfl
 
+theorem sameAt_append {names : NameSet} {a b c d : List (String × Value)} (front : SameAt names a b) (back : SameAt names c d) :
+    SameAt names (a ++ c) (b ++ d) :=
+  ⟨fun every => by rw [front.every every, back.every every],
+    fun name held => by rw [List.find?_append, List.find?_append, front.named name held, back.named name held]⟩
+
+/-- **Mappings read alike** where every context they read differs from another only in variables that agree at the
+names their sources name. -/
+theorem evaluateMappingsWith_reads (declared : Declared ctx) {mappings : List Mapping}
+    {reads reads' : List (String × Value) → EvalContext}
+    (same : ∀ made, reads' made = { reads made with variables := (reads' made).variables } ∧
+      SameAt (mappingReads mappings) (reads made).variables (reads' made).variables) :
+    ctx.evaluateMappingsWith reads' mappings = ctx.evaluateMappingsWith reads mappings := by
+  unfold Ctx.evaluateMappingsWith
+  rw [foldlM_congr fun mapping inside made => ?_]
+  obtain ⟨made, available⟩ := made
+  have source : ctx.evaluateSource (reads' made) mapping.source = ctx.evaluateSource (reads made) mapping.source := by
+    rw [(same made).1]
+    exact evaluateSource_reads declared ((same made).2.mapping inside)
+  dsimp only
+  rw [source]
+
+/-- **Outputs read from a frame with nothing installed read alike** where the frame's own variables and the chain they
+are written into agree at the names the outputs' sources name. -/
+theorem requireMappingsWith_outputReads (declared : Declared ctx) {mappings : List Mapping} {nowMs : Nat}
+    {own own' outer outer' : List (String × Value)} (sameOwn : SameAt (mappingReads mappings) own own')
+    (sameOuter : SameAt (mappingReads mappings) outer outer') :
+    ctx.requireMappingsWith (ctx.outputReads nowMs own' [] outer') mappings =
+      ctx.requireMappingsWith (ctx.outputReads nowMs own [] outer) mappings := by
+  unfold Ctx.requireMappingsWith
+  rw [evaluateMappingsWith_reads declared fun made => ?_]
+  unfold Ctx.outputReads
+  cases ctx.program.options.outputContext with
+  | submission => exact ⟨rfl, sameAt_append (sameAt_append (SameAt.refl _ _) sameOwn) sameOuter⟩
+  | activityScope =>
+    exact ⟨rfl, sameAt_append (sameAt_append (sameAt_append (sameAt_append (SameAt.refl _ _) sameOwn) (SameAt.refl _ _))
+      (SameAt.refl _ _)) sameOuter⟩
+
 end Kernel.Laws.Hooks

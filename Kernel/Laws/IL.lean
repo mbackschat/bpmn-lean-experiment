@@ -351,4 +351,11 @@ theorem transits_element {program : Program} {id : ElementId} (crosses : transit
   obtain ⟨⟨header, payload⟩, has, placed⟩ := (Option.any_eq_true _ _).mp event
   exact ⟨header, payload, has, by simpa using placed⟩
 
+/-- What an element's outputs read, its footprint reads. -/
+theorem footprint_outputs {program : Program} {element : Element} {envelope : Envelope} {name : String}
+    (found : element.envelope? = some envelope) (held : Holds (mappingReads envelope.outputs) name) :
+    Holds (footprint program element).reads name := by
+  simp only [footprint, found, Option.map_some, Option.getD_some]
+  exact holds_iff.mpr (NameSet.union_holds_iff.mpr (.inl (NameSet.union_holds_iff.mpr (.inr (holds_iff.mp held)))))
+
 end Kernel.Laws.IL

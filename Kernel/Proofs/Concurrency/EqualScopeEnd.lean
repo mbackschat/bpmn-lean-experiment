@@ -1,17 +1,16 @@
 module
 
-public import Kernel.Proofs.Concurrency.EqualLink
-import all Kernel.State
-import all Kernel.Hooks
-import all Kernel.IL.Footprint
+public import Kernel.Proofs.Concurrency.EqualSound
+public import Kernel.Laws.Scopes
 
 /-! # Spike: the heavy `HookSound` clause filled end to end, an idle Scope's completion
 
 `Feature.Scopes.completeScope` reads the outputs of the Scope from its own variables and the chain of its parent, the
 clock, and, when its end ends the instance, the Error the handler handled; it writes only the running micro-step's
-batch. What it reads of the variables is the names its outputs' sources name (`Declared`), which is what the Scope's own
-footprint reads, so the effect lies within the account of every unit whose walk completes the Scope. Nothing executable
-imports this module. -/
+batch (`Laws.Scopes.completeScope_eq`). What it reads of the variables is the names its outputs' sources name
+(`Declared`), which is what the Scope's own footprint reads, so the effect lies within the account of every unit whose
+walk completes the Scope. The fill reads the body through laws alone; the clause of the registered hooks is assembled in
+`EqualRegistered`. Nothing executable imports this module. -/
 
 @[expose] public section
 
@@ -20,50 +19,6 @@ namespace Kernel.Proofs.Concurrency.Equal
 open Kernel Kernel.Laws.Flow Kernel.Proofs.Concurrency.Bridge
 open Kernel.Laws.IL (SameAt)
 open Kernel.Laws.Hooks (Declared)
-
-/-! ## Reading the same -/
-
-/-- A map listed in key order: a name's first entry is the map's own. -/
-theorem find_toList (m : Variables) (name : String) : m.toList.find? (·.1 == name) = (m[name]?).map (name, ·) := by
-  have listed := find_filter_toList m (fun _ => true) name
-  rw [List.filter_eq_self.mpr fun _ _ => rfl] at listed
-  simpa only [ite_true] using listed
-
-/-- **The unfiltered own map reads alike** at the names whose bindings agree: unlike `frame_sameAt`, no flag hides a
-name, and a scope occurrence without a map reads as an empty one (`State.ownVariables`), so the bindings settle it. -/
-theorem ownVariables_sameAt {names : NameSet} {x : ScopeOccurrenceId} {s s' : State}
-    (agree : ∀ name, Laws.IL.Holds names name → (Cell.binding x name).Agree s s') :
-    SameAt names (s.ownVariables x) (s'.ownVariables x) := by
-  have at_ : ∀ name, Laws.IL.Holds names name → (s'.variables.getD x ∅)[name]? = (s.variables.getD x ∅)[name]? := by
-    intro name held
-    have one := agree name held
-    simp only [Cell.Agree] at one
-    rw [binding_getD, binding_getD, one]
-  refine ⟨fun every => ?_, fun name held => ?_⟩
-  · have same : s'.variables.getD x ∅ = s.variables.getD x ∅ :=
-      Std.ExtTreeMap.ext_getElem? fun name => at_ name (Laws.IL.holds_iff.mpr (.inl every))
-    simp only [State.ownVariables, same]
-  · simp only [State.ownVariables]
-    rw [find_toList, find_toList, at_ name held]
-
-/-- **Mappings read alike** where every context they read differs from another only in variables that agree at the
-names their sources name: the twin of `completionOutputs_reads` for any reading. -/
-theorem evaluateMappingsWith_reads {ctx : Ctx} (declared : Declared ctx) {mappings : List Mapping}
-    {reads reads' : List (String × Value) → EvalContext}
-    (same : ∀ made, reads' made = { reads made with variables := (reads' made).variables } ∧
-      SameAt (mappingReads mappings) (reads made).variables (reads' made).variables) :
-    ctx.evaluateMappingsWith reads' mappings = ctx.evaluateMappingsWith reads mappings := by
-  unfold Ctx.evaluateMappingsWith
-  rw [Laws.Hooks.foldlM_congr fun mapping inside made => ?_]
-  obtain ⟨made, available⟩ := made
-  have source : ctx.evaluateSource (reads' made) mapping.source = ctx.evaluateSource (reads made) mapping.source := by
-    rw [(same made).1]
-    exact Laws.Hooks.evaluateSource_reads declared ((same made).2.mapping inside)
-  dsimp only
-  rw [source]
-
-/-! ## The completion's outputs -/
-
 open Kernel.Laws.Scopes (scopeOutputs scopeEnded completeScope_eq)
 
 /-- The names the outputs read, a variable's place: the Scope's own map or one of its parent's chain. -/
@@ -87,14 +42,9 @@ theorem scopeOutputs_reads {ctx : Ctx} (declared : Declared ctx) {payload : Scop
     cases parent : scope.parent with
     | none => exact SameAt.refl _ _
     | some p => exact visible_sameAt fun c reads => agree c (.inr (.inr (.inr ⟨p, parent, reads⟩)))
-  unfold scopeOutputs Ctx.requireMappingsWith
-  rw [clock, evaluateMappingsWith_reads declared fun made => ?_]
-  unfold Ctx.outputReads
-  cases ctx.program.options.outputContext with
-  | submission => exact ⟨rfl, sameAt_append (sameAt_append (SameAt.refl _ _) own) outer⟩
-  | activityScope =>
-    exact ⟨rfl, sameAt_append (sameAt_append (sameAt_append (sameAt_append (SameAt.refl _ _) own) (SameAt.refl _ _))
-      (SameAt.refl _ _)) outer⟩
+  unfold scopeOutputs
+  rw [clock]
+  exact Laws.Hooks.requireMappingsWith_outputReads declared own outer
 
 /-! ## The bound -/
 
@@ -119,10 +69,26 @@ theorem scopeEnded_agree (ctx : Ctx) (payload : ScopePayload) (owner : Occurrenc
 theorem scopeEnded_running {ctx : Ctx} {payload : ScopePayload} {owner : Occurrence} {s s' : State}
     {outputs : List (String × Value)} (run : Cell.running.Agree s s') (handled : Cell.handledError.Agree s s') :
     Cell.running.Agree (scopeEnded ctx payload owner s outputs) (scopeEnded ctx payload owner s' outputs) := by
-  simp only [Cell.Agree, runningOf, Prod.mk.injEq] at run handled ⊢
-  obtain ⟨r1, r2, r3, r4, r5, r6, r7⟩ := run
+  simp only [Cell.Agree] at handled
   unfold scopeEnded
-  split <;> simp [State.signal, r1, r2, r3, r4, r5, r6, r7, handled]
+  rw [handled]
+  split
+  · exact signal_running (signal_running run)
+  · exact signal_running run
+
+/-- The completion leaves what the idle gate's cascade reads (`Tells`). -/
+theorem scopeEnded_kept (ctx : Ctx) (payload : ScopePayload) (owner : Occurrence) (s : State) (outputs : List (String × Value)) :
+    (scopeEnded ctx payload owner s outputs).idle = s.idle ∧ (scopeEnded ctx payload owner s outputs).scopes = s.scopes ∧
+      (scopeEnded ctx payload owner s outputs).queuedTokens = s.queuedTokens := by
+  unfold scopeEnded
+  split
+  · obtain ⟨i1, s1, q1⟩ := signal_kept s (.complete owner.id .outgoing outputs .outward)
+    obtain ⟨i2, s2, q2⟩ := signal_kept (s.signal (.complete owner.id .outgoing outputs .outward))
+      (match s.handledError with
+        | some failure => .endInstance .failed (some failure)
+        | none => .endInstance .terminated none)
+    exact ⟨i2.trans i1, s2.trans s1, q2.trans q1⟩
+  · exact signal_kept s _
 
 /-- An idle Scope's completion is bound at the Scope, from a state where its scope occurrence and its parent stand. -/
 theorem scopeEnd_bound {Holds : Program → State → Prop} {bounded : State → Region → (Place → Prop) → Prop} {ctx : Ctx}
@@ -132,7 +98,8 @@ theorem scopeEnd_bound {Holds : Program → State → Prop} {bounded : State →
       (asStep (Feature.Scopes.completeScope ctx header payload scope owner)) s := by
   let names := mappingReads payload.envelope.outputs
   refine ⟨scopeEndEffect header scope names, ⟨fun c => Owns s.issuing c ∨ ScopeCells scope names c, Owns s.issuing⟩,
-    ?_, ?_, ⟨fun c owned => .own owned, fun c read => ?_⟩, trivial, ?_, fun unit reaching => ⟨?_, ?_⟩⟩
+    { localAt := ?_, failsAt := ?_, told := ⟨fun c owned => .own owned, fun c read => ?_⟩, meets := trivial, tells := ?_,
+      sound := fun unit reaching => ⟨?_, ?_⟩ }⟩
   · intro s' _ agree t a ran
     have outputs := scopeOutputs_reads declared (s := s) (s' := s') fun c cells => agree c (.inr cells)
     have handled := agree _ (.inr (.inr (.inl rfl)))
@@ -176,31 +143,18 @@ theorem scopeEnd_bound {Holds : Program → State → Prop} {bounded : State →
     | ok made =>
       simp only [found, Except.map, Except.ok.injEq, Prod.mk.injEq] at ran
       obtain ⟨rfl, -⟩ := ran
-      refine ⟨fun x idle busy => ?_, fun x member => .inl ⟨x, ?_, rfl, rfl⟩, fun key token queued => .inl ?_⟩
-      · unfold scopeEnded at busy
-        split at busy <;> simp [State.signal, State.idle] at idle busy <;> rw [idle] at busy <;> exact absurd busy (by decide)
-      · unfold scopeEnded; split <;> simpa [State.signal] using member
-      · unfold scopeEnded; split <;> simpa [State.signal] using queued
+      obtain ⟨idle, scopes, tokens⟩ := scopeEnded_kept ctx payload owner s made
+      refine ⟨fun x was busy => ?_, fun x member => .inl ⟨x, scopes ▸ member, rfl, rfl⟩, fun key token queued => .inl (tokens ▸ queued)⟩
+      rw [idle, was] at busy
+      cases busy
   · obtain ⟨tag, walked⟩ := reaching
     refine { reads := fun cell read => ⟨runFootprint ctx.program (.scope header payload),
               ⟨.completes _, tag, walked, .inl rfl⟩, ?_⟩,
              writes := fun _ written => written.elim, opens := fun _ opened => opened.elim,
              uses := fun _ used => used.elim, ends := fun _ ended => ended.elim, withdraws := fun _ removes => removes.elim }
-    have held := read.2
-    simp only [runFootprint, footprint, Laws.IL.envelope?_scope, Option.map_some, Option.getD_some]
-    exact Laws.IL.NameSet.union_holds_iff.mpr (.inl (Laws.IL.NameSet.union_holds_iff.mpr (.inr (Laws.IL.holds_iff.mp held))))
+    exact Laws.IL.holds_iff.mp (Laws.IL.footprint_outputs (Laws.IL.envelope?_scope header payload) read.2)
   · obtain ⟨tag, walked⟩ := reaching
     intro place placed
     rcases placed with rfl | ⟨_, _, rfl⟩ <;> exact .inl (.inr (.inl ⟨_, tag, by rw [Laws.IL.header_scope], walked⟩))
-
-/-- **The clause `HookSound.completeScope` of the registered hooks.** -/
-theorem completeScope_bound {Holds : Program → State → Prop} {bounded : State → Region → (Place → Prop) → Prop} (ctx : Ctx)
-    (header : Header) (payload : ScopePayload) (scope : ScopeOccurrence) (owner : Occurrence) (s : State)
-    (declared : Declared ctx) (_ : Holds ctx.program s) (stands : scope.id ∈ s.scopeMap)
-    (parents : ∀ parent, scope.parent = some parent → parent ∈ s.scopeMap) :
-    HookBound ctx.program (Holds ctx.program) bounded (Completes ctx.program (.scope header payload)) NoExtra
-      (asStep (Registry.hooks.completeScope ctx header payload scope owner)) s := by
-  rw [Laws.Registry.hooks_completeScope]
-  exact scopeEnd_bound declared header payload scope owner stands parents
 
 end Kernel.Proofs.Concurrency.Equal

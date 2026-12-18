@@ -76,11 +76,6 @@ theorem frame_sameAt {program : Program} {names : NameSet} {x : ScopeOccurrenceI
     simp only [State.frame, State.ownVariables, shows]
     rw [find_filter_toList _ (s.shows program x), find_filter_toList _ (s.shows program x), binding_getD, binding_getD, at_]
 
-theorem sameAt_append {names : NameSet} {a b c d : List (String × Value)} (front : SameAt names a b) (back : SameAt names c d) :
-    SameAt names (a ++ c) (b ++ d) :=
-  ⟨fun every => by rw [front.every every, back.every every],
-    fun name held => by rw [List.find?_append, List.find?_append, front.named name held, back.named name held]⟩
-
 /-- **Agreement on the declared names of the chain is reading alike at them.** For a set of every name the hypothesis asks
 every binding of every scope occurrence of the chain, and the conclusion is equal lists. -/
 theorem visible_sameAt {program : Program} {base : ScopeOccurrenceId} {names : NameSet} {s s' : State}
@@ -106,7 +101,7 @@ theorem visible_sameAt {program : Program} {base : ScopeOccurrenceId} {names : N
       have up : Above base (x.up same) := List.IsSuffix.trans ⟨[segment], by simp [same]⟩ above
       have next := ih (x.up same) rfl up
       simp only [State.visible.go, State.calledRoot, State.stands, found x above]
-      refine sameAt_append (frame x above) ?_
+      refine Laws.Hooks.sameAt_append (frame x above) ?_
       by_cases called : ((s.scopeOf? x).bind fun x => x.calledInstance).isSome = true
       · simp only [called, ite_true]; exact .refl _ _
       · by_cases stands : (s.scopeOf? x).isSome = true
@@ -148,5 +143,44 @@ theorem visible_every_needs {program : Program} {s s' : State} (same : SameAt { 
   simp only [ite_true] at at_
   simp only [Cell.Agree]
   exact Option.map_injective (fun _ _ h => (Prod.mk.inj h).2) at_
+
+/-- A map listed in key order: a name's first entry is the map's own. -/
+theorem find_toList (m : Variables) (name : String) : m.toList.find? (·.1 == name) = (m[name]?).map (name, ·) := by
+  have listed := find_filter_toList m (fun _ => true) name
+  rw [List.filter_eq_self.mpr fun _ _ => rfl] at listed
+  simpa only [ite_true] using listed
+
+/-- **The unfiltered own map reads alike** at the names whose bindings agree: unlike `frame_sameAt`, no flag hides a
+name, and a scope occurrence without a map reads as an empty one (`State.ownVariables`), so the bindings settle it. -/
+theorem ownVariables_sameAt {names : NameSet} {x : ScopeOccurrenceId} {s s' : State}
+    (agree : ∀ name, Laws.IL.Holds names name → (Cell.binding x name).Agree s s') :
+    SameAt names (s.ownVariables x) (s'.ownVariables x) := by
+  have at_ : ∀ name, Laws.IL.Holds names name → (s'.variables.getD x ∅)[name]? = (s.variables.getD x ∅)[name]? := by
+    intro name held
+    have one := agree name held
+    simp only [Cell.Agree] at one
+    rw [binding_getD, binding_getD, one]
+  refine ⟨fun every => ?_, fun name held => ?_⟩
+  · have same : s'.variables.getD x ∅ = s.variables.getD x ∅ :=
+      Std.ExtTreeMap.ext_getElem? fun name => at_ name (Laws.IL.holds_iff.mpr (.inl every))
+    simp only [State.ownVariables, same]
+  · simp only [State.ownVariables]
+    rw [find_toList, find_toList, at_ name held]
+
+/-- A signal changes no cell but the running micro-step's. -/
+theorem signal_agree (c : Cell) (s : State) (signal : Signal) (other : c ≠ .running) : c.Agree s (s.signal signal) := by
+  cases c <;> first | exact absurd rfl other | rfl
+
+/-- The same signal on states whose running micro-steps agree leaves them agreeing. -/
+theorem signal_running {s s' : State} {signal : Signal} (run : Cell.running.Agree s s') :
+    Cell.running.Agree (s.signal signal) (s'.signal signal) := by
+  simp only [Cell.Agree, runningOf, Prod.mk.injEq] at run ⊢
+  obtain ⟨r1, r2, r3, r4, r5, r6, r7⟩ := run
+  simp [State.signal, r1, r2, r3, r4, r5, r6, r7]
+
+/-- A signal leaves what the idle gate's cascade reads (`Tells`): busy counts, scope occurrences and queued tokens. -/
+theorem signal_kept (s : State) (signal : Signal) :
+    (s.signal signal).idle = s.idle ∧ (s.signal signal).scopes = s.scopes ∧ (s.signal signal).queuedTokens = s.queuedTokens :=
+  ⟨Kernel.Laws.State.idle_congr rfl, Kernel.Laws.State.scopes_congr rfl, rfl⟩
 
 end Kernel.Proofs.Concurrency.Equal

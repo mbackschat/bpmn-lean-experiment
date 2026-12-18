@@ -86,15 +86,24 @@ completed by one that runs it later. The failure's class and code may differ (P1
 def FailsAt {α : Type} (Holds : State → Prop) (step : State → Except Failure (State × α)) (F : Footprint) (s : State) : Prop :=
   ∀ s', Holds s' → (∀ c, F.reads c → c.Agree s s') → ∀ e, step s = .error e → ∃ e', step s' = .error e'
 
-/-- **One hook run's bound**: from `s`, the step is local to a footprint an effect tells of, for the unit `s` issues
-under, in its successes and its failures; the effect meets `extra` and tells what the run does beyond its cells; and for
-every unit of work `reaching` admits, the effect lies within the unit's account and places work where its walk goes. -/
+/-- **What one hook run owes, for a chosen effect and footprint**: from `s`, the step is local to `F`, in its successes
+and its failures, for the unit `s` issues under; `effect` tells of `F`, meets `extra` and tells what the run does beyond
+its cells; and for every unit of work `reaching` admits, `effect` lies within the unit's account and places work where its
+walk goes. -/
+structure HookWitness {α : Type} (program : Program) (Holds : State → Prop) (bounded : State → Region → (Place → Prop) → Prop)
+    (reaching : WorkUnit → Prop) (extra : Effect → Prop) (step : State → Except Failure (State × α)) (s : State)
+    (effect : Effect) (F : Footprint) : Prop where
+  localAt : LocalAt Holds step F s
+  failsAt : FailsAt Holds step F s
+  told : Told program s.issuing s effect F
+  meets : extra effect
+  tells : ∀ after a, step s = .ok (after, a) → Tells s after effect
+  sound : ∀ unit, reaching unit → Bridge.Sound program (bounded s) (unit.account program) effect ∧ HookPlaces program unit effect
+
+/-- **One hook run's bound**: some effect and footprint witness it (`HookWitness`). -/
 def HookBound {α : Type} (program : Program) (Holds : State → Prop) (bounded : State → Region → (Place → Prop) → Prop)
     (reaching : WorkUnit → Prop) (extra : Effect → Prop) (step : State → Except Failure (State × α)) (s : State) : Prop :=
-  ∃ (effect : Effect) (F : Footprint), LocalAt Holds step F s ∧ FailsAt Holds step F s ∧ Told program s.issuing s effect F ∧
-    extra effect ∧
-    (∀ after a, step s = .ok (after, a) → Tells s after effect) ∧
-    ∀ unit, reaching unit → Bridge.Sound program (bounded s) (unit.account program) effect ∧ HookPlaces program unit effect
+  ∃ (effect : Effect) (F : Footprint), HookWitness program Holds bounded reaching extra step s effect F
 
 /-- A hook that returns a state, as a step with no result. -/
 def asStep (run : State → Outcome) : State → Except Failure (State × Unit) := fun s => (run s).map (·, ())

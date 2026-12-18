@@ -335,6 +335,7 @@ public import Kernel.Proofs.Concurrency.EqualPaired
 public import Kernel.Proofs.Concurrency.EqualRead
 public import Kernel.Proofs.Concurrency.EqualReader
 public import Kernel.Proofs.Concurrency.EqualRecorded
+public import Kernel.Proofs.Concurrency.EqualRegistered
 public import Kernel.Proofs.Concurrency.EqualRuns
 public import Kernel.Proofs.Concurrency.EqualScan
 public import Kernel.Proofs.Concurrency.EqualSchedule
