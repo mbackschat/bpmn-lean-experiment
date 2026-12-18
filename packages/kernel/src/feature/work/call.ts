@@ -78,7 +78,7 @@ import {
  * process and a selector admitting no process or several are refused at admission (`work.call.calledElementExpression`,
  * `work.call.rootProcess`, `work.call.calledProcessMissing`, `work.call.ambiguous`).
  */
-function calledProcess(ctx: Ctx, header: Header, work: CallWork): Result<CalledProcess> {
+export function calledProcess(ctx: Ctx, header: Header, work: CallWork): Result<CalledProcess> {
   const called = work.calledElement;
   const resolution = ctx.program.options.calledElementResolution;
   switch (called.tag) {

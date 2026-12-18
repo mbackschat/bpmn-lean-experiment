@@ -1,5 +1,5 @@
 /** Registry, transcribed from `Kernel/Registry.lean`: the hooks record the features fill. Only `run.ts` imports it. */
-import { defaultHooks, type Hooks } from "./hooks.js";
+import { defaultHooks, type Ctx, type Hooks } from "./hooks.js";
 import * as Data from "./feature/data.js";
 import * as Decision from "./feature/decision.js";
 import * as Flow from "./feature/flow.js";
@@ -13,6 +13,8 @@ import * as Starts from "./feature/starts.js";
 import * as Correlation from "./feature/correlation.js";
 import * as Delivery from "./feature/subscriptions/delivery.js";
 import * as Listeners from "./feature/listeners.js";
+import * as Call from "./feature/work/call.js";
+import { elementActivity, programElement, workCall, type CalledProcess, type ElementId } from "./il/types.js";
 import { FailureTag, WriteRule, failed, scopeSource, type Outcome } from "./state.js";
 
 /** What Work reaches of its sub-features: Decision's tables, Correlation's API criteria and a Message payload's bindings. */
@@ -30,7 +32,16 @@ const subscriptionsHooks: Subscriptions.SubscriptionsHooks = {
   ...Subscriptions.defaultSubscriptionsHooks, correlationAccepts: Correlation.correlationAccepts, standBefore: Flow.standBefore,
 };
 /** What Listeners reaches of Data: its outward write and a script's bindings. */
-const listenersHooks: Listeners.ListenersHooks = { write: Data.writeOutputs, bindings: Data.scriptBindings };
+/** Lean's `callProcessOf`: the process the Call `element` calls, none for an element that calls none. */
+function callProcessOf(ctx: Ctx, element: ElementId): CalledProcess | null {
+  const found = programElement(ctx.program, element);
+  const activity = found === null ? null : elementActivity(found);
+  const work = activity === null ? null : workCall(activity[1].work);
+  if (activity === null || work === null) return null;
+  const process = Call.calledProcess(ctx, activity[0], work);
+  return process.ok ? process.value : null;
+}
+const listenersHooks: Listeners.ListenersHooks = { write: Data.writeOutputs, bindings: Data.scriptBindings, calledProcess: callProcessOf };
 const propagationHooks: Propagation.PropagationHooks = {
   ...Propagation.defaultPropagationHooks,
   mappedErrorOutputs: (ctx, origin, installed, state) => Work.mappedErrorOutputs(Data.writeOutputs, ctx, origin, installed, state),

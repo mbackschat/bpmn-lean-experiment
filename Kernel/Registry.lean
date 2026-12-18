@@ -51,9 +51,15 @@ def propagationHooks : Feature.Propagation.PropagationHooks :=
     handlerFailed := Feature.Compensation.handlerFailed
     standBefore := Feature.Flow.standBefore }
 
-/-- What Listeners reaches of Data: its outward write. -/
+/-- The process the Call `element` calls, none for an element that calls none. -/
+def callProcessOf (ctx : Ctx) (element : ElementId) : Option CalledProcess :=
+  ((ctx.program.element? element).bind (·.activity?)).bind fun (header, payload) =>
+    payload.work.call?.bind fun work => (Feature.Work.Call.calledProcess ctx header work).toOption
+
+/-- What Listeners reaches of Data, its outward write and a script's bindings, and of Work, a Call's called process. -/
 def listenersHooks : Feature.Listeners.ListenersHooks :=
-  { write := Feature.Data.writeOutputs, bindings := Feature.Data.scriptBindings }
+  { write := Feature.Data.writeOutputs, bindings := Feature.Data.scriptBindings
+    calledProcess := callProcessOf }
 
 /-- `Hooks.eventStart`: Scopes reads an Event Sub-Process's start and declared flag; Subscriptions decides whether that
 start interrupts. -/

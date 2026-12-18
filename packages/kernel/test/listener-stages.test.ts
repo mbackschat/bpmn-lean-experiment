@@ -16,8 +16,8 @@ import { decodeProgram, entriesOf, hostViewJson, step, stimulusFromJson, variabl
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, boundary, end, endAfter, errorTrigger, eventSubProcess, flow, gateway, juel, mapping, model, replace, scope, start, task,
-  terminateThrow, userWork, variable, wired, withEventEnvelope, withEventSubProcessStart, withFlows, withOptions,
+  activity, append, base, boundary, callWork, definitionRef, end, endAfter, errorTrigger, eventSubProcess, flow, gateway, juel, mapping, message, model,
+  replace, scope, start, task, terminateThrow, text, userWork, variable, wired, withEventEnvelope, withEventSubProcessStart, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { chain, compensateAll, complete, driveFrom, parts, throwing, userTask } from "./compensation-support.ts";
@@ -424,4 +424,31 @@ test("a Terminate End that completes the instance runs the process's end listene
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(asked, [["Other", "cancelledEnd"], ["Process_SimpleBooleanChoice", "end"]]);
   assert.equal(outcome.value.status, "completed");
+});
+
+/**
+ * `S -> C -> E`, the Call `C` with an end listener and the interrupting Message boundary `B -> BE`; the called process
+ * `CS -> CU -> CE` has an end listener, and its User Task `CU` one of its own.
+ */
+function callingBesideStop(): Program {
+  const json = model([
+    start("S"), activity("C", callWork(), { listeners: [handler("end")], boundaries: [boundary("B", message({ messageRef: "M", name: text("stop") }), { outgoing: ["b"] })] }),
+    end("E"), end("BE"), start("CS"), activity("CU", userWork(), { listeners: [handler("end")] }), end("CE"),
+  ], [flow("s", "S", "C"), flow("c", "C", "E"), flow("b", "B", "BE"), flow("cs", "CS", "CU"), flow("cu", "CU", "CE")])(base());
+  const keyed = decodeProgram(wired(withOptions({ ...json, processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"],
+    variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [handler("end")] }] }, cibOptions)));
+  assert.ok(keyed.ok, keyed.ok ? "" : keyed.refusal);
+  return keyed.value;
+}
+
+test("an interrupting boundary on a Call runs the called Task's, the called process's and the Call's end listeners in that order", () => {
+  // CIB deletes the called instance leaf first and before the Call's execution (`PvmAtomicOperationDeleteCascade.java:35-70`);
+  // `cancel-called-by-boundary` shows only the caller's `kc`, the called instance's writes staying in it.
+  const keyed = callingBesideStop();
+  const begun = answering(keyed, null, bare).outcome;
+  assert.ok(begun.ok, JSON.stringify(begun));
+  const { asked, outcome } = answering(keyed, begun.value, { commandId: "d", kind: "deliver",
+    trigger: { kind: "message", channel: { kind: "directMessage", messageId: "M" } }, occurrence: { processInstanceId: "I", elementId: "B", activation: 1 } });
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(asked, [["CU", "cancelledEnd"], ["Called", "cancelledEnd"], ["C", "cancelledEnd"]]);
 });

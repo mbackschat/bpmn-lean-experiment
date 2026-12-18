@@ -14,11 +14,13 @@ public section
 
 namespace Kernel.Feature.Listeners
 
-/-- What Listeners asks of the features it may not import, which `Kernel.Registry` fills: Data's outward write and the
-bindings a script sees, which a host-run listener sees alike. -/
+/-- What Listeners asks of the features it may not import, which `Kernel.Registry` fills: Data's outward write, the
+bindings a script sees, which a host-run listener sees alike, and Work's called process of a Call. -/
 structure ListenersHooks where
   write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome := fun _ _ _ _ state => .ok state
   bindings : List (String × Value) → List (String × Value) := id
+  /-- The process the Call `element` calls (`Work.Call.calledProcess`). -/
+  calledProcess : Ctx → ElementId → Option CalledProcess := fun _ _ => none
 
 /-- The answer `ctx`'s input carries for `request`, or the request for it. A thrown answer rolls the command back as
 `listener-thrown`, as a parameter's thrown script does (`script-thrown`), as CIB's exception rolls its transaction back (a
@@ -59,6 +61,8 @@ def occurrencePlace (occurrence : Occurrence) (state : State) : ListenerPlace :=
 read a standing one: an item a Scope declares only in an occurrence of that Scope, set or unset; any other name where it
 is bound. -/
 def removedHolds (program : Program) (frame : RemovedFrame) (name : String) : Bool :=
+  -- A called instance's root is the top of that instance's variables: no write from inside it reaches its caller.
+  if frame.entry.calledInstance.isSome then true else
   match program.itemScope? name with
   | some declaring => frame.entry.element == some declaring
   | none => frame.variables.contains name
@@ -90,7 +94,9 @@ def runAt (hooks : ListenersHooks) (ctx : Ctx) (place : State → ListenerPlace)
         holder := at_.text
         event := event
         position := position
-        bindings := hooks.bindings (shown ++ state.visible ctx.program at_.scope) }
+        -- A chain that reaches a called instance's root reads nothing of the caller that `place` stands in.
+        bindings := hooks.bindings (shown ++
+          if chain.any (·.entry.calledInstance.isSome) then [] else state.visible ctx.program at_.scope) }
     let (writes, raised) ← answer ctx request
     let (chain, outward) := writes.foldl (fun (chain, outward) binding =>
       match removedWrite ctx.program binding chain with
@@ -194,20 +200,49 @@ def removedChain (state : State) : (segments : List ScopeSegment) → (scope : S
       | some frame => (frame :: chain, standing)
       | none => (chain, standing)
 
+/-- `chain` up to the first called instance's root it reaches, whose instance the listeners reading it belong to. -/
+def sealedChain (chain : List RemovedFrame) : List RemovedFrame :=
+  match chain.findIdx? (·.entry.calledInstance.isSome) with
+  | some index => chain.take (index + 1)
+  | none => chain
+
+/-- The end listeners of the process the Call `occurrence` called, flagged cancelled, as CIB deletes the called instance
+before the Call's own execution (`PvmAtomicOperationDeleteCascade.java:35-70`, R-18), read and written through the
+called root's frame this micro-step removed; none when it removed no such frame. -/
+def calledEnds (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrence) (standing : ScopeOccurrenceId)
+    (state : State) : Outcome :=
+  match (state.draft.frames.find? fun frame =>
+      frame.entry.occurrence == some occurrence.id && frame.entry.calledInstance.isSome).bind
+      fun frame => frame.entry.calledInstance.map (frame, ·), hooks.calledProcess ctx occurrence.element with
+  | some (frame, name), some process => do
+    let place (state : State) : ListenerPlace :=
+      { holder := .process name, text := process.definition.key, scope := standing
+        source := .occurrence (state.keyOf occurrence) }
+    let listeners := process.listeners.filter (·.event == some "end")
+    match ← runAt hooks ctx place (.end true) [frame] 0 listeners state with
+    | (state, none, chain) => .ok (state.rewriteFrames chain)
+    | (_, some _, _) => .error (.rolledBack "listener-cancel-raised")
+  | _, _ => .ok state
+
 /-- `Hooks.cancelled`: the end listeners of `occurrence`, cancelled in the running micro-step, flagged cancelled, as
 CIB runs them while it removes the execution (`PvmExecutionImpl.java:362-368`), read and written through the frames its
 removal took (`runAt` with them), whose writes into those frames stay in the draft (`State.rewriteFrames`) for the
 cancellations after it, as a CIB execution keeps its variables until its own removal, so a later cancellation's listener
 reads what an earlier one wrote into it; a raise rolls the input back, as CIB propagates no BPMN error from a cancellation. A Multi-Instance body
-runs none, its instances' listeners being theirs. -/
-def cancelledEnds (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
+runs none, its instances' listeners being theirs. A Call's called process's end listeners run first (`calledEnds`), and
+an occurrence inside a called instance reads through its removed chain only up to the called root (`sealedChain`) and
+takes that instance's name. -/
+def cancelledEnds (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome := do
   let own := (state.draft.frames.find? fun frame =>
     frame.entry.occurrence == some occurrence.id && frame.entry.calledInstance.isNone).map (·.entry.id)
   let start := own.getD occurrence.scope
-  let (chain, standing) := removedChain state start.segments start rfl
+  let (whole, standing) := removedChain state start.segments start rfl
+  let chain := sealedChain whole
+  let named (state : State) := ((chain.getLast?).bind (·.entry.calledInstance)).getD (state.instanceOf standing)
+  let state ← calledEnds hooks ctx occurrence standing state
   let place (state : State) : ListenerPlace :=
     { holder := .occurrence
-        { processInstanceId := state.instanceOf standing, element := occurrence.element
+        { processInstanceId := named state, element := occurrence.element
           activation := occurrence.activation, role := occurrence.role }
       text := occurrence.element.value
       scope := standing

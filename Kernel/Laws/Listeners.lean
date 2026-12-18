@@ -165,18 +165,34 @@ theorem cancelledEnds_keeps {inv : State → Prop} {frame : State → State → 
     (ran : Feature.Listeners.cancelledEnds hooks ctx occurrence state = .ok after) : inv after ∧ frame state after := by
   unfold Feature.Listeners.cancelledEnds at ran
   dsimp only at ran
+  obtain ⟨called, first, ran⟩ := Laws.ok_bind ran
+  obtain ⟨heldCalled, movedCalled⟩ : inv called ∧ frame state called := by
+    unfold Feature.Listeners.calledEnds at first
+    split at first
+    · obtain ⟨⟨next, raised, chain⟩, went, first⟩ := Laws.ok_bind first
+      obtain ⟨kept, moved⟩ := runAt_keeps (here := fun _ => True) frames
+        (fun _ _ _ _ held _ outward wrote => writes _ _ _ _ _ held outward wrote) (fun _ _ => trivial) _ _ _ _ _ _ holds
+        trivial went
+      cases raised with
+      | none =>
+        cases first
+        obtain ⟨rewritten, onward⟩ := rewrite next chain kept
+        exact ⟨rewritten, frames.trans moved onward⟩
+      | some _ => cases first
+    · cases first; exact ⟨holds, frames.refl _⟩
   split at ran
-  · cases ran; exact ⟨holds, frames.refl _⟩
+  · cases ran; exact ⟨heldCalled, movedCalled⟩
   split at ran
-  · cases ran; exact ⟨holds, frames.refl _⟩
+  · cases ran; exact ⟨heldCalled, movedCalled⟩
   obtain ⟨⟨next, raised, chain⟩, went, ran⟩ := Laws.ok_bind ran
   obtain ⟨kept, moved⟩ := runAt_keeps (here := fun _ => True) frames
-    (fun _ _ _ _ held _ outward wrote => writes _ _ _ _ _ held outward wrote) (fun _ _ => trivial) _ _ _ _ _ _ holds trivial went
+    (fun _ _ _ _ held _ outward wrote => writes _ _ _ _ _ held outward wrote) (fun _ _ => trivial) _ _ _ _ _ _ heldCalled
+    trivial went
   cases raised with
   | none =>
     cases ran
     obtain ⟨rewritten, onward⟩ := rewrite next chain kept
-    exact ⟨rewritten, frames.trans moved onward⟩
+    exact ⟨rewritten, frames.trans movedCalled (frames.trans moved onward)⟩
   | some _ => cases ran
 
 /-- The process's listeners keep `inv` and `frame` where their writes, made outward from the instance root, do; a raise

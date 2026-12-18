@@ -6,7 +6,7 @@
  * D9).
  */
 import {
-  assertNever, compareStrings, type ExecutionListener, type Flow, type FlowId, programExecutionListeners, programFlow, programItemScope, type Program,
+  assertNever, type CalledProcess, compareStrings, type ElementId, type ExecutionListener, type Flow, type FlowId, programExecutionListeners, programFlow, programItemScope, type Program,
   type Value,
 } from "../il/types.js";
 import { Listened, type Ctx, rewriteFrames } from "../hooks.js";
@@ -20,11 +20,13 @@ import {
 
 /**
  * Lean's `ListenersHooks`: what Listeners asks of the features it may not import, which `registry.ts` fills: Data's
- * outward write and the bindings a script sees, which a host-run listener sees alike.
+ * outward write, the bindings a script sees, which a host-run listener sees alike, and Work's called process of a Call.
  */
 export interface ListenersHooks {
   readonly write: (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], writer: Writer, state: State) => Outcome;
   readonly bindings: (variables: readonly Binding[]) => readonly Binding[];
+  /** The process the Call `element` calls (Work's `calledProcess`). */
+  readonly calledProcess: (ctx: Ctx, element: ElementId) => CalledProcess | null;
 }
 
 /** A listener's answer: its writes and the BPMN error it raised after them, if any. */
@@ -92,6 +94,8 @@ function takenPlace(flow: Flow, scope: ScopeOccurrenceId, activation: Issue, sta
 
 /** Lean's `removedHolds`: whether the removed `frame` holds `name`, as `shows` and Data's `itemOwner` read a standing one. */
 function removedHolds(program: Program, frame: RemovedFrame, name: string): boolean {
+  // A called instance's root is the top of that instance's variables: no write from inside it reaches its caller.
+  if (frame.entry.calledInstance !== null) return true;
   const declaring = programItemScope(program, name);
   return declaring !== null ? frame.entry.element === declaring : orderedHas(frame.variables, name, compareStrings);
 }
@@ -124,7 +128,9 @@ function runAt(
     const shown = chain.flatMap((frame) => orderedEntries(frame.variables).filter(([name]) => removedHolds(ctx.program, frame, name)));
     const request: ListenerRequest = {
       key: listenerKey((issue) => positionUnit(seen.issued, issue), here.holder, event, at),
-      holder: here.text, event, position: at, bindings: hooks.bindings([...shown, ...visible(current, ctx.program, here.scope)]),
+      holder: here.text, event, position: at,
+      // A chain that reaches a called instance's root reads nothing of the caller that `place` stands in.
+      bindings: hooks.bindings([...shown, ...(chain.some((frame) => frame.entry.calledInstance !== null) ? [] : visible(current, ctx.program, here.scope))]),
     };
     const heard = answer(ctx, request);
     if (!heard.ok) return heard;
@@ -264,18 +270,49 @@ function removedChain(state: State, scope: ScopeOccurrenceId): readonly [Removed
   return [chain, current];
 }
 
+/** Lean's `sealedChain`: `chain` up to the first called instance's root it reaches. */
+function sealedChain(chain: readonly RemovedFrame[]): readonly RemovedFrame[] {
+  const at = chain.findIndex((frame) => frame.entry.calledInstance !== null);
+  return at < 0 ? chain : chain.slice(0, at + 1);
+}
+
+/**
+ * Lean's `calledEnds`: the end listeners of the process the Call `occurrence` called, flagged cancelled, read and written
+ * through the called root's frame this micro-step removed; none when it removed no such frame.
+ */
+function calledEnds(hooks: ListenersHooks, ctx: Ctx, occurrence: Occurrence, standing: ScopeOccurrenceId, state: State): Outcome {
+  const frame = (state.draft.frames ?? []).find((candidate) => candidate.entry.occurrence === occurrence.id && candidate.entry.calledInstance !== null);
+  const name = frame?.entry.calledInstance ?? null;
+  const process = hooks.calledProcess(ctx, occurrence.element);
+  if (frame === undefined || name === null || process === null) return committed(state);
+  const listeners = process.listeners.filter((listener) => listener.event === "end");
+  const ran = runAt(hooks, ctx, (current) => ({
+    holder: { tag: ListenerHolderTag.Process, name }, text: process.definition.key, scope: standing,
+    source: { tag: WriteSourceTag.Occurrence, key: keyOf(current, occurrence) },
+  }), ListenerEvent.CancelledEnd, [frame], 0, listeners, state);
+  if (!ran.ok) return ran;
+  const [after, raised, written] = ran.value;
+  return raised === null ? committed(rewriteFrames(after, written)) : failed(FailureTag.RolledBack, "listener-cancel-raised");
+}
+
 /**
  * Lean's `cancelledEnds`: `Hooks.cancelled`, the end listeners of `occurrence`, cancelled in the running micro-step, flagged
  * cancelled, read and written through the frames its removal took (`runAt` with them), whose writes into those frames
  * stay in the draft (`rewriteFrames`) for the cancellations after it; a raise rolls the input back. A Multi-Instance body
- * runs none.
+ * runs none. A Call's called process's end listeners run first (`calledEnds`), and an occurrence inside a called instance
+ * reads through its removed chain only up to the called root (`sealedChain`) and takes that instance's name.
  */
-export function cancelledEnds(hooks: ListenersHooks, ctx: Ctx, occurrence: Occurrence, state: State): Outcome {
-  const own = (state.draft.frames ?? []).find((frame) => frame.entry.occurrence === occurrence.id && frame.entry.calledInstance === null);
-  const [chain, standing] = removedChain(state, own?.entry.id ?? occurrence.scope);
+export function cancelledEnds(hooks: ListenersHooks, ctx: Ctx, occurrence: Occurrence, entered: State): Outcome {
+  const own = (entered.draft.frames ?? []).find((frame) => frame.entry.occurrence === occurrence.id && frame.entry.calledInstance === null);
+  const [whole, standing] = removedChain(entered, own?.entry.id ?? occurrence.scope);
+  const chain = sealedChain(whole);
+  const sealed = chain.at(-1)?.entry.calledInstance ?? null;
+  const afterCalled = calledEnds(hooks, ctx, occurrence, standing, entered);
+  if (!afterCalled.ok) return afterCalled;
+  const state = afterCalled.value;
   const place = (current: State): ListenerPlace => ({
     holder: { tag: ListenerHolderTag.Occurrence, name: {
-      processInstanceId: instanceOf(current, standing), element: occurrence.element, activation: occurrence.activation, ...roleMember(occurrence.role),
+      processInstanceId: sealed ?? instanceOf(current, standing), element: occurrence.element, activation: occurrence.activation, ...roleMember(occurrence.role),
     } },
     text: occurrence.element, scope: standing, source: { tag: WriteSourceTag.Occurrence, key: keyOf(current, occurrence) },
   });
