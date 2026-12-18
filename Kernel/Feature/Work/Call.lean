@@ -142,12 +142,10 @@ Call's output mappings evaluated against the called instance, to be written outw
 `CallableElementActivityBehavior.java:133-139`, `outputCopies`). Only its `camunda:out` entries pass: CIB reads no Call
 Data Association (CIB-LIM-0013), and BPMN maps no output of a Call that ends abnormally. Only a Data Association's source
 makes a set unavailable (`Ctx.evaluateMappingsWith`), so an unavailable one here is an invariant failure. The local map
-is written outward with the rest, the local one last, where CIB sets it on the Call's own execution (R-50). The writes
-take effect before the search goes on, since an outer Call's outputs read what an inner pass wrote, so `Kernel.Registry`
-hands them to `Feature.Data.writeOutputs` instead of queueing a `Signal.write`. Whether the profile selects the pass is
-the search's to decide. -/
+comes apart, for `Feature.Work.raisedCallOutputs` to write where the Call's return writes it (R-50). Whether the profile
+selects the pass is the search's to decide. -/
 def raisedOutputs (ctx : Ctx) (root : ScopeOccurrence) (state : State) :
-    Except Failure (ScopeOccurrenceId × List (String × Value) × WriteSource) := do
+    Except Failure ((ScopeOccurrenceId × List (String × Value) × WriteSource) × List (String × Value)) := do
   let some work := ((root.element.bind ctx.program.element?).bind (·.activity?)).bind (·.2.work.call?)
     | .error (.semanticFailure .invariant "called-root-without-call")
   let some caller := root.parent | .error (.semanticFailure .invariant "called-root-without-caller")
@@ -156,8 +154,8 @@ def raisedOutputs (ctx : Ctx) (root : ScopeOccurrence) (state : State) :
     | .allVariables _ => true
   match ← outputCopies ctx state root.id passed with
   | some (outward, own) =>
-    .ok (state.callerFrame root caller, lastWrites (outward ++ own),
-      (root.occurrence.map state.occurrenceSource).getD (state.scopeSource caller))
+    .ok ((state.callerFrame root caller, outward,
+      (root.occurrence.map state.occurrenceSource).getD (state.scopeSource caller)), own)
   | none => .error (.semanticFailure .invariant "raised-call-outputs-unavailable")
 
 /-- The root-level names a User Task submission inside the called instance of `scope` may carry under the

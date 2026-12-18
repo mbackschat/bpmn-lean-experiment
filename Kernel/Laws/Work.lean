@@ -555,6 +555,26 @@ theorem mappedErrorOutputs_keeps {motive : State → Prop}
     repeat' split at ran
     all_goals first | (simp at ran; done) | exact writes _ _ _ _ _ holds ran | exact writes _ _ _ _ _ (writes _ _ _ _ _ holds ‹_›) ran
 
+/-- What a raised Call's pass writes (`Feature.Work.raisedCallOutputs`) goes through `write`, outward and then as its own
+into a scope occurrence that stands: whatever those writes keep, it keeps. -/
+theorem raisedCallOutputs_keeps {motive : State → Prop}
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} {ctx : Ctx}
+    {root : ScopeOccurrence} {state after : State}
+    (writes : ∀ scope values writer s next, motive s → (writer.rule = .own → ∃ entry ∈ state.scopes, entry.id = scope) →
+      write ctx scope values writer s = .ok next → motive next)
+    (holds : motive state) (ran : Feature.Work.raisedCallOutputs write ctx root state = .ok after) :
+    motive after := by
+  unfold Feature.Work.raisedCallOutputs at ran
+  obtain ⟨⟨⟨_, _, _⟩, _⟩, _, ran⟩ := ok_bind ran
+  obtain ⟨_, wrote, ran⟩ := ok_bind ran
+  have first := writes _ _ _ _ _ holds (fun same => by cases same) wrote
+  obtain ⟨_, _, ran⟩ := ok_bind ran
+  split at ran
+  · cases ran; exact first
+  · split at ran
+    · exact writes _ _ _ _ _ first (fun _ => ⟨_, (Laws.State.scopeOf?_some ‹_›).1, rfl⟩) ran
+    · cases ran
+
 /-- `Hooks.triggerActivity` keeps `inv` for an open item: a delivery completes the Receive Task its item waits for. -/
 theorem triggerActivity_keeps {inv : State → Prop} (ops : WorkOps program inv) {hooks : Feature.Work.WorkHooks} {ctx : Ctx}
     {header : Header} {payload : ActivityPayload} {item : OpenItem} {fired : Fired} {state after : State}

@@ -297,6 +297,39 @@ def localWrites (place : LocalPlace) (source : WriteSource) (scope : ScopeOccurr
     -- dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
     | .besidePath => .error (.unsupported "local-variable-beside-path")
 
+/-- Where a raised Call's pass writes the local map `own` that reached the called root `root`: where the Call's return
+writes it (`localPlace`, R-50), a frame's staying with the Call, which a non-interrupting catch keeps; `none` for nothing
+to write. -/
+def raisedLocalTarget (ctx : Ctx) (root : ScopeOccurrence) (own : List (String × Value)) (state : State) :
+    Except Failure (Option ScopeOccurrenceId) :=
+  match root.element, root.occurrence, root.parent with
+  | some element, some call, some caller =>
+    if own.isEmpty then .ok none
+    else match localPlace ctx element call caller state with
+      | .frame frame => .ok frame
+      | .instance => .ok none
+      | .enclosing => .ok (some caller)
+      -- dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
+      | .besidePath => .error (.unsupported "local-variable-beside-path")
+  | _, _, _ => .ok none
+
+/-- What `PropagationHooks.callOutputs` writes when a raised Error or Escalation reaches the called root `root`
+(`Call.raisedOutputs`): the outward map from the Call's own frame, then the local map at `raisedLocalTarget`, as CIB's
+pass sets the two on the Call's execution in that order (`OutputVariablesPropagator.java:36-42`,
+`CallableElementActivityBehavior.java:138-139`). Both apply at once through `write`, instead of a queued `Signal.write`,
+since an outer Call's outputs read what an inner pass wrote; the local map's scope occurrence is looked up, as a queued
+write's `requires` would check it stands. -/
+def raisedCallOutputs (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome)
+    (ctx : Ctx) (root : ScopeOccurrence) (state : State) : Outcome := do
+  let ((scope, outward, source), own) ← Call.raisedOutputs ctx root state
+  let written ← write ctx scope outward { rule := .outward, source } state
+  match ← raisedLocalTarget ctx root own state with
+  | none => .ok written
+  | some target =>
+    match state.scopeOf? target with
+    | some entry => write ctx entry.id own { rule := .own, source } written
+    | none => .error (.semanticFailure .invariant "raised-call-locals-without-scope")
+
 /-- The local writes an Activity in `scope` makes before it raises a business Error, as CIB's delegate sets them on the
 execution it throws on: without a frame, into the enclosing scope occurrence, where an Event Sub-Process that catches the
 Error, the outputs of the Sub-Process it leaves and the path's unhandled end read them. Beside another path they go with

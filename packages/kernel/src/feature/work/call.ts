@@ -69,7 +69,7 @@ import {
 } from "../../state.js";
 import { enterCalled } from "../../state/called.js";
 import {
-  behind, ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, ctxRecordedIssuer, ctxSpliceCopies, evalContext, lastWrites, type Ctx,
+  behind, ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, ctxRecordedIssuer, ctxSpliceCopies, evalContext, type Ctx,
 } from "../../hooks.js";
 
 /**
@@ -258,7 +258,9 @@ export function returnFromCall(
  * hands them to `Data.writeOutputs` instead of queueing a write signal. Whether the profile selects the pass is the
  * search's to decide.
  */
-export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Result<readonly [ScopeOccurrenceId, readonly Binding[], WriteSource]> {
+export function raisedOutputs(
+  ctx: Ctx, root: ScopeOccurrence, state: State,
+): Result<readonly [readonly [ScopeOccurrenceId, readonly Binding[], WriteSource], readonly Binding[]]> {
   const element = root.element === null ? null : programElement(ctx.program, root.element);
   const activity = element === null ? null : elementActivity(element);
   const work = activity === null ? null : workCall(activity[1].work);
@@ -270,7 +272,7 @@ export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Re
   if (!outputs.ok) return outputs;
   if (outputs.value === null) return semanticFailure(SemanticCause.Invariant, "raised-call-outputs-unavailable");
   const source = root.occurrence === null ? scopeSource(state, caller) : occurrenceSource(state, root.occurrence);
-  return committed([callerFrame(state, root, caller), lastWrites([...outputs.value[0], ...outputs.value[1]]), source] as const);
+  return committed([[callerFrame(state, root, caller), outputs.value[0], source] as const, outputs.value[1]] as const);
 }
 
 /**

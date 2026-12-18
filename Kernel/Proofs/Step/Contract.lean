@@ -537,17 +537,16 @@ theorem registeredSearch (ops : FeatureOps inv) (compensation : CompensationKeep
     (mapped : propagation.mappedErrorOutputs = Feature.Work.mappedErrorOutputs Feature.Data.writeOutputs)
     (caught : ∀ ctx scope writes state, propagation.writeCaught ctx scope writes state =
       Feature.Data.writeOutputs ctx scope writes { rule := .outward, source := state.scopeSource scope } state)
-    (call : ∀ ctx root state, propagation.callOutputs ctx root state = do
-      let (scope, writes, source) ← Feature.Work.Call.raisedOutputs ctx root state
-      Feature.Data.writeOutputs ctx scope writes { rule := .outward, source } state)
+    (call : propagation.callOutputs = Feature.Work.raisedCallOutputs Feature.Data.writeOutputs)
     (drop : propagation.dropRuns = Feature.Compensation.dropWithin)
     (stand : propagation.standBefore = Feature.Flow.standBefore) :
     Laws.Propagation.SearchHooks ctx (inv ctx.program) propagation :=
-  have outward : ∀ scope writes source state after, inv ctx.program state →
-      Feature.Data.writeOutputs ctx scope writes { rule := .outward, source } state = .ok after →
+  have written : ∀ scope writes writer state after, inv ctx.program state →
+      (writer.rule = .own → ∃ entry ∈ state.scopes, entry.id = scope) →
+      Feature.Data.writeOutputs ctx scope writes writer state = .ok after →
       inv ctx.program after ∧ Laws.State.Steady state after ∧ after.slots.instances = state.slots.instances :=
-    fun _ _ _ state _ holds ran =>
-    ⟨(Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) holds (fun same => by cases same) ran).1,
+    fun _ _ _ state _ holds stands ran =>
+    ⟨(Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) holds stands ran).1,
       Laws.Data.writeOutputs_induction (Laws.State.Steady state)
         (fun _ _ _ _ _ steady => steady.trans (steady_of_same (Laws.State.setVariableAs_same _ _ _ _ _)))
         (fun s facts steady => steady.trans (recordWrites_steady s facts))
@@ -562,13 +561,16 @@ theorem registeredSearch (ops : FeatureOps inv) (compensation : CompensationKeep
       refine Laws.Work.mappedErrorOutputs_keeps (motive := fun s => inv ctx.program s ∧ Laws.State.Steady state s ∧
           s.slots.instances = state.slots.instances)
         (fun _ _ _ _ _ ⟨kept, steady, instances⟩ wrote => ?_) ⟨holds, .refl _, rfl⟩ ran
-      obtain ⟨written, more, moreInstances⟩ := outward _ _ _ _ _ kept wrote
-      exact ⟨written, steady.trans more, moreInstances.trans instances⟩
-    writeCaught := fun _ _ _ _ holds ran => outward _ _ _ _ _ holds (caught _ _ _ _ ▸ ran)
-    callOutputs := fun _ _ _ holds ran => by
+      obtain ⟨kept, more, moreInstances⟩ := written _ _ _ _ _ kept (fun same => by cases same) wrote
+      exact ⟨kept, steady.trans more, moreInstances.trans instances⟩
+    writeCaught := fun _ _ _ _ holds ran => written _ _ _ _ _ holds (fun same => by cases same) (caught _ _ _ _ ▸ ran)
+    callOutputs := fun _ state _ holds ran => by
       rw [call] at ran
-      obtain ⟨⟨scope, writes, source⟩, _, ran⟩ := Laws.Step.bind_ok ran
-      exact outward _ _ _ _ _ holds ran
+      refine Laws.Work.raisedCallOutputs_keeps (motive := fun s => inv ctx.program s ∧ Laws.State.Steady state s ∧
+          s.slots.instances = state.slots.instances)
+        (fun _ _ _ _ _ ⟨kept, steady, instances⟩ stands wrote => ?_) ⟨holds, .refl _, rfl⟩ ran
+      obtain ⟨kept, more, moreInstances⟩ := written _ _ _ _ _ kept (steady.scopes ▸ stands) wrote
+      exact ⟨kept, steady.trans more, moreInstances.trans instances⟩
     dropRuns := fun scope _ holds => by
       rw [drop]
       exact ⟨(compensation.dropWithin ctx scope _ holds).1, (compensation.dropWithin ctx scope _ holds).2,
@@ -787,7 +789,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   raise ctx _ _ _ _ holds raisable settled popped ran := by
     rw [Laws.Registry.hooks_raise] at ran
     exact raise_keeps (ops.propagation _) (registeredSearch ops compensation facts ctx (by simp only)
-      (fun _ _ _ _ => by simp only) (fun _ _ _ => by simp only) (by simp only) (by simp only)) holds settled
+      (fun _ _ _ _ => by simp only) (by simp only) (by simp only) (by simp only)) holds settled
       (fun event => (raisable event).2.2)
       popped ran
   compensate _ _ _ _ _ _ _ _ holds stands resumable pending popped ran := by

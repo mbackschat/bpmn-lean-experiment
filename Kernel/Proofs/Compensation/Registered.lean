@@ -1502,9 +1502,7 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
     (mapped : propagation.mappedErrorOutputs = Feature.Work.mappedErrorOutputs Feature.Data.writeOutputs)
     (caught : ∀ ctx scope writes state, propagation.writeCaught ctx scope writes state =
       Feature.Data.writeOutputs ctx scope writes { rule := .outward, source := state.scopeSource scope } state)
-    (call : ∀ ctx root state, propagation.callOutputs ctx root state = do
-      let (scope, writes, source) ← Feature.Work.Call.raisedOutputs ctx root state
-      Feature.Data.writeOutputs ctx scope writes { rule := .outward, source } state)
+    (call : propagation.callOutputs = Feature.Work.raisedCallOutputs Feature.Data.writeOutputs)
     (drop : propagation.dropRuns = Feature.Compensation.dropWithin)
     (stand : propagation.standBefore = Feature.Flow.standBefore) : RaiseRegistered hooks propagation where
   arriveThrow := arriveThrow
@@ -1518,13 +1516,15 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
   cancelCatches _ caught := Laws.Subscriptions.catches_cancel (catches ▸ caught)
   callOutputs ctx root state _ ran := by
     rw [call] at ran
-    obtain ⟨⟨_, _, _⟩, _, ran⟩ := Laws.Step.bind_ok ran
+    refine Laws.Work.raisedCallOutputs_keeps (motive := fun t => Laws.State.Steady state t ∧
+      Laws.State.allQueuedTokens t = Laws.State.allQueuedTokens state ∧ Laws.State.allSignals t = Laws.State.allSignals state ∧
+        t.slots = state.slots) (fun _ _ _ _ _ held _ ran => ?_) ⟨.refl _, rfl, rfl, rfl⟩ ran
     refine Laws.Data.writeOutputs_induction (motive := fun t => Laws.State.Steady state t ∧
       Laws.State.allQueuedTokens t = Laws.State.allQueuedTokens state ∧ Laws.State.allSignals t = Laws.State.allSignals state ∧ t.slots = state.slots) (fun s offered target name value held => ?_)
       (fun s facts held => ⟨held.1.trans (Proofs.Step.recordWrites_steady s facts), by
         rw [Laws.State.recordWrites_eq]; exact held.2⟩)
       (fun s target name held => ⟨held.1.trans (Proofs.Step.holdTransient_steady s target name), by
-        rw [Laws.State.holdTransient_eq]; exact held.2⟩) ⟨.refl _, rfl, rfl, rfl⟩ ran
+        rw [Laws.State.holdTransient_eq]; exact held.2⟩) held ran
     have same := Laws.State.setVariableAs_same s offered target name value
     exact ⟨held.1.trans (Proofs.Step.steady_of_same same), same.tokens.trans held.2.1,
       same.signals.trans held.2.2.1, same.slots.trans held.2.2.2⟩
@@ -1551,7 +1551,7 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
 theorem raiseRegistered : ∃ propagation, RaiseRegistered Registry.hooks propagation :=
   ⟨_, raiseRegistered_of Laws.Registry.hooks_arriveThrow Laws.Registry.hooks_raise (by simp only)
     Laws.Registry.hooks_eventStart Laws.Registry.hooks_catches (by simp only) (fun _ _ _ _ => by simp only)
-    (fun _ _ _ => by simp only) (by simp only) (by simp only)⟩
+    (by simp only) (by simp only) (by simp only)⟩
 
 /-- Cancel propagation holds of the registered hooks. -/
 theorem registered_cancelCompensatesFirst : CancelCompensatesFirst Registry.hooks :=

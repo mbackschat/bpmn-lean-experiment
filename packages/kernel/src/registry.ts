@@ -4,7 +4,6 @@ import * as Data from "./feature/data.js";
 import * as Decision from "./feature/decision.js";
 import * as Flow from "./feature/flow.js";
 import * as Work from "./feature/work.js";
-import * as Call from "./feature/work/call.js";
 import * as Compensation from "./feature/compensation.js";
 import * as MultiInstance from "./feature/multi-instance.js";
 import * as Propagation from "./feature/propagation.js";
@@ -37,12 +36,7 @@ const propagationHooks: Propagation.PropagationHooks = {
   mappedErrorOutputs: (ctx, origin, installed, state) => Work.mappedErrorOutputs(Data.writeOutputs, ctx, origin, installed, state),
   writeCaught: (ctx, scope, writes, state) =>
     Data.writeOutputs(ctx, scope, writes, { rule: WriteRule.Outward, source: scopeSource(state, scope) }, state),
-  callOutputs: (ctx, root, state) => {
-    const passed = Call.raisedOutputs(ctx, root, state);
-    if (!passed.ok) return passed;
-    const [scope, writes, source] = passed.value;
-    return Data.writeOutputs(ctx, scope, writes, { rule: WriteRule.Outward, source }, state);
-  },
+  callOutputs: (ctx, root, state) => Work.raisedCallOutputs(Data.writeOutputs, ctx, root, state),
   dropRuns: Compensation.dropWithin,
   handlerRecord: Compensation.runningRecord,
   exitRetained: Compensation.exitRetained,

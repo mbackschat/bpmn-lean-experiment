@@ -71,9 +71,7 @@ theorem hooks_raise : Registry.hooks.raise = Feature.Propagation.raise
     { mappedErrorOutputs := Feature.Work.mappedErrorOutputs Feature.Data.writeOutputs
       writeCaught := fun ctx scope writes state =>
         Feature.Data.writeOutputs ctx scope writes { rule := .outward, source := state.scopeSource scope } state
-      callOutputs := fun ctx root state => do
-        let (scope, writes, source) ← Feature.Work.Call.raisedOutputs ctx root state
-        Feature.Data.writeOutputs ctx scope writes { rule := .outward, source } state
+      callOutputs := Feature.Work.raisedCallOutputs Feature.Data.writeOutputs
       dropRuns := Feature.Compensation.dropWithin
       handlerRecord := Feature.Compensation.runningRecord
       handlerFailed := Feature.Compensation.handlerFailed

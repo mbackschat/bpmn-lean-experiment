@@ -85,7 +85,7 @@ test("an all entry replaces the called initiator, as CIB sets the copies after i
  * leaves the called instance (`OutputVariablesPropagator.java:36-42`). `T` copies `x` and two counters into `Called`,
  * which ends at once, by the Escalation `X` its boundary `B` catches when `raising`.
  */
-function returning(outputs: Json[], raising = false): State {
+function returning(outputs: Json[], raising = false, localValues = "outputSet"): State {
   const inputs = [mapping("x", literalValue(str("called"))), mapping("nrOfInstances", literalValue(str("5"))),
     mapping("loopCounter", literalValue(str("1")))];
   const env = { boundaries: raising ? [boundary("B", escalationTrigger({ code: "X" }))] : [] };
@@ -96,7 +96,7 @@ function returning(outputs: Json[], raising = false): State {
   const result = decodeProgram(wired(withOptions({
     ...called,
     processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
-  }, { undeclaredWrite: "atInstanceRoot", raisedCallOutputs: "atCalledRoot", errorPathOutputs: "mapped" })));
+  }, { undeclaredWrite: "atInstanceRoot", raisedCallOutputs: "atCalledRoot", errorPathOutputs: "mapped", localValues })));
   assert.ok(result.ok, result.ok ? "" : result.refusal);
   const stimulus = stimulusFromJson({ commandId: "c", kind: "start", instanceId: "I", variables: [] });
   assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
@@ -123,6 +123,20 @@ test("an out all entry and a value copy of one name: the later in document order
 test("a local out all entry keeps the counters, as CIB filters only the outward map, landing where the Call's locals live", () => {
   // Without `localValues: activityLocals` the Call has no frame, so its locals live in the enclosing root (R-50).
   assert.deepEqual(rootHeld(returning([allVariables(true)])), [["loopCounter", held("1")], ["nrOfInstances", held("5")], ["x", held("called")]]);
+});
+
+/**
+ * A raise's pass sets the local map where the return sets it, on the Call's own execution
+ * (`OutputVariablesPropagator.java:36-42`, `CallableElementActivityBehavior.java:139`): into the enclosing root when the
+ * Call has no frame, and into its frame under `localValues: activityLocals`, which the catch removes with the Call, so
+ * nothing reaches the caller's root.
+ */
+test("a raise's local out all entry lands where the Call's locals live, not outward", () => {
+  assert.deepEqual(rootHeld(returning([allVariables(true)], true)),
+    [["loopCounter", held("1")], ["nrOfInstances", held("5")], ["x", held("called")]]);
+  assert.deepEqual(rootHeld(returning([allVariables(true)], true, "activityLocals")), []);
+  assert.deepEqual(rootHeld(returning([allVariables(), allVariables(true)], true, "activityLocals")),
+    [["loopCounter", held("1")], ["x", held("called")]]);
 });
 
 /**

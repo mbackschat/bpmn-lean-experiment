@@ -54,7 +54,7 @@ installs through its frame. `writeCaught`: a catcher's code and message variable
 written at once from its event scope outward (`Data.writeOutputs`), so that the outputs that run next read them.
 `callOutputs`: what a raised Error or Escalation that reaches the
 root of a called instance writes into the caller, the Call's output mappings under CIB-EXT-0034
-(`Work.Call.raisedOutputs`; [scopes semantics](../../docs/kernel/semantics/SCOPES-SEMANTICS-SPEC.md), PC-SCOPE-06
+(`Work.raisedCallOutputs`; [scopes semantics](../../docs/kernel/semantics/SCOPES-SEMANTICS-SPEC.md), PC-SCOPE-06
 item 2), applied before the search goes on so that an outer Call's pass reads it. `dropRuns`
 (`Compensation.dropWithin`): the compensation runs inside a scope occurrence an interrupting catcher has decided to
 interrupt go at once, as its items do (`State.withdrawOccurrence`), so that a handler's leave queued before

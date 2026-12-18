@@ -76,6 +76,8 @@ import {
   leaveOutgoing,
   localScope,
   occurrenceOf,
+  scopeOccurrenceParent,
+  scopeOf,
   openItem,
   openKindView,
   openSubscription,
@@ -556,6 +558,51 @@ function raisedLocals(place: LocalPlace, source: WriteSource, scope: ScopeOccurr
       return locals.length === 0 ? state : signal(state, { tag: SignalTag.Write, scope, writes: locals, writer: { rule: WriteRule.Own, source } });
   }
   return assertNever(place);
+}
+
+/**
+ * Where a raised Call's pass writes the local map `own` that reached the called root `root`: where the Call's return
+ * writes it (`localPlace`, R-50), a frame's staying with the Call, which a non-interrupting catch keeps; `null` for nothing
+ * to write.
+ */
+function raisedLocalTarget(ctx: Ctx, root: ScopeOccurrence, own: readonly Binding[], state: State): Result<ScopeOccurrenceId | null> {
+  const caller = scopeOccurrenceParent(root);
+  if (root.element === null || root.occurrence === null || caller === null || own.length === 0) return committed(null);
+  const place = localPlace(ctx, root.element, root.occurrence, caller, state);
+  switch (place.tag) {
+    case LocalPlaceTag.Frame:
+      return committed(place.scope);
+    case LocalPlaceTag.Instance:
+      return committed(null);
+    case LocalPlaceTag.Enclosing:
+      return committed(caller);
+    case LocalPlaceTag.BesidePath:
+      // dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
+      return failed(FailureTag.Unsupported, "local-variable-beside-path");
+  }
+  return assertNever(place);
+}
+
+/**
+ * What `PropagationHooks.callOutputs` writes when a raised Error or Escalation reaches the called root `root`
+ * (`Call.raisedOutputs`): the outward map from the Call's own frame, then the local map at `raisedLocalTarget`, as CIB's
+ * pass sets the two on the Call's execution in that order (`OutputVariablesPropagator.java:36-42`,
+ * `CallableElementActivityBehavior.java:138-139`). Both apply at once through `write`, instead of a queued write signal,
+ * since an outer Call's outputs read what an inner pass wrote; the local map's scope occurrence is looked up, as a queued
+ * write's `requires` would check it stands.
+ */
+export function raisedCallOutputs(write: WriteOutputs, ctx: Ctx, root: ScopeOccurrence, state: State): Outcome {
+  const passed = Call.raisedOutputs(ctx, root, state);
+  if (!passed.ok) return passed;
+  const [[scope, outward, source], own] = passed.value;
+  const written = write(ctx, scope, outward, { rule: WriteRule.Outward, source }, state);
+  if (!written.ok) return written;
+  const target = raisedLocalTarget(ctx, root, own, state);
+  if (!target.ok) return target;
+  if (target.value === null) return written;
+  const entry = scopeOf(state, target.value);
+  if (entry === null) return semanticFailure(SemanticCause.Invariant, "raised-call-locals-without-scope");
+  return write(ctx, entry.id, own, { rule: WriteRule.Own, source }, written.value);
 }
 
 /**
