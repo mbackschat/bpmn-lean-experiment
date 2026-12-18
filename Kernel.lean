@@ -336,6 +336,7 @@ public import Kernel.Proofs.State
 public import Kernel.Proofs.Step
 public import Kernel.Proofs.Step.Contract
 public import Kernel.Proofs.Step.Queue
+public import Kernel.Proofs.Step.Scopes
 public import Kernel.Proofs.Step.Subscriptions
 public import Kernel.Proofs.Step.Work
 public import Kernel.Publish

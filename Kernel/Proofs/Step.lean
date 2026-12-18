@@ -24,6 +24,7 @@ public import Kernel.Laws.Step.Held
 public import Kernel.Laws.Step.Nested
 public import Kernel.Proofs.Step.Subscriptions
 public import Kernel.Proofs.Step.Work
+public import Kernel.Proofs.Step.Scopes
 
 /-! # Proofs: composition over the registered hooks
 
@@ -454,29 +455,6 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
 /-- Starts' operations record (`Laws.Starts.StartsOps`) of `WellFormed`. -/
 theorem startsOps : Laws.Starts.StartsOps (Laws.State.WellFormed program) where
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
-
-/-- Scopes' operations record (`Laws.Scopes.ScopesOps`) of `WellFormed`. -/
-theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program) where
-  recordWrites _ facts formed := Laws.State.recordWrites_wellFormed formed facts
-  hold _ _ formed member := hold_wellFormed formed member
-  owner _ _ _ formed member owned link := owner_begun formed member owned link
-  complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
-  disarm _ host formed := Laws.State.disarm_wellFormed formed host
-  clear le _ _ _ formed member begun ready := Laws.State.clearInside_inner formed member begun ready
-  enter _ element locals _ _ formed member begun _ claimable :=
-    Laws.State.enterScope_inner formed element locals member begun claimable
-  begin _ request formed stands inner flow _ nodup admitted _ :=
-    Laws.State.signal_named_wellFormed formed stands nodup (fun id named => ⟨(admitted id named).1.1, (admitted id named).2⟩)
-      (by simp [Laws.State.InnerPlaced, inner]) (fun id named => (admitted id named).1.fits request)
-      ⟨by rw [flow]; exact .flow, fun _ => by rw [flow]; exact .flow⟩
-      (Laws.State.signal_queueSound formed
-        (fun _ _ same => by simp at same) (fun _ _ _ _ same => by simp at same)
-        (fun _ _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ same => by simp at same))
-      (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same
-  endInstance _ _ _ formed recorded := queue_wellFormed formed recorded
-  handling _ handledError formed := Laws.State.handling_wellFormed formed handledError
-  interrupt _ interrupted formed := Laws.State.interrupt_wellFormed formed interrupted
-  signalScopes _ _ := by rw [Laws.State.signal_eq]
 
 /-- An occurrence a throw began is numbered under its element's own counter. -/
 theorem begunFrom_role {inv : State → Prop} {state : State} {occurrence : Occurrence}

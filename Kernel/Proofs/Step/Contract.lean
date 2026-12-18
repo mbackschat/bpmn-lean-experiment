@@ -3,7 +3,7 @@ module
 public import Kernel.Laws.Step.Keeps
 public import Kernel.Laws.Registry
 public import Kernel.Laws.Flow
-public import Kernel.Laws.Scopes
+public import Kernel.Proofs.Step.Scopes
 public import Kernel.Laws.Starts
 public import Kernel.Laws.Subscriptions
 public import Kernel.Laws.Data
