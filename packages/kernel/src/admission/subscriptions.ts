@@ -618,6 +618,16 @@ function boundary(options: ProfileOptions, reading: Reading, host: Host, seen: D
 }
 
 /**
+ * A Message boundary of `list` whose mapped payload output writes a name its host maps an input to (`locals`): CIB sets
+ * the payload on the host's execution (`EventHandlerImpl.java:56-58`), where the name is that input-mapped local, while
+ * the kernel writes it outward from the boundary's scope occurrence (CIB-LIM-0192); `feature/subscriptions/delivery.ts#hostLocalFree`
+ * refuses the delivered variables admission cannot see.
+ */
+export function payloadHostLocal(locals: readonly string[], list: readonly Boundary[]): string | null {
+  return list.some((attached) => attached.subscription.outputs.some((output) => locals.includes(output.target))) ? "boundary.payloadHostLocal" : null;
+}
+
+/**
  * What a catcher's trigger is read for outside its admission: whether it catches a raised Error, Escalation or Cancel,
  * whether that is Cancel, whether it starts a Compensation Event Sub-Process, and the code an Error catch takes,
  * `{ code: null }` for every code. What a catch writes is `il/footprint.ts` `catchWrites`'s.

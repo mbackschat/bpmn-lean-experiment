@@ -342,6 +342,7 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       outputTargets program header (payload.envelope.outputs ++ ((payload.work.call?.map (copiedMappings ·.outputs)).getD [])) <|>
       Admission.Subscriptions.boundaries program.options (subscriptionReading program header.parent)
         { transaction := false, escalation := payload.work.isUser || payload.work.call?.isSome } payload.envelope.boundaries <|>
+      Admission.Subscriptions.payloadHostLocal (payload.envelope.inputs.map (·.target)) payload.envelope.boundaries <|>
       boundaryData program header payload.envelope.boundaries <|>
       Admission.Scopes.nestedCompensation program interruptingEventSubProcess throws header payload.envelope <|>
       Admission.Scopes.boundaryDependency program header payload.envelope
@@ -363,6 +364,7 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       Admission.Subscriptions.eventSubProcessDeclarations (eventSubProcessStarts (program.children (some header.id))) <|>
       Admission.Subscriptions.boundaries program.options (subscriptionReading program header.parent)
         { transaction := Admission.Scopes.isTransaction payload, escalation := true } payload.envelope.boundaries <|>
+      Admission.Subscriptions.payloadHostLocal (payload.envelope.inputs.map (·.target)) payload.envelope.boundaries <|>
       boundaryData program header payload.envelope.boundaries <|>
       Admission.Scopes.nestedCompensation program interruptingEventSubProcess throws header payload.envelope <|>
       Admission.Scopes.boundaryDependency program header payload.envelope

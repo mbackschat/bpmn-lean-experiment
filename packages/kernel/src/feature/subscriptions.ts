@@ -134,7 +134,7 @@ import { jobPriority,
 import {
   conditionOf, evaluateItem, evaluateItems, fireAll, offerBeside, predicateHolds, region, resolveContests, withdrawal, withdrawalRemoves,
 } from "./subscriptions/conditions.js";
-import { payloadBindings, signalDelivered, signalVariables } from "./subscriptions/delivery.js";
+import { hostLocalFree, payloadBindings, signalDelivered, signalVariables } from "./subscriptions/delivery.js";
 
 export { competes, offerWrites } from "./subscriptions/conditions.js";
 
@@ -801,7 +801,7 @@ function standBoundary(
 function fireBoundary(
   hooks: SubscriptionsHooks, ctx: Ctx, boundary: Boundary, host: OccurrenceId, item: OpenItem, fired: Fired, state: State,
 ): Outcome {
-  const admitted = admitFiring(hooks, ctx, boundary.subscription, item, fired, state);
+  const admitted = hostLocalFree(host, admitFiring(hooks, ctx, boundary.subscription, item, fired, state));
   if (!admitted.ok) return failedWith(admitted.failure);
   const [current, values] = admitted.value;
   if (boundary.envelope.asyncBefore) return standBoundary(hooks, ctx, boundary, host, item, values, current);
