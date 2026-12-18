@@ -439,13 +439,13 @@ def localPlace (ctx : Ctx) (element : ElementId) (occurrence : OccurrenceId) (sc
 (`PvmExecutionImpl.java:1042-1051`, `:577-609`), so beside another path the value would be lost or misplaced, and the
 command is refused. -/
 def localWrites (place : LocalPlace) (source : WriteSource) (scope : ScopeOccurrenceId) (locals : List (String × Value))
-    (state : State) : Outcome :=
+    (state : State) (offered : Bool := true) : Outcome :=
   if locals.isEmpty then .ok state
   else match place with
     | .instance => .ok state
     | .frame none => .ok state
-    | .frame (some frame) => .ok (state.signal (.write frame locals { rule := .own, source }))
-    | .enclosing => .ok (state.signal (.write scope locals { rule := .own, source }))
+    | .frame (some frame) => .ok (state.signal (.write frame locals { rule := .own, source, offered }))
+    | .enclosing => .ok (state.signal (.write scope locals { rule := .own, source, offered }))
     -- dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
     | .besidePath => .error (.unsupported "local-variable-beside-path")
 
@@ -574,8 +574,30 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
     .ok ((raisedLocals place (state.occurrenceSource item.id.occurrence) item.scope (locals patch) state).signal (.raise (.error code message)
       { element := item.element, scope := item.scope, activation, thrower := some item.id.occurrence, host := some item.id.occurrence
         patch }))
-  -- dynamic-only(mechanism CIB-LIM-0090): a worker's report is an input; its retries, writes and Error definitions land with R-N3
-  | .technicalFailure _ (some _) _ => .error (.unsupported "effect-worker-report")
+  -- A worker's failure report writes its variables, then its locals, where a success would, but its task stays and no
+  -- Conditional item is offered the writes (`Writer.offered`); it stores its message and sets the task's retries to its
+  -- absolute count, opening the incident at 0 (`ExternalTaskEntity.java:402-422`, `:443-453`; R-N3 E3, E4, E7).
+  | .technicalFailure message (some worker) _ => do
+    match ctx.program.options.technicalFailure with
+    -- dynamic-only(mechanism PLAN:P2): a host failure is an input; no admission can tell whether it will arrive.
+    | .hostFailure => .error (.unsupported "effect-technical-failure")
+    | .incident =>
+      admitValues ctx.program.options.bounds ((worker.variables ++ worker.locals).map (·.2))
+      let some detail := item.kind.view.effect | .error (.semanticFailure .invariant "effect-result-without-effect")
+      let source := state.occurrenceSource item.id.occurrence
+      let written := if worker.variables.isEmpty then state
+        else state.signal (.write (state.ownScope item.id.occurrence item.scope) worker.variables
+          { rule := .outward, source, offered := false })
+      -- A loop instance that is its own frame takes the locals the completion would carry (`effectCompletion`).
+      let place := if place matches .instance then .frame (some item.scope) else place
+      let written ← localWrites place source item.scope worker.locals written false
+      let detail := { detail with errorMessage := message.map cutCause }
+      if worker.retries != 0 then .ok (written.rekindItem item.id (.effect { detail with retries := some worker.retries }))
+      else
+        let effect := { detail with failures := detail.failures + 1 }
+        .ok (written.rekindItem item.id
+          (.incident { subject := .effect effect, generation := effect.failures
+                       cancellable := ctx.program.options.incidentProcessCancellation, cause := effect.errorMessage }))
   -- An external task's result is its worker's client command, not a job's run: CIB rolls the command back on a failed
   -- continuation, the task stays locked and no retry is spent (`HandleExternalTaskCmd.java:21-23`, CIB-DEV-0018).
   | .technicalFailure _ none (.continuation code) =>

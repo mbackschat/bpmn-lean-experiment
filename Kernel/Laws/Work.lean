@@ -408,7 +408,7 @@ theorem raisedLocals_lands {ctx : Ctx} {element : ElementId} {occurrence : Occur
 /-- An occurrence's local writes (`Feature.Work.localWrites`) keep `inv` and every open item. -/
 theorem localWrites_keeps {inv : State → Prop} (ops : WorkOps program inv) {place : Feature.Work.LocalPlace}
     {source : WriteSource} {scope : ScopeOccurrenceId} {locals : List (String × Value)} {state after : State} (holds : inv state)
-    (ran : Feature.Work.localWrites place source scope locals state = .ok after) :
+    {offered : Bool} (ran : Feature.Work.localWrites place source scope locals state offered = .ok after) :
     inv after ∧ ∀ item ∈ itemList state.openItems, item ∈ itemList after.openItems := by
   unfold Feature.Work.localWrites at ran
   repeat' split at ran
@@ -420,9 +420,10 @@ theorem localWrites_keeps {inv : State → Prop} (ops : WorkOps program inv) {pl
 /-- The local writes behind a write queued unless `skipped` keep `inv` and an open item. -/
 theorem installedLocals_keeps {inv : State → Prop} (ops : WorkOps program inv) {place : Feature.Work.LocalPlace}
     {state after : State} {item : OpenItem} {inside scope : ScopeOccurrenceId} {skipped : Bool}
-    {writes locals : List (String × Value)} {writer : Writer} {source : WriteSource} (holds : inv state) (member : item ∈ itemList state.openItems)
+    {writes locals : List (String × Value)} {writer : Writer} {source : WriteSource} {offered : Bool} (holds : inv state)
+    (member : item ∈ itemList state.openItems)
     (ran : Feature.Work.localWrites place source inside locals
-      (if skipped then state else state.signal (.write scope writes writer)) = .ok after) :
+      (if skipped then state else state.signal (.write scope writes writer)) offered = .ok after) :
     inv after ∧ item ∈ itemList after.openItems := by
   split at ran
   · have wrote := localWrites_keeps ops holds ran
@@ -489,6 +490,10 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv) {c
         (((raisedLocals_keeps ops holds member).2.2 _).trans (by assumption))
     | exact ops.rekindEffect _ _ _ holds (rekindItem_only ops holds member (.inl effect))
     | exact ops.rekindIncident _ _ _ holds (rekindItem_only ops holds member (.inl effect))
+    | (have wrote := installedLocals_keeps ops holds member (by assumption)
+       exact ops.rekindEffect _ _ _ wrote.1 (rekindItem_only ops wrote.1 wrote.2 (.inl effect)))
+    | (have wrote := installedLocals_keeps ops holds member (by assumption)
+       exact ops.rekindIncident _ _ _ wrote.1 (rekindItem_only ops wrote.1 wrote.2 (.inl effect)))
 
 /-- `Hooks.retryIncident` keeps `inv`. -/
 theorem retryIncident_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}

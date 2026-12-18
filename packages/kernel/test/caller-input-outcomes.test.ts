@@ -39,16 +39,6 @@ test("a Service Task's technical failure is unsupported when the profile leaves 
     [["committed", null], ["unsupported", "effect-technical-failure"]]);
 });
 
-test("an external task worker's failure report is refused by its own code until R-N3 lands", () => {
-  const binding = [{ name: "x", value: { kind: "integer", value: 1 } }];
-  const reported: Json = {
-    kind: "effectResult", commandId: "fail", occurrence,
-    outcome: { kind: "technicalFailure", message: "down", worker: { retries: 2, variables: binding, locals: [] } },
-  };
-  assert.deepEqual(outcomes(task(activity("T", serviceWork()))(base()), reported),
-    [["committed", null], ["unsupported", "effect-worker-report"]]);
-});
-
 test("a general cancellation of the instance is unsupported until its stage fills it (HD4)", () => {
   const cancel: Json = { kind: "cancelInstance", commandId: "cancel", processInstanceId: "I" };
   assert.deepEqual(outcomes(task(activity("T", serviceWork()))(base()), cancel),

@@ -184,6 +184,9 @@ structure EffectDetail where
   /-- The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), `none` until
   admission admits a priority (`job.priority`, S15). -/
   priority : Option Int := none
+  /-- The message of the external task worker's last failure report, cut as CIB cuts it (`Hooks.cutCause`), which a
+  later report replaces and an Error definition's match raises with (`ExternalTaskEntity.java:305-309`, R-N3 E3). -/
+  errorMessage : Option String := none
 
 /-- Which side of its element an asynchronous continuation's job stands on, and the flow it resumes by: `before` stands
 in place of an element's begin, which its job input makes afresh, arriving by `incoming`, the flow whose arrival opened

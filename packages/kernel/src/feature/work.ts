@@ -834,16 +834,18 @@ function localPlace(ctx: Ctx, element: ElementId, occurrence: OccurrenceId, scop
  * (`PvmExecutionImpl.java:1042-1051`, `:577-609`), so beside another path the value would be lost or misplaced, and the
  * command is refused.
  */
-function localWrites(place: LocalPlace, source: WriteSource, scope: ScopeOccurrenceId, locals: readonly Binding[], state: State): Outcome {
+function localWrites(
+  place: LocalPlace, source: WriteSource, scope: ScopeOccurrenceId, locals: readonly Binding[], state: State, offered = true,
+): Outcome {
   if (locals.length === 0) return committed(state);
+  const writer = offered ? { rule: WriteRule.Own, source } : { rule: WriteRule.Own, source, offered };
   switch (place.tag) {
     case LocalPlaceTag.Instance:
       return committed(state);
     case LocalPlaceTag.Frame:
-      return committed(place.scope === null ? state
-        : signal(state, { tag: SignalTag.Write, scope: place.scope, writes: locals, writer: { rule: WriteRule.Own, source } }));
+      return committed(place.scope === null ? state : signal(state, { tag: SignalTag.Write, scope: place.scope, writes: locals, writer }));
     case LocalPlaceTag.Enclosing:
-      return committed(signal(state, { tag: SignalTag.Write, scope, writes: locals, writer: { rule: WriteRule.Own, source } }));
+      return committed(signal(state, { tag: SignalTag.Write, scope, writes: locals, writer }));
     case LocalPlaceTag.BesidePath:
       // dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
       return failed(FailureTag.Unsupported, "local-variable-beside-path");
@@ -947,8 +949,47 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
       }));
     }
     case EffectOutcomeTag.TechnicalFailure:
-      // dynamic-only(mechanism CIB-LIM-0090): a worker's report is an input; its retries, writes and Error definitions land with R-N3
-      if (outcome.worker !== null) return failed(FailureTag.Unsupported, "effect-worker-report");
+      if (outcome.worker !== null) {
+        // A worker's failure report writes its variables, then its locals, where a success would, but its task stays and
+        // no Conditional item is offered the writes (`Writer.offered`); it stores its message and sets the task's retries to
+        // its absolute count, opening the incident at 0 (`ExternalTaskEntity.java:402-422`, `:443-453`; R-N3 E3, E4, E7).
+        const worker = outcome.worker;
+        switch (ctx.program.options.technicalFailure) {
+          case TechnicalFailure.HostFailure:
+            // dynamic-only(mechanism PLAN:P2): a host failure is an input; no admission can tell whether it will arrive.
+            return failed(FailureTag.Unsupported, "effect-technical-failure");
+          case TechnicalFailure.Incident: {
+            const admitted = admitValues(ctx.program.options.bounds, [...worker.variables, ...worker.locals].map(([, value]) => value));
+            if (!admitted.ok) return failedWith(admitted.failure);
+            const detail = openKindView(item.kind).effect;
+            if (detail === null) return semanticFailure(SemanticCause.Invariant, "effect-result-without-effect");
+            const source = occurrenceSource(state, item.id.occurrence);
+            const variables = worker.variables.length === 0 ? state : signal(state, {
+              tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: worker.variables,
+              writer: { rule: WriteRule.Outward, source, offered: false },
+            });
+            // A loop instance that is its own frame takes the locals the completion would carry (`effectCompletion`).
+            const target: LocalPlace = place.tag === LocalPlaceTag.Instance ? { tag: LocalPlaceTag.Frame, scope: item.scope } : place;
+            const written = localWrites(target, source, item.scope, worker.locals, variables, false);
+            if (!written.ok) return written;
+            const stored = { ...detail, errorMessage: outcome.message === null ? undefined : cutCause(outcome.message) };
+            const { errorMessage, ...rest } = stored;
+            const next = errorMessage === undefined ? rest : stored;
+            if (worker.retries !== 0) {
+              return committed(rekindItem(written.value, item.id, { tag: OpenKindTag.Effect, detail: { ...next, retries: worker.retries } }));
+            }
+            const effect = { ...next, failures: detail.failures + 1 };
+            return committed(rekindItem(written.value, item.id, {
+              tag: OpenKindTag.Incident,
+              detail: {
+                subject: { tag: IncidentSubjectTag.Effect, detail: effect }, generation: effect.failures,
+                cancellable: ctx.program.options.incidentProcessCancellation, cause: errorMessage ?? null,
+              },
+            }));
+          }
+        }
+        return assertNever(ctx.program.options.technicalFailure);
+      }
       switch (outcome.cause.tag) {
         // An external task's result is its worker's client command, not a job's run: CIB rolls the command back on a
         // failed continuation, the task stays locked and no retry is spent (`HandleExternalTaskCmd.java:21-23`, CIB-DEV-0018).

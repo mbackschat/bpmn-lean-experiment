@@ -213,6 +213,11 @@ export interface EffectDetail {
    * Java `long`, absent until admission admits a priority (`job.priority`, S15).
    */
   readonly priority?: string;
+  /**
+   * The message of the external task worker's last failure report, cut as CIB cuts it (`cutCause`), which a later report
+   * replaces and an Error definition's match raises with (`ExternalTaskEntity.java:305-309`, R-N3 E3), absent for none.
+   */
+  readonly errorMessage?: string;
 }
 
 /**
