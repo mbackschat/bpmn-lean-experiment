@@ -175,7 +175,8 @@ theorem signal_agree (c : Cell) (s : State) (signal : Signal) (other : c ≠ .ru
 theorem signal_running {s s' : State} {signal : Signal} (run : Cell.running.Agree s s') :
     Cell.running.Agree (s.signal signal) (s'.signal signal) := by
   simp only [Cell.Agree, runningOf, Prod.mk.injEq] at run ⊢
-  obtain ⟨r1, r2, r3, r4, r5, r6, r7⟩ := run
+  obtain ⟨r1, r2, r3, rest⟩ := run
+  obtain ⟨r4, r5, r6, r7⟩ := rest
   simp [State.signal, r1, r2, r3, r4, r5, r6, r7]
 
 /-- A signal leaves what the idle gate's cascade reads (`Tells`): busy counts, scope occurrences and queued tokens. -/
