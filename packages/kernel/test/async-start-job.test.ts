@@ -13,8 +13,8 @@ import { decodeProgram, definitionCapabilities, step, stimulusFromJson, valuesOf
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, duration, end, eventSubProcess, flow, mapping, message, replace, scope, signal, start, text,
-  userWork, variable, withEventEnvelope, withFlows, withOptions, wired,
+  activity, append, base, callWork, definitionRef, duration, end, eventSubProcess, flow, mapping, message, replace, scope, signal,
+  start, text, userWork, variable, withEventEnvelope, withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -239,4 +239,53 @@ test("a Sub-Process's Conditional Event Sub-Process is evaluated at the Sub-Proc
   const program = nested({ asyncBefore: true }, inside);
   assert.deepEqual(waits(committed(run(program, begin(undefined, yes)))), ["HS:conditional", "HT:userTask", "PS:job"]);
   assert.deepEqual(waits(committed(run(program, begin()))), ["HS:conditional", "PS:job"]);
+});
+
+const calledInstance = "call:1:I:1:T:1";
+
+/**
+ * `S -> T -> E`, `T` a Call of the process `Called`: `CS -> CT -> CE`, `CS` marked as `marks` says, `CT` a User Task,
+ * beside the called process's non-interrupting Message Event Sub-Process `H` (`HS -> HT -> HE`) where `handled`.
+ */
+function calling(marks: Json, handled = false): Program {
+  const handlers = handled ? [scope("H", eventSubProcess(order, false)), start("HS", order, [], "H"), activity("HT", userWork(), {}, "H"),
+    end("HE", "none", "H")] : [];
+  const json = withFlows(append(replace(base(), "T", activity("T", callWork())), withEventEnvelope(start("CS"), marks),
+    activity("CT", userWork()), end("CE"), ...handlers), flow("c1", "CS", "CT"), flow("c2", "CT", "CE"),
+    ...(handled ? [flow("h1", "HS", "HT"), flow("h2", "HT", "HE")] : []));
+  const processes = [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE", ...(handled ? ["H"] : [])], variables: [], executable: true,
+    declarations: [], priorities: { job: null, task: null }, listeners: [] }];
+  const decoded = decodeProgram(wired({ ...withOptions({ ...json, processes }, options), variables: [] }));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return decoded.value;
+}
+
+const inCalled = (elementId: string, over: Json = {}): Json => ({ processInstanceId: calledInstance, elementId, activation: 1, ...over });
+const calledJob: Json = { kind: "timerFire", logicalTimeMs: 0, occurrence: inCalled("CS", { role: "job" }) };
+
+test("a called process's start marked asyncBefore stands its job in the called instance, whose run begins it", () => {
+  const program = calling({ asyncBefore: true });
+  const stood = committed(run(program, begin()));
+  assert.deepEqual(waits(stood), ["CS:job"]);
+  const called = valuesOf(stood.scopes).filter((entry) => entry.calledInstance === calledInstance).map((entry) => entry.id);
+  assert.deepEqual(valuesOf(stood.openItems).map((item) => item.scope), called);
+  assert.deepEqual(waits(committed(run(program, begin(), calledJob))), ["CT:userTask"]);
+  const completing = { kind: "command", occurrence: inCalled("CT"), action: { kind: "completeUserTask", values: [] } };
+  assert.equal(committed(run(program, begin(), calledJob, completing)).status, "completed");
+});
+
+test("a called process's Event Sub-Process start opens at the Call, beside the start's job, and the job's run opens it once only", () => {
+  const program = calling({ asyncBefore: true }, true);
+  assert.deepEqual(waits(committed(run(program, begin()))), ["CS:job", "HS:message"]);
+  assert.deepEqual(waits(committed(run(program, begin(), calledJob))), ["CT:userTask", "HS:message"]);
+  const delivered = { kind: "deliver", occurrence: inCalled("HS"), trigger: { kind: "message", channel } };
+  assert.deepEqual(waits(committed(run(program, begin(), delivered))), ["CS:job", "HS:message", "HT:userTask"]);
+});
+
+test("a called process's start marked asyncAfter stands its job on its flow in the called instance", () => {
+  const program = calling({ asyncAfter: true });
+  const stood = committed(run(program, begin()));
+  assert.deepEqual(valuesOf(stood.openItems).flatMap((item) => item.kind.tag === "job" ? [item.kind.detail.phase] : []),
+    [{ tag: "after", flow: "c1" }]);
+  assert.deepEqual(waits(committed(run(program, begin(), calledJob))), ["CT:userTask"]);
 });

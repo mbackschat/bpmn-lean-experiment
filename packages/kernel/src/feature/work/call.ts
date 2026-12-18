@@ -22,6 +22,7 @@ import {
   programInitiatorOf,
   programProcessChildren,
   programPublicId,
+  programStartStands,
   Initiator,
   untypedNull,
   ValueTag,
@@ -33,6 +34,7 @@ import {
   type ActivityPayload,
   type CallWork,
   type CalledProcess,
+  type ElementId,
   type Header,
   allVariables,
   copiedMappings,
@@ -195,11 +197,13 @@ export function calledInitiator(ctx: Ctx, state: State, occurrence: Occurrence, 
 
 /**
  * Lean's `invoke`: start the called instance, entering its root, running the called process's start listeners there
- * (`listen`) and beginning its none start.
+ * (`listen`) and beginning its none start, or, where it is marked `asyncBefore`, standing its job there beside the
+ * root's Event Sub-Process starts opened first (`stand`, `programStartStands`, R-37).
  */
 export function invoke(
   ctx: Ctx, header: Header, work: CallWork, occurrence: Occurrence,
-  listen: (process: CalledProcess, event: ListenerEvent, at: ScopeOccurrenceId, state: State) => Outcome, state: State,
+  listen: (process: CalledProcess, event: ListenerEvent, at: ScopeOccurrenceId, state: State) => Outcome,
+  stand: (start: ElementId, root: ScopeOccurrenceId, state: State) => Outcome, state: State,
 ): Outcome {
   const called = calledBy(instanceOf(state, occurrence.scope), programPublicId(ctx.program, occurrence.element), occurrence.activation);
   if (!ctxNameFits(ctx, state, called, ctx.program.options.bounds.instanceIdentityBytes)) {
@@ -222,6 +226,7 @@ export function invoke(
   const [entered, root] = enterCalled(state, ctx.program, occurrence, [...initiator.value, ...inputs.value], process.value.definition, businessKey.value);
   const heard = listen(process.value, ListenerEvent.Start, root, entered);
   if (!heard.ok) return heard;
+  if (programStartStands(ctx.program, start[0].id)) return stand(start[0].id, root, heard.value);
   return committed(signal(heard.value, { tag: SignalTag.Begin, request: beginRequest({ element: start[0].id, scope: root }) }));
 }
 

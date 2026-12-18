@@ -1345,6 +1345,14 @@ theorem reserve_signals (state : State) (element : ElementId) (scope : ScopeOccu
       (state.reserve element scope role continuation).1.batchSignals = state.batchSignals := by
   simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
 
+/-- An opened subscription keeps the scope occurrences and every variable: it adds a reservation and an item only. -/
+theorem openSubscription_stores (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
+    (site : ItemSite) :
+    (state.openSubscription kind element scope site).1.scopeMap = state.scopeMap ∧
+      (state.openSubscription kind element scope site).1.variables = state.variables := by
+  rw [openSubscription_eq, putItem_eq]
+  simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
+
 /-- A reservation puts its record and its key unless a record already stands under its identity. -/
 theorem reserve_refs_eq (s : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element)
     (continuation : Continuation := .flow) :

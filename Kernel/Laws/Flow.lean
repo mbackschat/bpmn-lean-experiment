@@ -378,6 +378,19 @@ theorem standBefore_allSignals {ctx : Ctx} {element : ElementId} {incoming : Opt
       simp only [Laws.State.allSignals, same.1, same.2]
   · cases ran
 
+/-- `Feature.Flow.standBefore` keeps the scope occurrences and every variable: its job opens a subscription only. -/
+theorem standBefore_stores {ctx : Ctx} {element : ElementId} {incoming : Option FlowId} {scope : ScopeOccurrenceId}
+    {state after : State} (ran : Feature.Flow.standBefore ctx element incoming scope state = .ok after) :
+    after.scopeMap = state.scopeMap ∧ after.variables = state.variables := by
+  unfold Feature.Flow.standBefore Feature.Flow.openJob at ran
+  split at ran
+  · simp only [bind, Except.bind] at ran
+    split at ran
+    · cases ran
+    · cases ran
+      exact Laws.State.openSubscription_stores state _ element scope .job
+  · cases ran
+
 /-- A root that holds no element and calls no instance declares the root process's own elements. -/
 theorem childrenOf_root {s : State} {program : Program}
     (bare : ∀ entry ∈ s.scopes, entry.id = State.root → entry.element = none ∧ entry.calledInstance = none) :

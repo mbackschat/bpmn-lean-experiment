@@ -240,14 +240,17 @@ def openRoot (ctx : Ctx) (state : State) : Outcome :=
 
 /-- `Hooks.openBegun`: open, inside the begin of `host`, what its element attaches to it when `boundaries` asks
 (`openHost`), then the Event Sub-Process starts of the scope occurrence `opened` its entry entered (`openStarts`). The
-root's starts stand already when a root start begins, begun or stood as a job (`openRoot`, `Step.openRootStart`). -/
+root's starts stand already when a root start begins, begun or stood as a job (`openRoot`, `Step.openRootStart`), and a
+called root's when its start's job ran, which its Call opened them beside (`Program.startStands`,
+`Feature.Work.Call.invoke`). -/
 def openBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : Option ScopeOccurrenceId) (state : State) :
     Outcome := do
   let state ← openHost ctx host boundaries state
   match opened with
   | none => pure state
   | some scope =>
-    if scope == State.root && (ctx.program.rootStart? host.element).isSome then pure state
+    if scope == State.root && (ctx.program.rootStart? host.element).isSome || ctx.program.startStands host.element then
+      pure state
     else openStarts ctx scope state
 
 /-- The address a root Signal start subscribes to: its Signal's QName under `SignalNames.identifier` (BPMN 2.0.2

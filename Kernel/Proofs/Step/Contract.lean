@@ -690,6 +690,17 @@ theorem registered_calledListened {inv : Program → State → Prop} (ops : Feat
         (fun own => by rw [outward] at own; cases own) wrote
       exact ⟨more, scopes, occurrences, Laws.Data.writeOutputs_slots wrote⟩) holds ran
 
+/-- A Call's stand of its called process's marked start under the registered hooks keeps `inv` (R-37): Subscriptions
+opens the called root's Event Sub-Process starts, which keeps the root standing, and Flow opens the job there. -/
+theorem registered_calledStood {inv : Program → State → Prop} (ops : FeatureOps inv) (ctx : Ctx) :
+    Laws.Work.CalledStood (inv ctx.program) (Registry.workHooks.standCalled ctx) := by
+  intro _ _ _ _ holds stands ran
+  rw [Laws.Registry.workHooks_standCalled] at ran
+  obtain ⟨opened, openedRan, stood⟩ := Laws.ok_bind ran
+  have kept := Laws.Subscriptions.openStarts_frame (ops.subscriptions _) (ops.issuer _) holds stands openedRan
+  exact Laws.Flow.standBefore_keeps (ops.flow _) kept.1
+    (by simpa only [Laws.State.scopes_congr kept.2.scopeMap] using stands) (fun _ same => by cases same) stood
+
 /-- The registered hooks keep any invariant every feature's record but Multi-Instance's and Compensation's is filled
 for and the Multi-Instance and compensation hooks keep. -/
 theorem registered_contract_of {inv : Program → State → Prop} (ops : FeatureOps inv)
@@ -709,7 +720,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   behaveActivity _ _ _ _ _ _ _ _ holds member begun unstarted role unowned _ activity ran := by
     rw [Laws.Registry.hooks_behaveActivity] at ran
     exact Laws.Work.behaveActivity_keeps (ops.work _) holds member begun unstarted role unowned activity
-      (registered_calledListened ops facts _) ran
+      (registered_calledListened ops facts _) (registered_calledStood ops _) ran
   enterBody _ _ _ _ occurrence _ _ _ holds member begun body named looped newest unrun ran := by
     rw [Laws.Registry.hooks_enterBody] at ran
     have kept := multiInstance.enter _ _ _ _ _ _ _ _ holds member begun body named looped newest unrun ran

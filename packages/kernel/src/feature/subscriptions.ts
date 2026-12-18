@@ -36,7 +36,7 @@ import { programJobPrioritySource, programStandingScopeStart, programStandsParen
   programBoundary,
   programElement,
   programOutgoing,
-  programRootStart,
+  programRootStart, programStartStands,
   programTarget,
   valueSourceLiteral,
   type Boundary,
@@ -483,7 +483,7 @@ function openStart(
  * Open the Event Sub-Process starts of the scope occurrence `scope` (`childrenOf`: a called root's are its called
  * process's) as passive items on their start Events.
  */
-function openStarts(ctx: Ctx, scope: ScopeOccurrenceId, state: State): Outcome {
+export function openStarts(ctx: Ctx, scope: ScopeOccurrenceId, state: State): Outcome {
   return inTurn(state, childrenOf(state, ctx.program, scope), (current, child) => {
     const declared = elementScope(child);
     const started = declared === null ? null : ctx.eventStart(declared[1]);
@@ -505,7 +505,9 @@ export function openRoot(ctx: Ctx, state: State): Outcome {
 export function openBegun(ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, state: State): Outcome {
   const hosted = openHost(ctx, host, boundaries, state);
   if (!hosted.ok || opened === null) return hosted;
-  return opened === root && programRootStart(ctx.program, host.element) !== null ? hosted : openStarts(ctx, opened, hosted.value);
+  return opened === root && programRootStart(ctx.program, host.element) !== null || programStartStands(ctx.program, host.element)
+    ? hosted
+    : openStarts(ctx, opened, hosted.value);
 }
 
 // Root start triggers

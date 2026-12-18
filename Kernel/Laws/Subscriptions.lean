@@ -822,6 +822,31 @@ theorem openRoot_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOp
   unfold Feature.Subscriptions.openRoot at ran
   exact openStarts_frame ops issuer holds stands ran
 
+/-- The Event Sub-Process starts of a scope occurrence, opened, keep the scope occurrences and every variable: each
+opens a subscription only (`State.openSubscription`). -/
+theorem openStarts_stores {ctx : Ctx} {scope : ScopeOccurrenceId} {state after : State}
+    (ran : Feature.Subscriptions.openStarts ctx scope state = .ok after) :
+    after.scopeMap = state.scopeMap ∧ after.variables = state.variables := by
+  unfold Feature.Subscriptions.openStarts at ran
+  refine foldlM_holds (holds := fun s => s.scopeMap = state.scopeMap ∧ s.variables = state.variables) _ ?_ _ _
+    ⟨rfl, rfl⟩ ran
+  intro current child next _ kept opened
+  dsimp only at opened
+  split at opened
+  · cases opened; exact kept
+  unfold Feature.Subscriptions.openStart at opened
+  obtain ⟨_, _, opened⟩ := ok_bind opened
+  split at opened
+  · unfold Feature.Subscriptions.subscribe at opened
+    obtain ⟨_, _, opened⟩ := ok_bind opened
+    split at opened
+    · cases opened; exact kept
+    · cases opened
+      obtain ⟨scopes, variables⟩ := Laws.State.openSubscription_stores current _ _ _ _
+      exact ⟨scopes.trans kept.1, variables.trans kept.2⟩
+  · cases opened; exact kept
+  · cases opened
+
 /-- What a begun occurrence's element attaches to it, opened, keeps `inv` and an arming's frame, the occurrence standing in
 a scope occurrence that stands: the occurrence anchors its boundaries, or the catch Events its Gateway's flows reach. -/
 theorem openHost_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {host : Occurrence}

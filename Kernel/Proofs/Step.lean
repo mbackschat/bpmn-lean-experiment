@@ -1134,8 +1134,14 @@ theorem registered_returnContinuesCaller : Former.ReturnContinuesCaller Registry
 
 /-- A Call installs its evaluated inputs as its called root's variables under the registered hooks. -/
 theorem registered_callInstallsSnapshot : Former.CallInstallsSnapshot Registry.hooks :=
-  Former.callInstallsSnapshot Laws.Registry.hooks_enterActivity Laws.Registry.hooks_behaveActivity fun _ _ _ _ none => by
-    rw [Laws.Registry.workHooks_calledListen]; exact Laws.Listeners.calledStart_silent none
+  Former.callInstallsSnapshot Laws.Registry.hooks_enterActivity Laws.Registry.hooks_behaveActivity
+    (fun _ _ _ _ none => by rw [Laws.Registry.workHooks_calledListen]; exact Laws.Listeners.calledStart_silent none)
+    fun _ _ _ _ _ stood => by
+      rw [Laws.Registry.workHooks_standCalled] at stood
+      obtain ⟨opened, openedRan, stood⟩ := Laws.ok_bind stood
+      obtain ⟨scopes, variables⟩ := Laws.Subscriptions.openStarts_stores openedRan
+      obtain ⟨scopes', variables'⟩ := Laws.Flow.standBefore_stores stood
+      exact ⟨scopes'.trans scopes, variables'.trans variables⟩
 
 /-- The registered hooks keep `WellFormed` and the lane invariant of called instances (`Former.Formed`): the feature
 records follow from `WellFormed`'s and the lane's frames. -/

@@ -61,6 +61,12 @@ theorem workHooks_calledListen :
     Registry.workHooks.calledListen = Feature.Listeners.calledListen Registry.listenersHooks := by
   simp only [Registry.workHooks]
 
+/-- A Call's stand of its called process's marked start is Subscriptions' opening and Flow's job (R-37). -/
+theorem workHooks_standCalled (ctx : Ctx) (start : ElementId) (root : ScopeOccurrenceId) (state : State) :
+    Registry.workHooks.standCalled ctx start root state =
+      ((do Feature.Flow.standBefore ctx start none root (← Feature.Subscriptions.openStarts ctx root state)) : Outcome) := by
+  simp only [Registry.workHooks, Registry.standCalled]
+
 /-- Flow arrives at every Link. -/
 theorem hooks_arriveLink : Registry.hooks.arriveLink = Feature.Flow.arriveLink := by
   simp only [Registry.hooks]

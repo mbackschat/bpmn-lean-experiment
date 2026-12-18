@@ -285,15 +285,17 @@ def compact (schedule : BranchSchedule) (start : State) (log : RunLog) (state : 
             (Continuation.rekey (renameId r) (renameScope r)) state) with issued := ∅, issuing := .ofRoot .seed, issueNext := 0 }
 
 /-- Refuse a closure that entered a called instance whose name the commit resolves past `Bounds.instanceIdentityBytes`
-(OD14), whether the instance still stands or ended in the closure: either way the journal names it, and no schedule
-changes the number the commit gives its Call's activation. The journal's started occurrences give every name entered,
-since a called instance begins its none start in the closure that enters it (`Feature.Work.Call.invoke` signals that begin
-in the root it enters); a name the start state calls is within the bound, as the commit that made that state, or the
-host's decode of it, checked. The process instance's own name is the host's. Under `declarationDepthFirst` the Call
+(OD14), whether the instance still stands or ended in the closure, and no schedule
+changes the number the commit gives its Call's activation. The journal's started occurrences give the name of every
+instance the closure entered and began in, an ended one's included, and the called roots that stand give the rest: a
+called start marked `asyncBefore` stands its job in the root the Call enters, which begins nothing there in the closure
+(`Feature.Work.Call.invoke`, R-37). A name the start state calls is within the bound, as the commit that made that
+state, or the host's decode of it, checked. The process instance's own name is the host's. Under `declarationDepthFirst` the Call
 refused such a name already (`Ctx.nameFits`). -/
 def boundIdentities (bound : Nat) (state : State) : Outcome :=
-  if state.journal.any fun transition => transition.started.any fun fact =>
-      fact.occurrence.processInstanceId != .named state.instanceId && fact.occurrence.processInstanceId.text.utf8ByteSize > bound then
+  if (state.journal.any fun transition => transition.started.any fun fact =>
+      fact.occurrence.processInstanceId != .named state.instanceId && fact.occurrence.processInstanceId.text.utf8ByteSize > bound) ||
+      state.scopes.any fun entry => entry.calledInstance.any (·.text.utf8ByteSize > bound) then
     .error (.unsupported "instance-identity-bound") -- dynamic-only(capacity): a Call's activation number grows with its closure
   else .ok state
 

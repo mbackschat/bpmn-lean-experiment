@@ -604,7 +604,9 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
     (enter : hooks.enterActivity = Feature.Work.enterActivity write)
     (behave : hooks.behaveActivity = Feature.Work.behaveActivity workHooks)
     (silent : ∀ ctx process root state, (∀ listener ∈ process.listeners, listener.event ≠ some "start") →
-      workHooks.calledListen ctx process .start root state = .ok state) : CallInstallsSnapshot hooks := by
+      workHooks.calledListen ctx process .start root state = .ok state)
+    (stored : ∀ ctx start root s s', workHooks.standCalled ctx start root s = .ok s' →
+      s'.scopeMap = s.scopeMap ∧ s'.variables = s.variables) : CallInstallsSnapshot hooks := by
   intro ctx header payload work occurrence _ state _ after root formed quiet called entry ran inside isCalled _ fresh
   rw [enter] at entry
   rw [behave] at ran
@@ -612,7 +614,7 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
   obtain ⟨initiator, installed, start, invoked⟩ := invoked
   obtain ⟨key, rfl, selected, invoked⟩ := invoked
   obtain ⟨initiated, evaluated, invoked⟩ := invoked
-  obtain ⟨heard, listened, rfl⟩ := invoked
+  obtain ⟨heard, listened, ended⟩ := invoked
   cases (silent _ _ _ _ (quiet process (Laws.Work.calledProcess_mem selected))).symm.trans listened
   obtain ⟨rootsKept, unissued⟩ := enterInputs_facts (framed := framed) (header := header) (inputs := inputs) formed
   refine ⟨process, initiator, installed, selected, initiated, evaluated, ?_⟩
@@ -637,11 +639,18 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
             (Feature.Work.enterInputs framed header inputs occurrence state).issueNext))
         (Variables.ofBindings (initiator ++ installed)) := by
     rw [Laws.State.enterCalled_eq _ _ _ _ _]; simp
-  simp only [Laws.State.signal_eq] at inside ⊢
-  rw [Laws.State.scopes_eq, scopes.1] at inside
+  -- The none start's begin is queued, or its job stood (R-37), which opens subscriptions only.
+  have kept : after.scopeMap = (Feature.Work.enterInputs framed header inputs occurrence state |>.enterCalled ctx.program
+      occurrence (initiator ++ installed) process.definition key).1.scopeMap ∧
+      after.variables = (Feature.Work.enterInputs framed header inputs occurrence state |>.enterCalled ctx.program
+        occurrence (initiator ++ installed) process.definition key).1.variables := by
+    rcases ended with rfl | stood
+    · simp only [Laws.State.signal_eq, and_self]
+    · exact stored _ _ _ _ _ stood
+  rw [Laws.State.scopes_eq, kept.1, scopes.1] at inside
   rcases Laws.State.mem_scopeList_insert_cases inside with old | new
   · exact absurd (rootsKept root old isCalled) fresh
-  · rw [new, scopes.2]
+  · rw [new, kept.2, scopes.2]
     exact Std.ExtTreeMap.getElem?_insert_self
 
 theorem returnContinuesCaller {hooks : Hooks} {workHooks : Feature.Work.WorkHooks}

@@ -54,13 +54,20 @@ def listenersHooks : Feature.Listeners.ListenersHooks :=
   { write := Feature.Data.writeOutputs, bindings := Feature.Data.scriptBindings
     calledProcess := callProcessOf }
 
-/-- What Work reaches of its sub-features: Decision's tables, Correlation's API criteria, a Message payload's bindings
-and a called process's start and end listeners. -/
+/-- `WorkHooks.standCalled`: Subscriptions opens the called root's Event Sub-Process starts, then Flow stands the called
+process's start as its `asyncBefore` job there (R-37), as CIB creates the called instance's subscriptions before its
+`PROCESS_START` job (`PvmExecutionImpl.java:278-295`). -/
+def standCalled (ctx : Ctx) (start : ElementId) (root : ScopeOccurrenceId) (state : State) : Outcome := do
+  Feature.Flow.standBefore ctx start none root (← Feature.Subscriptions.openStarts ctx root state)
+
+/-- What Work reaches of its sub-features: Decision's tables, Correlation's API criteria, a Message payload's bindings,
+a called process's start and end listeners, and the stand of its marked start (`standCalled`). -/
 def workHooks : Feature.Work.WorkHooks :=
   { runDecision := Feature.Decision.runDecision, criteriaHold := Feature.Correlation.criteriaHold
     payloadBindings := Feature.Subscriptions.payloadBindings
     timeoutDetail := Feature.Subscriptions.timeoutDetail
-    calledListen := Feature.Listeners.calledListen listenersHooks }
+    calledListen := Feature.Listeners.calledListen listenersHooks
+    standCalled := standCalled }
 
 /-- `Hooks.eventStart`: Scopes reads an Event Sub-Process's start and declared flag; Subscriptions decides whether that
 start interrupts. -/

@@ -15,7 +15,7 @@ import * as Delivery from "./feature/subscriptions/delivery.js";
 import * as Listeners from "./feature/listeners.js";
 import * as Call from "./feature/work/call.js";
 import { elementActivity, programElement, workCall, type CalledProcess, type ElementId } from "./il/types.js";
-import { FailureTag, WriteRule, failed, scopeSource, type Outcome } from "./state.js";
+import { FailureTag, WriteRule, failed, scopeSource, type Outcome, type ScopeOccurrenceId, type State } from "./state.js";
 
 /** What Starts reaches of Subscriptions: whether a trigger fires a start, and a Message payload's bindings. */
 const startsHooks: Starts.StartsHooks = { ...Starts.defaultStartsHooks, fires: Subscriptions.fires, payloadBindings: Delivery.payloadBindings };
@@ -38,13 +38,22 @@ function callProcessOf(ctx: Ctx, element: ElementId): CalledProcess | null {
 /** What Listeners reaches of Data, its outward write and a script's bindings, and of Work, a Call's called process. */
 const listenersHooks: Listeners.ListenersHooks = { write: Data.writeOutputs, bindings: Data.scriptBindings, calledProcess: callProcessOf };
 /**
- * What Work reaches of its sub-features: Decision's tables, Correlation's API criteria, a Message payload's bindings and a
- * called process's start and end listeners.
+ * Lean's `Registry.standCalled`: Subscriptions opens the called root's Event Sub-Process starts, then Flow stands the
+ * called process's start as its `asyncBefore` job there (R-37).
+ */
+function standCalled(ctx: Ctx, start: ElementId, root: ScopeOccurrenceId, state: State): Outcome {
+  const opened = Subscriptions.openStarts(ctx, root, state);
+  return opened.ok ? Flow.standBefore(ctx, start, null, root, opened.value) : opened;
+}
+/**
+ * What Work reaches of its sub-features: Decision's tables, Correlation's API criteria, a Message payload's bindings, a
+ * called process's start and end listeners, and the stand of its marked start (`standCalled`).
  */
 const workHooks: Work.WorkHooks = {
   ...Work.defaultWorkHooks, runDecision: Decision.runDecision, criteriaHold: Correlation.criteriaHold,
   payloadBindings: Delivery.payloadBindings, timeoutDetail: Subscriptions.timeoutDetail,
   calledListen: (ctx, process, event, at, state) => Listeners.calledListen(listenersHooks, ctx, process, event, at, state),
+  standCalled,
 };
 const propagationHooks: Propagation.PropagationHooks = {
   ...Propagation.defaultPropagationHooks,

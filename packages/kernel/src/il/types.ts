@@ -1373,11 +1373,23 @@ export function programRootStart(program: Program, id: ElementId): StartPayload 
  * Lean's `Program.standingStart?`: the start Event `id` of the root process where its `asyncBefore` stands as a job
  * (R-37): the instance starts with that job in place of the start's begin, as CIB makes the process start the job's
  * operation (`PvmAtomicOperationProcessStart.java:31-38`). Read off the root's children, so the job's element is one the
- * root declares. A called process's start and a Sub-Process's are none, since the scope that begins them opens no job.
+ * root declares. A Sub-Process's start stands at its scope's begin (`programStandingScopeStart`); a called process's is
+ * none.
  */
 export function programStandingStart(program: Program, id: ElementId): StartPayload | null {
   const start = programRootStart(program, id);
   return start !== null && start.envelope.asyncBefore ? start : null;
+}
+
+/**
+ * Lean's `Program.startStands`: whether the start Event `id` is marked `asyncBefore`, so where an instance starts at it
+ * its job stands in the instance's root in place of its begin, the root's (`programStandingStart`) and a called
+ * process's, which its Call stands (`feature/work/call.ts#invoke`).
+ */
+export function programStartStands(program: Program, id: ElementId): boolean {
+  const element = programElement(program, id);
+  const start = element === null ? null : elementStart(element);
+  return start !== null && start[1].envelope.asyncBefore;
 }
 
 /**

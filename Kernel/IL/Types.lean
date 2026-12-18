@@ -984,6 +984,13 @@ job in place of the start's begin, as CIB makes the process start the job's oper
 def standingStart? (program : Program) (id : ElementId) : Option StartPayload :=
   (program.rootStart? id).filter (·.envelope.asyncBefore)
 
+/-- Whether the start Event `id` is marked `asyncBefore`: where an instance starts at it, its job stands in the
+instance's root in place of its begin, the root's (`standingStart?`, `Step.standRoot`) and a called process's, which its
+Call stands (`Feature.Work.Call.invoke`), as CIB makes the called instance's `PROCESS_START` the job's operation
+(`PvmAtomicOperationProcessStart.java:31-38`, `AsyncStartEventTest.java:108-126`). -/
+def startStands (program : Program) (id : ElementId) : Bool :=
+  (program.element? id).any fun element => element.start?.any (·.2.envelope.asyncBefore)
+
 /-- The start Event of the Scope `scope` where its `asyncBefore` stands as a job (R-37): its job stands inside the scope
 occurrence the Scope's begin entered, in place of the start's begin, and its run begins the start afresh there, as CIB
 creates the start's job once the Scope's execution exists: an Event Sub-Process's triggered start

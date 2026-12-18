@@ -11,7 +11,7 @@ import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.t
 
 import {
   activity, append, base, callWork, definitionRef, end, eventSubProcess, flow, gateway, mapping, model, scope, signal, signalThrow, start, task, throwing,
-  userWork, variable, withFlows, withOptions, wired,
+  userWork, variable, withEventEnvelope, withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -54,11 +54,12 @@ test("under declarationDepthFirst a Call refuses a called instance past the boun
  * commit numbers it 10: `call:1:I:1:C:10`, 15 bytes, which the commit's check refuses past a 14-byte bound, whether the
  * called process waits in `CU` or, unless `waits`, ended in the closure. With eight Tasks the highest number is 9.
  */
-function forked(instanceIdentityBytes: number, waits = true, others = 9) {
+function forked(instanceIdentityBytes: number, waits = true, others = 9, marks: Json = {}) {
   const tasks = Array.from({ length: others }, (_, at) => `T${String(at + 1)}`);
   const json = model([
     start("S"), gateway("P", "parallel"), throwing("X", signalThrow), ...tasks.map((id) => activity(id, "manual")), activity("C", callWork()),
-    end("E"), scope("H", eventSubProcess(signal(), false)), start("HS", signal(), [], "H"), end("HE", "none", "H"), start("CS"),
+    end("E"), scope("H", eventSubProcess(signal(), false)), start("HS", signal(), [], "H"), end("HE", "none", "H"),
+    withEventEnvelope(start("CS"), marks),
     activity("CU", waits ? userWork() : "manual"), end("CE"),
   ], [
     flow("s", "S", "P"), flow("px", "P", "X"), flow("x", "X", "C"), ...tasks.flatMap((id) => [flow(`p${id}`, "P", id), flow(`c${id}`, id, "C")]),
@@ -87,4 +88,10 @@ test("under orderInvariant the commit refuses the name of a called instance that
   assert.deepEqual(forked(14, false), { ok: false, failure: { tag: "unsupported", code: "instance-identity-bound" } });
   assert.equal(forked(15, false).ok, true);
   assert.equal(forked(14, false, 8).ok, true);
+});
+
+// R-37: a called start marked asyncBefore stands its job in the called root, so the closure begins nothing there.
+test("under orderInvariant the commit refuses the name of a called instance whose start stands as a job", () => {
+  assert.deepEqual(forked(14, true, 9, { asyncBefore: true }), { ok: false, failure: { tag: "unsupported", code: "instance-identity-bound" } });
+  assert.equal(forked(15, true, 9, { asyncBefore: true }).ok, true);
 });
