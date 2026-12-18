@@ -771,6 +771,21 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
           (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
             (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by
               cases same; cases inside) (side.closeItem holds.2 item.id))⟩
+  jobOccur s item host boundary holds member site found :=
+    have completed := ops.closeComplete s item (.flows []) (.values []) holds.1 member (Laws.State.job_unstaged site)
+      fun _ same _ inside => by cases same; cases inside
+    ⟨ops.jobOccur s item host boundary holds.1 member site found,
+      occurs.occur _ _ _ _ _ _ completed (.inl (Laws.IL.boundary?_boundaryOf found).1)
+        (.inl ⟨item_anchored holds.1 member (fun _ inside => by
+            rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact inside) (.inl rfl),
+          fun _ same _ inside => by cases same; exact Laws.Subscriptions.boundary_lists found inside⟩)
+        (side.complete _ _ _ _ _
+          (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
+            (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by
+              cases same; cases inside) (side.closeItem holds.2 item.id))⟩
+  withdrawCancel s host holds :=
+    ⟨ops.withdrawCancel s host holds.1, side.signal (side.withdrawHeldOf (side.withdrawOccurrence holds.1 holds.2 host) host) _⟩
+  write s scope values writer holds := ⟨ops.write s scope values writer holds.1, side.signal holds.2 _⟩
   jobHandler s item run home holds member site parented published :=
     have completed := ops.closeComplete s item (.flows []) (.values []) holds.1 member (Laws.State.job_unstaged site)
       fun _ same _ inside => by cases same; cases inside

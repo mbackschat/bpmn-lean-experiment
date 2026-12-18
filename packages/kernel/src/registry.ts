@@ -23,9 +23,12 @@ const workHooks: Work.WorkHooks = {
 };
 /** What Starts reaches of Subscriptions: whether a trigger fires a start, and a Message payload's bindings. */
 const startsHooks: Starts.StartsHooks = { ...Starts.defaultStartsHooks, fires: Subscriptions.fires, payloadBindings: Delivery.payloadBindings };
-/** What Subscriptions reaches of Correlation: the recheck of a Message firing's correlation. */
+/**
+ * What Subscriptions reaches of Correlation and Flow: the recheck of a Message firing's correlation, and the job a marked
+ * boundary's firing stands.
+ */
 const subscriptionsHooks: Subscriptions.SubscriptionsHooks = {
-  ...Subscriptions.defaultSubscriptionsHooks, correlationAccepts: Correlation.correlationAccepts,
+  ...Subscriptions.defaultSubscriptionsHooks, correlationAccepts: Correlation.correlationAccepts, standBefore: Flow.standBefore,
 };
 /** What Listeners reaches of Data: its outward write and a script's bindings. */
 const listenersHooks: Listeners.ListenersHooks = { write: Data.writeOutputs, bindings: Data.scriptBindings };

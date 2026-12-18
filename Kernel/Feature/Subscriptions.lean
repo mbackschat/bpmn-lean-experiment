@@ -27,10 +27,13 @@ public section
 namespace Kernel.Feature.Subscriptions
 
 /-- The Correlation rule a Message firing rechecks, which `Kernel.Registry` fills with
-`Kernel.Feature.Correlation.correlationAccepts`, since features never import each other. -/
+`Kernel.Feature.Correlation.correlationAccepts`, and the job a marked boundary's firing stands (R-37), which it fills with
+`Kernel.Feature.Flow.standBefore`, since features never import each other. -/
 structure SubscriptionsHooks where
   correlationAccepts : Ctx → State → ScopeOccurrenceId → Trigger → List CorrelationMatch → Except Failure Bool :=
     fun _ _ _ _ _ => .error (.semanticFailure .invariant "subscriptions-correlation") -- a registry without the hook
+  standBefore : Ctx → ElementId → Option FlowId → ScopeOccurrenceId → State → Outcome :=
+    fun _ _ _ _ _ => .error (.semanticFailure .invariant "subscriptions-standBefore") -- a registry without the hook
 
 /-- Where a subscription is armed: what a Timer value given by an expression reads (`values`), what a Message name
 given by an expression reads (`names`), and whether the subscription may fire again (`repeats`: a non-interrupting
@@ -405,13 +408,36 @@ def afterFiring (state : State) (item : OpenItem) : State × Option OccurrenceId
     | some next =>
       ((closed.openSubscription (.timer next) item.element item.scope item.site).1, some item.id.occurrence)
 
+/-- A boundary marked `asyncBefore` fired (R-37): CIB writes the trigger's payload and cancels an interrupting boundary's
+host at the firing, then makes the boundary's start a job (`EventHandlerImpl.java:55-74`, `PvmExecutionImpl.java:632-648`).
+The host's withdrawal drops the fired item with its reservation, as it hangs on the host, and a Message item that does
+not interrupt stays open with its own; the values are written outward from the item's scope occurrence, the host's, and
+the job stands there on the boundary's job counter (`SubscriptionsHooks.standBefore`), whose run begins the boundary
+afresh (`fireJob`). -/
+def standBoundary (hooks : SubscriptionsHooks) (ctx : Ctx) (boundary : Boundary) (host : OccurrenceId) (item : OpenItem)
+    (values : List (String × Value)) (state : State) : Outcome :=
+  let stood (fired : State) : Outcome :=
+    let written := fired.signal (.write item.scope values { rule := .outward, source := fired.scopeSource item.scope })
+    if written.stands item.scope then hooks.standBefore ctx boundary.id none item.scope written
+    else .error (.semanticFailure .invariant "boundary-scope-gone")
+  if boundary.interrupting then
+    if (state.occurrence? host).isNone then .error (.semanticFailure .invariant "boundary-host-gone")
+    else stood (((state.withdrawOccurrence host).withdrawHeldOf host).signal (.cancel host))
+  else
+    match afterFiring state item with
+    | (state, none) => stood state
+    -- dynamic-only(mechanism CIB-LIM-0139): admission refuses every boundary's `asyncBefore` (`job.asynchronous.boundary`);
+    -- dropping the closed Timer's reservation is a removal of a record no frame record (`FrameAlongside`) carries.
+    | (_, some _) => .error (.unsupported "job.asynchronous.repeatingTimerBoundary")
+
 /-- A boundary fired on its `host` (`ItemSite.boundary`): an interrupting one cancels its host, a non-interrupting one leaves
 it running; either way the boundary's occurrence begins and leaves on its flows in the host's scope (BPMN 2.0.2 §13.5.3,
-§10.5.6). -/
+§10.5.6), or, where the boundary is marked `asyncBefore`, its job stands instead (`standBoundary`). -/
 def fireBoundary (hooks : SubscriptionsHooks) (ctx : Ctx) (boundary : Boundary) (host : OccurrenceId) (item : OpenItem)
     (fired : Fired) (state : State) : Outcome := do
   let (state, values) ← admitFiring hooks ctx boundary.subscription item fired state
-  if boundary.interrupting then
+  if boundary.envelope.asyncBefore then standBoundary hooks ctx boundary host item values state
+  else if boundary.interrupting then
     if (state.occurrence? host).isNone then .error (.semanticFailure .invariant "boundary-host-gone")
     else
       .ok (boundary.fire (some host) (some item.id.occurrence) item.scope values
@@ -490,8 +516,12 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
     else .error (.semanticFailure .invariant "job-flow-unlisted")
   | .before incoming =>
     if incoming.all (ctx.program.target? · == some item.element) then
-      .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)).signal
-        (.begin { element := item.element, scope := item.scope, incoming }))
+      let completed := (state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)
+      match ctx.program.boundary? item.element with
+      -- A boundary's job (R-37, `standBoundary`) runs the boundary afresh in its host's scope occurrence, leaving by
+      -- its flows, as its firing would have without the mark.
+      | some (_, boundary) => .ok (completed.signal (.occur item.element item.scope (.flows boundary.outgoing) [] .outward))
+      | none => .ok (completed.signal (.begin { element := item.element, scope := item.scope, incoming }))
     else .error (.semanticFailure .invariant "job-arrival-elsewhere")
   | .finish =>
     if outgoing.any (·.isEmpty) then

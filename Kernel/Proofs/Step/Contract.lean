@@ -775,7 +775,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     exact Laws.Work.triggerActivity_keeps (ops.work _) holds member activity ran
   trigger _ _ _ _ _ holds member first ran := by
     rw [Laws.Registry.hooks_trigger] at ran
-    exact Laws.Subscriptions.trigger_keeps (ops.subscriptions _) holds member first ran
+    exact Laws.Subscriptions.trigger_keeps (ops.subscriptions _) holds member first (fun _ _ _ _ held stands stood => by
+      rw [Laws.Registry.subscriptionsHooks_standBefore] at stood
+      exact Laws.Flow.standBefore_keeps (ops.flow _) held stands (fun _ same => by cases same) stood) ran
   raise ctx _ _ _ _ holds raisable settled popped ran := by
     rw [Laws.Registry.hooks_raise] at ran
     exact raise_keeps (ops.propagation _) (registeredSearch ops compensation facts ctx (by simp only)

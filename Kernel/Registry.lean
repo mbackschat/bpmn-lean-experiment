@@ -31,9 +31,10 @@ def workHooks : Feature.Work.WorkHooks :=
 def startsHooks : Feature.Starts.StartsHooks :=
   { fires := Feature.Subscriptions.fires, payloadBindings := Feature.Subscriptions.payloadBindings }
 
-/-- What Subscriptions reaches of Correlation: the recheck of a Message firing's correlation. -/
+/-- What Subscriptions reaches of Correlation and Flow: the recheck of a Message firing's correlation, and the job a
+marked boundary's firing stands. -/
 def subscriptionsHooks : Feature.Subscriptions.SubscriptionsHooks :=
-  { correlationAccepts := Feature.Correlation.correlationAccepts }
+  { correlationAccepts := Feature.Correlation.correlationAccepts, standBefore := Feature.Flow.standBefore }
 
 /-- What Propagation's catcher search reaches of the others: Work's Error-path writes, Data's outward writes of the catch
 variables and of a Call's raised outputs, Compensation's drop of the runs an interrupting catcher removes its record

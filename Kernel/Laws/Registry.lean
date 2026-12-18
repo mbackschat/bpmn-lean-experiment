@@ -80,6 +80,10 @@ theorem hooks_raise : Registry.hooks.raise = Feature.Propagation.raise
       exitRetained := Feature.Compensation.exitRetained } := by
   simp only [Registry.hooks, Registry.propagationHooks]
 
+/-- Flow stands the job a marked boundary's firing stands (R-37). -/
+theorem subscriptionsHooks_standBefore : Registry.subscriptionsHooks.standBefore = Feature.Flow.standBefore := by
+  simp only [Registry.subscriptionsHooks]
+
 /-- Scopes enters every Scope. -/
 theorem hooks_enterSubProcess : Registry.hooks.enterSubProcess = Feature.Scopes.enterSubProcess := by
   simp only [Registry.hooks]

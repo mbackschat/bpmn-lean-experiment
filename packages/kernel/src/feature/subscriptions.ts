@@ -43,6 +43,7 @@ import { programJobPrioritySource, programStandingEventStart,
   valueSourceLiteral,
   type Boundary,
   type ElementId,
+  type FlowId,
   type GatewayPayload,
   type ConditionTrigger,
   type ProfileOptions,
@@ -123,7 +124,7 @@ import {
   recordDropped,
   requested,
   type ItemSite, ItemSiteTag, itemByElement, itemsIn, openItemPassive,
-  outputValues,
+  outputValues, scopeSource, stands,
 } from "../state.js";
 import { jobPriority,
   EvaluationTag, admitValues, attachedItems, boundaryFire, deliveryTriggerChannel, evalContext,
@@ -684,10 +685,12 @@ export function fires(ctx: Ctx, input: StartInput, subscription: Subscription | 
 export interface SubscriptionsHooks {
   readonly correlationAccepts: (ctx: Ctx, state: State, scope: ScopeOccurrenceId, trigger: Trigger,
     correlation: readonly CorrelationMatch[]) => Result<boolean>;
+  readonly standBefore: (ctx: Ctx, element: ElementId, incoming: FlowId | null, scope: ScopeOccurrenceId, state: State) => Outcome;
 }
 
 export const defaultSubscriptionsHooks: SubscriptionsHooks = {
   correlationAccepts: () => semanticFailure(SemanticCause.Invariant, "subscriptions-correlation"), // a registry without the hook
+  standBefore: () => semanticFailure(SemanticCause.Invariant, "subscriptions-standBefore"), // a registry without the hook
 };
 
 /**
@@ -764,12 +767,41 @@ function afterFiring(state: State, item: OpenItem): readonly [State, OccurrenceI
  * it running; either way the boundary's occurrence begins and leaves on its flows in the host's scope (BPMN 2.0.2
  * §13.5.3, §10.5.6).
  */
+/**
+ * Lean's `standBoundary`: a boundary marked `asyncBefore` fired (R-37). CIB writes the trigger's payload and cancels an
+ * interrupting boundary's host at the firing, then makes the boundary's start a job (`EventHandlerImpl.java:55-74`,
+ * `PvmExecutionImpl.java:632-648`). The host's withdrawal drops the fired item with its reservation; a Message item that
+ * does not interrupt stays open with its own; the values are written outward from the item's scope occurrence, where the
+ * job stands on the boundary's job counter, whose run begins the boundary afresh (`fireJob`).
+ */
+function standBoundary(
+  hooks: SubscriptionsHooks, ctx: Ctx, boundary: Boundary, host: OccurrenceId, item: OpenItem, values: readonly Binding[],
+  state: State,
+): Outcome {
+  const stood = (fired: State): Outcome => {
+    const written = signal(fired, {
+      tag: SignalTag.Write, scope: item.scope, writes: values, writer: { rule: WriteRule.Outward, source: scopeSource(fired, item.scope) },
+    });
+    return stands(written, item.scope) ? hooks.standBefore(ctx, boundary.id, null, item.scope, written)
+      : semanticFailure(SemanticCause.Invariant, "boundary-scope-gone");
+  };
+  if (boundary.interrupting) {
+    if (occurrenceOf(state, host) === null) return semanticFailure(SemanticCause.Invariant, "boundary-host-gone");
+    return stood(signal(withdrawHeldOf(withdrawOccurrence(state, host), host), { tag: SignalTag.Cancel, occurrence: host }));
+  }
+  const [after, reserved] = afterFiring(state, item);
+  // dynamic-only(mechanism CIB-LIM-0139): admission refuses every boundary's `asyncBefore` (`job.asynchronous.boundary`);
+  // dropping the closed Timer's reservation is a removal of a record no frame record carries.
+  return reserved === null ? stood(after) : failed(FailureTag.Unsupported, "job.asynchronous.repeatingTimerBoundary");
+}
+
 function fireBoundary(
   hooks: SubscriptionsHooks, ctx: Ctx, boundary: Boundary, host: OccurrenceId, item: OpenItem, fired: Fired, state: State,
 ): Outcome {
   const admitted = admitFiring(hooks, ctx, boundary.subscription, item, fired, state);
   if (!admitted.ok) return failedWith(admitted.failure);
   const [current, values] = admitted.value;
+  if (boundary.envelope.asyncBefore) return standBoundary(hooks, ctx, boundary, host, item, values, current);
   if (boundary.interrupting) {
     if (occurrenceOf(current, host) === null) return semanticFailure(SemanticCause.Invariant, "boundary-host-gone");
     const withdrawn = withdrawHeldOf(withdrawOccurrence(closeItem(current, item.id), host), host);
@@ -876,11 +908,17 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
       return outgoing !== null && outgoing.includes(phase.flow)
         ? committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([phase.flow]), outputValues([]), WriteRule.Outward)))
         : semanticFailure(SemanticCause.Invariant, "job-flow-unlisted");
-    case JobPhaseTag.Before:
-      return phase.incoming === null || programTarget(ctx.program, phase.incoming) === item.element
-        ? committed(signal(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), outputValues([]), WriteRule.Outward)),
-          { tag: SignalTag.Begin, request: beginRequest({ element: item.element, scope: item.scope, incoming: phase.incoming }) }))
-        : semanticFailure(SemanticCause.Invariant, "job-arrival-elsewhere");
+    case JobPhaseTag.Before: {
+      if (phase.incoming !== null && programTarget(ctx.program, phase.incoming) !== item.element) {
+        return semanticFailure(SemanticCause.Invariant, "job-arrival-elsewhere");
+      }
+      const completed = signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), outputValues([]), WriteRule.Outward));
+      // A boundary's job (R-37, `standBoundary`) runs the boundary afresh in its host's scope occurrence, leaving by its flows.
+      const boundary = programBoundary(ctx.program, item.element);
+      return committed(signal(completed, boundary !== null
+        ? { tag: SignalTag.Occur, element: item.element, scope: item.scope, leave: leaveFlows(boundary[1].outgoing), writes: [], rule: WriteRule.Outward }
+        : { tag: SignalTag.Begin, request: beginRequest({ element: item.element, scope: item.scope, incoming: phase.incoming }) }));
+    }
     case JobPhaseTag.Finish:
       return outgoing !== null && outgoing.length === 0
         ? committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), outputValues([]), WriteRule.Outward)))

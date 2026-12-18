@@ -220,6 +220,18 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
     item.scope.parent? = some run → (home = run ∨ state.stands home = true) →
     inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)).signal
       (.begin { element := item.element, scope := item.scope, continuation := .compensation home }))
+  /-- A marked boundary's job ran (R-37, `Feature.Subscriptions.fireJob`): its item closed, its anchor completed by no flow,
+  and a fresh occurrence of the boundary in the item's scope occurrence, leaving by the boundary's flows. -/
+  jobOccur : ∀ state item (host : Element) (boundary : Boundary), inv state → item ∈ itemList state.openItems →
+    item.site = .job → program.boundary? item.element = some (host, boundary) →
+    inv ((((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)).signal
+      (.occur item.element item.scope (.flows boundary.outgoing) [] .outward)))
+  /-- A marked interrupting boundary's firing (R-37, `Feature.Subscriptions.standBoundary`): its host's items and
+  subscriptions withdrawn, the fired item with them, and its host's cancellation queued. -/
+  withdrawCancel : ∀ state host, inv state →
+    inv (((state.withdrawOccurrence host).withdrawHeldOf host).signal (.cancel host))
+  /-- A marked boundary's values, written outward from its item's scope occurrence (R-37). -/
+  write : ∀ state scope values writer, inv state → inv (state.signal (.write scope values writer))
   /-- A Signal thrown with `camunda:async` at an open Signal item (R-35, `Feature.Subscriptions.scheduleDelivery`): a
   delivery job on the item's element's job counter in its scope occurrence, hanging on a begun occurrence there. -/
   schedule : ∀ state item (held : Occurrence) (detail : JobDetail), inv state → item ∈ itemList state.openItems →
@@ -1179,11 +1191,46 @@ theorem scheduleDelivery_keeps {inv : State → Prop} (ops : SubscriptionsOps pr
     · cases ran
   · cases ran
 
+/-- A marked boundary's firing (R-37, `Feature.Subscriptions.standBoundary`) keeps `inv`: the host's withdrawal and
+cancellation or a Message item left open, the values' write, then the job `hooks.standBefore` stands in the item's scope
+occurrence, which the firing checks stands. -/
+theorem standBoundary_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
+    {hooks : Feature.Subscriptions.SubscriptionsHooks} {boundary : Boundary} {host : OccurrenceId} {item : OpenItem}
+    {values : List (String × Value)} {state after : State} (holds : inv state)
+    (stand : ∀ element scope (s t : State), inv s → (∃ entry ∈ s.scopes, entry.id = scope) →
+      hooks.standBefore ctx element none scope s = .ok t → inv t)
+    (ran : Feature.Subscriptions.standBoundary hooks ctx boundary host item values state = .ok after) : inv after := by
+  have stood : ∀ fired, inv fired → (let written := fired.signal (.write item.scope values
+      { rule := .outward, source := fired.scopeSource item.scope })
+      if written.stands item.scope then hooks.standBefore ctx boundary.id none item.scope written
+      else .error (.semanticFailure .invariant "boundary-scope-gone")) = .ok after → inv after := by
+    intro fired firedHolds ran
+    dsimp only at ran
+    split at ran
+    · rename_i standing
+      obtain ⟨entry, found⟩ := Option.isSome_iff_exists.mp (by rwa [Laws.State.stands_eq] at standing)
+      exact stand _ _ _ _ (ops.write _ _ _ _ firedHolds) ⟨entry, (Laws.State.scopeOf?_some found).1,
+        (Laws.State.scopeOf?_some found).2⟩ ran
+    · cases ran
+  unfold Feature.Subscriptions.standBoundary at ran
+  dsimp only at ran
+  split at ran
+  · split at ran
+    · cases ran
+    · exact stood _ (ops.withdrawCancel _ _ holds) ran
+  · split at ran
+    · rename_i left found
+      rcases afterFiring_cases state item with same | same | ⟨_, _, same⟩ <;> rw [same] at found <;> cases found
+      exact stood _ holds ran
+    · cases ran
+
 /-- `Hooks.trigger` keeps `inv` for an item that is open. -/
 theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
     {hooks : Feature.Subscriptions.SubscriptionsHooks} {item : OpenItem} {fired : Fired} {state after : State}
     (holds : inv state) (member : item ∈ itemList state.openItems)
     (first : ∀ at_, fired = .timer at_ → Laws.State.InputStart state)
+    (stand : ∀ element scope (s t : State), inv s → (∃ entry ∈ s.scopes, entry.id = scope) →
+      hooks.standBefore ctx element none scope s = .ok t → inv t)
     (ran : Feature.Subscriptions.trigger hooks ctx item fired state = .ok after) : inv after := by
   unfold Feature.Subscriptions.trigger at ran
   split at ran
@@ -1210,8 +1257,12 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
       · rename_i incoming _
         split at ran
         · rename_i ends
-          cases ran
-          exact ops.jobBegin _ _ _ holds member ‹item.site = _› fun _ same => by cases same; simpa using ends
+          split at ran
+          · rename_i host boundary found
+            cases ran
+            exact ops.jobOccur _ _ _ _ holds member ‹item.site = _› found
+          · cases ran
+            exact ops.jobBegin _ _ _ holds member ‹item.site = _› fun _ same => by cases same; simpa using ends
         · cases ran
       · split at ran
         · cases ran
@@ -1252,6 +1303,8 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
       obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
       cases admitFiring_state admission
       dsimp only at ran
+      split at ran
+      · exact standBoundary_keeps ops holds stand ran
       split at ran
       · split at ran
         · cases ran
@@ -1342,11 +1395,12 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
 What `Laws.State.ItemsSited` says of where an open item's kind, site and job phase stand makes some of
 `Feature.Subscriptions`' invariant failures unreachable; the code keeps each check. -/
 
-/-- A `before` job's flow ends at its element (`JobPhase.Stands`), so its run begins the element afresh:
-`job-arrival-elsewhere` is unreachable from a well-formed state. -/
+/-- A `before` job's flow ends at its element (`JobPhase.Stands`), so its run begins the element afresh, unless it is a
+boundary's (R-37): `job-arrival-elsewhere` is unreachable from a well-formed state. -/
 theorem fireJob_before {ctx : Ctx} {state : State} {item : OpenItem} {job : JobDetail} {incoming : Option FlowId}
     (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
-    (found : item.kind.view.job = some job) (phase : job.phase = .before incoming) :
+    (found : item.kind.view.job = some job) (phase : job.phase = .before incoming)
+    (unbounded : ctx.program.boundary? item.element = none) :
     Feature.Subscriptions.fireJob ctx item job state =
       .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)).signal
         (.begin { element := item.element, scope := item.scope, incoming })) := by
@@ -1355,8 +1409,8 @@ theorem fireJob_before {ctx : Ctx} {state : State} {item : OpenItem} {job : JobD
   rw [phase] at stands ⊢
   have ends := (Laws.State.stands_before.mp stands).2
   cases incoming with
-  | none => simp
-  | some flow => simp [ends flow rfl]
+  | none => simp [unbounded]
+  | some flow => simp [ends flow rfl, unbounded]
 
 /-- A `finish` job's element has no outgoing flow (`JobPhase.Stands`), so its run completes its anchor by none:
 `job-finish-with-outflow` is unreachable from a well-formed state. -/
@@ -2000,6 +2054,8 @@ standing and opens its delivery job (R-35), whose run fires the item as a broadc
 theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx} {item : OpenItem} {fired : Fired}
     {state after : State} (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
     (unjobbed : item.kind.view.job = none) (immediate : Feature.Subscriptions.scheduledSignal fired = false)
+    (unmarked : ∀ host boundary, ctx.program.boundary? item.element = some (host, boundary) →
+      boundary.envelope.asyncBefore = false)
     (ran : Feature.Subscriptions.trigger hooks ctx item fired state = .ok after) :
     StaysOpen ctx item ∨ ∀ left ∈ itemList after.openItems, left ∈ itemList state.openItems ∧ left.id ≠ item.id ∧
       ∀ host, item.attachedTo = some host → left.attachedTo ≠ some host := by
@@ -2022,6 +2078,8 @@ theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
       obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
       cases admitFiring_state admission
       dsimp only at ran
+      split at ran
+      · rename_i marked; rw [unmarked _ _ located] at marked; cases marked
       split at ran
       · split at ran
         · cases ran

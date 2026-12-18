@@ -254,6 +254,17 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     bareBegin_wellFormed (fired_complete closed fired (Laws.State.job_unstaged site) (.flows []) (.values []) .outward) rfl
       (by rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact formed.owned.itemScopes item member) .flow
+  jobOccur _ item _ _ formed member site _ :=
+    have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
+    queue_wellFormed (fired_complete closed fired (Laws.State.job_unstaged site) (.flows []) (.values []) .outward) trivial
+  withdrawCancel state host formed := by
+    have withdrawn : Laws.State.WellFormed program (state.withdrawOccurrence host) := by
+      rw [Laws.State.withdrawOccurrence_eq formed.owners]
+      exact (Laws.State.withdrawAll _ _
+        (Laws.State.disarm_wellFormed (Laws.State.closeOwnItems_wellFormed formed host) host)).1
+    exact queue_wellFormed (signal := .cancel host) (Laws.State.withdrawHeldOf_induction (Laws.State.WellFormed program)
+      (fun _ scope kept => Laws.State.withdrawHeld_wellFormed kept scope) _ host withdrawn) trivial
+  write _ _ _ _ formed := queue_wellFormed formed trivial
   jobHandler state item _ _ formed member site parented published :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     have ⟨entry, inside, named⟩ := List.mem_map.mp (formed.owned.itemScopes item member)
