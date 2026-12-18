@@ -178,6 +178,26 @@ inductive ModifyInstruction where
   | cancel (occurrence : OccurrenceRef)
   | cancelAll (element : ElementId) (current : Bool)
 
+/-- One instruction of a migration plan, CIB's `MigrationInstruction`: the occurrences of the source definition's
+`source` move to the target definition's `target`, and `updateEventTrigger` re-arms an Event's subscription from the
+target's definition. -/
+structure MigrationInstruction where
+  source : ElementId
+  target : ElementId
+  updateEventTrigger : Bool := false
+
+/-- A migration plan with its execution's options, CIB's `MigrationPlan` and `MigrationPlanExecutionBuilder`: the
+definitions it maps from and to, its instructions, the variables it sets on the instance's scope after the migration,
+and whether the migration skips custom listeners and input/output mappings (`MigrationPlan.java`,
+`MigrationPlanExecutionBuilder.java:53-58`). -/
+structure MigrationPlan where
+  source : DefinitionRef
+  target : DefinitionRef
+  instructions : List MigrationInstruction
+  variables : List (String × Value) := []
+  skipCustomListeners : Bool := false
+  skipIoMappings : Bool := false
+
 /-- An incident command names the incident's `generation` (`IncidentDetail.generation`) beside its occurrence, so a
 command issued against an incident that has since been resolved or reopened is rejected rather than applied to another
 one. A retry carries the retries CIB's `setJobRetries` sets and the due date it may move the job to; only one retry
@@ -202,7 +222,9 @@ cycle Timer's later occurrences move with it (`SetJobDuedateCmd`); `recalculateJ
 from now or, under `creationDateBased`, from the job's creation (`RecalculateJobDuedateCmd`); `deleteJob` removes a job
 (`DeleteJobCmd`); `createIncident` opens an incident of a free type on an execution at an activity (`CreateIncidentCmd`),
 and `resolveIncident` resolves one, by the incident's `generation` as the other incident commands name it
-(`ResolveIncidentCmd`). -/
+(`ResolveIncidentCmd`).
+`migrate` is CIB's migration of a process instance to another definition (`RuntimeService#newMigration`);
+`Step.command` refuses it whatever its plan until the migration's re-key is designed (R-N5). -/
 inductive CommandAction where
   | completeUserTask (values : List (String × Value))
   | retryIncident (generation : Nat) (retries : Nat := 1) (dueMs : Option Nat := none)
@@ -220,6 +242,7 @@ inductive CommandAction where
   | createIncident (incidentType : String) (configuration message : Option String)
   | resolveIncident (generation : Nat)
   | updateUserTask (update : UserTaskUpdate)
+  | migrate (plan : MigrationPlan)
 
 /-- What a command addresses: a process instance, as CIB's runtime calls name one by its process instance's ID, or one
 occurrence by its public identity, as they name an execution, task or job. Only the variable and suspension commands

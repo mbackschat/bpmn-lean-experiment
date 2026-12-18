@@ -1186,8 +1186,95 @@
               "$ref": "#/$defs/userTaskUpdate"
             }
           }
+        },
+        {
+          "description": "CIB's `RuntimeService.newMigration(plan)` addressed to a process instance: the plan's definitions, its instructions, the variables it sets after the migration and the execution's `skipCustomListeners` and `skipIoMappings`. The kernel refuses it as unsupported (`instance-migration`) whatever its plan, and one addressed to an occurrence as rejected `command-subject-occurrence` (R-N5).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "source",
+            "target",
+            "instructions"
+          ],
+          "properties": {
+            "kind": {
+              "const": "migrate"
+            },
+            "source": {
+              "$ref": "#/$defs/migrationDefinition"
+            },
+            "target": {
+              "$ref": "#/$defs/migrationDefinition"
+            },
+            "instructions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/migrationInstruction"
+              }
+            },
+            "variables": {
+              "$ref": "#/$defs/bindings"
+            },
+            "skipCustomListeners": {
+              "type": "boolean"
+            },
+            "skipIoMappings": {
+              "type": "boolean"
+            }
+          }
         }
       ]
+    },
+    "migrationDefinition": {
+      "description": "A definition a migration plan names, by its key and the optional pins CIB resolves it by.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "versionTag": {
+          "type": "string"
+        },
+        "deployment": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tenant": {
+          "type": "string"
+        },
+        "sourceSha256": {
+          "type": "string"
+        }
+      }
+    },
+    "migrationInstruction": {
+      "description": "CIB's `MigrationInstruction`: the source definition's `sourceElementId` maps to the target's `targetElementId`; `updateEventTrigger` re-arms an Event's subscription from the target.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sourceElementId",
+        "targetElementId"
+      ],
+      "properties": {
+        "sourceElementId": {
+          "type": "string"
+        },
+        "targetElementId": {
+          "type": "string"
+        },
+        "updateEventTrigger": {
+          "type": "boolean"
+        }
+      }
     },
     "modifyInstruction": {
       "oneOf": [

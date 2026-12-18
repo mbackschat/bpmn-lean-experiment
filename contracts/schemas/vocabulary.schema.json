@@ -125,7 +125,8 @@
         "deleteJob",
         "createIncident",
         "resolveIncident",
-        "updateUserTask"
+        "updateUserTask",
+        "migrate"
       ]
     },
     "modifyInstruction": {

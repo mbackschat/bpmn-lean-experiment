@@ -3,7 +3,7 @@
  * name and the start triggers and deliveries they carry, and the Signal broadcasts an instance hands the host to deliver to
  * the population. Part of `state.ts`, which re-exports it.
  */
-import { type Bounds, type ElementId, type FlowId, type Value } from "../il/types.js";
+import { type Bounds, type DefinitionRef, type ElementId, type FlowId, type Value } from "../il/types.js";
 import { instanceText, issueNumber, type NamedRole, type OccurrenceName, roleMember, spelledRole } from "./key.js";
 import { type Binding, InputTag, type Issuer, type MessageChannel, type SignalAddress } from "./wait.js";
 import { type Answers } from "./request.js";
@@ -194,6 +194,31 @@ export enum CommandActionTag {
   CreateIncident = "createIncident",
   ResolveIncident = "resolveIncident",
   UpdateUserTask = "updateUserTask",
+  Migrate = "migrate",
+}
+
+/**
+ * Lean's `MigrationInstruction`, CIB's: the occurrences of the source definition's `source` move to the target
+ * definition's `target`, and `updateEventTrigger` re-arms an Event's subscription from the target's definition.
+ */
+export interface MigrationInstruction {
+  readonly source: ElementId;
+  readonly target: ElementId;
+  readonly updateEventTrigger: boolean;
+}
+
+/**
+ * Lean's `MigrationPlan`: CIB's `MigrationPlan` with its execution's options, the definitions it maps from and to, its
+ * instructions, the variables it sets on the instance's scope after the migration, and whether it skips custom listeners
+ * and input/output mappings.
+ */
+export interface MigrationPlan {
+  readonly source: DefinitionRef;
+  readonly target: DefinitionRef;
+  readonly instructions: readonly MigrationInstruction[];
+  readonly variables: readonly Binding[];
+  readonly skipCustomListeners: boolean;
+  readonly skipIoMappings: boolean;
 }
 
 export enum UserTaskUpdateTag {
@@ -288,7 +313,8 @@ export type CommandAction =
     readonly message: string | null;
   }
   | { readonly tag: CommandActionTag.ResolveIncident; readonly generation: number }
-  | { readonly tag: CommandActionTag.UpdateUserTask; readonly update: UserTaskUpdate };
+  | { readonly tag: CommandActionTag.UpdateUserTask; readonly update: UserTaskUpdate }
+  | { readonly tag: CommandActionTag.Migrate; readonly plan: MigrationPlan };
 
 export enum CommandSubjectTag {
   ProcessInstance = "processInstance",

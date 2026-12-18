@@ -151,6 +151,30 @@ test("creating or resolving an incident by hand is unsupported, after its occurr
   assert.deepEqual(answer(failing, fail, fail, fail, command({ kind: "resolveIncident", generation: 1 })), ["unsupported", "incident-resolve"]);
 });
 
+const plan: Json = {
+  kind: "migrate", source: { key: "P", version: 1 }, target: { key: "P", version: 2, tenant: "t" },
+  instructions: [{ sourceElementId: "T", targetElementId: "T2" }, { sourceElementId: "B", targetElementId: "B", updateEventTrigger: true }],
+  variables: values, skipCustomListeners: true, skipIoMappings: true,
+};
+
+test("migrating an instance is unsupported whatever its plan; an occurrence is no subject of it (R-N5)", () => {
+  for (const action of [{ kind: "migrate", source: { key: "P" }, target: { key: "P" }, instructions: [] }, plan]) {
+    assert.deepEqual(outcomes(plainTask, command(action, { processInstanceId: "I" })),
+      [["committed", null], ["unsupported", "instance-migration"]]);
+    assert.deepEqual(outcomes(plainTask, command(action)), [["committed", null], ["rejected", "command-subject-occurrence"]]);
+  }
+});
+
+test("a migration plan is read strictly", () => {
+  const migrate = (action: Json): string => refusal(command(action, { processInstanceId: "I" }));
+  assert.equal(migrate(plan), "accepted");
+  assert.equal(migrate({ kind: "migrate", source: { key: "P" }, instructions: [] }), "codec.missingField");
+  assert.equal(migrate({ ...plan, target: { key: "P", id: "x" } }), "codec.unknownField");
+  assert.equal(migrate({ ...plan, instructions: [{ sourceElementId: "T" }] }), "codec.missingField");
+  assert.equal(migrate({ ...plan, instructions: [{ sourceElementId: "T", targetElementId: "T", updateEventTrigger: "yes" }] }),
+    "codec.malformed");
+});
+
 test("an active instance stores no suspension member", () => {
   const decoded = decodeProgram(wired(plainTask));
   assert.ok(decoded.ok);

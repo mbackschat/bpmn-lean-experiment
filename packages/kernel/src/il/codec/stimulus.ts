@@ -64,6 +64,7 @@ import {
   type Input,
   type Issuer,
   type MessageChannel,
+  type MigrationInstruction,
   type ModifyInstruction,
   type OccurrenceRef,
   type PlacementSite,
@@ -77,7 +78,7 @@ import {
   UserTaskUpdateTag,
 } from "../../state.js";
 import {
-  ValueTag, assertNever, compareStrings, defaultBounds, utf8ByteSize, withinJavaInt, type ElementId, type Value,
+  ValueTag, assertNever, compareStrings, defaultBounds, utf8ByteSize, withinJavaInt, type DefinitionRef, type ElementId, type Value,
 } from "../types.js";
 
 /** A string field read through `getObjValAs?`, which reads an absent key as `null`. */
@@ -407,6 +408,27 @@ function modifyInstructionFromJson(json: unknown): ModifyInstruction {
   return decode(json);
 }
 
+/** Lean's `migrationDefinitionFromJson`: a definition a migration plan names, its key and the optional pins. */
+function migrationDefinitionFromJson(json: unknown): DefinitionRef {
+  fields(json, ["key"], ["version", "versionTag", "deployment", "tenant", "sourceSha256"]);
+  const version = optionalField(json, "version");
+  const deployment = optionalField(json, "deployment");
+  return {
+    key: get(stringField(json, "key")), namespace: null, version: version === undefined ? null : get(nat.decode(version)),
+    versionTag: optionalString(json, "versionTag"), deployment: deployment === undefined ? null : get(nat.decode(deployment)),
+    tenant: optionalString(json, "tenant"), sourceSha256: optionalString(json, "sourceSha256"),
+  };
+}
+
+/** Lean's `migrationInstructionFromJson`: `updateEventTrigger` is optional, absent as `false`. */
+function migrationInstructionFromJson(json: unknown): MigrationInstruction {
+  fields(json, ["sourceElementId", "targetElementId"], ["updateEventTrigger"]);
+  return {
+    source: get(stringField(json, "sourceElementId")), target: get(stringField(json, "targetElementId")),
+    updateEventTrigger: optionalFlag(json, "updateEventTrigger"),
+  };
+}
+
 const commandActions = kindTable<CommandActionTag, (json: unknown) => CommandAction>({
   [CommandActionTag.CompleteUserTask]: (json) => {
     fields(json, ["kind", "values"]);
@@ -486,6 +508,19 @@ const commandActions = kindTable<CommandActionTag, (json: unknown) => CommandAct
   [CommandActionTag.UpdateUserTask]: (json) => {
     fields(json, ["kind", "update"]);
     return { tag: CommandActionTag.UpdateUserTask, update: userTaskUpdateFromJson(present(json, "update")) };
+  },
+  [CommandActionTag.Migrate]: (json) => {
+    fields(json, ["kind", "source", "target", "instructions"], ["variables", "skipCustomListeners", "skipIoMappings"]);
+    const instructions = present(json, "instructions");
+    if (!Array.isArray(instructions)) throw new Refusal("expected JSON array");
+    return {
+      tag: CommandActionTag.Migrate,
+      plan: {
+        source: migrationDefinitionFromJson(present(json, "source")), target: migrationDefinitionFromJson(present(json, "target")),
+        instructions: instructions.map(migrationInstructionFromJson), variables: optionalBindings(json, "variables"),
+        skipCustomListeners: optionalFlag(json, "skipCustomListeners"), skipIoMappings: optionalFlag(json, "skipIoMappings"),
+      },
+    };
   },
 });
 

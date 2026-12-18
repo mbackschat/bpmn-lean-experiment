@@ -38,8 +38,9 @@ function occurrenceOfRef(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence
  * occurrence owns none (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
  * refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
  * is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
- * for, `jobSuspension`; a job no open item holds is `unknown-job`). A modification names a process instance
- * (`command-subject-occurrence`) and is refused whatever its instructions (`instance-modification`).
+ * for, `jobSuspension`; a job no open item holds is `unknown-job`). A modification or a migration names a process instance
+ * (`command-subject-occurrence`) and is refused whatever its instructions or plan (`instance-modification`,
+ * `instance-migration`).
  *
  * An operator's job and incident operations (R-32) find their job, occurrence or incident first, so one that names none
  * is rejected as any other command is, and are then refused: a due date's forms that stay limits under every reading
@@ -175,6 +176,10 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
     case CommandActionTag.ResolveIncident:
       // dynamic-only(extension CIB-LIM-0137): an input, which no admission sees; an incident opens only from a failure
       return incident(() => failed(FailureTag.Unsupported, "incident-resolve"));
+    case CommandActionTag.Migrate:
+      if (subject.tag === CommandSubjectTag.Occurrence) return failed(FailureTag.Rejected, "command-subject-occurrence");
+      // dynamic-only(mechanism PLAN:G): an input, which no admission sees; the migration's re-key is R-N5's, undesigned
+      return failed(FailureTag.Unsupported, "instance-migration");
   }
   return assertNever(action);
 }

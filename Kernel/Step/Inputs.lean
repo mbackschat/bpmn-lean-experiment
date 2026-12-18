@@ -116,8 +116,9 @@ its other forms are refused until H3: one addressed to a process instance (`vari
 occurrence owns none (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
 refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
 is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
-for, `WaitView.jobSuspension?`; a job no open item holds is `unknown-job`). A modification names a process instance
-(`command-subject-occurrence`) and is refused whatever its instructions (`instance-modification`).
+for, `WaitView.jobSuspension?`; a job no open item holds is `unknown-job`). A modification or a migration names a
+process instance (`command-subject-occurrence`) and is refused whatever its instructions or plan (`instance-modification`,
+`instance-migration`).
 
 An operator's job and incident operations (R-32) find their job, occurrence or incident first, so one that names none is
 rejected as any other command is, and are then refused: a due date's forms that stay limits under every reading
@@ -234,6 +235,11 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
       | some _ => .error (.unsupported "incident-create")
   -- dynamic-only(extension CIB-LIM-0137): an input, which no admission sees; an incident opens only from a failure
   | .resolveIncident _ => incident fun _ _ _ => .error (.unsupported "incident-resolve")
+  | .migrate _ =>
+    match input.subject with
+    | .occurrence _ => .error (.rejected "command-subject-occurrence")
+    -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; the migration's re-key is R-N5's, undesigned
+    | .processInstance _ => .error (.unsupported "instance-migration")
 
 /-- An effect result on the open effect it names. A retry cycle moves a failed effect's next run (`EffectDetail.dueMs`),
 which CIB's job executor acquires only once due, so a result before then is refused as a job's early firing is

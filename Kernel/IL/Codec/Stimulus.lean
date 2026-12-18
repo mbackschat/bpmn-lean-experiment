@@ -160,6 +160,21 @@ def userTaskUpdateFromJson (json : Json) : Except String UserTaskUpdate := do
     pure (.removeLocals (← json.getObjValAs? (List String) "names"))
   | other => throw s!"unknown user task update kind {other}"
 
+/-- A definition a migration plan names: its key, and the optional version, version tag, deployment, tenant and source
+digest that pin it. -/
+def migrationDefinitionFromJson (json : Json) : Except String DefinitionRef := do
+  fields json ["key"] ["version", "versionTag", "deployment", "tenant", "sourceSha256"]
+  let version ← if (optionalField json "version").isSome then some <$> json.getObjValAs? Nat "version" else pure none
+  let deployment ← if (optionalField json "deployment").isSome then some <$> json.getObjValAs? Nat "deployment" else pure none
+  pure { key := ← json.getObjValAs? String "key", version, versionTag := ← optionalString json "versionTag", deployment
+         tenant := ← optionalString json "tenant", sourceSha256 := ← optionalString json "sourceSha256" }
+
+/-- A migration plan's instruction; `updateEventTrigger` is optional, absent as `false`. -/
+def migrationInstructionFromJson (json : Json) : Except String MigrationInstruction := do
+  fields json ["sourceElementId", "targetElementId"] ["updateEventTrigger"]
+  pure { source := ⟨← json.getObjValAs? String "sourceElementId"⟩, target := ⟨← json.getObjValAs? String "targetElementId"⟩
+         updateEventTrigger := ← optionalFlag json "updateEventTrigger" }
+
 def commandActionFromJson (json : Json) : Except String CommandAction := do
   match ← kindOf json with
   | "completeUserTask" => fields json ["kind", "values"]; pure (.completeUserTask (← bindingsAt json "values"))
@@ -210,6 +225,14 @@ def commandActionFromJson (json : Json) : Except String CommandAction := do
   | "updateUserTask" =>
     fields json ["kind", "update"]
     pure (.updateUserTask (← userTaskUpdateFromJson (← json.getObjVal? "update")))
+  | "migrate" =>
+    fields json ["kind", "source", "target", "instructions"] ["variables", "skipCustomListeners", "skipIoMappings"]
+    pure (.migrate { source := ← migrationDefinitionFromJson (← json.getObjVal? "source")
+                     target := ← migrationDefinitionFromJson (← json.getObjVal? "target")
+                     instructions := ← (← (← json.getObjVal? "instructions").getArr?).toList.mapM migrationInstructionFromJson
+                     variables := ← optionalBindings json "variables"
+                     skipCustomListeners := ← optionalFlag json "skipCustomListeners"
+                     skipIoMappings := ← optionalFlag json "skipIoMappings" })
   | other => throw s!"unknown command action kind {other}"
 
 /-- A command's subject: its `occurrence` or its `processInstanceId`, exactly one. -/

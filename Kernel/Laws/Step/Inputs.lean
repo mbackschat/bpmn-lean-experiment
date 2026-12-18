@@ -109,7 +109,11 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
           match occurrenceOf? ctx state ref with
           | none => .error (.rejected "unknown-occurrence")
           | some _ => .error (.unsupported "incident-create")
-      | .resolveIncident _ => incident fun _ _ _ => .error (.unsupported "incident-resolve") := by
+      | .resolveIncident _ => incident fun _ _ _ => .error (.unsupported "incident-resolve")
+      | .migrate _ =>
+        match data.subject with
+        | .occurrence _ => .error (.rejected "command-subject-occurrence")
+        | .processInstance _ => .error (.unsupported "instance-migration") := by
   unfold command atActivity; rfl
 
 /-- A User Task's item a command finds stands at an Activity (`Laws.State.Sited`), so `Step.atActivity` runs on it:
@@ -386,7 +390,7 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
     | removeVariables names isLocal => simp [subject, occurrences]
     | raiseError code message variables => simp [subject, items]
     | raiseEscalation code variables => simp [subject, items]
-    | suspend | modify _ => simp [subject, items]
+    | suspend | modify _ | migrate _ => simp [subject, items]
     | activate => simp [subject, items]
     | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob => simp [subject, items]
     | createIncident _ _ _ => simp [subject, occurrences]
@@ -450,7 +454,7 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       simp at ran
     | completeUserTask _ | retryIncident _ _ _ | cancelIncidentProcess _ | removeVariables _ _ | raiseError _ _ _
     | raiseEscalation _ _ | suspend | activate | modify _ | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob
-    | createIncident _ _ _ | resolveIncident _ | updateUserTask _ => simp [subject, action] at ran
+    | createIncident _ _ _ | resolveIncident _ | updateUserTask _ | migrate _ => simp [subject, action] at ran
   | occurrence ref =>
     cases action : data.action with
     | completeUserTask values =>
@@ -507,6 +511,7 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       simp only [subject, action] at ran
       repeat' split at ran
       all_goals simp at ran
+    | migrate plan => simp [subject, action] at ran
     | suspend | activate =>
       simp only [subject, action] at ran
       split at ran <;> simp at ran
