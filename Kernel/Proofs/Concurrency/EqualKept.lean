@@ -4,6 +4,7 @@ public import Kernel.Proofs.Frame
 public import Kernel.Laws.State.Map
 public import Kernel.Proofs.Cancellation.Registered
 public import Kernel.Proofs.Step
+public import Kernel.Proofs.Concurrency.Paired
 
 /-! # Spike: a field of K5b's `Step` derived once, through the frame records every hook already fills
 
@@ -126,5 +127,88 @@ theorem seatsFrom_contract : Laws.Step.HookContract Registry.hooks Proofs.Step.r
     (Proofs.Step.compensationKeeps_of ops.compensation ops.runs) Proofs.State.stateFacts
 
 end Seats
+
+section Inside
+
+open Kernel.Laws.State (Within scopeIds)
+
+theorem within_head {t : State} {x y : ScopeOccurrenceId} (within : Within t x y) : x = y ∨ x ∈ scopeIds t := by
+  cases within with
+  | refl => exact .inl rfl
+  | parent child _ _ member _ _ => exact .inr (List.mem_map_of_mem member)
+
+/-- **What lay within a scope occurrence still does**, wherever it stands after any step that keeps `WellFormed`: a
+parent is read off the key (`ScopeOccurrence.parent`), and every standing scope occurrence's parents stand (`Rooted`).
+It is the fact `Step.inside` reads of every item a unit leaves, for every unit kind at once. -/
+theorem within_standing {program : Program} {s t : State} (formed : WellFormed program t) {a b : ScopeOccurrenceId}
+    (within : Within s a b) (stands : a ∈ scopeIds t) : Within t a b := by
+  induction within with
+  | refl => exact .refl _
+  | parent child parent outer _ link _ ih =>
+    obtain ⟨child', member', named⟩ := List.mem_map.mp stands
+    have link' : child'.parent = some parent := by
+      simp only [ScopeOccurrence.parent, named]
+      exact link
+    have up : parent ∈ scopeIds t := by
+      have rooted := formed.rooted.2.2 child' member'
+      generalize hx : child'.id = x at rooted
+      generalize hr : State.root = r at rooted
+      cases rooted with
+      | refl =>
+        have := (formed.rooted.2.1 child' member').mpr (hx.trans hr.symm)
+        rw [this] at link'
+        cases link'
+      | parent other parent' _ member'' link'' rest =>
+        cases Laws.State.scope_unique formed.distinct member'' member' hx.symm
+        rw [link'] at link''
+        cases link''
+        subst hr
+        rcases within_head rest with same | inside
+        · exact same ▸ formed.rooted.1
+        · exact inside
+    exact named ▸ Within.parent child' parent outer member' link' (ih up)
+
+end Inside
+
+section Covered
+
+open Kernel.Proofs.Concurrency.Paired (Item Active)
+
+/-- What a queued item's work starts from: the entry it was queued with. -/
+inductive QueueSeat where
+  | signal (signal : Signal)
+  | token (token : Token)
+
+/-- The seat a queued item holds in `s`. -/
+def queueSeatOf (s : State) : Item → Option QueueSeat
+  | .signal key => s.queuedSignals[key]?.map .signal
+  | .token key => s.queuedTokens[key]?.map .token
+  | .idle _ => none
+  | .parked _ => none
+
+/-- **A cover read off the seat alone**: an account covers a queued item where it bounds the work its seat starts,
+whatever else the state holds. `bound` is static, so no unit kind owes that it reads the seat only. -/
+def SeatCover (bound : QueueSeat → Laws.Flow.Account → Prop) (s : State) (account : Laws.Flow.Account) (y : Item) : Prop :=
+  ∃ seat, queueSeatOf s y = some seat ∧ bound seat account
+
+/-- **`Step.covered` for every queued item and every unit kind**, from the seats every registered hook keeps
+(`seatsFrom_contract`): an item live before and after the unit keeps its seat, so its cover. -/
+theorem seat_covered {bound : QueueSeat → Laws.Flow.Account → Prop} {s after : State} (kept : SeatsFrom s after) {y : Item}
+    (live : Active after y) {account : Laws.Flow.Account} (covered : SeatCover bound s account y) : SeatCover bound after account y := by
+  obtain ⟨seat, seated, bounds⟩ := covered
+  refine ⟨seat, ?_, bounds⟩
+  cases y with
+  | signal key =>
+    obtain ⟨signal', now⟩ := live
+    obtain ⟨signal, was, rfl⟩ := Option.map_eq_some_iff.mp seated
+    simp only [queueSeatOf, now, kept.1 key signal signal' was now, Option.map_some]
+  | token key =>
+    obtain ⟨token', now⟩ := live
+    obtain ⟨token, was, rfl⟩ := Option.map_eq_some_iff.mp seated
+    simp only [queueSeatOf, now, kept.2 key token token' was now, Option.map_some]
+  | idle _ => cases seated
+  | parked _ => cases seated
+
+end Covered
 
 end Kernel.Proofs.Concurrency.Equal
