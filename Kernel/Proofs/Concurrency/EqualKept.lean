@@ -5,6 +5,7 @@ public import Kernel.Laws.State.Map
 public import Kernel.Proofs.Cancellation.Registered
 public import Kernel.Proofs.Step
 public import Kernel.Proofs.Concurrency.Paired
+public import Kernel.Proofs.Concurrency.EqualBirth
 
 /-! # Spike: a field of K5b's `Step` derived once, through the frame records every hook already fills
 
@@ -130,9 +131,8 @@ end Seats
 
 section Inside
 
-open Kernel.Laws.State (Within scopeIds)
 
-theorem within_head {t : State} {x y : ScopeOccurrenceId} (within : Within t x y) : x = y ∨ x ∈ scopeIds t := by
+theorem within_head {t : State} {x y : ScopeOccurrenceId} (within : Laws.State.Within t x y) : x = y ∨ x ∈ Laws.State.scopeIds t := by
   cases within with
   | refl => exact .inl rfl
   | parent child _ _ member _ _ => exact .inr (List.mem_map_of_mem member)
@@ -141,7 +141,7 @@ theorem within_head {t : State} {x y : ScopeOccurrenceId} (within : Within t x y
 parent is read off the key (`ScopeOccurrence.parent`), and every standing scope occurrence's parents stand (`Rooted`).
 It is the fact `Step.inside` reads of every item a unit leaves, for every unit kind at once. -/
 theorem within_standing {program : Program} {s t : State} (formed : WellFormed program t) {a b : ScopeOccurrenceId}
-    (within : Within s a b) (stands : a ∈ scopeIds t) : Within t a b := by
+    (within : Laws.State.Within s a b) (stands : a ∈ Laws.State.scopeIds t) : Laws.State.Within t a b := by
   induction within with
   | refl => exact .refl _
   | parent child parent outer _ link _ ih =>
@@ -149,7 +149,7 @@ theorem within_standing {program : Program} {s t : State} (formed : WellFormed p
     have link' : child'.parent = some parent := by
       simp only [ScopeOccurrence.parent, named]
       exact link
-    have up : parent ∈ scopeIds t := by
+    have up : parent ∈ Laws.State.scopeIds t := by
       have rooted := formed.rooted.2.2 child' member'
       generalize hx : child'.id = x at rooted
       generalize hr : State.root = r at rooted
@@ -166,7 +166,7 @@ theorem within_standing {program : Program} {s t : State} (formed : WellFormed p
         rcases within_head rest with same | inside
         · exact same ▸ formed.rooted.1
         · exact inside
-    exact named ▸ Within.parent child' parent outer member' link' (ih up)
+    exact named ▸ Laws.State.Within.parent child' parent outer member' link' (ih up)
 
 end Inside
 
@@ -210,5 +210,30 @@ theorem seat_covered {bound : QueueSeat → Laws.Flow.Account → Prop} {s after
   | parked _ => cases seated
 
 end Covered
+
+section Lies
+
+open Kernel.Proofs.Concurrency.Paired (Item Active)
+
+/-- **What `lies` owes of one unit kind, a Signal catch's firing**: every item live after it was live before, or is the
+one token it queues, whose seat the walk of any unit that completes the catch enters next. Only the queued token is the
+kind's own fact (`fire_lives`); the step of the walk is one per queuing mechanism (`fire_descends`). -/
+theorem fire_lies {ctx : Ctx} (unmarked : Laws.State.Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx) {w batch : UnitKey} (absorbs : Absorbs ctx w)
+    {item : OpenItem} {occurrence : Occurrence} {firing : SignalFiring} {header : Header} {payload : EventPayload} {subscription : Subscription}
+    {out : FlowId} (plain : PlainFire ctx item occurrence firing header payload subscription out) {type_ : String}
+    (typed : ctx.program.sourceType? item.element = some type_) {s t : State} (at_ : Settled ctx.program s) (waiting : Waiting item occurrence s)
+    (queued : s.queuedSignals[w]? = some (.fire item.id (.signal firing)))
+    (ran : unitRun Registry.hooks ctx (.signal w (.fire item.id (.signal firing)) batch) s = .ok t) {target : Element}
+    (targets : Laws.Flow.Targets ctx.program out target) {unit : Laws.Flow.WorkUnit} {chain : List ElementId}
+    (walked : Laws.Flow.Walked ctx.program unit (.completes (.event header payload)) chain) :
+    ∀ y, Active t y → Active s y ∨ (y = .token (w.tokenUnit 0) ∧ t.queuedTokens[w.tokenUnit 0]? = some (.flow out occurrence.scope) ∧
+      ∃ chain', Laws.Flow.Walked ctx.program unit (.enters target) chain') := by
+  obtain ⟨_, token, lives⟩ := fire_lives unmarked unoffered absorbs plain typed at_ waiting queued ran
+  intro y active
+  rcases lives y active with was | rfl
+  · exact .inl was
+  · exact .inr ⟨rfl, token, fire_descends plain targets walked⟩
+
+end Lies
 
 end Kernel.Proofs.Concurrency.Equal
