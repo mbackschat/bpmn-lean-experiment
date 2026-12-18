@@ -1947,7 +1947,7 @@ before, since a queued work of the run named a join already readied; `Compensati
 work of the run named while the context it leaves stood. Q3 holds of the work of a run that stands by the lane
 relation's `TriggersApart`, and a hook that `Moves` keeps the work of a run gone keyed apart (`keyed_moved`). The
 compensation hooks keep `FittedInv`, the relation with the lane relation beside it (`compensationKeeps_fitted`); the other
-features' hooks and `Step`'s phases keeping it is #196's K5b item, which reads each feature's `HookSound` clause.
+features' hooks and `Step`'s phases keeping it is #196's K5b item, which needs what each hook queues stated by the signal's owner.
 -/
 
 open Kernel
