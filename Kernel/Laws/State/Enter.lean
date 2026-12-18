@@ -840,7 +840,7 @@ theorem openHandlerJob_wellFormed {s : State} (formed : WellFormed program s) (d
     WellFormed program (s.openHandlerJob dueMs priority element context).1 := by
   rw [openHandlerJob_eq]
   obtain ⟨run, ordinal, rfl⟩ := keyed
-  exact openJob_wellFormed formed _ element stands (stands_handler.mpr ⟨rfl, rfl⟩)
+  exact openJob_wellFormed formed _ element stands (stands_handler.mpr ⟨rfl, rfl⟩) nofun
 
 /-- A Compensation Event Sub-Process's job (R-07) keeps what has settled: its anchor is fresh and unbegun, and it queues
 nothing. -/

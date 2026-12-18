@@ -930,7 +930,8 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
     // (`Laws.Subscriptions.fireJob_unstaged`).
     case JobPhaseTag.Staged:
       return semanticFailure(SemanticCause.Invariant, "job-instance-at-job-site");
-    // A Signal delivery job stands at the `Delivery` site, which `trigger` hands to `fireDelivery`.
+    // A Signal delivery job stands at the `Delivery` site, which `trigger` hands to `fireDelivery`
+    // (`Laws.Subscriptions.fireJob_undelivered`).
     case JobPhaseTag.Delivery:
       return semanticFailure(SemanticCause.Invariant, "job-delivery-at-job-site");
     // A Compensation Event Sub-Process's job (R-07) stands in its handler context, whose key is the handler's child key of

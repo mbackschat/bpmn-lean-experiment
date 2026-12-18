@@ -975,13 +975,13 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
       exact (not_stagedInstance_flow reserves.continued holds).elim
 
 /-- An asynchronous continuation's job opened where its phase stands (`JobPhase.Stands`), on an anchor continuing by its
-flows in a scope occurrence that stands, keeps a state well-formed. -/
+flows in a scope occurrence that stands, keeps a state well-formed; a Signal delivery job stands at its own site. -/
 theorem openJob_wellFormed {s : State} (formed : WellFormed program s) (detail : JobDetail) (element : ElementId)
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s)
-    (placed : detail.phase.Stands program element (placeFor .job .flow scope)) :
+    (placed : detail.phase.Stands program element (placeFor .job .flow scope)) (undelivered : detail.phase ≠ .delivery) :
     WellFormed program (s.openSubscription (.job detail) element scope .job).1 :=
   openSubscription_wellFormed formed _ element stands (fun _ none => by simp at none) (job_awaits _) (job_sited _ _)
-    (fun _ found => by rw [job_view] at found; cases found; rw [role_job]; exact placed) (fits := ⟨_, rfl⟩)
+    (fun _ found => by rw [job_view] at found; cases found; rw [role_job]; exact placed) (fits := ⟨_, rfl, undelivered⟩)
 
 /-- A Multi-Instance instance staged behind its job (R-01) in a scope occurrence that stands keeps a state
 well-formed: its reservation is fresh, continues into the issued body `body`, and carries only its job. -/

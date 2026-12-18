@@ -99,12 +99,12 @@ theorem FiredFits.subscribed {fired : Fired} {kind : OpenKind} (fits : FiredFits
 
 /-- Where an item of `kind` at `site` stands at `element`, so that every arm of `Feature.Subscriptions.trigger` finds
 what it reads (hub class H8): a job's site holds a job and no other site one, so a Timer's fire reaching
-`Feature.Subscriptions.admitFiring` names a Timer; a boundary's, an arm's and a start's declare their subscription
+`Feature.Subscriptions.admitFiring` names a Timer, and never a Signal delivery job, which stands at its own site; a boundary's, an arm's and a start's declare their subscription
 (`Declares`), and a wait, when a subscription's input fires it (`Subscribed`), stands at an Activity, whose firing goes
 back to it (`Step.fireItem`), or at a catch Event. No host is read, so renaming one keeps it. -/
 def SiteFits (program : Program) (site : ItemSite) (kind : OpenKind) (element : ElementId) : Prop :=
   match site with
-  | .job => ∃ job, kind = .job job
+  | .job => ∃ job, kind = .job job ∧ job.phase ≠ .delivery
   | .staged => ∃ job, kind = .job job ∧ job.phase = .staged
   | .wait => kind.view.job = none ∧ (Subscribed kind →
     ((program.element? element).bind (·.activity?)).isSome = true ∨ Declares program .wait element)

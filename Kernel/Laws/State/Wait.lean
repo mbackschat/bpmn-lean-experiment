@@ -365,7 +365,9 @@ theorem SiteFits.rekindJob {site : ItemSite} {old : OpenKind} {element : Element
     (kept : ∀ job, old = .job job → detail.phase = job.phase) :
     SiteFits program site (.job detail) element := by
   cases site with
-  | job => exact ⟨detail, rfl⟩
+  | job =>
+    obtain ⟨job, rfl, phase⟩ := fits
+    exact ⟨detail, rfl, (kept job rfl) ▸ phase⟩
   | staged | delivery _ =>
     obtain ⟨job, rfl, phase⟩ := fits
     exact ⟨detail, rfl, (kept job rfl).trans phase⟩

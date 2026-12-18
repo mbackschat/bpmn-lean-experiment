@@ -532,7 +532,8 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
   -- An instance's job stands at the `staged` site, which `trigger` hands to `fireInstance`
   -- (`Laws.Subscriptions.fireJob_unstaged`).
   | .staged => .error (.semanticFailure .invariant "job-instance-at-job-site")
-  -- A Signal delivery job stands at the `delivery` site, which `trigger` hands to `fireDelivery`.
+  -- A Signal delivery job stands at the `delivery` site, which `trigger` hands to `fireDelivery`
+  -- (`Laws.Subscriptions.fireJob_undelivered`).
   | .delivery => .error (.semanticFailure .invariant "job-delivery-at-job-site")
   -- A Compensation Event Sub-Process's job (R-07) stands in its handler context, whose key is the handler's child key of
   -- the run's (`JobPhase.Stands`): its anchor completes by no flow and the handler begins afresh there, continuing

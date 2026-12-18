@@ -1454,6 +1454,18 @@ theorem fireJob_unstaged {program : Program} {state : State} {item : OpenItem} {
   intro phase
   exact Laws.State.role_element_ne_job (Laws.State.stands_staged.mp (phase ▸ stands)).1 (by rw [site, Laws.State.role_job])
 
+/-- A job's site holds no Signal delivery job (`Laws.State.SiteFits`), which stands at its own `delivery` site, so
+`fireJob` never meets the `delivery` phase there: `job-delivery-at-job-site` is unreachable from a well-formed state (R-35). -/
+theorem fireJob_undelivered {program : Program} {state : State} {item : OpenItem} {job : JobDetail}
+    (formed : Laws.State.WellFormed program state) (member : item ∈ itemList state.openItems) (site : item.site = .job)
+    (found : item.kind.view.job = some job) : job.phase ≠ .delivery := by
+  have fits := (formed.sited item member).2.2.2
+  rw [site] at fits
+  obtain ⟨held, kind, phase⟩ := fits
+  rw [kind, Laws.State.job_view] at found
+  cases found
+  exact phase
+
 /-- An open item's anchor stands (`Laws.State.Owned.itemOccurrences`), so an instance's job finds its held
 reservation: `job-instance-without-anchor` is unreachable from a well-formed state (R-01). -/
 theorem fireInstance_anchored {program : Program} {state : State} {item : OpenItem}
@@ -1490,7 +1502,7 @@ theorem trigger_job {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ct
       else .error (.rejected "job-not-due") := by
   have fits := (formed.sited item member).2.2.2
   rw [site] at fits
-  obtain ⟨job, same⟩ := fits
+  obtain ⟨job, same, -⟩ := fits
   have found : item.kind.view.job = some job := by rw [same]; exact Laws.State.job_view job
   refine ⟨job, found, ?_⟩
   unfold Feature.Subscriptions.trigger
@@ -1669,7 +1681,7 @@ theorem job_fired {ctx : Ctx} {state : State} {item : OpenItem} {fired : Fired}
     (site : item.site = .job) (fits : Laws.State.FiredFits fired item.kind) : ∃ at_, fired = .timer at_ := by
   have placed := (formed.sited item member).2.2.2
   rw [site] at placed
-  obtain ⟨job, jobbed⟩ := placed
+  obtain ⟨job, jobbed, -⟩ := placed
   rw [jobbed] at fits
   exact Laws.State.job_fired fits
 
