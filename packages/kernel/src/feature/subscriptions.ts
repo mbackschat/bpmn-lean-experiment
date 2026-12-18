@@ -132,7 +132,7 @@ import { jobPriority,
   ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, nameWithinBound,
 } from "../hooks.js";
 import {
-  conditionOf, evaluateItem, fireAll, offerBeside, predicateHolds, region, resolveContests, withdrawal, withdrawalRemoves,
+  conditionOf, evaluateItem, evaluateItems, fireAll, offerBeside, predicateHolds, region, resolveContests, withdrawal, withdrawalRemoves,
 } from "./subscriptions/conditions.js";
 import { payloadBindings, signalDelivered, signalVariables } from "./subscriptions/delivery.js";
 
@@ -546,21 +546,6 @@ function standingStarts(ctx: Ctx, state: State, scope: ScopeOccurrenceId): reado
       .find((item) => item.scope === scope && openItemPassive(item));
     return standing === undefined ? [] : [standing];
   });
-}
-
-/** Evaluate each Conditional item of `items` once, in order; answers those that fire. */
-function evaluateItems(ctx: Ctx, items: readonly OpenItem[], state: State): Result<readonly [State, readonly OpenItem[]]> {
-  let current = state;
-  const fired: OpenItem[] = [];
-  for (const item of items) {
-    const condition = conditionOf(ctx, item);
-    if (condition === null) continue;
-    const next = evaluateItem(ctx, item, condition, current);
-    if (!next.ok) return failedWith(next.failure);
-    [current] = next.value;
-    if (next.value[1]) fired.push(item);
-  }
-  return committed([current, fired]);
 }
 
 /** Whether `item` is one the begin of `host` opens: hung on it, its own, or a start in the scope occurrence it entered. */

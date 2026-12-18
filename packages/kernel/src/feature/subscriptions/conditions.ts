@@ -383,6 +383,21 @@ export function conditionOf(ctx: Ctx, item: OpenItem): ConditionTrigger | null {
   return conditionOfElement(ctx, item.element);
 }
 
+/** Evaluate each Conditional item of `items` once, in order; answers those that fire. */
+export function evaluateItems(ctx: Ctx, items: readonly OpenItem[], state: State): Result<readonly [State, readonly OpenItem[]]> {
+  let current = state;
+  const fired: OpenItem[] = [];
+  for (const item of items) {
+    const condition = conditionOf(ctx, item);
+    if (condition === null) continue;
+    const next = evaluateItem(ctx, item, condition, current);
+    if (!next.ok) return failedWith(next.failure);
+    [current] = next.value;
+    if (next.value[1]) fired.push(item);
+  }
+  return committed([current, fired]);
+}
+
 /**
  * `Hooks.competes`: whether some element or boundary whose public identity is `element` opens a Conditional item, a
  * catch, an Event-Based Gateway arm, a boundary or an Event Sub-Process start, interrupting or not.
