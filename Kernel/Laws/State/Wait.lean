@@ -499,8 +499,7 @@ theorem createdJob_premises {program : Program} {kind : OpenKind} {element : Ele
         cases made
         exact jobStands detail found
       · cases site with
-        | job => exact ⟨_, rfl⟩
-        | staged | delivery _ =>
+        | job | staged | delivery _ =>
           obtain ⟨job, rfl, phase⟩ := fits
           rw [job_view] at found
           cases found
