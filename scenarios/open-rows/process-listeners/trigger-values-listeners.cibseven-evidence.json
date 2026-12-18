@@ -1,0 +1,594 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "process-listeners-trigger-values-listeners",
+    "sha256": "7f55688257532ef3eed0c99a1579d44b35f46d07fd329a68eec83af90bc84ada"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "b23c274193d28fe3e050c26989aa935b64934fb307bdd962a68cebbc67ef236d"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "refCatch",
+            "value": {
+              "kind": "string",
+              "value": "none"
+            }
+          },
+          {
+            "name": "refPing",
+            "value": {
+              "kind": "string",
+              "value": "none"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-deliver-Catch",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "refCatch",
+            "value": {
+              "kind": "string",
+              "value": "R1"
+            }
+          },
+          {
+            "name": "refPing",
+            "value": {
+              "kind": "string",
+              "value": "none"
+            }
+          },
+          {
+            "name": "seenCatch",
+            "value": {
+              "kind": "string",
+              "value": "R1"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-deliver-Ping",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "hostSaw",
+            "value": {
+              "kind": "string",
+              "value": "P1c"
+            }
+          },
+          {
+            "name": "refCatch",
+            "value": {
+              "kind": "string",
+              "value": "R1"
+            }
+          },
+          {
+            "name": "refPing",
+            "value": {
+              "kind": "string",
+              "value": "P1"
+            }
+          },
+          {
+            "name": "seenCatch",
+            "value": {
+              "kind": "string",
+              "value": "R1"
+            }
+          },
+          {
+            "name": "seenPingEnd",
+            "value": {
+              "kind": "string",
+              "value": "P1"
+            }
+          },
+          {
+            "name": "seenPingStart",
+            "value": {
+              "kind": "string",
+              "value": "P1"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s04-complete-Handler",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "hostSaw",
+            "value": {
+              "kind": "string",
+              "value": "P1c"
+            }
+          },
+          {
+            "name": "refCatch",
+            "value": {
+              "kind": "string",
+              "value": "R1"
+            }
+          },
+          {
+            "name": "refPing",
+            "value": {
+              "kind": "string",
+              "value": "P1"
+            }
+          },
+          {
+            "name": "seenCatch",
+            "value": {
+              "kind": "string",
+              "value": "R1"
+            }
+          },
+          {
+            "name": "seenPingEnd",
+            "value": {
+              "kind": "string",
+              "value": "P1"
+            }
+          },
+          {
+            "name": "seenPingStart",
+            "value": {
+              "kind": "string",
+              "value": "P1"
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "tasks": [
+          {
+            "elementId": "Host",
+            "name": "Host"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-deliver-Catch",
+        "tasks": [
+          {
+            "elementId": "Host",
+            "name": "Host"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-deliver-Ping",
+        "tasks": [
+          {
+            "elementId": "Handler",
+            "name": "Handler"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s04-complete-Handler",
+        "tasks": []
+      }
+    ],
+    "messageSubscriptions": [
+      {
+        "afterCommandId": "s01-start",
+        "subscriptions": [
+          {
+            "elementId": "Catch",
+            "eventName": "Catch",
+            "messageId": "Message_Catch",
+            "processInstanceIdMatches": true,
+            "executionIdPresent": true
+          },
+          {
+            "elementId": "Ping",
+            "eventName": "Ping",
+            "messageId": "Message_Ping",
+            "processInstanceIdMatches": true,
+            "executionIdPresent": true
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-deliver-Catch",
+        "subscriptions": [
+          {
+            "elementId": "Ping",
+            "eventName": "Ping",
+            "messageId": "Message_Ping",
+            "processInstanceIdMatches": true,
+            "executionIdPresent": true
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-deliver-Ping",
+        "subscriptions": []
+      },
+      {
+        "afterCommandId": "s04-complete-Handler",
+        "subscriptions": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "s01-start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s02-deliver-Catch",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s03-deliver-Ping",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s04-complete-Handler",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "s01-start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s02-deliver-Catch",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s03-deliver-Ping",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s04-complete-Handler",
+        "state": "COMPLETED"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "s01-start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "refCatch",
+            "value": {
+              "kind": "string",
+              "value": "none"
+            }
+          },
+          {
+            "name": "refPing",
+            "value": {
+              "kind": "string",
+              "value": "none"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Catch",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_Catch"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Host",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Host",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Ping",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_Ping"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s02-deliver-Catch",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "refCatch",
+            "value": {
+              "kind": "string",
+              "value": "R1"
+            }
+          },
+          {
+            "name": "refPing",
+            "value": {
+              "kind": "string",
+              "value": "none"
+            }
+          },
+          {
+            "name": "seenCatch",
+            "value": {
+              "kind": "string",
+              "value": "R1"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Host",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Host",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Ping",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_Ping"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s03-deliver-Ping",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "hostSaw",
+            "value": {
+              "kind": "string",
+              "value": "P1c"
+            }
+          },
+          {
+            "name": "refCatch",
+            "value": {
+              "kind": "string",
+              "value": "R1"
+            }
+          },
+          {
+            "name": "refPing",
+            "value": {
+              "kind": "string",
+              "value": "P1"
+            }
+          },
+          {
+            "name": "seenCatch",
+            "value": {
+              "kind": "string",
+              "value": "R1"
+            }
+          },
+          {
+            "name": "seenPingEnd",
+            "value": {
+              "kind": "string",
+              "value": "P1"
+            }
+          },
+          {
+            "name": "seenPingStart",
+            "value": {
+              "kind": "string",
+              "value": "P1"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Handler",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Handler",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s04-complete-Handler",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "completed",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "hostSaw",
+            "value": {
+              "kind": "string",
+              "value": "P1c"
+            }
+          },
+          {
+            "name": "refCatch",
+            "value": {
+              "kind": "string",
+              "value": "R1"
+            }
+          },
+          {
+            "name": "refPing",
+            "value": {
+              "kind": "string",
+              "value": "P1"
+            }
+          },
+          {
+            "name": "seenCatch",
+            "value": {
+              "kind": "string",
+              "value": "R1"
+            }
+          },
+          {
+            "name": "seenPingEnd",
+            "value": {
+              "kind": "string",
+              "value": "P1"
+            }
+          },
+          {
+            "name": "seenPingStart",
+            "value": {
+              "kind": "string",
+              "value": "P1"
+            }
+          }
+        ],
+        "openWaits": []
+      }
+    ]
+  }
+}
