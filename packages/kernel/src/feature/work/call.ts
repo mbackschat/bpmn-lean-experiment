@@ -179,7 +179,7 @@ export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Re
 
 /**
  * The root-level names a User Task submission inside the called instance of `scope` may carry under the scope-chain
- * submission rule (`submission.ts`): its Call's input targets and the variables its outputs read, since the called
+ * submission rule (`user-task.ts`): its Call's input targets and the variables its outputs read, since the called
  * root's variables grow by output sources the callee has not set yet (CVM-TASK-01). Empty outside a called instance.
  */
 export function submissionNames(ctx: Ctx, state: State, scope: ScopeOccurrenceId): readonly string[] {

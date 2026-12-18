@@ -39,7 +39,7 @@ public import Kernel.Feature.Subscriptions.Conditions
 public import Kernel.Feature.Subscriptions.Delivery
 public import Kernel.Feature.Work
 public import Kernel.Feature.Work.Call
-public import Kernel.Feature.Work.Submission
+public import Kernel.Feature.Work.UserTask
 public import Kernel.Hooks
 public import Kernel.Host
 public import Kernel.IL.Codec

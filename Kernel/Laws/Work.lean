@@ -14,6 +14,7 @@ import Kernel.Laws.Except
 import Kernel.Laws.State.Summarized
 import all Kernel.Feature.Work
 import all Kernel.Feature.Work.Call
+import all Kernel.Feature.Work.UserTask
 
 /-! # Laws of Work
 
