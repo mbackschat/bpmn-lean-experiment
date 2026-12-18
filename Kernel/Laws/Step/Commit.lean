@@ -120,30 +120,24 @@ theorem bounded_ok {bound : Nat} {committed : Outcome} {after : State}
     · cases ran; rfl
 
 /-- **The commit judges every called instance's name the closure entered, and nothing else of the state**: it passes
-exactly where each occurrence the journal starts outside the process instance itself lies in an instance whose
-identifier is within `bound`, and so is each standing called root's. -/
+exactly where each instance the journal records entering, other than the process instance itself, has an identifier
+within `bound`. -/
 theorem boundIdentities_ok {bound : Nat} {state after : State} :
-    boundIdentities bound state = .ok after ↔ after = state ∧ (∀ transition ∈ state.journal, ∀ fact ∈ transition.started,
-      fact.occurrence.processInstanceId ≠ .named state.instanceId →
-        fact.occurrence.processInstanceId.text.utf8ByteSize ≤ bound) ∧
-      ∀ entry ∈ state.scopes, ∀ name, entry.calledInstance = some name → name.text.utf8ByteSize ≤ bound := by
+    boundIdentities bound state = .ok after ↔ after = state ∧ ∀ transition ∈ state.journal, ∀ fact ∈ transition.instances,
+      fact.processInstanceId ≠ .named state.instanceId → fact.processInstanceId.text.utf8ByteSize ≤ bound := by
   unfold boundIdentities
   split
   · rename_i refused
-    simp only [Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq,
-      Option.any_eq_true] at refused
-    refine ⟨fun ran => (nomatch ran), fun ⟨_, within, rooted⟩ => ?_⟩
-    rcases refused with ⟨transition, inJournal, fact, ⟨started, foreign, long⟩⟩ | ⟨entry, inside, called⟩
-    · exact absurd (within transition inJournal fact started foreign) (by omega)
-    · obtain ⟨name, named, long⟩ := called
-      exact absurd (rooted entry inside name named) (by omega)
+    simp only [List.any_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq] at refused
+    refine ⟨fun ran => (nomatch ran), fun ⟨_, within⟩ => ?_⟩
+    obtain ⟨transition, inJournal, fact, ⟨entered, foreign, long⟩⟩ := refused
+    exact absurd (within transition inJournal fact entered foreign) (by omega)
   · rename_i passed
-    simp only [Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq,
-      Option.any_eq_true, not_or, not_exists, not_and] at passed
-    refine ⟨fun ran => ⟨(Except.ok.inj ran).symm, fun transition inJournal fact started foreign => ?_,
-      fun entry inside name named => ?_⟩, fun ⟨same, _⟩ => same ▸ rfl⟩
-    · exact Nat.not_lt.mp (passed.1 transition inJournal fact started foreign)
-    · exact Nat.not_lt.mp (passed.2 entry inside name named)
+    refine ⟨fun ran => ⟨(Except.ok.inj ran).symm, fun transition inJournal fact entered foreign => ?_⟩,
+      fun ⟨same, _⟩ => same ▸ rfl⟩
+    refine Nat.not_lt.mp fun long => passed ?_
+    simp only [List.any_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq]
+    exact ⟨transition, inJournal, fact, entered, foreign, long⟩
 
 /-- The commit's compaction as the laws state it: `Step.compact` with the whole state renamed (`State.renameState`), which
 `Step.compact`'s renaming at the closure's touched entries meets wherever they cover the state (`compact_eq_spec`). -/

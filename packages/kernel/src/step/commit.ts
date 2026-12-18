@@ -20,7 +20,7 @@ import {
   stands, reachUnmark, tokenReach, idleReportedScopes, idleSeedOf, orderedGet,
   occurrenceOf, compareOccurrenceKey,
   compareActivationSlot, compareInstanceName, sameInstanceName, type ReportList, unitRoot, UnitRootTag, root, parkedList,
-  occurrenceIdScope, continuationBody, scopeList,
+  occurrenceIdScope, continuationBody, instanceFacts,
 } from "../state.js";
 import { offerCounted } from "../hooks.js";
 import { eraseRange } from "../state/range.js";
@@ -447,17 +447,16 @@ function pruneLeft(state: State): State["activations"] {
 /**
  * Lean's `boundIdentities`: refuse a closure that entered a called instance whose name the commit resolves past
  * `Bounds.instanceIdentityBytes` (OD14), whether the instance still stands or ended in the closure, and no schedule
- * changes the number the commit gives its Call's activation. The journal's started occurrences give the name of every
- * instance the closure entered and began in, an ended one's included, and the called roots that stand give the rest: a
- * called start marked `asyncBefore` stands its job in the root the Call enters, which begins nothing there in the closure
- * (`invoke`, R-37). A name the start state calls is within the bound, as the commit that made that state, or the host's
- * decode of it, checked. The process instance's own name is the host's. Under
+ * changes the number the commit gives its Call's activation. The journal's instance facts give the name of every
+ * instance the closure entered (`enterCalled`), one that begins nothing in the closure included, as a called start marked
+ * `asyncBefore` stands its job instead (`invoke`, R-37); reading them, not the standing scope occurrences, keeps the
+ * check to what the closure created (DC21). A name the start state calls is within the bound, as the commit that made
+ * that state, or the host's decode of it, checked. The process instance's own name is the host's. Under
  * `declarationDepthFirst` the Call refused such a name already (`ctxNameFits`).
  */
 export function boundIdentities(bound: number, state: State): Outcome {
-  if (state.journal.some((transition) => transition.started.some(({ occurrence: { processInstanceId: name } }) =>
-    !sameInstanceName(name, state.instanceId) && utf8ByteSize(instanceText(name)) > bound)) ||
-    scopeList(state.scopes).some(({ calledInstance }) => calledInstance !== null && utf8ByteSize(instanceText(calledInstance)) > bound)) {
+  if (state.journal.some((transition) => instanceFacts(transition).some(({ processInstanceId: name }) =>
+    !sameInstanceName(name, state.instanceId) && utf8ByteSize(instanceText(name)) > bound))) {
     return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only(capacity): a Call's activation number grows with its closure
   }
   return committed(state);
