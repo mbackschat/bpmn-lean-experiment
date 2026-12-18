@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.State.Keeps
+public import Kernel.Laws.State.Opens
 
 /-! # Laws of the kernel state: an instance's `asyncAfter` job (R-04)
 

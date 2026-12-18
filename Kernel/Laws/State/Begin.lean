@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.State.Keeps
+public import Kernel.Laws.State.Opens
 
 /-! # Laws of the kernel state: beginning occurrences and the closure's heads
 

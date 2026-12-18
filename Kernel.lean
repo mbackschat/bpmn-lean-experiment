@@ -168,6 +168,7 @@ public import Kernel.Laws.State.Map
 public import Kernel.Laws.State.MultiInstanceRun
 public import Kernel.Laws.State.Nested
 public import Kernel.Laws.State.Occurrence
+public import Kernel.Laws.State.Opens
 public import Kernel.Laws.State.Owners
 public import Kernel.Laws.State.OwnersKept
 public import Kernel.Laws.State.Parked
