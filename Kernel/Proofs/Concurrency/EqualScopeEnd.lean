@@ -3,7 +3,6 @@ module
 public import Kernel.Proofs.Concurrency.EqualLink
 import all Kernel.State
 import all Kernel.Hooks
-import all Kernel.IL.Types
 import all Kernel.IL.Footprint
 
 /-! # Spike: the heavy `HookSound` clause filled end to end, an idle Scope's completion
@@ -188,11 +187,11 @@ theorem scopeEnd_bound {Holds : Program → State → Prop} {bounded : State →
              writes := fun _ written => written.elim, opens := fun _ opened => opened.elim,
              uses := fun _ used => used.elim, ends := fun _ ended => ended.elim, withdraws := fun _ removes => removes.elim }
     have held := read.2
-    simp only [runFootprint, footprint, Element.envelope?, Option.map_some, Option.getD_some]
+    simp only [runFootprint, footprint, Laws.IL.envelope?_scope, Option.map_some, Option.getD_some]
     exact Laws.IL.NameSet.union_holds_iff.mpr (.inl (Laws.IL.NameSet.union_holds_iff.mpr (.inr (Laws.IL.holds_iff.mp held))))
   · obtain ⟨tag, walked⟩ := reaching
     intro place placed
-    rcases placed with rfl | ⟨_, _, rfl⟩ <;> exact .inl (.inr (.inl ⟨_, tag, rfl, walked⟩))
+    rcases placed with rfl | ⟨_, _, rfl⟩ <;> exact .inl (.inr (.inl ⟨_, tag, by rw [Laws.IL.header_scope], walked⟩))
 
 /-- **The clause `HookSound.completeScope` of the registered hooks.** -/
 theorem completeScope_bound {Holds : Program → State → Prop} {bounded : State → Region → (Place → Prop) → Prop} (ctx : Ctx)
