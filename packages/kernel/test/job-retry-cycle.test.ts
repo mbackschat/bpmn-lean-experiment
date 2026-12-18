@@ -14,8 +14,8 @@ import { decodeProgram, runScenario, runStimuli, step, stimulusFromJson, valuesO
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, base, catchEvent, duration, end as finish, eventEnvelope, flow as edge, gateway, juel, model, ruleWork, serviceWork, start, task,
-  text, withOptions, wired,
+  activity, base, catchEvent, duration, end as finish, eventEnvelope, flow as edge, gateway, juel, literalValue, model, ruleWork, serviceWork, start,
+  task, text, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import { grades, resource, ruleProgram } from "./decision-support.ts";
 
@@ -41,7 +41,7 @@ function timerProgram(retryCycles: string[], defaultRetryCycle: string | null = 
           header: header("Timer", "intermediateCatchEvent"),
           payload: {
             role: { catch: { subscription: { trigger: { timer: { payload: { schedule: { duration: { value: { literal: { value: "PT2S" } } } }, exclusive: null } } }, outputs: [], alternatives: [], parallelMultiple: false, definitionRefs: [], dataOutputs: [] } } },
-            placement: "intermediate", incoming: ["To_Timer"], outgoing: ["To_Check"], alternativeThrows: [], definitionRefs: [], envelope: eventEnvelope({ retryCycles }),
+            placement: "intermediate", incoming: ["To_Timer"], outgoing: ["To_Check"], alternativeThrows: [], definitionRefs: [], envelope: eventEnvelope({ retryCycles: retryCycles.map(literalValue) }),
           },
         },
       },
@@ -106,6 +106,31 @@ test("an element without a retry cycle reads the profile's default, and without 
   ]);
 });
 
+/** `timerProgram` whose Timer's one retry cycle is `source`. */
+function sourcedTimer(source: Json): Json {
+  const program = timerProgram([]);
+  const elements = (program["elements"] as Json[]).map((element) => element["event"] === undefined ? element
+    : { event: { ...element["event"], payload: { ...element["event"]["payload"], envelope: eventEnvelope({ retryCycles: [source] }) } } });
+  return { ...program, elements };
+}
+
+// Admission refuses an expression cycle (`job.retryCycleExpression`); this runs the decoded program unadmitted, so it
+// guards the evaluation a later admission widens into.
+test("an expression retry cycle is evaluated as the run fails: a String is read as a literal's text, any other value or a failed evaluation as the standard strategy", () => {
+  const decoded = decodeProgram(sourcedTimer({ expression: { body: { variable: { name: "cycle" } } } }));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  // The Timer's due time after one failed run at its deadline: `R2/PT5S` moves it five seconds, the standard keeps it.
+  const dueAfterFailure = (cycle: Json | null): unknown => {
+    const variables = cycle === null ? [] : [{ name: "cycle", value: cycle }];
+    const views = (runStimuli(decoded.value, [{ kind: "start", commandId: "start", instanceId: "I", variables }, fire("f1", 2000)]) as Json)["hostViews"] as Json[];
+    assert.equal(views.length, 2, "both inputs commit");
+    return (views[1]!["openWaits"] as Json[])[0]?.["deadlineMs"];
+  };
+  assert.equal(dueAfterFailure({ kind: "string", value: "R2/PT5S" }), 7000);
+  assert.equal(dueAfterFailure({ kind: "integer", value: 5 }), 2000);
+  assert.equal(dueAfterFailure(null), 2000);
+});
+
 test("a failed run leaves its activity, code and time on its Timer, which a later failure replaces and a retry of its incident keeps", () => {
   const decoded = decodeProgram(timerProgram(["PT10S"]));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
@@ -148,7 +173,7 @@ test("a condition a decision's result makes fail is the decision's failure, whos
 /** `T`, a Service Task whose effect's job has `retryCycles`, under the incident reading of a technical failure. */
 /** `Start → T → End` with `T` an effect host carrying `retryCycles`, marked `asyncBefore` unless `asynchronous` is false. */
 function effectProgram(retryCycles: string[], asynchronous = true): Program {
-  const decoded = decodeProgram(wired(withOptions(task(activity("T", serviceWork(), { retryCycles, asyncBefore: asynchronous }))(base()), {
+  const decoded = decodeProgram(wired(withOptions(task(activity("T", serviceWork(), { retryCycles: retryCycles.map(literalValue), asyncBefore: asynchronous }))(base()), {
     technicalFailure: "incident", incidentProcessCancellation: true, branchSchedule: "declarationDepthFirst",
   })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);

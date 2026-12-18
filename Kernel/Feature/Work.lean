@@ -498,12 +498,12 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
     -- dynamic-only(mechanism PLAN:P2): a host failure is an input; no admission can tell whether it will arrive.
     | .hostFailure, _ => .error (.unsupported "effect-technical-failure")
     | .incident, none => .error (.semanticFailure .invariant "effect-result-without-effect")
-    | .incident, some detail =>
+    | .incident, some detail => do
       -- One failed run of the effect's job lowers its retries and may move its next run (`failedRun`); the effect waits
       -- for that run until none is left, when its incident opens as the next incident generation of the occurrence, so
       -- a command its issuer took from an earlier incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident`
       -- publishes generation 2).
-      match failedRun ctx.program.options.defaultJobRetries (retryCycleOf ctx.program item) detail.retries
+      match failedRun ctx.program.options.defaultJobRetries (← retryCycleOf ctx state item) detail.retries
         state.logicalTimeMs with
       -- dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
       | none => .error (.unsupported "job-retry-due")

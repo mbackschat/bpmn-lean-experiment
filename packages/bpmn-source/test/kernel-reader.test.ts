@@ -217,7 +217,7 @@ test("an Event or Gateway carries its continuations and job settings, and its pa
     { list: { items: [0] } },
   ] } }, dialect: "ioParameter", sources: [], scopeLocal: false };
   assert.deepEqual(element(p, "S").start.payload.envelope, { ...none, asyncAfter: true, exclusive: false });
-  assert.deepEqual(element(p, "C").event.payload.envelope, { ...none, asyncBefore: true, retryCycles: ["R3/PT1M"], inputs: [input, items] });
+  assert.deepEqual(element(p, "C").event.payload.envelope, { ...none, asyncBefore: true, retryCycles: [{ literal: { value: "R3/PT1M" } }], inputs: [input, items] });
   assert.deepEqual(element(p, "G").gateway.payload.envelope, { ...none, asyncBefore: true });
   assert.deepEqual(element(p, "T").activity.payload.envelope.boundaries[0].envelope, { ...none, asyncBefore: true });
   assert.deepEqual(element(p, "E").event.payload.envelope, { ...none, asyncBefore: true, inputs: [input], outputs: [output] });
@@ -742,6 +742,18 @@ test("under CIB-EXT-0051 an Activiti extension attribute and element read as the
   assert.deepEqual(work.form.fields, [["route", "string"]]);
 });
 
+test("a retry cycle is an expression where CIB's isExpression holds, its trimmed text beginning with a marker", async () => {
+  const cycles = async (text: string): Promise<unknown> =>
+    element(await program(model(`<bpmn:task id="T" camunda:asyncBefore="true"><bpmn:extensionElements>
+      <camunda:failedJobRetryTimeCycle>${text}</camunda:failedJobRetryTimeCycle></bpmn:extensionElements></bpmn:task>`)), "T")
+      .activity.payload.envelope.retryCycles;
+  assert.deepEqual(await cycles("\${cycle}"), [{ expression: { body: { variable: { name: "cycle" } } } }]);
+  // CIB trims only to decide; the expression keeps the leading space, a composite as `createExpression` builds it.
+  assert.deepEqual(Object.keys(((await cycles(" #{cycle}")) as Json[])[0] as object), ["expression"]);
+  // CIB reads any other text as intervals (`ParseUtil.java:80-86`), so a marker inside it stays literal text.
+  assert.deepEqual(await cycles("R3/\${period}"), [{ literal: { value: "R3/${period}" } }]);
+});
+
 test("a User Task's documentation reads as CIB joins it: each text trimmed, a blank line once the text is non-empty", async () => {
   const description = async (documentation: string): Promise<unknown> =>
     element(await program(model(`<bpmn:userTask id="U">${documentation}</bpmn:userTask>`)), "U").activity.payload.work.user.payload.description;
@@ -772,8 +784,8 @@ test("the breadth facts are carried for admission to refuse: initiator, form ref
   assert.deepEqual([started.initiator, started.form.ref], ["starter", { key: "request", binding: "version", version: "3" }]);
   const user = element(p, "U").activity.payload;
   assert.deepEqual(user.work.user.payload.form.ref, { key: "invoice", binding: "latest", version: null });
-  assert.deepEqual([user.envelope.exclusive, user.envelope.retryCycles], [false, ["R3/PT10S"]]);
-  assert.deepEqual([user.envelope.multiInstance.exclusive, user.envelope.multiInstance.retryCycles], [true, ["PT1M,PT5M"]]);
+  assert.deepEqual([user.envelope.exclusive, user.envelope.retryCycles], [false, [{ literal: { value: "R3/PT10S" } }]]);
+  assert.deepEqual([user.envelope.multiInstance.exclusive, user.envelope.multiInstance.retryCycles], [true, [{ literal: { value: "PT1M,PT5M" } }]]);
   // A structured parameter is one of its direction's mappings, at its document position.
   assert.deepEqual(user.envelope.inputs.map((entry: Json) => entry.target), ["a", "items"]);
   assert.deepEqual(user.envelope.inputs[1], { target: "items", source: { structured: { nodes: [
@@ -786,7 +798,7 @@ test("the breadth facts are carried for admission to refuse: initiator, form ref
     { map: { entries: [{ key: "sum", keyValue: { literal: { value: { kind: "string", value: "sum" } } }, value: 0 }] } },
   ] } }, dialect: "ioParameter", sources: [], scopeLocal: false }]);
   const timer = element(p, "W").event.payload;
-  assert.deepEqual([timer.role.catch.subscription.trigger.timer.payload.exclusive, timer.envelope.retryCycles], [true, ["R5/PT1M"]]);
+  assert.deepEqual([timer.role.catch.subscription.trigger.timer.payload.exclusive, timer.envelope.retryCycles], [true, [{ literal: { value: "R5/PT1M" } }]]);
   assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs,
     [{ id: "Out", name: null, itemRef: { id: "Order", isCollection: false }, collection: false, unboundReference: false, unassociated: false, dataStore: null }]);
 });

@@ -738,6 +738,7 @@
         "job.priority",
         "job.priorityOverride",
         "job.retryCycle",
+        "job.retryCycleExpression",
         "job.retryCycleRepeated",
         "link.catch",
         "link.catchWithIncoming",

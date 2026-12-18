@@ -98,6 +98,13 @@ scope (`BpmnParse.java:913-920`, `:1199-1201`, `:1754`). -/
 def handlerCount (envelope : Envelope) : Option String :=
   if envelope.compensationHandlers.length > 1 then some "compensation.handlerCount" else none
 
+/-- A retry cycle's refusal: an expression, which the kernel evaluates at a failed run (`Hooks.retryCycleOf`) but does not
+admit yet (`job.retryCycleExpression`, R-44), or a literal text `admits` does not read (`job.retryCycle`). -/
+def retryCycle (admits : String → Bool) (source : ValueSource) : Option String :=
+  match source.literal? with
+  | some text => if admits text then none else some "job.retryCycle"
+  | none => some "job.retryCycleExpression"
+
 /-- The settings of the jobs an asynchronous continuation creates, on the element and on its loop's instances: CIB's
 `camunda:exclusive` (`BpmnParse.java:4750-4752`), which the kernel does not read and so refuses while carried (AD3), and
 `camunda:failedJobRetryTimeCycle` (`DefaultFailedJobParseListener.java:158-178`), refused where `admits` does not read it
@@ -109,7 +116,7 @@ def jobs (admits : String → Bool) (envelope : Envelope) : Option String :=
   let cycles := [envelope.retryCycles, (envelope.multiInstance.map (·.retryCycles)).getD []]
   if cycles.any (·.length > 1) then some "job.retryCycleRepeated"
   else if envelope.exclusive.isSome || loopExclusive then some "job.exclusive"
-  else if cycles.any (·.any (!admits ·)) then some "job.retryCycle"
+  else if let some code := cycles.flatten.findSome? (retryCycle admits) then some code
   else priorities envelope.priorities
 
 /-- What `deferredPosition` reads of an element's site beyond the element, which `Kernel.AdmissionRegistry` fills from the
@@ -271,7 +278,7 @@ def eventEnvelope (admits : String → Bool) (asynchronous : Option String) (fin
   else if !(envelope.inputs.isEmpty && envelope.outputs.isEmpty) then some "event.inputOutput"
   else if envelope.retryCycles.length > 1 then some "job.retryCycleRepeated"
   else if envelope.exclusive.isSome then some "job.exclusive"
-  else if envelope.retryCycles.any (!admits ·) then some "job.retryCycle"
+  else if let some code := envelope.retryCycles.findSome? (retryCycle admits) then some code
   else if let some code := priorities envelope.priorities then some code
   else if envelope.asyncBefore || envelope.asyncAfter then asynchronous
   else none

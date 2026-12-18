@@ -940,8 +940,9 @@ function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, stat
       // for that run until none is left, when its incident opens as the next incident generation of the occurrence, so
       // a command its issuer took from an earlier incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident`
       // publishes generation 2).
-      const run = failedRun(
-        ctx.program.options.defaultJobRetries, retryCycleOf(ctx.program, item), detail.retries, state.logicalTimeMs);
+      const cycle = retryCycleOf(ctx, state, item);
+      if (!cycle.ok) return cycle;
+      const run = failedRun(ctx.program.options.defaultJobRetries, cycle.value, detail.retries, state.logicalTimeMs);
       // dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
       if (run === null) return failed(FailureTag.Unsupported, "job-retry-due");
       const [retries, dueMs] = run;

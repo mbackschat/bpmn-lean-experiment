@@ -68,8 +68,8 @@ its incident (`JobDetail.incidentOpen`, `TimerDetail.incidentOpen`), and the fai
 time. -/
 def jobFailure (hooks : Hooks) (ctx : Ctx) (data : TimerInput) (element : Option ElementId) (code : String)
     (state : State) : Outcome :=
-  let fail (item : OpenItem) (retries : Option Nat) : Outcome :=
-    match failedRun ctx.program.options.defaultJobRetries (retryCycleOf ctx.program item) retries state.logicalTimeMs with
+  let fail (item : OpenItem) (retries : Option Nat) : Outcome := do
+    match failedRun ctx.program.options.defaultJobRetries (← retryCycleOf ctx state item) retries state.logicalTimeMs with
     -- dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
     | none => .error (.unsupported "job-retry-due")
     | some (left, dueMs) =>

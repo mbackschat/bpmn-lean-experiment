@@ -825,22 +825,22 @@ export const rows: readonly Row[] = [
     control: catching(duration("PT1S")),
   },
   {
-    code: "job.retryCycle",
+    code: "job.retryCycleExpression",
     description: "a catch Timer whose camunda:failedJobRetryTimeCycle is an expression",
-    mutate: task(withEventEnvelope(catchEvent("T", duration("PT1S")), { retryCycles: ["${cycle}"] })),
-    control: task(withEventEnvelope(catchEvent("T", duration("PT1S")), { retryCycles: ["R5/PT1M"] })),
+    mutate: task(withEventEnvelope(catchEvent("T", duration("PT1S")), { retryCycles: [computed(variable("cycle"))] })),
+    control: task(withEventEnvelope(catchEvent("T", duration("PT1S")), { retryCycles: [literalValue("R5/PT1M")] })),
   },
   {
     code: "job.retryCycle",
     description: "a boundary Timer whose camunda:failedJobRetryTimeCycle has an empty interval",
-    mutate: bounded(duration("PT1S"), { envelope: eventEnvelope({ retryCycles: ["PT1M,,PT5M"] }) }),
-    control: bounded(duration("PT1S"), { envelope: eventEnvelope({ retryCycles: ["PT1M, PT5M"] }) }),
+    mutate: bounded(duration("PT1S"), { envelope: eventEnvelope({ retryCycles: [literalValue("PT1M,,PT5M")] }) }),
+    control: bounded(duration("PT1S"), { envelope: eventEnvelope({ retryCycles: [literalValue("PT1M, PT5M")] }) }),
   },
   {
     code: "job.retryCycle",
     description: "an Event Sub-Process Timer start whose camunda:failedJobRetryTimeCycle is a date",
-    mutate: (program) => enveloped(nested(duration("PT1S"))(program), "SS", { retryCycles: ["2026-01-01T00:00:00Z"] }),
-    control: (program) => enveloped(nested(duration("PT1S"))(program), "SS", { retryCycles: ["R5/PT1M"] }),
+    mutate: (program) => enveloped(nested(duration("PT1S"))(program), "SS", { retryCycles: [literalValue("2026-01-01T00:00:00Z")] }),
+    control: (program) => enveloped(nested(duration("PT1S"))(program), "SS", { retryCycles: [literalValue("R5/PT1M")] }),
   },
   {
     code: "event.dataOutputItem",
@@ -908,7 +908,7 @@ export const rows: readonly Row[] = [
   {
     code: "job.retryCycleRepeated",
     description: "a catch Timer with two camunda:failedJobRetryTimeCycle elements",
-    mutate: task(withEventEnvelope(catchEvent("T", duration("PT1S")), { retryCycles: ["R5/PT1M", "R1/PT1S"] })),
+    mutate: task(withEventEnvelope(catchEvent("T", duration("PT1S")), { retryCycles: [literalValue("R5/PT1M"), literalValue("R1/PT1S")] })),
     control: catching(duration("PT1S")),
   },
   {

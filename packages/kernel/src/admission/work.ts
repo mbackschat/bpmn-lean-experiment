@@ -198,6 +198,17 @@ export function handlerCount(fields: Envelope): string | null {
 }
 
 /**
+ * Lean's `retryCycle`: a retry cycle's refusal, an expression, which the kernel evaluates at a failed run
+ * (`retryCycleOf` in `hooks.ts`) but does not admit yet (`job.retryCycleExpression`, R-44), or a literal text `admits`
+ * does not read (`job.retryCycle`).
+ */
+export function retryCycle(admits: (text: string) => boolean, source: ValueSource): string | null {
+  const text = valueSourceLiteral(source);
+  if (text === null) return "job.retryCycleExpression";
+  return admits(text) ? null : "job.retryCycle";
+}
+
+/**
  * Lean's `jobs`: the settings of the jobs an asynchronous continuation creates, on the element and on its loop's
  * instances: CIB's `camunda:exclusive` (`BpmnParse.java:4750-4752`), which the kernel does not read and so refuses while
  * carried (AD3), and `camunda:failedJobRetryTimeCycle` (`DefaultFailedJobParseListener.java:158-178`), refused where
@@ -209,7 +220,8 @@ export function jobs(admits: (text: string) => boolean, fields: Envelope): strin
   const cycles = [fields.retryCycles, loop === null ? [] : loop.retryCycles];
   if (cycles.some((list) => list.length > 1)) return "job.retryCycleRepeated";
   if (fields.exclusive !== null || (loop !== null && loop.exclusive !== null)) return "job.exclusive";
-  if (cycles.some((list) => list.some((text) => !admits(text)))) return "job.retryCycle";
+  const cycle = cycles.flat().map((source) => retryCycle(admits, source)).find((code) => code !== null);
+  if (cycle !== undefined) return cycle;
   return priorities(fields.priorities);
 }
 
@@ -413,7 +425,8 @@ export function eventEnvelope(
   }
   if (envelope.retryCycles.length > 1) return "job.retryCycleRepeated";
   if (envelope.exclusive !== null) return "job.exclusive";
-  if (envelope.retryCycles.some((text) => !admits(text))) return "job.retryCycle";
+  const cycle = envelope.retryCycles.map((source) => retryCycle(admits, source)).find((code) => code !== null);
+  if (cycle !== undefined) return cycle;
   const priority = priorities(envelope.priorities);
   if (priority !== null) return priority;
   if (envelope.asyncBefore || envelope.asyncAfter) return asynchronous;

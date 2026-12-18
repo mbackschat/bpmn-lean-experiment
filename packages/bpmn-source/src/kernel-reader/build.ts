@@ -1,10 +1,10 @@
 import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { executionListeners } from "./binding.js";
-import { valueSource, type ParameterMappings } from "./data.js";
+import { javaTrim, valueSource, type ParameterMappings } from "./data.js";
 import type { Built, ModelNode, ReadContext } from "./model.js";
 import { optionalId, requireId } from "./model.js";
-import type { KernelJson } from "./wire.js";
+import { literalSource, type KernelJson } from "./wire.js";
 
 /** A read element's identifier is the one its author wrote, so its origin names that identifier in the root process. */
 export const headerOf = (node: ModelNode, sourceType: string): KernelJson => {
@@ -29,17 +29,22 @@ export function asyncContinuations(ctx: ReadContext, element: ElementRecord): Re
  * CIB's `BpmnParse#isExclusive` reads it, exactly `true` is true, and the texts of `camunda:failedJobRetryTimeCycle`,
  * which CIB reads from the element's extensions (`DefaultFailedJobParseListener.java:181-205`).
  */
-export function jobSettings(ctx: ReadContext, element: ElementRecord): Readonly<{ exclusive: boolean | null; retryCycles: string[] }> {
+export function jobSettings(ctx: ReadContext, element: ElementRecord): Readonly<{ exclusive: boolean | null; retryCycles: KernelJson[] }> {
   const exclusive = ctx.attribute(element, "exclusive");
   return { exclusive: exclusive === null ? null : exclusive === "true", retryCycles: retryCycles(ctx, element) };
 }
 
 /**
  * The texts of an element's `camunda:failedJobRetryTimeCycle` elements in document order; a second, which CIB's
- * `elementNS` refuses (`Element.java:109-111`), is carried for admission to refuse (`job.retryCycleRepeated`).
+ * `elementNS` refuses (`Element.java:109-111`), is carried for admission to refuse (`job.retryCycleRepeated`). A text
+ * is an expression where CIB's `StringUtil.isExpression` holds, its trimmed form beginning `${` or `#{`
+ * (`ParseUtil.java:80-84`), not wherever a marker appears, since CIB reads any other text as intervals.
  */
-function retryCycles(ctx: ReadContext, element: ElementRecord): string[] {
-  return ctx.extensions(element, "failedJobRetryTimeCycle").map((cycle) => typeof cycle.$body === "string" ? cycle.$body : "");
+function retryCycles(ctx: ReadContext, element: ElementRecord): KernelJson[] {
+  return ctx.extensions(element, "failedJobRetryTimeCycle").map((cycle) => {
+    const text = typeof cycle.$body === "string" ? cycle.$body : "";
+    return /^[#$]\{/u.test(javaTrim(text)) ? valueSource(text) : literalSource(text);
+  });
 }
 
 /** The elements whose `camunda:taskPriority` CIB reads, an external task's (`BpmnParse.java:2559`). */

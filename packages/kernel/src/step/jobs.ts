@@ -111,7 +111,9 @@ export function jobRun(failure: ContinuationFailure, outcome: Outcome, fail: (el
  */
 export function jobFailure(hooks: Hooks, ctx: Ctx, data: TimerInput, element: ElementId | null, code: string, state: State): Outcome {
   const fail = (item: OpenItem, retries: number | null): Outcome => {
-    const run = failedRun(ctx.program.options.defaultJobRetries, retryCycleOf(ctx.program, item), retries, state.logicalTimeMs);
+    const cycle = retryCycleOf(ctx, state, item);
+    if (!cycle.ok) return cycle;
+    const run = failedRun(ctx.program.options.defaultJobRetries, cycle.value, retries, state.logicalTimeMs);
     // dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
     if (run === null) return failed(FailureTag.Unsupported, "job-retry-due");
     return hooks.setJobRetries(ctx, item, run[0], { dueMs: run[1], failure: { activity: element ?? item.element, code, atMs: state.logicalTimeMs } }, state);

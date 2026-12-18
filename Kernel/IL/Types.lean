@@ -168,7 +168,7 @@ structure EventEnvelope where
   asyncBefore : Bool := false
   asyncAfter : Bool := false
   exclusive : Option Bool := none
-  retryCycles : List String := []
+  retryCycles : List ValueSource := []
   inputs : List Mapping := []
   outputs : List Mapping := []
   /-- The Event's or Gateway's `camunda:jobPriority`; admission refuses it (`job.priority`). -/
@@ -306,10 +306,11 @@ structure Envelope where
   asyncBefore : Bool := false
   asyncAfter : Bool := false
   /-- The `camunda:exclusive` of the element's jobs, `none` when absent (`BpmnParse.java:4750-4752`), and the texts of
-  its `camunda:failedJobRetryTimeCycle` elements (`DefaultFailedJobParseListener.java:158-178`); admission refuses both
-  (`job.exclusive`, `job.retryCycle`), a second cycle first (`job.retryCycleRepeated`). -/
+  its `camunda:failedJobRetryTimeCycle` elements (`DefaultFailedJobParseListener.java:158-178`), each a literal or an
+  expression CIB evaluates when the job fails (`DefaultJobRetryCmd.java:148-158`); admission refuses both (`job.exclusive`,
+  `job.retryCycle`), a second cycle first (`job.retryCycleRepeated`), an expression as `job.retryCycleExpression`. -/
   exclusive : Option Bool := none
-  retryCycles : List String := []
+  retryCycles : List ValueSource := []
   /-- The element's Standard Loop, beside which `multiInstance` is `none`. -/
   standardLoop : Option StandardLoop := none
   /-- The element's `camunda:jobPriority` and, on an external task's element, its `camunda:taskPriority`; admission

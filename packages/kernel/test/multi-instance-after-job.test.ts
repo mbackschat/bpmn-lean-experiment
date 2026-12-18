@@ -12,7 +12,7 @@ import { admit, decodeProgram, definitionCapabilities, hostView, runScenario, va
 import type { Outcome, Program } from "@bpmn-lean/kernel";
 
 import {
-  activity, base, end, flow, loop, simpleBoolean, start, task, userWork, wired, withOptions,
+  activity, base, end, flow, literalValue, loop, simpleBoolean, start, task, userWork, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { committedState, driveFrom, instance } from "./compensation-support.ts";
@@ -160,7 +160,7 @@ function retried(outcome: Outcome): unknown[] {
 test("an instance's job whose run fails keeps the instance uncounted and retries at its loop's retry cycle", () => {
   // CIB sets the loop's `camunda:failedJobRetryTimeCycle` on the inner activity, whose `async-after` job this is, and the
   // element's own only on `<id>#multiInstanceBody` (`DefaultFailedJobParseListener.java:163-174`).
-  const program = failingAfter({ retryCycles: ["R2/PT5S"] }, { retryCycles: ["PT30S"] });
+  const program = failingAfter({ retryCycles: [literalValue("R2/PT5S")] }, { retryCycles: [literalValue("PT30S")] });
   // The first job counts its instance; the second's count exhausts the body, whose leave reaches `C` and fails the run.
   assert.deepEqual(retried(driveFrom(program, variables(), complete(1), complete(2), fire(1))), [["job", null, 0]]);
   assert.deepEqual(retried(driveFrom(program, variables(), complete(1), complete(2), fire(1), fire(2))), [["job", 1, 5000]]);

@@ -12,7 +12,7 @@ import { admit, decodeProgram, definitionCapabilities, valuesOf } from "./lean-p
 import type { Outcome } from "@bpmn-lean/kernel";
 
 import {
-  activity, base, end, flow, loop, serviceWork, simpleBoolean, start, task, userWork, wired, withOptions,
+  activity, base, end, flow, literalValue, loop, serviceWork, simpleBoolean, start, task, userWork, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { committedState, driveFrom, instance } from "./compensation-support.ts";
@@ -96,7 +96,7 @@ function retried(outcome: Outcome): unknown[] {
 test("a body's asyncAfter job retries at the element's own retry cycle, which CIB sets on the body", () => {
   // CIB sets the element's `camunda:failedJobRetryTimeCycle` on `<id>#multiInstanceBody` when the body is asynchronous
   // and the loop's only on the inner activity (`DefaultFailedJobParseListener.java:163-174`); the loop here has no marks.
-  const program = failingAfter({ asyncAfter: true, retryCycles: ["R2/PT5S"] });
+  const program = failingAfter({ asyncAfter: true, retryCycles: [literalValue("R2/PT5S")] });
   const at = (logicalTimeMs: number): Json => ({ ...fire, logicalTimeMs });
   assert.deepEqual(retried(driveFrom(program, variables(), complete(1), complete(2), at(0))), [["job", 1, 5000]]);
   // No retry left is the job's open incident (`JobDetail.incidentOpen`), due again a period later.
@@ -106,7 +106,7 @@ test("a body's asyncAfter job retries at the element's own retry cycle, which CI
 test("an instance's effect retries at its loop's retry cycle, never the element's own", () => {
   // The effect's wait stands for the instance's `asyncBefore` job (CIB-EXT-0001), whose cycle CIB reads off the
   // `multiInstanceLoopCharacteristics` element (`DefaultFailedJobParseListener.java:170-174`).
-  const program = failingAfter({ retryCycles: ["PT30S"], multiInstance: loop({ asyncBefore: true, retryCycles: ["PT1M"] }) }, serviceWork());
+  const program = failingAfter({ retryCycles: [literalValue("PT30S")], multiInstance: loop({ asyncBefore: true, retryCycles: [literalValue("PT1M")] }) }, serviceWork());
   const failure = (activation: number, at: number): Json =>
     ({ kind: "effectResult", occurrence: { processInstanceId: instance, elementId: "T", activation }, outcome: { kind: "technicalFailure" }, at });
   assert.deepEqual(retried(driveFrom(program, variables(), failure(1, 1000))), [["effect", 1, 61000], ["effect", null, null]]);

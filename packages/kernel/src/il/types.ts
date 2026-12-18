@@ -312,7 +312,7 @@ export interface EventEnvelope {
   readonly asyncBefore: boolean;
   readonly asyncAfter: boolean;
   readonly exclusive: boolean | null;
-  readonly retryCycles: readonly string[];
+  readonly retryCycles: readonly ValueSource[];
   readonly inputs: readonly Mapping[];
   readonly outputs: readonly Mapping[];
   /** The Event's or Gateway's `camunda:jobPriority`; admission refuses it (`job.priority`). */
@@ -469,11 +469,13 @@ export interface Envelope {
   readonly asyncAfter: boolean;
   /**
    * The `camunda:exclusive` of the element's jobs, `null` when absent (`BpmnParse.java:4750-4752`), and the texts of
-   * its `camunda:failedJobRetryTimeCycle` elements (`DefaultFailedJobParseListener.java:158-178`); admission refuses
-   * both (`job.exclusive`, `job.retryCycle`), a second cycle first (`job.retryCycleRepeated`).
+   * its `camunda:failedJobRetryTimeCycle` elements (`DefaultFailedJobParseListener.java:158-178`), each a literal or an
+   * expression CIB evaluates when the job fails (`DefaultJobRetryCmd.java:148-158`); admission refuses both
+   * (`job.exclusive`, `job.retryCycle`), a second cycle first (`job.retryCycleRepeated`), an expression as
+   * `job.retryCycleExpression`.
    */
   readonly exclusive: boolean | null;
-  readonly retryCycles: readonly string[];
+  readonly retryCycles: readonly ValueSource[];
   /** The element's Standard Loop, beside which `multiInstance` is `null`. */
   readonly standardLoop: StandardLoop | null;
   /**

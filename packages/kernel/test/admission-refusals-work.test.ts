@@ -874,24 +874,24 @@ const rows: readonly Row[] = [
     control: withTask(serviceWork()),
   },
   {
-    code: "job.retryCycle", description: "an asynchronous Task whose camunda:failedJobRetryTimeCycle is an expression",
-    mutate: withTask("manual", { asyncBefore: true, retryCycles: ["${cycle}"] }),
-    control: withTask("manual", { asyncBefore: true, retryCycles: ["R3/PT10S"] }),
+    code: "job.retryCycleExpression", description: "an asynchronous Task whose camunda:failedJobRetryTimeCycle is an expression",
+    mutate: withTask("manual", { asyncBefore: true, retryCycles: [computed(variable("cycle"))] }),
+    control: withTask("manual", { asyncBefore: true, retryCycles: [literalValue("R3/PT10S")] }),
   },
   {
     code: "job.retryCycle", description: "a loop whose instances' camunda:failedJobRetryTimeCycle lists a repeat",
-    mutate: depthFirst(withTask(serviceWork(), { multiInstance: loop({ outputDataItem: null, asyncBefore: true, retryCycles: ["PT1M,R2/PT5M"] }) })),
-    control: depthFirst(withTask(serviceWork(), { multiInstance: loop({ outputDataItem: null, asyncBefore: true, retryCycles: ["PT1M,PT5M"] }) })),
+    mutate: depthFirst(withTask(serviceWork(), { multiInstance: loop({ outputDataItem: null, asyncBefore: true, retryCycles: [literalValue("PT1M,R2/PT5M")] }) })),
+    control: depthFirst(withTask(serviceWork(), { multiInstance: loop({ outputDataItem: null, asyncBefore: true, retryCycles: [literalValue("PT1M,PT5M")] }) })),
   },
   // Carried as written and refused under every profile (A1.3).
   {
     code: "job.retryCycleRepeated", description: "an asynchronous Task with two camunda:failedJobRetryTimeCycle elements",
-    mutate: withTask("manual", { asyncBefore: true, retryCycles: ["R3/PT10S", "R5/PT1M"] }),
+    mutate: withTask("manual", { asyncBefore: true, retryCycles: [literalValue("R3/PT10S"), literalValue("R5/PT1M")] }),
     control: withTask("manual", { asyncBefore: true }),
   },
   {
     code: "job.retryCycleRepeated", description: "a loop whose instances have two camunda:failedJobRetryTimeCycle elements",
-    mutate: depthFirst(withTask(serviceWork(), { multiInstance: loop({ outputDataItem: null, asyncBefore: true, retryCycles: ["PT1M", "PT5M"] }) })),
+    mutate: depthFirst(withTask(serviceWork(), { multiInstance: loop({ outputDataItem: null, asyncBefore: true, retryCycles: [literalValue("PT1M"), literalValue("PT5M")] }) })),
     control: depthFirst(withTask(serviceWork(), { multiInstance: loop({ outputDataItem: null, asyncBefore: true }) })),
   },
   {

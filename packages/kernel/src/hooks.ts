@@ -13,6 +13,7 @@ import {
   MappingSourceTag,
   OutputContext,
   ValueTag,
+  ValueSourceTag,
   assertNever,
   compareStrings,
   mergeSort,
@@ -51,6 +52,7 @@ import {
   type Throw,
   type Trigger,
   type Value,
+  type ValueSource,
   LocalValues, distinctCount,
 } from "./il/types.js";
 import { retryCycle, retryDue, type RetryCycle } from "./il/timer.js";
@@ -414,11 +416,18 @@ export function lowered(defaultRetries: number, retries: number | null): number 
  * (`DefaultFailedJobParseListener.java:161-179`). Nor does a User Task's timeout listener's Timer, whatever its task
  * carries: CIB looks a cycle up for the handler types it lists only, which omit `timer-task-listener`
  * (`DefaultJobRetryCmd.java:47-53,63-67,126-142`). `null` is CIB's standard strategy, also for a text outside the subset.
+ *
+ * An expression is evaluated as the run fails, in the scope occurrence the item stands in, as CIB evaluates it on the
+ * job's execution (`DefaultJobRetryCmd.java:148-186`): a String value is read as a literal's text, and any other value
+ * or an evaluation that fails gives the standard strategy, since CIB logs that failure and reads `null`. CIB evaluates a
+ * value that is itself an expression again, which the kernel reads as a text outside the subset. Admission refuses every
+ * expression (`job.retryCycleExpression`), so the evaluation is the shape a later admission widens into.
  */
-export function retryCycleOf(program: Program, item: OpenItem): RetryCycle | null {
-  if (siteView(item.site).listener !== null) return null;
+export function retryCycleOf(ctx: Ctx, state: State, item: OpenItem): Result<RetryCycle | null> {
+  const program = ctx.program;
+  if (siteView(item.site).listener !== null) return committed(null);
   // `null`: CIB parses no cycle for the element.
-  const texts = ((): readonly string[] | null => {
+  const texts = ((): readonly ValueSource[] | null => {
     const boundary = programBoundary(program, item.element);
     if (boundary !== null) return boundary[1].envelope.retryCycles;
     const found = programElement(program, item.element);
@@ -434,10 +443,50 @@ export function retryCycleOf(program: Program, item: OpenItem): RetryCycle | nul
     const payload = elementEvent(found)?.[1] ?? elementGateway(found)?.[1] ?? elementStart(found)?.[1] ?? null;
     return payload?.envelope.retryCycles ?? [];
   })();
-  if (texts === null) return null;
+  if (texts === null) return committed(null);
   const first = texts[0];
-  const text = first === undefined || first.length === 0 ? program.options.defaultRetryCycle : first;
-  return text === null ? null : retryCycle(text);
+  const text = first === undefined ? committed(program.options.defaultRetryCycle) : retryCycleText(ctx, state, item, first);
+  if (!text.ok) return text;
+  return committed(text.value === null ? null : retryCycle(text.value));
+}
+
+/** Lean's `retryCycleOf` text: a literal's, the profile's default for an empty one, or an expression's String value. */
+function retryCycleText(ctx: Ctx, state: State, item: OpenItem, source: ValueSource): Result<string | null> {
+  switch (source.tag) {
+    case ValueSourceTag.Literal:
+      return committed(source.value.length === 0 ? ctx.program.options.defaultRetryCycle : source.value);
+    case ValueSourceTag.Expression: {
+      const evaluation = ctx.evaluate(evalContext(state, ctx.program, item.scope), source.body);
+      switch (evaluation.tag) {
+        case EvaluationTag.Value: {
+          const result = evaluation.result;
+          switch (result.tag) {
+            case ValueTag.String:
+              return committed(result.value);
+            case ValueTag.Null:
+            case ValueTag.Bool:
+            case ValueTag.Int:
+            case ValueTag.Decimal:
+            case ValueTag.Double:
+            case ValueTag.Date:
+            case ValueTag.StringList:
+            case ValueTag.List:
+            case ValueTag.Map:
+              return committed(null);
+          }
+          return assertNever(result);
+        }
+        case EvaluationTag.Failure:
+          return committed(null);
+        case EvaluationTag.Unsupported:
+          return failed(FailureTag.Unsupported, evaluation.code);
+        case EvaluationTag.Request:
+          return requested(evaluation.request);
+      }
+      return assertNever(evaluation);
+    }
+  }
+  return assertNever(source);
 }
 
 /**

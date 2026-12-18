@@ -70,14 +70,14 @@ const rows: Row[] = [
   },
   {
     code: "job.retryCycle", description: "an End Event whose camunda:failedJobRetryTimeCycle repeats a calendar period",
-    mutate: endWith({ retryCycles: ["R3/P1M"] }), control: endWith({ retryCycles: ["R3/PT1M"] }),
+    mutate: endWith({ retryCycles: [literalValue("R3/P1M")] }), control: endWith({ retryCycles: [literalValue("R3/PT1M")] }),
   },
   // A process-level start's job is no job the kernel fails, so no cycle of it is read.
-  { code: "job.retryCycle", description: "a process-level start Event with a camunda:failedJobRetryTimeCycle", mutate: startWith({ retryCycles: ["R3/PT1M"] }), control: startWith({ retryCycles: [""] }) },
+  { code: "job.retryCycle", description: "a process-level start Event with a camunda:failedJobRetryTimeCycle", mutate: startWith({ retryCycles: [literalValue("R3/PT1M")] }), control: startWith({ retryCycles: [literalValue("")] }) },
   {
     code: "job.retryCycleRepeated",
     description: "a Gateway with two camunda:failedJobRetryTimeCycle elements",
-    mutate: gatewayWith({ retryCycles: ["R3/PT1M", "R1/PT1S"] }),
+    mutate: gatewayWith({ retryCycles: [literalValue("R3/PT1M"), literalValue("R1/PT1S")] }),
     control: gatewayWith({}),
   },
   { code: "event.inputOutput", description: "a catch Event with an input parameter", mutate: catchWith({ inputs: input }), control: catchWith({}) },

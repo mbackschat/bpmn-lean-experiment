@@ -215,11 +215,18 @@ job's anchor numbers on the job counter, and a looping element stands only its b
 asynchronous mark, or an instance whose loop characteristics carry none, gets no cycle at all, not even the default, as
 CIB sets one only on an asynchronous activity (`DefaultFailedJobParseListener.java:161-179`). Nor does a User Task's
 timeout listener's Timer, whatever its task carries: CIB looks a cycle up for the handler types it lists only, which omit
-`timer-task-listener` (`DefaultJobRetryCmd.java:47-53,63-67,126-142`). `none` is CIB's standard strategy, also for a text outside the subset, which admission refuses (`job.retryCycle`). -/
-def retryCycleOf (program : Program) (item : OpenItem) : Option Timer.RetryCycle :=
-  if item.site.siteView.listener.isSome then none else
+`timer-task-listener` (`DefaultJobRetryCmd.java:47-53,63-67,126-142`). `none` is CIB's standard strategy, also for a text outside the subset, which admission refuses (`job.retryCycle`).
+
+An expression is evaluated as the run fails, in the scope occurrence the item stands in, as CIB evaluates it on the job's
+execution (`DefaultJobRetryCmd.java:148-186`): a String value is read as a literal's text, and any other value or an
+evaluation that fails gives the standard strategy, since CIB logs that failure and reads `null`. CIB evaluates a value
+that is itself an expression again, which the kernel reads as a text outside the subset. Admission refuses every
+expression (`job.retryCycleExpression`), so the evaluation is the shape a later admission widens into. -/
+def retryCycleOf (ctx : Ctx) (state : State) (item : OpenItem) : Except Failure (Option Timer.RetryCycle) :=
+  let program := ctx.program
+  if item.site.siteView.listener.isSome then .ok none else
   -- `none`: CIB parses no cycle for the element.
-  let texts : Option (List String) := match program.boundary? item.element with
+  let texts : Option (List ValueSource) := match program.boundary? item.element with
     | some (_, boundary) => some boundary.envelope.retryCycles
     | none => match program.element? item.element with
       | none => some []
@@ -234,10 +241,18 @@ def retryCycleOf (program : Program) (item : OpenItem) : Option Timer.RetryCycle
         | none, none, some (_, payload), _ => some payload.envelope.retryCycles
         | none, none, none, some (_, payload) => some payload.envelope.retryCycles
         | none, none, none, none => some []
-  let text := texts.bind fun
-    | text :: _ => if text.isEmpty then program.options.defaultRetryCycle else some text
-    | [] => program.options.defaultRetryCycle
-  text.bind Timer.retryCycle
+  let text : Except Failure (Option String) := match texts with
+    | none => .ok none
+    | some (.literal text :: _) => .ok (if text.isEmpty then program.options.defaultRetryCycle else some text)
+    | some (.expression body :: _) =>
+      match ctx.evaluate (state.evalContext program item.scope) body with
+      | .value (.string text) => .ok (some text)
+      | .value (.null _) | .value (.bool _) | .value (.int _ _) | .value (.decimal _ _) | .value (.double _)
+      | .value (.date _) | .value (.stringList _) | .value (.list _) | .value (.map _) | .failure _ => .ok none
+      | .unsupported code => .error (.unsupported code)
+      | .request request => .error (.request request)
+    | some [] => .ok program.options.defaultRetryCycle
+  text.map (·.bind Timer.retryCycle)
 
 /-- What a failed run leaves its job, a Timer's or an effect's: the retries left and, under a retry cycle, the due time
 of its next run, as CIB's `DefaultJobRetryCmd` (`DefaultJobRetryCmd.java:94-123`). Without a cycle the job loses one

@@ -106,14 +106,18 @@ theorem jobFailure_ok {hooks : Hooks} {ctx : Ctx} {data : TimerInput} {element :
       hooks.setJobRetries ctx item retries failed state = .ok after := by
   unfold jobFailure at ran
   split at ran
-  · dsimp only at ran
+  · simp only [bind, Except.bind] at ran
     split at ran
     · cases ran
-    · exact ⟨_, _, _, .inl ⟨_, ‹_›⟩, ran⟩
-  · dsimp only at ran
+    · split at ran
+      · cases ran
+      · exact ⟨_, _, _, .inl ⟨_, ‹_›⟩, ran⟩
+  · simp only [bind, Except.bind] at ran
     split at ran
     · cases ran
-    · exact ⟨_, _, _, .inr ⟨_, ‹_›⟩, ran⟩
+    · split at ran
+      · cases ran
+      · exact ⟨_, _, _, .inr ⟨_, ‹_›⟩, ran⟩
   · simp at ran
 
 end Kernel.Laws.Step
