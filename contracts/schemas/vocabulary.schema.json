@@ -1006,6 +1006,7 @@
         "work.user.formRef",
         "work.user.name",
         "work.user.priority",
+        "work.user.property",
         "work.user.timeoutListener"
       ]
     }

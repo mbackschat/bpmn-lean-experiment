@@ -478,6 +478,7 @@ const work = inductive<Work>("Work", {
       priority: option(valueSource),
       description: option(valueSource),
       timeouts: list(struct("TaskTimeout", { id: string, trigger: timerTrigger })),
+      properties: list(mapping),
     }),
   },
   [WorkTag.Receive]: {

@@ -2,7 +2,7 @@
  * What an Activity does, one record per kind, and the IL's queries on it, transcribed from `Kernel/IL/Types/Work.lean`.
  * Part of `il/types.ts`, which re-exports it.
  */
-import { assertNever, type Expression, type ValueSource } from "./expression.js";
+import { assertNever, type Expression, type Mapping, type ValueSource } from "./expression.js";
 import type { Connector, CorrelationCriterion, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger, TimerTrigger } from "./message.js";
 import type { CallBinding, CallWork } from "./reference.js";
 
@@ -55,6 +55,11 @@ export interface UserWork {
    */
   readonly description: ValueSource | null;
   readonly timeouts: readonly TaskTimeout[];
+  /**
+   * The task's `bpmn:property` entries CIB reads, each an `ioParameter` mapping from its `camunda:src` or `srcExpr` to its
+   * `dst`, written once as the task begins (R-51; `VariableDeclaration.java:44-75`, `ExecutionEntity.java:394-398`).
+   */
+  readonly properties: readonly Mapping[];
 }
 
 /**

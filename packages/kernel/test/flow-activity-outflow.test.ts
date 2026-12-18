@@ -37,7 +37,7 @@ const userTask = (id: string, incoming: string[], outgoing: string[], defaultFlo
         user: {
           payload: {
             name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [["route", "string"]], ref: null },
-            dueDate: null, followUpDate: null, priority: null, description: null, timeouts: [],
+            dueDate: null, followUpDate: null, priority: null, description: null, timeouts: [], properties: [],
           },
         },
       },

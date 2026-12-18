@@ -32,7 +32,7 @@ test("a User Task publishes its literal assignment and form metadata", () => {
     name: text("Triage case"), assignee: text("alice"), candidateUsers: [text("bob"), text("carol")],
     candidateGroups: [text("triagers"), text("leads")],
     form: { key: text("embedded:app:forms/triage.html"), fields: [["route", "string"], ["urgent", "boolean"]], ref: null },
-    dueDate: text("2026-12-31T00:00:00Z"), followUpDate: text("2026-12-24T00:00:00Z"), priority: text("070"), description: null, timeouts: [],
+    dueDate: text("2026-12-31T00:00:00Z"), followUpDate: text("2026-12-24T00:00:00Z"), priority: text("070"), description: null, timeouts: [], properties: [],
   }), {
     name: "Triage case", assignee: "alice", candidateUsers: ["bob", "carol"], candidateGroups: ["triagers", "leads"],
     formKey: "embedded:app:forms/triage.html", formFields: [["route", "string"], ["urgent", "boolean"]],

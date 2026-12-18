@@ -58,6 +58,9 @@ structure UserWork where
   between); what it means is the profile's `TaskDescription`. -/
   description : Option ValueSource := none
   timeouts : List TaskTimeout := []
+  /-- The task's `bpmn:property` entries CIB reads, each an `ioParameter` mapping from its `camunda:src` or `srcExpr` to its
+  `dst`, written once as the task begins (R-51; `VariableDeclaration.java:44-75`, `ExecutionEntity.java:394-398`). -/
+  properties : List Mapping := []
 
 /-- `instantiate` marks a Receive Task that instantiates its Process (BPMN 2.0.2 §10.3.3, Table 10.10).
 `dataOutputs` are the Data Outputs of its `ioSpecification` and `outputSets` counts its OutputSets; a Receive Task

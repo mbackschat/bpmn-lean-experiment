@@ -744,7 +744,7 @@ export function startExtensions(options: ProfileOptions, place: InitiatorPlace, 
  * (CIB-EXT-0050), which is inert otherwise. A literal candidate entry CIB splits into an empty entry, one Java's `trim`
  * left empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold
  * (CIB-EXT-0011). A timeout listener is refused (`work.user.timeoutListener`): its Timer runs, but a listener has no body
- * to run yet (R-18).
+ * to run yet (R-18). A property is refused (`work.user.property`) until the task's entry writes it (R-51).
  */
 function userTask(options: ProfileOptions, reading: (expression: Expression) => string | null, task: UserWork): string | null {
   const always = (): boolean => true;
@@ -780,6 +780,7 @@ function userTask(options: ProfileOptions, reading: (expression: Expression) => 
   if (groups !== null) return groups;
   if (description !== null) return description;
   if (task.timeouts.length > 0) return "work.user.timeoutListener";
+  if (task.properties.length > 0) return "work.user.property";
   return field("work.user.name", always, task.name);
 }
 

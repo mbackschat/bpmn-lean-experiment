@@ -113,6 +113,9 @@ function userWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     // None is read until a listener has a body to run (R-18): the source reader refuses a timeout listener's Timer
     // (`source.containmentCardinality`), and admission any other task listener (`extension.retained`).
     timeouts: [],
+    // None is read until the task's entry writes them (R-51): the reader refuses a `bpmn:property`
+    // (`reader.unknownProperty`).
+    properties: [],
   } });
 }
 

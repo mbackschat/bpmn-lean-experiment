@@ -518,7 +518,8 @@ literal date outside `utcInstant` and a literal priority outside `taskPriority?`
 pinned CIB evaluates it (`BpmnParse.java:2829-2831`), and so is the description under `TaskDescription.published`
 (CIB-EXT-0050), which is inert otherwise. A literal candidate entry CIB splits into an empty entry, one Java's `trim` left
 empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold (CIB-EXT-0011).
-A timeout listener is refused (`work.user.timeoutListener`): its Timer runs, but a listener has no body to run yet (R-18). -/
+A timeout listener is refused (`work.user.timeoutListener`): its Timer runs, but a listener has no body to run yet (R-18).
+A property is refused (`work.user.property`) until the task's entry writes it (R-51). -/
 def userTask (options : ProfileOptions) (reading : Expression → Option String) (task : UserWork) : Option String :=
   let always (_ : String) : Bool := true
   let field := taskField options reading
@@ -543,6 +544,7 @@ def userTask (options : ProfileOptions) (reading : Expression → Option String)
   else if groups.isSome then groups
   else if description.isSome then description
   else if !task.timeouts.isEmpty then some "work.user.timeoutListener"
+  else if !task.properties.isEmpty then some "work.user.property"
   else field "work.user.name" always task.name
 
 /-- The `scriptFormat` names CIB runs on its JavaScript engine, compared ignoring ASCII case: `javascript` and `ecmascript`

@@ -25,7 +25,7 @@ function program(submission: string, mode: string): Json {
       { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
       { activity: { header: header("T", "userTask"), payload: {
         work: { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null },
-          dueDate: null, followUpDate: null, priority: null, description: null, timeouts: [] } } },
+          dueDate: null, followUpDate: null, priority: null, description: null, timeouts: [], properties: [] } } },
         envelope: { incoming: ["To_T"], outgoing: ["To_End"], inputs: [], outputs: [], boundaries: [], multiInstance: {
           mode, count: { collection: { items: { variable: { name: "items" } } } }, elementVariable: null,
           completionCondition: null, inputDataItem: "DataInput_Item", outputDataItem: "DataOutput_Result",

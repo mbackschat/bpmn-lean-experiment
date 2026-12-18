@@ -1298,7 +1298,8 @@
                 "followUpDate": null,
                 "priority": null,
                 "description": null,
-                "timeouts": []
+                "timeouts": [],
+                "properties": []
               }
             }
           },
@@ -1463,7 +1464,8 @@
                 "followUpDate": null,
                 "priority": null,
                 "description": null,
-                "timeouts": []
+                "timeouts": [],
+                "properties": []
               }
             }
           },

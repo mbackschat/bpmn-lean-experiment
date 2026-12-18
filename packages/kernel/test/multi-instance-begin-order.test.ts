@@ -34,7 +34,7 @@ const envelope = (incoming: string[], outgoing: string[], over: Json = {}): Json
   defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, listeners: [], ...over,
 });
 const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null },
-  dueDate: null, followUpDate: null, priority: null, description: null, timeouts: [] } } };
+  dueDate: null, followUpDate: null, priority: null, description: null, timeouts: [], properties: [] } } };
 const start = (id: string, outgoing: string, parent: string | null = null): Json =>
   ({ start: { header: header(id, "startEvent", parent), payload: { subscription: null, outgoing: [outgoing], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } });
 const end = (id: string, incoming: string, parent: string | null = null): Json =>

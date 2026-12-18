@@ -485,7 +485,7 @@ theorem userReads_field {options : ProfileOptions} {task : UserWork} (same : Sam
       task.followUpDate = some source ∨ task.priority = some source ∨ source ∈ task.candidateUsers ∨ source ∈ task.candidateGroups ∨
         (options.taskDescription = .published ∧ task.description = some source) ∨
         ∃ timeout ∈ task.timeouts, timeout.trigger.schedule.value = source) : SameAt (valueReads source) left right := by
-  refine valuesRead_member same ?_
+  refine valuesRead_member (SameAt.left same) ?_
   rcases field with field | field | field | field | field | field | field | ⟨published, field⟩ | ⟨timeout, inside, rfl⟩
   all_goals simp [*]
   exact .inr (.inr (.inr ⟨timeout, inside, rfl⟩))

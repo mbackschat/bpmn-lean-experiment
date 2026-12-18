@@ -199,13 +199,14 @@ function inputVariable(expression: InputExpression): string | null {
 
 /**
  * What a User Task reads as it opens: every field it publishes (`feature/work.ts#userTaskDetail`), its description only
- * where the profile publishes one (`TaskDescription.Published`), and the schedule of each timeout it opens
- * (`feature/work.ts#openTimers`): its begin evaluates them all, and a timeout is no subscription for `armingReads`.
+ * where the profile publishes one (`TaskDescription.Published`), the schedule of each timeout it opens
+ * (`feature/work.ts#openTimers`) and its properties' sources (R-51): its begin evaluates them all, and a timeout is no
+ * subscription for `armingReads`.
  */
 const userReads = (options: ProfileOptions, task: UserWork): NameSet =>
-  valuesRead([task.name, task.assignee, task.dueDate, task.followUpDate, task.priority,
+  union(valuesRead([task.name, task.assignee, task.dueDate, task.followUpDate, task.priority,
     options.taskDescription === TaskDescription.Published ? task.description : null, ...task.candidateUsers, ...task.candidateGroups,
-    ...task.timeouts.map((timeout) => timeout.trigger.schedule.value)]);
+    ...task.timeouts.map((timeout) => timeout.trigger.schedule.value)]), mappingReads(task.properties));
 
 /**
  * What a Call reads as it starts its called instance: the copies it maps in, every name for a `variables="all"` entry,

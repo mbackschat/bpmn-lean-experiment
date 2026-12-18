@@ -678,6 +678,12 @@ const rows: readonly Row[] = [
     control: user({ timeouts: [] }),
   },
   {
+    code: "work.user.property",
+    description: "a User Task with a property, which the kernel's entry does not write yet",
+    mutate: user({ properties: [mapping("copy", variable("source"))] }),
+    control: user({ properties: [] }),
+  },
+  {
     code: "work.user.description",
     description: "under Simple Boolean, a published User Task description that is an expression, which CIB evaluates",
     mutate: (program) => withOptions(user({ description: computed(variable("summary")) })(program), published),
