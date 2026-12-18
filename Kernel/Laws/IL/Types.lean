@@ -561,14 +561,6 @@ theorem rootStart?_child {program : Program} {id : ElementId} {payload : StartPa
   · exact ⟨child, member, header, carried, typed, eq_of_beq ‹_›⟩
   · cases marked
 
-/-- A root start is an element of the root's children by its own name. -/
-theorem rootStart?_declared {program : Program} {id : ElementId} {payload : StartPayload}
-    (rooted : program.rootStart? id = some payload) : ∃ child ∈ program.children none, child.header.id = id := by
-  obtain ⟨child, member, started⟩ := rootStart?_child rooted
-  obtain ⟨header, carried, typed, named⟩ := started
-  refine ⟨child, member, ?_⟩
-  cases child <;> simp_all [start?_start, header_start, start?_activity, start?_event, start?_scope, start?_gateway]
-
 /-- A start that stands its `asyncBefore` as a job is a start Event the root declares. -/
 theorem standingStart?_child {program : Program} {id : ElementId} {payload : StartPayload}
     (stands : program.standingStart? id = some payload) :

@@ -892,6 +892,15 @@ theorem standRoot_keeps (contract : HookContract hooks hookWrites inv) (phases :
   have ⟨entry, inside, named⟩ := stands
   exact contract.standBefore _ _ _ _ _ _ openedHolds ⟨entry, scopes ▸ inside, named⟩ (fun _ same => by cases same) stood
 
+/-- A root start is an element of the root's children by its own name; it splits on `Element`, which `Laws.Step` may match. -/
+theorem rootStart?_declared {program : Program} {id : ElementId} {payload : StartPayload}
+    (rooted : program.rootStart? id = some payload) : ∃ child ∈ program.children none, child.header.id = id := by
+  obtain ⟨child, member, started⟩ := Laws.IL.rootStart?_child rooted
+  obtain ⟨header, carried, typed, named⟩ := started
+  refine ⟨child, member, ?_⟩
+  cases child <;> simp_all [Laws.IL.start?_start, Laws.IL.header_start, Laws.IL.start?_activity, Laws.IL.start?_event, Laws.IL.start?_scope,
+    Laws.IL.start?_gateway]
+
 /-- A start input's work keeps `inv`: the start's job, or the start's begin once the root is open, a fresh begin of a
 start the root declares. -/
 theorem beginRoot_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (facts : StateFacts)
@@ -901,7 +910,7 @@ theorem beginRoot_keeps (contract : HookContract hooks hookWrites inv) (phases :
   · exact standRoot_keeps contract phases holds stood
   · obtain ⟨rooted, stands, rootOpened, begun⟩ := began
     exact begin_keeps contract phases facts (rootOpened_keeps contract phases holds stands rootOpened).1 admitted_fresh
-      (.inl ⟨rfl, rfl, .inr ⟨rfl, rfl, Laws.IL.rootStart?_declared rooted⟩⟩) begun
+      (.inl ⟨rfl, rfl, .inr ⟨rfl, rfl, rootStart?_declared rooted⟩⟩) begun
 
 /-- A flow token's arrival keeps `inv`: its take ends it, or it goes on to the target's job or begin from a state in
 which the take kept the token's taking (`TakenFlow`). -/
