@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_CancelCalledOrder" targetNamespace="urn:bpmn-lean:scenarios:process-listeners:cancel-called-order">
+  <bpmn:message id="Message_Stop" name="Stop" />
+  <bpmn:process id="Process_CancelCaller" name="Cancel a caller whose called instance runs" isExecutable="true">
+    <bpmn:extensionElements><camunda:executionListener event="end"><camunda:script scriptFormat="javascript">execution.setVariable('order', execution.getVariable('order') + 'p' + (execution.isCanceled() ? 'c' : 'n'));</camunda:script></camunda:executionListener></bpmn:extensionElements>
+    <bpmn:startEvent id="Start" />
+    <bpmn:parallelGateway id="Fork" />
+    <bpmn:callActivity id="Call" calledElement="Process_CancelCalled">
+      <bpmn:extensionElements><camunda:in source="order" target="order" /><camunda:executionListener event="end"><camunda:script scriptFormat="javascript">execution.setVariable('order', execution.getVariable('order') + 'k' + (execution.isCanceled() ? 'c' : 'n'));</camunda:script></camunda:executionListener></bpmn:extensionElements>
+    </bpmn:callActivity>
+    <bpmn:endEvent id="End_Call" />
+    <bpmn:boundaryEvent id="Stop" attachedToRef="Call">
+      <bpmn:messageEventDefinition id="MED_Stop" messageRef="Message_Stop" />
+    </bpmn:boundaryEvent>
+    <bpmn:endEvent id="End_Stop" />
+    <bpmn:serviceTask id="Dispatch" name="Dispatch" implementation="urn:bpmn-lean:effect:probe-v1" camunda:delegateExpression="${bpmnLeanEffectHandler}" camunda:asyncBefore="true" />
+    <bpmn:endEvent id="End_Dispatch" />
+    <bpmn:sequenceFlow id="Flow_Start_Fork" sourceRef="Start" targetRef="Fork" />
+    <bpmn:sequenceFlow id="Flow_Fork_Call" sourceRef="Fork" targetRef="Call" />
+    <bpmn:sequenceFlow id="Flow_Call_End_Call" sourceRef="Call" targetRef="End_Call" />
+    <bpmn:sequenceFlow id="Flow_Stop_End_Stop" sourceRef="Stop" targetRef="End_Stop" />
+    <bpmn:sequenceFlow id="Flow_Fork_Dispatch" sourceRef="Fork" targetRef="Dispatch" />
+    <bpmn:sequenceFlow id="Flow_Dispatch_End_Dispatch" sourceRef="Dispatch" targetRef="End_Dispatch" />
+  </bpmn:process>
+  <bpmn:process id="Process_CancelCalled" name="A called process with end listeners" isExecutable="true">
+    <bpmn:extensionElements><camunda:executionListener event="end"><camunda:script scriptFormat="javascript">execution.setVariable('order', execution.getVariable('order') + 'q' + (execution.isCanceled() ? 'c' : 'n'));</camunda:script></camunda:executionListener></bpmn:extensionElements>
+    <bpmn:startEvent id="Called_Start" />
+    <bpmn:userTask id="Hold" name="Hold">
+      <bpmn:extensionElements><camunda:executionListener event="end"><camunda:script scriptFormat="javascript">execution.setVariable('order', execution.getVariable('order') + 'h' + (execution.isCanceled() ? 'c' : 'n'));</camunda:script></camunda:executionListener></bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:endEvent id="Called_End" />
+    <bpmn:sequenceFlow id="Flow_Called_Start_Hold" sourceRef="Called_Start" targetRef="Hold" />
+    <bpmn:sequenceFlow id="Flow_Hold_Called_End" sourceRef="Hold" targetRef="Called_End" />
+  </bpmn:process>
+</bpmn:definitions>

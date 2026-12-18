@@ -1,0 +1,59 @@
+{
+  "kind": "scenario",
+  "id": "process-listeners-cancel-called-by-boundary",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "process-listeners-cancel-called-order",
+    "relativePath": "scenarios/open-rows/process-listeners/cancel-called-order.bpmn",
+    "sha256": "8e12ab6458d7daca05436e8245e36b6904231e3626e68cd94e7665adbf571286",
+    "sourceOverlay": null
+  },
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "order",
+          "value": {
+            "kind": "string",
+            "value": ""
+          }
+        }
+      ]
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s02-deliver-Stop",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Stop",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Stop"
+        }
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.3.6"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationDeleteCascade.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationDeleteCascadeFireActivityEnd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/CallActivityBehavior.java"
+    ]
+  }
+}

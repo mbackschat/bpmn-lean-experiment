@@ -1,0 +1,66 @@
+{
+  "kind": "scenario",
+  "id": "process-listeners-root-error-uncaught",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "process-listeners-root-error-uncaught",
+    "relativePath": "scenarios/open-rows/process-listeners/root-error-uncaught.bpmn",
+    "sha256": "53a875df1ecef33b372049f3813b706cd5bb6b70e5362e4afb908f226cf939bd",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "order",
+          "value": {
+            "kind": "string",
+            "value": ""
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Trigger",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Trigger",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Other",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Other",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.5.5",
+      "BPMN 2.0.2 \u00a713.5.6"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/TerminateEndEventActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationProcessEnd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationDeleteCascadeFireActivityEnd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/helper/BpmnExceptionHandler.java"
+    ]
+  }
+}

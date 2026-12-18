@@ -543,6 +543,11 @@
   "population-deployments": [
     "PC-SCOPE-03"
   ],
+  "process-listeners": [
+    "PC-MESSAGE-03",
+    "PC-MESSAGE-04",
+    "PC-SCOPE-07"
+  ],
   "receive-delivery-scopes": [
     "PC-HUM-03"
   ],
