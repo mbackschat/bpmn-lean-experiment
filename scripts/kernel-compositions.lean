@@ -279,7 +279,8 @@ open Kernel
 
 /-! ## D9's premise, from `Laws.AdmissionRegistry.silent_of_admit`
 
-The statements K5b makes for a program that declares no listener (listener design D9), on an admitted program. -/
+The statements K5b makes for a program that declares no listener (listener design D9), on an admitted program, and
+those of a Call's begin and return, from `Laws.AdmissionRegistry.processSilent_of_admit`. -/
 
 /-- `Proofs.Step.exclusiveArrival` on an admitted program, whose listeners, take listeners among them, are silent. -/
 theorem registered_exclusiveArrival {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none) (unit : UnitKey)
@@ -301,6 +302,37 @@ theorem registered_exclusiveArrival {ctx : Ctx} (admitted : AdmissionRegistry.ad
   Proofs.Step.exclusiveArrival ctx unit flow scope source gateway header payload candidates default state after
     (Laws.AdmissionRegistry.silent_of_admit admitted) (Laws.AdmissionRegistry.takeSilent_of_admit admitted) target element
     kind immediate ran
+
+/-- `Proofs.Step.registered_callInstallsSnapshot` on an admitted program, whose called processes' start listeners are
+silent. -/
+theorem registered_callInstallsSnapshot {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
+    (header : Header) (payload : ActivityPayload) (work : CallWork) (occurrence : Occurrence)
+    (inputs : List (String × Value)) (state entered after : State) (root : ScopeOccurrence)
+    (formed : Laws.State.WellFormed ctx.program state) (called : payload.work.call? = some work)
+    (entry : Registry.hooks.enterActivity ctx header payload occurrence state = .ok (entered, some inputs))
+    (ran : Registry.hooks.behaveActivity ctx header payload occurrence inputs state entered = .ok after)
+    (inside : root ∈ after.scopes) (isCalled : root.calledInstance.isSome) (owned : root.occurrence = some occurrence.id)
+    (fresh : root ∉ state.scopes) :
+    ∃ process initiator installed, Feature.Work.Call.calledProcess ctx header work = .ok process ∧
+      Feature.Work.Call.calledInitiator ctx entered occurrence process = .ok initiator ∧
+      Feature.Work.Call.inputCopies ctx entered occurrence work = .ok (some installed) ∧
+      after.variables[root.id]? = some (Variables.ofBindings (initiator ++ installed)) :=
+  Proofs.Step.registered_callInstallsSnapshot ctx header payload work occurrence inputs state entered after root formed
+    (Laws.AdmissionRegistry.processSilent_of_admit admitted "start") called entry ran inside isCalled owned fresh
+
+/-- `Proofs.Step.registered_returnContinuesCaller` on an admitted program, whose called processes' end listeners are
+silent. -/
+theorem registered_returnContinuesCaller {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
+    (header : Header) (payload : ActivityPayload) (root : ScopeOccurrence) (occurrence : Occurrence)
+    (state after : State) (owned : root.occurrence = some occurrence.id)
+    (ran : Registry.hooks.completeCall ctx header payload root occurrence state = .ok after) :
+    (∃ new, Laws.State.Queues state after new ∧ ∀ queued ∈ new, ∀ id leave writes rule,
+      queued = .complete id leave writes rule → id = occurrence.id) ∧
+    (∀ other ∈ state.scopes, other.id ≠ root.id → other ∈ after.scopes) ∧
+    (∀ item ∈ itemList state.openItems, ¬ Laws.State.Within state item.scope root.id → item ∈ itemList after.openItems) ∧
+    Laws.State.allQueuedTokens after = Laws.State.allQueuedTokens state :=
+  Proofs.Step.registered_returnContinuesCaller ctx header payload root occurrence state after
+    (Laws.AdmissionRegistry.processSilent_of_admit admitted "end") owned ran
 
 /-! ## `Laws.IL.ReferencesPlaced`, from `Laws.AdmissionRegistry.referencesPlaced_of_admit`
 
@@ -747,7 +779,7 @@ error: KernelMirrorSeed.Kind.waiting: no alternative of KernelMirrorSeed.unmatch
   registered_beginOrder
   registered_countersEnteredOnArrival registered_countersEnteredOnEnd
   registered_collectsOnBodyCompletion registered_collectsOnInstanceCompletion
-  registered_cancelRaised registered_exclusiveArrival
+  registered_cancelRaised registered_exclusiveArrival registered_callInstallsSnapshot registered_returnContinuesCaller
   removes_of_run
   declaredIn_admitted apart_of_admit
   refOccurrences_complete candidates_complete itemDetail?_none_scan itemDetail?_isSome_scan itemDetail?_eq_scan

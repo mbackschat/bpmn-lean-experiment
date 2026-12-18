@@ -7,7 +7,8 @@ import all Kernel.Admission.Listeners
 
 Until listener admission opens (R-18, commit 8), admission refuses every execution listener, so a holder whose listeners
 it passes declares none (`siteRefusal_none`): the fact that discharges D9's premise for every admitted program
-(`Kernel.Laws.AdmissionRegistry.silent_of_admit`, `Kernel.Laws.AdmissionRegistry.takeSilent_of_admit`).
+(`Kernel.Laws.AdmissionRegistry.silent_of_admit`, `Kernel.Laws.AdmissionRegistry.takeSilent_of_admit`,
+`Kernel.Laws.AdmissionRegistry.processSilent_of_admit`).
 -/
 
 public section
