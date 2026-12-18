@@ -431,6 +431,13 @@ input-mapped locals are visible (`PvmExecutionImpl.java:1304-1318`), otherwise `
 def ownScope (state : State) (host : OccurrenceId) (scope : ScopeOccurrenceId) : ScopeOccurrenceId :=
   (state.localScope? host).getD scope
 
+/-- The scope occurrence a raise that reaches the called root `root`, standing in `parent`, writes from for its Call:
+the Call's own (`ownScope`), as its normal return writes, since CIB passes a raised Call's outputs and sets its
+boundary's catch variables on the Call's execution (`OutputVariablesPropagator.java:42`,
+`BpmnExceptionHandler.java:146-149`). -/
+def callerFrame (state : State) (root : ScopeOccurrence) (parent : ScopeOccurrenceId) : ScopeOccurrenceId :=
+  (root.occurrence.map fun call => state.ownScope call parent).getD parent
+
 /-- Whether the scope occurrence `scope` stands. -/
 def stands (state : State) (scope : ScopeOccurrenceId) : Bool :=
   (state.scopeOf? scope).isSome

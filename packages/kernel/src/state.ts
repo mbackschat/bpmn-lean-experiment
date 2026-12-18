@@ -679,6 +679,16 @@ export function localScope(state: State, host: OccurrenceId): ScopeOccurrenceId 
  * The scope occurrence an occurrence `host` reads from and writes outward from: its own scope (`localScope`), so its
  * input-mapped locals are visible (`PvmExecutionImpl.java:1304-1318`), otherwise `scope`, the enclosing one.
  */
+/**
+ * Lean's `State.callerFrame`: the scope occurrence a raise that reaches the called root `root`, standing in `parent`,
+ * writes from for its Call: the Call's own (`ownScope`), as its normal return writes, since CIB passes a raised Call's
+ * outputs and sets its boundary's catch variables on the Call's execution (`OutputVariablesPropagator.java:42`,
+ * `BpmnExceptionHandler.java:146-149`).
+ */
+export function callerFrame(state: State, root: ScopeOccurrence, parent: ScopeOccurrenceId): ScopeOccurrenceId {
+  return root.occurrence === null ? parent : ownScope(state, root.occurrence, parent);
+}
+
 export function ownScope(state: State, host: OccurrenceId, scope: ScopeOccurrenceId): ScopeOccurrenceId {
   return localScope(state, host) ?? scope;
 }

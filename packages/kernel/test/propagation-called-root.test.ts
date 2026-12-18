@@ -34,9 +34,10 @@ const throwing = (id: string): Json => ({
   },
 });
 
-function calling(outputs: Json[], busy: boolean, catcher: "callBoundary" | "rootEventSubProcess" = "callBoundary"): Json {
-  const boundaries = catcher === "callBoundary" ? [boundary("B", escalationTrigger({ code: "X" }))] : [];
-  const callerTask = task(activity("T", callWork({ outputs }), { boundaries }))(base());
+function calling(outputs: Json[], busy: boolean, catcher: "callBoundary" | "rootEventSubProcess" = "callBoundary",
+  inputs: Json[] = [], trigger: Json = escalationTrigger({ code: "X" })): Json {
+  const boundaries = catcher === "callBoundary" ? [boundary("B", trigger)] : [];
+  const callerTask = task(activity("T", callWork({ outputs }), { boundaries, inputs }))(base());
   const caller = catcher === "callBoundary" ? append(callerTask, activity("W", userWork())) : callerTask;
   const handler = catcher === "rootEventSubProcess"
     ? [scope("CH", eventSubProcess(escalationTrigger({ code: "X" }), true)), start("CHS", escalationTrigger({ code: "X" }), [], "CH"),
@@ -64,6 +65,23 @@ function started(json: Json) {
 
 /** The variables of the caller's root, where the Call's outputs land. */
 const callerVariables = (state: State) => variablesOf(state.variables).filter(([scope]) => scope === rootScope).flatMap(([, entries]) => entries);
+
+// CIB passes the outputs and sets the catch variables on the Call's execution (`OutputVariablesPropagator.java:42`,
+// `BpmnExceptionHandler.java:146-149`), so a name the Call's own frame holds takes them there and ends with the Call;
+// admission refuses the Call's input parameter (`activity.inputMappings`), so the kernel is driven past it.
+const held = (name: string) => [mapping(name, literalValue({ kind: "string", value: "before" }))];
+
+test("a raise caught at the Call's boundary passes an output its frame holds into the frame, which ends with the Call", () => {
+  const outcome = started(calling(slot, false, "callBoundary", held("slot")));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(callerVariables(outcome.value), []);
+});
+
+test("the Call's interrupting boundary writes a catch variable its frame holds into the frame, which ends with the Call", () => {
+  const outcome = started(calling([], false, "callBoundary", held("code"), escalationTrigger({ code: "X", codeVariable: "code" })));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(callerVariables(outcome.value), []);
+});
 
 // Retained CIB answer `call-raised-outputs/error-caught-at-busy-root`: the caller holds no variable after the catch.
 test("a throw that is no scope, caught by the busy called root's own Event Sub-Process, passes nothing", () => {

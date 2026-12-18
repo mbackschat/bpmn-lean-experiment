@@ -266,8 +266,9 @@ disarmed at once (I18), as CIB's Cancel End interrupt deletes their jobs and sub
 interrupting Error or Escalation boundary writes its catch variables from the host, lets a raising Activity leave
 (`catchDecided`), and writes the host's output mappings (`interruptedOutputs`; CIB-EXT-0016 for both, as
 `deleteCascade` destroys the host either way, `PvmAtomicOperationCancelActivity.java:60`). A Call's host is its
-occurrence in the caller, the called root's `parent`, not the called instance: CIB sets the variables on the execution
-of the boundary's event scope, the Call's (`BpmnExceptionHandler.java:146-153`, CIB-EXT-0028). Only an Escalation
+occurrence in the caller, not the called instance: CIB sets the variables on the execution of the boundary's event
+scope, the Call's (`BpmnExceptionHandler.java:146-153`, CIB-EXT-0028), so they start from the Call's own frame
+(`State.callerFrame`). Only an Escalation
 boundary is non-interrupting (`boundary.error.nonInterrupting`): it writes its code variable from the host's parent,
 CIB's flow scope of the boundary (`EscalationHandler.java:80-97`), and its thrower then leaves. -/
 def leaveOccurrence (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin)
@@ -288,7 +289,7 @@ def leaveOccurrence (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (or
     match exitDetour hooks ctx raised origin occurrence.id boundary.id true state with
     | some detoured => .ok detoured
     | none =>
-    let host := if state.calledRoot occurrence.id then parent else occurrence.id
+    let host := if state.calledRoot occurrence.id then state.callerFrame occurrence parent else occurrence.id
     let state ← catchDecided hooks ctx origin host writes (some occurrence.id)
       ((hooks.dropRuns ctx occurrence.id state).withdrawHeld occurrence.id)
     if boundary.envelope.asyncBefore then

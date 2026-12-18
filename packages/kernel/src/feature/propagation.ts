@@ -85,6 +85,7 @@ import {
   outputValues,
   exitOwner,
   stands,
+  callerFrame,
 } from "../state.js";
 import {
   ScopeRole, boundaryFire, clearInside, disarm, failExit, ctxLastPath, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRerunsOutputs,
@@ -452,7 +453,7 @@ function leaveOccurrence(
   if (boundary.interrupting) {
     const detoured = exitDetour(hooks, ctx, raised, origin, occurrence.id, boundary.id, true, state);
     if (detoured !== null) return committed(detoured);
-    const host = calledRoot(state, occurrence.id) ? parent : occurrence.id;
+    const host = calledRoot(state, occurrence.id) ? callerFrame(state, occurrence, parent) : occurrence.id;
     const decided = catchDecided(hooks, ctx, origin, host, writes, occurrence.id,
       withdrawHeld(hooks.dropRuns(ctx, occurrence.id, state), occurrence.id));
     if (!decided.ok) return decided;

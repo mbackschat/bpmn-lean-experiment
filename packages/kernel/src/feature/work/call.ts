@@ -42,7 +42,7 @@ import {
   committed,
   completeSignal,
   failed,
-  instanceOf, calledBy, keyOf, ownScope,
+  instanceOf, calledBy, keyOf, ownScope, callerFrame,
   instanceRoot,
   leaveOutgoing,
   signal,
@@ -174,7 +174,7 @@ export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Re
   if (!outputs.ok) return outputs;
   if (outputs.value === null) return semanticFailure(SemanticCause.Invariant, "raised-call-outputs-unavailable");
   const source = root.occurrence === null ? scopeSource(state, caller) : occurrenceSource(state, root.occurrence);
-  return committed([caller, outputs.value, source] as const);
+  return committed([callerFrame(state, root, caller), outputs.value, source] as const);
 }
 
 /**
