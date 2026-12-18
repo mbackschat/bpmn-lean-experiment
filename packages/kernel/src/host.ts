@@ -61,6 +61,7 @@ import {
   occurrenceOf,
   openKindView,
   ownScope,
+  type JobDefinitionRef,
   type BroadcastIntent,
   type WriteFact,
   writeFacts,
@@ -188,7 +189,7 @@ export interface Capabilities {
 }
 
 /**
- * Lean's `jobDefinitions`: the job definitions of the root process, in document order and per element its `asyncBefore`
+ * Lean's `jobDefinitionRefs`: the job definitions of the root process, in document order and per element its `asyncBefore`
  * job, its `asyncAfter` job, then its instances' `asyncBefore` job where it stages them (`programStagesInstances`) and
  * their `asyncAfter` job (R-04), CIB's at the inner activity, parsed after the body's (`BpmnParse.java:2412-2426`), then each Timer it declares, then per boundary its `asyncAfter` job and its Timer, under the
  * boundary, as CIB parses a boundary's continuation before its definition (`BpmnParse.java:3281`). Whether a consumer
@@ -198,10 +199,9 @@ export interface Capabilities {
  * names (`BpmnParse.java:3483`, `JobDefinitionEntity.java:75`); the copy of its subscription the Event Sub-Process holds
  * names no job definition of its own.
  */
-export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
+export function jobDefinitionRefs(program: Program): readonly JobDefinitionRef[] {
   return program.elements.filter((element) => programProcessOf(program, elementHeader(element)) === null).flatMap((element) => {
-    const job = (id: ElementId, kind: JobDefinitionKind, subject: JobSubject = JobSubject.Element): JobDefinitionKey =>
-      ({ element: programPublicId(program, id), subject, kind });
+    const job = (id: ElementId, kind: JobDefinitionKind, inner = false): JobDefinitionRef => ({ element: id, kind, inner });
     const timed = (subscription: Subscription | null): boolean => subscription !== null && triggerTimer(subscription.trigger) !== null;
     const id = elementHeader(element).id;
     const event = elementEvent(element);
@@ -209,16 +209,14 @@ export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
       event === null ? null : eventPayloadCatch(event[1]),
       elementStart(element)?.[1].subscription ?? null,
     ];
-    // A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
-    const subject = elementBodyStanding(element) ? JobSubject.MultiInstanceBody : JobSubject.Element;
     return [
-      ...(elementJobBefore(element) ? [job(id, JobDefinitionKind.AsyncBefore, subject)] : []),
-      ...(elementJobAfter(element) ? [job(id, JobDefinitionKind.AsyncAfter, subject)] : []),
-      ...(programStagesInstances(program, id) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
+      ...(elementJobBefore(element) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
+      ...(elementJobAfter(element) ? [job(id, JobDefinitionKind.AsyncAfter)] : []),
+      ...(programStagesInstances(program, id) ? [job(id, JobDefinitionKind.AsyncBefore, true)] : []),
       ...(programStandingStart(program, id) === null ? [] : [job(id, JobDefinitionKind.AsyncBefore)]),
       // A Compensation Event Sub-Process's `asyncBefore` job (R-07, `elementStandsHandler`).
       ...(elementStandsHandler(element) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
-      ...(elementEnvelope(element)?.multiInstance?.asyncAfter ?? false ? [job(id, JobDefinitionKind.AsyncAfter)] : []),
+      ...(elementEnvelope(element)?.multiInstance?.asyncAfter ?? false ? [job(id, JobDefinitionKind.AsyncAfter, true)] : []),
       ...own.filter(timed).map(() => job(id, JobDefinitionKind.Timer)),
       ...(elementEnvelope(element)?.boundaries ?? []).flatMap((boundary) => [
         ...(boundary.envelope.asyncAfter ? [job(boundary.id, JobDefinitionKind.AsyncAfter)] : []),
@@ -226,6 +224,24 @@ export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
       ]),
     ];
   });
+}
+
+/**
+ * Lean's `jobDefinitionKey`: the published key of the job definition `definition` names (R-31): its element's public
+ * identifier, and as subject the element, for an instance definition or a plain element, or a looping element's
+ * Multi-Instance body, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`), whose marks the body stands
+ * (`elementBodyStanding`). The one derivation of a key, which publication reads and by which a host names the definition
+ * a suspension addresses.
+ */
+export function jobDefinitionKey(program: Program, definition: JobDefinitionRef): JobDefinitionKey {
+  const element = programElement(program, definition.element);
+  const body = !definition.inner && element !== null && elementBodyStanding(element);
+  return { element: programPublicId(program, definition.element), subject: body ? JobSubject.MultiInstanceBody : JobSubject.Element, kind: definition.kind };
+}
+
+/** Lean's `jobDefinitions`: the job definitions of the root process as their keys (`jobDefinitionRefs`, `jobDefinitionKey`). */
+export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
+  return jobDefinitionRefs(program).map((definition) => jobDefinitionKey(program, definition));
 }
 
 /** `catches` grouped by channel, each channel once, in the order of its first catch. */

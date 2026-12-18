@@ -293,8 +293,8 @@ theorem openSubscription_fired {s : State} (formed : WellFormed program s) {item
       exact .inr fresh
   · have keyedT : KeyedBy t.openItems := by rw [reserves.itemMap.1]; exact formed.distinct.items
     rcases (mem_itemList_insert keyedT (item := other) (new :=
-        { id := ⟨reservation.id, .subscription, .fresh t.issuing (t.issueNext + 1)⟩, position := .fresh t.issuing t.issueNext, kind,
-          element, scope, site })).mp
+        { id := ⟨reservation.id, .subscription, .fresh t.issuing (t.issueNext + 1)⟩, position := .fresh t.issuing t.issueNext,
+          kind := kind.created (s.definitionSuspended scope) element, element, scope, site })).mp
       (inside) with new | ⟨old, _⟩
     · subst new
       refine .inr ⟨fresh, fun id hung => ?_⟩

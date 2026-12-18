@@ -3,7 +3,7 @@
  * one typed detail per `OpenKind`, and `WaitView`, the uniform reading of an open wait. Part of `state.ts`, which
  * re-exports it.
  */
-import { assertNever, type ElementId, type FlowId, type QName, type TimerRecurrence, type Value } from "../il/types.js";
+import { assertNever, type ElementId, type FlowId, JobDefinitionKind, type QName, type TimerRecurrence, type Value } from "../il/types.js";
 import { successor } from "../il/timer.js";
 
 export type Binding = readonly [string, Value];
@@ -292,18 +292,25 @@ export interface JobPhaseView {
    * (`retryCycleOf` in `hooks.ts`).
    */
   readonly countsInstance: boolean;
+  /**
+   * The kind of the job definition the job is created under, and whether it is a looping element's instance definition,
+   * CIB's inner activity's (`BpmnParse.java:2412-2426`), not its body's or a plain element's: the phase-to-kind mapping
+   * `jobDefinitions` in `host.ts` publishes (R-31). `null` for a Signal delivery job, whose `event` job definition the
+   * kernel does not publish.
+   */
+  readonly definition: readonly [JobDefinitionKind, boolean] | null;
 }
 
 /** Lean's `JobPhase.view`. */
 export function jobPhaseView(phase: JobPhase): JobPhaseView {
   switch (phase.tag) {
-    case JobPhaseTag.Before: return { side: "before", flow: null, countsInstance: false };
-    case JobPhaseTag.After: return { side: "after", flow: phase.flow, countsInstance: false };
-    case JobPhaseTag.Finish: return { side: "finish", flow: null, countsInstance: false };
-    case JobPhaseTag.Staged: return { side: "instance", flow: null, countsInstance: false };
-    case JobPhaseTag.Counted: return { side: "instanceAfter", flow: null, countsInstance: true };
-    case JobPhaseTag.Handler: return { side: "before", flow: null, countsInstance: false };
-    case JobPhaseTag.Delivery: return { side: "delivery", flow: null, countsInstance: false };
+    case JobPhaseTag.Before: return { side: "before", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncBefore, false] };
+    case JobPhaseTag.After: return { side: "after", flow: phase.flow, countsInstance: false, definition: [JobDefinitionKind.AsyncAfter, false] };
+    case JobPhaseTag.Finish: return { side: "finish", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncAfter, false] };
+    case JobPhaseTag.Staged: return { side: "instance", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncBefore, true] };
+    case JobPhaseTag.Counted: return { side: "instanceAfter", flow: null, countsInstance: true, definition: [JobDefinitionKind.AsyncAfter, true] };
+    case JobPhaseTag.Handler: return { side: "before", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncBefore, false] };
+    case JobPhaseTag.Delivery: return { side: "delivery", flow: null, countsInstance: false, definition: null };
   }
   return assertNever(phase);
 }
@@ -513,6 +520,42 @@ export function openKindView(kind: OpenKind): WaitView {
 export function jobSuspension(view: WaitView): SuspensionState | null {
   const held = view.job ?? view.timer ?? view.effect ?? view.incident?.subject.detail ?? null;
   return held === null ? null : suspensionOf(held);
+}
+
+/**
+ * Lean's `JobDefinitionRef`: a job definition of the program as the state names it (R-31): the element it sits on, by
+ * its internal identifier, which is unique across the processes one program carries; its kind; and whether it is a
+ * looping element's instance definition (`JobPhaseView.definition`). A host translates a published `JobDefinitionKey` of
+ * a deployed definition into it.
+ */
+export interface JobDefinitionRef {
+  readonly element: ElementId;
+  readonly kind: JobDefinitionKind;
+  readonly inner: boolean;
+}
+
+/**
+ * Lean's `OpenKind.created`: `kind` as a job created for `element` under a suspended job definition: its job or Timer
+ * suspended, as CIB's `JobDeclaration.createJobInstance` takes the definition's suspension state
+ * (`JobDeclaration.java:90-104`), with `suspended` read for the definition the kind's own phase names, a Timer's under
+ * the Timer kind. Any other kind, and a Signal delivery job, which names no definition, is kept as it is.
+ */
+export function openKindCreated(suspended: (definition: JobDefinitionRef) => boolean, element: ElementId, kind: OpenKind): OpenKind {
+  const view = openKindView(kind);
+  if (view.job !== null) {
+    const definition = jobPhaseView(view.job.phase).definition;
+    if (definition === null) return kind;
+    const [named, inner] = definition;
+    return suspended({ element, kind: named, inner })
+      ? { tag: OpenKindTag.Job, detail: { ...view.job, suspension: SuspensionState.Suspended } }
+      : kind;
+  }
+  if (view.timer !== null) {
+    return suspended({ element, kind: JobDefinitionKind.Timer, inner: false })
+      ? { tag: OpenKindTag.Timer, detail: { ...view.timer, suspension: SuspensionState.Suspended } }
+      : kind;
+  }
+  return kind;
 }
 
 /**

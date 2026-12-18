@@ -28,6 +28,8 @@ theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {body : OccurrenceId} (issuedBody : OccurrenceIssued s body) :
     WellFormed program (s.openInstanceAfterJob dueMs element scope body).1 := by
   rw [openInstanceAfterJob_eq s dueMs element scope body]
+  obtain ⟨made, created, phase⟩ := created_job_kind (s.definitionSuspended scope) element { phase := .counted, dueMs }
+  rw [created]
   have reserves := reserve_reserves s element scope .job (.multiInstance body)
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed ⟨fun _ same => by cases same; exact issuedBody, nofun⟩ stands
     (reserves.busy formed.busy formed.distinct.occurrencesKeyed) (reserves.reach formed.reach)
@@ -47,10 +49,10 @@ theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program
     · exact absurd (named ▸ formed.issued.occurrences occurrence old) fresh
     · rw [new]
       exact reserves.unbegun
-  have waits := job_awaits { phase := .counted, dueMs }
+  have waits := job_awaits made
   refine addItem_wellFormed (item :=
       { id := ⟨reservation.id, .subscription, .fresh t.issuing (t.issueNext + 1)⟩, position := .fresh t.issuing t.issueNext,
-        kind := .job { phase := .counted, dueMs }, element, scope, site := .job })
+        kind := .job made, element, scope, site := .job })
     (positioned := fun _ _ same => by
       obtain ⟨rfl, rfl⟩ := Issue.fresh.inj same.symm
       rw [Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getElem?_insert_self]
@@ -64,7 +66,7 @@ theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program
     (fun _ => ⟨unbegun, fun leave writes rule queued =>
       absurd (formed.queue.completes reservation.id leave writes rule (reserves.signals ▸ queued)).1 fresh, waits⟩) (fun working => absurd waits working)
     (fun found present same => ?_)
-    ⟨job_sited _ _, fun job found occurrence present named => ?_, fun timed => by simp at timed, _, rfl⟩
+    ⟨job_sited _ _, fun job found occurrence present named => ?_, fun timed => by simp [job_view] at timed, _, rfl⟩
     (fun found present named holds => ?_)
   -- The anchor is fresh and numbered on its element's job counter.
   · rcases reserves.mem_occurrences present with old | new
@@ -78,7 +80,7 @@ theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program
     rcases reserves.mem_occurrences present with old | new
     · simp only at named
       exact absurd (named ▸ formed.issued.occurrences occurrence old) fresh
-    · rw [new, reserves.jobPlace, reserves.kind]
+    · rw [new, reserves.jobPlace, reserves.kind, phase]
       exact ⟨reserves.unbegun, reserves.role.trans role_job.symm, stands_counted.mpr ⟨rfl, by simp [placeFor]⟩⟩
   -- The anchor is of the job role, so no staged instance.
   · rcases reserves.mem_occurrences present with old | new

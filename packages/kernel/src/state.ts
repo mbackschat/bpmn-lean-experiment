@@ -17,10 +17,10 @@ import {
   type Element, type ElementId, type FlowId, type Program,
   LocalValues,
 } from "./il/types.js";
-import { type Binding, JobPhaseTag, type OpenKind, OpenKindTag, SuspensionState, suspensionOf } from "./state/wait.js";
+import { type Binding, type JobDefinitionRef, JobPhaseTag, type OpenKind, OpenKindTag, openKindCreated, SuspensionState, suspensionOf } from "./state/wait.js";
 export {
   type Binding, type ConditionalWaitDetail, type EffectDetail, type IncidentDetail, InputTag, type Issuer, type MessageChannel,
-  messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, optionalChannelEquals,
+  messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, type JobDefinitionRef, optionalChannelEquals,
   type SendDescriptor, type SignalAddress, SignalAddressTag, signalAddressMatches, type SignalWaitDetail, type TimerDetail,
   type UserTaskDetail, Delegation, type WaitView, type IncidentSubject, IncidentSubjectTag, type FailedRun, type JobDetail, type JobFailure, jobIncidentOpen, jobSuspension, openIncident, timerFollowUp, timerIncidentOpen,
   type StoredSuspension, SuspensionState, suspensionOf, type JobPhase, JobPhaseTag, jobPhaseMapFlows, jobPhaseView,
@@ -726,6 +726,16 @@ export function instanceSuspended(state: State, scope: ScopeOccurrenceId): boole
   return data !== undefined && suspensionOf(data) === SuspensionState.Suspended;
 }
 
+/**
+ * Lean's `State.definitionSuspended`: whether the job definition `definition` of the process instance of `scope` is
+ * suspended, which a job created there under it reads (R-31, `openKindCreated`).
+ */
+export function definitionSuspended(state: State, scope: ScopeOccurrenceId, definition: JobDefinitionRef): boolean {
+  const data = orderedGet(state.slots.instances, instanceRoot(state, scope), compareScopeOccurrenceId);
+  return (data?.suspendedDefinitions ?? []).some((held) =>
+    held.element === definition.element && held.kind === definition.kind && held.inner === definition.inner);
+}
+
 /** The name of the process instance of `scope`. */
 export function instanceOf(state: State, scope: ScopeOccurrenceId): InstanceName {
   return scopeOf(state, instanceRoot(state, scope))?.calledInstance ?? state.instanceId;
@@ -1080,10 +1090,11 @@ export function openSubscription(
   scope: ScopeOccurrenceId,
   site: ItemSite,
 ): readonly [State, OpenItem] {
+  const created = openKindCreated((definition) => definitionSuspended(state, scope, definition), element, kind);
   const [reserved, occurrence] = reserve(state, element, scope, siteRole(site));
   const [positioned, position] = issuePosition(reserved);
   const [issued, id] = issueItem(positioned, occurrence.id, ItemRole.Subscription);
-  const item: OpenItem = { id, position, kind, element, scope, site };
+  const item: OpenItem = { id, position, kind: created, element, scope, site };
   return [putItem(issued, item, occurrence), item];
 }
 
@@ -1100,7 +1111,8 @@ export function openInstanceJob(
   const [positioned, position] = issuePosition(reserved);
   const [issued, id] = issueItem(positioned, held.id, ItemRole.Subscription);
   const detail = { phase: { tag: JobPhaseTag.Staged } as const, dueMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
-  const item: OpenItem = { id, position, kind: { tag: OpenKindTag.Job, detail }, element, scope, site: { tag: ItemSiteTag.Staged } };
+  const kind = openKindCreated((definition) => definitionSuspended(state, scope, definition), element, { tag: OpenKindTag.Job, detail });
+  const item: OpenItem = { id, position, kind, element, scope, site: { tag: ItemSiteTag.Staged } };
   return [putItem(issued, item, held), item];
 }
 
@@ -1118,7 +1130,8 @@ export function openInstanceAfterJob(
   const [positioned, position] = issuePosition(reserved);
   const [issued, id] = issueItem(positioned, anchor.id, ItemRole.Subscription);
   const detail = { phase: { tag: JobPhaseTag.Counted } as const, dueMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
-  const item: OpenItem = { id, position, kind: { tag: OpenKindTag.Job, detail }, element, scope, site: { tag: ItemSiteTag.Job } };
+  const kind = openKindCreated((definition) => definitionSuspended(state, scope, definition), element, { tag: OpenKindTag.Job, detail });
+  const item: OpenItem = { id, position, kind, element, scope, site: { tag: ItemSiteTag.Job } };
   return [putItem(issued, item, anchor), item];
 }
 

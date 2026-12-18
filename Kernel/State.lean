@@ -478,6 +478,11 @@ instance with it (`AbstractSetProcessInstanceStateCmd`), so a fact of one execut
 def instanceSuspended (state : State) (scope : ScopeOccurrenceId) : Bool :=
   (state.slots.instances[state.instanceRoot scope]?).any fun data => data.suspension matches .suspended
 
+/-- Whether the job definition `definition` of the process instance of `scope` is suspended
+(`InstanceData.suspendedDefinitions`), which a job created there under it reads (R-31, `OpenKind.created`). -/
+def definitionSuspended (state : State) (scope : ScopeOccurrenceId) (definition : JobDefinitionRef) : Bool :=
+  (state.slots.instances[state.instanceRoot scope]?).any (·.suspendedDefinitions.contains definition)
+
 /-- The name of the process instance of `scope`. -/
 def instanceOf (state : State) (scope : ScopeOccurrenceId) : InstanceName :=
   ((state.scopeOf? (state.instanceRoot scope)).bind (·.calledInstance)).getD (.named state.instanceId)
@@ -756,6 +761,7 @@ def openItem (state : State) (kind : OpenKind) (occurrence : Occurrence) : State
 (`ItemSite.role`: a job's on its job counter, `Feature.Flow.openJob`), hanging on the site's host, if any. -/
 def openSubscription (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
     (site : ItemSite) : State × OpenItem :=
+  let kind := kind.created (state.definitionSuspended scope) element
   let (state, occurrence) := state.reserve element scope site.role
   let (state, position) := state.issuePosition
   let (state, id) := state.issueItem occurrence.id .subscription
@@ -768,10 +774,11 @@ def openSubscription (state : State) (kind : OpenKind) (element : ElementId) (sc
 the others by construction. Its run begins the reservation (`Feature.Subscriptions.fireInstance`). -/
 def openInstanceJob (state : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
     (body : OccurrenceId) : State × OpenItem :=
+  let kind := OpenKind.created (state.definitionSuspended scope) element (.job { phase := .staged, dueMs })
   let (state, held) := state.reserve element scope .element (.multiInstance body)
   let (state, position) := state.issuePosition
   let (state, id) := state.issueItem held.id .subscription
-  let item : OpenItem := { id, position, kind := .job { phase := .staged, dueMs }, element, scope, site := .staged }
+  let item : OpenItem := { id, position, kind, element, scope, site := .staged }
   (state.putItem item held, item)
 
 /-- A Multi-Instance instance's `asyncAfter` job (R-04), opened once the instance completed: a fresh reservation of
@@ -780,11 +787,12 @@ the `job` site in the `counted` phase, the one opener that pairs that phase, sit
 H5). Its run completes the anchor by no flow (`Feature.Subscriptions.fireJob`), whose continuation counts the instance. -/
 def openInstanceAfterJob (state : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
     (body : OccurrenceId) : State × OpenItem :=
+  let kind := OpenKind.created (state.definitionSuspended scope) element (.job { phase := .counted, dueMs })
   let (state, anchor) := state.reserve element scope .job (.multiInstance body)
   let (state, position) := state.issuePosition
   let (state, id) := state.issueItem anchor.id .subscription
   let item : OpenItem :=
-    { id, position, kind := .job { phase := .counted, dueMs }, element, scope, site := .job }
+    { id, position, kind, element, scope, site := .job }
   (state.putItem item anchor, item)
 
 /-- A Compensation Event Sub-Process's `asyncBefore` job (R-07), stood in its handler context `context`, the scope

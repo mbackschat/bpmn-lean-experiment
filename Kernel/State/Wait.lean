@@ -230,15 +230,20 @@ structure JobPhaseView where
   /-- Whether the job stands for a Multi-Instance instance, not its body, though its anchor numbers on the job counter
   (`Hooks.retryCycleOf`). -/
   countsInstance : Bool
+  /-- The kind of the job definition the job is created under, and whether it is a looping element's instance
+  definition, CIB's inner activity's (`BpmnParse.java:2412-2426`), not its body's or a plain element's: the phase-to-kind
+  mapping `Host.jobDefinitions` publishes (R-31). `none` for a Signal delivery job, whose `event` job definition the
+  kernel does not publish. -/
+  definition : Option (JobDefinitionKind × Bool)
 
 def JobPhase.view : JobPhase → JobPhaseView
-  | .before _ => { side := "before", flow := none, countsInstance := false }
-  | .after flow => { side := "after", flow := some flow, countsInstance := false }
-  | .finish => { side := "finish", flow := none, countsInstance := false }
-  | .staged => { side := "instance", flow := none, countsInstance := false }
-  | .counted => { side := "instanceAfter", flow := none, countsInstance := true }
-  | .handler => { side := "before", flow := none, countsInstance := false }
-  | .delivery => { side := "delivery", flow := none, countsInstance := false }
+  | .before _ => { side := "before", flow := none, countsInstance := false, definition := some (.asyncBefore, false) }
+  | .after flow => { side := "after", flow := some flow, countsInstance := false, definition := some (.asyncAfter, false) }
+  | .finish => { side := "finish", flow := none, countsInstance := false, definition := some (.asyncAfter, false) }
+  | .staged => { side := "instance", flow := none, countsInstance := false, definition := some (.asyncBefore, true) }
+  | .counted => { side := "instanceAfter", flow := none, countsInstance := true, definition := some (.asyncAfter, true) }
+  | .handler => { side := "before", flow := none, countsInstance := false, definition := some (.asyncBefore, false) }
+  | .delivery => { side := "delivery", flow := none, countsInstance := false, definition := none }
 
 /-- What a phase may fix of where its job stands (`JobPhase.Stands`): the counter its anchor numbers on, whether the
 anchor continues into a Multi-Instance body, and the element its scope occurrence was entered for, `none` in the process
@@ -390,6 +395,31 @@ address a job through it. -/
 def WaitView.jobSuspension? (view : WaitView) : Option SuspensionState :=
   (view.job.map (·.suspension)) <|> (view.timer.map (·.suspension)) <|> (view.effect.map (·.suspension)) <|>
     view.incident.map fun incident => match incident.subject with | .effect detail => detail.suspension
+
+/-- A job definition of the program as the state names it (R-31): the element it sits on, by its internal identifier,
+which is unique across the processes one program carries, so no definition key is needed; its kind; and whether it is a
+looping element's instance definition (`JobPhaseView.definition`). A host translates a published `JobDefinitionKey` of
+a deployed definition into it. -/
+structure JobDefinitionRef where
+  element : ElementId
+  kind : JobDefinitionKind
+  inner : Bool
+  deriving DecidableEq
+
+/-- `kind` as a job created for `element` under a suspended job definition: its job or Timer suspended, as CIB's
+`JobDeclaration.createJobInstance` takes the definition's suspension state (`JobDeclaration.java:90-104`), with
+`suspended` read for the definition the kind's own phase names (`JobPhaseView.definition`), a Timer's under the Timer
+kind. Any other kind, and a Signal delivery job, which names no definition, is kept as it is. -/
+def OpenKind.created (suspended : JobDefinitionRef → Bool) (element : ElementId) (kind : OpenKind) : OpenKind :=
+  match kind.view.job, kind.view.timer with
+  | some detail, _ =>
+    match detail.phase.view.definition with
+    | some (definition, inner) =>
+      if suspended { element, kind := definition, inner } then .job { detail with suspension := .suspended } else kind
+    | none => kind
+  | none, some armed =>
+    if suspended { element, kind := .timer, inner := false } then .timer { armed with suspension := .suspended } else kind
+  | none, none => kind
 
 /-- The open incident a wait publishes and the incident commands address, as its generation and whether it publishes
 `cancelIncidentProcess`: an incident item's, or a job's or a Timer's whose incident is open (`JobDetail.incidentOpen`,

@@ -477,11 +477,14 @@ def heldList (held : HeldMap) : List Held := held.toList.map fun (occurrence, sc
 
 /-- A process instance's own facts, under its root scope occurrence (`FeatureSlots.instances`): its business key, for a
 called instance the definition its Call bound, kept per instance so recovery never re-resolves it (PC-SCOPE-03,
-PC-MESSAGE-08), and whether it is suspended (`SuspensionState`). -/
+PC-MESSAGE-08), whether it is suspended (`SuspensionState`), and the job definitions of its definition suspended now,
+which a job created in it takes (R-31, `State.definitionSuspended`): only an input writes them, and none does yet, since
+job definition suspension lands with the registry (O-S-2). -/
 structure InstanceData where
   businessKey : Option String := none
   definition : Option DefinitionRef := none
   suspension : SuspensionState := .active
+  suspendedDefinitions : List JobDefinitionRef := []
 
 /-- Feature-owned data. `parkedMap` holds the occurrences that reached a join and wait for its other incoming flows
 (`Kernel.Feature.Flow`), by occurrence, `FeatureSlots.parked` its list view; `heldMap` holds those at an Activity whose InputSet is unavailable

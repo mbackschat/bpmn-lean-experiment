@@ -85,7 +85,8 @@ structure Capabilities where
   jobDefinitions : List JobDefinitionKey
   relations : List String
 
-/-- The job definitions of the root process, in document order and per element its `asyncBefore` job, its `asyncAfter`
+/-- The job definitions of the root process as the state names them (`JobDefinitionRef`), in document order and per
+element its `asyncBefore` job, its `asyncAfter`
 job, then its instances' `asyncBefore` job where it stages them (`Program.stagesInstances`) and their `asyncAfter` job
 (R-04), CIB's at the inner activity, parsed after the body's (`BpmnParse.java:2412-2426`), then each Timer it declares, then per boundary its `asyncAfter` job and its Timer, under the boundary, as CIB parses
 a boundary's continuation before its definition (`BpmnParse.java:3281`): every position where the kernel stands a job
@@ -95,25 +96,35 @@ the profile's compiled decision, so a host never re-derives it from the BPMN; a 
 its own deployed definition. An Event Sub-Process's Timer start is published once, under its start Event, which CIB's
 job definition names (`BpmnParse.java:3483`, `JobDefinitionEntity.java:75`); the copy of its subscription the Event
 Sub-Process holds (`ScopeKind.eventSubProcess`) names no job definition of its own. -/
-def jobDefinitions (program : Program) : List JobDefinitionKey :=
+def jobDefinitionRefs (program : Program) : List JobDefinitionRef :=
   (program.elements.filter fun element => (program.processOf element.header).isNone).flatMap fun element =>
-    let job (id : ElementId) (kind : JobDefinitionKind) (subject : JobSubject := .element) : JobDefinitionKey :=
-      { element := (program.publicId id).value, subject, kind }
+    let job (id : ElementId) (kind : JobDefinitionKind) (inner : Bool := false) : JobDefinitionRef := { element := id, kind, inner }
     let timed (subscription : Subscription) : Bool := subscription.trigger.timer?.isSome
     let own := (element.event?.bind fun (_, event) => event.catch?).toList ++ (element.start?.bind (·.2.subscription)).toList
-    -- A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
-    let subject := if element.bodyStanding then JobSubject.multiInstanceBody else .element
-    (if element.jobBefore then [job element.header.id .asyncBefore subject] else []) ++
-      (if element.jobAfter then [job element.header.id .asyncAfter subject] else []) ++
-      (if program.stagesInstances element.header.id then [job element.header.id .asyncBefore] else []) ++
+    (if element.jobBefore then [job element.header.id .asyncBefore] else []) ++
+      (if element.jobAfter then [job element.header.id .asyncAfter] else []) ++
+      (if program.stagesInstances element.header.id then [job element.header.id .asyncBefore true] else []) ++
       (if (program.standingStart? element.header.id).isSome then [job element.header.id .asyncBefore] else []) ++
       -- A Compensation Event Sub-Process's `asyncBefore` job (R-07, `Element.standsHandler`).
       (if element.standsHandler then [job element.header.id .asyncBefore] else []) ++
-      (if element.envelope?.any (·.multiInstance.any (·.asyncAfter)) then [job element.header.id .asyncAfter] else []) ++
+      (if element.envelope?.any (·.multiInstance.any (·.asyncAfter)) then [job element.header.id .asyncAfter true] else []) ++
       ((own.filter timed).map fun _ => job element.header.id .timer) ++
       (((element.envelope?.map (·.boundaries)).getD []).flatMap fun boundary =>
         (if boundary.envelope.asyncAfter then [job boundary.id .asyncAfter] else []) ++
           if timed boundary.subscription then [job boundary.id .timer] else [])
+
+/-- The published key of the job definition `definition` names (R-31): its element's public identifier, and as subject
+the element, for an instance definition or a plain element, or a looping element's Multi-Instance body, CIB's
+`<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`), whose marks the body stands (`Element.bodyStanding`). The one
+derivation of a key, which publication reads and by which a host names the definition a suspension addresses. -/
+def jobDefinitionKey (program : Program) (definition : JobDefinitionRef) : JobDefinitionKey :=
+  { element := (program.publicId definition.element).value, kind := definition.kind
+    subject := if !definition.inner && (program.element? definition.element).any (·.bodyStanding) then .multiInstanceBody
+      else .element }
+
+/-- The job definitions of the root process as their keys (`jobDefinitionRefs`, `jobDefinitionKey`). -/
+def jobDefinitions (program : Program) : List JobDefinitionKey :=
+  (jobDefinitionRefs program).map (jobDefinitionKey program)
 
 /-- `catches` grouped by channel, each channel once, in the order of its first catch. -/
 def byChannel (catches : List (MessageChannel × CorrelatedCatch)) : List CorrelatedChannel :=

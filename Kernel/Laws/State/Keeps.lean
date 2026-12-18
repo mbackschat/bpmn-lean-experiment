@@ -916,6 +916,9 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
     (fits : SiteFits program site kind element) :
     WellFormed program (s.openSubscription kind element scope site).1 := by
   rw [openSubscription_eq s kind element scope site]
+  -- The item's kind is the one a job created under its definition's suspension takes, which keeps these premises.
+  obtain ⟨waits, sited, timedRole, ⟨jobStands, fits⟩⟩ := created_premises (s.definitionSuspended scope) waits sited timedRole jobStands fits
+  generalize kind.created (s.definitionSuspended scope) element = kind at waits sited timedRole jobStands fits
   have reserves := reserve_reserves s element scope site.role
   have unbodied : site.role ≠ .multiInstanceBody := role_ne_body site
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed .flow stands (reserves.busy formed.busy formed.distinct.occurrencesKeyed)
@@ -988,6 +991,8 @@ theorem openInstanceJob_wellFormed {s : State} (formed : WellFormed program s) (
     (unstarted : ((program.element? element).bind (·.start?)).isSome = false) :
     WellFormed program (s.openInstanceJob dueMs element scope body).1 := by
   rw [openInstanceJob_eq s dueMs element scope body]
+  obtain ⟨made, created, phase⟩ := created_job_kind (s.definitionSuspended scope) element { phase := .staged, dueMs }
+  rw [created]
   have reserves := reserve_reserves s element scope .element (.multiInstance body)
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed ⟨fun _ same => by cases same; exact issuedBody, nofun⟩ stands
     (reserves.busy formed.busy formed.distinct.occurrencesKeyed) (reserves.reach formed.reach)
@@ -1007,10 +1012,10 @@ theorem openInstanceJob_wellFormed {s : State} (formed : WellFormed program s) (
     · exact absurd (named ▸ formed.issued.occurrences occurrence old) fresh
     · rw [new]
       exact reserves.unbegun
-  have waits := job_awaits { phase := .staged, dueMs }
+  have waits := job_awaits made
   refine addItem_wellFormed (item :=
       { id := ⟨reservation.id, .subscription, .fresh t.issuing (t.issueNext + 1)⟩, position := .fresh t.issuing t.issueNext,
-        kind := .job { phase := .staged, dueMs }, element, scope, site := .staged })
+        kind := .job made, element, scope, site := .staged })
     (positioned := fun _ _ same => by
       obtain ⟨rfl, rfl⟩ := Issue.fresh.inj same.symm
       rw [Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getElem?_insert_self]
@@ -1022,7 +1027,7 @@ theorem openInstanceJob_wellFormed {s : State} (formed : WellFormed program s) (
     (fun _ hung => by simp at hung)
     (fun other inside same => absurd same (above other (items_same inside rfl))) unnamed (fun attached => by simp at attached)
     (fun started => by simp [unstarted] at started) (fun working => absurd waits working) (fun found present same => ?_)
-    ⟨job_sited _ _, fun job found occurrence present named => ?_, fun timed => by simp at timed, _, rfl, rfl⟩
+    ⟨job_sited _ _, fun job found occurrence present named => ?_, fun timed => by simp [job_view] at timed, _, rfl, phase⟩
     (fun _ _ _ _ => rfl)
   -- The staged reservation is fresh and numbered on its element's counter.
   · rcases reserves.mem_occurrences present with old | new
@@ -1037,6 +1042,7 @@ theorem openInstanceJob_wellFormed {s : State} (formed : WellFormed program s) (
     · simp only at named
       exact absurd (named ▸ formed.issued.occurrences occurrence old) fresh
     · rw [new, reserves.jobPlace, reserves.kind]
+      rw [phase]
       exact ⟨reserves.unbegun, reserves.role.trans role_staged.symm, stands_staged.mpr ⟨rfl, by simp [placeFor], looping, unstarted⟩⟩
 
 /-- A staged instance (R-01) keeps what has settled: its reservation is fresh and unbegun, and it queues nothing. -/

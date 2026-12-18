@@ -839,8 +839,8 @@ theorem openSubscription_eq (state : State) (kind : OpenKind) (element : Element
             (.item (state.reserve element scope site.role).2.id) }
         { id := ⟨(state.reserve element scope site.role).2.id, .subscription,
             .fresh (state.reserve element scope site.role).1.issuing ((state.reserve element scope site.role).1.issueNext + 1)⟩,
-          position := .fresh (state.reserve element scope site.role).1.issuing (state.reserve element scope site.role).1.issueNext, kind,
-          element, scope, site }
+          position := .fresh (state.reserve element scope site.role).1.issuing (state.reserve element scope site.role).1.issueNext,
+          kind := kind.created (state.definitionSuspended scope) element, element, scope, site }
         (state.reserve element scope site.role).2 := by
   simp only [State.openSubscription, State.issuePosition, State.issueItem, State.issue]
 
@@ -861,7 +861,8 @@ theorem openInstanceJob_eq (state : State) (dueMs : Nat) (element : ElementId) (
               ((state.reserve element scope .element (.multiInstance body)).1.issueNext + 1)⟩,
           position := .fresh (state.reserve element scope .element (.multiInstance body)).1.issuing
             (state.reserve element scope .element (.multiInstance body)).1.issueNext,
-          kind := .job { phase := .staged, dueMs }, element, scope, site := .staged }
+          kind := OpenKind.created (state.definitionSuspended scope) element (.job { phase := .staged, dueMs }),
+          element, scope, site := .staged }
         (state.reserve element scope .element (.multiInstance body)).2 := by
   simp only [State.openInstanceJob, State.issuePosition, State.issueItem, State.issue]
 
@@ -883,7 +884,8 @@ theorem openInstanceAfterJob_eq (state : State) (dueMs : Nat) (element : Element
               ((state.reserve element scope .job (.multiInstance body)).1.issueNext + 1)⟩,
           position := .fresh (state.reserve element scope .job (.multiInstance body)).1.issuing
             (state.reserve element scope .job (.multiInstance body)).1.issueNext,
-          kind := .job { phase := .counted, dueMs }, element, scope, site := .job }
+          kind := OpenKind.created (state.definitionSuspended scope) element (.job { phase := .counted, dueMs }),
+          element, scope, site := .job }
         (state.reserve element scope .job (.multiInstance body)).2 := by
   simp only [State.openInstanceAfterJob, State.issuePosition, State.issueItem, State.issue]
 
@@ -892,6 +894,13 @@ theorem openHandlerJob_eq (state : State) (dueMs : Nat) (priority : Option Int) 
     state.openHandlerJob dueMs priority element context =
       state.openSubscription (.job { phase := .handler, dueMs, priority }) element context .job := by
   simp only [State.openHandlerJob]
+
+/-- A subscription's item is of the kind a job created in its scope occurrence's instance takes (R-31): the one place
+a job's suspension at creation is decided. -/
+theorem openSubscription_kind (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
+    (site : ItemSite) :
+    (state.openSubscription kind element scope site).2.kind = kind.created (state.definitionSuspended scope) element := by
+  simp only [State.openSubscription, State.issuePosition, State.issueItem, State.issue]
 
 /-- The item a subscription opens is open under its key. -/
 theorem openSubscription_item_mem (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
