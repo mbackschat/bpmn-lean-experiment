@@ -190,6 +190,13 @@ theorem runStages_congr {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence}
     runStages hooks ctx occurrence enter state = runStages hooks ctx occurrence enter' state := by
   unfold runStages; rw [same]
 
+/-- `Step.openRootStart` restated. -/
+theorem openRootStart_eq {hooks : Hooks} {ctx : Ctx} {payload : StartPayload} {trigger : StartTrigger}
+    {state : State} : openRootStart hooks ctx payload trigger state = (requireScope state State.root >>= fun _ =>
+      hooks.startValues ctx payload trigger state >>= fun (state, values) =>
+      hooks.writeOutputs ctx State.root values { rule := .outward, source := state.scopeSource State.root } state >>= fun state => offerBegun hooks ctx state >>= fun state =>
+      hooks.openRoot ctx state) := by rfl
+
 /-- A start Event that starts its instance (`startsInstance`) begins in a scope occurrence the state finds. -/
 theorem startsInstance_found {state : State} {scope : ScopeOccurrenceId} (starts : startsInstance state scope = true) :
     ∃ entry, state.scopeOf? scope = some entry := by
