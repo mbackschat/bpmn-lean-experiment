@@ -323,6 +323,7 @@ public import Kernel.Proofs.Concurrency.EqualKept
 public import Kernel.Proofs.Concurrency.EqualKeys
 public import Kernel.Proofs.Concurrency.EqualKind
 public import Kernel.Proofs.Concurrency.EqualLawful
+public import Kernel.Proofs.Concurrency.EqualLink
 public import Kernel.Proofs.Concurrency.EqualLocal
 public import Kernel.Proofs.Concurrency.EqualNames
 public import Kernel.Proofs.Concurrency.EqualOffer
@@ -339,6 +340,7 @@ public import Kernel.Proofs.Concurrency.EqualSeat
 public import Kernel.Proofs.Concurrency.EqualSeatWitness
 public import Kernel.Proofs.Concurrency.EqualSettled
 public import Kernel.Proofs.Concurrency.EqualSignalled
+public import Kernel.Proofs.Concurrency.EqualSound
 public import Kernel.Proofs.Concurrency.EqualSources
 public import Kernel.Proofs.Concurrency.EqualStanding
 public import Kernel.Proofs.Concurrency.EqualTask
