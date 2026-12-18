@@ -4,9 +4,10 @@ Answer-free witnesses for [PC-MESSAGE-03](../../../docs/PRACTICAL-CIB7-COVERAGE-
 - whether a start's values and a process start listener's write reach a root Conditional Event Sub-Process before the start Event begins;
 - whether the listeners of a Message catch, a Message boundary, its interrupted host and an Event-Based arm see the delivered variables;
 - in which order, and marked cancelled or not, the process end listener runs against the other paths' end listeners at a root Terminate End and after an uncaught Error;
-- in which order a cancellation runs the end listeners of a caller, its Call, the called process and the called instance's task.
+- in which order a cancellation runs the end listeners of a caller, its Call, the called process and the called instance's task;
+- whether a BPMN Error a called process's start or end listener raises reaches the Error boundary of its Call or rolls the command back.
 
-Every listener is a JavaScript `camunda:script` that copies or appends what it reads.
+Every listener is a JavaScript `camunda:script` that copies or appends what it reads, or in the two `called-*-listener-raises` models throws a BPMN Error.
 
 ## Models
 
@@ -19,6 +20,8 @@ Every listener is a JavaScript `camunda:script` that copies or appends what it r
 | [trigger-values-arm](trigger-values-arm.bpmn) | The Event-Based Gateway `Gate`, whose end listener copies `refArm` into `seenGate`, with the Message arms `Arm` and `OtherArm`. `Arm`'s start and end listeners copy `refArm` into `seenArmStart` and `seenArmEnd`, before the Human Task `After`. |
 | [root-terminate-ends](root-terminate-ends.bpmn) | A process end listener appending `p` and the cancelled mark (`c` or `n`) to `order`. A fork to the Human Task `Other`, whose end listener appends `o` and its mark, and the Human Task `Trigger`, leading to a root Terminate End. |
 | [root-error-uncaught](root-error-uncaught.bpmn) | The same process and `Other`. `Trigger` leads to an Error End Event `UNHANDLED` that nothing catches. |
+| [called-start-listener-raises](called-start-listener-raises.bpmn) | The Call `Call`, with the Error boundary `Caught` on `RAISED` leading to the Human Task `Handled`, and leaving to the Human Task `After`. The called process's start listener raises `RAISED`; its path is `Called_Start -> Hold -> Called_End`. |
+| [called-end-listener-raises](called-end-listener-raises.bpmn) | The same caller; the called process's end listener raises `RAISED` instead. |
 | [cancel-called-order](cancel-called-order.bpmn) | A caller with the same process end listener. A fork to the Call `Call` and to the `asyncBefore` Service Task `Dispatch`. `Call` has an end listener appending `k`, passes `order` in, and has the interrupting Message boundary `Stop`. The called process has an end listener appending `q`, and the Human Task `Hold`, whose end listener appends `h`. |
 
 ## Schedules
@@ -38,5 +41,7 @@ Every listener is a JavaScript `camunda:script` that copies or appends what it r
 | [root-error-uncaught](root-error-uncaught.scenario.json) | root-error-uncaught | `Trigger` completes into the uncaught Error End, then `Other` completes: whether the process end listener runs once, at the last end, and with which mark. |
 | [cancel-called-order](cancel-called-order.scenario.json) | cancel-called-order | `Dispatch` fails three times into an incident and its process is cancelled while the called instance holds `Hold`: the order and marks in each instance's `order`. |
 | [cancel-called-by-boundary](cancel-called-by-boundary.scenario.json) | cancel-called-order | `Stop` interrupts the Call while the called instance holds `Hold`: the order and marks in each instance's `order`. |
+| [called-start-listener-raises](called-start-listener-raises.scenario.json) | called-start-listener-raises | The instance starts: whether `Handled` waits, `Hold` waits, or the start fails. |
+| [called-end-listener-raises](called-end-listener-raises.scenario.json) | called-end-listener-raises | `Hold` completes in the called instance: whether `Handled` waits, `After` waits, or the completion fails and `Hold` still waits. |
 
 The schedules carry no expected waits or variables; the retained CIB evidence is the answer. No schedule here carries a kernel answer: the kernel and the source reader refuse listeners.
