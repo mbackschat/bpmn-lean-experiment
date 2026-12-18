@@ -49,6 +49,8 @@ import {
   messageStartCandidates,
   populationCommandFromJson,
   publicationFormRefusal,
+  broadcastFormRefusal,
+  evaluationFormRefusal,
   nameWithinBound,
   publishedNames,
   publishedReferences,
@@ -324,7 +326,7 @@ function startRequest(request: StartRequest): Wire {
   return toWire(request);
 }
 
-/** A publication's command-level refusal; it only rejects or refuses as unsupported, so another failure is a defect. */
+/** A command-level refusal, a form's or a publication's criteria's; it only rejects or refuses as unsupported, so another failure is a defect. */
 function refusalParts(refusal: Failure): RefusalParts {
   const record = recorded(refusal);
   if (!record.ok) throw new TypeError("publication-request-unanswered");
@@ -339,7 +341,7 @@ function refusalParts(refusal: Failure): RefusalParts {
   return assertNever(tag);
 }
 
-const criteriaRefusalParts = (refusal: Failure | null): ResolutionParts | null => refusal === null ? null : refusalParts(refusal);
+const commandRefusalParts = (refusal: Failure | null): ResolutionParts | null => refusal === null ? null : refusalParts(refusal);
 
 export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   decodeCommand: (kind, json) => {
@@ -395,13 +397,23 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     const issued = decode<Command>(command);
     if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
     const readings = decode<CompactRegistry>(registry).readings;
-    return criteriaRefusalParts(publicationFormRefusal(issued.publication)
+    return commandRefusalParts(publicationFormRefusal(issued.publication)
       ?? criteriaRefusal(readings, issued.publication.mode === PublishMode.StartOnly, issued.publication.criteria));
+  },
+  broadcastRefusal: (command) => {
+    const issued = decode<Command>(command);
+    if (issued.tag !== CommandTag.Broadcast) throw new TypeError("not a broadcast");
+    return commandRefusalParts(broadcastFormRefusal(issued.broadcast));
+  },
+  evaluationRefusal: (command) => {
+    const issued = decode<Command>(command);
+    if (issued.tag !== CommandTag.EvaluateConditions) throw new TypeError("not a Conditional evaluation");
+    return commandRefusalParts(evaluationFormRefusal(issued.evaluation));
   },
   startRefusal: (summary, command) => {
     const issued = decode<Command>(command);
     if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
-    return criteriaRefusalParts(startCriteriaRefusal(decode<DeploymentSummary>(summary).messageCorrelation, issued.publication.criteria));
+    return commandRefusalParts(startCriteriaRefusal(decode<DeploymentSummary>(summary).messageCorrelation, issued.publication.criteria));
   },
   timerStartCheck: (registry, deployment, startEvent, dueMs, atMs, consumed) =>
     timerStartCheck(decode<CompactRegistry>(registry), deployment === null ? null : decode<DeploymentSummary>(deployment), startEvent, dueMs, atMs,

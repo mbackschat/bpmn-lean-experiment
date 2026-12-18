@@ -17,6 +17,7 @@ import {
   openKindView,
   recorded,
   signalAddressMatches,
+  type Failure,
   type BroadcastIntent,
   type Binding,
   type Issuer,
@@ -39,6 +40,7 @@ import {
   cascadeInstanceId,
   currentDeployments,
   occurrence,
+  refusalOf,
   startInstance,
   startedInstanceId,
   type Broadcast,
@@ -56,6 +58,7 @@ export {
   ReceiverTag,
   ResolutionTag,
   currentDeployments,
+  refusalOf,
   selected,
   startInstance,
   startedInstanceId,
@@ -633,13 +636,25 @@ export function cascadeCommitted(
 }
 
 /**
+ * Lean's `broadcastFormRefusal`: a broadcast's form no stage admits yet, refused before any receiver is sought, a
+ * variable marked transient, until a profile selects the mark, then a tenant selector, while the population has one
+ * tenant. The Temporal host asks it too, so its broadcast path skips no form the kernel refuses.
+ */
+export function broadcastFormRefusal(sent: Broadcast): Failure | null {
+  if ((sent.transients ?? []).length > 0) return { tag: FailureTag.Rejected, code: "transient-variables-not-admitted" };
+  // dynamic-only(extension CIB-LIM-0033): a command, which no admission sees; the population has one tenant
+  if (sent.tenant !== undefined) return { tag: FailureTag.Unsupported, code: "command-tenant-selector" };
+  return null;
+}
+
+/**
  * Broadcast a Signal at `atMs` (PC-SIGNAL-04): every receiver of its address in the snapshot, in the command's `order`
  * or the defined linearization, each its own unit of commitment, the instances it starts named after the command
  * (`startedInstanceId`) and carrying no business key. A broadcast with variables that reaches a program under
  * `signalPayload = none` is `rejected broadcast-variables-not-admitted` before any receiver, an `order` that is no
  * permutation of the snapshot `rejected discovery-order-mismatch`, and a variable marked transient
- * `rejected transient-variables-not-admitted` before anything else, then a tenant selector
- * `unsupported command-tenant-selector`.
+ * `rejected transient-variables-not-admitted` and a tenant selector `unsupported command-tenant-selector` before anything
+ * else (`broadcastFormRefusal`).
  */
 export function broadcast(
   hooks: Hooks,
@@ -650,9 +665,11 @@ export function broadcast(
 ): Refusable<readonly [readonly Instance[], Resolution]> {
   const rejected = (code: string): Refusable<readonly [readonly Instance[], Resolution]> =>
     ({ ok: true, value: [instances, { tag: ResolutionTag.Rejected, code }] });
-  if ((sent.transients ?? []).length > 0) return rejected("transient-variables-not-admitted");
-  // dynamic-only(extension CIB-LIM-0033): a command, which no admission sees; the population has one tenant
-  if (sent.tenant !== undefined) return { ok: true, value: [instances, { tag: ResolutionTag.Unsupported, code: "command-tenant-selector" }] };
+  const form = broadcastFormRefusal(sent);
+  if (form !== null) {
+    const resolution = refusalOf(form);
+    return resolution.ok ? { ok: true, value: [instances, resolution.value] } : resolution;
+  }
   const emission: Emission = {
     address: sent.address, variables: sent.variables, businessKey: null, origin: null, emitter: null, issuer: sent.issuer,
   };

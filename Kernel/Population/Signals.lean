@@ -343,18 +343,26 @@ def cascadeCommitted (hooks : Hooks) (registry : List Deployment) (commandId : S
   | .rejected code => pure (instances, .rejected code)
   | .unsupported code => pure (instances, .unsupported code)
 
+/-- A broadcast's form no stage admits yet, refused before any receiver is sought: a variable marked transient, until a
+profile selects the mark, then a tenant selector, while the population has one tenant. The Temporal host asks it too, so
+its broadcast path skips no form the kernel refuses. -/
+def broadcastFormRefusal (sent : Broadcast) : Option Failure :=
+  if !sent.transients.isEmpty then some (.rejected "transient-variables-not-admitted")
+  else if sent.tenant.isSome then
+    -- dynamic-only(extension CIB-LIM-0033): a command, which no admission sees; the population has one tenant
+    some (.unsupported "command-tenant-selector")
+  else none
+
 /-- Broadcast a Signal at `atMs` (PC-SIGNAL-04): every receiver of its address in the snapshot, in the command's
 `order` or the defined linearization, each its own unit of commitment, the instances it starts named after the command
 (`startedInstanceId`) and carrying no business key. A broadcast with variables that reaches a program under
 `signalPayload = none` is `rejected broadcast-variables-not-admitted` before any receiver, an `order` that is no
 permutation of the snapshot `rejected discovery-order-mismatch`, and a variable marked transient
-`rejected transient-variables-not-admitted` before anything else, then a tenant selector
-`unsupported command-tenant-selector`. -/
+`rejected transient-variables-not-admitted` and a tenant selector `unsupported command-tenant-selector` before anything
+else (`broadcastFormRefusal`). -/
 def broadcast (hooks : Hooks) (registry : List Deployment) (instances : List Instance) (atMs : Nat) (sent : Broadcast) :
     Except String (List Instance × Resolution) := do
-  if !sent.transients.isEmpty then return (instances, .rejected "transient-variables-not-admitted")
-  -- dynamic-only(extension CIB-LIM-0033): a command, which no admission sees; the population has one tenant
-  if sent.tenant.isSome then return (instances, .unsupported "command-tenant-selector")
+  if let some failure := broadcastFormRefusal sent then return (instances, ← refusalOf failure)
   let emission : Emission := { address := sent.address, variables := sent.variables, businessKey := none, issuer := sent.issuer }
   let (snapshot, programs) := receiversOf hooks registry instances emission
   if !sent.variables.isEmpty && programs.any (·.options.signalPayload == SignalPayload.none) then

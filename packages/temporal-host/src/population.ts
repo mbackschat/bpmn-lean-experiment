@@ -793,10 +793,17 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
       if (refusal !== null) return resolve(port, started, refusal);
       return selected(port, started, view.definition);
     }
-    case "broadcast":
+    // The kernel refuses a broadcast's and an evaluation's form before anything else, as a publication's.
+    case "broadcast": {
+      const refusal = port.broadcastRefusal(command);
+      if (refusal !== null) return resolve(port, started, refusal);
       return withPhase(started, { kind: "broadcastScan" });
-    case "evaluateConditions":
+    }
+    case "evaluateConditions": {
+      const refusal = port.evaluationRefusal(command);
+      if (refusal !== null) return resolve(port, started, refusal);
       return selected(port, started, view.definition);
+    }
     case "timerStart":
       // A registered deployment's summary is in its Workflow: the check reads it first (`timerDeployment`).
       return isRegistered(state, view.deploymentId) ? withPhase(started, { kind: "timerDeployment" }) : timerChecked(port, frame, started, null, []);

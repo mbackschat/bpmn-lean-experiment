@@ -385,6 +385,16 @@ export interface PopulationPort<P, S, M> {
    */
   readonly publicationRefusal: (registry: Wire, command: Wire) => ResolutionParts | null;
   /**
+   * A broadcast's refusal when `broadcastFormRefusal` refuses its form, decided before its receivers are scanned
+   * (`Kernel.Population.Signals.broadcast`), else `null`.
+   */
+  readonly broadcastRefusal: (command: Wire) => ResolutionParts | null;
+  /**
+   * A Conditional evaluation's refusal when `evaluationFormRefusal` refuses its form, decided before its scope is read
+   * (`Kernel.Population.Conditions.evaluateConditions`), else `null`.
+   */
+  readonly evaluationRefusal: (command: Wire) => ResolutionParts | null;
+  /**
    * A publication's refusal when `startCriteriaRefusal` refuses its criteria under the reading of `summary`, the
    * deployment of its sole start candidate, decided where it falls through to that start, else `null`.
    */

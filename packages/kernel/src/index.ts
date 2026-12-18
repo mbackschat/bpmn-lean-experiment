@@ -87,6 +87,7 @@ export {
   fanOutNext,
   fanOutPass,
   fanOutRecord,
+  broadcastFormRefusal,
   fanOutSnapshot,
   linearizeReceivers,
   reachOccurrence,
@@ -98,7 +99,7 @@ export {
   type OccurrenceReach,
   type Pending,
 } from "./population/signals.js";
-export { conditionalStartVerdict, type ConditionalStartVerdict } from "./population/conditions.js";
+export { conditionalStartVerdict, evaluationFormRefusal, type ConditionalStartVerdict } from "./population/conditions.js";
 export {
   compactRegistryCount, compactRegistryCurrent, compactRegistryOf, compactRegistryProject, compactRegistryWith, deploy, deploymentSummary,
   emptyCompactRegistry, registerSummary, type CompactRegistry, type CurrentEntry, type DeploymentSummary,

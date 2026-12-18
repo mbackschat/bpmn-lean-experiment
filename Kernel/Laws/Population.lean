@@ -647,9 +647,7 @@ theorem broadcast_held (keeps : StepsKeep hooks good) {registry : List Deploymen
   unfold broadcast at ran
   dsimp only at ran
   split at ran
-  · cases ran; exact held
-  split at ran
-  · cases ran; exact held
+  · obtain ⟨_, _, ran⟩ := bind_ok ran; cases ran; exact held
   split at ran
   · cases ran; exact held
   · split at ran
@@ -679,9 +677,7 @@ theorem evaluateConditions_held (keeps : StepsKeep hooks good) {registry : List 
       · obtain ⟨_, _, ran⟩ := bind_ok ran; cases ran; exact held
   unfold evaluateConditions at ran
   split at ran
-  · cases ran; exact held
-  split at ran
-  · cases ran; exact held
+  · obtain ⟨_, _, ran⟩ := bind_ok ran; cases ran; exact held
   split at ran
   · dsimp only at ran
     split at ran

@@ -289,24 +289,30 @@ export function publicationFormRefusal(publication: Publication): Failure | null
 }
 
 /**
- * A publication's command-level refusal as its resolution: its criteria's (`criteriaRefusal`, `startCriteriaRefusal`) or
- * a reached subscription's (`messageReceivers`). Each only rejects or refuses as unsupported, so another failure is a
- * harness defect.
+ * Lean's `refusalOf`: a command-level refusal as its resolution, a publication's criteria's (`criteriaRefusal`,
+ * `startCriteriaRefusal`), a reached subscription's (`messageReceivers`) or a command's form's. Each only rejects or
+ * refuses as unsupported, so another failure is a harness defect.
  */
-function refused(instances: readonly Instance[], failure: Failure): Refusable<readonly [readonly Instance[], Resolution, string | null]> {
+export function refusalOf(failure: Failure): Refusable<Resolution> {
   const record = recorded(failure);
   if (!record.ok) return { ok: false, error: "publication-request-unanswered" };
   const refusal = record.value;
   switch (refusal.tag) {
     case FailureTag.Rejected:
-      return { ok: true, value: [instances, { tag: ResolutionTag.Rejected, code: refusal.code }, null] };
+      return { ok: true, value: { tag: ResolutionTag.Rejected, code: refusal.code } };
     case FailureTag.Unsupported:
-      return { ok: true, value: [instances, { tag: ResolutionTag.Unsupported, code: refusal.code }, null] };
+      return { ok: true, value: { tag: ResolutionTag.Unsupported, code: refusal.code } };
     case FailureTag.RolledBack:
     case FailureTag.SemanticFailure:
       return { ok: false, error: "publication-refusal-not-command-level" };
   }
   return assertNever(refusal.tag);
+}
+
+/** A publication's refusal (`refusalOf`) with its instances unchanged and no delivered instance. */
+function refused(instances: readonly Instance[], failure: Failure): Refusable<readonly [readonly Instance[], Resolution, string | null]> {
+  const resolution = refusalOf(failure);
+  return resolution.ok ? { ok: true, value: [instances, resolution.value, null] } : resolution;
 }
 
 /**
