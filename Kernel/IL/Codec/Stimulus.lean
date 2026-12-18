@@ -276,9 +276,39 @@ def scriptRequestToJson (request : ScriptRequest) : Json :=
   Json.mkObj [("format", Json.str request.format), ("source", Json.str request.source),
     ("bindings", bindingsToJson request.bindings)]
 
-/-- A host request as a harness reports it, `{kind: "script", request}`. -/
+/-- A listener event's wire name: `start`, `end`, `cancelledEnd` or `take`. -/
+def listenerEventToJson : ListenerEvent → Json
+  | .start => "start"
+  | .end false => "end"
+  | .end true => "cancelledEnd"
+  | .take => "take"
+
+/-- The listener event `listenerEventToJson` names. -/
+def listenerEventFromJson (json : Json) : Except String ListenerEvent := do
+  match ← json.getStr? with
+  | "start" => pure .start
+  | "end" => pure (.end false)
+  | "cancelledEnd" => pure (.end true)
+  | "take" => pure .take
+  | other => throw s!"unknown listener event {other}"
+
+/-- A listener request, `{key, holder, event, position, bindings}`, its bindings in the canonical `bindings` order. -/
+def listenerRequestFromJson (json : Json) : Except String ListenerRequest := do
+  fields json ["key", "holder", "event", "position", "bindings"]
+  pure { key := ← json.getObjValAs? String "key", holder := ← json.getObjValAs? String "holder"
+         event := ← listenerEventFromJson (← json.getObjVal? "event"), position := ← json.getObjValAs? Nat "position"
+         bindings := ← bindingsAt json "bindings" }
+
+/-- The members `listenerRequestFromJson` reads back. -/
+def listenerRequestToJson (request : ListenerRequest) : Json :=
+  Json.mkObj [("key", Json.str request.key), ("holder", Json.str request.holder), ("event", listenerEventToJson request.event),
+    ("position", Json.num (request.position : Int)), ("bindings", bindingsToJson request.bindings)]
+
+/-- A host request as a harness reports it, `{kind: "script" | "listener", request}`; an answer echoes it beside the
+answer (`answersFromJson`). -/
 def hostRequestToJson : HostRequest → Json
   | .script payload => Json.mkObj [("kind", "script"), ("request", scriptRequestToJson payload)]
+  | .listener payload => Json.mkObj [("kind", "listener"), ("request", listenerRequestToJson payload)]
 
 /-- Whether an answered value lies in the Script value domain (SCRIPT-SEMANTICS-SPEC, selected contract, item 5): null,
 for `undefined` and `null` alike, a Boolean, an Integer in Java's non-negative `int` range, or a String within the
@@ -302,17 +332,45 @@ def hostAnswerFromJson (json : Json) : Except String HostAnswer := do
   | "unsupported" => fields json ["kind", "code"]; pure (.unsupported (← json.getObjValAs? String "code"))
   | other => throw s!"unknown script answer kind {other}"
 
-/-- An input's `answers`, `[{request, answer}]`: absent is `[]`. Two answers to one request (`ScriptRequest.sameKey`)
-refuse the input, so the answer a request reads never depends on the list's order. -/
+/-- A host's answer to a listener request: `{kind: "ran", writes}`, `{kind: "raised", code, message?, writes}`,
+`{kind: "thrown", message}` or `{kind: "unsupported", code}`. -/
+def listenerAnswerFromJson (json : Json) : Except String ListenerAnswer := do
+  match ← kindOf json with
+  | "ran" => fields json ["kind", "writes"]; pure (.ran (← bindingsAt json "writes"))
+  | "raised" =>
+    fields json ["kind", "code", "writes"] ["message"]
+    pure (.raised (← json.getObjValAs? String "code") (← optionalString json "message") (← bindingsAt json "writes"))
+  | "thrown" => fields json ["kind", "message"]; pure (.thrown (← json.getObjValAs? String "message"))
+  | "unsupported" => fields json ["kind", "code"]; pure (.unsupported (← json.getObjValAs? String "code"))
+  | other => throw s!"unknown listener answer kind {other}"
+
+/-- One answer entry, the request as `hostRequestToJson` reported it with the host's answer beside it:
+`{kind, request, answer}`. -/
+def answerFromJson (entry : Json) : Except String Answer := do
+  fields entry ["kind", "request", "answer"]
+  match ← kindOf entry with
+  | "script" =>
+    pure (.script (← scriptRequestFromJson (← entry.getObjVal? "request")) (← hostAnswerFromJson (← entry.getObjVal? "answer")))
+  | "listener" =>
+    pure (.listener (← listenerRequestFromJson (← entry.getObjVal? "request"))
+      (← listenerAnswerFromJson (← entry.getObjVal? "answer")))
+  | other => throw s!"unknown host request kind {other}"
+
+/-- An input's `answers`, `[{kind, request, answer}]`: absent is `[]`. Two answers to one script request
+(`ScriptRequest.sameKey`) or to one listener key refuse the input, so the answer a request reads never depends on the
+list's order. -/
 def answersFromJson (json : Json) : Except String Answers := do
   match optionalField json "answers" with
   | none => pure []
   | some entries =>
-    let answers ← (← entries.getArr?).toList.mapM fun entry => do
-      fields entry ["request", "answer"]
-      pure (← scriptRequestFromJson (← entry.getObjVal? "request"), ← hostAnswerFromJson (← entry.getObjVal? "answer"))
-    let repeated := answers.zipIdx.any fun ((request, _), index) => (answers.drop (index + 1)).any (·.1.sameKey request)
-    if repeated then throw "two answers to one script request" else pure answers
+    let answers ← (← entries.getArr?).toList.mapM answerFromJson
+    let scripts := answers.filterMap Answer.script?
+    let listeners := answers.filterMap Answer.listener?
+    if scripts.zipIdx.any fun ((request, _), index) => (scripts.drop (index + 1)).any (·.1.sameKey request) then
+      throw "two answers to one script request"
+    else if listeners.zipIdx.any fun ((request, _), index) => (listeners.drop (index + 1)).any (·.1.key == request.key) then
+      throw "two answers to one listener request"
+    else pure answers
 
 /-- The firing a start stimulus states when its trigger is a Timer: the start it names, if any, and the due instant its
 trigger's logical time gives. A single-instance run checks it before the step (`Run.runStep`). -/

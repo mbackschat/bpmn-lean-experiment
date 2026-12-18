@@ -1267,6 +1267,35 @@ test("guard 18 reads only kernel paths, so a large commit outside the kernel nev
   ]);
 });
 
+/** The modules that may name a host request or its answers: their types, a step's stop and an input. */
+const hostRequestCarriers = new Set([
+  "Kernel/State/Request.lean", "Kernel/State/Failure.lean", "Kernel/State/Input.lean", "packages/kernel/src/state/request.ts",
+  "packages/kernel/src/state/failure.ts", "packages/kernel/src/state/input.ts",
+]);
+
+test("no runtime state holds a host request or an answer, so a listener key never reaches a publication or the platform", () => {
+  // A listener request's key is valid only with its input (SCRIPT-SEMANTICS-SPEC, host-evaluated values item 4). What
+  // the kernel publishes and the State codec writes is read off `State`, so a state module that named a request or an
+  // answer could carry one there; the package index offers none of the key's builders, so no host, engine API or
+  // platform module can build or read one (guard 4).
+  const named = /^(HostRequest|Answers?|ListenerRequest|ListenerAnswer)$/u;
+  const leanState = ["Kernel/State.lean", ...readdirSync(path.join(repositoryRoot, "Kernel/State")).filter((file) => file.endsWith(".lean"))
+    .map((file) => `Kernel/State/${file}`)];
+  const tsState = readdirSync(path.join(repositoryRoot, "packages/kernel/src/state")).filter((file) => file.endsWith(".ts"))
+    .map((file) => `packages/kernel/src/state/${file}`);
+  const names = (file: string): string[] => {
+    const text = readFileSync(path.join(repositoryRoot, file), "utf8");
+    return (file.endsWith(".lean") ? tokenizeLean(text) : tokenizeTypeScript(text)).tokens.map((token) => token.text);
+  };
+  const found = [...leanState, ...tsState].filter((file) => !hostRequestCarriers.has(file) && names(file).some((name) => named.test(name)));
+  const stateText = readFileSync(path.join(repositoryRoot, "packages/kernel/src/state.ts"), "utf8");
+  const stateInterface = stateText.slice(stateText.indexOf("export interface State {"), stateText.indexOf("\n}\n", stateText.indexOf("export interface State {")));
+  if (tokenizeTypeScript(stateInterface).tokens.some((token) => named.test(token.text))) found.push("packages/kernel/src/state.ts: State");
+  const index = readFileSync(path.join(repositoryRoot, "packages/kernel/src/index.ts"), "utf8");
+  if (/\b(ListenerRequest|ListenerHolder|ListenerAnswer|listenerKey|UnitOf)\b/u.test(index)) found.push("packages/kernel/src/index.ts");
+  assert.deepEqual(found, []);
+});
+
 test("the tree passes guard 21: every row has a fixture that carries its traced members", () => {
   assert.deepEqual(rowFixtureFindings(tree.root), []);
 });

@@ -55,7 +55,7 @@ def scriptValue (context : EvalContext) (format source : String) : Evaluation :=
   | some (.thrown _) => .failure "script-thrown"
   | some (.unsupported code) => .unsupported code
   | none =>
-    if context.answers.length < context.bounds.scriptAnswers then .request (.script request)
+    if context.answers.scripts.length < context.bounds.scriptAnswers then .request (.script request)
     -- dynamic-only(capacity): how many scripts a closure evaluates is the run's data; admission refuses every script site
     else .unsupported "script-answer-bound"
 

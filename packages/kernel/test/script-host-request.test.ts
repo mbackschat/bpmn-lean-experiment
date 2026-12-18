@@ -44,9 +44,12 @@ const stimulus = (raw: Json) => {
   return decoded.value[1];
 };
 
-/** An answer to the script `text` over `bindings`, in its wire form. */
+/** An answer to the script `text` over `bindings`, in its wire form: the request as reported, with the reply beside it. */
 const answer = (bindings: Json[], reply: Json, text = source): Json =>
-  ({ request: { format: "javascript", source: text, bindings }, answer: reply });
+  ({ kind: "script", request: { format: "javascript", source: text, bindings }, answer: reply });
+/** An answer to the listener request whose opaque key is `key`, in its wire form. */
+const listenerAnswer = (key: string, reply: Json, event = "end"): Json =>
+  ({ kind: "listener", request: { key, holder: "T", event, position: 0, bindings: [] }, answer: reply });
 /** The bindings the input parameter's script sees: the start variables in name order. */
 const seen = [wireBinding("a", integer(1)), wireBinding("b", integer(2))];
 
@@ -184,6 +187,43 @@ test("the evaluate entry asks for, takes and refuses a script expression's answe
   const variables = [wireBinding("a", integer(1))];
   const request = { format: "javascript", source: "a", bindings: [wireBinding("a", integer(1))] };
   assert.deepEqual(evaluate(inlineCondition("a"), variables), { request: { kind: "script", request } });
-  assert.deepEqual(evaluate(inlineCondition("a"), variables, 0, [{ request, answer: { kind: "value", value: integer(7) } }]), { value: integer(7) });
-  assert.deepEqual(evaluate(inlineCondition("a"), variables, 0, [{ request, answer: { kind: "thrown", message: "x" } }]), { failure: "script-thrown" });
+  assert.deepEqual(evaluate(inlineCondition("a"), variables, 0, [{ kind: "script", request, answer: { kind: "value", value: integer(7) } }]), { value: integer(7) });
+  assert.deepEqual(evaluate(inlineCondition("a"), variables, 0, [{ kind: "script", request, answer: { kind: "thrown", message: "x" } }]), { failure: "script-thrown" });
+});
+
+test("listener answers neither answer a script nor count against Bounds.scriptAnswers", () => {
+  const bounds = {
+    containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
+    scriptAnswers: 1, closureSteps: 100000, closureWork: 10000000,
+  };
+  const keyed = program({ inputs: [structuredMapping("x", [script()])] }, { bounds });
+  const outcome = step(keyed, null, stimulus(startJson([listenerAnswer("k", { kind: "ran", writes: [] })])));
+  assert.equal(outcome.ok ? null : outcome.failure.tag, "request");
+});
+
+test("the stimulus codec reads every listener answer form beside a script answer", () => {
+  const replies = [
+    { kind: "ran", writes: [wireBinding("w", integer(1))] },
+    { kind: "raised", code: "E", message: "m", writes: [] },
+    { kind: "raised", code: "E", writes: [] },
+    { kind: "thrown", message: "boom" },
+    { kind: "unsupported", code: "listener-host-object" },
+  ];
+  const entries = replies.map((reply, index) => listenerAnswer(`k${index}`, reply, ["start", "end", "cancelledEnd", "take", "end"][index]));
+  const decoded = stimulusFromJson(startJson([answer(seen, { kind: "value", value: integer(3) }), ...entries]));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+});
+
+test("the stimulus codec refuses two answers to one listener key, whatever their replies", () => {
+  const twice = stimulusFromJson(startJson([listenerAnswer("k", { kind: "ran", writes: [] }), listenerAnswer("k", { kind: "thrown", message: "x" }, "start")]));
+  assert.deepEqual(twice, { ok: false, refusal: "codec.malformed: two answers to one listener request" });
+});
+
+test("the stimulus codec refuses an answer entry without its request's kind", () => {
+  const bare = stimulusFromJson(startJson([{ request: { format: "javascript", source, bindings: seen }, answer: { kind: "value", value: integer(3) } }]));
+  assert.equal(bare.ok, false);
+});
+
+test("the stimulus codec refuses an unknown listener event", () => {
+  assert.equal(stimulusFromJson(startJson([listenerAnswer("k", { kind: "ran", writes: [] }, "leave")])).ok, false);
 });

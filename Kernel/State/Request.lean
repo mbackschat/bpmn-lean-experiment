@@ -85,10 +85,32 @@ structure ScriptRequest where
 def ScriptRequest.sameKey (left right : ScriptRequest) : Bool :=
   left.format == right.format && left.source == right.source && Value.identicalBindings left.bindings right.bindings
 
+/-- The point a listener runs at: an element's or process's `start`, its `end`, `cancelled` when a removal ends it
+(CIB's `execution.isCanceled()`), or a Sequence Flow's `take`. -/
+inductive ListenerEvent where
+  | start
+  | «end» (cancelled : Bool)
+  | take
+  deriving DecidableEq
+
+/-- An execution listener with a handler (`ListenerHandler`) that a step asks its host to run; a script listener asks a
+`ScriptRequest`. The listener is the `position`th of the `event` listeners of `holder`, the element, Sequence Flow or
+process whose list holds it, which the host finds in the program it deployed. `key` is the opaque canonical encoding of
+the occurrence or instance it runs for, its event and its position: the host only echoes it, and the kernel matches an
+answer by equality with the key it computes again, so a key is valid only with its input and never reaches an
+observation. `bindings` are the variables it sees, as a script request's. -/
+structure ListenerRequest where
+  key : String
+  holder : String
+  event : ListenerEvent
+  position : Nat
+  bindings : List (String × Value)
+
 /-- Guarded type: what a step asks its host to evaluate before it can commit. A request is never an outcome: a host
 answers it and runs the input again, and one that reaches a recorder is a harness failure (`Failure.recorded`). -/
 inductive HostRequest where
   | script (payload : ScriptRequest)
+  | listener (payload : ListenerRequest)
 
 /-- The host's answer to a script request: the value it completed with, inside the Script value domain, `undefined`
 answered as `null`; the message it threw; or `unsupported` with the code of what the profile cannot represent (a
@@ -98,12 +120,44 @@ inductive HostAnswer where
   | thrown (message : String)
   | unsupported (code : String)
 
-/-- The answers an input carries, each with the request it answers, at most one per key (`ScriptRequest.sameKey`),
-which the stimulus decoder checks, so the answer a request reads never depends on the list's order. -/
-abbrev Answers := List (ScriptRequest × HostAnswer)
+/-- The host's answer to a listener request: it ran, with the variables it wrote in order; it threw a BPMN error with
+`code` and its optional `message` after its `writes`; it threw anything else, with its message; or `unsupported` with
+the code of what the profile cannot represent. -/
+inductive ListenerAnswer where
+  | ran (writes : List (String × Value))
+  | raised (code : String) (message : Option String) (writes : List (String × Value))
+  | thrown (message : String)
+  | unsupported (code : String)
+
+/-- One answer an input carries, with the request it answers. -/
+inductive Answer where
+  | script (request : ScriptRequest) (answer : HostAnswer)
+  | listener (request : ListenerRequest) (answer : ListenerAnswer)
+
+/-- The script request an answer answers, if it answers one. -/
+def Answer.script? : Answer → Option (ScriptRequest × HostAnswer)
+  | .script request answer => some (request, answer)
+  | .listener _ _ => none
+
+/-- The listener request an answer answers, if it answers one. -/
+def Answer.listener? : Answer → Option (ListenerRequest × ListenerAnswer)
+  | .script _ _ => none
+  | .listener request answer => some (request, answer)
+
+/-- The answers an input carries, each with the request it answers, at most one per key (`ScriptRequest.sameKey`, a
+listener request's `key`), which the stimulus decoder checks, so the answer a request reads never depends on the list's
+order. -/
+abbrev Answers := List Answer
+
+/-- The answers to script requests, in order. -/
+def Answers.scripts (answers : Answers) : List (ScriptRequest × HostAnswer) := answers.filterMap Answer.script?
 
 /-- The answer `answers` holds for `request`, if any. -/
 def Answers.answerTo (answers : Answers) (request : ScriptRequest) : Option HostAnswer :=
-  (answers.find? fun (asked, _) => asked.sameKey request).map (·.2)
+  (answers.scripts.find? fun (asked, _) => asked.sameKey request).map (·.2)
+
+/-- The answer `answers` holds for the listener request whose key is `key`, if any. -/
+def Answers.listenerAnswer (answers : Answers) (key : String) : Option ListenerAnswer :=
+  ((answers.filterMap Answer.listener?).find? fun (asked, _) => asked.key == key).map (·.2)
 
 end Kernel

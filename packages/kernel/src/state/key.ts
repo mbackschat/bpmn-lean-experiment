@@ -478,7 +478,8 @@ function rootText(root: UnitRoot): string {
  * own step (`null` at the root), the unit that queued it, its depth, its 64-bit fingerprint, bit for bit Lean's, a
  * skew-binary jump pointer to an ancestor (Myers 1983), so two keys meet in O(log depth). Built only by `unitRoot` and
  * `pushUnit`; compared only by `compareUnitKey`, `sameUnitKey` and `breadthUnitKey`, never by `===` on structure, since
- * two equal keys need not be one object. Never a wire value: a unit key never outlives its closure.
+ * two equal keys need not be one object. Never a wire value the host reads: a unit key never outlives its closure, and a
+ * listener request's key carries its opaque encoding (`listenerKey`), valid only with its input.
  */
 export interface UnitKey {
   readonly root: UnitRoot;

@@ -108,7 +108,7 @@ import {
   type Declared, type DeploymentSource,
 } from "./run/population.js";
 import {
-  conditionalVerdictAnswer, fanOutScript, instanceIdAnswer, linearizedAnswer, messageReceiversAnswer, boolFlag, nullableAt,
+  conditionalVerdictAnswer, fanOutScript, instanceIdAnswer, linearizedAnswer, listenerKeysAnswer, messageReceiversAnswer, boolFlag, nullableAt,
   projectedPart, reachAnswers, signalAddressJson, signalReceiversAnswer, startCandidatesAnswer, timerChecks,
   transientHooks, transientWritesAnswer,
 } from "./run/fixture.js";
@@ -972,6 +972,7 @@ const fixtureEntries: Readonly<Record<string, (fixture: unknown, input: unknown)
   linearizeReceivers: (_fixture, input) => linearizedAnswer(input),
   fanOut: (_fixture, input) => fanOutScript(input),
   instanceId: (_fixture, input) => instanceIdAnswer(input),
+  listenerKeys: () => listenerKeysAnswer(),
   signalAddress: (_fixture, input) => {
     const address = decodeSignalAddress(field(input, "address", "fixture"));
     if (!address.ok) throw new Error(`fixture: ${address.refusal}`);

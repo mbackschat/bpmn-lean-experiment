@@ -122,7 +122,7 @@ export { orderedFilter, orderedFind, orderedGetD, orderedInsertIfNew, orderedMap
 export {
   breadthUnitKey, childScope, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareScopeSlot, compareUnitKey,
   committedOrdinal, type FreshIssue, freshIssue, occurrenceAnchor, tokenUnit,
-  type Issue, issueNumber, issuerText, occurrenceId, occurrenceIdParts, occurrenceIdScope, sameIssuerFields, sameUnitKey, scopeEncloses, scopeHead, scopeParent, scopeSegments,
+  type Issue, issueNumber, freshIssueOf, issuerLead, issuerText, occurrenceId, pushUnit, rootScope, type UnitRoot, type UnitStep, UnitStepTag, occurrenceIdParts, occurrenceIdScope, sameIssuerFields, sameUnitKey, scopeEncloses, scopeHead, scopeParent, scopeSegments,
   type UnitKey, unitRoot, UnitRootTag, calledBy, type InstanceName, instanceText, instanceTextWith, renameInstanceName, type OccurrenceName,
   compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey, roleRank, sameInstanceName, type NamedRole, roleMember, spelledRole,
   activationRoleIsBody, activationRoleIsElement, activationRoleIsFlowNode, activationRoleIsJob, activationRolePublished,
@@ -131,14 +131,15 @@ export {
 } from "./state/key.js";
 export {
   type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareClaimSlot, compareIssuePlace, compareOccurrenceKey, committedScope, finishUnit, idleUnit, type Issued, type IssuingUnit, issuerFor, issuerUnit,
-  type IssueTable, issueNotAfter, occurrenceFresh, positionOutsideIssueTable, positionUnit, offerBase, offerUnit, readyUnit, scopeFresh, seedUnit,
+  type IssueTable, issueNotAfter, issuerOf, type ListenerHolder, ListenerHolderTag, listenerKey, occurrenceFresh, positionOutsideIssueTable, positionUnit, offerBase, offerUnit, readyUnit, scopeFresh, seedUnit,
 } from "./state/issue.js";
 export {
   type OrderedMap, orderedAny, orderedCount, orderedEntries, orderedErase, orderedGet, orderedHas, orderedInsert, orderedPut, orderedSize, orderedTake,
   orderedKeyAbove, orderedKeyBelow,
 } from "./state/occurrence.js";
 export {
-  type Answers, answerTo, type HostAnswer, HostAnswerTag, type HostRequest, HostRequestTag, sameKey, type ScriptRequest, valueIdentical,
+  type Answer, AnswerTag, type Answers, answerTo, type HostAnswer, HostAnswerTag, type HostRequest, HostRequestTag, type ListenerAnswer, ListenerAnswerTag,
+  listenerAnswer, ListenerEvent, type ListenerRequest, sameKey, scriptAnswers, type ScriptRequest, valueIdentical,
 } from "./state/request.js";
 import {
   committed, type Failure, failed, failedWith, FailureTag, haltCode, haltFailure, HaltTag, locatedFailure, type StepFailure, rollBack, type RecordedFailure, recorded, requested, type Result, SemanticCause,

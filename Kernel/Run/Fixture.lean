@@ -227,4 +227,32 @@ def instanceIdAnswer (input : Json) : Except String Json := do
     | some emitter => Population.cascadeInstanceId commandId deploymentId startEvent emitter
     | none => Population.startedInstanceId commandId deploymentId startEvent
 
+/-- The keys of fixed listener holders that cover every form a key writes: each unit root and step, a fresh and a
+committed issue, every role, a called instance, both holders, every event, and texts whose UTF-8 and UTF-16 lengths
+differ or that hold the encoding's own delimiters (`ListenerHolder.listenerKey`). The TypeScript fixture builds the same
+holders, so the unit pairing holds the two encodings equal, and its test pins each key's text and that no two coincide. -/
+def listenerKeysAnswer : Json :=
+  let segment : CommittedSegment := { element := ⟨"Sub"⟩, ordinal := 1 }
+  let committed : CommittedOccurrence := { scope := [segment], element := ⟨"T"⟩, ordinal := 3 }
+  let roots : List UnitRoot := [.seed, .input, .idle [segment], .offer committed 2, .finish [segment] ⟨"MI"⟩ 4,
+    .ready [segment] none 5, .ready [] (some committed) 6]
+  let input := UnitKey.ofRoot .input
+  let steps : List UnitStep := [.signal 1, .token 2, .idle 3, .offer 4 5, .finish 6 7, .ready 8 9]
+  let deep := (input.push (.signal 0)).push (.token 2)
+  let units := roots.map UnitKey.ofRoot ++ steps.map input.push ++ [deep]
+  let name (process : InstanceName) (element : String) (activation : Issue) (role : ActivationRole) : OccurrenceName :=
+    { processInstanceId := process, element := ⟨element⟩, activation, role }
+  let called : InstanceName := .called (.named "I") ⟨"Call"⟩ (.fresh deep 1)
+  let plain := ListenerHolder.occurrence (name (.named "I") "T" 3 .element)
+  let holders : List ListenerHolder :=
+    [plain, .occurrence (name (.named "I") "T" 3 .multiInstanceBody), .occurrence (name (.named "I") "T" 3 .job),
+      .occurrence (name (.named "I") "T;1" 3 .element), .occurrence (name (.named "I") "T" 13 .element),
+      .occurrence (name (.named "I1:T") "" 3 .element), .occurrence (name (.named "é") "𝔘" 3 .element),
+      .occurrence (name called "T" (.fresh deep 2) .element), .process (.named "I"), .process called] ++
+    units.map fun unit => .occurrence (name (.named "I") "T" (.fresh unit 0) .element)
+  let keys := [plain.listenerKey (ListenerEvent.end false) 0, plain.listenerKey (ListenerEvent.end true) 0, plain.listenerKey .take 0,
+    plain.listenerKey .start 12] ++
+    holders.map (·.listenerKey .start 0)
+  Json.arr (keys.map Json.str).toArray
+
 end Kernel.Run

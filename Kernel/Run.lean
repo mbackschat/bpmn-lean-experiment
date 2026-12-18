@@ -670,6 +670,7 @@ def fixtureAnswer (fixture : Json) : Except String Json := do
   | "linearizeReceivers" => linearizedAnswer input
   | "fanOut" => fanOutScript input
   | "instanceId" => instanceIdAnswer input
+  | "listenerKeys" => pure listenerKeysAnswer
   | "signalAddress" => signalAddressJson <$> Codec.signalAddressFromJson (← input.getObjVal? "address")
   | "conditionChoices" =>
     let (_, decoded, _) ← Codec.firingStimulusFromJson (← input.getObjVal? "stimulus")

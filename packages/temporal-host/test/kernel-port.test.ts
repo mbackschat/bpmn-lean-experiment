@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 
-const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as
+const { hostRecorded, kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as
   typeof import("../src/kernel-port.ts");
 
 const { EffectResultKind } = await import(new URL("../dist/port.js", import.meta.url).href) as
@@ -46,10 +46,14 @@ test("a stimulus's stated time reaches the kernel as its atMs", () => {
   assert.equal(decoded.input.firing, null, "a stimulus that states no firing carries none");
 });
 
-test("a stimulus that brings its own script answers is refused, since only the host's loop authors them", () => {
-  // SCRIPT-SEMANTICS-SPEC, host-evaluated values item 3: a caller-supplied answer would decide a script value no host
-  // evaluated. An empty list is refused too, so the rule never depends on what a caller sends.
-  for (const answers of [[], [{ request: { format: "javascript", source: "1", bindings: [] }, answer: { kind: "value", value: 1 } }]]) {
+test("a stimulus that brings its own answers is refused, since only the host's loop authors them", () => {
+  // SCRIPT-SEMANTICS-SPEC, host-evaluated values item 3: a caller-supplied answer would decide a script value or a
+  // listener's effect no host evaluated. An empty list is refused too, so the rule never depends on what a caller sends.
+  const script = { kind: "script", request: { format: "javascript", source: "1", bindings: [] }, answer: { kind: "value", value: 1 } };
+  const listener = {
+    kind: "listener", request: { key: "k", holder: "T", event: "end", position: 0, bindings: [] }, answer: { kind: "ran", writes: [] },
+  };
+  for (const answers of [[], [script], [listener]]) {
     assert.throws(
       () => kernelPort.decodeStimulus({ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 0, answers } as never),
       /host-authored/u,
@@ -365,4 +369,11 @@ test("a business Map keyed `$` round-trips through the interned continuation cod
     assert.throws(() => kernelPort.encodeState({ ...started.state, batchSignals: [{}] } as never), /running batch/u);
     assert.ok((encoded as { strings: string[] }).strings.includes("repeated-business-text"), "the text is interned");
   }
+});
+
+test("a listener request is a host failure, never a recorded outcome, so its opaque key never reaches the history", () => {
+  // The key is valid only with its input (SCRIPT-SEMANTICS-SPEC, host-evaluated values item 4): a request that reached a
+  // recorder would carry it into the history and on to the platform.
+  const payload = { key: "on1:I1:Tc3;0;e0;", holder: "T", event: "end", position: 0, bindings: [] };
+  assert.throws(() => hostRecorded({ tag: "request", request: { tag: "listener", payload } } as never), /host-request-unanswered/u);
 });

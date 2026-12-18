@@ -395,7 +395,8 @@ end Spine
 /-- The key of one unit of a closure's work, one micro-step (DC4, DC20): its root and the steps from the root down to it,
 innermost first, with their spine, which `push` extends and `parent?` reads, so neither copies the path. Structural and
 the same in every schedule: when a unit ran is the run log's (`Step.RunLog`), never the key's. A unit key never
-outlives its closure: the commit empties every family keyed by one (`Step.orderJournal`). Never a wire value. -/
+outlives its closure: the commit empties every family keyed by one (`Step.orderJournal`). Never a wire value the host
+reads: a listener request's key carries its opaque encoding (`ListenerHolder.listenerKey`), valid only with its input. -/
 structure UnitKey where
   root : UnitRoot
   path : List UnitStep

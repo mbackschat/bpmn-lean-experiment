@@ -36,6 +36,7 @@ import {
   type WriteSource,
   type Writer,
   answerTo,
+  scriptAnswers,
   committed,
   instanceRoot,
   semanticFailure,
@@ -125,7 +126,7 @@ function scriptValue(context: EvalContext, format: string, source: string): Eval
   const answers = context.answers ?? [];
   const answer = answerTo(answers, request);
   if (answer === null) {
-    return answers.length < context.bounds.scriptAnswers
+    return scriptAnswers(answers).length < context.bounds.scriptAnswers
       ? { tag: EvaluationTag.Request, request: { tag: HostRequestTag.Script, payload: request } }
       // dynamic-only(capacity): how many scripts a closure evaluates is the run's data; admission refuses every script site
       : { tag: EvaluationTag.Unsupported, code: "script-answer-bound" };

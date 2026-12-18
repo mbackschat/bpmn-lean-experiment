@@ -26,6 +26,7 @@ import {
 import { kindTable } from "./value.js";
 import {
   ActivationRole,
+  AnswerTag,
   CommandActionTag,
   CommandSubjectTag,
   CriterionTargetTag,
@@ -35,6 +36,8 @@ import {
   HostAnswerTag,
   HostRequestTag,
   InputTag,
+  ListenerAnswerTag,
+  ListenerEvent,
   ModifyInstructionTag,
   PlacementSiteTag,
   SignalAddressTag,
@@ -49,11 +52,14 @@ import {
   VariableTarget,
   type CorrelationMatch,
   type CriterionTarget,
+  type Answer,
   type Answers,
   type DeliveryTrigger,
   type EffectOutcome,
   type HostAnswer,
   type HostRequest,
+  type ListenerAnswer,
+  type ListenerRequest,
   type RecordedFailure,
   type Input,
   type Issuer,
@@ -65,6 +71,7 @@ import {
   type ScriptRequest,
   type StartTrigger,
   sameKey,
+  scriptAnswers,
   roleMember,
 } from "../../state.js";
 import {
@@ -609,13 +616,37 @@ export function scriptRequestToJson(request: ScriptRequest): JsonValue {
   return { format: request.format, source: request.source, bindings: bindingsToJson(request.bindings) };
 }
 
-/** A host request as a harness reports it, `{kind: "script", request}`. */
+/** A listener event's wire names (Lean's `listenerEventToJson`). */
+const listenerEvents: ReadonlySet<string> = new Set(Object.values(ListenerEvent));
+
+/** A listener request, `{key, holder, event, position, bindings}`, its bindings in the canonical `bindings` order. */
+function listenerRequestFromJson(json: unknown): ListenerRequest {
+  fields(json, ["key", "holder", "event", "position", "bindings"]);
+  const event = get(stringField(json, "event"));
+  if (!listenerEvents.has(event)) throw new Refusal(`unknown listener event ${event}`);
+  return {
+    key: get(stringField(json, "key")), holder: get(stringField(json, "holder")), event: event as ListenerEvent,
+    position: get(nat.decode(objValD(json, "position"))), bindings: bindingsAt(json, "bindings"),
+  };
+}
+
+/** The members `listenerRequestFromJson` reads back. */
+export function listenerRequestToJson(request: ListenerRequest): JsonValue {
+  return { key: request.key, holder: request.holder, event: request.event, position: request.position, bindings: bindingsToJson(request.bindings) };
+}
+
+/**
+ * A host request as a harness reports it, `{kind: "script" | "listener", request}`; an answer echoes it beside the answer
+ * (`answersFromJson`).
+ */
 export function hostRequestToJson(request: HostRequest): JsonValue {
   switch (request.tag) {
     case HostRequestTag.Script:
       return { kind: "script", request: scriptRequestToJson(request.payload) };
+    case HostRequestTag.Listener:
+      return { kind: "listener", request: listenerRequestToJson(request.payload) };
   }
-  return assertNever(request.tag);
+  return assertNever(request);
 }
 
 /**
@@ -672,19 +703,68 @@ function hostAnswerFromJson(json: unknown): HostAnswer {
 }
 
 /**
- * An input's `answers`, `[{request, answer}]`: absent is `[]`. Two answers to one request (`sameKey`) refuse the input,
- * so the answer a request reads never depends on the list's order.
+ * A host's answer forms to a listener request: `{kind: "ran", writes}`, `{kind: "raised", code, message?, writes}`,
+ * `{kind: "thrown", message}` or `{kind: "unsupported", code}`.
+ */
+const listenerAnswers = kindTable<ListenerAnswerTag, (json: unknown) => ListenerAnswer>({
+  [ListenerAnswerTag.Ran]: (json) => {
+    fields(json, ["kind", "writes"]);
+    return { tag: ListenerAnswerTag.Ran, writes: bindingsAt(json, "writes") };
+  },
+  [ListenerAnswerTag.Raised]: (json) => {
+    fields(json, ["kind", "code", "writes"], ["message"]);
+    return {
+      tag: ListenerAnswerTag.Raised, code: get(stringField(json, "code")), message: optionalString(json, "message"),
+      writes: bindingsAt(json, "writes"),
+    };
+  },
+  [ListenerAnswerTag.Thrown]: (json) => {
+    fields(json, ["kind", "message"]);
+    return { tag: ListenerAnswerTag.Thrown, message: get(stringField(json, "message")) };
+  },
+  [ListenerAnswerTag.Unsupported]: (json) => {
+    fields(json, ["kind", "code"]);
+    return { tag: ListenerAnswerTag.Unsupported, code: get(stringField(json, "code")) };
+  },
+});
+
+function listenerAnswerFromJson(json: unknown): ListenerAnswer {
+  const kind = get(kindOf(json));
+  const decode = listenerAnswers(kind);
+  if (decode === undefined) throw new Refusal(`unknown listener answer kind ${kind}`);
+  return decode(json);
+}
+
+/** One answer entry, the request as `hostRequestToJson` reported it with the host's answer beside it: `{kind, request, answer}`. */
+function answerFromJson(entry: unknown): Answer {
+  fields(entry, ["kind", "request", "answer"]);
+  const kind = get(kindOf(entry));
+  if (kind === AnswerTag.Script) {
+    return { tag: AnswerTag.Script, request: scriptRequestFromJson(present(entry, "request")), answer: hostAnswerFromJson(present(entry, "answer")) };
+  }
+  if (kind === AnswerTag.Listener) {
+    return {
+      tag: AnswerTag.Listener, request: listenerRequestFromJson(present(entry, "request")), answer: listenerAnswerFromJson(present(entry, "answer")),
+    };
+  }
+  throw new Refusal(`unknown host request kind ${kind}`);
+}
+
+/**
+ * An input's `answers`, `[{kind, request, answer}]`: absent is `[]`. Two answers to one script request (`sameKey`) or to
+ * one listener key refuse the input, so the answer a request reads never depends on the list's order.
  */
 function answersFromJson(json: unknown): Answers {
   const entries = optionalField(json, "answers");
   if (entries === undefined) return [];
   if (!Array.isArray(entries)) throw new Refusal("expected JSON array");
-  const answers = entries.map((entry: unknown) => {
-    fields(entry, ["request", "answer"]);
-    return [scriptRequestFromJson(present(entry, "request")), hostAnswerFromJson(present(entry, "answer"))] as const;
-  });
-  const repeated = answers.some(([request], index) => answers.slice(index + 1).some(([other]) => sameKey(other, request)));
-  if (repeated) throw new Refusal("two answers to one script request");
+  const answers = entries.map(answerFromJson);
+  const scripts = scriptAnswers(answers);
+  if (scripts.some(([request], index) => scripts.slice(index + 1).some(([other]) => sameKey(other, request)))) {
+    throw new Refusal("two answers to one script request");
+  }
+  const keys = answers.flatMap((entry) => entry.tag === AnswerTag.Listener ? [entry.request.key] : []);
+  if (new Set(keys).size !== keys.length) throw new Refusal("two answers to one listener request");
   return answers;
 }
 

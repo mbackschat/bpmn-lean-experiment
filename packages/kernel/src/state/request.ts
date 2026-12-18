@@ -74,13 +74,36 @@ export function sameKey(left: ScriptRequest, right: ScriptRequest): boolean {
   return left.format === right.format && left.source === right.source && bindingsIdentical(left.bindings, right.bindings);
 }
 
-export enum HostRequestTag { Script = "script" }
+/**
+ * The point a listener runs at (Lean's `ListenerEvent`): an element's or process's start, its end, cancelled when a
+ * removal ends it (CIB's `execution.isCanceled()`), or a Sequence Flow's take.
+ */
+export enum ListenerEvent { Start = "start", End = "end", CancelledEnd = "cancelledEnd", Take = "take" }
+
+/**
+ * An execution listener with a handler that a step asks its host to run (Lean's `ListenerRequest`): the `position`th of
+ * the `event` listeners of `holder`, the element, Sequence Flow or process whose list holds it. `key` is the opaque
+ * canonical encoding of the occurrence or instance it runs for, its event and its position: the host only echoes it, and
+ * the kernel matches an answer by equality with the key it computes again, so a key is valid only with its input and
+ * never reaches an observation. `bindings` are the variables it sees, as a script request's.
+ */
+export interface ListenerRequest {
+  readonly key: string;
+  readonly holder: string;
+  readonly event: ListenerEvent;
+  readonly position: number;
+  readonly bindings: readonly Binding[];
+}
+
+export enum HostRequestTag { Script = "script", Listener = "listener" }
 
 /**
  * Guarded type: what a step asks its host to evaluate before it can commit. A request is never an outcome: a host answers
  * it and runs the input again, and one that reaches a recorder is a harness failure (`recorded`).
  */
-export type HostRequest = { readonly tag: HostRequestTag.Script; readonly payload: ScriptRequest };
+export type HostRequest =
+  | { readonly tag: HostRequestTag.Script; readonly payload: ScriptRequest }
+  | { readonly tag: HostRequestTag.Listener; readonly payload: ListenerRequest };
 
 export enum HostAnswerTag { Value = "value", Thrown = "thrown", Unsupported = "unsupported" }
 
@@ -93,10 +116,44 @@ export type HostAnswer =
   | { readonly tag: HostAnswerTag.Thrown; readonly message: string }
   | { readonly tag: HostAnswerTag.Unsupported; readonly code: string };
 
-/** The answers an input carries, each with the request it answers, at most one per key, which the stimulus decoder checks. */
-export type Answers = readonly (readonly [ScriptRequest, HostAnswer])[];
+export enum ListenerAnswerTag { Ran = "ran", Raised = "raised", Thrown = "thrown", Unsupported = "unsupported" }
+
+/**
+ * The host's answer to a listener request (Lean's `ListenerAnswer`): it ran, with the variables it wrote in order; it
+ * threw a BPMN error with `code` and its optional `message` after its `writes`; it threw anything else, with its
+ * message; or `unsupported` with the code of what the profile cannot represent.
+ */
+export type ListenerAnswer =
+  | { readonly tag: ListenerAnswerTag.Ran; readonly writes: readonly Binding[] }
+  | { readonly tag: ListenerAnswerTag.Raised; readonly code: string; readonly message: string | null; readonly writes: readonly Binding[] }
+  | { readonly tag: ListenerAnswerTag.Thrown; readonly message: string }
+  | { readonly tag: ListenerAnswerTag.Unsupported; readonly code: string };
+
+export enum AnswerTag { Script = "script", Listener = "listener" }
+
+/** One answer an input carries, with the request it answers (Lean's `Answer`). */
+export type Answer =
+  | { readonly tag: AnswerTag.Script; readonly request: ScriptRequest; readonly answer: HostAnswer }
+  | { readonly tag: AnswerTag.Listener; readonly request: ListenerRequest; readonly answer: ListenerAnswer };
+
+/**
+ * The answers an input carries, each with the request it answers, at most one per key (`sameKey`, a listener request's
+ * `key`), which the stimulus decoder checks.
+ */
+export type Answers = readonly Answer[];
+
+/** The answers to script requests, in order (Lean's `Answers.scripts`). */
+export function scriptAnswers(answers: Answers): readonly (readonly [ScriptRequest, HostAnswer])[] {
+  return answers.flatMap((entry) => entry.tag === AnswerTag.Script ? [[entry.request, entry.answer] as const] : []);
+}
 
 /** The answer `answers` holds for `request`, if any (Lean's `Answers.answerTo`). */
 export function answerTo(answers: Answers, request: ScriptRequest): HostAnswer | null {
-  return answers.find(([asked]) => sameKey(asked, request))?.[1] ?? null;
+  return scriptAnswers(answers).find(([asked]) => sameKey(asked, request))?.[1] ?? null;
+}
+
+/** The answer `answers` holds for the listener request whose key is `key`, if any (Lean's `Answers.listenerAnswer`). */
+export function listenerAnswer(answers: Answers, key: string): ListenerAnswer | null {
+  for (const entry of answers) if (entry.tag === AnswerTag.Listener && entry.request.key === key) return entry.answer;
+  return null;
 }

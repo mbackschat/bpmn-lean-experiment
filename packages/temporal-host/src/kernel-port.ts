@@ -133,9 +133,9 @@ export type HostInput = Readonly<{ input: Input; firing: TimerFiring | null }>;
 export { defaultBounds, isJavascriptFormat } from "@bpmn-lean/kernel";
 
 /**
- * A step's failure as the host records it. A script request is a host failure, never an outcome: this host runs no
- * request loop yet (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 9), and admission refuses
- * every script site, so no admitted program reaches one.
+ * A step's failure as the host records it. A host request, a script's or a listener's, is a host failure, never an
+ * outcome: this host runs no request loop yet (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 9),
+ * and admission refuses every script site and every listener, so no admitted program reaches one.
  */
 export function hostRecorded(failure: Failure): RecordedFailure {
   const record = recorded(failure);
@@ -149,9 +149,9 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   requirements: hostRequirements,
   capabilities: (program) => capabilitiesJson(definitionCapabilities(program)),
   decodeStimulus: (json) => {
-    // Only the host's request loop authors script answers (SCRIPT-SEMANTICS-SPEC, host-evaluated values item 3).
+    // Only the host's request loop authors answers (SCRIPT-SEMANTICS-SPEC, host-evaluated values item 3).
     if (typeof json === "object" && json !== null && !Array.isArray(json) && Object.hasOwn(json, "answers")) {
-      throw new Error("stimulus-answers: script answers are host-authored, never a caller's");
+      throw new Error("stimulus-answers: answers to host requests are host-authored, never a caller's");
     }
     const [commandId, input, firing] = decoded(firingStimulusFromJson(json), "stimulus");
     return { commandId, input: { input, firing } };
