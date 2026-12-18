@@ -39,7 +39,7 @@ import {
   type Subscription,
 } from "./types.js";
 import {
-  armingReads, beginReads, expressionReads, mappingReads, meets, noNames, releaseReads, union, type NameSet,
+  armingReads, beginReads, expressionReads, mappingReads, meets, noNames, releaseReads, retryReads, union, type NameSet,
 } from "./reads.js";
 import { workReader } from "./types/work.js";
 
@@ -93,8 +93,9 @@ export function deliveredWrites(program: Program, element: Element): boolean {
 
 /**
  * What `element` reads and writes when it runs through in the closure: it begins, its outputs read their sources and
- * write their targets, a Call maps its inputs and outputs, its outgoing conditions are evaluated, and an Event
- * Sub-Process whose start carries a delivery's variables writes every name (`deliveredWrites`).
+ * write their targets, a Call maps its inputs and outputs, its outgoing conditions are evaluated, a failed job of it
+ * evaluates its retry cycle (`retryReads`), and an Event Sub-Process whose start carries a delivery's variables writes
+ * every name (`deliveredWrites`).
  */
 export function footprint(program: Program, element: Element): Footprint {
   const outputs = elementEnvelope(element)?.outputs ?? [];
@@ -105,7 +106,7 @@ export function footprint(program: Program, element: Element): Footprint {
     return condition === null ? [] : [condition];
   }).reduce((found, condition) => union(found, expressionReads(condition)), noNames);
   return {
-    reads: union(union(beginReads(program, element), mappingReads(outputs)), conditions),
+    reads: union(union(union(beginReads(program, element), mappingReads(outputs)), conditions), retryReads(element)),
     writes: {
       names: [...outputs.map((mapping) => mapping.target), ...copiedMappings(call?.outputs ?? []).map((mapping) => mapping.target)],
       all: allVariables(call?.outputs ?? []).length > 0 || deliveredWrites(program, element),

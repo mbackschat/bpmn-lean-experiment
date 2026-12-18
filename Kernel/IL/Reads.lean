@@ -80,6 +80,18 @@ def valueReads : ValueSource → NameSet
 def valuesRead (values : List ValueSource) : NameSet :=
   values.foldl (fun found value => found.union (valueReads value)) {}
 
+/-- What a failed job of `element` evaluates for its retry cycle (`Hooks.retryCycleOf`, R-44): every cycle the element,
+its loop's inner instances and its boundaries carry, over the first one the failing job's site picks. The failed job's
+run is a unit of the closure, so a branch writing a name a cycle reads races it. Admission refuses an expression cycle
+under every profile, the order-invariant one included (`job.retryCycleExpression`), so no admitted program reads one
+here; the account names the read all the same, as the evaluation is the kernel's. -/
+def retryReads (element : Element) : NameSet :=
+  let own := (element.envelope?.map fun envelope => envelope.retryCycles ++
+    ((envelope.multiInstance.map (·.retryCycles)).getD []) ++ envelope.boundaries.flatMap (·.envelope.retryCycles)).getD []
+  let event := ((element.event?.map (·.2.envelope.retryCycles)) <|> (element.gateway?.map (·.2.envelope.retryCycles)) <|>
+    (element.start?.map (·.2.envelope.retryCycles))).getD []
+  valuesRead (own ++ event)
+
 /-- What a copy list reads: its mappings' sources, and every name for a `variables="all"` entry. -/
 def copyReads (copies : List VariableCopy) : NameSet :=
   (mappingReads (copiedMappings copies)).union { all := !(allVariables copies).isEmpty }

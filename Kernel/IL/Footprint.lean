@@ -43,15 +43,16 @@ def deliveredWrites (program : Program) (element : Element) : Bool :=
       (view.signal.isSome && program.options.signalPayload == .variables)
 
 /-- What `element` reads and writes when it runs through in the closure: it begins (`beginReads`), its outputs read their sources
-and write their targets, a Call maps its inputs and outputs, its outgoing conditions are evaluated, and an Event
-Sub-Process whose start carries a delivery's variables writes every name (`deliveredWrites`). -/
+and write their targets, a Call maps its inputs and outputs, its outgoing conditions are evaluated, a failed job of it
+evaluates its retry cycle (`retryReads`), and an Event Sub-Process whose start carries a delivery's variables writes
+every name (`deliveredWrites`). -/
 def footprint (program : Program) (element : Element) : Footprint :=
   let outputs := (element.envelope?.map (·.outputs)).getD []
   let call := element.activity?.bind fun (_, payload) => payload.work.call?
   let conditions := (element.outgoing.filterMap fun flow => (program.flow? flow).bind (·.condition)).foldl
     (fun found condition => found.union (expressionReads condition)) {}
   let callOutputs := (call.map fun work => (copiedMappings work.outputs).map (·.target)).getD []
-  { reads := ((beginReads program element).union (mappingReads outputs)).union conditions,
+  { reads := (((beginReads program element).union (mappingReads outputs)).union conditions).union (retryReads element),
     writes := { names := outputs.map (·.target) ++ callOutputs,
                 all := call.any (fun work => !(allVariables work.outputs).isEmpty) || deliveredWrites program element } }
 

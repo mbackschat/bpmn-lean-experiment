@@ -26,6 +26,8 @@ import {
   elementActivity,
   elementEnvelope,
   elementEvent,
+  elementGateway,
+  elementStart,
   eventPayloadThrow,
   programDecision,
   throwView,
@@ -118,6 +120,21 @@ export const mappingReads = (mappings: readonly Mapping[]): NameSet =>
 export const valuesRead = (values: readonly (ValueSource | null)[]): NameSet =>
   values.reduce<NameSet>((found, value) =>
     value === null || value.tag === ValueSourceTag.Literal ? found : union(found, expressionReads(value.body)), noNames);
+
+/**
+ * Lean's `retryReads`: what a failed job of `element` evaluates for its retry cycle (`hooks.ts#retryCycleOf`, R-44):
+ * every cycle the element, its loop's inner instances and its boundaries carry, over the first one the failing job's
+ * site picks. The failed job's run is a unit of the closure, so a branch writing a name a cycle reads races it. Admission
+ * refuses an expression cycle under every profile, the order-invariant one included (`job.retryCycleExpression`), so no
+ * admitted program reads one here; the account names the read all the same, as the evaluation is the kernel's.
+ */
+export function retryReads(element: Element): NameSet {
+  const envelope = elementEnvelope(element);
+  const own = envelope === null ? [] : [...envelope.retryCycles, ...(envelope.multiInstance?.retryCycles ?? []),
+    ...envelope.boundaries.flatMap((boundary) => boundary.envelope.retryCycles)];
+  const payload = elementEvent(element)?.[1] ?? elementGateway(element)?.[1] ?? elementStart(element)?.[1] ?? null;
+  return valuesRead([...own, ...(payload?.envelope.retryCycles ?? [])]);
+}
 
 /** What a copy list reads: its mappings' sources, and every name for a `variables="all"` entry. */
 export const copyReads = (copies: readonly VariableCopy[]): NameSet =>
