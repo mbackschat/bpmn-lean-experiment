@@ -83,8 +83,8 @@ inductive ImplementationFamily where
 (`ExternalTaskEntity.java:519-545`): its `errorRef` as written, `none` when absent, for which CIB skips the definition;
 its `code`, the `errorCode` of the Error with that id, or else the `errorRef` text itself, as CIB resolves it; its
 `expression`, `none` when absent, which never matches; and its `camunda:`-qualified `errorCodeVariable` and
-`errorMessageVariable`. Admission refuses every one (`work.service.externalErrorDefinition`) until H1. -/
--- guard-exception(19): refused whole with its holder (`work.service.externalErrorDefinition`), so no field is read.
+`errorMessageVariable`, which admission refuses (`work.service.externalErrorDefinition.variables`). The worker's report
+evaluates the others (`Kernel.Feature.Work.definedError`, CIB-EXT-0066). -/
 structure ExternalErrorDefinition where
   errorRef : Option String
   code : Option String

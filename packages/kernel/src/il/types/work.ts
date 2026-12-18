@@ -87,15 +87,15 @@ export enum ImplementationFamily {
  * Error (`ExternalTaskEntity.java:519-545`): its `errorRef` as written, `null` when absent, for which CIB skips the
  * definition; its `code`, the `errorCode` of the Error with that id, or else the `errorRef` text itself, as CIB resolves
  * it; its `expression`, `null` when absent, which never matches; and its `camunda:`-qualified `errorCodeVariable` and
- * `errorMessageVariable`. Admission refuses every one (`work.service.externalErrorDefinition`) until H1.
+ * `errorMessageVariable`, which admission refuses (`work.service.externalErrorDefinition.variables`). The worker's
+ * report evaluates the others (`feature/work.ts#definedError`, CIB-EXT-0066).
  */
 export interface ExternalErrorDefinition {
-  // guard-exception(19): refused whole with its holder (`work.service.externalErrorDefinition`), so no field is read.
   readonly errorRef: string | null;
-  readonly code: string | null; // guard-exception(19): as `errorRef`.
-  readonly expression: Expression | null; // guard-exception(19): as `errorRef`.
-  readonly codeVariable: string | null; // guard-exception(19): as `errorRef`.
-  readonly messageVariable: string | null; // guard-exception(19): as `errorRef`.
+  readonly code: string | null;
+  readonly expression: Expression | null;
+  readonly codeVariable: string | null;
+  readonly messageVariable: string | null;
 }
 
 /**
