@@ -547,11 +547,13 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
   let locals (values : List (String × Value)) := if rule == .outputSet then [] else values
   match outcome with
   | .success patch workerLocals => do
-    -- dynamic-only(mechanism CIB-LIM-0090): a worker's locals are an input; their placement through `localPlace` lands with R-N3
-    if !workerLocals.isEmpty then .error (.unsupported "effect-worker-locals")
-    admitValues ctx.program.options.bounds (patch.map (·.2))
+    admitValues ctx.program.options.bounds ((patch ++ workerLocals).map (·.2))
     let results := (activity.map (·.work.results)).getD []
-    let (own, rest) := patch.partition fun (name, _) => results.contains name
+    -- A worker's locals follow the result's other values, which take the same place (`localPlace`), so a local
+    -- replaces the value of its name, as CIB writes its `localVariables` after its `variables`
+    -- (`ExternalTaskEntity.java:509-517`, R-N3 E1).
+    let (own, rest) := (patch.partition fun (name, _) => results.contains name).map id
+      fun rest => rest.filter (fun (name, _) => !workerLocals.any (·.1 == name)) ++ workerLocals
     -- An instance that is its own frame writes no outputs under `activityLocals` (`effectCompletion`), but a failure
     -- of theirs still fails the result, so they are evaluated here for it.
     if (place matches .instance) && rule == .activityLocals then

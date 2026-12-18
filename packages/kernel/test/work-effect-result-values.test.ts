@@ -17,7 +17,9 @@ import type { Outcome, State } from "@bpmn-lean/kernel";
 import { activity, base, mapping, serviceWork, task, variable, withOptions, wired } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-function resultWithReceipt(envelope: Json, localValues: string): Outcome {
+function resultWithReceipt(envelope: Json, localValues: string, outcome: Json = {
+  kind: "success", outputs: [{ name: "receipt", value: { kind: "string", value: "r-1" } }],
+}): Outcome {
   const decoded = decodeProgram(wired(withOptions(task(activity("T", serviceWork(), envelope))(base()), {
     localValues, undeclaredWrite: "atInstanceRoot",
   })));
@@ -27,18 +29,18 @@ function resultWithReceipt(envelope: Json, localValues: string): Outcome {
     { kind: "start", instanceId: "I", variables: [{ name: "order", value: { kind: "string", value: "A-17" } }] },
     {
       kind: "effectResult", occurrence: { processInstanceId: "I", elementId: "T", activation: 1 },
-      outcome: { kind: "success", outputs: [{ name: "receipt", value: { kind: "string", value: "r-1" } }] },
+      outcome,
     },
   ];
-  let outcome: Outcome | null = null;
+  let answer: Outcome | null = null;
   for (const raw of stimuli) {
     const stimulus = stimulusFromJson({ commandId: "c", ...raw });
     assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
-    outcome = step(decoded.value, state, stimulus.value[1]);
-    if (!outcome.ok) return outcome;
-    state = outcome.value;
+    answer = step(decoded.value, state, stimulus.value[1]);
+    if (!answer.ok) return answer;
+    state = answer.value;
   }
-  return outcome!;
+  return answer!;
 }
 
 const rootNames = (outcome: Outcome): unknown =>
@@ -54,4 +56,28 @@ test("the OutputSet reading rejects it, and a task without mappings, which CIB m
   const undeclared = { ok: false, failure: { tag: "rejected", code: "undeclared-output" } };
   assert.deepEqual(resultWithReceipt(mapped, "outputSet"), undeclared);
   assert.deepEqual(rootNames(resultWithReceipt({}, "activityLocals")), ["order", "receipt"]);
+});
+
+// R-N3 E1: an external task worker's `localVariables` are placed as the result's other values are, after them.
+const workerLocal = (outputs: Json[]): Json => ({
+  kind: "success", outputs, locals: [{ name: "w", value: { kind: "string", value: "local" } }],
+});
+
+test("a worker's local ends with a mapped task, read by its outputs, and lands outside one without mappings", () => {
+  const copied = { inputs: [mapping("correlationId", variable("order"))], outputs: [mapping("copied", variable("w"))] };
+  assert.deepEqual(rootNames(resultWithReceipt(copied, "activityLocals", workerLocal([]))), ["copied", "order"]);
+  assert.deepEqual(rootNames(resultWithReceipt({}, "activityLocals", workerLocal([]))), ["order", "w"]);
+});
+
+test("a worker's local follows the result's value of its name, which it replaces", () => {
+  const outputs = [{ name: "w", value: { kind: "string", value: "variable" } }];
+  const final = resultWithReceipt({}, "activityLocals", workerLocal(outputs));
+  assert.ok(final.ok);
+  assert.deepEqual(new Map(variablesOf(final.value.variables)).get(rootScope)?.find(([name]) => name === "w")?.[1],
+    { tag: "string", value: "local" });
+});
+
+test("the OutputSet reading rejects a worker's local as it rejects any undeclared value", () => {
+  assert.deepEqual(resultWithReceipt({}, "outputSet", workerLocal([])),
+    { ok: false, failure: { tag: "rejected", code: "undeclared-output" } });
 });

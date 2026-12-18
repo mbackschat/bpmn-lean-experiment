@@ -902,14 +902,18 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
   const locals = (values: readonly Binding[]): readonly Binding[] => rule === LocalValues.OutputSet ? [] : values;
   switch (outcome.tag) {
     case EffectOutcomeTag.Success: {
-      // dynamic-only(mechanism CIB-LIM-0090): a worker's locals are an input; their placement through `localPlace` lands with R-N3
-      if (outcome.locals.length > 0) return failed(FailureTag.Unsupported, "effect-worker-locals");
-      const admitted = admitValues(ctx.program.options.bounds, outcome.outputs.map(([, value]) => value));
+      const admitted = admitValues(ctx.program.options.bounds, [...outcome.outputs, ...outcome.locals].map(([, value]) => value));
       if (!admitted.ok) return failedWith(admitted.failure);
       const activity = element === null ? null : elementActivity(element);
       const results = activity === null ? [] : workResults(activity[1].work);
       const own = outcome.outputs.filter(([name]) => results.includes(name));
-      const rest = outcome.outputs.filter(([name]) => !results.includes(name));
+      // A worker's locals follow the result's other values, which take the same place (`localPlace`), so a local
+      // replaces the value of its name, as CIB writes its `localVariables` after its `variables`
+      // (`ExternalTaskEntity.java:509-517`, R-N3 E1).
+      const rest = [
+        ...outcome.outputs.filter(([name]) => !results.includes(name) && !outcome.locals.some(([local]) => local === name)),
+        ...outcome.locals,
+      ];
       // An instance that is its own frame writes no outputs under `ActivityLocals` (`effectCompletion`), but a failure
       // of theirs still fails the result, so they are evaluated here for it.
       if (place.tag === LocalPlaceTag.Instance && rule === LocalValues.ActivityLocals) {

@@ -39,11 +39,8 @@ test("a Service Task's technical failure is unsupported when the profile leaves 
     [["committed", null], ["unsupported", "effect-technical-failure"]]);
 });
 
-test("an external task worker's locals and failure report are refused by their own codes until R-N3 lands", () => {
+test("an external task worker's failure report is refused by its own code until R-N3 lands", () => {
   const binding = [{ name: "x", value: { kind: "integer", value: 1 } }];
-  const completed: Json = { kind: "effectResult", commandId: "done", occurrence, outcome: { kind: "success", outputs: [], locals: binding } };
-  assert.deepEqual(outcomes(task(activity("T", serviceWork()))(base()), completed),
-    [["committed", null], ["unsupported", "effect-worker-locals"]]);
   const reported: Json = {
     kind: "effectResult", commandId: "fail", occurrence,
     outcome: { kind: "technicalFailure", message: "down", worker: { retries: 2, variables: binding, locals: [] } },

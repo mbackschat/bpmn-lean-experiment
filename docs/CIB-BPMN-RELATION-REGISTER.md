@@ -29,6 +29,8 @@ The counts below cover only live entries recorded by this project, one lane per 
 | Confirmed normative deviations | 1 | 14 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
 | CIB interpretations of BPMN gaps or inconsistencies | 50 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 61 | 3 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
+
+| CIB extension records | 62 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
 | Known CIB limitations within reviewed scope | 127 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
@@ -3471,6 +3473,16 @@ BPMN 2.0.2 §10.5.1 delivers a thrown Signal to every receiver at once and has n
 **Evidence:** The cited pinned source (**H**, 2026-12-18); `packages/kernel/test/signal-throw-asynchronous.test.ts`, run ungated and replayed through `kernelRun`; `Laws.Subscriptions.trigger_keeps` (`SubscriptionsOps.schedule`, `deliver`) and `Laws.Hooks.retryCycleOf_delivery`.
 
 **Boundary:** The thrower's own instance. Not covered: other instances' receivers, which the population fans out from `BroadcastIntent` without the scheduled reach; a process-level Signal start's delivery job, which has no instance yet (CIB-LIM-0146's class); the business key's drop, which only a start shows; the job's priority, which the kernel leaves unset; the CIB runner's mapping of the delivery job, owed with the first retained scenario.
+
+### CIB-EXT-0066 — an external task worker's report beyond its outputs
+
+**Status:** Selected bounded extension under the [`cibseven-2.2.0`](../profiles/cibseven-2.2.0/profile.json) and [`cibseven-2.2.0-scope-chain`](../profiles/cibseven-2.2.0-scope-chain/profile.json) profiles, which list it, in effect wherever they admit an external task ([CIB-EXT-0061](#cib-ext-0061--a-cib-implementation-without-a-binding-is-carried-as-an-opaque-handler-key)); the standards profile admits none, so it never meets the report (R-N3, 2026-12-18, after a cold interpretation review)
+
+BPMN 2.0.2 has no worker protocol: a Service Task's implementation is opaque and completes on its result (§13.3.3). CIB Seven `2.2.0` lets an external task's worker complete it with `variables` and `localVariables`, writing the variables through `setVariables` and then the locals through `setVariablesLocal` on the task's execution (`persistence/entity/ExternalTaskEntity.java:375-389`, `:509-517`). The kernel carries the locals on a successful effect result (`EffectOutcome.success`'s `locals`) and places them as it places the result's other values under `LocalValues.activityLocals` ([CIB-EXT-0015](#cib-ext-0015--serial-business-task-enclosing-inputs-and-local-results), `Work.localPlace`): in the Activity's frame, read by its output mappings and ending with it, or in the enclosing scope occurrence while no other path is live there. A local follows the values and replaces a value of its name, since both take the same place.
+
+**Evidence:** The cited pinned source (**H**, 2026-12-18); `packages/kernel/test/work-effect-result-values.test.ts`.
+
+**Boundary:** A worker's locals on a success. Not covered: a worker's failure report, its retries, variables and locals, and the task's `camunda:errorEventDefinition`s, refused with the worker protocol ([CIB-LIM-0090](#cib-lim-0090--an-external-task-is-performed-through-the-effect-contract-never-through-cibs-fetch-and-lock-protocol), `effect-worker-report`); a local named like the work's own result, which the completion refuses as `duplicate-output`.
 
 ## Permitted operational-detail register
 
