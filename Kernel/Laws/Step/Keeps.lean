@@ -161,9 +161,10 @@ theorem untimed_keeps {program : Program} (state : State) : ∀ opened timed, in
     (.ok opened : Outcome) = .ok timed → inv program timed ∧ BeginFrame opened timed :=
   fun _ _ holds _ same => by cases same; exact ⟨holds, .refl _⟩
 
-/-- The stages after a begin's entry keep `inv`: the offer, the opening and the first evaluation keep the begin's frame
-(`HookContract.openBegun`, `HookContract.evaluateBegun`), the Timers the entry leaves do (`times`), and a behaviour that
-keeps `inv` from any state the frame reaches from the entered one keeps it after. -/
+/-- The stages after a begin's entry keep `inv`: the offer, the opening, the start listeners that did not raise and the
+first evaluation keep the begin's frame (`HookContract.openBegun`, `HookContract.listen`, `HookContract.evaluateBegun`),
+the Timers the entry leaves do (`times`), a raising listener keeps `inv`, and a behaviour that keeps `inv` from any state
+the frame reaches from the entered one keeps it after. -/
 theorem afterEntry_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick)
     {ctx : Ctx} {occurrence : Occurrence} {next : Proceeds} {state after : State} (holds : inv ctx.program state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
@@ -174,18 +175,34 @@ theorem afterEntry_keeps (contract : HookContract hooks hookWrites inv) (phases 
     (behaves : ∀ armed after, inv ctx.program armed → BeginFrame state armed → next.behave armed = .ok after →
       inv ctx.program after)
     (ran : afterEntry hooks ctx occurrence next state = .ok after) : inv ctx.program after := by
-  rcases afterEntry_ok ran with ⟨timed, timing, behaved⟩ |
-    ⟨offered, opened, timed, ⟨evaluated, interrupted, offering, ⟨opening, timing, evaluation, rest⟩⟩⟩
-  · obtain ⟨timedHolds, timedFrame⟩ := times _ _ holds (.refl _) timing
-    exact behaves _ _ timedHolds timedFrame behaved
-  obtain ⟨markedHolds, marked⟩ := offerBegun_keeps contract phases.offered holds offering
-  obtain ⟨openedHolds, openedFrame⟩ := contract.openBegun _ _ _ _ _ _ markedHolds (marked.occurrences _ member) begun
-    (marked.scopeStands standing) (fun scope same => marked.scopeStands (entered scope same)) opening
-  obtain ⟨timedHolds, timedFrame⟩ := times _ _ openedHolds (marked.trans openedFrame) timing
-  obtain ⟨evaluatedHolds, evaluatedFrame⟩ := contract.evaluateBegun _ _ _ _ _ _ _ timedHolds evaluation
-  rcases rest with rfl | behaved
-  · exact evaluatedHolds
-  · exact behaves _ _ evaluatedHolds (((marked.trans openedFrame).trans timedFrame).trans evaluatedFrame) behaved
+  obtain ⟨opened, timed, rest⟩ := afterEntry_ok ran
+  obtain ⟨heard, listened, rest⟩ := rest
+  obtain ⟨opening, timing, listening, rest⟩ := rest
+  have ⟨openedHolds, openedFrame⟩ : inv ctx.program opened ∧ BeginFrame state opened := by
+    rcases opening with rfl | ⟨offered, offering, opening⟩
+    · exact ⟨holds, .refl _⟩
+    obtain ⟨markedHolds, marked⟩ := offerBegun_keeps contract phases.offered holds offering
+    obtain ⟨openedHolds, openedFrame⟩ := contract.openBegun _ _ _ _ _ _ markedHolds (marked.occurrences _ member) begun
+      (marked.scopeStands standing) (fun scope same => marked.scopeStands (entered scope same)) opening
+    exact ⟨openedHolds, marked.trans openedFrame⟩
+  obtain ⟨timedHolds, timedFrame⟩ := times _ _ openedHolds openedFrame timing
+  have framed := openedFrame.trans timedFrame
+  obtain ⟨heardHolds, heardFrame⟩ := contract.listen _ _ _ _ _ _ timedHolds (framed.occurrences _ member) begun listening
+  rcases rest with ⟨_, rfl⟩ | ⟨unraised, rest⟩
+  · exact heardHolds
+  have heardFramed := framed.trans (heardFrame unraised).1
+  rcases rest with behaved | ⟨evaluated, interrupted, evaluation, rest⟩
+  · exact behaves _ _ heardHolds heardFramed behaved
+  obtain ⟨evaluatedHolds, evaluatedFrame⟩ := contract.evaluateBegun _ _ _ _ _ _ _ _ heardHolds evaluation
+  have ⟨markedHolds, markedFrame⟩ : inv ctx.program (markOffered listened heard evaluated) ∧
+      BeginFrame state (markOffered listened heard evaluated) := by
+    rcases markOffered_cases listened heard evaluated with same | same <;> rw [same]
+    · exact ⟨evaluatedHolds, heardFramed.trans evaluatedFrame⟩
+    · exact ⟨phases.offered _ _ _ evaluatedHolds, (heardFramed.trans evaluatedFrame).trans
+        (BeginFrame.of_eqs rfl rfl rfl rfl rfl rfl rfl (Laws.State.instanceOf_congr rfl rfl) rfl rfl)⟩
+  rcases rest with same | behaved
+  · exact same ▸ markedHolds
+  · exact behaves _ _ markedHolds markedFrame behaved
 
 /-- A start Event that starts its instance (`startsInstance`) begins in a scope occurrence that stands. -/
 theorem startsInstance_stands {state : State} {scope : ScopeOccurrenceId} (starts : startsInstance state scope = true) :

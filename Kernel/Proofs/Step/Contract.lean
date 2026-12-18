@@ -709,7 +709,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     have opened := Laws.Work.openTimers_frame (ops.work _) (ops.issuer _) holds member begun
       (have ⟨entry, inside, named⟩ := stands; List.mem_map.mpr ⟨entry, inside, named⟩) activity ran
     exact ⟨opened.1, opened.2.begin⟩
-  evaluateBegun _ _ _ _ _ _ _ holds ran := by
+  evaluateBegun _ _ _ _ _ _ _ _ holds ran := by
     rw [Laws.Registry.hooks_evaluateBegun] at ran
     have evaluated := Laws.Subscriptions.evaluateBegun_frame (ops.subscriptions _) holds ran
     exact ⟨evaluated.1, evaluated.2.begin⟩

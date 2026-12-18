@@ -12,10 +12,10 @@ numbers on (`roleOf`), then its element's entry (`entryOf`), which evaluates the
 element has, writes an Event Sub-Process start's values (`writeStart`) and opens a catch Event's own item, or holds the
 occurrence; then what the entry leaves (`Proceeds`, `afterEntry`): the offer of the writes made so far to the items already
 open (`offerBegun`), the opening of everything else the begin opens, subscriptions first and an Activity's own Timers after
-its boundaries (`Hooks.openBegun`, `Hooks.openTimers`), the first evaluation of the Conditionals it opened
-(`Hooks.evaluateBegun`), and the behaviour, which runs only while no firing of that evaluation interrupts the occurrence. A
-start listener (R-18) belongs between the Timers and that evaluation: CIB runs it once the scope's subscriptions and Timers stand and before it
-dispatches the delayed events (`PvmAtomicOperationActivityExecute.java:42-61`). Every begin, queued, deferred or a held
+its boundaries (`Hooks.openBegun`, `Hooks.openTimers`), the start listeners (R-18, `Hooks.listen`), the first evaluation
+of the Conditionals it opened (`Hooks.evaluateBegun`), and the behaviour, which runs only while no firing of that
+evaluation interrupts the occurrence. CIB runs the start listeners once the scope's subscriptions and Timers stand and
+before it dispatches the delayed events (`PvmAtomicOperationActivityExecute.java:42-61`). Every begin, queued, deferred or a held
 occurrence's release (`Step.rearrive`), runs through here, and so does a staged instance's release (R-01), whose staging
 opened nothing. Split from `Kernel.Step` along that contract (guard 10); the one module besides `Kernel.Step` that calls
 pipeline hooks (`Hooks.writeOutputs`, `Hooks.written`, guard 17).
@@ -74,18 +74,34 @@ structure Proceeds where
   timers : State → Outcome := .ok
   behave : State → Outcome
 
+/-- Stages 4a and 2 of a begin: offer the writes made so far, then open what the begin opens; nothing where it opens
+nothing, whose writes `Step.conclude` offers. -/
+def openStage (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (next : Proceeds) (state : State) : Outcome :=
+  if !next.boundaries && next.opened.isNone then .ok state
+  else do hooks.openBegun ctx occurrence next.boundaries next.opened (← offerBegun hooks ctx state)
+
+/-- `state` with every write of `heard` marked offered, where a start listener ran: the first evaluation offered them. -/
+def markOffered (listened : Listened) (heard state : State) : State :=
+  if listened == .ran then { state with draft := { state.draft with offered := heard.writes.length } } else state
+
 /-- Stages 2 to 5 of a begin whose entry proceeded: offer the writes made so far to the items already open (stage 4a,
-`offerBegun`); open what the begin opens, unevaluated (stage 2, `Hooks.openBegun`, then `next.timers`); evaluate the
-Conditionals among it once (stage 4b, `Hooks.evaluateBegun`); then the behaviour, unless a firing of that evaluation
+`offerBegun`); open what the begin opens, unevaluated (stage 2, `Hooks.openBegun`, then `next.timers`); run the start
+listeners (`Hooks.listen`), as CIB does once the scope's subscriptions and Timers stand and before it dispatches the
+delayed events, a raise ending the begin; evaluate the Conditionals it opened once, the listeners' writes offered to the
+other open items first (stage 4b, `Hooks.evaluateBegun`); then the behaviour, unless a firing of that evaluation
 interrupts the occurrence (`PvmAtomicOperationActivityExecute.java:42-61`). So an interrupted task has spent the numbers
 of the Timers it opened, as CIB has created and deleted their jobs. A stage-4a firing is queued, and its removal behind
-it, so it suppresses no behaviour. With no Conditional to open nothing is evaluated, and `Step.conclude` offers the
-writes. -/
+it, so it suppresses no behaviour. With no Conditional to open and no listener that ran nothing is evaluated, and
+`Step.conclude` offers the writes. -/
 def afterEntry (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (next : Proceeds) (state : State) : Outcome := do
-  if !next.boundaries && next.opened.isNone then next.behave (← next.timers state) else
-  let opened ← hooks.openBegun ctx occurrence next.boundaries next.opened (← offerBegun hooks ctx state)
-  let (evaluated, interrupted) ← hooks.evaluateBegun ctx occurrence next.boundaries next.opened (← next.timers opened)
-  if interrupted then .ok evaluated else next.behave evaluated
+  let opened ← openStage hooks ctx occurrence next state
+  let (heard, listened) ← hooks.listen ctx occurrence none (← next.timers opened)
+  if listened == .raised then return heard
+  if !next.boundaries && next.opened.isNone && listened == .silent then next.behave heard else
+  let fresh := if listened == .ran then heard.writes.drop heard.draft.offered else []
+  let (evaluated, interrupted) ← hooks.evaluateBegun ctx occurrence next.boundaries next.opened fresh heard
+  let marked := markOffered listened heard evaluated
+  if interrupted then .ok marked else next.behave marked
 
 /-- The one begin unit, for every element kind: its entry `enter`, then, unless the entry held the occurrence, the
 later stages (`afterEntry`). -/

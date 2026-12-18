@@ -279,14 +279,16 @@ within its Call's range, so its items of an element the caller's range reads are
 def writeCandidates (ctx : Ctx) (state : State) (write : WriteEvent) : List (OpenItem × ConditionTrigger) :=
   (candidateKeys ctx state write).keys.filterMap fun key => (state.openItems[key]?).bind (offer ctx state write)
 
-/-- `Hooks.written`: offer each write, in order, to the open Conditional items in the subtree of the scope that owns
+/-- Offer each write, in order, to the open Conditional items in the subtree of the scope that owns
 the variable whose filters it passes, outermost first and then in opening order, CIB's top-down walk
 (`ExecutionEntity.java:1731-1755`), and fire what each write's contests resolve to. All writes of a micro-step land
 before they are offered, so a later write can find true again an item whose interrupting firing an earlier one
-enqueued: that firing runs first and decides the later write's contest, as the explicit write order makes it do. -/
-def offerWrites (ctx : Ctx) (writes : List WriteEvent) (state : State) : Outcome := do
-  let (state, _) ← writes.foldlM (fun (state, earlier) write => do
-    let offered := writeCandidates ctx state write
+enqueued: that firing runs first and decides the later write's contest, as the explicit write order makes it do. Every
+open item is offered but those `skip` names, and the items fired come back with the state. -/
+def offerBeside (skip : OpenItem → Bool) (ctx : Ctx) (writes : List WriteEvent) (state : State) :
+    Except Failure (State × List OpenItem) :=
+  writes.foldlM (fun (state, earlier) write => do
+    let offered := (writeCandidates ctx state write).filter fun offer => !skip offer.1
     let ordered := offered.mergeSort fun (left, _) (right, _) =>
       depth state left < depth state right || (depth state left == depth state right && ctx.positionLe left.position right.position)
     let (state, fired) ← ordered.foldlM (fun (state, fired) (item, trigger) => do
@@ -295,6 +297,10 @@ def offerWrites (ctx : Ctx) (writes : List WriteEvent) (state : State) : Outcome
     let (firings, dropped) ← resolveContests ctx state earlier fired
     pure (fireAll (some write) firings (state.recordDropped dropped), earlier ++ firings))
     (state, ([] : List OpenItem))
+
+/-- `Hooks.written`: `offerBeside` skipping no item. -/
+def offerWrites (ctx : Ctx) (writes : List WriteEvent) (state : State) : Outcome := do
+  let (state, _) ← offerBeside (fun _ => false) ctx writes state
   pure state
 
 end Kernel.Feature.Subscriptions

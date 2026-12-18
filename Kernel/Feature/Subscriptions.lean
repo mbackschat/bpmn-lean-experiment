@@ -270,20 +270,27 @@ def evaluateItems (ctx : Ctx) (items : List OpenItem) (state : State) : Except F
       let (state, fires) ← evaluateItem ctx item trigger state
       pure (state, if fires then fired ++ [item] else fired)) (state, [])
 
+/-- Whether `item` is one the begin of `host` opens: hung on it, its own, or a start in the scope occurrence it entered. -/
+def opensItem (host : Occurrence) (opened : Option ScopeOccurrenceId) (item : OpenItem) : Bool :=
+  item.id.occurrence == host.id || item.attachedTo == some host.id || opened.any (item.scope == ·)
+
 /-- `Hooks.evaluateBegun`: the first evaluation (R-69's stage 4b) of the Conditionals the begin of `host` opened, its
 boundaries or arms when `boundaries` asks and the Event Sub-Process starts of the scope occurrence `opened`; the answer
 is whether a firing interrupts `host` (`interrupts`). The host's items and those starts are enabled together (BPMN 2.0.2
 §13.5.3, §13.5.4), so it is one evaluation, whose contests join (SUBSCRIPTIONS-SPEC "Conditions", CIB-LIM-0053). A
 Call's called root opens nothing here: its starts belong to its start Event's begin, inside the Call's behaviour, as CIB
 starts the called instance from `CallActivityBehavior.execute`; nor does a Multi-Instance body, whose instances' scopes
-open as they begin. The items are read off the state (`State.attachedItems`, DC21) and ordered as they were opened. -/
-def evaluateBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : Option ScopeOccurrenceId) (state : State) :
-    Except Failure (State × Bool) := do
+open as they begin. The items are read off the state (`State.attachedItems`, DC21) and ordered as they were opened.
+The start listeners' `writes` are offered first to every open item but these (`offerBeside`, `opensItem`), which their
+evaluation reads instead, so no item is evaluated twice for one write; a firing of that offer interrupts `host` too. -/
+def evaluateBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : Option ScopeOccurrenceId)
+    (writes : List WriteEvent) (state : State) : Except Failure (State × Bool) := do
+  let (state, wrote) ← offerBeside (opensItem host opened) ctx writes state
   let attached := if boundaries then inOpenOrder ctx.positionLe (state.attachedItems host.id) else []
   let (state, fired) ← evaluateItems ctx (attached ++ (opened.map (standingStarts ctx state)).getD []) state
   let (firings, dropped) ← resolveContests ctx state [] fired
   let state := fireAll none firings (state.recordDropped dropped)
-  pure (state, firings.any (interrupts ctx state host opened))
+  pure (state, (wrote ++ firings).any (interrupts ctx state host opened))
 
 /-! ## Root start triggers -/
 

@@ -56,29 +56,62 @@ theorem offerBegun_ok {hooks : Hooks} {ctx : Ctx} {state after : State} (ran : o
   obtain ⟨offered, offering, ran⟩ := bind_ok ran
   exact ⟨offered, offering, (Except.ok.inj ran).symm⟩
 
-/-- What a committed `afterEntry` ran: with nothing to open, the Timers and the behaviour; or the offer of the writes made
-so far, the opening, the Timers, the first evaluation and then, unless a firing of it interrupts the occurrence, the
-behaviour on the state it left. -/
+/-- What a committed `afterEntry` ran: the opening after the offer, or nothing to open; the Timers; the start listeners,
+a raise of which ends it; then the behaviour, or the first evaluation and the behaviour unless a firing of it interrupts
+the occurrence. -/
 theorem afterEntry_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {next : Proceeds} {state after : State}
     (ran : afterEntry hooks ctx occurrence next state = .ok after) :
-    (∃ timed, next.timers state = .ok timed ∧ next.behave timed = .ok after) ∨
-      ∃ offered opened timed evaluated interrupted, offerBegun hooks ctx state = .ok offered ∧
-        hooks.openBegun ctx occurrence next.boundaries next.opened offered = .ok opened ∧ next.timers opened = .ok timed ∧
-          hooks.evaluateBegun ctx occurrence next.boundaries next.opened timed = .ok (evaluated, interrupted) ∧
-            (after = evaluated ∨ next.behave evaluated = .ok after) := by
+    ∃ opened timed heard listened,
+      (opened = state ∨ ∃ offered, offerBegun hooks ctx state = .ok offered ∧
+        hooks.openBegun ctx occurrence next.boundaries next.opened offered = .ok opened) ∧
+      next.timers opened = .ok timed ∧ hooks.listen ctx occurrence none timed = .ok (heard, listened) ∧
+      ((listened = .raised ∧ after = heard) ∨ (listened ≠ .raised ∧ (next.behave heard = .ok after ∨
+        ∃ evaluated interrupted, hooks.evaluateBegun ctx occurrence next.boundaries next.opened
+            (if listened == .ran then heard.writes.drop heard.draft.offered else []) heard = .ok (evaluated, interrupted) ∧
+          (after = markOffered listened heard evaluated ∨ next.behave (markOffered listened heard evaluated) = .ok after)))) := by
   unfold afterEntry at ran
-  split at ran
-  · obtain ⟨timed, timing, ran⟩ := bind_ok ran
-    exact .inl ⟨timed, timing, ran⟩
-  · obtain ⟨offered, offering, ran⟩ := bind_ok ran
-    obtain ⟨opened, opening, ran⟩ := bind_ok ran
-    obtain ⟨timed, timing, ran⟩ := bind_ok ran
+  obtain ⟨opened, staging, ran⟩ := bind_ok ran
+  obtain ⟨timed, timing, ran⟩ := bind_ok ran
+  obtain ⟨⟨heard, listened⟩, listening, ran⟩ := bind_ok ran
+  refine ⟨opened, timed, heard, listened, ?_, timing, listening, ?_⟩
+  · unfold openStage at staging
+    split at staging
+    · exact .inl (Except.ok.inj staging).symm
+    · obtain ⟨offered, offering, staging⟩ := bind_ok staging
+      exact .inr ⟨offered, offering, staging⟩
+  cases listened with
+  | raised =>
+    simp only [beq_iff_eq, ↓reduceIte] at ran
+    exact .inl ⟨rfl, (Except.ok.inj ran).symm⟩
+  | silent =>
+    refine .inr ⟨nofun, ?_⟩
+    simp only [beq_iff_eq, reduceCtorEq, ↓reduceIte] at ran
+    split at ran
+    · exact .inl ran
+    · obtain ⟨⟨evaluated, interrupted⟩, evaluation, ran⟩ := bind_ok ran
+      refine .inr ⟨evaluated, interrupted, evaluation, ?_⟩
+      split at ran
+      · exact .inl (Except.ok.inj ran).symm
+      · exact .inr ran
+  | ran =>
+    refine .inr ⟨nofun, .inr ?_⟩
+    simp only [beq_iff_eq, reduceCtorEq, ↓reduceIte] at ran
+    split at ran
+    · rename_i bad
+      simp at bad
     obtain ⟨⟨evaluated, interrupted⟩, evaluation, ran⟩ := bind_ok ran
-    refine .inr ⟨offered, opened, timed, evaluated, interrupted, offering, opening, timing, evaluation, ?_⟩
-    dsimp only at ran
+    refine ⟨evaluated, interrupted, evaluation, ?_⟩
     split at ran
     · exact .inl (Except.ok.inj ran).symm
     · exact .inr ran
+
+/-- Marking the writes offered changes nothing else. -/
+theorem markOffered_cases (listened : Listened) (heard state : State) : markOffered listened heard state = state ∨
+    markOffered listened heard state = { state with draft := { state.draft with offered := heard.writes.length } } := by
+  unfold markOffered
+  split
+  · exact .inr rfl
+  · exact .inl rfl
 
 /-- **The begin unit, stated once over its stages**: a committed begin of any element kind ran its entry and, unless the
 entry held the occurrence, the later stages. -/
@@ -120,13 +153,14 @@ theorem gatewayEntry_eq (hooks : Hooks) (ctx : Ctx) (header : Header) (payload :
                          behave := hooks.arriveGateway ctx header payload occurrence }) := by
   unfold gatewayEntry; rfl
 
-/-- A Gateway's begin that opens nothing is its behaviour. -/
+/-- A Gateway's begin that opens nothing and whose start listeners are silent is its behaviour. -/
 theorem gatewayBegin_idle {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : GatewayPayload} {occurrence : Occurrence}
     {state after : State} (idle : hooks.opensArms ctx header payload occurrence = false)
+    (unheard : hooks.listen ctx occurrence none state = .ok (state, .silent))
     (ran : runStages hooks ctx occurrence (gatewayEntry hooks ctx header payload occurrence) state = .ok after) :
     hooks.arriveGateway ctx header payload occurrence state = .ok after := by
-  unfold runStages gatewayEntry afterEntry at ran
-  simpa [idle, bind, Except.bind] using ran
+  unfold runStages gatewayEntry afterEntry openStage at ran
+  simpa [idle, unheard, bind, Except.bind] using ran
 
 /-- What a committed `activityEntry` ran: the entry hook, and what it leaves unless it held. -/
 theorem activityEntry_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}

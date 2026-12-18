@@ -92,6 +92,7 @@ import {
   publishedIn,
   raisedIsCancel,
   root,
+  openItemAttachedTo,
   signal,
   signalAddressMatches,
   type Binding,
@@ -109,6 +110,7 @@ import {
   type StartInput,
   type State,
   type TimerDetail,
+  type WriteEvent,
   calledRoot,
   childrenOf,
   visible,
@@ -128,7 +130,7 @@ import {
   ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, nameWithinBound,
 } from "../hooks.js";
 import {
-  conditionOf, evaluateItem, fireAll, predicateHolds, region, resolveContests, withdrawal, withdrawalRemoves,
+  conditionOf, evaluateItem, fireAll, offerBeside, predicateHolds, region, resolveContests, withdrawal, withdrawalRemoves,
 } from "./subscriptions/conditions.js";
 import { payloadBindings, signalDelivered, signalVariables } from "./subscriptions/delivery.js";
 
@@ -547,6 +549,11 @@ function evaluateItems(ctx: Ctx, items: readonly OpenItem[], state: State): Resu
   return committed([current, fired]);
 }
 
+/** Whether `item` is one the begin of `host` opens: hung on it, its own, or a start in the scope occurrence it entered. */
+export function opensItem(host: Occurrence, opened: ScopeOccurrenceId | null, item: OpenItem): boolean {
+  return item.id.occurrence === host.id || openItemAttachedTo(item) === host.id || (opened !== null && item.scope === opened);
+}
+
 /**
  * `Hooks.evaluateBegun`: the first evaluation (R-69's stage 4b) of the Conditionals the begin of `host` opened, its
  * boundaries or arms when `boundaries` asks and the Event Sub-Process starts of the scope occurrence `opened`; the answer
@@ -554,11 +561,17 @@ function evaluateItems(ctx: Ctx, items: readonly OpenItem[], state: State): Resu
  * §13.5.3, §13.5.4), so it is one evaluation, whose contests join (SUBSCRIPTIONS-SPEC "Conditions", CIB-LIM-0053). A
  * Call's called root opens nothing here: its starts belong to its start Event's begin, inside the Call's behaviour, as CIB
  * starts the called instance from `CallActivityBehavior.execute`; nor does a Multi-Instance body, whose instances' scopes
- * open as they begin. The items are read off the state (`attachedItems`, DC21) and ordered as they were opened.
+ * open as they begin. The items are read off the state (`attachedItems`, DC21) and ordered as they were opened. The start
+ * listeners' `writes` are offered first to every open item but these (`offerBeside`, `opensItem`), which their evaluation
+ * reads instead, so no item is evaluated twice for one write; a firing of that offer interrupts `host` too.
  */
 export function evaluateBegun(
-  ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, state: State,
+  ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, writes: readonly WriteEvent[],
+  entered: State,
 ): Result<readonly [State, boolean]> {
+  const beside = offerBeside((item) => opensItem(host, opened, item), ctx, writes, entered);
+  if (!beside.ok) return failedWith(beside.failure);
+  const [state, wrote] = beside.value;
   const attached = boundaries ? inOpenOrder(ctxPositionLe(ctx, state), attachedItems(state, host.id)) : [];
   const evaluated = evaluateItems(ctx, [...attached, ...(opened === null ? [] : standingStarts(ctx, state, opened))], state);
   if (!evaluated.ok) return failedWith(evaluated.failure);
@@ -567,7 +580,7 @@ export function evaluateBegun(
   if (!resolved.ok) return failedWith(resolved.failure);
   const [firings, dropped] = resolved.value;
   const after = fireAll(null, firings, recordDropped(current, dropped));
-  return committed([after, firings.some((item) => interrupts(ctx, after, host, opened, item))]);
+  return committed([after, [...wrote, ...firings].some((item) => interrupts(ctx, after, host, opened, item))]);
 }
 
 // Root start triggers

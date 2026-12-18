@@ -5,9 +5,9 @@
  * values (`writeStart`) and opens a catch Event's own item, or holds the occurrence; then what the entry leaves
  * (`Proceeds`, `afterEntry`): the offer of the writes made so far to the items already open (`offerBegun`), the opening of
  * everything else the begin opens, subscriptions first and an Activity's own Timers after its boundaries
- * (`Hooks.openBegun`, `Hooks.openTimers`), the first evaluation of the Conditionals it opened (`Hooks.evaluateBegun`), and
- * the behaviour, which runs only while no firing of that evaluation interrupts the occurrence. A start listener (R-18)
- * belongs between the Timers and that evaluation: CIB runs it once the scope's subscriptions and Timers stand and before it
+ * (`Hooks.openBegun`, `Hooks.openTimers`), the start listeners (R-18, `Hooks.listen`), the first evaluation of the
+ * Conditionals it opened (`Hooks.evaluateBegun`), and the behaviour, which runs only while no firing of that evaluation
+ * interrupts the occurrence. CIB runs the start listeners once the scope's subscriptions and Timers stand and before it
  * dispatches the delayed events (`PvmAtomicOperationActivityExecute.java:42-61`). Every begin, queued, deferred or a
  * held occurrence's release (`step/release.ts#rearrive`), runs through here, and so does a staged instance's release
  * (R-01), whose staging opened nothing. The one module besides `step.ts` that calls pipeline hooks
@@ -100,29 +100,47 @@ const proceeds = (behave: (state: State) => Outcome, over: Partial<Proceeds> = {
   ({ boundaries: false, opened: null, timers: committed, behave, ...over });
 
 /**
+ * Stages 4a and 2 of a begin: offer the writes made so far, then open what the begin opens; nothing where it opens
+ * nothing, whose writes `step.ts#conclude` offers.
+ */
+export function openStage(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, next: Proceeds, state: State): Outcome {
+  if (!next.boundaries && next.opened === null) return committed(state);
+  const offered = offerBegun(hooks, ctx, state);
+  return offered.ok ? hooks.openBegun(ctx, occurrence, next.boundaries, next.opened, offered.value) : offered;
+}
+
+/** `state` with every write of `heard` marked offered, where a start listener ran: the first evaluation offered them. */
+export function markOffered(listened: Listened, heard: State, state: State): State {
+  return listened === Listened.Ran ? { ...state, draft: { ...state.draft, offered: heard.writes.length } } : state;
+}
+
+/**
  * Stages 2 to 5 of a begin whose entry proceeded: offer the writes made so far to the items already open (stage 4a,
- * `offerBegun`); open what the begin opens, unevaluated (stage 2, `Hooks.openBegun`, then `next.timers`); evaluate the
- * Conditionals among it once (stage 4b, `Hooks.evaluateBegun`); then the behaviour, unless a firing of that evaluation
+ * `offerBegun`); open what the begin opens, unevaluated (stage 2, `Hooks.openBegun`, then `next.timers`); run the start
+ * listeners (`Hooks.listen`), as CIB does once the scope's subscriptions and Timers stand and before it dispatches the
+ * delayed events, a raise ending the begin; evaluate the Conditionals it opened once, the listeners' writes offered to the
+ * other open items first (stage 4b, `Hooks.evaluateBegun`); then the behaviour, unless a firing of that evaluation
  * interrupts the occurrence (`PvmAtomicOperationActivityExecute.java:42-61`). So an interrupted task has spent the numbers
  * of the Timers it opened, as CIB has created and deleted their jobs. A stage-4a firing is queued, and its removal behind
- * it, so it suppresses no behaviour. With no Conditional to open nothing is evaluated, and `step.ts#conclude` offers the
- * writes.
+ * it, so it suppresses no behaviour. With no Conditional to open and no listener that ran nothing is evaluated, and
+ * `step.ts#conclude` offers the writes.
  */
 export function afterEntry(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, next: Proceeds, state: State): Outcome {
-  if (!next.boundaries && next.opened === null) {
-    const timed = next.timers(state);
-    return timed.ok ? next.behave(timed.value) : timed;
-  }
-  const offered = offerBegun(hooks, ctx, state);
-  if (!offered.ok) return offered;
-  const opened = hooks.openBegun(ctx, occurrence, next.boundaries, next.opened, offered.value);
+  const opened = openStage(hooks, ctx, occurrence, next, state);
   if (!opened.ok) return opened;
   const timed = next.timers(opened.value);
   if (!timed.ok) return timed;
-  const evaluated = hooks.evaluateBegun(ctx, occurrence, next.boundaries, next.opened, timed.value);
+  const listening = hooks.listen(ctx, occurrence, null, timed.value);
+  if (!listening.ok) return failedWith(listening.failure);
+  const [heard, listened] = listening.value;
+  if (listened === Listened.Raised) return committed(heard);
+  if (!next.boundaries && next.opened === null && listened === Listened.Silent) return next.behave(heard);
+  const fresh = listened === Listened.Ran ? heard.writes.slice(heard.draft.offered) : [];
+  const evaluated = hooks.evaluateBegun(ctx, occurrence, next.boundaries, next.opened, fresh, heard);
   if (!evaluated.ok) return failedWith(evaluated.failure);
   const [after, interrupted] = evaluated.value;
-  return interrupted ? committed(after) : next.behave(after);
+  const marked = markOffered(listened, heard, after);
+  return interrupted ? committed(marked) : next.behave(marked);
 }
 
 /** The one begin unit, for every element kind: what its entry answered, then, unless it held, the later stages. */

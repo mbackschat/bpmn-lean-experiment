@@ -885,43 +885,12 @@ private theorem itemsIn_stored {κ : Type} [Ord κ] [Std.TransOrd κ] [Decidable
   obtain ⟨key, -, filtered⟩ := List.mem_filterMap.mp inside
   exact .of_mem (Laws.State.mem_itemList.mpr ⟨key, (Option.filter_eq_some_iff.mp filtered).1⟩)
 
-/-- `Hooks.evaluateBegun` keeps `inv` and an arming's frame from any state that keeps it: it evaluates and fires items the
-state stores. -/
-theorem evaluateBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {host : Occurrence}
-    {boundaries : Bool} {opened : Option ScopeOccurrenceId} {state after : State} {interrupted : Bool} (holds : inv state)
-    (ran : Feature.Subscriptions.evaluateBegun ctx host boundaries opened state = .ok (after, interrupted)) :
-    inv after ∧ ArmFrame state after := by
-  unfold Feature.Subscriptions.evaluateBegun at ran
-  obtain ⟨⟨evaluated, fired⟩, evaluation, ran⟩ := ok_bind ran
-  obtain ⟨⟨firings, dropped⟩, resolved, ran⟩ := ok_bind ran
-  cases ran
-  obtain ⟨kept, frame, found⟩ := evaluateItems_frame ops holds (fun item inside => by
-    rcases List.mem_append.mp inside with attached | standing
-    · split at attached
-      · rw [Laws.State.mem_inOpenOrder, Laws.State.attachedItems_def] at attached
-        exact itemsIn_stored attached
-      · cases attached
-    · cases opened with
-      | none => cases standing
-      | some scope =>
-        unfold Feature.Subscriptions.standingStarts at standing
-        obtain ⟨child, -, standing⟩ := List.mem_filterMap.mp standing
-        obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
-        obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
-        obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
-        exact itemsIn_stored (List.mem_of_find?_eq_some standing)) evaluation
-  refine ⟨fireAll_keeps ops _ _ _ (ops.recordDropped _ dropped kept) fun item inside => ?_,
-    fireAll_armFrame (frame.trans (recordDropped_armFrame _ _)) _ _⟩
-  obtain ⟨source, member, same⟩ := resolveContests_keys resolved item inside
-  exact ((found source member).2.recordDropped dropped).fireable (found source member).1 same
-
-/-- `Hooks.written` keeps an arming's frame: it evaluates open items in place and queues their firings. -/
-theorem offerWrites_armFrame {ctx : Ctx} {writes : List WriteEvent} {state after : State}
-    (ran : Feature.Subscriptions.offerWrites ctx writes state = .ok after) : ArmFrame state after := by
-  unfold Feature.Subscriptions.offerWrites at ran
-  obtain ⟨⟨offered, _⟩, folded, ran⟩ := ok_bind ran
-  cases ran
-  refine foldlM_holds (holds := fun pair => ArmFrame state pair.1) _ ?_ _ _ (.refl _) folded
+/-- `offerBeside` keeps an arming's frame: it evaluates open items in place and queues their firings. -/
+theorem offerBeside_armFrame {skip : OpenItem → Bool} {ctx : Ctx} {writes : List WriteEvent} {state after : State}
+    {fired : List OpenItem} (folded : Feature.Subscriptions.offerBeside skip ctx writes state = .ok (after, fired)) :
+    ArmFrame state after := by
+  unfold Feature.Subscriptions.offerBeside at folded
+  refine foldlM_holds (holds := fun pair => ArmFrame state pair.1) _ ?_ _ (after, fired) (.refl _) folded
   intro ⟨current, earlier⟩ write next _ kept stepped
   obtain ⟨⟨evaluated, fired⟩, inner, stepped⟩ := ok_bind stepped
   obtain ⟨⟨firings, dropped⟩, resolved, stepped⟩ := ok_bind stepped
@@ -934,9 +903,18 @@ theorem offerWrites_armFrame {ctx : Ctx} {writes : List WriteEvent} {state after
     cases stepped
     exact kept.trans (evaluateItem_armFrame evaluation)
 
-/-- `Hooks.written` opens no item and moves none: an evaluation rekinds an item in place. -/
-theorem offerWrites_hung {ctx : Ctx} {writes : List WriteEvent} {state after : State}
-    (ran : Feature.Subscriptions.offerWrites ctx writes state = .ok after) : Laws.Step.Hung state after := by
+/-- `Hooks.written` keeps an arming's frame. -/
+theorem offerWrites_armFrame {ctx : Ctx} {writes : List WriteEvent} {state after : State}
+    (ran : Feature.Subscriptions.offerWrites ctx writes state = .ok after) : ArmFrame state after := by
+  unfold Feature.Subscriptions.offerWrites at ran
+  obtain ⟨⟨offered, _⟩, folded, ran⟩ := ok_bind ran
+  cases ran
+  exact offerBeside_armFrame folded
+
+/-- `offerBeside` opens no item and moves none: an evaluation rekinds an item in place. -/
+theorem offerBeside_hung {skip : OpenItem → Bool} {ctx : Ctx} {writes : List WriteEvent} {state after : State}
+    {fired : List OpenItem} (folded : Feature.Subscriptions.offerBeside skip ctx writes state = .ok (after, fired)) :
+    Laws.Step.Hung state after := by
   have same : ∀ {a b : State}, b.openItems = a.openItems → Laws.Step.Hung a b :=
     fun items item inside => ⟨item, by rwa [items] at inside, rfl, rfl⟩
   have rekind : ∀ (s : State) id kind, Laws.Step.Hung s (s.rekindItem id kind) := fun s id kind item inside => by
@@ -948,10 +926,8 @@ theorem offerWrites_hung {ctx : Ctx} {writes : List WriteEvent} {state after : S
     · obtain ⟨old, present, rfl⟩ := Option.map_eq_some_iff.mp found
       exact ⟨old, Laws.State.mem_itemList.mpr ⟨_, present⟩, rfl, by simp [Laws.State.openItem_attachedTo_def]⟩
     · exact ⟨item, Laws.State.mem_itemList.mpr ⟨k, found⟩, rfl, rfl⟩
-  unfold Feature.Subscriptions.offerWrites at ran
-  obtain ⟨⟨offered, _⟩, folded, ran⟩ := ok_bind ran
-  cases ran
-  refine foldlM_holds (holds := fun pair => Laws.Step.Hung state pair.1) _ ?_ _ _ (same rfl) folded
+  unfold Feature.Subscriptions.offerBeside at folded
+  refine foldlM_holds (holds := fun pair => Laws.Step.Hung state pair.1) _ ?_ _ (after, fired) (same rfl) folded
   intro ⟨current, earlier⟩ write next _ kept stepped
   obtain ⟨⟨evaluated, fired⟩, inner, stepped⟩ := ok_bind stepped
   obtain ⟨⟨firings, dropped⟩, resolved, stepped⟩ := ok_bind stepped
@@ -976,20 +952,26 @@ theorem offerWrites_hung {ctx : Ctx} {writes : List WriteEvent} {state after : S
     all_goals cases evaluation
     all_goals first | exact same rfl | exact rekind _ _ _
 
-/-- `Hooks.written` told of no writes changes nothing: what the T57 join and scope-entry diamonds ask of their hooks
-(`Proofs.Step.registered_unwritten`). -/
-theorem offerWrites_nil (ctx : Ctx) (state : State) : Feature.Subscriptions.offerWrites ctx [] state = .ok state := by
-  unfold Feature.Subscriptions.offerWrites
-  rfl
-
-/-- `Hooks.written` keeps `inv`. -/
-theorem offerWrites_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {writes : List WriteEvent}
-    {state after : State} (holds : inv state) (ran : Feature.Subscriptions.offerWrites ctx writes state = .ok after) :
-    inv after := by
+/-- `Hooks.written` opens no item and moves none. -/
+theorem offerWrites_hung {ctx : Ctx} {writes : List WriteEvent} {state after : State}
+    (ran : Feature.Subscriptions.offerWrites ctx writes state = .ok after) : Laws.Step.Hung state after := by
   unfold Feature.Subscriptions.offerWrites at ran
   obtain ⟨⟨offered, _⟩, folded, ran⟩ := ok_bind ran
   cases ran
-  refine foldlM_holds (holds := fun pair => inv pair.1) _ ?_ _ _ holds folded
+  exact offerBeside_hung folded
+
+/-- `Hooks.written` told of no writes changes nothing: what the T57 join and scope-entry diamonds ask of their hooks
+(`Proofs.Step.registered_unwritten`). -/
+theorem offerWrites_nil (ctx : Ctx) (state : State) : Feature.Subscriptions.offerWrites ctx [] state = .ok state := by
+  unfold Feature.Subscriptions.offerWrites Feature.Subscriptions.offerBeside
+  rfl
+
+/-- `offerBeside` keeps `inv`. -/
+theorem offerBeside_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {skip : OpenItem → Bool} {ctx : Ctx}
+    {writes : List WriteEvent} {state after : State} {fired : List OpenItem} (holds : inv state)
+    (folded : Feature.Subscriptions.offerBeside skip ctx writes state = .ok (after, fired)) : inv after := by
+  unfold Feature.Subscriptions.offerBeside at folded
+  refine foldlM_holds (holds := fun pair => inv pair.1) _ ?_ _ (after, fired) holds folded
   intro ⟨current, earlier⟩ write next _ kept stepped
   obtain ⟨⟨evaluated, fired⟩, inner, stepped⟩ := ok_bind stepped
   obtain ⟨⟨firings, dropped⟩, resolved, stepped⟩ := ok_bind stepped
@@ -1005,7 +987,7 @@ theorem offerWrites_keeps {inv : State → Prop} (ops : SubscriptionsOps program
     intro ⟨state, fired⟩ ⟨item, trigger⟩ next inside ⟨⟨kept, stored⟩, found⟩ stepped
     obtain ⟨⟨evaluated, fires⟩, evaluation, stepped⟩ := ok_bind stepped
     cases stepped
-    have candidate := List.mem_mergeSort.mp inside
+    have candidate := (List.mem_filter.mp (List.mem_mergeSort.mp inside)).1
     refine ⟨⟨evaluateItem_keeps ops kept (stored _ candidate) evaluation,
       fun other member => evaluateItem_stored evaluation (stored other member)⟩, fun other member => ?_⟩
     split at member
@@ -1024,6 +1006,49 @@ theorem offerWrites_keeps {inv : State → Prop} (ops : SubscriptionsOps program
     · cases chosen
       exact .of_mem (Laws.State.mem_itemList.mpr ⟨key, found⟩)
     · cases chosen
+
+/-- `Hooks.written` keeps `inv`. -/
+theorem offerWrites_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {writes : List WriteEvent}
+    {state after : State} (holds : inv state) (ran : Feature.Subscriptions.offerWrites ctx writes state = .ok after) :
+    inv after := by
+  unfold Feature.Subscriptions.offerWrites at ran
+  obtain ⟨⟨offered, _⟩, folded, ran⟩ := ok_bind ran
+  cases ran
+  exact offerBeside_keeps ops holds folded
+
+/-- `Hooks.evaluateBegun` keeps `inv` and an arming's frame from any state that keeps it: it evaluates and fires items the
+state stores. -/
+theorem evaluateBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {host : Occurrence}
+    {boundaries : Bool} {opened : Option ScopeOccurrenceId} {writes : List WriteEvent} {entered after : State}
+    {interrupted : Bool} (enteredHolds : inv entered)
+    (ran : Feature.Subscriptions.evaluateBegun ctx host boundaries opened writes entered = .ok (after, interrupted)) :
+    inv after ∧ ArmFrame entered after := by
+  unfold Feature.Subscriptions.evaluateBegun at ran
+  obtain ⟨⟨state, wrote⟩, offered, ran⟩ := ok_bind ran
+  have holds := offerBeside_keeps ops enteredHolds offered
+  have before := offerBeside_armFrame offered
+  obtain ⟨⟨evaluated, fired⟩, evaluation, ran⟩ := ok_bind ran
+  obtain ⟨⟨firings, dropped⟩, resolved, ran⟩ := ok_bind ran
+  cases ran
+  obtain ⟨kept, frame, found⟩ := evaluateItems_frame ops holds (fun item inside => by
+    rcases List.mem_append.mp inside with attached | standing
+    · split at attached
+      · rw [Laws.State.mem_inOpenOrder, Laws.State.attachedItems_def] at attached
+        exact itemsIn_stored attached
+      · cases attached
+    · cases opened with
+      | none => cases standing
+      | some scope =>
+        unfold Feature.Subscriptions.standingStarts at standing
+        obtain ⟨child, -, standing⟩ := List.mem_filterMap.mp standing
+        obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
+        obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
+        obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
+        exact itemsIn_stored (List.mem_of_find?_eq_some standing)) evaluation
+  refine ⟨fireAll_keeps ops _ _ _ (ops.recordDropped _ dropped kept) fun item inside => ?_,
+    before.trans (fireAll_armFrame (frame.trans (recordDropped_armFrame _ _)) _ _)⟩
+  obtain ⟨source, member, same⟩ := resolveContests_keys resolved item inside
+  exact ((found source member).2.recordDropped dropped).fireable (found source member).1 same
 
 /-! ## Firing an item -/
 

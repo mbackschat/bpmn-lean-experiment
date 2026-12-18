@@ -621,10 +621,12 @@ structure Hooks where
   openBegun : Ctx → Occurrence → Bool → Option ScopeOccurrenceId → State → Outcome := fun _ _ _ _ => refuse "openBegun"
   /-- Work: open the Timers an Activity's begin opens itself, the last of R-69's stage 2: a User Task's timeouts. -/
   openTimers : Ctx → ActivityPayload → Occurrence → State → Outcome := fun _ _ _ => refuse "openTimers"
-  /-- Subscriptions: the first evaluation, inside a begin (R-69 stage 4b), of the Conditionals `openBegun` opened, and
-  whether a firing it queued interrupts the begun occurrence, whose behaviour then does not run. -/
-  evaluateBegun : Ctx → Occurrence → Bool → Option ScopeOccurrenceId → State → Except Failure (State × Bool) :=
-    fun _ _ _ _ _ => .error (.semanticFailure .invariant "evaluateBegun")
+  /-- Subscriptions: the first evaluation, inside a begin (R-69 stage 4b), of the Conditionals `openBegun` opened, after
+  the start listeners' writes are offered to the other open items, and whether a firing it queued interrupts the begun
+  occurrence, whose behaviour then does not run. -/
+  evaluateBegun : Ctx → Occurrence → Bool → Option ScopeOccurrenceId → List WriteEvent → State →
+      Except Failure (State × Bool) :=
+    fun _ _ _ _ _ _ => .error (.semanticFailure .invariant "evaluateBegun")
   /-- Subscriptions: open the root's Event Sub-Process starts, evaluating none, ahead of the job its start Event stands
   as (`Program.standingStart?`), whose run evaluates them (`evaluateBegun`). -/
   openRoot : Ctx → State → Outcome := fun _ => refuse "openRoot"

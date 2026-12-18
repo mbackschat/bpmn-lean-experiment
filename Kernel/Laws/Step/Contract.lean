@@ -791,8 +791,8 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     hooks.openTimers ctx payload occurrence state = .ok after → inv ctx.program after ∧ BeginFrame state after
   /-- The first evaluation of the Conditionals a begin opened (stage 4b): it reads the items off the state, so it keeps
   `inv` and the begin's frame from any state that keeps `inv`. -/
-  evaluateBegun : ∀ ctx host boundaries opened state after interrupted, inv ctx.program state →
-    hooks.evaluateBegun ctx host boundaries opened state = .ok (after, interrupted) →
+  evaluateBegun : ∀ ctx host boundaries opened writes state after interrupted, inv ctx.program state →
+    hooks.evaluateBegun ctx host boundaries opened writes state = .ok (after, interrupted) →
     inv ctx.program after ∧ BeginFrame state after
   /-- What a start stood as a job writes is read with the clock moved at most (`Step.standRoot`). -/
   startValues : ∀ ctx payload trigger state after values,

@@ -52,10 +52,12 @@ open Kernel
 occurrence and enqueues its completion, and nothing else, on the first candidate whose condition holds, else the default.
 Each condition reads the variables visible from the token's scope occurrence and the logical time of the state the token
 arrived in, so beginning the occurrence changes nothing a condition reads. The body runs under the micro-step's unit as
-the issuer (DC12), which no condition reads. -/
+the issuer (DC12), which no condition reads. Stated for a program that declares no listener, whose start listeners are
+silent (listener design D9). -/
 def ExclusiveArrival : Prop :=
   ∀ (ctx : Ctx) (unit : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (gateway : ElementId) (header : Header)
     (payload : GatewayPayload) (candidates : List FlowId) (default : Option FlowId) (state after : State),
+    (∀ id, ctx.program.executionListeners id = []) →
     ctx.program.target? flow = some gateway →
     ctx.program.element? gateway = some (.gateway header payload) →
     payload.kind = .exclusive candidates default → payload.envelope.asyncBefore = false →
@@ -75,7 +77,7 @@ def ExclusiveArrival : Prop :=
 (`Laws.Registry`), Flow's Exclusive Gateway lemma (`Laws.Flow`) and what a condition reads (`Laws.Hooks`,
 `Laws.State`), composed without opening a body. -/
 theorem exclusiveArrival : ExclusiveArrival := by
-  intro ctx unit flow scope gateway header payload candidates default state after target element kind immediate ran
+  intro ctx unit flow scope gateway header payload candidates default state after silent target element kind immediate ran
   obtain ⟨_, _, next, ⟨_, arrived, _⟩⟩ := Laws.Step.microStep_ok (Laws.Step.moveToken_flow ran)
   obtain ⟨reached, reachedTarget, arrival⟩ := Laws.Step.arrive_ok arrived
   have same : reached = gateway := Option.some.inj (reachedTarget.symm.trans target)
@@ -95,7 +97,7 @@ theorem exclusiveArrival : ExclusiveArrival := by
   obtain ⟨scopes, variables, time⟩ := keeps
   rw [Laws.Step.dispatch_gateway (isGateway ▸ element)] at dispatched
   have arriving := Laws.Step.gatewayBegin_idle (by rw [Laws.Registry.hooks_opensArms]; exact Laws.Flow.opensArms_exclusive kind)
-    dispatched
+    (by rw [Laws.Registry.hooks_listen]; exact Laws.Listeners.listen_silent silent) dispatched
   rw [Laws.Registry.hooks_arriveGateway] at arriving
   obtain ⟨taken, evaluated, signalled, takes⟩ := Laws.Flow.arriveGateway_exclusive kind arriving
   rw [inScope, Laws.Hooks.evalContext_eq, Laws.State.visible_congr (s := state) scopes variables,

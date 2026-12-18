@@ -1023,11 +1023,13 @@ export interface Hooks {
   /** Work: open the Timers an Activity's begin opens itself, the last of R-69's stage 2: a User Task's timeouts. */
   readonly openTimers: (ctx: Ctx, payload: ActivityPayload, occurrence: Occurrence, state: State) => Outcome;
   /**
-   * Subscriptions: the first evaluation, inside a begin (R-69 stage 4b), of the Conditionals `openBegun` opened, and
-   * whether a firing it queued interrupts the begun occurrence, whose behaviour then does not run.
+   * Subscriptions: the first evaluation, inside a begin (R-69 stage 4b), of the Conditionals `openBegun` opened, after
+   * the start listeners' writes are offered to the other open items, and whether a firing it queued interrupts the begun
+   * occurrence, whose behaviour then does not run.
    */
   readonly evaluateBegun: (
-    ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, state: State) => Result<readonly [State, boolean]>;
+    ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, writes: readonly WriteEvent[],
+    state: State) => Result<readonly [State, boolean]>;
   /**
    * Subscriptions: open the root's Event Sub-Process starts, evaluating none, ahead of the job its start Event stands as
    * (`programStandingStart`), whose run evaluates them (`evaluateBegun`).

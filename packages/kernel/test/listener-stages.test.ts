@@ -1,9 +1,10 @@
 /**
- * The end stage of an execution listener (listener design, commit 4): a completion whose element declares end listeners
- * asks its host for each in turn (`HostRequest.listener`) after it disarms and selects and before it resolves its
- * outputs, so the outputs read what a listener wrote, as CIB runs end listeners before the output mappings. Admission
- * refuses every listener until listener admission opens, so every step here runs ungated; the expectations are the
- * contract's, not CIB answers.
+ * The start and end stages of an execution listener (listener design, commit 4): a completion whose element declares end
+ * listeners asks its host for each in turn (`HostRequest.listener`) after it disarms and selects and before it resolves
+ * its outputs, so the outputs read what a listener wrote, as CIB runs end listeners before the output mappings; a begin
+ * asks for its start listeners once what it opens stands and before its first Conditional evaluation, which reads their
+ * writes. Admission refuses every listener until listener admission opens, so every step here runs ungated; the
+ * expectations are the contract's, not CIB answers.
  *
  * `Start -> T -> N -> End`, `T` and `N` User Tasks under the JUEL evaluator and CIB's output context; `N`'s input reads
  * what `T`'s completion left at the root.
@@ -14,7 +15,10 @@ import { test } from "node:test";
 import { decodeProgram, hostViewJson, step, stimulusFromJson } from "./lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
-import { activity, append, base, flow, mapping, task, userWork, variable, wired, withFlows, withOptions } from "./admission-refusal-support.ts";
+import {
+  activity, append, base, boundary, end, eventSubProcess, flow, juel, mapping, replace, scope, task, userWork, variable, wired, withEventSubProcessStart,
+  withFlows, withOptions,
+} from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
 const cibOptions = {
@@ -42,11 +46,16 @@ const stimulus = (raw: Json) => {
   return decoded.value[1];
 };
 
-function started(keyed: Program): State {
-  const outcome = step(keyed, null, stimulus({ commandId: "c", kind: "start", instanceId: "I", variables: [wireBinding("a", integer(1))] }));
+function started(keyed: Program, answers: Json[] | null = null): State {
+  const outcome = step(keyed, null, startWith(answers));
   assert.ok(outcome.ok, JSON.stringify(outcome));
   return outcome.value;
 }
+
+/** The command starting `I` with `a = 1`, with `answers` when given. */
+const startWith = (answers: Json[] | null = null) => stimulus({
+  commandId: "c", kind: "start", instanceId: "I", variables: [wireBinding("a", integer(1))], ...(answers === null ? {} : { answers }),
+});
 
 /** The command completing `T`, with `answers` when given. */
 const completeT = (answers: Json[] | null = null) => stimulus({
@@ -59,6 +68,39 @@ const endKey = (position: number): string => `on1:I1:Tc1;0;e${position};`;
 const answerAt = (position: number, reply: Json): Json =>
   ({ kind: "listener", request: { key: endKey(position), holder: "T", event: "end", position, bindings: [] }, answer: reply });
 
+/** The key of the start listener at `position` of `T`'s first occurrence, begun in instance `I`'s start. */
+const startKey = (position: number): string => `on1:I1:TfI1;t0;1;0;s${position};`;
+const startAnswer = (position: number, reply: Json): Json =>
+  ({ kind: "listener", request: { key: startKey(position), holder: "T", event: "start", position, bindings: [] }, answer: reply });
+const hitCondition: Json = { condition: { payload: { condition: juel({ identifier: { name: "hit" } }), variableName: null, variableEvents: [] } } };
+const ranHit: Json = { kind: "ran", writes: [wireBinding("hit", { kind: "boolean", value: true })] };
+
+/** `T` with a start listener and the interrupting Conditional boundary `Hit` (`${hit}`), whose route ends at `HE`. */
+function guarded(): Program {
+  const hit = boundary("Hit", hitCondition, { outgoing: ["b1"] });
+  const json = withFlows(append(replace(base(), "T", activity("T", userWork(), { listeners: [handler("start")], boundaries: [hit] })),
+    end("HE")), flow("b1", "Hit", "HE"));
+  const decoded = decodeProgram(wired(withOptions(json, cibOptions)));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return decoded.value;
+}
+
+/** `T` with a start listener, beside the root's interrupting Conditional Event Sub-Process `ESP` (`${hit}`). */
+function besideSubProcess(): Program {
+  const json = withEventSubProcessStart(append(task(activity("T", userWork(), { listeners: [handler("start")] }))(base()),
+    scope("ESP", eventSubProcess(hitCondition, true))), "ESP");
+  const decoded = decodeProgram(wired(withOptions(json, cibOptions)));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return decoded.value;
+}
+
+/**
+ * Whether the run journalled `T`'s User Task as opened: an interruption removes the task either way, so only the journal
+ * tells a suppressed behaviour from one that ran and was cancelled.
+ */
+const taskOpened = (state: State): boolean => (state as unknown as { journal: { opened?: { kind: { tag: string } }[] }[] }).journal
+  .some((entry) => (entry.opened ?? []).some((opened) => opened.kind.tag === "userTask"));
+
 type OpenView = { openWaits: { userTask: { inputs: unknown } }[] };
 const openOf = (keyed: Program, state: State): OpenView["openWaits"] => (hostViewJson(keyed, state) as OpenView).openWaits;
 
@@ -69,9 +111,9 @@ test("an end listener without an answer ends the completion in its request, keye
   } } });
 });
 
-test("a start listener is not run at a completion, and a completion without end listeners asks nothing", () => {
+test("a start listener runs at the begin alone, and a completion without end listeners asks nothing", () => {
   const keyed = program([handler("start")], { outputs: [mapping("y", variable("a"))] });
-  const outcome = step(keyed, started(keyed), completeT());
+  const outcome = step(keyed, started(keyed, [startAnswer(0, { kind: "ran", writes: [] })]), completeT());
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(openOf(keyed, outcome.value).map((wait) => wait.userTask.inputs), [[{ name: "seen", value: integer(1) }]]);
 });
@@ -118,4 +160,40 @@ test("a run that needs more answers than Bounds.listenerAnswers ends unsupported
   const keyed = program([handler("end"), handler("end", "${other}")], {}, { bounds });
   assert.deepEqual(step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", writes: [] })])),
     { ok: false, failure: { tag: "unsupported", code: "listener-answer-bound" } });
+});
+
+test("a start listener without an answer ends the begin in its request, with the inputs the entry evaluated in sight", () => {
+  const keyed = program([handler("start")]);
+  assert.deepEqual(step(keyed, null, startWith()), { ok: false, failure: { tag: "request", request: {
+    tag: "listener", payload: { key: startKey(0), holder: "T", event: "start", position: 0, bindings: [["a", kernelInt(1)]] },
+  } } });
+});
+
+test("a start listener's writes land before the behaviour, and the behaviour runs once it is answered", () => {
+  const keyed = program([handler("start")], { outputs: [mapping("y", variable("x"))] });
+  const begun = started(keyed, [startAnswer(0, { kind: "ran", writes: [wireBinding("x", integer(5))] })]);
+  assert.equal(openOf(keyed, begun).length, 1);
+  const outcome = step(keyed, begun, completeT());
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(openOf(keyed, outcome.value).map((wait) => wait.userTask.inputs), [[{ name: "seen", value: integer(5) }]]);
+});
+
+test("a start listener's raise ends the begin before the behaviour: no task opens and the uncaught error fails the instance", () => {
+  const keyed = program([handler("start"), handler("start", "${other}")]);
+  const begun = started(keyed, [startAnswer(0, { kind: "raised", code: "E1", message: "m", writes: [] })]);
+  assert.deepEqual([openOf(keyed, begun), taskOpened(begun)], [[], false]);
+});
+
+test("a start listener's write that fires the begun task's own interrupting Conditional boundary suppresses its behaviour", () => {
+  const keyed = guarded();
+  const hit = started(keyed, [startAnswer(0, ranHit)]);
+  assert.deepEqual([openOf(keyed, hit), taskOpened(hit)], [[], false]);
+  assert.equal(taskOpened(started(keyed, [startAnswer(0, { kind: "ran", writes: [] })])), true);
+});
+
+test("a start listener's write offered to an item open beside the begin fires it, and its interruption suppresses the behaviour", () => {
+  const keyed = besideSubProcess();
+  const hit = started(keyed, [startAnswer(0, ranHit)]);
+  assert.deepEqual([openOf(keyed, hit), taskOpened(hit)], [[], false]);
+  assert.equal(taskOpened(started(keyed, [startAnswer(0, { kind: "ran", writes: [] })])), true);
 });

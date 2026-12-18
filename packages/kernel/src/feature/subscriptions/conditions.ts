@@ -448,19 +448,22 @@ function writeCandidates(ctx: Ctx, state: State, write: WriteEvent): Array<reado
 }
 
 /**
- * `Hooks.written`: offer each write, in order, to the open Conditional items in the subtree of the scope that owns the
+ * Offer each write, in order, to the open Conditional items in the subtree of the scope that owns the
  * variable whose filters it passes, outermost first and then in opening order, CIB's top-down walk
  * (`ExecutionEntity.java:1731-1755`), and fire what each write's contests resolve to. All writes of a micro-step land
  * before they are offered, so a later write can find true again an item whose interrupting firing an earlier one
- * enqueued: that firing runs first and decides the later write's contest, as the explicit write order makes it do.
+ * enqueued: that firing runs first and decides the later write's contest, as the explicit write order makes it do. Every
+ * open item is offered but those `skip` names, and the items fired come back with the state.
  */
-export function offerWrites(ctx: Ctx, writes: readonly WriteEvent[], state: State): Outcome {
+export function offerBeside(
+  skip: (item: OpenItem) => boolean, ctx: Ctx, writes: readonly WriteEvent[], state: State,
+): Result<readonly [State, readonly OpenItem[]]> {
   let current = state;
   const earlier: OpenItem[] = [];
   for (const write of writes) {
     const at = current;
     const positionLe = ctxPositionLe(ctx, at);
-    const ordered = writeCandidates(ctx, at, write).sort(([left], [right]) => depth(at, left) - depth(at, right) ||
+    const ordered = writeCandidates(ctx, at, write).filter(([item]) => !skip(item)).sort(([left], [right]) => depth(at, left) - depth(at, right) ||
       (positionLe(left.position, right.position) ? (positionLe(right.position, left.position) ? 0 : -1) : 1));
     const fired: OpenItem[] = [];
     for (const [item, condition] of ordered) {
@@ -475,5 +478,11 @@ export function offerWrites(ctx: Ctx, writes: readonly WriteEvent[], state: Stat
     current = fireAll(write, firings, recordDropped(current, dropped));
     earlier.push(...firings);
   }
-  return committed(current);
+  return committed([current, earlier] as const);
+}
+
+/** `Hooks.written`: `offerBeside` skipping no item. */
+export function offerWrites(ctx: Ctx, writes: readonly WriteEvent[], state: State): Outcome {
+  const offered = offerBeside(() => false, ctx, writes, state);
+  return offered.ok ? committed(offered.value[0]) : failedWith(offered.failure);
 }
