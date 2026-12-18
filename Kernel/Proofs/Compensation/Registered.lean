@@ -2549,10 +2549,11 @@ theorem ended_fits {precedes : Compensable → Compensable → Prop} {ctx : Ctx}
   rcases resumed : run.onEnd with (_ | resume) | _
   · rw [resumedNone resumed]
     exact ⟨endedFits.1, Grew.same endedFits.2, fun held => (stays held).elim⟩
-  · cases resume with
-    | complete occurrence leave => rw [resumedComplete occurrence leave resumed]; exact quiet _ rfl
-    | occur element at_ leave => rw [resumedOccur element at_ leave resumed]; exact quiet _ rfl
-    | raise code message decided =>
+  · revert resumed
+    refine Laws.Compensation.resumeCases (motive := fun resume => run.onEnd = .resume (some resume) → _) ?_ ?_ ?_ resume
+    · intro occurrence leave resumed; rw [resumedComplete occurrence leave resumed]; exact quiet _ rfl
+    · intro element at_ leave resumed; rw [resumedOccur element at_ leave resumed]; exact quiet _ rfl
+    · intro code message decided resumed
       obtain ⟨_, -, raised⟩ := resumedRaise code message decided resumed
       rw [raised]; exact quiet _ rfl
   · obtain ⟨owner, found, released⟩ := resumedGroup resumed

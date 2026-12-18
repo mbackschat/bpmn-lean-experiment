@@ -33,6 +33,16 @@ variable {le : Issue → Issue → Bool}
 
 open Kernel
 
+/-- What holds of each resume a run's end can hold holds of every one: the case split over `Resume` a proof outside its
+dispatch owner reaches through this law, so a new resume fails here and at each caller's missing case. -/
+theorem resumeCases {motive : Resume → Prop} (complete : ∀ occurrence leave, motive (.complete occurrence leave))
+    (occur : ∀ element scope leave, motive (.occur element scope leave))
+    (raise : ∀ code message decided, motive (.raise code message decided)) (resume : Resume) : motive resume := by
+  cases resume with
+  | complete occurrence leave => exact complete occurrence leave
+  | occur element scope leave => exact occur element scope leave
+  | raise code message decided => exact raise code message decided
+
 /-- A trigger that takes the retained records `test` selects, in any order, into a run's pending records takes them out
 of retention and keeps every other (`TakesOut`), when the retained records sit under their own keys. -/
 theorem startRun_takesOut {state : State} {covered : ScopeOccurrenceId → Prop} {activity : Option ElementId}
