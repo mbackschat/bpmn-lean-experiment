@@ -118,7 +118,7 @@ export function listen(
     event: { tag: RaisedTag.Error, code, message },
     origin: {
       element: occurrence.element, scope: occurrence.scope, activation: occurrence.activation, thrower: occurrence.id,
-      host: occurrence.id, patch: [],
+      host: occurrence.id, patch: [], decided: null,
     },
   }), Listened.Raised] as const);
 }
