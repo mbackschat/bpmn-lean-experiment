@@ -621,13 +621,11 @@ def Element.start? : Element → Option (Header × StartPayload)
   | .event _ _ => none
   | .gateway _ _ => none
 
-/-- The `camunda:jobPriority` and `camunda:taskPriority` an element carries itself. -/
-def Element.priorities : Element → Priorities
-  | .activity _ payload => payload.envelope.priorities
-  | .scope _ payload => payload.envelope.priorities
-  | .event _ payload => payload.envelope.priorities
-  | .gateway _ payload => payload.envelope.priorities
-  | .start _ payload => payload.envelope.priorities
+/-- The `camunda:jobPriority` and `camunda:taskPriority` an element carries itself, read through the kind views as
+`executionListeners` reads its listeners, so no reader beyond the views matches `Element` (G18). -/
+def Element.priorities (element : Element) : Priorities :=
+  ((element.envelope?.map (·.priorities)) <|> (element.event?.map (·.2.envelope.priorities)) <|>
+    (element.gateway?.map (·.2.envelope.priorities)) <|> (element.start?.map (·.2.envelope.priorities))).getD {}
 
 /-- The subscription of a catch Event. -/
 def EventPayload.catch? (payload : EventPayload) : Option Subscription :=
