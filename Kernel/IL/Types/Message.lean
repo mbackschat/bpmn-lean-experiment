@@ -66,6 +66,17 @@ structure MessageTrigger where
   operationRef : Option String := none
   itemRef : Option ItemRef := none
 
+/-- A `camunda:connector` on a Service Task-like element or a Message throw's definition: its `connectorId`, which keys
+the handler that runs it, and its own `camunda:inputOutput`, a second mapping layer CIB evaluates around the call: the
+inputs over the execution into the request, the outputs over the response's values into the host's scope
+(`ConnectorParseListener.java:33-79`, `ServiceTaskConnectorActivityBehavior.java:70-90`). Admission refuses every one
+(`work.service.connector`, `throw.message.connector`) until the connector's effect contract is designed (R-39). -/
+-- guard-exception(19): refused whole with its holder (`work.service.connector`, `throw.message.connector`), so no field is read.
+structure Connector where
+  id : String
+  inputs : List Mapping := []
+  outputs : List Mapping := []
+
 /-- The Data Store an item declaration stands for (BPMN 2.0.2 §10.4.2, Tables 10.55 and 10.56): `store` is the
 identifier of the root Data Store, the declared element's own for a Data Store and its `dataStoreRef` for a Data Store
 Reference, `none` for a reference that names none. Data flowing into or out of a reference flows into or out of its

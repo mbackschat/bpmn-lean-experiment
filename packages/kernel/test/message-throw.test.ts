@@ -19,7 +19,7 @@ import {
 import type { Json } from "./admission-refusal-support.ts";
 
 const cib = { messageThrowForms: "cibForms", technicalFailure: "incident" };
-const cibFacts = { implementation: null, resultVariable: null, properties: [] };
+const cibFacts = { implementation: null, resultVariable: null, properties: [], connector: null };
 const bound: Json = { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], ...cibFacts } } };
 const unbound: Json = { message: { payload: { binding: null, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], ...cibFacts } } };
 

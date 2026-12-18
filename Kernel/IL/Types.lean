@@ -214,6 +214,8 @@ structure MessageThrow where
   resultVariable : Option String := none
   -- guard-exception(19): read by CIB only for an external task, which `throw.message.implementation` refuses whole.
   properties : List ExtensionProperty := []
+  /-- The `camunda:connector` of its Message definition (`Connector`), refused (`throw.message.connector`). -/
+  connector : Option Connector := none
 
 /-- `signalRef` and `name` as `SignalTrigger`'s; `payload` is the throw's copy list in document order, its Data Input
 Associations, then the `camunda:in` entries of its definition, a `variables="all"` one copying every visible variable

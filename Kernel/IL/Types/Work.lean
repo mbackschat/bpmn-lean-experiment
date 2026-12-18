@@ -115,7 +115,8 @@ handler's success result writes; `fields` are the `camunda:field` injections. `t
 that carries the project's `bpmnLean:taskDefinition` extension, which CIB ignores (CIB-LIM-0011), so admission can refuse
 it where a profile selects `ConfiguredTask.refused`. `properties` are the element's `camunda:properties`, which CIB reads
 only for an external task; admission refuses them there (`work.service.externalProperties`) and admits them beside
-every other implementation, where they run nothing. -/
+every other implementation, where they run nothing. `connector` is the element's `camunda:connector` (`Connector`),
+refused (`work.service.connector`). -/
 structure ServiceWork where
   protocol : String
   operation : String
@@ -126,6 +127,7 @@ structure ServiceWork where
   fields : List FieldInjection := []
   taskDefinition : Bool := false
   properties : List ExtensionProperty := []
+  connector : Option Connector := none
 
 /-- A Send Task. CIB parses one that declares a CIB implementation as a Service Task (`BpmnParse#parseSendTask`,
 `BpmnParse.java:2505-2521`), so it carries that implementation (`declared`) and the `camunda:resultVariable` (or
@@ -145,6 +147,8 @@ structure SendWork where
   operationRef : Option String := none
   /-- As `ServiceWork.properties`. -/
   properties : List ExtensionProperty := []
+  /-- As `ServiceWork.connector`. -/
+  connector : Option Connector := none
 
 /-- `format` is the `scriptFormat` attribute, `none` when absent, which CIB reads as `juel`, distinct from an empty one,
 which CIB refuses at deployment (`ScriptUtil#getScript`'s `ensureNotEmpty`); admission refuses both

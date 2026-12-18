@@ -1133,7 +1133,8 @@
                 "resultVariable": null,
                 "fields": [],
                 "taskDefinition": true,
-                "properties": []
+                "properties": [],
+                "connector": null
               }
             }
           },

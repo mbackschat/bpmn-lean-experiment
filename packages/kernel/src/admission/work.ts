@@ -861,9 +861,12 @@ function externalProperties(family: ImplementationFamily, properties: readonly E
  * `2553-2561`). Field injection is not modeled (scope row 76). CIB hands an external task's `camunda:properties` to its
  * worker (`LockedExternalTaskImpl.java:184`), an input the handler contract does not carry (O-A2-1), so an external
  * task with properties is refused (`work.service.externalProperties`); beside every other family CIB reads them
- * nowhere, so they are admitted and run nothing (CIB-AGR-0037).
+ * nowhere, so they are admitted and run nothing (CIB-AGR-0037). A `camunda:connector` is refused first
+ * (`work.service.connector`): CIB runs it in place of any implementation, a call whose effect contract is not designed
+ * (R-39).
  */
 function service(options: ProfileOptions, work: ServiceWork): string | null {
+  if (work.connector !== null) return "work.service.connector";
   if (work.taskDefinition && options.configuredTask === ConfiguredTask.Refused) return "work.configuredTask";
   if (work.keyed && options.implementationKeys === ImplementationKeys.Refused) return "work.service.unboundImplementation";
   const declared = work.declared === null ? null

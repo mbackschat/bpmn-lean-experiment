@@ -3,7 +3,7 @@
  * Part of `il/types.ts`, which re-exports it.
  */
 import { assertNever, type Expression, type ValueSource } from "./expression.js";
-import type { CorrelationCriterion, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger, TimerTrigger } from "./message.js";
+import type { Connector, CorrelationCriterion, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger, TimerTrigger } from "./message.js";
 import type { CallBinding, CallWork } from "./reference.js";
 
 /**
@@ -137,6 +137,8 @@ export interface ServiceWork {
   readonly fields: readonly FieldInjection[];
   readonly taskDefinition: boolean;
   readonly properties: readonly ExtensionProperty[];
+  /** The element's `camunda:connector`, refused (`work.service.connector`). */
+  readonly connector: Connector | null;
 }
 
 /**
@@ -162,6 +164,8 @@ export interface SendWork {
   readonly operationRef: string | null;
   /** As `ServiceWork.properties`. */
   readonly properties: readonly ExtensionProperty[];
+  /** As `ServiceWork.connector`. */
+  readonly connector: Connector | null;
 }
 
 export interface ScriptWork {

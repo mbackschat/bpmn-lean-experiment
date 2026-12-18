@@ -49,7 +49,7 @@ const signalThrow = (over: Json): Json => ({
 
 /** A Message throw bound to `binding`, or unbound, with `payload` as its Data Input Associations. */
 const messageThrow = (binding: Json | null, payload: Json[] = [], over: Json = {}): Json =>
-  ({ message: { payload: { binding, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload, implementation: null, resultVariable: null, properties: [], ...over } } });
+  ({ message: { payload: { binding, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload, implementation: null, resultVariable: null, properties: [], connector: null, ...over } } });
 const binding: Json = { protocol: "urn:p", operation: "urn:send" };
 /** The profile selection that runs CIB's Message throw forms (CIB-EXT-0039, CIB-INT-0027). */
 const cibForms: Json = { messageThrowForms: "cibForms" };
@@ -167,6 +167,13 @@ export const rows: readonly Row[] = [
     description: "a Message throw declaring camunda:type, with camunda:properties, against a delegate-bound one with them",
     mutate: (program) => withOptions(throwing(messageThrow(binding, [], { implementation: "type", properties: [{ name: "k", value: "v" }] }))(program), cibForms),
     control: (program) => withOptions(throwing(messageThrow(binding, [], { properties: [{ name: "k", value: "v" }] }))(program), cibForms),
+  },
+  {
+    // CIB runs a Message definition's `camunda:connector` as a Service Task's (R-39), before anything else the throw holds.
+    code: "throw.message.connector",
+    description: "a Message throw whose definition holds a camunda:connector, against the same delegate-bound throw without it",
+    mutate: (program) => withOptions(throwing(messageThrow(binding, [], { connector: { id: "c", inputs: [], outputs: [] } }))(program), cibForms),
+    control: (program) => withOptions(throwing(messageThrow(binding))(program), cibForms),
   },
   {
     code: "throw.message.payload",

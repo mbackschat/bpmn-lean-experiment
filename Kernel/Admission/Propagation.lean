@@ -67,9 +67,11 @@ Task's, so a declared name equal to it is refused as one (CIB-LIM-0017), and a t
 carries as an empty operation, as an unbound Service Task is (CIB-LIM-0051). What else CIB would run for it, a declared
 implementation other than a delegate expression, a result variable, parameters, an asynchronous continuation or a field
 injection (`BpmnParse.java:1643-1653`, `3174-3184`), is refused first under every profile, as CIB's runs are not modeled;
-its listeners are its Event's (`Kernel.Admission.Listeners`). -/
+its listeners are its Event's (`Kernel.Admission.Listeners`). A `camunda:connector` on its definition, which CIB runs as a
+Service Task's (R-39), is refused before any of them (`throw.message.connector`). -/
 def messageThrow (options : ProfileOptions) (site : ThrowSite) (record : MessageThrow) : Option String :=
-  if record.implementation.isSome then some "throw.message.implementation"
+  if record.connector.isSome then some "throw.message.connector"
+  else if record.implementation.isSome then some "throw.message.implementation"
   else if record.resultVariable.isSome then some "throw.message.resultVariable"
   else if !(site.envelope.inputs.isEmpty && site.envelope.outputs.isEmpty) then some "throw.message.ioMapping"
   else if site.envelope.asyncBefore || site.envelope.asyncAfter then some "throw.message.asynchronous"

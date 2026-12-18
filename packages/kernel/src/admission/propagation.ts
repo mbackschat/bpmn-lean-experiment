@@ -79,9 +79,11 @@ function signalThrow(options: ProfileOptions, site: ThrowSite, record: SignalThr
  * carries as an empty operation, as an unbound Service Task is (CIB-LIM-0051). What else CIB would run for it, a
  * declared implementation other than a delegate expression, a result variable, parameters, an asynchronous continuation
  * or a field injection (`BpmnParse.java:1643-1653`, `3174-3184`), is refused first under every profile, as CIB's runs are
- * not modeled; its listeners are its Event's (`admission/listeners.ts`).
+ * not modeled; its listeners are its Event's (`admission/listeners.ts`). A `camunda:connector` on its definition, which
+ * CIB runs as a Service Task's (R-39), is refused before any of them (`throw.message.connector`).
  */
 function messageThrow(options: ProfileOptions, site: ThrowSite, record: MessageThrow): string | null {
+  if (record.connector !== null) return "throw.message.connector";
   if (record.implementation !== null) return "throw.message.implementation";
   if (record.resultVariable !== null) return "throw.message.resultVariable";
   const envelope = site.envelope;

@@ -4,7 +4,7 @@ import { eventEnvelope, fixed, headerOf } from "./build.js";
 import { formMetadata } from "./form.js";
 import { declaredImplementation, delegateRoot, effectBinding, extensionProperties, fieldInjections, keyed, operationOf } from "./binding.js";
 import {
-  eventCondition, eventInputs, eventOutputs, inputOutputParameters, itemDecl, itemReference, valueCopy, valueSource, variableCopies,
+  connectorOf, eventCondition, eventInputs, eventOutputs, inputOutputParameters, itemDecl, itemReference, valueCopy, valueSource, variableCopies,
 } from "./data.js";
 import { FlowElementKind, ReadRefusal, ReadRefusalCode, list, optionalId, reference, requireId, targetNamespaceOf, text } from "./model.js";
 import type { Built, ModelNode, ReadContext } from "./model.js";
@@ -305,6 +305,7 @@ function messageThrow(ctx: ReadContext, event: ElementRecord, definition: Elemen
     implementation: declared === null || declared.name === "delegateExpression" ? null : declared.name,
     resultVariable: ctx.attribute(definition, "resultVariable"),
     properties: extensionProperties(ctx, event),
+    connector: connectorOf(ctx, definition),
   };
 }
 

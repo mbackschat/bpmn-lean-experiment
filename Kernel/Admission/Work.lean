@@ -603,9 +603,11 @@ class or delegate expression and drops one beside an external task (`BpmnParse.j
 injection is not modeled (scope row 76). CIB hands an external task's `camunda:properties` to its worker
 (`LockedExternalTaskImpl.java:184`), an input the handler contract does not carry (O-A2-1), so an external task with
 properties is refused (`work.service.externalProperties`); beside every other family CIB reads them nowhere, so they are
-admitted and run nothing (CIB-AGR-0037). -/
+admitted and run nothing (CIB-AGR-0037). A `camunda:connector` is refused first (`work.service.connector`): CIB runs it
+in place of any implementation, a call whose effect contract is not designed (R-39). -/
 def service (options : ProfileOptions) (work : ServiceWork) : Option String :=
-  if work.taskDefinition && options.configuredTask == .refused then some "work.configuredTask"
+  if work.connector.isSome then some "work.service.connector"
+  else if work.taskDefinition && options.configuredTask == .refused then some "work.configuredTask"
   else if work.keyed && options.implementationKeys == .refused then some "work.service.unboundImplementation"
   else (work.declared.bind (declaredImplementation options.bounds)) <|>
     (work.declared.bind fun declared => externalProperties declared.family work.properties) <|>

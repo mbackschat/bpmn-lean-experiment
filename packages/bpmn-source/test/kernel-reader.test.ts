@@ -377,7 +377,7 @@ test("throws carry their message, binding and Signal propagation", async () => {
   const record = (id: string): Json => element(p, id).event.payload.role.throw.record;
   assert.deepEqual(record("Err"), { error: { payload: { code: "c1", message: { literal: { value: "failed" } } } } });
   assert.deepEqual(record("ErrX").error.payload.message, { expression: { body: { variable: { name: "why" } } } });
-  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, messageRef: "M", operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, properties: [] } } });
+  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, messageRef: "M", operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, properties: [], connector: null } } });
   assert.deepEqual(record("MsgD").message.payload.binding, { protocol: "urn:bpmn-lean:effect-protocol:camunda-delegate-expression-v1", operation: "\${sender}" });
   assert.equal(record("MsgD").message.payload.delegateRoot, "sender");
   assert.deepEqual(record("Sig"), { signal: { payload: {
@@ -1031,12 +1031,12 @@ test("a Send Task without an implementation is read as Send work, a declared one
     correlation: [],
     messageRef: "M",
     operationRef: null,
-    properties: [],
+    properties: [], connector: null,
   } } });
   assert.equal(element(p, "Plain").activity.header.sourceType, "sendTask");
   assert.deepEqual(element(p, "Delegate").activity.payload.work, { service: { payload: {
     protocol: "urn:bpmn-lean:effect-protocol:camunda-delegate-expression-v1", operation: "\${d}", keyed: true, declared: { family: "delegateExpression", text: "\${d}", topic: null, errorDefinitions: [] },
-    delegateRoot: "d", resultVariable: null, fields: [], taskDefinition: false, properties: [],
+    delegateRoot: "d", resultVariable: null, fields: [], taskDefinition: false, properties: [], connector: null,
   } } });
   // CIB records the tag name as the activity type (`BpmnParse.java:1912`), whichever behaviour performs the task.
   assert.equal(element(p, "Delegate").activity.header.sourceType, "sendTask");
@@ -1055,7 +1055,7 @@ test("a Task's task-definition extension is read as Service work marked as the e
     const p = (result as Extract<KernelRead, { kind: "read" }>).program as Json;
     assert.deepEqual(element(p, "Configured").activity.payload.work, { service: { payload: {
       protocol: "urn:bpmn-lean:effect-protocol:activity-v1", operation: "urn:bpmn-lean:effect-operation:probe-v1", keyed: false, declared: null,
-      delegateRoot: null, resultVariable: null, fields: [], taskDefinition: true, properties: [],
+      delegateRoot: null, resultVariable: null, fields: [], taskDefinition: true, properties: [], connector: null,
     } } }, relations.join());
     assert.equal(element(p, "Plain").activity.payload.work, "none", relations.join());
   }

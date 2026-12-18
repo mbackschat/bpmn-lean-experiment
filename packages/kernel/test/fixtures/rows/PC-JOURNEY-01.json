@@ -1565,7 +1565,8 @@
                 "resultVariable": null,
                 "fields": [],
                 "taskDefinition": false,
-                "properties": []
+                "properties": [],
+                "connector": null
               }
             }
           },
@@ -1631,7 +1632,8 @@
                 "correlation": [],
                 "messageRef": "Message_Notice",
                 "operationRef": null,
-                "properties": []
+                "properties": [],
+                "connector": null
               }
             }
           },

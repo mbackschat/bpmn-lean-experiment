@@ -1293,7 +1293,8 @@
                     "payload": [],
                     "implementation": null,
                     "resultVariable": null,
-                    "properties": []
+                    "properties": [],
+                    "connector": null
                   }
                 }
               }
@@ -1353,7 +1354,8 @@
                     "payload": [],
                     "implementation": null,
                     "resultVariable": null,
-                    "properties": []
+                    "properties": [],
+                    "connector": null
                   }
                 }
               }

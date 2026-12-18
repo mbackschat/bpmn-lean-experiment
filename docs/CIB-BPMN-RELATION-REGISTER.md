@@ -2675,6 +2675,16 @@ A Signal thrown with `camunda:async` leaves a delivery job for each own-instance
 
 **Boundary:** Delivery jobs of own-instance intermediate catches and Event-Based Gateway arms. A job CIB keeps where its execution survives but its subscription moved, an observable job count, is not witnessed against CIB; no retained scenario exists while the throw is refused.
 
+### CIB-LIM-0186 — a `camunda:connector` is refused until its effect contract is designed
+
+**Status:** Profile limitation under every profile; not a deviation
+
+CIB Seven `2.2.0`'s connect plugin turns a Service, Business Rule or Send Task with a `camunda:connector`, and an intermediate or End Event whose Message definition holds one, into a connector call (`ConnectorParseListener.java:33-79` in `engine-plugins/connect-plugin`): its `connectorId` keys the connector, and the connector's own `camunda:inputOutput` is a second mapping layer, its inputs evaluated over the execution into the request and its outputs over the response's values into the host's scope (`ServiceTaskConnectorActivityBehavior.java:55-90`). The kernel's effect contract has no request or response layer of its own (R-39 of the [conformance risk register](kernel/CONFORMANCE-RISK-REGISTER.md)), so admission refuses every connector under every profile, `work.service.connector` on Service-Task-like work and `throw.message.connector` on a Message throw, each before anything else the holder declares. The IL carries the connector whole (`Connector`: the trimmed `connectorId`, empty when absent, which CIB refuses at deployment, and both directions of its parameters in document order) on `ServiceWork`, `SendWork` and `MessageThrow`, so admitting it later reinterprets no admitted model; a Business Rule Task without `camunda:decisionRef` that holds one is read as Service-Task-like work, as CIB parses it.
+
+**Evidence:** The cited source; the `work.service.connector` row of `packages/kernel/test/admission-refusals-work.test.ts`, the `throw.message.connector` row of `packages/kernel/test/admission-refusals-propagation.test.ts` and the reader's connector cases in `packages/bpmn-source/test/kernel-reader-work.test.ts`.
+
+**Boundary:** The first `camunda:connector` of its holder, which is all CIB reads; a connector's script parameter is a script point refused with it.
+
 ## Extension register
 
 ### CIB-LIM-0098 — CIB refuses a form field whose label or default JUEL does not parse, or whose date pattern `SimpleDateFormat` rejects

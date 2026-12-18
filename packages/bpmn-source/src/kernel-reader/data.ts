@@ -296,6 +296,29 @@ export function inputOutputParameters(ctx: ReadContext, element: ElementRecord):
   };
 }
 
+/**
+ * The element's `camunda:connector` (the IL's `Connector`), `null` without one: its `connectorId` text, trimmed as CIB
+ * trims it, empty when absent, which CIB refuses at deployment, and the parameters of its own `camunda:inputOutput`,
+ * each direction in document order (`ConnectorParseListener.java:66-79`). CIB reads the first block only
+ * (`findCamundaExtensionElement`); admission refuses every connector (`work.service.connector`,
+ * `throw.message.connector`), so the first is all the IL carries.
+ */
+export function connectorOf(ctx: ReadContext, element: ElementRecord): KernelJson | null {
+  const block = ctx.extensions(element, "connector")[0];
+  if (block === undefined) return null;
+  const children = asElementArray(block.$children) ?? [];
+  const child = (localName: string): ElementRecord | undefined => children.find((each) => String(each.$type).endsWith(`:${localName}`));
+  const idElement = child("connectorId");
+  const parameters = asElementArray(child("inputOutput")?.$children) ?? [];
+  const named = (localName: string): ElementRecord[] => parameters.filter((parameter) => String(parameter.$type).endsWith(`:${localName}`));
+  const owner = optionalId(element);
+  return {
+    id: idElement !== undefined && typeof idElement.$body === "string" ? javaTrim(idElement.$body) : "",
+    inputs: direction(ctx, owner, named("inputParameter")),
+    outputs: direction(ctx, owner, named("outputParameter")),
+  };
+}
+
 /** `source.schema` requires the `targetRef` and `source.reference` resolves it, so it names an item (`itemName`). */
 function associationTarget(association: ElementRecord): string {
   return itemName(association.targetRef as ElementRecord);

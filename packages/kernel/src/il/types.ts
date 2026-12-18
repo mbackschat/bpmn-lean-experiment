@@ -28,7 +28,7 @@ import {
 import type { JobPriorityOverride } from "./types/jobs.js";
 import type { MultiInstance } from "./types/multi-instance.js";
 import { assertNever } from "./types/expression.js";
-import type { EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger, TimerTrigger } from "./types/message.js";
+import type { Connector, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger, TimerTrigger } from "./types/message.js";
 import { type FormMetadata, type ImplementationFamily, type Work, workIsService, workIsUser, workCall, workScopeInLoop, workStandsAsJob, workReader, workReceive } from "./types/work.js";
 export { candidateSplit, integerLexeme, isAscii, parseJavaInt, parseJavaLong, signedDigits, taskPriority, utcInstant, withinJavaInt } from "./types/lexical.js";
 export {
@@ -58,7 +58,7 @@ export {
   definitionRefEligibleFor, type ProgramIdentity,
 } from "./types/reference.js";
 export { assertNever };
-export type { CorrelationCriterion, DataStoreRef, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
+export type { Connector, CorrelationCriterion, DataStoreRef, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
 export { CycleDialect, itemRefEquals, type TimerSchedule, TimerScheduleTag, type TimerTrigger } from "./types/message.js";
 export {
   JobDefinitionKind, JobSubject, type JobDefinitionKey, type JobPriorityOverride,
@@ -359,6 +359,8 @@ export interface MessageThrow {
   readonly resultVariable: string | null;
   // guard-exception(19): read by CIB only for an external task, which `throw.message.implementation` refuses whole.
   readonly properties: readonly ExtensionProperty[];
+  /** The `camunda:connector` of its Message definition, refused (`throw.message.connector`). */
+  readonly connector: Connector | null;
 }
 
 /**

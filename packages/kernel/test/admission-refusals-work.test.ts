@@ -760,6 +760,17 @@ const rows: readonly Row[] = [
     mutate: withTask(service({ declared: declaring("externalTask", "invoices"), properties: [{ name: null, value: null }] })),
     control: withTask(service({ declared: declaring("externalTask", "invoices") })),
   },
+  // CIB runs a `camunda:connector` in place of any implementation (`ServiceTaskConnectorActivityBehavior`), a call whose
+  // effect contract is not designed (R-39); a bound Service Task without one is admitted.
+  {
+    code: "work.service.connector",
+    description: "a Service Task with a camunda:connector and its own parameters, against the same task without it",
+    mutate: withTask(service({ connector: {
+      id: "http-connector", inputs: [mapping("url", literalValue({ kind: "string", value: "u" }))],
+      outputs: [mapping("status", literalValue({ kind: "string", value: "s" }))],
+    } })),
+    control: withTask(service({})),
+  },
   // CIB completes an external task outside any loop, so its leave and a scope it ends take their flows last first
   // (CIB-EXT-0027); the kernel takes them in order, which no order is claimed for under `orderInvariant`.
   {

@@ -272,6 +272,38 @@ test("a Message throw carries its Event's camunda:properties, where CIB reads th
   assert.deepEqual(program.retainedExtensions, []);
 });
 
+/** A `camunda:connector` block with a padded `connectorId` and one parameter each way. */
+const connectorBlock = `<camunda:connector><camunda:connectorId> http-connector </camunda:connectorId><camunda:inputOutput>` +
+  `<camunda:inputParameter name="url">u</camunda:inputParameter><camunda:outputParameter name="status">\${s}</camunda:outputParameter>` +
+  `</camunda:inputOutput></camunda:connector>`;
+
+test("a camunda:connector is carried with its trimmed id and own parameters on Service-Task-like work and Message throws, never retained", async () => {
+  const expected = (connector: Json): void => {
+    assert.equal(connector.id, "http-connector");
+    assert.deepEqual([connector.inputs.map((each: Json) => each.target), connector.outputs.map((each: Json) => each.target)], [["url"], ["status"]]);
+  };
+  for (const [task, kind] of [[`<bpmn:serviceTask id="U">`, "service"], [`<bpmn:businessRuleTask id="U">`, "service"],
+    [`<bpmn:sendTask id="U">`, "send"]] as const) {
+    const result = await readOf(`${task}<bpmn:extensionElements>${connectorBlock}</bpmn:extensionElements>${task.replace("<bpmn:", "</bpmn:").replace(' id="U"', "")}`);
+    assert.equal(result.kind, "read", JSON.stringify(result));
+    const program = (result as Extract<typeof result, { kind: "read" }>).program as Json;
+    const work = program.elements.find((entry: Json) => entry.activity?.header.id === "U").activity.payload.work;
+    expected(work[kind].payload.connector);
+    assert.deepEqual(program.retainedExtensions, [], task);
+  }
+  const result = await readOf(`<bpmn:intermediateThrowEvent id="U"><bpmn:messageEventDefinition><bpmn:extensionElements>${connectorBlock}` +
+    `</bpmn:extensionElements></bpmn:messageEventDefinition></bpmn:intermediateThrowEvent>`);
+  assert.equal(result.kind, "read", JSON.stringify(result));
+  const program = (result as Extract<typeof result, { kind: "read" }>).program as Json;
+  expected(program.elements.find((entry: Json) => entry.event?.header.id === "U").event.payload.role.throw.record.message.payload.connector);
+  assert.deepEqual(program.retainedExtensions, []);
+});
+
+test("a Service Task without a camunda:connector carries none", async () => {
+  const work = await workOf(`<bpmn:serviceTask id="U" camunda:class="org.example.Notify"/>`);
+  assert.equal(work.service.payload.connector, null);
+});
+
 test("content of a camunda:properties block beyond its properties' id, name and value is refused", async () => {
   for (const [block, code] of [
     [`<camunda:properties><camunda:property name="k" value="v" x:other="o"/></camunda:properties>`, "reader.unknownAttribute"],
