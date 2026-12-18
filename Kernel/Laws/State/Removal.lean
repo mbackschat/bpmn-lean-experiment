@@ -809,7 +809,7 @@ theorem leaveScope_reports (u : State) (scope : ScopeOccurrenceId) (reports : Li
   have keyed : key { u with reporting := reports } = key u := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   have scopes : ({ u with reporting := reports } : State).scopeOf? = u.scopeOf? := funext (scopeOf?_congr rfl)
   have erase : ({ u with reporting := reports } : State).refsErase = u.refsErase := refsErase_congr rfl rfl rfl
-  simp only [scopes, erase, State.leaveScope, State.clearInside, State.recordCancelled, State.framesOf, scopeOf?_def, tree, inside, keyed, occurrencesWithin_def,
+  simp only [erase, State.leaveScope, State.clearInside, State.recordCancelled, State.framesOf, scopeOf?_def, tree, inside, keyed, occurrencesWithin_def,
     parkedWithin_def, heldWithin_def, itemsWithin_def, scopesBelow_def, clearedOccurrences_def, clearedItems_def, occurrencesAt_def,
     State.clearedReach, keyOf_eq, calledAt_def, State.calledBelow]
 
@@ -824,7 +824,7 @@ theorem leaveScope_reporting_perm (u : State) (scope : ScopeOccurrenceId) {repor
   have keyed : key { u with reporting := reports } = key u := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   have scopes : ({ u with reporting := reports } : State).scopeOf? = u.scopeOf? := funext (scopeOf?_congr rfl)
   have erase : ({ u with reporting := reports } : State).refsErase = u.refsErase := refsErase_congr rfl rfl rfl
-  simp only [scopes, erase, State.leaveScope, State.clearInside, State.recordCancelled, State.framesOf, scopeOf?_def, tree, inside, keyed, occurrencesWithin_def,
+  simp only [erase, State.leaveScope, State.clearInside, State.recordCancelled, State.framesOf, scopeOf?_def, tree, inside, keyed, occurrencesWithin_def,
     parkedWithin_def, heldWithin_def, itemsWithin_def, scopesBelow_def, clearedOccurrences_def, clearedItems_def, occurrencesAt_def,
     State.clearedReach, keyOf_eq, calledAt_def, State.calledBelow, reachReported_def]
   split <;> split <;> (try simp only [List.perm_append_left_iff]) <;> exact perm
@@ -980,7 +980,7 @@ theorem leaveScope_withoutRecord_stripped (s : State) (id : OccurrenceId) (scope
   have marks := filter_contains_erase (m := s.endRaised) (l := (s.clearedOccurrences le scope []).filter (·.begun))
     fun o member same => apart o ((mem_clearedOccurrences_iff ready scope [] o).mp (List.mem_filter.mp member).1).1 same
       ((mem_clearedOccurrences_iff ready scope [] o).mp (List.mem_filter.mp member).1).2.1
-  simp only [scopes, State.leaveScope, State.clearInside, State.clearedReach, State.recordCancelled, State.framesOf, scopeOf?_def, tree, keyOf, cleared, items,
+  simp only [State.leaveScope, State.clearInside, State.clearedReach, State.recordCancelled, State.framesOf, scopeOf?_def, tree, keyOf, cleared, items,
     foldl_eraseCounters, eraseCounters_eq, Range.foldl_erase_eq_filter, Range.foldl_erase_map_eq_filter, calledAt_def,
     State.calledBelow, insideHas_def, parkedWithin_def, heldWithin_def]
   simp only [withoutRecord_eq, filter_erase_comm, scopesBelow_def, marks]

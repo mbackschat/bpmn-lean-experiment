@@ -49,7 +49,7 @@ def traits : Work → Traits
   | .manual => { beginsWithoutToken := true }
   | .user _ =>
     { mapsData := true, compensable := true, instanceBody := some true, beginsWithoutToken := true }
-  | .receive work => { mapsData := true, instanceBody := some false }
+  | .receive _ => { mapsData := true, instanceBody := some false }
   | .service work =>
     { mapsData := true, compensable := true, instanceBody := some false, beginsWithoutToken := true, raises := true
       delegateRoot := work.delegateRoot }

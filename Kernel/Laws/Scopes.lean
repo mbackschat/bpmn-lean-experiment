@@ -399,7 +399,7 @@ theorem handling_keeps {inv : State → Prop} {program : Program} (ops : ScopesO
           Laws.State.Unclaimed (if ends then state.handling failure else state) id := by
   cases ends
   · exact ⟨holds, rfl, fun _ _ ready => ready⟩
-  · rw [if_pos rfl, Laws.State.handling_eq]
+  · rw [ite_eq_left rfl, Laws.State.handling_eq]
     exact ⟨ops.handling _ _ holds, rfl, fun _ _ ready =>
       ⟨ready.1.congr (fun _ issued => issued) rfl rfl rfl fun _ => by apply Laws.State.instanceOf_congr <;> rfl, ready.2⟩⟩
 
@@ -413,7 +413,7 @@ theorem interrupt_keeps {inv : State → Prop} {program : Program} (ops : Scopes
           Laws.State.Unclaimed (if marks then state.interrupt cleared else state) id := by
   cases marks
   · exact ⟨holds, rfl, fun _ _ ready => ready⟩
-  · rw [if_pos rfl, Laws.State.interrupt_eq]
+  · rw [ite_eq_left rfl, Laws.State.interrupt_eq]
     exact ⟨ops.interrupt _ _ holds, rfl, fun _ _ ready =>
       ⟨ready.1.congr (fun _ issued => issued) rfl rfl rfl fun _ => by apply Laws.State.instanceOf_congr <;> rfl, ready.2⟩⟩
 
@@ -666,7 +666,7 @@ theorem enterSubProcess_interrupts {ctx : Ctx} {header : Header} {payload : Scop
         · exact clearInside_clears (disarmed host)
             (by rw [Laws.State.scopeIds, Laws.State.scopes_congr (by rw [Laws.State.disarm_def])]
                 exact formed.owned.occurrenceScopes occurrence member) _
-      simp only [if_true]
+      simp only [ite_true]
       split <;> split
       · exact clearsInside_handling (clearsInside_interrupt clears _) _
       · exact clearsInside_handling clears _

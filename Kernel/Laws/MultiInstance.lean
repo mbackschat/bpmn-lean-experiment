@@ -1204,7 +1204,7 @@ theorem enterBody_spec {ctx : Ctx} {header : Header} {envelope : Envelope} {loop
       (after = (state.enterScope header.id occurrence.scope [] (some occurrence.id)).1 ∧
         result = some (state.enterScope header.id occurrence.scope [] (some occurrence.id)).2) := by
   unfold Feature.MultiInstance.enterBody at ran
-  simp only [bind, Except.bind] at ran
+  simp only at ran
   repeat' split at ran
   all_goals first
     | (cases ran; exact .inl ⟨rfl, rfl⟩)

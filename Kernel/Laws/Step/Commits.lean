@@ -703,7 +703,7 @@ theorem orderJournal_committed {program : Program} {start settled : State} {log 
     · rfl
   · rcases compact_cases spec with ⟨_, rfl⟩ | ⟨_, rfl⟩
     · rfl
-    · simp only [compacted, advanceCounters_transients, Laws.State.renameState_transients]
+    · simp only [advanceCounters_transients, Laws.State.renameState_transients]
 
 /-- `Step.step` on a running instance settles with no running batch in a state that keeps `inv` and `aux start` of the
 state `start` its closure began from, which the commit orders against, when every state that keeps `inv` keeps `aux`

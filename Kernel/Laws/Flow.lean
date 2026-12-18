@@ -401,7 +401,7 @@ theorem standBefore_root {ctx : Ctx} {element : ElementId} {state : State}
     Feature.Flow.standBefore ctx element none State.root state ≠ .error (.semanticFailure cause code) := by
   unfold Feature.Flow.standBefore Feature.Flow.openJob
   rw [childrenOf_root bare, ite_eq_left declared]
-  simp only [List.foldlM, bind, Except.bind]
+  simp only [bind, Except.bind]
   intro failed
   cases evaluated : jobPriority ctx (state.evalContext ctx.program State.root) (ctx.program.jobPrioritySource element false) with
   | error e =>

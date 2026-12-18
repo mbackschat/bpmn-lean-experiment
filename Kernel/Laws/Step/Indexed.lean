@@ -564,12 +564,12 @@ theorem initial_unqueued {payload : StartInput} {variables : List (String × Val
     initial.queuedTokens = ∅ ∧ initial.transitions = ∅ ∧ Laws.State.IdleTracked initial := by
   rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;>
     refine ⟨by simp only [State.initial_eq, State.queueBatch_grouped_eq,
-        List.zipIdx_nil, List.foldl_nil, Option.getD_none,
+        List.zipIdx_nil, List.foldl_nil,
         List.isEmpty_nil, ↓reduceIte, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg, Option.map_none,
         List.filterMap_nil, State.busyUnmark_nil, State.idleReport_nil, Option.toList_none, List.flatMap_nil,
         State.reachUnmark_nil, List.map_nil],
       by simp only [State.initial_eq, State.queueBatch_grouped_eq, List.zipIdx_nil,
-          List.foldl_nil, Option.getD_none, List.isEmpty_nil,
+          List.foldl_nil, List.isEmpty_nil,
           ↓reduceIte, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg, Option.map_none,
           List.filterMap_nil, State.busyUnmark_nil, State.idleReport_nil, Option.toList_none, List.flatMap_nil,
           State.reachUnmark_nil, List.map_nil],

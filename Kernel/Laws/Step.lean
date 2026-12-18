@@ -599,7 +599,7 @@ theorem arrive_ok {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccu
   | false => cases ran; exact .inl ⟨rfl, rfl⟩
   | true =>
   refine .inr ⟨rfl, ?_⟩
-  simp only [Bool.not_true, Bool.false_eq_true, if_false] at ran
+  simp only [Bool.not_true, Bool.false_eq_true, ite_false] at ran
   split at ran
   · rename_i standing
     simp only [bind, Except.bind] at ran

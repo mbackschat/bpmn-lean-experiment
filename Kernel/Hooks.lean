@@ -196,7 +196,7 @@ a character outside the Basic Multilingual Plane counting two UTF-16 units as Ja
 cut splits a surrogate pair, keeping its first unit, the kernel's text, which holds only whole characters, drops the
 character (CIB-LIM-0171). -/
 def cutCause (text : String) : String :=
-  String.mk (kept text.toList incidentCauseUnits)
+  String.ofList (kept text.toList incidentCauseUnits)
 where
   /-- The leading characters of `chars` whose UTF-16 units fit in `room`. -/
   kept : List Char → Nat → List Char
