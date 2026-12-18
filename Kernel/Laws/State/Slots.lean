@@ -342,16 +342,16 @@ theorem featureSlotsClear_eq (slots : FeatureSlots) (owner : ScopeOccurrenceId �
 /-- Held occurrences whose scope occurrence is the one their key leads with (`RenameCovered.held`): what reading the
 held family by key range needs (`heldFilter_eq`, `heldWithin_eq`). -/
 def HeldKeyed (m : HeldMap) : Prop :=
-  ∀ (k : OccurrenceId) (v : ScopeOccurrenceId), m[k]? = some v → v = k.scope
+  ∀ (k : OccurrenceId) (v : HeldEntry), m[k]? = some v → v.scope = k.scope
 
 /-- Filtering keyed held occurrences by the scope occurrence their key leads with is filtering them by their own. -/
 theorem heldFilter_eq {m : HeldMap} (keyed : HeldKeyed m) (p : ScopeOccurrenceId → Bool) :
-    m.filter (fun occurrence _ => p occurrence.scope) = m.filter fun _ scope => p scope := by
+    m.filter (fun occurrence _ => p occurrence.scope) = m.filter fun _ entry => p entry.scope := by
   refine Std.ExtTreeMap.ext_getElem? fun k => ?_
   simp only [Std.ExtTreeMap.getElem?_filter']
   cases found : m[k]? with
   | none => rfl
-  | some v => rw [keyed k v found]; rfl
+  | some v => simp only [Option.filter, keyed k v found]
 
 /-- The suspended occurrences the slots hold, which an Inclusive join's waiting rule counts (`Feature.Flow.positions`,
 CIB-INT-0016): each held occurrence, which leaves by its outgoing flows once its InputSet is available, and each
@@ -703,23 +703,29 @@ theorem leastBy_eq_of_strict {le : Issue → Issue → Bool} {L : List Parked} {
 
 theorem held_eq (slots : FeatureSlots) : slots.held = heldList slots.heldMap := rfl
 
-theorem mem_heldList {m : HeldMap} {h : Held} : h ∈ heldList m ↔ m[h.occurrence]? = some h.scope := by
-  simp only [heldList, List.mem_map]
+theorem mem_heldList {m : HeldMap} {h : Held} : h ∈ heldList m ↔ (m[h.occurrence]?).map (·.scope) = some h.scope := by
+  simp only [heldList, List.mem_map, Option.map_eq_some_iff]
   constructor
-  · rintro ⟨⟨k, v⟩, inside, rfl⟩; exact Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside
-  · intro found; exact ⟨(h.occurrence, h.scope), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, rfl⟩
+  · rintro ⟨⟨k, v⟩, inside, rfl⟩; exact ⟨v, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside, rfl⟩
+  · rintro ⟨v, found, same⟩
+    exact ⟨(h.occurrence, v), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, by cases h; simp_all⟩
+
+/-- A held occurrence's entry under its key, which carries its scope occurrence. -/
+theorem heldEntry_of {m : HeldMap} {h : Held} (member : h ∈ heldList m) :
+    ∃ v, m[h.occurrence]? = some v ∧ v.scope = h.scope :=
+  Option.map_eq_some_iff.mp (mem_heldList.mp member)
 
 /-- The held occurrences are the map's entries in key order. -/
-theorem heldList_toList (m : HeldMap) : heldList m = m.toList.map fun e => { occurrence := e.1, scope := e.2 } := by
+theorem heldList_toList (m : HeldMap) : heldList m = m.toList.map fun e => { occurrence := e.1, scope := e.2.scope } := by
   unfold heldList; rfl
 
 /-- The held occurrences' scope occurrences are the map's values. -/
-theorem heldList_scopes (m : HeldMap) : (heldList m).map (·.scope) = m.toList.map (·.2) := by
+theorem heldList_scopes (m : HeldMap) : (heldList m).map (·.scope) = m.toList.map (·.2.scope) := by
   simp only [heldList, List.map_map]
   rfl
 
 theorem heldList_reach (m : HeldMap) :
-    (heldList m).flatMap Held.reach = m.toList.flatMap fun p => Held.reach { occurrence := p.1, scope := p.2 } := by
+    (heldList m).flatMap Held.reach = m.toList.flatMap fun p => Held.reach { occurrence := p.1, scope := p.2.scope } := by
   simp only [heldList, List.flatMap_map]
 
 theorem RunMap.put_eq (runs : RunMap) (run : CompensationRun) : runs.put run = runs.insert run.key run.toRecord := by
@@ -729,16 +735,16 @@ theorem heldList_empty : heldList (∅ : HeldMap) = [] := by simp [heldList]
 
 /-- A filter by the scope occurrence filters the list view, in key order. -/
 theorem heldList_filter (m : HeldMap) (p : ScopeOccurrenceId → Bool) :
-    heldList (m.filter fun _ scope => p scope) = (heldList m).filter fun h => p h.scope := by
+    heldList (m.filter fun _ entry => p entry.scope) = (heldList m).filter fun h => p h.scope := by
   simp only [heldList, Std.ExtTreeMap.toList_filter, List.filter_map]; rfl
 
 theorem mem_heldList_filter {m : HeldMap} {p : ScopeOccurrenceId → Bool} {h : Held} :
-    h ∈ heldList (m.filter fun _ scope => p scope) ↔ h ∈ heldList m ∧ p h.scope = true := by
+    h ∈ heldList (m.filter fun _ entry => p entry.scope) ↔ h ∈ heldList m ∧ p h.scope = true := by
   rw [heldList_filter, List.mem_filter]
 
 /-- Holding an occurrence puts its entry in place of the one under its key. -/
-theorem mem_heldList_insert {m : HeldMap} {k : OccurrenceId} {scope : ScopeOccurrenceId} {h : Held} :
-    h ∈ heldList (m.insert k scope) ↔ h = { occurrence := k, scope } ∨ (h ∈ heldList m ∧ h.occurrence ≠ k) := by
+theorem mem_heldList_insert {m : HeldMap} {k : OccurrenceId} {entry : HeldEntry} {h : Held} :
+    h ∈ heldList (m.insert k entry) ↔ h = { occurrence := k, scope := entry.scope } ∨ (h ∈ heldList m ∧ h.occurrence ≠ k) := by
   rw [mem_heldList, mem_heldList, Std.ExtTreeMap.getElem?_insert]
   constructor
   · intro found

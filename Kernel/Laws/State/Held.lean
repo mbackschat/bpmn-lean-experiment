@@ -39,12 +39,12 @@ theorem begin_unheld {s : State} (formed : WellFormed program s) (held : HeldBeg
   rw [begins.slots]
   cases found : s.slots.heldMap[(s.beginOccurrence request role sourceType).2.id]? with
   | none => rfl
-  | some scope =>
+  | some entry =>
     exfalso
-    have issued := (formed.covered.held _ scope found).2.2
+    have issued := (formed.covered.held _ entry found).2.2
     rcases begins.source with ⟨reserved, facts⟩ | ⟨_, rekeyed⟩ | fresh
-    · have entry : ({ occurrence := (s.beginOccurrence request role sourceType).2.id, scope } : Held) ∈ s.slots.held :=
-        mem_heldList.mpr found
+    · have entry : ({ occurrence := (s.beginOccurrence request role sourceType).2.id, scope := entry.scope } : Held) ∈
+          s.slots.held := mem_heldList.mpr (by rw [found]; rfl)
       have begun := held _ entry reserved facts.member facts.id.symm
       rw [unbegun reserved.id facts.named reserved facts.member rfl] at begun
       cases begun
@@ -80,7 +80,9 @@ theorem HeldBegun.same {s t : State} (held : HeldBegun s) (slots : t.slots = s.s
 
 /-- A held entry of a narrower slot set was held before. -/
 theorem SlotsWithin.heldEntries {s t : State} (slots : SlotsWithin s t) : ∀ entry ∈ t.slots.held, entry ∈ s.slots.held :=
-  fun _ member => mem_heldList.mpr (slots.held _ _ (mem_heldList.mp member))
+  fun _ member => by
+    obtain ⟨v, found, same⟩ := Option.map_eq_some_iff.mp (mem_heldList.mp member)
+    exact mem_heldList.mpr (by rw [slots.held _ _ found]; exact congrArg some same)
 
 /-! ## Clearing, leaving and removing -/
 
@@ -159,7 +161,8 @@ theorem reserve_heldBegun {s : State} (formed : WellFormed program s) (held : He
     apply reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands)
     rw [made] at same
     rw [← same]
-    exact (formed.covered.held _ _ (mem_heldList.mp (slots ▸ member))).2.2
+    obtain ⟨v, found, _⟩ := Option.map_eq_some_iff.mp (mem_heldList.mp (slots ▸ member))
+    exact (formed.covered.held _ _ found).2.2
 
 /-- **Starting a reservation** (`State.startReserved`) puts it, begun, under its identity. -/
 theorem startReserved_heldBegun {s : State} (held : HeldBegun s) {occurrence : Occurrence}
@@ -197,15 +200,17 @@ theorem heldInside_eq {s : State} (keyed : HeldKeyed s.slots.heldMap) (scope : S
   refine List.filter_congr fun held listed => ?_
   cases member : (s.inside scope).contains held.scope
   · simp
-  · rw [← keyed _ _ (mem_heldList.mp listed)]
+  · obtain ⟨v, found, same⟩ := Option.map_eq_some_iff.mp (mem_heldList.mp listed)
+    have keyedAt : held.scope = held.occurrence.scope := by rw [← same, keyed _ _ found]
+    rw [keyedAt] at member
     simp [inside_atOrBelow (List.contains_iff_mem.mp member)]
 
 /-- Cutting the keys of the entries a filter selects is the complementary filter. -/
 theorem heldCutBy_eq (m : HeldMap) (q : Held → Bool) :
     (m.filter fun k _ => !((heldList m).filter q).any (·.occurrence == k)) =
-      m.filter fun k v => !q { occurrence := k, scope := v } := by
+      m.filter fun k v => !q { occurrence := k, scope := v.scope } := by
   refine Range.filter_congr_entries _ fun k v found => ?_
-  have any : ((heldList m).filter q).any (·.occurrence == k) = q { occurrence := k, scope := v } := by
+  have any : ((heldList m).filter q).any (·.occurrence == k) = q { occurrence := k, scope := v.scope } := by
     rw [Bool.eq_iff_iff, List.any_eq_true]
     constructor
     · rintro ⟨⟨o, sc⟩, listed, same⟩
@@ -216,17 +221,19 @@ theorem heldCutBy_eq (m : HeldMap) (q : Held → Bool) :
       cases Option.some.inj at_
       exact selected
     · intro selected
-      exact ⟨{ occurrence := k, scope := v }, List.mem_filter.mpr ⟨mem_heldList.mpr found, selected⟩, by simp⟩
+      exact ⟨{ occurrence := k, scope := v.scope }, List.mem_filter.mpr ⟨mem_heldList.mpr (by rw [found]; rfl), selected⟩,
+        by simp⟩
   rw [any]
 
 /-- The list view of the held entries a filter keeps, in key order. -/
 theorem heldList_filterNot (m : HeldMap) (q : Held → Bool) :
-    heldList (m.filter fun k v => !q { occurrence := k, scope := v }) = (heldList m).filter fun h => !q h := by
+    heldList (m.filter fun k v => !q { occurrence := k, scope := v.scope }) = (heldList m).filter fun h => !q h := by
   simp only [heldList_toList, Std.ExtTreeMap.toList_filter, List.filter_map]; rfl
 
 /-- The held entry of one occurrence, read by one lookup, is the filter of all of them by that occurrence. -/
 theorem heldOf_eq (m : HeldMap) (id : OccurrenceId) :
-    (m[id]?).toList.map (fun scope => ({ occurrence := id, scope } : Held)) = (heldList m).filter (·.occurrence == id) := by
+    (m[id]?).toList.map (fun entry => ({ occurrence := id, scope := entry.scope } : Held)) =
+      (heldList m).filter (·.occurrence == id) := by
   have pairwise : ((m.toList.filter fun p => p.1 == id)).Pairwise (fun a b => ¬ compare a.1 b.1 = .eq) :=
     Std.ExtTreeMap.distinct_keys_toList.sublist List.filter_sublist
   have keys : ∀ p ∈ m.toList.filter (fun p => p.1 == id), p.1 = id ∧ m[id]? = some p.2 := fun p member => by
@@ -234,7 +241,7 @@ theorem heldOf_eq (m : HeldMap) (id : OccurrenceId) :
     obtain rfl : p.1 = id := beq_iff_eq.mp named
     exact ⟨rfl, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside⟩
   have filtered : (heldList m).filter (·.occurrence == id) =
-      (m.toList.filter fun p => p.1 == id).map fun p => ({ occurrence := p.1, scope := p.2 } : Held) := by
+      (m.toList.filter fun p => p.1 == id).map fun p => ({ occurrence := p.1, scope := p.2.scope } : Held) := by
     simp only [heldList_toList, List.filter_map]; rfl
   rw [filtered]
   cases found : m[id]? with
@@ -268,7 +275,7 @@ theorem heldOf_eq (m : HeldMap) (id : OccurrenceId) :
 /-- Dropping the held entries a filter selects: the filter's complement stays, and the indexes unmark what goes. -/
 theorem dropHeld_filter_eq (s : State) (q : Held → Bool) :
     s.dropHeld ((heldList s.slots.heldMap).filter q) = { s with
-      slots := { s.slots with heldMap := s.slots.heldMap.filter fun k v => !q { occurrence := k, scope := v } }
+      slots := { s.slots with heldMap := s.slots.heldMap.filter fun k v => !q { occurrence := k, scope := v.scope } }
       busyCount := busyUnmark s.busyCount (((heldList s.slots.heldMap).filter q).map (·.scope))
       reachIn := reachUnmark s.reachIn (((heldList s.slots.heldMap).filter q).flatMap Held.reach)
       reporting := s.reachReported ((((heldList s.slots.heldMap).filter q).flatMap Held.reach).map (·.1))
@@ -344,6 +351,37 @@ theorem takeHeld_heldBegun {s : State} (held : HeldBegun s) (id : OccurrenceId) 
   exact held.sub (dropFiltered_slots s _).heldEntries fun occurrence present => by
     rwa [(dropHeld_steady s _).occurrences] at present
 
+/-- The held entries read by scope occurrence are the scope map's entries in key order. -/
+theorem heldList_scopeMap (m : HeldMap) :
+    heldList m = (m.map fun _ v => v.scope).toList.map fun e => { occurrence := e.1, scope := e.2 } := by
+  rw [heldList_toList, Std.ExtTreeMap.toList_map, List.map_map]; rfl
+
+/-- Rewriting a held entry's start values keeps the held entries' list view (`State.holdWrites`, R-24). -/
+theorem holdWrites_held (s : State) (id : OccurrenceId) (writes : List (String × Value)) :
+    (s.holdWrites id writes).slots.held = s.slots.held := by
+  rw [holdWrites_eq, held_eq, held_eq, heldList_scopeMap, heldList_scopeMap]
+  congr 2
+  refine Std.ExtTreeMap.ext_getElem? fun k => ?_
+  simp only [Std.ExtTreeMap.getElem?_map, Std.ExtTreeMap.getElem?_modify]
+  split
+  · rename_i same
+    cases Std.LawfulEqCmp.eq_of_compare same
+    rw [Option.map_map]; rfl
+  · rfl
+
+/-- Rewriting a held entry's start values keeps every held entry's occurrence begun. -/
+theorem holdWrites_heldBegun {s : State} (held : HeldBegun s) (id : OccurrenceId) (writes : List (String × Value)) :
+    HeldBegun (s.holdWrites id writes) := by
+  intro entry member
+  rw [holdWrites_held] at member
+  rw [holdWrites_eq]
+  exact held entry member
+
+/-- Rewriting a held entry's start values keeps every running record keyed by a body occurrence. -/
+theorem holdWrites_runsBodied {s : State} (bodied : RunsBodied s) (id : OccurrenceId) (writes : List (String × Value)) :
+    RunsBodied (s.holdWrites id writes) := by
+  rw [holdWrites_eq]; exact bodied.sub (fun _ member => member) fun _ present => present
+
 /-- Taking a held entry off keeps every running record keyed by a body occurrence. -/
 theorem takeHeld_runsBodied {s : State} (bodied : RunsBodied s) (id : OccurrenceId) : RunsBodied (s.takeHeld id) := by
   rw [takeHeld_def, dropHeld_eq]; exact bodied.sub (fun _ member => member) fun _ present => present
@@ -356,25 +394,27 @@ theorem takeHeld_unheld (s : State) (id : OccurrenceId) : (s.takeHeld id).slots.
 
 /-- Cutting the keys of the entries a scope filter selects is the complementary filter. -/
 theorem heldCut_eq (m : HeldMap) (q : ScopeOccurrenceId → Bool) :
-    (m.filter fun k _ => !((heldList m).filter fun h => q h.scope).any (·.occurrence == k)) = m.filter fun _ v => !q v := by
+    (m.filter fun k _ => !((heldList m).filter fun h => q h.scope).any (·.occurrence == k)) = m.filter fun _ v => !q v.scope := by
   refine Range.filter_congr_entries _ fun k v found => ?_
-  have any : ((heldList m).filter fun h => q h.scope).any (·.occurrence == k) = q v := by
+  have any : ((heldList m).filter fun h => q h.scope).any (·.occurrence == k) = q v.scope := by
     rw [Bool.eq_iff_iff, List.any_eq_true]
     constructor
     · rintro ⟨h, listed, same⟩
       obtain ⟨present, selected⟩ := List.mem_filter.mp listed
       have at_ := mem_heldList.mp present
       rw [beq_iff_eq.mp same, found] at at_
-      cases Option.some.inj at_
+      have sameScope : v.scope = h.scope := Option.some.inj at_
+      rw [sameScope]
       exact selected
     · intro selected
-      exact ⟨{ occurrence := k, scope := v }, List.mem_filter.mpr ⟨mem_heldList.mpr found, selected⟩, by simp⟩
+      exact ⟨{ occurrence := k, scope := v.scope }, List.mem_filter.mpr ⟨mem_heldList.mpr (by rw [found]; rfl), selected⟩,
+        by simp⟩
   rw [any]
 
 /-- `withdrawHeld` read as the filters it replaces, for keyed held entries. -/
 theorem withdrawHeld_eq_of {s : State} (keyed : HeldKeyed s.slots.heldMap) (scope : ScopeOccurrenceId) :
     s.withdrawHeld scope = { s with
-      slots := { s.slots with heldMap := s.slots.heldMap.filter fun _ v => !(s.inside scope).contains v }
+      slots := { s.slots with heldMap := s.slots.heldMap.filter fun _ v => !(s.inside scope).contains v.scope }
       busyCount := busyUnmark s.busyCount
         (((heldList s.slots.heldMap).filter fun held => (s.inside scope).contains held.scope).map (·.scope))
       reachIn := reachUnmark s.reachIn

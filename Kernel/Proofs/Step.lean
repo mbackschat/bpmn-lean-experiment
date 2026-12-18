@@ -151,6 +151,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     queueRemove := fun _ _ scope names source formed => queueRemove_wellFormed formed scope names source
     queueRelease := fun _ _ occurrence formed => queueRelease_wellFormed formed occurrence
     takeHeld := fun _ _ id formed => Laws.State.takeHeld_wellFormed formed id
+    holdWrites := fun _ _ id writes formed => holdWrites_wellFormed formed id writes
     recordActivation := fun _ _ occurrence formed => recordActivation_wellFormed formed occurrence
     ownsListed := fun _ _ _ formed listed => Laws.State.ownedBy_nil formed.owners listed
     fireUntimed := fun _ _ key fired formed queued => (formed.queue.fires key fired queued).2

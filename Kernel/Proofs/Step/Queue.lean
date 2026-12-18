@@ -215,6 +215,23 @@ theorem hold_wellFormed {state : State} (formed : Laws.State.WellFormed program 
       tokens := .refl _, signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl slotted.startedOnce
     (slotted.busy.frame rfl (Laws.State.busyScopes_congr rfl rfl rfl rfl rfl)) (slotted.reach.kept rfl rfl rfl rfl rfl rfl)
 
+/-- Keeping a held occurrence's start values keeps a state well-formed: no clause reads them (R-24). -/
+theorem holdWrites_wellFormed {state : State} (formed : Laws.State.WellFormed program state) (id : OccurrenceId)
+    (writes : List (String × Value)) : Laws.State.WellFormed program (state.holdWrites id writes) := by
+  have held := Laws.State.holdWrites_held state id writes
+  have slots := formed.covered.slots.holdWrites id writes
+  have busy : (state.holdWrites id writes).busyScopes = state.busyScopes := by
+    rw [Laws.State.busyScopes_eq, Laws.State.busyScopes_eq, Laws.State.keptAlive_eq, Laws.State.keptAlive_eq,
+      ← Laws.State.held_eq, ← Laws.State.held_eq, held, Laws.State.holdWrites_eq]; rfl
+  have reach : (state.holdWrites id writes).reachEntries = state.reachEntries := by
+    rw [Laws.State.reachEntries_eq, Laws.State.reachEntries_eq, held, Laws.State.holdWrites_eq]; rfl
+  rw [Laws.State.holdWrites_eq] at busy reach ⊢
+  exact Laws.State.slots_wellFormed formed ⟨formed.settled.parked, formed.settled.bodies, formed.settled.resumed,
+    formed.settled.queued, formed.settled.placed, formed.settled.coherent, formed.settled.runsPlaced,
+    formed.settled.raised, formed.settled.apart⟩ (formed.busy.frame rfl busy) (formed.reach.frame rfl reach)
+    formed.holders formed.retainedIn formed.resumes formed.triggers formed.owned.parkedScopes formed.parkedTargets
+    formed.parkedArrived formed.parkedIndexed slots
+
 /-- The scope occurrence an occurrence runs in stands. -/
 theorem housed_of {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}
     (member : occurrence ∈ state.occurrences) : ∃ entry ∈ state.scopes, entry.id = occurrence.scope :=

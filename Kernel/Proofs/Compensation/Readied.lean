@@ -318,6 +318,8 @@ theorem bodyPhases_queued (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step
   queueRelease _ _ occurrence holds := ⟨phases.queueRelease _ _ occurrence holds.1, holds.2.signal _⟩
   takeHeld _ _ id holds :=
     ⟨phases.takeHeld _ _ id holds.1, by rw [Laws.State.takeHeld_def, Laws.State.dropHeld_eq]; exact holds.2.same⟩
+  holdWrites _ _ id writes holds :=
+    ⟨phases.holdWrites _ _ id writes holds.1, by rw [Laws.State.holdWrites_eq]; exact holds.2.same⟩
   recordActivation _ _ occurrence holds :=
     ⟨phases.recordActivation _ _ occurrence holds.1, by rw [Laws.Step.recordActivation_eq]; exact holds.2.same⟩
   fireUntimed _ _ key fired holds := phases.fireUntimed _ _ key fired holds.1

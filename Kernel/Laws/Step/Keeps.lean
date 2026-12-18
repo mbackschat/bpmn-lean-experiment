@@ -250,7 +250,7 @@ theorem beginScope_keeps (contract : HookContract hooks hookWrites inv) (phases 
   obtain ⟨enteredHolds, proceeds⟩ := contract.enterSubProcess _ _ _ _ _ _ _ _ holds member begun named inner entry_
   rcases rest with ⟨_, rfl, rfl⟩ | ⟨scope, rfl, write, rfl⟩
   · rcases stages with ⟨_, rfl⟩ | ⟨_, proceeding, _⟩
-    · exact enteredHolds
+    · exact phases.holdWrites _ _ _ _ enteredHolds
     · cases proceeding
   rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
   · cases absent
@@ -437,8 +437,9 @@ its activation. -/
 theorem releaseHeld_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (facts : StateFacts) {ctx : Ctx}
     {id : OccurrenceId} {state after : State} (holds : inv ctx.program state)
     (ran : releaseHeld hooks ctx id state = .ok after) : inv ctx.program after := by
-  rcases releaseHeld_ok ran with rfl | ⟨occurrence, next, found, rest⟩
+  rcases releaseHeld_ok ran with rfl | ⟨_, occurrence, next, rest⟩
   · exact holds
+  obtain ⟨_, found, rest⟩ := rest
   obtain ⟨begun, role, listed, rest⟩ := rest
   obtain ⟨arrived, rfl⟩ := rest
   have unowned := phases.ownsListed _ _ id holds listed

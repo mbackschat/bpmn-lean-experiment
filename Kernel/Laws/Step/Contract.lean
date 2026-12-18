@@ -1023,6 +1023,8 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
   queueRelease : ∀ program state occurrence, inv program state → inv program (state.signal (.release occurrence))
   /-- A release takes its occurrence's held entry off (`State.takeHeld`) before the arrival runs again. -/
   takeHeld : ∀ program state id, inv program state → inv program (state.takeHeld id)
+  /-- A held Event Sub-Process keeps its start's values for its release (`State.holdWrites`, R-24). -/
+  holdWrites : ∀ program state id writes, inv program state → inv program (state.holdWrites id writes)
   /-- A release that proceeds records its occurrence's activation (`Step.recordActivation`). -/
   recordActivation : ∀ program state occurrence, inv program state → inv program (recordActivation state occurrence)
   /-- An occurrence the owner index lists as owning nothing owns no scope occurrence: what a release reads of

@@ -777,6 +777,9 @@ theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog)
   takeHeld _ s id holds :=
     have left := (beginsKept_phases T log unit).takeHeld _ s id ⟨holds.1, holds.2.1⟩
     ⟨left.1, left.2, (framedNumbered_frameAlongside _).takeHeld holds.2.2 id⟩
+  holdWrites _ s id writes holds :=
+    have left := (beginsKept_phases T log unit).holdWrites _ s id writes ⟨holds.1, holds.2.1⟩
+    ⟨left.1, left.2, by rw [Laws.State.holdWrites_eq]; exact (framedNumbered_frameAlongside _).frame s _ .same holds.2.2⟩
   recordActivation _ s occurrence holds :=
     have left := (beginsKept_phases T log unit).recordActivation _ s occurrence ⟨holds.1, holds.2.1⟩
     ⟨left.1, left.2, (framedNumbered_frameAlongside _).recordActivation holds.2.2 occurrence⟩

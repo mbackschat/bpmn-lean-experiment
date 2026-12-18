@@ -10,7 +10,7 @@ import {
   multiInstanceMapOf, occurrenceList, occurrenceMapOf, openItemsOf, orderedEntries, orderedValues, parkedList, parkedMapOf, recordsOfSorted,
   runAwaitingList, runAwaitingOf, runIndexes, runList, runMapOf, runningIn, runningOfSorted, scopeList, scopeMapOf, slotOrdinalsOf, started, variableList, variableSetOf, variablesList,
   variablesMapOf, interruptedOf, endRaisedOf, iterationList,
-  type Compensable, type CompensableChild, type CompensationRun, type Compensations, type FeatureSlots, type Held, type Issue, type Iteration,
+  type Compensable, type CompensableChild, type CompensationRun, type Compensations, type FeatureSlots, type HeldEntry, type Issue, type Iteration,
   type InstanceData, type MultiInstanceRun, type Occurrence, type OpenItem, type Parked, type ScopeOccurrence, type State, type Binding as KernelBinding,
   type ScopeOccurrenceId, type OccurrenceId as KernelOccurrenceId, instanceText, occurrenceIdScope, scopeParent,
 } from "../state.js";
@@ -44,7 +44,7 @@ export type WireState = Omit<
   readonly slots: Omit<FeatureSlots, "parked" | "parkedIndex" | "parkedBy" | "touchedBodies" | "held" | "multiInstances" | "compensation" | "instances"> & {
     readonly instances: readonly (InstanceData & { readonly root: ScopeOccurrenceId })[];
     readonly parked: readonly Parked[];
-    readonly held: readonly Held[];
+    readonly held: readonly HeldEntry[];
     readonly multiInstances: readonly WireMultiInstanceRun[];
     readonly compensation: Omit<Compensations, "retained" | "runs" | "holders" | "resumes" | "triggers" | "touchedRuns" | "touchedRetained" | "retainedIn"> & {
       readonly retained: readonly WireCompensable[];

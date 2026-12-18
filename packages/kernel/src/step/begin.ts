@@ -24,7 +24,7 @@ import {
   localScope, occurrenceSource, root, scopeOf, semanticFailure, type BeginRequest, type Binding, type Occurrence, type OccurrenceId,
   scopeSource, type Issue, type Leave, type Outcome, type Result, type ScopeOccurrenceId, type StartTrigger, type State,
 } from "../state.js";
-import { Listened, type Ctx, type Hooks, type ScopeEntry } from "../hooks.js";
+import { Listened, holdWrites, type Ctx, type Hooks, type ScopeEntry } from "../hooks.js";
 import { deferred } from "./jobs.js";
 import { requireScope } from "./stale.js";
 
@@ -255,7 +255,7 @@ export function scopeEntry(
   const entered = hooks.enterSubProcess(ctx, header, payload, occurrence, entry, state);
   if (!entered.ok) return failedWith(entered.failure);
   const [after, scope] = entered.value;
-  if (scope === null) return committed([after, null]);
+  if (scope === null) return committed([holdWrites(after, occurrence.id, writes), null]);
   const written = writeStart(hooks, ctx, occurrence.id, writes, after);
   if (!written.ok) return failedWith(written.failure);
   return committed([written.value, proceeds(scopeBehave(hooks, ctx, header, payload, entry, scope),

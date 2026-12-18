@@ -48,6 +48,7 @@ import {
   type Leave,
   InstanceStatus,
   type Occurrence,
+  type OccurrenceId,
   type Outcome,
   type Result,
   type ScopeOccurrence,
@@ -144,6 +145,17 @@ export function behaveSubProcess(
 }
 
 /**
+ * Lean's `heldStart`: an Event Sub-Process whose InputSet is unavailable at its trigger waits held on the state its
+ * interruption made, which its release enters (R-24); the start Event's reservation is cancelled with the hold, never
+ * carried across a commit, so the release begins a fresh one. An unbegun reservation's cancellation journals nothing
+ * (`cancelOccurrence`).
+ */
+function heldStart(occurrence: Occurrence, inner: OccurrenceId | null, state: State): State {
+  const held = hold(state, occurrence);
+  return inner === null ? held : signal(held, { tag: SignalTag.Cancel, occurrence: inner });
+}
+
+/**
  * `Hooks.enterSubProcess`: a Scope's occurrence began. An interrupting Event Sub-Process first withdraws the boundaries
  * of the Sub-Process whose scope occurrence it interrupts (`withdrawHost`, CIB-INT-0044), then clears that occurrence,
  * its other Event Sub-Process starts included (BPMN 2.0.2 §13.5.4), keeping its own occurrence and its start Event's
@@ -171,9 +183,7 @@ export function enterSubProcess(
       const inside = read[1] ? clearInside(withdrawHost(state, occurrence.scope), ctxPositionLe(ctx, state), occurrence.scope, keep) : state;
       const interrupted = read[1] && ctxInterruptedEnds(ctx) ? interrupt(inside, occurrence.scope) : inside;
       const cleared = read[1] && ctxInterruptionEndsInstance(ctx, occurrence.scope) ? handling(interrupted, entry.handled) : interrupted;
-      return enter(ctx, header, payload, occurrence,
-        // dynamic-only(mechanism PLAN:A5b): whether a source is set is the run's data; an Event Sub-Process cannot wait in Ready
-        () => failed(FailureTag.Unsupported, "event-subprocess-input-unavailable"), cleared);
+      return enter(ctx, header, payload, occurrence, () => committed([heldStart(occurrence, entry.inner, cleared), null]), cleared);
     }
   }
   return assertNever(kind);

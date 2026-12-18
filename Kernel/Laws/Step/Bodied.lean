@@ -53,6 +53,7 @@ theorem bodyPhases_bodied (phases : BodyPhases WellFormed) : BodyPhases BodiedIn
   queueRelease _ _ occurrence holds :=
     ⟨phases.queueRelease _ _ occurrence holds.1, by rw [signal_eq]; exact holds.2.same rfl rfl⟩
   takeHeld _ s id holds := ⟨phases.takeHeld _ _ id holds.1, takeHeld_runsBodied holds.2 id⟩
+  holdWrites _ _ id writes holds := ⟨phases.holdWrites _ _ id writes holds.1, holdWrites_runsBodied holds.2 id writes⟩
   recordActivation _ _ occurrence holds :=
     ⟨phases.recordActivation _ _ occurrence holds.1, by rw [recordActivation_eq]; exact holds.2.same rfl rfl⟩
   fireUntimed _ _ key fired holds := phases.fireUntimed _ _ key fired holds.1

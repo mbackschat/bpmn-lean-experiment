@@ -66,6 +66,14 @@ def behaveSubProcess (ctx : Ctx) (header : Header) (payload : ScopePayload) (ent
     | [] => .error (.semanticFailure .invariant "scope-without-start-event")
     | begun => .ok (begun.foldl (fun state element => state.signal (.begin { element, scope })) state)
 
+/-- An Event Sub-Process whose InputSet is unavailable at its trigger waits held on the state its interruption made,
+which its release enters (R-24); the start Event's reservation is cancelled with the hold, never carried across a commit,
+so the release begins a fresh one. An unbegun reservation's cancellation journals nothing (`State.cancelOccurrence`). -/
+def heldStart (occurrence : Occurrence) (inner : Option OccurrenceId) (state : State) : State :=
+  match inner with
+  | some reserved => (state.hold occurrence).signal (.cancel reserved)
+  | none => state.hold occurrence
+
 /-- `Hooks.enterSubProcess`: a Scope's occurrence began. An interrupting Event Sub-Process first withdraws the boundaries of
 the Sub-Process whose scope occurrence it interrupts (`State.withdrawHost`, CIB-INT-0044), then clears that occurrence,
 its other Event Sub-Process starts included ([BPMN 2.0.2 §13.5.4](../../docs/reference/bpmn-2.0.2/README.md)), keeping
@@ -94,9 +102,7 @@ def enterSubProcess (ctx : Ctx) (header : Header) (payload : ScopePayload) (occu
             let cleared := if ctx.interruptedEnds then cleared.interrupt occurrence.scope else cleared
             if ctx.interruptionEndsInstance occurrence.scope then cleared.handling entry.handled else cleared
           else state
-        enter ctx header payload occurrence
-          -- dynamic-only(mechanism PLAN:A5b): whether a source is set is the run's data; an Event Sub-Process cannot wait in Ready
-          (.error (.unsupported "event-subprocess-input-unavailable")) cleared
+        enter ctx header payload occurrence (.ok (heldStart occurrence entry.inner cleared, none)) cleared
 
 /-- How an idle Scope's owner leaves: by its outgoing flows, but an instance of a loop whose work an interrupting Event
 Sub-Process ended as a terminated one, which its body counts and passes over (BPMN 2.0.2 §13.3.7). -/

@@ -478,12 +478,11 @@ def holdsInput (program : Program) (element : Element) : Bool :=
 /-- Whether an occurrence of `element` may wait in the Ready state for an unavailable InputSet (BPMN 2.0.2 §10.4.2), so
 that a later write may release it: an Activity, embedded Sub-Process or Transaction with a Data Input Association whose
 source may be unavailable (`holdsInput`), or a Multi-Instance body under `MultiInstanceInputFailure.hold` whose count or
-collection reads a name (`heldLoopReads`), since a literal never leaves it unavailable. An Event Sub-Process holds
-nothing. -/
+collection reads a name (`heldLoopReads`), since a literal never leaves it unavailable. An Event Sub-Process holds as
+an Activity does (R-24): its interruption ran at its trigger, so its release enters it. -/
 def mayHold (program : Program) (element : Element) : Bool :=
   let loop := heldLoopReads program element
-  !((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome && element.envelope?.isSome &&
-    (holdsInput program element || loop.all || !loop.names.isEmpty)
+  element.envelope?.isSome && (holdsInput program element || loop.all || !loop.names.isEmpty)
 
 /-- Every element that may hold (`mayHold`). It reads the program alone, so a walk settles it once and not per visit. -/
 def holders (program : Program) : List Element := program.elements.filter (mayHold program)

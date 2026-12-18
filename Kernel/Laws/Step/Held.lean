@@ -48,23 +48,23 @@ structure HeldHooks (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) : Pr
     occurrence ∈ state.occurrences → occurrence.begun = true →
     hooks.enterActivity ctx header payload occurrence state = .ok (after, result) →
     after.slots.heldMap = state.slots.heldMap ∨
-      after.slots.heldMap = state.slots.heldMap.insert occurrence.id occurrence.scope
+      after.slots.heldMap = state.slots.heldMap.insert occurrence.id { scope := occurrence.scope }
   enterSubProcess : ∀ ctx header payload occurrence entry state after result, HeldInv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true →
     hooks.enterSubProcess ctx header payload occurrence entry state = .ok (after, result) →
     after.slots.heldMap = state.slots.heldMap ∨
-      after.slots.heldMap = state.slots.heldMap.insert occurrence.id occurrence.scope
+      after.slots.heldMap = state.slots.heldMap.insert occurrence.id { scope := occurrence.scope }
   enterBody : ∀ ctx header envelope loop occurrence state after result, HeldInv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true →
     hooks.enterBody ctx header envelope loop occurrence state = .ok (after, result) →
     after.slots.heldMap = state.slots.heldMap ∨
-      after.slots.heldMap = state.slots.heldMap.insert occurrence.id occurrence.scope
+      after.slots.heldMap = state.slots.heldMap.insert occurrence.id { scope := occurrence.scope }
 
 /-- An arrival that holds at most its own unheld occurrence keeps every held entry and grows the held entries by
 exactly one when it holds: no entry merges into its occurrence's. -/
 theorem arrival_size {before after : HeldMap} {occurrence : Occurrence} (unheld : before[occurrence.id]? = none)
-    (kept : after = before ∨ after = before.insert occurrence.id occurrence.scope) :
-    after.size = before.size ∨ (after[occurrence.id]? = some occurrence.scope ∧ after.size = before.size + 1) := by
+    (kept : after = before ∨ after = before.insert occurrence.id { scope := occurrence.scope }) :
+    after.size = before.size ∨ (after[occurrence.id]? = some { scope := occurrence.scope } ∧ after.size = before.size + 1) := by
   rcases kept with rfl | rfl
   · exact .inl rfl
   · refine .inr ⟨Std.ExtTreeMap.getElem?_insert_self, ?_⟩
@@ -80,7 +80,7 @@ theorem HeldHooks.enterActivity_size {hooks : Hooks} {hookWrites : Laws.Step.Pip
     (unheld : state.slots.heldMap[occurrence.id]? = none)
     (ran : hooks.enterActivity ctx header payload occurrence state = .ok (after, result)) :
     after.slots.heldMap.size = state.slots.heldMap.size ∨
-      (after.slots.heldMap[occurrence.id]? = some occurrence.scope ∧
+      (after.slots.heldMap[occurrence.id]? = some { scope := occurrence.scope } ∧
         after.slots.heldMap.size = state.slots.heldMap.size + 1) :=
   arrival_size unheld (obligations.enterActivity _ _ _ _ _ _ _ holds member begun ran)
 
@@ -91,7 +91,7 @@ theorem HeldHooks.enterSubProcess_size {hooks : Hooks} {hookWrites : Laws.Step.P
     (begun : occurrence.begun = true) (unheld : state.slots.heldMap[occurrence.id]? = none)
     (ran : hooks.enterSubProcess ctx header payload occurrence entry state = .ok (after, result)) :
     after.slots.heldMap.size = state.slots.heldMap.size ∨
-      (after.slots.heldMap[occurrence.id]? = some occurrence.scope ∧
+      (after.slots.heldMap[occurrence.id]? = some { scope := occurrence.scope } ∧
         after.slots.heldMap.size = state.slots.heldMap.size + 1) :=
   arrival_size unheld (obligations.enterSubProcess _ _ _ _ _ _ _ _ holds member begun ran)
 
@@ -102,7 +102,7 @@ theorem HeldHooks.enterBody_size {hooks : Hooks} {hookWrites : Laws.Step.Pipelin
     (begun : occurrence.begun = true) (unheld : state.slots.heldMap[occurrence.id]? = none)
     (ran : hooks.enterBody ctx header envelope loop occurrence state = .ok (after, result)) :
     after.slots.heldMap.size = state.slots.heldMap.size ∨
-      (after.slots.heldMap[occurrence.id]? = some occurrence.scope ∧
+      (after.slots.heldMap[occurrence.id]? = some { scope := occurrence.scope } ∧
         after.slots.heldMap.size = state.slots.heldMap.size + 1) :=
   arrival_size unheld (obligations.enterBody _ _ _ _ _ _ _ _ holds member begun ran)
 
@@ -124,6 +124,7 @@ theorem bodyPhases_held (phases : BodyPhases WellFormed) : BodyPhases HeldInv wh
   queueRelease _ _ occurrence holds :=
     ⟨phases.queueRelease _ _ occurrence holds.1, by rw [signal_eq]; exact holds.2.same rfl rfl⟩
   takeHeld _ s id holds := ⟨phases.takeHeld _ _ id holds.1, takeHeld_heldBegun holds.2 id⟩
+  holdWrites _ _ id writes holds := ⟨phases.holdWrites _ _ id writes holds.1, holdWrites_heldBegun holds.2 id writes⟩
   recordActivation _ _ occurrence holds :=
     ⟨phases.recordActivation _ _ occurrence holds.1, by rw [recordActivation_eq]; exact holds.2.same rfl rfl⟩
   fireUntimed _ _ key fired holds := phases.fireUntimed _ _ key fired holds.1
@@ -185,7 +186,7 @@ theorem orderJournal_heldBegun {program : Program} {schedule : BranchSchedule} {
   have facts := ordered_facts log formed counted batches
   compact_heldBegun (orderJournal_spec formed counted batches made) facts.counted facts.issued facts.owned
     facts.rooted keys (held.sub (fun _ member => member) fun _ member => member)
-    fun _ member => (formed.covered.held _ _ (mem_heldList.mp member)).2.2
+    fun _ member => have ⟨_, found, _⟩ := heldEntry_of member; (formed.covered.held _ _ found).2.2
 
 /-- `Step`'s phases keep the pair beside `WellFormed`: the body's by `bodyPhases_held`, the rest touching neither the
 held entries nor the occurrences, and the ordering by `orderJournal_heldBegun`. -/

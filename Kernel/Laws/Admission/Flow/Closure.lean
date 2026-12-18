@@ -636,10 +636,8 @@ theorem holdsInput_of {program : Program} (canonical : Canonical program) {eleme
 theorem mayHold_of {program : Program} (canonical : Canonical program) {element : Element}
     (seated : element ∈ program.elements) (holds : Laws.Flow.MayHold program element) :
     Kernel.Admission.Flow.mayHold program element = true := by
-  obtain ⟨plain, enveloped, reads⟩ := holds
-  have unstarted : ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome = false :=
-    Bool.eq_false_iff.mpr fun started => plain (eventSubProcess_iff.mpr started)
-  simp only [Kernel.Admission.Flow.mayHold, unstarted, enveloped, Bool.not_false, Bool.true_and, Bool.or_eq_true]
+  obtain ⟨enveloped, reads⟩ := holds
+  simp only [Kernel.Admission.Flow.mayHold, enveloped, Bool.true_and, Bool.or_eq_true]
   rcases reads with associated | every | named
   · exact .inl (.inl (holdsInput_of canonical seated associated))
   · exact .inl (.inr every)

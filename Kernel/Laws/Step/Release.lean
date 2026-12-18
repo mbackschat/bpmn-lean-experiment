@@ -145,20 +145,19 @@ theorem scope_named {program : Program} {id : ElementId} {header : Header} {payl
     | event h p => simp [Laws.IL.scope?_event] at found
     | gateway h p => simp [Laws.IL.scope?_gateway] at found
 
-/-- A released occurrence's begin pipeline is its Activity's or its Scope's, on the element it names, with no start
-values. -/
-theorem rearrive_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {state after : State}
-    (ran : rearrive hooks ctx occurrence state = .ok after) :
+/-- A released occurrence's begin pipeline is its Activity's or its Scope's, on the element it names, a Scope's with
+the start values its hold kept and the Error the state records as handled. -/
+theorem rearrive_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {writes : List (String × Value)}
+    {state after : State} (ran : rearrive hooks ctx occurrence writes state = .ok after) :
     (∃ header payload, (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload) ∧
       runStages hooks ctx occurrence (activityEntry hooks ctx header payload occurrence) state = .ok after) ∨
     (∃ header payload, (ctx.program.element? occurrence.element).bind (·.scope?) = some (header, payload) ∧
-      runStages hooks ctx occurrence (scopeEntry hooks ctx header payload occurrence {} []) state = .ok after) := by
+      runStages hooks ctx occurrence (scopeEntry hooks ctx header payload occurrence { handled := state.handledError } writes)
+        state = .ok after) := by
   unfold rearrive at ran
   split at ran
   · exact .inl ⟨_, _, ‹_›, ran⟩
-  · split at ran
-    · cases ran
-    · exact .inr ⟨_, _, ‹_›, ran⟩
+  · exact .inr ⟨_, _, ‹_›, ran⟩
   · cases ran
 
 /-- A committed release changed nothing, or ran its held occurrence's arrival again (`rearrive`) from the state without
@@ -166,14 +165,15 @@ its held entry, the occurrence begun, of the element role and owning no scope oc
 recorded its activation. -/
 theorem releaseHeld_ok {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {state after : State}
     (ran : releaseHeld hooks ctx id state = .ok after) :
-    after = state ∨ ∃ occurrence next, state.occurrence? id = some occurrence ∧ occurrence.begun = true ∧
-      occurrence.role = .element ∧ state.ownedBy id = [] ∧
-      rearrive hooks ctx occurrence (state.takeHeld id) = .ok next ∧ after = recordActivation next occurrence := by
+    after = state ∨ ∃ held occurrence next, state.slots.heldMap[id]? = some held ∧ state.occurrence? id = some occurrence ∧
+      occurrence.begun = true ∧ occurrence.role = .element ∧ state.ownedBy id = [] ∧
+      rearrive hooks ctx occurrence held.writes (state.takeHeld id) = .ok next ∧ after = recordActivation next occurrence := by
   unfold releaseHeld at ran
   simp only [bind, Except.bind] at ran
   split at ran
   rotate_left
   · exact .inl (Except.ok.inj ran).symm
+  rename_i held heldAt
   split at ran
   rotate_left
   · cases ran
@@ -189,7 +189,7 @@ theorem releaseHeld_ok {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {state af
   rename_i next deferredOk
   split at ran
   · exact .inl (Except.ok.inj ran).symm
-  · refine .inr ⟨occurrence, next, found, by simpa using begun, by simpa using role, unowned, ?_, (Except.ok.inj ran).symm⟩
+  · refine .inr ⟨held, occurrence, next, heldAt, found, by simpa using begun, by simpa using role, unowned, ?_, (Except.ok.inj ran).symm⟩
     exact deferred_ok deferredOk
 
 end Kernel.Laws.Step

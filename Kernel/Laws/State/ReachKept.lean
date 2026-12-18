@@ -139,10 +139,10 @@ theorem unpark_reach {s : State} (counted : ReachCounted s) (consumed : List Par
 /-- Holding an occurrence moves the index by its position, less the one its key held before. -/
 theorem putHeld_reach {s : State} (counted : ReachCounted s) (occurrence : Occurrence) : ReachCounted (s.putHeld occurrence) := by
   refine counted.shift (Held.reach { occurrence := occurrence.id, scope := occurrence.scope })
-    ((s.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope })
+    ((s.slots.heldMap[occurrence.id]?).toList.flatMap fun entry => Held.reach { occurrence := occurrence.id, scope := entry.scope })
     (by rw [putHeld_eq]) fun x => ?_
-  have := count_flatMap_insert_pair s.slots.heldMap occurrence.id occurrence.scope
-    (fun occurrence scope => Held.reach { occurrence, scope }) x
+  have := count_flatMap_insert_pair s.slots.heldMap occurrence.id { scope := occurrence.scope }
+    (fun occurrence entry => Held.reach { occurrence, scope := entry.scope }) x
   rw [reachEntries_count, reachEntries_count, putHeld_eq]
   simp only [allQueuedTokens, heldList_reach] at *
   omega
@@ -457,7 +457,7 @@ theorem clearInside_reach {s : State} (counted : ReachCounted s) (indexed : Toke
     rw [made, parkedList_filter_outside]
   have afterHeld : heldList (s.clearInside le scope keep).slots.heldMap =
       (heldList s.slots.heldMap).filter (!(s.subtree le scope).contains ·.scope) := by
-    rw [made, heldList_filter]
+    rw [made, heldList_filter (p := fun x => !(s.subtree le scope).contains x)]
   rw [reachEntries_count, reachEntries_count, ← scopes_eq, ← scopes_eq, clearInside_queued indexed, clearInside_items ready,
     clearInside_scopes ready.scopes, afterParked, afterHeld]
   simp only [clearedReach_eq ready.held le, nested, allQueuedTokens, parked_eq, held_eq, List.filter_append,

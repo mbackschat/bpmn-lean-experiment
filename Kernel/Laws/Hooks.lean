@@ -53,7 +53,7 @@ key and appends, to the micro-step's Ready list, its key, and nothing else, so t
 (`Laws.Step.conclude_ok`), empty when it began (`Laws.Step.microStep_ready`), names exactly the occurrences that
 micro-step holds. -/
 theorem hold_ready (state : State) (occurrence : Occurrence) :
-    (state.hold occurrence).slots.heldMap = state.slots.heldMap.insert occurrence.id occurrence.scope ∧
+    (state.hold occurrence).slots.heldMap = state.slots.heldMap.insert occurrence.id { scope := occurrence.scope } ∧
       (state.hold occurrence).draft.ready = state.draft.ready ++ [state.keyOf occurrence] := by
   rw [hold_eq, Laws.State.putHeld_eq]
   exact ⟨rfl, rfl⟩

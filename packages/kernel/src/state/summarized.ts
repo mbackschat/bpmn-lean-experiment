@@ -27,7 +27,9 @@ import {
   type Compensable,
   type CompensationRun,
   type ItemKey,
+  type Binding,
   type Occurrence,
+  type OccurrenceId,
   type OccurrenceName,
   type OpenKind,
   type Parked,
@@ -172,13 +174,22 @@ export function putHeld(state: State, occurrence: Occurrence): State {
   const replaced = held === undefined ? [] : [held.scope];
   return {
     ...state,
-    slots: { ...state.slots, held: insertHeld(state.slots.held, { occurrence: occurrence.id, scope: occurrence.scope }) },
+    slots: { ...state.slots, held: insertHeld(state.slots.held, { occurrence: occurrence.id, scope: occurrence.scope, writes: [] }) },
     busyCount: busyUnmark(busyMark(state.busyCount, [occurrence.scope]), replaced),
     reachIn: reachUnmark(reachMark(state.reachIn, heldReach({ occurrence: occurrence.id, scope: occurrence.scope })), heldReach(held)),
     reporting: reachReported(state, () =>
       [...heldReach({ occurrence: occurrence.id, scope: occurrence.scope }), ...heldReach(held)].map(([at]) => at)),
     idled: idleReport(state.idled, issuerUnit(state), replaced),
   };
+}
+
+/**
+ * Lean's `State.holdWrites`: keep the start values `writes` with the held Event Sub-Process `id` (`HeldEntry.writes`),
+ * which its release writes (R-24, `step/begin.ts#scopeEntry`); nothing where `id` is not held.
+ */
+export function holdWrites(state: State, id: OccurrenceId, writes: readonly Binding[]): State {
+  const held = orderedGet(state.slots.held, id, compareOccurrenceId);
+  return held === undefined ? state : { ...state, slots: { ...state.slots, held: insertHeld(state.slots.held, { ...held, writes }) } };
 }
 
 /**

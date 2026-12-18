@@ -48,7 +48,7 @@ theorem renameState_busy (covers : RenameCovers r p c s) (counted : BusyCounted 
   have oc := occurrences.count_shift (fun e => Occurrence.busy e.2) x
   have it := items.count_shift (fun e => OpenItem.busy e.2) x
   have pa := parked.count_shift (fun e => [e.1.scope]) x
-  have he := held.count_shift (fun e => [e.2]) x
+  have he := held.count_shift (fun e => [e.2.scope]) x
   rw [busyScopes_count, busyScopes_count, TouchedEntries.touchedBusy_eq, TouchedEntries.touchedBusy_eq, TouchedFound.renameFound_eq,
     TouchedFound.countedEntries_eq, TouchedFound.countedEntries_eq, tokens]
   simp only [keptAlive_eq, scopeList_eq, occurrenceList_eq, values, itemList_toList,
@@ -73,7 +73,7 @@ theorem renameState_reach (covers : RenameCovers r p c s) (counted : ReachCounte
   have sc := scopes.count_shift (fun e => ScopeOccurrence.elementReach e.2) x
   have it := items.count_shift (fun e => OpenItem.elementReach e.2) x
   have pa := parked.count_shift (fun e => Parked.reach { occurrence := e.1, flow := e.2 }) x
-  have he := held.count_shift (fun e => Held.reach { occurrence := e.1, scope := e.2 }) x
+  have he := held.count_shift (fun e => Held.reach { occurrence := e.1, scope := e.2.scope }) x
   rw [reachEntries_count, reachEntries_count, TouchedEntries.touchedReach_eq, TouchedEntries.touchedReach_eq, TouchedFound.renameFound_eq,
     TouchedFound.countedEntries_eq, TouchedFound.countedEntries_eq, tokens]
   simp only [scopeList_eq, values, itemList_toList, Laws.State.parkedList_def, heldList_toList, scopeMap, openItems, parkedMap, heldMap,
@@ -384,7 +384,7 @@ theorem renameState_busy_le (covers : RenameCovers r p c s) (tokens : allQueuedT
     (fun e found => by simp only [ScopeOccurrence.parent, renameScopeOccurrence_id, parents e.1 e.2 found, Option.toList_map]) y
   have pa := count_moveAll_le parked.apart (fun e => [e.1.scope]) (fun e => [e.1.scope]) (renameScope r)
     (fun e _ => by simp only [renameId_scope, List.map_cons, List.map_nil]) y
-  have he := count_moveAll_le held.apart (fun e => [e.2]) (fun e => [e.2]) (renameScope r) (fun _ _ => rfl) y
+  have he := count_moveAll_le held.apart (fun e => [e.2.scope]) (fun e => [e.2.scope]) (renameScope r) (fun _ _ => rfl) y
   rw [busyScopes_count, busyScopes_count, renamedTokens, tokens]
   simp only [keptAlive_eq, scopeList_eq, occurrenceList_eq, values, itemList_toList, Laws.State.parkedList_def, heldList_toList, scopeMap,
     occurrenceMap, openItems, parkedMap, heldMap, filterMap_eq_flatMap, List.flatMap_map, List.map_map, List.count_append,

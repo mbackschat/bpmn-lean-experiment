@@ -304,10 +304,11 @@ theorem enterScope_busy {frame : Bool} {s : State} (counted : BusyCounted s) (ke
 /-! ## The held occurrences, the disarming, the withdrawal and the record removal -/
 
 /-- Inserting under a key moves a map's values by the new one, less the one it replaces. -/
-theorem count_snd_insert {κ : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] (m : TreeMap κ ScopeOccurrenceId compare)
-    (k : κ) (v : ScopeOccurrenceId) (x : ScopeOccurrenceId) :
-    ((m.insert k v).toList.map (·.2)).count x + (m[k]?).toList.count x = (m.toList.map (·.2)).count x + [v].count x := by
-  have inserted := ((toList_insert_perm_erase (m := m) (unit := k) (value := v)).map (·.2)).count_eq x
+theorem count_snd_insert {κ β : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] (f : β → ScopeOccurrenceId)
+    (m : TreeMap κ β compare) (k : κ) (v : β) (x : ScopeOccurrenceId) :
+    ((m.insert k v).toList.map (f ·.2)).count x + ((m[k]?).map f).toList.count x =
+      (m.toList.map (f ·.2)).count x + [f v].count x := by
+  have inserted := ((toList_insert_perm_erase (m := m) (unit := k) (value := v)).map (f ·.2)).count_eq x
   cases found : m[k]? with
   | none =>
     have same : m.erase k = m := Std.ExtTreeMap.ext_getElem? fun a => by
@@ -317,18 +318,18 @@ theorem count_snd_insert {κ : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd
       · rfl
     rw [same] at inserted
     simp only [List.map_cons, List.count_cons] at inserted
-    simp only [Option.toList_none, List.count_nil, List.count_singleton]
+    simp only [Option.map_none, Option.toList_none, List.count_nil, List.count_singleton]
     omega
   | some old =>
-    have erased := ((toList_erase_perm found).map (·.2)).count_eq x
+    have erased := ((toList_erase_perm found).map (f ·.2)).count_eq x
     simp only [List.map_cons, List.count_cons] at inserted erased
-    simp only [Option.toList_some, List.count_singleton]
+    simp only [Option.map_some, Option.toList_some, List.count_singleton]
     omega
 
 /-- Holding an occurrence moves the index by its scope occurrence, less the one its key held before. -/
 theorem putHeld_busy {s : State} (counted : BusyCounted s) (occurrence : Occurrence) : BusyCounted (s.putHeld occurrence) := by
-  refine counted.shift [occurrence.scope] ((s.slots.heldMap[occurrence.id]?).toList) (by rw [putHeld_eq]) fun x => ?_
-  have := count_snd_insert s.slots.heldMap occurrence.id occurrence.scope x
+  refine counted.shift [occurrence.scope] (((s.slots.heldMap[occurrence.id]?).map (·.scope)).toList) (by rw [putHeld_eq]) fun x => ?_
+  have := count_snd_insert (·.scope) s.slots.heldMap occurrence.id { scope := occurrence.scope } x
   rw [busyScopes_count, busyScopes_count, putHeld_eq]
   simp only [allQueuedTokens, occurrences_eq, scopes_eq, keptAlive_eq, heldList_scopes, List.map_append,
     List.count_append] at *
@@ -508,7 +509,9 @@ theorem clearInside_items {s : State} (ready : RangeKeyed s) (scope : ScopeOccur
 theorem clearInside_keptAlive {s : State} (ready : RangeKeyed s) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
     (s.clearInside le scope keep).slots.keptAlive = s.slots.keptAlive.filter (!(s.subtree le scope).contains ·) := by
   obtain ⟨_, made⟩ := clearInside_eq_of (le := le) ready scope keep
-  rw [made]; simp only [keptAlive_eq, heldList_filter, parkedList_filter_outside, List.filter_append, List.filter_map]; rfl
+  rw [made]
+  simp only [keptAlive_eq, heldList_filter (p := fun x => !(s.subtree le scope).contains x), parkedList_filter_outside,
+    List.filter_append, List.filter_map]; rfl
 
 /-- Clearing the subtree of `scope` moves the index by every busy entry inside it: its tokens, the items and
 occurrences it does not keep, the parents of its nested scope occurrences, and the slots' waits there. -/

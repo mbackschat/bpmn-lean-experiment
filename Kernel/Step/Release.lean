@@ -49,15 +49,17 @@ def recordActivation (state : State) (occurrence : Occurrence) : State :=
 
 /-- The begin pipeline a released occurrence runs again (`Step.runStages`): an Activity's or a
 Scope's, the only elements whose entry holds (`Feature.Work.enterActivity`, `Feature.Scopes.enterSubProcess`), so the
-subscriptions its entry creates are opened only once it is released. No Event Sub-Process is ever held, since its arrival
-refuses an unavailable input (`Feature.Scopes.enterSubProcess`), so its arrival needs no start entry. -/
-def rearrive (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
+subscriptions its entry creates are opened only once it is released. A held Event Sub-Process enters with the start
+values `writes` its hold kept and no reservation, which its hold cancelled (`Feature.Scopes.heldStart`), so its start
+begins afresh; its Error stays the one the state records, and an interrupting one's clearing again finds its scope
+occurrence cleared already (R-24). -/
+def rearrive (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (writes : List (String × Value)) (state : State) :
+    Outcome :=
   match (ctx.program.element? occurrence.element).bind (·.activity?),
       (ctx.program.element? occurrence.element).bind (·.scope?) with
   | some (header, payload), _ => runStages hooks ctx occurrence (activityEntry hooks ctx header payload occurrence) state
   | none, some (header, payload) =>
-    if (ctx.eventStart payload).isSome then .error (.semanticFailure .invariant "held-event-subprocess")
-    else runStages hooks ctx occurrence (scopeEntry hooks ctx header payload occurrence {} []) state
+    runStages hooks ctx occurrence (scopeEntry hooks ctx header payload occurrence { handled := state.handledError } writes) state
   | none, none => .error (.semanticFailure .invariant "held-occurrence-unarrivable")
 
 /-- The unit of `Signal.release`. An occurrence no longer held, withdrawn by an interruption or released already, changes
@@ -67,12 +69,12 @@ arrival again (`rearrive`) from the state without its held entry, past the bound
 otherwise it is activated. Ownership is asked of the owner index (`State.ownedBy`), one lookup, never a pass over the
 scope occurrences. -/
 def releaseHeld (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (state : State) : Outcome := do
-  let some _ := state.slots.heldMap[id]? | .ok state
+  let some held := state.slots.heldMap[id]? | .ok state
   let some occurrence := state.occurrence? id | .error (.semanticFailure .invariant "held-occurrence-gone")
   if !occurrence.begun || occurrence.role != .element || !(state.ownedBy id).isEmpty then
     .error (.semanticFailure .invariant "held-occurrence-unready")
   else
-    let next ← deferred ctx.program state (rearrive hooks ctx occurrence (state.takeHeld id))
+    let next ← deferred ctx.program state (rearrive hooks ctx occurrence held.writes (state.takeHeld id))
     .ok (if next.slots.heldMap.contains id then state else recordActivation next occurrence)
 
 end Kernel.Step

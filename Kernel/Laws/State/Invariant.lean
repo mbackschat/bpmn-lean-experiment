@@ -499,7 +499,7 @@ structure RenameCovered (s : State) : Prop where
     s.issued[Issue.fresh unit index]? = some .position
   items : ∀ item ∈ itemList s.openItems, item.id.ordinal.isFresh = false → item.position.isFresh = false ∧
     ∀ host, item.attachedTo = some host → host.ordinal.isFresh = false
-  held : ∀ (k : OccurrenceId) v, s.slots.heldMap[k]? = some v → v = k.scope ∧ k.scope ∈ standingKeys s ∧
+  held : ∀ (k : OccurrenceId) v, s.slots.heldMap[k]? = some v → v.scope = k.scope ∧ k.scope ∈ standingKeys s ∧
     OccurrenceIssued s k
   bodies : ∀ (k : OccurrenceId) v, s.slots.multiInstanceMap[k]? = some v → v.scope ∈ standingKeys s ∧
     ∀ entry ∈ s.scopes, entry.id = v.scope → entry.parent = some k.scope ∧ entry.occurrence = some k

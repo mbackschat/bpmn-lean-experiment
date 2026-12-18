@@ -184,14 +184,21 @@ theorem unpark_eq (state : State) (consumed : List Parked) :
   dsimp only
   rw [unparked_erase]
 
+/-- Keeping a held occurrence's start values rewrites its held entry and nothing else. -/
+theorem holdWrites_eq (state : State) (id : OccurrenceId) (writes : List (String × Value)) :
+    state.holdWrites id writes =
+      { state with slots := { state.slots with
+          heldMap := state.slots.heldMap.modify id fun entry => { entry with writes } } } := by
+  unfold State.holdWrites; rfl
+
 theorem putHeld_eq (state : State) (occurrence : Occurrence) :
     state.putHeld occurrence =
       { state with
-        slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope }
-        busyCount := busyUnmark (busyMark state.busyCount [occurrence.scope]) (state.slots.heldMap[occurrence.id]?).toList
-        idled := idleReport state.idled state.issuing (state.slots.heldMap[occurrence.id]?).toList
+        slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id { scope := occurrence.scope } }
+        busyCount := busyUnmark (busyMark state.busyCount [occurrence.scope]) ((state.slots.heldMap[occurrence.id]?).map (·.scope)).toList
+        idled := idleReport state.idled state.issuing ((state.slots.heldMap[occurrence.id]?).map (·.scope)).toList
         reachIn := reachUnmark (reachMark state.reachIn (Held.reach { occurrence := occurrence.id, scope := occurrence.scope }))
-          ((state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope }), reporting := state.reachReported ((Held.reach { occurrence := occurrence.id, scope := occurrence.scope } ++ (state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope }).map (·.1)) } := by
+          ((state.slots.heldMap[occurrence.id]?).toList.flatMap fun entry => Held.reach { occurrence := occurrence.id, scope := entry.scope }), reporting := state.reachReported ((Held.reach { occurrence := occurrence.id, scope := occurrence.scope } ++ (state.slots.heldMap[occurrence.id]?).toList.flatMap fun entry => Held.reach { occurrence := occurrence.id, scope := entry.scope }).map (·.1)) } := by
   unfold State.putHeld; rfl
 
 theorem retain_eq (state : State) (taken : List Issue) (added : List Compensable) :

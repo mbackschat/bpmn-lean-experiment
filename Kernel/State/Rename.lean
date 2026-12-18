@@ -112,7 +112,8 @@ def renameSlots (slots : FeatureSlots) : FeatureSlots :=
     parkedIndex := slots.parkedIndex
     -- keyed by unit keys, so empty at the commit (`Step.orderJournal`), as `renameState` says of every such family
     parkedBy := slots.parkedBy
-    heldMap := slots.heldMap.foldl (fun renamed occurrence scope => renamed.insert (renameId r occurrence) (renameScope r scope)) ∅
+    heldMap := slots.heldMap.foldl (fun renamed occurrence entry =>
+      renamed.insert (renameId r occurrence) { entry with scope := renameScope r entry.scope }) ∅
     multiInstanceMap := slots.multiInstanceMap.foldl (fun renamed occurrence record => renamed.insert (renameId r occurrence)
       { record with scope := renameScope r record.scope, iterations := record.iterations.map fun _ => renameIteration r
                     active := record.active.foldl (fun renamed scope items => activeMerge renamed (renameScope r scope) items) ∅ }) ∅
@@ -226,7 +227,7 @@ structure TouchedFound where
   items : List (ItemKey × OpenItem)
   arrivals : List OccurrenceId
   parked : List (OccurrenceId × FlowId)
-  held : List (OccurrenceId × ScopeOccurrenceId)
+  held : List (OccurrenceId × HeldEntry)
 
 /-- The entries of `state` its commit may move, each family's from the smaller of the family and the issue table: the
 scope occurrences, occurrences and items the closure issued (`touchedScopes`, `freshOccurrences`, `touchedItems`) and
@@ -255,7 +256,7 @@ structure TouchedEntries where
 def TouchedFound.countedEntries (found : TouchedFound) : TouchedEntries :=
   { scopes := found.scopes.map (·.2), occurrences := found.occurrences.map (·.2), items := found.items.map (·.2)
     parked := found.parked.map fun (occurrence, flow) => { occurrence, flow }
-    held := found.held.map fun (occurrence, scope) => { occurrence, scope } }
+    held := found.held.map fun (occurrence, entry) => { occurrence, scope := entry.scope } }
 
 /-- What the entries keep busy (`State.busyScopes`' terms). -/
 def TouchedEntries.touchedBusy (entries : TouchedEntries) : List ScopeOccurrenceId :=
@@ -294,7 +295,7 @@ def TouchedFound.renameFound (position : Issue → Issue) (continuation : Contin
     items := found.items.map fun (_, item) => let item := renameOpenItem r item; (item.id, item)
     arrivals := found.arrivals
     parked := found.parked.map fun (occurrence, flow) => (renameId r occurrence, flow)
-    held := found.held.map fun (occurrence, scope) => (renameId r occurrence, renameScope r scope) }
+    held := found.held.map fun (occurrence, entry) => (renameId r occurrence, { entry with scope := renameScope r entry.scope }) }
 
 /-- The idle reports' seed set with the touched scope occurrences `scopes` it holds renamed: a committed state reports
 its idle scope occurrences under the seed unit alone (`Step.orderJournal`), and the renaming keeps every count. Every

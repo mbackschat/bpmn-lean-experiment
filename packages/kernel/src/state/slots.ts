@@ -579,18 +579,24 @@ export function parkedMapOf(parked: readonly Parked[]): ParkedMap {
 export interface Held { readonly occurrence: OccurrenceId; readonly scope: ScopeOccurrenceId; }
 
 /**
+ * Lean's `HeldEntry`, keyed by its occurrence: a held occurrence with the start values a held Event Sub-Process writes
+ * once its release enters it (R-24, `step/begin.ts#scopeEntry`), none for any other.
+ */
+export interface HeldEntry extends Held { readonly writes: readonly Binding[]; }
+
+/**
  * Lean's `HeldMap`, the held occurrences keyed by occurrence (DC21), an AVL tree; the state codec writes its list view
  * (`heldList`). No reader takes an order from it.
  */
-export type HeldMap = OrderedMap<OccurrenceId, Held>;
+export type HeldMap = OrderedMap<OccurrenceId, HeldEntry>;
 
-/** Lean's `heldList`: the held occurrences in key order, the form the state codec writes. */
-export function heldList(held: HeldMap): Held[] {
+/** Lean's `heldList`, with each entry's start values: the held occurrences in key order, the form the state codec writes. */
+export function heldList(held: HeldMap): HeldEntry[] {
   return orderedValues(held);
 }
 
 /** The held map whose list view is `held`, `undefined` when it is not in key order: the state decode. */
-export function heldMapOf(held: readonly Held[]): HeldMap | undefined {
+export function heldMapOf(held: readonly HeldEntry[]): HeldMap | undefined {
   return orderedOfSortedChecked(held.map((entry) => [entry.occurrence, entry] as const), compareOccurrenceId);
 }
 
@@ -779,7 +785,7 @@ export function heldReach(held: Held | undefined): ReachEntry[] {
 }
 
 /** Lean's `HeldMap.insert` under the held occurrence's own key: it replaces the one there. */
-export function insertHeld(held: HeldMap, entry: Held): HeldMap {
+export function insertHeld(held: HeldMap, entry: HeldEntry): HeldMap {
   return orderedInsert(held, entry.occurrence, entry, compareOccurrenceId);
 }
 

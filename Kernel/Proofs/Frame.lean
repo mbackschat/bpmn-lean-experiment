@@ -44,6 +44,8 @@ theorem bodyPhases_alongside {rel : Program → State → Prop} (phases : Laws.S
   queueRelease _ _ occurrence holds :=
     ⟨phases.queueRelease _ _ occurrence holds.1, (side _).toFrameAlongside.signal holds.2 _⟩
   takeHeld _ _ id holds := ⟨phases.takeHeld _ _ id holds.1, (side _).toFrameAlongside.takeHeld holds.2 id⟩
+  holdWrites _ s id writes holds :=
+    ⟨phases.holdWrites _ _ id writes holds.1, by rw [Laws.State.holdWrites_eq]; exact (side _).frame s _ .same holds.2⟩
   recordActivation _ _ occurrence holds :=
     ⟨phases.recordActivation _ _ occurrence holds.1, (side _).toFrameAlongside.recordActivation holds.2 occurrence⟩
   fireUntimed _ _ key fired holds := phases.fireUntimed _ _ key fired holds.1

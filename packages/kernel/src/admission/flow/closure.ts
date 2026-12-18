@@ -634,12 +634,10 @@ export function holdsInput(program: Program, element: Element): boolean {
  * that a later write may release it: an Activity, embedded Sub-Process or Transaction with a Data Input Association
  * whose source may be unavailable (`holdsInput`), or a Multi-Instance body under `MultiInstanceInputFailure.Hold` whose
  * count or collection reads a name (`heldLoopReads`), since a literal never leaves it unavailable. An Event Sub-Process
- * holds nothing.
+ * holds as an Activity does (R-24): its interruption ran at its trigger, so its release enters it.
  */
 export function mayHold(program: Program, element: Element): boolean {
-  const envelope = elementEnvelope(element);
-  const scope = elementScope(element);
-  if (envelope === null || (scope !== null && scopeKindStart(scope[1].kind) !== null)) return false;
+  if (elementEnvelope(element) === null) return false;
   const loop = heldLoopReads(program, element);
   return holdsInput(program, element) || loop.all || loop.names.length > 0;
 }

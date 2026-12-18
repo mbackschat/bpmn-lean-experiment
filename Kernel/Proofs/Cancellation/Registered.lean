@@ -333,6 +333,7 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
     Laws.Scopes.ScopesOps program fun s => WellFormed program s ∧ rel s where
   recordWrites s facts holds := ⟨ops.recordWrites s facts holds.1, side.recordWrites facts holds.2⟩
   hold s held holds member := ⟨ops.hold s held holds.1 member, side.hold holds.2 held⟩
+  cancel s id holds := ⟨ops.cancel s id holds.1, side.signal holds.2 _⟩
   owner s scope occurrence holds member owned link := ops.owner s scope occurrence holds.1 member owned link
   complete s occurrence leave writes rule holds member begun unnamed :=
     ⟨ops.complete s occurrence leave writes rule holds.1 member begun unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
@@ -1170,7 +1171,7 @@ theorem registered_interruptingStart {ctx : Ctx} {header : Header} {payload : Sc
     ∃ cleared, Laws.Scopes.InterruptingStart (Feature.Subscriptions.startInterrupts start declared) occurrence.scope
       (occurrence.id :: entry.inner.toList) state cleared ∧
       (Feature.Subscriptions.startInterrupts start declared = false → cleared = state) ∧
-      Feature.Scopes.enter ctx header payload occurrence (.error (.unsupported "event-subprocess-input-unavailable"))
+      Feature.Scopes.enter ctx header payload occurrence (.ok (Feature.Scopes.heldStart occurrence entry.inner cleared, none))
         cleared = .ok (after, result) := by
   rw [Laws.Registry.hooks_enterSubProcess] at ran
   refine Laws.Scopes.enterSubProcess_interrupts (read := start) formed (Laws.State.disarm_wellFormed formed) member (Laws.Scopes.eventStart_kind started) ?_ ran
@@ -1184,7 +1185,7 @@ theorem registered_compensationStart {ctx : Ctx} {header : Header} {payload : Sc
     {declared : Bool} (reads : ctx.eventStart = Registry.hooks.eventStart)
     (kind : payload.kind = .eventSubProcess start declared) (compensates : start.trigger = .compensation)
     (ran : Registry.hooks.enterSubProcess ctx header payload occurrence entry state = .ok (after, result)) :
-    Feature.Scopes.enter ctx header payload occurrence (.error (.unsupported "event-subprocess-input-unavailable"))
+    Feature.Scopes.enter ctx header payload occurrence (.ok (Feature.Scopes.heldStart occurrence entry.inner state, none))
       state = .ok (after, result) := by
   rw [Laws.Registry.hooks_enterSubProcess] at ran
   refine Laws.Scopes.enterSubProcess_uninterrupted (read := start) kind ?_ ran

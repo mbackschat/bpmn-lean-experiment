@@ -194,7 +194,7 @@ def scopeBehave (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePa
 def scopeEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : Occurrence)
     (entry : ScopeEntry) (writes : List (String × Value)) (state : State) : Except Failure (State × Option Proceeds) := do
   match ← hooks.enterSubProcess ctx header payload occurrence entry state with
-  | (held, none) => .ok (held, none)
+  | (held, none) => .ok (held.holdWrites occurrence.id writes, none)
   | (entered, some scope) =>
     .ok (← writeStart hooks ctx occurrence.id writes entered,
       some { boundaries := opensBoundaries payload.envelope, opened := some scope

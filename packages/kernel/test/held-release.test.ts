@@ -259,8 +259,9 @@ test("PLAN:A5b: a held Multi-Instance body stays held after a write of its colle
   assert.deepEqual(activated(journal), []);
 });
 
-test("an Event Sub-Process entered with an unavailable input source is unsupported, since it cannot wait in Ready", () => {
-  // The root's non-interrupting Conditional Event Sub-Process `K` on `go` reads the unset `missing` as it begins.
+test("R-24: a Conditional Event Sub-Process entered with an unavailable input source is held, and a write of its source releases it", () => {
+  // The root's non-interrupting Conditional Event Sub-Process `K` on `go` reads the unset `missing` as it begins; its
+  // firing reserves no start, so the hold cancels nothing (`held-event-subprocess.test.ts` covers a Message start's).
   const go = { condition: { payload: { condition: juel({ identifier: { name: "go" } }), variableName: null, variableEvents: [] } } };
   const program = wired(withOptions({
     ...base(),
@@ -269,8 +270,12 @@ test("an Event Sub-Process entered with an unavailable input source is unsupport
       start("KS", go, [], "K"), end("KE", "none", "K")],
     flows: [flow("f", "S", "W"), flow("w", "W", "E"), flow("k", "KS", "KE")],
   }, { ...rootWrites, evaluator: "juel" }));
-  const outcome = driveFrom(program, [], write("W", [["go", { kind: "boolean", value: true }]]));
-  assert.deepEqual(JSON.parse(JSON.stringify(outcome)), { ok: false, failure: { tag: "unsupported", code: "event-subprocess-input-unavailable" } });
+  const triggered = run(program, [], write("W", [["go", { kind: "boolean", value: true }]]));
+  assert.equal(triggered.held, 1);
+  assert.deepEqual(activated(triggered.journal), []);
+  const released = run(program, [], write("W", [["go", { kind: "boolean", value: true }]]), write("W", [["missing", str("here")]]));
+  assert.equal(released.held, 0);
+  assert.deepEqual(activated(released.journal), [key("K")]);
 });
 
 test("a Call's return with an unavailable output source fails the instance as a semantic failure", () => {

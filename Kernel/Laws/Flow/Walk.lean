@@ -501,11 +501,11 @@ def Associated (program : Program) (element : Element) : Prop :=
         ¬ LoopItem program scope name)
 
 /-- An occurrence of `element` may wait in the Ready state for an unavailable InputSet (BPMN 2.0.2 §10.4.2): an Activity,
-embedded Sub-Process or Transaction with a Data Input Association whose source may be unavailable (`Associated`), or a
-Multi-Instance body under `MultiInstanceInputFailure.hold` whose count or collection reads a name (`heldLoopReads`);
-never an Event Sub-Process. -/
+Sub-Process, Event Sub-Process (R-24) or Transaction with a Data Input Association whose source may be unavailable
+(`Associated`), or a Multi-Instance body under `MultiInstanceInputFailure.hold` whose count or collection reads a name
+(`heldLoopReads`). -/
 def MayHold (program : Program) (element : Element) : Prop :=
-  ¬ EventSubProcess element ∧ element.envelope?.isSome = true ∧
+  element.envelope?.isSome = true ∧
     (Associated program element ∨ (heldLoopReads program element).all = true ∨ (heldLoopReads program element).names ≠ [])
 
 /-- The names whose write may release a held occurrence of `element`, those its InputSet's availability reads: the

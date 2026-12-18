@@ -362,6 +362,8 @@ theorem bodyPhases_parked (phases : BodyPhases WellFormed) : BodyPhases ParkedIn
     ⟨phases.queueRelease _ _ occurrence holds.1, signal_parkedSound holds.2 fun _ _ => ⟨fun _ _ _ => nofun, nofun⟩⟩
   takeHeld _ _ id holds :=
     ⟨phases.takeHeld _ _ id holds.1, by rw [takeHeld_def, dropHeld_eq]; exact holds.2.same rfl rfl fun _ inside => inside⟩
+  holdWrites _ _ id writes holds :=
+    ⟨phases.holdWrites _ _ id writes holds.1, by rw [holdWrites_eq]; exact holds.2.same rfl rfl fun _ inside => inside⟩
   recordActivation _ _ occurrence holds :=
     ⟨phases.recordActivation _ _ occurrence holds.1, by rw [recordActivation_eq]; exact holds.2.same rfl rfl fun _ inside => inside⟩
   fireUntimed _ _ key fired holds := phases.fireUntimed _ _ key fired holds.1

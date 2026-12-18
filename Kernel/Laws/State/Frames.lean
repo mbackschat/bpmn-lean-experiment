@@ -179,7 +179,7 @@ theorem RenameCovered.putItem {s : State} (covered : RenameCovered s) (keyed : K
 
 /-- What `RenameCovered` asks of the feature slots `slots` in the state `s`, the only clauses that read them. -/
 structure SlotsCovered (s : State) (slots : FeatureSlots) : Prop where
-  held : ∀ (k : OccurrenceId) v, slots.heldMap[k]? = some v → v = k.scope ∧ k.scope ∈ standingKeys s ∧
+  held : ∀ (k : OccurrenceId) v, slots.heldMap[k]? = some v → v.scope = k.scope ∧ k.scope ∈ standingKeys s ∧
     OccurrenceIssued s k
   bodies : ∀ (k : OccurrenceId) v, slots.multiInstanceMap[k]? = some v → v.scope ∈ standingKeys s ∧
     ∀ entry ∈ s.scopes, entry.id = v.scope → entry.parent = some k.scope ∧ entry.occurrence = some k
@@ -365,7 +365,7 @@ theorem TouchedCommitted.retain {c : Compensations} (committed : TouchedCommitte
 the slots. -/
 theorem SlotsCovered.hold {s : State} {slots : FeatureSlots} (covered : SlotsCovered s slots) {k : OccurrenceId}
     (standing : k.scope ∈ standingKeys s) (issued : OccurrenceIssued s k) :
-    SlotsCovered s { slots with heldMap := slots.heldMap.insert k k.scope } := by
+    SlotsCovered s { slots with heldMap := slots.heldMap.insert k { scope := k.scope } } := by
   refine ⟨fun key v found => ?_, covered.bodies, covered.touched, covered.runsStanding, covered.resumesIssued,
     covered.runTriggers, covered.records, covered.committed⟩
   rw [Std.ExtTreeMap.getElem?_insert] at found
@@ -375,6 +375,20 @@ theorem SlotsCovered.hold {s : State} {slots : FeatureSlots} (covered : SlotsCov
     subst same
     cases found
     exact ⟨rfl, standing, issued⟩
+  · exact covered.held key v found
+
+/-- Rewriting a held entry's start values keeps what `RenameCovered` asks of the slots (`State.holdWrites`, R-24). -/
+theorem SlotsCovered.holdWrites {s : State} {slots : FeatureSlots} (covered : SlotsCovered s slots) (id : OccurrenceId)
+    (writes : List (String × Value)) :
+    SlotsCovered s { slots with heldMap := slots.heldMap.modify id fun entry => { entry with writes } } := by
+  refine ⟨fun key v found => ?_, covered.bodies, covered.touched, covered.runsStanding, covered.resumesIssued,
+    covered.runTriggers, covered.records, covered.committed⟩
+  rw [Std.ExtTreeMap.getElem?_modify] at found
+  split at found
+  · rename_i same
+    obtain ⟨w, was, rfl⟩ := Option.map_eq_some_iff.mp found
+    cases Std.LawfulEqCmp.eq_of_compare same
+    exact covered.held _ w was
   · exact covered.held key v found
 
 /-- Setting a marked record whose scope occurrence stands below its body's, owned by it, keeps what `RenameCovered`

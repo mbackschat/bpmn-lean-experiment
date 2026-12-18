@@ -21,6 +21,7 @@ open Kernel
 theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program) where
   recordWrites _ facts formed := Laws.State.recordWrites_wellFormed formed facts
   hold _ _ formed member := hold_wellFormed formed member
+  cancel _ _ formed := queue_wellFormed formed trivial
   owner _ _ _ formed member owned link := owner_begun formed member owned link
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
   disarm _ host formed := Laws.State.disarm_wellFormed formed host

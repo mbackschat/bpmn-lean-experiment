@@ -249,12 +249,13 @@ theorem scopeBehave_eq {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : 
       | none => hooks.behaveSubProcess ctx header payload entry scope := by
   unfold scopeBehave; rfl
 
-/-- What a committed `scopeEntry` ran: the entry hook, and unless it held, the start values. -/
+/-- What a committed `scopeEntry` ran: the entry hook, then the start values, kept with the held occurrence where it
+held (`State.holdWrites`) and written otherwise. -/
 theorem scopeEntry_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : ScopePayload}
     {occurrence : Occurrence} {entry : ScopeEntry} {writes : List (String × Value)} {state after : State}
     {result : Option Proceeds} (ran : scopeEntry hooks ctx header payload occurrence entry writes state = .ok (after, result)) :
     ∃ entered scope?, hooks.enterSubProcess ctx header payload occurrence entry state = .ok (entered, scope?) ∧
-      ((scope? = none ∧ result = none ∧ after = entered) ∨ ∃ scope, scope? = some scope ∧
+      ((scope? = none ∧ result = none ∧ after = entered.holdWrites occurrence.id writes) ∨ ∃ scope, scope? = some scope ∧
         writeStart hooks ctx occurrence.id writes entered = .ok after ∧
         result = some { boundaries := opensBoundaries payload.envelope, opened := some scope
                         behave := scopeBehave hooks ctx header payload entry scope }) := by

@@ -63,7 +63,7 @@ structure Cleared (before after : State) (scope : ScopeOccurrenceId) (keep : Lis
   /-- The closure's compensation marks stay, and no retained record is added. -/
   compensationMarks : MarksKept before.slots.compensation after.slots.compensation
   /-- No occurrence stays held, and no Multi-Instance record stays, within `scope`. -/
-  heldOutside : ∀ (k : OccurrenceId) v, after.slots.heldMap[k]? = some v → ¬ Within before v scope
+  heldOutside : ∀ (k : OccurrenceId) v, after.slots.heldMap[k]? = some v → ¬ Within before v.scope scope
   recordsOutside : ∀ (k : OccurrenceId) (v : MultiInstanceRecord), after.slots.multiInstanceMap[k]? = some v →
     ¬ Within before v.scope scope
   /-- No compensation run stays within `scope` (`Compensations.dropScopes`). -/
@@ -519,7 +519,7 @@ structure Left (before after : State) (scope : ScopeOccurrenceId) : Prop where
   /-- The closure's compensation marks stay, and no retained record is added. -/
   compensationMarks : MarksKept before.slots.compensation after.slots.compensation
   /-- No occurrence stays held, and no Multi-Instance record stays, within `scope`. -/
-  heldOutside : ∀ (k : OccurrenceId) v, after.slots.heldMap[k]? = some v → ¬ Within before v scope
+  heldOutside : ∀ (k : OccurrenceId) v, after.slots.heldMap[k]? = some v → ¬ Within before v.scope scope
   recordsOutside : ∀ (k : OccurrenceId) (v : MultiInstanceRecord), after.slots.multiInstanceMap[k]? = some v →
     ¬ Within before v.scope scope
   /-- No compensation run stays within `scope` (`Compensations.dropScopes`). -/

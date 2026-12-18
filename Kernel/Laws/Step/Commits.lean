@@ -179,9 +179,9 @@ theorem compact_parkedMap (ran : compactSpec schedule start log u = .ok t) :
 
 /-- The commit's held map is the ordered state's re-keyed by the renaming. -/
 theorem compact_heldMap (ran : compactSpec schedule start log u = .ok t) :
-    t.slots.heldMap = u.slots.heldMap.foldl (fun renamed occurrence scope =>
+    t.slots.heldMap = u.slots.heldMap.foldl (fun renamed occurrence entry =>
       renamed.insert (renameId (commitRenaming schedule start log u) occurrence)
-        (renameScope (commitRenaming schedule start log u) scope)) ∅ := by
+        { entry with scope := renameScope (commitRenaming schedule start log u) entry.scope }) ∅ := by
   rw [compact_slots ran, renameSlots_eq]
 
 /-- At a scope occurrence `x` the renaming fixes, onto which it moves no touched arrival, the commit keeps the parked
@@ -295,9 +295,9 @@ theorem compact_reachCount (ran : compactSpec schedule start log u = .ok t) (cou
       ((heldList u.slots.heldMap).flatMap Held.reach).count (x, k) := by
     rw [heldMap]
     have apart := (covers_held (schedule := schedule) (start := start) (log := log) counted rooted covered).apart
-    have perm := (perm_rekey (g := renameScope (commitRenaming schedule start log u))
+    have perm := (perm_rekey (g := fun (v : HeldEntry) => { v with scope := renameScope (commitRenaming schedule start log u) v.scope })
       fun a b a' b' af bf same => apart a a' b b' af bf same).map
-        (fun (entry : OccurrenceId × ScopeOccurrenceId) => ({ occurrence := entry.1, scope := entry.2 } : Held))
+        (fun (entry : OccurrenceId × HeldEntry) => ({ occurrence := entry.1, scope := entry.2.scope } : Held))
     rw [List.map_map] at perm
     refine count_renamed (r := commitRenaming schedule start log u) (h := renamedHeld (commitRenaming schedule start log u)) (by
       rw [heldList_toList, heldList_toList, List.map_map]
@@ -305,8 +305,9 @@ theorem compact_reachCount (ran : compactSpec schedule start log u = .ok t) (cou
     · simp [Laws.State.heldReach_def, renameId_eq]
     · simp only [Laws.State.heldReach_def, List.mem_singleton] at member
       rw [member]
-      obtain ⟨same, standing, -⟩ := covered.held a.occurrence a.scope (mem_heldList.mp am)
-      exact fixStanding a.scope (same ▸ standing)
+      obtain ⟨v, found, scopeOf⟩ := heldEntry_of am
+      obtain ⟨same, standing, -⟩ := covered.held a.occurrence v found
+      exact fixStanding a.scope (scopeOf ▸ same ▸ standing)
   have parked : ((parkedList (compacted schedule start log u).slots.parkedMap).flatMap Parked.reach).count (x, k) =
       ((parkedList u.slots.parkedMap).flatMap Parked.reach).count (x, k) := by
     rw [compact_parkedMap ran]

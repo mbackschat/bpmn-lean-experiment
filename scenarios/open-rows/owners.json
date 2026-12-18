@@ -332,6 +332,9 @@
   "gateway-composition-matrix": [
     "PC-CF-08"
   ],
+  "held-event-subprocess-release": [
+    "PC-DATA-09"
+  ],
   "held-input-release": [
     "PC-DATA-09"
   ],

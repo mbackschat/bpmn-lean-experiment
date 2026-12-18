@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+  id="Definitions_HeldTakeover"
+  targetNamespace="urn:bpmn-lean:scenarios:held-event-subprocess-release:held-takeover">
+  <bpmn:itemDefinition id="ItemDefinition_String" itemKind="Information" structureRef="xsd:string" isCollection="false" />
+  <bpmn:message id="Message_Takeover" name="takeover" />
+  <bpmn:process id="Process_HeldTakeover" isExecutable="true">
+    <bpmn:property id="Property_Context" itemSubjectRef="ItemDefinition_String" />
+    <bpmn:startEvent id="Start">
+      <bpmn:outgoing>Flow_Start_Fork</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sequenceFlow id="Flow_Start_Fork" sourceRef="Start" targetRef="Fork" />
+    <bpmn:parallelGateway id="Fork">
+      <bpmn:incoming>Flow_Start_Fork</bpmn:incoming>
+      <bpmn:outgoing>Flow_Fork_Region</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Fork_Prepare</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:sequenceFlow id="Flow_Fork_Region" sourceRef="Fork" targetRef="Region" />
+    <bpmn:subProcess id="Region" name="Handle the case">
+      <bpmn:incoming>Flow_Fork_Region</bpmn:incoming>
+      <bpmn:outgoing>Flow_Region_Handled</bpmn:outgoing>
+      <bpmn:startEvent id="RegionStart">
+        <bpmn:outgoing>Flow_RegionStart_Work</bpmn:outgoing>
+      </bpmn:startEvent>
+      <bpmn:sequenceFlow id="Flow_RegionStart_Work" sourceRef="RegionStart" targetRef="Work" />
+      <bpmn:userTask id="Work" name="Work the case">
+        <bpmn:incoming>Flow_RegionStart_Work</bpmn:incoming>
+        <bpmn:outgoing>Flow_Work_RegionEnd</bpmn:outgoing>
+      </bpmn:userTask>
+      <bpmn:sequenceFlow id="Flow_Work_RegionEnd" sourceRef="Work" targetRef="RegionEnd" />
+      <bpmn:endEvent id="RegionEnd">
+        <bpmn:incoming>Flow_Work_RegionEnd</bpmn:incoming>
+      </bpmn:endEvent>
+      <bpmn:subProcess id="Takeover" name="Take the case over" triggeredByEvent="true">
+        <bpmn:ioSpecification id="IoSpecification_Takeover">
+          <bpmn:dataInput id="DataInput_TakeoverContext" name="Takeover context" itemSubjectRef="ItemDefinition_String" />
+          <bpmn:inputSet id="InputSet_Takeover">
+            <bpmn:dataInputRefs>DataInput_TakeoverContext</bpmn:dataInputRefs>
+          </bpmn:inputSet>
+          <bpmn:outputSet id="OutputSet_Takeover" />
+        </bpmn:ioSpecification>
+        <bpmn:dataInputAssociation id="DataInputAssociation_TakeoverContext">
+          <bpmn:sourceRef>Property_Context</bpmn:sourceRef>
+          <bpmn:targetRef>DataInput_TakeoverContext</bpmn:targetRef>
+        </bpmn:dataInputAssociation>
+        <bpmn:startEvent id="TakeoverStart" isInterrupting="true">
+          <bpmn:outgoing>Flow_TakeoverStart_TakeoverTask</bpmn:outgoing>
+          <bpmn:messageEventDefinition id="TakeoverStart_Message" messageRef="Message_Takeover" />
+        </bpmn:startEvent>
+        <bpmn:sequenceFlow id="Flow_TakeoverStart_TakeoverTask" sourceRef="TakeoverStart" targetRef="TakeoverTask" />
+        <bpmn:userTask id="TakeoverTask" name="Take over in context">
+          <bpmn:incoming>Flow_TakeoverStart_TakeoverTask</bpmn:incoming>
+          <bpmn:outgoing>Flow_TakeoverTask_TakeoverEnd</bpmn:outgoing>
+        </bpmn:userTask>
+        <bpmn:sequenceFlow id="Flow_TakeoverTask_TakeoverEnd" sourceRef="TakeoverTask" targetRef="TakeoverEnd" />
+        <bpmn:endEvent id="TakeoverEnd">
+          <bpmn:incoming>Flow_TakeoverTask_TakeoverEnd</bpmn:incoming>
+        </bpmn:endEvent>
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_Region_Handled" sourceRef="Region" targetRef="Handled" />
+    <bpmn:endEvent id="Handled">
+      <bpmn:incoming>Flow_Region_Handled</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_Fork_Prepare" sourceRef="Fork" targetRef="Prepare" />
+    <bpmn:userTask id="Prepare" name="Prepare the context">
+      <bpmn:incoming>Flow_Fork_Prepare</bpmn:incoming>
+      <bpmn:outgoing>Flow_Prepare_Prepared</bpmn:outgoing>
+      <bpmn:ioSpecification id="IoSpecification_Prepare">
+        <bpmn:dataOutput id="DataOutput_Context" name="Context" itemSubjectRef="ItemDefinition_String" />
+        <bpmn:inputSet id="InputSet_Prepare" />
+        <bpmn:outputSet id="OutputSet_Prepare">
+          <bpmn:dataOutputRefs>DataOutput_Context</bpmn:dataOutputRefs>
+        </bpmn:outputSet>
+      </bpmn:ioSpecification>
+      <bpmn:dataOutputAssociation id="DataOutputAssociation_Context">
+        <bpmn:sourceRef>DataOutput_Context</bpmn:sourceRef>
+        <bpmn:targetRef>Property_Context</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="Flow_Prepare_Prepared" sourceRef="Prepare" targetRef="Prepared" />
+    <bpmn:endEvent id="Prepared">
+      <bpmn:incoming>Flow_Prepare_Prepared</bpmn:incoming>
+    </bpmn:endEvent>
+  </bpmn:process>
+</bpmn:definitions>

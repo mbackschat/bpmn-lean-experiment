@@ -6,7 +6,7 @@
  */
 import {
   activeMerge, type ActiveIndex, CauseTag, childScope, compareItemKey, type Cause, type Compensable, type Continuation, type FeatureSlots, freshIssue, holdersOf, putRun,
-  type Held, type HeldMap, insertHeld, insertRun, insertOccurrence, insertScope, insertItem, type OccurrenceMap, type ScopeMap,
+  type Held, type HeldEntry, type HeldMap, insertHeld, insertRun, insertOccurrence, insertScope, insertItem, type OccurrenceMap, type ScopeMap,
   type OpenItems, type MultiInstanceMap, multiInstanceList, orderedMapValues, parkedMapOf, type Issue, type ItemKey, ItemRole, type Iteration, IterationTag, type MultiInstanceRun, type Occurrence, type OccurrenceId,
   occurrenceId, occurrenceIdParts, mapDecisions, mapDropped, mapOpened, mapWriteFact, type OccurrenceKey, type OccurrenceName, type OpenItem, openItemAttachedTo, siteMapHost, type OrderedMap, type Parked, renameInstanceName,
   type InstanceFailure, type Resume, ResumeTag, type RunEnd, RunEndTag, type ScopeOccurrence, type ScopeOccurrenceId, scopeHead, type State, type Transition,
@@ -463,7 +463,7 @@ function renamedParked(rename: Rename, waiting: Parked): Parked {
   return { ...waiting, occurrence: renameId(rename, waiting.occurrence), scope: renameScope(rename, waiting.scope) };
 }
 
-function renamedHeld(rename: Rename, held: Held): Held {
+function renamedHeld(rename: Rename, held: HeldEntry): HeldEntry {
   return { ...held, occurrence: renameId(rename, held.occurrence), scope: renameScope(rename, held.scope) };
 }
 

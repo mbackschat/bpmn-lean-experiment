@@ -328,7 +328,7 @@ theorem clearInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOccur
         parkedMap := s.slots.parkedMap.filter fun occurrence _ => !(s.subtree le scope).contains occurrence.scope
         parkedIndex := s.slots.parkedIndex.filter fun place _ => !(s.subtree le scope).contains place.scope
         parkedBy := parkedReport s.slots.parkedBy s.issuing ((s.parkedWithin scope).filter ((s.subtree le scope).contains ·.occurrence.scope))
-        heldMap := s.slots.heldMap.filter fun _ held => !(s.subtree le scope).contains held
+        heldMap := s.slots.heldMap.filter fun _ held => !(s.subtree le scope).contains held.scope
         multiInstanceMap := clearRuns (fun body => (s.scopeOf? body).bind (·.occurrence)) s.slots.multiInstanceMap (s.subtree le scope)
         compensation := { s.slots.compensation.dropScopes (s.subtree le scope) with
           retained := (s.slots.compensation.dropRetainedIn ((s.subtree le scope).filter (· != scope))).retained
@@ -500,7 +500,7 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
       heldOutside := fun k v found within => by
         simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.bodiesOwned, -Std.ExtTreeMap.getElem?_filter,
           Std.ExtTreeMap.getElem?_filter', Option.filter_eq_some_iff] at found
-        exact found.2 ((formed.rangeKeyed.held k v found.1) ▸ (mem v).mpr within),
+        exact found.2 ((formed.rangeKeyed.held k v found.1) ▸ (mem v.scope).mpr within),
       recordsOutside := fun k v found within => by
         simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.bodiesOwned, -Std.ExtTreeMap.getElem?_filter,
           Std.ExtTreeMap.getElem?_filter', Option.filter_eq_some_iff] at found
@@ -1087,7 +1087,7 @@ theorem dropHeld_eq (s : State) (gone : List Held) :
   simp only [State.dropHeld, Range.foldl_erase_map_eq_filter]
 
 theorem takeHeld_def (s : State) (id : OccurrenceId) :
-    s.takeHeld id = s.dropHeld ((s.slots.heldMap[id]?).toList.map fun scope => { occurrence := id, scope }) := by
+    s.takeHeld id = s.dropHeld ((s.slots.heldMap[id]?).toList.map fun entry => { occurrence := id, scope := entry.scope }) := by
   simp only [State.takeHeld]
 
 theorem withdrawHeld_def (s : State) (scope : ScopeOccurrenceId) : s.withdrawHeld scope = s.dropHeld (s.heldInside scope) := by

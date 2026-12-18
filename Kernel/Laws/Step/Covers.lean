@@ -454,13 +454,13 @@ theorem covers_parked (counted : CountersFrom start u) (owned : Owned u) (rooted
 /-- The held occurrences: each stands under an issued key in its own scope occurrence (`RenameCovered.held`). -/
 theorem covers_held (counted : CountersFrom start u) (rooted : Rooted u) (covered : RenameCovered u) :
     TouchedCovers (fun k v => (renameId (commitRenaming schedule start log u) k,
-      renameScope (commitRenaming schedule start log u) v)) (fun id => id.ordinal.isFresh) (freshOccurrences u.issued)
-      u.slots.heldMap := by
+      { v with scope := renameScope (commitRenaming schedule start log u) v.scope })) (fun id => id.ordinal.isFresh)
+      (freshOccurrences u.issued) u.slots.heldMap := by
   refine ⟨fun k v found committed => ?_, fun k v found fresh => ordinal_listed (covered.held k v found).2.2.2 fresh,
     freshOccurrences_nodup _, fun k v k' v' found found' same => ?_⟩
-  · obtain ⟨rfl, -, kIssued⟩ := covered.held k v found
+  · obtain ⟨keyedAt, -, kIssued⟩ := covered.held k v found
     obtain ⟨scopeFix, idFix⟩ := renameId_issued (schedule := schedule) (start := start) (log := log) kIssued committed
-    rw [idFix, scopeFix]
+    rw [idFix, keyedAt, scopeFix, ← keyedAt]
   · obtain ⟨-, -, ⟨H, history, held⟩, ordinal⟩ := covered.held k v found
     obtain ⟨-, standing, -, ordinal'⟩ := covered.held k' v' found'
     exact renameId_apart history counted (rooted_parents rooted) held ordinal ordinal' standing same
@@ -1024,13 +1024,14 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
     rw [fresh, isFresh_fresh] at committed; cases committed
   · obtain ⟨occurrence, present, same, -⟩ := owned.attachments item inside host attached
     exact ordinal _ (same ▸ issuedAfter.occurrences occurrence present)
-  · have member : { occurrence := k, scope := v } ∈ t.slots.held := by rw [held_eq, mem_heldList]; exact found
+  · have member : { occurrence := k, scope := v.scope } ∈ t.slots.held := by rw [held_eq, mem_heldList, found]; rfl
     rw [compact_slots ran] at member
     obtain ⟨old, held, same⟩ := renameSlots_held_of member
     simp only [Held.mk.injEq] at same
-    obtain ⟨rfl, rfl⟩ := same
-    obtain ⟨scope, standing, xi⟩ := covered.held old.occurrence old.scope (mem_heldList.mp held)
-    refine ⟨by rw [scope, renameId_eq], ?_, compact_occurrenceIssued ran counted (rooted_parents rooted) xi⟩
+    obtain ⟨rfl, sameScope⟩ := same
+    obtain ⟨w, foundOld, wScope⟩ := Option.map_eq_some_iff.mp (mem_heldList.mp held)
+    obtain ⟨scope, standing, xi⟩ := covered.held old.occurrence w foundOld
+    refine ⟨by rw [sameScope, ← wScope, scope, renameId_eq], ?_, compact_occurrenceIssued ran counted (rooted_parents rooted) xi⟩
     rw [renameId_eq]
     exact compact_scopes ran |>.mpr (List.mem_map_of_mem standing)
   · obtain ⟨standing, -⟩ := bodies k v found

@@ -467,13 +467,19 @@ structure Held where
 outgoing flows once its InputSet is available. -/
 def Held.reach (held : Held) : List (ScopeOccurrenceId × ReachKey) := [(held.scope, .element held.occurrence.element)]
 
-/-- The held occurrences, each its scope occurrence under its occurrence's key (DC21), so one entry per occurrence
-holds by type. The Ready list a micro-step journals stays per occurrence (PD2). -/
-abbrev HeldMap := TreeMap OccurrenceId ScopeOccurrenceId compare
+/-- What a held occurrence keeps: its scope occurrence, and for an Event Sub-Process held on its InputSet the values its
+start carried, which its release writes once it enters (R-24, `Step.scopeEntry`). -/
+structure HeldEntry where
+  scope : ScopeOccurrenceId
+  writes : List (String × Value) := []
+
+/-- The held occurrences, each its entry under its occurrence's key (DC21), so one entry per occurrence holds by type.
+The Ready list a micro-step journals stays per occurrence (PD2). -/
+abbrev HeldMap := TreeMap OccurrenceId HeldEntry compare
 
 /-- The held occurrences of `held` in key order, the list view the state codec writes; no reader takes an order from
 it. -/
-def heldList (held : HeldMap) : List Held := held.toList.map fun (occurrence, scope) => { occurrence, scope }
+def heldList (held : HeldMap) : List Held := held.toList.map fun (occurrence, entry) => { occurrence, scope := entry.scope }
 
 /-- A process instance's own facts, under its root scope occurrence (`FeatureSlots.instances`): its business key, for a
 called instance the definition its Call bound, kept per instance so recovery never re-resolves it (PC-SCOPE-03,

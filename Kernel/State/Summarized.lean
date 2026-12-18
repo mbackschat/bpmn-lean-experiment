@@ -100,13 +100,18 @@ def unpark (state : State) (consumed : List Parked) : State :=
 /-- Hold `occurrence` in its scope occurrence, under its key, until its InputSet is available (`FeatureSlots.held`). -/
 def putHeld (state : State) (occurrence : Occurrence) : State :=
   { state with
-      slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope }
-      busyCount := busyUnmark (busyMark state.busyCount [occurrence.scope]) (state.slots.heldMap[occurrence.id]?).toList
-      idled := idleReport state.idled state.issuing (state.slots.heldMap[occurrence.id]?).toList
+      slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id { scope := occurrence.scope } }
+      busyCount := busyUnmark (busyMark state.busyCount [occurrence.scope]) ((state.slots.heldMap[occurrence.id]?).map (·.scope)).toList
+      idled := idleReport state.idled state.issuing ((state.slots.heldMap[occurrence.id]?).map (·.scope)).toList
       reachIn := reachUnmark (reachMark state.reachIn (Held.reach { occurrence := occurrence.id, scope := occurrence.scope }))
-        ((state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope })
+        ((state.slots.heldMap[occurrence.id]?).toList.flatMap fun entry => Held.reach { occurrence := occurrence.id, scope := entry.scope })
       reporting := state.reachReported ((Held.reach { occurrence := occurrence.id, scope := occurrence.scope } ++
-        (state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope }).map (·.1)) }
+        (state.slots.heldMap[occurrence.id]?).toList.flatMap fun entry => Held.reach { occurrence := occurrence.id, scope := entry.scope }).map (·.1)) }
+
+/-- Keep the start values `writes` with the held Event Sub-Process `id` (`HeldEntry.writes`), which its release writes
+(R-24, `Step.scopeEntry`); nothing where `id` is not held. -/
+def holdWrites (state : State) (id : OccurrenceId) (writes : List (String × Value)) : State :=
+  { state with slots := { state.slots with heldMap := state.slots.heldMap.modify id fun entry => { entry with writes } } }
 
 /-- The retained compensation records without the ones keyed `taken`, with `added` under their completions, the runs
 kept; the mark names the records the closure wrote, for the commit's renaming. -/

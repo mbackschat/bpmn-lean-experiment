@@ -9,7 +9,7 @@ import { meets, releaseReads } from "../il/reads.js";
 import {
   SemanticCause, SignalTag, committed, compareOccurrenceId, keyOf, occurrenceIdParts, occurrenceOf, orderedGet,
   ownedBy, semanticFailure, signal,
-  type Occurrence, type OccurrenceId, type Outcome, type State, type WriteEvent,
+  type Binding, type Occurrence, type OccurrenceId, type Outcome, type State, type WriteEvent,
   activationRoleIsElement,
 } from "../state.js";
 import { ctxPositionLe, heldWithin, inSubtree, takeHeld, type Ctx, type Hooks } from "../hooks.js";
@@ -56,16 +56,18 @@ function recordActivation(state: State, occurrence: Occurrence): State {
 /**
  * Lean's `Step.rearrive`: the begin pipeline a released occurrence runs again (`runStages`), an
  * Activity's or a Scope's, the only elements whose entry holds, so the subscriptions its entry creates are opened only
- * once it is released. No Event Sub-Process is ever held, since its arrival refuses an unavailable input.
+ * once it is released. A held Event Sub-Process enters with the start values `writes` its hold kept and no reservation,
+ * which its hold cancelled (`feature/scopes.ts#heldStart`), so its start begins afresh; its Error stays the one the
+ * state records, and an interrupting one's clearing again finds its scope occurrence cleared already (R-24).
  */
-function rearrive(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, state: State): Outcome {
+function rearrive(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, writes: readonly Binding[], state: State): Outcome {
   const element = programElement(ctx.program, occurrence.element);
   const activity = element === null ? null : elementActivity(element);
   if (activity !== null) return runStages(hooks, ctx, occurrence, activityEntry(hooks, ctx, activity[0], activity[1], occurrence, state));
   const scope = element === null ? null : elementScope(element);
   if (scope === null) return semanticFailure(SemanticCause.Invariant, "held-occurrence-unarrivable");
-  if (ctx.eventStart(scope[1]) !== null) return semanticFailure(SemanticCause.Invariant, "held-event-subprocess");
-  return runStages(hooks, ctx, occurrence, scopeEntry(hooks, ctx, scope[0], scope[1], occurrence, { inner: null, handled: null }, [], state));
+  return runStages(hooks, ctx, occurrence,
+    scopeEntry(hooks, ctx, scope[0], scope[1], occurrence, { inner: null, handled: state.handledError }, writes, state));
 }
 
 /**
@@ -76,13 +78,14 @@ function rearrive(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, state: State):
  * (`ownedBy`), one lookup, never a pass over the scope occurrences.
  */
 export function releaseHeld(hooks: Hooks, ctx: Ctx, id: OccurrenceId, state: State): Outcome {
-  if (orderedGet(state.slots.held, id, compareOccurrenceId) === undefined) return committed(state);
+  const held = orderedGet(state.slots.held, id, compareOccurrenceId);
+  if (held === undefined) return committed(state);
   const occurrence = occurrenceOf(state, id);
   if (occurrence === null) return semanticFailure(SemanticCause.Invariant, "held-occurrence-gone");
   if (!occurrence.begun || !activationRoleIsElement(occurrence.role) || ownedBy(state, id).length > 0) {
     return semanticFailure(SemanticCause.Invariant, "held-occurrence-unready");
   }
-  const next = deferred(ctx.program, state, rearrive(hooks, ctx, occurrence, takeHeld(state, id)));
+  const next = deferred(ctx.program, state, rearrive(hooks, ctx, occurrence, held.writes, takeHeld(state, id)));
   if (!next.ok) return next;
   return committed(orderedGet(next.value.slots.held, id, compareOccurrenceId) === undefined ? recordActivation(next.value, occurrence) : state);
 }

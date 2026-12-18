@@ -262,7 +262,7 @@ def withdrawHeld (state : State) (scope : ScopeOccurrenceId) : State :=
 /-- Drop the held entry of the occurrence `id`, if any (`dropHeld`), one lookup: its release activates it or holds it
 again (`Kernel.Step.Release`). -/
 def takeHeld (state : State) (id : OccurrenceId) : State :=
-  state.dropHeld ((state.slots.heldMap[id]?).toList.map fun scope => { occurrence := id, scope })
+  state.dropHeld ((state.slots.heldMap[id]?).toList.map fun entry => { occurrence := id, scope := entry.scope })
 
 /-- The held entries inside the scope occurrences the occurrence `id` owns, which its cancellation removes, dropped as
 `withdrawOccurrence` closes their items. -/
