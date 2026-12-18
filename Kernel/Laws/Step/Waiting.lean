@@ -130,11 +130,10 @@ theorem microStep_quiet {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx 
   obtain ⟨next, absorbed, -, steps⟩ := steps
   obtain ⟨-, concluded⟩ := steps
   obtain ⟨notified, written, grouped, rest⟩ := conclude_ok concluded
-  obtain ⟨folded, ⟨offered, wrote, rfl⟩, -, made⟩ := rest
+  obtain ⟨-, ⟨offered, wrote, rfl⟩, -, made⟩ := rest
   subst made
   refine ⟨?_, by simp [queueBatch_grouped_eq]⟩
   have kept := (obligations.written _ _ _ _ wrote).1.cancelled
-  rw [cancelled_fold obligations _ _ _ folded] at kept
   simpa [queueBatch_grouped_eq, queueReleases_eq] using kept
 
 /-- **Every unit `Step.runEnabled` runs leaves a quiet state.** -/

@@ -865,12 +865,9 @@ theorem step_nested (contract : Laws.Step.HookContract Registry.hooks Proofs.Ste
 
 /-- The registered hooks' notices note no cancellation and log no write, and a notice of no write changes nothing. -/
 theorem registered_notices : Laws.Step.NoticesDrained Registry.hooks where
-  cancelled ctx occurrence state _ ran :=
-    ⟨(Cancellation.registered_keeps (·.cancelled = state.draft.cancelled)).1 ctx occurrence state _ (by simp) ran,
-      (Cancellation.registered_writes state.writes).1 ctx occurrence state _ (by simp) ran⟩
   written ctx writes state _ ran :=
-    ⟨(Cancellation.registered_keeps (·.cancelled = state.draft.cancelled)).2 ctx writes state _ (by simp) ran,
-      (Cancellation.registered_writes state.writes).2 ctx writes state _ (by simp) ran⟩
+    ⟨Cancellation.registered_keeps (·.cancelled = state.draft.cancelled) ctx writes state _ (by simp) ran,
+      Cancellation.registered_writes state.writes ctx writes state _ (by simp) ran⟩
   unwritten ctx state := by rw [Laws.Registry.hooks_written]; exact Laws.Subscriptions.offerWrites_nil ctx state
 
 /-- Flow's gateway hook gives a round its turns (`Laws.Flow.join_turn`, `Laws.Flow.fires_after`). -/

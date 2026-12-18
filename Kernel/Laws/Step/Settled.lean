@@ -55,19 +55,20 @@ theorem conclude_reach (framing : Framing hooks hookWrites base) {ctx : Ctx} {un
     (framedMid : Framed base { state with issuing := unit, issueNext := 0 } ctx.program mid)
     (unrun : state.transitions.contains unit = false)
     (concluded : conclude hooks ctx unit cause element owner mid = .ok after) : ReachSince unit state after := by
-  obtain ⟨based', ⟨transitions, _⟩, -, ⟨-, ⟨parkedMid, reachMid⟩⟩⟩ := framedMid
-  obtain ⟨notified, written, grouped, ⟨notifying, writing, _, rfl⟩⟩ := conclude_ok concluded
-  have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
-  let transition : Transition := mid.draft.transition cause element owner
-  have journalledBase := framing.phases.journal _ mid unit transition based' (Laws.State.getElem?_of_contains fresh)
+  obtain ⟨folded, written, grouped, ⟨fold, writing, _, rfl⟩⟩ := conclude_ok concluded
+  obtain ⟨based', ⟨transitions, _⟩, -, ⟨-, ⟨parkedMid, reachMid⟩⟩⟩ :=
+    foldlM_keeps (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _ framedMid fold
+  have fresh : folded.transitions.contains unit = false := by rw [transitions]; exact unrun
+  let transition : Transition := folded.draft.transition cause element owner
+  have journalledBase := framing.phases.journal _ folded unit transition based' (Laws.State.getElem?_of_contains fresh)
     (by simp [transition]) (by simp [transition])
-  have framedWritten := framing.written journalledBase notifying writing
+  have framedWritten := framing.written journalledBase writing
   obtain ⟨_, -, -, ⟨-, ⟨parkedWritten, reachWritten⟩⟩⟩ := framedWritten
   have parkedKept : ParkedReported { state with issuing := unit, issueNext := 0 }
-      { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] } :=
+      { folded with transitions := folded.transitions.insert unit transition, offerRounds := folded.offerCounted unit, draft := {}, writes := [] } :=
     parkedMid.kept rfl (.same rfl rfl)
   have reachKept : ReachReported { state with issuing := unit, issueNext := 0 }
-      { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] } :=
+      { folded with transitions := folded.transitions.insert unit transition, offerRounds := folded.offerCounted unit, draft := {}, writes := [] } :=
     reachMid
   obtain ⟨-, -, local_⟩ := framing.queueReach _ _ unit grouped
     ⟨parkedKept.trans parkedWritten, reachKept.trans parkedKept reachWritten parkedWritten⟩

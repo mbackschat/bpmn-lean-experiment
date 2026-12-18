@@ -842,10 +842,13 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   handlerEnded _ _ _ _ holds stands ran := by
     rw [Laws.Registry.hooks_handlerEnded] at ran
     exact compensation.handlerEnded _ _ _ _ holds stands ran
-  cancelled _ _ _ _ holds ran := by
+  cancelled ctx _ _ _ holds ran := by
     rw [Laws.Registry.hooks_cancelled] at ran
-    cases ran
-    exact holds
+    exact (Laws.Listeners.cancelledEnds_keeps Laws.Listeners.occurrencesFrames
+      (fun _ _ _ _ _ kept outward wrote => by
+        obtain ⟨more, _, occurrences, _⟩ := Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) kept
+          (fun own => by rw [outward] at own; cases own) (Laws.Registry.listenersHooks_write ▸ wrote)
+        exact ⟨more, occurrences⟩) holds ran).1
   written _ _ _ _ holds ran := by
     rw [Laws.Registry.hooks_written] at ran
     exact Laws.Subscriptions.offerWrites_keeps (ops.subscriptions _) holds ran

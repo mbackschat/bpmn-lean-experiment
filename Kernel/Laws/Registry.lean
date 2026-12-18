@@ -112,9 +112,8 @@ theorem hooks_evaluateBegun : Registry.hooks.evaluateBegun = Feature.Subscriptio
 theorem hooks_completeScope : Registry.hooks.completeScope = Feature.Scopes.completeScope := by
   simp only [Registry.hooks]
 
-/-- No feature is told of a cancelled occurrence: the registry keeps the hook's default. -/
-theorem hooks_cancelled (ctx : Ctx) (occurrence : Occurrence) (state : State) :
-    Registry.hooks.cancelled ctx occurrence state = .ok state := by
+/-- Listeners runs a cancelled occurrence's end listeners. -/
+theorem hooks_cancelled : Registry.hooks.cancelled = Feature.Listeners.cancelledEnds Registry.listenersHooks := by
   simp only [Registry.hooks]
 
 /-- Subscriptions finds the item every delivery fires. -/

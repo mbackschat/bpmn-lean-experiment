@@ -93,7 +93,7 @@ def hooks : Hooks :=
     compensationReady := Feature.Compensation.ready
     leave := Feature.Subscriptions.leave
     written := Feature.Subscriptions.offerWrites
-    select := Feature.Flow.select, listen := Feature.Listeners.listen listenersHooks, take := Feature.Listeners.take listenersHooks
+    select := Feature.Flow.select, listen := Feature.Listeners.listen listenersHooks, take := Feature.Listeners.take listenersHooks, cancelled := Feature.Listeners.cancelledEnds listenersHooks
     writeOutputs := Feature.Data.writeOutputs
     removeVariables := Feature.Data.removeVariables
     completed := Feature.Compensation.completed

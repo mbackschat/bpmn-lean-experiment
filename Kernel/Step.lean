@@ -182,8 +182,8 @@ compensation run's readiness under their group roots (`groupKey?`), each fresh (
 or the absorbed completion runs writes a transition, so the journalled key is new (DC4). -/
 def conclude (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (element : Option ElementId)
     (owner : ScopeOccurrenceId) (state : State) : Outcome := do
+  let state ← state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) state
   let journalled := journalDraft unit cause element owner state
-  let journalled ← state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) journalled
   let offered ← hooks.written ctx (state.writes.drop state.draft.offered) journalled
   let written := queueReleases ctx state.writes offered
   let groups ← written.batchSignals.mapM fun signal => groupKey? ctx written (signalWork hooks ctx signal)

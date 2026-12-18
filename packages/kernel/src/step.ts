@@ -230,15 +230,15 @@ function absorb(hooks: Hooks, ctx: Ctx, before: number, state: State): Outcome {
  * readiness under their group roots (`groupKey`), each fresh (`groupsFresh`).
  */
 function conclude(hooks: Hooks, ctx: Ctx, unit: UnitKey, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId, state: State): Outcome {
-  let current = journalDraft(unit, cause, element, owner, state);
+  let folded = state;
   for (const occurrence of state.draft.cancelled) {
-    const notified = hooks.cancelled(ctx, occurrence, current);
+    const notified = hooks.cancelled(ctx, occurrence, folded);
     if (!notified.ok) return notified;
-    current = notified.value;
+    folded = notified.value;
   }
-  const offered = hooks.written(ctx, state.writes.slice(state.draft.offered), current);
+  const offered = hooks.written(ctx, folded.writes.slice(folded.draft.offered), journalDraft(unit, cause, element, owner, folded));
   if (!offered.ok) return offered;
-  const written = queueReleases(ctx, state.writes, offered.value);
+  const written = queueReleases(ctx, folded.writes, offered.value);
   const groups: (UnitKey | null)[] = [];
   for (const next of written.batchSignals) {
     const key = groupKey(ctx, written, signalRun(hooks, ctx, next));

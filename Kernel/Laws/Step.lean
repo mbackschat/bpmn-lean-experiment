@@ -778,25 +778,25 @@ they may make (`Offers`), queued the batches
 under its unit, a body's finish and a compensation run's readiness under their group roots (`grouped`, DC30), and reset the issuer to the seed's (DC12). -/
 theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {state after : State} (ran : conclude hooks ctx unit cause element owner state = .ok after) :
-    ∃ (notified written : State) (grouped : Nat → Option UnitKey),
-      state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
-        { state with
-          transitions := state.transitions.insert unit
-            (state.draft.transition cause element owner),
-          offerRounds := state.offerCounted unit, draft := {}, writes := [] } = .ok notified ∧
-      Offers hooks ctx (state.writes.drop state.draft.offered) state.writes notified written ∧
+    ∃ (folded written : State) (grouped : Nat → Option UnitKey),
+      state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) state = .ok folded ∧
+      Offers hooks ctx (folded.writes.drop folded.draft.offered) folded.writes
+        { folded with
+          transitions := folded.transitions.insert unit
+            (folded.draft.transition cause element owner),
+          offerRounds := folded.offerCounted unit, draft := {}, writes := [] } written ∧
       (GroupsRoots written grouped ∧ GroupsQueued written grouped) ∧
       after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude at ran
+  obtain ⟨folded, fold, ran⟩ := bind_ok ran
   rw [journalDraft_eq] at ran
-  obtain ⟨notified, folded, ran⟩ := bind_ok ran
   obtain ⟨offered, wrote, ran⟩ := bind_ok ran
   obtain ⟨groups, keyed, ran⟩ := bind_ok ran
   split at ran
   · cases ran
   rename_i passed
   obtain ⟨unqueued, apart⟩ := groupsFresh_spec (by simpa using passed)
-  refine ⟨notified, _, _, folded, ⟨offered, wrote, rfl⟩, ⟨groupsRoots_of keyed, ⟨fun index key found => ?_,
+  refine ⟨folded, _, _, fold, ⟨offered, wrote, rfl⟩, ⟨groupsRoots_of keyed, ⟨fun index key found => ?_,
     ⟨fun index key found inside => ?_, apart⟩, groupsReadied_of keyed⟩⟩, (Except.ok.inj ran).symm⟩
   · rcases groupKeys_rooted keyed index key found with ⟨_, _, _, rooted⟩ | ⟨_, _, _, rooted⟩
     · exact Laws.State.finishUnit_apart rooted
@@ -809,12 +809,12 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
 that no reachable micro-step queues such a batch is issue #196's L2. -/
 theorem conclude_collision {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {state notified offered : State} {groups : List (Option UnitKey)}
-    (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
-      (journalDraft unit cause element owner state) = .ok notified)
-    (wrote : hooks.written ctx (state.writes.drop state.draft.offered) notified = .ok offered)
-    (keyed : (queueReleases ctx state.writes offered).batchSignals.mapM
-      (fun signal => groupKey? ctx (queueReleases ctx state.writes offered) (signalWork hooks ctx signal)) = .ok groups)
-    (stale : groupsFresh (queueReleases ctx state.writes offered) groups = false) :
+    (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) state = .ok notified)
+    (wrote : hooks.written ctx (notified.writes.drop notified.draft.offered) (journalDraft unit cause element owner notified)
+      = .ok offered)
+    (keyed : (queueReleases ctx notified.writes offered).batchSignals.mapM
+      (fun signal => groupKey? ctx (queueReleases ctx notified.writes offered) (signalWork hooks ctx signal)) = .ok groups)
+    (stale : groupsFresh (queueReleases ctx notified.writes offered) groups = false) :
     conclude hooks ctx unit cause element owner state = .error (.semanticFailure .invariant "group-key-collision") := by
   simp only [conclude, bind, Except.bind, folded, wrote, keyed, stale, Bool.not_false, ite_true]
 

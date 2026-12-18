@@ -403,67 +403,46 @@ theorem ClosureStep.microStep {hooks : Hooks} {ctx : Ctx} {log : RunLog} {unit :
 /-- A committed micro-step leaves a draft `keeps` holds of when it holds of the empty draft and the hooks
 `Step.conclude` runs once it has journalled the draft, `Hooks.cancelled` and `Hooks.written`, keep it. -/
 theorem microStep_draft {hooks : Hooks} {keeps : Draft → Prop} (empty : keeps {})
-    (cancelled : ∀ ctx occurrence state after, keeps state.draft → hooks.cancelled ctx occurrence state = .ok after →
-      keeps after.draft)
     (written : ∀ ctx writes state after, keeps state.draft → hooks.written ctx writes state = .ok after →
       keeps after.draft)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (ran : microStep hooks ctx unit cause element owner body state = .ok after) : keeps after.draft := by
   obtain ⟨_, _, _, ⟨_, _, _, concluded⟩⟩ := microStep_ok ran
-  obtain ⟨notified, written', grouped, rest₁⟩ := conclude_ok concluded
-  obtain ⟨notifying, writing, _, rfl⟩ := rest₁
-  have fold : ∀ (occurrences : List Occurrence) (start finish : State), keeps start.draft →
-      occurrences.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) start = .ok finish →
-      keeps finish.draft := by
-    intro occurrences
-    induction occurrences with
-    | nil =>
-      intro start finish kept folded
-      simp only [List.foldlM_nil] at folded
-      exact (Except.ok.inj folded) ▸ kept
-    | cons occurrence rest ih =>
-      intro start finish kept folded
-      simp only [List.foldlM_cons] at folded
-      obtain ⟨mid, told, folded⟩ := bind_ok folded
-      exact ih mid finish (cancelled _ _ _ _ kept told) folded
+  obtain ⟨_, concluded⟩ := conclude_ok concluded
+  obtain ⟨written', grouped, _, concluded⟩ := concluded
+  obtain ⟨writing, _, rfl⟩ := concluded
   rw [Laws.State.queueBatch_grouped_eq]
   exact (show keeps written'.draft from writing.keeps (P := fun t => keeps t.draft)
-    (fun _ wrote => written _ _ _ _ (fold _ _ _ empty notifying) wrote)
+    (fun _ wrote => written _ _ _ _ empty wrote)
     fun t _ kept => by rw [Laws.State.signal_eq]; exact kept)
 
 /-- A committed micro-step leaves no end fact in the draft when the hooks `Step.conclude` runs once it has journalled the
 draft, `Hooks.cancelled` and `Hooks.written`, add none to a draft without any. -/
 theorem microStep_drafts {hooks : Hooks}
-    (cancelled : ∀ ctx occurrence state after, state.draft.ended = [] → hooks.cancelled ctx occurrence state = .ok after →
-      after.draft.ended = [])
     (written : ∀ ctx writes state after, state.draft.ended = [] → hooks.written ctx writes state = .ok after →
       after.draft.ended = [])
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (ran : microStep hooks ctx unit cause element owner body state = .ok after) : after.draft.ended = [] :=
-  microStep_draft (keeps := (·.ended = [])) rfl cancelled written ran
+  microStep_draft (keeps := (·.ended = [])) rfl written ran
 
 /-- PD2: a committed micro-step leaves the draft's Ready list empty when `Hooks.cancelled` and `Hooks.written` hold
 nothing, so the next micro-step's Ready list (`Laws.Hooks.hold_ready`) names only the occurrences that micro-step
 holds. -/
 theorem microStep_ready {hooks : Hooks}
-    (cancelled : ∀ ctx occurrence state after, state.draft.ready = [] → hooks.cancelled ctx occurrence state = .ok after →
-      after.draft.ready = [])
     (written : ∀ ctx writes state after, state.draft.ready = [] → hooks.written ctx writes state = .ok after →
       after.draft.ready = [])
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (ran : microStep hooks ctx unit cause element owner body state = .ok after) : after.draft.ready = [] :=
-  microStep_draft (keeps := (·.ready = [])) rfl cancelled written ran
+  microStep_draft (keeps := (·.ready = [])) rfl written ran
 
 /-- A committed micro-step leaves the draft's activations empty when `Hooks.cancelled` and `Hooks.written` record none,
 so the next micro-step's `activated` list (`Laws.Step.recordActivation_activated`) names only the occurrences it releases. -/
 theorem microStep_activated {hooks : Hooks}
-    (cancelled : ∀ ctx occurrence state after, state.draft.activated = [] →
-      hooks.cancelled ctx occurrence state = .ok after → after.draft.activated = [])
     (written : ∀ ctx writes state after, state.draft.activated = [] → hooks.written ctx writes state = .ok after →
       after.draft.activated = [])
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (ran : microStep hooks ctx unit cause element owner body state = .ok after) :
     after.draft.activated = [] :=
-  microStep_draft (keeps := (·.activated = [])) rfl cancelled written ran
+  microStep_draft (keeps := (·.activated = [])) rfl written ran
 
 end Kernel.Laws.Step

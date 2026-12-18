@@ -35,8 +35,6 @@ structure Drained (s : State) : Prop where
 /-- What the two notices of a micro-step's conclusion (`Hooks.cancelled`, `Hooks.written`) must leave for the next:
 neither notes a cancellation nor logs a write, and a notice of no write changes nothing. -/
 structure NoticesDrained (hooks : Hooks) : Prop where
-  cancelled : ∀ ctx occurrence state after, hooks.cancelled ctx occurrence state = .ok after →
-    after.draft.cancelled = state.draft.cancelled ∧ after.writes = state.writes
   written : ∀ ctx writes state after, hooks.written ctx writes state = .ok after →
     after.draft.cancelled = state.draft.cancelled ∧ after.writes = state.writes
   unwritten : ∀ ctx state, hooks.written ctx [] state = .ok state
@@ -46,25 +44,11 @@ theorem microStep_drained {hooks : Hooks} (notices : NoticesDrained hooks) {ctx 
     {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {state after : State}
     (ran : microStep hooks ctx unit cause element owner body state = .ok after) : Drained after := by
   obtain ⟨-, -, next, ⟨absorbed, -, -, concluded⟩⟩ := microStep_ok ran
-  obtain ⟨notified, written, grouped, ⟨folded, ⟨offered, wrote, rfl⟩, -, rfl⟩⟩ := conclude_ok concluded
-  have folds : ∀ (occurrences : List Occurrence) (s t : State),
-      occurrences.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) s = .ok t →
-      t.draft.cancelled = s.draft.cancelled ∧ t.writes = s.writes := by
-    intro occurrences
-    induction occurrences with
-    | nil => intro s t ran; cases ran; exact ⟨rfl, rfl⟩
-    | cons first rest ih =>
-      intro s t ran
-      simp only [List.foldlM_cons] at ran
-      obtain ⟨mid, stepped, ran⟩ := bind_ok ran
-      have one := notices.cancelled _ _ _ _ stepped
-      have more := ih mid t ran
-      exact ⟨more.1.trans one.1, more.2.trans one.2⟩
-  have kept := folds _ _ _ folded
+  obtain ⟨_, written, grouped, ⟨_, ⟨offered, wrote, rfl⟩, -, rfl⟩⟩ := conclude_ok concluded
   have told := notices.written _ _ _ _ wrote
   refine ⟨?_, ?_, by simp [queueBatch_grouped_eq], by simp [queueBatch_grouped_eq]⟩
-  · simpa [queueBatch_grouped_eq, queueReleases_eq] using told.1.trans kept.1
-  · simpa [queueBatch_grouped_eq, queueReleases_eq] using told.2.trans kept.2
+  · simpa [queueBatch_grouped_eq, queueReleases_eq] using told.1
+  · simpa [queueBatch_grouped_eq, queueReleases_eq] using told.2
 
 /-- **An offered firing's micro-step changes nothing a parked join's offer reads beyond its body**: under
 `orderInvariant` it absorbs no completion (`offerFiring`), and its conclusion notes and tells nothing. -/

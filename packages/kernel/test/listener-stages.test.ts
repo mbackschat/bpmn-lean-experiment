@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, entriesOf, hostViewJson, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, entriesOf, hostViewJson, step, stimulusFromJson, variablesOf } from "./lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -67,6 +67,10 @@ const completeT = (answers: Json[] | null = null) => stimulus({
 const endKey = (position: number): string => `on1:I1:Tc1;0;e${position};`;
 const answerAt = (position: number, reply: Json): Json =>
   ({ kind: "listener", request: { key: endKey(position), holder: "T", event: "end", position, bindings: [] }, answer: reply });
+/** The key of `T`'s committed first occurrence's end listener at `position`, run at its cancellation. */
+const cancelKey = (position: number): string => `on1:I1:Tc1;0;c${position};`;
+const cancelAnswer = (position: number, reply: Json): Json =>
+  ({ kind: "listener", request: { key: cancelKey(position), holder: "T", event: "cancelledEnd", position, bindings: [] }, answer: reply });
 
 /** The key of the start listener at `position` of `T`'s first occurrence, begun in instance `I`'s start. */
 const startKey = (position: number): string => `on1:I1:TfI1;t0;1;0;s${position};`;
@@ -147,6 +151,15 @@ function enclosedTask(): Program {
   ], [flow("f1", "S", "P"), flow("f2", "P", "E"), flow("b1", "Hit", "HE"), flow("p1", "PS", "T"), flow("p2", "T", "PE")])(base()));
 }
 
+/** `enclosedTask` with `T` given the local `loc` (`= a`) by an input mapping, so its removal takes `T`'s own frame. */
+function enclosedLocal(): Program {
+  const hit = boundary("Hit", hitCondition, { outgoing: ["b1"] });
+  return decodedCib(model([
+    start("S"), scope("P", "embedded", {}, { boundaries: [hit] }), end("E"), end("HE"), start("PS", null, [], "P"),
+    activity("T", userWork(), { listeners: [handler("end")], inputs: [mapping("loc", variable("a"))] }, "P"), end("PE", "none", "P"),
+  ], [flow("f1", "S", "P"), flow("f2", "P", "E"), flow("b1", "Hit", "HE"), flow("p1", "PS", "T"), flow("p2", "T", "PE")])(base()));
+}
+
 /** Whether the run journalled a write of `name`. */
 const wrote = (state: State, name: string): boolean =>
   (state as unknown as { journal: { writes?: { name: string }[] }[] }).journal
@@ -196,6 +209,26 @@ test("the instance failure that removes an end listener's raiser drops its faile
   const outcome = step(keyed, started(keyed), completeT([answerAt(0, raising("E1"))]));
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(entriesOf(outcome.value.endRaised), []);
+});
+
+test("a cancelled task's end listener reads its removed frame; a write that frame holds is dropped with it, any other lands outward", () => {
+  const keyed = enclosedLocal();
+  const asked = step(keyed, started(keyed), completeT([answerAt(0, ranHit)]));
+  assert.ok(!asked.ok && asked.failure.tag === "request", JSON.stringify(asked));
+  const bindings = (asked.failure as unknown as { request: { payload: { event: string; bindings: [string, unknown][] } } }).request.payload;
+  assert.equal(bindings.event, "cancelledEnd");
+  assert.deepEqual(bindings.bindings.map(([name]) => name), ["a", "hit", "loc"]);
+  const fired = step(keyed, started(keyed), completeT([answerAt(0, ranHit),
+    cancelAnswer(0, { kind: "ran", writes: [wireBinding("loc", integer(9)), wireBinding("z", integer(7))] })]));
+  assert.ok(fired.ok, JSON.stringify(fired));
+  const names = variablesOf(fired.value.variables).flatMap(([, entries]) => entries.map(([name, value]) => [name, value] as const));
+  assert.deepEqual(names.filter(([name]) => name === "loc" || name === "z"), [["z", kernelInt(7)]]);
+});
+
+test("a cancellation's end listener that raises rolls the input back as listener-cancel-raised", () => {
+  const keyed = enclosedTask();
+  assert.deepEqual(step(keyed, started(keyed), completeT([answerAt(0, ranHit), cancelAnswer(0, raising("E1"))])),
+    { ok: false, failure: { tag: "rolledBack", code: "listener-cancel-raised" } });
 });
 
 test("a thrown answer rolls the completion back as listener-thrown", () => {
@@ -282,9 +315,14 @@ test("a completing Sub-Process's own Conditional start does not see its end list
 });
 
 test("an end listener's write that fires an interrupting Conditional around the completing task ends the completion before its outputs", () => {
-  // `end-listener-true-outputs`: the normal outputs do not run and the task takes no outgoing flow.
+  // `end-listener-true-outputs`: the normal outputs do not run and the task takes no outgoing flow, and the boundary's
+  // cancellation of the task runs its end listener again, flagged cancelled, as CIB's retained `runs = "xx"` shows.
   const keyed = enclosedTask();
-  const fired = step(keyed, started(keyed), completeT([answerAt(0, ranHit)]));
+  const asked = step(keyed, started(keyed), completeT([answerAt(0, ranHit)]));
+  assert.deepEqual(asked, { ok: false, failure: { tag: "request", request: { tag: "listener", payload: {
+    key: cancelKey(0), holder: "T", event: "cancelledEnd", position: 0, bindings: [["a", kernelInt(1)], ["hit", { tag: "bool", value: true }]],
+  } } } });
+  const fired = step(keyed, started(keyed), completeT([answerAt(0, ranHit), cancelAnswer(0, { kind: "ran", writes: [] })]));
   assert.ok(fired.ok, JSON.stringify(fired));
   assert.deepEqual([began(fired.value, "HE"), began(fired.value, "PE"), wrote(fired.value, "y")], [true, false, false]);
   const quiet = step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", writes: [] })]));

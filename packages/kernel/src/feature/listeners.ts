@@ -5,14 +5,17 @@
  * declares no listener asks nothing and changes nothing (`Listened.Silent`), which is what K5b states (listener design
  * D9).
  */
-import { assertNever, type ExecutionListener, type Flow, type FlowId, programExecutionListeners, programFlow } from "../il/types.js";
+import {
+  assertNever, compareStrings, type ExecutionListener, type Flow, type FlowId, programExecutionListeners, programFlow, programItemScope, type Program,
+  type Value,
+} from "../il/types.js";
 import { Listened, type Ctx } from "../hooks.js";
 import {
   ActivationRole, activationRoleIsBody, type Binding, committed, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
   type Issue, ListenerEvent, type ListenerHolder, ListenerHolderTag, listenerAnswer, listenerAnswers, listenerKey, type ListenerRequest, localScope, type Occurrence,
   type OccurrenceName, type Outcome, positionUnit, RaisedTag, type Result, type ScopeOccurrenceId,
   requested, roleMember, scopeSource, signal, SignalTag, type State, visible, WriteRule, type WriteSource,
-  WriteSourceTag, type Writer, keyOf, markEndRaised,
+  WriteSourceTag, type Writer, keyOf, markEndRaised, orderedEntries, orderedHas, orderedInsert, type RemovedFrame, scopeParent, stands,
 } from "../state.js";
 
 /**
@@ -186,4 +189,93 @@ export function take(
     event: { tag: RaisedTag.Error, code, message },
     origin: { element: taken.source, scope, activation: source, thrower: null, host: null, patch: [], decided: null },
   }), Listened.Raised] as const);
+}
+
+/**
+ * Lean's `removedChain`: the frames a cancelled occurrence's listeners read from `scope` outward, innermost first, each
+ * scope occurrence on the way the running micro-step removed (`Draft.frames`), up to the first that stands, returned with
+ * them. A removed scope occurrence the draft holds no frame of shows nothing; the root always stands.
+ */
+function removedChain(state: State, scope: ScopeOccurrenceId): readonly [RemovedFrame[], ScopeOccurrenceId] {
+  const chain: RemovedFrame[] = [];
+  let current = scope;
+  for (let parent = scopeParent(current); parent !== null && !stands(state, current); parent = scopeParent(current)) {
+    const at = current;
+    const frame = (state.draft.frames ?? []).find((removed) => removed.entry.id === at);
+    if (frame !== undefined) chain.push(frame);
+    current = parent;
+  }
+  return [chain, current];
+}
+
+/** Lean's `removedHolds`: whether the removed `frame` holds `name`, as `shows` and Data's `itemOwner` read a standing one. */
+function removedHolds(program: Program, frame: RemovedFrame, name: string): boolean {
+  const declaring = programItemScope(program, name);
+  return declaring !== null ? frame.entry.element === declaring : orderedHas(frame.variables, name, compareStrings);
+}
+
+/** Lean's `removedWrite`: `chain` with `binding` written in the first frame that holds its name, `null` when none does. */
+function removedWrite(program: Program, [name, value]: readonly [string, Value], chain: readonly RemovedFrame[]): RemovedFrame[] | null {
+  const at = chain.findIndex((frame) => removedHolds(program, frame, name));
+  if (at < 0) return null;
+  const frame = chain[at]!;
+  return chain.map((each, index) => index === at ? { ...frame, variables: orderedInsert(frame.variables, name, value, compareStrings) } : each);
+}
+
+/**
+ * Lean's `runRemoved`: the cancelled occurrence's end listeners as `runAt` runs them, except that they read through the
+ * removed frames `chain` before the bindings visible from `standing`, and a write a frame of `chain` holds lands in that
+ * frame, which later listeners read and the micro-step then drops, while every other write goes outward from `standing`.
+ */
+function runRemoved(
+  hooks: ListenersHooks, ctx: Ctx, place: (state: State) => ListenerPlace, standing: ScopeOccurrenceId, frames: readonly RemovedFrame[],
+  listeners: readonly ExecutionListener[], state: State,
+): Result<readonly [State, readonly [string, string | null] | null]> {
+  let current = state;
+  let chain = frames;
+  for (let at = 0; at < listeners.length; at += 1) {
+    const here = place(current);
+    const seen = current;
+    const shown = chain.flatMap((frame) => orderedEntries(frame.variables).filter(([name]) => removedHolds(ctx.program, frame, name)));
+    const request: ListenerRequest = {
+      key: listenerKey((issue) => positionUnit(seen.issued, issue), here.holder, ListenerEvent.CancelledEnd, at),
+      holder: here.text, event: ListenerEvent.CancelledEnd, position: at,
+      bindings: hooks.bindings([...shown, ...visible(current, ctx.program, standing)]),
+    };
+    const heard = answer(ctx, request);
+    if (!heard.ok) return heard;
+    const [writes, raised] = heard.value;
+    const outward: Binding[] = [];
+    for (const binding of writes) {
+      const written = removedWrite(ctx.program, binding, chain);
+      if (written === null) outward.push(binding); else chain = written;
+    }
+    const written = hooks.write(ctx, standing, outward, { rule: WriteRule.Outward, source: here.source }, current);
+    if (!written.ok) return written;
+    current = written.value;
+    if (raised !== null) return committed([current, raised] as const);
+  }
+  return committed([current, null] as const);
+}
+
+/**
+ * Lean's `cancelledEnds`: `Hooks.cancelled`, the end listeners of `occurrence`, cancelled in the running micro-step, flagged
+ * cancelled, read and written through the frames its removal took (`runRemoved`); a raise rolls the input back. A
+ * Multi-Instance body runs none.
+ */
+export function cancelledEnds(hooks: ListenersHooks, ctx: Ctx, occurrence: Occurrence, state: State): Outcome {
+  const own = (state.draft.frames ?? []).find((frame) => frame.entry.occurrence === occurrence.id && frame.entry.calledInstance === null);
+  const [chain, standing] = removedChain(state, own?.entry.id ?? occurrence.scope);
+  const place = (current: State): ListenerPlace => ({
+    holder: { tag: ListenerHolderTag.Occurrence, name: {
+      processInstanceId: instanceOf(current, standing), element: occurrence.element, activation: occurrence.activation, ...roleMember(occurrence.role),
+    } },
+    text: occurrence.element, scope: standing, source: { tag: WriteSourceTag.Occurrence, key: keyOf(current, occurrence) },
+  });
+  if (activationRoleIsBody(occurrence.role)) return committed(state);
+  const listeners = programExecutionListeners(ctx.program, occurrence.element).filter((listener) => listener.event === "end");
+  if (listeners.length === 0) return committed(state);
+  const ran = runRemoved(hooks, ctx, place, standing, chain, listeners, state);
+  if (!ran.ok) return ran;
+  return ran.value[1] === null ? committed(ran.value[0]) : failed(FailureTag.RolledBack, "listener-cancel-raised");
 }
