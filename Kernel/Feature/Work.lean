@@ -580,7 +580,9 @@ def completeCall (ctx : Ctx) (header : Header) (payload : ActivityPayload) (root
     (owner : Occurrence) (state : State) : Outcome :=
   let notCall : Outcome := .error (.semanticFailure .invariant "called-instance-without-call")
   match payload.work with
-  | .call work => Call.returnFromCall ctx header payload work root owner state
+  | .call work =>
+    Call.returnFromCall ctx header payload work root owner
+      (localWrites (localPlace ctx owner.element owner.id owner.scope state) (state.occurrenceSource owner.id) owner.scope) state
   | .none => notCall
   | .manual => notCall
   | .user _ => notCall

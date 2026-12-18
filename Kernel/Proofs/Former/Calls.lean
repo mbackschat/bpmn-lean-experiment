@@ -632,22 +632,16 @@ theorem returnContinuesCaller {hooks : Hooks} (call : hooks.completeCall = Featu
     ReturnContinuesCaller hooks := by
   intro ctx header payload root occurrence state after _ ran
   rw [call] at ran
-  obtain ⟨passed, rfl | ⟨scope, outputs, writer, rfl⟩, rfl⟩ := Laws.Work.completeCall_queues ran
-  · rw [Laws.State.signal_eq]
-    refine ⟨⟨[.complete occurrence.id .outgoing (.values []) .outward], Laws.State.allSignals_append _ _,
-      fun queued member id leave writes rule same => ?_⟩,
-      fun other inside _ => inside, fun item inside _ => Laws.State.items_same inside rfl, rfl⟩
-    rw [List.mem_singleton.mp member] at same
+  obtain ⟨queued, written, rfl⟩ := Laws.Work.completeCall_queues ran
+  refine ⟨⟨queued ++ [.complete occurrence.id .outgoing (.values []) .outward],
+    by unfold Laws.State.Queues; exact Laws.State.allSignals_append _ _,
+    fun signal member id leave writes rule same => ?_⟩,
+    fun other inside _ => inside, fun item inside _ => Laws.State.items_same inside rfl, rfl⟩
+  rcases List.mem_append.mp member with member | member
+  · obtain ⟨_, _, _, rfl⟩ := written signal member
+    exact absurd same Laws.Step.write_ne_complete
+  · rw [List.mem_singleton.mp member] at same
     exact (Laws.Step.complete_inj same).1.symm
-  · simp only [Laws.State.signal_eq]
-    refine ⟨⟨[.write scope outputs writer, .complete occurrence.id .outgoing (.values []) .outward],
-      by simp [Laws.State.Queues, Laws.State.allSignals],
-      fun queued member id leave writes rule same => ?_⟩,
-      fun other inside _ => inside, fun item inside _ => Laws.State.items_same inside rfl, rfl⟩
-    rcases List.mem_cons.mp member with rfl | member
-    · exact absurd same Laws.Step.write_ne_complete
-    · rw [List.mem_singleton.mp member] at same
-      exact (Laws.Step.complete_inj same).1.symm
 
 /-! ## The lane invariant through an input
 

@@ -930,7 +930,8 @@ export function completeCall(
   const work = payload.work;
   switch (work.tag) {
     case WorkTag.Call:
-      return Call.returnFromCall(ctx, header, payload, work.payload, calledRoot, owner, state);
+      return Call.returnFromCall(ctx, header, payload, work.payload, calledRoot, owner, (own, passed) =>
+        localWrites(localPlace(ctx, owner.element, owner.id, owner.scope, state), occurrenceSource(state, owner.id), owner.scope, own, passed), state);
     case WorkTag.None:
     case WorkTag.Manual:
     case WorkTag.User:

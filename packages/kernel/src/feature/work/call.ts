@@ -130,9 +130,10 @@ export function invoke(ctx: Ctx, header: Header, work: CallWork, occurrence: Occ
 
 /**
  * The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`. Its output copies are
- * written by a signal of their own ahead of the completion, so the Call's outgoing conditions read them whatever the
+ * written by signals of their own ahead of the completion, so the Call's outgoing conditions read them whatever the
  * condition order, as CIB passes them to the Call's execution before it leaves (`PvmAtomicOperationProcessEnd.java:61,90`,
- * `CallableElementActivityBehavior.java:132-159`).
+ * `CallableElementActivityBehavior.java:132-159`): the outward ones first, then those marked local, which `locals`
+ * places where the Call's own locals live (R-50), as CIB evaluates and sets the two lists in that order (`:135-139`).
  */
 export function returnFromCall(
   ctx: Ctx,
@@ -141,14 +142,20 @@ export function returnFromCall(
   work: CallWork,
   root: ScopeOccurrence,
   owner: Occurrence,
+  locals: (own: readonly Binding[], state: State) => Outcome,
   state: State,
 ): Outcome {
-  const outputs = ctxRequireMappings(ctx, evalContext(state, ctx.program, root.id), copiedMappings(work.outputs));
+  const copies = copiedMappings(work.outputs);
+  const outputs = ctxRequireMappings(ctx, evalContext(state, ctx.program, root.id), copies.filter((copy) => !copy.scopeLocal));
   if (!outputs.ok) return outputs;
-  const passed = outputs.value.length === 0 ? state : signal(state, {
+  const own = ctxRequireMappings(ctx, evalContext(state, ctx.program, root.id), copies.filter((copy) => copy.scopeLocal));
+  if (!own.ok) return own;
+  const outward = outputs.value.length === 0 ? state : signal(state, {
     tag: SignalTag.Write, scope: ownScope(state, owner.id, owner.scope), writes: outputs.value,
     writer: { rule: WriteRule.Outward, source: { tag: WriteSourceTag.Occurrence, key: keyOf(state, owner) } } });
-  return committed(signal(passed, completeSignal(owner.id, leaveOutgoing, outputValues([]), WriteRule.Outward)));
+  const passed = locals(own.value, outward);
+  if (!passed.ok) return passed;
+  return committed(signal(passed.value, completeSignal(owner.id, leaveOutgoing, outputValues([]), WriteRule.Outward)));
 }
 
 /**
