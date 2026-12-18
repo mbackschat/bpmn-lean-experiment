@@ -133,7 +133,7 @@ test("the worker's locals land in the task's frame, which its variables pass thr
   const local: Json = { name: "w", value: { kind: "string", value: "l" } };
   const failed = run(admitted(), [begin, report(1, "down", [flag], [local])]);
   assert.ok(failed.ok);
-  const holders = variablesOf(failed.value.variables).map(([scope, entries]) => [scope, entries.map(([name]) => name)]);
+  const holders = variablesOf(failed.value.variables).map(([scope, entries]) => [scope, entries.map(([name]) => name)] as const);
   assert.deepEqual(holders.filter(([scope]) => scope === rootScope), [[rootScope, ["flag"]]]);
   assert.deepEqual(holders.filter(([scope, names]) => scope !== rootScope && names.length > 0).map(([, names]) => names), [["w"]]);
 });

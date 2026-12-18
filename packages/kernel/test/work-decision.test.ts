@@ -197,7 +197,7 @@ test("a Business Rule Task's binding selects among the carried definitions of it
   const labelled = (label: string, version: number, versionTag: string): Json =>
     ({ ...decision("d", oneOutput([], [rule("r1", [], [lit.str(label)])])), version, versionTag });
   const resources = [resource([labelled("one", 1, "first")]), resource([labelled("two", 2, "second")])];
-  const graded = (binding: Json) =>
+  const graded = (binding: Json | string) =>
     rootValue(startedUngated(ruleProgram({ resultVariable: "grade", resultMapping: "singleEntry", binding }, resources), {}), "grade");
   assert.deepEqual(graded("latest"), str("two"));
   assert.deepEqual(graded({ version: { value: { literal: { value: "1" } } } }), str("one"));
