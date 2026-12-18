@@ -1044,7 +1044,7 @@ function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
       return [
         ...levelRefusals(program, (_, marked) => executable(marked)),
         ...levels.flatMap(([id, carried]) => {
-          const code = Work.priorities(carried);
+          const code = Work.priorityRefusal(carried);
           return code === null ? [] : [{ code, element: id, related: [], property: null }];
         }),
         ...(override === undefined ? [] : [{ code: "job.priorityOverride", element: override.definition.element, related: [], property: null }]),

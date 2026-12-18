@@ -198,11 +198,11 @@ export function handlerCount(fields: Envelope): string | null {
 }
 
 /**
- * Lean's `retryCycle`: a retry cycle's refusal, an expression, which the kernel evaluates at a failed run
+ * Lean's `retryCycleRefusal`: a retry cycle's refusal, an expression, which the kernel evaluates at a failed run
  * (`retryCycleOf` in `hooks.ts`) but does not admit yet (`job.retryCycleExpression`, R-44), or a literal text `admits`
  * does not read (`job.retryCycle`).
  */
-export function retryCycle(admits: (text: string) => boolean, source: ValueSource): string | null {
+export function retryCycleRefusal(admits: (text: string) => boolean, source: ValueSource): string | null {
   const text = valueSourceLiteral(source);
   if (text === null) return "job.retryCycleExpression";
   return admits(text) ? null : "job.retryCycle";
@@ -220,18 +220,18 @@ export function jobs(admits: (text: string) => boolean, fields: Envelope): strin
   const cycles = [fields.retryCycles, loop === null ? [] : loop.retryCycles];
   if (cycles.some((list) => list.length > 1)) return "job.retryCycleRepeated";
   if (fields.exclusive !== null || (loop !== null && loop.exclusive !== null)) return "job.exclusive";
-  const cycle = cycles.flat().map((source) => retryCycle(admits, source)).find((code) => code !== null);
+  const cycle = cycles.flat().map((source) => retryCycleRefusal(admits, source)).find((code) => code !== null);
   if (cycle !== undefined) return cycle;
-  return priorities(fields.priorities);
+  return priorityRefusal(fields.priorities);
 }
 
 /**
- * Lean's `priorities`: an element's or a process's `camunda:jobPriority` and `camunda:taskPriority`, which CIB evaluates
+ * Lean's `priorityRefusal`: an element's or a process's `camunda:jobPriority` and `camunda:taskPriority`, which CIB evaluates
  * when it creates a job or an external task (`DefaultJobPriorityProvider.java:38-46`,
  * `DefaultPriorityProvider.java:106-131`), are refused while carried (S15): the kernel evaluates no priority, and its
  * job, Timer and effect details hold none yet.
  */
-export function priorities(carried: Priorities): string | null {
+export function priorityRefusal(carried: Priorities): string | null {
   if (carried.job !== null) return "job.priority";
   if (carried.task !== null) return "work.taskPriority";
   return null;
@@ -425,9 +425,9 @@ export function eventEnvelope(
   }
   if (envelope.retryCycles.length > 1) return "job.retryCycleRepeated";
   if (envelope.exclusive !== null) return "job.exclusive";
-  const cycle = envelope.retryCycles.map((source) => retryCycle(admits, source)).find((code) => code !== null);
+  const cycle = envelope.retryCycles.map((source) => retryCycleRefusal(admits, source)).find((code) => code !== null);
   if (cycle !== undefined) return cycle;
-  const priority = priorities(envelope.priorities);
+  const priority = priorityRefusal(envelope.priorities);
   if (priority !== null) return priority;
   if (envelope.asyncBefore || envelope.asyncAfter) return asynchronous;
   return null;

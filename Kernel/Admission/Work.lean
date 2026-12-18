@@ -88,7 +88,7 @@ def workEnvelope (options : ProfileOptions) (work : Traits) (envelope : Envelope
 /-- An element's or a process's `camunda:jobPriority` and `camunda:taskPriority`, which CIB evaluates when it creates a
 job or an external task (`DefaultJobPriorityProvider.java:38-46`, `DefaultPriorityProvider.java:106-131`), are refused
 while carried (S15): the kernel evaluates no priority, and its job, Timer and effect details hold none yet. -/
-def priorities (carried : Priorities) : Option String :=
+def priorityRefusal (carried : Priorities) : Option String :=
   if carried.job.isSome then some "job.priority"
   else if carried.task.isSome then some "work.taskPriority"
   else none
@@ -100,7 +100,7 @@ def handlerCount (envelope : Envelope) : Option String :=
 
 /-- A retry cycle's refusal: an expression, which the kernel evaluates at a failed run (`Hooks.retryCycleOf`) but does not
 admit yet (`job.retryCycleExpression`, R-44), or a literal text `admits` does not read (`job.retryCycle`). -/
-def retryCycle (admits : String → Bool) (source : ValueSource) : Option String :=
+def retryCycleRefusal (admits : String → Bool) (source : ValueSource) : Option String :=
   match source.literal? with
   | some text => if admits text then none else some "job.retryCycle"
   | none => some "job.retryCycleExpression"
@@ -110,14 +110,14 @@ def retryCycle (admits : String → Bool) (source : ValueSource) : Option String
 `camunda:failedJobRetryTimeCycle` (`DefaultFailedJobParseListener.java:158-178`), refused where `admits` does not read it
 (`Admission.Subscriptions.retryCycleAdmitted`, which `Kernel.AdmissionRegistry` passes, as no admission module imports
 another); a second cycle on one element, which CIB refuses at parse (`Element.java:109-111`), is refused first; then a
-priority, which the kernel neither evaluates nor publishes yet (`priorities`). -/
+priority, which the kernel neither evaluates nor publishes yet (`priorityRefusal`). -/
 def jobs (admits : String → Bool) (envelope : Envelope) : Option String :=
   let loopExclusive := (envelope.multiInstance.bind (·.exclusive)).isSome
   let cycles := [envelope.retryCycles, (envelope.multiInstance.map (·.retryCycles)).getD []]
   if cycles.any (·.length > 1) then some "job.retryCycleRepeated"
   else if envelope.exclusive.isSome || loopExclusive then some "job.exclusive"
-  else if let some code := cycles.flatten.findSome? (retryCycle admits) then some code
-  else priorities envelope.priorities
+  else if let some code := cycles.flatten.findSome? (retryCycleRefusal admits) then some code
+  else priorityRefusal envelope.priorities
 
 /-- What `deferredPosition` reads of an element's site beyond the element, which `Kernel.AdmissionRegistry` fills from the
 other admissions, as no admission module imports another: of an intermediate or End Event, whether an
@@ -278,8 +278,8 @@ def eventEnvelope (admits : String → Bool) (asynchronous : Option String) (fin
   else if !(envelope.inputs.isEmpty && envelope.outputs.isEmpty) then some "event.inputOutput"
   else if envelope.retryCycles.length > 1 then some "job.retryCycleRepeated"
   else if envelope.exclusive.isSome then some "job.exclusive"
-  else if let some code := envelope.retryCycles.findSome? (retryCycle admits) then some code
-  else if let some code := priorities envelope.priorities then some code
+  else if let some code := envelope.retryCycles.findSome? (retryCycleRefusal admits) then some code
+  else if let some code := priorityRefusal envelope.priorities then some code
   else if envelope.asyncBefore || envelope.asyncAfter then asynchronous
   else none
 
