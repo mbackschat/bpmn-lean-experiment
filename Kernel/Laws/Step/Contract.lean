@@ -1289,5 +1289,7 @@ structure Operations (inv : Program → State → Prop) : Prop where
   recordWrites : ∀ program state facts, inv program state → inv program (state.recordWrites facts)
   /-- Holding a variable for the transaction alone. -/
   holdTransient : ∀ program state target name, inv program state → inv program (state.holdTransient target name)
+  /-- A cancellation's listeners' writes into the frames its micro-step removed (`State.rewriteFrames`). -/
+  rewriteFrames : ∀ program state chain, inv program state → inv program (state.rewriteFrames chain)
 
 end Kernel.Laws.Step

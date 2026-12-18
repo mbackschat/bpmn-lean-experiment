@@ -10,7 +10,7 @@ import all Kernel.State.Removal
 The lemmas about `Kernel.State.Removal`'s operations, the one module that sees their bodies: what clearing, leaving,
 withdrawing and cancelling do to the fields the invariant reads (`clearInside_cleared`, `clearInside_ends`), their
 equations (`closeOwnItems_def`, `disarm_def`, `withdrawHost_def`, `clearInside_eq`, `leaveScope_eq`, `removeOccurrence_eq`,
-`withdrawOccurrence_eq`), and the cancelled
+`withdrawOccurrence_eq`, `rewriteFrames_eq`), and the cancelled
 facts they journal (`removal_cancels_with_ends`). `Kernel.State`'s own operations are read through
 `Kernel.Laws.State`'s equations; what the removals keep of the issuer and the counters is
 `Kernel.Laws.State.RemovalIssuer`'s, and what their key-range reads read, `Kernel.Laws.State.Subtree`'s. Nothing
@@ -205,6 +205,12 @@ theorem instanceOf_kept {s t : State} (formed : WellFormed program s) (keyed : S
   rw [instanceOf_eq formed.distinct.scopesKeyed parentlessBefore reading distinct,
     instanceOf_eq keyed parentless (reading.transport (fun entry inside => above entry (reading.mem entry inside)
       (within entry inside)) same) distinct]
+
+/-- A cancellation's listeners' writes into the removed frames change the draft's frames alone. -/
+theorem rewriteFrames_eq (state : State) (chain : List RemovedFrame) :
+    state.rewriteFrames chain = { state with draft := { state.draft with frames := state.draft.frames.map (fun frame =>
+      (chain.find? (·.entry.id == frame.entry.id)).getD frame) } } := by
+  simp only [State.rewriteFrames]
 
 /-- **The counters of a parent cut as one key range** (`State.eraseCounters`) are the filter by parent they replace,
 whatever the map: the slots of one parent are an interval of the key order (`RangeScopes.slot_interval`). -/

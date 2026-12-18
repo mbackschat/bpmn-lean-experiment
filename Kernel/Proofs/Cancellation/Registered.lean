@@ -52,6 +52,8 @@ theorem operations_alongside {rel : Program → State → Prop} (side : ∀ prog
   recordWrites program s facts holds := ⟨ops.recordWrites program s facts holds.1, (side program).recordWrites facts holds.2⟩
   holdTransient program s target name holds :=
     ⟨ops.holdTransient program s target name holds.1, by rw [Laws.State.holdTransient_eq]; exact (side program).frame s _ .same holds.2⟩
+  rewriteFrames program s chain holds :=
+    ⟨ops.rewriteFrames program s chain holds.1, by rw [Laws.State.rewriteFrames_eq]; exact (side program).frame s _ .same holds.2⟩
 
 /-- Closing an item keeps every occurrence. -/
 private theorem closed_occurrences {s : State} {id : ItemKey} :

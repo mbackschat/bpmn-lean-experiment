@@ -104,7 +104,7 @@ theorem listen_keeps {program : Program} {inv : State → Prop} {taken : FlowId 
   split at ran
   · cases ran
     exact ⟨holds, fun _ => frames.refl _⟩
-  obtain ⟨⟨next, raised⟩, went, ran⟩ := Laws.ok_bind ran
+  obtain ⟨⟨next, raised, _⟩, went, ran⟩ := Laws.ok_bind ran
   obtain ⟨kept, moved⟩ := runListeners_keeps frames writes _ _ _ _ _ holds member went
   cases raised with
   | none => cases ran; exact ⟨kept, fun _ => moved⟩
@@ -141,7 +141,7 @@ theorem take_keeps {inv : State → Prop} {taken : FlowId → ScopeOccurrenceId 
   cases source with
   | none => cases ran
   | some activation =>
-    obtain ⟨⟨next, raised⟩, went, ran⟩ := Laws.ok_bind ran
+    obtain ⟨⟨next, raised, _⟩, went, ran⟩ := Laws.ok_bind ran
     obtain ⟨kept, moved⟩ := runAt_keeps (here := taken flow scope (some activation)) frames
       (fun _ _ _ _ held at_ _ wrote => writes _ _ _ _ held at_ wrote) stays _ _ _ _ _ _ holds present went
     cases raised with
@@ -154,11 +154,13 @@ theorem take_keeps {inv : State → Prop} {taken : FlowId → ScopeOccurrenceId 
 theorem occurrencesFrames : Frames fun before after => after.occurrences = before.occurrences :=
   ⟨fun _ => rfl, fun one two => two.trans one, fun same _ member => same ▸ member⟩
 
-/-- A cancelled occurrence's end listeners keep `inv` and `frame`; a raise rolls back. -/
+/-- A cancelled occurrence's end listeners keep `inv` and `frame`, of which `rewrite` gives the frames their writes
+leave in the draft; a raise rolls back. -/
 theorem cancelledEnds_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
     {hooks : Feature.Listeners.ListenersHooks} {occurrence : Occurrence} (frames : Frames frame)
     (writes : ∀ scope writes writer state after, inv state → writer.rule = .outward →
       hooks.write ctx scope writes writer state = .ok after → inv after ∧ frame state after)
+    (rewrite : ∀ state chain, inv state → inv (state.rewriteFrames chain) ∧ frame state (state.rewriteFrames chain))
     {state after : State} (holds : inv state)
     (ran : Feature.Listeners.cancelledEnds hooks ctx occurrence state = .ok after) : inv after ∧ frame state after := by
   unfold Feature.Listeners.cancelledEnds at ran
@@ -167,11 +169,14 @@ theorem cancelledEnds_keeps {inv : State → Prop} {frame : State → State → 
   · cases ran; exact ⟨holds, frames.refl _⟩
   split at ran
   · cases ran; exact ⟨holds, frames.refl _⟩
-  obtain ⟨⟨next, raised⟩, went, ran⟩ := Laws.ok_bind ran
+  obtain ⟨⟨next, raised, chain⟩, went, ran⟩ := Laws.ok_bind ran
   obtain ⟨kept, moved⟩ := runAt_keeps (here := fun _ => True) frames
     (fun _ _ _ _ held _ outward wrote => writes _ _ _ _ _ held outward wrote) (fun _ _ => trivial) _ _ _ _ _ _ holds trivial went
   cases raised with
-  | none => cases ran; exact ⟨kept, moved⟩
+  | none =>
+    cases ran
+    obtain ⟨rewritten, onward⟩ := rewrite next chain kept
+    exact ⟨rewritten, frames.trans moved onward⟩
   | some _ => cases ran
 
 /-- A flow that declares no take listener runs none, so its arrival is what it was: the premise K5b states its units

@@ -357,3 +357,20 @@ test("a compensation handler's end listener that raises rolls the input back as 
   assert.deepEqual(driveFrom(raw, [], complete("A"), { ...complete("H"), answers }),
     { ok: false, failure: { tag: "rolledBack", code: "listener-compensation-raised" } });
 });
+
+test("a cancelled task's end listener's write into a removed frame is read by its Sub-Process's cancelled end listener", () => {
+  // One removal cancels `T` and `P`, whose end listeners run in turn after the micro-step through the frames it took
+  // (`Draft.frames`); `T`'s write of `P`'s local `loc` lands in `P`'s removed frame, so `P`'s listener sees it.
+  const hit = boundary("Hit", hitCondition, { outgoing: ["b1"] });
+  const keyed = decodedCib(model([
+    start("S"), scope("P", "embedded", {}, { boundaries: [hit], inputs: [mapping("loc", variable("a"))], listeners: [handler("end")] }),
+    end("E"), end("HE"), start("PS", null, [], "P"),
+    activity("T", userWork(), { listeners: [handler("end")] }, "P"), end("PE", "none", "P"),
+  ], [flow("f1", "S", "P"), flow("f2", "P", "E"), flow("b1", "Hit", "HE"), flow("p1", "PS", "T"), flow("p2", "T", "PE")])(base()));
+  const asked = step(keyed, started(keyed), completeT([answerAt(0, ranHit),
+    cancelAnswer(0, { kind: "ran", writes: [wireBinding("loc", integer(9))] })]));
+  assert.ok(!asked.ok && asked.failure.tag === "request", JSON.stringify(asked));
+  const payload = (asked.failure as unknown as { request: { payload: { holder: string; event: string; bindings: [string, Json][] } } }).request.payload;
+  assert.deepEqual([payload.holder, payload.event], ["P", "cancelledEnd"]);
+  assert.deepEqual(payload.bindings.filter(([name]) => name === "loc"), [["loc", kernelInt(9)]]);
+});

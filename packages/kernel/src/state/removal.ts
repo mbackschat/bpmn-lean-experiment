@@ -89,6 +89,16 @@ export function framesOf(state: State, ids: readonly ScopeOccurrenceId[]): Remov
   });
 }
 
+/**
+ * Lean's `State.rewriteFrames`: the removed frames (`Draft.frames`), each one `chain` holds a copy of, by its scope
+ * occurrence, replaced by that copy: what a cancelled occurrence's listeners wrote into the frames its removal took.
+ */
+export function rewriteFrames(state: State, chain: readonly RemovedFrame[]): State {
+  if (chain.length === 0) return state;
+  const frames = (state.draft.frames ?? []).map((frame) => chain.find((copy) => copy.entry.id === frame.entry.id) ?? frame);
+  return { ...state, draft: { ...state.draft, frames } };
+}
+
 /** `draft` with `frames` added after the frames it holds (`Draft.frames`, absent when empty). */
 function withFrames(draft: Draft, frames: readonly RemovedFrame[]): Draft {
   return frames.length === 0 ? draft : { ...draft, frames: [...(draft.frames ?? []), ...frames] };
