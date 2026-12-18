@@ -672,8 +672,8 @@ test("the growth probe holds the copies' build to its bound per copy and its mod
 
 test("guard 15's clean-build bound is the open stage's baseline plus its approved budget, from a well-formed table", () => {
   assert.deepEqual(stageBudgetFindings(stageBudgets), []);
-  // The open row is stage C's: K5b's 245 s plus 15 s, the owner's decision of 2026-12-12 (O-C-1).
-  assert.equal(cleanBuildBound(), 260);
+  // The open row is stage C's: K5b's 245 s plus 55 s, the owner's decision of 2026-12-19 (O-C-2), which raised O-C-1's 15 s.
+  assert.equal(cleanBuildBound(), 300);
   const [open] = stageBudgets;
   assert.ok(open !== undefined);
   const next = { ...open, stage: "K1", approved: "2026-12-20", baselineRun: 1, baselineSeconds: 190.4, budgetSeconds: 21.3 };
