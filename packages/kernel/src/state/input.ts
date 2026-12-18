@@ -186,7 +186,33 @@ export enum CommandActionTag {
   DeleteJob = "deleteJob",
   CreateIncident = "createIncident",
   ResolveIncident = "resolveIncident",
+  UpdateUserTask = "updateUserTask",
 }
+
+export enum UserTaskUpdateTag {
+  Assign = "assign",
+  Claim = "claim",
+  SetOwner = "setOwner",
+  Delegate = "delegate",
+  Resolve = "resolve",
+  SetLocals = "setLocals",
+  RemoveLocals = "removeLocals",
+}
+
+/**
+ * Lean's `UserTaskUpdate`: a host's change of an open User Task, each as CIB's `TaskService` call of its name: `assign` is
+ * `setAssignee`, `claim` is `claim` and `null` its release, `setOwner` is `setOwner`, `delegate` is `delegateTask`,
+ * `resolve` is `resolveTask` with its variables, and `setLocals` and `removeLocals` are `setVariablesLocal` and
+ * `removeVariablesLocal` on the task. Only `feature/work.ts` reads it.
+ */
+export type UserTaskUpdate =
+  | { readonly tag: UserTaskUpdateTag.Assign; readonly user: string | null }
+  | { readonly tag: UserTaskUpdateTag.Claim; readonly user: string | null }
+  | { readonly tag: UserTaskUpdateTag.SetOwner; readonly user: string | null }
+  | { readonly tag: UserTaskUpdateTag.Delegate; readonly user: string | null }
+  | { readonly tag: UserTaskUpdateTag.Resolve; readonly variables: readonly Binding[] }
+  | { readonly tag: UserTaskUpdateTag.SetLocals; readonly values: readonly Binding[] }
+  | { readonly tag: UserTaskUpdateTag.RemoveLocals; readonly names: readonly string[] };
 
 export enum PlacementSiteTag { Before = "before", After = "after", Flow = "flow" }
 
@@ -254,7 +280,8 @@ export type CommandAction =
     readonly tag: CommandActionTag.CreateIncident; readonly incidentType: string; readonly configuration: string | null;
     readonly message: string | null;
   }
-  | { readonly tag: CommandActionTag.ResolveIncident; readonly generation: number };
+  | { readonly tag: CommandActionTag.ResolveIncident; readonly generation: number }
+  | { readonly tag: CommandActionTag.UpdateUserTask; readonly update: UserTaskUpdate };
 
 export enum CommandSubjectTag {
   ProcessInstance = "processInstance",

@@ -701,6 +701,21 @@
         },
         "inputs": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/bindings"
+        },
+        "owner": {
+          "description": "Present exactly when an update set the task's owner (CIB-EXT-0065).",
+          "type": "string"
+        },
+        "delegationState": {
+          "description": "Present exactly when the task was delegated (CIB-EXT-0065).",
+          "enum": [
+            "pending",
+            "resolved"
+          ]
+        },
+        "locals": {
+          "description": "The task's own variables, present exactly when it has some (CIB-EXT-0065).",
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/bindings"
         }
       }
     },

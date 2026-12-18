@@ -639,6 +639,9 @@ structure Hooks where
   /-- Work: complete an open User Task with the submitted values. -/
   completeUserTask : Ctx → Header → ActivityPayload → OpenItem → List (String × Value) → State → Outcome :=
     fun _ _ _ _ _ => refuse "completeUserTask"
+  /-- Work: change the open User Task item `OpenItem`, whose detail is given, as the host's update says. -/
+  updateUserTask : Ctx → OpenItem → UserTaskDetail → UserTaskUpdate → State → Outcome :=
+    fun _ _ _ _ => refuse "updateUserTask"
   /-- Work: the outcome of an open effect. -/
   effectResult : Ctx → OpenItem → EffectOutcome → State → Outcome := fun _ _ _ => refuse "effectResult"
   /-- Work: retry the open incident item `OpenItem`, whose detail is given; `Step.command` checked the generation. -/

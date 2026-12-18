@@ -13,10 +13,18 @@ public section
 
 namespace Kernel
 
+/-- A task's delegation as CIB records it (`DelegationState`, CIB-EXT-0065): `pending` once delegated, `resolved` once
+resolved. -/
+inductive Delegation where
+  | pending
+  | resolved
+
 /-- What an open User Task publishes besides its identity. Metadata is published only when the task carries
 candidate groups; form fields are `(key, type)` pairs. `description` is CIB's task description, which only a profile
 publishing it fills (`TaskDescription.published`, CIB-EXT-0050), and a task without one publishes no `description`
-member. -/
+member. `owner`, `delegation` and `locals`, the task's own variables, only a host's update sets
+(`Feature.Work.updateUserTask`), and each is published only when set; the locals end with the item, as CIB deletes a
+task's variables with the task (`TaskManager.java:88-90`). -/
 structure UserTaskDetail where
   name : Option String
   assignee : Option String := none
@@ -29,6 +37,9 @@ structure UserTaskDetail where
   priority : Option Int := none
   inputs : List (String × Value) := []
   description : Option String := none
+  owner : Option String := none
+  delegation : Option Delegation := none
+  locals : List (String × Value) := []
 
 /-- A Message address: the Message's identifier and, when the model routes it through an Operation, that
 Operation. `messageId = none` is an unspecified Message. -/

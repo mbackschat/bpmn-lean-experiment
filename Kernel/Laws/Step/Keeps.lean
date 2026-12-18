@@ -572,6 +572,7 @@ theorem transition_keeps (contract : HookContract hooks hookWrites inv) (phases 
   · subst same
     cases command_ok ran with
     | completeUserTask open_ task activity ran => exact contract.completeUserTask _ _ _ _ _ _ _ holds open_ task activity ran
+    | updateUserTask open_ task ran => exact contract.updateUserTask _ _ _ _ _ _ holds open_ task ran
     | retryIncident open_ incident ran => exact contract.retryIncident _ _ _ _ _ holds open_ incident ran
     | retryJob open_ ran => exact contract.setJobRetries _ _ _ _ _ _ holds open_ ran
     | cancelIncidentProcess ran => exact contract.cancelIncidentProcess _ _ _ holds ran

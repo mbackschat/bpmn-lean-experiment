@@ -152,6 +152,10 @@ function userTaskFields(task: UserTaskDetail): Record<string, JsonValue> {
     // A Java `int` may be negative, which no wire number is (`contracts/README.md`, exact scalar boundary).
     priority: nullable(task.priority, (priority) => jsonString(String(priority))),
     inputs: bindingsToJson(task.inputs),
+    // Published only when an update set them, so a task no host changed keeps its published shape.
+    ...(task.owner === null ? {} : { owner: task.owner }),
+    ...(task.delegation === null ? {} : { delegationState: task.delegation }),
+    ...(task.locals.length === 0 ? {} : { locals: bindingsToJson(task.locals) }),
   };
 }
 

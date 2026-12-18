@@ -124,7 +124,8 @@ rejected as any other command is, and are then refused: a due date's forms that 
 (`job-due-null`, `job-due-effect`, `job-due-cascade`, `job-due-creation`, CIB-LIM-0138) before the behaviour after K5b
 (`job-due-date`, `job-due-recalculate`); a recalculation of a job that is no Timer is rejected as CIB's `checkJobType`
 rejects it (`job-not-timer`); deleting a job (`job-delete`, CIB-LIM-0135); creating an incident, on an occurrence or a
-process instance, and resolving one (`incident-create`, `incident-create-instance`, `incident-resolve`, CIB-LIM-0137). -/
+process instance, and resolving one (`incident-create`, `incident-create-instance`, `incident-resolve`, CIB-LIM-0137).
+A User Task's update finds its task as a completion does and hands it to `Hooks.updateUserTask`. -/
 def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) : Outcome :=
   let atOccurrence (act : OccurrenceRef → Outcome) : Outcome :=
     match input.subject with
@@ -174,6 +175,10 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
   match input.action with
   | .completeUserTask values => userTask fun item => atActivity ctx item fun header payload =>
     hooks.completeUserTask ctx header payload item values state
+  | .updateUserTask update => atOccurrence fun ref =>
+    match itemDetail? ctx state ref (·.userTask) with
+    | none => .error (.rejected "unknown-user-task")
+    | some (item, task) => hooks.updateUserTask ctx item task update state
   -- A retry runs the failed work once more, at once: no due date, and one retry, which an effect's incident can count
   -- only so (AD8), so a failed job's and a failed Timer's too (R4).
   | .retryIncident generation retries dueMs => incident fun item current _ =>

@@ -149,6 +149,19 @@ inductive PlacementSite where
   | after (element : ElementId)
   | flow (flow : FlowId)
 
+/-- A host's change of an open User Task (`CommandAction.updateUserTask`), each as CIB's `TaskService` call of its name:
+`assign` is `setAssignee`, `claim` is `claim` and `none` its release, `setOwner` is `setOwner`, `delegate` is
+`delegateTask`, `resolve` is `resolveTask` with its variables, and `setLocals` and `removeLocals` are
+`setVariablesLocal` and `removeVariablesLocal` on the task. Only `Feature.Work.updateUserTask` reads it. -/
+inductive UserTaskUpdate where
+  | assign (user : Option String)
+  | claim (user : Option String)
+  | setOwner (user : Option String)
+  | delegate (user : Option String)
+  | resolve (variables : List (String × Value))
+  | setLocals (values : List (String × Value))
+  | removeLocals (names : List String)
+
 /-- One instruction of a modification (`CommandAction.modify`). `start` is CIB's `startBeforeActivity`,
 `startAfterActivity` and `startTransition` with the ancestor instance they may name, its `variables` and `locals` what
 `setVariables` and `setVariablesLocal` set on it. `cancel` is `cancelActivityInstance` and `cancelTransitionInstance`,
@@ -201,6 +214,7 @@ inductive CommandAction where
   | deleteJob
   | createIncident (incidentType : String) (configuration message : Option String)
   | resolveIncident (generation : Nat)
+  | updateUserTask (update : UserTaskUpdate)
 
 /-- What a command addresses: a process instance, as CIB's runtime calls name one by its process instance's ID, or one
 occurrence by its public identity, as they name an execution, task or job. Only the variable and suspension commands

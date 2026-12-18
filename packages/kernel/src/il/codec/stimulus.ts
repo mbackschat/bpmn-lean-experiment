@@ -73,6 +73,8 @@ import {
   sameKey,
   scriptAnswers,
   roleMember,
+  type UserTaskUpdate,
+  UserTaskUpdateTag,
 } from "../../state.js";
 import {
   ValueTag, assertNever, compareStrings, defaultBounds, utf8ByteSize, withinJavaInt, type ElementId, type Value,
@@ -355,6 +357,45 @@ const modifyInstructions = kindTable<ModifyInstructionTag, (json: unknown) => Mo
   },
 });
 
+const userTaskUpdates = kindTable<UserTaskUpdateTag, (json: unknown) => UserTaskUpdate>({
+  [UserTaskUpdateTag.Assign]: (json) => {
+    fields(json, ["kind"], ["user"]);
+    return { tag: UserTaskUpdateTag.Assign, user: optionalString(json, "user") };
+  },
+  [UserTaskUpdateTag.Claim]: (json) => {
+    fields(json, ["kind"], ["user"]);
+    return { tag: UserTaskUpdateTag.Claim, user: optionalString(json, "user") };
+  },
+  [UserTaskUpdateTag.SetOwner]: (json) => {
+    fields(json, ["kind"], ["user"]);
+    return { tag: UserTaskUpdateTag.SetOwner, user: optionalString(json, "user") };
+  },
+  [UserTaskUpdateTag.Delegate]: (json) => {
+    fields(json, ["kind"], ["user"]);
+    return { tag: UserTaskUpdateTag.Delegate, user: optionalString(json, "user") };
+  },
+  [UserTaskUpdateTag.Resolve]: (json) => {
+    fields(json, ["kind"], ["variables"]);
+    return { tag: UserTaskUpdateTag.Resolve, variables: optionalBindings(json, "variables") };
+  },
+  [UserTaskUpdateTag.SetLocals]: (json) => {
+    fields(json, ["kind", "values"]);
+    return { tag: UserTaskUpdateTag.SetLocals, values: bindingsAt(json, "values") };
+  },
+  [UserTaskUpdateTag.RemoveLocals]: (json) => {
+    fields(json, ["kind", "names"]);
+    return { tag: UserTaskUpdateTag.RemoveLocals, names: stringList(objValD(json, "names")) };
+  },
+});
+
+/** A User Task update; an absent `user` is CIB's `null`. */
+function userTaskUpdateFromJson(json: unknown): UserTaskUpdate {
+  const kind = get(kindOf(json));
+  const decode = userTaskUpdates(kind);
+  if (decode === undefined) throw new Refusal(`unknown user task update kind ${kind}`);
+  return decode(json);
+}
+
 /**
  * A modification's instruction; a start's `ancestor`, `variables` and `localVariables` and a cancellation's `current` are
  * optional, absent as none, `[]`, `[]` and `false`.
@@ -441,6 +482,10 @@ const commandActions = kindTable<CommandActionTag, (json: unknown) => CommandAct
   [CommandActionTag.ResolveIncident]: (json) => {
     fields(json, ["kind", "generation"]);
     return { tag: CommandActionTag.ResolveIncident, generation: get(nat.decode(objValD(json, "generation"))) };
+  },
+  [CommandActionTag.UpdateUserTask]: (json) => {
+    fields(json, ["kind", "update"]);
+    return { tag: CommandActionTag.UpdateUserTask, update: userTaskUpdateFromJson(present(json, "update")) };
   },
 });
 

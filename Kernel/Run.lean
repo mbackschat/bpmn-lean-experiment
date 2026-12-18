@@ -118,7 +118,13 @@ def userTaskFields (task : UserTaskDetail) : List (String × Json) :=
     ("dueDate", nullable task.dueDate Json.str), ("followUpDate", nullable task.followUpDate Json.str),
     -- A Java `int` may be negative, which no wire number is (`contracts/README.md`, exact scalar boundary).
     ("priority", nullable task.priority fun priority => Json.str (toString priority)),
-    ("inputs", Codec.bindingsToJson task.inputs)]
+    ("inputs", Codec.bindingsToJson task.inputs)] ++
+  -- Published only when an update set them, so a task no host changed keeps its published shape.
+  (task.owner.map fun owner => ("owner", Json.str owner)).toList ++
+  (task.delegation.map fun delegation => ("delegationState", Json.str (match delegation with
+    | .pending => "pending"
+    | .resolved => "resolved"))).toList ++
+  (if task.locals.isEmpty then [] else [("locals", Codec.bindingsToJson task.locals)])
 
 /-- A wait's detail kind and fields, read from the one view field its kind sets (`OpenKind.view`). -/
 def detail (view : WaitView) : Option (String × List (String × Json)) :=

@@ -90,6 +90,8 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
     ⟨ops.rekindEffect s id detail holds.1 keep, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
   rekindIncident s id detail holds keep :=
     ⟨ops.rekindIncident s id detail holds.1 keep, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
+  rekindUserTask s id detail holds keep :=
+    ⟨ops.rekindUserTask s id detail holds.1 keep, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
   workKind s item holds member waits := ops.workKind s item holds.1 member waits
   activity := ops.activity
   distinct s holds := ops.distinct s holds.1

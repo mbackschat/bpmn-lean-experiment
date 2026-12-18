@@ -74,6 +74,7 @@ export const hooks: Hooks = {
   completeCall: Work.completeCall,
   completeBody: MultiInstance.completeBody,
   completeUserTask: Work.completeUserTask,
+  updateUserTask: Work.updateUserTask,
   effectResult: Work.effectResult,
   retryIncident: Work.retryIncident,
   cancelIncidentProcess: Work.cancelIncidentProcess,

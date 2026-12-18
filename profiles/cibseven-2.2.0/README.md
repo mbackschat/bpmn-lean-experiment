@@ -53,6 +53,7 @@ The [profile artifact](profile.json) is the CIB Seven 2.2.0 compatibility profil
 | `implementationKeys` | `opaque` | `CIB-EXT-0061` |
 | `initiator` | `installsActor` | `CIB-EXT-0062` |
 | `structuredParameters` | `built` | `CIB-EXT-0063` |
+| `taskOperations` | `taskService` | `CIB-INT-0099`, `CIB-EXT-0065` |
 | `taskDescription` | `published` | `CIB-EXT-0050` |
 | `deploymentErrors` | `cibDeployment` | `CIB-LIM-0075` |
 | `soleConditionalOutflow` | `evaluated` | `CIB-EXT-0053` |

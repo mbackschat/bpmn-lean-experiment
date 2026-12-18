@@ -846,6 +846,9 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   completeUserTask : ∀ ctx header payload item values state after, inv ctx.program state → item ∈ itemList state.openItems →
     item.kind.view.userTask.isSome = true →
     (ctx.program.element? item.element).bind (·.activity?) = some (header, payload) → hooks.completeUserTask ctx header payload item values state = .ok after → inv ctx.program after
+  updateUserTask : ∀ ctx item task update state after, inv ctx.program state → item ∈ itemList state.openItems →
+    item.kind.view.userTask = some task → hooks.updateUserTask ctx item task update state = .ok after →
+    inv ctx.program after
   effectResult : ∀ ctx item outcome state after, inv ctx.program state → item ∈ itemList state.openItems →
     item.kind.view.effect.isSome = true → hooks.effectResult ctx item outcome state = .ok after → inv ctx.program after
   retryIncident : ∀ ctx item detail state after, inv ctx.program state → item ∈ itemList state.openItems →

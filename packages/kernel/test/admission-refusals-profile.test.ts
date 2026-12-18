@@ -169,6 +169,7 @@ const unclaimed: Json = {
   deploymentErrors: "cibDeployment", taskDescription: "published", soleConditionalOutflow: "evaluated", startOutflow: "endsPath",
   levelEnd: "implicit", linkCatchInflow: "passesOn", gatewayFlows: "passThrough", implementationKeys: "opaque",
   calledBusinessKey: "evaluated", startForm: "initialMetadata", initiator: "installsActor", structuredParameters: "built",
+  taskOperations: "taskService",
 };
 
 const orderRows: readonly Row[] = [...orderDependent, ...Object.entries(unclaimed).map(([field, value]) =>

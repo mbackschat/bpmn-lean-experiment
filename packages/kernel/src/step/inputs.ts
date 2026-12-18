@@ -47,7 +47,8 @@ function occurrenceOfRef(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence
  * K5b (`job-due-date`, `job-due-recalculate`); a recalculation of a job that is no Timer is rejected as CIB's
  * `checkJobType` rejects it (`job-not-timer`); deleting a job (`job-delete`, CIB-LIM-0135); creating an incident, on an
  * occurrence or a process instance, and resolving one (`incident-create`, `incident-create-instance`,
- * `incident-resolve`, CIB-LIM-0137).
+ * `incident-resolve`, CIB-LIM-0137). A User Task's update finds its task as a completion does and hands it to
+ * `hooks.updateUserTask`.
  */
 export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: State): Outcome {
   const subject = input.subject;
@@ -97,6 +98,11 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
         const activity = element === null ? null : elementActivity(element);
         if (activity === null) return semanticFailure(SemanticCause.Invariant, "activity-item-without-activity");
         return hooks.completeUserTask(ctx, activity[0], activity[1], item, action.values, state);
+      });
+    case CommandActionTag.UpdateUserTask:
+      return atOccurrence((ref) => {
+        const found = itemDetailOf(ctx, state, ref, (view) => view.userTask);
+        return found === null ? failed(FailureTag.Rejected, "unknown-user-task") : hooks.updateUserTask(ctx, found[0], found[1], action.update, state);
       });
     case CommandActionTag.RetryIncident:
       return incident((item, current) => {

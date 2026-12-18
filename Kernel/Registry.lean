@@ -75,7 +75,7 @@ def hooks : Hooks :=
     completeScope := Feature.Scopes.completeScope
     completeCall := Feature.Work.completeCall
     completeBody := Feature.MultiInstance.completeBody
-    completeUserTask := Feature.Work.completeUserTask
+    completeUserTask := Feature.Work.completeUserTask, updateUserTask := Feature.Work.updateUserTask
     effectResult := Feature.Work.effectResult
     retryIncident := Feature.Work.retryIncident
     cancelIncidentProcess := Feature.Work.cancelIncidentProcess

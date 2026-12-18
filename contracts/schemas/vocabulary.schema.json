@@ -124,7 +124,8 @@
         "recalculateJobDuedate",
         "deleteJob",
         "createIncident",
-        "resolveIncident"
+        "resolveIncident",
+        "updateUserTask"
       ]
     },
     "modifyInstruction": {
@@ -573,6 +574,12 @@
           "enum": [
             "refused",
             "built"
+          ]
+        },
+        "taskOperations": {
+          "enum": [
+            "refused",
+            "taskService"
           ]
         }
       }

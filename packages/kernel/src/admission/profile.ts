@@ -18,7 +18,7 @@ import {
   MultiInstanceCount, MultiInstanceCounters, MultiInstanceFinalBody, MultiInstanceInputFailure, MultiInstanceOutputs,
   LocalValues, OutputContext, OvertakenFiring, RaisedCallOutputs, ScopeStart, ScriptTask, SignalDelivery, SignalNames, SignalPayload,
   SubmissionRule, TaskDescription, TechnicalFailure, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow,
-  GatewayFlows, ImplementationKeys, InterruptedScopeEnd, CalledBusinessKey, StartForm, Initiator, StructuredParameters, TransactionMethods, UndeclaredWrite, UnhandledError, RootOutputsRerun, assertNever,
+  GatewayFlows, ImplementationKeys, InterruptedScopeEnd, CalledBusinessKey, StartForm, Initiator, StructuredParameters, TaskOperations, TransactionMethods, UndeclaredWrite, UnhandledError, RootOutputsRerun, assertNever,
   type CompensationHandlerFailure, type ProfileOptions,
 } from "../il/types.js";
 
@@ -174,6 +174,7 @@ const orderClasses: readonly OrderClass[] = [
   { selects: (selected) => selected.startForm === StartForm.InitialMetadata, needs: unclaimed },
   { selects: (selected) => selected.initiator === Initiator.InstallsActor, needs: unclaimed },
   { selects: (selected) => selected.structuredParameters === StructuredParameters.Built, needs: unclaimed },
+  { selects: (selected) => selected.taskOperations === TaskOperations.TaskService, needs: unclaimed },
 ];
 
 /** Lean's `runsUnder`: whether a current schedule is the schedule needed, a table so that a new schedule decides its pairs here. */

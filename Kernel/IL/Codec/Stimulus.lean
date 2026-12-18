@@ -146,6 +146,20 @@ def modifyInstructionFromJson (json : Json) : Except String ModifyInstruction :=
     pure (.cancelAll ⟨← json.getObjValAs? String "elementId"⟩ (← optionalFlag json "current"))
   | other => throw s!"unknown modification instruction kind {other}"
 
+/-- A User Task update: `user` absent is CIB's `null`. -/
+def userTaskUpdateFromJson (json : Json) : Except String UserTaskUpdate := do
+  match ← kindOf json with
+  | "assign" => fields json ["kind"] ["user"]; pure (.assign (← optionalString json "user"))
+  | "claim" => fields json ["kind"] ["user"]; pure (.claim (← optionalString json "user"))
+  | "setOwner" => fields json ["kind"] ["user"]; pure (.setOwner (← optionalString json "user"))
+  | "delegate" => fields json ["kind"] ["user"]; pure (.delegate (← optionalString json "user"))
+  | "resolve" => fields json ["kind"] ["variables"]; pure (.resolve (← optionalBindings json "variables"))
+  | "setLocals" => fields json ["kind", "values"]; pure (.setLocals (← bindingsAt json "values"))
+  | "removeLocals" =>
+    fields json ["kind", "names"]
+    pure (.removeLocals (← json.getObjValAs? (List String) "names"))
+  | other => throw s!"unknown user task update kind {other}"
+
 def commandActionFromJson (json : Json) : Except String CommandAction := do
   match ← kindOf json with
   | "completeUserTask" => fields json ["kind", "values"]; pure (.completeUserTask (← bindingsAt json "values"))
@@ -193,6 +207,9 @@ def commandActionFromJson (json : Json) : Except String CommandAction := do
   | "resolveIncident" =>
     fields json ["kind", "generation"]
     pure (.resolveIncident (← json.getObjValAs? Nat "generation"))
+  | "updateUserTask" =>
+    fields json ["kind", "update"]
+    pure (.updateUserTask (← userTaskUpdateFromJson (← json.getObjVal? "update")))
   | other => throw s!"unknown command action kind {other}"
 
 /-- A command's subject: its `occurrence` or its `processInstanceId`, exactly one. -/

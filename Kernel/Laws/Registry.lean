@@ -116,6 +116,10 @@ theorem hooks_startsFired : Registry.hooks.startsFired = Feature.Starts.startsFi
 theorem hooks_completeUserTask : Registry.hooks.completeUserTask = Feature.Work.completeUserTask := by
   simp only [Registry.hooks]
 
+/-- Work takes every User Task update. -/
+theorem hooks_updateUserTask : Registry.hooks.updateUserTask = Feature.Work.updateUserTask := by
+  simp only [Registry.hooks]
+
 /-- Work takes every effect result. -/
 theorem hooks_effectResult : Registry.hooks.effectResult = Feature.Work.effectResult := by
   simp only [Registry.hooks]

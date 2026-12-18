@@ -12,6 +12,9 @@ export type Binding = readonly [string, Value];
  * What an open User Task publishes besides its identity. Metadata is published only when the task carries candidate
  * groups; form fields are `(key, type)` pairs. `description` is CIB's task description, which only a profile publishing
  * it fills (`TaskDescription.Published`, CIB-EXT-0050), and a task without one publishes no `description` member.
+ * `owner`, `delegation` and `locals`, the task's own variables, only a host's update sets (`feature/work.ts`
+ * `updateUserTask`), and each is published only when set; the locals end with the item, as CIB deletes a task's variables
+ * with the task (`TaskManager.java:88-90`).
  */
 export interface UserTaskDetail {
   readonly name: string | null;
@@ -25,6 +28,15 @@ export interface UserTaskDetail {
   readonly priority: number | null;
   readonly inputs: readonly Binding[];
   readonly description: string | null;
+  readonly owner: string | null;
+  readonly delegation: Delegation | null;
+  readonly locals: readonly Binding[];
+}
+
+/** Lean's `Delegation`: a task's delegation as CIB records it (`DelegationState`, CIB-EXT-0065). */
+export enum Delegation {
+  Pending = "pending",
+  Resolved = "resolved",
 }
 
 /**

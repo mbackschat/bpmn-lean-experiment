@@ -745,6 +745,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   completeUserTask _ _ _ _ _ _ _ holds member task activity ran := by
     rw [Laws.Registry.hooks_completeUserTask] at ran
     exact Laws.Work.completeUserTask_keeps (ops.work _) holds member task activity ran
+  updateUserTask _ _ _ _ _ _ holds member task ran := by
+    rw [Laws.Registry.hooks_updateUserTask] at ran
+    exact Laws.Work.updateUserTask_keeps (ops.work _) holds member task ran
   effectResult _ _ _ _ _ holds member effect ran := by
     rw [Laws.Registry.hooks_effectResult] at ran
     exact Laws.Work.effectResult_keeps (ops.work _) holds member effect ran

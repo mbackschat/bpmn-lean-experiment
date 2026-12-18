@@ -154,6 +154,7 @@ export type KernelProfileOptions = Readonly<{
   startForm: "refused" | "initialMetadata";
   initiator: "refused" | "installsActor";
   structuredParameters: "refused" | "built";
+  taskOperations: "refused" | "taskService";
   defaultRetryCycle: string | null;
   defaultJobRetries: number;
   inertExtensions: { name: { namespace: string | null; localName: string }; form: "attribute" | "element"; readOn: string[] }[];
@@ -397,6 +398,7 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     startForm: selects("CIB-EXT-0060") ? "initialMetadata" : "refused",
     initiator: selects("CIB-EXT-0062") ? "installsActor" : "refused",
     structuredParameters: selects("CIB-EXT-0063") ? "built" : "refused",
+    taskOperations: selects("CIB-EXT-0065") ? "taskService" : "refused",
     taskDescription: selects("CIB-EXT-0050") ? "published" : "informational",
     soleConditionalOutflow: selects("CIB-EXT-0053") ? "evaluated" : "refused",
     startOutflow: selects("CIB-EXT-0054") ? "endsPath" : "required",

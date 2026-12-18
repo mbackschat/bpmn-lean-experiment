@@ -79,6 +79,13 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
       ⟨sited.1, fun _ found => by rw [sited.2] at found; cases found⟩) (fun timer => by simp at timer)
     (fun item member same => Laws.State.SiteFits.rekindIncident (formed.sited item member).2.2.2 (only item member same) detail)
     fun item member same fired fits => absurd fits (work_unfired (only item member same) fired)
+  rekindUserTask _ id detail formed only := Laws.State.rekindItem_wellFormed formed id (.userTask detail)
+    (fun _ _ _ _ => Laws.State.userTask_awaits detail)
+    (fun item member same =>
+      have sited := Laws.State.userTask_sited detail ((formed.sited item member).1.userTask (only item member same))
+      ⟨sited.1, fun _ found => by rw [sited.2] at found; cases found⟩) (fun timer => by simp at timer)
+    (fun item member same => Laws.State.SiteFits.rekindUserTask (formed.sited item member).2.2.2 (only item member same) detail)
+    fun item member same fired fits => absurd fits (Laws.State.task_unfired (only item member same) fired)
   workKind _ item formed member waits := by
     cases start : (program.element? item.element).bind (·.start?) with
     | none => rfl

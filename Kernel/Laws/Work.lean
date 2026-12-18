@@ -205,6 +205,10 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
     (∀ item ∈ itemList state.openItems, item.id = id →
       item.kind.view.effect.isSome = true ∨ item.kind.view.incident.isSome = true) →
     inv (state.rekindItem id (.incident detail))
+  /-- What the open User Task item under `id` waits for replaced by another User Task's detail, as an update makes it. -/
+  rekindUserTask : ∀ (state : State) (id : ItemKey) (detail : UserTaskDetail), inv state →
+    (∀ item ∈ itemList state.openItems, item.id = id → item.kind.view.userTask.isSome = true) →
+    inv (state.rekindItem id (.userTask detail))
   /-- An item that waits for an effect or an incident, or of an Activity, is no start Event's; open items differ in
   identity. -/
   workKind : ∀ state item, inv state → item ∈ itemList state.openItems →
@@ -439,6 +443,34 @@ theorem raisedLocals_keeps {inv : State → Prop} (ops : WorkOps program inv) {p
     | exact ⟨holds, member, fun _ => rfl⟩
     | exact ⟨ops.write _ _ _ _ holds, Laws.State.items_same member (ops.queued _ _).symm,
         fun _ => by rw [Laws.State.signal_eq, Laws.State.occurrence?_def, Laws.State.occurrence?_def]⟩
+
+/-- `Hooks.updateUserTask` keeps `inv` for an open User Task item: it only rekinds that item. -/
+theorem updateUserTask_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}
+    {task : UserTaskDetail} {update : UserTaskUpdate} {state after : State} (holds : inv state)
+    (member : item ∈ itemList state.openItems) (waits : item.kind.view.userTask = some task)
+    (ran : Feature.Work.updateUserTask ctx item task update state = .ok after) : inv after := by
+  unfold Feature.Work.updateUserTask at ran
+  cases made : Feature.Work.updatedTask ctx task update (state.instanceSuspended item.scope) with
+  | error _ => simp [made, bind, Except.bind] at ran
+  | ok next =>
+    simp only [made, bind, Except.bind, Except.ok.injEq] at ran
+    subst ran
+    exact ops.rekindUserTask _ _ _ holds fun other inside same => by
+      rw [ops.distinct state holds other inside item member same, waits]; rfl
+
+/-- A task of a suspended instance takes no update that sets its assignee or owner (`ensureTaskActive`,
+`TaskEntity.java:898-947`), a claim of a task another user holds excepted, which is rejected as claimed first
+(`ClaimTaskCmd.java:55-68`). No input suspends an instance yet (`suspension-instance`), so no runner case reaches the
+check; this law is its witness until one does. -/
+theorem updatedTask_suspended {ctx : Ctx} (service : ctx.program.options.taskOperations = .taskService)
+    (task : UserTaskDetail) (unclaimed : task.assignee = none) (user : Option String) (owner : String) :
+    let suspended : Except Failure UserTaskDetail := .error (.rejected "task-suspended")
+    Feature.Work.updatedTask ctx task (.assign user) true = suspended ∧
+      Feature.Work.updatedTask ctx task (.claim user) true = suspended ∧
+      Feature.Work.updatedTask ctx task (.setOwner (some owner)) true = suspended ∧
+      Feature.Work.updatedTask ctx task (.delegate user) true = suspended ∧
+      Feature.Work.updatedTask ctx task (.resolve []) true = suspended := by
+  cases user <;> simp [Feature.Work.updatedTask, service, unclaimed, SeqRight.seqRight, Except.bind]
 
 /-- `Hooks.effectResult` keeps `inv` for an open item. -/
 theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}

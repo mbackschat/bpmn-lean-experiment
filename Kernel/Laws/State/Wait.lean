@@ -430,4 +430,32 @@ theorem SiteFits.rekindIncident {site : ItemSite} {old : OpenKind} {element : El
     obtain ⟨⟨timer, rfl⟩, -⟩ := fits
     cases open_ : timer.incidentOpen <;> simp [OpenKind.view, open_] at was
 
+/-- A User Task's detail replaced where a User Task stood still fits: no job's site holds one, and no subscription's
+input fires it. -/
+theorem SiteFits.rekindUserTask {site : ItemSite} {old : OpenKind} {element : ElementId}
+    (fits : SiteFits program site old element) (was : old.view.userTask.isSome = true) (detail : UserTaskDetail) :
+    SiteFits program site (.userTask detail) element := by
+  cases site with
+  | job | staged =>
+    first | obtain ⟨job, rfl⟩ := fits | obtain ⟨job, rfl, _⟩ := fits
+    rw [(job_unworked job).1] at was
+    cases was
+  | wait => exact ⟨by simp [OpenKind.view], fun subscribed => absurd subscribed (userTask_unsubscribed detail)⟩
+  | boundary _ | arm _ | start => exact ⟨by simp [OpenKind.view], fits.2⟩
+  | timeout _ _ =>
+    obtain ⟨⟨timer, rfl⟩, -⟩ := fits
+    cases open_ : timer.incidentOpen <;> simp [OpenKind.view, open_] at was
+
+/-- A User Task's item awaits no effect and no incident. -/
+theorem userTask_awaits (detail : UserTaskDetail) : AwaitsTrigger (.userTask detail) := by
+  simp [AwaitsTrigger, OpenKind.view]
+
+/-- An item that waits for a User Task waits for no firing. -/
+theorem task_unfired {kind : OpenKind} (task : kind.view.userTask.isSome = true) (fired : Fired) : ¬ FiredFits fired kind := by
+  cases kind with
+  | userTask detail => exact userTask_unfired detail fired
+  | message _ | signal _ | conditional _ | effect _ | incident _ => simp [OpenKind.view] at task
+  | timer detail => cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_] at task
+  | job detail => rw [(job_unworked detail).1] at task; cases task
+
 end Kernel.Laws.State

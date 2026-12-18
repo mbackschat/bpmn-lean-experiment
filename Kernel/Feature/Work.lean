@@ -365,6 +365,49 @@ def completeUserTask (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item 
     | .outputSet =>
       .ok (state.signal (.complete item.id.occurrence .outgoing (.activity .outputSet [] values) .outward))
 
+/-- What an update makes of a task's detail, as CIB's `TaskService` call of its name changes the task
+(`UserTaskUpdate`). Refused under a profile without `TaskOperations.taskService` (`task-operations`). A task of a
+suspended instance rejects every update that sets its assignee or owner, as `TaskEntity.setAssignee` and `setOwner`
+check (`ensureTaskActive`, `TaskEntity.java:898-947`); a claim by the user who holds the task sets nothing and passes
+(`ClaimTaskCmd.java:55-61`). A claim of a task another user holds is rejected (`task-claimed`,
+`TaskAlreadyClaimedException`), and so is an owner of `null` (`task-owner-null`,
+`AbstractAddIdentityLinkCmd.java:74-82`). A delegation makes the assignee the owner when there is none and assigns the
+delegate; a resolution assigns the owner back (`TaskEntity.java:393-404`); CIB asks for no pending delegation before
+either, nor before a completion. A resolution's variables, which CIB writes to the execution as a completion's, are
+refused (`task-resolve-variables`). The task's own variables change no execution's, so they fire no Conditional Event
+(`TaskEntity.java:565-569`); removing a name the task holds none of is no error. No task listener runs, since admission
+refuses every one but a timeout's (CIB-LIM-0178). -/
+def updatedTask (ctx : Ctx) (task : UserTaskDetail) (update : UserTaskUpdate) (suspended : Bool) :
+    Except Failure UserTaskDetail :=
+  let active : Except Failure Unit := if suspended then .error (.rejected "task-suspended") else .ok ()
+  match ctx.program.options.taskOperations, update with
+    -- dynamic-only(extension CIB-EXT-0065): an input, which no admission sees; the standards profile has no task operation
+    | .refused, _ => .error (.unsupported "task-operations")
+    | .taskService, .assign user => active *> .ok { task with assignee := user }
+    | .taskService, .claim (some user) =>
+      if task.assignee == some user then .ok task
+      else if task.assignee.isSome then .error (.rejected "task-claimed")
+      else active *> .ok { task with assignee := some user }
+    | .taskService, .claim none => active *> .ok { task with assignee := none }
+    | .taskService, .setOwner none => .error (.rejected "task-owner-null")
+    | .taskService, .setOwner (some user) => active *> .ok { task with owner := some user }
+    | .taskService, .delegate user =>
+      active *> .ok { task with delegation := some .pending, owner := task.owner <|> task.assignee, assignee := user }
+    | .taskService, .resolve variables =>
+      -- dynamic-only(extension CIB-EXT-0065): an input, which no admission sees; a resolution writes no variable yet
+      if !variables.isEmpty then .error (.unsupported "task-resolve-variables")
+      else active *> .ok { task with delegation := some .resolved, assignee := task.owner }
+    | .taskService, .setLocals values =>
+      admitValues ctx.program.options.bounds (values.map (·.2)) *>
+        .ok { task with locals := task.locals.filter (fun (name, _) => !values.any (·.1 == name)) ++ values }
+    | .taskService, .removeLocals names => .ok { task with locals := task.locals.filter fun (name, _) => !names.contains name }
+
+/-- `Hooks.updateUserTask`: the task's item takes the detail `updatedTask` makes (`State.rekindItem`). -/
+def updateUserTask (ctx : Ctx) (item : OpenItem) (task : UserTaskDetail) (update : UserTaskUpdate) (state : State) :
+    Outcome := do
+  let next ← updatedTask ctx task update (state.instanceSuspended item.scope)
+  .ok (state.rekindItem item.id (.userTask next))
+
 /-- Where the local values of an Activity's or throw Event's occurrence live (`localPlace`). -/
 inductive LocalPlace where
   /-- The scope occurrence of the loop instance itself (`instanceFrames`). -/

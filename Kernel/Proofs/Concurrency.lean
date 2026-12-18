@@ -358,7 +358,7 @@ The hooks enter only through `Laws.Step.WaitingHooks`, the obligations of the ho
 (`writeOutputs` from `Data.writeOutputs`, `cancelled` by the default, `written` from `Subscriptions.offerWrites`), and
 `Establishing` on the closures L1 reads: at the start, the input hooks `Hooks.completeUserTask` and
 `Hooks.effectResult`, which queue a waiting Task's completion behind its writes on the empty queue a committed state
-holds (`Laws.State.Committed.unsignalled`); after it, the units that queue one, `Hooks.raise` for an effect's business
+holds (`Laws.State.Committed.unsignalled`), while `Hooks.updateUserTask` queues nothing, only rekinding the task's item; after it, the units that queue one, `Hooks.raise` for an effect's business
 Error (its host's completion first in its batch, no group-keyed signal behind it, the host no Multi-Instance key, which
 `Laws.Step.waiting_unkeyed` gives under `Laws.Step.BodiedInv`, kept by every phase from `HookContract hooks
 Laws.Step.BodiedInv`), and that every other unit queues none and begins no occurrence a queued completion names. It reads

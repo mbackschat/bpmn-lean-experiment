@@ -1170,6 +1170,22 @@
               "maximum": 9007199254740991
             }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "update"
+          ],
+          "properties": {
+            "kind": {
+              "const": "updateUserTask"
+            },
+            "update": {
+              "$ref": "#/$defs/userTaskUpdate"
+            }
+          }
         }
       ]
     },
@@ -1793,6 +1809,131 @@
           "pattern": "^(0|-?[1-9][0-9]*)$"
         }
       }
+    },
+    "userTaskUpdate": {
+      "oneOf": [
+        {
+          "description": "CIB's `TaskService.setAssignee` (CIB-INT-0099).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "assign"
+            },
+            "user": {
+              "description": "A user; absent is CIB's `null`.",
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.claim`, its release when `user` is absent (CIB-INT-0099).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "claim"
+            },
+            "user": {
+              "description": "A user; absent is CIB's `null`.",
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.setOwner`; an absent `user` is rejected (CIB-EXT-0065).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "setOwner"
+            },
+            "user": {
+              "description": "A user; absent is CIB's `null`.",
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.delegateTask` (CIB-EXT-0065).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "delegate"
+            },
+            "user": {
+              "description": "A user; absent is CIB's `null`.",
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.resolveTask`; variables are refused (CIB-EXT-0065).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "resolve"
+            },
+            "variables": {
+              "$ref": "#/$defs/bindings"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.setVariablesLocal` on the task (CIB-EXT-0065).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "values"
+          ],
+          "properties": {
+            "kind": {
+              "const": "setLocals"
+            },
+            "values": {
+              "$ref": "#/$defs/bindings"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.removeVariablesLocal` on the task (CIB-EXT-0065).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "names"
+          ],
+          "properties": {
+            "kind": {
+              "const": "removeLocals"
+            },
+            "names": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/nonEmptyString"
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

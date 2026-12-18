@@ -65,6 +65,10 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
         match (ctx.program.element? item.element).bind (·.activity?) with
         | some (header, payload) => hooks.completeUserTask ctx header payload item values state
         | none => .error (.semanticFailure .invariant "activity-item-without-activity")
+      | .updateUserTask update => atOccurrence fun ref =>
+        match itemDetail? ctx state ref (·.userTask) with
+        | none => .error (.rejected "unknown-user-task")
+        | some (item, task) => hooks.updateUserTask ctx item task update state
       | .retryIncident generation retries dueMs => incident fun item current _ =>
         if retries != 1 then .error (.rejected "incident-retry-count")
         else if dueMs.isSome then .error (.rejected "incident-retry-due")
@@ -387,6 +391,7 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
     | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob => simp [subject, items]
     | createIncident _ _ _ => simp [subject, occurrences]
     | resolveIncident _ => simp [subject, details]
+    | updateUserTask _ => simp [subject, details]
   · rw [step_eq]
     have fired : ∃ code, onRunning hooks (inputCtx hooks program (some state) (.timerFire data)) (.timerFire data) (some state)
         (fun now => match timerItem? (inputCtx hooks program (some state) (.timerFire data)) now data.occurrence with
@@ -445,7 +450,7 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       simp at ran
     | completeUserTask _ | retryIncident _ _ _ | cancelIncidentProcess _ | removeVariables _ _ | raiseError _ _ _
     | raiseEscalation _ _ | suspend | activate | modify _ | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob
-    | createIncident _ _ _ | resolveIncident _ => simp [subject, action] at ran
+    | createIncident _ _ _ | resolveIncident _ | updateUserTask _ => simp [subject, action] at ran
   | occurrence ref =>
     cases action : data.action with
     | completeUserTask values =>
@@ -505,6 +510,12 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
     | suspend | activate =>
       simp only [subject, action] at ran
       split at ran <;> simp at ran
+    | updateUserTask update =>
+      simp only [subject, action] at ran
+      split at ran
+      · simp at ran
+      · rename_i found
+        exact .updateUserTask (Laws.Hooks.itemDetail?_mem found) (Laws.Hooks.itemDetail?_view found) ran
 
 theorem deliverEffectResult_ok {hooks : Hooks} {ctx : Ctx} {data : EffectInput} {state after : State}
     (ran : deliverEffectResult hooks ctx data state = .ok after) :

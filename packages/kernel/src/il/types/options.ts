@@ -439,6 +439,18 @@ export enum Initiator {
  * What a `camunda:inputParameter` or `outputParameter` whose value is a `camunda:list`, `camunda:map` or `camunda:script`
  * (`MappingSource.structured`) means, which neither BPMN 2.0.2 nor the standards reading defines.
  */
+/**
+ * Whether a host may change an open User Task as CIB's `TaskService` does (`CommandActionTag.UpdateUserTask`): its
+ * assignee (CIB-INT-0099), its owner, its delegation and its own variables (CIB-EXT-0065). BPMN 2.0.2 names a task's
+ * potential and actual owners (§10.3.4.1) and no operation on them.
+ */
+export enum TaskOperations {
+  /** Every update is refused (`task-operations`). */
+  Refused = "refused",
+  /** CIB-INT-0099 and CIB-EXT-0065: each update acts as its `TaskService` call (`feature/work.ts` `updatedTask`). */
+  TaskService = "taskService",
+}
+
 export enum StructuredParameters {
   /** No reading selects one, so it is refused (`mapping.structuredParameter`). */
   Refused = "refused",
@@ -818,6 +830,7 @@ export interface ProfileOptions {
   readonly startForm: StartForm;
   readonly initiator: Initiator;
   readonly structuredParameters: StructuredParameters;
+  readonly taskOperations: TaskOperations;
   /**
    * CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none or an empty one
    * (AD8, `retryCycleOf` in `hooks.ts`); admission refuses one outside what the kernel reads (`profile.defaultRetryCycle`).

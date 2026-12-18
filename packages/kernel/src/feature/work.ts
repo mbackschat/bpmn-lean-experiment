@@ -12,7 +12,8 @@
  * boundary of this Activity, finds nothing of the Activity left to interrupt. A technical failure turns the effect's
  * item into an incident with the same identity and attachments, which a retry turns back.
  */
-import { ImplementationFamily, programTaskPrioritySource,
+import {
+  ImplementationFamily, programTaskPrioritySource,
   ErrorPathOutputs,
   MappingDialect,
   MessageCorrelation,
@@ -56,6 +57,7 @@ import { ImplementationFamily, programTaskPrioritySource,
   workScopeInLoop,
   workResults,
   valueSourceLiteral,
+  TaskOperations,
 } from "../il/types.js";
 import {
   EffectOutcomeTag,
@@ -118,8 +120,10 @@ import {
   requested,
   recordDecision, type DecisionEvaluation,
   activityOutputs, outputValues,
+  Delegation, instanceSuspended, type UserTaskUpdate, UserTaskUpdateTag,
 } from "../state.js";
-import { jobPriority,
+import {
+  jobPriority,
   EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxLastPath, ctxOutputReads, ctxRecordedIssuer, ctxRequireMappings, deliveryTriggerChannel, evalContext, hold,
   behind, cutCause, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, stateCrossJob, type Ctx,
   ctxActivityScope, ctxCompletionOutputs,
@@ -425,6 +429,9 @@ function userTaskDetail(ctx: Ctx, context: EvalContext, task: UserWork, inputs: 
     priority: priority.value,
     inputs,
     description: description.value,
+    owner: null,
+    delegation: null,
+    locals: [],
   });
 }
 
@@ -670,6 +677,61 @@ function shadowsCounter(ctx: Ctx, envelope: Envelope, values: readonly Binding[]
  * (`submittedItem`); a name its loop's counters own is `unsupported` (`shadowsCounter`). The scope-chain rule, when the profile selects it, applies first, from the task's own frame, so the
  * task's own locals are names it may submit (UTL-TASK-01; `submission.ts`).
  */
+/**
+ * Lean's `updatedTask`: what an update makes of a task's detail, as CIB's `TaskService` call of its name changes the
+ * task. Refused under a profile without `TaskOperations.TaskService` (`task-operations`). A task of a suspended instance
+ * rejects every update that sets its assignee or owner (`ensureTaskActive`, `TaskEntity.java:898-947`); a claim by the
+ * user who holds the task sets nothing and passes (`ClaimTaskCmd.java:55-61`). A claim of a task another user holds is
+ * rejected (`task-claimed`), and so is an owner of `null` (`task-owner-null`, `AbstractAddIdentityLinkCmd.java:74-82`). A
+ * delegation makes the assignee the owner when there is none and assigns the delegate; a resolution assigns the owner
+ * back (`TaskEntity.java:393-404`). A resolution's variables are refused (`task-resolve-variables`). The task's own
+ * variables fire no Conditional Event (`TaskEntity.java:565-569`).
+ */
+function updatedTask(ctx: Ctx, task: UserTaskDetail, update: UserTaskUpdate, suspended: boolean): Result<UserTaskDetail> {
+  const active = (next: UserTaskDetail): Result<UserTaskDetail> =>
+    suspended ? failed(FailureTag.Rejected, "task-suspended") : committed(next);
+  switch (ctx.program.options.taskOperations) {
+    case TaskOperations.Refused:
+      // dynamic-only(extension CIB-EXT-0065): an input, which no admission sees; the standards profile has no task operation
+      return failed(FailureTag.Unsupported, "task-operations");
+    case TaskOperations.TaskService:
+      switch (update.tag) {
+        case UserTaskUpdateTag.Assign: return active({ ...task, assignee: update.user });
+        case UserTaskUpdateTag.Claim:
+          if (update.user === null) return active({ ...task, assignee: null });
+          if (task.assignee === update.user) return committed(task);
+          if (task.assignee !== null) return failed(FailureTag.Rejected, "task-claimed");
+          return active({ ...task, assignee: update.user });
+        case UserTaskUpdateTag.SetOwner:
+          if (update.user === null) return failed(FailureTag.Rejected, "task-owner-null");
+          return active({ ...task, owner: update.user });
+        case UserTaskUpdateTag.Delegate:
+          return active({ ...task, delegation: Delegation.Pending, owner: task.owner ?? task.assignee, assignee: update.user });
+        case UserTaskUpdateTag.Resolve:
+          // dynamic-only(extension CIB-EXT-0065): an input, which no admission sees; a resolution writes no variable yet
+          if (update.variables.length > 0) return failed(FailureTag.Unsupported, "task-resolve-variables");
+          return active({ ...task, delegation: Delegation.Resolved, assignee: task.owner });
+        case UserTaskUpdateTag.SetLocals: {
+          const admitted = admitValues(ctx.program.options.bounds, update.values.map(([, value]) => value));
+          if (!admitted.ok) return failedWith(admitted.failure);
+          const kept = task.locals.filter(([name]) => !update.values.some(([written]) => written === name));
+          return committed({ ...task, locals: [...kept, ...update.values] });
+        }
+        case UserTaskUpdateTag.RemoveLocals:
+          return committed({ ...task, locals: task.locals.filter(([name]) => !update.names.includes(name)) });
+      }
+      return assertNever(update);
+  }
+  return assertNever(ctx.program.options.taskOperations);
+}
+
+/** Lean's `updateUserTask`: the task's item takes the detail `updatedTask` makes (`rekindItem`). */
+export function updateUserTask(ctx: Ctx, item: OpenItem, task: UserTaskDetail, update: UserTaskUpdate, state: State): Outcome {
+  const next = updatedTask(ctx, task, update, instanceSuspended(state, item.scope));
+  if (!next.ok) return next;
+  return committed(rekindItem(state, item.id, { tag: OpenKindTag.UserTask, detail: next.value }));
+}
+
 export function completeUserTask(
   ctx: Ctx,
   _header: Header,

@@ -124,6 +124,7 @@
     "startForm": "refused",
     "initiator": "refused",
     "structuredParameters": "refused",
+    "taskOperations": "refused",
     "defaultRetryCycle": null,
     "defaultJobRetries": 1,
     "inertExtensions": [

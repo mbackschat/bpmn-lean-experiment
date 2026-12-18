@@ -537,6 +537,16 @@ inductive StartForm where
   | initialMetadata
   deriving DecidableEq
 
+/-- Whether a host may change an open User Task as CIB's `TaskService` does (`CommandAction.updateUserTask`): its
+assignee (CIB-INT-0099), its owner, its delegation and its own variables (CIB-EXT-0065). BPMN 2.0.2 names a task's
+potential and actual owners (§10.3.4.1) and no operation on them. -/
+inductive TaskOperations where
+  /-- Every update is refused (`task-operations`). -/
+  | refused
+  /-- CIB-INT-0099 and CIB-EXT-0065: each update acts as its `TaskService` call (`Feature.Work.updateUserTask`). -/
+  | taskService
+  deriving DecidableEq
+
 /-- What a process-level Start Event's `camunda:initiator` names (`StartPayload.initiator`), which CIB keeps on the process
 definition from whichever start names it (`BpmnParse.java:1006-1012`). -/
 inductive Initiator where
@@ -700,6 +710,7 @@ structure ProfileOptions where
   startForm : StartForm := .refused
   initiator : Initiator := .refused
   structuredParameters : StructuredParameters := .refused
+  taskOperations : TaskOperations := .refused
   /-- CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none or an empty
   one (AD8, `Hooks.retryCycleOf`); admission refuses one outside what the kernel reads (`profile.defaultRetryCycle`). -/
   defaultRetryCycle : Option String := none

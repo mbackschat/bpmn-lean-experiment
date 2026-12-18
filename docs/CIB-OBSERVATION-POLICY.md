@@ -70,6 +70,8 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `openWaits[].detail.signalRef.id` | `not-claimed` | Signal reference id; the CIB runner addresses a Signal wait by its event name only (`CibSevenOpenWaitProjector.projectSubscriptions`); the kernel writes a Signal reference under `signalNames = identifier` |
 | `openWaits[].detail.signalRef.namespace` | `not-claimed` | Signal reference namespace; the CIB runner addresses a Signal wait by its event name only (`CibSevenOpenWaitProjector.projectSubscriptions`); the kernel writes a Signal reference under `signalNames = identifier` |
 | `openWaits[].detail.assignee` | `engine-observed` | `Task.getAssignee` (`CibSevenOpenWaitProjector.userTaskDetail`) |
+| `openWaits[].detail.owner` | `not-claimed` | kernel-only until the CIB runner maps `updateUserTask` (R-N4, CIB-EXT-0065); a task no host changed carries none |
+| `openWaits[].detail.delegationState` | `not-claimed` | kernel-only until the CIB runner maps `updateUserTask` (R-N4, CIB-EXT-0065); a task no host changed carries none |
 | `openWaits[].detail.candidateUsers` | `adapter-derived` | `userId` of the task's public identity links of type `candidate`, nulls dropped (`CibSevenOpenWaitProjector.userTaskDetail`) |
 | `openWaits[].detail.candidateGroups` | `adapter-derived` | `groupId` of the task's public identity links of type `candidate`, nulls dropped (`CibSevenOpenWaitProjector.userTaskDetail`) |
 | `openWaits[].detail.formKey` | `engine-observed` | `Task.getFormKey`, loaded by `initializeFormKeys` (`CibSevenOpenWaitProjector.userTaskDetail`) |
@@ -92,6 +94,19 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `openWaits[].detail.inputs[].value.type` | `not-claimed` | a typed null, which the value domain rejects until Product 2's forms deliver one |
 | `openWaits[].detail.inputs[].value.value[].name` | `engine-observed` | A host Map's String key (`ScenarioVariableValueProjection.projectMap`), entries sorted by `WireStrings.compare`; a non-String key fails the projection |
 | `openWaits[].detail.inputs[].value.value[].value` | `adapter-derived` | A Map entry's value, which `ScenarioVariableValueProjection.projectHost` projects recursively, as it projects a List's members; the rows of this value classify every nested member's fields, `atCibBoundary` dropping the not-claimed ones at every depth |
+| `openWaits[].detail.locals` | `not-claimed` | kernel-only until the CIB runner maps `updateUserTask` (R-N4, CIB-EXT-0065); a task no host changed carries none |
+| `openWaits[].detail.locals[].name` | `not-claimed` | kernel-only until the CIB runner maps `updateUserTask` (R-N4, CIB-EXT-0065); a task no host changed carries none |
+| `openWaits[].detail.locals[].value` | `not-claimed` | kernel-only until the CIB runner maps `updateUserTask` (R-N4, CIB-EXT-0065); a task no host changed carries none |
+| `openWaits[].detail.locals[].value.kind` | `not-claimed` | kernel-only until the CIB runner maps `updateUserTask` (R-N4, CIB-EXT-0065); a task no host changed carries none |
+| `openWaits[].detail.locals[].value.value` | `not-claimed` | kernel-only until the CIB runner maps `updateUserTask` (R-N4, CIB-EXT-0065); a task no host changed carries none |
+| `openWaits[].detail.locals[].value.coefficient` | `not-claimed` | kernel-only until the CIB runner maps `updateUserTask` (R-N4, CIB-EXT-0065); a task no host changed carries none |
+| `openWaits[].detail.locals[].value.bits` | `not-claimed` | kernel-only until the CIB runner maps `updateUserTask` (R-N4, CIB-EXT-0065); a task no host changed carries none |
+| `openWaits[].detail.locals[].value.carrier` | `not-claimed` | kernel-only until the CIB runner maps `updateUserTask` (R-N4, CIB-EXT-0065); a task no host changed carries none |
+| `openWaits[].detail.locals[].value.epochMs` | `not-claimed` | kernel-only until the CIB runner maps `updateUserTask` (R-N4, CIB-EXT-0065); a task no host changed carries none |
+| `openWaits[].detail.locals[].value.scale` | `not-claimed` | kernel-only until the CIB runner maps `updateUserTask` (R-N4, CIB-EXT-0065); a task no host changed carries none |
+| `openWaits[].detail.locals[].value.type` | `not-claimed` | kernel-only until the CIB runner maps `updateUserTask` (R-N4, CIB-EXT-0065); a task no host changed carries none |
+| `openWaits[].detail.locals[].value.value[].name` | `not-claimed` | kernel-only until the CIB runner maps `updateUserTask` (R-N4, CIB-EXT-0065); a task no host changed carries none |
+| `openWaits[].detail.locals[].value.value[].value` | `not-claimed` | kernel-only until the CIB runner maps `updateUserTask` (R-N4, CIB-EXT-0065); a task no host changed carries none |
 | `openWaits[].detail.channel` | `adapter-decided` | `CibSevenOpenWaitProjector.channel` selects the arm from the Operation or Message reference of the deployed Receive Task or Message Catch Event, and `projectAddressless` stamps the unspecified arm (`CIB-OP-0011`): read from the deployed model; CIB's subscription API exposes only the event name (`CIB-OP-0005`) |
 | `openWaits[].detail.channel.kind` | `adapter-decided` | `CibSevenOpenWaitProjector.channel`: `operationMessage` for an Operation reference, `directMessage` for a Message reference, `unspecifiedMessage` for an addressless Receive Task |
 | `openWaits[].detail.channel.interfaceId` | `adapter-decided` | Interface ID of the referenced Operation, absent from the other arms: read from the deployed model; CIB's subscription API exposes only the event name (`CIB-OP-0005`) |

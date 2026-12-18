@@ -154,7 +154,8 @@ def orderClasses : List OrderClass := [
   ⟨(·.calledBusinessKey == .evaluated), unclaimed⟩,
   ⟨(·.startForm == .initialMetadata), unclaimed⟩,
   ⟨(·.initiator == .installsActor), unclaimed⟩,
-  ⟨(·.structuredParameters == .built), unclaimed⟩]
+  ⟨(·.structuredParameters == .built), unclaimed⟩,
+  ⟨(·.taskOperations == .taskService), unclaimed⟩]
 
 /-- Whether `current` is the schedule `needed`, matched exhaustively so that a new schedule decides its pairs here. -/
 def runsUnder (current needed : BranchSchedule) : Bool :=

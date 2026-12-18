@@ -244,6 +244,10 @@ inductive Commands (hooks : Hooks) (ctx : Ctx) (state after : State) : Prop wher
       (ctx.program.element? item.element).bind (·.activity?) = some (header, payload) →
       hooks.completeUserTask ctx header payload item values state = .ok after →
       Commands hooks ctx state after
+  | updateUserTask {item : OpenItem} {task : UserTaskDetail} {update : UserTaskUpdate} :
+      item ∈ itemList state.openItems → item.kind.view.userTask = some task →
+      hooks.updateUserTask ctx item task update state = .ok after →
+      Commands hooks ctx state after
   | retryIncident {item : OpenItem} {detail : IncidentDetail} :
       item ∈ itemList state.openItems → item.kind.view.incident = some detail →
       hooks.retryIncident ctx item detail state = .ok after →

@@ -500,6 +500,7 @@ test("the profile options are the full record, each non-default selected by the 
     startForm: "refused",
     initiator: "refused",
     structuredParameters: "refused",
+    taskOperations: "refused",
     defaultRetryCycle: null,
     defaultJobRetries: 1,
     inertExtensions: [],
@@ -575,6 +576,7 @@ test("the profile options are the full record, each non-default selected by the 
     startForm: "refused",
     initiator: "refused",
     structuredParameters: "refused",
+    taskOperations: "refused",
     defaultRetryCycle: null,
     defaultJobRetries: 1,
     inertExtensions: [],
@@ -592,10 +594,10 @@ test("the profile options are the full record, each non-default selected by the 
   // A2's window relations each select one option on its own.
   assert.deepEqual(
     [["CIB-EXT-0059", "calledBusinessKey"], ["CIB-EXT-0060", "startForm"], ["CIB-EXT-0061", "implementationKeys"],
-      ["CIB-EXT-0062", "initiator"], ["CIB-EXT-0063", "structuredParameters"]].map(([relation, field]) =>
+      ["CIB-EXT-0062", "initiator"], ["CIB-EXT-0063", "structuredParameters"], ["CIB-EXT-0065", "taskOperations"]].map(([relation, field]) =>
       [field, (kernelProfileOptions([relation!]) as Record<string, unknown>)[field!]]),
     [["calledBusinessKey", "evaluated"], ["startForm", "initialMetadata"], ["implementationKeys", "opaque"],
-      ["initiator", "installsActor"], ["structuredParameters", "built"]]);
+      ["initiator", "installsActor"], ["structuredParameters", "built"], ["taskOperations", "taskService"]]);
   // The wire entry is the IL's `InertExtension`, whose form keeps an attribute and an element of one name apart; only
   // the harness type check (`check:harness-types`) sees a wire type without it.
   const inert: KernelProfileOptions["inertExtensions"][number] = {

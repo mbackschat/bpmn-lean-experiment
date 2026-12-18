@@ -8,7 +8,7 @@
  * alone. Features never call each other: a feature that needs another feature's mechanism enqueues a `Signal`.
  */
 // guard-exception(10): the Hooks layer imports only IL and State and has no family, so a split-off hooks module could not
-// read `Ctx` without a layering finding (`scripts/kernel-structure.ts`, `mayImport`), and its Lean pair, at 680 nonblank
+// read `Ctx` without a layering finding (`scripts/kernel-structure.ts`, `mayImport`), and its Lean pair, at 699 nonblank
 // lines on 2026-12-18, has no size reason to split; the transcription's switch arms make this file the longer half.
 import {
   taskPriority,
@@ -102,6 +102,8 @@ import {
   type OccurrenceName,
   type OccurrenceRef,
   type OpenItem,
+  type UserTaskDetail,
+  type UserTaskUpdate,
   type Origin,
   type Outcome,
   type Raised,
@@ -1087,6 +1089,8 @@ export interface Hooks {
   /** Work: complete an open User Task with the submitted values. */
   readonly completeUserTask: (
     ctx: Ctx, header: Header, payload: ActivityPayload, item: OpenItem, values: readonly Binding[], state: State) => Outcome;
+  /** Work: change the open User Task `item`, whose detail is given, as the host's update says. */
+  readonly updateUserTask: (ctx: Ctx, item: OpenItem, task: UserTaskDetail, update: UserTaskUpdate, state: State) => Outcome;
   /** Work: the outcome of an open effect. */
   readonly effectResult: (ctx: Ctx, item: OpenItem, outcome: EffectOutcome, state: State) => Outcome;
   /** Work: retry the open incident `item`, whose detail is given, for the generation the command names. */
@@ -1240,6 +1244,7 @@ export const defaultHooks: Hooks = {
   completeCall: () => refuse("completeCall"),
   completeBody: () => refuse("completeBody"),
   completeUserTask: () => refuse("completeUserTask"),
+  updateUserTask: () => refuse("updateUserTask"),
   effectResult: () => refuse("effectResult"),
   retryIncident: () => refuse("retryIncident"),
   cancelIncidentProcess: () => refuse("cancelIncidentProcess"),
