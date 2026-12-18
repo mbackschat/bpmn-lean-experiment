@@ -19,7 +19,8 @@ import {
  * Sub-Process's own end listener raises; whether the element has a compensation handler, whose subscription CIB
  * creates before the end listeners run; and whether an Error path maps the element's outputs (CIB-EXT-0016), which a
  * catch writes before the kernel runs the end listeners of the element it cancels, where CIB runs them first
- * (CIB-LIM-0191).
+ * (CIB-LIM-0191); and whether an End Event that interrupts a flow scope enclosing the element can cancel it, whose end
+ * listeners CIB runs before that End Event's own listeners and the kernel after them (CIB-LIM-0193).
  */
 export interface Site {
   readonly process: boolean;
@@ -28,10 +29,12 @@ export interface Site {
   readonly ownErrorHandler: boolean;
   readonly compensated: boolean;
   readonly interruptedOutputs: boolean;
+  readonly flowScopeInterrupted: boolean;
 }
 
 /** The site of a plain element or boundary Event. */
 export const plainSite: Site = { process: false, behindJob: false, multiInstanceSource: false, ownErrorHandler: false, compensated: false, interruptedOutputs: false,
+  flowScopeInterrupted: false,
 };
 
 /** Whether a `camunda:script` selects the listener's implementation. */
@@ -77,7 +80,8 @@ export function listenerHandlerRefusal(
  * The refusal of the `listeners` of one holder at `site`: a script listener first, wherever it stands, then a handler's
  * attribute (`handlerRefusal`), then a process's, a flow's behind a job or from a Multi-Instance element, an end listener whose error the Sub-Process could
  * catch itself, which reruns its end listeners after its own Event Sub-Process completes it (D3, unwitnessed and able to
- * loop), then an end listener a retained compensation follows, and every other.
+ * loop), then an end listener a retained compensation follows, then one whose element's outputs an Error path maps, then
+ * one a flow-scope interruption can cancel, and every other.
  */
 export function siteRefusal(
   bounds: Bounds, delegateRoot: (token: string | null) => string | null, site: Site, listeners: readonly ExecutionListener[],
@@ -95,5 +99,6 @@ export function siteRefusal(
   if (ends && site.ownErrorHandler) return "listener.execution.eventSubProcess.error";
   if (ends && site.compensated) return "listener.execution.compensated";
   if (ends && site.interruptedOutputs) return "listener.execution.interruptedOutputs";
+  if (ends && site.flowScopeInterrupted) return "listener.execution.flowScopeInterrupted";
   return "listener.execution.profile";
 }

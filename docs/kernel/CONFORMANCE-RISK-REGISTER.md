@@ -40,7 +40,7 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,191 | 346 | 988 | 680 |
 
-Of the 680 `gap`, 988 `excluded` and 161 refused `mapped` rows, 669 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 393 admission codes, 163 resolve to Verdicts rows, 70 to Out rows and 160 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 680 `gap`, 988 `excluded` and 161 refused `mapped` rows, 669 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 394 admission codes, 164 resolve to Verdicts rows, 70 to Out rows and 160 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
@@ -72,8 +72,8 @@ Of the 680 `gap`, 988 `excluded` and 161 refused `mapped` rows, 669 resolve to V
 | Verdicts R-15 | 0 | 0 | 0 | 0 | 0 |
 | Verdicts R-16 | 0 | 0 | 0 | 2 | 0 |
 | Verdicts R-17 | 0 | 0 | 4 | 2 | 0 |
-| Verdicts R-18 | 27 | 0 | 10 | 10 | 0 |
-| Verdicts R-19 | 0 | 0 | 4 | 9 | 0 |
+| Verdicts R-18 | 27 | 0 | 10 | 11 | 0 |
+| Verdicts R-19 | 0 | 0 | 4 | 10 | 0 |
 | Verdicts R-N1 | 63 | 0 | 0 | 0 | 0 |
 | Verdicts R-N5 | 18 | 0 | 0 | 0 | 0 |
 | Verdicts R-N4 | 46 | 0 | 0 | 1 | 0 |
@@ -262,7 +262,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `job.retryCycle`, `job.retryCycleExpression`, `profile.defaultRetryCycle` | R-44 |
 | `job.retryCycleRepeated` | R-P1: a second `failedJobRetryTimeCycle` of one element fails CIB's parse (`Element.java:109-111`) |
 | `link.catch`, `link.duplicateCatch`, `link.throwWithOutgoing` | R-P1: `link.catch` `BpmnParse.java:4310,1576`; `link.duplicateCatch` `BpmnParse.java:1576`, CIB-AGR-0018; `link.throwWithOutgoing` `BpmnParse.java:1620,4341` |
-| `listener.execution.blankHandler`, `listener.execution.compensated`, `listener.execution.eventSubProcess.error`, `listener.execution.externalTask`, `listener.execution.interruptedOutputs`, `listener.execution.process` | R-18, R-19 |
+| `listener.execution.blankHandler`, `listener.execution.compensated`, `listener.execution.eventSubProcess.error`, `listener.execution.externalTask`, `listener.execution.flowScopeInterrupted`, `listener.execution.interruptedOutputs`, `listener.execution.process` | R-18, R-19 |
 | `listener.execution.handlerTooLong` | R-P4: `Bounds.textBytes` (`Kernel/IL/Types/Options.lean:585`), refused at `Kernel/Admission/Listeners.lean:47` |
 | `listener.execution.profile` | R-17, R-18, R-19, R-65 |
 | `listener.execution.script` | R-67 |

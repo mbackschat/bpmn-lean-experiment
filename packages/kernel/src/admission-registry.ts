@@ -826,6 +826,29 @@ function retainedExtension(options: ProfileOptions, extension: RetainedExtension
 }
 
 /**
+ * Lean's `flowScopeInterrupted`: whether an End Event that interrupts its flow scope (`Propagation.Thrown`'s
+ * `interruptsFlowScope`) can cancel `entry`: one at `entry`'s own level other than `entry`, or at the level of a Scope
+ * enclosing it. A level is a parent Scope, or a process level, the root's or a called process's.
+ */
+function flowScopeInterrupted(program: Program, entry: Element): boolean {
+  const level = (element: Element): string => {
+    const header = elementHeader(element);
+    if (header.parent !== null) return `scope:${header.parent}`;
+    const process = program.processes.find((candidate) => candidate.children.includes(header.id));
+    return process === undefined ? "root" : `process:${process.definition.key}`;
+  };
+  const ends = program.elements.filter((element) => {
+    const event = elementEvent(element);
+    const record = event === null ? null : eventPayloadThrow(event[1]);
+    return record !== null &&
+      Propagation.throwReading(program.options, neutralSite, Propagation.CancelSite.Caught, record).interruptsFlowScope;
+  });
+  const own = elementHeader(entry).id;
+  return [entry, ...FlowClosure.ancestors(program, elementHeader(entry).parent)].some((enclosing) =>
+    ends.some((interrupting) => elementHeader(interrupting).id !== own && level(interrupting) === level(enclosing)));
+}
+
+/**
  * Lean's `listenerHolders`: the execution listeners of every holder, with the source's name for it and its site: each
  * process level, then each Sequence Flow, then each element and its boundary Events, in program order.
  */
@@ -847,6 +870,7 @@ function listenerHolders(program: Program): ReadonlyArray<readonly [string, List
       ownErrorHandler: scope !== null && eventSubProcessStarts(children).some(([start]) => Subscriptions.catchView(start).errorCode !== null),
       compensated: envelope !== null && envelope.compensationHandlers.length > 0,
       interruptedOutputs: program.options.errorPathOutputs === ErrorPathOutputs.Mapped && envelope !== null && envelope.outputs.length > 0,
+      flowScopeInterrupted: flowScopeInterrupted(program, entry),
     }, held];
   };
   return [

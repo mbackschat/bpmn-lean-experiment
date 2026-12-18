@@ -528,6 +528,19 @@ def retainedExtension (options : ProfileOptions) (extension : RetainedExtension)
       inert.name == extension.name && inert.form == extension.form && !inert.readOn.contains extension.elementType
   then none else some "extension.retained"
 
+/-- Whether an End Event that interrupts its flow scope (`Admission.Propagation.Thrown.interruptsFlowScope`) can cancel
+`entry`: one at `entry`'s own level other than `entry`, or at the level of a Scope enclosing it. A level is a parent
+Scope, or a process level, the root's or a called process's (`Program.inCalledProcess`). -/
+def flowScopeInterrupted (program : Program) (entry : Element) : Bool :=
+  let level (element : Element) : Option ElementId × Option String :=
+    (element.header.parent, if element.header.parent.isSome then none
+      else (program.processes.find? (·.children.contains element.header.id)).map (·.definition.key))
+  let ends := program.elements.filter fun element =>
+    element.event?.any fun (_, payload) => payload.throw?.any fun record =>
+      (Admission.Propagation.throwReading program.options {} .caught record).interruptsFlowScope
+  (entry :: Admission.Flow.ancestors program program.elements.length entry.header.parent).any fun enclosing =>
+    ends.any fun interrupting => interrupting.header.id != entry.header.id && level interrupting == level enclosing
+
 /-- The execution listeners of every holder, with the source's name for it and its site: each process level, then each
 Sequence Flow, then each element and its boundary Events, in program order. -/
 def listenerHolders (program : Program) : List (String × Admission.Listeners.Site × List ExecutionListener) :=
@@ -538,7 +551,8 @@ def listenerHolders (program : Program) : List (String × Admission.Listeners.Si
            (eventSubProcessStarts (payload.children.filterMap program.element?)).any
              fun (start, _) => (Admission.Subscriptions.catchView start).errorCode.isSome
        compensated := entry.envelope?.any (!·.compensationHandlers.isEmpty)
-       interruptedOutputs := program.options.errorPathOutputs == .mapped && entry.envelope?.any (!·.outputs.isEmpty) },
+       interruptedOutputs := program.options.errorPathOutputs == .mapped && entry.envelope?.any (!·.outputs.isEmpty)
+       flowScopeInterrupted := flowScopeInterrupted program entry },
      entry.executionListeners)
   processes.map (fun (id, listeners) => (id, { process := true }, listeners)) ++
     program.flows.map (fun flow =>

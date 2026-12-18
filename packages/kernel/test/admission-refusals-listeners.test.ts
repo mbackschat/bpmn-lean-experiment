@@ -2,11 +2,12 @@
  * Refusal tests of `admission/listeners.ts`: the kernel runs no execution listener, so admission refuses every one, and a
  * site CIB treats apart names its own code: a script listener, a process's, a flow's behind its source's `asyncAfter` job,
  * an element's or a boundary Event's, a flow's from a Multi-Instance element, the end listener of a Sub-Process holding an Error Event Sub-Process, the end listener of an element with a
- * compensation handler, and the end listener of an element whose outputs an Error path maps. A handler's attribute is refused first, as a Service Task's declared implementation is.
+ * compensation handler, the end listener of an element whose outputs an Error path maps, and the end listener of an element an
+ * End Event interrupting its flow scope can cancel. A handler's attribute is refused first, as a Service Task's declared implementation is.
  */
 import {
   activity, append, base, boundary, end, endAfter, errorTrigger, eventEnvelope, eventSubProcess, flow, gateway, loop, mapping, refusalTests,
-  replace, userWork,
+  replace, terminateThrow, userWork,
   scope, start, task, variable, withEventEnvelope, withEventSubProcessStart, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -53,6 +54,18 @@ const scopeWithHandler = (trigger: Json, env: Json) => (program: Json): Json =>
 const compensatedTask = (env: Json) => (program: Json): Json =>
   append(taskWith({ compensationHandlers: ["H"], ...env })(program),
     activity("H", "manual", { incoming: [], outgoing: [], forCompensation: true }));
+
+/** The base program whose End `E` throws `record`, a Terminate interrupting the process level, and whose `T` has `env`. */
+const terminating = (record: Json | string, env: Json) => (program: Json): Json =>
+  taskWith(env)(replace(program, "E", end("E", record)));
+
+/** `T` an embedded Sub-Process `TS -> TSEnd` whose End `TSEnd` has `env`, beside a Terminate End `E` at the process level. */
+const terminatingAround = (env: Json) => (program: Json): Json => {
+  const nested = endAfter(append(task(scope("T", "embedded"))(replace(program, "E", end("E", terminateThrow))),
+    start("TS", null, [], "T")), "TS");
+  return { ...nested, elements: (nested.elements as Json[]).map((entry) => elementIdOf(entry) === "TSEnd" ? withEventEnvelope(entry, env) : entry) };
+};
+const elementIdOf = (entry: Json): string => ((Object.values(entry)[0] as Json).header as Json).id as string;
 
 /** `T` a User Task with the output `y = x` and `env`, under `errorPathOutputs` `path`. */
 const mappedTask = (path: string, env: Json) => (program: Json): Json =>
@@ -155,6 +168,33 @@ const rows: Row[] = [
     code: "listener.execution.profile",
     description: "the start listener of an Activity whose outputs an Error path maps",
     mutate: mappedTask("mapped", { listeners: [handler("start")] }),
+  },
+  {
+    code: "listener.execution.flowScopeInterrupted",
+    description: "the end listener of an Activity beside a Terminate End, which CIB runs cancelled before the End's own listeners",
+    mutate: terminating(terminateThrow, { listeners: [handler("end")] }),
+    control: terminating(terminateThrow, {}),
+  },
+  {
+    code: "listener.execution.flowScopeInterrupted",
+    description: "the end listener of an Event inside a Sub-Process a Terminate End beside it can cancel",
+    mutate: terminatingAround({ listeners: [handler("end")] }),
+    control: terminatingAround({}),
+  },
+  {
+    code: "listener.execution.profile",
+    description: "the start listener of an Activity beside a Terminate End",
+    mutate: terminating(terminateThrow, { listeners: [handler("start")] }),
+  },
+  {
+    code: "listener.execution.profile",
+    description: "the end listener of the Terminate End itself, which runs after it interrupts",
+    mutate: (program) => replace(program, "E", withEventEnvelope(end("E", terminateThrow), { listeners: [handler("end")] })),
+  },
+  {
+    code: "listener.execution.profile",
+    description: "the end listener of an Activity beside a None End",
+    mutate: terminating("none", { listeners: [handler("end")] }),
   },
   {
     code: "listener.execution.blankHandler",

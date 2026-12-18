@@ -763,6 +763,7 @@
         "listener.execution.eventSubProcess.error",
         "listener.execution.externalTask",
         "listener.execution.field",
+        "listener.execution.flowScopeInterrupted",
         "listener.execution.handlerTooLong",
         "listener.execution.interruptedOutputs",
         "listener.execution.process",

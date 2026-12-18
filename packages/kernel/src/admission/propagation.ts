@@ -155,7 +155,10 @@ function cancelRecord(cancelSite: CancelSite): string | null {
  * What a throw is read for besides its refusal: whether its raise may reach a catcher (an Error, Escalation or Cancel,
  * or a bound Message throw, whose effect may fail with a business Error), whether it begins compensation handlers (a
  * Compensation throw, or a Cancel End, which compensates its Transaction, §10.3.5), the code of the Error it raises
- * (`admission/flow/closure.ts` `Reading.errorCode`) and whether it raises an Escalation. What its receivers install is
+ * (`admission/flow/closure.ts` `Reading.errorCode`), whether it raises an Escalation and whether CIB starts its End Event
+ * by interrupting the flow scope, ending every execution there, cancelled, before the Event's own listeners run
+ * (`ActivityStartBehavior.INTERRUPT_FLOW_SCOPE`: a Terminate End's, `BpmnParse.java:3173`, and a Cancel End's, `:3166`).
+ * What its receivers install is
  * `il/footprint.ts` `writes`'s.
  */
 export type Thrown = Readonly<{
@@ -165,9 +168,12 @@ export type Thrown = Readonly<{
   compensates: boolean;
   errorCode: Readonly<{ code: string | null }> | null;
   escalates: boolean;
+  interruptsFlowScope: boolean;
 }>;
 
-const nothingThrown: Thrown = { refusal: null, endOnly: null, raises: false, compensates: false, errorCode: null, escalates: false };
+const nothingThrown: Thrown = {
+  refusal: null, endOnly: null, raises: false, compensates: false, errorCode: null, escalates: false, interruptsFlowScope: false,
+};
 
 /**
  * The refusal of a definition the BPMN 2.0.2 tables do not list for a throw (`UnlistedThrow`), under every profile:
@@ -202,7 +208,7 @@ export function throwReading(options: ProfileOptions, site: ThrowSite, cancelSit
     case ThrowTag.None:
       return nothingThrown;
     case ThrowTag.Terminate:
-      return { ...nothingThrown, endOnly: "throw.intermediate.terminate" };
+      return { ...nothingThrown, endOnly: "throw.intermediate.terminate", interruptsFlowScope: true };
     // A thrown Error or Escalation without a code, which BPMN 2.0.2 requires of an executable Process's throw (Tables
     // 8.41, 8.42): the reader carries none when the reference or its code is absent, and for an empty Escalation code,
     // which CIB-INT-0097 reads as none. CIB refuses deploying an Error End whose code is empty, which CIB-INT-0097 reads
@@ -211,7 +217,8 @@ export function throwReading(options: ProfileOptions, site: ThrowSite, cancelSit
       return { ...nothingThrown, raises: true, escalates: true,
         refusal: record.payload.code === null ? "throw.escalation.withoutCode" : null };
     case ThrowTag.Cancel:
-      return { ...nothingThrown, refusal: cancelRecord(cancelSite), endOnly: "throw.intermediate.cancel", raises: true, compensates: true };
+      return { ...nothingThrown, refusal: cancelRecord(cancelSite), endOnly: "throw.intermediate.cancel", raises: true, compensates: true,
+        interruptsFlowScope: true };
     case ThrowTag.Error:
       return { ...nothingThrown, raises: true, errorCode: { code: record.payload.code }, endOnly: "throw.intermediate.error",
         refusal: record.payload.code === null ? "throw.error.withoutCode"
