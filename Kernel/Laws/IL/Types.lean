@@ -482,6 +482,14 @@ theorem boundary?_boundaryOf {program : Program} {id : ElementId} {host : Elemen
   have equal : located = boundary := congrArg Prod.snd same
   exact ⟨⟨element, member, envelope, has, located, List.mem_of_find?_eq_some find, named⟩, equal ▸ named⟩
 
+/-- What `Program.executionListeners` reads: an element's own listeners, else a boundary's, else none. -/
+theorem executionListeners_eq (program : Program) (id : ElementId) : program.executionListeners id =
+    match program.element? id with
+    | some element => element.executionListeners
+    | none => ((program.boundary? id).map (·.2.envelope.listeners)).getD [] := by
+  unfold Program.executionListeners
+  rfl
+
 /-- The boundary `Program.boundary?` finds is one its host's envelope declares, under the identifier it was asked for. -/
 theorem boundary?_declared {program : Program} {id : ElementId} {host : Element} {boundary : Boundary}
     (found : program.boundary? id = some (host, boundary)) :

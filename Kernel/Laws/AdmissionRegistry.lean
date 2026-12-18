@@ -14,6 +14,7 @@ import Kernel.Laws.Admission.Scopes
 import Kernel.Laws.Admission.Subscriptions
 import Kernel.Laws.Admission.Work
 import all Kernel.AdmissionRegistry
+import Kernel.Laws.Admission.Listeners
 
 /-! # Laws of the admission registry
 
@@ -85,6 +86,36 @@ theorem membership_of_admit {program : Program} (admitted : AdmissionRegistry.ad
   have passed := findings_nil_of_admit admitted .membership (by simp [Check.sequence])
   refine Option.eq_none_iff_forall_ne_some.mpr fun code found => ?_
   simp [Check.findings, unlocated, found] at passed
+
+/-- **D9's premise for admitted programs.** An admitted program declares no execution listener, on any element or
+boundary, so the theorems that state a run only where every start listener is silent (`Proofs.Step.ExclusiveArrival`,
+`Laws.Step.gatewayBegin_idle`'s `unheard`, through `Laws.Listeners.listen_silent`) hold for it with no open premise. -/
+theorem silent_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    ∀ id, program.executionListeners id = [] := by
+  have passed := findings_nil_of_admit admitted .listeners (by simp [Check.sequence])
+  simp only [Check.findings, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
+  have holds : ∀ entry ∈ listenerHolders program, entry.2.2 = [] := fun _ member =>
+    Laws.Admission.Listeners.siteRefusal_none (passed _ member)
+  unfold listenerHolders at holds
+  intro id
+  rw [Laws.IL.executionListeners_eq]
+  cases found : program.element? id with
+  | some element =>
+    refine holds (element.header.id.value, ?site, element.executionListeners) ?member
+    case member =>
+      refine List.mem_append_right _ (List.mem_flatMap.mpr ⟨element, Laws.IL.element?_mem found, ?_⟩)
+      exact List.mem_cons_self
+  | none =>
+    cases located : program.boundary? id with
+    | none => simp only [Option.map_none, Option.getD_none]
+    | some pair =>
+      obtain ⟨host, boundary⟩ := pair
+      obtain ⟨member, envelope, rest⟩ := Laws.IL.boundary?_declared located
+      obtain ⟨has, declared, -⟩ := rest
+      refine holds (boundary.id.value, {}, boundary.envelope.listeners) ?_
+      refine List.mem_append_right _ (List.mem_flatMap.mpr ⟨host, member, List.mem_cons_of_mem _ ?_⟩)
+      simp only [has, Option.map_some, Option.getD_some]
+      exact List.mem_map_of_mem declared
 
 /-- **The identifier bridge.** An admitted program's elements and boundaries are the ones their identifiers look up. -/
 theorem canonical_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
