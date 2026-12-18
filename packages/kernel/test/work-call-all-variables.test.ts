@@ -13,7 +13,7 @@ import { decodeProgram, rootScope, step, stimulusFromJson, valuesOf, variablesOf
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, allVariables, append, base, boundary, callWork, definitionRef, end, escalationTrigger, flow, literalValue, mapping,
+  activity, allVariables, append, base, boundary, callWork, definitionRef, end, escalationTrigger, flow, literalValue, loop, mapping,
   start, task, userWork, wired, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -123,4 +123,27 @@ test("an out all entry and a value copy of one name: the later in document order
 test("a local out all entry keeps the counters, as CIB filters only the outward map, landing where the Call's locals live", () => {
   // Without `localValues: activityLocals` the Call has no frame, so its locals live in the enclosing root (R-50).
   assert.deepEqual(rootHeld(returning([allVariables(true)])), [["loopCounter", held("1")], ["nrOfInstances", held("5")], ["x", held("called")]]);
+});
+
+/**
+ * A parallel Multi-Instance Call with both all entries under `MultiInstanceCounters.cibLocals`: each called root receives
+ * the instance's `loopCounter` and the body's counters, and the outward map writes `loopCounter` back to the instance
+ * that holds it, unchanged, so the instance's count check (CIB-LIM-0020, `countInstance`) passes and the body completes.
+ */
+test("a looping Call's all entries write its loopCounter back through the counter check", () => {
+  const looping = activity("T", callWork({ inputs: [allVariables()], outputs: [allVariables()] }),
+    { multiInstance: loop({ inputDataItem: null, outputDataItem: null }) });
+  const called = withFlows(append(task(looping)(base()), start("CS"), end("CE", "none")), flow("CS_out", "CS", "CE"));
+  const result = decodeProgram(wired(withOptions({
+    ...called,
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
+  }, { undeclaredWrite: "atInstanceRoot", multiInstanceCounters: "cibLocals" })));
+  assert.ok(result.ok, result.ok ? "" : result.refusal);
+  const stimulus = stimulusFromJson({
+    commandId: "c", kind: "start", instanceId: "I", variables: [{ name: "items", value: { kind: "stringList", value: ["a", "b"] } }],
+  });
+  assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
+  const outcome = step(result.value, null, stimulus.value[1]);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.equal(outcome.value.status, "completed");
 });
