@@ -633,7 +633,7 @@ theorem compact_startsPlaced {program : Program} (ran : compactSpec schedule sta
     (stand : InstancesStand s) (placed : StartsPlaced program s) : StartsPlaced program t := by
   intro item member site
   obtain ⟨old, inside, rfl⟩ := compact_item ran member
-  have oldSite : old.site = .start := by cases hs : old.site <;> simp [hs] at site ⊢
+  have oldSite : old.site = .start := (Laws.State.mapHost_eq_start _ _).mp site
   obtain ⟨entry, entryIn, named⟩ := List.mem_map.mp (owned.itemScopes old inside)
   have kept := compact_scopeRecord_mem ran (scopeList_nodup distinct.scopesKeyed) (standing_apart counted rooted issued) entryIn
   have children : declaredAt program t (renameScope (commitRenaming schedule start log s) entry.id) =
