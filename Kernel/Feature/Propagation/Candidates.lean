@@ -28,17 +28,18 @@ def best? {α : Type} (ctx : Ctx) (raised : Raised) (trigger : α → Trigger) (
     | some caught, some (best, _) => if caught.rank < best.rank then some (caught, candidate) else chosen) none).map
     fun (caught, candidate) => (candidate, caught.writes)
 
-/-- The candidates a raise may take at the scope occurrence `scope`, or among its host's boundaries (`none`): every
-one, or for an Error exit's re-raise only the element its throw decided, at the scope occurrence it decided it in
-(`Origin.decided`), so the re-raise reaches that catch whatever its compensation changed on the way: an Event
-Sub-Process's start or a boundary that the compensation's state would now offer or withhold is no longer a choice, and
-the same element declared again further out is none either. -/
-def decidedOnly {α : Type} (origin : Origin) (scope : Option ScopeOccurrenceId) (element : α → ElementId)
+/-- The candidates a raise may take where `decidedAt` holds of the scope occurrence its catch was decided in: every
+one, or for an Error exit's re-raise only the element its throw decided, and only where `decidedAt` accepts the scope
+occurrence it decided it in (`Origin.decided`), so the re-raise reaches that catch whatever its compensation changed on
+the way: an Event Sub-Process's start or a boundary that the compensation's state would now offer or withhold is no
+longer a choice, and the same element declared at another scope occurrence is none either. A level passes its own scope
+occurrence; the host's boundaries, the scope occurrence the host owns (`State.exitOwner?`). -/
+def decidedOnly {α : Type} (origin : Origin) (decidedAt : ScopeOccurrenceId → Bool) (element : α → ElementId)
     (candidates : List α) : List α :=
   match origin.decided with
   | none => candidates
   | some decided =>
-    if scope.all (· == decided.scope) then candidates.filter fun candidate => element candidate == decided.element
+    if decidedAt decided.scope then candidates.filter fun candidate => element candidate == decided.element
     else []
 
 def boundariesOf (ctx : Ctx) (element : ElementId) : List Boundary :=

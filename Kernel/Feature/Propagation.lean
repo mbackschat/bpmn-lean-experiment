@@ -333,9 +333,9 @@ def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origi
             | some (boundary, writes) => contextFires hooks ctx origin record.scope boundary writes state
             | none => searchScopes hooks ctx raised origin state fuel (some raising) (some record.scope)
       else do
-      let handlers := decidedOnly origin (some occurrence.id) (·.1) (levelCandidates ctx origin state occurrence jumped)
+      let handlers := decidedOnly origin (· == occurrence.id) (·.1) (levelCandidates ctx origin state occurrence jumped)
       let handled := best? ctx raised (·.2.1.trigger) handlers
-      let attached := decidedOnly origin (some occurrence.id) (·.id) <| match occurrence.element, occurrence.parent with
+      let attached := decidedOnly origin (· == occurrence.id) (·.id) <| match occurrence.element, occurrence.parent with
         | some element, some _ => if role == .multiInstanceInstance then [] else boundariesOf ctx element
         | _, _ => []
       let bounded := best? ctx raised (·.subscription.trigger) attached
@@ -360,7 +360,8 @@ mapped Error-path outputs, as CIB sets them on the task's execution before destr
 standing, and it leaves where the search decides (`hostLeaves`). An Error exit's re-raise searches the same way but
 offers only the catch its throw decided (`decidedOnly`). -/
 def raise (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin) (state : State) : Outcome :=
-  let hostBoundaries := decidedOnly origin none (·.id) <|
+  let hostBoundaries := decidedOnly origin (fun scope => (state.exitOwner? scope).any fun owner => origin.host == some owner.id)
+    (·.id) <|
     if ctx.runsAsInstance state origin.element origin.scope then [] else boundariesOf ctx origin.element
   match origin.host, best? ctx raised (·.subscription.trigger) hostBoundaries with
   | some host, some (boundary, writes) =>

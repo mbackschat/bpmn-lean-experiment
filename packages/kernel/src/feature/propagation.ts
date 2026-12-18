@@ -542,9 +542,9 @@ function searchScopes(
       current = record.scope;
       continue;
     }
-    const handlers = decidedOnly(origin, occurrence.id, ([element]) => element, levelCandidates(ctx, origin, state, occurrence, jumped));
+    const handlers = decidedOnly(origin, (scope) => scope === occurrence.id, ([element]) => element, levelCandidates(ctx, origin, state, occurrence, jumped));
     const handled = best(ctx, raised, ([, subscription]) => subscription.trigger, handlers);
-    const attached = decidedOnly(origin, occurrence.id, (boundary) => boundary.id,
+    const attached = decidedOnly(origin, (scope) => scope === occurrence.id, (boundary) => boundary.id,
       occurrence.element === null || scopeOccurrenceParent(occurrence) === null || role === ScopeRole.MultiInstanceInstance
         ? []
         : boundariesOf(ctx, occurrence.element));
@@ -580,7 +580,8 @@ function searchScopes(
  * standing, and it leaves where the search decides (`hostLeaves`).
  */
 export function raise(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin: Origin, state: State): Outcome {
-  const hostBoundaries = decidedOnly(origin, null, (boundary) => boundary.id,
+  const hostBoundaries = decidedOnly(origin, (scope) => origin.host !== null && exitOwner(state, scope)?.id === origin.host,
+    (boundary) => boundary.id,
     ctxRunsAsInstance(ctx, state, origin.element, origin.scope) ? [] : boundariesOf(ctx, origin.element));
   const caught = origin.host === null ? null : best(ctx, raised, (boundary) => boundary.subscription.trigger, hostBoundaries);
   if (caught !== null && origin.host !== null) {
