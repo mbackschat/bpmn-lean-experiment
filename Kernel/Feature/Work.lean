@@ -504,6 +504,56 @@ def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Va
   let state ← if outward.isEmpty then .ok state else write ctx (frame.getD origin.scope) outward writer state
   write ctx origin.scope written writer state
 
+/-- Raise the business Error `code` from the effect `item`: `variables` written outward from it first, as CIB sets an
+external task worker's report before it raises a matching error definition (`ExternalTaskEntity.java:402-417`,
+`:519-530`, R-N3 E2), then `patch`, the values the Activity holds as it raises, which its frame or instance carries to the
+Error path (`Origin.patch`) and one without them writes beside it (`raisedLocals`). -/
+def raiseFrom (ctx : Ctx) (item : OpenItem) (place : LocalPlace) (code : String) (message : Option String)
+    (variables patch : List (String × Value)) (state : State) : Outcome := do
+  match ctx.program.options.errorPathOutputs with
+  | .mapped => .ok ()
+  | .none => if !patch.isEmpty then .error (.rejected "error-path-outputs-not-accepted")
+  let some owner := state.occurrence? item.id.occurrence
+    | .error (.semanticFailure .invariant "effect-result-without-occurrence")
+  let source := state.occurrenceSource item.id.occurrence
+  let written := if variables.isEmpty then state
+    else state.signal (.write (state.ownScope item.id.occurrence item.scope) variables { rule := .outward, source })
+  let locals := if ctx.program.options.localValues == .outputSet then [] else patch
+  .ok ((raisedLocals place source item.scope locals written).signal (.raise (.error code message)
+    { element := item.element, scope := item.scope, activation := owner.activation, thrower := some item.id.occurrence,
+      host := some item.id.occurrence, patch }))
+
+/-- The code of the first of an external task's error definitions that holds, read by `context` (R-N3 E5): one without
+an `errorRef`, so without a code, is skipped, one without an expression never holds, and only `true` holds, as CIB's
+`Boolean.TRUE.equals` reads it (`ExternalTaskEntity.java:533-545`). A failing evaluation rolls the worker's completion
+back, and is no match on its failure report (`lenient`), where CIB logs it and goes on. -/
+def definedError (ctx : Ctx) (context : EvalContext) (lenient : Bool) :
+    List ExternalErrorDefinition → Except Failure (Option String)
+  | [] => .ok none
+  | definition :: rest =>
+    match definition.errorRef, definition.code, definition.expression with
+    | some _, some code, some expression =>
+      match ctx.evaluate context expression with
+      | .value value =>
+        match value with
+        | .bool holds => if holds then .ok (some code) else definedError ctx context lenient rest
+        -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
+        | .double _ | .date _ => .error (.unsupported "value-kind")
+        | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
+          definedError ctx context lenient rest
+      | .failure failure => if lenient then definedError ctx context lenient rest else .error (.rolledBack failure)
+      | .unsupported unsupported => .error (.unsupported unsupported)
+      | .request request => .error (.request request)
+    | none, _, _ | some _, none, _ | some _, some _, none => definedError ctx context lenient rest
+
+/-- What an external task's error definitions read on a worker's report (R-N3 E6): the report's locals over its
+variables over the task's own frame, or its scope's chain without one, as CIB reads them after it set the report on the
+task's execution, where a name the chain holds took the new value. -/
+def workerReads (ctx : Ctx) (state : State) (item : OpenItem) (variables locals : List (String × Value)) : EvalContext :=
+  let frame := (state.localScope? item.id.occurrence).getD item.scope
+  { variables := locals ++ variables ++ state.visible ctx.program frame, nowMs := state.logicalTimeMs
+    bounds := ctx.program.options.bounds }
+
 /-- An effect's technical failure without a worker's report: refused unless the profile opens an incident, else one
 failed run of the effect's job (`effectResult`). -/
 def technicalFailure (ctx : Ctx) (item : OpenItem) (message : Option String) (state : State) : Outcome :=
@@ -545,9 +595,12 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
   let rule := ctx.program.options.localValues
   let place := localPlace ctx item.element item.id.occurrence item.scope state
   let locals (values : List (String × Value)) := if rule == .outputSet then [] else values
+  let definitions := ((activity.bind (·.work.service?)).bind (·.declared)).elim [] (·.errorDefinitions)
   match outcome with
   | .success patch workerLocals => do
     admitValues ctx.program.options.bounds ((patch ++ workerLocals).map (·.2))
+    if let some code ← definedError ctx (workerReads ctx state item patch workerLocals) false definitions then
+      return ← raiseFrom ctx item place code (item.kind.view.effect.bind (·.errorMessage)) patch workerLocals state
     let results := (activity.map (·.work.results)).getD []
     -- A worker's locals follow the result's other values, which take the same place (`localPlace`), so a local
     -- replaces the value of its name, as CIB writes its `localVariables` after its `variables`
@@ -565,15 +618,7 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
     .ok (installed.signal (effectCompletion place rule item.id.occurrence own rest))
   | .businessFailure code message patch => do
     admitValues ctx.program.options.bounds (patch.map (·.2))
-    match ctx.program.options.errorPathOutputs with
-    | .mapped => .ok ()
-    | .none => if !patch.isEmpty then .error (.rejected "error-path-outputs-not-accepted")
-    let some owner := state.occurrence? item.id.occurrence
-      | .error (.semanticFailure .invariant "effect-result-without-occurrence")
-    let activation := owner.activation
-    .ok ((raisedLocals place (state.occurrenceSource item.id.occurrence) item.scope (locals patch) state).signal (.raise (.error code message)
-      { element := item.element, scope := item.scope, activation, thrower := some item.id.occurrence, host := some item.id.occurrence
-        patch }))
+    raiseFrom ctx item place code message [] patch state
   -- A worker's failure report writes its variables, then its locals, where a success would, but its task stays and no
   -- Conditional item is offered the writes (`Writer.offered`); it stores its message and sets the task's retries to its
   -- absolute count, opening the incident at 0 (`ExternalTaskEntity.java:402-422`, `:443-453`; R-N3 E3, E4, E7).
@@ -584,6 +629,9 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
     | .incident =>
       admitValues ctx.program.options.bounds ((worker.variables ++ worker.locals).map (·.2))
       let some detail := item.kind.view.effect | .error (.semanticFailure .invariant "effect-result-without-effect")
+      -- A matching definition raises with the message just stored; its raise runs on, so its writes are offered.
+      if let some code ← definedError ctx (workerReads ctx state item worker.variables worker.locals) true definitions then
+        return ← raiseFrom ctx item place code (message.map cutCause) worker.variables worker.locals state
       let source := state.occurrenceSource item.id.occurrence
       let written := if worker.variables.isEmpty then state
         else state.signal (.write (state.ownScope item.id.occurrence item.scope) worker.variables

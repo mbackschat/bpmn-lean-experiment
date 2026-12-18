@@ -93,6 +93,7 @@ import {
   mappingExpression,
   valueSourceLiteral,
 } from "../il/types.js";
+import type { ExternalErrorDefinition } from "../il/types/work.js";
 import * as Decision from "./work/decision.js";
 
 /**
@@ -826,17 +827,28 @@ function script(options: ProfileOptions, work: ScriptWork): string | null {
  * handler (CIB ignores a blank `class` or `expression` and refuses the task, and fails a blank delegate expression when
  * it runs, `BpmnParse.java:2286-2304`); one over `Bounds.textBytes` would not fit the host's identifiers; an external
  * task whose topic is not the literal its text keys, an expression CIB evaluates per execution
- * (`BpmnParse.java:2468-2478`, `:4870-4876`), a routing the host does not model, a forward-compatible restriction; and an
- * external task's error definitions, which CIB evaluates on the worker's completion and failure
- * (`ExternalTaskEntity.java:519-545`), a raise the effect contract does not carry until H1.
+ * (`BpmnParse.java:2468-2478`, `:4870-4876`), a routing the host does not model, a forward-compatible restriction.
  */
 function declaredImplementation(bounds: Bounds, declared: DeclaredImplementation): string | null {
   if (/^[\u0000-\u0020]*$/u.test(declared.text)) return "work.service.blankImplementation";
   if (utf8ByteSize(declared.text) > bounds.textBytes) return "work.service.implementationTooLong";
   if (declared.family === ImplementationFamily.ExternalTask &&
     (declared.topic === null ? null : valueSourceLiteral(declared.topic)) !== declared.text) return "work.service.topicExpression";
-  if (declared.errorDefinitions.length > 0) return "work.service.externalErrorDefinition";
   return null;
+}
+
+/**
+ * An external task's error definition, which `feature/work.ts#definedError` evaluates on its worker's report
+ * (CIB-EXT-0066): its expression under `Evaluator.Juel` as the Task fields level reads it (`reading`), refused under
+ * Simple Boolean, which CIB does not read; and its `camunda:errorCodeVariable` or `errorMessageVariable`, which CIB
+ * parses and nothing on the throwing side reads (`BpmnParse.java:3365-3386`), so a model carrying one expects what CIB
+ * does not do, a forward-compatible restriction (R-N3 E5).
+ */
+function errorDefinition(options: ProfileOptions, reading: (expression: Expression) => string | null,
+  definition: ExternalErrorDefinition): string | null {
+  if (definition.codeVariable !== null || definition.messageVariable !== null) return "work.service.externalErrorDefinition.variables";
+  if (definition.expression === null) return null;
+  return options.evaluator === Evaluator.Juel ? reading(definition.expression) : "work.service.externalErrorDefinition.expression";
 }
 
 /** A declared implementation's `camunda:properties`, read only by an external task's worker. */
@@ -865,12 +877,14 @@ function externalProperties(family: ImplementationFamily, properties: readonly E
  * (`work.service.connector`): CIB runs it in place of any implementation, a call whose effect contract is not designed
  * (R-39).
  */
-function service(options: ProfileOptions, work: ServiceWork): string | null {
+function service(options: ProfileOptions, reading: (expression: Expression) => string | null, work: ServiceWork): string | null {
   if (work.connector !== null) return "work.service.connector";
   if (work.taskDefinition && options.configuredTask === ConfiguredTask.Refused) return "work.configuredTask";
   if (work.keyed && options.implementationKeys === ImplementationKeys.Refused) return "work.service.unboundImplementation";
   const declared = work.declared === null ? null
-    : declaredImplementation(options.bounds, work.declared) ?? externalProperties(work.declared.family, work.properties);
+    : declaredImplementation(options.bounds, work.declared) ??
+      work.declared.errorDefinitions.reduce<string | null>((found, definition) => found ?? errorDefinition(options, reading, definition), null) ??
+      externalProperties(work.declared.family, work.properties);
   if (declared !== null) return declared;
   if (work.resultVariable !== null && work.declared?.family !== ImplementationFamily.Expression) return "work.service.resultVariable";
   if (work.fields.length > 0) return "work.field";
@@ -924,7 +938,7 @@ function work(program: Program, header: Header, payload: ActivityPayload, readin
     case WorkTag.Receive:
       return receive(program.options, assigned.payload, payload.envelope);
     case WorkTag.Service:
-      return service(program.options, assigned.payload) ?? externalOutflows(program.options, payload.envelope, assigned.payload);
+      return service(program.options, reading, assigned.payload) ?? externalOutflows(program.options, payload.envelope, assigned.payload);
     case WorkTag.Send:
       return "work.send";
     case WorkTag.Script:

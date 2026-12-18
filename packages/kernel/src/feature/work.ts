@@ -60,7 +60,7 @@ import {
   TaskOperations,
   programCallerDeployment,
 } from "../il/types.js";
-import { workService } from "../il/types/work.js";
+import { workService, type ExternalErrorDefinition } from "../il/types/work.js";
 import {
   EffectOutcomeTag,
   FailureCauseTag,
@@ -902,20 +902,23 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
   const rule = ctx.program.options.localValues;
   const place = localPlace(ctx, item.element, item.id.occurrence, item.scope, state);
   const locals = (values: readonly Binding[]): readonly Binding[] => rule === LocalValues.OutputSet ? [] : values;
+  const activity = element === null ? null : elementActivity(element);
+  const definitions = (activity === null ? null : workService(activity[1].work))?.declared?.errorDefinitions ?? [];
   switch (outcome.tag) {
     case EffectOutcomeTag.Success: {
       const admitted = admitValues(ctx.program.options.bounds, [...outcome.outputs, ...outcome.locals].map(([, value]) => value));
       if (!admitted.ok) return failedWith(admitted.failure);
-      const activity = element === null ? null : elementActivity(element);
+      const defined = definedError(ctx, workerReads(ctx, state, item, outcome.outputs, outcome.locals), false, definitions);
+      if (!defined.ok) return defined;
+      const stored = openKindView(item.kind).effect?.errorMessage ?? null;
+      if (defined.value !== null) return raiseFrom(ctx, item, place, defined.value, stored, outcome.outputs, outcome.locals, state);
       const results = activity === null ? [] : workResults(activity[1].work);
       const own = outcome.outputs.filter(([name]) => results.includes(name));
       // A worker's locals follow the result's other values, which take the same place (`localPlace`), so a local
       // replaces the value of its name, as CIB writes its `localVariables` after its `variables`
       // (`ExternalTaskEntity.java:509-517`, R-N3 E1).
-      const rest = [
-        ...outcome.outputs.filter(([name]) => !results.includes(name) && !outcome.locals.some(([local]) => local === name)),
-        ...outcome.locals,
-      ];
+      const rest = [...outcome.outputs.filter(([name]) => !results.includes(name) && !outcome.locals.some(([local]) => local === name)),
+        ...outcome.locals];
       // An instance that is its own frame writes no outputs under `ActivityLocals` (`effectCompletion`), but a failure
       // of theirs still fails the result, so they are evaluated here for it.
       if (place.tag === LocalPlaceTag.Instance && rule === LocalValues.ActivityLocals) {
@@ -934,19 +937,7 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
     case EffectOutcomeTag.BusinessFailure: {
       const admitted = admitValues(ctx.program.options.bounds, outcome.outputs.map(([, value]) => value));
       if (!admitted.ok) return failedWith(admitted.failure);
-      const accepted = errorPatchAccepted(ctx, outcome.outputs);
-      if (!accepted.ok) return failedWith(accepted.failure);
-      const owner = occurrenceOf(state, item.id.occurrence);
-      if (owner === null) return semanticFailure(SemanticCause.Invariant, "effect-result-without-occurrence");
-      const activation = owner.activation;
-      return committed(signal(raisedLocals(place, occurrenceSource(state, item.id.occurrence), item.scope, locals(outcome.outputs), state), {
-        tag: SignalTag.Raise,
-        event: { tag: RaisedTag.Error, code: outcome.code, message: outcome.message },
-        origin: {
-          element: item.element, scope: item.scope, activation, thrower: item.id.occurrence, host: item.id.occurrence,
-          patch: outcome.outputs, decided: null,
-        },
-      }));
+      return raiseFrom(ctx, item, place, outcome.code, outcome.message, [], outcome.outputs, state);
     }
     case EffectOutcomeTag.TechnicalFailure:
       if (outcome.worker !== null) {
@@ -963,29 +954,25 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
             if (!admitted.ok) return failedWith(admitted.failure);
             const detail = openKindView(item.kind).effect;
             if (detail === null) return semanticFailure(SemanticCause.Invariant, "effect-result-without-effect");
+            const defined = definedError(ctx, workerReads(ctx, state, item, worker.variables, worker.locals), true, definitions);
+            if (!defined.ok) return defined;
+            const message = outcome.message === null ? null : cutCause(outcome.message);
+            if (defined.value !== null) return raiseFrom(ctx, item, place, defined.value, message, worker.variables, worker.locals, state);
             const source = occurrenceSource(state, item.id.occurrence);
-            const variables = worker.variables.length === 0 ? state : signal(state, {
-              tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: worker.variables,
-              writer: { rule: WriteRule.Outward, source, offered: false },
-            });
+            const variables = worker.variables.length === 0 ? state : signal(state, { tag: SignalTag.Write,
+              scope: ownScope(state, item.id.occurrence, item.scope), writes: worker.variables, writer: { rule: WriteRule.Outward, source, offered: false } });
             // A loop instance that is its own frame takes the locals the completion would carry (`effectCompletion`).
             const target: LocalPlace = place.tag === LocalPlaceTag.Instance ? { tag: LocalPlaceTag.Frame, scope: item.scope } : place;
             const written = localWrites(target, source, item.scope, worker.locals, variables, false);
             if (!written.ok) return written;
-            const stored = { ...detail, errorMessage: outcome.message === null ? undefined : cutCause(outcome.message) };
-            const { errorMessage, ...rest } = stored;
-            const next = errorMessage === undefined ? rest : stored;
-            if (worker.retries !== 0) {
-              return committed(rekindItem(written.value, item.id, { tag: OpenKindTag.Effect, detail: { ...next, retries: worker.retries } }));
-            }
+            const { errorMessage, ...rest } = detail;
+            const next = message === null ? rest : { ...rest, errorMessage: message };
+            if (worker.retries !== 0) return committed(rekindItem(written.value, item.id, { tag: OpenKindTag.Effect, detail: { ...next, retries: worker.retries } }));
             const effect = { ...next, failures: detail.failures + 1 };
-            return committed(rekindItem(written.value, item.id, {
-              tag: OpenKindTag.Incident,
-              detail: {
-                subject: { tag: IncidentSubjectTag.Effect, detail: effect }, generation: effect.failures,
-                cancellable: ctx.program.options.incidentProcessCancellation, cause: errorMessage ?? null,
-              },
-            }));
+            return committed(rekindItem(written.value, item.id, { tag: OpenKindTag.Incident, detail: {
+              subject: { tag: IncidentSubjectTag.Effect, detail: effect }, generation: effect.failures,
+              cancellable: ctx.program.options.incidentProcessCancellation, cause: message,
+            } }));
           }
         }
         return assertNever(ctx.program.options.technicalFailure);
@@ -994,7 +981,6 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
         // An external task's result is its worker's client command, not a job's run: CIB rolls the command back on a
         // failed continuation, the task stays locked and no retry is spent (`HandleExternalTaskCmd.java:21-23`, CIB-DEV-0018).
         case FailureCauseTag.Continuation: {
-          const activity = element === null ? null : elementActivity(element);
           const service = activity === null ? null : workService(activity[1].work);
           if (service?.declared?.family === ImplementationFamily.ExternalTask) return failed(FailureTag.RolledBack, outcome.cause.code);
           return technicalFailure(ctx, item, null, state);
@@ -1064,6 +1050,59 @@ export function mappedErrorOutputs(write: WriteOutputs, ctx: Ctx, origin: Origin
   const installedState = outward.length === 0 ? committed(state) : write(ctx, frame ?? origin.scope, outward, writer, state);
   if (!installedState.ok) return installedState;
   return write(ctx, origin.scope, written.value, writer, installedState.value);
+}
+
+/** Lean's `raiseFrom`: the business Error `code` from the effect `item`, `variables` written outward first (R-N3 E2). */
+function raiseFrom(ctx: Ctx, item: OpenItem, place: LocalPlace, code: string, message: string | null,
+  variables: readonly Binding[], patch: readonly Binding[], state: State): Outcome {
+  const accepted = errorPatchAccepted(ctx, patch);
+  if (!accepted.ok) return failedWith(accepted.failure);
+  const owner = occurrenceOf(state, item.id.occurrence);
+  if (owner === null) return semanticFailure(SemanticCause.Invariant, "effect-result-without-occurrence");
+  const source = occurrenceSource(state, item.id.occurrence);
+  const written = variables.length === 0 ? state : signal(state,
+    { tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: variables, writer: { rule: WriteRule.Outward, source } });
+  return committed(signal(raisedLocals(place, source, item.scope, ctx.program.options.localValues === LocalValues.OutputSet ? [] : patch, written), {
+    tag: SignalTag.Raise, event: { tag: RaisedTag.Error, code, message },
+    origin: { element: item.element, scope: item.scope, activation: owner.activation, thrower: item.id.occurrence, host: item.id.occurrence, patch, decided: null },
+  }));
+}
+
+/** Lean's `definedError`: the code of the first error definition that holds, a failure no match when `lenient` (R-N3 E5). */
+function definedError(ctx: Ctx, context: EvalContext, lenient: boolean, definitions: readonly ExternalErrorDefinition[]): Result<string | null> {
+  for (const { errorRef, code, expression } of definitions) {
+    if (errorRef === null || code === null || expression === null) continue;
+    const evaluation = ctx.evaluate(context, expression);
+    switch (evaluation.tag) {
+      case EvaluationTag.Value:
+        switch (evaluation.result.tag) {
+          case ValueTag.Bool:
+            if (!evaluation.result.value) continue;
+            return committed(code);
+          case ValueTag.Double: case ValueTag.Date:
+            // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
+            return failed(FailureTag.Unsupported, "value-kind");
+          case ValueTag.Null: case ValueTag.Int: case ValueTag.Decimal: case ValueTag.String: case ValueTag.StringList: case ValueTag.List: case ValueTag.Map:
+            continue;
+        }
+        return assertNever(evaluation.result);
+      case EvaluationTag.Failure:
+        if (lenient) continue;
+        return failed(FailureTag.RolledBack, evaluation.code);
+      case EvaluationTag.Unsupported:
+        return failed(FailureTag.Unsupported, evaluation.code);
+      case EvaluationTag.Request:
+        return requested(evaluation.request);
+    }
+    return assertNever(evaluation);
+  }
+  return committed(null);
+}
+
+/** Lean's `workerReads`: a report's locals over its variables over the task's frame or scope chain (R-N3 E6). */
+function workerReads(ctx: Ctx, state: State, item: OpenItem, variables: readonly Binding[], locals: readonly Binding[]): EvalContext {
+  const frame = localScope(state, item.id.occurrence) ?? item.scope;
+  return { variables: [...locals, ...variables, ...visible(state, ctx.program, frame)], nowMs: state.logicalTimeMs, bounds: ctx.program.options.bounds };
 }
 
 function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, state: State): Outcome {

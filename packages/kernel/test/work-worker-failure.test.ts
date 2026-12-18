@@ -5,6 +5,9 @@
  * the writes' delayed variable events are dropped with the command and no Conditional item is offered them
  * (`PvmExecutionImpl.java:1981,1999-2012`).
  *
+ * A report on an external task whose `camunda:errorEventDefinition` holds raises the definition's Error instead, with the
+ * stored message, and its writes run on with the raise (`ExternalTaskEntity.java:519-545`, R-N3 E2, E5, E6).
+ *
  * `S -> P`, a Parallel fork to the Service Task `W`, whose output `flag` copies its result `r`, and the Conditional catch
  * `C` on `${flag}`.
  */
@@ -15,7 +18,8 @@ import { admit, decodeProgram, rootScope, step, stimulusFromJson, valuesOf, vari
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, catchEvent, end, flow, gateway, juel, mapping, replace, serviceWork, variable, withFlows, withOptions, wired,
+  activity, append, base, boundary, catchEvent, end, errorTrigger, flow, gateway, juel, mapping, replace, serviceWork, variable, withFlows,
+  withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -37,6 +41,28 @@ function admitted(over: Json = {}): Program {
   assert.equal(admit(decoded.value), null);
   return decoded.value;
 }
+
+/** `admitted`'s fork with `W` an external task declaring `definitions`, caught by its Error boundary `B` on `E-42`, which
+ * keeps the Error's message in `msg`. */
+function erring(definitions: Json[]): Program {
+  const work = serviceWork() as { service: { payload: Json } };
+  const declared = { family: "externalTask", text: "invoices", topic: { literal: { value: "invoices" } }, errorDefinitions: definitions };
+  const caught = { boundaries: [boundary("B", errorTrigger({ code: "E-42", messageVariable: "msg" }), { outgoing: ["b1"] })] };
+  const json = withFlows(
+    append(replace(base(), "T", gateway("P", "parallel", { outgoing: ["p1", "p2"] })),
+      activity("W", { service: { payload: { ...work.service.payload, declared } } }, caught), end("ET"), catchEvent("C", flagged), end("EC"),
+      end("EB")),
+    flow("p0", "S", "P"), flow("pe", "P", "E"), flow("p1", "P", "W"), flow("p2", "P", "C"), flow("w1", "W", "ET"), flow("c1", "C", "EC"),
+    flow("b1", "B", "EB"));
+  const decoded = decodeProgram(wired(withOptions({ ...json, variables: ["flag"] }, { ...options, errorCatchVariables: "eventScope" })));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  assert.equal(admit(decoded.value), null);
+  return decoded.value;
+}
+
+const definition = (expression: Json | null, errorRef: string | null = "Err"): Json =>
+  ({ errorRef, code: errorRef === null ? null : "E-42", expression, codeVariable: null, messageVariable: null });
+const onFlag = definition({ variable: { name: "flag" } });
 
 function run(program: Program, raws: readonly Json[]): Outcome {
   let state: State | null = null;
@@ -115,4 +141,42 @@ test("the worker's locals land in the task's frame, which its variables pass thr
 test("under the host-failure reading a worker's report is unsupported, as any technical failure is", () => {
   assert.deepEqual(run(admitted({ technicalFailure: "hostFailure" }), [begin, report(1)]),
     { ok: false, failure: { tag: "unsupported", code: "effect-technical-failure" } });
+});
+
+const succeed = (outputs: Json[]): Json => ({ kind: "effectResult", commandId: "done", occurrence, outcome: { kind: "success", outputs } });
+const unflag: Json = { name: "flag", value: { kind: "boolean", value: false } };
+const rootValue = (outcome: Outcome, name: string): unknown => {
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  return new Map(new Map(variablesOf(outcome.value.variables)).get(rootScope)).get(name);
+};
+
+test("a definition that holds on a failure report raises its Error with the message, and the report's writes reach the Conditional", () => {
+  const raised = run(erring([onFlag]), [begin, report(2, "down")]);
+  assert.deepEqual(open(raised), []);
+  assert.deepEqual(rootValue(raised, "msg"), { tag: "string", value: "down" });
+});
+
+test("a definition that holds on a success raises its Error with the message a failure report stored", () => {
+  const raised = run(erring([onFlag]), [begin, report(2, "down", []), succeed([flag])]);
+  assert.deepEqual(open(raised), []);
+  assert.deepEqual(rootValue(raised, "msg"), { tag: "string", value: "down" });
+});
+
+test("a definition that does not hold leaves the report its own reading", () => {
+  assert.deepEqual(open(run(erring([onFlag]), [begin, succeed([unflag])])), ["C"]);
+  assert.deepEqual(open(run(erring([onFlag]), [begin, report(2, "down", [unflag])])), ["C", "W"]);
+});
+
+test("only true holds: a definition without an expression, without an errorRef or reading the text true is passed over", () => {
+  const passed = [definition(null), definition({ variable: { name: "flag" } }, null), definition({ literal: { value: { kind: "string", value: "true" } } })];
+  assert.deepEqual(open(run(erring(passed), [begin, report(2, "down")])), ["C", "W"]);
+  assert.deepEqual(open(run(erring([...passed, onFlag]), [begin, report(2, "down")])), []);
+});
+
+test("a failing definition rolls a success back and is no match on a failure report", () => {
+  const failing = [definition({ variable: { name: "missing" } }), onFlag];
+  const rolled = run(erring(failing), [begin, succeed([flag])]);
+  assert.equal(rolled.ok, false);
+  assert.equal(!rolled.ok && rolled.failure.tag, "rolledBack");
+  assert.deepEqual(open(run(erring(failing), [begin, report(2, "down")])), []);
 });

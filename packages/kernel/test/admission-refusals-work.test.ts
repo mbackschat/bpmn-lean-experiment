@@ -257,6 +257,11 @@ const service = (fields: Json): Json => {
 const declaring = (family: string, text: string, extra: Json = {}): Json =>
   ({ family, text, topic: family === "externalTask" ? { literal: { value: text } } : null, errorDefinitions: [], ...extra });
 
+/** An external task declaring one error definition, of `Err` coded `E-42` and holding on `flag`, which `extra` overrides. */
+const erring = (extra: Json): Json => declaring("externalTask", "invoices", { errorDefinitions: [
+  { errorRef: "Err", code: "E-42", expression: { variable: { name: "flag" } }, codeVariable: null, messageVariable: null, ...(extra as object) },
+] });
+
 /** The external Service Task `T`, whose envelope `env` overrides, leaving by `f2` and by a second flow `fx` to an End `X`. */
 const externalForked = (env: Json) => (program: Json): Json =>
   withFlows(append(withTask(service({ declared: declaring("externalTask", "invoices") }), { outgoing: ["f2", "fx"], ...env })(program),
@@ -724,14 +729,25 @@ const rows: readonly Row[] = [
       declaring("externalTask", "orders-${kind}", { topic: { expression: { body: { variable: { name: "kind" } } } } })],
     ["work.service.topicExpression", "an external Service Task without its topic's reading",
       declaring("externalTask", "invoices", { topic: null })],
-    ["work.service.externalErrorDefinition", "an external Service Task with a camunda:errorEventDefinition",
-      declaring("externalTask", "invoices", { errorDefinitions: [
-        { errorRef: "Err", code: "E-42", expression: { literal: { value: { kind: "boolean", value: true } } }, codeVariable: null, messageVariable: null },
-      ] })],
   ] as const).map(([code, description, declared]): Row => ({
     code, description,
     mutate: withTask(service({ declared })),
     control: withTask(service({ declared: declaring(declared["family"] as string, "invoices") })),
+  })),
+  // An error definition is admitted under JUEL (CIB-EXT-0066); each row's control is one.
+  ...([
+    ["work.service.externalErrorDefinition.variables", "an external task's error definition with a camunda:errorCodeVariable",
+      { codeVariable: "c" }, { evaluator: "juel" }],
+    ["work.service.externalErrorDefinition.variables", "an external task's error definition with a camunda:errorMessageVariable",
+      { messageVariable: "m" }, { evaluator: "juel" }],
+    ["work.service.externalErrorDefinition.expression", "an external task's error definition under Simple Boolean, which CIB does not read",
+      {}, {}],
+    ["expression.juel.engineContext", "an external task's error definition reading the task, which needs CIB's engine objects",
+      { expression: { variable: { name: "externalTask" } } }, { evaluator: "juel" }],
+  ] as const).map(([code, description, extra, options]): Row => ({
+    code, description,
+    mutate: (program) => withOptions(withTask(service({ declared: erring(extra) }))(program), options),
+    control: (program) => withOptions(withTask(service({ declared: erring({}) }))(program), { evaluator: "juel" }),
   })),
   {
     code: "work.service.unboundImplementation",

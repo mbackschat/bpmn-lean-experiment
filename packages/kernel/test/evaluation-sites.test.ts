@@ -73,7 +73,7 @@ const unread: Readonly<Record<string, string>> = {
   "Boundary.envelope": "no begin or end of a boundary evaluates a mapping",
   "EventEnvelope.outputs": "no end of an Event, Gateway or start evaluates a mapping",
   "EventPayload.alternativeThrows": "a throw runs its first definition alone",
-  "ExternalErrorDefinition.expression": "no completion evaluates an error definition (`work.service.externalErrorDefinition`)",
+  "ExternalErrorDefinition.expression": "evaluated by the worker's report that resolves the task, an input of its own and no unit of a closure (`feature/work.ts#definedError`)",
   "MessageThrow.connector": "no unit invokes a connector (`throw.message.connector`, CIB-LIM-0186)",
   "FormMetadata.key": "published from its literal text (`feature/work.ts#userTaskDetail`)",
   "GatewayPayload.envelope": "no begin or end of a Gateway evaluates a mapping",

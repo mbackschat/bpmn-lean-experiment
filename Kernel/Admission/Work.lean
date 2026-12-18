@@ -576,16 +576,25 @@ def script (options : ProfileOptions) (work : ScriptWork) : Option String :=
 handler (CIB ignores a blank `class` or `expression` and refuses the task, and fails a blank delegate expression when it
 runs, `BpmnParse.java:2286-2304`); one over `Bounds.textBytes` would not fit the host's identifiers; an external task
 whose topic is not the literal its text keys, an expression CIB evaluates per execution (`BpmnParse.java:2468-2478`,
-`:4870-4876`), a routing the host does not model, a forward-compatible restriction; and an external task's error
-definitions, which CIB evaluates on the worker's completion and failure (`ExternalTaskEntity.java:519-545`), a raise the
-effect contract does not carry until H1. -/
+`:4870-4876`), a routing the host does not model, a forward-compatible restriction. -/
 def declaredImplementation (bounds : Bounds) (declared : DeclaredImplementation) : Option String :=
   if declared.text.toList.all (· ≤ ' ') then some "work.service.blankImplementation"
   else if declared.text.utf8ByteSize > bounds.textBytes then some "work.service.implementationTooLong"
   else if declared.family == .externalTask && (declared.topic.bind (·.literal?)) != some declared.text then
     some "work.service.topicExpression"
-  else if !declared.errorDefinitions.isEmpty then some "work.service.externalErrorDefinition"
   else none
+
+/-- An external task's error definition, which `Kernel.Feature.Work.definedError` evaluates on its worker's report
+(CIB-EXT-0066): its expression under `Evaluator.juel` as the Task fields level reads it (`reading`), refused under Simple
+Boolean, which CIB does not read; and its `camunda:errorCodeVariable` or `errorMessageVariable`, which CIB parses and
+nothing on the throwing side reads (`BpmnParse.java:3365-3386`), so a model carrying one expects what CIB does not do, a
+forward-compatible restriction (R-N3 E5). -/
+def errorDefinition (options : ProfileOptions) (reading : Expression → Option String)
+    (definition : ExternalErrorDefinition) : Option String :=
+  if definition.codeVariable.isSome || definition.messageVariable.isSome then
+    some "work.service.externalErrorDefinition.variables"
+  else definition.expression.bind fun body =>
+    if options.evaluator == .juel then reading body else some "work.service.externalErrorDefinition.expression"
 
 /-- A declared implementation's `camunda:properties`, read only by an external task's worker. -/
 def externalProperties (family : ImplementationFamily) (properties : List ExtensionProperty) : Option String :=
@@ -605,11 +614,12 @@ injection is not modeled (scope row 76). CIB hands an external task's `camunda:p
 properties is refused (`work.service.externalProperties`); beside every other family CIB reads them nowhere, so they are
 admitted and run nothing (CIB-AGR-0037). A `camunda:connector` is refused first (`work.service.connector`): CIB runs it
 in place of any implementation, a call whose effect contract is not designed (R-39). -/
-def service (options : ProfileOptions) (work : ServiceWork) : Option String :=
+def service (options : ProfileOptions) (reading : Expression → Option String) (work : ServiceWork) : Option String :=
   if work.connector.isSome then some "work.service.connector"
   else if work.taskDefinition && options.configuredTask == .refused then some "work.configuredTask"
   else if work.keyed && options.implementationKeys == .refused then some "work.service.unboundImplementation"
   else (work.declared.bind (declaredImplementation options.bounds)) <|>
+    (work.declared.bind fun declared => declared.errorDefinitions.findSome? (errorDefinition options reading)) <|>
     (work.declared.bind fun declared => externalProperties declared.family work.properties) <|>
     (if work.resultVariable.isSome && (work.declared.map (·.family)) != some .expression then some "work.service.resultVariable"
     else if !work.fields.isEmpty then some "work.field"
@@ -651,7 +661,7 @@ def activity (program : Program) (header : Header) (payload : ActivityPayload) (
     | .manual => none
     | .user task => userTask program.options reading task
     | .receive work => receive program.options work payload.envelope
-    | .service work => service program.options work <|> externalOutflows program.options payload.envelope work
+    | .service work => service program.options reading work <|> externalOutflows program.options payload.envelope work
     | .send _ => some "work.send"
     | .script work => script program.options work
     | .rule work => ruleAcrossDeployments program header <|> Decision.task program header work payload.envelope
