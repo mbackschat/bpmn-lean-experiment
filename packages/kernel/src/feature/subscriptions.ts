@@ -664,8 +664,9 @@ function afterFiring(state: State, item: OpenItem): readonly [State, OccurrenceI
  * Lean's `standBoundary`: a boundary marked `asyncBefore` fired (R-37). CIB writes the trigger's payload and cancels an
  * interrupting boundary's host at the firing, then makes the boundary's start a job (`EventHandlerImpl.java:55-74`,
  * `PvmExecutionImpl.java:632-648`). The host's withdrawal drops the fired item with its reservation; a Message item that
- * does not interrupt stays open with its own; the values are written outward from the item's scope occurrence, where the
- * job stands on the boundary's job counter, whose run begins the boundary afresh (`fireJob`).
+ * does not interrupt stays open with its own; a non-interrupting Timer's reservation, which no begin takes, is cancelled
+ * once its item closes; the values are written outward from the item's scope occurrence, where the job stands on the
+ * boundary's job counter, whose run begins the boundary afresh (`fireJob`).
  */
 function standBoundary(
   hooks: SubscriptionsHooks, ctx: Ctx, boundary: Boundary, host: OccurrenceId, item: OpenItem, values: readonly Binding[],
@@ -683,9 +684,7 @@ function standBoundary(
     return stood(signal(withdrawHeldOf(withdrawOccurrence(state, host), host), { tag: SignalTag.Cancel, occurrence: host }));
   }
   const [after, reserved] = afterFiring(state, item);
-  // dynamic-only(mechanism CIB-LIM-0139): admission refuses every boundary's `asyncBefore` (`job.asynchronous.boundary`);
-  // dropping the closed Timer's reservation is a removal of a record no frame record carries.
-  return reserved === null ? stood(after) : failed(FailureTag.Unsupported, "job.asynchronous.repeatingTimerBoundary");
+  return stood(reserved === null ? after : signal(after, { tag: SignalTag.Cancel, occurrence: reserved }));
 }
 
 function fireBoundary(
@@ -745,8 +744,8 @@ function standFired(
   if (interrupting) return stood(ctxInterruptInside(ctx, item.scope, [], null, state));
   const [after, reserved] = afterFiring(state, item);
   // dynamic-only(mechanism CIB-LIM-0139): a non-interrupting Timer's firing that closes the Timer would leave its
-  // reservation behind the job's fresh begin; dropping it is a removal of a record no frame record carries, as for a
-  // start's and a boundary's (R-37).
+  // reservation behind the job's fresh begin; a marked start's and boundary's firing cancel theirs (R-37, `standBoundary`,
+  // `fireEventStart`); this firing keeps the refusal.
   return reserved === null ? stood(after) : failed(FailureTag.Unsupported, "job.asynchronous.repeatingTimerEventSubProcess");
 }
 
@@ -757,7 +756,7 @@ function standFired(
  * feature starts the occurrence, which begins the start Event with the reservation, if any; the values the firing
  * admitted are written outward from the new occurrence once it is entered (`step.ts#writeStart`), never installed as
  * its locals. A start that stands its `asyncBefore` as a job (`programStandingEventStart`, R-37) hands the Event
- * Sub-Process no reservation: an interrupting one's goes with the scope occurrence it clears; a closed Timer's is refused.
+ * Sub-Process no reservation: an interrupting one's goes with the scope occurrence it clears; a closed Timer's is cancelled.
  * One that stands its own `asyncBefore` (`programStandsParent`, R-06) fires through `standFired`.
  */
 function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: ElementId, item: OpenItem, fired: Fired, state: State): Outcome {
@@ -779,9 +778,11 @@ function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: El
     }));
   }
   const [after, inner] = afterFiring(current, item);
-  // dynamic-only(mechanism CIB-LIM-0139): admission refuses every start's mark (`job.asynchronous.start`); dropping the
-  // closed Timer's reservation (R-37) is a removal of a record no frame record carries.
-  if (standing && inner !== null) return failed(FailureTag.Unsupported, "job.asynchronous.repeatingTimerStart");
+  if (standing && inner !== null) {
+    return committed(signal(signal(after, { tag: SignalTag.Cancel, occurrence: inner }), {
+      tag: SignalTag.Begin, request: beginRequest({ element: eventSubProcess, scope: item.scope, writes: values }),
+    }));
+  }
   return committed(signal(after, {
     tag: SignalTag.Begin,
     request: beginRequest({ element: eventSubProcess, scope: item.scope, writes: values, inner }),

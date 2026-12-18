@@ -11,7 +11,7 @@ import { decodeProgram, step, stimulusFromJson, valuesOf, variablesOf } from "./
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, boundary, duration, end, eventEnvelope, flow, message, replace, text, userWork, withFlows,
+  activity, append, base, boundary, cycle, duration, end, eventEnvelope, flow, message, replace, text, userWork, withFlows,
   withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -49,6 +49,8 @@ function committed(outcome: Outcome): State {
 }
 
 const waits = (state: State): string[] => valuesOf(state.openItems).map((item) => `${item.element}:${item.kind.tag}`).sort();
+const reservations = (state: State): string[] =>
+  valuesOf(state.occurrences).filter((occurrence) => !occurrence.begun).map((occurrence) => `${occurrence.element}:${occurrence.role}`).sort();
 const received = (state: State): unknown =>
   variablesOf(state.variables).flatMap(([, entries]) => entries.filter(([key]) => key === "received").map(([, value]) => value));
 
@@ -96,8 +98,17 @@ test("an interrupting Timer boundary marked asyncBefore stands its job, whose ru
   assert.deepEqual(waits(committed(run(marked, begin, timerFired, runJob({ logicalTimeMs: 5000 })))), ["BT:userTask"]);
 });
 
-test("a non-interrupting Timer boundary marked asyncBefore is refused at its firing", () => {
-  const outcome = run(program(duration("PT5S"), false), begin, timerFired);
-  assert.equal(outcome.ok, false);
-  assert.match(JSON.stringify(outcome), /job\.asynchronous\.repeatingTimerBoundary/);
+test("a non-interrupting Timer boundary marked asyncBefore stands its job and drops the closed Timer's reservation", () => {
+  const marked = program(duration("PT5S"), false);
+  const stood = committed(run(marked, begin, timerFired));
+  assert.deepEqual(waits(stood), ["B:job", "T:userTask"]);
+  assert.deepEqual(reservations(stood), ["B:job"]);
+  assert.deepEqual(waits(committed(run(marked, begin, timerFired, runJob({ logicalTimeMs: 5000 })))), ["BT:userTask", "T:userTask"]);
+});
+
+test("a non-interrupting cycle Timer boundary marked asyncBefore stands its job beside its next Timer", () => {
+  const marked = program(cycle("R2/PT5S"), false);
+  const stood = committed(run(marked, begin, timerFired));
+  assert.deepEqual(waits(stood), ["B:job", "B:timer", "T:userTask"]);
+  assert.deepEqual(reservations(stood), ["B:element", "B:job"]);
 });

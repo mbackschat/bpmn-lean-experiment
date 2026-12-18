@@ -114,6 +114,11 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
   jobOccur s _ _ _ same _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
   withdrawCancel s _ same := by rw [signal_journal, withdrawHeldOf_journal, withdrawOccurrence_journal]; exact same
   write s _ _ _ same := by rw [signal_journal]; exact same
+  closeCancel s _ same _ := by rw [signal_journal, closeItem_journal]; exact same
+  reopenCancel s _ _ same _ _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
+  closeCancelBegin s _ _ _ same _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
+  reopenCancelBegin s _ _ _ _ same _ _ _ _ _ _ := by
+    rw [signal_journal, signal_journal, openSubscription_journal, closeItem_journal]; exact same
   schedule s _ _ _ same _ _ _ _ _ := by rw [openSubscription_journal]; exact same
   deliver s _ _ _ _ same _ _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
 

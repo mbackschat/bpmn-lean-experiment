@@ -790,6 +790,27 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
   withdrawCancel s host holds :=
     ⟨ops.withdrawCancel s host holds.1, side.signal (side.withdrawHeldOf (side.withdrawOccurrence holds.1 holds.2 host) host) _⟩
   write s scope values writer holds := ⟨ops.write s scope values writer holds.1, side.signal holds.2 _⟩
+  closeCancel s item holds member :=
+    ⟨ops.closeCancel s item holds.1 member, side.signal (side.closeItem holds.2 item.id) _⟩
+  reopenCancel s item detail holds member timed role reservable repeatable :=
+    ⟨ops.reopenCancel s item detail holds.1 member timed role reservable repeatable,
+      side.signal (side.openSubscription occurs (Laws.State.closeItem_fired holds.1 member).1 (side.closeItem holds.2 item.id)
+        _ _ _ _ role (item_stands holds.1 member) reservable (item_anchored holds.1 member closed_occurrences (.inl rfl))) _⟩
+  closeCancelBegin s item element writes holds member site linked :=
+    ⟨ops.closeCancelBegin s item element writes holds.1 member site linked,
+      side.signalBegin _ _ (ops.closeCancel s item holds.1 member) (.fresh rfl rfl)
+        (item_begins holds.1 member (fun _ inside => by rw [Laws.State.signal_eq]; exact closed_occurrences _ inside) linked)
+        (side.signal (side.closeItem holds.2 item.id) _)⟩
+  reopenCancelBegin s item detail element writes holds member timed site reservable repeatable linked :=
+    have role : item.site.role = .element := by rw [site, Laws.State.role_start]
+    have closed := (Laws.State.closeItem_fired holds.1 member).1
+    ⟨ops.reopenCancelBegin s item detail element writes holds.1 member timed site reservable repeatable linked,
+      side.signalBegin _ _ (ops.reopenCancel s item detail holds.1 member timed role reservable repeatable) (.fresh rfl rfl)
+        (item_begins holds.1 member (fun _ inside => by
+          rw [Laws.State.signal_eq]
+          exact (ops.subscribed _ _ _ _ _ closed).2.1 _ (closed_occurrences _ inside)) linked)
+        (side.signal (side.openSubscription occurs closed (side.closeItem holds.2 item.id) _ _ _ _ role
+          (item_stands holds.1 member) reservable (item_anchored holds.1 member closed_occurrences (.inl rfl))) _)⟩
   jobHandler s item run home holds member site parented published :=
     have completed := ops.closeComplete s item (.flows []) (.values []) holds.1 member (Laws.State.job_unstaged site)
       fun _ same _ inside => by cases same; cases inside

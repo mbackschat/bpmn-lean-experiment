@@ -48,6 +48,19 @@ theorem fits_conditional {kind : OpenKind} {fired : Fired} (conditional : kind.v
   | effect detail => exact (Laws.State.effect_unfired detail _ conditioned).elim
   | incident detail => exact (Laws.State.incident_unfired detail _ conditioned).elim
 
+/-- A fired Timer's item closed and its cycle reopened keeps a state well-formed, as `reopenComplete` reopens it. -/
+private theorem reopened_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
+    (member : item ∈ itemList state.openItems) {detail : TimerDetail} (timed : item.kind.view.timer.isSome = true)
+    (role : item.site.role = .element) (reservable : Laws.IL.Reservable program item.element)
+    (repeatable : Laws.State.Repeatable program item.element) :
+    Laws.State.WellFormed program ((state.closeItem item.id).openSubscription (.timer detail) item.element item.scope item.site).1 := by
+  obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
+  have sited := Laws.State.timer_sited detail (.inl reservable) fun _ => repeatable
+  exact (Laws.State.openSubscription_fired closed fired (.timer detail) item.element fired.1
+    (fired_hangs formed member) (Laws.State.triggers_await.1 detail) sited.1 sited.2
+    (fun _ => .inl ⟨role, reservable⟩)
+    (Laws.State.SiteFits.rekindTimer (formed.sited item member).2.2.2 timed detail)).1
+
 /-- The subscription hooks' operations record (`Laws.Subscriptions.SubscriptionsOps`) of `WellFormed`. -/
 theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.State.WellFormed program) where
   fire _ _ _ formed fireable :=
@@ -267,6 +280,21 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     exact queue_wellFormed (signal := .cancel host) (Laws.State.withdrawHeldOf_induction (Laws.State.WellFormed program)
       (fun _ scope kept => Laws.State.withdrawHeld_wellFormed kept scope) _ host withdrawn) trivial
   write _ _ _ _ formed := queue_wellFormed formed trivial
+  closeCancel _ item formed member := queue_wellFormed (signal := .cancel item.id.occurrence) (Laws.State.closeItem_fired formed member).1 trivial
+  reopenCancel _ item detail formed member timed role reservable repeatable :=
+    queue_wellFormed (signal := .cancel item.id.occurrence) (reopened_wellFormed (detail := detail) formed member timed role
+      reservable repeatable) trivial
+  closeCancelBegin _ item _ _ formed member _ _ :=
+    bareBegin_wellFormed (queue_wellFormed (signal := .cancel item.id.occurrence) (Laws.State.closeItem_fired formed member).1 trivial) rfl
+      (by rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact formed.owned.itemScopes item member) .flow
+  reopenCancelBegin _ item detail _ _ formed member timed site reservable repeatable _ :=
+    bareBegin_wellFormed (queue_wellFormed (signal := .cancel item.id.occurrence) (reopened_wellFormed (detail := detail)
+      formed member timed (by rw [site, Laws.State.role_start]) reservable repeatable) trivial) rfl
+      (by
+        rw [Laws.State.signal_eq, Laws.State.openSubscription_eq, Laws.State.putItem_eq]
+        rw [show ∀ t : State, Laws.State.scopeIds t = t.scopes.map (·.id) from fun _ => rfl,
+          (Laws.State.reserve_reserves _ _ _ _).scopes, Laws.State.closeItem_eq]
+        exact formed.owned.itemScopes item member) .flow
   jobHandler state item _ _ formed member site parented published :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     have ⟨entry, inside, named⟩ := List.mem_map.mp (formed.owned.itemScopes item member)

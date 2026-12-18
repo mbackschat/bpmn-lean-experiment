@@ -239,6 +239,27 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
   subscriptions withdrawn, the fired item with them, and its host's cancellation queued. -/
   withdrawCancel : ∀ state host, inv state →
     inv (((state.withdrawOccurrence host).withdrawHeldOf host).signal (.cancel host))
+  /-- A marked non-interrupting Timer boundary's firing (R-37, `Feature.Subscriptions.standBoundary`): its item closed and
+  its reservation, which no begin takes since the job's run begins the boundary afresh, cancelled. -/
+  closeCancel : ∀ state item, inv state → item ∈ itemList state.openItems →
+    inv ((state.closeItem item.id).signal (.cancel item.id.occurrence))
+  /-- `closeCancel` of a cycle Timer, reopened first, as `reopenComplete`. -/
+  reopenCancel : ∀ state item detail, inv state → item ∈ itemList state.openItems →
+    item.kind.view.timer.isSome = true → item.site.role = .element → Laws.IL.Reservable program item.element →
+    Laws.State.Repeatable program item.element →
+    inv (((state.closeItem item.id).openSubscription (.timer detail) item.element item.scope item.site).1.signal
+      (.cancel item.id.occurrence))
+  /-- A marked non-interrupting Timer start's firing (R-37, `Feature.Subscriptions.fireEventStart`): `closeCancel`, then its
+  Event Sub-Process, the start's parent (`Laws.Flow.Linked`), begun without a reservation. -/
+  closeCancelBegin : ∀ state item element writes, inv state → item ∈ itemList state.openItems → item.site = .start →
+    Laws.Flow.Linked program item.element element →
+    inv (((state.closeItem item.id).signal (.cancel item.id.occurrence)).signal (.begin { element, scope := item.scope, writes }))
+  /-- `closeCancelBegin` of a cycle Timer, reopened first, as `reopenBegin`. -/
+  reopenCancelBegin : ∀ state item detail element writes, inv state → item ∈ itemList state.openItems →
+    item.kind.view.timer.isSome = true → item.site = .start → Laws.IL.Reservable program item.element →
+    Laws.State.Repeatable program item.element → Laws.Flow.Linked program item.element element →
+    inv ((((state.closeItem item.id).openSubscription (.timer detail) item.element item.scope item.site).1.signal
+      (.cancel item.id.occurrence)).signal (.begin { element, scope := item.scope, writes }))
   /-- A marked boundary's values, written outward from its item's scope occurrence (R-37). -/
   write : ∀ state scope values writer, inv state → inv (state.signal (.write scope values writer))
   /-- A Signal thrown with `camunda:async` at an open Signal item (R-35, `Feature.Subscriptions.scheduleDelivery`): a
@@ -1244,11 +1265,13 @@ theorem scheduleDelivery_keeps {inv : State → Prop} (ops : SubscriptionsOps pr
   · cases ran
 
 /-- A marked boundary's firing (R-37, `Feature.Subscriptions.standBoundary`) keeps `inv`: the host's withdrawal and
-cancellation or a Message item left open, the values' write, then the job `hooks.standBefore` stands in the item's scope
-occurrence, which the firing checks stands. -/
+cancellation, a Message item left open, or a Timer's item closed or reopened and its reservation cancelled, the values'
+write, then the job `hooks.standBefore` stands in the item's scope occurrence, which the firing checks stands. -/
 theorem standBoundary_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
     {hooks : Feature.Subscriptions.SubscriptionsHooks} {boundary : Boundary} {host : OccurrenceId} {item : OpenItem}
     {values : List (String × Value)} {state after : State} (holds : inv state)
+    (member : item ∈ itemList state.openItems) (site : item.site = .boundary host)
+    (bounded : Laws.IL.BoundaryOf ctx.program item.element)
     (stand : ∀ element scope (s t : State), inv s → (∃ entry ∈ s.scopes, entry.id = scope) →
       hooks.standBefore ctx element none scope s = .ok t → inv t)
     (ran : Feature.Subscriptions.standBoundary hooks ctx boundary host item values state = .ok after) : inv after := by
@@ -1274,7 +1297,11 @@ theorem standBoundary_keeps {inv : State → Prop} {ctx : Ctx} (ops : Subscripti
     · rename_i left found
       rcases afterFiring_cases state item with same | same | ⟨_, _, same⟩ <;> rw [same] at found <;> cases found
       exact stood _ holds ran
-    · cases ran
+    · rename_i left reserved found
+      rcases afterFiring_cases state item with same | same | ⟨detail, timed, same⟩ <;> rw [same] at found <;> cases found
+      · exact stood _ (ops.closeCancel _ _ holds member) ran
+      · exact stood _ (ops.reopenCancel _ _ _ holds member timed (by rw [site, Laws.State.role_boundary]) (.inl bounded)
+          (.inl bounded)) ran
 
 /-- A marked Event Sub-Process's firing (R-06, `Feature.Subscriptions.standFired`) keeps `inv`: an interrupting one's
 clearing of the scope occurrence it fires in (`clear`), which the firing checks stands, or a Message item left open, the
@@ -1439,7 +1466,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
       obtain ⟨_, _, ran⟩ := ok_bind ran
       dsimp only at ran
       split at ran
-      · exact standBoundary_keeps ops holds stand ran
+      · exact standBoundary_keeps ops holds member ‹item.site = _› bounded stand ran
       split at ran
       · split at ran
         · cases ran
@@ -1510,7 +1537,10 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
         · rcases afterFiring_cases state item with same | same | ⟨detail, timed, same⟩ <;> rw [same] at ran <;>
             split at ran <;> cases ran
           · exact ops.bareBegin _ _ _ _ holds member linked
+          · exact ops.bareBegin _ _ _ _ holds member linked
+          · exact ops.closeCancelBegin _ _ _ _ holds member ‹item.site = _› linked
           · exact ops.closeBegin _ _ _ _ holds member ‹item.site = _› start linked
+          · exact ops.reopenCancelBegin _ _ _ _ _ holds member timed ‹item.site = _› reservable repeatable linked
           · exact ops.reopenBegin _ _ _ _ _ holds member timed ‹item.site = _› start reservable repeatable linked
     · cases ran
   · cases ran

@@ -345,10 +345,11 @@ def afterFiring (state : State) (item : OpenItem) : State × Option OccurrenceId
 
 /-- A boundary marked `asyncBefore` fired (R-37): CIB writes the trigger's payload and cancels an interrupting boundary's
 host at the firing, then makes the boundary's start a job (`EventHandlerImpl.java:55-74`, `PvmExecutionImpl.java:632-648`).
-The host's withdrawal drops the fired item with its reservation, as it hangs on the host, and a Message item that does
-not interrupt stays open with its own; the values are written outward from the item's scope occurrence, the host's, and
-the job stands there on the boundary's job counter (`SubscriptionsHooks.standBefore`), whose run begins the boundary
-afresh (`fireJob`). -/
+The host's withdrawal drops the fired item with its reservation, as it hangs on the host, a Message item that does not
+interrupt stays open with its own, and a non-interrupting Timer's reservation, which no begin takes, is cancelled once its
+item closes (a cycle Timer reopened first); the values are written outward from the item's scope occurrence, the
+host's, and the job stands there on the boundary's job counter (`SubscriptionsHooks.standBefore`), whose run begins the
+boundary afresh (`fireJob`). -/
 def standBoundary (hooks : SubscriptionsHooks) (ctx : Ctx) (boundary : Boundary) (host : OccurrenceId) (item : OpenItem)
     (values : List (String × Value)) (state : State) : Outcome :=
   let stood (fired : State) : Outcome :=
@@ -361,9 +362,7 @@ def standBoundary (hooks : SubscriptionsHooks) (ctx : Ctx) (boundary : Boundary)
   else
     match afterFiring state item with
     | (state, none) => stood state
-    -- dynamic-only(mechanism CIB-LIM-0139): admission refuses every boundary's `asyncBefore` (`job.asynchronous.boundary`);
-    -- dropping the closed Timer's reservation is a removal of a record no frame record (`FrameAlongside`) carries.
-    | (_, some _) => .error (.unsupported "job.asynchronous.repeatingTimerBoundary")
+    | (state, some reserved) => stood (state.signal (.cancel reserved))
 
 /-- A boundary fired on its `host` (`ItemSite.boundary`): an interrupting one cancels its host, a non-interrupting one leaves
 it running; either way the boundary's occurrence begins and leaves on its flows in the host's scope (BPMN 2.0.2 §13.5.3,
@@ -417,8 +416,8 @@ def standFired (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : Eleme
     match afterFiring state item with
     | (state, none) => stood state
     -- dynamic-only(mechanism CIB-LIM-0139): a non-interrupting Timer's firing that closes the Timer would leave its
-    -- reservation behind the job's fresh begin; dropping it is a removal of a record no frame record (`FrameAlongside`)
-    -- carries, as for a start's and a boundary's (R-37).
+    -- reservation behind the job's fresh begin; a marked start's and boundary's firing cancel theirs (R-37,
+    -- `standBoundary`, `fireEventStart`); this firing keeps the refusal.
     | (_, some _) => .error (.unsupported "job.asynchronous.repeatingTimerEventSubProcess")
 
 /-- An Event Sub-Process start fired: an interrupting start closes and at once withdraws the boundaries of the
@@ -427,8 +426,8 @@ receiver of the same stimulus finds them gone; a non-interrupting one continues 
 feature starts the occurrence, which begins the start Event with the reservation, if any; the values
 the firing admitted are written outward from the new occurrence once it is entered (`Step.writeStart`), never installed
 as its locals. A start that stands its `asyncBefore` as a job (`Program.standingEventStart?`, R-37) hands the Event
-Sub-Process no reservation, since the job's run begins the start afresh: an interrupting one's reservation goes with
-the scope occurrence it clears, as it lies there; a closed Timer's, which nothing would clear, is refused. An Event
+Sub-Process no reservation, since the job's run begins the start afresh: an interrupting one's reservation goes with the
+scope occurrence it clears, as it lies there; a closed Timer's, which nothing would clear, is cancelled. An Event
 Sub-Process that stands its own `asyncBefore` (`Program.standsParent`, R-06) fires through `standFired`. -/
 def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : ElementId) (item : OpenItem) (fired : Fired) (state : State) :
     Outcome := do
@@ -445,9 +444,9 @@ def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : E
                                     inner := if standing then none else some item.id.occurrence }))
     else
       let (state, inner) := afterFiring state item
-      -- dynamic-only(mechanism CIB-LIM-0139): admission refuses every start's mark (`job.asynchronous.start`); dropping
-      -- the closed Timer's reservation (R-37) is a removal of a record no frame record (`FrameAlongside`) carries.
-      if standing && inner.isSome then .error (.unsupported "job.asynchronous.repeatingTimerStart")
+      if standing then
+        let dropped := inner.elim state fun reserved => state.signal (.cancel reserved)
+        .ok (dropped.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values }))
       else .ok (state.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values, inner }))
 
 /-- A Multi-Instance instance's job ran (R-01): its item closes and the instance's staged reservation, which the job

@@ -50,6 +50,8 @@ function committed(outcome: Outcome): State {
 }
 
 const waits = (state: State): string[] => valuesOf(state.openItems).map((item) => `${item.element}:${item.kind.tag}`).sort();
+const reservations = (state: State): string[] =>
+  valuesOf(state.occurrences).filter((occurrence) => !occurrence.begun).map((occurrence) => `${occurrence.element}:${occurrence.role}`).sort();
 const received = (state: State): unknown =>
   variablesOf(state.variables).flatMap(([, entries]) => entries.filter(([key]) => key === "received").map(([, value]) => value));
 
@@ -92,8 +94,11 @@ test("an interrupting Timer start marked asyncBefore stands its job, whose run b
   assert.deepEqual(waits(committed(run(marked, begin, fired, runJob({ logicalTimeMs: 5000 })))), ["HT:userTask"]);
 });
 
-test("a non-interrupting Timer start marked asyncBefore is refused at its firing", () => {
-  const outcome = run(program(duration("PT5S"), false), begin, { kind: "timerFire", logicalTimeMs: 5000, occurrence: at("HS") });
-  assert.equal(outcome.ok, false);
-  assert.match(JSON.stringify(outcome), /job\.asynchronous\.repeatingTimerStart/);
+test("a non-interrupting Timer start marked asyncBefore stands its job and drops the closed Timer's reservation", () => {
+  const marked = program(duration("PT5S"), false);
+  const fired: Json = { kind: "timerFire", logicalTimeMs: 5000, occurrence: at("HS") };
+  const stood = committed(run(marked, begin, fired));
+  assert.deepEqual(waits(stood), ["HS:job", "T:userTask"]);
+  assert.deepEqual(reservations(stood), ["HS:job"]);
+  assert.deepEqual(waits(committed(run(marked, begin, fired, runJob({ logicalTimeMs: 5000 })))), ["HT:userTask", "T:userTask"]);
 });
