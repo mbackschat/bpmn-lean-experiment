@@ -646,7 +646,8 @@ def completeCall (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : Ac
   match payload.work with
   | .call work =>
     Call.returnFromCall ctx header payload work root owner (hooks.calledListen ctx)
-      (localWrites (localPlace ctx owner.element owner.id owner.scope state) (state.occurrenceSource owner.id) owner.scope) state
+      (fun own passed => localWrites (localPlace ctx owner.element owner.id owner.scope passed)
+        (passed.occurrenceSource owner.id) owner.scope own passed) state
   | .none => notCall
   | .manual => notCall
   | .user _ => notCall

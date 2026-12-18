@@ -630,8 +630,8 @@ private theorem returnFromCall_passed {ctx : Ctx} {header : Header} {payload : A
     {root : ScopeOccurrence} {owner : Occurrence}
     {listen : CalledProcess → ListenerEvent → ScopeOccurrenceId → State → Outcome} {state after : State}
     (ran : Feature.Work.Call.returnFromCall ctx header payload work root owner listen
-      (Feature.Work.localWrites (Feature.Work.localPlace ctx owner.element owner.id owner.scope state)
-        (state.occurrenceSource owner.id) owner.scope) state = .ok after) :
+      (fun own passed => Feature.Work.localWrites (Feature.Work.localPlace ctx owner.element owner.id owner.scope passed)
+        (passed.occurrenceSource owner.id) owner.scope own passed) state = .ok after) :
     ∃ process heard, Feature.Work.Call.calledProcess ctx header work = .ok process ∧
       listen process (.end false) root.id state = .ok heard ∧
     ∃ first passed, (first = heard ∨ ∃ target writes writer, first = heard.signal (.write target writes writer)) ∧

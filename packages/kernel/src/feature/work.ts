@@ -1027,7 +1027,7 @@ export function completeCall(
     case WorkTag.Call:
       return Call.returnFromCall(ctx, header, payload, work.payload, calledRoot, owner, (process, event, at, current) =>
         hooks.calledListen(ctx, process, event, at, current), (own, passed) =>
-        localWrites(localPlace(ctx, owner.element, owner.id, owner.scope, state), occurrenceSource(state, owner.id), owner.scope, own, passed), state);
+        localWrites(localPlace(ctx, owner.element, owner.id, owner.scope, passed), occurrenceSource(passed, owner.id), owner.scope, own, passed), state);
     case WorkTag.None:
     case WorkTag.Manual:
     case WorkTag.User:
