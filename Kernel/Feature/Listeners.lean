@@ -173,19 +173,30 @@ def take (hooks : ListenersHooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccu
         .ok (state.signal (.raise (.error code message)
           { element := taken.source, scope, activation, thrower := none }), .raised)
 
-/-- `Hooks.processListen`: the root process's listeners for `event`, at the instance root, written from it; a raise rolls
-the input back (`listener-process-raised`). -/
-def processListen (hooks : ListenersHooks) (ctx : Ctx) (event : ListenerEvent) (state : State) : Outcome := do
+/-- The listeners `listeners` of the process whose instance has the root `root` and whose key is `text`, for `event`, at
+that root, written from it; a raise rolls the input back (`listener-process-raised`). -/
+def listenProcess (hooks : ListenersHooks) (ctx : Ctx) (text : String) (listeners : List ExecutionListener)
+    (event : ListenerEvent) (root : ScopeOccurrenceId) (state : State) : Outcome := do
   let name := match event with
     | .start => "start"
     | .end _ => "end"
     | .take => "take"
   let place (state : State) : ListenerPlace :=
-    { holder := .process (state.instanceOf State.root), text := ctx.program.identity.processId
-      scope := State.root, source := state.scopeSource State.root }
-  match ← runAt hooks ctx place event [] 0 (ctx.program.listeners.filter (·.event == some name)) state with
+    { holder := .process (state.instanceOf root), text, scope := root, source := state.scopeSource root }
+  match ← runAt hooks ctx place event [] 0 (listeners.filter (·.event == some name)) state with
   | (state, none, _) => .ok state
   | (_, some _, _) => .error (.rolledBack "listener-process-raised")
+
+/-- `Hooks.processListen`: the root process's listeners for `event`, at the instance root (`listenProcess`). -/
+def processListen (hooks : ListenersHooks) (ctx : Ctx) (event : ListenerEvent) (state : State) : Outcome :=
+  listenProcess hooks ctx ctx.program.identity.processId ctx.program.listeners event State.root state
+
+/-- `Feature.Work.WorkHooks.calledListen`: the listeners for `event` of the process a Call called, at the called root
+`root`, under that process's key, as CIB runs a called instance's start and end listeners as any process instance's
+(`PvmAtomicOperationProcessStart.java:41-47`, `PvmAtomicOperationProcessEnd.java:37-61`, R-18). -/
+def calledListen (hooks : ListenersHooks) (ctx : Ctx) (process : CalledProcess) (event : ListenerEvent)
+    (root : ScopeOccurrenceId) (state : State) : Outcome :=
+  listenProcess hooks ctx process.definition.key process.listeners event root state
 
 /-- The frames a cancelled occurrence's listeners read from `scope` outward, innermost first: each scope occurrence on
 the way that the running micro-step removed (`Draft.frames`), up to the first that stands, which it returns. A removed

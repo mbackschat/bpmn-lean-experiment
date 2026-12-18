@@ -672,6 +672,24 @@ theorem listenerWrites {inv : Program → State → Prop} (ops : FeatureOps inv)
     (fun _ => stands) wrote
   exact ⟨more, writeOutputs_frame wrote, fun item inside => ⟨item, Laws.State.items_same inside items, rfl, rfl⟩⟩
 
+/-- What a called process's listeners keep where none raised: `Laws.Work.CalledFrame`. -/
+theorem calledFrames : Laws.Listeners.Frames Laws.Work.CalledFrame :=
+  ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun first second => ⟨second.1.trans first.1, second.2.1.trans first.2.1, second.2.2.trans first.2.2⟩,
+    fun moved _ member => by rw [moved.2.1]; exact member⟩
+
+/-- A called process's listeners under the registered hooks keep `inv` and `Laws.Work.CalledFrame`: their writes are
+Data's, outward from the called root, which change no scope occurrence, occurrence or slot. -/
+theorem registered_calledListened {inv : Program → State → Prop} (ops : FeatureOps inv) (facts : Laws.Step.StateFacts)
+    (ctx : Ctx) : Laws.Work.CalledListened (inv ctx.program) (Registry.workHooks.calledListen ctx) := by
+  intro _ _ _ _ _ holds ran
+  rw [Laws.Registry.workHooks_calledListen] at ran
+  exact Laws.Listeners.calledListen_keeps calledFrames
+    (fun _ _ _ _ kept outward wrote => by
+      rw [Laws.Registry.listenersHooks_write] at wrote
+      obtain ⟨more, scopes, occurrences, _⟩ := Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) kept
+        (fun own => by rw [outward] at own; cases own) wrote
+      exact ⟨more, scopes, occurrences, Laws.Data.writeOutputs_slots wrote⟩) holds ran
+
 /-- The registered hooks keep any invariant every feature's record but Multi-Instance's and Compensation's is filled
 for and the Multi-Instance and compensation hooks keep. -/
 theorem registered_contract_of {inv : Program → State → Prop} (ops : FeatureOps inv)
@@ -690,7 +708,8 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     exact ⟨kept, fun some_ => ⟨(proceeds some_).1, (ops.work _).housed _ _ kept (proceeds some_).1, (proceeds some_).2⟩⟩
   behaveActivity _ _ _ _ _ _ _ _ holds member begun unstarted role unowned _ activity ran := by
     rw [Laws.Registry.hooks_behaveActivity] at ran
-    exact Laws.Work.behaveActivity_keeps (ops.work _) holds member begun unstarted role unowned activity ran
+    exact Laws.Work.behaveActivity_keeps (ops.work _) holds member begun unstarted role unowned activity
+      (registered_calledListened ops facts _) ran
   enterBody _ _ _ _ occurrence _ _ _ holds member begun body named looped newest unrun ran := by
     rw [Laws.Registry.hooks_enterBody] at ran
     have kept := multiInstance.enter _ _ _ _ _ _ _ _ holds member begun body named looped newest unrun ran

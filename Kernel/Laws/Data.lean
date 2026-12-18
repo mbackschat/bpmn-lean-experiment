@@ -288,6 +288,15 @@ theorem writeOutputs_induction {ctx : Ctx} {scope : ScopeOccurrenceId} {writes :
       | recorded facts => exact record _ _ holds
       | held target name => exact hold _ _ _ holds
 
+/-- `Hooks.writeOutputs` of Data changes no slot. -/
+theorem writeOutputs_slots {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer}
+    {state after : State} (ran : Feature.Data.writeOutputs ctx scope writes writer state = .ok after) :
+    after.slots = state.slots :=
+  writeOutputs_induction (fun t => t.slots = state.slots)
+    (fun s offered target name value same => (Laws.State.setVariableAs_same s offered target name value).slots.trans same)
+    (fun s facts same => by rw [Laws.State.recordWrites_eq]; exact same)
+    (fun s target name same => by rw [Laws.State.holdTransient_eq]; exact same) rfl ran
+
 /-- What `Hooks.writeOutputs` of Data writes (KD2′): variable writes, their journal facts and their holds. -/
 def writeOutputsWrites : List Laws.State.Part :=
   Laws.State.Writes.recordWrites ++ Laws.State.Writes.holdTransient ++ Laws.State.Writes.setVariable

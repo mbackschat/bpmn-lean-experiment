@@ -39,6 +39,9 @@ structure WorkHooks where
   /-- `Kernel.Feature.Subscriptions.timerDetail`, of a Timer that may repeat, its job's priority the task's. -/
   timeoutDetail : Ctx → EvalContext → ElementId → TimerTrigger → Except Failure TimerDetail :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "work-timeout") -- a registry without the hook
+  /-- `Kernel.Feature.Listeners.calledListen`: the listeners for an event of the process a Call called, at the called root;
+  a notification, so a registry without it runs none. -/
+  calledListen : Ctx → CalledProcess → ListenerEvent → ScopeOccurrenceId → State → Outcome := fun _ _ _ _ state => .ok state
 
 /-- The neutral descriptor of a Script Task's effect
 ([script semantics](../../docs/kernel/semantics/SCRIPT-SEMANTICS-SPEC.md), item 3). -/
@@ -216,7 +219,7 @@ def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
   | .rule work => evaluateDecision hooks ctx header work occurrence state
   | .call work =>
     if !begunByToken then .error (.unsupported "scope-implicit-start")
-    else Call.invoke ctx header work occurrence state
+    else Call.invoke ctx header work occurrence (hooks.calledListen ctx) state
 
 /-- One Multi-Instance instance submits exactly its output data item, written locally to the instance. -/
 def instanceOutput (loop : MultiInstance) (values : List (String × Value)) : Except Failure Unit :=

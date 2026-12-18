@@ -12,11 +12,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, entriesOf, hostViewJson, step, stimulusFromJson, variablesOf } from "./lean-paired.ts";
+import { decodeProgram, entriesOf, hostViewJson, rootScope, step, stimulusFromJson, variablesOf } from "./lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, boundary, callWork, definitionRef, end, endAfter, errorTrigger, eventSubProcess, flow, gateway, juel, mapping, message, model,
+  activity, append, base, boundary, callWork, definitionRef, end, endAfter, errorTrigger, eventSubProcess, flow, gateway, juel, literalValue, mapping, message, model,
   replace, scope, start, task, terminateThrow, text, userWork, variable, wired, withEventEnvelope, withEventSubProcessStart, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -376,7 +376,8 @@ test("a cancelled task's end listener's write into a removed frame is read by it
 });
 
 /** The answers a run asks for, each `ran` without writes, and the input's outcome once none is missing. */
-function answering(keyed: Program, state: State | null, raw: Json): { asked: string[][]; outcome: ReturnType<typeof step> } {
+function answering(keyed: Program, state: State | null, raw: Json, writes: (holder: string, event: string) => Json[] = () => []):
+  { asked: string[][]; outcome: ReturnType<typeof step> } {
   const answers: Json[] = [];
   const asked: string[][] = [];
   for (let round = 0; round < 8; round += 1) {
@@ -386,7 +387,7 @@ function answering(keyed: Program, state: State | null, raw: Json): { asked: str
       .request.payload;
     asked.push([payload.holder, payload.event]);
     answers.push({ kind: "listener", request: { key: payload.key, holder: payload.holder, event: payload.event, position: payload.position,
-      bindings: [] }, answer: { kind: "ran", writes: [] } });
+      bindings: [] }, answer: { kind: "ran", writes: writes(payload.holder, payload.event) } });
   }
   assert.fail("more than eight listener requests");
 }
@@ -428,15 +429,16 @@ test("a Terminate End that completes the instance runs the process's end listene
 
 /**
  * `S -> C -> E`, the Call `C` with an end listener and the interrupting Message boundary `B -> BE`; the called process
- * `CS -> CU -> CE` has an end listener, and its User Task `CU` one of its own.
+ * `CS -> CU -> CE` has `calledListeners`, an end listener unless given, and its User Task `CU` an end listener of its own
+ * and the inputs `taskInputs`.
  */
-function callingBesideStop(): Program {
+function callingBesideStop(calledListeners: Json[] = [handler("end")], call: Json = callWork(), taskInputs: Json[] = []): Program {
   const json = model([
-    start("S"), activity("C", callWork(), { listeners: [handler("end")], boundaries: [boundary("B", message({ messageRef: "M", name: text("stop") }), { outgoing: ["b"] })] }),
-    end("E"), end("BE"), start("CS"), activity("CU", userWork(), { listeners: [handler("end")] }), end("CE"),
+    start("S"), activity("C", call, { listeners: [handler("end")], boundaries: [boundary("B", message({ messageRef: "M", name: text("stop") }), { outgoing: ["b"] })] }),
+    end("E"), end("BE"), start("CS"), activity("CU", userWork(), { listeners: [handler("end")], inputs: taskInputs }), end("CE"),
   ], [flow("s", "S", "C"), flow("c", "C", "E"), flow("b", "B", "BE"), flow("cs", "CS", "CU"), flow("cu", "CU", "CE")])(base());
   const keyed = decodeProgram(wired(withOptions({ ...json, processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"],
-    variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [handler("end")] }] }, cibOptions)));
+    variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: calledListeners }] }, cibOptions)));
   assert.ok(keyed.ok, keyed.ok ? "" : keyed.refusal);
   return keyed.value;
 }
@@ -451,4 +453,20 @@ test("an interrupting boundary on a Call runs the called Task's, the called proc
     trigger: { kind: "message", channel: { kind: "directMessage", messageId: "M" } }, occurrence: { processInstanceId: "I", elementId: "B", activation: 1 } });
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(asked, [["CU", "cancelledEnd"], ["Called", "cancelledEnd"], ["C", "cancelledEnd"]]);
+});
+
+test("a Call runs its called process's start listeners at the called root, after its inputs, before the called start Event begins", () => {
+  // CIB starts the called instance as any process instance, its start listeners first (`PvmAtomicOperationProcessStart.java:41-47`),
+  // on the called root that already holds the Call's input copies (`CallableElementActivityBehavior.java:116-128`).
+  const keyed = callingBesideStop([handler("start")], callWork({ inputs: [mapping("a", literalValue(integer(1)), "callVariable")] }),
+    [mapping("seen", variable("w"))]);
+  const first = step(keyed, null, stimulus(bare));
+  assert.ok(!first.ok && first.failure.tag === "request", JSON.stringify(first));
+  const request = (first.failure as unknown as { request: { payload: { holder: string; event: string; bindings: unknown } } }).request.payload;
+  assert.deepEqual([request.holder, request.event, request.bindings], ["Called", "start", [["a", kernelInt(1)]]]);
+  const { asked, outcome } = answering(keyed, null, bare, () => [wireBinding("w", integer(3))]);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(asked, [["Called", "start"]]);
+  assert.deepEqual(openOf(keyed, outcome.value).filter((wait) => wait.userTask !== undefined).map((wait) => wait.userTask.inputs),
+    [[{ name: "seen", value: integer(3) }]]);
 });

@@ -56,6 +56,11 @@ theorem hooks_evaluateTaken : Registry.hooks.evaluateTaken = Feature.Subscriptio
 theorem listenersHooks_write : Registry.listenersHooks.write = Feature.Data.writeOutputs := by
   simp only [Registry.listenersHooks]
 
+/-- A called process's start and end listeners are Listeners'. -/
+theorem workHooks_calledListen :
+    Registry.workHooks.calledListen = Feature.Listeners.calledListen Registry.listenersHooks := by
+  simp only [Registry.workHooks]
+
 /-- Flow arrives at every Link. -/
 theorem hooks_arriveLink : Registry.hooks.arriveLink = Feature.Flow.arriveLink := by
   simp only [Registry.hooks]

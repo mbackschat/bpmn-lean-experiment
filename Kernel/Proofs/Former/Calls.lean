@@ -220,11 +220,15 @@ failed-source half is `FailedSourcesRead`.
 
 P0 stated it for some mappings, which any list of literal mappings rebuilding the installed frame witnesses, so it is
 bound to the Call's own inputs. The called root is fresh only in a well-formed state, whose scope occurrences were all
-issued below the one the root takes. -/
+issued below the one the root takes. Stated for a program whose called processes declare no start listener (listener
+design D9): a start listener runs at the called root before its start Event begins and may write it
+(`Feature.Listeners.calledListen`). -/
 def CallInstallsSnapshot (hooks : Hooks) : Prop :=
   ∀ (ctx : Ctx) (header : Header) (payload : ActivityPayload) (work : CallWork) (occurrence : Occurrence)
     (inputs : List (String × Value)) (state entered after : State) (root : ScopeOccurrence),
-    WellFormed ctx.program state → payload.work.call? = some work →
+    WellFormed ctx.program state →
+    (∀ process ∈ ctx.program.processes, ∀ listener ∈ process.listeners, listener.event ≠ some "start") →
+    payload.work.call? = some work →
     hooks.enterActivity ctx header payload occurrence state = .ok (entered, some inputs) →
     hooks.behaveActivity ctx header payload occurrence inputs state entered = .ok after →
     root ∈ after.scopes → root.calledInstance.isSome → root.occurrence = some occurrence.id → root ∉ state.scopes →
@@ -595,14 +599,18 @@ private theorem enterInputs_facts {program : Program} {framed : Bool} {header : 
 theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks}
     {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
     (enter : hooks.enterActivity = Feature.Work.enterActivity write)
-    (behave : hooks.behaveActivity = Feature.Work.behaveActivity workHooks) : CallInstallsSnapshot hooks := by
-  intro ctx header payload work occurrence _ state _ after root formed called entry ran inside isCalled _ fresh
+    (behave : hooks.behaveActivity = Feature.Work.behaveActivity workHooks)
+    (silent : ∀ ctx process root state, (∀ listener ∈ process.listeners, listener.event ≠ some "start") →
+      workHooks.calledListen ctx process .start root state = .ok state) : CallInstallsSnapshot hooks := by
+  intro ctx header payload work occurrence _ state _ after root formed quiet called entry ran inside isCalled _ fresh
   rw [enter] at entry
   rw [behave] at ran
   obtain ⟨framed, inputs, process, invoked⟩ := Laws.Work.beginCall_eq called entry ran
   obtain ⟨initiator, installed, start, invoked⟩ := invoked
   obtain ⟨key, rfl, selected, invoked⟩ := invoked
-  obtain ⟨initiated, evaluated, rfl⟩ := invoked
+  obtain ⟨initiated, evaluated, invoked⟩ := invoked
+  obtain ⟨heard, listened, rfl⟩ := invoked
+  cases (silent _ _ _ _ (quiet process (Laws.Work.calledProcess_mem selected))).symm.trans listened
   obtain ⟨rootsKept, unissued⟩ := enterInputs_facts (framed := framed) (header := header) (inputs := inputs) formed
   refine ⟨process, initiator, installed, selected, initiated, evaluated, ?_⟩
   have scopes : (Feature.Work.enterInputs framed header inputs occurrence state |>.enterCalled ctx.program occurrence

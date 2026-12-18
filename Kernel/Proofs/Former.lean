@@ -37,6 +37,7 @@ Each former theorem by row, and what it is here:
   theorem is (#163).
 - PC-SCOPE-04: `invokeState?_installs_snapshot`, `copyValues?_absent_is_null` (`CVM-IN-01`). Restated:
   `CallInstallsSnapshot` (`Kernel.Proofs.Former.Calls`) and `FailedSourcesRead` (`Kernel.Proofs.Former.Values`).
+  `CallInstallsSnapshot` is stated for a program whose called processes declare no start listener (listener design D9).
 - PC-SCOPE-04: the read, write and owner isolation lemmas (`CVM-ISOLATE-01`). Restated: `CalledReadsIsolated`,
   `CalledWritesIsolated`.
 - PC-SCOPE-04: `returnState?_writes_outputs_from_caller` (`CVM-OUT-01`). Restated: `OutputsAtNearestOwner` and, for a

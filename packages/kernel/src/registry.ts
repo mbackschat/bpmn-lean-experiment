@@ -17,11 +17,6 @@ import * as Call from "./feature/work/call.js";
 import { elementActivity, programElement, workCall, type CalledProcess, type ElementId } from "./il/types.js";
 import { FailureTag, WriteRule, failed, scopeSource, type Outcome } from "./state.js";
 
-/** What Work reaches of its sub-features: Decision's tables, Correlation's API criteria and a Message payload's bindings. */
-const workHooks: Work.WorkHooks = {
-  ...Work.defaultWorkHooks, runDecision: Decision.runDecision, criteriaHold: Correlation.criteriaHold,
-  payloadBindings: Delivery.payloadBindings, timeoutDetail: Subscriptions.timeoutDetail,
-};
 /** What Starts reaches of Subscriptions: whether a trigger fires a start, and a Message payload's bindings. */
 const startsHooks: Starts.StartsHooks = { ...Starts.defaultStartsHooks, fires: Subscriptions.fires, payloadBindings: Delivery.payloadBindings };
 /**
@@ -31,7 +26,6 @@ const startsHooks: Starts.StartsHooks = { ...Starts.defaultStartsHooks, fires: S
 const subscriptionsHooks: Subscriptions.SubscriptionsHooks = {
   ...Subscriptions.defaultSubscriptionsHooks, correlationAccepts: Correlation.correlationAccepts, standBefore: Flow.standBefore,
 };
-/** What Listeners reaches of Data: its outward write and a script's bindings. */
 /** Lean's `callProcessOf`: the process the Call `element` calls, none for an element that calls none. */
 function callProcessOf(ctx: Ctx, element: ElementId): CalledProcess | null {
   const found = programElement(ctx.program, element);
@@ -41,7 +35,17 @@ function callProcessOf(ctx: Ctx, element: ElementId): CalledProcess | null {
   const process = Call.calledProcess(ctx, activity[0], work);
   return process.ok ? process.value : null;
 }
+/** What Listeners reaches of Data, its outward write and a script's bindings, and of Work, a Call's called process. */
 const listenersHooks: Listeners.ListenersHooks = { write: Data.writeOutputs, bindings: Data.scriptBindings, calledProcess: callProcessOf };
+/**
+ * What Work reaches of its sub-features: Decision's tables, Correlation's API criteria, a Message payload's bindings and a
+ * called process's start and end listeners.
+ */
+const workHooks: Work.WorkHooks = {
+  ...Work.defaultWorkHooks, runDecision: Decision.runDecision, criteriaHold: Correlation.criteriaHold,
+  payloadBindings: Delivery.payloadBindings, timeoutDetail: Subscriptions.timeoutDetail,
+  calledListen: (ctx, process, event, at, state) => Listeners.calledListen(listenersHooks, ctx, process, event, at, state),
+};
 const propagationHooks: Propagation.PropagationHooks = {
   ...Propagation.defaultPropagationHooks,
   mappedErrorOutputs: (ctx, origin, installed, state) => Work.mappedErrorOutputs(Data.writeOutputs, ctx, origin, installed, state),

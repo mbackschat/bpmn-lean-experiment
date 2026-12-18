@@ -20,13 +20,6 @@ public section
 
 namespace Kernel.Registry
 
-/-- What Work reaches of its sub-features: Decision's tables, Correlation's API criteria and a Message payload's
-bindings. -/
-def workHooks : Feature.Work.WorkHooks :=
-  { runDecision := Feature.Decision.runDecision, criteriaHold := Feature.Correlation.criteriaHold
-    payloadBindings := Feature.Subscriptions.payloadBindings
-    timeoutDetail := Feature.Subscriptions.timeoutDetail }
-
 /-- What Starts reaches of Subscriptions: whether a trigger fires a start, and a Message payload's bindings. -/
 def startsHooks : Feature.Starts.StartsHooks :=
   { fires := Feature.Subscriptions.fires, payloadBindings := Feature.Subscriptions.payloadBindings }
@@ -60,6 +53,14 @@ def callProcessOf (ctx : Ctx) (element : ElementId) : Option CalledProcess :=
 def listenersHooks : Feature.Listeners.ListenersHooks :=
   { write := Feature.Data.writeOutputs, bindings := Feature.Data.scriptBindings
     calledProcess := callProcessOf }
+
+/-- What Work reaches of its sub-features: Decision's tables, Correlation's API criteria, a Message payload's bindings
+and a called process's start and end listeners. -/
+def workHooks : Feature.Work.WorkHooks :=
+  { runDecision := Feature.Decision.runDecision, criteriaHold := Feature.Correlation.criteriaHold
+    payloadBindings := Feature.Subscriptions.payloadBindings
+    timeoutDetail := Feature.Subscriptions.timeoutDetail
+    calledListen := Feature.Listeners.calledListen listenersHooks }
 
 /-- `Hooks.eventStart`: Scopes reads an Event Sub-Process's start and declared flag; Subscriptions decides whether that
 start interrupts. -/

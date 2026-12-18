@@ -195,22 +195,51 @@ theorem cancelledEnds_keeps {inv : State → Prop} {frame : State → State → 
     exact ⟨rewritten, frames.trans movedCalled (frames.trans moved onward)⟩
   | some _ => cases ran
 
-/-- The process's listeners keep `inv` and `frame` where their writes, made outward from the instance root, do; a raise
-rolls the input back. -/
-theorem processListen_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
-    {hooks : Feature.Listeners.ListenersHooks} (frames : Frames frame)
+/-- A process's listeners at its root `root` keep `inv` and `frame` where their writes, made outward from that root, do;
+a raise rolls the input back. -/
+theorem listenProcess_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
+    {hooks : Feature.Listeners.ListenersHooks} (frames : Frames frame) {root : ScopeOccurrenceId}
     (writes : ∀ writes writer state after, inv state → writer.rule = .outward →
-      hooks.write ctx State.root writes writer state = .ok after → inv after ∧ frame state after)
-    {event : ListenerEvent} {state after : State} (holds : inv state)
-    (ran : Feature.Listeners.processListen hooks ctx event state = .ok after) : inv after ∧ frame state after := by
-  unfold Feature.Listeners.processListen at ran
-  dsimp only at ran
+      hooks.write ctx root writes writer state = .ok after → inv after ∧ frame state after)
+    {text : String} {listeners : List ExecutionListener} {event : ListenerEvent} {state after : State} (holds : inv state)
+    (ran : Feature.Listeners.listenProcess hooks ctx text listeners event root state = .ok after) :
+    inv after ∧ frame state after := by
+  unfold Feature.Listeners.listenProcess at ran
   obtain ⟨⟨next, raised, _⟩, went, ran⟩ := Laws.ok_bind ran
   obtain ⟨kept, moved⟩ := runAt_keeps (here := fun _ => True) frames
     (fun _ _ _ _ held _ outward wrote => writes _ _ _ _ held outward wrote) (fun _ _ => trivial) _ _ _ _ _ _ holds trivial went
   cases raised with
   | none => cases ran; exact ⟨kept, moved⟩
   | some _ => cases ran
+
+/-- The root process's listeners keep `inv` and `frame` where their writes, made outward from the instance root, do. -/
+theorem processListen_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
+    {hooks : Feature.Listeners.ListenersHooks} (frames : Frames frame)
+    (writes : ∀ writes writer state after, inv state → writer.rule = .outward →
+      hooks.write ctx State.root writes writer state = .ok after → inv after ∧ frame state after)
+    {event : ListenerEvent} {state after : State} (holds : inv state)
+    (ran : Feature.Listeners.processListen hooks ctx event state = .ok after) : inv after ∧ frame state after :=
+  listenProcess_keeps frames writes holds ran
+
+/-- A called process's listeners keep `inv` and `frame` where their writes, made outward from the called root, do. -/
+theorem calledListen_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
+    {hooks : Feature.Listeners.ListenersHooks} (frames : Frames frame) {root : ScopeOccurrenceId}
+    (writes : ∀ writes writer state after, inv state → writer.rule = .outward →
+      hooks.write ctx root writes writer state = .ok after → inv after ∧ frame state after)
+    {process : CalledProcess} {event : ListenerEvent} {state after : State} (holds : inv state)
+    (ran : Feature.Listeners.calledListen hooks ctx process event root state = .ok after) : inv after ∧ frame state after :=
+  listenProcess_keeps frames writes holds ran
+
+/-- A called process that declares no start listener runs none as its instance starts: the premise
+`Proofs.Former.CallInstallsSnapshot` states its Call's begin under (D9). -/
+theorem calledStart_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {process : CalledProcess}
+    {root : ScopeOccurrenceId} {state : State} (none : ∀ listener ∈ process.listeners, listener.event ≠ some "start") :
+    Feature.Listeners.calledListen hooks ctx process .start root state = .ok state := by
+  have empty : process.listeners.filter (·.event == some "start") = [] :=
+    List.filter_eq_nil_iff.mpr fun listener member => by simpa using none listener member
+  unfold Feature.Listeners.calledListen Feature.Listeners.listenProcess
+  simp only [empty, Feature.Listeners.runAt]
+  rfl
 
 /-- A flow that declares no take listener runs none, so its arrival is what it was: the premise K5b states its units
 under (D9), which each arrival discharges here. -/

@@ -615,6 +615,15 @@ theorem localWrites_queues {place : Feature.Work.LocalPlace} {source : WriteSour
   all_goals cases ran
   all_goals first | exact .inl rfl | exact .inr ⟨_, _, _, rfl⟩
 
+/-- What a called process's start and end listeners keep of a state (`WorkHooks.calledListen`): its scope occurrences,
+occurrences and slots, as they only write variables. -/
+def CalledFrame (s t : State) : Prop := t.scopes = s.scopes ∧ t.occurrences = s.occurrences ∧ t.slots = s.slots
+
+/-- `WorkHooks.calledListen` as `listen` keeps `inv` and `CalledFrame`. -/
+def CalledListened (inv : State → Prop) (listen : CalledProcess → ListenerEvent → ScopeOccurrenceId → State → Outcome) :
+    Prop :=
+  ∀ process event root s s', inv s → listen process event root s = .ok s' → inv s' ∧ CalledFrame s s'
+
 /-- What a Call's return queues ahead of its completion: its outward output copies' write, if any, then its local
 ones' (R-50), each at most one write. -/
 private theorem returnFromCall_passed {ctx : Ctx} {header : Header} {payload : ActivityPayload} {work : CallWork}
@@ -748,8 +757,11 @@ theorem called_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurre
     (role : occurrence.role = .element) (isActivity : ((program.element? occurrence.element).bind (·.activity?)).isSome)
     (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
     (variables : List (String × Value)) (businessKey : Option String) (process : CalledProcess) (listed : process ∈ program.processes)
-    (start : ElementId) (top : ∃ child ∈ program.processChildren process, child.header.id = start) :
-    inv ((state.enterCalled program occurrence variables process.definition businessKey).1.signal
+    (start : ElementId) (top : ∃ child ∈ program.processChildren process, child.header.id = start)
+    {listen : CalledProcess → ListenerEvent → ScopeOccurrenceId → State → Outcome} (listened : CalledListened inv listen)
+    {heard : State} (ran : listen process .start (state.enterCalled program occurrence variables process.definition businessKey).2
+      (state.enterCalled program occurrence variables process.definition businessKey).1 = .ok heard) :
+    inv (heard.signal
         (.begin { element := start, scope := (state.enterCalled program occurrence variables process.definition businessKey).2 })) := by
   obtain ⟨entered, same, root⟩ :=
     ops.enterCalled state occurrence variables process.definition businessKey holds member begun role isActivity unowned
@@ -762,7 +774,11 @@ theorem called_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurre
     exact ⟨⟨entry, inside, named, called⟩, _, recorded, process, listed, rfl, child, child_inside, child_named⟩
   have stands : ∃ entry ∈ (state.enterCalled program occurrence variables process.definition businessKey).1.scopes,
       entry.id = (state.enterCalled program occurrence variables process.definition businessKey).2 := root
-  exact ops.begin _ _ _ entered stands anchored
+  obtain ⟨kept, scopes, _, slots⟩ := listened _ _ _ _ _ entered ran
+  unfold Laws.Flow.CalledAnchor at anchored
+  rw [← scopes, ← slots] at anchored
+  rw [← scopes] at stands
+  exact ops.begin _ _ _ kept stands anchored
 
 /-- The process a Call resolves is one the program declares. -/
 theorem calledProcess_mem {ctx : Ctx} {header : Header} {work : CallWork} {process : CalledProcess}
@@ -805,7 +821,8 @@ theorem invoke_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.progr
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (role : occurrence.role = .element)
     (isActivity : ((ctx.program.element? occurrence.element).bind (·.activity?)).isSome)
     (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
-    (ran : Feature.Work.Call.invoke ctx header work occurrence state = .ok after) : inv after := by
+    {listen : CalledProcess → ListenerEvent → ScopeOccurrenceId → State → Outcome} (listened : CalledListened inv listen)
+    (ran : Feature.Work.Call.invoke ctx header work occurrence listen state = .ok after) : inv after := by
   unfold Feature.Work.Call.invoke at ran
   simp only [bind, Except.bind] at ran
   repeat' split at ran
@@ -813,7 +830,7 @@ theorem invoke_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.progr
   all_goals first
     | (have listed := calledProcess_mem (by assumption)
        have top := findSome?_start (by assumption)
-       exact called_keeps ops holds member begun role isActivity unowned _ _ _ listed _ top)
+       exact called_keeps ops holds member begun role isActivity unowned _ _ _ listed _ top listened (by assumption))
 
 /-- What a User Task's properties write (`Feature.Work.enterProperties`) goes through `write`, outward only: whatever
 those writes keep, it keeps. -/
@@ -893,6 +910,7 @@ theorem behaveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHo
     (unstarted : (ctx.program.element? occurrence.element).bind (·.start?) = none) (role : occurrence.role = .element)
     (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
     (activity : (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload))
+    (listened : CalledListened inv (hooks.calledListen ctx))
     (ran : Feature.Work.behaveActivity hooks ctx header payload occurrence inputs arrived state = .ok after) :
     inv after := by
   have isActivity : ((ctx.program.element? occurrence.element).bind (·.activity?)).isSome = true := by rw [activity]; rfl
@@ -908,7 +926,7 @@ theorem behaveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHo
     | (cases ran; exact (ops.openMessage _ _ _ holds member begun unstarted role isActivity).1)
     | (cases ran; exact crossedEffect_keeps ops holds member begun unstarted role isActivity _)
     | exact evaluateDecision_keeps ops holds member begun ran
-    | exact invoke_keeps ops holds member begun role (by rw [activity]; rfl) unowned ran
+    | exact invoke_keeps ops holds member begun role (by rw [activity]; rfl) unowned listened ran
 
 /-! ## A Receive Task's delivery
 
@@ -1009,15 +1027,18 @@ theorem enterActivity_eq {write : Ctx → ScopeOccurrenceId → List (String × 
 
 /-- A Call's behaviour invokes the called instance: it enters the called root of the process it selects with the called
 initiator's binding (`Call.calledInitiator`) ahead of the Call's inputs evaluated against what the Call's own frame sees
-in `state` (`Call.inputCopies`), and queues its none start's begin. -/
+in `state` (`Call.inputCopies`), runs the called process's start listeners there (`WorkHooks.calledListen`), and
+queues its none start's begin. -/
 theorem behaveActivity_call {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
     {work : CallWork} {occurrence : Occurrence} {inputs : List (String × Value)} {arrived state after : State}
     (called : payload.work.call? = some work)
     (ran : Feature.Work.behaveActivity hooks ctx header payload occurrence inputs arrived state = .ok after) :
     ∃ process initiator installed start key, Feature.Work.Call.calledProcess ctx header work = .ok process ∧
       Feature.Work.Call.calledInitiator ctx state occurrence process = .ok initiator ∧
-      Feature.Work.Call.inputCopies ctx state occurrence work = .ok (some installed) ∧
-        after = (state.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).1.signal
+      Feature.Work.Call.inputCopies ctx state occurrence work = .ok (some installed) ∧ ∃ heard,
+        hooks.calledListen ctx process .start (state.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).2
+          (state.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).1 = .ok heard ∧
+        after = heard.signal
           (.begin { element := start,
                     scope := (state.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).2 })
     := by
@@ -1030,7 +1051,7 @@ theorem behaveActivity_call {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header
     repeat' split at ran
     all_goals first | (cases ran; done) | skip
     all_goals cases ran
-    exact ⟨_, _, _, _, _, by assumption, by assumption, by assumption, rfl⟩
+    exact ⟨_, _, _, _, _, by assumption, by assumption, by assumption, _, by assumption, rfl⟩
 
 /-- A Call's begin whose entry proceeded entered the Activity's inputs as its own scope occurrence
 (`Feature.Work.enterInputs`), and its behaviour on the state the entry left invokes the called instance as
@@ -1045,8 +1066,10 @@ theorem beginCall_eq {hooks : Feature.Work.WorkHooks}
       entered = Feature.Work.enterInputs framed header inputs occurrence state ∧
       Feature.Work.Call.calledProcess ctx header work = .ok process ∧
       Feature.Work.Call.calledInitiator ctx entered occurrence process = .ok initiator ∧
-        Feature.Work.Call.inputCopies ctx entered occurrence work = .ok (some installed) ∧
-          after = (entered.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).1.signal
+        Feature.Work.Call.inputCopies ctx entered occurrence work = .ok (some installed) ∧ ∃ heard,
+          hooks.calledListen ctx process .start (entered.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).2
+            (entered.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).1 = .ok heard ∧
+          after = heard.signal
             (.begin { element := start,
                       scope := (entered.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).2 })
     := by
@@ -1057,8 +1080,9 @@ theorem beginCall_eq {hooks : Feature.Work.WorkHooks}
   obtain ⟨process, initiator, invoked⟩ := behaveActivity_call called ran
   obtain ⟨installed, start, invoked⟩ := invoked
   obtain ⟨key, selected, initiated, invoked⟩ := invoked
-  obtain ⟨evaluated, rfl⟩ := invoked
-  exact ⟨_, _, process, initiator, installed, start, key, enterLocal_call called, selected, initiated, evaluated, rfl⟩
+  obtain ⟨evaluated, heard, listened, rfl⟩ := invoked
+  exact ⟨_, _, process, initiator, installed, start, key, enterLocal_call called, selected, initiated, evaluated, heard,
+    listened, rfl⟩
 
 /-- A return from a called instance queues the writes of the Call's output copies, outward and then local, if it has
 any, and then the completion of the Call occurrence `owner`, and changes nothing else. -/

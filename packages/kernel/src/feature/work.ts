@@ -13,6 +13,7 @@
  * item into an incident with the same identity and attachments, which a retry turns back.
  */
 import {
+  type CalledProcess,
   ImplementationFamily, programTaskPrioritySource,
   ErrorPathOutputs,
   MessageCorrelation,
@@ -51,6 +52,7 @@ import {
 import { workService, type ExternalErrorDefinition } from "../il/types/work.js";
 import {
   EffectOutcomeTag,
+  type ListenerEvent,
   FailureCauseTag,
   FailureTag,
   FiredTag,
@@ -227,6 +229,11 @@ export interface WorkHooks {
    * job's priority the task's.
    */
   readonly timeoutDetail: (ctx: Ctx, context: EvalContext, task: ElementId, trigger: TimerTrigger) => Result<TimerDetail>;
+  /**
+   * `feature/listeners.ts#calledListen`: the listeners for an event of the process a Call called, at the called root; a
+   * notification, so a registry without it runs none.
+   */
+  readonly calledListen: (ctx: Ctx, process: CalledProcess, event: ListenerEvent, at: ScopeOccurrenceId, state: State) => Outcome;
 }
 
 export const defaultWorkHooks: WorkHooks = {
@@ -234,6 +241,7 @@ export const defaultWorkHooks: WorkHooks = {
   criteriaHold: () => semanticFailure(SemanticCause.Invariant, "work-criteria"), // a registry without the hook
   payloadBindings: () => semanticFailure(SemanticCause.Invariant, "work-payload"), // a registry without the hook
   timeoutDetail: () => semanticFailure(SemanticCause.Invariant, "work-timeout"), // a registry without the hook
+  calledListen: (_ctx, _process, _event, _at, state) => committed(state),
 };
 
 /**
@@ -386,7 +394,8 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
       return evaluateDecision(hooks, ctx, header, work.payload, occurrence, entered);
     case WorkTag.Call:
       if (!begunByToken) return failed(FailureTag.Unsupported, "scope-implicit-start");
-      return Call.invoke(ctx, header, work.payload, occurrence, entered);
+      return Call.invoke(ctx, header, work.payload, occurrence, (process, event, at, current) =>
+        hooks.calledListen(ctx, process, event, at, current), entered);
   }
   return assertNever(work);
 }

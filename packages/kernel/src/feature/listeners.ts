@@ -238,19 +238,37 @@ function listenerEventName(event: ListenerEvent): string {
 }
 
 /**
- * Lean's `processListen`: `Hooks.processListen`, the root process's listeners for `event`, at the instance root, written
- * from it; a raise rolls the input back (`listener-process-raised`).
+ * Lean's `listenProcess`: the listeners `listeners` of the process whose instance has the root `at` and whose key is `text`,
+ * for `event`, at that root, written from it; a raise rolls the input back (`listener-process-raised`).
  */
-export function processListen(hooks: ListenersHooks, ctx: Ctx, event: ListenerEvent, state: State): Outcome {
+function listenProcess(
+  hooks: ListenersHooks, ctx: Ctx, text: string, listeners: readonly ExecutionListener[], event: ListenerEvent, at: ScopeOccurrenceId,
+  state: State,
+): Outcome {
   const name = listenerEventName(event);
   const place = (current: State): ListenerPlace => ({
-    holder: { tag: ListenerHolderTag.Process, name: instanceOf(current, root) },
-    text: ctx.program.identity.processId, scope: root, source: scopeSource(current, root),
+    holder: { tag: ListenerHolderTag.Process, name: instanceOf(current, at) }, text, scope: at, source: scopeSource(current, at),
   });
-  const ran = runAt(hooks, ctx, place, event, [], 0, ctx.program.listeners.filter((listener) => listener.event === name), state);
+  const ran = runAt(hooks, ctx, place, event, [], 0, listeners.filter((listener) => listener.event === name), state);
   if (!ran.ok) return ran;
   const [after, raised] = ran.value;
   return raised === null ? committed(after) : failed(FailureTag.RolledBack, "listener-process-raised");
+}
+
+/** Lean's `processListen`: `Hooks.processListen`, the root process's listeners for `event`, at the instance root (`listenProcess`). */
+export function processListen(hooks: ListenersHooks, ctx: Ctx, event: ListenerEvent, state: State): Outcome {
+  return listenProcess(hooks, ctx, ctx.program.identity.processId, ctx.program.listeners, event, root, state);
+}
+
+/**
+ * Lean's `calledListen`: `WorkHooks.calledListen`, the listeners for `event` of the process a Call called, at the called
+ * root `at`, under that process's key, as CIB runs a called instance's start and end listeners as any process instance's
+ * (`PvmAtomicOperationProcessStart.java:41-47`, `PvmAtomicOperationProcessEnd.java:37-61`, R-18).
+ */
+export function calledListen(
+  hooks: ListenersHooks, ctx: Ctx, process: CalledProcess, event: ListenerEvent, at: ScopeOccurrenceId, state: State,
+): Outcome {
+  return listenProcess(hooks, ctx, process.definition.key, process.listeners, event, at, state);
 }
 
 /**

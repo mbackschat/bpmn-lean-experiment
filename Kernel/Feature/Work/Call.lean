@@ -91,8 +91,9 @@ def calledInitiator (ctx : Ctx) (state : State) (occurrence : Occurrence) (proce
         [(name, (issuer.map (.string ·.userId)).getD (.null .untyped))]
   else .ok []
 
-/-- Start the called instance: enter its root and begin its none start, whose begin opens the called process's Event
-Sub-Process starts (`Step.startEntry`); the Call's begin opened its boundaries. A called instance's
+/-- Start the called instance: enter its root, run the called process's start listeners there (`listen`), and begin its
+none start, whose begin opens the called process's Event Sub-Process starts (`Step.startEntry`); the Call's begin opened
+its boundaries. A called instance's
 identifier embeds its caller's and the Call's activation (`State.calledInstanceId`), so a deep enough chain of Calls
 outgrows `Bounds.instanceIdentityBytes` (OD14): under `declarationDepthFirst` it is refused before anything is evaluated,
 by the identifier its activation's provisional number gives (`Ctx.nameFits`); under `orderInvariant`, where that number
@@ -101,7 +102,7 @@ its InputSet was unavailable (`inputsUnavailable`), and nothing its begin did si
 available here; a semantic failure of their evaluation follows the begin's first Conditional evaluation, as a
 Multi-Instance count's does. -/
 def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurrence)
-    (state : State) : Outcome := do
+    (listen : CalledProcess → ListenerEvent → ScopeOccurrenceId → State → Outcome) (state : State) : Outcome := do
   let called := (state.instanceOf occurrence.scope).calledBy (ctx.program.publicId occurrence.element) occurrence.activation
   if !ctx.nameFits state called ctx.program.options.bounds.instanceIdentityBytes then
     .error (.unsupported "instance-identity-bound") -- dynamic-only(capacity): an identifier grows with its chain of Calls
@@ -118,6 +119,7 @@ def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurre
   | some start => do
     let initiator ← calledInitiator ctx state occurrence process
     let (state, root) := state.enterCalled ctx.program occurrence (initiator ++ inputs) process.definition businessKey
+    let state ← listen process .start root state
     .ok (state.signal (.begin { element := start.id, scope := root }))
 
 /-- The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`. Its output copies are

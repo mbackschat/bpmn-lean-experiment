@@ -62,6 +62,7 @@ import {
   type ScopeOccurrence,
   type ScopeOccurrenceId,
   type State,
+  ListenerEvent,
   SemanticCause,
   semanticFailure,
   scopeOf,
@@ -192,7 +193,14 @@ export function calledInitiator(ctx: Ctx, state: State, occurrence: Occurrence, 
   return committed([[name, issuer.value === null ? untypedNull : { tag: ValueTag.String, value: issuer.value.userId }]]);
 }
 
-export function invoke(ctx: Ctx, header: Header, work: CallWork, occurrence: Occurrence, state: State): Outcome {
+/**
+ * Lean's `invoke`: start the called instance, entering its root, running the called process's start listeners there
+ * (`listen`) and beginning its none start.
+ */
+export function invoke(
+  ctx: Ctx, header: Header, work: CallWork, occurrence: Occurrence,
+  listen: (process: CalledProcess, event: ListenerEvent, at: ScopeOccurrenceId, state: State) => Outcome, state: State,
+): Outcome {
   const called = calledBy(instanceOf(state, occurrence.scope), programPublicId(ctx.program, occurrence.element), occurrence.activation);
   if (!ctxNameFits(ctx, state, called, ctx.program.options.bounds.instanceIdentityBytes)) {
     return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only(capacity): an identifier grows with its chain of Calls
@@ -212,7 +220,9 @@ export function invoke(ctx: Ctx, header: Header, work: CallWork, occurrence: Occ
   const initiator = calledInitiator(ctx, state, occurrence, process.value);
   if (!initiator.ok) return initiator;
   const [entered, root] = enterCalled(state, ctx.program, occurrence, [...initiator.value, ...inputs.value], process.value.definition, businessKey.value);
-  return committed(signal(entered, { tag: SignalTag.Begin, request: beginRequest({ element: start[0].id, scope: root }) }));
+  const heard = listen(process.value, ListenerEvent.Start, root, entered);
+  if (!heard.ok) return heard;
+  return committed(signal(heard.value, { tag: SignalTag.Begin, request: beginRequest({ element: start[0].id, scope: root }) }));
 }
 
 /**
