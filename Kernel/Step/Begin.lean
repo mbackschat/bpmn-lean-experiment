@@ -157,11 +157,14 @@ def openRootStart (hooks : Hooks) (ctx : Ctx) (payload : StartPayload) (trigger 
   let state ← hooks.writeOutputs ctx State.root values { rule := .outward, source := state.scopeSource State.root } state
   hooks.openRoot ctx (← offerBegun hooks ctx state)
 
-/-- The entry of a start Event's occurrence: an instance's start opens its root's Event Sub-Process starts, which a
-root start's finds open (`Step.openRootStart`), and evaluates them first. -/
+/-- The entry of a start Event's occurrence: an instance's start opens its root's Event Sub-Process starts and evaluates
+them first. A root start's finds them open (`Step.openRootStart`), and one that begins finds them evaluated too
+(`Hooks.evaluateRoot`); a start stood as a job evaluates them at the job's run. -/
 def startEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPayload) (occurrence : Occurrence)
     (state : State) : Except Failure (State × Option Proceeds) :=
-  .ok (state, some { opened := if startsInstance state occurrence.scope then some occurrence.scope else none
+  let evaluates := startsInstance state occurrence.scope &&
+    (occurrence.scope != State.root || (ctx.program.standingStart? header.id).isSome)
+  .ok (state, some { opened := if evaluates then some occurrence.scope else none
                      behave := hooks.arriveStart ctx header payload occurrence })
 
 /-- The entry of a Gateway occurrence: an Event-Based Gateway's begin opens its arms. A join's arrival parks, or fires where

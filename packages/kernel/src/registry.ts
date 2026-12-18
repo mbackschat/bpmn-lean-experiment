@@ -83,6 +83,7 @@ export const hooks: Hooks = {
   openTimers: (ctx, payload, occurrence, state) => Work.openTimers(workHooks, ctx, payload, occurrence, state),
   evaluateBegun: Subscriptions.evaluateBegun,
   evaluateTaken: Subscriptions.evaluateTaken,
+  evaluateRoot: Subscriptions.evaluateRoot,
   openRoot: Subscriptions.openRoot,
   raise: (ctx, raised, origin, state) => Propagation.raise(propagationHooks, ctx, raised, origin, state),
   compensate: Compensation.compensate,

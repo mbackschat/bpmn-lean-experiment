@@ -584,6 +584,27 @@ export function evaluateBegun(
   return committed([after, [...wrote, ...firings].some((item) => interrupts(ctx, after, host, opened, item))]);
 }
 
+/** Whether firing `item` withdraws a region that holds the scope occurrence `scope` (Lean's `withdrawal … region`). */
+function withdrawsAround(ctx: Ctx, state: State, scope: ScopeOccurrenceId, item: OpenItem): boolean {
+  const withdraw = withdrawal(ctx, item);
+  return withdraw !== null && region(state, withdraw).includes(scope);
+}
+
+/** Lean's `evaluateRoot`: `evaluateBegun` for the root's Event Sub-Process starts, before the root's start Event begins. */
+export function evaluateRoot(ctx: Ctx, writes: readonly WriteEvent[], state: State): Result<readonly [State, boolean]> {
+  const beside = offerBeside((item) => item.scope === root, ctx, writes, state);
+  if (!beside.ok) return failedWith(beside.failure);
+  const [offered, wrote] = beside.value;
+  const evaluated = evaluateItems(ctx, standingStarts(ctx, offered, root), offered);
+  if (!evaluated.ok) return failedWith(evaluated.failure);
+  const [current, fired] = evaluated.value;
+  const resolved = resolveContests(ctx, current, [], fired);
+  if (!resolved.ok) return failedWith(resolved.failure);
+  const [firings, dropped] = resolved.value;
+  const after = fireAll(null, firings, recordDropped(current, dropped));
+  return committed([after, [...wrote, ...firings].some((item) => withdrawsAround(ctx, after, root, item))]);
+}
+
 /**
  * Lean's `evaluateTaken`: `Hooks.evaluateTaken`, a take's listener writes offered to every open item, the answer whether
  * a firing removes the scope occurrence `scope` the flow lies in, whose target then does not begin.
@@ -594,10 +615,7 @@ export function evaluateTaken(
   const beside = offerBeside(() => false, ctx, writes, state);
   if (!beside.ok) return failedWith(beside.failure);
   const [after, wrote] = beside.value;
-  return committed([after, wrote.some((item) => {
-    const withdraw = withdrawal(ctx, item);
-    return withdraw !== null && region(after, withdraw).includes(scope);
-  })]);
+  return committed([after, wrote.some((item) => withdrawsAround(ctx, after, scope, item))]);
 }
 
 // Root start triggers

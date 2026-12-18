@@ -820,6 +820,9 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   the begin's frame. -/
   evaluateTaken : ∀ ctx scope writes state after interrupted, inv ctx.program state →
     hooks.evaluateTaken ctx scope writes state = .ok (after, interrupted) → inv ctx.program after ∧ BeginFrame state after
+  /-- The root's first evaluation at a root start that begins (`Step.beginRoot`). -/
+  evaluateRoot : ∀ ctx writes state after interrupted, inv ctx.program state →
+    hooks.evaluateRoot ctx writes state = .ok (after, interrupted) → inv ctx.program after
   /-- What a start stood as a job writes is read with the clock moved at most (`Step.standRoot`). -/
   startValues : ∀ ctx payload trigger state after values,
     hooks.startValues ctx payload trigger state = .ok (after, values) → ∃ atMs, after = { state with logicalTimeMs := atMs }

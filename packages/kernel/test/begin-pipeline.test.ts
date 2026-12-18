@@ -119,7 +119,9 @@ test("a root whose interrupting Conditional Event Sub-Process start holds at ins
   [flow("s", "S", "T"), flow("t", "T", "E"), flow("h1", "HS", "HU"), flow("h2", "HU", "HE")], conditional), ["hit"]);
   assert.deepEqual(waits(populate([program], [started([["hit", bool(true)]])])), [["HU", 1]]);
   const { started: opened, ended } = startJournal(program, [["hit", bool(true)]]);
-  assert.equal(ended.get("S"), "cancelled");
+  // The root's first evaluation precedes the start Event's begin, as CIB dispatches the delayed variable events before
+  // it starts the start activity (`PvmAtomicOperationProcessStart.java:67`, `:75`): the start Event is never begun.
+  assert.deepEqual([opened.includes("S"), ended.get("S")], [false, undefined]);
   assert.ok(!opened.includes("T"), opened.join());
 });
 

@@ -1174,6 +1174,12 @@ export interface Hooks {
    */
   readonly evaluateTaken: (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly WriteEvent[], state: State) => Result<readonly [State, boolean]>;
   /**
+   * Subscriptions: the first evaluation of the root's Event Sub-Process starts at a root start that begins, before its
+   * start Event begins (`step/root.ts#beginRoot`), the writes offered first; the answer is whether a firing withdraws the
+   * root's work, so the start Event does not begin.
+   */
+  readonly evaluateRoot: (ctx: Ctx, writes: readonly WriteEvent[], state: State) => Result<readonly [State, boolean]>;
+  /**
    * Subscriptions: open the root's Event Sub-Process starts, evaluating none, ahead of the job its start Event stands as
    * (`programStandingStart`), whose run evaluates them (`evaluateBegun`).
    */
@@ -1311,6 +1317,7 @@ export const defaultHooks: Hooks = {
   openTimers: () => refuse("openTimers"),
   evaluateBegun: () => semanticFailure(SemanticCause.Invariant, "evaluateBegun"),
   evaluateTaken: () => semanticFailure(SemanticCause.Invariant, "evaluateTaken"),
+  evaluateRoot: () => semanticFailure(SemanticCause.Invariant, "evaluateRoot"),
   openRoot: () => refuse("openRoot"),
   raise: () => refuse("raise"),
   compensate: () => refuse("compensate"),

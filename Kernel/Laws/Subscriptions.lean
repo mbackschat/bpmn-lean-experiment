@@ -1103,6 +1103,31 @@ theorem evaluateBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : Subscripti
   obtain ⟨source, member, same⟩ := resolveContests_keys resolved item inside
   exact ((found source member).2.recordDropped dropped).fireable (found source member).1 same
 
+/-- `Hooks.evaluateRoot` keeps `inv` and an arming's frame from any state that keeps it: it offers writes to the items
+the state stores and evaluates the root's Event Sub-Process starts in place. -/
+theorem evaluateRoot_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
+    {writes : List WriteEvent} {state after : State} {interrupted : Bool} (holds : inv state)
+    (ran : Feature.Subscriptions.evaluateRoot ctx writes state = .ok (after, interrupted)) :
+    inv after ∧ ArmFrame state after := by
+  unfold Feature.Subscriptions.evaluateRoot at ran
+  obtain ⟨⟨offered, wrote⟩, offering, ran⟩ := ok_bind ran
+  have offeredHolds := offerBeside_keeps ops holds offering
+  have before := offerBeside_armFrame offering
+  obtain ⟨⟨evaluated, fired⟩, evaluation, ran⟩ := ok_bind ran
+  obtain ⟨⟨firings, dropped⟩, resolved, ran⟩ := ok_bind ran
+  cases ran
+  obtain ⟨kept, frame, found⟩ := evaluateItems_frame ops offeredHolds (fun item standing => by
+    unfold Feature.Subscriptions.standingStarts at standing
+    obtain ⟨child, -, standing⟩ := List.mem_filterMap.mp standing
+    obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
+    obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
+    obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
+    exact itemsIn_stored (List.mem_of_find?_eq_some standing)) evaluation
+  refine ⟨fireAll_keeps ops _ _ _ (ops.recordDropped _ dropped kept) fun item inside => ?_,
+    before.trans (fireAll_armFrame (frame.trans (recordDropped_armFrame _ _)) _ _)⟩
+  obtain ⟨source, member, same⟩ := resolveContests_keys resolved item inside
+  exact ((found source member).2.recordDropped dropped).fireable (found source member).1 same
+
 /-- `Hooks.evaluateTaken` keeps `inv` and an arming's frame from any state that keeps it: it offers writes to the items
 the state stores. -/
 theorem evaluateTaken_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)

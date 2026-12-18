@@ -296,6 +296,19 @@ def evaluateBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : 
   let state := fireAll none firings (state.recordDropped dropped)
   pure (state, (wrote ++ firings).any (interrupts ctx state host opened))
 
+/-- `Hooks.evaluateRoot`: the first evaluation of the root's Event Sub-Process starts at a root start that begins, as
+`evaluateBegun` evaluates a begun occurrence's, but before the start Event begins: CIB dispatches a starting instance's
+delayed variable events before it starts the start activity (`PvmAtomicOperationProcessStart.java:67`, `:75`). `writes`
+are offered first to every open item but those starts, which their evaluation reads instead; the answer is whether a
+firing withdraws a region that holds the root, so the start Event does not begin. -/
+def evaluateRoot (ctx : Ctx) (writes : List WriteEvent) (state : State) : Except Failure (State × Bool) := do
+  let (state, wrote) ← offerBeside (·.scope == State.root) ctx writes state
+  let (state, fired) ← evaluateItems ctx (standingStarts ctx state State.root) state
+  let (firings, dropped) ← resolveContests ctx state [] fired
+  let state := fireAll none firings (state.recordDropped dropped)
+  pure (state, (wrote ++ firings).any fun item =>
+    (withdrawal ctx item).any fun withdraw => (withdraw.region state).contains State.root)
+
 /-- `Hooks.evaluateTaken`: a take's listener writes offered to every open item (`offerBeside`), as CIB dispatches the
 variable events of a take listener before the transition goes on; the answer is whether a firing removes the scope
 occurrence `scope` the flow lies in, whose target then does not begin. -/

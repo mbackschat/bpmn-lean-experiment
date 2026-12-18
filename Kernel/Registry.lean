@@ -85,7 +85,7 @@ def hooks : Hooks :=
     trigger := Feature.Subscriptions.trigger subscriptionsHooks
     openBegun := Feature.Subscriptions.openBegun
     evaluateBegun := Feature.Subscriptions.evaluateBegun, evaluateTaken := Feature.Subscriptions.evaluateTaken
-    openRoot := Feature.Subscriptions.openRoot
+    openRoot := Feature.Subscriptions.openRoot, evaluateRoot := Feature.Subscriptions.evaluateRoot
     raise := Feature.Propagation.raise propagationHooks
     compensate := Feature.Compensation.compensate
     compensationReady := Feature.Compensation.ready

@@ -15,7 +15,7 @@
  */
 import {
   ElementTag, EventRoleTag, assertNever, elementEnvelope, elementHeader, programElement, programSourceType,
-  programStandingEventStart, triggerTimer,
+  programStandingEventStart, programStandingStart, triggerTimer,
   type ActivityPayload, type Element, type Envelope, type EventPayload, type GatewayPayload, type Header, type MultiInstance, type Program,
   type FlowId, type ScopePayload, type StartPayload,
 } from "../il/types.js";
@@ -217,12 +217,15 @@ export function openRootStart(hooks: Hooks, ctx: Ctx, payload: StartPayload, tri
 }
 
 /**
- * The entry of a start Event's occurrence: an instance's start opens its root's Event Sub-Process starts, which a root
- * start's finds open (`step.ts#openRootStart`), and evaluates them first.
+ * The entry of a start Event's occurrence: an instance's start opens its root's Event Sub-Process starts and evaluates
+ * them first. A root start's finds them open (`openRootStart`), and one that begins finds them evaluated too
+ * (`Hooks.evaluateRoot`); a start stood as a job evaluates them at the job's run.
  */
 function startEntry(hooks: Hooks, ctx: Ctx, header: Header, payload: StartPayload, occurrence: Occurrence, state: State): Entered {
+  const evaluates = startsInstance(state, occurrence.scope)
+    && (occurrence.scope !== root || programStandingStart(ctx.program, header.id) !== null);
   return committed([state, proceeds((current) => hooks.arriveStart(ctx, header, payload, occurrence, current),
-    { opened: startsInstance(state, occurrence.scope) ? occurrence.scope : null })]);
+    { opened: evaluates ? occurrence.scope : null })]);
 }
 
 /**

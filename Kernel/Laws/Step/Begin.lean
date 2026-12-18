@@ -207,7 +207,9 @@ theorem startsInstance_found {state : State} {scope : ScopeOccurrenceId} (starts
 
 theorem startEntry_eq (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPayload)
     (occurrence : Occurrence) (state : State) : startEntry hooks ctx header payload occurrence state =
-      .ok (state, some { opened := if startsInstance state occurrence.scope then some occurrence.scope else none
+      .ok (state, some { opened := if startsInstance state occurrence.scope &&
+                           (occurrence.scope != State.root || (ctx.program.standingStart? header.id).isSome)
+                         then some occurrence.scope else none
                          behave := hooks.arriveStart ctx header payload occurrence }) := by
   unfold startEntry; rfl
 

@@ -4,9 +4,9 @@
  * `asyncBefore` job (`standRoot`).
  */
 import { programRootStart, type ElementId, type StartPayload } from "../il/types.js";
-import { FailureTag, beginRequest, failed, root, type Outcome, type StartTrigger, type State } from "../state.js";
-import type { Ctx, Hooks } from "../hooks.js";
-import { begin, openRootStart } from "./begin.js";
+import { FailureTag, beginRequest, committed, failed, failedWith, root, type Outcome, type StartTrigger, type State } from "../state.js";
+import { Listened, type Ctx, type Hooks } from "../hooks.js";
+import { begin, markOffered, openRootStart } from "./begin.js";
 
 /** Lean's `Step.standRoot`: the root's start Event `start` stood as its `asyncBefore` job (R-37) once the root is open. */
 function standRoot(hooks: Hooks, ctx: Ctx, start: ElementId, payload: StartPayload, trigger: StartTrigger, state: State): Outcome {
@@ -14,11 +14,20 @@ function standRoot(hooks: Hooks, ctx: Ctx, start: ElementId, payload: StartPaylo
   return opened.ok ? hooks.standBefore(ctx, start, null, root, opened.value) : opened;
 }
 
-/** Lean's `Step.beginRoot`: the root's start Event `start`, begun or stood as its job once the root is open. */
+/**
+ * Lean's `Step.beginRoot`: the root's start Event `start`, begun or stood as its job once the root is open; before a start
+ * that begins, the root's Conditional starts are evaluated first (`Hooks.evaluateRoot`), and an interrupting firing leaves
+ * the start Event unbegun.
+ */
 export function beginRoot(hooks: Hooks, ctx: Ctx, start: ElementId, trigger: StartTrigger, state: State): Outcome {
   const payload = programRootStart(ctx.program, start);
   if (payload === null) return failed(FailureTag.Rejected, "no-start-event");
   if (payload.envelope.asyncBefore) return standRoot(hooks, ctx, start, payload, trigger, state);
   const opened = openRootStart(hooks, ctx, payload, trigger, state);
-  return opened.ok ? begin(hooks, ctx, beginRequest({ element: start, scope: root }), opened.value) : opened;
+  if (!opened.ok) return opened;
+  const evaluation = hooks.evaluateRoot(ctx, opened.value.writes.slice(opened.value.draft.offered), opened.value);
+  if (!evaluation.ok) return failedWith(evaluation.failure);
+  const [evaluated, interrupted] = evaluation.value;
+  const marked = markOffered(Listened.Ran, opened.value, evaluated);
+  return interrupted ? committed(marked) : begin(hooks, ctx, beginRequest({ element: start, scope: root }), marked);
 }
