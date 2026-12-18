@@ -119,7 +119,12 @@
         "raiseEscalation",
         "suspend",
         "activate",
-        "modify"
+        "modify",
+        "setJobDuedate",
+        "recalculateJobDuedate",
+        "deleteJob",
+        "createIncident",
+        "resolveIncident"
       ]
     },
     "modifyInstruction": {

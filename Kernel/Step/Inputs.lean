@@ -117,7 +117,14 @@ occurrence owns none (`variable-local-without-scope`, CIB-LIM-0099). A User Task
 refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
 is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
 for, `WaitView.jobSuspension?`; a job no open item holds is `unknown-job`). A modification names a process instance
-(`command-subject-occurrence`) and is refused whatever its instructions (`instance-modification`). -/
+(`command-subject-occurrence`) and is refused whatever its instructions (`instance-modification`).
+
+An operator's job and incident operations (R-32) find their job, occurrence or incident first, so one that names none is
+rejected as any other command is, and are then refused: a due date's forms that stay limits under every reading
+(`job-due-null`, `job-due-effect`, `job-due-cascade`, `job-due-creation`, CIB-LIM-0138) before the behaviour after K5b
+(`job-due-date`, `job-due-recalculate`); a recalculation of a job that is no Timer is rejected as CIB's `checkJobType`
+rejects it (`job-not-timer`); deleting a job (`job-delete`, CIB-LIM-0135); creating an incident, on an occurrence or a
+process instance, and resolving one (`incident-create`, `incident-create-instance`, `incident-resolve`, CIB-LIM-0137). -/
 def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) : Outcome :=
   let atOccurrence (act : OccurrenceRef → Outcome) : Outcome :=
     match input.subject with
@@ -150,6 +157,11 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
             -- dynamic-only(mechanism CIB-LIM-0099): an input, which no admission sees; the kernel keeps no per-path frame
             .error (.unsupported "variable-local-without-scope")
         else .ok (state.signal (act (state.ownScope occurrence.id occurrence.scope)))
+  -- The job an operator's job operation names: a continuation's, a Timer's or an effect's (`WaitView.jobSuspension?`).
+  let job (act : OpenItem → Outcome) : Outcome := atOccurrence fun ref =>
+    match item? ctx state ref (·.jobSuspension?) with
+    | none => .error (.rejected "unknown-job")
+    | some item => act item
   let suspension : Outcome :=
     match input.subject with
     -- dynamic-only(mechanism PLAN:P2): an input, which no admission sees; suspension waits for the owner's scope (O-S-2)
@@ -189,6 +201,34 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
     | .occurrence _ => .error (.rejected "command-subject-occurrence")
     -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; its instructions run as deferred tokens (R-N1)
     | .processInstance _ => .error (.unsupported "instance-modification")
+  | .setJobDuedate dueMs cascade => job fun item =>
+    -- dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; the kernel's due time is a logical time
+    if dueMs.isNone then .error (.unsupported "job-due-null")
+    -- dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; an effect's next run is its host's
+    else if item.kind.view.effect.isSome then .error (.unsupported "job-due-effect")
+    -- dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; a cycle's successor counts from the deadline
+    else if !cascade && (item.kind.view.recurrence.bind Timer.periodMs?).isSome then .error (.unsupported "job-due-cascade")
+    -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; an operator's due date is R-32's behaviour
+    else .error (.unsupported "job-due-date")
+  | .recalculateJobDuedate creationDateBased => job fun item =>
+    if item.kind.view.timer.isNone then .error (.rejected "job-not-timer")
+    -- dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; a Timer keeps no creation time
+    else if creationDateBased then .error (.unsupported "job-due-creation")
+    -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; an operator's due date is R-32's behaviour
+    else .error (.unsupported "job-due-recalculate")
+  -- dynamic-only(extension CIB-LIM-0135): an input, which no admission sees; a deleted job would strand its position
+  | .deleteJob => job fun _ => .error (.unsupported "job-delete")
+  | .createIncident .. =>
+    match input.subject with
+    -- dynamic-only(extension CIB-LIM-0137): an input, which no admission sees; an incident opens only from a failure
+    | .processInstance _ => .error (.unsupported "incident-create-instance")
+    | .occurrence ref =>
+      match occurrenceOf? ctx state ref with
+      | none => .error (.rejected "unknown-occurrence")
+      -- dynamic-only(extension CIB-LIM-0137): an input, which no admission sees; an incident opens only from a failure
+      | some _ => .error (.unsupported "incident-create")
+  -- dynamic-only(extension CIB-LIM-0137): an input, which no admission sees; an incident opens only from a failure
+  | .resolveIncident _ => incident fun _ _ _ => .error (.unsupported "incident-resolve")
 
 /-- An effect result on the open effect it names. A retry cycle moves a failed effect's next run (`EffectDetail.dueMs`),
 which CIB's job executor acquires only once due, so a result before then is refused as a job's early firing is

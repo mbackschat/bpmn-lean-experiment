@@ -176,7 +176,15 @@ form but a current one until its stage (H3).
 `Step.command` refuses both until the owner scopes suspension's behaviour (O-S-2, recommended for P2).
 
 `modify` is CIB's modification of a process instance (`RuntimeService#createProcessInstanceModification`), its
-instructions run in order, each to its waits; `Step.command` refuses it until they run (R-N1). -/
+instructions run in order, each to its waits; `Step.command` refuses it until they run (R-N1).
+
+The job and incident operations of an operator (R-32) keep CIB's arguments and are refused by `Step.command`:
+`setJobDuedate` is `ManagementService#setJobDuedate`, `dueMs` its date, `none` CIB's `null`, and `cascade` whether a
+cycle Timer's later occurrences move with it (`SetJobDuedateCmd`); `recalculateJobDuedate` re-resolves a Timer's due date
+from now or, under `creationDateBased`, from the job's creation (`RecalculateJobDuedateCmd`); `deleteJob` removes a job
+(`DeleteJobCmd`); `createIncident` opens an incident of a free type on an execution at an activity (`CreateIncidentCmd`),
+and `resolveIncident` resolves one, by the incident's `generation` as the other incident commands name it
+(`ResolveIncidentCmd`). -/
 inductive CommandAction where
   | completeUserTask (values : List (String × Value))
   | retryIncident (generation : Nat) (retries : Nat := 1) (dueMs : Option Nat := none)
@@ -188,6 +196,11 @@ inductive CommandAction where
   | suspend
   | activate
   | modify (instructions : List ModifyInstruction)
+  | setJobDuedate (dueMs : Option Nat) (cascade : Bool)
+  | recalculateJobDuedate (creationDateBased : Bool)
+  | deleteJob
+  | createIncident (incidentType : String) (configuration message : Option String)
+  | resolveIncident (generation : Nat)
 
 /-- What a command addresses: a process instance, as CIB's runtime calls name one by its process instance's ID, or one
 occurrence by its public identity, as they name an execution, task or job. Only the variable and suspension commands

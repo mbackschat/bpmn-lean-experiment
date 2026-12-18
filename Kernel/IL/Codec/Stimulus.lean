@@ -177,6 +177,22 @@ def commandActionFromJson (json : Json) : Except String CommandAction := do
   | "modify" =>
     fields json ["kind", "instructions"]
     pure (.modify (← (← (← json.getObjVal? "instructions").getArr?).toList.mapM modifyInstructionFromJson))
+  | "setJobDuedate" =>
+    fields json ["kind"] ["dueMs", "cascade"]
+    -- An absent `dueMs` is CIB's `null` date; read through the bounded `FromJson Nat` (guard 11) only when present.
+    let dueMs ← if (optionalField json "dueMs").isSome then some <$> json.getObjValAs? Nat "dueMs" else pure none
+    pure (.setJobDuedate dueMs (← optionalFlag json "cascade"))
+  | "recalculateJobDuedate" =>
+    fields json ["kind"] ["creationDateBased"]
+    pure (.recalculateJobDuedate (← optionalFlag json "creationDateBased"))
+  | "deleteJob" => fields json ["kind"]; pure .deleteJob
+  | "createIncident" =>
+    fields json ["kind", "incidentType"] ["configuration", "message"]
+    pure (.createIncident (← json.getObjValAs? String "incidentType") (← optionalString json "configuration")
+      (← optionalString json "message"))
+  | "resolveIncident" =>
+    fields json ["kind", "generation"]
+    pure (.resolveIncident (← json.getObjValAs? Nat "generation"))
   | other => throw s!"unknown command action kind {other}"
 
 /-- A command's subject: its `occurrence` or its `processInstanceId`, exactly one. -/

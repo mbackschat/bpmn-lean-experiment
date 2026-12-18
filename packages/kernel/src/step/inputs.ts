@@ -17,7 +17,7 @@ import {
   type OpenItem, jobSuspension, openIncident, openKindView, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
   spelledRole,
 } from "../state.js";
-import { admitThen, itemDetailOf, itemOf, ownItems, refOccurrences, type Ctx, type Hooks } from "../hooks.js";
+import { admitThen, itemDetailOf, itemOf, ownItems, periodMs, refOccurrences, type Ctx, type Hooks } from "../hooks.js";
 /**
  * Lean's `occurrenceOf?`: the occurrence with the public identity `ref`, a begun one or a reservation an open item holds,
  * a Multi-Instance body or an instance as the reference's role names.
@@ -40,6 +40,14 @@ function occurrenceOfRef(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence
  * is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
  * for, `jobSuspension`; a job no open item holds is `unknown-job`). A modification names a process instance
  * (`command-subject-occurrence`) and is refused whatever its instructions (`instance-modification`).
+ *
+ * An operator's job and incident operations (R-32) find their job, occurrence or incident first, so one that names none
+ * is rejected as any other command is, and are then refused: a due date's forms that stay limits under every reading
+ * (`job-due-null`, `job-due-effect`, `job-due-cascade`, `job-due-creation`, CIB-LIM-0138) before the behaviour after
+ * K5b (`job-due-date`, `job-due-recalculate`); a recalculation of a job that is no Timer is rejected as CIB's
+ * `checkJobType` rejects it (`job-not-timer`); deleting a job (`job-delete`, CIB-LIM-0135); creating an incident, on an
+ * occurrence or a process instance, and resolving one (`incident-create`, `incident-create-instance`,
+ * `incident-resolve`, CIB-LIM-0137).
  */
 export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: State): Outcome {
   const subject = input.subject;
@@ -69,6 +77,11 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
     }
     return committed(enqueue(state, act(ownScope(state, occurrence.id, occurrence.scope))));
   };
+  // The job an operator's job operation names: a continuation's, a Timer's or an effect's (`jobSuspension`).
+  const job = (act: (item: OpenItem) => Outcome): Outcome => atOccurrence((ref) => {
+    const item = itemOf(ctx, state, ref, jobSuspension);
+    return item === null ? failed(FailureTag.Rejected, "unknown-job") : act(item);
+  });
   const suspension = (): Outcome => {
     // dynamic-only(mechanism PLAN:P2): an input, which no admission sees; suspension waits for the owner's scope (O-S-2)
     if (subject.tag === CommandSubjectTag.ProcessInstance) return failed(FailureTag.Unsupported, "suspension-instance");
@@ -124,6 +137,38 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
       if (subject.tag === CommandSubjectTag.Occurrence) return failed(FailureTag.Rejected, "command-subject-occurrence");
       // dynamic-only(mechanism PLAN:G): an input, which no admission sees; its instructions run as deferred tokens (R-N1)
       return failed(FailureTag.Unsupported, "instance-modification");
+    case CommandActionTag.SetJobDuedate:
+      return job((item) => {
+        const view = openKindView(item.kind);
+        // dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; the kernel's due time is a logical time
+        if (action.dueMs === null) return failed(FailureTag.Unsupported, "job-due-null");
+        // dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; an effect's next run is its host's
+        if (view.effect !== null) return failed(FailureTag.Unsupported, "job-due-effect");
+        // dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; a cycle's successor counts from the deadline
+        if (!action.cascade && view.recurrence !== null && periodMs(view.recurrence) !== null) return failed(FailureTag.Unsupported, "job-due-cascade");
+        // dynamic-only(mechanism PLAN:G): an input, which no admission sees; an operator's due date is R-32's behaviour
+        return failed(FailureTag.Unsupported, "job-due-date");
+      });
+    case CommandActionTag.RecalculateJobDuedate:
+      return job((item) => {
+        if (openKindView(item.kind).timer === null) return failed(FailureTag.Rejected, "job-not-timer");
+        // dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; a Timer keeps no creation time
+        if (action.creationDateBased) return failed(FailureTag.Unsupported, "job-due-creation");
+        // dynamic-only(mechanism PLAN:G): an input, which no admission sees; an operator's due date is R-32's behaviour
+        return failed(FailureTag.Unsupported, "job-due-recalculate");
+      });
+    case CommandActionTag.DeleteJob:
+      // dynamic-only(extension CIB-LIM-0135): an input, which no admission sees; a deleted job would strand its position
+      return job(() => failed(FailureTag.Unsupported, "job-delete"));
+    case CommandActionTag.CreateIncident:
+      // dynamic-only(extension CIB-LIM-0137): an input, which no admission sees; an incident opens only from a failure
+      if (subject.tag === CommandSubjectTag.ProcessInstance) return failed(FailureTag.Unsupported, "incident-create-instance");
+      if (occurrenceOfRef(ctx, state, subject.ref) === null) return failed(FailureTag.Rejected, "unknown-occurrence");
+      // dynamic-only(extension CIB-LIM-0137): an input, which no admission sees; an incident opens only from a failure
+      return failed(FailureTag.Unsupported, "incident-create");
+    case CommandActionTag.ResolveIncident:
+      // dynamic-only(extension CIB-LIM-0137): an input, which no admission sees; an incident opens only from a failure
+      return incident(() => failed(FailureTag.Unsupported, "incident-resolve"));
   }
   return assertNever(action);
 }

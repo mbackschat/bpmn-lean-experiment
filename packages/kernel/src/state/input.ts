@@ -181,6 +181,11 @@ export enum CommandActionTag {
   Suspend = "suspend",
   Activate = "activate",
   Modify = "modify",
+  SetJobDuedate = "setJobDuedate",
+  RecalculateJobDuedate = "recalculateJobDuedate",
+  DeleteJob = "deleteJob",
+  CreateIncident = "createIncident",
+  ResolveIncident = "resolveIncident",
 }
 
 export enum PlacementSiteTag { Before = "before", After = "after", Flow = "flow" }
@@ -241,7 +246,15 @@ export type CommandAction =
   | { readonly tag: CommandActionTag.RaiseEscalation; readonly code: string; readonly variables: readonly Binding[] }
   | { readonly tag: CommandActionTag.Suspend }
   | { readonly tag: CommandActionTag.Activate }
-  | { readonly tag: CommandActionTag.Modify; readonly instructions: readonly ModifyInstruction[] };
+  | { readonly tag: CommandActionTag.Modify; readonly instructions: readonly ModifyInstruction[] }
+  | { readonly tag: CommandActionTag.SetJobDuedate; readonly dueMs: number | null; readonly cascade: boolean }
+  | { readonly tag: CommandActionTag.RecalculateJobDuedate; readonly creationDateBased: boolean }
+  | { readonly tag: CommandActionTag.DeleteJob }
+  | {
+    readonly tag: CommandActionTag.CreateIncident; readonly incidentType: string; readonly configuration: string | null;
+    readonly message: string | null;
+  }
+  | { readonly tag: CommandActionTag.ResolveIncident; readonly generation: number };
 
 export enum CommandSubjectTag {
   ProcessInstance = "processInstance",

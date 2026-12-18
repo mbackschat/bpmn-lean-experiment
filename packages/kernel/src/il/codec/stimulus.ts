@@ -417,6 +417,31 @@ const commandActions = kindTable<CommandActionTag, (json: unknown) => CommandAct
     if (!Array.isArray(instructions)) throw new Refusal("expected JSON array");
     return { tag: CommandActionTag.Modify, instructions: instructions.map(modifyInstructionFromJson) };
   },
+  [CommandActionTag.SetJobDuedate]: (json) => {
+    fields(json, ["kind"], ["dueMs", "cascade"]);
+    // An absent `dueMs` is CIB's `null` date.
+    const dueMs = optionalField(json, "dueMs");
+    return { tag: CommandActionTag.SetJobDuedate, dueMs: dueMs === undefined ? null : get(nat.decode(dueMs)), cascade: optionalFlag(json, "cascade") };
+  },
+  [CommandActionTag.RecalculateJobDuedate]: (json) => {
+    fields(json, ["kind"], ["creationDateBased"]);
+    return { tag: CommandActionTag.RecalculateJobDuedate, creationDateBased: optionalFlag(json, "creationDateBased") };
+  },
+  [CommandActionTag.DeleteJob]: (json) => {
+    fields(json, ["kind"]);
+    return { tag: CommandActionTag.DeleteJob };
+  },
+  [CommandActionTag.CreateIncident]: (json) => {
+    fields(json, ["kind", "incidentType"], ["configuration", "message"]);
+    return {
+      tag: CommandActionTag.CreateIncident, incidentType: get(stringField(json, "incidentType")),
+      configuration: optionalString(json, "configuration"), message: optionalString(json, "message"),
+    };
+  },
+  [CommandActionTag.ResolveIncident]: (json) => {
+    fields(json, ["kind", "generation"]);
+    return { tag: CommandActionTag.ResolveIncident, generation: get(nat.decode(objValD(json, "generation"))) };
+  },
 });
 
 /** The Boolean at `field`: absent is `false`. */

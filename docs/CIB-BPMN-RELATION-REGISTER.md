@@ -2395,13 +2395,15 @@ CIB Seven `2.2.0`'s job executor never acquires a job at zero retries (`mapping/
 
 ### CIB-LIM-0135 — deleting a job is refused
 
-**Status:** Known limitation within reviewed scope, under every profile; refused `unknown command action kind` (no command carries it); not a deviation
+**Status:** Known limitation within reviewed scope, under every profile; the command is carried (`CommandAction.deleteJob`, R-32, 2026-12-18) and refused `unsupported` (`job-delete`) once its job is found, `rejected` (`unknown-job`) otherwise; not a deviation
 
-`ManagementService#deleteJob` removes a job, with its incident, and leaves its execution waiting with nothing to continue it. The command vocabulary has no such action: a job item leaves only by its run or by the removal of the scope it stands in (cancellation, an interrupting event, `cancelIncidentProcess`), which deletes its incident with it.
+`ManagementService#deleteJob` removes a job, with its incident, and leaves its execution waiting with nothing to continue it (`cmd/DeleteJobCmd.java`, `persistence/entity/JobEntity.java:199-225`). A job item leaves the kernel only by its run or by the removal of the scope it stands in (cancellation, an interrupting event, `cancelIncidentProcess`), which deletes its incident with it; closing the item alone would leave its unbegun anchor with no item, against `Laws.State.ItemsSited`.
 
-**Evidence:** The cited pinned source (`ManagementService.java:211`; **H**, 2026-12-09).
+The future reading, recorded and not built (cold interpretation review of R-32, 2026-12-18): the item stays, marked removed by one field on `JobDetail` and `TimerDetail`, never fires, publishes no job, drops its incident, and keeps its instance from completing, as CIB's stranded execution does. Its census is owed: a published form for the stranded position, which no wait view has, and a "not removed" check on every job command and firing (`timerFire`, a job's run, `retryIncident`, `cancelIncidentProcess`, suspension, the due-date commands). Unmeasured debt, about half an agent-day with both kernels.
 
-**Boundary:** Deleting a continuation job or a timer job by an operator.
+**Evidence:** The cited pinned source (`ManagementService.java:211`; **H**, 2026-12-09); `packages/kernel/test/command-forms.test.ts`, "deleting a job is unsupported for every job kind; an occurrence no job holds is rejected".
+
+**Boundary:** Deleting a continuation job, a Timer's job or an effect's job by an operator.
 
 ### CIB-LIM-0136 — annotating an incident is refused
 
@@ -2415,23 +2417,27 @@ CIB Seven `2.2.0`'s job executor never acquires a job at zero retries (`mapping/
 
 ### CIB-LIM-0137 — creating a `failedJob` incident by hand is refused
 
-**Status:** Known limitation within reviewed scope, under every profile; refused `unknown command action kind` (no command carries it); not a deviation
+**Status:** Known limitation within reviewed scope, under every profile; the commands are carried (`CommandAction.createIncident`, `CommandAction.resolveIncident`, R-32, 2026-12-18) and refused `unsupported`: `incident-create` on an occurrence the instance holds, `incident-create-instance` on a process instance, `incident-resolve` on an open incident; an occurrence or incident the instance does not hold is `rejected` (`unknown-occurrence`, `unknown-incident`); not a deviation
 
-`RuntimeService#createIncident("failedJob", executionId, configuration)` opens an incident of the failed-job type that no job failure caused (`cmd/CreateIncidentCmd.java:74`), which `resolveIncident` cannot then resolve (`cmd/ResolveIncidentCmd.java:53`). In the kernel an incident opens only from a failure, and the command vocabulary has no such action.
+`RuntimeService#createIncident(type, executionId, configuration, message)` opens an incident of any type on any execution that stands at an activity (`cmd/CreateIncidentCmd.java`), the failed-job type included, which no job failure caused (`:74`) and which `resolveIncident` then cannot resolve (`cmd/ResolveIncidentCmd.java:53`). In the kernel an incident opens only from a failure. Every incident the kernel holds today is a failed job's or a failed external task's, which CIB's `resolveIncident` refuses too.
 
-**Evidence:** The cited pinned source (**H**, 2026-12-09).
+The future design, recorded and not built (cold interpretation review of R-32, 2026-12-18): a hand-made incident is no open item, since it keeps nothing from completing; it lives on its execution and dies when the execution is cleared or moves to its replacement (`persistence/entity/ExecutionEntity.java:559-560`, `:1094-1108`), where an occurrence ends with its activity. Resolution goes by configuration, not by identity: CIB's default handler resolves every incident with the resolved one's configuration, of any type and in any instance (`incident/DefaultIncidentHandler.java:70-93`), so a `null` configuration resolves none. Still to decide: the subject set (which occurrences stand at an activity), the address, since an occurrence and a generation already name an item's incident (`WaitView.openIncident?`), the history contract, and the recursive incidents on callers, which extends [CIB-LIM-0132](#cib-lim-0132--cib-raises-a-failed-jobs-incident-again-on-each-calling-instances-call-activity). It is debt, not now, because Product 2 excludes job editing and a second incident generation ([BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md), lines 23 and 28). Unmeasured.
 
-**Boundary:** A hand-made incident of any type on any execution.
+**Evidence:** The cited pinned source (**H**, 2026-12-09; the resolution by configuration read 2026-12-18); `packages/kernel/test/command-forms.test.ts`, "creating or resolving an incident by hand is unsupported, after its occurrence or incident is found".
+
+**Boundary:** A hand-made incident of any type on any execution or process instance, and resolving any incident by hand.
 
 ### CIB-LIM-0138 — an operator's retries other than one, or a due time, on a failed job are refused
 
-**Status:** Known limitation within reviewed scope, read under `ContinuationFailure.incident` (CIB-EXT-0026) for a job and under `TechnicalFailure.incident` (CIB-EXT-0013) for an effect; refused `incident-retry-count`, `incident-retry-due` and `unknown-incident`; not a deviation
+**Status:** Known limitation within reviewed scope, read under `ContinuationFailure.incident` (CIB-EXT-0026) for a job and under `TechnicalFailure.incident` (CIB-EXT-0013) for an effect; refused `incident-retry-count`, `incident-retry-due` and `unknown-incident`; an operator's due date on any job refused for good in four forms (`job-due-null`, `job-due-effect`, `job-due-cascade`, `job-due-creation`, R-32, 2026-12-18); not a deviation
 
 `ManagementService#setJobRetries(jobId, retries)` sets any count, zero included, on any job (`JobEntity.java:312-330`): zero on a running job opens its incident, as a failure does. The kernel's one retry command addresses an open incident by occurrence and generation (`retryIncident`) and admits the count one with no due time: another count, zero included, is `rejected` (`incident-retry-count`), a due time `rejected` (`incident-retry-due`), and a job with no open incident `rejected` (`unknown-incident`), all before the generation check, under both incident forms (`Step.command`).
 
-**Evidence:** The cited pinned source (**H**, 2026-12-09); `packages/kernel/test/async-boundary.test.ts`, "a failed job's incident takes the commands an effect's does, with the same refusals"; `packages/kernel/test/work-effect-incident.test.ts`.
+**Evidence:** The cited pinned source (**H**, 2026-12-09; the due-date commands read 2026-12-18); `packages/kernel/test/async-boundary.test.ts`, "a failed job's incident takes the commands an effect's does, with the same refusals"; `packages/kernel/test/work-effect-incident.test.ts`; `packages/kernel/test/command-forms.test.ts`, the due-date tests.
 
-**Boundary:** `setJobRetries` and `setJobRetriesAsync` with a count other than one or a due date, and on a job without an incident.
+The due-date commands are carried (`CommandAction.setJobDuedate`, `CommandAction.recalculateJobDuedate`, R-32) and refused once their job is found; their behaviour waits for stage G (`job-due-date`, `job-due-recalculate`), but four forms stay refused under every reading. A `null` date (`job-due-null`), which CIB's acquisition reads as due at once: the kernel's due time is a logical time, which the host sends instead. An effect's job (`job-due-effect`): the effect's next run is its host's (`EffectDetail.dueMs`). An interval cycle's date without `cascade` (`job-due-cascade`): CIB's `cascade=true` moves `repeatOffset` with the date (`cmd/SetJobDuedateCmd.java`), which is what the kernel's successor already does, since it counts from the deadline that fired (`Kernel/IL/Timer.lean`, `successor`), while `cascade=false` keeps the old schedule, which needs `repeatOffsetMs`, and a non-zero offset ends a cycle in the kernel (`periodMs?`, `cron?`). A recalculation from the job's creation (`job-due-creation`): a Timer keeps no creation time. A recalculation of a job that is no Timer is `rejected` (`job-not-timer`), as CIB's `checkJobType` rejects it. A process-level Timer start's job has no occurrence a command can name, so the instance commands cannot address it; its due date is the population's, which carries no such command.
+
+**Boundary:** `setJobRetries` and `setJobRetriesAsync` with a count other than one or a due date, and on a job without an incident; `setJobDuedate` with a `null` date, on an effect's job or on an interval cycle without `cascade`; `recalculateJobDuedate` from the creation date.
 
 ### CIB-LIM-0139 — the job of a mark the kernel crosses runs inside the command that left it
 

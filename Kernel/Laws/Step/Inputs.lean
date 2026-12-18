@@ -56,6 +56,10 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
           match item? ctx state ref (·.jobSuspension?) with
           | none => .error (.rejected "unknown-job")
           | some _ => .error (.unsupported "suspension-job")
+      let job (act : OpenItem → Outcome) : Outcome := atOccurrence fun ref =>
+        match item? ctx state ref (·.jobSuspension?) with
+        | none => .error (.rejected "unknown-job")
+        | some item => act item
       match data.action with
       | .completeUserTask values => userTask fun item =>
         match (ctx.program.element? item.element).bind (·.activity?) with
@@ -83,7 +87,25 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
       | .modify _ =>
         match data.subject with
         | .occurrence _ => .error (.rejected "command-subject-occurrence")
-        | .processInstance _ => .error (.unsupported "instance-modification") := by
+        | .processInstance _ => .error (.unsupported "instance-modification")
+      | .setJobDuedate dueMs cascade => job fun item =>
+        if dueMs.isNone then .error (.unsupported "job-due-null")
+        else if item.kind.view.effect.isSome then .error (.unsupported "job-due-effect")
+        else if !cascade && (item.kind.view.recurrence.bind Timer.periodMs?).isSome then .error (.unsupported "job-due-cascade")
+        else .error (.unsupported "job-due-date")
+      | .recalculateJobDuedate creationDateBased => job fun item =>
+        if item.kind.view.timer.isNone then .error (.rejected "job-not-timer")
+        else if creationDateBased then .error (.unsupported "job-due-creation")
+        else .error (.unsupported "job-due-recalculate")
+      | .deleteJob => job fun _ => .error (.unsupported "job-delete")
+      | .createIncident .. =>
+        match data.subject with
+        | .processInstance _ => .error (.unsupported "incident-create-instance")
+        | .occurrence ref =>
+          match occurrenceOf? ctx state ref with
+          | none => .error (.rejected "unknown-occurrence")
+          | some _ => .error (.unsupported "incident-create")
+      | .resolveIncident _ => incident fun _ _ _ => .error (.unsupported "incident-resolve") := by
   unfold command atActivity; rfl
 
 /-- A User Task's item a command finds stands at an Activity (`Laws.State.Sited`), so `Step.atActivity` runs on it:
@@ -362,6 +384,9 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
     | raiseEscalation code variables => simp [subject, items]
     | suspend | modify _ => simp [subject, items]
     | activate => simp [subject, items]
+    | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob => simp [subject, items]
+    | createIncident _ _ _ => simp [subject, occurrences]
+    | resolveIncident _ => simp [subject, details]
   · rw [step_eq]
     have fired : ∃ code, onRunning hooks (inputCtx hooks program (some state) (.timerFire data)) (.timerFire data) (some state)
         (fun now => match timerItem? (inputCtx hooks program (some state) (.timerFire data)) now data.occurrence with
@@ -419,7 +444,8 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       obtain ⟨_, _, ran⟩ := bind_ok ran
       simp at ran
     | completeUserTask _ | retryIncident _ _ _ | cancelIncidentProcess _ | removeVariables _ _ | raiseError _ _ _
-    | raiseEscalation _ _ | suspend | activate | modify _ => simp [subject, action] at ran
+    | raiseEscalation _ _ | suspend | activate | modify _ | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob
+    | createIncident _ _ _ | resolveIncident _ => simp [subject, action] at ran
   | occurrence ref =>
     cases action : data.action with
     | completeUserTask values =>
@@ -472,6 +498,10 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       simp only [subject, action] at ran
       split at ran <;> simp at ran
     | modify instructions => simp [subject, action] at ran
+    | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob | createIncident _ _ _ | resolveIncident _ =>
+      simp only [subject, action] at ran
+      repeat' split at ran
+      all_goals simp at ran
     | suspend | activate =>
       simp only [subject, action] at ran
       split at ran <;> simp at ran

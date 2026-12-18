@@ -77,7 +77,8 @@ def commandResumed? (ctx : Ctx) (state : State) (data : CommandInput) : Option O
   match data.action, data.subject with
   | .completeUserTask _, .occurrence ref => (item? ctx state ref (·.userTask)).bind (state.occurrence? ·.id.occurrence)
   | .completeUserTask _, .processInstance _ | .retryIncident .., _ | .cancelIncidentProcess _, _ | .setVariables .., _
-    | .removeVariables .., _ | .raiseError .., _ | .raiseEscalation .., _ | .suspend, _ | .activate, _ | .modify _, _ => none
+    | .removeVariables .., _ | .raiseError .., _ | .raiseEscalation .., _ | .suspend, _ | .activate, _ | .modify _, _
+    | .setJobDuedate .., _ | .recalculateJobDuedate _, _ | .deleteJob, _ | .createIncident .., _ | .resolveIncident _, _ => none
 
 /-- The occurrence a delivery or a Timer or job firing of `item` resumes from outside, at the command's top: the begun
 occurrence whose own wait the item is (`EventHandlerImpl.java:73-74`, `TimerCatchIntermediateEventJobHandler.java:42-44`),
