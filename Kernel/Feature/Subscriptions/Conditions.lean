@@ -7,7 +7,8 @@ public import Kernel.Hooks
 A Conditional catch, boundary, Event Sub-Process start or Event-Based Gateway arm is evaluated when it is armed and
 whenever a write is offered to it ([specification](../../../docs/kernel/semantics/SUBSCRIPTIONS-SEMANTICS-SPEC.md#conditions));
 it fires through a `Signal.fire`, so a firing that cancels another item first leaves that item's pending firing nothing
-to fire. `Kernel.Feature.Subscriptions` arms and fires the items; this module owns when they fire.
+to fire. `Kernel.Feature.Subscriptions` arms and fires the items; this module owns when they fire, the first evaluations
+a begin, a root start and a take's listeners run included (`Hooks.evaluateBegun`, `evaluateRoot`, `evaluateTaken`).
 -/
 
 public section
@@ -311,5 +312,74 @@ def offerBeside (skip : OpenItem → Bool) (ctx : Ctx) (writes : List WriteEvent
 def offerWrites (ctx : Ctx) (writes : List WriteEvent) (state : State) : Outcome := do
   let (state, _) ← offerBeside (fun _ => false) ctx writes state
   pure state
+
+/-- The start Event of an Event Sub-Process. -/
+def startEvent? (ctx : Ctx) (eventSubProcess : ElementId) : Option ElementId :=
+  (ctx.program.children (some eventSubProcess)).findSome? fun child => child.start?.map (·.1.id)
+
+/-- Whether firing `item` interrupts the begun occurrence `host`: an interrupting boundary of it, or a withdrawal whose
+region holds its scope occurrence or the scope occurrence `opened` its entry entered (`PvmExecutionImpl.java:2108`: the
+behaviour runs only while the execution is still on the same activity instance). -/
+def interrupts (ctx : Ctx) (state : State) (host : Occurrence) (opened : Option ScopeOccurrenceId) (item : OpenItem) :
+    Bool :=
+  (withdrawal ctx item).any fun withdraw =>
+    withdraw.removes host.id || (withdraw.region state).contains host.scope || opened.any (withdraw.region state).contains
+
+/-- The items standing on the Event Sub-Process starts of the scope occurrence `scope`, in the starts' order. An
+interrupting start that fired while the root's start stood as a job withdrew that job (`fireEventStart`), so at the job's
+run each start still has its one item. -/
+def standingStarts (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : List OpenItem :=
+  (state.childrenOf ctx.program scope).filterMap fun child => do
+    let (header, payload) ← child.scope?
+    let _ ← ctx.eventStart payload
+    let start ← startEvent? ctx header.id
+    (itemsIn state.elements state.openItems (·.byElement) start.value).find? fun item => item.scope == scope && item.passive
+
+/-- Whether `item` is one the begin of `host` opens: hung on it, its own, or a start in the scope occurrence it entered. -/
+def opensItem (host : Occurrence) (opened : Option ScopeOccurrenceId) (item : OpenItem) : Bool :=
+  item.id.occurrence == host.id || item.attachedTo == some host.id || opened.any (item.scope == ·)
+
+/-- `Hooks.evaluateBegun`: the first evaluation (R-69's stage 4b) of the Conditionals the begin of `host` opened, its
+boundaries or arms when `boundaries` asks and the Event Sub-Process starts of the scope occurrence `opened`; the answer
+is whether a firing interrupts `host` (`interrupts`). The host's items and those starts are enabled together (BPMN 2.0.2
+§13.5.3, §13.5.4), so it is one evaluation, whose contests join (SUBSCRIPTIONS-SPEC "Conditions", CIB-LIM-0053). A
+Call's called root opens nothing here: its starts belong to its start Event's begin, inside the Call's behaviour, as CIB
+starts the called instance from `CallActivityBehavior.execute`; nor does a Multi-Instance body, whose instances' scopes
+open as they begin. The items are read off the state (`State.attachedItems`, DC21) and ordered as they were opened.
+The start listeners' `writes` are offered first to every open item but these (`offerBeside`, `opensItem`), which their
+evaluation reads instead, so no item is evaluated twice for one write; a firing of that offer interrupts `host` too. A
+completion's end listeners' writes come here with nothing to open or evaluate (`Step.listenEnd`), so they reach every open
+item. -/
+def evaluateBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : Option ScopeOccurrenceId)
+    (writes : List WriteEvent) (state : State) : Except Failure (State × Bool) := do
+  let (state, wrote) ← offerBeside (opensItem host opened) ctx writes state
+  let attached := if boundaries then inOpenOrder ctx.positionLe (state.attachedItems host.id) else []
+  let (state, fired) ← evaluateItems ctx (attached ++ (opened.map (standingStarts ctx state)).getD []) state
+  let (firings, dropped) ← resolveContests ctx state [] fired
+  let state := fireAll none firings (state.recordDropped dropped)
+  pure (state, (wrote ++ firings).any (interrupts ctx state host opened))
+
+/-- `Hooks.evaluateRoot`: the first evaluation of the root's Event Sub-Process starts at a root start that begins, as
+`evaluateBegun` evaluates a begun occurrence's, but before the start Event begins: CIB dispatches a starting instance's
+delayed variable events before it starts the start activity (`PvmAtomicOperationProcessStart.java:67`, `:75`). `writes`
+are offered first to every open item but those starts, which their evaluation reads instead; the answer is whether a
+firing withdraws a region that holds the root, so the start Event does not begin. -/
+def evaluateRoot (ctx : Ctx) (writes : List WriteEvent) (state : State) : Except Failure (State × Bool) := do
+  let (state, wrote) ← offerBeside (·.scope == State.root) ctx writes state
+  let (state, fired) ← evaluateItems ctx (standingStarts ctx state State.root) state
+  let (firings, dropped) ← resolveContests ctx state [] fired
+  let state := fireAll none firings (state.recordDropped dropped)
+  pure (state, (wrote ++ firings).any fun item =>
+    (withdrawal ctx item).any fun withdraw => (withdraw.region state).contains State.root)
+
+/-- `Hooks.evaluateTaken`: a take's listener writes offered to every open item (`offerBeside`), as CIB dispatches the
+variable events of a take listener before the transition goes on; the answer is whether a firing removes the scope
+occurrence `scope` the flow lies in, whose target then does not begin. -/
+def evaluateTaken (ctx : Ctx) (scope : ScopeOccurrenceId) (writes : List WriteEvent) (state : State) :
+    Except Failure (State × Bool) := do
+  let (state, wrote) ← offerBeside (fun _ => false) ctx writes state
+  pure (state, wrote.any fun item => (withdrawal ctx item).any fun withdraw => (withdraw.region state).contains scope)
+
+/-! ## Root start triggers -/
 
 end Kernel.Feature.Subscriptions

@@ -27,7 +27,6 @@ import { programJobPrioritySource, programStandingEventStart,
   ValueSourceTag,
   ValueTag,
   assertNever,
-  compareStrings,
   elementEnvelope,
   elementEvent,
   elementGateway,
@@ -35,7 +34,6 @@ import { programJobPrioritySource, programStandingEventStart,
   elementStart,
   eventPayloadCatch,
   programBoundary,
-  programChildren,
   programElement,
   programOutgoing,
   programRootStart,
@@ -118,25 +116,24 @@ import {
   visible,
   SemanticCause,
   semanticFailure,
-  inOpenOrder, type OccurrenceId,
+  type OccurrenceId,
   scopeHead,
   scopeOf,
-  recordDropped,
   requested,
-  type ItemSite, ItemSiteTag, itemByElement, itemsIn, openItemPassive,
+  type ItemSite, ItemSiteTag,
   outputValues, scopeSource, stands,
 } from "../state.js";
 import { jobPriority,
-  EvaluationTag, admitValues, attachedItems, boundaryFire, deliveryTriggerChannel, evalContext,
-  messageTriggerChannel, ctxPositionLe, disarm, ownItems, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
+  EvaluationTag, admitValues, boundaryFire, deliveryTriggerChannel, evalContext,
+  messageTriggerChannel, disarm, ownItems, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
   ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, nameWithinBound,
 } from "../hooks.js";
 import {
-  conditionOf, evaluateItem, evaluateItems, fireAll, offerBeside, predicateHolds, region, resolveContests, withdrawal, withdrawalRemoves,
+  conditionOf, evaluateItem, evaluateItems, fireAll, predicateHolds, startEvent, withdrawal,
 } from "./subscriptions/conditions.js";
 import { hostLocalFree, payloadBindings, signalDelivered, signalVariables } from "./subscriptions/delivery.js";
 
-export { competes, offerWrites } from "./subscriptions/conditions.js";
+export { competes, evaluateBegun, evaluateRoot, evaluateTaken, offerWrites } from "./subscriptions/conditions.js";
 
 /**
  * Where a subscription is armed: what a Timer value given by an expression reads (`values`), what a Message name given
@@ -413,27 +410,6 @@ function subscribe(
   return committed(kind.value === null ? state : openSubscription(state, kind.value, element, scope, site)[0]);
 }
 
-/** The start Event of an Event Sub-Process. */
-function startEvent(ctx: Ctx, eventSubProcess: ElementId): ElementId | null {
-  for (const child of programChildren(ctx.program, eventSubProcess)) {
-    const start = elementStart(child);
-    if (start !== null) return start[0].id;
-  }
-  return null;
-}
-
-/**
- * Whether firing `item` interrupts the begun occurrence `host`: an interrupting boundary of it, or a withdrawal whose
- * region holds its scope occurrence or the scope occurrence `opened` its entry entered (`PvmExecutionImpl.java:2108`:
- * the behaviour runs only while the execution is still on the same activity instance).
- */
-function interrupts(ctx: Ctx, state: State, host: Occurrence, opened: ScopeOccurrenceId | null, item: OpenItem): boolean {
-  const withdraw = withdrawal(ctx, item);
-  if (withdraw === null) return false;
-  const removed = region(state, withdraw);
-  return withdrawalRemoves(host.id, withdraw) || removed.includes(host.scope) || (opened !== null && removed.includes(opened));
-}
-
 /** Run `each` over `entries` in order, each on the state the one before left. */
 function inTurn<T>(state: State, entries: readonly T[], each: (state: State, entry: T) => Outcome): Outcome {
   let current = state;
@@ -530,92 +506,6 @@ export function openBegun(ctx: Ctx, host: Occurrence, boundaries: boolean, opene
   const hosted = openHost(ctx, host, boundaries, state);
   if (!hosted.ok || opened === null) return hosted;
   return opened === root && programRootStart(ctx.program, host.element) !== null ? hosted : openStarts(ctx, opened, hosted.value);
-}
-
-/**
- * The items standing on the Event Sub-Process starts of the scope occurrence `scope`, in the starts' order. An interrupting
- * start that fired while the root's start stood as a job withdrew that job (`fireEventStart`), so at the job's run each
- * start still has its one item.
- */
-function standingStarts(ctx: Ctx, state: State, scope: ScopeOccurrenceId): readonly OpenItem[] {
-  return childrenOf(state, ctx.program, scope).flatMap((child) => {
-    const declared = elementScope(child);
-    if (declared === null || ctx.eventStart(declared[1]) === null) return [];
-    const start = startEvent(ctx, declared[0].id);
-    const standing = start === null ? undefined : itemsIn(state.elements, state.openItems, itemByElement, start, compareStrings)
-      .find((item) => item.scope === scope && openItemPassive(item));
-    return standing === undefined ? [] : [standing];
-  });
-}
-
-/** Whether `item` is one the begin of `host` opens: hung on it, its own, or a start in the scope occurrence it entered. */
-export function opensItem(host: Occurrence, opened: ScopeOccurrenceId | null, item: OpenItem): boolean {
-  return item.id.occurrence === host.id || openItemAttachedTo(item) === host.id || (opened !== null && item.scope === opened);
-}
-
-/**
- * `Hooks.evaluateBegun`: the first evaluation (R-69's stage 4b) of the Conditionals the begin of `host` opened, its
- * boundaries or arms when `boundaries` asks and the Event Sub-Process starts of the scope occurrence `opened`; the answer
- * is whether a firing interrupts `host` (`interrupts`). The host's items and those starts are enabled together (BPMN 2.0.2
- * §13.5.3, §13.5.4), so it is one evaluation, whose contests join (SUBSCRIPTIONS-SPEC "Conditions", CIB-LIM-0053). A
- * Call's called root opens nothing here: its starts belong to its start Event's begin, inside the Call's behaviour, as CIB
- * starts the called instance from `CallActivityBehavior.execute`; nor does a Multi-Instance body, whose instances' scopes
- * open as they begin. The items are read off the state (`attachedItems`, DC21) and ordered as they were opened. The start
- * listeners' `writes` are offered first to every open item but these (`offerBeside`, `opensItem`), which their evaluation
- * reads instead, so no item is evaluated twice for one write; a firing of that offer interrupts `host` too. A completion's
- * end listeners' writes come here with nothing to open or evaluate (`step/begin.ts#listenEnd`), so they reach every open
- * item.
- */
-export function evaluateBegun(
-  ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, writes: readonly WriteEvent[],
-  entered: State,
-): Result<readonly [State, boolean]> {
-  const beside = offerBeside((item) => opensItem(host, opened, item), ctx, writes, entered);
-  if (!beside.ok) return failedWith(beside.failure);
-  const [state, wrote] = beside.value;
-  const attached = boundaries ? inOpenOrder(ctxPositionLe(ctx, state), attachedItems(state, host.id)) : [];
-  const evaluated = evaluateItems(ctx, [...attached, ...(opened === null ? [] : standingStarts(ctx, state, opened))], state);
-  if (!evaluated.ok) return failedWith(evaluated.failure);
-  const [current, fired] = evaluated.value;
-  const resolved = resolveContests(ctx, current, [], fired);
-  if (!resolved.ok) return failedWith(resolved.failure);
-  const [firings, dropped] = resolved.value;
-  const after = fireAll(null, firings, recordDropped(current, dropped));
-  return committed([after, [...wrote, ...firings].some((item) => interrupts(ctx, after, host, opened, item))]);
-}
-
-/** Whether firing `item` withdraws a region that holds the scope occurrence `scope` (Lean's `withdrawal … region`). */
-function withdrawsAround(ctx: Ctx, state: State, scope: ScopeOccurrenceId, item: OpenItem): boolean {
-  const withdraw = withdrawal(ctx, item);
-  return withdraw !== null && region(state, withdraw).includes(scope);
-}
-
-/** Lean's `evaluateRoot`: `evaluateBegun` for the root's Event Sub-Process starts, before the root's start Event begins. */
-export function evaluateRoot(ctx: Ctx, writes: readonly WriteEvent[], state: State): Result<readonly [State, boolean]> {
-  const beside = offerBeside((item) => item.scope === root, ctx, writes, state);
-  if (!beside.ok) return failedWith(beside.failure);
-  const [offered, wrote] = beside.value;
-  const evaluated = evaluateItems(ctx, standingStarts(ctx, offered, root), offered);
-  if (!evaluated.ok) return failedWith(evaluated.failure);
-  const [current, fired] = evaluated.value;
-  const resolved = resolveContests(ctx, current, [], fired);
-  if (!resolved.ok) return failedWith(resolved.failure);
-  const [firings, dropped] = resolved.value;
-  const after = fireAll(null, firings, recordDropped(current, dropped));
-  return committed([after, [...wrote, ...firings].some((item) => withdrawsAround(ctx, after, root, item))]);
-}
-
-/**
- * Lean's `evaluateTaken`: `Hooks.evaluateTaken`, a take's listener writes offered to every open item, the answer whether
- * a firing removes the scope occurrence `scope` the flow lies in, whose target then does not begin.
- */
-export function evaluateTaken(
-  ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly WriteEvent[], state: State,
-): Result<readonly [State, boolean]> {
-  const beside = offerBeside(() => false, ctx, writes, state);
-  if (!beside.ok) return failedWith(beside.failure);
-  const [after, wrote] = beside.value;
-  return committed([after, wrote.some((item) => withdrawsAround(ctx, after, scope, item))]);
 }
 
 // Root start triggers
