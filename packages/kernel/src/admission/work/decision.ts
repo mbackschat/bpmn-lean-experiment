@@ -268,7 +268,12 @@ function decision(bounds: Bounds, entry: Decision): string | null {
   return assertNever(entry.logic);
 }
 
+/**
+ * Lean's `resource`. A resource's tenant is refused as a process definition's is (`definitionBinding`): the population
+ * has one tenant, and a Business Rule Task selects within its caller's (`CallerRef`, CIB-LIM-0033, R-N2).
+ */
 function resource(bounds: Bounds, entry: DecisionResource): string | null {
+  if (entry.tenant !== null) return "process.definition.binding";
   if (entry.namespace !== dmn13) return "decision.namespace";
   if (entry.expressionLanguage !== null && entry.expressionLanguage !== feel13) return "decision.expressionLanguage";
   return firstOf(entry.decisions, (each) => decision(bounds, each));

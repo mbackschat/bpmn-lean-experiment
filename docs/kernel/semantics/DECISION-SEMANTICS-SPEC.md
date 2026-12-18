@@ -290,7 +290,7 @@ structure DecisionResource where
   expressionLanguage : Option String := none     -- other than FEEL 1.3 refused `decision.expressionLanguage`
   decisions : List Decision
   deployment : Option Nat := none                -- the carrying deployment; a population's to stamp
-  tenant : Option String := none                 -- its tenant; a population's to stamp
+  tenant : Option String := none                 -- its tenant; refused `process.definition.binding` (CIB-LIM-0033)
 -- A decision's definition identity is its id as the key with these fields (`Program.decisionDefinitions`); a Business
 -- Rule Task selects among them by its binding through the rule a Call's callee is selected by (`CallBinding.selects`,
 -- `Program.decisionFor?`), the latest binding alone admitted (`work.rule.binding`, R-38).
@@ -312,6 +312,7 @@ structure DecisionResource where
 | `reader.unknownExtension` (existing) | `resultVariableName` |
 | `reader.unknownAttribute` (existing) | an attribute in a foreign namespace on a DMN element; an undeclared unprefixed one is a parser warning |
 | `reader.unknownElement` (existing) | a decision table's `variable`, which CIB reads only beside a literal expression |
+| `process.definition.binding` | a DMN resource bound to a tenant, which the one-tenant population never stamps; a Business Rule Task selects within its caller's tenant (`CallerRef`, CIB-LIM-0033, R-N2) |
 | `decision.namespace`, `decision.expressionLanguage` | a DMN namespace other than 1.3; any `expressionLanguage` other than FEEL 1.3 on `definitions` |
 | `decision.duplicateId` | one decision id in two carried resources |
 | `decision.logic`, `decision.requirements` | a decision with neither a table nor a literal expression; information requirements |

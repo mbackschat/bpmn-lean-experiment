@@ -146,8 +146,11 @@ def decision (bounds : Bounds) (entry : Decision) : Option String :=
     | .table table =>
       hitPolicy table <|> table.inputs.findSome? input <|> declaredOutputs table.outputs <|> table.rules.findSome? (rule bounds table)
 
+/-- A resource's tenant is refused as a process definition's is (`AdmissionRegistry.definitionBinding`): the population
+has one tenant, and a Business Rule Task selects within its caller's (`CallerRef`, CIB-LIM-0033, R-N2). -/
 def resource (bounds : Bounds) (entry : DecisionResource) : Option String :=
-  if entry.«namespace» != dmn13 then some "decision.namespace"
+  if entry.tenant.isSome then some "process.definition.binding"
+  else if entry.«namespace» != dmn13 then some "decision.namespace"
   else if entry.expressionLanguage.any (· != feel13) then some "decision.expressionLanguage"
   else entry.decisions.findSome? (decision bounds)
 
