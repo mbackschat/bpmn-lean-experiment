@@ -640,12 +640,12 @@ def triggerActivity (hooks : WorkHooks) (ctx : Ctx) (_ : Header) (payload : Acti
           .ok (state.signal (.complete item.id.occurrence .outgoing (.values (mapped ++ delivery.variables)) .outward))
 
 /-- `Hooks.completeCall`: only a Call Activity starts a called instance. -/
-def completeCall (ctx : Ctx) (header : Header) (payload : ActivityPayload) (root : ScopeOccurrence)
+def completeCall (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : ActivityPayload) (root : ScopeOccurrence)
     (owner : Occurrence) (state : State) : Outcome :=
   let notCall : Outcome := .error (.semanticFailure .invariant "called-instance-without-call")
   match payload.work with
   | .call work =>
-    Call.returnFromCall ctx header payload work root owner
+    Call.returnFromCall ctx header payload work root owner (hooks.calledListen ctx)
       (localWrites (localPlace ctx owner.element owner.id owner.scope state) (state.occurrenceSource owner.id) owner.scope) state
   | .none => notCall
   | .manual => notCall

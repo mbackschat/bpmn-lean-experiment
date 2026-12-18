@@ -470,3 +470,17 @@ test("a Call runs its called process's start listeners at the called root, after
   assert.deepEqual(openOf(keyed, outcome.value).filter((wait) => wait.userTask !== undefined).map((wait) => wait.userTask.inputs),
     [[{ name: "seen", value: integer(3) }]]);
 });
+
+test("a called instance's normal end runs its process's end listeners after its last Task's, before the Call's outputs and end listener", () => {
+  // CIB runs the called process's end listeners before it passes the Call's outputs (`PvmAtomicOperationProcessEnd.java:37-61`).
+  const keyed = callingBesideStop([handler("end")], callWork({ outputs: [mapping("out", variable("w"), "callVariable")] }));
+  const begun = answering(keyed, null, bare).outcome;
+  assert.ok(begun.ok, JSON.stringify(begun));
+  const { asked, outcome } = answering(keyed, begun.value, { commandId: "d", kind: "command",
+    occurrence: { processInstanceId: "call:1:I:1:C:1", elementId: "CU", activation: 1 }, action: { kind: "completeUserTask", values: [] } },
+    (holder) => holder === "Called" ? [wireBinding("w", integer(5))] : []);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(asked, [["CU", "end"], ["Called", "end"], ["C", "end"]]);
+  const root = new Map(variablesOf(outcome.value.variables)).get(rootScope) ?? [];
+  assert.deepEqual(root.filter(([name]) => name === "out"), [["out", kernelInt(5)]]);
+});

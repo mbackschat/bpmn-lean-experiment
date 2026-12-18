@@ -226,7 +226,9 @@ export function invoke(
 }
 
 /**
- * The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`. Its output copies are
+ * The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`, once the called
+ * process's end listeners ran there (`listen`), as CIB runs them before it passes the outputs
+ * (`PvmAtomicOperationProcessEnd.java:37-61`). Its output copies are
  * written by signals of their own ahead of the completion, so the Call's outgoing conditions read them whatever the
  * condition order, as CIB passes them to the Call's execution before it leaves (`PvmAtomicOperationProcessEnd.java:61,90`,
  * `CallableElementActivityBehavior.java:132-159`): the outward ones first, then those marked local, which `locals`
@@ -236,14 +238,20 @@ export function invoke(
  */
 export function returnFromCall(
   ctx: Ctx,
-  _header: Header,
+  header: Header,
   _payload: ActivityPayload,
   work: CallWork,
   root: ScopeOccurrence,
   owner: Occurrence,
+  listen: (process: CalledProcess, event: ListenerEvent, at: ScopeOccurrenceId, state: State) => Outcome,
   locals: (own: readonly Binding[], state: State) => Outcome,
-  state: State,
+  ended: State,
 ): Outcome {
+  const process = calledProcess(ctx, header, work);
+  if (!process.ok) return process;
+  const heard = listen(process.value, ListenerEvent.End, root.id, ended);
+  if (!heard.ok) return heard;
+  const state = heard.value;
   const copied = outputCopies(ctx, state, root.id, work.outputs);
   if (!copied.ok) return copied;
   if (copied.value === null) return semanticFailure(SemanticCause.Model, "mapping-source-unavailable");

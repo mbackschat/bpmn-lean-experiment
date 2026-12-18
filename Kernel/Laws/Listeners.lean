@@ -241,6 +241,18 @@ theorem calledStart_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks
   simp only [empty, Feature.Listeners.runAt]
   rfl
 
+/-- A called process that declares no end listener runs none as its instance ends: the premise
+`Proofs.Former.ReturnContinuesCaller` states its Call's return under (D9). -/
+theorem calledEnd_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {process : CalledProcess}
+    {cancelled : Bool} {root : ScopeOccurrenceId} {state : State}
+    (none : ∀ listener ∈ process.listeners, listener.event ≠ some "end") :
+    Feature.Listeners.calledListen hooks ctx process (.end cancelled) root state = .ok state := by
+  have empty : process.listeners.filter (·.event == some "end") = [] :=
+    List.filter_eq_nil_iff.mpr fun listener member => by simpa using none listener member
+  unfold Feature.Listeners.calledListen Feature.Listeners.listenProcess
+  simp only [empty, Feature.Listeners.runAt]
+  rfl
+
 /-- A flow that declares no take listener runs none, so its arrival is what it was: the premise K5b states its units
 under (D9), which each arrival discharges here. -/
 theorem take_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {flow : FlowId} {scope : ScopeOccurrenceId}

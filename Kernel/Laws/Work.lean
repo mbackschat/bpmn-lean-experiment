@@ -624,17 +624,23 @@ def CalledListened (inv : State → Prop) (listen : CalledProcess → ListenerEv
     Prop :=
   ∀ process event root s s', inv s → listen process event root s = .ok s' → inv s' ∧ CalledFrame s s'
 
-/-- What a Call's return queues ahead of its completion: its outward output copies' write, if any, then its local
-ones' (R-50), each at most one write. -/
+/-- What a Call's return queues ahead of its completion, on the state its called process's end listeners left: its
+outward output copies' write, if any, then its local ones' (R-50), each at most one write. -/
 private theorem returnFromCall_passed {ctx : Ctx} {header : Header} {payload : ActivityPayload} {work : CallWork}
-    {root : ScopeOccurrence} {owner : Occurrence} {state after : State}
-    (ran : Feature.Work.Call.returnFromCall ctx header payload work root owner
+    {root : ScopeOccurrence} {owner : Occurrence}
+    {listen : CalledProcess → ListenerEvent → ScopeOccurrenceId → State → Outcome} {state after : State}
+    (ran : Feature.Work.Call.returnFromCall ctx header payload work root owner listen
       (Feature.Work.localWrites (Feature.Work.localPlace ctx owner.element owner.id owner.scope state)
         (state.occurrenceSource owner.id) owner.scope) state = .ok after) :
-    ∃ first passed, (first = state ∨ ∃ target writes writer, first = state.signal (.write target writes writer)) ∧
+    ∃ process heard, Feature.Work.Call.calledProcess ctx header work = .ok process ∧
+      listen process (.end false) root.id state = .ok heard ∧
+    ∃ first passed, (first = heard ∨ ∃ target writes writer, first = heard.signal (.write target writes writer)) ∧
       (passed = first ∨ ∃ target writes writer, passed = first.signal (.write target writes writer)) ∧
       after = passed.signal (.complete owner.id .outgoing (.activity .outputSet [] []) .outward) := by
   unfold Feature.Work.Call.returnFromCall at ran
+  obtain ⟨process, selected, ran⟩ := ok_bind ran
+  obtain ⟨heard, listened, ran⟩ := ok_bind ran
+  refine ⟨process, heard, selected, listened, ?_⟩
   obtain ⟨_, _, ran⟩ := ok_bind ran
   split at ran
   case h_2 => cases ran
@@ -646,13 +652,19 @@ private theorem returnFromCall_passed {ctx : Ctx} {header : Header} {payload : A
   · exact .inr ⟨_, _, _, rfl⟩
 
 /-- `Hooks.completeCall` keeps `inv`: a called instance's end completes the Call that owns its root. -/
-theorem completeCall_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {header : Header}
-    {payload : ActivityPayload} {root : ScopeOccurrence} {owner : Occurrence} {state after : State} (holds : inv state)
-    (member : root ∈ state.scopes) (owned : owner ∈ state.occurrences) (link : root.occurrence = some owner.id)
-    (ran : Feature.Work.completeCall ctx header payload root owner state = .ok after) : inv after := by
+theorem completeCall_keeps {inv : State → Prop} (ops : WorkOps program inv) {hooks : Feature.Work.WorkHooks} {ctx : Ctx}
+    {header : Header} {payload : ActivityPayload} {root : ScopeOccurrence} {owner : Occurrence} {state after : State}
+    (holds : inv state) (member : root ∈ state.scopes) (owned : owner ∈ state.occurrences)
+    (link : root.occurrence = some owner.id) (listened : CalledListened inv (hooks.calledListen ctx))
+    (ran : Feature.Work.completeCall hooks ctx header payload root owner state = .ok after) : inv after := by
   unfold Feature.Work.completeCall at ran
   split at ran
-  · obtain ⟨first, passed, made, rest⟩ := returnFromCall_passed ran
+  · obtain ⟨_, _, _, returned⟩ := returnFromCall_passed ran
+    obtain ⟨heard, returned⟩ := returned
+    obtain ⟨first, passed, made, rest⟩ := returned
+    obtain ⟨holds, heardScopes, heardOccurrences, _⟩ := listened _ _ _ _ _ holds heard
+    rw [← heardScopes] at member
+    rw [← heardOccurrences] at owned
     obtain ⟨wrote, rfl⟩ := rest
     have written : ∀ s t, inv s → (t = s ∨ ∃ target writes writer, t = s.signal (.write target writes writer)) →
         inv t ∧ t.scopes = s.scopes ∧ t.occurrences = s.occurrences := by
@@ -1084,16 +1096,21 @@ theorem beginCall_eq {hooks : Feature.Work.WorkHooks}
   exact ⟨_, _, process, initiator, installed, start, key, enterLocal_call called, selected, initiated, evaluated, heard,
     listened, rfl⟩
 
-/-- A return from a called instance queues the writes of the Call's output copies, outward and then local, if it has
-any, and then the completion of the Call occurrence `owner`, and changes nothing else. -/
-theorem completeCall_queues {ctx : Ctx} {header : Header} {payload : ActivityPayload} {root : ScopeOccurrence}
-    {owner : Occurrence} {state after : State}
-    (ran : Feature.Work.completeCall ctx header payload root owner state = .ok after) :
+/-- A return from a called instance runs its called process's end listeners (`WorkHooks.calledListen`), then queues
+the writes of the Call's output copies, outward and then local, if it has any, and then the completion of the Call
+occurrence `owner`, and changes nothing else. -/
+theorem completeCall_queues {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
+    {root : ScopeOccurrence} {owner : Occurrence} {state after : State}
+    (ran : Feature.Work.completeCall hooks ctx header payload root owner state = .ok after) :
+    ∃ process heard, process ∈ ctx.program.processes ∧ hooks.calledListen ctx process (.end false) root.id state = .ok heard ∧
     ∃ queued : List Signal, (∀ signal ∈ queued, ∃ scope outputs writer, signal = .write scope outputs writer) ∧
-      after = { state with batchSignals := state.batchSignals ++ (queued ++ [.complete owner.id .outgoing (.activity .outputSet [] []) .outward]) } := by
+      after = { heard with batchSignals := heard.batchSignals ++ (queued ++ [.complete owner.id .outgoing (.activity .outputSet [] []) .outward]) } := by
   unfold Feature.Work.completeCall at ran
   split at ran
-  · obtain ⟨first, passed, made, rest⟩ := returnFromCall_passed ran
+  · obtain ⟨process, heard, selected, returned⟩ := returnFromCall_passed ran
+    obtain ⟨listened, returned⟩ := returned
+    obtain ⟨first, passed, made, rest⟩ := returned
+    refine ⟨process, heard, calledProcess_mem selected, listened, ?_⟩
     obtain ⟨wrote, rfl⟩ := rest
     rcases made with rfl | ⟨target, writes, writer, rfl⟩ <;> rcases wrote with rfl | ⟨target', writes', writer', rfl⟩
     · exact ⟨[], by simp, by simp [Laws.State.signal_eq]⟩

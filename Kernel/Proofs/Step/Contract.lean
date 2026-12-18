@@ -782,7 +782,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     exact Laws.Scopes.completeScope_keeps (ops.scopes _) holds member owned link ran
   completeCall _ _ _ _ _ _ _ holds member owned link ran := by
     rw [Laws.Registry.hooks_completeCall] at ran
-    exact Laws.Work.completeCall_keeps (ops.work _) holds member owned link ran
+    exact Laws.Work.completeCall_keeps (ops.work _) holds member owned link (registered_calledListened ops facts _) ran
   completeBody _ _ _ _ _ _ _ holds member ran := by
     rw [Laws.Registry.hooks_completeBody] at ran
     exact multiInstance.completeBody _ _ _ _ _ _ _ holds member ran

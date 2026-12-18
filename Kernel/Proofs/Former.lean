@@ -48,7 +48,8 @@ Each former theorem by row, and what it is here:
 - PC-SCOPE-05: invocation keeps call associations valid and creates exactly the derived identity. Restated:
   `CalledIdentityUnique` (`Kernel.Proofs.Former.Calls`).
 - PC-SCOPE-05: return continues exactly its caller and keeps every other record, root, wait and token
-  (`CALLN-RETURN-01`, `CALLN-OUTSIDE-01`). Restated: `ReturnContinuesCaller` (`Kernel.Proofs.Former.Calls`).
+  (`CALLN-RETURN-01`, `CALLN-OUTSIDE-01`). Restated: `ReturnContinuesCaller` (`Kernel.Proofs.Former.Calls`), stated for a
+  program whose called processes declare no end listener (listener design D9).
 - PC-SCOPE-05: a called root with a live nested record is not quiescent (`CALLN-NEST-01`). Restated:
   `NestedCallKeepsRootBusy`.
 - PC-SCOPE-05: removing a returned called tree keeps everything outside it. Restated as P3's

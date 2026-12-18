@@ -1014,6 +1014,7 @@ export function triggerActivity(
 
 /** `Hooks.completeCall`: only a Call Activity starts a called instance. */
 export function completeCall(
+  hooks: WorkHooks,
   ctx: Ctx,
   header: Header,
   payload: ActivityPayload,
@@ -1024,7 +1025,8 @@ export function completeCall(
   const work = payload.work;
   switch (work.tag) {
     case WorkTag.Call:
-      return Call.returnFromCall(ctx, header, payload, work.payload, calledRoot, owner, (own, passed) =>
+      return Call.returnFromCall(ctx, header, payload, work.payload, calledRoot, owner, (process, event, at, current) =>
+        hooks.calledListen(ctx, process, event, at, current), (own, passed) =>
         localWrites(localPlace(ctx, owner.element, owner.id, owner.scope, state), occurrenceSource(state, owner.id), owner.scope, own, passed), state);
     case WorkTag.None:
     case WorkTag.Manual:

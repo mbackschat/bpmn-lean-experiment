@@ -211,7 +211,7 @@ theorem hooks_trigger : Registry.hooks.trigger = Feature.Subscriptions.trigger R
   simp only [Registry.hooks]
 
 /-- Work returns from every called instance. -/
-theorem hooks_completeCall : Registry.hooks.completeCall = Feature.Work.completeCall := by
+theorem hooks_completeCall : Registry.hooks.completeCall = Feature.Work.completeCall Registry.workHooks := by
   simp only [Registry.hooks]
 
 /-- Multi-Instance completes every idle body. -/

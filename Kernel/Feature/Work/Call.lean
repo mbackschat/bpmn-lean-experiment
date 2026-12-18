@@ -122,15 +122,19 @@ def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurre
     let state ← listen process .start root state
     .ok (state.signal (.begin { element := start.id, scope := root }))
 
-/-- The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`. Its output copies are
+/-- The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`, once the called
+process's end listeners ran there (`listen`), as CIB runs them before it passes the outputs
+(`PvmAtomicOperationProcessEnd.java:37-61`). Its output copies are
 written by signals of their own ahead of the completion, so the Call's outgoing conditions read them whatever the
 condition order, as CIB passes them to the Call's execution before it leaves (`PvmAtomicOperationProcessEnd.java:61,90`,
 `CallableElementActivityBehavior.java:132-159`): the outward ones first, then those marked local, which `locals` places
 where the Call's own locals live (R-50), as CIB evaluates and sets the two lists in that order (`:135-139`). The Call
 then completes with the empty submission, so its output parameters run as any Activity's do as it leaves (R-56,
 CIB-EXT-0031, `ExecutionEntity.java:518-525`). -/
-def returnFromCall (ctx : Ctx) (_ : Header) (_ : ActivityPayload) (work : CallWork) (root : ScopeOccurrence)
-    (owner : Occurrence) (locals : List (String × Value) → State → Outcome) (state : State) : Outcome := do
+def returnFromCall (ctx : Ctx) (header : Header) (_ : ActivityPayload) (work : CallWork) (root : ScopeOccurrence)
+    (owner : Occurrence) (listen : CalledProcess → ListenerEvent → ScopeOccurrenceId → State → Outcome)
+    (locals : List (String × Value) → State → Outcome) (state : State) : Outcome := do
+  let state ← listen (← calledProcess ctx header work) (.end false) root.id state
   let some (outputs, own) ← outputCopies ctx state root.id work.outputs
     | .error (.semanticFailure .model "mapping-source-unavailable")
   let passed := if outputs.isEmpty then state else state.signal

@@ -241,10 +241,13 @@ def CallInstallsSnapshot (hooks : Hooks) : Prop :=
 occurrence that owns it, found by its own `occurrence`, never by the called definition, and keeps every other scope
 occurrence, wait and token. Stated of `Hooks.completeCall`, of the signals it newly queues (`Laws.State.Queues`); that
 `Step` calls it only for a called root, with the occurrence the root's own `occurrence` names, is
-`Laws.Step.completeIdleScope_called`. -/
+`Laws.Step.completeIdleScope_called`. Stated for a program whose called processes declare no end listener (listener
+design D9): an end listener runs at the called root before the Call's outputs are read and may write it
+(`Feature.Listeners.calledListen`). -/
 def ReturnContinuesCaller (hooks : Hooks) : Prop :=
   ∀ (ctx : Ctx) (header : Header) (payload : ActivityPayload) (root : ScopeOccurrence) (occurrence : Occurrence)
     (state after : State),
+    (∀ process ∈ ctx.program.processes, ∀ listener ∈ process.listeners, listener.event ≠ some "end") →
     root.occurrence = some occurrence.id → hooks.completeCall ctx header payload root occurrence state = .ok after →
     (∃ new, Queues state after new ∧ ∀ queued ∈ new, ∀ id leave writes rule, queued = .complete id leave writes rule →
       id = occurrence.id) ∧
@@ -641,11 +644,16 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
   · rw [new, scopes.2]
     exact Std.ExtTreeMap.getElem?_insert_self
 
-theorem returnContinuesCaller {hooks : Hooks} (call : hooks.completeCall = Feature.Work.completeCall) :
-    ReturnContinuesCaller hooks := by
-  intro ctx header payload root occurrence state after _ ran
+theorem returnContinuesCaller {hooks : Hooks} {workHooks : Feature.Work.WorkHooks}
+    (call : hooks.completeCall = Feature.Work.completeCall workHooks)
+    (silent : ∀ ctx process root state, (∀ listener ∈ process.listeners, listener.event ≠ some "end") →
+      workHooks.calledListen ctx process (.end false) root state = .ok state) : ReturnContinuesCaller hooks := by
+  intro ctx header payload root occurrence state after quiet _ ran
   rw [call] at ran
-  obtain ⟨queued, written, rfl⟩ := Laws.Work.completeCall_queues ran
+  obtain ⟨process, heard, listed, returned⟩ := Laws.Work.completeCall_queues ran
+  obtain ⟨listened, returned⟩ := returned
+  obtain ⟨queued, written, rfl⟩ := returned
+  cases (silent _ _ _ _ (quiet process listed)).symm.trans listened
   refine ⟨⟨queued ++ [.complete occurrence.id .outgoing (.activity .outputSet [] []) .outward],
     by unfold Laws.State.Queues; exact Laws.State.allSignals_append _ _,
     fun signal member id leave writes rule same => ?_⟩,

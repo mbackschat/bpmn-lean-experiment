@@ -1136,7 +1136,8 @@ theorem registered_valuesRejectedWhole : Former.ValuesRejectedWhole Registry.hoo
 
 /-- A Call's return continues exactly its caller under the registered hooks. -/
 theorem registered_returnContinuesCaller : Former.ReturnContinuesCaller Registry.hooks :=
-  Former.returnContinuesCaller Laws.Registry.hooks_completeCall
+  Former.returnContinuesCaller Laws.Registry.hooks_completeCall fun _ _ _ _ none => by
+    rw [Laws.Registry.workHooks_calledListen]; exact Laws.Listeners.calledEnd_silent none
 
 /-- A Call installs its evaluated inputs as its called root's variables under the registered hooks. -/
 theorem registered_callInstallsSnapshot : Former.CallInstallsSnapshot Registry.hooks :=
