@@ -66,7 +66,7 @@ theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program
     (fun _ => ⟨unbegun, fun leave writes rule queued =>
       absurd (formed.queue.completes reservation.id leave writes rule (reserves.signals ▸ queued)).1 fresh, waits⟩) (fun working => working.elim (absurd waits) fun waited => by simp at waited)
     (fun found present same => ?_)
-    ⟨job_sited _ _, fun job found occurrence present named => ?_, fun timed => by simp [job_view] at timed, _, rfl,
+    ⟨job_sited _ _, fun job found occurrence present named => ?_, fun timed => by simp at timed, _, rfl,
       by rw [phase]; nofun⟩
     (fun found present named holds => ?_)
   -- The anchor is fresh and numbered on its element's job counter.

@@ -597,7 +597,7 @@ theorem created_job_suspended {suspended : JobDefinitionRef → Bool} {element :
   unfold OpenKind.createdJob
   rw [named]
   dsimp only
-  rw [if_pos held]
+  rw [ite_eq_left held]
   simp only [WaitView.jobSuspension?, job_view, Option.map_some]
   rfl
 
@@ -610,7 +610,7 @@ theorem created_timer_suspended {suspended : JobDefinitionRef → Bool} {element
   rw [OpenKind.created, none, timer_view]
   dsimp only
   unfold OpenKind.createdTimer
-  rw [if_pos held, timer_suspended_view]
+  rw [ite_eq_left held, timer_suspended_view]
   simp [WaitView.jobSuspension?, none]
 
 /-- A Signal delivery job names no job definition, so no suspension reaches it as it is created. -/

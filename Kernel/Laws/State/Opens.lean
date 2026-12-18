@@ -418,7 +418,7 @@ theorem openInstanceJob_wellFormed {s : State} (formed : WellFormed program s) (
     (fun _ hung => by simp at hung)
     (fun other inside same => absurd same (above other (items_same inside rfl))) unnamed (fun attached => by simp at attached)
     (fun started => by simp [unstarted] at started) (fun working => working.elim (absurd waits) fun waited => by simp at waited) (fun found present same => ?_)
-    ⟨job_sited _ _, fun job found occurrence present named => ?_, fun timed => by simp [job_view] at timed, _, rfl, phase⟩
+    ⟨job_sited _ _, fun job found occurrence present named => ?_, fun timed => by simp at timed, _, rfl, phase⟩
     (fun _ _ _ _ => rfl)
   -- The staged reservation is fresh and numbered on its element's counter.
   · rcases reserves.mem_occurrences present with old | new
