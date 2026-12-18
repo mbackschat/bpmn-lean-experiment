@@ -477,10 +477,13 @@ const commandActions = kindTable<CommandActionTag, (json: unknown) => CommandAct
     return { tag: CommandActionTag.Activate };
   },
   [CommandActionTag.Modify]: (json) => {
-    fields(json, ["kind", "instructions"]);
+    fields(json, ["kind", "instructions"], ["skipCustomListeners", "skipIoMappings"]);
     const instructions = present(json, "instructions");
     if (!Array.isArray(instructions)) throw new Refusal("expected JSON array");
-    return { tag: CommandActionTag.Modify, instructions: instructions.map(modifyInstructionFromJson) };
+    return {
+      tag: CommandActionTag.Modify, instructions: instructions.map(modifyInstructionFromJson),
+      skipCustomListeners: optionalFlag(json, "skipCustomListeners"), skipIoMappings: optionalFlag(json, "skipIoMappings"),
+    };
   },
   [CommandActionTag.SetJobDuedate]: (json) => {
     fields(json, ["kind"], ["dueMs", "cascade"]);
@@ -953,7 +956,9 @@ const inputs = kindTable<InputTag, InputReader>({
   [InputTag.CancelInstance]: (json, { transients: _, ...head }) => {
     const processInstanceId = get(stringField(json, "processInstanceId"));
     const skipSubprocesses = optionalFlag(json, "skipSubprocesses");
-    return [{ tag: InputTag.CancelInstance, payload: { processInstanceId, skipSubprocesses, ...head } }, null];
+    const skipCustomListeners = optionalFlag(json, "skipCustomListeners");
+    const skipIoMappings = optionalFlag(json, "skipIoMappings");
+    return [{ tag: InputTag.CancelInstance, payload: { processInstanceId, skipSubprocesses, skipCustomListeners, skipIoMappings, ...head } }, null];
   },
 });
 
@@ -973,7 +978,9 @@ const stimulusForms = kindTable<InputTag, readonly [readonly string[], readonly 
   ],
   [InputTag.TimerFire]: [["occurrence", "logicalTimeMs"], ["at", "conditionChoices", "issuer", "answers"]],
   [InputTag.EffectResult]: [["occurrence", "outcome"], ["at", "conditionChoices", "issuer", "answers", "transients"]],
-  [InputTag.CancelInstance]: [["processInstanceId"], ["skipSubprocesses", "at", "conditionChoices", "issuer", "answers"]],
+  [InputTag.CancelInstance]: [
+    ["processInstanceId"], ["skipSubprocesses", "skipCustomListeners", "skipIoMappings", "at", "conditionChoices", "issuer", "answers"],
+  ],
 });
 
 /** One scenario stimulus with the Timer firing it states, every refusal carrying its strict-decoding code. */

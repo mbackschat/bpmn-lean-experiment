@@ -1060,7 +1060,7 @@
           }
         },
         {
-          "description": "CIB's `RuntimeService.createProcessInstanceModification`, addressed to a process instance: its instructions run in order, each to its waits. The kernel refuses it as unsupported (`instance-modification`) whatever its instructions, and one addressed to an occurrence as rejected `command-subject-occurrence`.",
+          "description": "CIB's `RuntimeService.createProcessInstanceModification`, addressed to a process instance: its instructions run in order, each to its waits. The kernel refuses it as unsupported (`instance-modification`) whatever its instructions, one that skips custom listeners or input/output mappings first by its own code (`instance-modification-skip-custom-listeners`, `instance-modification-skip-io-mappings`, R-26), and one addressed to an occurrence as rejected `command-subject-occurrence`.",
           "type": "object",
           "additionalProperties": false,
           "required": [
@@ -1076,6 +1076,14 @@
               "items": {
                 "$ref": "#/$defs/modifyInstruction"
               }
+            },
+            "skipCustomListeners": {
+              "description": "CIB's `execute(skipCustomListeners, ...)`; refused as unsupported `instance-modification-skip-custom-listeners` (R-26).",
+              "type": "boolean"
+            },
+            "skipIoMappings": {
+              "description": "CIB's `execute(..., skipIoMappings)`; refused as unsupported `instance-modification-skip-io-mappings` (R-26).",
+              "type": "boolean"
             }
           }
         },
@@ -1689,6 +1697,14 @@
         },
         "skipSubprocesses": {
           "description": "CIB's skipSubprocesses, which detaches the called instances; refused as unsupported `cancel-instance-skip-subprocesses` (R-66).",
+          "type": "boolean"
+        },
+        "skipCustomListeners": {
+          "description": "CIB's skipCustomListeners of the deletion; refused as unsupported `cancel-instance-skip-custom-listeners` (R-26).",
+          "type": "boolean"
+        },
+        "skipIoMappings": {
+          "description": "CIB's skipIoMappings of the deletion; refused as unsupported `cancel-instance-skip-io-mappings` (R-26).",
           "type": "boolean"
         },
         "at": {

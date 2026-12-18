@@ -77,7 +77,7 @@ def commandResumed? (ctx : Ctx) (state : State) (data : CommandInput) : Option O
   match data.action, data.subject with
   | .completeUserTask _, .occurrence ref => (item? ctx state ref (·.userTask)).bind (state.occurrence? ·.id.occurrence)
   | .completeUserTask _, .processInstance _ | .retryIncident .., _ | .cancelIncidentProcess _, _ | .setVariables .., _
-    | .removeVariables .., _ | .raiseError .., _ | .raiseEscalation .., _ | .suspend, _ | .activate, _ | .modify _, _
+    | .removeVariables .., _ | .raiseError .., _ | .raiseEscalation .., _ | .suspend, _ | .activate, _ | .modify .., _
     | .setJobDuedate .., _ | .recalculateJobDuedate _, _ | .deleteJob, _ | .createIncident .., _ | .resolveIncident _, _
     | .updateUserTask _, _ | .migrate _, _ => none
 

@@ -92,6 +92,18 @@ const instructions: Json[] = [
   { kind: "cancelAll", elementId: "T", current: true },
 ];
 
+test("a modification that would skip custom listeners or input/output mappings is refused by its own code (R-26)", () => {
+  // CIB's `ProcessInstanceModificationBuilder#execute(skipCustomListeners, skipIoMappings)` (`:174`).
+  const modify = (flags: Json, subject: Json = { processInstanceId: "I" }): unknown[] =>
+    outcomes(plainTask, command({ kind: "modify", instructions, ...flags }, subject));
+  assert.deepEqual(modify({ skipCustomListeners: true }), [["committed", null], ["unsupported", "instance-modification-skip-custom-listeners"]]);
+  assert.deepEqual(modify({ skipIoMappings: true }), [["committed", null], ["unsupported", "instance-modification-skip-io-mappings"]]);
+  assert.deepEqual(modify({ skipCustomListeners: true, skipIoMappings: true }),
+    [["committed", null], ["unsupported", "instance-modification-skip-custom-listeners"]]);
+  assert.deepEqual(modify({ skipCustomListeners: false, skipIoMappings: false }), [["committed", null], ["unsupported", "instance-modification"]]);
+  assert.deepEqual(modify({ skipIoMappings: true }, { occurrence }), [["committed", null], ["rejected", "command-subject-occurrence"]]);
+});
+
 test("modifying an instance is unsupported whatever its instructions; an occurrence is no subject of it", () => {
   for (const listed of [[], instructions]) {
     assert.deepEqual(outcomes(plainTask, command({ kind: "modify", instructions: listed }, { processInstanceId: "I" })),

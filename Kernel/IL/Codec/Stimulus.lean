@@ -204,8 +204,9 @@ def commandActionFromJson (json : Json) : Except String CommandAction := do
   | "suspend" => fields json ["kind"]; pure .suspend
   | "activate" => fields json ["kind"]; pure .activate
   | "modify" =>
-    fields json ["kind", "instructions"]
-    pure (.modify (← (← (← json.getObjVal? "instructions").getArr?).toList.mapM modifyInstructionFromJson))
+    fields json ["kind", "instructions"] ["skipCustomListeners", "skipIoMappings"]
+    pure (.modify (← (← (← json.getObjVal? "instructions").getArr?).toList.mapM modifyInstructionFromJson)
+      (← optionalFlag json "skipCustomListeners") (← optionalFlag json "skipIoMappings"))
   | "setJobDuedate" =>
     fields json ["kind"] ["dueMs", "cascade"]
     -- An absent `dueMs` is CIB's `null` date; read through the bounded `FromJson Nat` (guard 11) only when present.
@@ -461,7 +462,7 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
   | "timerFire" =>
     fields json (common ++ ["occurrence", "logicalTimeMs"]) ["at", "conditionChoices", "issuer", "answers"]
   | "effectResult" => fields json (common ++ ["occurrence", "outcome"]) ["at", "conditionChoices", "issuer", "answers", "transients"]
-  | "cancelInstance" => fields json (common ++ ["processInstanceId"]) ["skipSubprocesses", "at", "conditionChoices", "issuer", "answers"]
+  | "cancelInstance" => fields json (common ++ ["processInstanceId"]) ["skipSubprocesses", "skipCustomListeners", "skipIoMappings", "at", "conditionChoices", "issuer", "answers"]
   | _ => pure ()
   let commandId ← json.getObjValAs? String "commandId"
   -- `at`, the input's logical time in milliseconds, is optional; absent or null leaves the clock unchanged.
@@ -504,7 +505,9 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
                             issuer, answers, transients }, none)
     | "cancelInstance" =>
       pure (.cancelInstance { processInstanceId := ← json.getObjValAs? String "processInstanceId"
-                              skipSubprocesses := ← optionalFlag json "skipSubprocesses", atMs, conditionChoices
+                              skipSubprocesses := ← optionalFlag json "skipSubprocesses"
+                              skipCustomListeners := ← optionalFlag json "skipCustomListeners"
+                              skipIoMappings := ← optionalFlag json "skipIoMappings", atMs, conditionChoices
                               issuer, answers },
         none)
     | other => throw s!"unknown stimulus kind {other}"

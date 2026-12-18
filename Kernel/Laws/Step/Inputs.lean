@@ -88,10 +88,13 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
       | .raiseError .. => userTask fun _ => .error (.unsupported "user-task-raise-error")
       | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation")
       | .suspend | .activate => suspension
-      | .modify _ =>
+      | .modify _ skipCustomListeners skipIoMappings =>
         match data.subject with
         | .occurrence _ => .error (.rejected "command-subject-occurrence")
-        | .processInstance _ => .error (.unsupported "instance-modification")
+        | .processInstance _ =>
+          if skipCustomListeners then .error (.unsupported "instance-modification-skip-custom-listeners")
+          else if skipIoMappings then .error (.unsupported "instance-modification-skip-io-mappings")
+          else .error (.unsupported "instance-modification")
       | .setJobDuedate dueMs cascade => job fun item =>
         if dueMs.isNone then .error (.unsupported "job-due-null")
         else if item.kind.view.effect.isSome then .error (.unsupported "job-due-effect")
@@ -329,7 +332,7 @@ theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {inp
     · exact .inr ⟨_, _, .inr (.inr (.inl ⟨_, _, _, rfl⟩)), ran⟩
   · obtain ⟨reported, ran⟩ := effectContinuation_ok ran
     exact .inr ⟨_, _, .inr (.inl ⟨reported, rfl⟩), ran⟩
-  · unfold cancelInstance at ran; split at ran <;> simp at ran
+  · unfold cancelInstance at ran; (repeat' split at ran) <;> simp at ran
 
 /-- Queued work whose scope occurrence is gone fails its closure micro-step with `queued-work-scope-gone`, after a
 transaction boundary too: the input's outcome is that invariant failure, never `unsupported` (#121, #148), for a unit
@@ -414,7 +417,7 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
     | removeVariables names isLocal => simp [subject, occurrences]
     | raiseError code message variables => simp [subject, items]
     | raiseEscalation code variables => simp [subject, items]
-    | suspend | modify _ | migrate _ => simp [subject, items]
+    | suspend | modify _ _ _ | migrate _ => simp [subject, items]
     | activate => simp [subject, items]
     | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob => simp [subject, items]
     | createIncident _ _ _ => simp [subject, occurrences]
@@ -477,8 +480,11 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       obtain ⟨_, _, ran⟩ := bind_ok ran
       simp at ran
     | completeUserTask _ | retryIncident _ _ _ | cancelIncidentProcess _ | removeVariables _ _ | raiseError _ _ _
-    | raiseEscalation _ _ | suspend | activate | modify _ | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob
+    | raiseEscalation _ _ | suspend | activate | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob
     | createIncident _ _ _ | resolveIncident _ | updateUserTask _ | migrate _ => simp [subject, action] at ran
+    | modify _ _ _ =>
+      simp only [subject, action] at ran
+      (repeat' split at ran) <;> simp at ran
   | occurrence ref =>
     cases action : data.action with
     | completeUserTask values =>
@@ -530,7 +536,9 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
     | raiseEscalation code variables =>
       simp only [subject, action] at ran
       split at ran <;> simp at ran
-    | modify instructions => simp [subject, action] at ran
+    | modify instructions skipCustomListeners skipIoMappings =>
+      simp only [subject, action] at ran
+      (repeat' split at ran) <;> simp at ran
     | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob | createIncident _ _ _ | resolveIncident _ =>
       simp only [subject, action] at ran
       repeat' split at ran

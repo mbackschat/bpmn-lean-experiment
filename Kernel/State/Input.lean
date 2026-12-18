@@ -214,7 +214,9 @@ form but a current one until its stage (H3).
 `Step.command` refuses both until the owner scopes suspension's behaviour (O-S-2, recommended for P2).
 
 `modify` is CIB's modification of a process instance (`RuntimeService#createProcessInstanceModification`), its
-instructions run in order, each to its waits; `Step.command` refuses it until they run (R-N1).
+instructions run in order, each to its waits; `Step.command` refuses it until they run (R-N1). `skipCustomListeners`
+and `skipIoMappings` are its execution's options (`ProcessInstanceModificationBuilder#execute`, `:174`), refused by
+their own codes until their stage (R-26).
 
 The job and incident operations of an operator (R-32) keep CIB's arguments and are refused by `Step.command`:
 `setJobDuedate` is `ManagementService#setJobDuedate`, `dueMs` its date, `none` CIB's `null`, and `cascade` whether a
@@ -235,7 +237,7 @@ inductive CommandAction where
   | raiseEscalation (code : String) (variables : List (String × Value))
   | suspend
   | activate
-  | modify (instructions : List ModifyInstruction)
+  | modify (instructions : List ModifyInstruction) (skipCustomListeners : Bool := false) (skipIoMappings : Bool := false)
   | setJobDuedate (dueMs : Option Nat) (cascade : Bool)
   | recalculateJobDuedate (creationDateBased : Bool)
   | deleteJob
@@ -326,10 +328,14 @@ structure EffectInput where
 instance holding no published wait has no occurrence a command could address. `Kernel.Step` refuses it until the
 cancellation's stage fills it. `skipSubprocesses` is CIB's `deleteProcessInstance(..., skipSubprocesses = true)`, which detaches each called
 instance to run on as a root (`PvmAtomicOperationDeleteCascade.java:57-59`); `Step` refuses it by its own code until the
-split of a called subtree into its own instance is designed (R-66). -/
+split of a called subtree into its own instance is designed (R-66). `skipCustomListeners` and `skipIoMappings` are the
+same call's options that skip the custom listeners and the input/output mappings of what the cancellation ends
+(`RuntimeService.java:940`); `Step` refuses each by its own code until their stage (R-26). -/
 structure CancelInstanceInput where
   processInstanceId : String
   skipSubprocesses : Bool := false
+  skipCustomListeners : Bool := false
+  skipIoMappings : Bool := false
   /-- The input's logical time (`Input.atMs`). -/
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/

@@ -113,7 +113,8 @@ refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspen
 is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
 for, `WaitView.jobSuspension?`; a job no open item holds is `unknown-job`). A modification or a migration names a
 process instance (`command-subject-occurrence`) and is refused whatever its instructions or plan (`instance-modification`,
-`instance-migration`).
+`instance-migration`), a modification that skips custom listeners or input/output mappings by its own code first
+(`instance-modification-skip-custom-listeners`, `instance-modification-skip-io-mappings`, R-26).
 
 An operator's job and incident operations (R-32) find their job, occurrence or incident first, so one that names none is
 rejected as any other command is, and are then refused: a due date's forms that stay limits under every reading
@@ -197,11 +198,16 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Escalation is H3's
   | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation")
   | .suspend | .activate => suspension
-  | .modify _ =>
+  | .modify _ skipCustomListeners skipIoMappings =>
     match input.subject with
     | .occurrence _ => .error (.rejected "command-subject-occurrence")
-    -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; its instructions run as deferred tokens (R-N1)
-    | .processInstance _ => .error (.unsupported "instance-modification")
+    | .processInstance _ =>
+      -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping custom listeners is R-26's
+      if skipCustomListeners then .error (.unsupported "instance-modification-skip-custom-listeners")
+      -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
+      else if skipIoMappings then .error (.unsupported "instance-modification-skip-io-mappings")
+      -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; its instructions run as deferred tokens (R-N1)
+      else .error (.unsupported "instance-modification")
   | .setJobDuedate dueMs cascade => job fun item =>
     -- dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; the kernel's due time is a logical time
     if dueMs.isNone then .error (.unsupported "job-due-null")
@@ -247,10 +253,14 @@ def deliverEffectResult (hooks : Hooks) (ctx : Ctx) (input : EffectInput) (state
     else hooks.effectResult ctx item input.outcome state
 
 /-- A general cancellation of an instance, refused until its stage fills it (HD4); one that would detach the called
-instances first by its own code (R-66). -/
+instances first by its own code (R-66), then one that would skip custom listeners or input/output mappings (R-26). -/
 def cancelInstance (input : CancelInstanceInput) : Outcome :=
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; detaching called instances is R-66's, undesigned
   if input.skipSubprocesses then .error (.unsupported "cancel-instance-skip-subprocesses")
+  -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping custom listeners is R-26's
+  else if input.skipCustomListeners then .error (.unsupported "cancel-instance-skip-custom-listeners")
+  -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
+  else if input.skipIoMappings then .error (.unsupported "cancel-instance-skip-io-mappings")
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
   else .error (.unsupported "cancel-instance")
 

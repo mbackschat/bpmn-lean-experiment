@@ -292,7 +292,9 @@ export type ModifyInstruction =
  * `command` refuses both until the owner scopes suspension's behaviour (O-S-2, recommended for P2).
  *
  * `modify` is CIB's modification of a process instance (`RuntimeService#createProcessInstanceModification`), its
- * instructions run in order, each to its waits; `command` refuses it until they run (R-N1).
+ * instructions run in order, each to its waits; `command` refuses it until they run (R-N1). `skipCustomListeners` and
+ * `skipIoMappings` are its execution's options (`ProcessInstanceModificationBuilder#execute`, `:174`), refused by their
+ * own codes until their stage (R-26).
  */
 export type CommandAction =
   | { readonly tag: CommandActionTag.CompleteUserTask; readonly values: readonly Binding[] }
@@ -304,7 +306,10 @@ export type CommandAction =
   | { readonly tag: CommandActionTag.RaiseEscalation; readonly code: string; readonly variables: readonly Binding[] }
   | { readonly tag: CommandActionTag.Suspend }
   | { readonly tag: CommandActionTag.Activate }
-  | { readonly tag: CommandActionTag.Modify; readonly instructions: readonly ModifyInstruction[] }
+  | {
+    readonly tag: CommandActionTag.Modify; readonly instructions: readonly ModifyInstruction[];
+    readonly skipCustomListeners: boolean; readonly skipIoMappings: boolean;
+  }
   | { readonly tag: CommandActionTag.SetJobDuedate; readonly dueMs: number | null; readonly cascade: boolean }
   | { readonly tag: CommandActionTag.RecalculateJobDuedate; readonly creationDateBased: boolean }
   | { readonly tag: CommandActionTag.DeleteJob }
@@ -435,6 +440,12 @@ export interface CancelInstanceInput {
   readonly processInstanceId: string;
   /** CIB's `skipSubprocesses`, which detaches the called instances; `step.ts` refuses it by its own code (R-66). */
   readonly skipSubprocesses: boolean;
+  /**
+   * The same call's options that skip the custom listeners and the input/output mappings of what the cancellation ends
+   * (`RuntimeService.java:940`); `step.ts` refuses each by its own code (R-26).
+   */
+  readonly skipCustomListeners: boolean;
+  readonly skipIoMappings: boolean;
   readonly atMs: number | null;
   readonly conditionChoices: readonly ConditionChoice[];
   /** The input's issuing user (`Input.issuer`). */
