@@ -14,7 +14,7 @@
     "nodeCiMemoryBrakeMiB": "12288"
   },
   "engines": {
-    "node": "26.10.0",
+    "node": "26.14.0",
     "pnpm": "12.18.0"
   },
   "scripts": {
