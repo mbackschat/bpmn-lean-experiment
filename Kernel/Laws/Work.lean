@@ -953,17 +953,20 @@ theorem enterActivity_eq {ctx : Ctx} {header : Header} {payload : ActivityPayloa
     | exact .inl ⟨rfl, rfl⟩
     | exact .inr ⟨_, rfl, rfl⟩
 
-/-- A Call's behaviour invokes the called instance: it enters the called root with the Call's inputs evaluated against
-what the Call's own frame sees in `state` (`State.ownScope`), and queues its none start's begin. -/
+/-- A Call's behaviour invokes the called instance: it enters the called root of the process it selects with the called
+initiator's binding (`Call.calledInitiator`) ahead of the Call's inputs evaluated against what the Call's own frame sees
+in `state` (`State.ownScope`), and queues its none start's begin. -/
 theorem behaveActivity_call {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
     {work : CallWork} {occurrence : Occurrence} {inputs : List (String × Value)} {arrived state after : State}
     (called : payload.work.call? = some work)
     (ran : Feature.Work.behaveActivity hooks ctx header payload occurrence inputs arrived state = .ok after) :
-    ∃ installed definition start key,
+    ∃ process initiator installed start key, Feature.Work.Call.calledProcess ctx header work = .ok process ∧
+      Feature.Work.Call.calledInitiator ctx state occurrence process = .ok initiator ∧
       ctx.evaluateMappings (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope))
           (copiedMappings work.inputs) = .ok (some installed) ∧
-        after = (state.enterCalled ctx.program occurrence installed definition key).1.signal
-          (.begin { element := start, scope := (state.enterCalled ctx.program occurrence installed definition key).2 })
+        after = (state.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).1.signal
+          (.begin { element := start,
+                    scope := (state.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).2 })
     := by
   unfold Feature.Work.behaveActivity at ran
   simp only [work_call called] at ran
@@ -974,7 +977,7 @@ theorem behaveActivity_call {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header
     repeat' split at ran
     all_goals first | (cases ran; done) | skip
     all_goals cases ran
-    exact ⟨_, _, _, _, by assumption, rfl⟩
+    exact ⟨_, _, _, _, _, by assumption, by assumption, by assumption, rfl⟩
 
 /-- A Call's begin whose entry proceeded entered the Activity's inputs as its own scope occurrence
 (`Feature.Work.enterInputs`), and its behaviour on the state the entry left invokes the called instance as
@@ -984,16 +987,23 @@ theorem beginCall_eq {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Head
     {state entered after : State} (called : payload.work.call? = some work)
     (entry : Feature.Work.enterActivity ctx header payload occurrence state = .ok (entered, some inputs))
     (ran : Feature.Work.behaveActivity hooks ctx header payload occurrence inputs state entered = .ok after) :
-    ∃ framed inputs installed definition start key, entered = Feature.Work.enterInputs framed header inputs occurrence state ∧
+    ∃ framed inputs process initiator installed start key,
+      entered = Feature.Work.enterInputs framed header inputs occurrence state ∧
+      Feature.Work.Call.calledProcess ctx header work = .ok process ∧
+      Feature.Work.Call.calledInitiator ctx entered occurrence process = .ok initiator ∧
         ctx.evaluateMappings (entered.evalContext ctx.program (entered.ownScope occurrence.id occurrence.scope))
             (copiedMappings work.inputs) = .ok (some installed) ∧
-          after = (entered.enterCalled ctx.program occurrence installed definition key).1.signal
-            (.begin { element := start, scope := (entered.enterCalled ctx.program occurrence installed definition key).2 }) := by
+          after = (entered.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).1.signal
+            (.begin { element := start,
+                      scope := (entered.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).2 })
+    := by
   rcases enterActivity_eq entry with ⟨_, absent⟩ | ⟨_, _, rfl⟩
   · cases absent
-  obtain ⟨installed, definition, invoked⟩ := behaveActivity_call called ran
-  obtain ⟨start, key, evaluated, rfl⟩ := invoked
-  exact ⟨_, _, installed, definition, start, key, enterLocal_call called, evaluated, rfl⟩
+  obtain ⟨process, initiator, invoked⟩ := behaveActivity_call called ran
+  obtain ⟨installed, start, invoked⟩ := invoked
+  obtain ⟨key, selected, initiated, invoked⟩ := invoked
+  obtain ⟨evaluated, rfl⟩ := invoked
+  exact ⟨_, _, process, initiator, installed, start, key, enterLocal_call called, selected, initiated, evaluated, rfl⟩
 
 /-- A return from a called instance queues the writes of the Call's output copies, outward and then local, if it has
 any, and then the completion of the Call occurrence `owner`, and changes nothing else. -/

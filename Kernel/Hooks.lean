@@ -130,6 +130,12 @@ structure Ctx where
   /-- `Step`: the running input's issuing user (`Input.issuer`), whose evaluator `evaluate` is
   (`Step.issuerContext`); an effect and a thrown Signal record it (`Ctx.recordedIssuer`). -/
   issuer : Option Issuer := none
+  /-- `Step`: whether the input is an effect result, which carries no user (`issuer-not-admitted`) while CIB runs its
+  continuation as a user: a synchronous delegate's in the command that reached the effect (CIB-OP-0002), an external
+  task's in its worker's own command (`HandleExternalTaskCmd.java:21-23`). Set from the input alone, so the closure's
+  context reads no before-state (`Laws.Step.inputCtx_orderInvariant`). Only `Feature.Work.Call` reads it, for a called
+  instance's initiator (R-61, CIB-LIM-0187). -/
+  userUnknown : Bool := false
   /-- `Step`: the running input's answers to host requests (`Input.answers`), which `Feature.Listeners` reads for a
   listener's (`Step.issuerContext`); the evaluator reads a script's through `EvalContext.answers`. -/
   answers : Answers := []

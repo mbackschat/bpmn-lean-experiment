@@ -616,7 +616,7 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
         onRunning(hooks, resumed, input.tag, false, [], data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, resumed, data, element, code, state), choice));
     }
     case InputTag.EffectResult: {
-      const resumed = withTakeOrder(ctx, before, TakeOrder.Declared, (state) => effectResumed(ctx, state, input.payload));
+      const resumed = { ...withTakeOrder(ctx, before, TakeOrder.Declared, (state) => effectResumed(ctx, state, input.payload)), userUnknown: true };
       return effectContinuation(resumed, input.payload, (data) => onRunning(hooks, resumed, InputTag.EffectResult, false, input.payload.transients ?? [], data.atMs, before,
         (state) => deliverEffectResult(hooks, resumed, data, state), choice));
     }

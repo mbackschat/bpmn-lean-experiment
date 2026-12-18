@@ -6,7 +6,7 @@
  */
 import {
   untypedNull,
-  assertNever, type Bounds, elementActivity, elementStart, Initiator, type Program, programChildren, programElement, programPublicId, utf8ByteSize,
+  assertNever, type Bounds, elementActivity, elementStart, Initiator, type Program, programElement, programInitiatorOf, programPublicId, utf8ByteSize,
   type Value, ValueTag,
 } from "../il/types.js";
 import {
@@ -198,18 +198,6 @@ export function deliverEffectResult(hooks: Hooks, ctx: Ctx, input: EffectInput, 
 }
 
 /**
- * The `camunda:initiator` the root process names, from whichever of its starts names it, as CIB keeps it on the process
- * definition (`BpmnParse.java:1006-1012`); admission admits one name per process (`start.initiator.conflicting`).
- */
-function rootInitiator(program: Program): string | null {
-  for (const element of programChildren(program, null)) {
-    const start = elementStart(element);
-    if (start !== null && start[1].initiator !== null) return start[1].initiator;
-  }
-  return null;
-}
-
-/**
  * The bindings a start input's root instance begins with (`initial`): under `Initiator.InstallsActor` the root process's
  * initiator variable bound to the issuing user, `null` without one, first, so a start variable of that name replaces it,
  * as CIB sets it before the start variables (`ExecutionEntity.java:400-406`, `PvmExecutionImpl.java:278-295`). A
@@ -217,7 +205,7 @@ function rootInitiator(program: Program): string | null {
  */
 export function startVariables(program: Program, input: StartInput): readonly Binding[] {
   if (program.options.initiator !== Initiator.InstallsActor) return input.variables;
-  const name = rootInitiator(program);
+  const name = programInitiatorOf(program, null);
   if (name === null) return input.variables;
   const actor: Value = input.issuer === null ? untypedNull : { tag: ValueTag.String, value: input.issuer.userId };
   return [[name, actor], ...input.variables];

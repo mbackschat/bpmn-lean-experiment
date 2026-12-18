@@ -1433,6 +1433,19 @@ export function programDecisionFor(program: Program, caller: CallerRef, work: Ru
   return programDecisionSelected(program, caller, work)?.[1] ?? null;
 }
 
+/**
+ * Lean's `Program.initiatorOf`: the `camunda:initiator` a process names, the root's for `null`, from whichever of its
+ * starts names it, as CIB keeps it on the process definition (`BpmnParse.java:1006-1012`); admission admits one name per
+ * process (`start.initiator.conflicting`).
+ */
+export function programInitiatorOf(program: Program, process: CalledProcess | null): string | null {
+  for (const element of process === null ? programChildren(program, null) : programProcessChildren(program, process)) {
+    const start = elementStart(element);
+    if (start !== null && start[1].initiator !== null) return start[1].initiator;
+  }
+  return null;
+}
+
 /** The process-level elements of a called process. */
 export function programProcessChildren(program: Program, process: CalledProcess): readonly Element[] {
   return process.children.flatMap((id) => {

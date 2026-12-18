@@ -43,6 +43,24 @@ def inputsUnavailable (ctx : Ctx) (work : CallWork) (occurrence : Occurrence) (s
   | .ok none => true
   | _ => false
 
+/-- The binding a called root begins with ahead of the Call's input copies (R-61): under `Initiator.installsActor` the
+called process's initiator variable (`Program.initiatorOf`) bound to the user of the command that begins the Call, `null`
+without one, so a copy of that name replaces it, as CIB sets it when the called instance's root execution initializes,
+before the Call's input variables (`ExecutionEntity.java:400-406`, `PvmExecutionImpl.java:278-295`). The user is the one
+an effect the Call opened would record (`Ctx.recordedIssuer`), none behind its own `asyncBefore`, whose job CIB runs
+unauthenticated. -/
+def calledInitiator (ctx : Ctx) (state : State) (occurrence : Occurrence) (process : CalledProcess) :
+    Except Failure (List (String × Value)) :=
+  if ctx.program.options.initiator == .installsActor then
+    match ctx.program.initiatorOf (some process) with
+    | none => .ok []
+    | some name =>
+      -- dynamic-only(mechanism CIB-LIM-0187): which user an effect's continuation runs as is the run's, not the model's
+      if ctx.userUnknown then .error (.unsupported "call-initiator-after-effect")
+      else (ctx.recordedIssuer state (behind ctx.program (state.keyOf occurrence))).map fun issuer =>
+        [(name, (issuer.map (.string ·.userId)).getD (.null .untyped))]
+  else .ok []
+
 /-- Start the called instance: enter its root and begin its none start, whose begin opens the called process's Event
 Sub-Process starts (`Step.startEntry`); the Call's begin opened its boundaries. A called instance's
 identifier embeds its caller's and the Call's activation (`State.calledInstanceId`), so a deep enough chain of Calls
@@ -67,8 +85,9 @@ def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurre
   match children.findSome? fun child => child.start?.bind fun (start, payload) =>
       if payload.subscription.isNone then some start else none with
   | none => .error (.semanticFailure .invariant "called-process-without-none-start")
-  | some start =>
-    let (state, root) := state.enterCalled ctx.program occurrence inputs process.definition businessKey
+  | some start => do
+    let initiator ← calledInitiator ctx state occurrence process
+    let (state, root) := state.enterCalled ctx.program occurrence (initiator ++ inputs) process.definition businessKey
     .ok (state.signal (.begin { element := start.id, scope := root }))
 
 /-- The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`. Its output copies are

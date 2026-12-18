@@ -1019,6 +1019,12 @@ def decisionFor? (program : Program) (caller : CallerRef) (work : RuleWork) : Op
 def processChildren (program : Program) (process : CalledProcess) : List Element :=
   process.children.filterMap program.element?
 
+/-- The `camunda:initiator` a process names, the root's for `none`, from whichever of its starts names it, as CIB keeps
+it on the process definition (`BpmnParse.java:1006-1012`); admission admits one name per process
+(`start.initiator.conflicting`). -/
+def initiatorOf (program : Program) (process : Option CalledProcess) : Option String :=
+  (((process.map program.processChildren).getD (program.children none)).filterMap Element.start?).findSome? (·.2.initiator)
+
 /-- The elements on the level of `header`'s element: its parent's children, or at a process's top level that process's
 own, since `children none` is only the root process's and a called Process behaves as a normal Process (BPMN 2.0.2
 §13.3.4). -/

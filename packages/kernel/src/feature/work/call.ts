@@ -19,8 +19,12 @@ import {
   programCaller,
   programCallsRoot,
   programElement,
+  programInitiatorOf,
   programProcessChildren,
   programPublicId,
+  Initiator,
+  untypedNull,
+  ValueTag,
   workCall,
   LocalValues,
   type ActivityPayload,
@@ -60,7 +64,7 @@ import {
   activityOutputs,
 } from "../../state.js";
 import { enterCalled } from "../../state/called.js";
-import { ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, ctxRequireMappings, evalContext, type Ctx } from "../../hooks.js";
+import { behind, ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, ctxRecordedIssuer, ctxRequireMappings, evalContext, type Ctx } from "../../hooks.js";
 
 /**
  * The called process the Call on `header`'s element names, the one its selector admits at its caller's deployment
@@ -108,6 +112,25 @@ export function inputsUnavailable(ctx: Ctx, work: CallWork, occurrence: Occurren
  * so its inputs are available here; a semantic failure of their evaluation follows the begin's first Conditional
  * evaluation, as a Multi-Instance count's does.
  */
+/**
+ * Lean's `calledInitiator`: the binding a called root begins with ahead of the Call's input copies (R-61): under
+ * `Initiator.InstallsActor` the called process's initiator variable (`programInitiatorOf`) bound to the user of the
+ * command that begins the Call, `null` without one, so a copy of that name replaces it, as CIB sets it when the called
+ * instance's root execution initializes, before the Call's input variables (`ExecutionEntity.java:400-406`,
+ * `PvmExecutionImpl.java:278-295`). The user is the one an effect the Call opened would record (`ctxRecordedIssuer`),
+ * none behind its own `asyncBefore`, whose job CIB runs unauthenticated.
+ */
+export function calledInitiator(ctx: Ctx, state: State, occurrence: Occurrence, process: CalledProcess): Result<readonly Binding[]> {
+  if (ctx.program.options.initiator !== Initiator.InstallsActor) return committed([]);
+  const name = programInitiatorOf(ctx.program, process);
+  if (name === null) return committed([]);
+  // dynamic-only(mechanism CIB-LIM-0187): which user an effect's continuation runs as is the run's, not the model's
+  if (ctx.userUnknown) return failed(FailureTag.Unsupported, "call-initiator-after-effect");
+  const issuer = ctxRecordedIssuer(ctx, state, behind(ctx.program, keyOf(state, occurrence)));
+  if (!issuer.ok) return issuer;
+  return committed([[name, issuer.value === null ? untypedNull : { tag: ValueTag.String, value: issuer.value.userId }]]);
+}
+
 export function invoke(ctx: Ctx, header: Header, work: CallWork, occurrence: Occurrence, state: State): Outcome {
   const called = calledBy(instanceOf(state, occurrence.scope), programPublicId(ctx.program, occurrence.element), occurrence.activation);
   if (!ctxNameFits(ctx, state, called, ctx.program.options.bounds.instanceIdentityBytes)) {
@@ -125,7 +148,9 @@ export function invoke(ctx: Ctx, header: Header, work: CallWork, occurrence: Occ
   if (!businessKey.ok) return businessKey;
   const start = children.map(elementStart).find((entry) => entry !== null && entry[1].subscription === null) ?? null;
   if (start === null) return semanticFailure(SemanticCause.Invariant, "called-process-without-none-start");
-  const [entered, root] = enterCalled(state, ctx.program, occurrence, inputs.value, process.value.definition, businessKey.value);
+  const initiator = calledInitiator(ctx, state, occurrence, process.value);
+  if (!initiator.ok) return initiator;
+  const [entered, root] = enterCalled(state, ctx.program, occurrence, [...initiator.value, ...inputs.value], process.value.definition, businessKey.value);
   return committed(signal(entered, { tag: SignalTag.Begin, request: beginRequest({ element: start[0].id, scope: root }) }));
 }
 

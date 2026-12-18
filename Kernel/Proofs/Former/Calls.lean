@@ -207,10 +207,13 @@ def PublicIdsApart (program : Program) : Prop :=
     (program.processOf first.header).map (·.definition) = (program.processOf second.header).map (·.definition) →
     first.header.origin.sourceId = second.header.origin.sourceId → first.header.id = second.header.id
 
-/-- PC-SCOPE-04 (`CVM-IN-01`): a Call's invocation installs a called root whose variable set is exactly the value copies
-of its input list (`copiedMappings`, its `variables="all"` entries being refused at admission) evaluated against what
-the Call's own frame sees once its entry ran (`State.ownScope`), its own input locals included, as CIB evaluates
-`camunda:in` on the Call's execution (`CallableElementActivityBehavior.java:116`; R-49, R-56). Stated of a Call's begin, its entry `Hooks.enterActivity` and its behaviour
+/-- PC-SCOPE-04 (`CVM-IN-01`): a Call's invocation installs a called root whose variable set is exactly the called
+initiator's binding (`Feature.Work.Call.calledInitiator`, empty unless the process it selects names one under
+`Initiator.installsActor`, R-61) followed by the value copies of its input list (`copiedMappings`, its
+`variables="all"` entries being refused at admission) evaluated against what the Call's own frame sees once its entry
+ran (`State.ownScope`), its own input locals included, as CIB sets the initiator as the called root initializes and then
+evaluates `camunda:in` on the Call's execution (`ExecutionEntity.java:400-406`, `CallableElementActivityBehavior.java:116`;
+R-49, R-56), so a copy of the initiator's name replaces it. Stated of a Call's begin, its entry `Hooks.enterActivity` and its behaviour
 `Hooks.behaveActivity` on the state the entry left, which `Step` runs when the Call's occurrence begins; a Call with
 boundaries opens and evaluates them between the two (`Hooks.openBegun`, `Hooks.evaluateBegun`, R-69), within `Laws.Step.ArmFrame`. The
 failed-source half is `FailedSourcesRead`.
@@ -225,9 +228,11 @@ def CallInstallsSnapshot (hooks : Hooks) : Prop :=
     hooks.enterActivity ctx header payload occurrence state = .ok (entered, some inputs) →
     hooks.behaveActivity ctx header payload occurrence inputs state entered = .ok after →
     root ∈ after.scopes → root.calledInstance.isSome → root.occurrence = some occurrence.id → root ∉ state.scopes →
-    ∃ installed, ctx.evaluateMappings (entered.evalContext ctx.program (entered.ownScope occurrence.id occurrence.scope))
+    ∃ process initiator installed, Feature.Work.Call.calledProcess ctx header work = .ok process ∧
+      Feature.Work.Call.calledInitiator ctx entered occurrence process = .ok initiator ∧
+      ctx.evaluateMappings (entered.evalContext ctx.program (entered.ownScope occurrence.id occurrence.scope))
         (copiedMappings work.inputs) = .ok (some installed) ∧
-      after.variables[root.id]? = some (Variables.ofBindings installed)
+      after.variables[root.id]? = some (Variables.ofBindings (initiator ++ installed))
 
 /-- PC-SCOPE-05 (`CALLN-RETURN-01`, `CALLN-OUTSIDE-01`): a called root that is idle continues exactly the Call
 occurrence that owns it, found by its own `occurrence`, never by the called definition, and keeps every other scope
@@ -594,14 +599,15 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
   intro ctx header payload work occurrence _ state _ after root formed called entry ran inside isCalled _ fresh
   rw [enter] at entry
   rw [behave] at ran
-  obtain ⟨framed, inputs, installed, invoked⟩ := Laws.Work.beginCall_eq called entry ran
-  obtain ⟨definition, start, key, invoked⟩ := invoked
-  obtain ⟨rfl, evaluated, rfl⟩ := invoked
+  obtain ⟨framed, inputs, process, invoked⟩ := Laws.Work.beginCall_eq called entry ran
+  obtain ⟨initiator, installed, start, invoked⟩ := invoked
+  obtain ⟨key, rfl, selected, invoked⟩ := invoked
+  obtain ⟨initiated, evaluated, rfl⟩ := invoked
   obtain ⟨rootsKept, unissued⟩ := enterInputs_facts (framed := framed) (header := header) (inputs := inputs) formed
-  refine ⟨installed, evaluated, ?_⟩
+  refine ⟨process, initiator, installed, selected, initiated, evaluated, ?_⟩
   obtain ⟨made, rfl⟩ := Laws.Hooks.evaluateMappings_some evaluated
   have scopes : (Feature.Work.enterInputs framed header inputs occurrence state |>.enterCalled ctx.program occurrence
-      (lastWrites made) definition key).1.scopeMap = (Feature.Work.enterInputs framed header inputs occurrence state).scopeMap.insert
+      (initiator ++ lastWrites made) process.definition key).1.scopeMap = (Feature.Work.enterInputs framed header inputs occurrence state).scopeMap.insert
       (occurrence.scope.child occurrence.element
         (.fresh (Feature.Work.enterInputs framed header inputs occurrence state).issuing
           (Feature.Work.enterInputs framed header inputs occurrence state).issueNext))
@@ -615,11 +621,11 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
          calledInstance := some (((Feature.Work.enterInputs framed header inputs occurrence state).instanceOf occurrence.scope).calledBy
            (ctx.program.publicId occurrence.element) occurrence.activation) } ∧
       (Feature.Work.enterInputs framed header inputs occurrence state |>.enterCalled ctx.program occurrence
-        (lastWrites made) definition key).1.variables = (Feature.Work.enterInputs framed header inputs occurrence state).variables.insert
+        (initiator ++ lastWrites made) process.definition key).1.variables = (Feature.Work.enterInputs framed header inputs occurrence state).variables.insert
         (occurrence.scope.child occurrence.element
           (.fresh (Feature.Work.enterInputs framed header inputs occurrence state).issuing
             (Feature.Work.enterInputs framed header inputs occurrence state).issueNext))
-        (Variables.ofBindings (lastWrites made)) := by
+        (Variables.ofBindings (initiator ++ lastWrites made)) := by
     rw [Laws.State.enterCalled_eq _ _ _ _ _]; simp
   simp only [Laws.State.signal_eq] at inside ⊢
   rw [Laws.State.scopes_eq, scopes.1] at inside

@@ -37,7 +37,7 @@ export function issuerContext(hooks: Hooks, program: Program, issuer: Issuer | n
   return {
     program, evaluate: (context, expression) => hooks.evaluate(issuer, { ...context, answers }, expression),
     construct: (context, nodes) => hooks.construct(issuer, { ...context, answers }, nodes), catches: hooks.catches,
-    eventStart: hooks.eventStart, scopeRole, conditionChoices: [], issuer, answers, issuerOrder: breadthUnitKey, issueRank: unranked, parkedRuns: null,
+    eventStart: hooks.eventStart, scopeRole, conditionChoices: [], issuer, userUnknown: false, answers, issuerOrder: breadthUnitKey, issueRank: unranked, parkedRuns: null,
     numbersExact: false,
     takeOrder: () => TakeOrder.Declared,
   };

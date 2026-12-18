@@ -622,7 +622,7 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
     jobRun ctx.program.options.continuationFailure fired fun element code =>
       onRunning hooks ctx input before (jobFailure hooks ctx data element code)
   | .effectResult data =>
-    let ctx := withTakeOrder ctx before .declared (effectResumed? ctx · data)
+    let ctx := { withTakeOrder ctx before .declared (effectResumed? ctx · data) with userUnknown := true }
     effectContinuation ctx data fun data =>
       onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)
   | .cancelInstance data => cancelInstance data

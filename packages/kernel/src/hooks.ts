@@ -299,6 +299,14 @@ export interface Ctx {
    */
   readonly issuer: Issuer | null;
   /**
+   * `step.ts`: whether the input is an effect result, which carries no user (`issuer-not-admitted`) while CIB runs its
+   * continuation as a user: a synchronous delegate's in the command that reached the effect (CIB-OP-0002), an external
+   * task's in its worker's own command (`HandleExternalTaskCmd.java:21-23`). Set from the input alone, so the closure's
+   * context reads no before-state. Only `feature/work/call.ts` reads it, for a called instance's initiator (R-61,
+   * CIB-LIM-0187).
+   */
+  readonly userUnknown: boolean;
+  /**
    * `step.ts`: the running input's answers to host requests (`Input.answers`), which `feature/listeners.ts` reads for a
    * listener's (`issuerContext`); the evaluator reads a script's through `EvalContext.answers`.
    */

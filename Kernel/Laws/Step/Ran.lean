@@ -105,7 +105,8 @@ def Quiescent (hooks : Hooks) (ctx : Ctx) (log : RunLog) (state : State) : Prop 
     readyJoins hooks (settleCtx ctx log state) state = .ok []
 
 /-- The context `Step.step` gives every hook of `input`'s closure on `before`: the issuer context's, with the input's
-Conditional choices, and, for an input that resumes an occurrence, its take order (`Step.withTakeOrder`). -/
+Conditional choices, and, for an input that resumes an occurrence, its take order (`Step.withTakeOrder`), and for an effect
+result that its user is unknown (`Ctx.userUnknown`). -/
 def inputCtx (hooks : Hooks) (program : Program) (before : Option State) (input : Input) : Ctx :=
   let ctx := { issuerContext hooks program (inputHead input).2.2.2.1 (inputAnswers input) with
     conditionChoices := (inputHead input).2.2.1 }
@@ -114,7 +115,7 @@ def inputCtx (hooks : Hooks) (program : Program) (before : Option State) (input 
   | .deliver data => withTakeOrder ctx before .lastFirst (deliveredResumed? hooks ctx data)
   | .timerFire data =>
     withTakeOrder ctx before .lastFirst fun state => (timerItem? ctx state data.occurrence).bind (firedResumed? ctx state)
-  | .effectResult data => withTakeOrder ctx before .declared (effectResumed? ctx · data)
+  | .effectResult data => { withTakeOrder ctx before .declared (effectResumed? ctx · data) with userUnknown := true }
   | .start _ | .cancelInstance _ => ctx
 
 

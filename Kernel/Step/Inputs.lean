@@ -45,18 +45,13 @@ def inputAnswers : Input → Answers
   | .effectResult payload => payload.answers
   | .cancelInstance payload => payload.answers
 
-/-- The `camunda:initiator` the root process names, from whichever of its starts names it, as CIB keeps it on the process
-definition (`BpmnParse.java:1006-1012`); admission admits one name per process (`start.initiator.conflicting`). -/
-def rootInitiator? (program : Program) : Option String :=
-  ((program.children none).filterMap Element.start?).findSome? (·.2.initiator)
-
 /-- The bindings a start input's root instance begins with (`State.initial`): under `Initiator.installsActor` the root
 process's initiator variable bound to the issuing user, `null` without one, first, so a start variable of that name
 replaces it, as CIB sets it before the start variables (`ExecutionEntity.java:400-406`, `PvmExecutionImpl.java:278-295`).
 A Conditional start's predicate reads the submitted variables alone (`Step.admittedStartsFired`), never this one. -/
 def startVariables (program : Program) (input : StartInput) : List (String × Value) :=
   if program.options.initiator == .installsActor then
-    match rootInitiator? program with
+    match program.initiatorOf none with
     | some name => (name, (input.issuer.map (.string ·.userId)).getD (.null .untyped)) :: input.variables
     | none => input.variables
   else input.variables
