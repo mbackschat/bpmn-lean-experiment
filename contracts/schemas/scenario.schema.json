@@ -1238,15 +1238,13 @@
           "type": "string"
         },
         "version": {
-          "type": "integer",
-          "minimum": 0
+          "$ref": "#/$defs/nonnegativeSafeInteger"
         },
         "versionTag": {
           "type": "string"
         },
         "deployment": {
-          "type": "integer",
-          "minimum": 0
+          "$ref": "#/$defs/nonnegativeSafeInteger"
         },
         "tenant": {
           "type": "string"
