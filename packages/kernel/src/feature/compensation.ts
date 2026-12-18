@@ -26,7 +26,7 @@
  * the failure is published. BPMN 2.0.2 §13.3.2 leaves this open; it is the interpretation COMPH-FAIL-01 of the trigger
  * account.
  */
-import {
+import { programJobPrioritySource,
   CancelledInstanceCompensation,
   ImplicitCompensation,
   BranchSchedule,
@@ -401,6 +401,10 @@ function beginHandler(
   if (element === null) return semanticFailure(SemanticCause.Invariant, "compensation-handler-missing");
   if (elementActivity(element) === null && elementScope(element) === null) {
     return semanticFailure(SemanticCause.Invariant, "compensation-handler-not-activity");
+  }
+  if (programStandsHandler(ctx.program, handler) && programJobPrioritySource(ctx.program, handler, false) !== null) {
+    // dynamic-only(mechanism PLAN:C): R-43's evaluation in the handler's staging; admission refuses every priority (`job.priority`)
+    return failed(FailureTag.Unsupported, "job-priority-handler");
   }
   const [entered, context] = enterScope(state, handler, scope, variableList(record.snapshot), null);
   const children = begunChildren(record, context);

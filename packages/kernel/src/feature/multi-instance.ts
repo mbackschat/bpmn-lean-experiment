@@ -16,7 +16,7 @@
  * completes at once with an empty output collection. An interrupting boundary leaves the occurrence with every instance
  * in it and writes nothing (`PMI-TIMER-01`).
  */
-import {
+import { programJobPrioritySource,
   IntClass,
   BranchSchedule,
   CollectionRead,
@@ -511,7 +511,8 @@ export function enterBody(
  * `Hooks.behaveBody`: read the count or collection, then complete an empty body at once, which withdraws what its
  * begin opened, or set the body's counters in the scope occurrence `scope` its entry entered and begin, or stage, its
  * instances. A read that finds the input unavailable here is an invariant failure: the entry found it available, and
- * nothing between them writes.
+ * nothing between them writes. A loop whose instances stand jobs with a priority source is refused as the body begins
+ * (`job-priority-instance`, R-43): staging and standing, pure State operations, do not evaluate a priority yet.
  */
 export function behaveBody(
   ctx: Ctx, header: Header, _envelope: Envelope, loop: MultiInstance, occurrence: Occurrence, scope: ScopeOccurrenceId,
@@ -523,6 +524,10 @@ export function behaveBody(
   const [strings, items, count] = read.value;
   if (count === 0) {
     return committed(signal(state, completeSignal(occurrence.id, leaveOutgoing, outputValues(written(ctx, loop, strings, [])), WriteRule.Outward)));
+  }
+  if ((loop.asyncBefore || loop.asyncAfter) && programJobPrioritySource(ctx.program, header.id, true) !== null) {
+    // dynamic-only(mechanism PLAN:C): R-43's evaluation in an instance's staging and standing; admission refuses every priority (`job.priority`)
+    return failed(FailureTag.Unsupported, "job-priority-instance");
   }
   const run: MultiInstanceRun = {
     scope, element: header.id, occurrence: occurrence.id, members: items, strings, iterations: waitingFor(count), begun: 0, completed: 0, terminated: 0, active: null,

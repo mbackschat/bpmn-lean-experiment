@@ -421,6 +421,20 @@ theorem requireMappings_reads (declared : Declared ctx) {mappings : List Mapping
   simp only [Ctx.evaluateMappings] at evaluated
   simp only [Ctx.requireMappings, Ctx.requireMappingsWith, evaluated]
 
+/-- **A job's priority reads only its source's names** (R-43). -/
+theorem jobPriority_reads (declared : Declared ctx) {source : Option ValueSource}
+    (same : SameAt (valuesRead source.toList) context.variables variables) :
+    jobPriority ctx { context with variables } source = jobPriority ctx context source := by
+  cases found : source with
+  | none => rfl
+  | some value =>
+    cases value with
+    | literal => rfl
+    | expression body =>
+      have read : SameAt (valueReads (.expression body)) context.variables variables :=
+        Laws.IL.valuesRead_member same (by simp [found])
+      simp only [jobPriority, declared.expression read.computed]
+
 /-- **A business key reads only its expression's names.** -/
 theorem evaluateBusinessKey_reads (declared : Declared ctx) {code : String} {key : Option Expression}
     (same : ∀ expression, key = some expression → SameAt (expressionReads expression) context.variables variables) :
@@ -435,5 +449,17 @@ theorem retryCycleOf_timeout {ctx : Ctx} {state : State} {item : OpenItem} {task
   unfold retryCycleOf
   rw [site, Laws.State.listener_timeout]
   rfl
+
+/-- **A priority's evaluation is never a semantic failure** (R-43): it rolls back, is unsupported or asks its host, so a
+job's creation fails only as CIB's `ProcessEngineException` rolls its command back. -/
+theorem jobPriority_unfailing {ctx : Ctx} {context : EvalContext} {source : Option ValueSource} {priority : Except Failure (Option Int)}
+    (evaluated : jobPriority ctx context source = priority) {cause : SemanticCause} {code : String} :
+    priority ≠ .error (.semanticFailure cause code) := by
+  subst evaluated
+  unfold jobPriority
+  split
+  · simp
+  · split <;> simp
+  · split <;> simp
 
 end Kernel.Laws.Hooks

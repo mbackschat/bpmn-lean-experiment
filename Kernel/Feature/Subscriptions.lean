@@ -41,6 +41,9 @@ structure Arming where
   values : EvalContext
   names : EvalContext := values
   repeats : Bool := false
+  /-- The priority source of the job a Timer subscription creates (`Program.jobPrioritySource` of its element),
+  evaluated from `values` as the Timer opens (`timerDetail`). Every arming names it, so no site's Timer loses it. -/
+  jobPriority : Option ValueSource
 
 /-- A Message name, an expression's resolved once when the subscription opens (PC-MESSAGE-01). The channel addresses the
 subscription; the name is kept for an engine-wide publication under `MessageNames.addresses` (CIB-LIM-0022). CIB casts
@@ -124,7 +127,8 @@ def timerDetail (ctx : Ctx) (arming : Arming) (trigger : TimerTrigger) : Except 
   | .admitted parsed =>
     match Timer.armAt arming.values.nowMs parsed with
     | some armed =>
-      .ok { deadlineMs := armed.deadlineMs, recurrence := if arming.repeats then armed.recurrence else none }
+      let priority ← jobPriority ctx arming.values arming.jobPriority
+      .ok { deadlineMs := armed.deadlineMs, recurrence := if arming.repeats then armed.recurrence else none, priority }
     -- dynamic-only(capacity CIB-LIM-0003): the deadline depends on the arming instant.
     | none => .error (.unsupported "timer-deadline")
   -- dynamic-only(via Code.dynamic): an evaluated lexeme's code is the run-time twin of its admission refusal
@@ -134,9 +138,11 @@ def timerDetail (ctx : Ctx) (arming : Arming) (trigger : TimerTrigger) : Except 
     -- dynamic-only(via Code.dynamic): an evaluated lexeme's code is the run-time twin of its admission refusal
     else .error (.unsupported code.dynamic)
 
-/-- The Timer of a User Task's timeout listener, which may repeat (`TimerDeclarationImpl.java`, R-N4). -/
-def timeoutDetail (ctx : Ctx) (context : EvalContext) (trigger : TimerTrigger) : Except Failure TimerDetail :=
-  timerDetail ctx { values := context, repeats := true } trigger
+/-- The Timer of a User Task's timeout listener, which may repeat (`TimerDeclarationImpl.java`, R-N4), its job's priority
+the task's, the inner activity's of a looping one (`BpmnParse.java:3107`). -/
+def timeoutDetail (ctx : Ctx) (context : EvalContext) (task : ElementId) (trigger : TimerTrigger) :
+    Except Failure TimerDetail :=
+  timerDetail ctx { values := context, repeats := true, jobPriority := ctx.program.jobPrioritySource task true } trigger
 
 /-- The item a subscription opens, or `none` for a trigger that propagation delivers. -/
 def waitKind (ctx : Ctx) (arming : Arming) (subscription : Subscription) : Except Failure (Option OpenKind) :=
@@ -194,7 +200,8 @@ def gatewayArms (ctx : Ctx) (host : Occurrence) (payload : GatewayPayload) (stat
       target.event?.bind fun (header, event) => event.catch?.map (header.id, ·)
     match arm with
     | some (element, subscription) =>
-      subscribe ctx { values := state.evalContext ctx.program host.scope } state subscription element host.scope
+      subscribe ctx { values := state.evalContext ctx.program host.scope, jobPriority := ctx.program.jobPrioritySource element false }
+        state subscription element host.scope
         (.arm host.id)
     | none => .error (.unsupported "gateway-event-based-receive-arm")
 
@@ -211,7 +218,8 @@ def openHost (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (state : State)
     envelope.boundaries.foldlM (init := state) fun state boundary =>
       let arming : Arming :=
         { values := state.evalContext ctx.program (state.ownScope host.id host.scope),
-          names := state.evalContext ctx.program host.scope, repeats := !boundary.interrupting }
+          names := state.evalContext ctx.program host.scope, repeats := !boundary.interrupting,
+          jobPriority := ctx.program.jobPrioritySource boundary.id false }
       subscribe ctx arming state boundary.subscription boundary.id host.scope (.boundary host.id)
 
 /-- Open the item of an Event Sub-Process's start in `scope`, none for a start that opens none. Such a start needs no
@@ -220,7 +228,7 @@ def openStart (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) (start : O
     (subscription : Subscription) (interrupting : Bool) : Outcome := do
   let arming : Arming :=
     { values := state.evalContext ctx.program scope, names := enclosingContext ctx.program state scope
-      repeats := !interrupting }
+      repeats := !interrupting, jobPriority := start.bind (ctx.program.jobPrioritySource · false) }
   match start, ← waitKind ctx arming subscription with
   | some start, _ => subscribe ctx arming state subscription start scope .start
   | none, none => .ok state
@@ -577,7 +585,9 @@ the subscription needs reads the catch's frame where the begin entered it first,
 (`Step.eventEntry`). -/
 def openCatch (ctx : Ctx) (subscription : Subscription) (occurrence : Occurrence) (state : State) : Outcome := do
   let inside := state.ownScope occurrence.id occurrence.scope
-  match ← waitKind ctx { values := state.evalContext ctx.program inside } subscription with
+  let arming : Arming :=
+    { values := state.evalContext ctx.program inside, jobPriority := ctx.program.jobPrioritySource occurrence.element false }
+  match ← waitKind ctx arming subscription with
   | some kind => .ok (state.openItem kind occurrence)
   -- Admission refuses every trigger reaching here (`event.catch.error`, `.escalation`, `.compensation`, `.cancel`); the
   -- code names the first.

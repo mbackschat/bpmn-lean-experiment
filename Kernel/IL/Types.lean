@@ -621,6 +621,14 @@ def Element.start? : Element → Option (Header × StartPayload)
   | .event _ _ => none
   | .gateway _ _ => none
 
+/-- The `camunda:jobPriority` and `camunda:taskPriority` an element carries itself. -/
+def Element.priorities : Element → Priorities
+  | .activity _ payload => payload.envelope.priorities
+  | .scope _ payload => payload.envelope.priorities
+  | .event _ payload => payload.envelope.priorities
+  | .gateway _ payload => payload.envelope.priorities
+  | .start _ payload => payload.envelope.priorities
+
 /-- The subscription of a catch Event. -/
 def EventPayload.catch? (payload : EventPayload) : Option Subscription :=
   match payload.role with
@@ -1028,6 +1036,31 @@ def executionListeners (program : Program) (id : ElementId) : List ExecutionList
   match program.element? id with
   | some element => element.executionListeners
   | none => ((program.boundary? id).map (·.2.envelope.listeners)).getD []
+
+/-- The priorities of the process that declares `header`'s element: a called process's own, else the root's
+(`Program.priorities`). -/
+def processPriorities (program : Program) (header : Header) : Priorities :=
+  ((program.processOf header).map (·.priorities)).getD program.priorities
+
+/-- The `camunda:jobPriority` CIB evaluates as it creates a job of `element` (`JobDeclaration.java:145-156`,
+`DefaultJobPriorityProvider.java:38-46`): a boundary's own, else the element's own, else the declaring process's
+(`DefaultPriorityProvider.java:106-131`); `none` where none carries one, CIB's default of 0. A job a looping element
+stands for its Multi-Instance body (`inner = false`) reads the process's alone: CIB parses the body as an activity of
+its own (`BpmnParse.java:1807-1820`), which the attribute read of `createActivityOnScope` (`:1915`) never reaches, while an
+instance's job and the Timer of its User Task's timeout belong to the inner activity, which carries it. -/
+def jobPrioritySource (program : Program) (element : ElementId) (inner : Bool) : Option ValueSource :=
+  match program.boundary? element with
+  | some (host, boundary) => boundary.envelope.priorities.job <|> (program.processPriorities host.header).job
+  | none =>
+    (program.element? element).bind fun found =>
+      let body := !inner && found.envelope?.any (·.multiInstance.isSome)
+      (if body then none else found.priorities.job) <|> (program.processPriorities found.header).job
+
+/-- The `camunda:taskPriority` CIB evaluates as it creates the external task of `element`
+(`ExternalTaskActivityBehavior.java`, `DefaultExternalTaskPriorityProvider`): the element's own, else the declaring
+process's, `none` for CIB's default of 0. An external task belongs to the inner activity of a looping element. -/
+def taskPrioritySource (program : Program) (element : ElementId) : Option ValueSource :=
+  (program.element? element).bind fun found => found.priorities.task <|> (program.processPriorities found.header).task
 
 /-- The outgoing flows of an element or a boundary, a boundary's own and never its host's: what an asynchronous
 continuation's job of either leaves by (`Feature.Subscriptions.fireJob`). `none` for an identifier the program declares

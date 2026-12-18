@@ -245,10 +245,12 @@ def endsByRerun (ctx : Ctx) (occurrence : Occurrence) (state : State) : Bool :=
 element's job counter, due on arrival as CIB creates it without a due date. The element is one the scope occurrence's
 level declares, or a boundary of one, which leaves in its host's scope occurrence, never the host's own (R-36's D9),
 each read off the element the program finds under the child's identity, as every other reading of a boundary's host.
-Any other is an invariant failure, never a job placed elsewhere. -/
+Any other is an invariant failure, never a job placed elsewhere. Its priority is evaluated as it is created
+(`Hooks.jobPriority`), in the scope occurrence it stands in, the arriving execution's. -/
 def openJob (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) (job : ElementId × JobPhase) : Outcome :=
-  if (state.childrenOf ctx.program scope).any (fun child => (ctx.program.element? child.header.id).any (·.declares job.1)) then
-    .ok (state.openSubscription (.job { phase := job.2, dueMs := state.logicalTimeMs }) job.1 scope .job).1
+  if (state.childrenOf ctx.program scope).any (fun child => (ctx.program.element? child.header.id).any (·.declares job.1)) then do
+    let priority ← jobPriority ctx (state.evalContext ctx.program scope) (ctx.program.jobPrioritySource job.1 false)
+    .ok (state.openSubscription (.job { phase := job.2, dueMs := state.logicalTimeMs, priority }) job.1 scope .job).1
   else .error (.semanticFailure .invariant "job-unplaced")
 
 /-- Whether `occurrence` leaves by its `asyncAfter` jobs (`leaveBy`): an occurrence of an element's own counter whose

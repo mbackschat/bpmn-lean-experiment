@@ -260,6 +260,9 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
           -- R-07: a Compensation Event Sub-Process marked `asyncBefore` stands its job in the context, where CIB's
           -- compensating execution holds it before the Event Sub-Process's scope exists; the job's run begins the
           -- handler there (`Feature.Subscriptions.fireJob`).
+          if ctx.program.standsHandler handler && (ctx.program.jobPrioritySource handler false).isSome then
+            -- dynamic-only(mechanism PLAN:C): R-43's evaluation in the handler's staging; admission refuses every priority (`job.priority`)
+            .error (.unsupported "job-priority-handler") else
           let state := if ctx.program.standsHandler handler then (state.openHandlerJob state.logicalTimeMs handler context).1
             else state.signal (.begin
               { element := handler, scope := context, continuation := .compensation (state.publishedIn ctx.program scope) })

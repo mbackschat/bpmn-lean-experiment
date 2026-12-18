@@ -217,15 +217,15 @@ theorem flowOps : Laws.Flow.FlowOps program (Laws.State.WellFormed program) wher
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.emit_wellFormed formed flows (List.mem_map.mpr ⟨entry, inside, named⟩)
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
-  openBefore _ element _ _ _ formed stands _ ends := by
+  openBefore _ element _ _ _ _ formed stands _ ends := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
       (Laws.State.stands_before.mpr ⟨rfl, ends⟩)
-  openAfter _ element _ _ _ formed stands _ := by
+  openAfter _ element _ _ _ _ formed stands _ := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
       (Laws.State.stands_after.mpr rfl)
-  openFinish _ element _ _ formed stands _ outflowless := by
+  openFinish _ element _ _ _ formed stands _ outflowless := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
       (Laws.State.stands_finish.mpr ⟨rfl, outflowless⟩)
@@ -723,14 +723,16 @@ theorem registered_keysAux : Laws.Step.StartKeeps Registry.hooks Proofs.Step.reg
 
 /-- **A start's job is always placed**: nothing a start input runs before the job moves a scope occurrence
 (`Laws.Step.rootOpened_keeps`), so the fresh instance's root, which declares the start, opens it: `job-unplaced` is
-unreachable for a start. `unrun` is what `Step.microStep` checks of the input's unit first. -/
+unreachable for a start, which fails only as its priority's evaluation does (R-43), never as a semantic failure. `unrun`
+is what `Step.microStep` checks of the input's unit first. -/
 theorem registered_startPlaced {ctx : Ctx} {start : ElementId} {payload : StartPayload} {trigger : StartTrigger}
     {at_ : Option Nat} {instanceId : String} {variables : List (String × Value)} {businessKey : Option String}
     {fresh opened : State} (stands : ctx.program.standingStart? start = some payload)
     (clocked : Step.advanceClock at_ ((State.initial instanceId variables businessKey).queueBatch (.ofRoot .seed)) = .ok fresh)
     (unrun : fresh.transitions.contains (.ofRoot .input) = false)
-    (ran : Laws.Step.RootOpened Registry.hooks ctx payload trigger { fresh with issuing := .ofRoot .input, issueNext := 0 } opened) :
-    ∃ after, Registry.hooks.standBefore ctx start none State.root opened = .ok after := by
+    (ran : Laws.Step.RootOpened Registry.hooks ctx payload trigger { fresh with issuing := .ofRoot .input, issueNext := 0 } opened)
+    {cause : SemanticCause} {code : String} :
+    Registry.hooks.standBefore ctx start none State.root opened ≠ .error (.semanticFailure cause code) := by
   have formed := Laws.Step.advanceClock_keeps phases.toBodyPhases (phases.queueBatch ctx.program _ _ _ (Laws.Step.groupsRoots_none _)
     (Laws.Step.groupsQueued_initial _ _ _) (Laws.State.Journalled.seed _) (Laws.State.initial_wellFormed _ _ _)) clocked
   have entered := phases.enterUnit _ _ _ formed unrun (by simp) (Laws.Step.advanceClock_between (Proofs.State.initial_between _ _ _).1 clocked)

@@ -375,6 +375,8 @@ theorem beginHandler_spec {ctx : Ctx} {trigger : OccurrenceName} {scope : ScopeO
       split at ran
       · cases ran
       · rename_i kind
+        split at ran
+        · cases ran
         cases ran
         refine ⟨less, _, _, _, rfl, rfl, .inr ⟨handler, element, rfl, found, ?_, rfl, rfl⟩⟩
         revert kind
@@ -492,7 +494,9 @@ theorem beginHandler_missing {ctx : Ctx} {trigger : OccurrenceName} {scope : Sco
     · simp at ran
     · split at ran
       · simp at ran
-      · cases ran
+      · split at ran
+        · simp at ran
+        · cases ran
 
 /-- A `release` that found a run missing found it advancing the run whose handler ended. -/
 theorem release_missing {ctx : Ctx} {context : ScopeOccurrenceId} {owner : CompensationRun} {state : State} {fuel : Nat}
@@ -1796,7 +1800,9 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
         · cases ran
         · split at ran
           · cases ran
-          · cases ran
+          · split at ran
+            · cases ran
+            cases ran
             refine Begun.recorded ops ?_ _
             rw [Laws.State.retain_eq]
             obtain ⟨at_, found⟩ := Laws.State.Keyed.mem_values_iff.mp pending

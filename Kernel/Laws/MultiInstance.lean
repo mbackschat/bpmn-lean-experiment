@@ -1217,6 +1217,8 @@ theorem behaveBody_spec {ctx : Ctx} {header : Header} {envelope : Envelope} {loo
     · cases ran
       exact .inl ⟨_, rfl⟩
     · rename_i nonempty _
+      split at ran
+      · cases ran
       cases ran
       refine .inr ⟨_, _, _, _, Nat.pos_of_ne_zero fun empty => ?_, _, by rw [← Laws.State.waitingFor_eq]⟩
       subst empty

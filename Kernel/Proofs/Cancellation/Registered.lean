@@ -175,14 +175,14 @@ theorem flowOps_alongside {srel : State → Prop} {program : Program} (side : Fr
   complete s occurrence leave writes rule holds member begun offered :=
     ⟨ops.complete s occurrence leave writes rule holds.1 member begun (offered.mono fun _ held => held.1),
       side.complete s _ leave writes rule (.inl offered) holds.2⟩
-  openBefore s element scope incoming dueMs holds stands declared ends :=
-    ⟨ops.openBefore s element scope incoming dueMs holds.1 stands declared ends,
+  openBefore s element scope incoming dueMs priority holds stands declared ends :=
+    ⟨ops.openBefore s element scope incoming dueMs priority holds.1 stands declared ends,
       openJob_alongside side occurs holds _ stands declared⟩
-  openAfter s element scope flow dueMs holds stands declared :=
-    ⟨ops.openAfter s element scope flow dueMs holds.1 stands declared,
+  openAfter s element scope flow dueMs priority holds stands declared :=
+    ⟨ops.openAfter s element scope flow dueMs priority holds.1 stands declared,
       openJob_alongside side occurs holds _ stands declared⟩
-  openFinish s element scope dueMs holds stands declared outflowless :=
-    ⟨ops.openFinish s element scope dueMs holds.1 stands declared outflowless,
+  openFinish s element scope dueMs priority holds stands declared outflowless :=
+    ⟨ops.openFinish s element scope dueMs priority holds.1 stands declared outflowless,
       openJob_alongside side occurs holds _ stands declared⟩
 
 theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel)

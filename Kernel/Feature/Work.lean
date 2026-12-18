@@ -34,9 +34,9 @@ structure WorkHooks where
   /-- `Kernel.Feature.Subscriptions.payloadBindings`: what a Message payload writes through the outputs that read it. -/
   payloadBindings : Ctx → Nat → List Mapping → Value → Except Failure (List (String × Value)) :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "work-payload") -- a registry without the hook
-  /-- `Kernel.Feature.Subscriptions.timerDetail`, of a Timer that may repeat. -/
-  timeoutDetail : Ctx → EvalContext → TimerTrigger → Except Failure TimerDetail :=
-    fun _ _ _ => .error (.semanticFailure .invariant "work-timeout") -- a registry without the hook
+  /-- `Kernel.Feature.Subscriptions.timerDetail`, of a Timer that may repeat, its job's priority the task's. -/
+  timeoutDetail : Ctx → EvalContext → ElementId → TimerTrigger → Except Failure TimerDetail :=
+    fun _ _ _ _ => .error (.semanticFailure .invariant "work-timeout") -- a registry without the hook
 
 /-- The neutral descriptor of a Script Task's effect
 ([script semantics](../../docs/kernel/semantics/SCRIPT-SEMANTICS-SPEC.md), item 3). -/
@@ -239,7 +239,8 @@ the task, opened by its begin after its boundaries, in declaration order (`Execu
 def openTimers (hooks : WorkHooks) (ctx : Ctx) (payload : ActivityPayload) (occurrence : Occurrence) (state : State) :
     Outcome :=
   ((payload.work.user?.map (·.timeouts)).getD []).foldlM (init := state) fun state timeout => do
-    let detail ← hooks.timeoutDetail ctx (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope)) timeout.trigger
+    let context := state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope)
+    let detail ← hooks.timeoutDetail ctx context occurrence.element timeout.trigger
     .ok (state.openSubscription (.timer detail) occurrence.element occurrence.scope (.timeout occurrence.id timeout.id)).1
 
 /-- A timeout listener's Timer ran (R-N4): its item closes and its anchor completes by no flow, a repeating one opening its
@@ -279,11 +280,17 @@ def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
     .ok (openWork (.message { channel := work.message.channel, payload := !work.dataOutputs.isEmpty }) occurrence state)
   -- An effect host crosses its `asyncBefore` here (CIB-EXT-0001): CIB stands that mark as an `async-before` job, run as
   -- the effect, so the crossing numbers that job on the element's job counter before the effect opens
-  -- (`State.crossJob`, CIB-OP-0008).
+  -- (`State.crossJob`, CIB-OP-0008). An external task's priority is evaluated as CIB creates it, from the task's own
+  -- frame (`Hooks.jobPriority`, `Program.taskPrioritySource`); any other effect is no job or external task of CIB's.
   | .service work => do
     let issuer ← ctx.recordedIssuer state (asyncBefore ctx state occurrence)
-    .ok (openWork (.effect { protocol := work.protocol, operation := work.operation, arguments := inputs, issuer }) occurrence
-      (state.crossJob ctx.program occurrence))
+    let priority ← if work.declared.any (·.family == .externalTask) then
+        jobPriority ctx (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope))
+          (ctx.program.taskPrioritySource occurrence.element)
+      else .ok none
+    let detail : EffectDetail :=
+      { protocol := work.protocol, operation := work.operation, arguments := inputs, issuer, priority }
+    .ok (openWork (.effect detail) occurrence (state.crossJob ctx.program occurrence))
   -- Admission refuses it (`work.send`).
   | .send _ => .error (.unsupported "work-send")
   | .script _ => do

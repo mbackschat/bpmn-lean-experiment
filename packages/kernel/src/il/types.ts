@@ -1456,6 +1456,36 @@ export function programBoundary(program: Program, id: ElementId): readonly [Elem
   return null;
 }
 
+/** Lean's `Element.priorities`: the `camunda:jobPriority` and `camunda:taskPriority` an element carries itself. */
+export function elementPriorities(element: Element): Priorities {
+  return element.payload.envelope.priorities;
+}
+
+/** Lean's `Program.processPriorities`: the priorities of the process that declares `header`'s element. */
+export function programProcessPriorities(program: Program, header: Header): Priorities {
+  return programProcessOf(program, header)?.priorities ?? program.priorities;
+}
+
+/**
+ * Lean's `Program.jobPrioritySource`: the `camunda:jobPriority` CIB evaluates as it creates a job of `element`, a
+ * boundary's own, else the element's own, else the declaring process's; a looping element's job for its Multi-Instance
+ * body (`inner = false`) reads the process's alone, as CIB parses the body without the element's attribute.
+ */
+export function programJobPrioritySource(program: Program, element: ElementId, inner: boolean): ValueSource | null {
+  const boundary = programBoundary(program, element);
+  if (boundary !== null) return boundary[1].envelope.priorities.job ?? programProcessPriorities(program, elementHeader(boundary[0])).job;
+  const found = programElement(program, element);
+  if (found === null) return null;
+  const body = !inner && (elementEnvelope(found)?.multiInstance ?? null) !== null;
+  return (body ? null : elementPriorities(found).job) ?? programProcessPriorities(program, elementHeader(found)).job;
+}
+
+/** Lean's `Program.taskPrioritySource`: the `camunda:taskPriority` CIB evaluates as it creates `element`'s external task. */
+export function programTaskPrioritySource(program: Program, element: ElementId): ValueSource | null {
+  const found = programElement(program, element);
+  return found === null ? null : elementPriorities(found).task ?? programProcessPriorities(program, elementHeader(found)).task;
+}
+
 /**
  * Lean's `Program.executionListeners`: the execution listeners the element or boundary `id` declares, its own and never
  * its host's; none for an identifier the program declares neither.

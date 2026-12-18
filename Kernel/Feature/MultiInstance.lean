@@ -274,7 +274,9 @@ def enterBody (ctx : Ctx) (header : Header) (_ : Envelope) (loop : MultiInstance
 /-- `Hooks.behaveBody`: read the count or collection, then complete an empty body at once, which withdraws what its
 begin opened, or set the body's counters in the scope occurrence `scope` its entry entered and begin, or stage, its
 instances. A read that finds the input unavailable here is an invariant failure: the entry found it available, and
-nothing between them writes. -/
+nothing between them writes. An instance's job would evaluate its priority as it stands (`Hooks.jobPriority`), which
+staging and standing, pure State operations, do not yet: a loop whose instances stand jobs with a priority source is
+refused as the body begins (`job-priority-instance`, R-43). -/
 def behaveBody (ctx : Ctx) (header : Header) (_ : Envelope) (loop : MultiInstance) (occurrence : Occurrence)
     (scope : ScopeOccurrenceId) (state : State) : Outcome := do
   match ← entryRead ctx loop state occurrence.scope with
@@ -282,6 +284,9 @@ def behaveBody (ctx : Ctx) (header : Header) (_ : Envelope) (loop : MultiInstanc
   | some (strings, _, 0) =>
     .ok (state.signal (.complete occurrence.id .outgoing (.values (written ctx loop strings [])) .outward))
   | some (strings, items, count) =>
+    if (loop.asyncBefore || loop.asyncAfter) && (ctx.program.jobPrioritySource header.id true).isSome then
+      -- dynamic-only(mechanism PLAN:C): R-43's evaluation in an instance's staging and standing; admission refuses every priority (`job.priority`)
+      .error (.unsupported "job-priority-instance") else
     let run : MultiInstanceRun :=
       { scope, element := header.id, occurrence := occurrence.id, members := items, strings,
         iterations := Iteration.waitingFor count }

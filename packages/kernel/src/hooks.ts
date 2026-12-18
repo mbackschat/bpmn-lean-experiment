@@ -7,7 +7,11 @@
  * the notification fields default to no-ops. The order in which `step.ts` calls hooks is semantic and owned by it
  * alone. Features never call each other: a feature that needs another feature's mechanism enqueues a `Signal`.
  */
+// guard-exception(10): the Hooks layer imports only IL and State and has no family, so a split-off hooks module could not
+// read `Ctx` without a layering finding (`scripts/kernel-structure.ts`, `mayImport`), and its Lean pair, at 680 nonblank
+// lines on 2026-12-18, has no size reason to split; the transcription's switch arms make this file the longer half.
 import {
+  taskPriority,
   untypedNull,
   MappingDialect,
   MappingSourceTag,
@@ -448,6 +452,41 @@ export function retryCycleOf(ctx: Ctx, state: State, item: OpenItem): Result<Ret
   const text = first === undefined ? committed(program.options.defaultRetryCycle) : retryCycleText(ctx, state, item, first);
   if (!text.ok) return text;
   return committed(text.value === null ? null : retryCycle(text.value));
+}
+
+/**
+ * Lean's `jobPriority`: a job's or an external task's priority as CIB determines it when it creates one, the decimal text of
+ * a Java `long`; a value that is no integer, or a failed evaluation, rolls the creating command back.
+ */
+export function jobPriority(ctx: Ctx, context: EvalContext, source: ValueSource | null): Result<string | null> {
+  if (source === null) return committed(null);
+  switch (source.tag) {
+    case ValueSourceTag.Literal: {
+      const value = taskPriority(source.value);
+      // dynamic-only(mechanism PLAN:G): CIB refuses deploying such a text, and admission refuses every priority (`job.priority`)
+      return value === null ? failed(FailureTag.Unsupported, "job-priority-text") : committed(String(value));
+    }
+    case ValueSourceTag.Expression: {
+      const evaluation = ctx.evaluate(context, source.body);
+      switch (evaluation.tag) {
+        case EvaluationTag.Value: {
+          const result = evaluation.result;
+          switch (result.tag) {
+            case ValueTag.Int: return committed(String(result.value));
+            case ValueTag.Null: case ValueTag.Bool: case ValueTag.Decimal: case ValueTag.Double: case ValueTag.String:
+            case ValueTag.Date: case ValueTag.StringList: case ValueTag.List: case ValueTag.Map:
+              return failed(FailureTag.RolledBack, "job-priority-type");
+          }
+          return assertNever(result);
+        }
+        case EvaluationTag.Failure: return failed(FailureTag.RolledBack, evaluation.code);
+        case EvaluationTag.Unsupported: return failed(FailureTag.Unsupported, evaluation.code);
+        case EvaluationTag.Request: return requested(evaluation.request);
+      }
+      return assertNever(evaluation);
+    }
+  }
+  return assertNever(source);
 }
 
 /** Lean's `retryCycleOf` text: a literal's, the profile's default for an empty one, or an expression's String value. */

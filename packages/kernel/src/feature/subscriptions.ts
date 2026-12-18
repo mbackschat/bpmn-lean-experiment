@@ -17,7 +17,7 @@
  * is queued: several Conditional items can be true in one step, and a firing queued after this one must find them
  * closed (BPMN 2.0.2 §10.5.6: a gateway takes only its first event).
  */
-import {
+import { programJobPrioritySource,
   untypedNull,
   MalformedTimer,
   MessageNames,
@@ -124,7 +124,7 @@ import {
   type ItemSite, ItemSiteTag, itemByElement, itemsIn, openItemPassive,
   outputValues,
 } from "../state.js";
-import {
+import { jobPriority,
   EvaluationTag, admitValues, attachedItems, boundaryFire, deliveryTriggerChannel, evalContext,
   messageTriggerChannel, ctxPositionLe, disarm, ownItems, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
   ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, nameWithinBound,
@@ -147,6 +147,8 @@ interface Arming {
   readonly values: EvalContext;
   readonly names: EvalContext;
   readonly repeats: boolean;
+  /** The priority source of the job a Timer subscription creates, evaluated from `values` as the Timer opens. */
+  readonly jobPriority: ValueSource | null;
 }
 
 /**
@@ -334,9 +336,11 @@ function timerDetail(ctx: Ctx, arming: Arming, trigger: TimerTrigger): Result<Ti
       const armedTimer = armTimer(arming.values.nowMs, classified.parsed);
       // dynamic-only(capacity CIB-LIM-0003): the deadline depends on the arming instant.
       if (armedTimer === null) return failed(FailureTag.Unsupported, "timer-deadline");
+      const priority = jobPriority(ctx, arming.values, arming.jobPriority);
+      if (!priority.ok) return failedWith(priority.failure);
       return committed({
         deadlineMs: armedTimer.deadlineMs, recurrence: arming.repeats ? armedTimer.recurrence : null, retries: null, failures: 0,
-        cancellable: false,
+        ...(priority.value === null ? {} : { priority: priority.value }), cancellable: false,
       });
     }
     case ClassifiedTag.Outside:
@@ -351,9 +355,12 @@ function timerDetail(ctx: Ctx, arming: Arming, trigger: TimerTrigger): Result<Ti
   return assertNever(classified);
 }
 
-/** Lean's `timeoutDetail`: the Timer of a User Task's timeout listener, which may repeat (`TimerDeclarationImpl.java`, R-N4). */
-export function timeoutDetail(ctx: Ctx, context: EvalContext, trigger: TimerTrigger): Result<TimerDetail> {
-  return timerDetail(ctx, { values: context, names: context, repeats: true }, trigger);
+/**
+ * Lean's `timeoutDetail`: the Timer of a User Task's timeout listener, which may repeat (`TimerDeclarationImpl.java`, R-N4),
+ * its job's priority the task's, the inner activity's of a looping one.
+ */
+export function timeoutDetail(ctx: Ctx, context: EvalContext, task: ElementId, trigger: TimerTrigger): Result<TimerDetail> {
+  return timerDetail(ctx, { values: context, names: context, repeats: true, jobPriority: programJobPrioritySource(ctx.program, task, true) }, trigger);
 }
 
 /** The item a subscription opens, or `null` for a trigger that propagation delivers. */
@@ -449,7 +456,8 @@ function gatewayArms(ctx: Ctx, host: Occurrence, payload: GatewayPayload, state:
     const subscription = event === null ? null : eventPayloadCatch(event[1]);
     if (event === null || subscription === null) return failed(FailureTag.Unsupported, "gateway-event-based-receive-arm");
     const values = evalContext(current, ctx.program, host.scope);
-    return subscribe(ctx, { values, names: values, repeats: false }, current, subscription, event[0].id, host.scope,
+    const arming = { values, names: values, repeats: false, jobPriority: programJobPrioritySource(ctx.program, event[0].id, false) };
+    return subscribe(ctx, arming, current, subscription, event[0].id, host.scope,
       { tag: ItemSiteTag.Arm, gateway: host.id });
   });
 }
@@ -470,6 +478,7 @@ function openHost(ctx: Ctx, host: Occurrence, boundaries: boolean, state: State)
     const arming = {
       values: evalContext(current, ctx.program, ownScope(current, host.id, host.scope)),
       names: evalContext(current, ctx.program, host.scope), repeats: !boundary.interrupting,
+      jobPriority: programJobPrioritySource(ctx.program, boundary.id, false),
     };
     return subscribe(ctx, arming, current, boundary.subscription, boundary.id, host.scope, { tag: ItemSiteTag.Boundary, host: host.id });
   });
@@ -482,7 +491,10 @@ function openHost(ctx: Ctx, host: Occurrence, boundaries: boolean, state: State)
 function openStart(
   ctx: Ctx, scope: ScopeOccurrenceId, state: State, start: ElementId | null, subscription: Subscription, interrupting: boolean,
 ): Outcome {
-  const arming = { values: evalContext(state, ctx.program, scope), names: enclosingContext(ctx.program, state, scope), repeats: !interrupting };
+  const arming = {
+    values: evalContext(state, ctx.program, scope), names: enclosingContext(ctx.program, state, scope), repeats: !interrupting,
+    jobPriority: start === null ? null : programJobPrioritySource(ctx.program, start, false),
+  };
   const kind = waitKind(ctx, arming, subscription);
   if (!kind.ok) return failedWith(kind.failure);
   if (start !== null) return subscribe(ctx, arming, state, subscription, start, scope, { tag: ItemSiteTag.Start });
@@ -990,7 +1002,8 @@ export function trigger(hooks: SubscriptionsHooks, ctx: Ctx, item: OpenItem, fir
  */
 export function openCatch(ctx: Ctx, subscription: Subscription, occurrence: Occurrence, state: State): Outcome {
   const values = evalContext(state, ctx.program, ownScope(state, occurrence.id, occurrence.scope));
-  const kind = waitKind(ctx, { values, names: values, repeats: false }, subscription);
+  const arming = { values, names: values, repeats: false, jobPriority: programJobPrioritySource(ctx.program, occurrence.element, false) };
+  const kind = waitKind(ctx, arming, subscription);
   if (!kind.ok) return failedWith(kind.failure);
   // Admission refuses every trigger reaching `null` here (`event.catch.error`, `.escalation`, `.compensation`, `.cancel`);
   // the code names the first.

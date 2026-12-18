@@ -254,6 +254,29 @@ def retryCycleOf (ctx : Ctx) (state : State) (item : OpenItem) : Except Failure 
     | some [] => .ok program.options.defaultRetryCycle
   text.map (·.bind Timer.retryCycle)
 
+/-- A job's or an external task's priority as CIB determines it when it creates one from `source`
+(`JobDeclaration.java:145-156`) in `context`, the creating execution's: `none` without a source, CIB's default. A literal
+is read as `Integer.parseInt` reads it (`BpmnParse.java:2446-2466`, `taskPriority?`); an expression's value must be an
+integer of a class CIB keeps as a `long` (`DefaultPriorityProvider.java:69-89`), which every `IntClass` is: any other
+value, `null` included, or an evaluation that fails throws `ProcessEngineException` and rolls the creating command back.
+Admission refuses every source (`job.priority`, `work.taskPriority`), so the evaluation is the shape a later admission
+widens into; the priority is stored and unpublished. -/
+def jobPriority (ctx : Ctx) (context : EvalContext) : Option ValueSource → Except Failure (Option Int)
+  | none => .ok none
+  | some (.literal text) =>
+    match taskPriority? text with
+    | some value => .ok (some value)
+    -- dynamic-only(mechanism PLAN:G): CIB refuses deploying such a text, and admission refuses every priority (`job.priority`)
+    | none => .error (.unsupported "job-priority-text")
+  | some (.expression body) =>
+    match ctx.evaluate context body with
+    | .value (.int value _) => .ok (some value)
+    | .value (.null _) | .value (.bool _) | .value (.decimal _ _) | .value (.double _) | .value (.string _)
+    | .value (.date _) | .value (.stringList _) | .value (.list _) | .value (.map _) => .error (.rolledBack "job-priority-type")
+    | .failure code => .error (.rolledBack code)
+    | .unsupported code => .error (.unsupported code)
+    | .request request => .error (.request request)
+
 /-- What a failed run leaves its job, a Timer's or an effect's: the retries left and, under a retry cycle, the due time
 of its next run, as CIB's `DefaultJobRetryCmd` (`DefaultJobRetryCmd.java:94-123`). Without a cycle the job loses one
 retry and keeps its due time (`lowered`). With one, its first failure, where no run failed before (`retries = none`,

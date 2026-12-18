@@ -1767,12 +1767,17 @@ section Reads
 
 variable {ctx : Ctx} {context : EvalContext} {variables : List (String × Value)}
 
-/-- **What a subscription waits for reads only `armingReads`**, its Timer value in one context and its name in the other. -/
+/-- **What a subscription waits for reads only `armingReads`**, its Timer value in one context and its name in the other,
+and a Timer's job priority (`Arming.jobPriority`, R-43) what its source reads in the first. -/
 theorem waitKind_reads (declared : Declared ctx) {values names : EvalContext} {own outer : List (String × Value)} {repeats : Bool}
-    {subscription : Subscription} (inside : SameAt (armingReads subscription.trigger) values.variables own)
-    (around : SameAt (armingReads subscription.trigger) names.variables outer) :
-    Feature.Subscriptions.waitKind ctx { values := { values with variables := own }, names := { names with variables := outer }, repeats } subscription =
-      Feature.Subscriptions.waitKind ctx { values, names, repeats } subscription := by
+    {priority : Option ValueSource} {subscription : Subscription}
+    (inside : SameAt (armingReads subscription.trigger) values.variables own)
+    (around : SameAt (armingReads subscription.trigger) names.variables outer)
+    (priced : SameAt (valuesRead priority.toList) values.variables own) :
+    Feature.Subscriptions.waitKind ctx
+        { values := { values with variables := own }, names := { names with variables := outer }, repeats, jobPriority := priority }
+        subscription =
+      Feature.Subscriptions.waitKind ctx { values, names, repeats, jobPriority := priority } subscription := by
   -- `unfold`, not `simp only [waitKind]`, whose generated equations name several wait kinds in one claim (KD8).
   unfold Feature.Subscriptions.waitKind
   cases trigger : subscription.trigger with
@@ -1786,8 +1791,9 @@ theorem waitKind_reads (declared : Declared ctx) {values names : EvalContext} {o
       | expression body =>
         rw [value] at read
         simp only [Feature.Subscriptions.timerText, declared.expression read.computed]
+    have evaluated := Laws.Hooks.jobPriority_reads declared priced
     cases schedule : payload.schedule <;> rw [schedule] at text <;> simp only [Laws.IL.schedule_value] at text <;>
-      simp only [Feature.Subscriptions.timerDetail, schedule, text]
+      simp only [Feature.Subscriptions.timerDetail, schedule, text, evaluated]
   | message payload =>
     rw [trigger] at around
     have name : Feature.Subscriptions.resolveName ctx { names with variables := outer } payload.name =

@@ -24,7 +24,7 @@
  * `BranchSchedule.orderInvariant` every join, Parallel and Inclusive, fires only there, as the join slot's own unit
  * (DC16): an arrival only parks, so which arrivals a firing consumes never depends on the order the closure ran them in.
  */
-import {
+import { programJobPrioritySource,
   BranchSchedule,
   ConditionOrder,
   GatewayKindTag,
@@ -87,7 +87,7 @@ import {
   activationRoleIsElement,
   outputValues,
 } from "../state.js";
-import { EvaluationTag, TakeOrder, ctxPositionLe, ctxRerunsOutputs, evalContext, type Ctx } from "../hooks.js";
+import { EvaluationTag, TakeOrder, ctxPositionLe, ctxRerunsOutputs, evalContext, jobPriority, type Ctx } from "../hooks.js";
 import { park, unpark } from "../state/summarized.js";
 import { committedParked, freshParked, leastParked } from "../state/tree.js";
 import { linkCatches, positions, reaches } from "./flow/reach.js";
@@ -243,7 +243,12 @@ function openJob(ctx: Ctx, scope: ScopeOccurrenceId, state: State, element: Elem
     return found !== null && elementDeclares(found, element);
   };
   if (!childrenOf(state, ctx.program, scope).some(declares)) return semanticFailure(SemanticCause.Invariant, "job-unplaced");
-  const detail = { phase, dueMs: state.logicalTimeMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
+  const priority = jobPriority(ctx, evalContext(state, ctx.program, scope), programJobPrioritySource(ctx.program, element, false));
+  if (!priority.ok) return failedWith(priority.failure);
+  const detail = {
+    phase, dueMs: state.logicalTimeMs, retries: null, failures: 0, ...(priority.value === null ? {} : { priority: priority.value }),
+    cancellable: false, incidentHeld: false,
+  };
   return committed(openSubscription(state, { tag: OpenKindTag.Job, detail }, element, scope, { tag: ItemSiteTag.Job })[0]);
 }
 

@@ -12,7 +12,7 @@
  * boundary of this Activity, finds nothing of the Activity left to interrupt. A technical failure turns the effect's
  * item into an incident with the same identity and attachments, which a retry turns back.
  */
-import {
+import { ImplementationFamily, programTaskPrioritySource,
   ErrorPathOutputs,
   MappingDialect,
   MessageCorrelation,
@@ -119,7 +119,7 @@ import {
   recordDecision, type DecisionEvaluation,
   activityOutputs, outputValues,
 } from "../state.js";
-import {
+import { jobPriority,
   EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxLastPath, ctxOutputReads, ctxRecordedIssuer, ctxRequireMappings, deliveryTriggerChannel, evalContext, hold,
   behind, cutCause, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, stateCrossJob, type Ctx,
   ctxActivityScope, ctxCompletionOutputs,
@@ -156,7 +156,7 @@ export function openTimers(hooks: WorkHooks, ctx: Ctx, payload: ActivityPayload,
   let opened = state;
   for (const timeout of workUser(payload.work)?.timeouts ?? []) {
     const context = evalContext(opened, ctx.program, ownScope(opened, occurrence.id, occurrence.scope));
-    const detail = hooks.timeoutDetail(ctx, context, timeout.trigger);
+    const detail = hooks.timeoutDetail(ctx, context, occurrence.element, timeout.trigger);
     if (!detail.ok) return failedWith(detail.failure);
     const site = { tag: ItemSiteTag.Timeout, task: occurrence.id, listener: timeout.id } as const;
     opened = openSubscription(opened, { tag: OpenKindTag.Timer, detail: detail.value }, occurrence.element, occurrence.scope, site)[0];
@@ -472,8 +472,11 @@ export interface WorkHooks {
   readonly criteriaHold: (state: State, scope: ScopeOccurrenceId, criteria: readonly CorrelationMatch[]) => Result<boolean>;
   /** `feature/subscriptions/delivery.ts#payloadBindings`: what a Message payload writes through the outputs that read it. */
   readonly payloadBindings: (ctx: Ctx, nowMs: number, outputs: readonly Mapping[], payload: Value) => Result<readonly Binding[]>;
-  /** `feature/subscriptions.ts#timeoutDetail`: the Timer a timeout listener arms, its value read in the context given. */
-  readonly timeoutDetail: (ctx: Ctx, context: EvalContext, trigger: TimerTrigger) => Result<TimerDetail>;
+  /**
+   * `feature/subscriptions.ts#timeoutDetail`: the Timer a timeout listener arms, its value read in the context given, its
+   * job's priority the task's.
+   */
+  readonly timeoutDetail: (ctx: Ctx, context: EvalContext, task: ElementId, trigger: TimerTrigger) => Result<TimerDetail>;
 }
 
 export const defaultWorkHooks: WorkHooks = {
@@ -558,14 +561,22 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
     }
     // An effect host crosses its `asyncBefore` here (CIB-EXT-0001): CIB stands that mark as an `async-before` job, run as
     // the effect, so the crossing numbers that job on the element's job counter before the effect opens
-    // (`stateCrossJob`, CIB-OP-0008).
+    // (`stateCrossJob`, CIB-OP-0008). An external task's priority is evaluated as CIB creates it, from the task's own frame
+    // (`jobPriority`, `programTaskPrioritySource`); any other effect is no job or external task of CIB's.
     case WorkTag.Service: {
       const issuer = ctxRecordedIssuer(ctx, entered, asyncBefore(ctx, entered, occurrence));
       if (!issuer.ok) return issuer;
+      const external = work.payload.declared?.family === ImplementationFamily.ExternalTask;
+      const priority = external
+        ? jobPriority(ctx, evalContext(entered, ctx.program, ownScope(entered, occurrence.id, occurrence.scope)),
+          programTaskPrioritySource(ctx.program, occurrence.element))
+        : committed(null);
+      if (!priority.ok) return failedWith(priority.failure);
       return committed(openWork({
         tag: OpenKindTag.Effect,
         detail: {
           protocol: work.payload.protocol, operation: work.payload.operation, arguments: inputs, failures: 0, send: null, issuer: issuer.value, retries: null, dueMs: null,
+          ...(priority.value === null ? {} : { priority: priority.value }),
         },
       }, occurrence, stateCrossJob(ctx.program, entered, occurrence)));
     }

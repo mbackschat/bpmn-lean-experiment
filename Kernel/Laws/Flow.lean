@@ -167,23 +167,24 @@ structure FlowOps (program : Program) (inv : State → Prop) (src : State → Pr
   /-- An asynchronous continuation's `before` job opened in a scope occurrence that stands, for an element the scope
   occurrence declares or a boundary of one (`Element.declares`, of the element found under the child's identity), on
   its job counter (`Feature.Flow.openJob`), where its flow, if any, ends. One field per phase, each over that
-  phase's payload (opener reshape P, owner 2026-12-11), so its filler proves that phase's arm of `JobPhase.Stands` alone. -/
-  openBefore : ∀ state element scope incoming dueMs, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
+  phase's payload (opener reshape P, owner 2026-12-11), so its filler proves that phase's arm of `JobPhase.Stands` alone.
+  Each holds of any `priority`, which the job's creation evaluates (`Hooks.jobPriority`, R-43). -/
+  openBefore : ∀ state element scope incoming dueMs priority, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
     (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
       host.declares element = true) →
     (∀ flow, incoming = some flow → program.target? flow = some element) →
-    inv (state.openSubscription (.job { phase := .before incoming, dueMs }) element scope .job).1
+    inv (state.openSubscription (.job { phase := .before incoming, dueMs, priority }) element scope .job).1
   /-- An `after` job, as `openBefore`; the flow it names is one `Feature.Subscriptions.fireJob` checks (D3). -/
-  openAfter : ∀ state element scope flow dueMs, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
+  openAfter : ∀ state element scope flow dueMs priority, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
     (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
       host.declares element = true) →
-    inv (state.openSubscription (.job { phase := .after flow, dueMs }) element scope .job).1
+    inv (state.openSubscription (.job { phase := .after flow, dueMs, priority }) element scope .job).1
   /-- A `finish` job, as `openBefore`, of an element or boundary that no flow leaves. -/
-  openFinish : ∀ state element scope dueMs, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
+  openFinish : ∀ state element scope dueMs priority, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
     (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
       host.declares element = true) →
     (program.outgoing? element).any (·.isEmpty) = true →
-    inv (state.openSubscription (.job { phase := .finish, dueMs }) element scope .job).1
+    inv (state.openSubscription (.job { phase := .finish, dueMs, priority }) element scope .job).1
 
 private theorem holding_mem {ctx : Ctx} {context : EvalContext} :
     ∀ (candidates found : List FlowId), Feature.Flow.holding ctx context candidates = .ok found →
@@ -265,11 +266,11 @@ theorem openSubscription_scopes (state : State) (kind : OpenKind) (element : Ele
 /-- Opening jobs one after another in a scope occurrence that stands keeps `inv`, the scope occurrences and the
 instance entries, when each job's phase field keeps it (`opens`). -/
 private theorem openJobs_keeps {inv src : State → Prop} {ctx : Ctx} (scope : ScopeOccurrenceId) :
-    ∀ (jobs : List (ElementId × JobPhase)), (∀ job ∈ jobs, ∀ state dueMs, inv state →
+    ∀ (jobs : List (ElementId × JobPhase)), (∀ job ∈ jobs, ∀ state dueMs priority, inv state →
       (∃ entry ∈ state.scopes, entry.id = scope) →
       (∃ child ∈ state.childrenOf ctx.program scope, ∃ host, ctx.program.element? child.header.id = some host ∧
         host.declares job.1 = true) →
-      inv (state.openSubscription (.job { phase := job.2, dueMs }) job.1 scope .job).1) →
+      inv (state.openSubscription (.job { phase := job.2, dueMs, priority }) job.1 scope .job).1) →
       ∀ (state after : State), inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
       jobs.foldlM (Feature.Flow.openJob ctx scope) state = .ok after →
       inv after ∧ after.scopes = state.scopes ∧ after.slots.instances = state.slots.instances
@@ -282,11 +283,15 @@ private theorem openJobs_keeps {inv src : State → Prop} {ctx : Ctx} (scope : S
     unfold Feature.Flow.openJob at next
     split at next
     · rename_i checked
+      simp only [bind, Except.bind] at next
+      split at next
+      · cases next
+      rename_i priority _
       cases next
       obtain ⟨child, member, named⟩ := List.any_eq_true.mp checked
       obtain ⟨host, found, named⟩ := (Option.any_eq_true _ _).mp named
-      have kept := openSubscription_scopes state (.job { phase := job.2, dueMs := state.logicalTimeMs }) job.1 scope .job
-      have opened := opens job List.mem_cons_self state state.logicalTimeMs holds stands
+      have kept := openSubscription_scopes state (.job { phase := job.2, dueMs := state.logicalTimeMs, priority }) job.1 scope .job
+      have opened := opens job List.mem_cons_self state state.logicalTimeMs priority holds stands
         ⟨child, member, host, found, named⟩
       have rest := openJobs_keeps (src := src) scope rest (fun job inside => opens job (List.mem_cons_of_mem _ inside)) _
         after opened (kept.1 ▸ stands) ran
@@ -312,11 +317,11 @@ theorem leaveBy_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.
     split at chosen
     · rename_i finishes
       obtain rfl := List.mem_singleton.mp chosen
-      exact fun state dueMs holds stands declared =>
-        ops.openFinish state _ _ dueMs holds stands declared (Bool.and_eq_true_iff.mp finishes).2
+      exact fun state dueMs priority holds stands declared =>
+        ops.openFinish state _ _ dueMs priority holds stands declared (Bool.and_eq_true_iff.mp finishes).2
     · obtain ⟨flow, _, rfl⟩ := List.mem_map.mp (mem_taking.mp chosen)
-      exact fun state dueMs holds stands declared =>
-        ops.openAfter state _ _ flow dueMs holds stands declared
+      exact fun state dueMs priority holds stands declared =>
+        ops.openAfter state _ _ flow dueMs priority holds stands declared
   · cases ran
     exact ops.emit _ _ _ holds stands (continues.flows fun _ member => mem_queued.mp member)
 
@@ -331,8 +336,8 @@ theorem standBefore_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps 
     (by simpa [List.foldlM] using ran)).1
   intro job inside
   obtain rfl := List.mem_singleton.mp inside
-  exact fun state dueMs holds stands declared =>
-    ops.openBefore state _ _ incoming dueMs holds stands declared ends
+  exact fun state dueMs priority holds stands declared =>
+    ops.openBefore state _ _ incoming dueMs priority holds stands declared ends
 
 /-- A root that holds no element and calls no instance declares the root process's own elements. -/
 theorem childrenOf_root {s : State} {program : Program}
@@ -347,15 +352,26 @@ theorem childrenOf_root {s : State} {program : Program}
     simp only [Option.bind_some, element, called]
 
 /-- A job no flow opens at an element the root process declares is placed at the instance's root, so `job-unplaced` is
-unreachable for a root start's (`Proofs.Step.registered_startPlaced`). -/
+unreachable for a root start's (`Proofs.Step.registered_startPlaced`): it fails only as its priority's evaluation does
+(`Hooks.jobPriority`, R-43), which rolls back or is unsupported, never a semantic failure. -/
 theorem standBefore_root {ctx : Ctx} {element : ElementId} {state : State}
     (declared : ((ctx.program.children none).any fun child =>
       (ctx.program.element? child.header.id).any (·.declares element)) = true)
-    (bare : ∀ entry ∈ state.scopes, entry.id = State.root → entry.element = none ∧ entry.calledInstance = none) :
-    ∃ after, Feature.Flow.standBefore ctx element none State.root state = .ok after := by
+    (bare : ∀ entry ∈ state.scopes, entry.id = State.root → entry.element = none ∧ entry.calledInstance = none)
+    {cause : SemanticCause} {code : String} :
+    Feature.Flow.standBefore ctx element none State.root state ≠ .error (.semanticFailure cause code) := by
   unfold Feature.Flow.standBefore Feature.Flow.openJob
   rw [childrenOf_root bare, ite_eq_left declared]
-  exact ⟨_, rfl⟩
+  simp only [List.foldlM, bind, Except.bind]
+  intro failed
+  cases evaluated : jobPriority ctx (state.evalContext ctx.program State.root) (ctx.program.jobPrioritySource element false) with
+  | error e =>
+    rw [evaluated] at failed
+    cases failed
+    exact Laws.Hooks.jobPriority_unfailing evaluated rfl
+  | ok v =>
+    rw [evaluated] at failed
+    cases failed
 
 /-- `Hooks.outflow` keeps `inv` from a scope occurrence that stands, continuing from where its occurrence came from. -/
 theorem outflow_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv src)
