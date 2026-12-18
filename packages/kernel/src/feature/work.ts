@@ -543,7 +543,8 @@ type LocalPlace =
 
 /**
  * The one owner of which of R-49's clauses holds an occurrence's local values: the program says whether the element has a
- * frame (clauses 3 to 5), never the state, so a frame that does not stand loses a local and cannot misplace one. An element
+ * frame (clauses 3 to 5), never the state. A frame that does not stand loses the local (`scope: null`); that none is
+ * missing while the occurrence is begun is R-49's unproved fact. An element
  * without a frame takes clause 6: its enclosing scope occurrence `scope` while its path is the last there (`ctxLastPath`),
  * where CIB runs the path on the scope's own execution.
  */
