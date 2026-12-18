@@ -57,7 +57,9 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     (positioned : ∀ unit index, item.position = .fresh unit index → s.issued[Issue.fresh unit index]? = some .position)
     (committed : item.id.ordinal.isFresh = false → item.position.isFresh = false ∧
       ∀ host, item.attachedTo = some host → host.ordinal.isFresh = false)
-    (unfired : ∀ fired, Signal.fire item.id fired ∉ allSignals s) :
+    (unfired : ∀ fired, Signal.fire item.id fired ∉ allSignals s)
+    (placed : item.site = .start → ∃ child ∈ declaredAt program s item.scope,
+      StartsUnder program item.element child.header.id := by intro site; cases site) :
     WellFormed program (s.putItem item occurrence) := by
   have members : ∀ found ∈ itemList (s.putItem item occurrence).openItems,
       found ∈ itemList s.openItems ∨ found = item := fun found inside => by
@@ -98,7 +100,9 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
       (fun _ member => member) (fun _ member => .inl member), ?attachedReserved, ?typed, ?worked, formed.roles,
     formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached.put item, formed.elements.put item, formed.holders,
     formed.retainedIn, formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds, formed.queues,
-    formed.covered.putItem formed.distinct.items fresh positioned committed rfl, ?sited, ?stagedItems⟩
+    formed.covered.putItem formed.distinct.items fresh positioned committed rfl, ?sited, ?stagedItems,
+    formed.startsPlaced.extend rfl rfl fun found inside => (members found inside).imp id fun same => by subst same; exact placed,
+    formed.instancesStand.congr rfl rfl⟩
   case stagedItems =>
     intro occurrence present holds found inside named
     have unbegun : occurrence.begun = false := holds.1
@@ -302,7 +306,9 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
     (jobStands : ∀ job, kind.view.job = some job → job.phase.Stands program element (placeFor site.role .flow scope))
     (timedRole : kind.view.timer.isSome = true → TimerStands program site element := by simp)
     (fits : SiteFits program site kind element)
-    (unwaited : site = .wait → kind.view.signal = none := by intro; simp) :
+    (unwaited : site = .wait → kind.view.signal = none := by intro; simp)
+    (placed : site = .start → ∃ child ∈ declaredAt program s scope,
+      StartsUnder program element child.header.id := by intro site; cases site) :
     WellFormed program (s.openSubscription kind element scope site).1 := by
   rw [openSubscription_eq s kind element scope site]
   -- The item's kind is the one a job created under its definition's suspension takes, which keeps these premises.
@@ -331,6 +337,8 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
   refine addItem_wellFormed (item :=
       { id := ⟨reservation.id, .subscription, .fresh t.issuing (t.issueNext + 1)⟩, position := .fresh t.issuing t.issueNext,
         kind, element, scope, site })
+    (placed := fun started => (placed started).imp fun _ held =>
+      ⟨declaredAt_kept (by exact reserves.scopeMap) (by exact congrArg (·.instances) reserves.slots) held.1, held.2⟩)
     (positioned := fun _ _ same => by
       obtain ⟨rfl, rfl⟩ := Issue.fresh.inj same.symm
       rw [Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getElem?_insert_self]

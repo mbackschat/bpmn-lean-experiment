@@ -432,6 +432,34 @@ theorem WellFormed.bodiesOwned {s : State} (formed : WellFormed program s) :
   rw [← named, scopeOf?_of_mem formed.distinct.scopesKeyed member]
   exact (link entry member named).2
 
+/-- `State.clearInside` keeps the instance slot of every scope occurrence that stands after it and adds none: those
+strictly within `scope` go with their scope occurrences. -/
+theorem clearInside_instanceSlots {s : State} (formed : WellFormed program s) {scope : ScopeOccurrenceId}
+    (present : scope ∈ scopeIds s) (keep : List OccurrenceId) :
+    (∀ x ∈ scopeIds (s.clearInside le scope keep),
+      (s.clearInside le scope keep).slots.instances[x]? = s.slots.instances[x]?) ∧
+    ∀ k v, (s.clearInside le scope keep).slots.instances[k]? = some v →
+      s.slots.instances[k]? = some v ∧ ¬ StrictlyWithin s k scope := by
+  have mem := subtree_iff (le := le) formed present
+  refine ⟨fun x member => ?_, fun k v found => ?_⟩
+  · obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp member
+    have outside : ¬ StrictlyWithin s entry.id scope := by
+      rw [clearInside_mem_scopes formed.distinct.scopesKeyed] at inside; simp [mem] at inside
+      exact fun strict => strict.2 (inside.2 strict.1)
+    simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, Std.ExtTreeMap.getElem?_filter']
+    by_cases nested : Within s entry.id scope
+    · have same : entry.id = scope := Classical.byContradiction fun other => outside ⟨nested, other⟩
+      simp [same]
+      cases s.slots.instances[scope]? <;> rfl
+    · simp [mem, nested]
+      cases s.slots.instances[entry.id]? <;> rfl
+  · simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, Std.ExtTreeMap.getElem?_filter',
+      Option.filter_eq_some_iff] at found
+    refine ⟨found.1, fun strict => ?_⟩
+    have inside : k ∈ (s.subtree le scope).filter (· != scope) :=
+      List.mem_filter.mpr ⟨(mem k).mpr strict.1, bne_iff_ne.mpr strict.2⟩
+    simp [inside] at found
+
 /-- `State.clearInside` of a present scope occurrence of a well-formed state is `Cleared`. -/
 theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope : ScopeOccurrenceId} (present : scope ∈ scopeIds s)
     (keep : List OccurrenceId) : Cleared s (s.clearInside le scope keep) scope keep := by
@@ -480,7 +508,10 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
         simp only [occurrences_eq, cutOccurrences]; exact occurrenceList_filter_val_sublist _ _,
       scopeGrows := clearInside_grows formed.distinct.scopesKeyed scope keep,
       openItemsSub := by rw [cutItems]; exact ItemsSub.filter _ _, ordinals := ordinals, tokensSublist := ?_,
-      instances := fun x member => ?_, activations := rfl, counters := clearInside_counters formed.distinct.scopesKeyed scope keep,
+      instances := fun x member => ?_,
+      instanceSlots := (clearInside_instanceSlots formed present keep).1,
+      instanceKeys := (clearInside_instanceSlots formed present keep).2,
+      activations := rfl, counters := clearInside_counters formed.distinct.scopesKeyed scope keep,
       signals := rfl, queues := clearInside_queues s scope keep, status := rfl, failure := rfl, journal := rfl,
       transitions := rfl, started := rfl,
       slots := ⟨fun _ member => ?_, fun _ member => ?_, fun _ member => ?_, fun indexed => clear_indexed indexed _ _ _,

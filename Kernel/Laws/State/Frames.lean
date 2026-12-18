@@ -860,6 +860,8 @@ structure SlotsOnly (s t : State) : Prop where
   elements : t.elements = s.elements := by rfl
   calledIn : t.calledIn = s.calledIn := by rfl
   refs : t.refs = s.refs := by rfl
+  /-- The instance slots, which say what a called root declares (`StartsPlaced`), stay. -/
+  instances : t.slots.instances = s.slots.instances := by rfl
 
 /-- `t` with the fields `SlotsOnly` names taken from `s`. -/
 abbrev SlotsOnly.onto (s t : State) : State :=
@@ -881,6 +883,52 @@ theorem SlotsOnly.eq {s t : State} (same : SlotsOnly s t) : t = SlotsOnly.onto s
     ← same.owners, ← same.attached, ← same.elements, ← same.calledIn, ← same.refs]
 
 /-! ## Narrowing -/
+
+/-- What a scope occurrence declares reads only the scope map and the instance slots. -/
+theorem declaredAt_congr {s t : State} {program : Program} (scopes : t.scopeMap = s.scopeMap)
+    (instances : t.slots.instances = s.slots.instances) (scope : ScopeOccurrenceId) :
+    declaredAt program t scope = declaredAt program s scope := by
+  unfold declaredAt; rw [scopes, instances]
+
+/-- What `s` declares at `x`, `t` declares there too when it keeps the scope map and instance slots. -/
+theorem declaredAt_kept {s t : State} {program : Program} {x : ScopeOccurrenceId} {child : Element}
+    (scopes : t.scopeMap = s.scopeMap) (instances : t.slots.instances = s.slots.instances)
+    (member : child ∈ declaredAt program s x) : child ∈ declaredAt program t x :=
+  declaredAt_congr scopes instances x ▸ member
+
+/-- `StartsPlaced` holds, with the scope map and instance slots kept, over items each held before or placed. -/
+theorem StartsPlaced.extend {s t : State} {program : Program} (placed : StartsPlaced program s)
+    (scopes : t.scopeMap = s.scopeMap) (instances : t.slots.instances = s.slots.instances)
+    (items : ∀ item ∈ itemList t.openItems, item ∈ itemList s.openItems ∨ (item.site = .start →
+      ∃ child ∈ declaredAt program s item.scope,
+        StartsUnder program item.element child.header.id)) :
+    StartsPlaced program t := fun item member site => by
+  rw [declaredAt_congr scopes instances]
+  exact (items item member).elim (fun old => placed item old site) (· site)
+
+/-- `StartsPlaced` holds over fewer items with the scope map and instance slots kept. -/
+theorem StartsPlaced.congr {s t : State} {program : Program} (placed : StartsPlaced program s)
+    (scopes : t.scopeMap = s.scopeMap) (instances : t.slots.instances = s.slots.instances)
+    (items : itemList t.openItems ⊆ itemList s.openItems) : StartsPlaced program t :=
+  placed.extend scopes instances fun _ member => .inl (items member)
+
+/-- `InstancesStand` holds with the scope map and instance slots kept. -/
+theorem InstancesStand.congr {s t : State} (stand : InstancesStand s) (scopes : t.scopeMap = s.scopeMap)
+    (instances : t.slots.instances = s.slots.instances) : InstancesStand t := fun k v found => by
+  have same : scopeIds t = scopeIds s := by simp only [scopeIds, scopes_eq, scopes]
+  exact same ▸ stand k v (instances ▸ found)
+
+/-- What one scope occurrence declares reads only its own scope entry and instance slot. -/
+theorem declaredAt_at {s t : State} {program : Program} {x : ScopeOccurrenceId} (entry : t.scopeMap[x]? = s.scopeMap[x]?)
+    (slot : t.slots.instances[x]? = s.slots.instances[x]?) : declaredAt program t x = declaredAt program s x := by
+  unfold declaredAt; rw [entry, slot]
+
+/-- A scope occurrence that stands in a keyed part of `s`'s scope map keeps its entry there. -/
+theorem scopeEntry_sub {s t : State} (sub : ScopesSub t.scopeMap s.scopeMap) (keyed : ScopesKeyed t.scopeMap)
+    {x : ScopeOccurrenceId} (present : x ∈ scopeIds t) : t.scopeMap[x]? = s.scopeMap[x]? := by
+  obtain ⟨entry, member, rfl⟩ := List.mem_map.mp present
+  have found := (mem_scopeList_keyed keyed).mp (by rw [← scopes_eq]; exact member)
+  rw [found, sub _ _ found]
 
 /-- `after` holds what `before` holds, with no more open items, tokens, queued signals or start facts of the input in
 progress, and no new identifier: the phases that only drop or reorder entries, and, with their variable sets changed
@@ -935,6 +983,9 @@ structure Narrows (before after : State) : Prop where
   /-- The reference index is kept with the occurrence map (`RefsIndexed`); a change that leaves it alone proves it by
   default. -/
   refs : after.refs = before.refs := by rfl
+  /-- The instance slots are kept with the scope map, so what each scope occurrence declares is (`StartsPlaced`); a
+  change that leaves them alone proves it by default. -/
+  instanceSlots : after.slots.instances = before.slots.instances := by rfl
   /-- The token index stays coherent (`TokensIndexed`); a change that leaves the queue and the index alone proves it by
   default. -/
   tokensIn : TokensIndexedBy before.tokensIn before.queuedTokens → TokensIndexedBy after.tokensIn after.queuedTokens := by
@@ -1069,7 +1120,9 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   bodyRoles := formed.bodyRoles.shrink fun _ member => narrows.occurrences ▸ member
   itemRoles := formed.itemRoles.shrink (fun _ member => items member) fun _ member => narrows.occurrences ▸ member
   sited := formed.sited.shrink (fun _ member => items member) fun _ member => narrows.occurrences ▸ member
-  stagedItems := formed.stagedItems.shrink (fun _ member => narrows.occurrences ▸ member) items }
+  stagedItems := formed.stagedItems.shrink (fun _ member => narrows.occurrences ▸ member) items
+  startsPlaced := formed.startsPlaced.congr narrows.scopeMap narrows.instanceSlots items
+  instancesStand := formed.instancesStand.congr narrows.scopeMap narrows.instanceSlots }
   case covered =>
     exact formed.covered.within narrows.slots narrows.scopes (fun _ member => narrows.occurrences ▸ member) items
       (.of_eq narrows.issued) grows issued (fun _ queued => queued.shrink narrows.signals.subset narrows.tokens.subset)
@@ -1170,7 +1223,7 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
     WellFormed program after :=
   formed.reshape {
       scopeMap := same.scopeMap, scopeOrdinals := same.scopeOrdinals, occurrenceMap := same.occurrenceMap, activations := same.activations,
-      occurrenceOrdinals := same.occurrenceOrdinals, instances := same.instances,
+      occurrenceOrdinals := same.occurrenceOrdinals, instances := same.instances, instanceSlots := by rw [same.slots],
       recorded := by simp only [FailureRecorded, same.failure, same.status, imp_self],
       items := by rw [same.items, same.ordinals]; exact .refl _, tokens := by rw [same.tokens]; exact .refl _,
       signals := by rw [same.signals]; exact .refl _,

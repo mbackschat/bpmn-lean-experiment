@@ -265,7 +265,7 @@ theorem fired_complete {state : State} (formed : Laws.State.WellFormed program s
     (fired : Laws.State.Fired program state item) (unstaged : item.site ≠ .staged) (leave : Leave)
     (writes : Outputs) (rule : WriteRule) :
     Laws.State.WellFormed program (state.signal (.complete item.id.occurrence leave writes rule)) :=
-  queue_wellFormed formed ⟨fired.2.2.1, ⟨fired.2.1, fired.2.2.2.2.2 unstaged⟩, fired.2.2.2.1⟩
+  queue_wellFormed formed ⟨fired.2.2.1, ⟨fired.2.1, fired.2.2.2.2.2.1 unstaged⟩, fired.2.2.2.1⟩
 
 /-- A fired start Event's Event Sub-Process, begun with its reservation in the item's scope occurrence, keeps
 `WellFormed`. -/

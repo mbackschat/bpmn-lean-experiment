@@ -145,6 +145,14 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
       occurrenceList_empty, false_implies, implies_true]
   sited := by simp only [ItemsSited, initial_eq, itemList_empty, List.not_mem_nil, false_implies, implies_true]
   stagedItems := by simp only [StagedItems, initial_eq, itemList_empty, List.not_mem_nil, false_implies, implies_true]
+  startsPlaced := by simp only [StartsPlaced, initial_eq, itemList_empty, List.not_mem_nil, false_implies, implies_true]
+  instancesStand := fun k v found => by
+    simp only [initial_eq, Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getElem?_empty] at found
+    split at found
+    · rename_i same
+      rw [← Std.LawfulEqCmp.compare_eq_iff_eq.mp same]
+      simp only [scopeIds, initial_eq, scopes_eq, List.mem_map, mem_scopeList_single, exists_eq_left]
+    · cases found
   raises := by simp only [RaisesSound, allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil,
       List.not_mem_nil, false_implies, implies_true]
   busy := initial_busy instanceId variables businessKey

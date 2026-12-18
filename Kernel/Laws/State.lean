@@ -1645,4 +1645,10 @@ theorem childrenOf_eq (s : State) (program : Program) (scope : ScopeOccurrenceId
     | _, _ => program.children ((s.scopeOf? scope).bind (·.element)) := by
   unfold State.childrenOf; rfl
 
+/-- `State.childrenOf` is what the scope map and instance slots declare (`declaredAt`), which the laws below this module
+read. -/
+theorem childrenOf_declaredAt (s : State) (program : Program) (scope : ScopeOccurrenceId) :
+    s.childrenOf program scope = declaredAt program s scope := by
+  rw [childrenOf_eq, scopeOf?_def]; rfl
+
 end Kernel.Laws.State

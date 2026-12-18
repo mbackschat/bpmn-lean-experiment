@@ -85,7 +85,23 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
       occurrencesSublist := by rw [shape]; exact cleared.occurrencesSublist,
       openItemsSub := by rw [shape]; exact cleared.openItemsSub, ordinals := by rw [shape]; exact cleared.ordinals,
       tokensSublist := by rw [shape]; exact cleared.tokensSublist,
-      instances := fun x member => ?_, activations := by rw [shape]; exact cleared.activations,
+      instances := fun x member => ?_,
+      instanceSlots := fun x member => by
+        obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp member
+        obtain ⟨old, outside⟩ := (scopes entry).mp inside
+        have other : scope ≠ entry.id := fun same => outside (same ▸ .refl _)
+        rw [leaveScope_slots_eq]
+        simp only [Std.ExtTreeMap.getElem?_erase, Std.LawfulEqCmp.compare_eq_iff_eq, other, ↓reduceIte]
+        exact cleared.instanceSlots _ (List.mem_map.mpr ⟨entry, (cleared.scopes entry).mpr ⟨old, fun strict => outside strict.1⟩, rfl⟩),
+      instanceKeys := fun k v found => by
+        rw [leaveScope_slots_eq] at found
+        simp only [Std.ExtTreeMap.getElem?_erase, Std.LawfulEqCmp.compare_eq_iff_eq] at found
+        split at found
+        · cases found
+        · rename_i other
+          obtain ⟨was, notStrict⟩ := cleared.instanceKeys k v found
+          exact ⟨was, fun within => notStrict ⟨within, fun same => other same.symm⟩⟩,
+      activations := by rw [shape]; exact cleared.activations,
       issued := by rw [shape]; exact cleared.issued, issuing := by rw [shape]; exact cleared.issuing,
       issueNext := by rw [shape]; exact cleared.issueNext,
       nextOrder := by rw [shape]; exact cleared.nextOrder,

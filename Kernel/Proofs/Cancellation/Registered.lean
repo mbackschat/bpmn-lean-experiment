@@ -611,21 +611,21 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
   openConditional s detail occurrence holds member begun unstarted role caught :=
     ⟨ops.openConditional s detail occurrence holds.1 member begun unstarted role caught,
       side.openItem holds.2 holds.1.issuer _ occurrence⟩
-  subscribeTimer s detail element scope site holds role stands hangs reservable declared repeating anchored :=
+  subscribeTimer s detail element scope site holds role stands hangs reservable declared repeating anchored placed :=
     ⟨ops.subscribeTimer s detail element scope site holds.1 role stands hangs reservable declared repeating
-      (anchored.mono fun _ => And.left),
+      (anchored.mono fun _ => And.left) placed,
       side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
-  subscribeMessage s detail element scope site holds role stands hangs reservable declared anchored :=
+  subscribeMessage s detail element scope site holds role stands hangs reservable declared anchored placed :=
     ⟨ops.subscribeMessage s detail element scope site holds.1 role stands hangs reservable declared
-      (anchored.mono fun _ => And.left),
+      (anchored.mono fun _ => And.left) placed,
       side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
-  subscribeSignal s detail element scope site holds role unwaited stands hangs reservable declared anchored :=
+  subscribeSignal s detail element scope site holds role unwaited stands hangs reservable declared anchored placed :=
     ⟨ops.subscribeSignal s detail element scope site holds.1 role unwaited stands hangs reservable declared
-      (anchored.mono fun _ => And.left),
+      (anchored.mono fun _ => And.left) placed,
       side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
-  subscribeConditional s detail element scope site holds role stands hangs reservable declared anchored :=
+  subscribeConditional s detail element scope site holds role stands hangs reservable declared anchored placed :=
     ⟨ops.subscribeConditional s detail element scope site holds.1 role stands hangs reservable declared
-      (anchored.mono fun _ => And.left),
+      (anchored.mono fun _ => And.left) placed,
       side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
   follow s item next failed holds member recurring :=
     have timed : item.kind.view.timer.isSome = true := by obtain ⟨_, found, _⟩ := recurring; rw [found]; rfl

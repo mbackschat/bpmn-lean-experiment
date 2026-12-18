@@ -23,7 +23,8 @@ open Kernel
 /-- What a fired item leaves: its scope occurrence stands, and the occurrence it waited on was issued, no queued begin
 names it and no start Event's item waits on it, so it may be completed; an Event Sub-Process start's reservation, at a
 start site and so on its element's own counter (`ItemRoles`), may begin in the item's scope occurrence, where it lies,
-as `Admitted` asks. A job's item at a start Event says no such thing: its run completes its anchor. -/
+as `Admitted` asks, and its scope occurrence declares its Event Sub-Process (`StartsPlaced`), so a reopened start
+Timer stands placed. A job's item at a start Event says no such thing: its run completes its anchor. -/
 def Fired (program : Program) (s : State) (item : OpenItem) : Prop :=
   item.scope ∈ scopeIds s ∧ OccurrenceIssued s item.id.occurrence ∧ (∀ request, Queued s request → item.id.occurrence ∉ names request) ∧
     (∀ other ∈ itemList s.openItems, ((program.element? other.element).bind (·.start?)).isSome = true →
@@ -31,7 +32,9 @@ def Fired (program : Program) (s : State) (item : OpenItem) : Prop :=
     (item.site = .start → ((program.element? item.element).bind (·.start?)).isSome = true →
       Beginnable s item.scope item.id.occurrence ∧ Unclaimed s item.id.occurrence ∧
         ∀ found ∈ s.occurrences, found.id = item.id.occurrence → found.scope = item.scope) ∧
-    (item.site ≠ .staged → ∀ found ∈ s.occurrences, found.id = item.id.occurrence → ¬ StagedInstance found)
+    (item.site ≠ .staged → ∀ found ∈ s.occurrences, found.id = item.id.occurrence → ¬ StagedInstance found) ∧
+    (item.site = .start → ∃ child ∈ declaredAt program s item.scope,
+      StartsUnder program item.element child.header.id)
 
 /-- An item at a job's site is no staged instance's (R-01): the two sites number on different counters. -/
 theorem job_unstaged {item : OpenItem} (site : item.site = .job) : item.site ≠ .staged := fun staged =>
@@ -83,7 +86,8 @@ theorem closeItem_fired {s : State} (formed : WellFormed program s) {item : Open
     nodup_map_eq formed.distinct.occurrences inside present (same.trans named.symm)
   refine ⟨formed.owned.itemScopes item member, named ▸ formed.issued.occurrences waited present,
     waited_unnamed formed member, fun other inside started same => ?_, fun site started => ?_,
-    fun unstaged found inside same staged => unstaged (formed.stagedItems found inside staged item member same.symm).1⟩
+    fun unstaged found inside same staged => unstaged (formed.stagedItems found inside staged item member same.symm).1,
+    fun site => (formed.startsPlaced item member site).imp fun _ held => ⟨declaredAt_kept (by rfl) (by rfl) held.1, held.2⟩⟩
   · obtain ⟨old, differ⟩ := closed other inside
     exact differ ((formed.typed other old started).2.1 item member same.symm).symm
   obtain ⟨unbegun, alone, uncompleted, _⟩ := formed.typed item member started
@@ -126,7 +130,8 @@ theorem closeItem_fired {s : State} (formed : WellFormed program s) {item : Open
 /-- What a fired item leaves holds through a change that issues nothing back, keeps the scope occurrences and their
 process instances, adds only occurrences and items it issues, each new item hanging, if at all, on a begun occurrence,
 queues no begin, no completion of the item's occurrence, no compensation and no raise, and keeps the slots. -/
-theorem Fired.transport {s t : State} {item : OpenItem} (fired : Fired program s item) (issued : OccurrenceGrows s t)
+theorem Fired.transport {s t : State} {item : OpenItem} (fired : Fired program s item)
+    (declares : declaredAt program t item.scope = declaredAt program s item.scope) (issued : OccurrenceGrows s t)
     (scopes : t.scopes = s.scopes) (instances : ∀ x, t.instanceOf x = s.instanceOf x)
     (occurrences : ∀ found ∈ t.occurrences, found ∈ s.occurrences ∨ ¬ OccurrenceIssued s found.id)
     (items : ∀ other ∈ itemList t.openItems, other ∈ itemList s.openItems ∨ ¬ OccurrenceIssued s other.id.occurrence ∧
@@ -140,12 +145,13 @@ theorem Fired.transport {s t : State} {item : OpenItem} (fired : Fired program s
       Signal.compensate scope activity trigger leave (some (.complete occurrence resume)) ∈ allSignals s)
     (raises : ∀ raised origin, Signal.raise raised origin ∈ allSignals t → Signal.raise raised origin ∈ allSignals s) :
     Fired program t item := by
-  obtain ⟨stands, below, unnamed, ⟨unstarted, start, unstaged⟩⟩ := fired
+  obtain ⟨stands, below, unnamed, ⟨unstarted, start, unstaged, placedStart⟩⟩ := fired
   have old : ∀ found ∈ t.occurrences, found.id = item.id.occurrence → found ∈ s.occurrences := fun found inside same =>
     (occurrences found inside).resolve_right fun fresh => fresh (by rw [same]; exact below)
   refine ⟨by simpa [scopeIds, scopes] using stands, issued _ below, fun request named => unnamed request (queued request named),
     fun other inside started same => ?_, fun at_ started => ?_,
-    fun site found inside same => unstaged site found (old found inside same) same⟩
+    fun site found inside same => unstaged site found (old found inside same) same,
+    fun site => by rw [declares]; exact placedStart site⟩
   · rcases items other inside with kept | ⟨fresh, _⟩
     · exact unstarted other kept started same
     · exact fresh (by rw [same]; exact below)
@@ -182,7 +188,7 @@ theorem Fired.shrink {s t : State} {item : OpenItem} (fired : Fired program s it
     (tokens : allQueuedTokens t = allQueuedTokens s)
     (issued : OccurrenceGrows s t) (slots : t.slots = s.slots) (items : ∀ other ∈ itemList t.openItems, other ∈ itemList s.openItems)
     (occurrences : ∀ found ∈ t.occurrences, found ∈ s.occurrences) : Fired program t item :=
-  fired.transport issued (scopes_congr scopes) (instanceOf_congr scopes named)
+  fired.transport (declaredAt_congr scopes (by rw [slots]) _) issued (scopes_congr scopes) (instanceOf_congr scopes named)
     (fun found inside => .inl (occurrences found inside)) (fun other inside => .inl (items other inside))
     (fun _ queued => by simpa [Queued, signals, tokens] using queued) (fun _ _ _ queued => signals ▸ queued)
     (.same slots) (fun _ _ _ _ _ _ queued => signals ▸ queued) fun _ _ queued => signals ▸ queued
@@ -244,7 +250,7 @@ theorem Fired.signal {s : State} {item : OpenItem} (fired : Fired program s item
     (notRaise : ∀ raised origin, signal ≠ .raise raised origin) :
     Fired program (s.signal signal) item := by
   rw [signal_eq]
-  refine fired.transport (.refl _) rfl (instanceOf_congr rfl rfl) (fun found inside => .inl inside)
+  refine fired.transport (declaredAt_congr (by rfl) (by rfl) _) (.refl _) rfl (instanceOf_congr rfl rfl) (fun found inside => .inl inside)
     (fun other inside => .inl (items_same inside rfl)) (fun request queued => ?_) (fun leave writes rule queued => ?_)
     (.same rfl)
     (fun scope activity trigger leave occurrence resume queued => ?_) fun raised origin queued => ?_
@@ -271,18 +277,25 @@ theorem openSubscription_fired {s : State} (formed : WellFormed program s) {item
       occurrence.scope = scope)
     (waits : AwaitsTrigger kind) (sited : Sited program kind element) (unjobbed : kind.view.job = none)
     (timedRole : kind.view.timer.isSome = true → TimerStands program site element) (fits : SiteFits program site kind element)
-    (unwaited : site = .wait → kind.view.signal = none := by intro; simp) :
+    (unwaited : site = .wait → kind.view.signal = none := by intro; simp)
+    (reopened : site = .start → site = item.site ∧ scope = item.scope ∧ element = item.element := by
+      first | (intro site; cases site) | (intro _; exact ⟨rfl, rfl, rfl⟩)) :
     WellFormed program (s.openSubscription kind element scope site).1 ∧
       Fired program (s.openSubscription kind element scope site).1 item := by
+  have placed : site = .start → ∃ child ∈ declaredAt program s scope,
+      StartsUnder program element child.header.id := fun started => by
+    obtain ⟨sameSite, rfl, rfl⟩ := reopened started
+    exact fired.2.2.2.2.2.2 (sameSite ▸ started)
   refine ⟨openSubscription_wellFormed formed kind element stands hangs waits sited
-    (jobStands := fun _ found => by simp only [unjobbed, reduceCtorEq] at found) timedRole fits unwaited, ?_⟩
+    (jobStands := fun _ found => by simp only [unjobbed, reduceCtorEq] at found) timedRole fits unwaited placed, ?_⟩
   have reserves := reserve_reserves s element scope site.role
   rw [openSubscription_eq, putItem_eq]
   generalize s.reserve element scope site.role = pair at reserves
   obtain ⟨t, reservation⟩ := pair
   dsimp only at reserves ⊢
   have fresh : ¬ OccurrenceIssued s reservation.id := reserves.fresh formed.issuer (reserves.placed ▸ stands)
-  refine fired.transport ((reserves.occurrenceGrows formed.issuer).trans
+  refine fired.transport (declaredAt_congr (by exact reserves.scopeMap) (by exact congrArg (·.instances) reserves.slots) _)
+    ((reserves.occurrenceGrows formed.issuer).trans
       (.of_same rfl rfl rfl (TableGrows.insert_insert (reserves.issuer formed.issuer) rfl))) reserves.scopes
     (fun x => by rw [← reserves.instances x]; apply instanceOf_congr <;> rfl) (fun found inside => ?_)
     (fun other inside => ?_) (fun _ queued => queued.shrink (fun _ member => reserves.signals ▸ member) (fun _ member => reserves.tokens ▸ member))
@@ -319,7 +332,7 @@ theorem withdrawHeld_fired {s : State} (formed : WellFormed program s) {item : O
       instances := instanceOf_congr rfl rfl,
       recorded := id, items := .refl _, tokens := .refl _, signals := .refl _, starts := fun _ => id,
       slots := slots, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce busy reach,
-    fired.transport (.refl _) rfl (instanceOf_congr rfl rfl) (fun found inside => .inl inside)
+    fired.transport (declaredAt_congr (by rfl) (by rfl) _) (.refl _) rfl (instanceOf_congr rfl rfl) (fun found inside => .inl inside)
       (fun other inside => .inl inside) (fun _ queued => queued) (fun _ _ _ queued => queued) slots
       (fun _ _ _ _ _ _ queued => queued) fun _ _ queued => queued⟩
 

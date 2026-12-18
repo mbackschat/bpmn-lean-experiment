@@ -329,7 +329,15 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
     formed.holders, formed.retainedIn, formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds, formed.queues,
     formed.covered.reitem (reachIn := index) (reporting := reported) fun item member => by
       obtain ⟨old, inside, rfl⟩ := back item member
-      rw [kept old]; exact ⟨old, inside, rfl, rfl, by simp [openItem_attachedTo_def]⟩, ?sited, ?stagedItems⟩
+      rw [kept old]; exact ⟨old, inside, rfl, rfl, by simp [openItem_attachedTo_def]⟩, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand⟩
+  case startsPlaced =>
+    intro item member site
+    obtain ⟨old, inside, rfl⟩ := back item member
+    obtain ⟨-, element, scope, -⟩ := keeps old
+    have oldSite : old.site = .start := by rw [kept old] at site; exact site
+    rw [element, scope]
+    exact (formed.startsPlaced old inside oldSite).imp fun _ held => ⟨declaredAt_kept (by rfl) (by rfl) held.1, held.2⟩
+  case instancesStand => exact formed.instancesStand.congr rfl rfl
   case stagedItems =>
     exact formed.stagedItems.rekind rfl (fun item => by rw [kept item]; exact ⟨rfl, rfl⟩) back
   case sited =>
@@ -504,6 +512,8 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
   itemRoles := by unfold ItemRoles; rw [sameItems]; exact formed.itemRoles
   sited := formed.sited.shrink (fun _ member => items_same member rfl) fun _ member => member
   stagedItems := formed.stagedItems.shrink (fun _ member => member) fun _ member => items_same member rfl
+  startsPlaced := formed.startsPlaced.congr rfl rfl fun _ member => items_same member rfl
+  instancesStand := formed.instancesStand.congr rfl rfl
   raises := fun raised origin queued => by
     have carried : Raisable program s origin := by
       rcases List.mem_append.mp (allSignals_append s _ ▸ queued) with old | new
@@ -707,6 +717,8 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
   settled := settled
   attachedReserved := by unfold AttachedReserved; rw [sameItems]; exact formed.attachedReserved
   typed := by unfold Typed; rw [sameItems]; exact formed.typed
+  startsPlaced := formed.startsPlaced.congr rfl same.instances fun _ member => member
+  instancesStand := formed.instancesStand.congr rfl same.instances
   worked := by unfold Worked; rw [sameItems]; exact formed.worked
   roles := formed.roles
   bodyRoles := formed.bodyRoles
@@ -799,7 +811,8 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
     formed.covered.within (.same rfl) rfl (fun _ member => member) (fun _ member => items_same member rfl) (.refl _)
       (.of_same rfl rfl (.refl _)) (.of_same rfl rfl rfl (.refl _)) queuedOld fun _ => id,
     formed.sited.shrink (fun _ member => items_same member rfl) fun _ member => member,
-    formed.stagedItems.shrink (fun _ member => member) fun _ member => items_same member rfl⟩
+    formed.stagedItems.shrink (fun _ member => member) fun _ member => items_same member rfl,
+    formed.startsPlaced.congr rfl rfl fun _ member => items_same member rfl, formed.instancesStand.congr rfl rfl⟩
   · rcases List.mem_append.mp (tokens ▸ member) with old | new
     · exact formed.owned.tokenScopes token old
     · obtain ⟨flow, _, rfl⟩ := List.mem_map.mp new

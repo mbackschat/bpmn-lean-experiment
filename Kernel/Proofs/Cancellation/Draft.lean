@@ -76,10 +76,10 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
   openMessage s _ occurrence same _ _ _ _ _ _ := by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]; exact same
   openSignal s _ occurrence same _ _ _ _ _ _ := by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]; exact same
   openConditional s _ occurrence same _ _ _ _ _ := by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]; exact same
-  subscribeTimer s _ _ _ _ same _ _ _ _ _ _ _ := by rw [openSubscription_journal]; exact same
-  subscribeMessage s _ _ _ _ same _ _ _ _ _ _ := by rw [openSubscription_journal]; exact same
-  subscribeSignal s _ _ _ _ same _ _ _ _ _ _ _ := by rw [openSubscription_journal]; exact same
-  subscribeConditional s _ _ _ _ same _ _ _ _ _ _ := by rw [openSubscription_journal]; exact same
+  subscribeTimer s _ _ _ _ same _ _ _ _ _ _ _ _ := by rw [openSubscription_journal]; exact same
+  subscribeMessage s _ _ _ _ same _ _ _ _ _ _ _ := by rw [openSubscription_journal]; exact same
+  subscribeSignal s _ _ _ _ same _ _ _ _ _ _ _ _ := by rw [openSubscription_journal]; exact same
+  subscribeConditional s _ _ _ _ same _ _ _ _ _ _ _ := by rw [openSubscription_journal]; exact same
   follow s _ _ _ same _ _ := by
     rw [Laws.State.rekindItem_eq, openSubscription_journal]
     exact same

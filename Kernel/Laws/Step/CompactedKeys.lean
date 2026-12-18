@@ -579,6 +579,72 @@ theorem compact_runTriggers (ran : compactSpec schedule start log s = .ok t) (ke
   rw [renamed]
   exact compact_counted ran keyed issued.slots (by rw [← renamed]; exact live) (counted old oldIn)
 
+/-- The instance slot at a standing scope occurrence's renamed key after a commit is the one at its key before: the
+renaming moves each slot with its root (`InstancesStand`) and keeps standing keys apart (`standing_apart`). -/
+theorem compact_instanceAt (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
+    (issued : IssuedBelow s) (rooted : Rooted s) (stand : InstancesStand s) {x : ScopeOccurrenceId}
+    (standing : x ∈ standingKeys s) :
+    t.slots.instances[renameScope (commitRenaming schedule start log s) x]? = s.slots.instances[x]? := by
+  rcases compact_instances ran with ⟨same, rfl⟩ | moved
+  · rw [renameScope_id same]
+  have covers := covers_instances (schedule := schedule) (start := start) (log := log) counted issued rooted stand
+  rw [moved, renameInstances_eq, covers.movedAt.moveFound_eq rfl]
+  cases found : s.slots.instances[x]? with
+  | some v => exact (Keyed.moveAll_getElem? covers.apart _ v).mpr ⟨(x, v), found, rfl⟩
+  | none =>
+    cases there : (moveAll (fun k v => (renameScope (commitRenaming schedule start log s) k, v))
+        s.slots.instances)[renameScope (commitRenaming schedule start log s) x]? with
+    | none => rfl
+    | some v =>
+      obtain ⟨e, held, named⟩ := (Keyed.moveAll_getElem? covers.apart _ v).mp there
+      have same := standing_apart counted rooted issued _ (stand _ _ held) _ standing (congrArg Prod.fst named)
+      rw [same, found] at held
+      cases held
+
+/-- An instance slot a commit leaves is keyed by a standing scope occurrence: the renaming moves each with its root. -/
+theorem compact_instancesStand (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
+    (issued : IssuedBelow s) (rooted : Rooted s) (stand : InstancesStand s) : InstancesStand t := by
+  intro k v found
+  rcases compact_instances ran with ⟨_, rfl⟩ | moved
+  · exact stand k v found
+  have covers := covers_instances (schedule := schedule) (start := start) (log := log) counted issued rooted stand
+  rw [moved, renameInstances_eq, covers.movedAt.moveFound_eq rfl] at found
+  obtain ⟨e, held, named⟩ := Keyed.moveAll_getElem?_of found
+  have same : renameScope (commitRenaming schedule start log s) e.1 = k := congrArg Prod.fst named
+  rw [← same]
+  exact (compact_scopes ran).mpr (List.mem_map_of_mem (stand e.1 e.2 held))
+
+/-- What a renamed scope occurrence declares is what it declared: renaming keeps its element, whether it is a called
+root, and its instance slot. -/
+theorem childrenOf_renamed {s t : State} {program : Program} {x y : ScopeOccurrenceId} {old entry : ScopeOccurrence}
+    (was : s.scopeOf? x = some old) (now : t.scopeOf? y = some entry) (element : entry.element = old.element)
+    (called : entry.calledInstance.isSome = old.calledInstance.isSome)
+    (slot : t.slots.instances[y]? = s.slots.instances[x]?) : declaredAt program t y = declaredAt program s x := by
+  rw [← childrenOf_declaredAt, ← childrenOf_declaredAt, childrenOf_eq, childrenOf_eq, was, now, slot]
+  simp only [Option.bind_some, element]
+  cases a : entry.calledInstance <;> cases b : old.calledInstance <;> simp only [a, b, Option.isSome_none,
+    Option.isSome_some, Bool.false_eq_true, Bool.true_eq_false] at called ⊢ <;>
+    cases s.slots.instances[x]?.bind (·.definition) <;> rfl
+
+/-- **`StartsPlaced` across the commit**: an item's scope occurrence and the instance slot there move together under
+the renaming (`compact_instanceAt`). -/
+theorem compact_startsPlaced {program : Program} (ran : compactSpec schedule start log s = .ok t)
+    (counted : CountersFrom start s) (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s) (distinct : Distinct s)
+    (stand : InstancesStand s) (placed : StartsPlaced program s) : StartsPlaced program t := by
+  intro item member site
+  obtain ⟨old, inside, rfl⟩ := compact_item ran member
+  have oldSite : old.site = .start := by cases hs : old.site <;> simp [hs] at site ⊢
+  obtain ⟨entry, entryIn, named⟩ := List.mem_map.mp (owned.itemScopes old inside)
+  have kept := compact_scopeRecord_mem ran (scopeList_nodup distinct.scopesKeyed) (standing_apart counted rooted issued) entryIn
+  have children : declaredAt program t (renameScope (commitRenaming schedule start log s) entry.id) =
+      declaredAt program s entry.id :=
+    childrenOf_renamed (scopeOf?_of_mem distinct.scopesKeyed entryIn)
+      (scopeOf?_of_mem (compact_scopesKeyed ran distinct.scopesKeyed) kept) rfl (by simp only [Option.isSome_map])
+      (compact_instanceAt ran counted issued rooted stand (List.mem_map_of_mem entryIn))
+  simp only
+  rw [← named, children, named]
+  exact placed old inside oldSite
+
 end Keys
 
 /-! ## `WellFormed` across the commit -/
@@ -774,6 +840,8 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
       compact_keyed ran distinct.items, compact_scopesKeyed ran distinct.scopesKeyed,
       compact_keysDistinct ran counted formed rfl rfl issued owned rooted distinct (ordered_activations formed.activations)
         orderedCounted⟩
+  have placedAfter := compact_startsPlaced ran counted issued owned rooted distinct (formed.instancesStand.congr rfl rfl)
+    (formed.startsPlaced.congr rfl rfl fun _ member => member)
   exact {
     issued := issuedAfter, distinct := distinctAfter
     startedOnce := compact_startedOnce ran once
@@ -799,14 +867,14 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     itemRoles := compact_itemRoles' ran counted issued owned rooted keys formed.itemRoles
     sited := compact_sited ran counted issued owned rooted keys formed.sited
     stagedItems := compact_stagedItems ran counted issued owned rooted keys formed.stagedItems
+    startsPlaced := placedAfter, instancesStand := compact_instancesStand ran counted issued rooted (formed.instancesStand.congr rfl rfl)
     issuer := compact_issuerFresh ran
     busy := compact_busy ran covers (unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl)
     tokensIn := compact_tokensIn ran fun _ _ => by simp
     owners := compact_owners ran covers distinct.scopesKeyed formed.owners
     attached := compact_attached ran covers distinct.items formed.attached
     elements := compact_elements ran covers distinct.items formed.elements
-    holders := compact_holders ran formed.holders
-    retainedIn := compact_retainedIn ran formed.retainedIn
+    holders := compact_holders ran formed.holders, retainedIn := compact_retainedIn ran formed.retainedIn
     resumes := compact_resumes ran formed.resumes
     reach := compact_reachCounted ran covers (unqueueAll_reach formed.reach rfl rfl rfl rfl rfl rfl)
     called := compact_called ran covers formed.called

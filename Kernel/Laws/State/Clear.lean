@@ -41,6 +41,10 @@ structure Cleared (before after : State) (scope : ScopeOccurrenceId) (keep : Lis
     after.itemOrdinals.getD occurrence.id 0 = before.itemOrdinals.getD occurrence.id 0
   tokensSublist : (allQueuedTokens after).Sublist (allQueuedTokens before)
   instances : ∀ x ∈ scopeIds after, after.instanceOf x = before.instanceOf x
+  /-- The instance slots of what stands stay, so what each declares does (`StartsPlaced`). -/
+  instanceSlots : ∀ x ∈ scopeIds after, after.slots.instances[x]? = before.slots.instances[x]?
+  /-- No instance slot is added, and none stays strictly within `scope` (`InstancesStand`). -/
+  instanceKeys : ∀ k v, after.slots.instances[k]? = some v → before.slots.instances[k]? = some v ∧ ¬ StrictlyWithin before k scope
   activations : after.activations = before.activations
   /-- The occurrence counters of what stands stay: nothing is issued. -/
   counters : ∀ x ∈ scopeIds after, ∀ element, occurrenceCount after x element = occurrenceCount before x element
@@ -300,6 +304,22 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
       fun _ member => cleared.occurrencesSublist.subset member
   · exact formed.stagedItems.shrink (fun _ member => cleared.occurrencesSublist.subset member)
       fun _ member => cleared.openItemsSub.items member
+  · intro item member site
+    obtain ⟨old, left⟩ := (cleared.items item).mp member
+    obtain ⟨occurrence, inside, facts⟩ := formed.owned.itemOccurrences item old
+    obtain ⟨named, _, placed⟩ := facts
+    have standing : item.scope ∈ scopeIds after := by
+      rw [← placed]
+      refine occurrenceStays occurrence inside ?_
+      rcases left with outside | keeps
+      · exact .inl (placed ▸ outside)
+      · exact .inr (named ▸ keeps)
+    rw [declaredAt_at (scopeEntry_sub cleared.scopesSub (cleared.scopesSub.keyed formed.distinct.scopesKeyed) standing)
+      (cleared.instanceSlots _ standing)]
+    exact formed.startsPlaced item old site
+  · intro k v found
+    obtain ⟨was, outside⟩ := cleared.instanceKeys k v found
+    exact stays k (formed.instancesStand k v was) outside
 
 /-! ## Pruning occurrences and items -/
 
@@ -362,7 +382,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand⟩
   case queues =>
     exact formed.queues.kept (fun _ inside => prunes.queued ▸ inside) (fun _ inside => prunes.queuedSignals ▸ inside)
       (fun _ inside => prunes.outboxes ▸ inside) fun _ held => prunes.transitions ▸ held
@@ -455,6 +475,8 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   case itemRoles => exact formed.itemRoles.shrink (fun _ member => items member) fun _ member => kept member
   case sited => exact formed.sited.shrink (fun _ member => items member) fun _ member => kept member
   case stagedItems => exact formed.stagedItems.shrink (fun _ member => kept member) fun _ member => items member
+  case startsPlaced => exact formed.startsPlaced.congr prunes.scopeMap (by rw [prunes.slots]) items
+  case instancesStand => exact formed.instancesStand.congr prunes.scopeMap (by rw [prunes.slots])
   case issuer => exact formed.issuer.same prunes.issued prunes.issuing prunes.issueNext prunes.transitions
   case holders => exact prunes.slots ▸ formed.holders
   case retainedIn => exact prunes.slots ▸ formed.retainedIn
@@ -498,6 +520,10 @@ structure Left (before after : State) (scope : ScopeOccurrenceId) : Prop where
     after.itemOrdinals.getD occurrence.id 0 = before.itemOrdinals.getD occurrence.id 0
   tokensSublist : (allQueuedTokens after).Sublist (allQueuedTokens before)
   instances : ∀ x ∈ scopeIds after, after.instanceOf x = before.instanceOf x
+  /-- The instance slots of what stands stay, so what each declares does (`StartsPlaced`). -/
+  instanceSlots : ∀ x ∈ scopeIds after, after.slots.instances[x]? = before.slots.instances[x]?
+  /-- No instance slot is added, and none stays within `scope` (`InstancesStand`). -/
+  instanceKeys : ∀ k v, after.slots.instances[k]? = some v → before.slots.instances[k]? = some v ∧ ¬ Within before k scope
   activations : after.activations = before.activations
   occurrenceGrows : OccurrenceGrows before after
   /-- Only the counters of the scope occurrences removed go. -/
@@ -573,7 +599,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand⟩
   case queues => exact formed.queues.ofKept left.queues left.outboxes left.transitions
   case covered =>
     exact formed.covered.shrink (order := Nat.le_of_eq left.nextOrder.symm) (fun _ member => left.scopesSubset member) (fun _ member => kept member)
@@ -690,6 +716,17 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
     exact formed.itemRoles.shrink (fun _ member => left.openItemsSub.items member) fun _ member => kept member
   case sited => exact formed.sited.shrink (fun _ member => left.openItemsSub.items member) fun _ member => kept member
   case stagedItems => exact formed.stagedItems.shrink (fun _ member => kept member) fun _ member => left.openItemsSub.items member
+  case startsPlaced =>
+    intro item member site
+    obtain ⟨old, outside⟩ := (left.items item).mp member
+    have standing := stays _ (formed.owned.itemScopes item old) outside
+    rw [declaredAt_at (scopeEntry_sub left.scopesSub (left.scopesSub.keyed formed.distinct.scopesKeyed) standing)
+      (left.instanceSlots _ standing)]
+    exact formed.startsPlaced item old site
+  case instancesStand =>
+    intro k v found
+    obtain ⟨was, outside⟩ := left.instanceKeys k v found
+    exact stays k (formed.instancesStand k v was) outside
   case raises =>
     exact formed.raises.transport (fun _ _ queued => left.signals ▸ queued) grows left.occurrenceGrows fun _ member _ => kept member
   case issuer => exact formed.issuer.same left.issued left.issuing left.issueNext left.transitions

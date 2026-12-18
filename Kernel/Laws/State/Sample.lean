@@ -468,6 +468,9 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
   stagedItems := fun occurrence member holds => by
     simp only [sample, occurrences_eq, mem_sampleOccurrences] at member
     rcases member with rfl | rfl | rfl <;> exact (not_stagedInstance_flow (by rfl) holds).elim
+  startsPlaced := fun item member started => by
+    rcases mem_sample_items.mp member with rfl | rfl <;> cases started
+  instancesStand := fun _ _ found => by simp [sample] at found
   issuer := ⟨fun _ _ held => by simp [sample] at held, fun _ _ held => by simp [sample] at held,
     fun _ _ _ held => by simp [sample] at held⟩
   holders := fun _ _ => by simp [sample]

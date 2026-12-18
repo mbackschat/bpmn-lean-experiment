@@ -351,6 +351,16 @@ theorem covers_variables (counted : CountersFrom start u) (issued : IssuedBelow 
       standing_apart counted rooted issued _ (standing k v found) _ (standing k' v' found') same⟩
   rw [standing_fixed (schedule := schedule) (start := start) (log := log) issued (standing k v found) committed]
 
+/-- The instance slots: each sits under a standing scope occurrence's key (`InstancesStand`). -/
+theorem covers_instances (counted : CountersFrom start u) (issued : IssuedBelow u) (rooted : Rooted u)
+    (stand : InstancesStand u) :
+    TouchedCovers (fun k v => (renameScope (commitRenaming schedule start log u) k, v)) ScopeOccurrenceId.fresh
+      (touchedScopes u.issued) u.slots.instances :=
+  ⟨fun k v found committed => by
+      rw [standing_fixed (schedule := schedule) (start := start) (log := log) issued (stand k v found) committed],
+    fun k v found fresh => standing_listed issued (stand k v found) fresh, touchedScopes_nodup _,
+    fun k v k' v' found found' same => standing_apart counted rooted issued _ (stand k v found) _ (stand k' v' found') same⟩
+
 /-- The occurrences: one under a committed key holds a committed position and activation and a continuation of
 committed identities (`RenameCovered.occurrences`), and its scope occurrence is its key's (`Owned.occurrenceKeys`). -/
 theorem covers_occurrences (counted : CountersFrom start u) (issued : IssuedBelow u) (owned : Owned u) (rooted : Rooted u)

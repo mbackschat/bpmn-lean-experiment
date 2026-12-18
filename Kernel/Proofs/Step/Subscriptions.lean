@@ -123,30 +123,31 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
   openConditional _ detail occurrence formed member begun unstarted role caught :=
     have sited := Laws.State.conditional_sited (program := program) occurrence.element detail
     Laws.State.openItem_wellFormed formed _ member begun unstarted role sited.1 sited.2 fun _ => .inr caught
-  subscribeTimer _ detail element _ _ formed role stands hangs reservable declared repeating _ := by
+  subscribeTimer _ detail element _ _ formed role stands hangs reservable declared repeating _ placed := by
     obtain ⟨entry, inside, named⟩ := stands
     have sited := Laws.State.timer_sited detail (.inl reservable) repeating
     exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs
       (Laws.State.triggers_await.1 detail) sited.1 (jobStands := fun _ found => by rw [sited.2] at found; cases found)
-      (timedRole := fun _ => .inl ⟨role, reservable⟩) (fits := Laws.State.timer_fits detail declared)
-  subscribeMessage _ detail element _ _ formed role stands hangs reservable declared _ := by
+      (timedRole := fun _ => .inl ⟨role, reservable⟩) (fits := Laws.State.timer_fits detail declared) (placed := placed)
+  subscribeMessage _ detail element _ _ formed role stands hangs reservable declared _ placed := by
     obtain ⟨entry, inside, named⟩ := stands
     have sited := Laws.State.message_sited detail (.inr reservable)
     exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs
       (Laws.State.triggers_await.2.1 detail) sited.1 (jobStands := fun _ found => by rw [sited.2] at found; cases found)
-      (timedRole := by simp) (fits := Laws.State.message_fits detail declared)
-  subscribeSignal _ detail element _ _ formed role unwaited stands hangs reservable declared _ := by
+      (timedRole := by simp) (fits := Laws.State.message_fits detail declared) (placed := placed)
+  subscribeSignal _ detail element _ _ formed role unwaited stands hangs reservable declared _ placed := by
     obtain ⟨entry, inside, named⟩ := stands
     have sited := Laws.State.signal_sited detail reservable
     exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs
       (Laws.State.triggers_await.2.2.1 detail) sited.1 (jobStands := fun _ found => by rw [sited.2] at found; cases found)
       (timedRole := by simp) (fits := Laws.State.signal_fits detail declared) (unwaited := fun waited => absurd waited unwaited)
-  subscribeConditional _ detail element _ _ formed role stands hangs _ declared _ := by
+      (placed := placed)
+  subscribeConditional _ detail element _ _ formed role stands hangs _ declared _ placed := by
     obtain ⟨entry, inside, named⟩ := stands
     have sited := Laws.State.conditional_sited (program := program) element detail
     exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs
       (Laws.State.triggers_await.2.2.2 detail) sited.1 (jobStands := fun _ found => by rw [sited.2] at found; cases found)
-      (timedRole := by simp) (fits := Laws.State.conditional_fits detail declared)
+      (timedRole := by simp) (fits := Laws.State.conditional_fits detail declared) (placed := placed)
   follow _ item next failed formed member recurring := by
     obtain ⟨timer, found, recurs⟩ := recurring
     have timed : item.kind.view.timer.isSome = true := by rw [found]; rfl
@@ -159,6 +160,7 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
       (jobStands := fun _ found => by rw [sited.2] at found; cases found)
       (timedRole := fun _ => (formed.sited item member).2.2.1 timed)
       (fits := Laws.State.SiteFits.rekindTimer (formed.sited item member).2.2.2 timed next)
+      (placed := formed.startsPlaced item member)
     have inside := Laws.State.openSubscription_mem formed member (.timer next) item.element stands item.site
     have kept := Laws.State.timer_sited failed reservable fun _ => repeating recurs
     exact Laws.State.rekindItem_wellFormed opened item.id (.timer failed)

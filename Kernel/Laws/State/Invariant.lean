@@ -762,6 +762,32 @@ def ItemRoles (s : State) : Prop :=
   ∀ item ∈ itemList s.openItems, ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence →
     occurrence.role = item.site.role
 
+/-- `element` is a start Event of the program whose header names `parent`, its Event Sub-Process (`Declares` at a start
+site), read off the program's elements so that no reader assumes distinct identifiers. -/
+def StartsUnder (program : Program) (element parent : ElementId) : Prop :=
+  ∃ start ∈ program.elements, start.header.id = element ∧ start.start?.bind (·.1.parent) = some parent
+
+/-- What the scope occurrence `scope` declares, read off `s`'s scope map and instance slots as `State.childrenOf` reads it
+(`Laws.State.childrenOf_declaredAt`): the laws below `Kernel.Laws.State`, which see no body of `Kernel.State`, keep it
+field by field. -/
+def declaredAt (program : Program) (s : State) (scope : ScopeOccurrenceId) : List Element :=
+  let entry := s.scopeMap[scope]?.filter (·.id == scope)
+  match entry.bind (·.calledInstance), s.slots.instances[scope]?.bind (·.definition) with
+  | some _, some definition => ((program.processes.find? (·.definition == definition)).map program.processChildren).getD []
+  | _, _ => program.children (entry.bind (·.element))
+
+/-- An Event Sub-Process start's item stands in a scope occurrence that declares its Event Sub-Process
+(`declaredAt`, `State.childrenOf`), where `Feature.Subscriptions.openStarts` opens it, so the job the Event Sub-Process's
+`asyncBefore` stands there numbers on a counter that scope occurrence declares (R-06, `Feature.Flow.openJob`). -/
+def StartsPlaced (program : Program) (s : State) : Prop :=
+  ∀ item ∈ itemList s.openItems, item.site = .start → ∃ child ∈ declaredAt program s item.scope,
+    StartsUnder program item.element child.header.id
+
+/-- Every instance slot is keyed by a standing scope occurrence: `State.enterCalled` writes one for the root it enters,
+and clearing or leaving a scope occurrence removes the slots of what it removes (`FeatureSlots.clear`,
+`State.leaveScope`), so the commit renames each slot with its root (`State.renameInstances`, `StartsPlaced`). -/
+def InstancesStand (s : State) : Prop := ∀ k v, s.slots.instances[k]? = some v → k ∈ scopeIds s
+
 /-- The busy index counts `busyScopes` (DC21, DC29): each scope occurrence's count is its multiplicity there, zero when
 absent, so a reader may take the index for the list. Every writer of a family the list reads moves the index with it
 (`Kernel.Laws.State.BusyIndex`). -/
@@ -853,6 +879,8 @@ structure WellFormed (program : Program) (s : State) : Prop where
   covered : RenameCovered s
   sited : ItemsSited program s
   stagedItems : StagedItems s
+  startsPlaced : StartsPlaced program s
+  instancesStand : InstancesStand s
 
 /-- **DC23's `record`**: a parked arrival's occurrence record, while one stands, arrived by the arrival's flow, in the
 arrival's scope occurrence (`Owned.occurrenceKeys`), at the element the flow leads to (`ParkedTargets`,

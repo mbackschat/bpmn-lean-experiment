@@ -536,6 +536,18 @@ theorem compact_compensation {start : State} {log : RunLog} {s t : State} (ran :
   rw [frame, renameState_eq]
   exact .inr rfl
 
+/-- The instance slots a commit leaves: the settled state's under a renaming that fixes every issue, else moved with
+their roots at the scope occurrences the closure issued (`State.renameInstances`). -/
+theorem compact_instances {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) :
+    ((∀ issue, commitRenaming schedule start log s issue = issue) ∧ t = s) ∨
+      t.slots.instances = renameInstances (commitRenaming schedule start log s) (touchedScopes s.issued) s.slots.instances := by
+  rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
+  · exact .inl ⟨commitRenaming_empty empty, rfl⟩
+  have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted
+  rw [frame, renameState_eq]
+  exact .inr rfl
+
 /-- A commit keeps the parking order index indexing the arrivals: the renaming moves the places of the arrivals the
 closure touched (`State.renameParkedIndex`, `State.touchedArrivals`), which are all it renames (`kept`), keeping their keys apart (`apart`), and a
 commit that renames nothing leaves the state as it was. -/
