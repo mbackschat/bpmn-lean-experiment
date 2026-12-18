@@ -2914,6 +2914,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/signal-broadcast-population/broadcast-two-catch-splits.population-cibseven-evidence.json",
+    "firstDifference": "result.steps[0].resolution.entries.length",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/signal-broadcast-population/sibling-branch-cascade.population-cibseven-evidence.json",
     "firstDifference": "result.processStates[0].openWaits[0].detail.assignee",
     "owners": [
