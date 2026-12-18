@@ -595,8 +595,8 @@ theorem raise_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagat
         (fun _ member => by rw [steady.scopes, scopes] at member; exact member)
         (fun _ _ found => by rw [instances, entries] at found; exact found) linked
         (.inr ⟨raised, origin, Laws.State.mem_allSignals_of heads, rfl, rfl⟩)) listed).1
-  · exact Laws.Propagation.searchScopes_keeps ops search popped _ _ _ _ _ holds settled thrown (.refl _) (.inl rfl)
-      searched
+  · exact Laws.Propagation.searchScopes_keeps ops search popped _ _ _ _ _ holds settled thrown (.refl _)
+      (Laws.Propagation.ownStart_reached ctx origin state) searched
 
 /-- Writing a Scope's start values changes the variable sets alone, so it keeps the begin's frame. -/
 theorem writeOutputs_frame {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer}

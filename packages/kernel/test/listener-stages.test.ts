@@ -16,8 +16,8 @@ import { decodeProgram, hostViewJson, step, stimulusFromJson } from "./lean-pair
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, boundary, end, eventSubProcess, flow, juel, mapping, replace, scope, task, userWork, variable, wired, withEventSubProcessStart,
-  withFlows, withOptions,
+  activity, append, base, boundary, end, endAfter, errorTrigger, eventSubProcess, flow, juel, mapping, replace, scope, start, task, userWork,
+  variable, wired, withEventSubProcessStart, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -100,6 +100,24 @@ function besideSubProcess(): Program {
  */
 const taskOpened = (state: State): boolean => (state as unknown as { journal: { opened?: { kind: { tag: string } }[] }[] }).journal
   .some((entry) => (entry.opened ?? []).some((opened) => opened.kind.tag === "userTask"));
+
+/**
+ * The Sub-Process `T` (`TS -> end`) with a start listener, its own interrupting Error Event Sub-Process `X` catching
+ * `C`, and `boundaries`, under CIB's reading of an interrupted scope's end.
+ */
+function ownHandler(boundaries: Json[] = []): Program {
+  const json = withEventSubProcessStart(endAfter(append(task(scope("T", "embedded", {}, { listeners: [handler("start")], boundaries }))(base()),
+    start("TS", null, [], "T"), scope("X", eventSubProcess(errorTrigger({ code: "C" }), true), {}, {}, "T")), "TS"), "X");
+  const decoded = decodeProgram(wired(withOptions(json,
+    { ...cibOptions, abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return decoded.value;
+}
+const raising = (code: string): Json => ({ kind: "raised", code, message: "m", writes: [] });
+/** Whether the run journalled an occurrence of `element` as started. */
+const began = (state: State, element: string): boolean =>
+  (state as unknown as { journal: { started?: { occurrence: { element: string } }[] }[] }).journal
+    .some((entry) => (entry.started ?? []).some((started) => started.occurrence.element === element));
 
 type OpenView = { openWaits: { userTask: { inputs: unknown } }[] };
 const openOf = (keyed: Program, state: State): OpenView["openWaits"] => (hostViewJson(keyed, state) as OpenView).openWaits;
@@ -196,4 +214,17 @@ test("a start listener's write offered to an item open beside the begin fires it
   const hit = started(keyed, [startAnswer(0, ranHit)]);
   assert.deepEqual([openOf(keyed, hit), taskOpened(hit)], [[], false]);
   assert.equal(taskOpened(started(keyed, [startAnswer(0, { kind: "ran", writes: [] })])), true);
+});
+
+test("a Sub-Process's start listener raise is searched from its own scope: its own Error Event Sub-Process catches it", () => {
+  const keyed = ownHandler();
+  const caught = started(keyed, [startAnswer(0, raising("C"))]);
+  assert.deepEqual([caught.status, began(caught, "XS"), began(caught, "TS")], ["completed", true, false]);
+  assert.equal(started(keyed, [startAnswer(0, raising("D"))]).status, "failed");
+});
+
+test("at a Sub-Process's own level its Error Event Sub-Process precedes its Error boundary", () => {
+  const keyed = ownHandler([boundary("B", errorTrigger({ code: "C" }), { outgoing: ["b1"] })]);
+  const caught = started(keyed, [startAnswer(0, raising("C"))]);
+  assert.deepEqual([began(caught, "XS"), began(caught, "B")], [true, false]);
 });

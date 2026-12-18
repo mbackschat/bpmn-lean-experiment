@@ -197,6 +197,9 @@ theorem hostLeaves_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Pro
   · cases ran
     exact ⟨holds, .refl _, rfl⟩
   · rename_i host hosted
+    split at ran
+    · cases ran
+      exact ⟨holds, .refl _, rfl⟩
     obtain ⟨written, wrote, made⟩ := ok_map ran
     subst made
     obtain ⟨kept, steady, instances⟩ := search.mappedErrorOutputs _ _ _ _ holds wrote
@@ -495,6 +498,36 @@ theorem searchScopes_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
         · exact searchScopes_keeps ops search popped fuel _ _ _ _ kept (settled.steady steady)
             (thrown.steady steady.occurrences) (walked.trans steady) (.inr standing) ran
 
+/-- The search starts at the raise's scope occurrence, or, from a Scope's own scope occurrence (`ownStart?`), while that
+raise's scope occurrence stands. -/
+theorem ownStart_reached (ctx : Ctx) (origin : Origin) (state : State) :
+    some ((Feature.Propagation.ownStart? ctx origin state).getD origin.scope) = some origin.scope ∨
+      origin.scope ∈ Laws.State.scopeIds state := by
+  cases start : Feature.Propagation.ownStart? ctx origin state with
+  | none => exact .inl rfl
+  | some own =>
+    unfold Feature.Propagation.ownStart? at start
+    split at start
+    · cases start
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at start
+    obtain ⟨_, _, rest⟩ := start
+    obtain ⟨_, _, rest⟩ := rest
+    obtain ⟨entry, found, _⟩ := rest
+    have ⟨inside, named⟩ := Laws.State.scopeOf?_some found
+    exact .inr (List.mem_map.mpr ⟨entry, inside, named⟩)
+
+/-- **An Error exit's re-raise searches from its own scope occurrence alone**: a raise whose catch its throw decided
+(`Origin.decided`) never starts inside the Scope that raises it, whose level the Error left; only a listener raise,
+which carries no decided catch, does (D3). -/
+theorem ownStart?_decided {ctx : Ctx} {origin : Origin} {state : State} (decided : origin.decided.isSome) :
+    Feature.Propagation.ownStart? ctx origin state = none := by
+  unfold Feature.Propagation.ownStart?
+  split
+  · rfl
+  · rename_i none_
+    rw [none_] at decided
+    cases decided
+
 /-- `Hooks.raise`: a raise from a host one of whose boundaries catches it fires that boundary after the host's
 Error-path writes and its leave; any other raise searches outward from its scope occurrence. -/
 theorem raise_spec {hooks : Feature.Propagation.PropagationHooks} {ctx : Ctx} {raised : Raised} {origin : Origin}
@@ -502,8 +535,8 @@ theorem raise_spec {hooks : Feature.Propagation.PropagationHooks} {ctx : Ctx} {r
     (∃ boundary writes host left, (origin.host = some host ∧ boundary ∈ Feature.Propagation.boundariesOf ctx origin.element) ∧
       hooks.mappedErrorOutputs ctx origin (lastWrites writes) state = .ok left ∧
       after = boundary.fire none none origin.scope [] (Feature.Propagation.raisedLeave host left)) ∨
-    Feature.Propagation.searchScopes hooks ctx raised origin state (state.scopeMap.size + 1) none (some origin.scope) =
-      .ok after := by
+    Feature.Propagation.searchScopes hooks ctx raised origin state (state.scopeMap.size + 1) none
+      (some ((Feature.Propagation.ownStart? ctx origin state).getD origin.scope)) = .ok after := by
   unfold Feature.Propagation.raise at ran
   dsimp only at ran
   split at ran
@@ -787,7 +820,10 @@ theorem hostLeaves_quiet {origin : Origin} {removed : Option ScopeOccurrenceId} 
   split at ran
   · cases ran
     exact .refl _
-  · obtain ⟨written, wrote, made⟩ := ok_map ran
+  · split at ran
+    · cases ran
+      exact .refl _
+    obtain ⟨written, wrote, made⟩ := ok_map ran
     subst made
     have quieted := calm.mappedErrorOutputs _ _ _ _ wrote
     split

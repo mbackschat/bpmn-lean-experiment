@@ -79,6 +79,7 @@ import {
   semanticFailure,
   ownVariables,
   occurrenceOf,
+  localScope,
   scopeOf,
   orderedSize,
   outputValues,
@@ -187,14 +188,32 @@ function exitDetour(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin: O
  *
  * `removed` is the scope occurrence what follows the decision clears: the root when the instance ends, the event scope
  * of an interrupting catcher, `null` when nothing is cleared. An Activity inside it is cancelled with it, so it queues no
- * leave of its own, which would run first and advance a compensation run that ends with the region.
+ * leave of its own, which would run first and advance a compensation run that ends with the region. A raising Scope
+ * whose catcher removes its own scope occurrence (`ownStart`) does not leave, its own Event Sub-Process running inside
+ * it or its boundary taking it.
  */
 function hostLeaves(hooks: PropagationHooks, ctx: Ctx, origin: Origin, removed: ScopeOccurrenceId | null, state: State): Outcome {
   const host = origin.host;
   if (host === null) return committed(state);
+  if (removed !== null && removed === ownStart(ctx, origin, state)) return committed(state);
   const written = hooks.mappedErrorOutputs(ctx, origin, [], state);
   if (!written.ok || (removed !== null && insideHas(written.value, removed, origin.scope))) return written;
   return committed(raisedLeave(host, written.value));
+}
+
+/**
+ * The scope occurrence a raising Scope owns, while it stands: CIB runs a Sub-Process's start and end listeners on its own
+ * scope execution and searches their error from there (`BpmnExceptionHandler.propagateException`), so the Sub-Process's
+ * own Event Sub-Processes are offered first, before its boundaries, which follow at the same level since an Error Event
+ * Sub-Process start precedes a boundary (`BpmnParse.java:1221`, `ErrorEventDefinition.comparator`). `null` for any other
+ * raise, whose search starts at its scope occurrence, and for an Error exit's re-raise, whose catch its throw decided
+ * outside the level the Error left (`Origin.decided`; no listener raise carries one).
+ */
+export function ownStart(ctx: Ctx, origin: Origin, state: State): ScopeOccurrenceId | null {
+  if (origin.host === null || origin.decided !== null) return null;
+  const element = programElement(ctx.program, origin.element);
+  if (element === null || elementScope(element) === null || scopeOf(state, origin.scope) === null) return null;
+  return localScope(state, origin.host);
 }
 
 /** The leave of the Activity `host`, which raised: its completion as raised, with nothing left to write. */
@@ -580,9 +599,10 @@ function searchScopes(
  * standing, and it leaves where the search decides (`hostLeaves`).
  */
 export function raise(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin: Origin, state: State): Outcome {
+  const own = ownStart(ctx, origin, state);
   const hostBoundaries = decidedOnly(origin, (scope) => origin.host !== null && exitOwner(state, scope)?.id === origin.host,
     (boundary) => boundary.id,
-    ctxRunsAsInstance(ctx, state, origin.element, origin.scope) ? [] : boundariesOf(ctx, origin.element));
+    ctxRunsAsInstance(ctx, state, origin.element, origin.scope) || own !== null ? [] : boundariesOf(ctx, origin.element));
   const caught = origin.host === null ? null : best(ctx, raised, (boundary) => boundary.subscription.trigger, hostBoundaries);
   if (caught !== null && origin.host !== null) {
     const written = hooks.mappedErrorOutputs(ctx, origin, lastWrites(caught[1]), state);
@@ -590,5 +610,5 @@ export function raise(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin:
       ? committed(boundaryFire(caught[0], null, null, origin.scope, [], raisedLeave(origin.host, written.value)))
       : written;
   }
-  return searchScopes(hooks, ctx, raised, origin, state, orderedSize(state.scopes) + 1, origin.scope);
+  return searchScopes(hooks, ctx, raised, origin, state, orderedSize(state.scopes) + 1, own ?? origin.scope);
 }

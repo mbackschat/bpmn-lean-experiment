@@ -97,9 +97,26 @@ def exitDetour (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin 
 /-- The leave of the Activity `host`, which raised: its completion as raised, with nothing left to write. -/
 def raisedLeave (host : OccurrenceId) (state : State) : State := state.signal (.complete host .raised (.values []) .outward)
 
+/-- The scope occurrence a raising Scope owns, while it stands: CIB runs a Sub-Process's start and end listeners on its own
+scope execution and searches their error from there (`BpmnExceptionHandler.propagateException`), so the Sub-Process's
+own Event Sub-Processes are offered first, before its boundaries, which follow at the same level since an Error Event
+Sub-Process start precedes a boundary (`BpmnParse.java:1221`, `ErrorEventDefinition.comparator`). `none` for any other
+raise, whose search starts at its scope occurrence, and for an Error exit's re-raise, whose catch its throw decided
+outside the level the Error left (`Origin.decided`; no listener raise carries one). -/
+def ownStart? (ctx : Ctx) (origin : Origin) (state : State) : Option ScopeOccurrenceId :=
+  match origin.decided with
+  | some _ => none
+  | none => do
+    let host ← origin.host
+    let _ ← (ctx.program.element? origin.element).bind (·.scope?)
+    let _ ← state.scopeOf? origin.scope
+    state.localScope? host
+
 /-- The Activity `origin.host` that raised a business Error leaves, with its Error-path outputs, once the search has
 decided: after every Call output pass and the catcher's variables, before the interrupted host's outputs, the
-catcher's start, a compensation handler's failure or the unhandled outcome. CIB's search starts at the task's own
+catcher's start, a compensation handler's failure or the unhandled outcome; a raising Scope whose catcher removes its own
+scope occurrence (`ownStart?`) does not leave, its own Event Sub-Process running inside it or its boundary taking it.
+CIB's search starts at the task's own
 execution, which a Service Task with output parameters is (`BpmnParse.java:4803-4814`), and destroys it only when the
 catcher starts or the path ends: an interrupting boundary's `deleteCascade` destroys it before its host
 (`PvmAtomicOperationCancelActivity.java:60`, `PvmAtomicOperationDeleteCascade.java:37-66`), an interrupting Event
@@ -116,7 +133,9 @@ def hostLeaves (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (removed
     (state : State) : Outcome :=
   match origin.host with
   | none => .ok state
-  | some host => (hooks.mappedErrorOutputs ctx origin [] state).map fun written =>
+  | some host =>
+    if removed.isSome && removed == ownStart? ctx origin state then .ok state
+    else (hooks.mappedErrorOutputs ctx origin [] state).map fun written =>
       if removed.any (written.insideHas · origin.scope) then written else raisedLeave host written
 
 /-- The failure an instance ends with that a handler of `raised` ends: an Error's, naming its thrower; any other event's none. -/
@@ -362,11 +381,13 @@ offers only the catch its throw decided (`decidedOnly`). -/
 def raise (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin) (state : State) : Outcome :=
   let hostBoundaries := decidedOnly origin (fun scope => (state.exitOwner? scope).any fun owner => origin.host == some owner.id)
     (·.id) <|
-    if ctx.runsAsInstance state origin.element origin.scope then [] else boundariesOf ctx origin.element
+    if ctx.runsAsInstance state origin.element origin.scope || (ownStart? ctx origin state).isSome then []
+    else boundariesOf ctx origin.element
   match origin.host, best? ctx raised (·.subscription.trigger) hostBoundaries with
   | some host, some (boundary, writes) =>
     (hooks.mappedErrorOutputs ctx origin (lastWrites writes) state).map fun written =>
       boundary.fire none none origin.scope [] (raisedLeave host written)
-  | _, _ => searchScopes hooks ctx raised origin state (state.scopeMap.size + 1) none (some origin.scope)
+  | _, _ => searchScopes hooks ctx raised origin state (state.scopeMap.size + 1) none
+      (some ((ownStart? ctx origin state).getD origin.scope))
 
 end Kernel.Feature.Propagation

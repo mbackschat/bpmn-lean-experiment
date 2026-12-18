@@ -53,19 +53,18 @@ def listenerHandlerRefusal (bounds : Bounds) (delegateRoot : Option String → O
   | none => none
 
 /-- The refusal of the `listeners` of one holder at `site`: a script listener first, wherever it stands, then a handler's
-attribute (`handlerRefusal`), then a process's, a flow's behind a job, a start or end listener whose error the
-Sub-Process could catch itself, CIB searching it from the Sub-Process's own scope execution, which the kernel's search
-does not start at yet, then an end listener a retained compensation follows, and every other. -/
+attribute (`handlerRefusal`), then a process's, a flow's behind a job, an end listener whose error the Sub-Process could
+catch itself, which reruns its end listeners after its own Event Sub-Process completes it (D3, unwitnessed and able to
+loop), then an end listener a retained compensation follows, and every other. -/
 def siteRefusal (bounds : Bounds) (delegateRoot : Option String → Option String) (site : Site)
     (listeners : List ExecutionListener) : Option String :=
   let ends := listeners.any (·.event == some "end")
-  let starts := listeners.any (·.event == some "start")
   if listeners.isEmpty then none
   else if listeners.any runsScript then some "listener.execution.script"
   else if let some code := listeners.findSome? (listenerHandlerRefusal bounds delegateRoot) then some code
   else if site.process then some "listener.execution.process"
   else if site.behindJob then some "listener.execution.take.asyncAfter"
-  else if (starts || ends) && site.ownErrorHandler then some "listener.execution.eventSubProcess.error"
+  else if ends && site.ownErrorHandler then some "listener.execution.eventSubProcess.error"
   else if ends && site.compensated then some "listener.execution.compensated"
   else some "listener.execution.profile"
 

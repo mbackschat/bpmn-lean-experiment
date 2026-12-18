@@ -32,6 +32,15 @@ test("an Error leaving a Sub-Process compensates it before its boundary catch", 
   assert.deepEqual(waiting(drive(program, complete("A"), complete("HA"))), ["Caught"]);
 });
 
+test("an Error exit's re-raise from a Sub-Process takes its decided boundary as its host, not from inside the level it left", () => {
+  // The re-raise's origin is `P` as host with `P`'s own scope occurrence still standing, the shape of a Scope's listener
+  // raise (D3), which searches from inside; a decided catch fixes the whole search, so `P` leaves raised, by its completion.
+  const outcome = drive(subProcessOwner(compensates), complete("A"), complete("HA"));
+  assert.ok(outcome.ok);
+  const endedP = outcome.value.journal.filter((transition) => transition.ended.some(([occurrence]) => occurrence.element === "P"));
+  assert.deepEqual(endedP.map((transition) => transition.cause), [{ tag: "signal", name: "complete" }]);
+});
+
 test("the boundary catch is taken at once under drops or when the Sub-Process retains no record", () => {
   assert.deepEqual(waiting(drive(subProcessOwner(drops), complete("A"))), ["Caught"]);
   assert.deepEqual(waiting(drive(subProcessOwner(compensates, false), complete("A"))), ["Caught"]);
