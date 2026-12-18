@@ -9,7 +9,7 @@ import {
   occurrenceOf, type Occurrence, type OpenItem, openItemAttachedTo, openItemBusy, ownedBy, refsErase, scopeOf, scopeOccurrenceParent, type State, orderedErase, orderedGet, orderedHas, localScope,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot, reachUnmark, openItemReach, scopeReach, tokenReach,
   parkedReach, heldReach, type ReachEntry, type UnitKey, compareInstanceName, reachReported, occurrenceIdScope, calledRoot,
-  activate, ActivationRole, type DecidedCatch, instanceOf, ResumeTag, signal, SignalTag,
+  activate, ActivationRole, type DecidedCatch, instanceOf, ResumeTag, signal, SignalTag, type Draft, type RemovedFrame,
 } from "../state.js";
 import { calledNames, countUnmark, itemIndexesCut, itemsIn, leftRecord, ownersDrop } from "./busy.js";
 import { below, clearedItems, clearedOccurrences, heldWithin, insideHas, itemsInside, occurrencesWithin, parkedWithin, scopesBelow, subtree } from "./tree.js";
@@ -81,13 +81,30 @@ export function eraseCounters(counters: State["scopeOrdinals"], parent: ScopeOcc
   return eraseRange(counters, { parent, element: "" }, (slot) => slot.parent === parent, compareScopeSlot);
 }
 
-/** The journal facts of removing the begun `occurrences`, cancelled. */
-function recordCancelled(state: State, occurrences: readonly Occurrence[]): State {
+/** The scope occurrences `ids` that stand, each with its variables, as a removal takes them (`Draft.frames`). */
+export function framesOf(state: State, ids: readonly ScopeOccurrenceId[]): RemovedFrame[] {
+  return ids.flatMap((id) => {
+    const entry = scopeOf(state, id);
+    return entry === null ? [] : [{ entry, variables: orderedGet(state.variables, id, compareScopeOccurrenceId) ?? null }];
+  });
+}
+
+/** `draft` with `frames` added after the frames it holds (`Draft.frames`, absent when empty). */
+function withFrames(draft: Draft, frames: readonly RemovedFrame[]): Draft {
+  return frames.length === 0 ? draft : { ...draft, frames: [...(draft.frames ?? []), ...frames] };
+}
+
+/**
+ * The journal facts of removing the begun `occurrences`, cancelled, and those whose end listeners did not raise
+ * (`marks`, `State.endRaised` before the removal), for their cancellation's listeners.
+ */
+function recordCancelled(state: State, marks: State["endRaised"], occurrences: readonly Occurrence[]): State {
   const begun = occurrences.filter((occurrence) => occurrence.begun);
   const ended = begun.map((occurrence) => [keyOf(state, occurrence), Terminal.Cancelled] as const);
+  const notified = begun.filter((occurrence) => !orderedHas(marks, occurrence.id, compareOccurrenceId));
   return {
     ...state,
-    draft: { ...state.draft, ended: [...state.draft.ended, ...ended], cancelled: [...state.draft.cancelled, ...begun] },
+    draft: { ...state.draft, ended: [...state.draft.ended, ...ended], cancelled: [...state.draft.cancelled, ...notified] },
   };
 }
 
@@ -124,7 +141,7 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
   const nested = inside.filter((id) => id !== scope);
   const removed = clearedOccurrences(state, le, scope, keep);
   const items = clearedItems(state, scope, keep);
-  const journalled = recordCancelled(state, removed);
+  const journalled = recordCancelled(state, state.endRaised, removed);
   const [tokensIn, takenUnits, takenScopes] = tokensTake(journalled.tokensIn, inside);
   const belowScope = scopesBelow(state, scope);
   // Lean's `calledBelow`: the instances the key range below `scope` calls, which is the nested scope occurrences.
@@ -155,6 +172,8 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     occurrenceOrdinals: nested.reduce(eraseCounters, journalled.occurrenceOrdinals),
     variables: nested.reduce((variables, within) => orderedErase(variables, within, compareScopeOccurrenceId), journalled.variables),
     interrupted: nested.reduce((interrupted, within) => orderedErase(interrupted, within, compareScopeOccurrenceId), journalled.interrupted),
+    endRaised: removed.reduce((marks, occurrence) => orderedErase(marks, occurrence.id, compareOccurrenceId), journalled.endRaised),
+    draft: withFrames(journalled.draft, framesOf(state, nested)),
     slots: {
       ...featureSlotsClear(journalled.slots, (body) => scopeOf(state, body)?.occurrence ?? null, inside, nested),
       parkedBy: parkedReport(journalled.slots.parkedBy, issuerUnit(journalled),
@@ -197,6 +216,7 @@ export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceI
     occurrenceOrdinals: eraseCounters(cleared.occurrenceOrdinals, scope),
     variables: orderedErase(cleared.variables, scope, compareScopeOccurrenceId),
     interrupted: orderedErase(cleared.interrupted, scope, compareScopeOccurrenceId),
+    draft: withFrames(cleared.draft, framesOf(cleared, [scope])),
     slots: {
       ...cleared.slots,
       compensation: compensationsDropRetainedIn(cleared.slots.compensation, [scope]),
@@ -226,6 +246,7 @@ export function withoutRecord(state: State, id: OccurrenceId): State {
     occurrences: orderedErase(state.occurrences, id, compareOccurrenceId),
     refs: refsErase(state, state.refs, id),
     itemOrdinals: orderedErase(state.itemOrdinals, id, compareOccurrenceId),
+    endRaised: orderedErase(state.endRaised, id, compareOccurrenceId),
     // Reported whether or not an arrival is parked, as Lean's does, so it commutes with leaving up to order.
     reporting: { scope: occurrenceIdScope(id), rest: state.reporting },
     busyCount: record === null ? state.busyCount : busyUnmark(state.busyCount, occurrenceBusy(record)),
@@ -251,7 +272,7 @@ export function removeOccurrence(state: State, le: PositionLe, id: OccurrenceId)
 export function cancelOccurrence(state: State, le: PositionLe, id: OccurrenceId): State {
   const occurrence = occurrenceOf(state, id);
   if (occurrence === null) return state;
-  return recordCancelled(removeOccurrence(withdrawOccurrence(state, id), le, id), [occurrence]);
+  return recordCancelled(removeOccurrence(withdrawOccurrence(state, id), le, id), state.endRaised, [occurrence]);
 }
 
 /**

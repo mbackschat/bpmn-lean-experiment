@@ -284,8 +284,8 @@ theorem leaveScope_frame (formed : WellFormed program s) {scope : ScopeOccurrenc
     (present : scope ∈ scopeIds s) : EndsStep s (s.leaveScope le scope) none := by
   have left := Laws.State.leaveScope_left (le := le) formed present
   obtain ⟨gone, ended, ids, exactly⟩ := Laws.State.clearInside_ends formed present []
-  have drafted : (s.leaveScope le scope).draft = (s.clearInside le scope).draft :=
-    (congrArg State.draft (Laws.State.leaveScope_eq s scope).1).trans rfl
+  have drafted : (s.leaveScope le scope).draft.ended = (s.clearInside le scope).draft.ended :=
+    (congrArg (·.draft.ended) (Laws.State.leaveScope_eq s scope).1).trans rfl
   refine .remove formed (Laws.State.leaveScope_eq s scope).2 left.occurrenceGrows left.activations
     (.of_eq (Laws.State.leaveScope_issued s scope)) left.transitions
     left.occurrencesSublist.subset (fun o inside => ?_) (drafted ▸ ended) ids fun o => (exactly o).trans ?_

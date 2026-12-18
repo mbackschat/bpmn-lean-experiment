@@ -25,8 +25,9 @@ a state in which a flow's token, left by the element occurrence of an activation
 structure ListenersOps (program : Program) (inv : State → Prop)
     (taken : FlowId → ScopeOccurrenceId → Option Issue → State → Prop) : Prop where
   /-- A BPMN error raised from a begun occurrence that stands, its own host. -/
-  raise : ∀ state occurrence code message, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
-    inv (state.signal (.raise (.error code message)
+  raise : ∀ state occurrence code message (marked : Bool), inv state → occurrence ∈ state.occurrences →
+    occurrence.begun = true →
+    inv ((if marked then state.markEndRaised occurrence.id else state).signal (.raise (.error code message)
       { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
         thrower := some occurrence.id, host := some occurrence.id }))
   /-- A BPMN error a flow's take listener raised where the flow's token stood: the occurrence that left by the flow is
@@ -107,7 +108,7 @@ theorem listen_keeps {program : Program} {inv : State → Prop} {taken : FlowId 
   | none => cases ran; exact ⟨kept, fun _ => moved⟩
   | some error =>
     cases ran
-    exact ⟨ops.raise _ _ _ _ kept (frames.occurrences moved _ member) begun, fun not => (not rfl).elim⟩
+    exact ⟨ops.raise _ _ _ _ _ kept (frames.occurrences moved _ member) begun, fun not => (not rfl).elim⟩
 
 /-- A flow's take listeners keep `inv`, and where none raised `frame`, from a state the caller's `taken` describes, which
 their writes keep: they write at the token's scope occurrence, and a raise is `ListenersOps.raiseTaken`'s. -/

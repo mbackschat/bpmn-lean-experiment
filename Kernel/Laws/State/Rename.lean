@@ -217,6 +217,7 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
     occurrenceMap := Keyed.refold Occurrence.id (renamedOccurrence r p c) s.occurrenceMap
     variables := s.variables.foldl (fun renamed scope entries => renamed.insert (renameScope r scope) entries) ∅
     interrupted := s.interrupted.foldl (fun renamed scope mark => renamed.insert (renameScope r scope) mark) ∅
+    endRaised := s.endRaised.foldl (fun renamed id mark => renamed.insert (renameId r id) mark) ∅
     openItems := s.openItems.foldl (fun renamed _ item =>
       let item := { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
                               site := item.site.mapHost (renameId r) }
@@ -255,7 +256,7 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
 theorem renameState_frame (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) : renameState r p c s = { s with
     scopeMap := (renameState r p c s).scopeMap, occurrenceMap := (renameState r p c s).occurrenceMap
     variables := (renameState r p c s).variables, openItems := (renameState r p c s).openItems
-    interrupted := (renameState r p c s).interrupted
+    interrupted := (renameState r p c s).interrupted, endRaised := (renameState r p c s).endRaised
     slots := (renameState r p c s).slots, offerSeed := (renameState r p c s).offerSeed, journal := (renameState r p c s).journal
     intents := (renameState r p c s).intents, failure := (renameState r p c s).failure
     handledError := (renameState r p c s).handledError

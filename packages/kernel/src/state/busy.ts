@@ -25,8 +25,9 @@ export function busyUnmark(count: OrderedMap<ScopeOccurrenceId, number>, scopes:
 
 /** Re-exported for `called.ts`, `removal.ts` and `rename.ts`, which write the called-instance index. */
 export { countMark, countUnmark };
-/** Re-exported for `draft.ts`, which imports no other module that declares it. */
-export { type Occurrence };
+/** Re-exported for `draft.ts`, which imports no other module that declares them. */
+export { type OrderedMap };
+export { type Occurrence, type ScopeOccurrence };
 /** Lean's `CalledIndex` (`State.calledIn`): how many standing scope occurrences call each instance name. */
 export type CalledIndex = OrderedMap<InstanceName, number>;
 

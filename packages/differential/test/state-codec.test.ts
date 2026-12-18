@@ -102,6 +102,32 @@ after(() => {
   console.log(`state-codec: ${roundTripped} committed states of ${scenarios.length} scenarios`);
 });
 
+/** A committed state with a standing occurrence, from the first scenario that commits one, with its program. */
+let marking: { program: Program; state: State } | null = null;
+
+test("the failed-end marks (State.endRaised) travel on the wire in key order, and a list out of key order is refused", async () => {
+  // A mark lives only between an end listener's raise and the removal that cancels its occurrence, so no committed corpus
+  // state carries one; the wire form is checked on a mark set on the wire itself.
+  for (const scenario of scenarios) {
+    if (marking !== null) break;
+    if (scenario.kind !== DiscoveredKind.Scenario) continue;
+    const input = await scenarioKernelInput(scenario.relativePath, scenario.document.bpmn, scenario.document.profile);
+    if (input.kind === "refused") continue;
+    const programJson = wireValue(input.program);
+    const document = withScriptResults(programJson, wireValue(scenario.document), { timeoutMs: scriptTimeoutMs }) as { stimuli: unknown[] };
+    const program = decodeProgram(programJson);
+    assert.ok(program.ok);
+    const state = committedStates(program.value, document.stimuli).find((committed) => encodeState(committed).occurrences.length > 0);
+    if (state !== undefined) marking = { program: program.value, state };
+  }
+  assert.ok(marking !== null, "no committed state holds an occurrence");
+  const { program, state } = marking;
+  const wire = encodeState(state);
+  const id = wire.occurrences[0]!.id;
+  assert.deepEqual(encodeState(decodeState(program, { ...wire, endRaised: [id] })).endRaised, [id]);
+  assert.throws(() => decodeState(program, { ...wire, endRaised: [id, id] }), /state-decode-unsorted: endRaised/);
+});
+
 for (const scenario of scenarios) {
   if (scenario.kind !== DiscoveredKind.Scenario) continue;
   test(`a committed state of ${scenario.relativePath} survives the codec`, async () => {

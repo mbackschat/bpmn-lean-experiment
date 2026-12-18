@@ -3,15 +3,25 @@
  * and the one builder that turns them into its journal entry (`draftTransition`), so a fact the journal gains is copied in
  * one place. Part of `state.ts`, which re-exports it.
  */
-import { type ElementId } from "../il/types.js";
-import { type Occurrence } from "./busy.js";
+import { type ElementId, type Value } from "../il/types.js";
+import { type Occurrence, type OrderedMap, type ScopeOccurrence } from "./busy.js";
 import {
   type Cause, type DecisionFact, type DroppedFact, type InstanceFact, type OpenedFact, type WriteFact, type OccurrenceKey, type ScopeOccurrenceId, type StartedFact, type Terminal, type Transition,
 } from "./journal.js";
 
 /**
+ * A scope occurrence a removal took, with the variables it held then: the frame a cancelled occurrence's end listeners
+ * still read and write in, as CIB runs them before it removes the execution (`PvmExecutionImpl.java:362-368`).
+ */
+export interface RemovedFrame {
+  readonly entry: ScopeOccurrence;
+  readonly variables: OrderedMap<string, Value>;
+}
+
+/**
  * The facts of the micro-step in progress, which `step.ts` turns into one `Transition`. `cancelled` holds the
- * occurrences cancelled, for `Hooks.cancelled` after the micro-step.
+ * occurrences cancelled whose end listeners had not raised (`State.endRaised`), for `Hooks.cancelled` after the
+ * micro-step, and `frames` the scope occurrences removed with them, in removal order.
  */
 export interface Draft {
   readonly started: readonly StartedFact[];
@@ -29,6 +39,8 @@ export interface Draft {
   readonly opened?: readonly OpenedFact[];
   /** Absent when empty, as `instances`. */
   readonly decisions?: readonly DecisionFact[];
+  /** Absent when empty, as `instances`. */
+  readonly frames?: readonly RemovedFrame[];
   /**
    * How many of the micro-step's writes (`State.writes`, the first ones) a begin already offered to the open Conditional
    * items before it opened its own (`step/begin.ts#offerBegun`), so `step.ts#conclude` offers only the rest: a write is
@@ -41,7 +53,7 @@ export const emptyDraft: Draft = { started: [], ended: [], cancelled: [], ready:
 
 /**
  * Lean's `Draft.transition`: the journal entry of the micro-step that drafted `draft`, which `cause` ran, at `element` where
- * it has one, in the scope occurrence `owner`. `cancelled` and `offered` serve the running micro-step alone and are not
+ * it has one, in the scope occurrence `owner`. `cancelled`, `frames` and `offered` serve the running micro-step alone and are not
  * journalled.
  */
 export function draftTransition(draft: Draft, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId): Transition {

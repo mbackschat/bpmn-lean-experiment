@@ -127,6 +127,11 @@ theorem KeptBut.ofOutside {writes : List Part} {kept : List Clause} {s t : State
     · exact absurd (List.mem_filter.mpr ⟨Clause.mem_all c, by simp only [meets, excused]; rfl⟩) out
   · exact fine c (List.contains_iff_mem.mp (Bool.and_eq_true_iff.mp excused).1)
 
+/-- Marking an occurrence whose end listeners raised moves no clause: none reads `State.endRaised`. -/
+theorem markEndRaised_unmoved (s : State) (id : OccurrenceId) : Unmoved s (s.markEndRaised id) := fun c =>
+  KeptBut.ofOutside (kept := []) (Laws.State.markEndRaised_keptOutside s id) (fun _ none => nomatch none) c
+    (by rw [show Clause.written [.endRaised] [] = [] by rfl]; exact List.not_mem_nil)
+
 /-- A read set is apart from a change's written clauses, decided over the clauses read rather than over every clause
 (`Clause.written` filters all of them, which the kernel would evaluate for each field of each record). -/
 theorem Clause.apart {reads kept : List Clause} {writes : List Part}

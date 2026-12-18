@@ -848,9 +848,12 @@ theorem featureOps_frame {rel : Program → State → Prop} (ops : Proofs.Step.F
   subscriptions _ := subscriptionsOps_alongside (side _) (occurs _) (ops.subscriptions _)
   propagation _ := propagationOps_alongside (side _) (occurs _) (ops.propagation _)
   listeners program := {
-    raise := fun s occurrence code message holds member begun =>
-      ⟨(ops.listeners program).raise s occurrence code message holds.1 member begun,
-        (side program).raise s _ _ holds.1 (Laws.State.isCancel_error _ _) (.inl ⟨occurrence, member, rfl, rfl⟩) holds.2⟩
+    raise := fun s occurrence code message marked holds member begun =>
+      ⟨(ops.listeners program).raise s occurrence code message marked holds.1 member begun, by
+        cases marked
+        · exact (side program).raise s _ _ holds.1 (Laws.State.isCancel_error _ _) (.inl ⟨occurrence, member, rfl, rfl⟩) holds.2
+        · exact (side program).raise _ _ _ (Laws.State.markEndRaised_wellFormed holds.1 _) (Laws.State.isCancel_error _ _)
+            (.inl ⟨occurrence, (Laws.State.markEndRaised_occurrences s _).symm ▸ member, rfl, rfl⟩) ((side program).frame _ _ (Proofs.Frame.markEndRaised_unmoved s _) holds.2)⟩
     raiseTaken := fun s flow record scope activation code message holds found ⟨stands, taken⟩ =>
       ⟨(ops.listeners program).raiseTaken s flow record scope activation code message holds.1 found
           ⟨stands, taken.mono fun _ => And.left⟩,

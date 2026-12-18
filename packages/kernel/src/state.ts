@@ -45,7 +45,7 @@ import {
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type DecidedCatch, type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf,
-  type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, interruptedOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
+  type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, interruptedOf, endRaisedOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 } from "./state/slots.js";
 import { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag } from "./state/raise.js";
 export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag };
@@ -61,8 +61,8 @@ import {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition, type WriteSource, WriteSourceTag,
   mapDecisions, mapDropped, mapOpened, mapWriteFact, type DecisionEvaluation, type DecisionFact, type DroppedFact, type OpenedFact, type ScopeName, ScopeNameTag, type WriteFact,
 } from "./state/journal.js";
-import { type Draft, draftTransition, emptyDraft } from "./state/draft.js";
-export { type Draft, draftTransition, emptyDraft };
+import { type Draft, draftTransition, emptyDraft, type RemovedFrame } from "./state/draft.js";
+export { type Draft, draftTransition, emptyDraft, type RemovedFrame };
 export {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition, type WriteSource, WriteSourceTag,
   mapDecisions, mapDropped, mapOpened, mapWriteFact, type DecisionEvaluation, type DecisionFact, type DroppedFact, type OpenedFact, type ScopeName, ScopeNameTag, type WriteFact,
@@ -80,7 +80,7 @@ export {
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type DecidedCatch, type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf,
-  type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, interruptedOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
+  type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, interruptedOf, endRaisedOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 };
 
 import {
@@ -174,6 +174,11 @@ export function handling(state: State, failure: InstanceFailure | null): State {
 /** Record that an interrupting Event Sub-Process ended the work in `scope`: the one writer of `interrupted`. */
 export function interrupt(state: State, scope: ScopeOccurrenceId): State {
   return { ...state, interrupted: orderedInsert(state.interrupted, scope, true, compareScopeOccurrenceId) };
+}
+
+/** Mark the occurrence `id` as one whose end listeners raised (`State.endRaised`). */
+export function markEndRaised(state: State, id: OccurrenceId): State {
+  return { ...state, endRaised: orderedInsert(state.endRaised, id, true, compareOccurrenceId) };
 }
 
 /** The status's published name. */
@@ -410,6 +415,12 @@ export interface State {
    * like its variables.
    */
   readonly interrupted: OrderedMap<ScopeOccurrenceId, true>;
+  /**
+   * The occurrences whose end listeners raised (`markEndRaised`): a removal that cancels one leaves it out of
+   * `Draft.cancelled`, so its end listeners do not run again, as CIB runs only its built-in ones then
+   * (`PvmExecutionImpl.java:362-368`, `AbstractEventAtomicOperation.java:41-43`). Dropped with the occurrence.
+   */
+  readonly endRaised: OrderedMap<OccurrenceId, true>;
   /** The occurrence facts of a committed input, in run order (`orderJournal`); empty while the closure runs. */
   readonly journal: readonly Transition[];
   /**
@@ -527,6 +538,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     failure: null,
     handledError: null,
     interrupted: null,
+    endRaised: null,
     journal: [],
     intents: [],
     transitions: null, offerRounds: null,

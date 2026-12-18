@@ -27,7 +27,7 @@ open Kernel
 
 /-- A part of `State`: a field of `State` but `slots`, or a field of `FeatureSlots`, named as the field is. -/
 inductive Part where
-  | instanceId | status | scopeMap | occurrenceMap | batchTokens | queuedTokens | variables | openItems | itemOrdinals | scopeOrdinals | occurrenceOrdinals | issuing | issueNext | issued | activations | completionBase | nextOrder | logicalTimeMs | batchSignals | queuedSignals | writes | transients | batchIntents | outboxes | failure | handledError | interrupted | journal | intents | transitions | offerRounds | draft | busyCount | idled | tokensIn | owners | attached | elements | reachIn | reporting | offerSeed | calledIn | leftInstances | refs | parkedMap | parkedIndex | parkedBy | heldMap | multiInstanceMap | touchedBodies | compensation | instances
+  | instanceId | status | scopeMap | occurrenceMap | batchTokens | queuedTokens | variables | openItems | itemOrdinals | scopeOrdinals | occurrenceOrdinals | issuing | issueNext | issued | activations | completionBase | nextOrder | logicalTimeMs | batchSignals | queuedSignals | writes | transients | batchIntents | outboxes | failure | handledError | interrupted | endRaised | journal | intents | transitions | offerRounds | draft | busyCount | idled | tokensIn | owners | attached | elements | reachIn | reporting | offerSeed | calledIn | leftInstances | refs | parkedMap | parkedIndex | parkedBy | heldMap | multiInstanceMap | touchedBodies | compensation | instances
   deriving DecidableEq, Repr
 
 /-- `t` agrees with `s` on the part `p`. -/
@@ -59,6 +59,7 @@ def Part.Agree : Part → State → State → Prop
   | .failure, s, t => t.failure = s.failure
   | .handledError, s, t => t.handledError = s.handledError
   | .interrupted, s, t => t.interrupted = s.interrupted
+  | .endRaised, s, t => t.endRaised = s.endRaised
   | .journal, s, t => t.journal = s.journal
   | .intents, s, t => t.intents = s.intents
   | .transitions, s, t => t.transitions = s.transitions
@@ -120,6 +121,7 @@ theorem Part.ext_of_agree {s t : State} (agree : ∀ p : Part, p.Agree s t) : t 
   have failure := agree .failure
   have handledError := agree .handledError
   have interrupted := agree .interrupted
+  have endRaised := agree .endRaised
   have journal := agree .journal
   have intents := agree .intents
   have transitions := agree .transitions
@@ -191,8 +193,8 @@ def setUnoffered : List Part := [.variables]
 intents, the handled Error, the completion base, the clock, the offer seed, the left instances and the transient variables
 unstated, so they count as written. -/
 def removeVariable : List Part :=
-  [.writes, .variables, .transients, .batchSignals, .queuedSignals, .batchIntents, .intents, .handledError, .interrupted, .completionBase, .logicalTimeMs,
-    .offerSeed, .leftInstances]
+  [.writes, .variables, .transients, .batchSignals, .queuedSignals, .batchIntents, .intents, .handledError, .interrupted, .endRaised,
+    .completionBase, .logicalTimeMs, .offerSeed, .leftInstances]
 def startReserved : List Part := [.occurrenceMap, .busyCount, .idled, .reporting, .draft]
 def closeOwnItems : List Part := [.openItems, .attached, .elements, .busyCount, .reachIn, .reporting, .idled]
 def disarm : List Part :=
@@ -205,11 +207,11 @@ def enterScope : List Part :=
 /-- Read off `Laws.State.Reserves`, which leaves the write log, the intents, the handled Error, the completion base, the
 clock, the offer seed, the left instances, the transient variables and the reference index unstated, so they count as written. -/
 def reserve : List Part :=
-  [.occurrenceMap, .reporting, .issueNext, .issued, .writes, .transients, .batchIntents, .intents, .handledError, .interrupted, .completionBase, .logicalTimeMs,
-    .offerSeed, .leftInstances, .refs]
+  [.occurrenceMap, .reporting, .issueNext, .issued, .writes, .transients, .batchIntents, .intents, .handledError, .interrupted, .endRaised,
+    .completionBase, .logicalTimeMs, .offerSeed, .leftInstances, .refs]
 def clearInside : List Part :=
   [.batchTokens, .queuedTokens, .tokensIn, .openItems, .attached, .elements, .itemOrdinals, .occurrenceMap, .refs,
-    .scopeMap, .owners, .scopeOrdinals, .occurrenceOrdinals, .variables, .interrupted, .parkedMap, .parkedIndex, .parkedBy, .heldMap,
+    .scopeMap, .owners, .scopeOrdinals, .occurrenceOrdinals, .variables, .interrupted, .endRaised, .parkedMap, .parkedIndex, .parkedBy, .heldMap,
     .multiInstanceMap, .compensation, .instances, .draft, .calledIn, .leftInstances, .busyCount, .reachIn, .reporting,
     .idled]
 /-- Leaving clears inside the scope occurrence, then drops it: within what clearing writes. -/

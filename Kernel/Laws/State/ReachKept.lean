@@ -299,7 +299,9 @@ theorem beginOccurrence_reach {s : State} (counted : ReachCounted s) (request : 
   have based : ReachCounted base := by
     rcases placed.1 with rfl | ⟨id, rfl⟩
     · exact counted
-    · rw [← withoutRecord_eq]; exact withoutRecord_reach counted id
+    · have reach := withoutRecord_reach counted id
+      rw [withoutRecord_eq] at reach
+      exact reach.kept rfl rfl rfl rfl rfl rfl
   rw [placed.2]
   exact based.kept rfl rfl rfl rfl rfl rfl
 

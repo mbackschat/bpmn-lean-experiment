@@ -12,7 +12,7 @@ import {
   type Issue, ListenerEvent, type ListenerHolder, ListenerHolderTag, listenerAnswer, listenerAnswers, listenerKey, type ListenerRequest, localScope, type Occurrence,
   type OccurrenceName, type Outcome, positionUnit, RaisedTag, type Result, type ScopeOccurrenceId,
   requested, roleMember, scopeSource, signal, SignalTag, type State, visible, WriteRule, type WriteSource,
-  WriteSourceTag, type Writer, keyOf,
+  WriteSourceTag, type Writer, keyOf, markEndRaised,
 } from "../state.js";
 
 /**
@@ -151,7 +151,8 @@ export function listen(
   const [after, raised] = ran.value;
   if (raised === null) return committed([after, Listened.Ran] as const);
   const [code, message] = raised;
-  return committed([signal(after, {
+  const ended = event === ListenerEvent.End || event === ListenerEvent.CancelledEnd;
+  return committed([signal(ended ? markEndRaised(after, occurrence.id) : after, {
     tag: SignalTag.Raise,
     event: { tag: RaisedTag.Error, code, message },
     origin: {

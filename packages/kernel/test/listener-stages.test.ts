@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, hostViewJson, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, entriesOf, hostViewJson, step, stimulusFromJson } from "./lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -189,6 +189,13 @@ test("a raised BPMN error ends the completion: the second listener is not asked 
   const outcome = step(keyed, started(keyed), completeT([answerAt(0, { kind: "raised", code: "E1", message: "m", writes: [] })]));
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(openOf(keyed, outcome.value), []);
+});
+
+test("the instance failure that removes an end listener's raiser drops its failed-end mark (State.endRaised)", () => {
+  const keyed = program([handler("end")]);
+  const outcome = step(keyed, started(keyed), completeT([answerAt(0, raising("E1"))]));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(entriesOf(outcome.value.endRaised), []);
 });
 
 test("a thrown answer rolls the completion back as listener-thrown", () => {

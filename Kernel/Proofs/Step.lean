@@ -714,8 +714,10 @@ theorem registeredOps_wellFormed : RegisteredOps Laws.State.WellFormed where
   compensation _ := compensationOps
   propagation _ := propagationOps
   listeners _ := {
-    raise := fun _ _ _ _ formed member begun => raiseFrom_wellFormed formed member begun _
-      (fun _ same => (Option.some.inj same).symm) [] fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel
+    raise := fun s _ code message marked formed member begun => by
+      cases marked <;> refine raiseFrom_wellFormed ?_ ?_ begun (.error code message) (fun _ same => (Option.some.inj same).symm) []
+        fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel
+      all_goals first | exact formed | exact member | exact Laws.State.markEndRaised_wellFormed formed _ | exact (Laws.State.markEndRaised_occurrences s _).symm ▸ member
     raiseTaken := fun _ _ _ _ _ _ _ formed _ ⟨⟨entry, inside, named⟩, _⟩ =>
       queue_wellFormed formed ⟨fun _ => ⟨named ▸ formed.issued.scopes entry inside, fun _ same => (by cases same),
         fun _ _ same => (by cases same)⟩, fun _ same => (by cases same),

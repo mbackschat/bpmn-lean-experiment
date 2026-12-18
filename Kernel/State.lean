@@ -197,6 +197,10 @@ structure State where
   owns one is Failing or Terminating from then on (BPMN 2.0.2 §13.3.2), so it never completes. Dropped with the scope
   occurrence, like its variables. -/
   interrupted : TreeMap ScopeOccurrenceId Unit compare := ∅
+  /-- The occurrences whose end listeners raised (`Feature.Listeners.listen`): a removal that cancels one leaves it out
+  of `Draft.cancelled`, so its end listeners do not run again, as CIB runs only its built-in ones then
+  (`PvmExecutionImpl.java:362-368`, `AbstractEventAtomicOperation.java:41-43`). Dropped with the occurrence. -/
+  endRaised : TreeMap OccurrenceId Unit compare := ∅
   /-- The occurrence facts of a committed input, its transitions in run order (`Step.orderJournal`); empty while the
   closure runs. -/
   journal : List Transition := []
@@ -712,6 +716,10 @@ def startReserved (state : State) (occurrence : Occurrence) (sourceType : String
       occurrenceMap := state.occurrenceMap.insert begun.id begun, busyCount := state.busyPut begun, idled := state.idlePut begun
       reporting := state.reachReported [] [begun.id] }
     (recordStart entered begun (state.parentKey occurrence.scope) sourceType, begun)
+
+/-- Mark the occurrence `id` as one whose end listeners raised (`State.endRaised`). -/
+def markEndRaised (state : State) (id : OccurrenceId) : State :=
+  { state with endRaised := state.endRaised.insert id () }
 
 /-- A fresh key for an item of `occurrence` in `role`: the running unit's next issue, which the commit renames to the
 occurrence's next item ordinal (DC12). -/

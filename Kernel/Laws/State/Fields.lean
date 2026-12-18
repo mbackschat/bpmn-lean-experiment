@@ -87,11 +87,15 @@ def stateRows : List Field := [
   content ``Kernel.State.failure,
   content ``Kernel.State.handledError,
   content ``Kernel.State.interrupted,
+  content ``Kernel.State.endRaised,
   ordered ``Kernel.State.journal "a committed input's transitions in run order, fixed at commit (`Step.orderJournal`)",
   ordered ``Kernel.State.intents "a committed input's broadcast intents in run order, fixed at commit (`Step.orderJournal`)",
   content ``Kernel.State.transitions,
   ⟨``Kernel.State.offerRounds, .index [``Kernel.State.transitions] fun state => { state with offerRounds := ∅ }⟩,
-  content ``Kernel.State.draft,
+  content ``Kernel.State.draft]
+
+/-- The rows of `State` after its draft: its indexes and the micro-step's reports. -/
+def stateIndexRows : List Field := [
   ⟨``Kernel.State.busyCount, .index [``Kernel.State.queuedTokens, ``Kernel.State.batchTokens, ``Kernel.State.openItems,
     ``Kernel.State.occurrenceMap, ``Kernel.State.scopeMap, ``Kernel.FeatureSlots.parkedMap, ``Kernel.FeatureSlots.heldMap]
     fun state => { state with busyCount := ∅ }⟩,
@@ -180,6 +184,7 @@ def journalRows : List Field := [
   ordered ``Kernel.Draft.dropped "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.opened "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.decisions "the running unit's facts in the order it produces them",
+  ordered ``Kernel.Draft.frames "the running unit's removed scope occurrences in its removal order, which its cancellations' listeners read",
   content ``Kernel.Draft.offered]
 
 /-- The rows of the facts a transition lists. -/
@@ -208,6 +213,9 @@ def factRows : List Field := [
   -- `DecisionFact`
   content ``Kernel.DecisionFact.occurrence,
   content ``Kernel.DecisionFact.evaluation,
+  -- `RemovedFrame`
+  content ``Kernel.RemovedFrame.entry,
+  content ``Kernel.RemovedFrame.variables,
   ordered ``Kernel.DecisionFact.required "the decisions a decision requires, in the order the definition lists them",
   content ``Kernel.DecisionEvaluation.decision,
   ordered ``Kernel.DecisionEvaluation.inputs "the table's input clauses in the definition's order",
@@ -296,7 +304,7 @@ def compensationRows : List Field := [
 
 /-- The table, kept in blocks under guard 6's literal bound; rows follow each structure's field order. -/
 def fields : List Field :=
-  stateRows ++ entryRows ++ journalRows ++ factRows ++ slotRows ++ compensationRows
+  stateRows ++ stateIndexRows ++ entryRows ++ journalRows ++ factRows ++ slotRows ++ compensationRows
 
 /-- The content projection: the state with every index the table lists erased (DC29), which KD2′'s `Frame` and every
 law over several fields compare, so no law reads an index as content. -/

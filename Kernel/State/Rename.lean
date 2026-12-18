@@ -357,6 +357,7 @@ def renamedContent (position : Issue → Issue) (continuation : Continuation →
       renamed.insert occurrence.id occurrence) ∅
     variables := state.variables.foldl (fun renamed scope entries => renamed.insert (renameScope r scope) entries) ∅
     interrupted := state.interrupted.foldl (fun renamed scope mark => renamed.insert (renameScope r scope) mark) ∅
+    endRaised := state.endRaised.foldl (fun renamed id mark => renamed.insert (renameId r id) mark) ∅
     openItems := state.openItems.foldl (fun renamed _ item =>
       let item := { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
                               site := item.site.mapHost (renameId r) }
@@ -444,6 +445,7 @@ def renameTouched (position : Issue → Issue) (continuation : Continuation → 
     occurrenceMap := moveFound found.occurrences moved.occurrences state.occurrenceMap
     variables := moveFound variables (variables.map fun (scope, entries) => (renameScope r scope, entries)) state.variables
     interrupted := state.interrupted.foldl (fun renamed scope mark => renamed.insert (renameScope r scope) mark) ∅
+    endRaised := state.endRaised.foldl (fun renamed id mark => renamed.insert (renameId r id) mark) ∅
     openItems := moveFound found.items moved.items state.openItems
     slots := renameSlotsAt r state.issued found moved state.slots
     offerSeed := state.offerSeed.map (renameScope r)

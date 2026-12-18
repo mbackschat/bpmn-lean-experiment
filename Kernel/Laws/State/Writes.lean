@@ -26,6 +26,9 @@ macro_rules
 theorem signal_keptOutside (s : State) (signal : Signal) : KeptOutside Writes.signal s (s.signal signal) := by
   rw [signal_eq]; outside
 
+theorem markEndRaised_keptOutside (s : State) (id : OccurrenceId) : KeptOutside [.endRaised] s (s.markEndRaised id) := by
+  rw [markEndRaised_eq]; outside
+
 theorem issuePosition_keptOutside (s : State) : KeptOutside Writes.issue s s.issuePosition.1 := by
   rw [issuePosition_eq]; outside
 

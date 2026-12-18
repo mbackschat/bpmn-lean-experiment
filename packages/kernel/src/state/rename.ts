@@ -31,6 +31,12 @@ function renameInterrupted(rename: Rename, interrupted: State["interrupted"]): S
     orderedInsert(renamed, renameScope(rename, scope), mark, compareScopeOccurrenceId), null);
 }
 
+/** The occurrences whose end listeners raised, renamed as `renameInterrupted` renames its keys. */
+function renameEndRaised(rename: Rename, marks: State["endRaised"]): State["endRaised"] {
+  return orderedEntries(marks).reduce<State["endRaised"]>((renamed, [id, mark]) =>
+    orderedInsert(renamed, renameId(rename, id), mark, compareOccurrenceId), null);
+}
+
 /**
  * Lean's `renameScope`: `scope` with every fresh segment renamed by `rename`. A committed segment has only committed
  * segments above it, since a scope occurrence entered in a closure is entered in one that stands, so the walk stops at
@@ -536,6 +542,7 @@ function renameState(
     variables: orderedEntries(state.variables).reduce<State["variables"]>((renamed, [key, entries]) =>
       orderedInsert(renamed, scope(key), entries, compareScopeOccurrenceId), null),
     interrupted: renameInterrupted(rename, state.interrupted),
+    endRaised: renameEndRaised(rename, state.endRaised),
     // Renamed keys are inserted afresh, in the renamed key order, as Lean's fold into an empty map inserts them.
     openItems: itemList(state.openItems).reduce<OpenItems>((renamed, item) => insertItem(renamed, {
       ...item, id: renameItemKey(rename, item.id), position: rename(item.position), scope: scope(item.scope),
@@ -636,6 +643,7 @@ export function renameTouched(
     variables: moveFound(variables, variables.map(([key, entries]) => [renameScope(rename, key), entries] as const), state.variables,
       compareScopeOccurrenceId),
     interrupted: renameInterrupted(rename, state.interrupted),
+    endRaised: renameEndRaised(rename, state.endRaised),
     openItems: moveFound(items, movedItems, state.openItems, compareItemKey),
     slots: {
       ...slots, compensation: renameCompensations(rename, slots.compensation),

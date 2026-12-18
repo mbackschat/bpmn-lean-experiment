@@ -130,17 +130,18 @@ theorem closeOwnItems_def (state : State) (id : OccurrenceId) : state.closeOwnIt
 
 /-! ### Cancellation facts -/
 
-private theorem recordCancelled_cancels (state : State) (occurrences : List Occurrence) :
-    CancelsWithEnds state (State.recordCancelled state occurrences) := by
-  refine ⟨occurrences.filter (·.begun), (occurrences.filter (·.begun)).map state.keyOf, ?_, ?_, by simp, ?_⟩
-  · simp [State.recordCancelled]
+private theorem recordCancelled_cancels (state : State) (marks : TreeMap OccurrenceId Unit compare) (occurrences : List Occurrence) :
+    CancelsWithEnds state (State.recordCancelled state marks occurrences) := by
+  refine ⟨occurrences.filter (·.begun), (occurrences.filter (·.begun)).map state.keyOf,
+    ⟨(occurrences.filter (·.begun)).filter fun occurrence => !marks.contains occurrence.id, List.filter_sublist,
+      by simp [State.recordCancelled]⟩, ?_, by simp, ?_⟩
   · simp [State.recordCancelled, List.map_map, Function.comp_def]
   · intro occurrence member
     simpa using (List.mem_filter.mp member).2
 
 private theorem clearInside_cancels (state : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
     CancelsWithEnds state (state.clearInside le scope keep) := by
-  obtain ⟨begun, keys, facts⟩ := recordCancelled_cancels state (state.clearedOccurrences le scope keep)
+  obtain ⟨begun, keys, facts⟩ := recordCancelled_cancels state state.endRaised (state.clearedOccurrences le scope keep)
   obtain ⟨cancelled, ended, length, flagged⟩ := facts
   exact ⟨begun, keys, by simpa [State.clearInside] using cancelled, by simpa [State.clearInside] using ended, length,
     flagged⟩
@@ -183,7 +184,7 @@ theorem removal_cancels_with_ends (state : State) :
   · exact .ofDraft rfl
   · rename_i occurrence _
     exact ((CancelsWithEnds.ofDraft (withdrawOccurrence_draft state id)).trans
-      (removeOccurrence_cancels _ id)).trans (recordCancelled_cancels _ [occurrence])
+      (removeOccurrence_cancels _ id)).trans (recordCancelled_cancels _ _ [occurrence])
 
 /-- A queued cancellation of an occurrence that is gone changes nothing. -/
 theorem cancelOccurrence_absent {state : State} {id : OccurrenceId} (absent : state.occurrence? id = none) :
@@ -254,6 +255,7 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
       occurrenceOrdinals := s.occurrenceOrdinals.filter fun slot _ => !((s.subtree le scope).filter (· != scope)).contains slot.parent
       variables := s.variables.filter fun x _ => !((s.subtree le scope).filter (· != scope)).contains x
       interrupted := s.interrupted.filter fun x _ => !((s.subtree le scope).filter (· != scope)).contains x
+      endRaised := s.endRaised.filter fun id _ => !(s.clearedOccurrences le scope keep).any (·.id == id)
       slots := {
         parkedMap := s.slots.parkedMap.filter fun occurrence _ => !(s.subtree le scope).contains occurrence.scope
         parkedIndex := s.slots.parkedIndex.filter fun place _ => !(s.subtree le scope).contains place.scope
@@ -315,6 +317,7 @@ theorem clearInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOccur
       occurrenceOrdinals := s.occurrenceOrdinals.filter fun slot _ => !((s.subtree le scope).filter (· != scope)).contains slot.parent
       variables := s.variables.filter fun x _ => !((s.subtree le scope).filter (· != scope)).contains x
       interrupted := s.interrupted.filter fun x _ => !((s.subtree le scope).filter (· != scope)).contains x
+      endRaised := s.endRaised.filter fun id _ => !(s.clearedOccurrences le scope keep).any (·.id == id)
       slots := { s.slots with
         parkedMap := s.slots.parkedMap.filter fun occurrence _ => !(s.subtree le scope).contains occurrence.scope
         parkedIndex := s.slots.parkedIndex.filter fun place _ => !(s.subtree le scope).contains place.scope
@@ -646,6 +649,8 @@ theorem leaveScope_eq (s : State) (scope : ScopeOccurrenceId) :
       occurrenceOrdinals := (s.clearInside le scope).occurrenceOrdinals.filter fun slot _ => slot.parent != scope
       variables := (s.clearInside le scope).variables.erase scope
       interrupted := (s.clearInside le scope).interrupted.erase scope
+      draft := { (s.clearInside le scope).draft with
+        frames := (s.clearInside le scope).draft.frames ++ (s.clearInside le scope).framesOf [scope] }
       slots := { (s.clearInside le scope).slots with
         compensation := (s.clearInside le scope).slots.compensation.dropRetainedIn [scope]
         instances := (s.clearInside le scope).slots.instances.erase scope }
@@ -784,7 +789,7 @@ theorem clearInside_reports (u : State) (scope : ScopeOccurrenceId) (keep : List
   have keyed : key { u with reporting := reports } = key u := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   have scopes : ({ u with reporting := reports } : State).scopeOf? = u.scopeOf? := funext (scopeOf?_congr rfl)
   have erase : ({ u with reporting := reports } : State).refsErase = u.refsErase := refsErase_congr rfl rfl rfl
-  simp only [scopes, erase, State.clearInside, State.recordCancelled, tree, inside, keyed, occurrencesWithin_def, parkedWithin_def, heldWithin_def,
+  simp only [scopes, erase, State.clearInside, State.recordCancelled, State.framesOf, tree, inside, keyed, occurrencesWithin_def, parkedWithin_def, heldWithin_def,
     itemsWithin_def, scopesBelow_def, clearedOccurrences_def, clearedItems_def, occurrencesAt_def, State.clearedReach, keyOf_eq, State.calledBelow]
 
 /-- Leaving a scope occurrence reads the reach reports only to add to them. -/
@@ -798,7 +803,7 @@ theorem leaveScope_reports (u : State) (scope : ScopeOccurrenceId) (reports : Li
   have keyed : key { u with reporting := reports } = key u := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   have scopes : ({ u with reporting := reports } : State).scopeOf? = u.scopeOf? := funext (scopeOf?_congr rfl)
   have erase : ({ u with reporting := reports } : State).refsErase = u.refsErase := refsErase_congr rfl rfl rfl
-  simp only [scopes, erase, State.leaveScope, State.clearInside, State.recordCancelled, tree, inside, keyed, occurrencesWithin_def,
+  simp only [scopes, erase, State.leaveScope, State.clearInside, State.recordCancelled, State.framesOf, scopeOf?_def, tree, inside, keyed, occurrencesWithin_def,
     parkedWithin_def, heldWithin_def, itemsWithin_def, scopesBelow_def, clearedOccurrences_def, clearedItems_def, occurrencesAt_def,
     State.clearedReach, keyOf_eq, calledAt_def, State.calledBelow]
 
@@ -813,7 +818,7 @@ theorem leaveScope_reporting_perm (u : State) (scope : ScopeOccurrenceId) {repor
   have keyed : key { u with reporting := reports } = key u := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   have scopes : ({ u with reporting := reports } : State).scopeOf? = u.scopeOf? := funext (scopeOf?_congr rfl)
   have erase : ({ u with reporting := reports } : State).refsErase = u.refsErase := refsErase_congr rfl rfl rfl
-  simp only [scopes, erase, State.leaveScope, State.clearInside, State.recordCancelled, tree, inside, keyed, occurrencesWithin_def,
+  simp only [scopes, erase, State.leaveScope, State.clearInside, State.recordCancelled, State.framesOf, scopeOf?_def, tree, inside, keyed, occurrencesWithin_def,
     parkedWithin_def, heldWithin_def, itemsWithin_def, scopesBelow_def, clearedOccurrences_def, clearedItems_def, occurrencesAt_def,
     State.clearedReach, keyOf_eq, calledAt_def, State.calledBelow, reachReported_def]
   split <;> split <;> (try simp only [List.perm_append_left_iff]) <;> exact perm
@@ -824,7 +829,7 @@ theorem withoutRecord_reporting (s : State) (id : OccurrenceId) : (s.withoutReco
 theorem withoutRecord_eq (s : State) (id : OccurrenceId) : s.withoutRecord id =
     { s with
       occurrenceMap := s.occurrenceMap.erase id, reporting := id.scope :: s.reporting, refs := s.refsErase s.refs id
-      itemOrdinals := s.itemOrdinals.erase id
+      itemOrdinals := s.itemOrdinals.erase id, endRaised := s.endRaised.erase id
       busyCount := busyUnmark s.busyCount ((s.occurrenceMap[id]?).toList.flatMap Occurrence.busy)
       idled := idleReport s.idled s.issuing ((s.occurrenceMap[id]?).toList.flatMap Occurrence.busy) } := by
   simp only [State.withoutRecord]
@@ -834,7 +839,7 @@ identifier it replaces. -/
 theorem withoutRecord_eq_filter {s : State} (keyed : OccurrencesKeyed s.occurrenceMap) (id : OccurrenceId) :
     s.withoutRecord id = { s with
       occurrenceMap := s.occurrenceMap.filter fun _ occurrence => occurrence.id != id, reporting := id.scope :: s.reporting
-      refs := s.refsErase s.refs id, itemOrdinals := s.itemOrdinals.erase id
+      refs := s.refsErase s.refs id, itemOrdinals := s.itemOrdinals.erase id, endRaised := s.endRaised.erase id
       busyCount := busyUnmark s.busyCount ((occurrenceList s.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy)
       idled := idleReport s.idled s.issuing
         ((occurrenceList s.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy) } := by
@@ -943,6 +948,13 @@ theorem withoutRecord_clearedOccurrences (s : State) (id : OccurrenceId) (scope 
   rw [clearedOccurrences_eq (withoutRecord_rangeKeyed ready id), clearedOccurrences_eq ready, tree, recorded]
   exact removed
 
+/-- Marks read through a removal of `id` are the marks for occurrences other than `id`. -/
+private theorem filter_contains_erase {l : List Occurrence} {m : Std.ExtTreeMap OccurrenceId Unit compare}
+    {id : OccurrenceId} (apart : ∀ o ∈ l, o.id ≠ id) :
+    l.filter (fun o => !(m.erase id).contains o.id) = l.filter (fun o => !m.contains o.id) :=
+  List.filter_congr fun o member => by
+    simp [Std.ExtTreeMap.contains_erase, Ne.symm (apart o member)]
+
 /-- Leaving a scope occurrence that holds no record `id` commutes with removing the record on every field but the
 counted indexes, the reference index and the reach reports, which `leaveScope_withoutRecord` compares. -/
 theorem leaveScope_withoutRecord_stripped (s : State) (id : OccurrenceId) (scope : ScopeOccurrenceId)
@@ -959,10 +971,13 @@ theorem leaveScope_withoutRecord_stripped (s : State) (id : OccurrenceId) (scope
   have items := clearedItems_congr (s := s) (t := State.withoutRecord s id) (by rw [withoutRecord_eq])
     (by rw [withoutRecord_eq]) scope []
   have scopes : (State.withoutRecord s id).scopeOf? = s.scopeOf? := funext (scopeOf?_congr (by rw [withoutRecord_eq]))
-  simp only [scopes, State.leaveScope, State.clearInside, State.clearedReach, State.recordCancelled, tree, keyOf, cleared, items,
+  have marks := filter_contains_erase (m := s.endRaised) (l := (s.clearedOccurrences le scope []).filter (·.begun))
+    fun o member same => apart o ((mem_clearedOccurrences_iff ready scope [] o).mp (List.mem_filter.mp member).1).1 same
+      ((mem_clearedOccurrences_iff ready scope [] o).mp (List.mem_filter.mp member).1).2.1
+  simp only [scopes, State.leaveScope, State.clearInside, State.clearedReach, State.recordCancelled, State.framesOf, scopeOf?_def, tree, keyOf, cleared, items,
     foldl_eraseCounters, eraseCounters_eq, Range.foldl_erase_eq_filter, Range.foldl_erase_map_eq_filter, calledAt_def,
     State.calledBelow, insideHas_def, parkedWithin_def, heldWithin_def]
-  simp only [withoutRecord_eq, filter_erase_comm, scopesBelow_def]
+  simp only [withoutRecord_eq, filter_erase_comm, scopesBelow_def, marks]
 
 /-- `State.withdrawInside` closes the items inside the scope occurrence as it reads and cuts them: by key range
 (`State.itemsInside`). -/

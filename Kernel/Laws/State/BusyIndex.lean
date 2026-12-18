@@ -421,8 +421,9 @@ theorem beginOccurrence_busy {s : State} (counted : BusyCounted s) (keyed : Occu
   have based' : BusyCounted base ∧ OccurrencesKeyed base.occurrenceMap := by
     rcases based with rfl | ⟨id, rfl⟩
     · exact ⟨counted, keyed⟩
-    · rw [← withoutRecord_eq]
-      exact ⟨withoutRecord_busy counted keyed id, by rw [withoutRecord_eq]; exact Keyed.keyedOn_erase keyed _⟩
+    · have busy := withoutRecord_busy counted keyed id
+      rw [withoutRecord_eq] at busy
+      exact ⟨busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), Keyed.keyedOn_erase keyed _⟩
   rw [made]
   exact (putOccurrence_busy based'.1 based'.2 _).frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)
 

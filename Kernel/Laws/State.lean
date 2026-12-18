@@ -785,6 +785,14 @@ theorem recordEnd_scopeMap (state : State) (key : OccurrenceKey) (terminal : Ter
 theorem signal_eq (state : State) (signal : Signal) : state.signal signal = { state with batchSignals := state.batchSignals ++ [signal] } := by
   simp only [State.signal]
 
+theorem markEndRaised_eq (state : State) (id : OccurrenceId) :
+    state.markEndRaised id = { state with endRaised := state.endRaised.insert id () } := by
+  simp only [State.markEndRaised]
+
+@[simp] theorem markEndRaised_occurrences (state : State) (id : OccurrenceId) :
+    (state.markEndRaised id).occurrences = state.occurrences := by
+  rw [markEndRaised_eq]
+
 theorem issue_eq (state : State) (slot : ClaimSlot) : state.issue slot =
     ({ state with issueNext := state.issueNext + 1
                   issued := state.issued.insert (.fresh state.issuing state.issueNext) slot },

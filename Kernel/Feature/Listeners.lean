@@ -99,6 +99,7 @@ def listen (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrence) (leave
     match ← runListeners hooks ctx occurrence event 0 listeners state with
     | (state, none) => .ok (state, .ran)
     | (state, some (code, message)) =>
+      let state := if event matches .end _ then state.markEndRaised occurrence.id else state
       .ok (state.signal (.raise (.error code message)
         { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
           thrower := some occurrence.id, host := some occurrence.id }), .raised)
