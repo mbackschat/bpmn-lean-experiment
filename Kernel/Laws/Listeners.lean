@@ -55,13 +55,15 @@ theorem runAt_keeps {inv : State → Prop} {frame : State → State → Prop} {c
     {hooks : Feature.Listeners.ListenersHooks} {place : State → Feature.Listeners.ListenerPlace} {here : State → Prop}
     (frames : Frames frame) (writes : WritesAt inv frame ctx hooks place here)
     (stays : ∀ {before after}, frame before after → here before → here after) {event : ListenerEvent} :
-    ∀ (position : Nat) (listeners : List ExecutionListener) (state after : State) raised, inv state → here state →
-      Feature.Listeners.runAt hooks ctx place event position listeners state = .ok (after, raised) →
+    ∀ (chain : List RemovedFrame) (position : Nat) (listeners : List ExecutionListener) (state after : State) raised,
+      inv state → here state →
+      Feature.Listeners.runAt hooks ctx place event chain position listeners state = .ok (after, raised) →
       inv after ∧ frame state after
-  | _, [], _, _, _, holds, _, ran => by
+  | _, _, [], _, _, _, holds, _, ran => by
+    unfold Feature.Listeners.runAt at ran
     cases ran
     exact ⟨holds, frames.refl _⟩
-  | position, _ :: rest, state, after, raised, holds, present, ran => by
+  | chain, position, _ :: rest, state, after, raised, holds, present, ran => by
     unfold Feature.Listeners.runAt at ran
     obtain ⟨⟨written, error⟩, _, ran⟩ := Laws.ok_bind ran
     obtain ⟨next, wrote, ran⟩ := Laws.ok_bind ran
@@ -69,7 +71,7 @@ theorem runAt_keeps {inv : State → Prop} {frame : State → State → Prop} {c
     split at ran
     · cases ran
       exact ⟨kept, moved⟩
-    · obtain ⟨more, onward⟩ := runAt_keeps frames writes stays (position + 1) rest _ _ _ kept (stays moved present) ran
+    · obtain ⟨more, onward⟩ := runAt_keeps frames writes stays _ (position + 1) rest _ _ _ kept (stays moved present) ran
       exact ⟨more, frames.trans moved onward⟩
 
 /-- A listener's write, which Data makes from the occurrence's own scope occurrence, else its scope occurrence: it keeps
@@ -89,7 +91,7 @@ theorem runListeners_keeps {inv : State → Prop} {frame : State → State → P
     inv after ∧ frame state after :=
   runAt_keeps (place := Feature.Listeners.occurrencePlace occurrence) (here := (occurrence ∈ ·.occurrences)) frames
     (fun written writer state after holds member _ wrote => by exact writes written writer state after holds member wrote)
-    (fun moved present => frames.occurrences moved _ present) position listeners state after raised holds member ran
+    (fun moved present => frames.occurrences moved _ present) [] position listeners state after raised holds member ran
 
 theorem listen_keeps {program : Program} {inv : State → Prop} {taken : FlowId → ScopeOccurrenceId → Option Issue → State → Prop}
     {frame : State → State → Prop} {ctx : Ctx}
@@ -135,7 +137,7 @@ theorem take_keeps {inv : State → Prop} {taken : FlowId → ScopeOccurrenceId 
   | some activation =>
     obtain ⟨⟨next, raised⟩, went, ran⟩ := Laws.ok_bind ran
     obtain ⟨kept, moved⟩ := runAt_keeps (here := taken flow scope (some activation)) frames
-      (fun _ _ _ _ held at_ _ wrote => writes _ _ _ _ held at_ wrote) stays _ _ _ _ _ holds present went
+      (fun _ _ _ _ held at_ _ wrote => writes _ _ _ _ held at_ wrote) stays _ _ _ _ _ _ holds present went
     cases raised with
     | none => cases ran; exact ⟨kept, fun _ => moved⟩
     | some error =>
@@ -145,29 +147,6 @@ theorem take_keeps {inv : State → Prop} {taken : FlowId → ScopeOccurrenceId 
 /-- Keeping the occurrences is a frame. -/
 theorem occurrencesFrames : Frames fun before after => after.occurrences = before.occurrences :=
   ⟨fun _ => rfl, fun one two => two.trans one, fun same _ member => same ▸ member⟩
-
-theorem runRemoved_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
-    {hooks : Feature.Listeners.ListenersHooks} {place : State → Feature.Listeners.ListenerPlace}
-    {standing : ScopeOccurrenceId} (frames : Frames frame)
-    (writes : ∀ scope writes writer state after, inv state → writer.rule = .outward →
-      hooks.write ctx scope writes writer state = .ok after → inv after ∧ frame state after) :
-    ∀ chain position listeners state after raised, inv state →
-      Feature.Listeners.runRemoved hooks ctx place standing chain position listeners state = .ok (after, raised) →
-      inv after ∧ frame state after
-  | _, _, [], state, after, raised, holds, ran => by
-    unfold Feature.Listeners.runRemoved at ran
-    cases ran
-    exact ⟨holds, frames.refl _⟩
-  | chain, position, _ :: rest, state, after, raised, holds, ran => by
-    unfold Feature.Listeners.runRemoved at ran
-    obtain ⟨⟨written, error⟩, _, ran⟩ := Laws.ok_bind ran
-    obtain ⟨next, wrote, ran⟩ := Laws.ok_bind ran
-    obtain ⟨kept, moved⟩ := writes _ _ _ _ _ holds rfl wrote
-    split at ran
-    · cases ran
-      exact ⟨kept, moved⟩
-    · obtain ⟨further, onward⟩ := runRemoved_keeps frames writes _ _ rest next after raised kept ran
-      exact ⟨further, frames.trans moved onward⟩
 
 /-- A cancelled occurrence's end listeners keep `inv` and `frame`; a raise rolls back. -/
 theorem cancelledEnds_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
@@ -183,7 +162,8 @@ theorem cancelledEnds_keeps {inv : State → Prop} {frame : State → State → 
   split at ran
   · cases ran; exact ⟨holds, frames.refl _⟩
   obtain ⟨⟨next, raised⟩, went, ran⟩ := Laws.ok_bind ran
-  obtain ⟨kept, moved⟩ := runRemoved_keeps frames writes _ _ _ _ _ _ holds went
+  obtain ⟨kept, moved⟩ := runAt_keeps (here := fun _ => True) frames
+    (fun _ _ _ _ held _ outward wrote => writes _ _ _ _ _ held outward wrote) (fun _ _ => trivial) _ _ _ _ _ _ holds trivial went
   cases raised with
   | none => cases ran; exact ⟨kept, moved⟩
   | some _ => cases ran

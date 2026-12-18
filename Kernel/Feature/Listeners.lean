@@ -55,29 +55,54 @@ def occurrencePlace (occurrence : Occurrence) (state : State) : ListenerPlace :=
     scope := (state.localScope? occurrence.id).getD occurrence.scope
     source := .occurrence (state.keyOf occurrence) }
 
+/-- Whether the removed `frame` holds `name` for a write or read from inside it, as `State.shows` and `Data.itemOwner?`
+read a standing one: an item a Scope declares only in an occurrence of that Scope, set or unset; any other name where it
+is bound. -/
+def removedHolds (program : Program) (frame : RemovedFrame) (name : String) : Bool :=
+  match program.itemScope? name with
+  | some declaring => frame.entry.element == some declaring
+  | none => frame.variables.contains name
+
+/-- `chain` with `binding` written in the first frame that holds its name (`removedHolds`), `none` when none does. -/
+def removedWrite (program : Program) (binding : String × Value) : List RemovedFrame → Option (List RemovedFrame)
+  | [] => none
+  | frame :: rest =>
+    if removedHolds program frame binding.1 then
+      some ({ frame with variables := frame.variables.insert binding.1 binding.2 } :: rest)
+    else (removedWrite program binding rest).map (frame :: ·)
+
 /-- The listeners at `place` for `event`, from the `position`th on, each asked of the host in turn and its writes made
-before the next is asked; none runs after one that raised, whose error it returns. -/
+before the next is asked; none runs after one that raised, whose error it returns. A cancelled occurrence's listeners
+also read through the frames `chain` its removal took (`removedChain`), innermost first, before what `place`'s scope
+occurrence sees, and a write a frame of `chain` holds lands in that frame, which later listeners read and the micro-step
+then drops; every other write goes outward from `place`'s scope occurrence. Every other stage passes no frame. -/
 def runAt (hooks : ListenersHooks) (ctx : Ctx) (place : State → ListenerPlace) (event : ListenerEvent) :
-    Nat → List ExecutionListener → State → Except Failure (State × Option (String × Option String))
-  | _, [], state => .ok (state, none)
-  | position, _ :: rest, state => do
+    List RemovedFrame → Nat → List ExecutionListener → State → Except Failure (State × Option (String × Option String))
+  | _, _, [], state => .ok (state, none)
+  | chain, position, _ :: rest, state => do
     let at_ := place state
+    let shown := chain.flatMap fun frame =>
+      frame.variables.toList.filter fun binding => removedHolds ctx.program frame binding.1
     let request : ListenerRequest :=
       { key := at_.holder.listenerKey event position
         holder := at_.text
         event := event
         position := position
-        bindings := hooks.bindings (state.visible ctx.program at_.scope) }
+        bindings := hooks.bindings (shown ++ state.visible ctx.program at_.scope) }
     let (writes, raised) ← answer ctx request
-    let written ← hooks.write ctx at_.scope writes { rule := .outward, source := at_.source } state
+    let (chain, outward) := writes.foldl (fun (chain, outward) binding =>
+      match removedWrite ctx.program binding chain with
+      | some written => (written, outward)
+      | none => (chain, outward ++ [binding])) (chain, [])
+    let written ← hooks.write ctx at_.scope outward { rule := .outward, source := at_.source } state
     match raised with
     | some error => .ok (written, some error)
-    | none => runAt hooks ctx place event (position + 1) rest written
+    | none => runAt hooks ctx place event chain (position + 1) rest written
 
 /-- The listeners of `occurrence` for `event` (`runAt` at `occurrencePlace`). -/
 def runListeners (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrence) (event : ListenerEvent) :
     Nat → List ExecutionListener → State → Except Failure (State × Option (String × Option String)) :=
-  runAt hooks ctx (occurrencePlace occurrence) event
+  runAt hooks ctx (occurrencePlace occurrence) event []
 
 /-- The listeners a stage runs: the start listeners at a begin (`leave` none), the end listeners at a completion; none of
 an occurrence raised away, whose listeners the raise's search runs, and none of a Multi-Instance body, whose listeners
@@ -130,7 +155,7 @@ def take (hooks : ListenersHooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccu
     -- dynamic-only(mechanism CIB-LIM-0178): admission refuses the shape; an ungated run's take needs R-18's A1
     | none => .error (.unsupported "listener-take-without-source")
     | some activation => do
-      match ← runAt hooks ctx (takenPlace taken scope activation) .take 0 taken.listeners state with
+      match ← runAt hooks ctx (takenPlace taken scope activation) .take [] 0 taken.listeners state with
       | (state, none) => .ok (state, .ran)
       | (state, some (code, message)) =>
         .ok (state.signal (.raise (.error code message)
@@ -149,52 +174,9 @@ def removedChain (state : State) : (segments : List ScopeSegment) → (scope : S
       | some frame => (frame :: chain, standing)
       | none => (chain, standing)
 
-/-- Whether the removed `frame` holds `name` for a write or read from inside it, as `State.shows` and `Data.itemOwner?`
-read a standing one: an item a Scope declares only in an occurrence of that Scope, set or unset; any other name where it
-is bound. -/
-def removedHolds (program : Program) (frame : RemovedFrame) (name : String) : Bool :=
-  match program.itemScope? name with
-  | some declaring => frame.entry.element == some declaring
-  | none => frame.variables.contains name
-
-/-- `chain` with `binding` written in the first frame that holds its name (`removedHolds`), `none` when none does. -/
-def removedWrite (program : Program) (binding : String × Value) : List RemovedFrame → Option (List RemovedFrame)
-  | [] => none
-  | frame :: rest =>
-    if removedHolds program frame binding.1 then
-      some ({ frame with variables := frame.variables.insert binding.1 binding.2 } :: rest)
-    else (removedWrite program binding rest).map (frame :: ·)
-
-/-- The cancelled `occurrence`'s end listeners, from the `position`th on, as `runAt` runs them, except that they read
-through the removed frames `chain` before the bindings visible from `standing`, and that a write a frame of `chain` holds
-lands in that frame, which later listeners read and the micro-step then drops, while every other write goes outward from
-`standing`. -/
-def runRemoved (hooks : ListenersHooks) (ctx : Ctx) (place : State → ListenerPlace) (standing : ScopeOccurrenceId) :
-    List RemovedFrame → Nat → List ExecutionListener → State → Except Failure (State × Option (String × Option String))
-  | _, _, [], state => .ok (state, none)
-  | chain, position, _ :: rest, state => do
-    let at_ := place state
-    let shown := chain.flatMap fun frame =>
-      frame.variables.toList.filter fun binding => removedHolds ctx.program frame binding.1
-    let request : ListenerRequest :=
-      { key := at_.holder.listenerKey (.end true) position
-        holder := at_.text
-        event := .end true
-        position := position
-        bindings := hooks.bindings (shown ++ state.visible ctx.program standing) }
-    let (writes, raised) ← answer ctx request
-    let (chain, outward) := writes.foldl (fun (chain, outward) binding =>
-      match removedWrite ctx.program binding chain with
-      | some written => (written, outward)
-      | none => (chain, outward ++ [binding])) (chain, [])
-    let written ← hooks.write ctx standing outward { rule := .outward, source := at_.source } state
-    match raised with
-    | some error => .ok (written, some error)
-    | none => runRemoved hooks ctx place standing chain (position + 1) rest written
-
 /-- `Hooks.cancelled`: the end listeners of `occurrence`, cancelled in the running micro-step, flagged cancelled, as
 CIB runs them while it removes the execution (`PvmExecutionImpl.java:362-368`), read and written through the frames its
-removal took (`runRemoved`); a raise rolls the input back, as CIB propagates no BPMN error from a cancellation. A
+removal took (`runAt` with them); a raise rolls the input back, as CIB propagates no BPMN error from a cancellation. A
 Multi-Instance body runs none, its instances' listeners being theirs. -/
 def cancelledEnds (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
   let own := (state.draft.frames.find? fun frame =>
@@ -212,7 +194,7 @@ def cancelledEnds (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrence)
   match (ctx.program.executionListeners occurrence.element).filter (·.event == some "end") with
   | [] => .ok state
   | listeners => do
-    match ← runRemoved hooks ctx place standing chain 0 listeners state with
+    match ← runAt hooks ctx place (.end true) chain 0 listeners state with
     | (state, none) => .ok state
     | (_, some _) => .error (.rolledBack "listener-cancel-raised")
 
