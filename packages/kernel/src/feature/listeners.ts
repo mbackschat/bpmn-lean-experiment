@@ -11,7 +11,7 @@ import {
   ActivationRole, activationRoleIsBody, type Binding, committed, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
   type Issue, ListenerEvent, type ListenerHolder, ListenerHolderTag, listenerAnswer, listenerAnswers, listenerKey, type ListenerRequest, localScope, type Occurrence,
   type OccurrenceName, type Outcome, positionUnit, RaisedTag, type Result, type ScopeOccurrenceId,
-  requested, roleMember, scopeSource, SemanticCause, semanticFailure, signal, SignalTag, type State, visible, WriteRule, type WriteSource,
+  requested, roleMember, scopeSource, signal, SignalTag, type State, visible, WriteRule, type WriteSource,
   WriteSourceTag, type Writer, keyOf,
 } from "../state.js";
 
@@ -165,14 +165,16 @@ export function listen(
  * Lean's `take`: `Hooks.take`, the take listeners of `flow`, whose token stands in the scope occurrence `scope`, left by
  * the element occurrence of activation `source`. They run and write in `scope`, and an error one raises is searched
  * from `scope` with no host and no thrower; a flow left by an anchor or a body carries no source, and admission refuses
- * its listeners, so such a take with listeners is an invariant failure.
+ * its listeners, so an ungated take with listeners there ends unsupported: until R-18's A1 the kernel cannot name the
+ * activation CIB's listener sees.
  */
 export function take(
   hooks: ListenersHooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: Issue | null, state: State,
 ): Result<readonly [State, Listened]> {
   const taken = programFlow(ctx.program, flow);
   if (taken === null || taken.listeners.length === 0) return committed([state, Listened.Silent] as const);
-  if (source === null) return semanticFailure(SemanticCause.Invariant, "take-without-source");
+  // dynamic-only(mechanism CIB-LIM-0178): admission refuses the shape; an ungated run's take needs R-18's A1
+  if (source === null) return failed(FailureTag.Unsupported, "listener-take-without-source");
   const ran = runAt(hooks, ctx, (current) => takenPlace(taken, scope, source, current), ListenerEvent.Take, 0, taken.listeners, state);
   if (!ran.ok) return ran;
   const [after, raised] = ran.value;

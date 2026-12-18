@@ -116,8 +116,9 @@ occurrence of activation `source` (`Token.flow`). They run in `scope` and write 
 execution that takes the flow (`AbstractPvmAtomicOperationTransitionNotifyListenerTake.java:34-50`), and an error one
 raises is searched from `scope` with no host and no thrower: the source has left, so its boundaries do not see it. Its
 public origin is the source occurrence. A flow left by an anchor or a body carries no source (`Feature.Flow.leaveSource`),
-and admission refuses its listeners (`listener.execution.take.asyncAfter`, `listener.execution.take.multiInstance`), so
-such a take with listeners is an invariant failure, never a raise that names a wrong activation. -/
+and admission refuses its listeners (`listener.execution.take.asyncAfter`, `listener.execution.take.multiInstance`). An
+ungated run that meets such a take with listeners ends `unsupported`, never a raise under a wrong activation: until the
+activation persists across the anchor's commit (R-18's A1), the kernel cannot name the one CIB's listener sees. -/
 def take (hooks : ListenersHooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue)
     (state : State) : Except Failure (State × Listened) :=
   match ctx.program.flow? flow with
@@ -125,7 +126,8 @@ def take (hooks : ListenersHooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccu
   | some taken =>
     if taken.listeners.isEmpty then .ok (state, .silent) else
     match source with
-    | none => .error (.semanticFailure .invariant "take-without-source")
+    -- dynamic-only(mechanism CIB-LIM-0178): admission refuses the shape; an ungated run's take needs R-18's A1
+    | none => .error (.unsupported "listener-take-without-source")
     | some activation => do
       match ← runAt hooks ctx (takenPlace taken scope activation) .take 0 taken.listeners state with
       | (state, none) => .ok (state, .ran)

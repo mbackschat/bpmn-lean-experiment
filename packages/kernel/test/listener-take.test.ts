@@ -5,7 +5,7 @@
  * before the target's is created (`PvmAtomicOperationTransitionDestroyScope.java:49-135`). The listeners write from the
  * token's scope occurrence, their writes are offered to the open items, and a raise is searched from that scope
  * occurrence under the leaving occurrence's name. A token left by an anchor or a Multi-Instance body names no element
- * occurrence, admission refuses its flow's listeners, and an ungated run that meets one fails as an invariant rather than
+ * occurrence, admission refuses its flow's listeners, and an ungated run that meets one ends unsupported rather than
  * raise under a wrong activation. Admission refuses every listener until listener admission opens, so every step here
  * runs ungated; the expectations are the contract's, not CIB answers.
  *
@@ -131,21 +131,21 @@ test("a fork into a plain and an asyncBefore target runs each flow's take listen
   assert.equal(began(outcome.value, "M"), false);
 });
 
-test("a take listener behind its source's asyncAfter job, run ungated, fails as an invariant and names no activation", () => {
-  // The job's anchor carries no source (`leaveSource`): the arrival refuses rather than raise under the anchor's issue.
+test("a take listener behind its source's asyncAfter job, run ungated, ends unsupported and names no activation", () => {
+  // The job's anchor carries no source (`leaveSource`): the arrival ends unsupported rather than raise under the anchor's issue.
   const raw = json([take()], { asyncAfter: true });
   const fire: Json = { kind: "timerFire", logicalTimeMs: 0, occurrence: { processInstanceId: instance, elementId: "T", activation: 1, role: "job" } };
   const complete: Json = { kind: "command", occurrence: { processInstanceId: instance, elementId: "T", activation: 1 },
     action: { kind: "completeUserTask", values: [] } };
   assert.deepEqual(driveFrom(raw, [], complete, fire),
-    { ok: false, failure: { tag: "semanticFailure", cause: "invariant", code: "take-without-source" } });
+    { ok: false, failure: { tag: "unsupported", code: "listener-take-without-source" } });
 });
 
-test("a take listener on a flow a Multi-Instance element leaves by, run ungated, fails as an invariant and names no activation", () => {
+test("a take listener on a flow a Multi-Instance element leaves by, run ungated, ends unsupported and names no activation", () => {
   const raw = json([take()], { multiInstance: loop({ mode: "sequential", outputDataItem: null }) });
   const complete = (activation: number): Json => ({ kind: "command", occurrence: { processInstanceId: instance, elementId: "T", activation },
     action: { kind: "completeUserTask", values: [] } });
   const items = [{ name: "items", value: { kind: "stringList", value: ["a"] } }];
   assert.deepEqual(driveFrom(raw, items, complete(1)),
-    { ok: false, failure: { tag: "semanticFailure", cause: "invariant", code: "take-without-source" } });
+    { ok: false, failure: { tag: "unsupported", code: "listener-take-without-source" } });
 });
