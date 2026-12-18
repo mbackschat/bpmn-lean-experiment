@@ -9,7 +9,7 @@ import {
   assertNever, compareStrings, type ExecutionListener, type Flow, type FlowId, programExecutionListeners, programFlow, programItemScope, type Program,
   type Value,
 } from "../il/types.js";
-import { Listened, type Ctx } from "../hooks.js";
+import { Listened, type Ctx, rewriteFrames } from "../hooks.js";
 import {
   ActivationRole, activationRoleIsBody, type Binding, committed, continuationHome, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
   type Issue, ListenerEvent, type ListenerHolder, ListenerHolderTag, listenerAnswer, listenerAnswers, listenerKey, type ListenerRequest, localScope, type Occurrence,
@@ -109,12 +109,13 @@ function removedWrite(program: Program, [name, value]: readonly [string, Value],
  * writes made before the next is asked; none runs after one that raised, whose error it returns. A cancelled
  * occurrence's listeners also read through the removed frames `frames` (`removedChain`) before what `place`'s scope
  * occurrence sees, and a write a frame holds lands in it, read by later listeners and then dropped; every other write
- * goes outward from `place`'s scope occurrence. Every other stage passes no frame.
+ * goes outward from `place`'s scope occurrence. It returns the frames as the last listener asked left them. Every
+ * other stage passes no frame.
  */
 function runAt(
   hooks: ListenersHooks, ctx: Ctx, place: (state: State) => ListenerPlace, event: ListenerEvent, frames: readonly RemovedFrame[],
   position: number, listeners: readonly ExecutionListener[], state: State,
-): Result<readonly [State, readonly [string, string | null] | null]> {
+): Result<readonly [State, readonly [string, string | null] | null, readonly RemovedFrame[]]> {
   let current = state;
   let chain = frames;
   for (let at = position; at < position + listeners.length; at += 1) {
@@ -136,16 +137,16 @@ function runAt(
     const written = hooks.write(ctx, here.scope, outward, { rule: WriteRule.Outward, source: here.source }, current);
     if (!written.ok) return written;
     current = written.value;
-    if (raised !== null) return committed([current, raised] as const);
+    if (raised !== null) return committed([current, raised, chain] as const);
   }
-  return committed([current, null] as const);
+  return committed([current, null, chain] as const);
 }
 
 /** Lean's `runListeners`: the listeners of `occurrence` for `event` (`runAt` at `occurrencePlace`). */
 export function runListeners(
   hooks: ListenersHooks, ctx: Ctx, occurrence: Occurrence, event: ListenerEvent, position: number,
   listeners: readonly ExecutionListener[], state: State,
-): Result<readonly [State, readonly [string, string | null] | null]> {
+): Result<readonly [State, readonly [string, string | null] | null, readonly RemovedFrame[]]> {
   return runAt(hooks, ctx, (current) => occurrencePlace(occurrence, current), event, [], position, listeners, state);
 }
 
@@ -239,8 +240,9 @@ function removedChain(state: State, scope: ScopeOccurrenceId): readonly [Removed
 
 /**
  * Lean's `cancelledEnds`: `Hooks.cancelled`, the end listeners of `occurrence`, cancelled in the running micro-step, flagged
- * cancelled, read and written through the frames its removal took (`runAt` with them); a raise rolls the input back. A
- * Multi-Instance body runs none.
+ * cancelled, read and written through the frames its removal took (`runAt` with them), whose writes into those frames
+ * stay in the draft (`rewriteFrames`) for the cancellations after it; a raise rolls the input back. A Multi-Instance body
+ * runs none.
  */
 export function cancelledEnds(hooks: ListenersHooks, ctx: Ctx, occurrence: Occurrence, state: State): Outcome {
   const own = (state.draft.frames ?? []).find((frame) => frame.entry.occurrence === occurrence.id && frame.entry.calledInstance === null);
@@ -256,5 +258,6 @@ export function cancelledEnds(hooks: ListenersHooks, ctx: Ctx, occurrence: Occur
   if (listeners.length === 0) return committed(state);
   const ran = runAt(hooks, ctx, place, ListenerEvent.CancelledEnd, chain, 0, listeners, state);
   if (!ran.ok) return ran;
-  return ran.value[1] === null ? committed(ran.value[0]) : failed(FailureTag.RolledBack, "listener-cancel-raised");
+  const [after, raised, written] = ran.value;
+  return raised === null ? committed(rewriteFrames(after, written)) : failed(FailureTag.RolledBack, "listener-cancel-raised");
 }

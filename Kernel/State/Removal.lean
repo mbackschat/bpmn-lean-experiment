@@ -25,6 +25,12 @@ def eraseCounters (counters : TreeMap ScopeSlot Nat compare) (parent : ScopeOccu
 def framesOf (state : State) (ids : List ScopeOccurrenceId) : List RemovedFrame :=
   ids.filterMap fun id => (state.scopeOf? id).map fun entry => { entry, variables := state.variables.getD id ∅ }
 
+/-- The removed frames (`Draft.frames`), each one `chain` holds a copy of, by its scope occurrence, replaced by that copy:
+what a cancelled occurrence's listeners wrote into the frames its removal took (`Feature.Listeners.cancelledEnds`). -/
+def rewriteFrames (state : State) (chain : List RemovedFrame) : State :=
+  { state with draft := { state.draft with frames := state.draft.frames.map (fun frame =>
+      (chain.find? (·.entry.id == frame.entry.id)).getD frame) } }
+
 /-- The journal facts of removing the begun `occurrences`, cancelled, and those whose end listeners did not raise
 (`marks`, `State.endRaised` before the removal), for their cancellation's listeners. -/
 private def recordCancelled (state : State) (marks : TreeMap OccurrenceId Unit compare) (occurrences : List Occurrence) :

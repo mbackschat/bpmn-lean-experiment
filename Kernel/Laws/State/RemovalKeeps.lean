@@ -506,6 +506,16 @@ theorem markEndRaised_wellFormed {s : State} (formed : WellFormed program s) (oc
       slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl }
     rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
+/-- Rewriting the removed frames keeps a state well-formed: no invariant reads `Draft.frames`. -/
+theorem rewriteFrames_wellFormed {s : State} (formed : WellFormed program s) (chain : List RemovedFrame) :
+    WellFormed program (s.rewriteFrames chain) := by
+  rw [rewriteFrames_eq]
+  exact formed.narrow {
+      scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl, instances := instanceOf_congr rfl rfl,
+      recorded := id, items := .refl _, tokens := .refl _, signals := .refl _, starts := fun _ => id,
+      slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl }
+    rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
+
 /-- Cancelling an occurrence keeps a state well-formed: its items and the subscriptions on it are withdrawn first, so
 its record goes with nothing left waiting for it or hanging on it. -/
 theorem cancel_wellFormed {s : State} (formed : WellFormed program s) (id : OccurrenceId) : WellFormed program (s.cancelOccurrence le id) := by

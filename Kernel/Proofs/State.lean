@@ -131,6 +131,7 @@ theorem operations : Laws.Step.Operations WellFormed where
   removeVariable _ _ _ _ formed := Laws.State.removeVariable_wellFormed formed
   recordWrites _ _ facts formed := Laws.State.recordWrites_wellFormed formed facts
   holdTransient _ _ target name formed := Laws.State.holdTransient_wellFormed formed target name
+  rewriteFrames _ _ chain formed := Laws.State.rewriteFrames_wellFormed formed chain
 
 /-- `Step.endInstance` keeps `WellFormed` (`Laws.Step.Phases.endInstance`). -/
 theorem endInstance_wellFormed {program : Program} {le : Issue → Issue → Bool} {state : State} {status : InstanceStatus}
