@@ -28,11 +28,9 @@ The counts below cover only live entries recorded by this project, one lane per 
 | Permitted operational details | 19 | 0 | CIB or the oracle adapter chooses host mechanics without changing required BPMN observations |
 | Confirmed normative deviations | 1 | 14 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
 | CIB interpretations of BPMN gaps or inconsistencies | 50 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
-| CIB extension records | 61 | 3 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
-
-| CIB extension records | 62 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
+| CIB extension records | 62 | 3 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 127 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 128 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
