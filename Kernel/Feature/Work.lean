@@ -524,19 +524,25 @@ def raiseFrom (ctx : Ctx) (item : OpenItem) (place : LocalPlace) (code : String)
       host := some item.id.occurrence, patch }))
 
 /-- The code of the first of an external task's error definitions that holds, read by `context` (R-N3 E5): one without
-an `errorRef`, so without a code, is skipped, one without an expression never holds, and only `true` holds, as CIB's
-`Boolean.TRUE.equals` reads it (`ExternalTaskEntity.java:533-545`). A failing evaluation rolls the worker's completion
-back, and is no match on its failure report (`lenient`), where CIB logs it and goes on. -/
+an `errorRef` is skipped, one without an expression never holds, and only `true` holds, as CIB's `Boolean.TRUE.equals`
+reads it (`ExternalTaskEntity.java:533-545`). A failing evaluation rolls the worker's completion back, and is no match on
+its failure report (`lenient`), where CIB logs it and goes on. One that holds for an Error without an `errorCode` rolls
+either report back: CIB raises `new BpmnError(null)`, whose constructor throws outside that leniency
+(`BpmnError.java:75-77`). -/
 def definedError (ctx : Ctx) (context : EvalContext) (lenient : Bool) :
     List ExternalErrorDefinition → Except Failure (Option String)
   | [] => .ok none
   | definition :: rest =>
-    match definition.errorRef, definition.code, definition.expression with
-    | some _, some code, some expression =>
+    match definition.errorRef, definition.expression with
+    | some _, some expression =>
       match ctx.evaluate context expression with
       | .value value =>
         match value with
-        | .bool holds => if holds then .ok (some code) else definedError ctx context lenient rest
+        | .bool holds =>
+          if !holds then definedError ctx context lenient rest
+          else match definition.code with
+            | some code => .ok (some code)
+            | none => .error (.rolledBack "error-definition-without-code")
         -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
         | .double _ | .date _ => .error (.unsupported "value-kind")
         | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
@@ -544,7 +550,7 @@ def definedError (ctx : Ctx) (context : EvalContext) (lenient : Bool) :
       | .failure failure => if lenient then definedError ctx context lenient rest else .error (.rolledBack failure)
       | .unsupported unsupported => .error (.unsupported unsupported)
       | .request request => .error (.request request)
-    | none, _, _ | some _, none, _ | some _, some _, none => definedError ctx context lenient rest
+    | none, _ | some _, none => definedError ctx context lenient rest
 
 /-- What an external task's error definitions read on a worker's report (R-N3 E6): the report's locals over its
 variables over the task's own frame, or its scope's chain without one, as CIB reads them after it set the report on the

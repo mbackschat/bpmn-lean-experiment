@@ -173,6 +173,14 @@ test("only true holds: a definition without an expression, without an errorRef o
   assert.deepEqual(open(run(erring([...passed, onFlag]), [begin, report(2, "down")])), []);
 });
 
+test("a definition that holds for an Error without a code rolls either report back, as CIB's BpmnError constructor throws", () => {
+  const uncoded = { ...(onFlag as object), code: null };
+  for (const raw of [succeed([flag]), report(2, "down")]) {
+    assert.deepEqual(run(erring([uncoded]), [begin, raw]), { ok: false, failure: { tag: "rolledBack", code: "error-definition-without-code" } });
+  }
+  assert.deepEqual(open(run(erring([uncoded]), [begin, report(2, "down", [unflag])])), ["C", "W"]);
+});
+
 test("a failing definition rolls a success back and is no match on a failure report", () => {
   const failing = [definition({ variable: { name: "missing" } }), onFlag];
   const rolled = run(erring(failing), [begin, succeed([flag])]);

@@ -1071,14 +1071,14 @@ function raiseFrom(ctx: Ctx, item: OpenItem, place: LocalPlace, code: string, me
 /** Lean's `definedError`: the code of the first error definition that holds, a failure no match when `lenient` (R-N3 E5). */
 function definedError(ctx: Ctx, context: EvalContext, lenient: boolean, definitions: readonly ExternalErrorDefinition[]): Result<string | null> {
   for (const { errorRef, code, expression } of definitions) {
-    if (errorRef === null || code === null || expression === null) continue;
+    if (errorRef === null || expression === null) continue;
     const evaluation = ctx.evaluate(context, expression);
     switch (evaluation.tag) {
       case EvaluationTag.Value:
         switch (evaluation.result.tag) {
           case ValueTag.Bool:
             if (!evaluation.result.value) continue;
-            return committed(code);
+            return code === null ? failed(FailureTag.RolledBack, "error-definition-without-code") : committed(code);
           case ValueTag.Double: case ValueTag.Date:
             // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
             return failed(FailureTag.Unsupported, "value-kind");
