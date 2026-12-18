@@ -1,7 +1,5 @@
 module
 
-public import Kernel.Proofs.Frame
-public import Kernel.Laws.State.Map
 public import Kernel.Proofs.Cancellation.Registered
 public import Kernel.Proofs.Step
 public import Kernel.Proofs.Concurrency.Paired
@@ -230,9 +228,9 @@ theorem fire_lies {ctx : Ctx} (unmarked : Laws.State.Unmarked ctx.program) (unof
       ∃ chain', Laws.Flow.Walked ctx.program unit (.enters target) chain') := by
   obtain ⟨_, token, lives⟩ := fire_lives unmarked unoffered absorbs plain typed at_ waiting queued ran
   intro y active
-  rcases lives y active with was | rfl
+  rcases lives y active with was | named
   · exact .inl was
-  · exact .inr ⟨rfl, token, fire_descends plain targets walked⟩
+  · exact .inr ⟨named, token, fire_descends plain targets walked⟩
 
 end Lies
 
