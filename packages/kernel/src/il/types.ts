@@ -1137,6 +1137,21 @@ export function elementStandsHandler(element: Element): boolean {
 }
 
 /**
+ * Lean's `Element.standsParent`: whether the element is an Event Sub-Process marked `asyncBefore` whose start a trigger
+ * fires, which stands that mark as a job on its own job counter in the scope occurrence it fires in (R-06); a Compensation
+ * one stands in its handler context instead (`elementStandsHandler`), an Error or Escalation one stands none. A
+ * non-interrupting Timer one's firing that closes the Timer is refused there (`standFired`, CIB-LIM-0139).
+ */
+export function elementStandsParent(element: Element): boolean {
+  const scope = elementScope(element);
+  if (scope === null || !scope[1].envelope.asyncBefore) return false;
+  const start = scopeKindStart(scope[1].kind);
+  if (start === null) return false;
+  const view = triggerView(start.trigger);
+  return view.timer !== null || view.message !== null || view.signal !== null || view.condition !== null;
+}
+
+/**
  * Lean's `Element.declares`: whether `id` is the element itself or one of its boundaries, what may number a job in the
  * scope occurrence the element is a child of (`Feature.Flow.openJob`), since a boundary leaves in its host's scope
  * occurrence.
@@ -1248,6 +1263,12 @@ export function programStagesInstances(program: Program, id: ElementId): boolean
 export function programStandsHandler(program: Program, id: ElementId): boolean {
   const element = programElement(program, id);
   return element !== null && elementStandsHandler(element);
+}
+
+/** Lean's `Program.standsParent`: whether the element `id` stands its `asyncBefore` in its parent (`elementStandsParent`, R-06). */
+export function programStandsParent(program: Program, id: ElementId): boolean {
+  const element = programElement(program, id);
+  return element !== null && elementStandsParent(element);
 }
 
 export function programFlow(program: Program, id: FlowId): Flow | null {

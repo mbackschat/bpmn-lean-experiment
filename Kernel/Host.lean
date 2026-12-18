@@ -106,7 +106,7 @@ def jobDefinitionRefs (program : Program) : List JobDefinitionRef :=
       (if program.stagesInstances element.header.id then [job element.header.id .asyncBefore true] else []) ++
       (if (program.standingStart? element.header.id).isSome then [job element.header.id .asyncBefore] else []) ++
       -- A Compensation Event Sub-Process's `asyncBefore` job (R-07, `Element.standsHandler`).
-      (if element.standsHandler then [job element.header.id .asyncBefore] else []) ++
+      (if element.standsHandler || element.standsParent then [job element.header.id .asyncBefore] else []) ++
       (if element.envelope?.any (·.multiInstance.any (·.asyncAfter)) then [job element.header.id .asyncAfter true] else []) ++
       ((own.filter timed).map fun _ => job element.header.id .timer) ++
       (((element.envelope?.map (·.boundaries)).getD []).flatMap fun boundary =>

@@ -45,7 +45,7 @@ import {
   elementParameters,
   elementScope,
   scopeKindStart,
-  elementEffectHost, elementInstanceStanding, elementJobStanding, elementStandsHandler,
+  elementEffectHost, elementInstanceStanding, elementJobStanding, elementStandsHandler, elementStandsParent,
   elementJobBefore,
   elementJobAfter,
   elementIncoming,
@@ -340,16 +340,19 @@ function deferredPosition(inPlace: boolean, site: EventSite, element: Element): 
   if ((loop?.asyncAfter ?? false) && site.eventSubProcesses) return "job.asynchronous.instanceEventSubProcess";
   if (handler && inPlace) return null;
   if (handler && (standing || after)) return "job.asynchronous.compensationHandler";
-  // A Compensation Event Sub-Process's `asyncBefore` stands its job in its handler context (R-07, `elementStandsHandler`);
-  // its `asyncAfter` stays refused.
-  if (eventSubProcess && ((envelope.asyncBefore && !elementStandsHandler(element)) || after)) return "job.asynchronous.eventSubProcess";
+  // A Compensation Event Sub-Process's `asyncBefore` stands its job in its handler context (R-07, `elementStandsHandler`),
+  // and a Message, Signal, Conditional or Timer one's in the scope occurrence it fires in (R-06, `elementStandsParent`);
+  // an Error or Escalation one's mark and every `asyncAfter` stay refused.
+  if (eventSubProcess && ((envelope.asyncBefore && !elementStandsHandler(element) && !elementStandsParent(element)) || after)) {
+    return "job.asynchronous.eventSubProcess";
+  }
   if (standing && elementBeginsImplicitly(element)) return "job.asynchronous.implicitStart";
   // This arm and the effect host's read what `marks` reads: a non-looping element's marks are no job's only where these
   // hold.
   // guard-exception(12): no admitted position reaches it, as every asyncAfter the arms above pass stands a job.
   if (after && !elementJobAfter(element)) return "job.asynchronous.noOutflow";
   if (after && elementOutgoing(element).length === 0 && (site.keepsScope || site.compensationBoundaries.length > 0)) return "job.asynchronous.noOutflowScope";
-  if (unstood && !hostWaits && !elementStandsHandler(element)) return "job.asynchronous.effectHost";
+  if (unstood && !hostWaits && !elementStandsHandler(element) && !elementStandsParent(element)) return "job.asynchronous.effectHost";
   return null;
 }
 

@@ -347,6 +347,9 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
       · exact strictly.2 ((ready o.id reserved).2.2 o inside rfl)
     ⟨⟨cleared.1, side.clearInside le s _ _ holds.1 (holds.1.owned.occurrenceScopes occurrence member) kept holds.2⟩,
       cleared.2⟩
+  clearFired le s scope holds present :=
+    have cleared := ops.clearFired le s scope holds.1 present
+    ⟨⟨cleared.1, side.clearInside le s scope [] holds.1 present (fun _ _ none => by simp at none) holds.2⟩, cleared.2⟩
   enter s element locals occurrence inner holds member begun named ready :=
     have entered := ops.enter s element locals occurrence inner holds.1 member begun named ready
     ⟨⟨entered.1, side.enterScope s _ _ _ _ holds.1 (holds.1.owned.occurrenceScopes _ member)
@@ -1167,6 +1170,7 @@ theorem registered_interruptingStart {ctx : Ctx} {header : Header} {payload : Sc
     {entry : ScopeEntry} {state after : State} {result : Option ScopeOccurrenceId} {start : Subscription}
     {declared : Bool} (formed : WellFormed ctx.program state) (member : occurrence ∈ state.occurrences)
     (reads : ctx.eventStart = Registry.hooks.eventStart) (started : Feature.Scopes.eventStart payload = some (start, declared))
+    (unstood : ctx.program.standsParent header.id = false)
     (ran : Registry.hooks.enterSubProcess ctx header payload occurrence entry state = .ok (after, result)) :
     ∃ cleared, Laws.Scopes.InterruptingStart (Feature.Subscriptions.startInterrupts start declared) occurrence.scope
       (occurrence.id :: entry.inner.toList) state cleared ∧
@@ -1174,7 +1178,7 @@ theorem registered_interruptingStart {ctx : Ctx} {header : Header} {payload : Sc
       Feature.Scopes.enter ctx header payload occurrence (.ok (Feature.Scopes.heldStart occurrence entry.inner cleared, none))
         cleared = .ok (after, result) := by
   rw [Laws.Registry.hooks_enterSubProcess] at ran
-  refine Laws.Scopes.enterSubProcess_interrupts (read := start) formed (Laws.State.disarm_wellFormed formed) member (Laws.Scopes.eventStart_kind started) ?_ ran
+  refine Laws.Scopes.enterSubProcess_interrupts (read := start) formed (Laws.State.disarm_wellFormed formed) member (Laws.Scopes.eventStart_kind started) ?_ unstood ran
   simp only [reads, Laws.Registry.hooks_eventStart, started, Option.map_some]
 
 /-- A Compensation Event Sub-Process arriving through the registered hooks, in a context reading its start as they do,

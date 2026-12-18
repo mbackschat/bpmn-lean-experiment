@@ -390,20 +390,19 @@ theorem childrenOf_root {s : State} {program : Program}
     obtain ⟨element, called⟩ := bare entry inside named
     simp only [Option.bind_some, element, called]
 
-/-- A job no flow opens at an element the root process declares is placed at the instance's root, so `job-unplaced` is
-unreachable for a root start's (`Proofs.Step.registered_startPlaced`): it fails only as its priority's evaluation does
-(`Hooks.jobPriority`, R-43), which rolls back or is unsupported, never a semantic failure. -/
-theorem standBefore_root {ctx : Ctx} {element : ElementId} {state : State}
-    (declared : ((ctx.program.children none).any fun child =>
+/-- A job no flow opens at an element one of its scope occurrence's children declares (`Element.declares`) is placed
+there, so `job-unplaced` is unreachable for it: it fails only as its priority's evaluation does (`Hooks.jobPriority`,
+R-43), which rolls back or is unsupported, never a semantic failure. -/
+theorem standBefore_placed {ctx : Ctx} {element : ElementId} {scope : ScopeOccurrenceId} {state : State}
+    (declared : ((state.childrenOf ctx.program scope).any fun child =>
       (ctx.program.element? child.header.id).any (·.declares element)) = true)
-    (bare : ∀ entry ∈ state.scopes, entry.id = State.root → entry.element = none ∧ entry.calledInstance = none)
     {cause : SemanticCause} {code : String} :
-    Feature.Flow.standBefore ctx element none State.root state ≠ .error (.semanticFailure cause code) := by
+    Feature.Flow.standBefore ctx element none scope state ≠ .error (.semanticFailure cause code) := by
   unfold Feature.Flow.standBefore Feature.Flow.openJob
-  rw [childrenOf_root bare, ite_eq_left declared]
+  rw [ite_eq_left declared]
   simp only [bind, Except.bind]
   intro failed
-  cases evaluated : jobPriority ctx (state.evalContext ctx.program State.root) (ctx.program.jobPrioritySource element false) with
+  cases evaluated : jobPriority ctx (state.evalContext ctx.program scope) (ctx.program.jobPrioritySource element false) with
   | error e =>
     rw [evaluated] at failed
     cases failed
@@ -411,6 +410,16 @@ theorem standBefore_root {ctx : Ctx} {element : ElementId} {state : State}
   | ok v =>
     rw [evaluated] at failed
     cases failed
+
+/-- A job no flow opens at an element the root process declares is placed at the instance's root, so `job-unplaced` is
+unreachable for a root start's (`Proofs.Step.registered_startPlaced`). -/
+theorem standBefore_root {ctx : Ctx} {element : ElementId} {state : State}
+    (declared : ((ctx.program.children none).any fun child =>
+      (ctx.program.element? child.header.id).any (·.declares element)) = true)
+    (bare : ∀ entry ∈ state.scopes, entry.id = State.root → entry.element = none ∧ entry.calledInstance = none)
+    {cause : SemanticCause} {code : String} :
+    Feature.Flow.standBefore ctx element none State.root state ≠ .error (.semanticFailure cause code) :=
+  standBefore_placed (by rw [childrenOf_root bare]; exact declared)
 
 /-- `Hooks.outflow` keeps `inv` from a scope occurrence that stands, continuing from where its occurrence came from. -/
 theorem outflow_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv src)

@@ -76,7 +76,7 @@ import {
   WriteRule,
   committed,
   failed,
-  instanceOf, instanceRoot, instanceText, root,
+  instanceOf, instanceRoot, instanceText, root, handling, interrupt,
   type InstanceFailure,
   keyOf,
   keyed,
@@ -134,7 +134,7 @@ import {
 export {
   attachedItems, cancelOccurrence, clearInside, closeOwnItems, disarm, failExit, idleWithout, interruptedIn, leaveScope, removeOccurrence, rewriteFrames, takeHeld, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence,
 } from "./state/removal.js";
-import { idleWithout } from "./state/removal.js";
+import { clearInside, idleWithout, withdrawHost } from "./state/removal.js";
 import { putHeld } from "./state/summarized.js";
 // The closure's token take, re-exported to `step.ts`, as Lean's `Kernel.Hooks` re-exports `Kernel.State.Summarized`
 // (guard 15).
@@ -683,6 +683,18 @@ export function ctxInterruptedEnds(ctx: Ctx): boolean {
  */
 export function ctxInterruptionEndsInstance(ctx: Ctx, scope: ScopeOccurrenceId): boolean {
   return ctxInterruptedEnds(ctx) && scope === root;
+}
+
+/**
+ * Lean's `Ctx.interruptInside`: an interrupting Event Sub-Process's clearing of the scope occurrence `scope` it interrupts,
+ * keeping `keep`; its begin clears (`enterSubProcess`), or, where it stands its `asyncBefore` as a job (R-06), its firing.
+ */
+export function ctxInterruptInside(
+  ctx: Ctx, scope: ScopeOccurrenceId, keep: readonly OccurrenceId[], handled: InstanceFailure | null, state: State,
+): State {
+  const inside = clearInside(withdrawHost(state, scope), ctxPositionLe(ctx, state), scope, keep);
+  const interrupted = ctxInterruptedEnds(ctx) ? interrupt(inside, scope) : inside;
+  return ctxInterruptionEndsInstance(ctx, scope) ? handling(interrupted, handled) : interrupted;
 }
 
 /**

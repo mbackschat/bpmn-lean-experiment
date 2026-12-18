@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, allVariables, append, base, boundary, callWork, duration, literalValue, compensationTrigger, computed, criterion, definitionRef, end, eventSubProcess, flow, foreign, form, itemDecl, itemRef, juel, loop,
-  mapping, qName, receiveWork, refusalOf, refusalTests, ruleWork, scope, scriptWork, sendWork, serviceWork, signal, start, task, text, userWork, variable,
+  activity, allVariables, append, base, boundary, callWork, condition, duration, errorTrigger, literalValue, compensationTrigger, computed, criterion, definitionRef, end, eventSubProcess, flow, foreign, form, itemDecl, itemRef, juel, loop,
+  mapping, message, qName, receiveWork, refusalOf, refusalTests, ruleWork, scope, scriptWork, sendWork, serviceWork, signal, start, task, text, userWork, variable,
   withEventSubProcessStart, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -34,9 +34,14 @@ const compensatedBy = (env: Json) => (program: Json): Json =>
   append(withTask(userWork(), { compensationHandlers: ["H"] })(program),
     activity("H", "manual", { incoming: [], outgoing: [], forCompensation: true, ...env }));
 
-/** `T` becomes a non-interrupting Signal Event Sub-Process, its start `TS` flowing to an End, whose envelope `env` overrides. */
-const markedEventSubProcess = (env: Json) => (program: Json): Json =>
-  withEventSubProcessStart(task(scope("T", eventSubProcess(signal(), false), {}, env))(program), "T");
+/**
+ * `T` becomes an Event Sub-Process on `trigger`, non-interrupting unless `interrupting`, its start `TS` flowing to an End,
+ * whose envelope `env` overrides; an interrupting one under `interruptedScopeEnd: completed`, which admits it.
+ */
+const markedEventSubProcess = (env: Json, trigger: Json = signal(), interrupting = false) => (program: Json): Json => {
+  const marked = withEventSubProcessStart(task(scope("T", eventSubProcess(trigger, interrupting), {}, env))(program), "T");
+  return interrupting ? withOptions(marked, { interruptedScopeEnd: "completed" }) : marked;
+};
 
 /** A looping User Task `T`, the elements its loop `marks` marks and its envelope `env`. */
 const loopingTask = (env: Json) => withTask(userWork(), { multiInstance: loop(), ...env });
@@ -97,7 +102,7 @@ const scopedNoOutflow: Array<[string, string, (program: Json) => Json, (program:
 /**
  * The positions whose job would meet the hub (root decision 2026-12-10, CIB-LIM-0139), refused under every schedule,
  * each beside an admitted control: a Multi-Instance body's `asyncBefore` no flow arrives at, an Event Sub-Process's
- * mark, a compensation one's included, an implicit start's `asyncBefore` and an `asyncAfter` with no outgoing flow. A
+ * `asyncAfter`, a compensation one's included, the `asyncBefore` of an Error one (R-06, `elementStandsParent`), an implicit start's `asyncBefore` and an `asyncAfter` with no outgoing flow. A
  * loop's instances' `asyncBefore` stands each instance's own job (R-01, `multi-instance-staged-release.test.ts`), and so
  * does their `asyncAfter` (R-04, `multi-instance-after-job.test.ts`).
  */
@@ -106,8 +111,8 @@ const hubRows: Array<[string, string, (program: Json) => Json, (program: Json) =
     (program) => append(task(scope("T", "embedded"))(program),
       activity("C", userWork(), { incoming: [], outgoing: [], asyncBefore: true, multiInstance: loop() }, "T")),
     loopingTask({ asyncBefore: true })],
-  ["job.asynchronous.eventSubProcess", "an Event Sub-Process marked asyncBefore", markedEventSubProcess({ asyncBefore: true }),
-    markedEventSubProcess({})],
+  ["job.asynchronous.eventSubProcess", "an Error Event Sub-Process marked asyncBefore",
+    markedEventSubProcess({ asyncBefore: true }, errorTrigger(), true), markedEventSubProcess({}, errorTrigger(), true)],
   ["job.asynchronous.eventSubProcess", "an Event Sub-Process marked asyncAfter", markedEventSubProcess({ asyncAfter: true }),
     markedEventSubProcess({})],
   ["job.asynchronous.implicitStart", "a Task its Sub-Process's implicit start begins, marked asyncBefore",
@@ -148,6 +153,16 @@ const everyScheduleRows: Row[] = [
     mutate: depthFirst(childOf(unflowed(externalWork())(true))), control: depthFirst(withTask(externalWork(), { asyncAfter: true })),
   },
 ];
+
+test("an Event Sub-Process a Message, Signal, Conditional or Timer fires stands its asyncBefore under both schedules", () => {
+  // R-06 (`elementStandsParent`): its firing interrupts or forks at once and stands its job in the parent, whose run
+  // begins it.
+  for (const [trigger, interrupting] of [[signal(), false], [message({ messageRef: "M", name: text("M") }), true],
+    [condition(), false], [duration("PT5S"), true], [duration("PT5S"), false]] as Array<[Json, boolean]>) {
+    assert.equal(refusalOf(markedEventSubProcess({ asyncBefore: true }, trigger, interrupting)(base())), null);
+    assert.equal(refusalOf(depthFirst(markedEventSubProcess({ asyncBefore: true }, trigger, interrupting))(base())), null);
+  }
+});
 
 test("a looping Task whose body is marked asyncBefore is admitted under both schedules: its body's job stands where a flow arrives", () => {
   assert.equal(refusalOf(loopingTask({ asyncBefore: true })(base())), null);

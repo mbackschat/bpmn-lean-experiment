@@ -42,7 +42,8 @@ looping element) and an incoming flow, or is a Compensation Event Sub-Process's,
     element.envelope? = some envelope →
     (∀ loop, envelope.multiInstance = some loop → (loop.asyncBefore && !element.instanceStanding) = false) ∧
     (envelope.multiInstance.isSome → (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false) ∧
-    (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty) && !element.standsHandler) = false ∧
+    (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty) && !element.standsHandler &&
+      !element.standsParent) = false ∧
     (envelope.asyncAfter && !element.jobAfter) = false) ∧
   EventsMarkedByJobs program
 
@@ -59,7 +60,8 @@ a loop's that stands no instance's own job (`Element.instanceStanding`), is an e
     (envelope.multiInstance.isSome → (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false) ∧
     (∀ loop, envelope.multiInstance = some loop →
       (loop.asyncBefore && !element.instanceStanding) = true → element.effectHost = true) ∧
-    ((envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty) && !element.standsHandler) = true →
+    ((envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty) && !element.standsHandler &&
+      !element.standsParent) = true →
       element.effectHost = true) ∧
     (envelope.asyncAfter && !element.jobAfter) = false) ∧
   EventsMarkedByJobs program

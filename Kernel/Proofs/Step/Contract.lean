@@ -811,7 +811,8 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     rw [Laws.Registry.hooks_trigger] at ran
     exact Laws.Subscriptions.trigger_keeps (ops.subscriptions _) holds member first (fun _ _ _ _ held stands stood => by
       rw [Laws.Registry.subscriptionsHooks_standBefore] at stood
-      exact Laws.Flow.standBefore_keeps (ops.flow _) held stands (fun _ same => by cases same) stood) ran
+      exact Laws.Flow.standBefore_keeps (ops.flow _) held stands (fun _ same => by cases same) stood)
+      (fun _ _ held present => Laws.Scopes.interruptInside_keeps (ops.scopes _) held present) ran
   raise ctx _ _ _ _ holds raisable settled popped ran := by
     rw [Laws.Registry.hooks_raise] at ran
     exact raise_keeps (ops.propagation _) (registeredSearch ops compensation facts ctx (by simp only)
@@ -947,5 +948,95 @@ theorem dispatchFire_wait {ctx : Ctx} {key : ItemKey} {fired : Fired} {state : S
     (state := state) (fired := fired) fits site subscribed unactive
   exact ⟨subscription, caught, by
     rw [Laws.Step.dispatchSignal_fire found, Laws.Step.fireItem_trigger unjobbed.1 unactive, Laws.Registry.hooks_trigger, ran]⟩
+
+/-! ## A marked Event Sub-Process's firing under the registered hooks
+
+An Event Sub-Process that stands its `asyncBefore` as a job (R-06, `Program.standsParent`) fires through
+`Feature.Subscriptions.standFired`. Its two runtime checks never fail from a well-formed state
+(`registered_firingPlaced`, H8), and an interrupting one's clear is the interruption §13.5.4 asks
+(`registered_firingInterrupts`), the companion of `Proofs.Cancellation.registered_interruptingStart`. -/
+
+/-- What a standing scope occurrence of a well-formed state declares, an interrupting Event Sub-Process's clear of it
+(`Ctx.interruptInside`, nothing kept) keeps: the withdrawal touches neither its entry nor its instance slot, the clear
+keeps both for what stands, and the clear's marks write neither. -/
+theorem declaredAt_interruptInside {ctx : Ctx} {s : State} {scope : ScopeOccurrenceId} {handled : Option InstanceFailure}
+    (formed : Laws.State.WellFormed ctx.program s) (present : scope ∈ Laws.State.scopeIds s) :
+    Laws.State.declaredAt ctx.program (ctx.interruptInside scope [] handled s) scope =
+      Laws.State.declaredAt ctx.program s scope := by
+  have hosted : Laws.State.WellFormed ctx.program (s.withdrawHost scope) ∧
+      Laws.State.declaredAt ctx.program (s.withdrawHost scope) scope = Laws.State.declaredAt ctx.program s scope ∧
+      scope ∈ Laws.State.scopeIds (s.withdrawHost scope) := by
+    rcases Laws.State.withdrawHost_cases s scope with same | ⟨host, same⟩ <;> rw [same]
+    · exact ⟨formed, rfl, present⟩
+    · have kept : (s.disarm host).scopeMap = s.scopeMap := by rw [Laws.State.disarm_def]
+      exact ⟨Laws.State.disarm_wellFormed formed host,
+        Laws.State.declaredAt_congr kept (by rw [Laws.State.disarm_def]) scope,
+        by simpa only [Laws.State.scopeIds, Laws.State.scopes_congr kept] using present⟩
+  have cleared := Laws.State.clearInside_cleared (le := ctx.positionLe) hosted.1 hosted.2.2 []
+  obtain ⟨entry, inside, named⟩ := List.mem_map.mp hosted.2.2
+  have standing : scope ∈ Laws.State.scopeIds ((s.withdrawHost scope).clearInside ctx.positionLe scope []) :=
+    List.mem_map.mpr ⟨entry, (cleared.scopes entry).mpr ⟨inside, fun strict => strict.2 named⟩, named⟩
+  have kept := (Laws.State.declaredAt_at (program := ctx.program)
+    (Laws.State.scopeEntry_sub cleared.scopesSub (cleared.scopesSub.keyed hosted.1.distinct.scopesKeyed) standing)
+    (cleared.instanceSlots _ standing)).trans hosted.2.1
+  rw [Laws.Hooks.interruptInside_eq]
+  dsimp only
+  split <;> split <;> (try rw [Laws.State.handling_eq]) <;> (try rw [Laws.State.interrupt_eq]) <;> exact kept
+
+/-- **A marked Event Sub-Process's firing never fails semantically** (R-06, H8): from a well-formed state of a program
+whose element identifiers are distinct, an open start item fires its Event Sub-Process's job in a scope occurrence that
+stands (`event-subprocess-scope-gone` unreachable) and declares it (`job-unplaced` unreachable,
+`Laws.Flow.standBefore_placed`), since the item stands where `Feature.Subscriptions.openStarts` opened it
+(`Laws.State.StartsPlaced`, read through `Laws.State.childrenOf_declaredAt`) and the clear keeps that declaration
+(`declaredAt_interruptInside`). It fails only as the job's priority evaluation does (R-43); a non-interrupting Timer's
+firing that closes the Timer is refused, not failed. -/
+theorem registered_firingPlaced {ctx : Ctx} {eventSubProcess : ElementId} {interrupting : Bool} {item : OpenItem}
+    {values : List (String × Value)} {state : State} {cause : SemanticCause} {code : String}
+    (formed : Laws.State.WellFormed ctx.program state) (headers : (ctx.program.elements.map (·.header.id)).Nodup)
+    (member : item ∈ itemList state.openItems) (site : item.site = .start)
+    (parent : ((ctx.program.element? item.element).bind (·.start?)).bind (·.1.parent) = some eventSubProcess) :
+    Feature.Subscriptions.standFired Registry.subscriptionsHooks ctx eventSubProcess interrupting item values state ≠
+      .error (.semanticFailure cause code) := by
+  have present := formed.owned.itemScopes item member
+  obtain ⟨entry, inside, named⟩ := List.mem_map.mp present
+  have stands : state.stands item.scope = true := by
+    rw [Laws.State.stands_eq, ← named, Laws.State.scopeOf?_of_mem formed.distinct.scopesKeyed inside]; exact Option.isSome_some
+  obtain ⟨child, declared, placed⟩ := formed.startsPlaced item member site
+  obtain ⟨start, startIn, startNamed, startParent⟩ := placed
+  have located : ctx.program.element? item.element = some start :=
+    Laws.IL.element?_unique startIn startNamed fun other otherIn same =>
+      Laws.State.nodup_map_eq headers otherIn startIn (same.trans startNamed.symm)
+  have same : child.header.id = eventSubProcess := by
+    rw [located] at parent
+    exact Option.some.inj (startParent.symm.trans parent)
+  have childIn : child ∈ ctx.program.elements := by
+    rw [← Laws.State.childrenOf_declaredAt] at declared
+    rcases Laws.State.childrenOf_mem declared with ⟨_, _, listed⟩ | ⟨_, listed⟩
+    · exact Laws.IL.mem_processChildren listed
+    · exact Laws.IL.mem_children listed
+  refine Laws.Subscriptions.standFired_placed stands (declaredAt_interruptInside formed present) fun s kept => ?_
+  rw [Laws.Registry.subscriptionsHooks_standBefore]
+  refine Laws.Flow.standBefore_placed (List.any_eq_true.mpr ⟨child, ?_, same ▸ Laws.IL.element?_declares childIn⟩)
+  rw [Laws.State.childrenOf_declaredAt, kept]
+  exact declared
+
+/-- **An interrupting marked Event Sub-Process interrupts at its firing** (R-06, §13.5.4, IMESP): from a well-formed
+state, a committed firing through the registered hooks stands its job after the clear of the scope occurrence it fires
+in, which withdraws the boundaries of the Sub-Process it interrupts and clears it, keeping nothing
+(`Laws.Scopes.InterruptingStart`), and after the values' write there. The begin the job's run makes clears nothing
+(`Proofs.Cancellation.registered_interruptingStart` takes `standsParent = false`), so this is where the interruption is
+stated for such an Event Sub-Process. -/
+theorem registered_firingInterrupts {ctx : Ctx} {eventSubProcess : ElementId} {item : OpenItem}
+    {values : List (String × Value)} {state after : State} (formed : Laws.State.WellFormed ctx.program state)
+    (member : item ∈ itemList state.openItems)
+    (ran : Feature.Subscriptions.standFired Registry.subscriptionsHooks ctx eventSubProcess true item values state =
+      .ok after) :
+    ∃ cleared, Laws.Scopes.InterruptingStart true item.scope [] state cleared ∧
+      Feature.Flow.standBefore ctx eventSubProcess none item.scope (cleared.signal (.write item.scope values
+        { rule := .outward, source := cleared.scopeSource item.scope })) = .ok after := by
+  obtain ⟨-, stood⟩ := Laws.Subscriptions.standFired_interrupts ran
+  rw [Laws.Registry.subscriptionsHooks_standBefore] at stood
+  exact ⟨_, Laws.Scopes.interruptInside_interrupts formed (Laws.State.disarm_wellFormed formed)
+    (formed.owned.itemScopes item member), stood⟩
 
 end Kernel.Proofs.Step

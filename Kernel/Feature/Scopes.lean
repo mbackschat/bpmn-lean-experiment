@@ -95,12 +95,11 @@ def enterSubProcess (ctx : Ctx) (header : Header) (payload : ScopePayload) (occu
       match ctx.eventStart payload with
       | none => .error (.semanticFailure .invariant "event-subprocess-without-start-reading")
       | some (_, interrupting) =>
+        -- An Event Sub-Process that stands its `asyncBefore` begins only in its job's run, whose firing cleared
+        -- (R-06, `Subscriptions.fireEventStart`).
         let cleared :=
-          if interrupting then
-            let cleared := (state.withdrawHost occurrence.scope).clearInside ctx.positionLe occurrence.scope
-              (occurrence.id :: entry.inner.toList)
-            let cleared := if ctx.interruptedEnds then cleared.interrupt occurrence.scope else cleared
-            if ctx.interruptionEndsInstance occurrence.scope then cleared.handling entry.handled else cleared
+          if interrupting && !ctx.program.standsParent header.id then
+            ctx.interruptInside occurrence.scope (occurrence.id :: entry.inner.toList) entry.handled state
           else state
         enter ctx header payload occurrence (.ok (heldStart occurrence entry.inner cleared, none)) cleared
 

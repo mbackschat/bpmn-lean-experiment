@@ -372,6 +372,17 @@ def Ctx.interruptedEnds (ctx : Ctx) : Bool := ctx.program.options.interruptedSco
 root under `InterruptedScopeEnd.terminated` (BPMN 2.0.2 §13.5.4). -/
 def Ctx.interruptionEndsInstance (ctx : Ctx) (scope : ScopeOccurrenceId) : Bool := ctx.interruptedEnds && scope == State.root
 
+/-- An interrupting Event Sub-Process's clearing of the scope occurrence `scope` it interrupts, keeping `keep`: the
+boundaries of the Sub-Process it interrupts withdrawn (`State.withdrawHost`, CIB-INT-0044), the occurrence cleared, its
+other Event Sub-Process starts included (BPMN 2.0.2 §13.5.4), marked where `interruptedEnds` holds, and the `handled`
+Error recorded where the handler's end ends the instance. Its begin clears (`Scopes.enterSubProcess`), or, where it
+stands its `asyncBefore` as a job (R-06), its firing does. -/
+def Ctx.interruptInside (ctx : Ctx) (scope : ScopeOccurrenceId) (keep : List OccurrenceId)
+    (handled : Option InstanceFailure) (state : State) : State :=
+  let cleared := (state.withdrawHost scope).clearInside ctx.positionLe scope keep
+  let cleared := if ctx.interruptedEnds then cleared.interrupt scope else cleared
+  if ctx.interruptionEndsInstance scope then cleared.handling handled else cleared
+
 /-- Whether the flow node `element`, which leaves by no flow as the occurrence `id` in `scope`, ends its instance by a
 command CIB rolls back (`RootOutputsRerun.rollsBack`, CIB-LIM-0006): it carries output parameters
 (`Element.parameters`), it runs directly in its instance's root, a called one included, and its path is the last there

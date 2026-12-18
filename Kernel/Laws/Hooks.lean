@@ -27,6 +27,15 @@ open Kernel
 theorem positionLe_eq (ctx : Ctx) : ctx.positionLe = Issue.notAfter ctx.issuerOrder := by
   simp only [Ctx.positionLe]
 
+/-- `Ctx.interruptInside` restated: the withdrawal, the clearing, the interruption mark and the handled Error. -/
+theorem interruptInside_eq (ctx : Ctx) (scope : ScopeOccurrenceId) (keep : List OccurrenceId)
+    (handled : Option InstanceFailure) (state : State) :
+    ctx.interruptInside scope keep handled state =
+      let cleared := (state.withdrawHost scope).clearInside ctx.positionLe scope keep
+      let cleared := if ctx.interruptedEnds then cleared.interrupt scope else cleared
+      if ctx.interruptionEndsInstance scope then cleared.handling handled else cleared := by
+  unfold Ctx.interruptInside; rfl
+
 /-- In a program with no mark no job stands for, an effect records the running input's issuer, whatever its
 occurrence's key (`behind`, which `Feature.Work.asyncBefore` reads): under `orderInvariant` that is every admitted
 program (`Laws.AdmissionRegistry.unmarked_of_admit`), so the issuer reads no run order (T53's twin). -/

@@ -17,7 +17,7 @@
  * is queued: several Conditional items can be true in one step, and a firing queued after this one must find them
  * closed (BPMN 2.0.2 §10.5.6: a gateway takes only its first event).
  */
-import { programJobPrioritySource, programStandingEventStart,
+import { programJobPrioritySource, programStandingEventStart, programStandsParent,
   untypedNull,
   MalformedTimer,
   MessageNames,
@@ -125,7 +125,7 @@ import {
 } from "../state.js";
 import { jobPriority,
   EvaluationTag, admitValues, boundaryFire, deliveryTriggerChannel, evalContext,
-  messageTriggerChannel, disarm, ownItems, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
+  messageTriggerChannel, ctxInterruptInside, disarm, ownItems, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
   ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, nameWithinBound,
 } from "../hooks.js";
 import {
@@ -729,6 +729,28 @@ function fireCatch(
 }
 
 /**
+ * Lean's `standFired`: an Event Sub-Process marked `asyncBefore` fired (R-06, `programStandsParent`). An interrupting one's
+ * firing clears the scope occurrence it fires in as its begin would (`ctxInterruptInside`); a non-interrupting one's item
+ * stays open where it does not close. The values are written outward from the item's scope occurrence and the job stands
+ * there on the Event Sub-Process's job counter, whose run begins it afresh (`fireJob`).
+ */
+function standFired(
+  hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: ElementId, interrupting: boolean, item: OpenItem,
+  values: readonly Binding[], state: State,
+): Outcome {
+  const stood = (fired: State): Outcome => hooks.standBefore(ctx, eventSubProcess, null, item.scope, signal(fired, {
+    tag: SignalTag.Write, scope: item.scope, writes: values, writer: { rule: WriteRule.Outward, source: scopeSource(fired, item.scope) },
+  }));
+  if (!stands(state, item.scope)) return semanticFailure(SemanticCause.Invariant, "event-subprocess-scope-gone");
+  if (interrupting) return stood(ctxInterruptInside(ctx, item.scope, [], null, state));
+  const [after, reserved] = afterFiring(state, item);
+  // dynamic-only(mechanism CIB-LIM-0139): a non-interrupting Timer's firing that closes the Timer would leave its
+  // reservation behind the job's fresh begin; dropping it is a removal of a record no frame record carries, as for a
+  // start's and a boundary's (R-37).
+  return reserved === null ? stood(after) : failed(FailureTag.Unsupported, "job.asynchronous.repeatingTimerEventSubProcess");
+}
+
+/**
  * An Event Sub-Process start fired: an interrupting start closes and at once withdraws the boundaries of the
  * Sub-Process it interrupts (`withdrawHost`, CIB-INT-0044) and every item inside its scope occurrence, so a later
  * receiver of the same stimulus finds them gone; a non-interrupting one continues as `afterFiring` says. The scopes
@@ -736,6 +758,7 @@ function fireCatch(
  * admitted are written outward from the new occurrence once it is entered (`step.ts#writeStart`), never installed as
  * its locals. A start that stands its `asyncBefore` as a job (`programStandingEventStart`, R-37) hands the Event
  * Sub-Process no reservation: an interrupting one's goes with the scope occurrence it clears; a closed Timer's is refused.
+ * One that stands its own `asyncBefore` (`programStandsParent`, R-06) fires through `standFired`.
  */
 function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: ElementId, item: OpenItem, fired: Fired, state: State): Outcome {
   const element = programElement(ctx.program, eventSubProcess);
@@ -747,6 +770,7 @@ function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: El
   if (!admitted.ok) return failedWith(admitted.failure);
   const [current, values] = admitted.value;
   const standing = programStandingEventStart(ctx.program, eventSubProcess) === item.element;
+  if (programStandsParent(ctx.program, eventSubProcess)) return standFired(hooks, ctx, eventSubProcess, interrupting, item, values, current);
   if (interrupting) {
     const cleared = withdrawHeld(withdrawInside(withdrawHost(closeItem(current, item.id), item.scope), item.scope), item.scope);
     return committed(signal(cleared, {

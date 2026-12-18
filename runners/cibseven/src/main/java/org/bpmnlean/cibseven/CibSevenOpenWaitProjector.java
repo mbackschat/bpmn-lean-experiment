@@ -79,10 +79,12 @@ import org.cibseven.bpm.model.bpmn.instance.ScriptTask;
 import org.cibseven.bpm.model.bpmn.instance.SendTask;
 import org.cibseven.bpm.model.bpmn.instance.SequenceFlow;
 import org.cibseven.bpm.model.bpmn.instance.ServiceTask;
+import org.cibseven.bpm.model.bpmn.instance.SignalEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.StartEvent;
 import org.cibseven.bpm.model.bpmn.instance.SubProcess;
 import org.cibseven.bpm.model.bpmn.instance.TerminateEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.ThrowEvent;
+import org.cibseven.bpm.model.bpmn.instance.TimerEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.UserTask;
 import org.cibseven.bpm.model.bpmn.instance.cibseven.CamundaInputOutput;
 import org.cibseven.bpm.model.bpmn.instance.cibseven.CamundaInputParameter;
@@ -575,10 +577,13 @@ final class CibSevenOpenWaitProjector {
    * R-04); and a Compensation Event Sub-Process's `asyncBefore`, which CIB stands on the compensating execution before it
    * creates the Event Sub-Process's scope (`CompensationEventHandler.java:70-71`,
    * `PvmAtomicOperationActivityStartCreateScope.java:30`) and the kernel in the handler's context
-   * (`elementStandsHandler`, R-07); and the `asyncBefore` of the start Event of the instance a scenario starts, which the
+   * (`elementStandsHandler`, R-07); and the `asyncBefore` of an Event Sub-Process a Message, Signal, Conditional or
+   * Timer starts, whose job CIB makes of the Event Sub-Process's create-scope step in the scope its
+   * start fires in (`PvmAtomicOperationInterruptScope.java:42`, `PvmAtomicOperationCreateConcurrentExecution.java:58-69`)
+   * and the kernel stands there (`elementStandsParent`, R-06); and the `asyncBefore` of the start Event of the instance a scenario starts, which the
    * kernel stands in place of the start's begin (`programStandingStart`, R-37) and whose job CIB makes of the process
    * start (`PvmAtomicOperationProcessStart.java:33-35`). Every other mark is one the kernel crosses: an effect host's
-   * instance mark, an Event Sub-Process's, an element begun without a flow (an implicit start, a compensation handler, or
+   * instance mark, an Event Sub-Process's other marks, an element begun without a flow (an implicit start, a compensation handler, or
    * the start of a called process or of a Sub-Process, which the scope that begins it opens without a job), a start's
    * `asyncAfter`, and the positions those name. Under the CIB profiles admission refuses each of them but an effect
    * host's instance mark, whose job stands as the effect (`Laws.AdmissionRegistry.effectHostMarked_of_admit`,
@@ -637,6 +642,16 @@ final class CibSevenOpenWaitProjector {
         && handler.triggeredByEvent()
         && handler.getChildElementsByType(StartEvent.class).stream().anyMatch(start ->
             start.getEventDefinitions().stream().anyMatch(CompensateEventDefinition.class::isInstance))) {
+      return Continuation.JOB;
+    }
+    if (MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)
+        && model.getModelElementById(elementId) instanceof SubProcess fired
+        && fired.triggeredByEvent()
+        && fired.getChildElementsByType(StartEvent.class).stream().anyMatch(start ->
+            start.getEventDefinitions().stream().anyMatch(definition ->
+                definition instanceof MessageEventDefinition || definition instanceof SignalEventDefinition
+                    || definition instanceof ConditionalEventDefinition
+                    || definition instanceof TimerEventDefinition))) {
       return Continuation.JOB;
     }
     if (!(model.getModelElementById(elementId) instanceof Activity activity)
