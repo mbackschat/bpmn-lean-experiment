@@ -2907,6 +2907,27 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/take-listeners/take-fork-three-pass-through.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/take-listeners/take-fork-three-reordered.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/take-listeners/take-fork-three.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/take-listeners/take-raise-async-after.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
