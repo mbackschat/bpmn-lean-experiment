@@ -8,8 +8,9 @@ public import Kernel.Laws.Step
 statement over every schedule of a whole input reads one function, and `step_with` ties it to the kernel's own: a change
 to `Step.step` or `Step.onRunning` that the copy misses breaks that theorem. It lives under an owner of `Input` (guard 1),
 and the theorem rewrites with `Laws.Step.step_eq` and `Laws.Step.onRunning_eq`, reducing nothing of `Step` (guard 6):
-after the rewrite and unfolding `stepWith` the two sides print alike, and `congr` closes what `simp only` leaves of them.
-Nothing executable imports this module. -/
+after the rewrite, unfolding `stepWith` and `kernelSettler`, the two sides differ only in the match auxiliaries of the
+Timer arm's `match timerItem? …`, `Laws.Step.step_eq.match_3` and `stepWith.match_3`, and are the same term once those
+two are expanded (`Eq.refl` at reducible transparency). Nothing executable imports this module. -/
 
 @[expose] public section
 
@@ -90,6 +91,7 @@ theorem step_with {hooks : Hooks} {program : Program} {before : Option State} {i
     Kernel.Step.step hooks program before input = stepWith (kernelSettler hooks) hooks program before input := by
   rw [Laws.Step.step_eq]
   unfold stepWith
-  cases input <;> simp only [onRunning_with] <;> congr
+  cases input <;> cases before <;> simp only [onRunning_with, kernelSettler]
+  all_goals (delta Laws.Step.step_eq.match_3 stepWith.match_3; with_reducible exact Eq.refl _)
 
 end Kernel.Proofs.Step
