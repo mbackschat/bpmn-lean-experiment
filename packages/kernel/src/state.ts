@@ -1121,10 +1121,7 @@ export function openInstanceJob(
   const [reserved, held] = reserve(state, element, scope, ActivationRole.Element, { tag: ContinuationTag.MultiInstance, body });
   const [positioned, position] = issuePosition(reserved);
   const [issued, id] = issueItem(positioned, held.id, ItemRole.Subscription);
-  const detail = {
-    phase: { tag: JobPhaseTag.Staged } as const, dueMs, retries: null, failures: 0, ...(priority === null ? {} : { priority }),
-    cancellable: false, incidentHeld: false,
-  };
+  const detail = { phase: { tag: JobPhaseTag.Staged } as const, dueMs, retries: null, failures: 0, ...(priority === null ? {} : { priority }), cancellable: false, incidentHeld: false };
   const kind = openKindCreated((definition) => definitionSuspended(state, scope, definition), element, { tag: OpenKindTag.Job, detail });
   const item: OpenItem = { id, position, kind, element, scope, site: { tag: ItemSiteTag.Staged } };
   return [putItem(issued, item, held), item];
@@ -1144,10 +1141,7 @@ export function openInstanceAfterJob(
   const [reserved, anchor] = reserve(state, element, scope, ActivationRole.Job, { tag: ContinuationTag.MultiInstance, body });
   const [positioned, position] = issuePosition(reserved);
   const [issued, id] = issueItem(positioned, anchor.id, ItemRole.Subscription);
-  const detail = {
-    phase: { tag: JobPhaseTag.Counted } as const, dueMs, retries: null, failures: 0, ...(priority === null ? {} : { priority }),
-    cancellable: false, incidentHeld: false,
-  };
+  const detail = { phase: { tag: JobPhaseTag.Counted } as const, dueMs, retries: null, failures: 0, ...(priority === null ? {} : { priority }), cancellable: false, incidentHeld: false };
   const kind = openKindCreated((definition) => definitionSuspended(state, scope, definition), element, { tag: OpenKindTag.Job, detail });
   const item: OpenItem = { id, position, kind, element, scope, site: { tag: ItemSiteTag.Job } };
   return [putItem(issued, item, anchor), item];
