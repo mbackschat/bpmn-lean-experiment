@@ -20,6 +20,7 @@ import {
   elementScope,
   elementStart,
   programChildren,
+  programStandsParent,
   type ElementId,
   type Header,
   type ScopePayload,
@@ -40,8 +41,6 @@ import {
   leaveRaised,
   signal,
   visible,
-  handling,
-  interrupt,
   compareScopeOccurrenceId,
   continuationBody,
   orderedHas,
@@ -59,7 +58,7 @@ import {
   OutputsTag,
 } from "../state.js";
 import {
-  clearInside, ctxEvaluateMappings, ctxInterruptedEnds, ctxInterruptionEndsInstance, ctxOutputReads, ctxPositionLe, evalContext, hold, withdrawHost, type Ctx,
+  ctxEvaluateMappings, ctxInterruptInside, ctxInterruptionEndsInstance, ctxOutputReads, evalContext, hold, type Ctx,
   type ScopeEntry,
 } from "../hooks.js";
 
@@ -180,9 +179,9 @@ export function enterSubProcess(
       const read = ctx.eventStart(payload);
       if (read === null) return semanticFailure(SemanticCause.Invariant, "event-subprocess-without-start-reading");
       const keep = entry.inner === null ? [occurrence.id] : [occurrence.id, entry.inner];
-      const inside = read[1] ? clearInside(withdrawHost(state, occurrence.scope), ctxPositionLe(ctx, state), occurrence.scope, keep) : state;
-      const interrupted = read[1] && ctxInterruptedEnds(ctx) ? interrupt(inside, occurrence.scope) : inside;
-      const cleared = read[1] && ctxInterruptionEndsInstance(ctx, occurrence.scope) ? handling(interrupted, entry.handled) : interrupted;
+      // An Event Sub-Process that stands its `asyncBefore` begins only in its job's run, whose firing cleared (R-06).
+      const cleared = read[1] && !programStandsParent(ctx.program, header.id)
+        ? ctxInterruptInside(ctx, occurrence.scope, keep, entry.handled, state) : state;
       return enter(ctx, header, payload, occurrence, () => committed([heldStart(occurrence, entry.inner, cleared), null]), cleared);
     }
   }

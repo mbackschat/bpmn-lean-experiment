@@ -846,6 +846,18 @@ whose start reaches the async-capable `ACTIVITY_START_CREATE_SCOPE`
 def Element.standsHandler (element : Element) : Bool :=
   element.scope?.any fun (_, payload) => payload.envelope.asyncBefore && payload.kind.start?.any (·.trigger.isCompensation)
 
+/-- Whether the element is an Event Sub-Process marked `asyncBefore` whose start a trigger fires, which stands that mark as
+a job on its own job counter in the scope occurrence it fires in (R-06): CIB interrupts that scope occurrence or creates
+the concurrent execution at the firing and makes `ACTIVITY_START_CREATE_SCOPE` the job's operation
+(`PvmAtomicOperationInterruptScope.java:42`, `PvmAtomicOperationCreateConcurrentExecution.java:58-69`). A Compensation
+one stands in its handler context instead (`Element.standsHandler`); an Error or Escalation one, which a raise's catch
+begins (`Feature.Propagation`), stands none. A non-interrupting Timer one's firing that closes the Timer is refused
+there (`Subscriptions.standFired`, CIB-LIM-0139), as a start's and a boundary's are (R-37). -/
+def Element.standsParent (element : Element) : Bool :=
+  element.scope?.any fun (_, payload) => payload.envelope.asyncBefore && payload.kind.start?.any fun start =>
+    let view := triggerView start.trigger
+    view.timer.isSome || view.message.isSome || view.signal.isSome || view.condition.isSome
+
 /-- Whether `id` is the element itself or one of its boundaries: what may number a job in the scope occurrence the
 element is a child of (`Feature.Flow.openJob`), since a boundary leaves in its host's scope occurrence. -/
 def Element.declares (element : Element) (id : ElementId) : Bool :=
@@ -906,6 +918,11 @@ def stagesInstances (program : Program) (id : ElementId) : Bool :=
 context (`Element.standsHandler`, R-07); `Feature.Compensation.beginHandler` stands it in place of the handler's begin. -/
 def standsHandler (program : Program) (id : ElementId) : Bool :=
   (program.element? id).any (·.standsHandler)
+
+/-- Whether the element `id` is an Event Sub-Process whose `asyncBefore` stands as a job in the scope occurrence its
+start fires in (`Element.standsParent`, R-06). -/
+def standsParent (program : Program) (id : ElementId) : Bool :=
+  (program.element? id).any (·.standsParent)
 
 def flow? (program : Program) (id : FlowId) : Option Flow :=
   program.flows.find? (·.id == id)

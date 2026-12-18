@@ -61,7 +61,8 @@ def boundaryMarks (program : Program) (key : OccurrenceKey) : BoundaryMarks :=
         -- A Compensation Event Sub-Process's `asyncBefore` stands its job in its handler context, and the handler
         -- begins only in that job's run (R-07, `Element.standsHandler`).
         | none =>
-          { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty) && !element.standsHandler,
+          { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty) && !element.standsHandler &&
+              !element.standsParent,
             after := envelope.asyncAfter && !element.jobAfter }
     else if key.role.isBody then
       match element.envelope? with

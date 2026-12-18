@@ -313,6 +313,9 @@
   "event-subprocess-async-payload": [
     "PC-MESSAGE-07"
   ],
+  "event-subprocess-before-jobs": [
+    "PC-AUTO-03"
+  ],
   "event-subprocess-boundary": [
     "PC-TIMER-08"
   ],

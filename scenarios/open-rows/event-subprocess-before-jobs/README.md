@@ -1,0 +1,35 @@
+# Event Sub-Process `asyncBefore` jobs
+
+Answer-free witnesses for an Event Sub-Process's own `asyncBefore` mark (R-06) of the [conformance risk register](../../../docs/kernel/CONFORMANCE-RISK-REGISTER.md), under the asynchronous-continuation row [PC-AUTO-03](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list). Each model marks an Event Sub-Process with `camunda:asyncBefore`; each schedule fires its start, runs the Event Sub-Process's job with a `timerFire` stimulus of `role: "job"` keyed on the Event Sub-Process, and completes the work behind it. Every schedule asks what the firing commits before the job runs, and what can happen while the job waits. No model carries a payload: the triggered-scope payload under this mark is [event-subprocess-async-payload](../event-subprocess-async-payload/README.md)'s question. The schedules carry no expected state; the retained CIB evidence is the answer. The models are project-authored MIT source under the `cibseven-2.2.0` profile with no source overlay.
+
+## Models
+
+| Model | What it holds |
+|---|---|
+| [interrupting-message](interrupting-message.bpmn) | A None Start, the Human Task `Register` and a None End, and the Event Sub-Process `Amend` marked `asyncBefore`, whose interrupting Message start `Start_Amended` (`order-amended`) leads to the Human Task `Revise`. |
+| [non-interrupting-message](non-interrupting-message.bpmn) | The same with the non-interrupting Message start `Start_Amended`. |
+| [interrupting-timer](interrupting-timer.bpmn) | A None Start, `Register` and a None End, and the Event Sub-Process `Expire` marked `asyncBefore`, whose interrupting Timer start `Start_Expired` (`PT1H`) leads to the Human Task `Chase`. |
+| [nested-host-boundary](nested-host-boundary.bpmn) | The Sub-Process `Stage` holding `Register` and the interrupting `Amend` of interrupting-message, with the interrupting Message boundary `Boundary_Cancelled` (`stage-cancelled`) on `Stage`. |
+| [second-interrupting](second-interrupting.bpmn) | The non-interrupting `Amend` of non-interrupting-message beside the unmarked Event Sub-Process `Cancel`, whose interrupting Message start `Start_Cancelled` (`order-cancelled`) leads to the Human Task `Close`. |
+| [both-marked](both-marked.bpmn) | interrupting-message with its start `Start_Amended` marked `asyncBefore` as well. |
+| [non-interrupting-timer](non-interrupting-timer.bpmn) | A None Start, `Register` and a None End, and the Event Sub-Process `Remind` marked `asyncBefore`, whose non-interrupting Timer start `Start_Reminded` (`R2/PT1H`) leads to the Human Task `Nudge`. |
+| [error-marked](error-marked.bpmn) | The None Start, `Register` and the Error End `End_Rejected` (`rejected`), and the Event Sub-Process `Recover` marked `asyncBefore`, whose interrupting Error start `Start_Recovering` catches `rejected` and leads to the Human Task `Repair`. |
+
+## Schedules
+
+| Schedule | Model | Question |
+|---|---|---|
+| [interrupting-message](interrupting-message.scenario.json) | interrupting-message | `order-amended` is delivered: is `Register` gone before the job runs, and does `Revise` stand only after it. `Revise` is then completed. |
+| [non-interrupting-message-twice](non-interrupting-message-twice.scenario.json) | non-interrupting-message | `order-amended` is delivered twice: does each delivery stand its own job beside `Register`, activations 1 and 2. Both jobs run, then both `Revise` and `Register` are completed. |
+| [interrupting-timer](interrupting-timer.scenario.json) | interrupting-timer | `Start_Expired` fires at one hour: is `Register` gone before the job runs. The job runs and `Chase` is completed. |
+| [nested-host-boundary](nested-host-boundary.scenario.json) | nested-host-boundary | `order-amended` is delivered inside `Stage`, then `stage-cancelled` to `Stage`'s boundary while the job waits: does the boundary still fire. A run of the job is attempted and `Revise` completed. |
+| [second-interrupting](second-interrupting.scenario.json) | second-interrupting | `order-amended` stands `Amend`'s job, then `order-cancelled` fires `Cancel`: is the waiting job gone. A run of `Amend`'s job is attempted and `Close` completed. |
+| [both-marked](both-marked.scenario.json) | both-marked | `order-amended` is delivered: does the Event Sub-Process's job stand first and the start's only after it ran. Both jobs run in that order and `Revise` is completed. |
+| [non-interrupting-timer](non-interrupting-timer.scenario.json) | non-interrupting-timer | `Start_Reminded` fires at one hour and again at two, each firing's job of `Remind` run after it: does each firing stand one job beside `Register`, the first while the Timer's last cycle stays armed. Both `Nudge` and `Register` are then completed. |
+| [error-marked](error-marked.scenario.json) | error-marked | Completing `Register` throws `rejected`: does `Recover`'s job stand in the process instance, `Register`'s path gone. The job runs and `Repair` is completed. |
+
+## Notes for the target runners
+
+- The job stimulus is a `timerFire` of `role: "job"` on the Event Sub-Process, at the logical time of the firing, as the [start jobs](../start-before-job/README.md) key theirs. A stimulus the run rejects is evidence too.
+- The CIB runner publishes a Message, Signal, Conditional or Timer Event Sub-Process's `asyncBefore` job as a job wait (`CibSevenOpenWaitProjector#continuation`). The kernel refuses a non-interrupting Timer's firing that closes the Timer (`job.asynchronous.repeatingTimerEventSubProcess`, CIB-LIM-0139), non-interrupting-timer's second, and an Error Event Sub-Process's mark at admission (`job.asynchronous.eventSubProcess`); CIB's answers record what a later admission must stand.
+- The CIB runner still crosses the mark of an Event Sub-Process's start Event, releasing its job inside the command that stands it, so both-marked's run of `Start_Amended`'s job may be rejected there.

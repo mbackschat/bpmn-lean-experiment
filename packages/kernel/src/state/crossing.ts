@@ -9,7 +9,7 @@
  */
 import {
   elementEnvelope, elementEvent, elementIncoming, elementInstanceStanding, elementIsCompensationActivity, elementJobAfter,
-  elementJobBefore, elementStandsHandler, programElement, type Program,
+  elementJobBefore, elementStandsHandler, elementStandsParent, programElement, type Program,
 } from "../il/types.js";
 import {
   ActivationRole, activate, activationRoleIsElement, activationRoleIsFlowNode, instanceOf, keyOf, type Occurrence, type OccurrenceKey,
@@ -68,7 +68,8 @@ export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMar
   // A Compensation Event Sub-Process's `asyncBefore` stands its job in its handler context, and the handler begins only in
   // that job's run (R-07, `elementStandsHandler`).
   return {
-    before: envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0) && !elementStandsHandler(found),
+    before: envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0) && !elementStandsHandler(found)
+      && !elementStandsParent(found),
     after: envelope.asyncAfter && !elementJobAfter(found),
   };
 }

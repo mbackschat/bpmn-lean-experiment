@@ -397,14 +397,39 @@ def fireCatch (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscript
   let outward := values.filter fun (name, _) => !held.any (·.1 == name)
   .ok (state.signal (.complete item.id.occurrence .outgoing (.values outward) .outward))
 
+/-- An Event Sub-Process marked `asyncBefore` fired (R-06, `Program.standsParent`): CIB writes the trigger's payload and
+interrupts the scope occurrence an interrupting one fires in at the firing (`EventHandlerImpl.java:56-62`,
+`PvmAtomicOperationInterruptScope.java:42`), then makes the Event Sub-Process's start a job
+(`AsyncContinuationJobHandler.java:132-135`). An interrupting one's firing clears that occurrence as its begin would
+(`Ctx.interruptInside`, `Proofs.Step.registered_firingInterrupts`), the fired item and its reservation with it, as
+they lie there, so its begin clears nothing (`Scopes.enterSubProcess`); a non-interrupting one's item stays open. The
+values are written outward from the item's scope occurrence and the job stands there on the Event Sub-Process's job counter (`SubscriptionsHooks.standBefore`), whose run begins it afresh
+(`fireJob`), unreserved. Its runtime checks never fail from a well-formed state
+(`Proofs.Step.registered_firingPlaced`). -/
+def standFired (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : ElementId) (interrupting : Bool)
+    (item : OpenItem) (values : List (String × Value)) (state : State) : Outcome :=
+  let stood (fired : State) : Outcome :=
+    hooks.standBefore ctx eventSubProcess none item.scope
+      (fired.signal (.write item.scope values { rule := .outward, source := fired.scopeSource item.scope }))
+  if !state.stands item.scope then .error (.semanticFailure .invariant "event-subprocess-scope-gone")
+  else if interrupting then stood (ctx.interruptInside item.scope [] none state)
+  else
+    match afterFiring state item with
+    | (state, none) => stood state
+    -- dynamic-only(mechanism CIB-LIM-0139): a non-interrupting Timer's firing that closes the Timer would leave its
+    -- reservation behind the job's fresh begin; dropping it is a removal of a record no frame record (`FrameAlongside`)
+    -- carries, as for a start's and a boundary's (R-37).
+    | (_, some _) => .error (.unsupported "job.asynchronous.repeatingTimerEventSubProcess")
+
 /-- An Event Sub-Process start fired: an interrupting start closes and at once withdraws the boundaries of the
 Sub-Process it interrupts (`State.withdrawHost`, CIB-INT-0044) and every item inside its scope occurrence, so a later
 receiver of the same stimulus finds them gone; a non-interrupting one continues as `afterFiring` says. The scopes
 feature starts the occurrence, which begins the start Event with the reservation, if any; the values
 the firing admitted are written outward from the new occurrence once it is entered (`Step.writeStart`), never installed
 as its locals. A start that stands its `asyncBefore` as a job (`Program.standingEventStart?`, R-37) hands the Event
-Sub-Process no reservation, since the job's run begins the start afresh: an interrupting one's reservation goes with the
-scope occurrence it clears, as it lies there; a closed Timer's, which nothing would clear, is refused. -/
+Sub-Process no reservation, since the job's run begins the start afresh: an interrupting one's reservation goes with
+the scope occurrence it clears, as it lies there; a closed Timer's, which nothing would clear, is refused. An Event
+Sub-Process that stands its own `asyncBefore` (`Program.standsParent`, R-06) fires through `standFired`. -/
 def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : ElementId) (item : OpenItem) (fired : Fired) (state : State) :
     Outcome := do
   let start := (ctx.program.element? eventSubProcess).bind (·.scope?) |>.bind fun (_, payload) => ctx.eventStart payload
@@ -413,7 +438,8 @@ def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : E
   | some (subscription, interrupting) =>
     let (state, values) ← admitFiring hooks ctx subscription item fired state
     let standing := ctx.program.standingEventStart? eventSubProcess == some item.element
-    if interrupting then
+    if ctx.program.standsParent eventSubProcess then standFired hooks ctx eventSubProcess interrupting item values state
+    else if interrupting then
       let cleared := (((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope
       .ok (cleared.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values
                                     inner := if standing then none else some item.id.occurrence }))
