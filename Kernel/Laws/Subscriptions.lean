@@ -911,12 +911,21 @@ theorem offerWrites_armFrame {ctx : Ctx} {writes : List WriteEvent} {state after
   cases ran
   exact offerBeside_armFrame folded
 
-/-- `offerBeside` opens no item and moves none: an evaluation rekinds an item in place. -/
-theorem offerBeside_hung {skip : OpenItem → Bool} {ctx : Ctx} {writes : List WriteEvent} {state after : State}
-    {fired : List OpenItem} (folded : Feature.Subscriptions.offerBeside skip ctx writes state = .ok (after, fired)) :
-    Laws.Step.Hung state after := by
-  have same : ∀ {a b : State}, b.openItems = a.openItems → Laws.Step.Hung a b :=
-    fun items item inside => ⟨item, by rwa [items] at inside, rfl, rfl⟩
+/-- A state with the same open items keeps every item hung where it was. -/
+theorem hung_of_openItems {a b : State} (items : b.openItems = a.openItems) : Laws.Step.Hung a b :=
+  fun item inside => ⟨item, by rwa [items] at inside, rfl, rfl⟩
+
+/-- Queuing firings leaves the open items as they were. -/
+theorem fireAll_openItems (write : Option WriteEvent) (items : List OpenItem) (s : State) :
+    (Feature.Subscriptions.fireAll write items s).openItems = s.openItems := by
+  unfold Feature.Subscriptions.fireAll
+  induction items generalizing s with
+  | nil => rfl
+  | cons item rest next => exact (next _).trans (by show (s.signal _).openItems = _; rw [Laws.State.signal_eq])
+
+/-- An evaluation rekinds its item in place: it opens no item and moves none. -/
+theorem evaluateItem_hung {ctx : Ctx} {item : OpenItem} {trigger : ConditionTrigger} {state after : State} {fires : Bool}
+    (ran : Feature.Subscriptions.evaluateItem ctx item trigger state = .ok (after, fires)) : Laws.Step.Hung state after := by
   have rekind : ∀ (s : State) id kind, Laws.Step.Hung s (s.rekindItem id kind) := fun s id kind item inside => by
     rw [Laws.State.rekindItem_eq] at inside
     obtain ⟨k, found⟩ := Laws.State.mem_itemList.mp inside
@@ -926,31 +935,44 @@ theorem offerBeside_hung {skip : OpenItem → Bool} {ctx : Ctx} {writes : List W
     · obtain ⟨old, present, rfl⟩ := Option.map_eq_some_iff.mp found
       exact ⟨old, Laws.State.mem_itemList.mpr ⟨_, present⟩, rfl, by simp [Laws.State.openItem_attachedTo_def]⟩
     · exact ⟨item, Laws.State.mem_itemList.mpr ⟨k, found⟩, rfl, rfl⟩
+  unfold Feature.Subscriptions.evaluateItem at ran
+  simp only [bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals cases ran
+  all_goals first | exact hung_of_openItems rfl | exact rekind _ _ _
+
+/-- Evaluating items opens none and moves none. -/
+theorem evaluateItems_hung {ctx : Ctx} {items fired : List OpenItem} {state after : State}
+    (ran : Feature.Subscriptions.evaluateItems ctx items state = .ok (after, fired)) : Laws.Step.Hung state after := by
+  unfold Feature.Subscriptions.evaluateItems at ran
+  refine foldlM_holds (holds := fun pair => Laws.Step.Hung state pair.1) _ ?_ _ (after, fired) (hung_of_openItems rfl) ran
+  intro ⟨current, earlier⟩ item next _ kept stepped
+  dsimp only at stepped
+  split at stepped
+  · cases stepped
+    exact kept
+  · obtain ⟨⟨evaluated, fires⟩, evaluation, stepped⟩ := ok_bind stepped
+    cases stepped
+    exact kept.trans (evaluateItem_hung evaluation)
+
+/-- `offerBeside` opens no item and moves none: an evaluation rekinds an item in place. -/
+theorem offerBeside_hung {skip : OpenItem → Bool} {ctx : Ctx} {writes : List WriteEvent} {state after : State}
+    {fired : List OpenItem} (folded : Feature.Subscriptions.offerBeside skip ctx writes state = .ok (after, fired)) :
+    Laws.Step.Hung state after := by
   unfold Feature.Subscriptions.offerBeside at folded
-  refine foldlM_holds (holds := fun pair => Laws.Step.Hung state pair.1) _ ?_ _ (after, fired) (same rfl) folded
+  refine foldlM_holds (holds := fun pair => Laws.Step.Hung state pair.1) _ ?_ _ (after, fired) (hung_of_openItems rfl) folded
   intro ⟨current, earlier⟩ write next _ kept stepped
   obtain ⟨⟨evaluated, fired⟩, inner, stepped⟩ := ok_bind stepped
   obtain ⟨⟨firings, dropped⟩, resolved, stepped⟩ := ok_bind stepped
   cases stepped
   have evaluatedHung := foldlM_holds (holds := fun pair => Laws.Step.Hung state pair.1) _ ?step _ _ kept inner
-  · refine evaluatedHung.trans (same ?_)
-    have queued : ∀ (items : List OpenItem) (s : State),
-        (Feature.Subscriptions.fireAll (some write) items s).openItems = s.openItems := fun items => by
-      unfold Feature.Subscriptions.fireAll
-      induction items with
-      | nil => exact fun _ => rfl
-      | cons item rest next => exact fun s => (next _).trans (by show (s.signal _).openItems = _; rw [Laws.State.signal_eq])
-    rw [queued, Laws.State.recordDropped_eq]
+  · refine evaluatedHung.trans (hung_of_openItems ?_)
+    rw [fireAll_openItems, Laws.State.recordDropped_eq]
   case step =>
     intro ⟨current, fired⟩ ⟨item, trigger⟩ next _ kept stepped
     obtain ⟨⟨evaluated, fires⟩, evaluation, stepped⟩ := ok_bind stepped
     cases stepped
-    refine kept.trans ?_
-    unfold Feature.Subscriptions.evaluateItem at evaluation
-    simp only [bind, Except.bind] at evaluation
-    repeat' split at evaluation
-    all_goals cases evaluation
-    all_goals first | exact same rfl | exact rekind _ _ _
+    exact kept.trans (evaluateItem_hung evaluation)
 
 /-- `Hooks.written` opens no item and moves none. -/
 theorem offerWrites_hung {ctx : Ctx} {writes : List WriteEvent} {state after : State}
@@ -1049,6 +1071,19 @@ theorem evaluateBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : Subscripti
     before.trans (fireAll_armFrame (frame.trans (recordDropped_armFrame _ _)) _ _)⟩
   obtain ⟨source, member, same⟩ := resolveContests_keys resolved item inside
   exact ((found source member).2.recordDropped dropped).fireable (found source member).1 same
+
+/-- `Hooks.evaluateBegun` opens no item and moves none: its offer and its evaluation rekind items in place. -/
+theorem evaluateBegun_hung {ctx : Ctx} {host : Occurrence} {boundaries : Bool} {opened : Option ScopeOccurrenceId}
+    {writes : List WriteEvent} {entered after : State} {interrupted : Bool}
+    (ran : Feature.Subscriptions.evaluateBegun ctx host boundaries opened writes entered = .ok (after, interrupted)) :
+    Laws.Step.Hung entered after := by
+  unfold Feature.Subscriptions.evaluateBegun at ran
+  obtain ⟨⟨state, wrote⟩, offered, ran⟩ := ok_bind ran
+  obtain ⟨⟨evaluated, fired⟩, evaluation, ran⟩ := ok_bind ran
+  obtain ⟨⟨firings, dropped⟩, resolved, ran⟩ := ok_bind ran
+  cases ran
+  refine (offerBeside_hung offered).trans ((evaluateItems_hung evaluation).trans (hung_of_openItems ?_))
+  rw [fireAll_openItems, Laws.State.recordDropped_eq]
 
 /-! ## Firing an item -/
 

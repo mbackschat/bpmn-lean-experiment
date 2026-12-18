@@ -67,17 +67,24 @@ export function offerBegun(hooks: Hooks, ctx: Ctx, state: State): Outcome {
 }
 
 /**
- * A completion's end listeners (`Hooks.listen`), whose writes are offered as a begin's are (`offerBegun`) where any ran:
- * the state, and whether the completion goes on, which a listener's raise ends, its search taking the occurrence.
+ * A completion's end listeners (`Hooks.listen`): the state, and whether the completion goes on. A listener's raise ends
+ * it, its search taking the occurrence. Where any ran, their writes are offered at CIB's dispatch point between the end
+ * listeners and the outputs (R-69's D1), through `Hooks.evaluateBegun` with nothing of its own to open or evaluate. The
+ * completing occurrence's own items, its Event Sub-Process starts among them, are closed already (`closeOwnItems`), as
+ * CIB offers nothing to the scope it set ENDING (`PvmAtomicOperationActivityLeave.java:42`,
+ * `ExecutionEntity.java:1741-1756`, D8). A firing of that offer that interrupts the occurrence ends the completion too,
+ * before its outputs (`end-listener-true-outputs`).
  */
 export function listenEnd(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Leave, state: State): Result<readonly [State, boolean]> {
-  const heard = hooks.listen(ctx, occurrence, leave, state);
-  if (!heard.ok) return heard;
-  const [listenedState, listened] = heard.value;
-  if (listened === Listened.Raised) return committed([listenedState, false] as const);
-  if (listened === Listened.Silent) return committed([listenedState, true] as const);
-  const offered = offerBegun(hooks, ctx, listenedState);
-  return offered.ok ? committed([offered.value, true] as const) : offered;
+  const listening = hooks.listen(ctx, occurrence, leave, state);
+  if (!listening.ok) return listening;
+  const [heard, listened] = listening.value;
+  if (listened === Listened.Raised) return committed([heard, false] as const);
+  if (listened === Listened.Silent) return committed([heard, true] as const);
+  const evaluated = hooks.evaluateBegun(ctx, occurrence, false, null, heard.writes.slice(heard.draft.offered), heard);
+  if (!evaluated.ok) return evaluated;
+  const [after, interrupted] = evaluated.value;
+  return committed([markOffered(Listened.Ran, heard, after), !interrupted] as const);
 }
 
 /**
@@ -109,7 +116,7 @@ export function openStage(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, next: 
   return offered.ok ? hooks.openBegun(ctx, occurrence, next.boundaries, next.opened, offered.value) : offered;
 }
 
-/** `state` with every write of `heard` marked offered, where a start listener ran: the first evaluation offered them. */
+/** `state` with every write of `heard` marked offered, where a listener ran: the evaluation after it offered them. */
 export function markOffered(listened: Listened, heard: State, state: State): State {
   return listened === Listened.Ran ? { ...state, draft: { ...state.draft, offered: heard.writes.length } } : state;
 }

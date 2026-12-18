@@ -56,14 +56,24 @@ def offerBegun (hooks : Hooks) (ctx : Ctx) (state : State) : Outcome := do
   let offered ← hooks.written ctx (state.writes.drop state.draft.offered) state
   .ok { offered with draft := { offered.draft with offered := state.writes.length } }
 
-/-- A completion's end listeners (`Hooks.listen`), whose writes are offered as a begin's are (`offerBegun`) where any
-ran: the state, and whether the completion goes on, which a listener's raise ends, its search taking the occurrence. -/
+/-- `state` with every write of `heard` marked offered, where a listener ran: the evaluation after it offered them. -/
+def markOffered (listened : Listened) (heard state : State) : State :=
+  if listened == .ran then { state with draft := { state.draft with offered := heard.writes.length } } else state
+
+/-- A completion's end listeners (`Hooks.listen`): the state, and whether the completion goes on. A listener's raise ends
+it, its search taking the occurrence. Where any ran, their writes are offered at CIB's dispatch point between the end
+listeners and the outputs (R-69's D1), through `Hooks.evaluateBegun` with nothing of its own to open or evaluate. The
+completing occurrence's own items, its Event Sub-Process starts among them, are closed already (`State.closeOwnItems`),
+as CIB offers nothing to the scope it set ENDING (`PvmAtomicOperationActivityLeave.java:42`,
+`ExecutionEntity.java:1741-1756`, D8). A firing of that offer that interrupts the occurrence ends the completion too,
+before its outputs (`end-listener-true-outputs`). -/
 def listenEnd (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (state : State) :
     Except Failure (State × Bool) := do
-  let (state, listened) ← hooks.listen ctx occurrence (some leave) state
-  if listened == .raised then return (state, false)
-  if listened == .ran then return (← offerBegun hooks ctx state, true)
-  return (state, true)
+  let (heard, listened) ← hooks.listen ctx occurrence (some leave) state
+  if listened == .raised then return (heard, false)
+  if listened == .silent then return (heard, true)
+  let (evaluated, interrupted) ← hooks.evaluateBegun ctx occurrence false none (heard.writes.drop heard.draft.offered) heard
+  return (markOffered .ran heard evaluated, !interrupted)
 
 /-- What an entry that proceeded leaves to its begin's later stages: whether the begin opens the occurrence's boundaries or
 arms, the scope occurrence whose Event Sub-Process starts it opens, the Timers of its own the Activity opens, and the
@@ -79,10 +89,6 @@ nothing, whose writes `Step.conclude` offers. -/
 def openStage (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (next : Proceeds) (state : State) : Outcome :=
   if !next.boundaries && next.opened.isNone then .ok state
   else do hooks.openBegun ctx occurrence next.boundaries next.opened (← offerBegun hooks ctx state)
-
-/-- `state` with every write of `heard` marked offered, where a start listener ran: the first evaluation offered them. -/
-def markOffered (listened : Listened) (heard state : State) : State :=
-  if listened == .ran then { state with draft := { state.draft with offered := heard.writes.length } } else state
 
 /-- Stages 2 to 5 of a begin whose entry proceeded: offer the writes made so far to the items already open (stage 4a,
 `offerBegun`); open what the begin opens, unevaluated (stage 2, `Hooks.openBegun`, then `next.timers`); run the start

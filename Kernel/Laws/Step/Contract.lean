@@ -789,11 +789,12 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     occurrence ∈ state.occurrences → occurrence.begun = true → ScopeStands state occurrence.scope →
     (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload) →
     hooks.openTimers ctx payload occurrence state = .ok after → inv ctx.program after ∧ BeginFrame state after
-  /-- The first evaluation of the Conditionals a begin opened (stage 4b): it reads the items off the state, so it keeps
-  `inv` and the begin's frame from any state that keeps `inv`. -/
+  /-- The first evaluation of the Conditionals a begin opened (stage 4b), or the offer of a completion's end-listener
+  writes: it reads the items off the state, so it keeps `inv`, the begin's frame and every item from any state that
+  keeps `inv`. -/
   evaluateBegun : ∀ ctx host boundaries opened writes state after interrupted, inv ctx.program state →
     hooks.evaluateBegun ctx host boundaries opened writes state = .ok (after, interrupted) →
-    inv ctx.program after ∧ BeginFrame state after
+    inv ctx.program after ∧ BeginFrame state after ∧ Hung state after
   /-- What a start stood as a job writes is read with the clock moved at most (`Step.standRoot`). -/
   startValues : ∀ ctx payload trigger state after values,
     hooks.startValues ctx payload trigger state = .ok (after, values) → ∃ atMs, after = { state with logicalTimeMs := atMs }

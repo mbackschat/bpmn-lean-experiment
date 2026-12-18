@@ -17,16 +17,6 @@ namespace Kernel.Laws.Step
 
 open Kernel Kernel.Step
 
-/-- The end listeners ended the completion at `after`: one raised. -/
-@[expose] def ListensOut (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (left after : State) : Prop :=
-  hooks.listen ctx occurrence (some leave) left = .ok (after, .raised)
-
-/-- The end listeners let the completion go on from `offered`: none ran, or they ran and their writes are offered. -/
-@[expose] def ListensThrough (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (left offered : State) :
-    Prop :=
-  hooks.listen ctx occurrence (some leave) left = .ok (offered, .silent) ∨
-    ∃ heard, hooks.listen ctx occurrence (some leave) left = .ok (heard, .ran) ∧ offerBegun hooks ctx heard = .ok offered
-
 section Listens
 
 variable {hooks : Hooks} {hookWrites : PipelineWrites} {inv : Program → State → Prop}
@@ -42,11 +32,17 @@ theorem offerBegun_keeps {src : Program → State → Prop} (contract : HookCont
       (BeginFrame.of_eqs rfl rfl rfl rfl rfl rfl rfl (Laws.State.instanceOf_congr rfl rfl) rfl rfl)⟩
 
 /-- What the end listeners do keeps `inv` where they end the completion (`ListensOut`). -/
-theorem listensOut_keeps {src : Program → State → Prop} (contract : HookContract hooks hookWrites inv src) {ctx : Ctx}
-    {occurrence : Occurrence} {leave : Leave} {left after : State} (holds : inv ctx.program left)
+theorem listensOut_keeps {src : Program → State → Prop} (contract : HookContract hooks hookWrites inv src)
+    (offers : ∀ program state count, inv program state → inv program { state with draft := { state.draft with offered := count } })
+    {ctx : Ctx} {occurrence : Occurrence} {leave : Leave} {left after : State} (holds : inv ctx.program left)
     (member : occurrence ∈ left.occurrences) (begun : occurrence.begun = true)
     (out : ListensOut hooks ctx occurrence leave left after) : inv ctx.program after := by
-  exact (contract.listen _ _ _ _ _ _ holds member begun out).1
+  rcases out with raised | ⟨heard, evaluated, rest⟩
+  · exact (contract.listen _ _ _ _ _ _ holds member begun raised).1
+  obtain ⟨listening, evaluation, rfl⟩ := rest
+  obtain ⟨kept, -⟩ := contract.listen _ _ _ _ _ _ holds member begun listening
+  rw [markOffered_ran]
+  exact offers _ _ _ (contract.evaluateBegun _ _ _ _ _ _ _ _ kept evaluation).1
 
 /-- Where the end listeners let the completion go on (`ListensThrough`), they keep `inv`, the begin's frame and every
 item. -/
@@ -56,14 +52,17 @@ theorem listensThrough_keeps {src : Program → State → Prop} (contract : Hook
     (member : occurrence ∈ left.occurrences) (begun : occurrence.begun = true)
     (through : ListensThrough hooks ctx occurrence leave left offered) :
     inv ctx.program offered ∧ BeginFrame left offered ∧ Hung left offered := by
-  rcases through with silent | ⟨heard, listening, offering⟩
+  rcases through with silent | ⟨heard, evaluated, rest⟩
   · obtain ⟨kept, frame⟩ := contract.listen _ _ _ _ _ _ holds member begun silent
     exact ⟨kept, frame nofun⟩
-  · obtain ⟨kept, frame⟩ := contract.listen _ _ _ _ _ _ holds member begun listening
-    obtain ⟨frame, hung⟩ := frame nofun
-    obtain ⟨made, more⟩ := offerBegun_keeps contract offers kept offering
-    obtain ⟨written, wrote, rfl⟩ := offerBegun_ok offering
-    exact ⟨made, frame.trans more, hung.trans (c := { written with draft := _ }) (show Hung heard written from contract.writtenHung _ _ _ _ wrote)⟩
+  obtain ⟨listening, evaluation, rfl⟩ := rest
+  obtain ⟨kept, frame⟩ := contract.listen _ _ _ _ _ _ holds member begun listening
+  obtain ⟨frame, hung⟩ := frame nofun
+  obtain ⟨made, more, moreHung⟩ := contract.evaluateBegun _ _ _ _ _ _ _ _ kept evaluation
+  rw [markOffered_ran]
+  exact ⟨offers _ _ _ made, (frame.trans more).trans
+      (BeginFrame.of_eqs rfl rfl rfl rfl rfl rfl rfl (Laws.State.instanceOf_congr rfl rfl) rfl rfl),
+    (hung.trans moreHung).trans (c := { evaluated with draft := _ }) fun item inside => ⟨item, inside, rfl, rfl⟩⟩
 
 end Listens
 

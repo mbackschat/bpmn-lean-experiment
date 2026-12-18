@@ -16,7 +16,7 @@ import { decodeProgram, hostViewJson, step, stimulusFromJson } from "./lean-pair
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, boundary, end, endAfter, errorTrigger, eventSubProcess, flow, juel, mapping, replace, scope, start, task, userWork,
+  activity, append, base, boundary, end, endAfter, errorTrigger, eventSubProcess, flow, juel, mapping, model, replace, scope, start, task, userWork,
   variable, wired, withEventSubProcessStart, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -118,6 +118,39 @@ const raising = (code: string): Json => ({ kind: "raised", code, message: "m", w
 const began = (state: State, element: string): boolean =>
   (state as unknown as { journal: { started?: { occurrence: { element: string } }[] }[] }).journal
     .some((entry) => (entry.started ?? []).some((started) => started.occurrence.element === element));
+
+/** `program` decoded under the CIB options and CIB's reading of an interrupted scope's end. */
+function decodedCib(json: Json): Program {
+  const decoded = decodeProgram(wired(withOptions(json,
+    { ...cibOptions, abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return decoded.value;
+}
+
+/**
+ * The Sub-Process `T` (`TS -> end`) with an end listener, its own interrupting Conditional Event Sub-Process `X` and the
+ * root's non-interrupting one `R`, both on `${hit}`: `T` completes at the start.
+ */
+function ownAndOuterConditional(): Program {
+  const conditional = (id: string, interrupting: boolean, parent: string | null) =>
+    scope(id, eventSubProcess(hitCondition, interrupting), {}, {}, parent);
+  return decodedCib(withEventSubProcessStart(endAfter(append(task(scope("T", "embedded", {}, { listeners: [handler("end")] }))(base()),
+    start("TS", null, [], "T"), conditional("X", true, "T"), conditional("R", false, null)), "TS"), "X", "R"));
+}
+
+/** The Sub-Process `P` (`PS -> T -> PE`) with the interrupting Conditional boundary `Hit` (`${hit}`) to `HE`; `T` a User Task with an end listener and the output `y = a`. */
+function enclosedTask(): Program {
+  const hit = boundary("Hit", hitCondition, { outgoing: ["b1"] });
+  return decodedCib(model([
+    start("S"), scope("P", "embedded", {}, { boundaries: [hit] }), end("E"), end("HE"), start("PS", null, [], "P"),
+    activity("T", userWork(), { listeners: [handler("end")], outputs: [mapping("y", variable("a"))] }, "P"), end("PE", "none", "P"),
+  ], [flow("f1", "S", "P"), flow("f2", "P", "E"), flow("b1", "Hit", "HE"), flow("p1", "PS", "T"), flow("p2", "T", "PE")])(base()));
+}
+
+/** Whether the run journalled a write of `name`. */
+const wrote = (state: State, name: string): boolean =>
+  (state as unknown as { journal: { writes?: { name: string }[] }[] }).journal
+    .some((entry) => (entry.writes ?? []).some((write) => write.name === name));
 
 type OpenView = { openWaits: { userTask: { inputs: unknown } }[] };
 const openOf = (keyed: Program, state: State): OpenView["openWaits"] => (hostViewJson(keyed, state) as OpenView).openWaits;
@@ -227,4 +260,27 @@ test("at a Sub-Process's own level its Error Event Sub-Process precedes its Erro
   const keyed = ownHandler([boundary("B", errorTrigger({ code: "C" }), { outgoing: ["b1"] })]);
   const caught = started(keyed, [startAnswer(0, raising("C"))]);
   assert.deepEqual([began(caught, "XS"), began(caught, "B")], [true, false]);
+});
+
+test("a completing Sub-Process's own Conditional start does not see its end listener's write, the enclosing scope's does", () => {
+  // CIB sets the completing scope ENDING and offers a variable event only to executions in the default state
+  // (`PvmAtomicOperationActivityLeave.java:42`, `ExecutionEntity.java:1741-1756`); the completion closes the Sub-Process's
+  // own items first, its starts among them, so the own start cannot join the outer one in `conditions-simultaneous`.
+  const keyed = ownAndOuterConditional();
+  const answer = { kind: "listener", answer: ranHit,
+    request: { key: "on1:I1:TfI1;t0;1;0;e0;", holder: "T", event: "end", position: 0, bindings: [] } };
+  const outcome = step(keyed, null, startWith([answer]));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual([began(outcome.value, "RS"), began(outcome.value, "XS"), began(outcome.value, "E")], [true, false, true]);
+});
+
+test("an end listener's write that fires an interrupting Conditional around the completing task ends the completion before its outputs", () => {
+  // `end-listener-true-outputs`: the normal outputs do not run and the task takes no outgoing flow.
+  const keyed = enclosedTask();
+  const fired = step(keyed, started(keyed), completeT([answerAt(0, ranHit)]));
+  assert.ok(fired.ok, JSON.stringify(fired));
+  assert.deepEqual([began(fired.value, "HE"), began(fired.value, "PE"), wrote(fired.value, "y")], [true, false, false]);
+  const quiet = step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", writes: [] })]));
+  assert.ok(quiet.ok, JSON.stringify(quiet));
+  assert.deepEqual([began(quiet.value, "HE"), began(quiet.value, "PE"), wrote(quiet.value, "y")], [false, true, true]);
 });

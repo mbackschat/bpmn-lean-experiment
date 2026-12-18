@@ -282,7 +282,9 @@ Call's called root opens nothing here: its starts belong to its start Event's be
 starts the called instance from `CallActivityBehavior.execute`; nor does a Multi-Instance body, whose instances' scopes
 open as they begin. The items are read off the state (`State.attachedItems`, DC21) and ordered as they were opened.
 The start listeners' `writes` are offered first to every open item but these (`offerBeside`, `opensItem`), which their
-evaluation reads instead, so no item is evaluated twice for one write; a firing of that offer interrupts `host` too. -/
+evaluation reads instead, so no item is evaluated twice for one write; a firing of that offer interrupts `host` too. A
+completion's end listeners' writes come here with nothing to open or evaluate (`Step.listenEnd`), so they reach every open
+item. -/
 def evaluateBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : Option ScopeOccurrenceId)
     (writes : List WriteEvent) (state : State) : Except Failure (State × Bool) := do
   let (state, wrote) ← offerBeside (opensItem host opened) ctx writes state

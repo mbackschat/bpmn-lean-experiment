@@ -305,7 +305,7 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
       EndsInv b none program { s with draft := { s.draft with offered := count } } := fun _ _ count held =>
     ⟨phases.offered _ _ count held.1, held.2.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)⟩
   rcases heard with out | ⟨offered, heard⟩
-  · exact listensOut_keeps (contract none) leftHolds begunLeft begunFlag out
+  · exact listensOut_keeps (contract none) offers leftHolds begunLeft begunFlag out
   obtain ⟨_, written, through, heard⟩ := heard
   obtain ⟨_, writing, finishes⟩ := heard
   obtain ⟨offeredHolds, offeredFrame, hung⟩ := listensThrough_keeps (contract none) offers leftHolds begunLeft begunFlag through

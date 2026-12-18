@@ -471,7 +471,8 @@ theorem complete_parkedSound {hooks : Hooks} {hookWrites : Laws.Step.PipelineWri
   obtain ⟨leftHolds, leftFrame, detached⟩ := parks.contract.leave _ _ _ _ closedHolds inClosed leaving
   have begunLeft := leftFrame.begun _ inClosed begunFlag
   rcases heard with out | ⟨offered, heard⟩
-  · exact listensOut_keeps parks.contract leftHolds begunLeft begunFlag out
+  · exact listensOut_keeps parks.contract (fun _ _ count held =>
+      ⟨phases.offered _ _ count held.1, held.2.same rfl rfl fun _ inside => inside⟩) leftHolds begunLeft begunFlag out
   obtain ⟨_, written, through, heard⟩ := heard
   obtain ⟨_, writing, finishes⟩ := heard
   obtain ⟨offeredHolds, offeredFrame, hung⟩ := listensThrough_keeps parks.contract (fun _ _ count held =>

@@ -563,7 +563,9 @@ export function opensItem(host: Occurrence, opened: ScopeOccurrenceId | null, it
  * starts the called instance from `CallActivityBehavior.execute`; nor does a Multi-Instance body, whose instances' scopes
  * open as they begin. The items are read off the state (`attachedItems`, DC21) and ordered as they were opened. The start
  * listeners' `writes` are offered first to every open item but these (`offerBeside`, `opensItem`), which their evaluation
- * reads instead, so no item is evaluated twice for one write; a firing of that offer interrupts `host` too.
+ * reads instead, so no item is evaluated twice for one write; a firing of that offer interrupts `host` too. A completion's
+ * end listeners' writes come here with nothing to open or evaluate (`step/begin.ts#listenEnd`), so they reach every open
+ * item.
  */
 export function evaluateBegun(
   ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, writes: readonly WriteEvent[],

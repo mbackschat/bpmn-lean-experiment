@@ -712,7 +712,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   evaluateBegun _ _ _ _ _ _ _ _ holds ran := by
     rw [Laws.Registry.hooks_evaluateBegun] at ran
     have evaluated := Laws.Subscriptions.evaluateBegun_frame (ops.subscriptions _) holds ran
-    exact ⟨evaluated.1, evaluated.2.begin⟩
+    exact ⟨evaluated.1, evaluated.2.begin, Laws.Subscriptions.evaluateBegun_hung ran⟩
   arriveGateway _ _ _ _ _ _ holds member begun named ran := by
     rw [Laws.Registry.hooks_arriveGateway] at ran
     exact Laws.Flow.arriveGateway_keeps (ops.join _) holds member begun named ran

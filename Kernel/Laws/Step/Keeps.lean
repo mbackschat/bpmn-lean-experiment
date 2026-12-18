@@ -92,7 +92,7 @@ theorem complete_keeps (contract : HookContract hooks hookWrites inv) (phases : 
   obtain ⟨leftHolds, leftFrame, detached⟩ := contract.leave _ _ _ _ closedHolds inClosed leaving
   have begunLeft := leftFrame.begun _ inClosed begunFlag
   rcases heard with out | ⟨offered, heard⟩
-  · exact listensOut_keeps contract leftHolds begunLeft begunFlag out
+  · exact listensOut_keeps contract phases.offered leftHolds begunLeft begunFlag out
   obtain ⟨_, written, through, heard⟩ := heard
   obtain ⟨_, writing, finishes⟩ := heard
   obtain ⟨offeredHolds, offeredFrame, hung⟩ := listensThrough_keeps contract phases.offered leftHolds begunLeft begunFlag through
@@ -193,7 +193,7 @@ theorem afterEntry_keeps (contract : HookContract hooks hookWrites inv) (phases 
   have heardFramed := framed.trans (heardFrame unraised).1
   rcases rest with behaved | ⟨evaluated, interrupted, evaluation, rest⟩
   · exact behaves _ _ heardHolds heardFramed behaved
-  obtain ⟨evaluatedHolds, evaluatedFrame⟩ := contract.evaluateBegun _ _ _ _ _ _ _ _ heardHolds evaluation
+  obtain ⟨evaluatedHolds, evaluatedFrame, -⟩ := contract.evaluateBegun _ _ _ _ _ _ _ _ heardHolds evaluation
   have ⟨markedHolds, markedFrame⟩ : inv ctx.program (markOffered listened heard evaluated) ∧
       BeginFrame state (markOffered listened heard evaluated) := by
     rcases markOffered_cases listened heard evaluated with same | same <;> rw [same]

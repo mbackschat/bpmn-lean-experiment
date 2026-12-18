@@ -21,32 +21,50 @@ namespace Kernel.Laws.Step
 open Kernel
 open Kernel.Step
 
-/-- What a committed `listenEnd` ran: a raising listener, which ends the completion, or silent listeners, or ones that
-ran and whose writes it offered. -/
+/-- The end listeners ended the completion at `after`: one raised, or a firing of their writes' offer interrupts the
+completing occurrence. -/
+@[expose] def ListensOut (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (left after : State) : Prop :=
+  hooks.listen ctx occurrence (some leave) left = .ok (after, .raised) ∨
+    ∃ heard evaluated, hooks.listen ctx occurrence (some leave) left = .ok (heard, .ran) ∧
+      hooks.evaluateBegun ctx occurrence false none (heard.writes.drop heard.draft.offered) heard = .ok (evaluated, true) ∧
+      after = markOffered .ran heard evaluated
+
+/-- The end listeners let the completion go on from `offered`: none ran, or they ran and the offer of their writes
+fired nothing that interrupts the completing occurrence. -/
+@[expose] def ListensThrough (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (left offered : State) :
+    Prop :=
+  hooks.listen ctx occurrence (some leave) left = .ok (offered, .silent) ∨
+    ∃ heard evaluated, hooks.listen ctx occurrence (some leave) left = .ok (heard, .ran) ∧
+      hooks.evaluateBegun ctx occurrence false none (heard.writes.drop heard.draft.offered) heard = .ok (evaluated, false) ∧
+      offered = markOffered .ran heard evaluated
+
+/-- What a committed `listenEnd` ran: listeners that ended the completion (`ListensOut`) or let it go on
+(`ListensThrough`). -/
 theorem listenEnd_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {leave : Leave} {state after : State}
     {through : Bool} (ran : listenEnd hooks ctx occurrence leave state = .ok (after, through)) :
-    (through = false ∧ hooks.listen ctx occurrence (some leave) state = .ok (after, .raised)) ∨
-      (through = true ∧ (hooks.listen ctx occurrence (some leave) state = .ok (after, .silent) ∨
-        ∃ heard, hooks.listen ctx occurrence (some leave) state = .ok (heard, .ran) ∧ offerBegun hooks ctx heard = .ok after)) := by
+    (through = false ∧ ListensOut hooks ctx occurrence leave state after) ∨
+      (through = true ∧ ListensThrough hooks ctx occurrence leave state after) := by
   unfold listenEnd at ran
   obtain ⟨⟨heard, listened⟩, listening, ran⟩ := bind_ok ran
   cases listened with
-  | raised => cases ran; exact .inl ⟨rfl, listening⟩
+  | raised => cases ran; exact .inl ⟨rfl, .inl listening⟩
   | silent => cases ran; exact .inr ⟨rfl, .inl listening⟩
   | ran =>
-    obtain ⟨offered, offering, ran⟩ := bind_ok ran
+    obtain ⟨⟨evaluated, interrupted⟩, evaluation, ran⟩ := bind_ok ran
     cases ran
-    exact .inr ⟨rfl, .inr ⟨heard, listening, offering⟩⟩
+    cases interrupted
+    · exact .inr ⟨rfl, .inr ⟨heard, evaluated, listening, evaluation, rfl⟩⟩
+    · exact .inl ⟨rfl, .inr ⟨heard, evaluated, listening, evaluation, rfl⟩⟩
 
-/-- Listeners that did not raise let `listenEnd` go on from what they left, offered where they ran. -/
+/-- Listeners that let the completion go on let `listenEnd` go on from what they left. -/
 theorem listenEnd_through {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {leave : Leave} {state after : State}
-    (through : hooks.listen ctx occurrence (some leave) state = .ok (after, .silent) ∨
-      ∃ heard, hooks.listen ctx occurrence (some leave) state = .ok (heard, .ran) ∧ offerBegun hooks ctx heard = .ok after) :
+    (through : ListensThrough hooks ctx occurrence leave state after) :
     listenEnd hooks ctx occurrence leave state = .ok (after, true) := by
   unfold listenEnd
-  rcases through with silent | ⟨heard, listening, offering⟩
+  rcases through with silent | ⟨heard, evaluated, rest⟩
   · simp [silent, bind, Except.bind]; rfl
-  · simp [listening, offering, bind, Except.bind]; rfl
+  obtain ⟨listening, evaluation, rfl⟩ := rest
+  simp [listening, evaluation, bind, Except.bind]; rfl
 
 /-- What a committed `offerBegun` ran: `Hooks.written` on the writes no stage offered, then the marker. -/
 theorem offerBegun_ok {hooks : Hooks} {ctx : Ctx} {state after : State} (ran : offerBegun hooks ctx state = .ok after) :
@@ -104,6 +122,11 @@ theorem afterEntry_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {nex
     split at ran
     · exact .inl (Except.ok.inj ran).symm
     · exact .inr ran
+
+/-- Marking the writes offered where a listener ran sets the marker and nothing else. -/
+theorem markOffered_ran (heard state : State) :
+    markOffered .ran heard state = { state with draft := { state.draft with offered := heard.writes.length } } := by
+  simp [markOffered]
 
 /-- Marking the writes offered changes nothing else. -/
 theorem markOffered_cases (listened : Listened) (heard state : State) : markOffered listened heard state = state ∨
