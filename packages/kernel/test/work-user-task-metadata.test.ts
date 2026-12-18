@@ -3,7 +3,8 @@
  * form key, typed form fields, due and follow-up instants and priority, each copied from the model unchanged except
  * the priority, which CIB parses as a Java `int` (`TaskDecorator#initializeTaskPriority`). The oracle is the retained
  * CIB answer of `human-task-metadata-composition`, whose open tasks publish these values beside their occurrence;
- * expression-valued fields wait for the Task fields JUEL level and are refused at admission.
+ * expression-valued fields wait for the Task fields JUEL level and are refused at admission. The state's detail also
+ * holds the owner, delegation and task-local variables only a host's update sets (R-N4), unset here.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -36,13 +37,14 @@ test("a User Task publishes its literal assignment and form metadata", () => {
     name: "Triage case", assignee: "alice", candidateUsers: ["bob", "carol"], candidateGroups: ["triagers", "leads"],
     formKey: "embedded:app:forms/triage.html", formFields: [["route", "string"], ["urgent", "boolean"]],
     dueDate: "2026-12-31T00:00:00Z", followUpDate: "2026-12-24T00:00:00Z", priority: 70, inputs: [], description: null,
+    owner: null, delegation: null, locals: [],
   });
 });
 
 test("a metadata-free User Task publishes no metadata", () => {
   assert.deepEqual(published({}), {
     name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [], dueDate: null,
-    followUpDate: null, priority: null, inputs: [], description: null,
+    followUpDate: null, priority: null, inputs: [], description: null, owner: null, delegation: null, locals: [],
   });
 });
 
