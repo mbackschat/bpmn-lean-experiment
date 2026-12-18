@@ -1108,8 +1108,9 @@ export function elementExecutionListeners(element: Element): readonly ExecutionL
  * completion included, a looping one's on its Multi-Instance body's completion, which CIB's own marks stand at
  * (`BpmnParse.java:2412-2426`); and any intermediate or End Event's, whose job CIB creates at the same operations as an
  * Activity's (`PvmAtomicOperationTransitionNotifyListenerTake.java:27-28`, `PvmAtomicOperationActivityEnd.java:42`); and
- * any Gateway's, one job per transition it takes (`PvmAtomicOperationTransitionDestroyScope.java:96-135`). A start Event
- * stands none; a boundary is no element (`Feature.Flow.leavesByJobs`).
+ * any Gateway's, one job per transition it takes (`PvmAtomicOperationTransitionDestroyScope.java:96-135`); and any start
+ * Event's, as CIB parses a start's marks as any activity's (`BpmnParse.java:953`, R-37). A boundary is no element
+ * (`Feature.Flow.leavesByJobs`).
  */
 export function elementJobAfter(element: Element): boolean {
   const activity = elementActivity(element);
@@ -1118,6 +1119,8 @@ export function elementJobAfter(element: Element): boolean {
   if (event !== null) return event[1].envelope.asyncAfter;
   const gateway = elementGateway(element);
   if (gateway !== null) return gateway[1].envelope.asyncAfter;
+  const start = elementStart(element);
+  if (start !== null) return start[1].envelope.asyncAfter;
   const scope = elementScope(element);
   return scope !== null && scopeKindStart(scope[1].kind) === null && scope[1].envelope.asyncAfter;
 }

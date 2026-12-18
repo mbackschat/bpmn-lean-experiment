@@ -21,9 +21,9 @@ import type { Json } from "./admission-refusal-support.ts";
 const str = (value: string): Json => ({ kind: "string", value });
 const options = { deliveryVariables: "installs", undeclaredWrite: "atInstanceRoot", signalPayload: "variables", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" };
 
-/** `S -> T -> E`, `S` marked `asyncBefore` and fired by `trigger`, `T` a User Task, beside `handlers`. */
-function started(trigger: Json | null, outputs: Json[] = [], handlers: Json[] = [], marked = true): Program {
-  const begins = withEventEnvelope(start("S", trigger, outputs), { asyncBefore: marked });
+/** `S -> T -> E`, `S` marked `asyncBefore` (or as `marks` says) and fired by `trigger`, `T` a User Task, beside `handlers`. */
+function started(trigger: Json | null, outputs: Json[] = [], handlers: Json[] = [], marked: boolean | Json = true): Program {
+  const begins = withEventEnvelope(start("S", trigger, outputs), typeof marked === "boolean" ? { asyncBefore: marked } : marked);
   const json = withFlows(append(replace(replace(base(), "S", begins), "T", activity("T", userWork())), ...handlers),
     flow("h1", "HS", "HT"), flow("h2", "HT", "HE"));
   const decoded = decodeProgram(wired({ ...withOptions(json, options), variables: ["received", "hit"] }));
@@ -160,4 +160,42 @@ test("a start Event that stands no job begins as before, and only a root start's
   const definitions = (program: Program): unknown => (definitionCapabilities(program) as unknown as Json)["jobDefinitions"];
   assert.deepEqual(definitions(started(null)), [{ elementId: "S", subject: "element", kind: "asyncBefore" }]);
   assert.deepEqual(definitions(started(null, [], [], false)), []);
+});
+
+const after = { asyncAfter: true };
+const leave = (over: Json = {}): Json => fire(over);
+
+test("a start marked asyncAfter begins at the instance's start and stands its job on its flow, whose run takes it", () => {
+  const program = started(null, [], [], after);
+  const stood = committed(run(program, begin(undefined, yes)));
+  assert.deepEqual(waits(stood), ["S:job"]);
+  assert.deepEqual(valuesOf(stood.openItems).flatMap((item) => item.kind.tag === "job" ? [item.kind.detail.phase] : []),
+    [{ tag: "after", flow: "f1" }]);
+  assert.deepEqual(waits(committed(run(program, begin(undefined, yes), leave()))), ["T:userTask"]);
+  assert.equal(committed(run(program, begin(undefined, yes), leave(), complete("T"))).status, "completed");
+});
+
+test("a start marked asyncBefore and asyncAfter stands both jobs, one after the other", () => {
+  const program = started(null, [], [], { asyncBefore: true, asyncAfter: true });
+  assert.deepEqual(waits(committed(run(program, begin()))), ["S:job"]);
+  const between = committed(run(program, begin(), fire()));
+  assert.deepEqual(valuesOf(between.openItems).flatMap((item) => item.kind.tag === "job" ? [item.kind.detail.phase] : []),
+    [{ tag: "after", flow: "f1" }]);
+  assert.deepEqual(waits(committed(run(program, begin(), fire(), leave({ occurrence: at("S", { role: "job", activation: 2 }) })))),
+    ["T:userTask"]);
+});
+
+test("an Event Sub-Process's start marked asyncAfter stands its job inside the entered scope", () => {
+  const marked = [scope("H", eventSubProcess(order, false)), withEventEnvelope(start("HS", order, [], "H"), after),
+    activity("HT", userWork(), {}, "H"), end("HE", "none", "H")];
+  const program = started(null, [], marked, false);
+  const fired = committed(run(program, begin(), deliver));
+  assert.deepEqual(waits(fired), ["HS:job", "HS:message", "T:userTask"]);
+  const ran = committed(run(program, begin(), deliver, { kind: "timerFire", logicalTimeMs: 0, occurrence: at("HS", { role: "job" }) }));
+  assert.deepEqual(waits(ran), ["HS:message", "HT:userTask", "T:userTask"]);
+});
+
+test("a start's asyncAfter is a job definition", () => {
+  const definitions = (program: Program): unknown => (definitionCapabilities(program) as unknown as Json)["jobDefinitions"];
+  assert.deepEqual(definitions(started(null, [], [], after)), [{ elementId: "S", subject: "element", kind: "asyncAfter" }]);
 });

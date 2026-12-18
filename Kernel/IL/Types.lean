@@ -823,7 +823,9 @@ Activity's (`PvmAtomicOperationTransitionCreateScope.java:28-31`,
 `PvmAtomicOperationTransitionNotifyListenerTake.java:27-28`, `PvmAtomicOperationActivityEnd.java:42`), on the Event's
 own job counter; and any Gateway's, whose `asyncBefore` job CIB creates per arriving execution, the join running in the
 job, and its `asyncAfter` jobs one per transition it takes (`PvmAtomicOperationTransitionDestroyScope.java:96-135`).
-A start Event stands none; a boundary is no element (`Feature.Flow.leavesByJobs`). -/
+A start Event's `asyncAfter` leaves by its jobs as an Activity's, as CIB parses a start's marks as any activity's
+(`BpmnParse.java:953`, R-37); its `asyncBefore` stands no arrival's job, as no flow arrives at it, but its firing's
+(`Program.standingStart?`, `Program.standingEventStart?`). A boundary is no element (`Feature.Flow.leavesByJobs`). -/
 def Element.jobBefore (element : Element) : Bool :=
   (element.jobStanding || element.bodyStanding) && element.envelope?.any (·.asyncBefore) ||
     (element.event?.any fun (_, payload) => payload.envelope.asyncBefore) ||
@@ -837,6 +839,7 @@ def Element.jobAfter (element : Element) : Bool :=
   (element.activity?.any fun (_, payload) => payload.envelope.asyncAfter) ||
     (element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.asyncAfter) ||
     (element.event?.any fun (_, payload) => payload.envelope.asyncAfter) ||
+    (element.start?.any fun (_, payload) => payload.envelope.asyncAfter) ||
     element.gateway?.any fun (_, payload) => payload.envelope.asyncAfter
 
 /-- Whether the element is a Compensation Event Sub-Process marked `asyncBefore`, which stands that mark as a job in its
