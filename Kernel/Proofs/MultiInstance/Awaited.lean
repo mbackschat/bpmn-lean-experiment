@@ -272,6 +272,7 @@ theorem anchorsAwait_occursAlongside (program : Program) : OccursAlongside progr
   occur s _ _ _ _ _ _ _ _ held := held.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])
   compensate s _ _ _ _ _ _ _ _ _ _ held := held.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])
   throwCompensate s _ _ _ _ _ _ _ _ _ held := held.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])
+  errorCompensate s _ _ _ _ _ _ _ held := held.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])
   raise s _ _ _ _ held := held.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])
   enterCalled s call variables definition businessKey _ _ _ _ _ _ held :=
     held.same (by rw [Laws.State.enterCalled_eq _ _ _ _ _]) (by rw [Laws.State.enterCalled_eq _ _ _ _ _])

@@ -811,6 +811,9 @@ theorem scopesKept_occursAlongside (before : State) (program : Program) :
   throwCompensate s _ _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept
+  errorCompensate s _ _ _ _ _ _ _ kept := by
+    rw [Laws.State.signal_eq]
+    exact kept
   raise s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept
@@ -954,6 +957,9 @@ theorem endsKept_occursAlongside (b : State) (x : Option (OccurrenceId × Occurr
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   throwCompensate s _ _ _ _ _ _ _ _ _ kept := by
+    rw [Laws.State.signal_eq]
+    exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
+  errorCompensate s _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   raise s _ _ _ _ kept := by

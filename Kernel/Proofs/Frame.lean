@@ -154,6 +154,7 @@ theorem countersFrom_occurs : OccursAlongside program (Laws.State.CountersFrom s
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
+  errorCompensate _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
   raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
   enterCalled _ _ _ _ _ formed _ _ _ _ _ held := by
     rw [Laws.State.enterCalled_eq _ _ _ _ _]; exact held.same rfl rfl rfl
@@ -250,6 +251,7 @@ theorem noDeferred_occurs : OccursAlongside program (NoDeferred program) where
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  errorCompensate _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   enterCalled _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.enterCalled_eq _ _ _ _ _]; exact held
 
@@ -336,6 +338,7 @@ theorem issuerOf_occurs : OccursAlongside program (IssuerOf b) where
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  errorCompensate _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   enterCalled _ _ _ _ _ formed _ _ _ _ _ held := by
     rw [Laws.State.enterCalled_eq _ _ _ _ _]; exact held
@@ -419,6 +422,7 @@ theorem queuedFrom_occurs : OccursAlongside program (QueuedFrom b) where
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  errorCompensate _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   enterCalled _ _ _ _ _ formed _ _ _ _ _ held := by
     rw [Laws.State.enterCalled_eq _ _ _ _ _]; exact held
@@ -567,6 +571,7 @@ theorem idleReported_occurs : OccursAlongside program (IdleReported b) where
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
+  errorCompensate _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   enterCalled _ _ _ _ _ _ _ _ _ _ _ held := by
     rw [Laws.State.enterCalled_eq _ _ _ _ _]
@@ -762,6 +767,8 @@ theorem reported_occurs : OccursAlongside program (Reported b) where
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by
     rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by
+    rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
+  errorCompensate _ _ _ _ _ _ _ _ held := by
     rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
   raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
   enterCalled _ _ _ _ _ _ _ _ _ _ _ held := by

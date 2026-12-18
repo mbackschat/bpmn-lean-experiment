@@ -264,6 +264,19 @@ it owns were gone: nothing else remains there. -/
 def idleWithout (state : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Bool :=
   (((state.closeOwnItems id).disarm id).removeOccurrence le id).idle scope
 
+/-- An Error exit (R-22): the level `level`, owned by `owner`, is left with a compensation of its retained records. Its
+owner is disarmed and its interior cleared, and the run is queued on a fresh trigger of the owner's Error exit counter,
+resuming by re-raising the Error from the owner toward the catch its throw decided (`Resume.raise`), with no leave of
+its own: the owner stands until the re-raise's catch removes it. -/
+def failExit (state : State) (le : Issue → Issue → Bool) (level : ScopeOccurrenceId) (owner : Occurrence) (code : String)
+    (message : Option String) (decided : DecidedCatch) : State :=
+  let cleared := (state.disarm owner.id).clearInside le level
+  let inst := cleared.instanceOf owner.scope
+  let issued := cleared.activate inst owner.element .errorExit
+  issued.1.signal (.compensate level none
+    { processInstanceId := inst, element := owner.element, activation := issued.2, role := .errorExit } none
+    (some (.raise code message decided)))
+
 end State
 
 end Kernel

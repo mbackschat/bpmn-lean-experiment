@@ -899,6 +899,9 @@ theorem placedOccursAlongside (program : Program) : OccursAlongside program (Pla
     ⟨fun _ _ _ same => Resume.noConfusion (Option.some.inj same), fun _ _ same => by
       obtain ⟨rfl, rfl⟩ := Resume.complete.inj (Option.some.inj same)
       exact unnamed⟩)
+  errorCompensate _ _ _ _ _ _ _ _ held refs := (held refs).signalled (.ofCompensate
+    ⟨fun _ _ _ same => Resume.noConfusion (Option.some.inj same),
+      fun _ _ same => Resume.noConfusion (Option.some.inj same)⟩)
   raise s _ occurrence formed raises held refs := (held refs).signalled (.ofRaise (by
     obtain ⟨base, begun, how⟩ := raises
     obtain ⟨_, -, -, made⟩ := begun

@@ -44,6 +44,16 @@ abbrev ReservationAdmitted (program : Program) (s : State) (element : ElementId)
   role = .job ∧ continuation = .flow ∨
   ∃ body, continuation = .multiInstance body ∧ InstanceReserved program s element scope body role
 
+/-- The state an Error exit's compensation is queued in (R-22, `State.failExit`): `s` issued `trigger`'s activation, a
+fresh one on its element's Error exit counter, in a state `P` holds of, so no trigger held before names it. -/
+def ExitTriggered (P : State → Prop) (s : State) (trigger : OccurrenceName) : Prop :=
+  trigger.role = .errorExit ∧ ∃ cleared, P cleared ∧
+    cleared.activate trigger.processInstanceId trigger.element .errorExit = (s, trigger.activation)
+
+theorem ExitTriggered.mono {P Q : State → Prop} (weaker : ∀ s, P s → Q s) {s : State} {trigger : OccurrenceName}
+    (exited : ExitTriggered P s trigger) : ExitTriggered Q s trigger :=
+  ⟨exited.1, exited.2.imp fun _ held => ⟨weaker _ held.1, held.2⟩⟩
+
 /-- What the features' records supply, for a property `rel` carried beside `WellFormed` under `program`, where they
 make or queue a reservation or a trigger, or read the program: a subscription reserves a `Reservable` element; a queued
 `Signal.occur` or compensation resume names a boundary or one pending in a state that kept `rel`; a caught Cancel's
@@ -73,6 +83,11 @@ structure OccursAlongside (program : Program) (rel : State → Prop) : Prop wher
     trigger = { processInstanceId := s.instanceOf occurrence.scope, element := occurrence.element,
                 activation := occurrence.activation, role := .element } → (∀ selected, leave = .flows selected → selected = []) →
     rel s → rel (s.signal (.compensate scope activity trigger none (some (.complete occurrence.id leave))))
+  /-- An Error exit's compensation of `level` (R-22, `State.failExit`), on a trigger its owner's Error exit counter just
+  issued (`ExitTriggered`), re-raising toward the decided catch. -/
+  errorCompensate : ∀ s level trigger code message decided, WellFormed program s →
+    ExitTriggered (fun t => WellFormed program t ∧ rel t) s trigger → rel s →
+    rel (s.signal (.compensate level none trigger none (some (.raise code message decided))))
   raise : ∀ s raised occurrence, WellFormed program s →
     Laws.State.RaisesFrom (fun t => WellFormed program t ∧ rel t) occurrence s → rel s →
     rel (s.signal (.raise raised { element := occurrence.element, scope := occurrence.scope,

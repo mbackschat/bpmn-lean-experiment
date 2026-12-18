@@ -837,6 +837,7 @@ theorem beginsKept_occursAlongside (program : Program) (T : TreeMap UnitKey Tran
     rw [List.mem_singleton.mp inside]
     exact named.elim (boundaryOf_unlooped apart) (PendingIn.unlooped fun _ kept => (kept apart).1.occurs)
   throwCompensate s _ _ _ _ _ _ _ _ _ held := held.signal _ fun _ _ inside => absurd inside List.not_mem_nil
+  errorCompensate s _ _ _ _ _ _ _ held := held.signal _ fun _ _ inside => absurd inside List.not_mem_nil
   raise s _ _ _ _ held := held.signal _ fun _ _ inside => absurd inside List.not_mem_nil
   enterCalled _ call variables definition businessKey formed _ _ _ _ _ held :=
     held.enterCalled program call variables definition businessKey

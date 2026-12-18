@@ -30,7 +30,7 @@ open Kernel.Laws.State (WellFormed scopeIds Counted triggerKey)
 open Kernel.Step (RunLog)
 open Kernel.Laws.Step (commitRenaming ordered)
 open Kernel.Laws.Compensation (claimed)
-open Kernel.Proofs.Frame (FrameAlongside OccursAlongside StepAlongside ClosureAlongside Alongside Clause)
+open Kernel.Proofs.Frame (FrameAlongside OccursAlongside StepAlongside ClosureAlongside Alongside Clause ExitTriggered)
 
 /-! ## Carrying the relation -/
 
@@ -822,6 +822,49 @@ theorem thrower_fresh {program : Program} {precedes : Compensable → Compensabl
     rw [one, begins.isBegun] at unbegun
     cases unbegun
 
+/-- The trigger an Error exit's compensation takes (R-22, `State.failExit`) is fresh: its owner's Error exit counter
+issued its activation above every counted one (`Laws.State.Activated.fresh`), and the issue changed nothing else a held
+trigger or an occurrence's key reads. -/
+theorem exit_fresh {program : Program} {precedes : Compensable → Compensable → Prop} {s : State}
+    {trigger : OccurrenceName} (exited : ExitTriggered (fun t => WellFormed program t ∧ Formed precedes t) s trigger) :
+    FreshTrigger s trigger := by
+  obtain ⟨roleIs, cleared, holds, made⟩ := exited
+  have activated := Laws.State.Activated.of_activate cleared trigger.processInstanceId trigger.element .errorExit
+  rw [made] at activated
+  dsimp only at activated
+  have issued := Laws.State.issue_eq cleared (.activation ⟨trigger.processInstanceId, trigger.element, .errorExit⟩)
+  rw [← Laws.State.activate_eq, made] at issued
+  have same := congrArg Prod.fst issued
+  dsimp only at same
+  have keyIs : triggerKey trigger = ⟨trigger.processInstanceId, trigger.element, trigger.activation, .errorExit⟩ := by
+    unfold triggerKey; rw [roleIs]
+  have apartKey : ∀ k, Counted cleared k → k ≠ triggerKey trigger := fun _ counted => keyIs ▸ activated.fresh holds.1.issuer counted
+  have queued : queuedTriggers s = queuedTriggers cleared :=
+    queuedTriggers_congr (by rw [same]) (by rw [same]) (by rw [same]; rfl)
+  refine ⟨fun inHeld => ?_, fun run inside _ named => ?_, ?_, fun o inside unbegun named => ?_⟩
+  · unfold heldTriggers at inHeld
+    rw [queued] at inHeld
+    have held : trigger ∈ cleared.slots.compensation.runs.map (·.trigger) ++ queuedTriggers cleared := by
+      rcases List.mem_append.mp inHeld with ran | queuedIn
+      · obtain ⟨run, chosen, named⟩ := List.mem_map.mp ran
+        rw [same] at chosen
+        exact List.mem_append_left _ (List.mem_map.mpr ⟨run, (List.mem_filter.mp chosen).1, named⟩)
+      · exact List.mem_append_right _ queuedIn
+    exact apartKey _ (holds.2.triggers.heldCounted holds.1 _ held) rfl
+  · rw [same] at inside
+    exact apartKey _ (holds.1.covered.runTriggers run inside) (congrArg triggerKey named)
+  · obtain ⟨index, -, pending⟩ := activated.pending
+    rw [keyIs]
+    unfold Counted
+    rw [pending]
+    have tabled := activated.tabled
+    rw [pending] at tabled
+    exact tabled
+  · have stands : o ∈ cleared.occurrences := by rw [same] at inside; exact inside
+    have keyed : Laws.State.key s o = Laws.State.key cleared o :=
+      Laws.State.key_congr (Laws.State.instanceOf_congr (by rw [same]) (by rw [same]) _)
+    exact apartKey _ (holds.1.occurrencesCounted o stands) (by rw [named, keyed])
+
 /-- The features' records keep `Formed` where they reserve, queue an occurrence or a caught Cancel's compensation, and
 where a throw queues its compensation or raises: its trigger is fresh (`thrower_fresh`), and a raise's scope occurrence,
 the thrower's, was issued. -/
@@ -834,6 +877,9 @@ theorem formed_occursAlongside (program : Program) (precedes : Compensable → C
   throwCompensate s occurrence scope activity trigger leave well begun named _ kept := by
     subst named
     have fresh := (thrower_fresh begun well rfl rfl rfl rfl rfl).2
+    exact kept.queue fresh.1 fresh.2.1 fresh.2.2.1 fresh.2.2.2
+  errorCompensate s _ trigger _ _ _ well exited kept := by
+    have fresh := exit_fresh exited
     exact kept.queue fresh.1 fresh.2.1 fresh.2.2.1 fresh.2.2.2
   raise s raised occurrence well raises kept := by
     obtain ⟨base, begun, at_⟩ := raises
@@ -948,6 +994,7 @@ theorem groupsHeld_occurs (program : Program) : OccursAlongside program GroupsHe
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  errorCompensate _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   enterCalled _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.enterCalled_eq _ _ _ _ _]; exact held
 

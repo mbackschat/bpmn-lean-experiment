@@ -9,6 +9,7 @@ import {
   occurrenceOf, type Occurrence, type OpenItem, openItemAttachedTo, openItemBusy, ownedBy, refsErase, scopeOf, scopeOccurrenceParent, type State, orderedErase, orderedGet, orderedHas, localScope,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot, reachUnmark, openItemReach, scopeReach, tokenReach,
   parkedReach, heldReach, type ReachEntry, type UnitKey, compareInstanceName, reachReported, occurrenceIdScope, calledRoot,
+  activate, ActivationRole, type DecidedCatch, instanceOf, ResumeTag, signal, SignalTag,
 } from "../state.js";
 import { calledNames, countUnmark, itemIndexesCut, itemsIn, leftRecord, ownersDrop } from "./busy.js";
 import { below, clearedItems, clearedOccurrences, heldWithin, insideHas, itemsInside, occurrencesWithin, parkedWithin, scopesBelow, subtree } from "./tree.js";
@@ -324,6 +325,27 @@ export function withdrawHeldOf(state: State, id: OccurrenceId): State {
  */
 export function idleWithout(state: State, le: PositionLe, scope: ScopeOccurrenceId, id: OccurrenceId): boolean {
   return idle(removeOccurrence(disarm(closeOwnItems(state, id), id), le, id), scope);
+}
+
+/**
+ * Lean's `State.failExit`: an Error exit (R-22) leaves `level`, owned by `owner`, with a compensation of its retained
+ * records. Its owner is disarmed and its interior cleared, and the run is queued on a fresh trigger of the owner's Error
+ * exit counter, resuming by re-raising the Error from the owner toward the catch its throw decided, with no leave of its
+ * own: the owner stands until the re-raise's catch removes it.
+ */
+export function failExit(state: State, le: PositionLe, level: ScopeOccurrenceId, owner: Occurrence, code: string,
+  message: string | null, decided: DecidedCatch): State {
+  const cleared = clearInside(disarm(state, owner.id), le, level);
+  const inst = instanceOf(cleared, owner.scope);
+  const [issued, activation] = activate(cleared, inst, owner.element, ActivationRole.ErrorExit);
+  return signal(issued, {
+    tag: SignalTag.Compensate,
+    scope: level,
+    activity: null,
+    trigger: { processInstanceId: inst, element: owner.element, activation, role: ActivationRole.ErrorExit },
+    leave: null,
+    resume: { tag: ResumeTag.Raise, code, message, decided },
+  });
 }
 
 /**

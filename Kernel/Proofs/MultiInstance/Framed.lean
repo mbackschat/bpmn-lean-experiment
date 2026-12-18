@@ -639,6 +639,9 @@ theorem runsFramed_occursAlongside (program : Program) : OccursAlongside program
   throwCompensate s _ _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.carry (.equal rfl rfl rfl)
+  errorCompensate s _ _ _ _ _ _ _ kept := by
+    rw [Laws.State.signal_eq]
+    exact kept.carry (.equal rfl rfl rfl)
   raise s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.carry (.equal rfl rfl rfl)

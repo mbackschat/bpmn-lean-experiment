@@ -66,6 +66,35 @@ theorem withdrawHost_cases (state : State) (scope : ScopeOccurrenceId) :
     · exact .inr ⟨_, rfl⟩
     · exact .inl rfl
 
+theorem failExit_eq (state : State) (le : Issue → Issue → Bool) (level : ScopeOccurrenceId) (owner : Occurrence)
+    (code : String) (message : Option String) (decided : DecidedCatch) :
+    state.failExit le level owner code message decided =
+      let cleared := (state.disarm owner.id).clearInside le level
+      let inst := cleared.instanceOf owner.scope
+      let issued := cleared.activate inst owner.element .errorExit
+      issued.1.signal (.compensate level none
+        { processInstanceId := inst, element := owner.element, activation := issued.2, role := .errorExit } none
+        (some (.raise code message decided))) := by
+  unfold State.failExit; rfl
+
+/-- `State.activate` issues one activation of the slot of `inst`, `element` and `role`, the counters kept. -/
+theorem Activated.of_activate (s : State) (inst : InstanceName) (element : ElementId) (role : ActivationRole) :
+    Activated s (s.activate inst element role).1 inst element role (s.activate inst element role).2 where
+  activations := by rw [activate_eq, issue_eq]
+  tabled := by rw [activate_eq, issue_eq]; exact Std.ExtTreeMap.getElem?_insert_self
+  pending := ⟨s.issueNext, Nat.le_refl _, by rw [activate_eq, issue_eq]⟩
+  untabled := fun fresh => by
+    rw [activate_eq, issue_eq]
+    cases held : s.issued[Issue.fresh s.issuing s.issueNext]? with
+    | none => rfl
+    | some slot => exact absurd (fresh.below _ slot held) (Nat.lt_irrefl _)
+  grows := fun fresh => TableGrows.insert (issue := .fresh s.issuing s.issueNext)
+    (by
+      cases held : s.issued[Issue.fresh s.issuing s.issueNext]? with
+      | none => rfl
+      | some slot => exact absurd (fresh.below _ slot held) (Nat.lt_irrefl _))
+    (by rw [activate_eq, issue_eq])
+
 theorem disarm_def (s : State) (host : OccurrenceId) : s.disarm host = { s with
     openItems := (s.attachedItems host).foldl (fun cut item => cut.erase item.id) s.openItems
     attached := (s.attachedItems host).foldl (fun index item => itemsDrop index item.id item.attachedTo) s.attached

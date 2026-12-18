@@ -95,6 +95,7 @@ theorem keyed_occurs : OccursAlongside program Keyed where
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  errorCompensate _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   enterCalled _ _ _ _ _ formed _ _ _ _ _ held := by
     rw [Laws.State.enterCalled_eq _ _ _ _ _]; exact held
@@ -289,6 +290,9 @@ theorem occursAlongside_both (a : OccursAlongside program A) (b : OccursAlongsid
   throwCompensate s occurrence scope activity trigger leave formed begun same unnamed held :=
     ⟨a.throwCompensate s occurrence scope activity trigger leave formed (begunFrom_mono left begun) same unnamed held.1,
       b.throwCompensate s occurrence scope activity trigger leave formed (begunFrom_mono right begun) same unnamed held.2⟩
+  errorCompensate s level trigger code message decided formed exited held :=
+    ⟨a.errorCompensate s level trigger code message decided formed (exited.mono left) held.1,
+      b.errorCompensate s level trigger code message decided formed (exited.mono right) held.2⟩
   raise s raised occurrence formed raises held :=
     ⟨a.raise s raised occurrence formed (raisesFrom_mono left raises) held.1,
       b.raise s raised occurrence formed (raisesFrom_mono right raises) held.2⟩

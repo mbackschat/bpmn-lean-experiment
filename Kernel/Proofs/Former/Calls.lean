@@ -921,6 +921,7 @@ theorem callsFormed_occursAlongside (program : Program) : OccursAlongside progra
   occur _ element scope leave writes rule _ _ _ held := held.signal (.occur element scope leave writes rule)
   compensate _ _ _ _ _ _ _ _ _ _ _ held := held.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := held.signal _
+  errorCompensate _ _ _ _ _ _ _ _ held := held.signal _
   raise _ _ _ _ _ held := held.signal _
   enterCalled _ _ variables definition businessKey formed member _ role activity unowned held :=
     held.enterCalled formed member role activity unowned variables definition businessKey
