@@ -119,18 +119,14 @@ export function signalVariables(ctx: Ctx, variables: readonly Binding[]): Result
 }
 
 /**
- * Lean's `hostLocalFree`, applied to the admitted firing `admitted` of a boundary on `host`: it fails when a value names
- * a local of the host's own frame, as CIB sets the values on the host's execution (`EventHandlerImpl.java:56-58`), where
- * such a name is that local, which the kernel's write outward from the boundary's scope occurrence would miss
- * (CIB-LIM-0192). Admission refuses the mapped payload outputs it sees (`boundary.payloadHostLocal`).
+ * Lean's `hostLocalFree`: a boundary's firing on `host` writes none of `values` that the host's own frame holds. CIB sets
+ * them on the host's execution (`EventHandlerImpl.java:56-58`), so such a name is the host's local, which the kernel's
+ * write outward from the boundary's scope occurrence would miss (CIB-LIM-0192). Admission refuses the mapped payload
+ * outputs it sees (`boundary.payloadHostLocal`).
  */
-export function hostLocalFree(
-  host: OccurrenceId, admitted: Result<readonly [State, readonly Binding[]]>,
-): Result<readonly [State, readonly Binding[]]> {
-  if (!admitted.ok) return admitted;
-  const [state, values] = admitted.value;
+export function hostLocalFree(state: State, host: OccurrenceId, values: readonly Binding[]): Result<null> {
   const frame = localScope(state, host);
   const held = frame === null ? [] : ownVariables(state, frame).map(([name]) => name);
   // dynamic-only(mechanism CIB-LIM-0192): a delivered variable's name is the delivery's, which admission cannot see
-  return values.some(([name]) => held.includes(name)) ? failed(FailureTag.Unsupported, "boundary-payload-host-local") : admitted;
+  return values.some(([name]) => held.includes(name)) ? failed(FailureTag.Unsupported, "boundary-payload-host-local") : committed(null);
 }

@@ -691,9 +691,11 @@ function standBoundary(
 function fireBoundary(
   hooks: SubscriptionsHooks, ctx: Ctx, boundary: Boundary, host: OccurrenceId, item: OpenItem, fired: Fired, state: State,
 ): Outcome {
-  const admitted = hostLocalFree(host, admitFiring(hooks, ctx, boundary.subscription, item, fired, state));
+  const admitted = admitFiring(hooks, ctx, boundary.subscription, item, fired, state);
   if (!admitted.ok) return failedWith(admitted.failure);
   const [current, values] = admitted.value;
+  const free = hostLocalFree(current, host, values);
+  if (!free.ok) return failedWith(free.failure);
   if (boundary.envelope.asyncBefore) return standBoundary(hooks, ctx, boundary, host, item, values, current);
   if (boundary.interrupting) {
     if (occurrenceOf(current, host) === null) return semanticFailure(SemanticCause.Invariant, "boundary-host-gone");
