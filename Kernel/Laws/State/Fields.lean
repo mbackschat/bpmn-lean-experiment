@@ -267,11 +267,20 @@ def slotRows : List Field := [
   ⟨``Kernel.Compensations.triggers, .index [``Kernel.Compensations.runMap]
     fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with triggers := ∅ } } }⟩,
   ⟨``Kernel.Compensations.retainedIn, .index [``Kernel.Compensations.retained]
-    fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with retainedIn := ∅ } } }⟩,
+    fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with retainedIn := ∅ } } }⟩]
+
+/-- The rows of each process instance's facts. -/
+def instanceRows : List Field := [
   -- `InstanceData`
   content ``Kernel.InstanceData.businessKey,
   content ``Kernel.InstanceData.definition,
-  content ``Kernel.InstanceData.suspension]
+  content ``Kernel.InstanceData.suspension,
+  keyedLater ``Kernel.InstanceData.suspendedDefinitions
+    "a set keyed by the job definition once the suspension commands write it (R-31), PLAN:G",
+  -- `JobDefinitionRef`
+  content ``Kernel.JobDefinitionRef.element,
+  content ``Kernel.JobDefinitionRef.kind,
+  content ``Kernel.JobDefinitionRef.inner]
 
 /-- The rows of the compensation records. -/
 def compensationRows : List Field := [
@@ -304,7 +313,7 @@ def compensationRows : List Field := [
 
 /-- The table, kept in blocks under guard 6's literal bound; rows follow each structure's field order. -/
 def fields : List Field :=
-  stateRows ++ stateIndexRows ++ entryRows ++ journalRows ++ factRows ++ slotRows ++ compensationRows
+  stateRows ++ stateIndexRows ++ entryRows ++ journalRows ++ factRows ++ slotRows ++ instanceRows ++ compensationRows
 
 /-- The content projection: the state with every index the table lists erased (DC29), which KD2′'s `Frame` and every
 law over several fields compare, so no law reads an index as content. -/

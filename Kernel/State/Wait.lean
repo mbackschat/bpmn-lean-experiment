@@ -406,19 +406,28 @@ structure JobDefinitionRef where
   inner : Bool
   deriving DecidableEq
 
+/-- `kind`, whose job is `detail`, as a job created for `element`: suspended where `suspended` holds for the definition
+its phase names (`JobPhaseView.definition`), kept where its phase names none, a Signal delivery job's. -/
+def OpenKind.createdJob (suspended : JobDefinitionRef → Bool) (element : ElementId) (detail : JobDetail) (kind : OpenKind) :
+    OpenKind :=
+  match detail.phase.view.definition with
+  | some (definition, inner) =>
+    if suspended { element, kind := definition, inner } then .job { detail with suspension := .suspended } else kind
+  | none => kind
+
+/-- `kind`, whose Timer is `armed`, as a Timer created for `element`: suspended where its Timer job definition is. -/
+def OpenKind.createdTimer (suspended : JobDefinitionRef → Bool) (element : ElementId) (armed : TimerDetail) (kind : OpenKind) :
+    OpenKind :=
+  if suspended { element, kind := .timer, inner := false } then .timer { armed with suspension := .suspended } else kind
+
 /-- `kind` as a job created for `element` under a suspended job definition: its job or Timer suspended, as CIB's
-`JobDeclaration.createJobInstance` takes the definition's suspension state (`JobDeclaration.java:90-104`), with
-`suspended` read for the definition the kind's own phase names (`JobPhaseView.definition`), a Timer's under the Timer
-kind. Any other kind, and a Signal delivery job, which names no definition, is kept as it is. -/
+`JobDeclaration.createJobInstance` takes the definition's suspension state (`JobDeclaration.java:90-104`). It reads the
+kind through its view and leaves each wait kind's change to its own function (`createdJob`, `createdTimer`), so no
+claim about it relates two kinds (KD8). Any other kind is kept as it is. -/
 def OpenKind.created (suspended : JobDefinitionRef → Bool) (element : ElementId) (kind : OpenKind) : OpenKind :=
   match kind.view.job, kind.view.timer with
-  | some detail, _ =>
-    match detail.phase.view.definition with
-    | some (definition, inner) =>
-      if suspended { element, kind := definition, inner } then .job { detail with suspension := .suspended } else kind
-    | none => kind
-  | none, some armed =>
-    if suspended { element, kind := .timer, inner := false } then .timer { armed with suspension := .suspended } else kind
+  | some detail, _ => OpenKind.createdJob suspended element detail kind
+  | none, some armed => OpenKind.createdTimer suspended element armed kind
   | none, none => kind
 
 /-- The open incident a wait publishes and the incident commands address, as its generation and whether it publishes

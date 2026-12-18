@@ -464,31 +464,6 @@ theorem others_untasked : (∀ detail, (OpenKind.message detail).view.userTask =
   ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl,
     fun detail => by cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_], fun _ => rfl, fun _ => rfl⟩
 
-/-- `OpenKind.created` changes at most a job's or a Timer's suspension (R-31). -/
-theorem created_cases (suspended : JobDefinitionRef → Bool) (element : ElementId) (kind : OpenKind) :
-    kind.created suspended element = kind ∨
-      (∃ detail, kind = .job detail ∧ kind.created suspended element = .job { detail with suspension := .suspended }) ∨
-      ∃ armed, kind = .timer armed ∧ kind.created suspended element = .timer { armed with suspension := .suspended } := by
-  cases kind with
-  | job detail =>
-    rw [OpenKind.created, job_view]
-    dsimp only
-    rcases detail.phase.view.definition with _ | ⟨definition, inner⟩
-    · exact .inl rfl
-    · dsimp only
-      by_cases held : suspended { element, kind := definition, inner } = true
-      · rw [if_pos held]; exact .inr (.inl ⟨_, rfl, rfl⟩)
-      · rw [if_neg held]; exact .inl rfl
-  | timer armed =>
-    have none : (OpenKind.timer armed).view.job = none := by
-      cases open_ : armed.incidentOpen <;> simp [OpenKind.view, open_]
-    rw [OpenKind.created, none, timer_view]
-    dsimp only
-    by_cases held : suspended { element, kind := .timer, inner := false } = true
-    · rw [if_pos held]; exact .inr (.inr ⟨_, rfl, rfl⟩)
-    · rw [if_neg held]; exact .inl rfl
-  | _ => exact .inl (by simp [OpenKind.created, OpenKind.view])
-
 /-- A Timer suspended reads as the Timer it was, but for its suspension. -/
 theorem timer_suspended_view (armed : TimerDetail) (suspension : SuspensionState) :
     (OpenKind.timer { armed with suspension }).view =
@@ -496,66 +471,105 @@ theorem timer_suspended_view (armed : TimerDetail) (suspension : SuspensionState
   cases open_ : armed.incidentOpen <;>
     simp [OpenKind.view, open_, show ({ armed with suspension } : TimerDetail).incidentOpen = armed.incidentOpen from rfl]
 
-/-- A created kind awaits a trigger as the kind it was made from. -/
-theorem created_awaits {kind : OpenKind} (waits : AwaitsTrigger kind) (suspended : JobDefinitionRef → Bool)
-    (element : ElementId) : AwaitsTrigger (kind.created suspended element) := by
-  rcases created_cases suspended element kind with same | ⟨detail, rfl, made⟩ | ⟨armed, rfl, made⟩
-  · rw [same]; exact waits
-  · rw [made]; exact job_awaits _
-  · rw [made]; unfold AwaitsTrigger at *; rw [timer_suspended_view]; exact waits
+/-- What an opener asks of a kind whose job is `detail` holds of the kind it takes as a job created under its
+definition's suspension (`OpenKind.createdJob`, R-31): at most its job's suspension changes. -/
+theorem createdJob_premises {program : Program} {kind : OpenKind} {element : ElementId} {site : ItemSite} {place : JobPlace}
+    {detail : JobDetail} (found : kind.view.job = some detail) (suspended : JobDefinitionRef → Bool)
+    (waits : AwaitsTrigger kind) (sited : Sited program kind element)
+    (timedRole : kind.view.timer.isSome = true → TimerStands program site element)
+    (jobStands : ∀ job, kind.view.job = some job → job.phase.Stands program element place)
+    (fits : SiteFits program site kind element) :
+    let made := OpenKind.createdJob suspended element detail kind
+    AwaitsTrigger made ∧ Sited program made element ∧ (made.view.timer.isSome = true → TimerStands program site element) ∧
+      (∀ job, made.view.job = some job → job.phase.Stands program element place) ∧ SiteFits program site made element := by
+  have kept : AwaitsTrigger kind ∧ Sited program kind element ∧ (kind.view.timer.isSome = true → TimerStands program site element) ∧
+      (∀ job, kind.view.job = some job → job.phase.Stands program element place) ∧ SiteFits program site kind element :=
+    ⟨waits, sited, timedRole, jobStands, fits⟩
+  dsimp only
+  unfold OpenKind.createdJob
+  split
+  · split
+    · refine ⟨job_awaits _, job_sited _ _, fun timed => ?_, fun job made => ?_, ?_⟩
+      · cases open_ : detail.incidentOpen <;>
+          simp [OpenKind.view, open_, show ({ detail with suspension := .suspended } : JobDetail).incidentOpen =
+            detail.incidentOpen from rfl] at timed
+      · rw [job_view] at made
+        cases made
+        exact jobStands detail found
+      · cases site with
+        | job => exact ⟨_, rfl⟩
+        | staged | delivery _ =>
+          obtain ⟨job, rfl, phase⟩ := fits
+          rw [job_view] at found
+          cases found
+          exact ⟨_, rfl, phase⟩
+        | wait | boundary _ | arm _ | start =>
+          have none := fits.1
+          rw [found] at none
+          cases none
+        | timeout _ _ =>
+          obtain ⟨⟨timer, rfl⟩, -⟩ := fits
+          cases open_ : timer.incidentOpen <;> simp [OpenKind.view, open_] at found
+    · exact kept
+  · exact kept
 
-/-- A created kind stands where the kind it was made from does. -/
-theorem created_sited {program : Program} {kind : OpenKind} {element : ElementId} (sited : Sited program kind element)
-    (suspended : JobDefinitionRef → Bool) (at_ : ElementId) : Sited program (kind.created suspended at_) element := by
-  rcases created_cases suspended at_ kind with same | ⟨detail, rfl, made⟩ | ⟨armed, rfl, made⟩
-  · rw [same]; exact sited
-  · rw [made]; exact job_sited _ _
-  · rw [made]; unfold Sited at *; rw [timer_suspended_view]
-    simp only [timer_view] at sited
-    simpa using sited
+/-- What an opener asks of a kind whose Timer is `armed` holds of the kind it takes as a Timer created under its
+Timer job definition's suspension (`OpenKind.createdTimer`, R-31): at most its Timer's suspension changes. -/
+theorem createdTimer_premises {program : Program} {kind : OpenKind} {element : ElementId} {site : ItemSite} {place : JobPlace}
+    {armed : TimerDetail} (found : kind.view.timer = some armed) (suspended : JobDefinitionRef → Bool)
+    (waits : AwaitsTrigger kind) (sited : Sited program kind element)
+    (timedRole : kind.view.timer.isSome = true → TimerStands program site element)
+    (jobStands : ∀ job, kind.view.job = some job → job.phase.Stands program element place)
+    (fits : SiteFits program site kind element) :
+    let made := OpenKind.createdTimer suspended element armed kind
+    AwaitsTrigger made ∧ Sited program made element ∧ (made.view.timer.isSome = true → TimerStands program site element) ∧
+      (∀ job, made.view.job = some job → job.phase.Stands program element place) ∧ SiteFits program site made element := by
+  dsimp only
+  unfold OpenKind.createdTimer
+  split
+  · have isTimer : kind.view.timer.isSome = true := by rw [found]; rfl
+    obtain ⟨reservable, repeating⟩ := sited.timer found
+    obtain ⟨placed, unjobbed⟩ := timer_sited (program := program) { armed with suspension := .suspended } reservable repeating
+    refine ⟨triggers_await.1 _, placed, fun _ => timedRole isTimer, fun job made => ?_,
+      SiteFits.rekindTimer fits isTimer _⟩
+    rw [unjobbed] at made
+    cases made
+  · exact ⟨waits, sited, timedRole, jobStands, fits⟩
 
-/-- A created kind's job, if any, is the job of the kind it was made from but for its suspension. -/
-theorem created_job {kind : OpenKind} {suspended : JobDefinitionRef → Bool} {element : ElementId} {job : JobDetail}
-    (found : (kind.created suspended element).view.job = some job) : ∃ made, kind.view.job = some made ∧ job.phase = made.phase := by
-  rcases created_cases suspended element kind with same | ⟨detail, rfl, made⟩ | ⟨armed, rfl, made⟩
-  · rw [same] at found; exact ⟨job, found, rfl⟩
-  · rw [made, job_view] at found; cases found; exact ⟨detail, job_view _, rfl⟩
-  · rw [made, timer_suspended_view] at found
-    cases open_ : armed.incidentOpen <;> simp [OpenKind.view, open_] at found
-
-/-- A created kind is a Timer exactly when the kind it was made from is. -/
-theorem created_timer (kind : OpenKind) (suspended : JobDefinitionRef → Bool) (element : ElementId) :
-    (kind.created suspended element).view.timer.isSome = kind.view.timer.isSome := by
-  rcases created_cases suspended element kind with same | ⟨detail, rfl, made⟩ | ⟨armed, rfl, made⟩
-  · rw [same]
-  · rw [made]
-    cases open_ : detail.incidentOpen <;>
-      simp [OpenKind.view, open_, show ({ detail with suspension := .suspended } : JobDetail).incidentOpen = detail.incidentOpen from rfl]
-  · rw [made, timer_view, timer_view]; rfl
-
-/-- A created kind fits a site the kind it was made from fits. -/
-theorem created_fits {program : Program} {site : ItemSite} {kind : OpenKind} {element : ElementId}
-    (fits : SiteFits program site kind element) (suspended : JobDefinitionRef → Bool) :
-    SiteFits program site (kind.created suspended element) element := by
-  rcases created_cases suspended element kind with same | ⟨detail, rfl, made⟩ | ⟨armed, rfl, made⟩
-  · rw [same]; exact fits
-  · rw [made]
-    cases site <;> simp only [SiteFits, job_view, reduceCtorEq, false_and] at fits ⊢
-    all_goals first
-      | exact fits
-      | exact ⟨_, rfl⟩
-      | (obtain ⟨_, same, phase⟩ := fits; cases same; exact ⟨_, rfl, phase⟩)
-  · rw [made]
-    cases site <;> simp only [SiteFits, Subscribed, timer_suspended_view] at fits ⊢
-    all_goals first | exact fits | simp_all [timer_view]
+/-- What an opener asks of a kind holds of the kind a job created under its definition's suspension takes
+(`OpenKind.created`), which changes only a job's or a Timer's suspension, each through its own kind's function. -/
+theorem created_premises {program : Program} {kind : OpenKind} {element : ElementId} {site : ItemSite} {place : JobPlace}
+    (suspended : JobDefinitionRef → Bool) (waits : AwaitsTrigger kind) (sited : Sited program kind element)
+    (timedRole : kind.view.timer.isSome = true → TimerStands program site element)
+    (jobStands : ∀ job, kind.view.job = some job → job.phase.Stands program element place)
+    (fits : SiteFits program site kind element) :
+    let made := kind.created suspended element
+    AwaitsTrigger made ∧ Sited program made element ∧ (made.view.timer.isSome = true → TimerStands program site element) ∧
+      (∀ job, made.view.job = some job → job.phase.Stands program element place) ∧ SiteFits program site made element := by
+  dsimp only
+  unfold OpenKind.created
+  cases found : kind.view.job with
+  | some detail =>
+    dsimp only
+    exact createdJob_premises found suspended waits sited timedRole jobStands fits
+  | none =>
+    cases armedFound : kind.view.timer with
+    | some armed =>
+      dsimp only
+      exact createdTimer_premises armedFound suspended waits sited timedRole jobStands fits
+    | none => exact ⟨waits, sited, timedRole, jobStands, fits⟩
 
 /-- A job created stays a job of the same phase. -/
 theorem created_job_kind (suspended : JobDefinitionRef → Bool) (element : ElementId) (detail : JobDetail) :
     ∃ made, (OpenKind.job detail).created suspended element = .job made ∧ made.phase = detail.phase := by
-  rcases created_cases suspended element (.job detail) with same | ⟨_, same', made⟩ | ⟨_, same', _⟩
-  · exact ⟨detail, same, rfl⟩
-  · cases same'; exact ⟨_, made, rfl⟩
-  · cases same'
+  rw [OpenKind.created, job_view]
+  dsimp only
+  unfold OpenKind.createdJob
+  split
+  · split
+    · exact ⟨_, rfl, rfl⟩
+    · exact ⟨detail, rfl, rfl⟩
+  · exact ⟨detail, rfl, rfl⟩
 
 /-- A job created under a job definition its phase names and that is suspended is suspended (R-31,
 `JobDeclaration.java:90-104`). -/
@@ -565,6 +579,7 @@ theorem created_job_suspended {suspended : JobDefinitionRef → Bool} {element :
     ((OpenKind.job detail).created suspended element).view.jobSuspension? = some .suspended := by
   rw [OpenKind.created, job_view]
   dsimp only
+  unfold OpenKind.createdJob
   rw [named]
   dsimp only
   rw [if_pos held]
@@ -579,6 +594,7 @@ theorem created_timer_suspended {suspended : JobDefinitionRef → Bool} {element
     cases open_ : armed.incidentOpen <;> simp [OpenKind.view, open_]
   rw [OpenKind.created, none, timer_view]
   dsimp only
+  unfold OpenKind.createdTimer
   rw [if_pos held, timer_suspended_view]
   simp [WaitView.jobSuspension?, none]
 
@@ -587,24 +603,8 @@ theorem created_delivery (suspended : JobDefinitionRef → Bool) (element : Elem
     (delivery : detail.phase = .delivery) : (OpenKind.job detail).created suspended element = .job detail := by
   rw [OpenKind.created, job_view]
   dsimp only
+  unfold OpenKind.createdJob
   rw [delivery]
   rfl
-
-/-- What an opener asks of a kind holds of the kind a job created under its definition's suspension takes
-(`OpenKind.created`), which changes only a job's or a Timer's suspension. -/
-theorem created_premises {program : Program} {kind : OpenKind} {element : ElementId} {site : ItemSite} {place : JobPlace}
-    (suspended : JobDefinitionRef → Bool) (waits : AwaitsTrigger kind) (sited : Sited program kind element)
-    (timedRole : kind.view.timer.isSome = true → TimerStands program site element)
-    (jobStands : ∀ job, kind.view.job = some job → job.phase.Stands program element place)
-    (fits : SiteFits program site kind element) :
-    let made := kind.created suspended element
-    AwaitsTrigger made ∧ Sited program made element ∧ (made.view.timer.isSome = true → TimerStands program site element) ∧
-      (∀ job, made.view.job = some job → job.phase.Stands program element place) ∧ SiteFits program site made element :=
-  ⟨created_awaits waits suspended element, created_sited sited suspended element,
-    fun timed => timedRole (created_timer kind suspended element ▸ timed),
-    fun job found => by
-      obtain ⟨made, was, same⟩ := created_job found
-      rw [same]; exact jobStands made was,
-    created_fits fits suspended⟩
 
 end Kernel.Laws.State

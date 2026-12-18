@@ -535,26 +535,36 @@ export interface JobDefinitionRef {
 }
 
 /**
+ * Lean's `OpenKind.createdJob`: `kind`, whose job is `detail`, as a job created for `element`: suspended where `suspended`
+ * holds for the definition its phase names, kept where its phase names none, a Signal delivery job's.
+ */
+function openKindCreatedJob(suspended: (definition: JobDefinitionRef) => boolean, element: ElementId, detail: JobDetail,
+  kind: OpenKind): OpenKind {
+  const definition = jobPhaseView(detail.phase).definition;
+  if (definition === null) return kind;
+  const [named, inner] = definition;
+  return suspended({ element, kind: named, inner })
+    ? { tag: OpenKindTag.Job, detail: { ...detail, suspension: SuspensionState.Suspended } }
+    : kind;
+}
+
+/** Lean's `OpenKind.createdTimer`: `kind`, whose Timer is `armed`, as a Timer created for `element`. */
+function openKindCreatedTimer(suspended: (definition: JobDefinitionRef) => boolean, element: ElementId, armed: TimerDetail,
+  kind: OpenKind): OpenKind {
+  return suspended({ element, kind: JobDefinitionKind.Timer, inner: false })
+    ? { tag: OpenKindTag.Timer, detail: { ...armed, suspension: SuspensionState.Suspended } }
+    : kind;
+}
+
+/**
  * Lean's `OpenKind.created`: `kind` as a job created for `element` under a suspended job definition: its job or Timer
  * suspended, as CIB's `JobDeclaration.createJobInstance` takes the definition's suspension state
- * (`JobDeclaration.java:90-104`), with `suspended` read for the definition the kind's own phase names, a Timer's under
- * the Timer kind. Any other kind, and a Signal delivery job, which names no definition, is kept as it is.
+ * (`JobDeclaration.java:90-104`), each wait kind's change left to its own function. Any other kind is kept as it is.
  */
 export function openKindCreated(suspended: (definition: JobDefinitionRef) => boolean, element: ElementId, kind: OpenKind): OpenKind {
   const view = openKindView(kind);
-  if (view.job !== null) {
-    const definition = jobPhaseView(view.job.phase).definition;
-    if (definition === null) return kind;
-    const [named, inner] = definition;
-    return suspended({ element, kind: named, inner })
-      ? { tag: OpenKindTag.Job, detail: { ...view.job, suspension: SuspensionState.Suspended } }
-      : kind;
-  }
-  if (view.timer !== null) {
-    return suspended({ element, kind: JobDefinitionKind.Timer, inner: false })
-      ? { tag: OpenKindTag.Timer, detail: { ...view.timer, suspension: SuspensionState.Suspended } }
-      : kind;
-  }
+  if (view.job !== null) return openKindCreatedJob(suspended, element, view.job, kind);
+  if (view.timer !== null) return openKindCreatedTimer(suspended, element, view.timer, kind);
   return kind;
 }
 
