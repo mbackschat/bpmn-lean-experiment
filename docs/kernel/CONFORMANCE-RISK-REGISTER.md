@@ -40,7 +40,7 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,191 | 346 | 988 | 680 |
 
-Of the 680 `gap`, 988 `excluded` and 161 refused `mapped` rows, 669 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 389 admission codes, 159 resolve to Verdicts rows, 70 to Out rows and 160 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 680 `gap`, 988 `excluded` and 161 refused `mapped` rows, 669 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 390 admission codes, 160 resolve to Verdicts rows, 70 to Out rows and 160 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
