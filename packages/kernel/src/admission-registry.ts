@@ -828,14 +828,15 @@ function retainedExtension(options: ProfileOptions, extension: RetainedExtension
 /**
  * Lean's `flowScopeInterrupted`: whether an End Event that interrupts its flow scope (`Propagation.Thrown`'s
  * `interruptsFlowScope`) can cancel `entry`: one at `entry`'s own level other than `entry`, or at the level of a Scope
- * enclosing it. A level is a parent Scope, or a process level, the root's or a called process's.
+ * enclosing it, or, for an element of a called process, one that can cancel any Call Activity, whose called instance goes
+ * with it; every called process counts. A level is a parent Scope, or a process level (`programProcessOf`).
  */
 function flowScopeInterrupted(program: Program, entry: Element): boolean {
   const level = (element: Element): string => {
     const header = elementHeader(element);
     if (header.parent !== null) return `scope:${header.parent}`;
-    const process = program.processes.find((candidate) => candidate.children.includes(header.id));
-    return process === undefined ? "root" : `process:${process.definition.key}`;
+    const process = programProcessOf(program, header);
+    return process === null ? "root" : `process:${process.definition.key}`;
   };
   const ends = program.elements.filter((element) => {
     const event = elementEvent(element);
@@ -843,9 +844,15 @@ function flowScopeInterrupted(program: Program, entry: Element): boolean {
     return record !== null &&
       Propagation.throwReading(program.options, neutralSite, Propagation.CancelSite.Caught, record).interruptsFlowScope;
   });
-  const own = elementHeader(entry).id;
-  return [entry, ...FlowClosure.ancestors(program, elementHeader(entry).parent)].some((enclosing) =>
-    ends.some((interrupting) => elementHeader(interrupting).id !== own && level(interrupting) === level(enclosing)));
+  const reached = (element: Element): boolean => {
+    const own = elementHeader(element).id;
+    return [element, ...FlowClosure.ancestors(program, elementHeader(element).parent)].some((enclosing) =>
+      ends.some((interrupting) => elementHeader(interrupting).id !== own && level(interrupting) === level(enclosing)));
+  };
+  return reached(entry) || (programProcessOf(program, elementHeader(entry)) !== null && program.elements.some((call) => {
+    const activity = elementActivity(call);
+    return activity !== null && workCall(activity[1].work) !== null && reached(call);
+  }));
 }
 
 /**

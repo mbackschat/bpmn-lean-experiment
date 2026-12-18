@@ -2723,7 +2723,7 @@ BPMN 2.0.2 has no listener (CIB-LIM-0178). CIB Seven `2.2.0` starts a Terminate 
 
 **Evidence:** The pinned sources above; Verify run 50290978472, `root-terminate-ends`: CIB answered `ocpn`, the other path's end listener cancelled before the process end listener. `packages/kernel/test/admission-refusals-listeners.test.ts` holds the refusal and its controls. The kernel's order for a Terminate End is reproduced by an ungated step; a Cancel End's is predicted from the same start behaviour and not witnessed.
 
-**Boundary:** The end listener of an element at the level of a Terminate or Cancel End other than the End itself, or enclosed by a Scope at that level; its start listener, the End Event's own listeners and an element outside such a level keep the other listener codes (CIB-LIM-0178). The process end listener stays `listener.execution.process`.
+**Boundary:** The end listener of an element at the level of a Terminate or Cancel End other than the End itself, or enclosed by a Scope at that level, and of every element of a called process when such an End can cancel any Call Activity, whose called instance the interruption removes with it; admission does not resolve which process a Call starts, so the refusal covers every called process, a conservative bound whose kernel order is not witnessed. Its start listener, the End Event's own listeners and an element outside such a level keep the other listener codes (CIB-LIM-0178). The process end listener stays `listener.execution.process`.
 
 ### CIB-LIM-0187 — a Call an effect result reaches whose process names an initiator is `unsupported`
 

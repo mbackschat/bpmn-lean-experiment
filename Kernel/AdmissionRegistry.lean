@@ -529,17 +529,20 @@ def retainedExtension (options : ProfileOptions) (extension : RetainedExtension)
   then none else some "extension.retained"
 
 /-- Whether an End Event that interrupts its flow scope (`Admission.Propagation.Thrown.interruptsFlowScope`) can cancel
-`entry`: one at `entry`'s own level other than `entry`, or at the level of a Scope enclosing it. A level is a parent
-Scope, or a process level, the root's or a called process's (`Program.inCalledProcess`). -/
+`entry`: one at `entry`'s own level other than `entry`, or at the level of a Scope enclosing it, or, for an element of a
+called process, one that can cancel any Call Activity, whose called instance goes with it; which process a Call starts is
+not read here, so every called process counts. A level is a parent Scope, or a process level (`Program.processOf`). -/
 def flowScopeInterrupted (program : Program) (entry : Element) : Bool :=
   let level (element : Element) : Option ElementId × Option String :=
-    (element.header.parent, if element.header.parent.isSome then none
-      else (program.processes.find? (·.children.contains element.header.id)).map (·.definition.key))
+    (element.header.parent, if element.header.parent.isSome then none else (program.processOf element.header).map (·.definition.key))
   let ends := program.elements.filter fun element =>
     element.event?.any fun (_, payload) => payload.throw?.any fun record =>
       (Admission.Propagation.throwReading program.options {} .caught record).interruptsFlowScope
-  (entry :: Admission.Flow.ancestors program program.elements.length entry.header.parent).any fun enclosing =>
-    ends.any fun interrupting => interrupting.header.id != entry.header.id && level interrupting == level enclosing
+  let reached (element : Element) : Bool :=
+    (element :: Admission.Flow.ancestors program program.elements.length element.header.parent).any fun enclosing =>
+      ends.any fun interrupting => interrupting.header.id != element.header.id && level interrupting == level enclosing
+  reached entry || (program.processOf entry.header).isSome &&
+    program.elements.any fun call => call.activity?.any (·.2.work.call?.isSome) && reached call
 
 /-- The execution listeners of every holder, with the source's name for it and its site: each process level, then each
 Sequence Flow, then each element and its boundary Events, in program order. -/

@@ -6,8 +6,8 @@
  * End Event interrupting its flow scope can cancel. A handler's attribute is refused first, as a Service Task's declared implementation is.
  */
 import {
-  activity, append, base, boundary, end, endAfter, errorTrigger, eventEnvelope, eventSubProcess, flow, gateway, loop, mapping, refusalTests,
-  replace, terminateThrow, userWork,
+  activity, append, base, boundary, callWork, definitionRef, end, endAfter, errorTrigger, eventEnvelope, eventSubProcess, flow, gateway, loop, mapping, refusalTests,
+  replace, terminateThrow, text, userWork, withFlows,
   scope, start, task, variable, withEventEnvelope, withEventSubProcessStart, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -65,6 +65,13 @@ const terminatingAround = (env: Json) => (program: Json): Json => {
     start("TS", null, [], "T")), "TS");
   return { ...nested, elements: (nested.elements as Json[]).map((entry) => elementIdOf(entry) === "TSEnd" ? withEventEnvelope(entry, env) : entry) };
 };
+/** `T` a Call of `Q`, whose process runs `QS -> QT -> QE` with `QT` a User Task with `env`, beside an End `E` throwing `record`. */
+const callingBeside = (record: Json | string, env: Json) => (program: Json): Json => ({
+  ...withFlows(append(task(activity("T", callWork({ calledElement: text("Q") })))(replace(program, "E", end("E", record))),
+    start("QS"), activity("QT", userWork(), env), end("QE")), flow("q1", "QS", "QT"), flow("q2", "QT", "QE")),
+  processes: [{ definition: definitionRef("Q"), children: ["QS", "QT", "QE"], variables: [], executable: true, declarations: [],
+    priorities: { job: null, task: null }, listeners: [] }],
+});
 const elementIdOf = (entry: Json): string => ((Object.values(entry)[0] as Json).header as Json).id as string;
 
 /** `T` a User Task with the output `y = x` and `env`, under `errorPathOutputs` `path`. */
@@ -180,6 +187,17 @@ const rows: Row[] = [
     description: "the end listener of an Event inside a Sub-Process a Terminate End beside it can cancel",
     mutate: terminatingAround({ listeners: [handler("end")] }),
     control: terminatingAround({}),
+  },
+  {
+    code: "listener.execution.flowScopeInterrupted",
+    description: "the end listener of an Activity in a called process whose Call a Terminate End beside it can cancel",
+    mutate: callingBeside(terminateThrow, { listeners: [handler("end")] }),
+    control: callingBeside(terminateThrow, {}),
+  },
+  {
+    code: "listener.execution.profile",
+    description: "the end listener of an Activity in a called process whose Call no interrupting End can cancel",
+    mutate: callingBeside("none", { listeners: [handler("end")] }),
   },
   {
     code: "listener.execution.profile",
