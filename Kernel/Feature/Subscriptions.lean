@@ -436,10 +436,12 @@ def standBoundary (hooks : SubscriptionsHooks) (ctx : Ctx) (boundary : Boundary)
 
 /-- A boundary fired on its `host` (`ItemSite.boundary`): an interrupting one cancels its host, a non-interrupting one leaves
 it running; either way the boundary's occurrence begins and leaves on its flows in the host's scope (BPMN 2.0.2 §13.5.3,
-§10.5.6), or, where the boundary is marked `asyncBefore`, its job stands instead (`standBoundary`). -/
+§10.5.6), or, where the boundary is marked `asyncBefore`, its job stands instead (`standBoundary`). Values that name a
+local of the host's own frame are refused (`hostLocalFree`). -/
 def fireBoundary (hooks : SubscriptionsHooks) (ctx : Ctx) (boundary : Boundary) (host : OccurrenceId) (item : OpenItem)
     (fired : Fired) (state : State) : Outcome := do
   let (state, values) ← admitFiring hooks ctx boundary.subscription item fired state
+  hostLocalFree state host values
   if boundary.envelope.asyncBefore then standBoundary hooks ctx boundary host item values state
   else if boundary.interrupting then
     if (state.occurrence? host).isNone then .error (.semanticFailure .invariant "boundary-host-gone")

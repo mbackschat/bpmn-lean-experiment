@@ -403,6 +403,13 @@ export const rows: readonly Row[] = [
     control: catching(named, output),
   },
   {
+    // CIB-LIM-0192: CIB sets a boundary's payload on its host's execution, where `x` is the host's input-mapped local.
+    code: "boundary.payloadHostLocal",
+    description: "a Message boundary whose payload output writes a name its host maps an input to",
+    mutate: task(activity("T", userWork(), { inputs: [mapping("x", variable("y"))], boundaries: [boundary("B", named, {}, output)] })),
+    control: task(activity("T", userWork(), { inputs: [mapping("z", variable("y"))], boundaries: [boundary("B", named, {}, output)] })),
+  },
+  {
     code: "event.error.codeVariable",
     description: "a boundary Error naming a code variable",
     mutate: bounded(errorTrigger({ codeVariable: "code" })),

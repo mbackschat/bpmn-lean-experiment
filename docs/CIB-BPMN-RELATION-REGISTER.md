@@ -30,7 +30,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 50 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 62 | 3 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 130 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 131 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2704,6 +2704,16 @@ BPMN 2.0.2 has no listener (CIB-LIM-0178). Under `errorPathOutputs = mapped` (CI
 **Evidence:** The pinned sources above; `packages/kernel/test/admission-refusals-listeners.test.ts` holds the refusal and its control. CIB's order of the end listeners and the outputs on an Error path is not witnessed.
 
 **Boundary:** The end listener of an element with output mappings under `errorPathOutputs = mapped`, whether or not an Error path reaches it; its start listener and an element without outputs keep the other listener codes (CIB-LIM-0178).
+
+### CIB-LIM-0192 — a boundary payload that names a local of its host is refused
+
+**Status:** Profile limitation; not a deviation
+
+BPMN 2.0.2 writes a catch's Data Outputs through its Data Output Associations into the context the catch sits in (§10.5.1, §10.4.1), which the kernel reads as the boundary's scope occurrence, the one enclosing its host: it writes a boundary's values outward from there. CIB Seven `2.2.0` sets them on the event subscription's execution, which for a boundary is its host's (`EventHandlerImpl.java:56-58`), so a name the host holds as a local, an input-mapped one included, is written into that local, which an interrupting host then removes. The two differ exactly when a value names a local of the host's own frame. Admission refuses a Message boundary whose mapped payload output targets a name its host maps an input to (`boundary.payloadHostLocal`, `Kernel/Admission/Subscriptions.lean`); a delivered variable's name is the delivery's, so a firing whose values name a local of the host's own frame is `unsupported` (`boundary-payload-host-local`, `Feature.Subscriptions.hostLocalFree`).
+
+**Evidence:** The pinned source above; Verify run 50290978472, `trigger-values-host-local`: CIB's host saw the payload in its local (`P1c`), and neither the root nor the boundary's start listener saw it. `packages/kernel/test/boundary-payload-host-local.test.ts` holds the firing refusal and its control; `packages/kernel/test/admission-refusals-subscriptions.test.ts` the admission refusal and its control.
+
+**Boundary:** A boundary's Message payload outputs and delivered variables, and a Signal boundary's variables under `signalPayload = variables`, whose names a local of the host's own frame holds. A name the host does not hold locally is written outward as before; an intermediate catch writes its own frame's names there (R-16).
 
 ### CIB-LIM-0187 — a Call an effect result reaches whose process names an initiator is `unsupported`
 

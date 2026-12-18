@@ -72,4 +72,13 @@ def signalVariables (ctx : Ctx) (variables : List (String × Value)) : Except Fa
   | .variables => do admitValues ctx.program.options.bounds (variables.map (·.2)); pure variables
   | .none => if variables.isEmpty then .ok [] else .error (.rejected "signal-variables-not-admitted")
 
+/-- A boundary's firing on `host` writes none of `values` that the host's own frame holds: CIB sets them on the host's
+execution (`EventHandlerImpl.java:56-58`), so such a name is the host's local, which the kernel's write outward from the
+boundary's scope occurrence would miss (CIB-LIM-0192, witnessed by Verify run 50290978472's `trigger-values-host-local`).
+Admission refuses the mapped payload outputs it sees (`boundary.payloadHostLocal`). -/
+def hostLocalFree (state : State) (host : OccurrenceId) (values : List (String × Value)) : Except Failure Unit :=
+  let held := ((state.localScope? host).map state.ownVariables).getD []
+  -- dynamic-only(mechanism CIB-LIM-0192): a delivered variable's name is the delivery's, which admission cannot see
+  if values.any fun (name, _) => held.any (·.1 == name) then .error (.unsupported "boundary-payload-host-local") else .ok ()
+
 end Kernel.Feature.Subscriptions

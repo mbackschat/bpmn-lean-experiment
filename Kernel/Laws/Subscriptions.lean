@@ -1329,6 +1329,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
       unfold Feature.Subscriptions.fireBoundary at ran
       obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
       cases admitFiring_state admission
+      obtain ⟨_, _, ran⟩ := ok_bind ran
       dsimp only at ran
       split at ran
       · exact standBoundary_keeps ops holds stand ran
@@ -2134,6 +2135,7 @@ theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
       unfold Feature.Subscriptions.fireBoundary at ran
       obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
       cases admitFiring_state admission
+      obtain ⟨_, _, ran⟩ := ok_bind ran
       dsimp only at ran
       split at ran
       · rename_i marked; rw [unmarked _ _ located] at marked; cases marked
