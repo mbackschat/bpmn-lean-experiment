@@ -625,7 +625,6 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
     let ctx := withTakeOrder ctx before .declared (effectResumed? ctx · data)
     effectContinuation ctx data fun data =>
       onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)
-  -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
-  | .cancelInstance _ => .error (.unsupported "cancel-instance")
+  | .cancelInstance data => cancelInstance data
 
 end Kernel.Step

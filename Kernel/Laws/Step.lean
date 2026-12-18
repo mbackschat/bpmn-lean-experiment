@@ -678,7 +678,7 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
         let ctx := withTakeOrder ctx before .declared (effectResumed? ctx · data)
         effectContinuation ctx data fun data =>
           onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)
-      | .cancelInstance _ => .error (.unsupported "cancel-instance") := by
+      | .cancelInstance data => cancelInstance data := by
   unfold step; rfl
 
 /-- `Step.admittedStartsFired` restated: a start's submitted values are admitted before its starts are fired. -/

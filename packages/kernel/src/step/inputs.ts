@@ -12,7 +12,7 @@ import {
 import {
   ActivationRole, CommandActionTag, CommandSubjectTag, FailureTag, SignalTag, WriteRule, WriteSourceTag, committed, failed, failedWith,
   instanceOf, instanceText, localScope, ownScope,
-  semanticFailure, SemanticCause, signal as enqueue, type CommandInput, type EffectInput, type Issuer, type TransientMark, type Occurrence, type OccurrenceRef,
+  semanticFailure, SemanticCause, signal as enqueue, type CancelInstanceInput, type CommandInput, type EffectInput, type Issuer, type TransientMark, type Occurrence, type OccurrenceRef,
   type Binding, type StartInput,
   type OpenItem, jobSuspension, openIncident, openKindView, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
   spelledRole,
@@ -263,3 +263,13 @@ export function advanceClock(atMs: number | null, state: State): Outcome {
   return atMs < state.logicalTimeMs ? failed(FailureTag.Rejected, "logical-time-backward") : committed({ ...state, logicalTimeMs: atMs });
 }
 
+/**
+ * Lean's `cancelInstance`: a general cancellation of an instance, refused until its stage fills it (HD4); one that would
+ * detach the called instances first by its own code (R-66).
+ */
+export function cancelInstance(input: CancelInstanceInput): Outcome {
+  // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; detaching called instances is R-66's, undesigned
+  if (input.skipSubprocesses) return failed(FailureTag.Unsupported, "cancel-instance-skip-subprocesses");
+  // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
+  return failed(FailureTag.Unsupported, "cancel-instance");
+}

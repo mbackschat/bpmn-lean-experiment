@@ -373,6 +373,8 @@ export interface EffectInput {
  */
 export interface CancelInstanceInput {
   readonly processInstanceId: string;
+  /** CIB's `skipSubprocesses`, which detaches the called instances; `step.ts` refuses it by its own code (R-66). */
+  readonly skipSubprocesses: boolean;
   readonly atMs: number | null;
   readonly conditionChoices: readonly ConditionChoice[];
   /** The input's issuing user (`Input.issuer`). */

@@ -44,3 +44,9 @@ test("a general cancellation of the instance is unsupported until its stage fill
   assert.deepEqual(outcomes(task(activity("T", serviceWork()))(base()), cancel),
     [["committed", null], ["unsupported", "cancel-instance"]]);
 });
+
+test("a cancellation that would detach the called instances is refused by its own code (R-66)", () => {
+  const cancel: Json = { kind: "cancelInstance", commandId: "cancel", processInstanceId: "I", skipSubprocesses: true };
+  assert.deepEqual(outcomes(task(activity("T", serviceWork()))(base()), cancel),
+    [["committed", null], ["unsupported", "cancel-instance-skip-subprocesses"]]);
+});

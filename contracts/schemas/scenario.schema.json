@@ -1602,6 +1602,10 @@
         "processInstanceId": {
           "$ref": "#/$defs/nonEmptyString"
         },
+        "skipSubprocesses": {
+          "description": "CIB's skipSubprocesses, which detaches the called instances; refused as unsupported `cancel-instance-skip-subprocesses` (R-66).",
+          "type": "boolean"
+        },
         "at": {
           "$ref": "#/$defs/logicalTime"
         },

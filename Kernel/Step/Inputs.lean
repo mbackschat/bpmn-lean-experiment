@@ -245,4 +245,12 @@ def deliverEffectResult (hooks : Hooks) (ctx : Ctx) (input : EffectInput) (state
     if ((item.kind.view.effect.bind (·.dueMs)).any (state.logicalTimeMs < ·)) then .error (.rejected "job-not-due")
     else hooks.effectResult ctx item input.outcome state
 
+/-- A general cancellation of an instance, refused until its stage fills it (HD4); one that would detach the called
+instances first by its own code (R-66). -/
+def cancelInstance (input : CancelInstanceInput) : Outcome :=
+  -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; detaching called instances is R-66's, undesigned
+  if input.skipSubprocesses then .error (.unsupported "cancel-instance-skip-subprocesses")
+  -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
+  else .error (.unsupported "cancel-instance")
+
 end Kernel.Step

@@ -47,7 +47,7 @@ import {
 } from "./step/order.js";
 import { runDeferred } from "./step/deferred.js";
 import { deferred, effectContinuation, jobFailure, jobRun, locate } from "./step/jobs.js";
-import { advanceClock, admitHeadThen, command, deliverEffectResult, startVariables } from "./step/inputs.js";
+import { advanceClock, admitHeadThen, cancelInstance, command, deliverEffectResult, startVariables } from "./step/inputs.js";
 import { perform, requireScope, type SignalRun } from "./step/stale.js";
 import { offerQueueMarkReported, offerQueuePending, readyIndexed } from "./step/offer-queue.js";
 import { offerSlot, type SlotKey } from "./step/offer.js";
@@ -621,8 +621,7 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
         (state) => deliverEffectResult(hooks, resumed, data, state), choice));
     }
     case InputTag.CancelInstance:
-      // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
-      return failed(FailureTag.Unsupported, "cancel-instance");
+      return cancelInstance(input.payload);
   }
   return assertNever(input);
 }

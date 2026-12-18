@@ -301,7 +301,7 @@ theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {inp
     · exact .inr ⟨_, _, .inr (.inr (.inl ⟨_, _, _, rfl⟩)), ran⟩
   · obtain ⟨reported, ran⟩ := effectContinuation_ok ran
     exact .inr ⟨_, _, .inr (.inl ⟨reported, rfl⟩), ran⟩
-  · simp at ran
+  · unfold cancelInstance at ran; split at ran <;> simp at ran
 
 /-- Queued work whose scope occurrence is gone fails its closure micro-step with `queued-work-scope-gone`, after a
 transaction boundary too: the input's outcome is that invariant failure, never `unsupported` (#121, #148), for a unit

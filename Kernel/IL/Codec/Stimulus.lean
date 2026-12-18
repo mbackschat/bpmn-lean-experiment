@@ -428,7 +428,7 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
   | "timerFire" =>
     fields json (common ++ ["occurrence", "logicalTimeMs"]) ["at", "conditionChoices", "issuer", "answers"]
   | "effectResult" => fields json (common ++ ["occurrence", "outcome"]) ["at", "conditionChoices", "issuer", "answers", "transients"]
-  | "cancelInstance" => fields json (common ++ ["processInstanceId"]) ["at", "conditionChoices", "issuer", "answers"]
+  | "cancelInstance" => fields json (common ++ ["processInstanceId"]) ["skipSubprocesses", "at", "conditionChoices", "issuer", "answers"]
   | _ => pure ()
   let commandId ← json.getObjValAs? String "commandId"
   -- `at`, the input's logical time in milliseconds, is optional; absent or null leaves the clock unchanged.
@@ -470,7 +470,8 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
                             outcome := ← effectOutcomeFromJson (← json.getObjVal? "outcome"), atMs, conditionChoices
                             issuer, answers, transients }, none)
     | "cancelInstance" =>
-      pure (.cancelInstance { processInstanceId := ← json.getObjValAs? String "processInstanceId", atMs, conditionChoices
+      pure (.cancelInstance { processInstanceId := ← json.getObjValAs? String "processInstanceId"
+                              skipSubprocesses := ← optionalFlag json "skipSubprocesses", atMs, conditionChoices
                               issuer, answers },
         none)
     | other => throw s!"unknown stimulus kind {other}"

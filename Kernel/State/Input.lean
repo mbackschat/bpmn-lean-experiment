@@ -281,9 +281,12 @@ structure EffectInput where
 
 /-- General cancellation of the process instance `processInstanceId` names (HD4): an input of its own, since an
 instance holding no published wait has no occurrence a command could address. `Kernel.Step` refuses it until the
-cancellation's stage fills it. -/
+cancellation's stage fills it. `skipSubprocesses` is CIB's `deleteProcessInstance(..., skipSubprocesses = true)`, which detaches each called
+instance to run on as a root (`PvmAtomicOperationDeleteCascade.java:57-59`); `Step` refuses it by its own code until the
+split of a called subtree into its own instance is designed (R-66). -/
 structure CancelInstanceInput where
   processInstanceId : String
+  skipSubprocesses : Bool := false
   /-- The input's logical time (`Input.atMs`). -/
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/

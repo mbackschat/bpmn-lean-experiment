@@ -905,7 +905,8 @@ const inputs = kindTable<InputTag, InputReader>({
   },
   [InputTag.CancelInstance]: (json, { transients: _, ...head }) => {
     const processInstanceId = get(stringField(json, "processInstanceId"));
-    return [{ tag: InputTag.CancelInstance, payload: { processInstanceId, ...head } }, null];
+    const skipSubprocesses = optionalFlag(json, "skipSubprocesses");
+    return [{ tag: InputTag.CancelInstance, payload: { processInstanceId, skipSubprocesses, ...head } }, null];
   },
 });
 
@@ -925,7 +926,7 @@ const stimulusForms = kindTable<InputTag, readonly [readonly string[], readonly 
   ],
   [InputTag.TimerFire]: [["occurrence", "logicalTimeMs"], ["at", "conditionChoices", "issuer", "answers"]],
   [InputTag.EffectResult]: [["occurrence", "outcome"], ["at", "conditionChoices", "issuer", "answers", "transients"]],
-  [InputTag.CancelInstance]: [["processInstanceId"], ["at", "conditionChoices", "issuer", "answers"]],
+  [InputTag.CancelInstance]: [["processInstanceId"], ["skipSubprocesses", "at", "conditionChoices", "issuer", "answers"]],
 });
 
 /** One scenario stimulus with the Timer firing it states, every refusal carrying its strict-decoding code. */
