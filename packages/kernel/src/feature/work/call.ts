@@ -92,7 +92,7 @@ function calledProcess(ctx: Ctx, header: Header, work: CallWork): Result<CalledP
  * semantic failure of the evaluation is no unavailability: `invoke` raises it in the behaviour.
  */
 export function inputsUnavailable(ctx: Ctx, work: CallWork, occurrence: Occurrence, state: State): boolean {
-  const evaluated = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, occurrence.scope), copiedMappings(work.inputs));
+  const evaluated = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, ownScope(state, occurrence.id, occurrence.scope)), copiedMappings(work.inputs));
   return evaluated.ok && evaluated.value === null;
 }
 
@@ -115,11 +115,12 @@ export function invoke(ctx: Ctx, header: Header, work: CallWork, occurrence: Occ
   const process = calledProcess(ctx, header, work);
   if (!process.ok) return process;
   const children = programProcessChildren(ctx.program, process.value);
-  const inputs = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, occurrence.scope), copiedMappings(work.inputs));
+  // The Call's own frame, as CIB evaluates both on the Call's execution (`CallableElementActivityBehavior.java:116`, `:128`).
+  const context = evalContext(state, ctx.program, ownScope(state, occurrence.id, occurrence.scope));
+  const inputs = ctxEvaluateMappings(ctx, context, copiedMappings(work.inputs));
   if (!inputs.ok) return inputs;
   if (inputs.value === null) return semanticFailure(SemanticCause.Invariant, "call-inputs-unavailable");
-  const businessKey = ctxEvaluateBusinessKey(
-    ctx, evalContext(state, ctx.program, occurrence.scope), "call-business-key-type", work.businessKeys.at(-1) ?? null);
+  const businessKey = ctxEvaluateBusinessKey(ctx, context, "call-business-key-type", work.businessKeys.at(-1) ?? null);
   if (!businessKey.ok) return businessKey;
   const start = children.map(elementStart).find((entry) => entry !== null && entry[1].subscription === null) ?? null;
   if (start === null) return semanticFailure(SemanticCause.Invariant, "called-process-without-none-start");

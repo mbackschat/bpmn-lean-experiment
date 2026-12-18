@@ -287,17 +287,16 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
   // An instance of a Multi-Instance body, the only occurrence of a looping Activity this hook sees, follows the token
   // its body began on; admission refuses a looping compensation handler (`compensation.handlerMultiInstance`).
   const begunByToken = occurrence.incoming !== null || payload.envelope.multiInstance !== null || handler;
-  const complete = (current: State): State => signal(current, completeSignal(occurrence.id, leaveOutgoing, outputValues([]), WriteRule.Outward));
   const work = payload.work;
   switch (work.tag) {
-    case WorkTag.None: {
-      // A plain Task completes with the empty submission; its output parameters, which admission admits only where
-      // they read the Task's own scope (`activity.outputMappings`), are written as it leaves (CIB-EXT-0031).
+    case WorkTag.None:
+    case WorkTag.Manual: {
+      // A plain or Manual Task completes with the empty submission; its output parameters, which admission admits only
+      // where they read the Task's own scope (`activity.outputMappings`), are written as it leaves (CIB-EXT-0031), as
+      // CIB runs any activity's (`BpmnParse.java:4828-4831`).
       return committed(signal(entered, completeSignal(occurrence.id, leaveOutgoing, activityOutputs(LocalValues.OutputSet, [], []),
         WriteRule.Outward)));
     }
-    case WorkTag.Manual:
-      return committed(complete(entered));
     case WorkTag.User: {
       const detail = userTaskDetail(ctx, evalContext(entered, ctx.program, ownScope(entered, occurrence.id, occurrence.scope)), work.payload, inputs);
       if (!detail.ok) return failedWith(detail.failure);
@@ -339,7 +338,7 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
       return committed(openWork({
         tag: OpenKindTag.Effect,
         detail: {
-          protocol: scriptProtocol, operation: "javascript", arguments: scriptSnapshot(ctx.program, entered, occurrence.scope), failures: 0,
+          protocol: scriptProtocol, operation: "javascript", arguments: scriptSnapshot(ctx.program, entered, ownScope(entered, occurrence.id, occurrence.scope)), failures: 0,
           send: null, issuer: issuer.value, retries: null, dueMs: null,
         },
       }, occurrence, stateCrossJob(ctx.program, entered, occurrence)));

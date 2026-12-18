@@ -38,7 +38,8 @@ occurrence `occurrence` in `state`: a Data Association's source is unavailable (
 its begin opens anything (§13.5.4); the called instance is created at its release (§13.3.4). A semantic failure of the
 evaluation is no unavailability: `invoke` raises it in the behaviour. -/
 def inputsUnavailable (ctx : Ctx) (work : CallWork) (occurrence : Occurrence) (state : State) : Bool :=
-  match ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs) with
+  match ctx.evaluateMappings (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope))
+      (copiedMappings work.inputs) with
   | .ok none => true
   | _ => false
 
@@ -58,10 +59,11 @@ def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurre
     .error (.unsupported "instance-identity-bound") -- dynamic-only(capacity): an identifier grows with its chain of Calls
   let process ← calledProcess ctx header work
   let children := ctx.program.processChildren process
-  let some inputs ← ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs)
+  -- The Call's own frame, as CIB evaluates both on the Call's execution (`CallableElementActivityBehavior.java:116`, `:128`).
+  let context := state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope)
+  let some inputs ← ctx.evaluateMappings context (copiedMappings work.inputs)
     | .error (.semanticFailure .invariant "call-inputs-unavailable")
-  let businessKey ← ctx.evaluateBusinessKey (state.evalContext ctx.program occurrence.scope) "call-business-key-type"
-    work.businessKeys.getLast?
+  let businessKey ← ctx.evaluateBusinessKey context "call-business-key-type" work.businessKeys.getLast?
   match children.findSome? fun child => child.start?.bind fun (start, payload) =>
       if payload.subscription.isNone then some start else none with
   | none => .error (.semanticFailure .invariant "called-process-without-none-start")

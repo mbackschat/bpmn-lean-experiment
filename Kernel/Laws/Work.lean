@@ -922,14 +922,14 @@ theorem enterActivity_eq {ctx : Ctx} {header : Header} {payload : ActivityPayloa
     | exact .inr ⟨_, rfl, rfl⟩
 
 /-- A Call's behaviour invokes the called instance: it enters the called root with the Call's inputs evaluated against
-what the Call's scope occurrence sees in `state`, and queues its none start's begin. -/
+what the Call's own frame sees in `state` (`State.ownScope`), and queues its none start's begin. -/
 theorem behaveActivity_call {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
     {work : CallWork} {occurrence : Occurrence} {inputs : List (String × Value)} {arrived state after : State}
     (called : payload.work.call? = some work)
     (ran : Feature.Work.behaveActivity hooks ctx header payload occurrence inputs arrived state = .ok after) :
     ∃ installed definition start key,
-      ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs) =
-        .ok (some installed) ∧
+      ctx.evaluateMappings (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope))
+          (copiedMappings work.inputs) = .ok (some installed) ∧
         after = (state.enterCalled ctx.program occurrence installed definition key).1.signal
           (.begin { element := start, scope := (state.enterCalled ctx.program occurrence installed definition key).2 })
     := by
@@ -952,16 +952,16 @@ theorem beginCall_eq {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Head
     {state entered after : State} (called : payload.work.call? = some work)
     (entry : Feature.Work.enterActivity ctx header payload occurrence state = .ok (entered, some inputs))
     (ran : Feature.Work.behaveActivity hooks ctx header payload occurrence inputs state entered = .ok after) :
-    ∃ framed inputs entered installed definition start key, entered = Feature.Work.enterInputs framed header inputs occurrence state ∧
-        ctx.evaluateMappings (entered.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs) =
-          .ok (some installed) ∧
+    ∃ framed inputs installed definition start key, entered = Feature.Work.enterInputs framed header inputs occurrence state ∧
+        ctx.evaluateMappings (entered.evalContext ctx.program (entered.ownScope occurrence.id occurrence.scope))
+            (copiedMappings work.inputs) = .ok (some installed) ∧
           after = (entered.enterCalled ctx.program occurrence installed definition key).1.signal
             (.begin { element := start, scope := (entered.enterCalled ctx.program occurrence installed definition key).2 }) := by
   rcases enterActivity_eq entry with ⟨_, absent⟩ | ⟨_, _, rfl⟩
   · cases absent
   obtain ⟨installed, definition, invoked⟩ := behaveActivity_call called ran
   obtain ⟨start, key, evaluated, rfl⟩ := invoked
-  exact ⟨_, _, _, installed, definition, start, key, enterLocal_call called, evaluated, rfl⟩
+  exact ⟨_, _, installed, definition, start, key, enterLocal_call called, evaluated, rfl⟩
 
 /-- A return from a called instance queues the outward write of the Call's outputs, if it has any, and then the
 completion of the Call occurrence `owner`, and changes nothing else. -/

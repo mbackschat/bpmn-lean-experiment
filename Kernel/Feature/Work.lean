@@ -153,13 +153,12 @@ def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
   -- An instance of a Multi-Instance body, the only occurrence of a looping Activity this hook sees, follows the token
   -- its body began on; admission refuses a looping compensation handler (`compensation.handlerMultiInstance`).
   let begunByToken := occurrence.incoming.isSome || payload.envelope.multiInstance.isSome || handler
-  let complete (state : State) : State := state.signal (.complete occurrence.id .outgoing (.values []) .outward)
   match payload.work with
-  | .none => do
-    -- A plain Task completes with the empty submission; its output parameters, which admission admits only where they
-    -- read the Task's own scope (`activity.outputMappings`), are written as it leaves (CIB-EXT-0031).
+  | .none | .manual => do
+    -- A plain or Manual Task completes with the empty submission; its output parameters, which admission admits only
+    -- where they read the Task's own scope (`activity.outputMappings`), are written as it leaves (CIB-EXT-0031), as CIB
+    -- runs any activity's (`BpmnParse.java:4828-4831`).
     .ok (state.signal (.complete occurrence.id .outgoing (.activity .outputSet [] []) .outward))
-  | .manual => .ok (complete state)
   | .user task => do
     let detail ← userTaskDetail ctx (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope)) task inputs
     .ok (openWork (.userTask detail) occurrence state)
@@ -184,7 +183,8 @@ def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
   | .script _ => do
     let issuer ← ctx.recordedIssuer state (asyncBefore ctx state occurrence)
     let detail : EffectDetail :=
-      { protocol := scriptProtocol, operation := "javascript", arguments := scriptSnapshot ctx.program state occurrence.scope
+      { protocol := scriptProtocol, operation := "javascript", arguments :=
+        scriptSnapshot ctx.program state (state.ownScope occurrence.id occurrence.scope)
         issuer }
     .ok (openWork (.effect detail) occurrence (state.crossJob ctx.program occurrence))
   | .rule work => evaluateDecision hooks ctx header work occurrence state
