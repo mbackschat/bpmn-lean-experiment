@@ -228,6 +228,15 @@ def endsRun (ctx : Ctx) (context : ScopeOccurrenceId) (owner : CompensationRun) 
 def holdEnd (ctx : Ctx) (context : ScopeOccurrenceId) (owner : CompensationRun) (state : State) : State :=
   (state.leaveScope ctx.positionLe context).signal (.compensationReady owner.scope owner.trigger owner.joins.size)
 
+/-- The priority of the job `beginHandler` stands for `handler` in its context `context` (R-07, R-43), `none` where the
+handler stands none: CIB evaluates it as it creates the job on the compensating execution, whose variables are the
+snapshot the context holds. -/
+def handlerPriority (ctx : Ctx) (handler : ElementId) (context : ScopeOccurrenceId) (state : State) :
+    Except Failure (Option Int) :=
+  if ctx.program.standsHandler handler then
+    jobPriority ctx (state.evalContext ctx.program context) (ctx.program.jobPrioritySource handler false)
+  else .ok none
+
 mutual
 
 /-- Begin `record`'s handler in a new context scope occurrence inside `scope`, where the records of its children become
@@ -253,17 +262,15 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
       | some element =>
         if element.activity?.isNone && element.scope?.isNone then
           .error (.semanticFailure .invariant "compensation-handler-not-activity")
-        else
+        else do
           let (state, context) := state.enterScope handler scope record.snapshot.toList none
           let children := begunChildren record context
           let state := state.retain [] children
           -- R-07: a Compensation Event Sub-Process marked `asyncBefore` stands its job in the context, where CIB's
           -- compensating execution holds it before the Event Sub-Process's scope exists; the job's run begins the
           -- handler there (`Feature.Subscriptions.fireJob`).
-          if ctx.program.standsHandler handler && (ctx.program.jobPrioritySource handler false).isSome then
-            -- dynamic-only(mechanism PLAN:C): R-43's evaluation in the handler's staging; admission refuses every priority (`job.priority`)
-            .error (.unsupported "job-priority-handler") else
-          let state := if ctx.program.standsHandler handler then (state.openHandlerJob state.logicalTimeMs handler context).1
+          let priority ← handlerPriority ctx handler context state
+          let state := if ctx.program.standsHandler handler then (state.openHandlerJob state.logicalTimeMs priority handler context).1
             else state.signal (.begin
               { element := handler, scope := context, continuation := .compensation (state.publishedIn ctx.program scope) })
           .ok (state.recordSnapshot record.occurrence record.snapshot, context)

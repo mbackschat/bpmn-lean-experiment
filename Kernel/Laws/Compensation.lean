@@ -348,12 +348,12 @@ theorem beginHandler_spec {ctx : Ctx} {trigger : OccurrenceName} {scope : ScopeO
             leave := none, onEnd := .group,
             joins := Feature.Compensation.joinsOf ctx ((Feature.Compensation.begunChildren record context).mergeSort
               (Feature.Compensation.retainedBefore ctx)) }) less = .ok began) ∨
-       ∃ handler element, record.handler = some handler ∧ ctx.program.element? handler = some element ∧
+       ∃ handler element priority, record.handler = some handler ∧ ctx.program.element? handler = some element ∧
         (element.activity?.isSome ∨ element.scope?.isSome) ∧
         state.enterScope handler scope record.snapshot.toList none = (entered, context) ∧
         began = if ctx.program.standsHandler handler then
             ((entered.retain [] (Feature.Compensation.begunChildren record context)).openHandlerJob
-              (entered.retain [] (Feature.Compensation.begunChildren record context)).logicalTimeMs handler context).1
+              (entered.retain [] (Feature.Compensation.begunChildren record context)).logicalTimeMs priority handler context).1
           else (entered.retain [] (Feature.Compensation.begunChildren record context)).signal
             (.begin { element := handler, scope := context,
                       continuation := .compensation ((entered.retain [] (Feature.Compensation.begunChildren record context)).publishedIn
@@ -375,12 +375,16 @@ theorem beginHandler_spec {ctx : Ctx} {trigger : OccurrenceName} {scope : ScopeO
       split at ran
       · cases ran
       · rename_i kind
-        split at ran
-        · cases ran
-        cases ran
-        refine ⟨less, _, _, _, rfl, rfl, .inr ⟨handler, element, rfl, found, ?_, rfl, rfl⟩⟩
-        revert kind
-        cases element.activity? <;> cases element.scope? <;> simp
+        cases evaluated : Feature.Compensation.handlerPriority ctx handler (state.enterScope handler scope record.snapshot.toList none).2
+            ((state.enterScope handler scope record.snapshot.toList none).1.retain []
+              (Feature.Compensation.begunChildren record (state.enterScope handler scope record.snapshot.toList none).2)) with
+        | error => simp only [evaluated] at ran; cases ran
+        | ok priority =>
+          simp only [evaluated] at ran
+          cases ran
+          refine ⟨less, _, _, _, rfl, rfl, .inr ⟨handler, element, priority, rfl, found, ?_, rfl, rfl⟩⟩
+          revert kind
+          cases element.activity? <;> cases element.scope? <;> simp
 
 /-! ## Where an advance finds no run
 
@@ -494,9 +498,17 @@ theorem beginHandler_missing {ctx : Ctx} {trigger : OccurrenceName} {scope : Sco
     · simp at ran
     · split at ran
       · simp at ran
-      · split at ran
-        · simp at ran
-        · cases ran
+      · cases evaluated : Feature.Compensation.handlerPriority ctx handler (state.enterScope handler scope record.snapshot.toList none).2
+              ((state.enterScope handler scope record.snapshot.toList none).1.retain []
+                (Feature.Compensation.begunChildren record (state.enterScope handler scope record.snapshot.toList none).2)) with
+        | error =>
+          simp only [evaluated] at ran
+          cases ran
+          unfold Feature.Compensation.handlerPriority at evaluated
+          split at evaluated
+          · exact absurd rfl (Laws.Hooks.jobPriority_unfailing evaluated)
+          · cases evaluated
+        | ok => simp only [evaluated] at ran; cases ran
 
 /-- A `release` that found a run missing found it advancing the run whose handler ended. -/
 theorem release_missing {ctx : Ctx} {context : ScopeOccurrenceId} {owner : CompensationRun} {state : State} {fuel : Nat}
@@ -1800,8 +1812,12 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
         · cases ran
         · split at ran
           · cases ran
-          · split at ran
-            · cases ran
+          · cases evaluated : Feature.Compensation.handlerPriority ctx handler (state.enterScope handler scope record.snapshot.toList none).2
+                ((state.enterScope handler scope record.snapshot.toList none).1.retain []
+                  (Feature.Compensation.begunChildren record (state.enterScope handler scope record.snapshot.toList none).2)) with
+            | error => simp only [evaluated] at ran; cases ran
+            | ok =>
+            simp only [evaluated] at ran
             cases ran
             refine Begun.recorded ops ?_ _
             rw [Laws.State.retain_eq]

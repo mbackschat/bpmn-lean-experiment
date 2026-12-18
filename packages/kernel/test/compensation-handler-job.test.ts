@@ -8,27 +8,30 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, hostView } from "./lean-paired.ts";
+import { admit, decodeProgram, hostView, valuesOf } from "./lean-paired.ts";
 import type { Outcome, Program } from "@bpmn-lean/kernel";
 
 import {
-  activity, boundary, compensationTrigger, duration, end, eventSubProcess, flow, scope, start, withOptions,
+  activity, boundary, compensationTrigger, computed, duration, end, eventSubProcess, flow, scope, start, text, variable, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
-import { chain, compensateAll, committedState, complete, drive, instance, parts, throwing, userTask } from "./compensation-support.ts";
+import { chain, compensateAll, committedState, complete, drive, driveFrom, instance, parts, throwing, userTask } from "./compensation-support.ts";
 
 /**
  * `S -> O -> E`, `O` an embedded Sub-Process `OS -> P -> OC -> OE` with an interrupting Timer boundary `BT` leaving to
  * `X`, where `OC` compensates every record and `P` runs `T` and holds the Compensation Event Sub-Process `K` marked
  * `asyncBefore`, its handler, whose body is `body` (a User Task `KT` by default).
  */
-function program(body: Json[] = [userTask("KT", null, "K")], bodyFlows: Json[] = [flow("k0", "KS", "KT"), flow("k1", "KT", "KE")], options: Json = {}): Json {
+function program(
+  body: Json[] = [userTask("KT", null, "K")], bodyFlows: Json[] = [flow("k0", "KS", "KT"), flow("k1", "KT", "KE")], options: Json = {},
+  handlerEnvelope: Json = {},
+): Json {
   return withOptions(chain([scope("O", "embedded", {}, { boundaries: [boundary("BT", duration("PT1S"))] })], "none", parts({
     elements: [
       start("OS", null, [], "O"), scope("P", "embedded", {}, { compensationHandlers: ["K"] }, "O"), throwing("OC", compensateAll, "O"),
       end("OE", "none", "O"),
       start("PS", null, [], "P"), userTask("T", null, "P"), end("PE", "none", "P"),
-      scope("K", eventSubProcess(compensationTrigger, false), {}, { asyncBefore: true }, "P"), start("KS", compensationTrigger, [], "K"),
+      scope("K", eventSubProcess(compensationTrigger, false), {}, { asyncBefore: true, ...handlerEnvelope }, "P"), start("KS", compensationTrigger, [], "K"),
       ...body, end("KE", "none", "K"), end("X"),
     ],
     flows: [
@@ -78,4 +81,18 @@ test("a handler whose run cannot go on fails its job, which keeps waiting with f
   const once = committedState(drive(json, complete("T"), fire()));
   const job = [...hostView(decoded(json), once).openWaits].find((wait) => wait.id.element === "K");
   assert.equal(job?.view.job?.retries, 2);
+});
+
+test("the handler's job takes its Event Sub-Process's priority as it is created, evaluated in its context (R-43)", () => {
+  // Admission refuses every priority (`job.priority`), so the decoded program runs unadmitted; the priority is stored,
+  // never published, so it is read off the state.
+  const prioritized = (job: Json): Json => program(undefined, undefined, {}, { priorities: { job, task: null } });
+  const stored = (outcome: Outcome): unknown[] => valuesOf(committedState(outcome).openItems).filter((item) => item.element === "K")
+    .map((item) => (item.kind as unknown as { detail: { priority?: string } }).detail.priority ?? null);
+  const p = (value: Json): Json[] => [{ name: "p", value }];
+  assert.deepEqual(stored(drive(prioritized(text("6")), complete("T"))), ["6"]);
+  assert.deepEqual(stored(driveFrom(prioritized(computed(variable("p"))), p({ kind: "integer", value: 11 }), complete("T"))), ["11"]);
+  const failed = driveFrom(prioritized(computed(variable("p"))), p({ kind: "string", value: "11" }), complete("T"));
+  assert.deepEqual(failed.ok ? "committed" : failed.failure, { tag: "rolledBack", code: "job-priority-type" });
+  assert.deepEqual(stored(drive(program(), complete("T"))), [null]);
 });

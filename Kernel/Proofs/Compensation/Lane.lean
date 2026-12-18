@@ -209,12 +209,12 @@ theorem tame_recordWrites {s : State} (tame : Tame s) (facts : List WriteFact) :
 
 /-- A Compensation Event Sub-Process's job (R-07) keeps a tame state tame: it keeps the scope occurrences and the slot,
 and issues on. -/
-theorem tame_openHandlerJob {s : State} (tame : Tame s) (dueMs : Nat) (element : ElementId) (context : ScopeOccurrenceId) :
-    Tame (s.openHandlerJob dueMs element context).1 := by
-  obtain ⟨scopeMap, -, -, ⟨-, fresh, -⟩⟩ := Laws.State.openHandlerJob_kept s dueMs element context
-  obtain ⟨scopes, slots⟩ := Laws.State.openHandlerJob_shape s dueMs element context
-  have grows := (Laws.State.openHandlerJob_grows tame.issuer dueMs element context).2
-  generalize (s.openHandlerJob dueMs element context).1 = t at scopeMap fresh scopes slots grows
+theorem tame_openHandlerJob {s : State} (tame : Tame s) (dueMs : Nat) (priority : Option Int) (element : ElementId) (context : ScopeOccurrenceId) :
+    Tame (s.openHandlerJob dueMs priority element context).1 := by
+  obtain ⟨scopeMap, -, -, ⟨-, fresh, -⟩⟩ := Laws.State.openHandlerJob_kept s dueMs priority element context
+  obtain ⟨scopes, slots⟩ := Laws.State.openHandlerJob_shape s dueMs priority element context
+  have grows := (Laws.State.openHandlerJob_grows tame.issuer dueMs priority element context).2
+  generalize (s.openHandlerJob dueMs priority element context).1 = t at scopeMap fresh scopes slots grows
   refine ⟨fun record inside => ?_, runsKeyed _, fun run inside => ?_, fun run inside context running => ?_,
     fun entry inside => ?_, fun entry inside segment rest same => ?_,
     fun run inside context running entry member => ?_, (fresh tame.issuer).1, fun run inside grouped => ?_,
@@ -234,11 +234,11 @@ theorem tame_openHandlerJob {s : State} (tame : Tame s) (dueMs : Nat) (element :
 
 /-- A Compensation Event Sub-Process's job (R-07) moves nothing but its anchor, which it reserves under an activation no
 counted key takes: a fresh issuer has tabled none at or above its next issue. -/
-theorem moves_openHandlerJob {s : State} (tame : Tame s) (dueMs : Nat) (element : ElementId) (context : ScopeOccurrenceId) :
-    Moves s (s.openHandlerJob dueMs element context).1 := by
-  obtain ⟨-, activations, named, ⟨signals, fresh, occurrences⟩⟩ := Laws.State.openHandlerJob_kept s dueMs element context
-  obtain ⟨scopes, slots⟩ := Laws.State.openHandlerJob_shape s dueMs element context
-  have grows := (Laws.State.openHandlerJob_grows tame.issuer dueMs element context).2
+theorem moves_openHandlerJob {s : State} (tame : Tame s) (dueMs : Nat) (priority : Option Int) (element : ElementId) (context : ScopeOccurrenceId) :
+    Moves s (s.openHandlerJob dueMs priority element context).1 := by
+  obtain ⟨-, activations, named, ⟨signals, fresh, occurrences⟩⟩ := Laws.State.openHandlerJob_kept s dueMs priority element context
+  obtain ⟨scopes, slots⟩ := Laws.State.openHandlerJob_shape s dueMs priority element context
+  have grows := (Laws.State.openHandlerJob_grows tame.issuer dueMs priority element context).2
   refine ⟨grows, fun entry member => .inl (scopes ▸ member), activations, named,
     ⟨[], by rw [signals, List.append_nil], by simp⟩, fun trigger => ?_, fun run member => ⟨run, slots ▸ member, rfl⟩,
     fun o inside => ?_, (fresh tame.issuer).2⟩
@@ -971,13 +971,13 @@ theorem BegunFormed.recorded {precedes : Compensable → Compensable → Prop} {
 occurrences and the slot, and issues on. -/
 theorem BegunFormed.stand {precedes : Compensable → Compensable → Prop} {scope : ScopeOccurrenceId}
     {records : List Compensable} {contexts : List ScopeOccurrenceId} {s u : State}
-    (formed : BegunFormed precedes scope records contexts s u) (dueMs : Nat) (element : ElementId)
+    (formed : BegunFormed precedes scope records contexts s u) (dueMs : Nat) (priority : Option Int) (element : ElementId)
     (context : ScopeOccurrenceId) :
-    BegunFormed precedes scope records contexts s (u.openHandlerJob dueMs element context).1 := by
-  obtain ⟨scopes, slots⟩ := Laws.State.openHandlerJob_shape u dueMs element context
-  have grows := (Laws.State.openHandlerJob_grows formed.tame.issuer dueMs element context).2
-  refine ⟨tame_openHandlerJob formed.tame dueMs element context,
-    formed.moves.trans (moves_openHandlerJob formed.tame dueMs element context), fun n => ?_, fun run inside => ?_,
+    BegunFormed precedes scope records contexts s (u.openHandlerJob dueMs priority element context).1 := by
+  obtain ⟨scopes, slots⟩ := Laws.State.openHandlerJob_shape u dueMs priority element context
+  have grows := (Laws.State.openHandlerJob_grows formed.tame.issuer dueMs priority element context).2
+  refine ⟨tame_openHandlerJob formed.tame dueMs priority element context,
+    formed.moves.trans (moves_openHandlerJob formed.tame dueMs priority element context), fun n => ?_, fun run inside => ?_,
     fun run inside => ?_, fun c inside => ⟨(formed.fresh c inside).1, grows.issued (formed.fresh c inside).2⟩,
     fun record below => ?_, fun next inside => ?_, fun entry inside => ?_, formed.parented, formed.distinct,
     fun record inside => ?_⟩

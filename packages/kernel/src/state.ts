@@ -1127,10 +1127,16 @@ export function openInstanceAfterJob(
  * `context`, the scope occurrence `beginHandler` in `feature/compensation.ts` entered for the handler `element` below the
  * run's scope occurrence: a subscription on the handler's job counter there at the job site in the `Handler` phase, the
  * one opener of that phase (hub class H5). Its law takes the context to be entered for the handler (Lean's
- * `JobPhase.Stands`), so the job's run reads the run off the key (`fireJob` in `feature/subscriptions.ts`).
+ * `JobPhase.Stands`), so the job's run reads the run off the key (`fireJob` in `feature/subscriptions.ts`). `priority` is
+ * the one its creator evaluated (`jobPriority` in `hooks.ts`).
  */
-export function openHandlerJob(state: State, dueMs: number, element: ElementId, context: ScopeOccurrenceId): readonly [State, OpenItem] {
-  const detail = { phase: { tag: JobPhaseTag.Handler } as const, dueMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
+export function openHandlerJob(
+  state: State, dueMs: number, priority: string | null, element: ElementId, context: ScopeOccurrenceId,
+): readonly [State, OpenItem] {
+  const detail = {
+    phase: { tag: JobPhaseTag.Handler } as const, dueMs, retries: null, failures: 0, ...(priority === null ? {} : { priority }),
+    cancellable: false, incidentHeld: false,
+  };
   return openSubscription(state, { tag: OpenKindTag.Job, detail }, element, context, { tag: ItemSiteTag.Job });
 }
 

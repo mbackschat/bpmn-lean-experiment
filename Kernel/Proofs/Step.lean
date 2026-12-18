@@ -669,11 +669,11 @@ theorem runsOps : Laws.Compensation.RunsOps program (Laws.State.WellFormed progr
       obtain ⟨entry, inside, named⟩ := List.mem_map.mp standing
       exact .compensation (named ▸ formed.issued.scopes entry inside)),
     fun _ settled => settled.begin (by simp [Laws.State.names])⟩
-  stand _ _ _ _ dueMs formed standing _ keyed stood :=
-    have grows := Laws.State.openHandlerJob_grows formed.issuer dueMs _ _
-    ⟨Laws.State.openHandlerJob_wellFormed formed dueMs standing
+  stand _ _ _ _ dueMs priority formed standing _ keyed stood :=
+    have grows := Laws.State.openHandlerJob_grows formed.issuer dueMs priority _ _
+    ⟨Laws.State.openHandlerJob_wellFormed formed dueMs priority standing
         (let ⟨ordinal, same⟩ := keyed; ⟨_, ordinal, same⟩),
-      grows.1, grows.2, fun _ settled => Laws.State.openHandlerJob_settled formed dueMs _ standing settled⟩
+      grows.1, grows.2, fun _ settled => Laws.State.openHandlerJob_settled formed dueMs priority _ standing settled⟩
   leave le _ _ _ formed member link _ := by
     obtain ⟨left, standing, frame⟩ := Laws.State.leaveChild_wellFormed formed member link
     exact ⟨left, standing, frame.occurrenceGrows, frame.scopeGrows, fun _ kept => frame.scopesSubset kept, frame.slots.bodies, fun _ settled =>

@@ -141,13 +141,13 @@ structure RunsOps (program : Program) (inv : State → Prop) (settled : State �
   /-- A Compensation Event Sub-Process's `asyncBefore` job (R-07) stood in its handler's context in place of the
   handler's begin: the context entered for the handler without calling an instance, under the handler's child key of
   the run's scope occurrence. It issues no fewer occurrence and scope keys. -/
-  stand : ∀ state handler context scope dueMs, inv state → context ∈ state.scopes.map (·.id) →
+  stand : ∀ state handler context scope dueMs priority, inv state → context ∈ state.scopes.map (·.id) →
     (∃ entry ∈ state.scopes, entry.id = context ∧ entry.element = some handler ∧ entry.calledInstance = none) →
     (∃ ordinal, context = ScopeOccurrenceId.child scope handler ordinal) → program.standsHandler handler = true →
-    inv (state.openHandlerJob dueMs handler context).1 ∧
-      Laws.State.OccurrenceGrows state (state.openHandlerJob dueMs handler context).1 ∧
-      Laws.State.ScopeGrows state (state.openHandlerJob dueMs handler context).1 ∧
-      ∀ other, settled state other → settled (state.openHandlerJob dueMs handler context).1 other
+    inv (state.openHandlerJob dueMs priority handler context).1 ∧
+      Laws.State.OccurrenceGrows state (state.openHandlerJob dueMs priority handler context).1 ∧
+      Laws.State.ScopeGrows state (state.openHandlerJob dueMs priority handler context).1 ∧
+      ∀ other, settled state other → settled (state.openHandlerJob dueMs priority handler context).1 other
   /-- A context left, which keeps its parent standing and adds to no other slot what it holds
   (`Laws.State.InstanceSlotWithin`); it is a running handler's context, so an invariant that keeps every other scope
   occurrence a hook does not own (one another slot holds) is kept by leaving it. -/
@@ -579,7 +579,7 @@ theorem entered_keeps {inv : State → Prop} {settled : State → OccurrenceId �
 keeps: the handler's begin, or for a Compensation Event Sub-Process marked `asyncBefore` its job in the context (R-07). -/
 theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program} (ops : RunsOps program inv settled) {state : State}
     (holds : inv state) {scope : ScopeOccurrenceId} (stands : scope ∈ state.scopes.map (·.id)) (handler : ElementId)
-    (anchor : Laws.Flow.RecordAnchor state handler scope)
+    {priority : Option Int} (anchor : Laws.Flow.RecordAnchor state handler scope)
     {locals : List (String × Value)} (compensation : Compensations)
     (runs : compensation.runs = (state.enterScope handler scope locals none).1.slots.compensation.runs)
     (provenance : StoredFrom program (state.enterScope handler scope locals none).1
@@ -600,7 +600,7 @@ theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId �
         ({ (state.enterScope handler scope locals none).1 with
         slots := { (state.enterScope handler scope locals none).1.slots with compensation }, reporting }.openHandlerJob
           { (state.enterScope handler scope locals none).1 with
-        slots := { (state.enterScope handler scope locals none).1.slots with compensation }, reporting }.logicalTimeMs handler (state.enterScope handler scope locals none).2).1
+        slots := { (state.enterScope handler scope locals none).1.slots with compensation }, reporting }.logicalTimeMs priority handler (state.enterScope handler scope locals none).2).1
       else { (state.enterScope handler scope locals none).1 with
         slots := { (state.enterScope handler scope locals none).1.slots with compensation }, reporting }.signal (.begin
         { element := handler, scope := (state.enterScope handler scope locals none).2
@@ -609,14 +609,14 @@ theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId �
       (state.enterScope handler scope locals none).2 :=
   entered_keeps ops holds stands handler anchor compensation runs provenance indexed retainedIndexed counted triggered
     tabled committed reported (fun s => if program.standsHandler handler then
-        (s.openHandlerJob s.logicalTimeMs handler (state.enterScope handler scope locals none).2).1
+        (s.openHandlerJob s.logicalTimeMs priority handler (state.enterScope handler scope locals none).2).1
       else s.signal (.begin
         { element := handler, scope := (state.enterScope handler scope locals none).2
           continuation := .compensation (s.publishedIn program scope) }))
     (fun s held standsIn entry standsScope => by
       split
       · next stood =>
-        have kept := ops.stand s handler _ scope s.logicalTimeMs held standsIn entry
+        have kept := ops.stand s handler _ scope s.logicalTimeMs priority held standsIn entry
           ⟨_, by rw [Laws.State.enterScope_eq]⟩ stood
         exact ⟨kept.1, kept.2.2.2, kept.2.1, kept.2.2.1⟩
       · have published : s.publishedIn program scope ∈ s.scopes.map (·.id) := by
@@ -627,7 +627,7 @@ theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId �
         exact ⟨begun.1, begun.2, (ops.signalled s _).2.1, ops.signalGrows s _⟩)
     fun s => by
       split
-      · exact Laws.State.openHandlerJob_shape s _ handler _
+      · exact Laws.State.openHandlerJob_shape s _ priority handler _
       · exact ⟨(ops.signalled s _).1, (ops.signalled s _).2.2⟩
 
 /-- What a run whose handlers have completed queues to resume its thrower (`advance_spec`) triggers no compensation,

@@ -300,7 +300,7 @@ theorem begin_held {given : Prop} {precedes : Compensable → Compensable → Pr
   · obtain ⟨less', entered, began, ⟨facts, same, rfl, begun⟩⟩ := Laws.Compensation.beginHandler_spec ran
     obtain rfl : less' = less := (Nat.succ.inj same).symm
     refine Carried.same (s := began) ?_ (by rw [Laws.State.recordWrites_eq])
-    rcases begun with ⟨group, entering, advanced⟩ | ⟨handler, element, _, rest⟩
+    rcases begun with ⟨group, entering, advanced⟩ | ⟨handler, element, _, ⟨_, rest⟩⟩
     · have held := (nested group).1 began
       rw [entering] at held
       exact held advanced
@@ -319,7 +319,7 @@ theorem begin_held {given : Prop} {precedes : Compensable → Compensable → Pr
         · exact before.filled.1 other old
         · exact children other new
       split
-      · exact retained.same (by rw [(Laws.State.openHandlerJob_shape _ _ _ _).2])
+      · exact retained.same (by rw [(Laws.State.openHandlerJob_shape _ _ _ _ _).2])
       · exact retained.same (by rw [Laws.State.signal_eq])
   · obtain ⟨less', entered, context, ⟨same, group, entering, missing⟩⟩ := Laws.Compensation.beginHandler_missing failed
     obtain rfl : less' = less := (Nat.succ.inj same).symm
@@ -2256,7 +2256,7 @@ theorem begin_fits {precedes : Compensable → Compensable → Prop} {ctx : Ctx}
     rcases grew work (same ▸ member) with old | ⟨run, member, keyed⟩
     · exact .inl old
     · exact .inr ⟨run, by rwa [Laws.State.recordWrites_eq], keyed⟩
-  rcases begun with ⟨group, entering, advanced⟩ | ⟨handler, element, _, rest⟩
+  rcases begun with ⟨group, entering, advanced⟩ | ⟨handler, element, _, ⟨_, rest⟩⟩
   · obtain ⟨unissued, -, grows⟩ := entered_fresh tame record.subject stands record.snapshot.toList
     obtain ⟨enteredFits, enteredSame⟩ := fitted.entered tame record.subject stands record.snapshot.toList
     obtain ⟨tame', readied', stands', ⟨free', opening', waits, keys⟩⟩ :=
@@ -2309,19 +2309,19 @@ theorem begin_fits {precedes : Compensable → Compensable → Prop} {ctx : Ctx}
       rw [retain_stored]; exact issuer.same rfl rfl rfl rfl
     refine written ?_ (Grew.same ?_) (Inside.same ?_ none) <;> split
     · obtain ⟨scopeMap, -, -, ⟨signals, -⟩⟩ := Laws.State.openHandlerJob_kept
-        (entered.retain [] (Feature.Compensation.begunChildren record context)) _ handler context
+        (entered.retain [] (Feature.Compensation.begunChildren record context)) _ _ handler context
       obtain ⟨-, slots⟩ := Laws.State.openHandlerJob_shape
-        (entered.retain [] (Feature.Compensation.begunChildren record context)) _ handler context
+        (entered.retain [] (Feature.Compensation.begunChildren record context)) _ _ handler context
       exact retainedFits.move (by rw [readied, signals]; rfl)
         (fun x inside => .inl (by rwa [scopeIds, Laws.State.scopes_congr scopeMap] at inside))
-        (Laws.State.openHandlerJob_grows retainedIssuer _ handler context).2 fun run inside => by rwa [slots] at inside
+        (Laws.State.openHandlerJob_grows retainedIssuer _ _ handler context).2 fun run inside => by rwa [slots] at inside
     · exact retainedFits.signal rfl
     · obtain ⟨-, -, -, ⟨signals, -⟩⟩ := Laws.State.openHandlerJob_kept
-        (entered.retain [] (Feature.Compensation.begunChildren record context)) _ handler context
+        (entered.retain [] (Feature.Compensation.begunChildren record context)) _ _ handler context
       rw [readied, signals]; exact retainedSame
     · rw [readied_signal]; exact (List.append_nil _).trans retainedSame
     · obtain ⟨-, -, -, ⟨signals, -⟩⟩ := Laws.State.openHandlerJob_kept
-        (entered.retain [] (Feature.Compensation.begunChildren record context)) _ handler context
+        (entered.retain [] (Feature.Compensation.begunChildren record context)) _ _ handler context
       rw [readied, signals]; exact retainedSame
     · rw [readied_signal]; exact (List.append_nil _).trans retainedSame
 

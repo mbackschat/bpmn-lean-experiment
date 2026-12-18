@@ -377,7 +377,7 @@ theorem begin_formed {precedes : Compensable → Compensable → Prop} {ctx : Ct
   obtain ⟨less', entered, began, ⟨facts, same, ⟨rfl, begun⟩⟩⟩ := Laws.Compensation.beginHandler_spec ran
   refine BegunFormed.recorded ?_ facts
   obtain rfl : less' = less := (Nat.succ.inj same).symm
-  rcases begun with ⟨_, entering, nested⟩ | ⟨handler, element, _, rest⟩
+  rcases begun with ⟨_, entering, nested⟩ | ⟨handler, element, _, ⟨_, rest⟩⟩
   · obtain ⟨rfl, rfl⟩ : entered = _ ∧ context = _ :=
       ⟨(congrArg Prod.fst entering).symm, (congrArg Prod.snd entering).symm⟩
     rw [storeRun_stored] at nested
@@ -424,7 +424,7 @@ theorem begin_formed {precedes : Compensable → Compensable → Prop} {ctx : Ct
         (withRetained (s.enterScope handler scope record.snapshot.toList none).1
           (Feature.Compensation.begunChildren record (s.enterScope handler scope record.snapshot.toList none).2)) by
       split
-      · exact formed.stand _ _ _
+      · exact formed.stand _ _ _ _
       · exact formed.signal (Laws.Step.untriggered_begin _)
     refine ⟨tameHandled, moves_withRetained tame handler stands record.snapshot.toList _, fun n => ?_, fun run inside => .inl ?_, fun run inside => ?_,
       fun context' inside => ?_, fun record' below => ?_, fun next inside => .inl ?_, fun entry inside => ?_,

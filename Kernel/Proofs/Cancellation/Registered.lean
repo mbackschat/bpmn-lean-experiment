@@ -491,8 +491,8 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
     ⟨⟨queued.1, side.signalBegin _ _ holds.1 (.handler rfl rfl)
       ⟨⟨handler, .inl rfl, .inl (.inr (.inl ⟨entry, member, facts.2.1, .inr ⟨facts.1, facts.2.2⟩⟩))⟩,
         fun _ _ none => (by cases none), fun _ none => by cases none⟩ holds.2⟩, queued.2⟩
-  stand s handler context scope dueMs holds stands entered keyed stood :=
-    have opened := ops.stand s handler context scope dueMs holds.1 stands entered keyed stood
+  stand s handler context scope dueMs priority holds stands entered keyed stood :=
+    have opened := ops.stand s handler context scope dueMs priority holds.1 stands entered keyed stood
     have ⟨entry, member, facts⟩ := entered
     ⟨⟨opened.1, by
       rw [Laws.State.openHandlerJob_eq]

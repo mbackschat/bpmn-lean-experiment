@@ -834,19 +834,19 @@ job's run reads the run off its key. Stated over the opener's equation (`openHan
 /-- A Compensation Event Sub-Process's job (R-07) opened in a handler context that stands, under the handler's child key
 of the run's scope occurrence, keeps a state well-formed: a subscription on the job counter of an element that is no
 start Event, in the `handler` phase, which no flow names. -/
-theorem openHandlerJob_wellFormed {s : State} (formed : WellFormed program s) (dueMs : Nat) {element : ElementId}
+theorem openHandlerJob_wellFormed {s : State} (formed : WellFormed program s) (dueMs : Nat) (priority : Option Int) {element : ElementId}
     {context : ScopeOccurrenceId} (stands : context ∈ scopeIds s)
     (keyed : ∃ (run : ScopeOccurrenceId) (ordinal : Issue), context = run.child element ordinal) :
-    WellFormed program (s.openHandlerJob dueMs element context).1 := by
+    WellFormed program (s.openHandlerJob dueMs priority element context).1 := by
   rw [openHandlerJob_eq]
   obtain ⟨run, ordinal, rfl⟩ := keyed
   exact openJob_wellFormed formed _ element stands (stands_handler.mpr ⟨rfl, rfl⟩)
 
 /-- A Compensation Event Sub-Process's job (R-07) keeps what has settled: its anchor is fresh and unbegun, and it queues
 nothing. -/
-theorem openHandlerJob_settled {s : State} (formed : WellFormed program s) (dueMs : Nat) (element : ElementId)
+theorem openHandlerJob_settled {s : State} (formed : WellFormed program s) (dueMs : Nat) (priority : Option Int) (element : ElementId)
     {context : ScopeOccurrenceId} (stands : context ∈ scopeIds s) {id : OccurrenceId} (settled : Settled s id) :
-    Settled (s.openHandlerJob dueMs element context).1 id := by
+    Settled (s.openHandlerJob dueMs priority element context).1 id := by
   rw [openHandlerJob_eq, openSubscription_eq, putItem_eq]
   have reserves := reserve_reserves s element context ItemSite.job.role
   have fresh : ¬ OccurrenceIssued s (s.reserve element context ItemSite.job.role).2.id :=
@@ -860,17 +860,17 @@ theorem openHandlerJob_settled {s : State} (formed : WellFormed program s) (dueM
   · rw [new]; exact .inr fresh
 
 /-- A Compensation Event Sub-Process's job (R-07) keeps the scope occurrences and the slots. -/
-theorem openHandlerJob_shape (s : State) (dueMs : Nat) (element : ElementId) (context : ScopeOccurrenceId) :
-    (s.openHandlerJob dueMs element context).1.scopes = s.scopes ∧
-      (s.openHandlerJob dueMs element context).1.slots = s.slots := by
+theorem openHandlerJob_shape (s : State) (dueMs : Nat) (priority : Option Int) (element : ElementId) (context : ScopeOccurrenceId) :
+    (s.openHandlerJob dueMs priority element context).1.scopes = s.scopes ∧
+      (s.openHandlerJob dueMs priority element context).1.slots = s.slots := by
   have reserves := reserve_reserves s element context ItemSite.job.role
   rw [openHandlerJob_eq, openSubscription_eq, putItem_eq]
   exact ⟨reserves.scopes, reserves.slots⟩
 
 /-- A Compensation Event Sub-Process's job (R-07) under a fresh issuer issues no fewer occurrence and scope keys. -/
-theorem openHandlerJob_grows {s : State} (fresh : IssuerFresh s) (dueMs : Nat) (element : ElementId)
+theorem openHandlerJob_grows {s : State} (fresh : IssuerFresh s) (dueMs : Nat) (priority : Option Int) (element : ElementId)
     (context : ScopeOccurrenceId) :
-    OccurrenceGrows s (s.openHandlerJob dueMs element context).1 ∧ ScopeGrows s (s.openHandlerJob dueMs element context).1 := by
+    OccurrenceGrows s (s.openHandlerJob dueMs priority element context).1 ∧ ScopeGrows s (s.openHandlerJob dueMs priority element context).1 := by
   have reserves := reserve_reserves s element context ItemSite.job.role
   rw [openHandlerJob_eq, openSubscription_eq, putItem_eq]
   exact ⟨OccurrenceGrows.of_same (by simp only [standingKeys, State.scopes]; rw [reserves.scopeMap])
@@ -882,14 +882,14 @@ theorem openHandlerJob_grows {s : State} (fresh : IssuerFresh s) (dueMs : Nat) (
 /-- What a Compensation Event Sub-Process's job (R-07) keeps, for a lane that holds no `WellFormed`: the scope
 occurrences, the slots, the committed counters, the instance and the queued signals; under a fresh issuer, a fresh issuer
 and a growing issue table; and every occurrence but its anchor, unbegun and numbered by an issue the table did not hold. -/
-theorem openHandlerJob_kept (s : State) (dueMs : Nat) (element : ElementId) (context : ScopeOccurrenceId) :
-    (s.openHandlerJob dueMs element context).1.scopeMap = s.scopeMap ∧
-      (s.openHandlerJob dueMs element context).1.activations = s.activations ∧
-      (s.openHandlerJob dueMs element context).1.instanceId = s.instanceId ∧
-      allSignals (s.openHandlerJob dueMs element context).1 = allSignals s ∧
-      (IssuerFresh s → IssuerFresh (s.openHandlerJob dueMs element context).1 ∧
-        TableGrows s (s.openHandlerJob dueMs element context).1) ∧
-      ∀ o ∈ (s.openHandlerJob dueMs element context).1.occurrences, o ∈ s.occurrences ∨
+theorem openHandlerJob_kept (s : State) (dueMs : Nat) (priority : Option Int) (element : ElementId) (context : ScopeOccurrenceId) :
+    (s.openHandlerJob dueMs priority element context).1.scopeMap = s.scopeMap ∧
+      (s.openHandlerJob dueMs priority element context).1.activations = s.activations ∧
+      (s.openHandlerJob dueMs priority element context).1.instanceId = s.instanceId ∧
+      allSignals (s.openHandlerJob dueMs priority element context).1 = allSignals s ∧
+      (IssuerFresh s → IssuerFresh (s.openHandlerJob dueMs priority element context).1 ∧
+        TableGrows s (s.openHandlerJob dueMs priority element context).1) ∧
+      ∀ o ∈ (s.openHandlerJob dueMs priority element context).1.occurrences, o ∈ s.occurrences ∨
         o.begun = false ∧ o.activation = .fresh s.issuing (s.issueNext + 1) := by
   have reserves := reserve_reserves s element context ItemSite.job.role
   have numbered := reserve_activation s element context ItemSite.job.role

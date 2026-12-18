@@ -62,6 +62,7 @@ import {
   eventFrame,
   openHandlerJob,
   failed,
+  failedWith,
   idle,
   instanceOf,
   keyOf,
@@ -114,7 +115,7 @@ import {
   lookupRun,
   outputValues,
 } from "../state.js";
-import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, inside, interruptedIn, leaveScope, type Ctx } from "../hooks.js";
+import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, evalContext, inside, interruptedIn, jobPriority, leaveScope, type Ctx } from "../hooks.js";
 import { dropRuns, eraseRun, retain, startRun, storeRun, unholdRun } from "../state/summarized.js";
 import { begunChildren, childRecords, keptRecords, recordsOf } from "./compensation/kept.js";
 
@@ -402,17 +403,19 @@ function beginHandler(
   if (elementActivity(element) === null && elementScope(element) === null) {
     return semanticFailure(SemanticCause.Invariant, "compensation-handler-not-activity");
   }
-  if (programStandsHandler(ctx.program, handler) && programJobPrioritySource(ctx.program, handler, false) !== null) {
-    // dynamic-only(mechanism PLAN:C): R-43's evaluation in the handler's staging; admission refuses every priority (`job.priority`)
-    return failed(FailureTag.Unsupported, "job-priority-handler");
-  }
   const [entered, context] = enterScope(state, handler, scope, variableList(record.snapshot), null);
   const children = begunChildren(record, context);
   const stored = retain(entered, [], children);
   // R-07: a Compensation Event Sub-Process marked `asyncBefore` stands its job in the context, where CIB's compensating
   // execution holds it before the Event Sub-Process's scope exists; the job's run begins the handler there (`fireJob` in
-  // `feature/subscriptions.ts`).
-  const begun = programStandsHandler(ctx.program, handler) ? openHandlerJob(stored, stored.logicalTimeMs, handler, context)[0] : signal(stored, {
+  // `feature/subscriptions.ts`). R-43: CIB evaluates the job's priority as it creates the job on that execution, whose
+  // variables are the snapshot the context holds.
+  const stands = programStandsHandler(ctx.program, handler);
+  const priority = stands
+    ? jobPriority(ctx, evalContext(stored, ctx.program, context), programJobPrioritySource(ctx.program, handler, false))
+    : committed(null);
+  if (!priority.ok) return failedWith(priority.failure);
+  const begun = stands ? openHandlerJob(stored, stored.logicalTimeMs, priority.value, handler, context)[0] : signal(stored, {
     tag: SignalTag.Begin,
     request: beginRequest({
       element: handler, scope: context, continuation: { tag: ContinuationTag.Compensation, home: publishedIn(stored, ctx.program, scope) },
