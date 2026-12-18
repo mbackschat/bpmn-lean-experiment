@@ -521,6 +521,17 @@ theorem holdEnd_eq {ctx : Ctx} {context : ScopeOccurrenceId} {owner : Compensati
   unfold Feature.Compensation.holdEnd
   rfl
 
+/-- A context's release ends its run (`Compensation.endsRun`) only with nothing of the run pending and nothing but that
+context running. -/
+theorem endsRun_spec {ctx : Ctx} {context : ScopeOccurrenceId} {owner : CompensationRun}
+    (ends : Feature.Compensation.endsRun ctx context owner = true) :
+    owner.pending = ∅ ∧ owner.running.erase context = ∅ := by
+  unfold Feature.Compensation.endsRun at ends
+  split at ends
+  · cases ends
+  · simp only [Bool.and_eq_true, Std.ExtTreeMap.isEmpty_iff] at ends
+    exact ends
+
 theorem marked_eq (ctx : Ctx) (run : CompensationRun) :
     Feature.Compensation.marked ctx run = { run with
       readied := (Feature.Compensation.newlyReady ctx run).foldl (fun readied completion => readied.insert completion ())
@@ -574,6 +585,77 @@ theorem contains_joinsOf {ctx : Ctx} {records : List Compensable} {completion : 
     obtain ⟨member, two⟩ := List.mem_filter.mp listed
     exact ⟨entry.1, member, of_decide_eq_true two, named⟩
 
+/-- Each join's readiness ordinal (`CompensationRun.joins`) lies below the joins' size and names that join alone, so
+the ordinal of a run's end, the joins' size, names none (`Compensation.holdEnd`, `Compensation.ready`). -/
+def JoinsIndexed (joins : Records Nat) : Prop :=
+  (∀ (completion : Issue) (ordinal : Nat), joins[completion]? = some ordinal → ordinal < joins.size) ∧
+    ∀ (completion other : Issue) (ordinal : Nat), joins[completion]? = some ordinal → joins[other]? = some ordinal →
+      completion = other
+
+/-- Inserting records of distinct completion positions, none in `m`, under their indices from `start`, adds one entry
+per record, each at its index. -/
+theorem foldl_insert_indexed : ∀ (records : List Compensable) (start : Nat) (m : Records Nat),
+    (records.map (·.completion)).Nodup → (∀ record ∈ records, record.completion ∉ m) →
+    ((records.zipIdx start).foldl (fun joins (entry : Compensable × Nat) => joins.insert entry.1.completion entry.2) m).size =
+        m.size + records.length ∧
+      ∀ completion ordinal,
+        ((records.zipIdx start).foldl (fun joins (entry : Compensable × Nat) => joins.insert entry.1.completion entry.2)
+          m)[completion]? = some ordinal →
+        m[completion]? = some ordinal ∨
+          start ≤ ordinal ∧ ∃ record, records[ordinal - start]? = some record ∧ record.completion = completion
+  | [], _, m, _, _ => ⟨by simp, fun _ _ found => .inl (by simpa using found)⟩
+  | record :: rest, start, m, distinct, fresh => by
+    rw [List.map_cons, List.nodup_cons] at distinct
+    have absent : record.completion ∉ m := fresh record List.mem_cons_self
+    have later : ∀ other ∈ rest, other.completion ∉ m.insert record.completion start := fun other inside held => by
+      rcases Std.ExtTreeMap.mem_insert.mp held with same | old
+      · exact distinct.1 ((Std.LawfulEqOrd.eq_of_compare same) ▸ List.mem_map_of_mem inside)
+      · exact fresh other (List.mem_cons_of_mem _ inside) old
+    obtain ⟨size, found⟩ := foldl_insert_indexed rest (start + 1) _ distinct.2 later
+    rw [List.zipIdx_cons, List.foldl_cons]
+    refine ⟨?_, fun completion ordinal held => ?_⟩
+    · rw [size, Std.ExtTreeMap.size_insert]
+      split
+      · rename_i held
+        exact absurd (Std.ExtTreeMap.mem_iff_contains.mpr held) absent
+      · simp only [List.length_cons]
+        omega
+    · rcases found completion ordinal held with inserted | ⟨above, other, at_, named⟩
+      · rw [Std.ExtTreeMap.getElem?_insert] at inserted
+        split at inserted
+        · rename_i same
+          cases inserted
+          exact .inr ⟨Nat.le_refl _, record, by simp, Std.LawfulEqOrd.eq_of_compare same⟩
+        · exact .inl inserted
+      · refine .inr ⟨by omega, other, ?_, named⟩
+        rw [show ordinal - start = ordinal - (start + 1) + 1 by omega, List.getElem?_cons_succ]
+        exact at_
+
+/-- Records of distinct completion positions inserted under their indices are indexed (`JoinsIndexed`). -/
+theorem foldl_indexed (taken : List Compensable) (distinct : (taken.map (·.completion)).Nodup) :
+    JoinsIndexed ((taken.zipIdx).foldl (fun joins (entry : Compensable × Nat) => joins.insert entry.1.completion entry.2)
+      ∅) := by
+  obtain ⟨size, found⟩ := foldl_insert_indexed taken 0 ∅ distinct (fun _ _ held => by simp at held)
+  refine ⟨fun completion ordinal held => ?_, fun completion other ordinal held again => ?_⟩
+  · rcases found completion ordinal held with empty | ⟨-, record, at_, -⟩
+    · simp at empty
+    · rw [size, Std.ExtTreeMap.size_empty, Nat.zero_add]
+      rw [Nat.sub_zero] at at_
+      exact (List.getElem?_eq_some_iff.mp at_).1
+  · rcases found completion ordinal held with empty | ⟨-, record, at_, named⟩
+    · simp at empty
+    rcases found other ordinal again with empty | ⟨-, record', at_', named'⟩
+    · simp at empty
+    rw [at_] at at_'
+    cases at_'
+    exact named.symm.trans named'
+
+/-- The joins of records with distinct completion positions are indexed (`JoinsIndexed`). -/
+theorem joinsOf_indexed {ctx : Ctx} {records : List Compensable} (distinct : (records.map (·.completion)).Nodup) :
+    JoinsIndexed (Feature.Compensation.joinsOf ctx records) := by
+  unfold Feature.Compensation.joinsOf
+  exact foldl_indexed _ (distinct.sublist (List.filter_sublist.map _))
+
 /-- A run a trigger just took, of records with distinct completion positions, has no join to ready: none is readied under
 `declarationDepthFirst`, and under `orderInvariant` each join waits for two or more of the run's records, all still
 pending. -/
@@ -611,6 +693,52 @@ theorem newlyReady_unblocked {ctx : Ctx} {run : CompensationRun} {completion : I
     obtain ⟨pending, free⟩ := List.mem_filter.mp member
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at free
     exact ⟨record, pending, rfl, free.2⟩
+
+/-- A join `newlyReady` marks is one of the run's joins not yet readied. -/
+theorem newlyReady_spec {ctx : Ctx} {run : CompensationRun} {completion : Issue}
+    (inside : completion ∈ Feature.Compensation.newlyReady ctx run) :
+    run.joins.contains completion = true ∧ run.readied.contains completion = false := by
+  unfold Feature.Compensation.newlyReady at inside
+  split at inside
+  · cases inside
+  · obtain ⟨record, member, rfl⟩ := List.mem_map.mp (List.mem_mergeSort.mp inside)
+    obtain ⟨-, free⟩ := List.mem_filter.mp member
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at free
+    exact free.1
+
+/-- The joins `newlyReady` marks are apart where the run's pending records sit under their completion positions. -/
+theorem newlyReady_nodup {ctx : Ctx} {run : CompensationRun}
+    (keyed : Laws.State.Keyed.KeyedOn (·.completion) run.pending) : (Feature.Compensation.newlyReady ctx run).Nodup := by
+  unfold Feature.Compensation.newlyReady
+  split
+  · exact List.nodup_nil
+  · refine (List.mergeSort_perm _ _).nodup_iff.mpr ((List.filter_sublist.map _).nodup ?_)
+    rw [Laws.State.Keyed.values_eq]
+    exact Laws.State.Keyed.values_nodup keyed
+
+/-- Marking keeps a run's readied joins and adds those `newlyReady` marks. -/
+theorem mem_marked_of {ctx : Ctx} {run : CompensationRun} {k : Issue}
+    (held : k ∈ run.readied ∨ k ∈ Feature.Compensation.newlyReady ctx run) :
+    k ∈ (Feature.Compensation.marked ctx run).readied := by
+  rw [marked_eq]
+  have step : ∀ (list : List Issue) (m : Records Unit), (k ∈ m ∨ k ∈ list) →
+      k ∈ list.foldl (fun readied completion => readied.insert completion ()) m := by
+    intro list
+    induction list with
+    | nil =>
+      intro m held
+      rcases held with old | new
+      · exact old
+      · cases new
+    | cons head rest ih =>
+      intro m held
+      refine ih _ ?_
+      rcases held with old | new
+      · exact .inl (Std.ExtTreeMap.mem_insert.mpr (.inr old))
+      · rcases List.mem_cons.mp new with rfl | later
+        · exact .inl (Std.ExtTreeMap.mem_insert.mpr (.inl Std.ReflCmp.compare_self))
+        · exact .inr later
+  exact step _ _ held
 
 /-- A run marked readied holds the joins it held readied and the completion positions of pending records it marked. -/
 theorem mem_marked_readied {ctx : Ctx} {run : CompensationRun} {k : Issue}
@@ -658,12 +786,15 @@ theorem handlerCompleted_spec {ctx : Ctx} {occurrence : Occurrence} {state after
 
 /-- The join `record` of `owner`, the run `trigger` started in `scope`, that `Signal.compensationReady` begins: pending
 under its completion position `completion`, readied, and blocked by no pending or running handler of the run. -/
-structure JoinReady (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (state : State)
+structure JoinReady (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (ordinal : Nat) (state : State)
     (owner : CompensationRun) (completion : Issue) (record : Compensable) : Prop where
   found : state.slots.compensation.runs.find? (Feature.Compensation.isRun scope trigger) = some owner
   pending : owner.pending[completion]? = some record
   readied : owner.readied.contains completion = true
   unblocked : (owner.pending.values ++ owner.running.values).any (Feature.Compensation.precedes ctx record ·) = false
+  /-- The join sits at the readiness ordinal the work names. -/
+  joined : owner.joins.foldl (fun found completion at_ => if at_ == ordinal then some completion else found) none =
+    some completion
 
 /-- `Signal.compensationReady` at the readiness ordinal of one of the joins of the run `trigger` started in `scope`
 begins that join, readied (`JoinReady`), and moves it from pending and readied to running;
@@ -675,7 +806,7 @@ theorem ready_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurrence
         ∃ context record, owner.running.toList = [(context, record)] ∧
           Feature.Compensation.advance ctx scope trigger (Feature.Compensation.unhold context owner state)
             (Feature.Compensation.runBound ctx scope) = .ok after) ∨
-      ∃ owner completion record, JoinReady ctx scope trigger state owner completion record ∧ ∃ began context,
+      ∃ owner completion record, JoinReady ctx scope trigger ordinal state owner completion record ∧ ∃ began context,
         Feature.Compensation.beginHandler ctx owner.trigger scope state record (Feature.Compensation.runBound ctx scope) =
           .ok (began, context) ∧
         after = began.storeRun { owner with
@@ -688,7 +819,7 @@ theorem ready_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurrence
   · rename_i owner found
     rw [← find?_isRun_mk] at found
     split at ran
-    · rename_i completion _
+    · rename_i completion joined
       split at ran
       · cases ran
       · rename_i record pending
@@ -704,7 +835,7 @@ theorem ready_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurrence
             · rename_i result began
               cases ran
               exact .inr ⟨owner, completion, record, ⟨found, pending, by simpa using readied,
-                  by simpa only [Bool.not_eq_true] using unblocked⟩,
+                  by simpa only [Bool.not_eq_true] using unblocked, joined⟩,
                 result.1, result.2, began, rfl⟩
     · rename_i length
       split at ran
@@ -751,7 +882,7 @@ theorem ready_missing {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
         ∃ context record, owner.running.toList = [(context, record)] ∧
           Missing (Feature.Compensation.advance ctx scope trigger (Feature.Compensation.unhold context owner state)
             (Feature.Compensation.runBound ctx scope))) ∨
-      ∃ owner completion record, JoinReady ctx scope trigger state owner completion record ∧
+      ∃ owner completion record, JoinReady ctx scope trigger ordinal state owner completion record ∧
         Missing (Feature.Compensation.beginHandler ctx owner.trigger scope state record
           (Feature.Compensation.runBound ctx scope)) := by
   unfold Missing Feature.Compensation.ready at ran
@@ -760,7 +891,7 @@ theorem ready_missing {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
   · rename_i owner found
     rw [← find?_isRun_mk] at found
     split at ran
-    · rename_i completion _
+    · rename_i completion joined
       split at ran
       · simp at ran
       · rename_i record pending
@@ -775,7 +906,7 @@ theorem ready_missing {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
             · rename_i failed
               cases ran
               exact .inr ⟨owner, completion, record, ⟨found, pending, by simpa using readied,
-                by simpa only [Bool.not_eq_true] using unblocked⟩, failed⟩
+                by simpa only [Bool.not_eq_true] using unblocked, joined⟩, failed⟩
             · cases ran
     · rename_i length
       split at ran

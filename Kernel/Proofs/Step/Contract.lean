@@ -192,7 +192,7 @@ theorem multiInstanceKeeps_of
 /-- What the registered compensation hooks keep of `inv`, under what `Laws.Step.HookContract` gives each, and what the
 drop a raise's search takes keeps (`Laws.Propagation.SearchHooks.dropRuns`): an invariant that reads the compensation
 runs proves them of the hooks directly, since storing arbitrary runs need not keep it (`Proofs.Frame.StoresAlongside`).
-A compensation is taken off a queue that kept `inv` (`Laws.State.Popped`). -/
+A compensation or readiness work is taken off a queue that kept `inv` (`Laws.State.Popped`). -/
 structure CompensationKeeps (inv : Program → State → Prop) : Prop where
   completed : ∀ ctx occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
     Feature.Compensation.completed ctx occurrence state = .ok after → inv ctx.program after ∧
@@ -208,6 +208,7 @@ structure CompensationKeeps (inv : Program → State → Prop) : Prop where
   handlerCompleted : ∀ ctx occurrence state after, inv ctx.program state → ScopeStands state occurrence.scope →
     Feature.Compensation.handlerCompleted ctx occurrence state = .ok after → inv ctx.program after
   ready : ∀ ctx scope trigger ordinal state after, inv ctx.program state → ScopeStands state scope →
+    Laws.State.Popped (inv ctx.program) (.compensationReady scope trigger ordinal) state →
     Feature.Compensation.ready ctx scope trigger ordinal state = .ok after → inv ctx.program after
   handlerEnded : ∀ ctx occurrence state after, inv ctx.program state → ScopeStands state occurrence.scope →
     Feature.Compensation.handlerEnded ctx occurrence state = .ok after → inv ctx.program after
@@ -493,7 +494,7 @@ theorem compensationKeeps_of (compensation : ∀ program, Laws.Compensation.Comp
   handlerCompleted _ _ _ _ holds stands ran := by
     obtain ⟨entry, inside, named⟩ := stands
     exact handlerCompleted_keeps (runs _) holds (List.mem_map.mpr ⟨entry, inside, named⟩) ran
-  ready _ _ _ _ _ _ holds stands ran := by
+  ready _ _ _ _ _ _ holds stands _ ran := by
     obtain ⟨entry, inside, named⟩ := stands
     exact ready_keeps (runs _) holds (List.mem_map.mpr ⟨entry, inside, named⟩) ran
   handlerEnded _ _ _ _ holds stands ran := by
@@ -770,9 +771,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   compensate _ _ _ _ _ _ _ _ holds stands resumable pending popped ran := by
     rw [Laws.Registry.hooks_compensate] at ran
     exact compensation.compensate _ _ _ _ _ _ _ _ holds stands resumable pending popped ran
-  compensationReady _ _ _ _ _ _ holds stands _ ran := by
+  compensationReady _ _ _ _ _ _ holds stands popped ran := by
     rw [Laws.Registry.hooks_compensationReady] at ran
-    exact compensation.ready _ _ _ _ _ _ holds stands ran
+    exact compensation.ready _ _ _ _ _ _ holds stands popped ran
   leave _ occurrence state _ holds _ ran := by
     rw [Laws.Registry.hooks_leave] at ran
     obtain ⟨kept, disarmed⟩ := Laws.Subscriptions.leave_keeps (ops.subscriptions _) holds ran

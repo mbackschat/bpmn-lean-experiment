@@ -1072,16 +1072,17 @@ theorem unhold_found {s : State} {owner : CompensationRun} (context : ScopeOccur
   rw [Laws.Compensation.unhold_eq]
   simp [Laws.State.unholdRun_eq, Std.ExtTreeMap.getElem?_map, Laws.State.mem_runList.mp held]
 
-theorem release_found {ctx : Ctx} {s : State} {context : ScopeOccurrenceId} {owner : CompensationRun} (tame : Tame s)
+/-- The run holding a context that stands outlives the context's leaving: its scope occurrence is the context's
+parent. -/
+theorem owner_left {ctx : Ctx} {s : State} {context : ScopeOccurrenceId} {owner : CompensationRun} (tame : Tame s)
     (stands : context ∈ scopeIds s) (holder : s.slots.compensation.holder? context = some owner) :
-    (((s.leaveScope ctx.positionLe context).unholdRun owner.key context).slots.compensation.runMap[owner.key]?).isSome := by
+    owner ∈ (s.leaveScope ctx.positionLe context).slots.compensation.runs := by
   obtain ⟨entry, entered, named⟩ := List.mem_map.mp stands
   have held := Laws.Compensation.Holds.of_holder? holder
   have left : owner.scope ∈ scopeIds (s.leaveScope ctx.positionLe context) :=
     left_parent tame.scopesKeyed tame.parents entered named
       (tame.runningIn owner held.1 context (Laws.Compensation.holds_iff_keys.mp held.2) entry entered named)
   have kept := Laws.State.leaveScope_compensation (le := ctx.positionLe) tame.scopesKeyed context
-  refine Laws.Compensation.unhold_eq context owner _ ▸ unhold_found context ?_
   rw [kept.1, List.mem_filter]
   refine ⟨held.1, ?_⟩
   rw [scopeIds, kept.2.1] at left
@@ -1090,6 +1091,11 @@ theorem release_found {ctx : Ctx} {s : State} {context : ScopeOccurrenceId} {own
     Decidable.not_not] at inside
   simp only [Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not]
   exact fun below => inside.2 (inside.1.2 (same ▸ below))
+
+theorem release_found {ctx : Ctx} {s : State} {context : ScopeOccurrenceId} {owner : CompensationRun} (tame : Tame s)
+    (stands : context ∈ scopeIds s) (holder : s.slots.compensation.holder? context = some owner) :
+    (((s.leaveScope ctx.positionLe context).unholdRun owner.key context).slots.compensation.runMap[owner.key]?).isSome :=
+  Laws.Compensation.unhold_eq context owner _ ▸ unhold_found context (owner_left tame stands holder)
 
 /-- What the advance a release runs starts from (`AdvanceKept`'s premises): the context left and taken off `owner`, the run
 that held it, whose scope occurrence is the context's parent and so stays. -/
@@ -1139,9 +1145,9 @@ which keeps what `AdvanceKept` says: an advance that starts that join alone, sin
 run, settled before, is still readied or still waits (DC30). -/
 theorem joined_formed {precedes : Compensable → Compensable → Prop} {ctx : Ctx}
     (orders : ∀ record other, Feature.Compensation.precedes ctx record other = true ↔ precedes record other)
-    {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {completion : Issue} {owner : CompensationRun}
+    {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat} {completion : Issue} {owner : CompensationRun}
     {record : Compensable} {s began : State} {context : ScopeOccurrenceId} (formed : Formed precedes s) (tame : Tame s)
-    (stands : scope ∈ scopeIds s) (join : Laws.Compensation.JoinReady ctx scope trigger s owner completion record)
+    (stands : scope ∈ scopeIds s) (join : Laws.Compensation.JoinReady ctx scope trigger ordinal s owner completion record)
     (begun : Feature.Compensation.beginHandler ctx owner.trigger scope s record (Feature.Compensation.runBound ctx scope) =
       .ok (began, context)) :
     AdvanceFormed precedes scope trigger s (began.storeRun { owner with
