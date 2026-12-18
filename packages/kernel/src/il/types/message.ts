@@ -107,7 +107,7 @@ export interface EffectBinding { readonly protocol: string; readonly operation: 
  * attribute or else from the child element of that name.
  */
 export interface FieldInjection {
-  // guard-exception(19): refused whole with its holder (`work.field`, `throw.message.field`), so no field is read.
+  // guard-exception(19): refused whole with its holder (`work.field`, `throw.message.field`, `listener.execution.field`).
   readonly name: string;
   readonly stringValue: string | null; // guard-exception(19): refused whole with its holder.
   readonly expression: string | null; // guard-exception(19): refused whole with its holder.

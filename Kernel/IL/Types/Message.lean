@@ -104,7 +104,7 @@ structure EffectBinding where
 /-- A `camunda:field` CIB injects into the delegate a `camunda:class` or `camunda:delegateExpression` names
 (`BpmnParse.java:2612-2700`): its `name` and the text of its `stringValue` or `expression`, each read from the attribute
 or else from the child element of that name. -/
--- guard-exception(19): refused whole with its holder (`work.field`, `throw.message.field`), so no field is read.
+-- guard-exception(19): refused whole with its holder (`work.field`, `throw.message.field`, `listener.execution.field`).
 structure FieldInjection where
   name : String
   stringValue : Option String := none

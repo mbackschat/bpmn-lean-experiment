@@ -667,7 +667,7 @@ def Check.findings (program : Program) (check : Check) : List AdmissionRefusal :
       (retainedExtension program.options extension).map
         ({ code := ·, element := some extension.element, property := some extension.name })
   | .listeners => (listenerHolders program).filterMap fun (holder, site, declared) =>
-      (Admission.Listeners.siteRefusal site declared).map ({ code := ·, element := some holder })
+      (Admission.Listeners.siteRefusal program.options.bounds (Admission.Work.delegateRoot program) site declared).map ({ code := ·, element := some holder })
   | .decisionResources => unlocated (Admission.Work.Decision.resources program)
   | .calledProcesses => located program.processes (·.definition.key) calledProcessBinding
   | .eventSubProcesses => levelRefusals program fun elements _ => processEventSubProcesses elements

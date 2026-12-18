@@ -1052,7 +1052,7 @@ function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
       return code === null ? [] : [{ code, element: entry.element, related: [], property: entry.name }];
     });
     case Check.Listeners: return listenerHolders(program).flatMap(([holder, site, declared]) => {
-      const code = Listeners.siteRefusal(site, declared);
+      const code = Listeners.siteRefusal(program.options.bounds, (token) => Work.delegateRoot(program, token), site, declared);
       return code === null ? [] : [{ code, element: holder, related: [], property: null }];
     });
     case Check.DecisionResources: return unlocated(Decision.resources(program));

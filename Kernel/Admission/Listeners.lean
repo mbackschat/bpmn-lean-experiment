@@ -31,13 +31,36 @@ def runsScript (listener : ExecutionListener) : Bool :=
   | some (.handler _) => false
   | none => false
 
-/-- The refusal of the `listeners` of one holder at `site`: a script listener first, wherever it stands, then a process's,
-a flow's behind a job, an end listener whose error the Sub-Process could catch itself or which a retained compensation
-follows, and every other. -/
-def siteRefusal (site : Site) (listeners : List ExecutionListener) : Option String :=
+/-- The refusal of a handler listener's attribute, read as a Service Task's declared implementation is
+(`Admission.Work.declaredImplementation`): a blank text, which names no handler; one over `Bounds.textBytes`, which would
+not fit the host's identifiers; the `externalTask` family, which no listener declares; `camunda:field` injections, which
+the host contract does not carry (as `work.field`); and a delegate token a declared name shadows (`delegateRoot`,
+CIB-LIM-0017). -/
+def handlerRefusal (bounds : Bounds) (delegateRoot : Option String → Option String) (handler : ListenerHandler) :
+    Option String :=
+  if handler.text.toList.all (· ≤ ' ') then some "listener.execution.blankHandler"
+  else if handler.text.utf8ByteSize > bounds.textBytes then some "listener.execution.handlerTooLong"
+  else if handler.family == .externalTask then some "listener.execution.externalTask"
+  else if !handler.fields.isEmpty then some "listener.execution.field"
+  else delegateRoot handler.delegateRoot
+
+/-- The handler refusal of a listener, if a handler implements it. -/
+def listenerHandlerRefusal (bounds : Bounds) (delegateRoot : Option String → Option String) (listener : ExecutionListener) :
+    Option String :=
+  match listener.implementation with
+  | some (.handler handler) => handlerRefusal bounds delegateRoot handler
+  | some (.script _) => none
+  | none => none
+
+/-- The refusal of the `listeners` of one holder at `site`: a script listener first, wherever it stands, then a handler's
+attribute (`handlerRefusal`), then a process's, a flow's behind a job, an end listener whose error the Sub-Process could
+catch itself or which a retained compensation follows, and every other. -/
+def siteRefusal (bounds : Bounds) (delegateRoot : Option String → Option String) (site : Site)
+    (listeners : List ExecutionListener) : Option String :=
   let ends := listeners.any (·.event == some "end")
   if listeners.isEmpty then none
   else if listeners.any runsScript then some "listener.execution.script"
+  else if let some code := listeners.findSome? (listenerHandlerRefusal bounds delegateRoot) then some code
   else if site.process then some "listener.execution.process"
   else if site.behindJob then some "listener.execution.take.asyncAfter"
   else if ends && site.ownErrorHandler then some "listener.execution.eventSubProcess.error"

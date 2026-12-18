@@ -2,16 +2,20 @@
  * Refusal tests of `admission/listeners.ts`: the kernel runs no execution listener, so admission refuses every one, and a
  * site CIB treats apart names its own code: a script listener, a process's, a flow's behind its source's `asyncAfter` job,
  * the end listener of a Sub-Process holding an Error Event Sub-Process, and the end listener of an element with a
- * compensation handler.
+ * compensation handler. A handler's attribute is refused first, as a Service Task's declared implementation is.
  */
 import {
-  activity, append, base, boundary, end, endAfter, errorTrigger, eventEnvelope, eventSubProcess, gateway, refusalTests, replace, scope,
-  start, task, withEventEnvelope, withEventSubProcessStart, withOptions,
+  activity, append, base, boundary, end, endAfter, errorTrigger, eventEnvelope, eventSubProcess, gateway, mapping, refusalTests, replace,
+  scope, start, task, variable, withEventEnvelope, withEventSubProcessStart, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
 const handler = (event: string | null): Json =>
   ({ event, implementation: { handler: { payload: { family: "delegateExpression", text: "${audit}", delegateRoot: "audit", fields: [] } } } });
+/** An end listener whose handler attribute differs from `handler`'s by `changes`. */
+const handlerWith = (changes: Json): Json =>
+  ({ event: "end", implementation: { handler: { payload: {
+    family: "delegateExpression", text: "${audit}", delegateRoot: "audit", fields: [], ...changes } } } });
 const script: Json = { event: "end", implementation: { script: { payload: { format: "javascript", source: "x", resource: null } } } };
 
 /** The program whose flow `f2` from the Task carries `listeners`. */
@@ -104,6 +108,32 @@ const rows: Row[] = [
     code: "listener.execution.profile",
     description: "the start listener of an Activity with a compensation handler",
     mutate: compensatedTask({ listeners: [handler("start")] }),
+  },
+  {
+    code: "listener.execution.blankHandler",
+    description: "a handler listener whose attribute is blank",
+    mutate: taskWith({ listeners: [handlerWith({ family: "javaClass", text: " ", delegateRoot: null })] }),
+  },
+  {
+    code: "listener.execution.handlerTooLong",
+    description: "a handler listener whose attribute exceeds Bounds.textBytes",
+    mutate: taskWith({ listeners: [handlerWith({ family: "javaClass", text: "a".repeat(1025), delegateRoot: null })] }),
+  },
+  {
+    code: "listener.execution.externalTask",
+    description: "a handler listener of the externalTask family, which no listener declares",
+    mutate: taskWith({ listeners: [handlerWith({ family: "externalTask", text: "topic", delegateRoot: null })] }),
+  },
+  {
+    code: "listener.execution.field",
+    description: "a handler listener with a camunda:field injection",
+    mutate: taskWith({ listeners: [handlerWith({ fields: [{ name: "to", stringValue: "ops", expression: null }] })] }),
+  },
+  {
+    code: "work.handlerKeyName",
+    description: "a handler listener whose delegate token a parameter target shadows",
+    mutate: (program) => taskWith({ listeners: [handler("end")] })(
+      append(program, activity("P", "manual", { incoming: [], outgoing: [], inputs: [mapping("audit", variable("y"))] }))),
   },
 ];
 
