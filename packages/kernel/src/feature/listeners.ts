@@ -14,7 +14,7 @@ import {
   ActivationRole, activationRoleIsBody, type Binding, committed, continuationHome, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
   type Issue, ListenerEvent, type ListenerHolder, ListenerHolderTag, listenerAnswer, listenerAnswers, listenerKey, type ListenerRequest, localScope, type Occurrence,
   type OccurrenceName, type Outcome, positionUnit, RaisedTag, type Result, type ScopeOccurrenceId,
-  requested, roleMember, scopeSource, signal, SignalTag, type State, visible, WriteRule, type WriteSource,
+  requested, roleMember, root, scopeSource, signal, SignalTag, type State, visible, WriteRule, type WriteSource,
   WriteSourceTag, type Writer, keyOf, markEndRaised, orderedEntries, orderedHas, orderedInsert, type RemovedFrame, scopeParent, stands,
 } from "../state.js";
 
@@ -219,6 +219,32 @@ export function take(
     event: { tag: RaisedTag.Error, code, message },
     origin: { element: taken.source, scope, activation: source, thrower: null, host: null, patch: [], decided: null },
   }), Listened.Raised] as const);
+}
+
+/** The declared event a process listener of `event` carries, as Lean's `processListen` names it. */
+function listenerEventName(event: ListenerEvent): string {
+  switch (event) {
+    case ListenerEvent.Start: return "start";
+    case ListenerEvent.End: case ListenerEvent.CancelledEnd: return "end";
+    case ListenerEvent.Take: return "take";
+  }
+  return assertNever(event);
+}
+
+/**
+ * Lean's `processListen`: `Hooks.processListen`, the root process's listeners for `event`, at the instance root, written
+ * from it; a raise rolls the input back (`listener-process-raised`).
+ */
+export function processListen(hooks: ListenersHooks, ctx: Ctx, event: ListenerEvent, state: State): Outcome {
+  const name = listenerEventName(event);
+  const place = (current: State): ListenerPlace => ({
+    holder: { tag: ListenerHolderTag.Process, name: instanceOf(current, root) },
+    text: ctx.program.identity.processId, scope: root, source: scopeSource(current, root),
+  });
+  const ran = runAt(hooks, ctx, place, event, [], 0, ctx.program.listeners.filter((listener) => listener.event === name), state);
+  if (!ran.ok) return ran;
+  const [after, raised] = ran.value;
+  return raised === null ? committed(after) : failed(FailureTag.RolledBack, "listener-process-raised");
 }
 
 /**

@@ -882,10 +882,12 @@ theorem sided_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Caus
   obtain ⟨folded, written, grouped, rest⟩ := Laws.Step.conclude_ok ran
   obtain ⟨notifying, writing, ⟨groups, queued⟩, made⟩ := rest
   subst made
-  obtain ⟨-, ⟨transitions, -⟩, -⟩ := Laws.Step.foldlM_keeps
-    (fun _ _ _ kept ran => (Proofs.Step.registered_framing.contract _).cancelled _ _ _ _ kept ran) _ _ _ framed notifying
-  have holds := Laws.Step.foldlM_keeps (inv := Sided before.transitions log unit)
-    (fun _ _ _ kept ran => (sided_contract _ _ _).cancelled _ _ _ _ kept ran) _ _ _ holds notifying
+  obtain ⟨-, ⟨transitions, -⟩, -⟩ := Laws.Step.notified_keeps
+    (fun _ _ _ kept ran => (Proofs.Step.registered_framing.contract _).cancelled _ _ _ _ kept ran)
+    (fun _ _ _ kept ran => (Proofs.Step.registered_framing.contract _).processListen _ _ _ _ kept ran) framed notifying
+  have holds := Laws.Step.notified_keeps (P := Sided before.transitions log unit ctx.program)
+    (fun _ _ _ kept ran => (sided_contract _ _ _).cancelled _ _ _ _ kept ran)
+    (fun _ _ _ kept ran => (sided_contract _ _ _).processListen _ _ _ _ kept ran) holds notifying
   have fresh : folded.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := folded.draft.transition cause element owner
   have journalled : Sided (folded.transitions.insert unit transition) log unit ctx.program

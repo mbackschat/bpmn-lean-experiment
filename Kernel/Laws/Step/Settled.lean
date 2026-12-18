@@ -57,7 +57,8 @@ theorem conclude_reach (framing : Framing hooks hookWrites base) {ctx : Ctx} {un
     (concluded : conclude hooks ctx unit cause element owner mid = .ok after) : ReachSince unit state after := by
   obtain ⟨folded, written, grouped, ⟨fold, writing, _, rfl⟩⟩ := conclude_ok concluded
   obtain ⟨based', ⟨transitions, _⟩, -, ⟨-, ⟨parkedMid, reachMid⟩⟩⟩ :=
-    foldlM_keeps (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _ framedMid fold
+    notified_keeps (P := Framed base _ ctx.program) (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran)
+      (fun _ _ _ kept ran => (framing.contract _).processListen _ _ _ _ kept ran) framedMid fold
   have fresh : folded.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := folded.draft.transition cause element owner
   have journalledBase := framing.phases.journal _ folded unit transition based' (Laws.State.getElem?_of_contains fresh)

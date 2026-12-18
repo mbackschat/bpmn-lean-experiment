@@ -1014,7 +1014,7 @@ theorem signalComplete_fired (fired : SlotKey → Prop) (s : State) (id : Occurr
     JoinsFired fired s (Feature.Flow.signalComplete s id leave) ∧
       QueuesCompletions s (Feature.Flow.signalComplete s id leave) := by
   simp only [Feature.Flow.signalComplete, signal_eq]
-  exact ⟨.same rfl rfl rfl rfl rfl rfl, ⟨rfl, rfl, rfl, rfl, _, rfl, fun signal inside => by
+  exact ⟨.same rfl rfl rfl rfl rfl rfl, ⟨rfl, rfl, rfl, rfl, rfl, _, rfl, fun signal inside => by
     rw [List.mem_singleton.mp inside]; exact ⟨_, _, _, _, rfl⟩⟩⟩
 
 /-- **What a join's firing changes** (DC16): an offer of a parked arrival, under `orderInvariant`, consumes arrivals of
@@ -1056,7 +1056,7 @@ theorem join_changes {ctx : Ctx} {occurrence : Occurrence} {incoming : List Flow
     exact ⟨taken.scopes, taken.records, taken.variables, taken.time, taken.resumes, taken.parked, taken.kept, taken.reach,
       taken.reachKept⟩
   simp only [Feature.Flow.signalComplete, signal_eq, unpark_eq]
-  refine ⟨rfl, rfl, rfl, rfl, _, List.append_assoc .., fun signal inside => ?_⟩
+  refine ⟨rfl, rfl, rfl, rfl, rfl, _, List.append_assoc .., fun signal inside => ?_⟩
   rcases List.mem_append.mp inside with other | last
   · obtain ⟨id, _, rfl⟩ := List.mem_map.mp other
     exact ⟨_, _, _, _, rfl⟩

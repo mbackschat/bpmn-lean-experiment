@@ -4,7 +4,7 @@
  * `asyncBefore` job (`standRoot`).
  */
 import { programRootStart, type ElementId, type StartPayload } from "../il/types.js";
-import { FailureTag, beginRequest, committed, failed, failedWith, root, type Outcome, type StartTrigger, type State } from "../state.js";
+import { FailureTag, ListenerEvent, beginRequest, committed, failed, failedWith, root, type Outcome, type StartTrigger, type State } from "../state.js";
 import { Listened, type Ctx, type Hooks } from "../hooks.js";
 import { begin, markOffered, openRootStart } from "./begin.js";
 
@@ -25,9 +25,11 @@ export function beginRoot(hooks: Hooks, ctx: Ctx, start: ElementId, trigger: Sta
   if (payload.envelope.asyncBefore) return standRoot(hooks, ctx, start, payload, trigger, state);
   const opened = openRootStart(hooks, ctx, payload, trigger, state);
   if (!opened.ok) return opened;
-  const evaluation = hooks.evaluateRoot(ctx, opened.value.writes.slice(opened.value.draft.offered), opened.value);
+  const heard = hooks.processListen(ctx, ListenerEvent.Start, opened.value);
+  if (!heard.ok) return heard;
+  const evaluation = hooks.evaluateRoot(ctx, heard.value.writes.slice(heard.value.draft.offered), heard.value);
   if (!evaluation.ok) return failedWith(evaluation.failure);
   const [evaluated, interrupted] = evaluation.value;
-  const marked = markOffered(Listened.Ran, opened.value, evaluated);
+  const marked = markOffered(Listened.Ran, heard.value, evaluated);
   return interrupted ? committed(marked) : begin(hooks, ctx, beginRequest({ element: start, scope: root }), marked);
 }

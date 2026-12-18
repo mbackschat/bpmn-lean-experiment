@@ -102,8 +102,13 @@ structure WaitingHooks (hooks : Hooks) : Prop where
     WaitFrame state after ∧ after.batchSignals = state.batchSignals
   cancelled : ∀ ctx occurrence state after, hooks.cancelled ctx occurrence state = .ok after →
     after.draft.cancelled = state.draft.cancelled
+  /-- The process's listeners, which only set variables, as `writeOutputs`. -/
+  processListen : ∀ ctx event state after, hooks.processListen ctx event state = .ok after →
+    WaitFrame state after ∧ after.batchSignals = state.batchSignals
   written : ∀ ctx writes state after, hooks.written ctx writes state = .ok after → WaitFrame state after ∧
     ∃ fires, after.batchSignals = state.batchSignals ++ fires ∧ ∀ signal ∈ fires, ∃ item fired, signal = .fire item fired
+
+theorem WaitFrame.refl (s : State) : WaitFrame s s := ⟨fun _ held => held, fun _ member => member, rfl, rfl⟩
 
 /-! ## Every micro-step is quiet -/
 
@@ -285,13 +290,18 @@ theorem writeUnit_waits {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx 
   obtain ⟨notified, written, grouped, steps⟩ := conclude_ok concluded
   obtain ⟨folded, ⟨offered, wrote, released⟩, groups, made⟩ := steps
   have clean : next.draft.cancelled = [] := frame.cancelled.trans quiet.1
+  obtain ⟨cancelled, folded, ended⟩ := folded.parts
   rw [clean, List.foldlM_nil] at folded
   cases folded
+  obtain ⟨heard, heardBatch⟩ : WaitFrame next notified ∧ notified.batchSignals = next.batchSignals := by
+    rcases processEnd_ok ended with rfl | ⟨_, ran⟩
+    · exact ⟨WaitFrame.refl _, rfl⟩
+    · exact obligations.processListen _ _ _ _ ran
   obtain ⟨notice, fires, appended, onlyFires⟩ := obligations.written _ _ _ _ wrote
   subst made
   have shape := released.trans (queueReleases_eq _ _ _)
-  have batch : written.batchSignals = fires ++ (releases ctx next.writes offered).map (.release ·.id) := by
-    rw [shape, appended, batched]; simp [quiet.2]
+  have batch : written.batchSignals = fires ++ (releases ctx notified.writes offered).map (.release ·.id) := by
+    rw [shape, appended, heardBatch, batched]; simp [quiet.2]
   have woken : ∀ signal ∈ written.batchSignals,
       (∃ item fired, signal = .fire item fired) ∨ ∃ occurrence, signal = .release occurrence := by
     intro signal inside
@@ -300,7 +310,7 @@ theorem writeUnit_waits {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx 
     · exact .inl (onlyFires _ fired)
     · obtain ⟨occurrence, _, rfl⟩ := List.mem_map.mp queued
       exact .inr ⟨_, rfl⟩
-  have queue : written.queuedSignals = s.queuedSignals.erase key := by rw [shape, notice.queued, frame.queued]
+  have queue : written.queuedSignals = s.queuedSignals.erase key := by rw [shape, notice.queued, heard.queued, frame.queued]
   have items : written.openItems = offered.openItems := by rw [shape]
   have occurrenceMap : written.occurrenceMap = offered.occurrenceMap := by rw [shape]
   have ungrouped : ∀ x ∈ written.batchSignals.zipIdx, grouped x.2 = none := by
@@ -317,10 +327,10 @@ theorem writeUnit_waits {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx 
       · rw [at_, isWoken] at readies; cases readies
   refine ⟨fun o held => ?_, fun occurrence member => ?_, fun k' signal found => ?_, fun k' other apart => ?_⟩
   · refine HoldsItem.of_items (by simp [queueBatch_grouped_eq]) (HoldsItem.of_items items
-      (notice.holds o (HoldsItem.of_items rfl (frame.holds o ?_))))
+      (notice.holds o (heard.holds o (HoldsItem.of_items rfl (frame.holds o ?_)))))
     exact HoldsItem.of_items rfl held
-  · exact occurrences_of_map rfl (frame.occurrences _ (notice.occurrences _
-      (occurrences_of_map occurrenceMap (occurrences_of_map (by simp [queueBatch_grouped_eq]) member))))
+  · exact occurrences_of_map rfl (frame.occurrences _ (heard.occurrences _ (notice.occurrences _
+      (occurrences_of_map occurrenceMap (occurrences_of_map (by simp [queueBatch_grouped_eq]) member)))))
   · simp only [queueBatch_grouped_eq] at found
     rcases fold_insert_found (f := batchKey key grouped) (fun _ _ => rfl) _ _ found with old | ⟨x, member, keyed, named⟩
     · rw [queue, Std.ExtTreeMap.getElem?_erase] at old

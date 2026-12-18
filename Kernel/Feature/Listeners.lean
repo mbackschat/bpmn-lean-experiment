@@ -167,6 +167,20 @@ def take (hooks : ListenersHooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccu
         .ok (state.signal (.raise (.error code message)
           { element := taken.source, scope, activation, thrower := none }), .raised)
 
+/-- `Hooks.processListen`: the root process's listeners for `event`, at the instance root, written from it; a raise rolls
+the input back (`listener-process-raised`). -/
+def processListen (hooks : ListenersHooks) (ctx : Ctx) (event : ListenerEvent) (state : State) : Outcome := do
+  let name := match event with
+    | .start => "start"
+    | .end _ => "end"
+    | .take => "take"
+  let place (state : State) : ListenerPlace :=
+    { holder := .process (state.instanceOf State.root), text := ctx.program.identity.processId
+      scope := State.root, source := state.scopeSource State.root }
+  match ← runAt hooks ctx place event [] 0 (ctx.program.listeners.filter (·.event == some name)) state with
+  | (state, none, _) => .ok state
+  | (_, some _, _) => .error (.rolledBack "listener-process-raised")
+
 /-- The frames a cancelled occurrence's listeners read from `scope` outward, innermost first: each scope occurrence on
 the way that the running micro-step removed (`Draft.frames`), up to the first that stands, which it returns. A removed
 scope occurrence the draft holds no frame of shows nothing; the root always stands. -/

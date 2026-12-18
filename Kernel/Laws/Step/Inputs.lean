@@ -233,17 +233,18 @@ theorem standRoot_ok {hooks : Hooks} {ctx : Ctx} {start : ElementId} {payload : 
   obtain ⟨stands, rooted⟩ := openRootStart_ok opening
   exact ⟨stands, opened, rooted, ran⟩
 
-/-- A start input's work stands the start as a job, or, once the root is open, evaluates the root's Conditional starts
-and begins the start unless a firing interrupted the root; either way the start is one the root declares
-(`Program.rootStart?`). -/
+/-- A start input's work stands the start as a job, or, once the root is open, runs the process's start listeners,
+evaluates the root's Conditional starts and begins the start unless a firing interrupted the root; either way the start
+is one the root declares (`Program.rootStart?`). -/
 theorem beginRoot_ok {hooks : Hooks} {ctx : Ctx} {start : ElementId} {trigger : StartTrigger} {state next : State}
     (ran : beginRoot hooks ctx start trigger state = .ok next) :
     (∃ payload, standRoot hooks ctx start payload trigger state = .ok next) ∨
       ∃ payload opened, ctx.program.rootStart? start = some payload ∧ ScopeStands state State.root ∧
-        RootOpened hooks ctx payload trigger state opened ∧ ∃ evaluated interrupted,
-        hooks.evaluateRoot ctx (opened.writes.drop opened.draft.offered) opened = .ok (evaluated, interrupted) ∧
-        (next = markOffered .ran opened evaluated ∨
-          begin hooks ctx { element := start, scope := State.root } (markOffered .ran opened evaluated) = .ok next) := by
+        RootOpened hooks ctx payload trigger state opened ∧ ∃ heard evaluated interrupted,
+        hooks.processListen ctx .start opened = .ok heard ∧
+        hooks.evaluateRoot ctx (heard.writes.drop heard.draft.offered) heard = .ok (evaluated, interrupted) ∧
+        (next = markOffered .ran heard evaluated ∨
+          begin hooks ctx { element := start, scope := State.root } (markOffered .ran heard evaluated) = .ok next) := by
   rw [beginRoot_eq] at ran
   split at ran
   · cases ran
@@ -252,8 +253,9 @@ theorem beginRoot_ok {hooks : Hooks} {ctx : Ctx} {start : ElementId} {trigger : 
     · exact .inl ⟨_, ran⟩
     · obtain ⟨opened, opening, ran⟩ := bind_ok ran
       obtain ⟨stands, opened'⟩ := openRootStart_ok opening
+      obtain ⟨heard, listened, ran⟩ := bind_ok ran
       obtain ⟨⟨evaluated, interrupted⟩, evaluation, ran⟩ := bind_ok ran
-      refine .inr ⟨payload, opened, rooted, stands, opened', evaluated, interrupted, evaluation, ?_⟩
+      refine .inr ⟨payload, opened, rooted, stands, opened', heard, evaluated, interrupted, listened, evaluation, ?_⟩
       dsimp only at ran
       split at ran
       · exact .inl (Except.ok.inj ran).symm

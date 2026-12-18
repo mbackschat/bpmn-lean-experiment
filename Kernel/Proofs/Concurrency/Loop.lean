@@ -195,7 +195,8 @@ theorem fireRound_changes (turns : JoinTurns hooks) (notices : NoticesDrained ho
       obtain ⟨⟨_, _⟩, later, ran⟩ := Laws.Step.bind_ok ran
       cases ran
       have join := Laws.Step.fireJoin_ok fired
-      have one := fireJoin_changes turns notices invariant ends (formed s holds) drained join
+      have running : s.status = .running := by simpa using ‹¬(!s.status.isRunning) = true›
+      have one := fireJoin_changes turns notices invariant ends (formed s holds) drained running join
       have left_ : Drained left := by cases join with | intro _ _ stepped => exact microStep_drained notices stepped
       obtain ⟨more, holds', drained'⟩ := fireRound_changes turns notices invariant ends formed kept
         (kept _ _ _ _ holds fired) ⟨left_.1, left_.2, left_.3, left_.4⟩ later
@@ -337,7 +338,7 @@ theorem enters_ready (turns : JoinTurns hooks) (notices : NoticesDrained hooks) 
     have all := (fires_ready fixed (formed _ holds) waiting fires).2 more
     have schedule := all.scheduled (by simp)
     rw [fixed schedule] at fired
-    have change := fireJoin_changes turns notices schedule ends (formed _ holds) drained (fireJoin_ok fired)
+    have change := fireJoin_changes turns notices schedule ends (formed _ holds) drained running (fireJoin_ok fired)
     have apart := List.nodup_cons.mp all.distinct
     refine ⟨apart.2, fun other member => ?_, fun _ => schedule⟩
     obtain ⟨_, firing⟩ := all.fires other (.tail _ member)

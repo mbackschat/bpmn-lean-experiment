@@ -860,6 +860,13 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
           (fun own => by rw [outward] at own; cases own) (Laws.Registry.listenersHooks_write ▸ wrote)
         exact ⟨more, occurrences⟩)
       (fun _ chain kept => ⟨ops.operations.rewriteFrames _ _ chain kept, by rw [Laws.State.rewriteFrames_eq]⟩) holds ran).1
+  processListen ctx _ _ _ holds ran := by
+    rw [Laws.Registry.hooks_processListen] at ran
+    exact (Laws.Listeners.processListen_keeps Laws.Listeners.occurrencesFrames
+      (fun _ _ _ _ kept outward wrote => by
+        obtain ⟨more, _, occurrences, _⟩ := Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) kept
+          (fun own => by rw [outward] at own; cases own) (Laws.Registry.listenersHooks_write ▸ wrote)
+        exact ⟨more, occurrences⟩) holds ran).1
   written _ _ _ _ holds ran := by
     rw [Laws.Registry.hooks_written] at ran
     exact Laws.Subscriptions.offerWrites_keeps (ops.subscriptions _) holds ran

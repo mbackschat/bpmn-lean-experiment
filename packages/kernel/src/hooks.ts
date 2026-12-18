@@ -98,6 +98,7 @@ import {
   type FailedRun,
   type Fired,
   type Leave,
+  type ListenerEvent,
   type MessageChannel,
   type MultiInstanceRun,
   type Occurrence,
@@ -1242,6 +1243,12 @@ export interface Hooks {
   // Notifications
   /** A generic cancellation removed the occurrence; a feature that must react has this one place. */
   readonly cancelled: (ctx: Ctx, occurrence: Occurrence, state: State) => Outcome;
+  /**
+   * Listeners: run the root process's start listeners (`Start`) or its end listeners (`End`, `CancelledEnd`) in order at
+   * the instance root, each asked of the host and its writes landing from the root; a raise rolls the input back, as CIB
+   * handles no BPMN error from a process listener (`AbstractPvmEventAtomicOperation.java:43,62`).
+   */
+  readonly processListen: (ctx: Ctx, event: ListenerEvent, state: State) => Outcome;
   /** Subscriptions: variables were written (PC-CONDITION-01). */
   readonly written: (ctx: Ctx, writes: readonly WriteEvent[], state: State) => Outcome;
   // Queries and the evaluator
@@ -1336,6 +1343,7 @@ export const defaultHooks: Hooks = {
   handlerCompleted: () => refuse("handlerCompleted"),
   handlerEnded: () => refuse("handlerEnded"),
   cancelled: (_ctx, _occurrence, state) => committed(state),
+  processListen: (_ctx, _event, state) => committed(state),
   written: (_ctx, _writes, state) => committed(state),
   evaluate: () => ({ tag: EvaluationTag.Failure, code: "no-evaluator" }),
   // a registry that builds no structured value answers this for a source admission admitted.

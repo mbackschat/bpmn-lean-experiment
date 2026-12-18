@@ -21,9 +21,11 @@ def standRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (payload : StartPa
 
 /-- What a start input runs: the root's start Event `start`, begun or stood as its job (`standRoot`) once the root is
 open (`openRootStart`). The start is one `Hooks.startsFired` named, and a name no root start carries is rejected as
-`chooseStart` rejects an unfired one. Before a start that begins, the root's Conditional starts are evaluated first
-(`Hooks.evaluateRoot`, R-69), and a firing that interrupts the root leaves the start Event unbegun, as CIB dispatches
-the delayed variable events before it starts the start activity (`PvmAtomicOperationProcessStart.java:67`, `:75`). -/
+`chooseStart` rejects an unfired one. Before a start that begins, the process's start listeners run
+(`Hooks.processListen`, R-18, `PvmAtomicOperationProcessStart.java:41-43`), then the root's Conditional starts are
+evaluated, their writes included (`Hooks.evaluateRoot`, R-69), and a firing that interrupts the root leaves the start
+Event unbegun, as CIB dispatches the delayed variable events before it starts the start activity
+(`PvmAtomicOperationProcessStart.java:67`, `:75`). -/
 def beginRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (trigger : StartTrigger) (state : State) : Outcome :=
   match ctx.program.rootStart? start with
   | none => .error (.rejected "no-start-event")
@@ -31,8 +33,9 @@ def beginRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (trigger : StartTr
     if payload.envelope.asyncBefore then standRoot hooks ctx start payload trigger state
     else do
       let opened ← openRootStart hooks ctx payload trigger state
-      let (evaluated, interrupted) ← hooks.evaluateRoot ctx (opened.writes.drop opened.draft.offered) opened
-      let marked := markOffered .ran opened evaluated
+      let heard ← hooks.processListen ctx .start opened
+      let (evaluated, interrupted) ← hooks.evaluateRoot ctx (heard.writes.drop heard.draft.offered) heard
+      let marked := markOffered .ran heard evaluated
       if interrupted then .ok marked else begin hooks ctx { element := start, scope := State.root } marked
 
 end Kernel.Step

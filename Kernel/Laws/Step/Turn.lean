@@ -51,11 +51,12 @@ theorem microStep_drained {hooks : Hooks} (notices : NoticesDrained hooks) {ctx 
   · simpa [queueBatch_grouped_eq, queueReleases_eq] using told.2
 
 /-- **An offered firing's micro-step changes nothing a parked join's offer reads beyond its body**: under
-`orderInvariant` it absorbs no completion (`offerFiring`), and its conclusion notes and tells nothing. -/
+`orderInvariant` it absorbs no completion (`offerFiring`), and its conclusion, of an instance still running, notes and
+tells nothing. -/
 theorem microStep_offered {hooks : Hooks} (notices : NoticesDrained hooks) {ctx : Ctx}
     (invariant : ctx.program.options.branchSchedule = .orderInvariant) {occurrence : OccurrenceId} {round : Nat}
     {unit : UnitKey} (keyed : UnitKey.offerUnit? occurrence round = some unit) {cause : Cause} {element : Option ElementId}
-    {owner : ScopeOccurrenceId} {state offered after : State} (drained : Drained state)
+    {owner : ScopeOccurrenceId} {state offered after : State} (drained : Drained state) (running : state.status = .running)
     (queues : QueuesCompletions { state with issuing := unit, issueNext := 0 } offered)
     (ran : microStep hooks ctx unit cause element owner (fun _ => .ok offered) state = .ok after)
     (fired : SlotKey → Prop) : JoinsFired fired offered after := by
@@ -73,8 +74,11 @@ theorem microStep_offered {hooks : Hooks} (notices : NoticesDrained hooks) {ctx 
   have cancelled : offered.draft.cancelled = [] := by rw [queues.draft]; exact drained.cancelled
   have writes : offered.writes = [] := queues.writes.trans drained.writes
   have tokens : offered.batchTokens = [] := queues.tokens.trans drained.tokens
+  obtain ⟨_, folded, ended⟩ := folded.parts
   rw [cancelled] at folded
   cases folded
+  rw [processEnd_running (queues.status.trans running)] at ended
+  cases ended
   rw [writes, List.drop_nil, notices.unwritten] at wrote
   cases wrote
   rw [writes, queueReleases_nil, queueBatch_grouped_eq]
@@ -285,8 +289,9 @@ theorem offerSlot_stays (turns : JoinTurns hooks) {fired : SlotKey → Prop}
 /-- **A firing of a round changes only its own slot** of what another's offer reads. -/
 theorem fireJoin_changes (turns : JoinTurns hooks) (notices : NoticesDrained hooks)
     (invariant : ctx.program.options.branchSchedule = .orderInvariant) (ends : Laws.IL.IncomingEnds ctx.program)
-    (formed : WellFormed ctx.program s) (drained : Drained s) {unit : UnitKey} {after : State}
-    (fired : JoinFired hooks ctx slot s unit after) : JoinsFired (· = slot) s { after with reporting := [] } := by
+    (formed : WellFormed ctx.program s) (drained : Drained s) (running : s.status = .running) {unit : UnitKey}
+    {after : State} (fired : JoinFired hooks ctx slot s unit after) :
+    JoinsFired (· = slot) s { after with reporting := [] } := by
   cases fired with
   | intro fires keyed stepped =>
   cases picked : slotPick ctx s slot with
@@ -302,7 +307,7 @@ theorem fireJoin_changes (turns : JoinTurns hooks) (notices : NoticesDrained hoo
   obtain ⟨change, queues⟩ := turns.change (s := { s with issuing := own, issueNext := 0 }) invariant formed.reach.positive
     formed.parkedTargets flows inS offer.ran
   rw [same] at change
-  have concluded := microStep_offered notices invariant keyed drained queues stepped (fun _ => False)
+  have concluded := microStep_offered notices invariant keyed drained running queues stepped (fun _ => False)
   have body : JoinsFired (· = slot) s _ := ⟨change.scopes, change.records, change.variables, change.time,
     change.resumes, change.parked, change.kept, change.reach, change.reachKept⟩
   have whole := (body.trans concluded).mono (more := (· = slot)) fun _ went => went.elim id False.elim

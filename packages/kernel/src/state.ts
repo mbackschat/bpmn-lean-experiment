@@ -150,7 +150,7 @@ export {
 };
 import { InstanceStatus, type Signal } from "./state/signal.js";
 export {
-  activityOutputs, completeSignal, InstanceStatus, instanceStatusIsRunning, instanceStatusName, type Outputs, OutputsTag, outputValues, type Signal, SignalTag,
+  activityOutputs, completeSignal, InstanceStatus, instanceStatusEndMark, instanceStatusIsRunning, instanceStatusName, type Outputs, OutputsTag, outputValues, type Signal, SignalTag,
   WriteRule, type Writer,
 } from "./state/signal.js";
 

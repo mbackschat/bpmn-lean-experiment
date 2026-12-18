@@ -67,8 +67,9 @@ theorem JoinsFired.trans {first second : SlotKey → Prop} {s t u : State} (one 
     · exact .inr ⟨w, parked, .inl fired, rest⟩
 
 /-- What a firing's body leaves of the running micro-step's batch and draft: completions queued behind the batch, and
-nothing else, under the same issuer. -/
+nothing else, under the same issuer and status. -/
 structure QueuesCompletions (s t : State) : Prop where
+  status : t.status = s.status
   issuing : t.issuing = s.issuing
   draft : t.draft = s.draft
   writes : t.writes = s.writes
@@ -77,7 +78,7 @@ structure QueuesCompletions (s t : State) : Prop where
     ∀ signal ∈ completions, ∃ id leave writes rule, signal = .complete id leave writes rule
 
 theorem QueuesCompletions.refl (s : State) : QueuesCompletions s s :=
-  ⟨rfl, rfl, rfl, rfl, [], by simp, fun _ inside => by cases inside⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, [], by simp, fun _ inside => by cases inside⟩
 
 /-- No firing changes nothing. -/
 theorem JoinsFired.refl (fired : SlotKey → Prop) (s : State) : JoinsFired fired s s := .same rfl rfl rfl rfl rfl rfl

@@ -756,6 +756,10 @@ structure Hooks where
   -- Notifications
   /-- A generic cancellation removed the occurrence; a feature that must react has this one place. -/
   cancelled : Ctx → Occurrence → State → Outcome := fun _ _ state => .ok state
+  /-- Listeners: run the root process's start listeners (`.start`) or its end listeners (`.end cancelled`) in order at
+  the instance root, each asked of the host and its writes landing from the root; a raise rolls the input back, as CIB
+  handles no BPMN error from a process listener (`AbstractPvmEventAtomicOperation.java:43,62`). -/
+  processListen : Ctx → ListenerEvent → State → Outcome := fun _ _ state => .ok state
   /-- Subscriptions: variables were written (PC-CONDITION-01). -/
   written : Ctx → List WriteEvent → State → Outcome := fun _ _ state => .ok state
   -- Queries and the evaluator

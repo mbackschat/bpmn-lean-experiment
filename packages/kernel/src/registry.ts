@@ -93,6 +93,7 @@ export const hooks: Hooks = {
   select: Flow.select,
   listen: (ctx, occurrence, leave, state) => Listeners.listen(listenersHooks, ctx, occurrence, leave, state),
   take: (ctx, flow, scope, source, state) => Listeners.take(listenersHooks, ctx, flow, scope, source, state),
+  processListen: (ctx, event, state) => Listeners.processListen(listenersHooks, ctx, event, state),
   cancelled: (ctx, occurrence, state) => Listeners.cancelledEnds(listenersHooks, ctx, occurrence, state),
   writeOutputs: Data.writeOutputs,
   removeVariables: Data.removeVariables,

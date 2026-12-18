@@ -13,18 +13,27 @@ import type {
 
 export enum InstanceStatus { Running = "running", Completed = "completed", Cancelled = "cancelled", Failed = "failed", Terminated = "terminated" }
 
-/** Whether the instance still takes inputs: every other status is final. */
-export function instanceStatusIsRunning(status: InstanceStatus): boolean {
+/**
+ * How the instance ended, as its process's end listeners are marked (Lean's `InstanceStatus.endMark?`): `null` while it
+ * runs, else whether it was cancelled.
+ */
+export function instanceStatusEndMark(status: InstanceStatus): boolean | null {
   switch (status) {
     case InstanceStatus.Running:
+      return null;
+    case InstanceStatus.Cancelled:
       return true;
     case InstanceStatus.Completed:
-    case InstanceStatus.Cancelled:
     case InstanceStatus.Failed:
     case InstanceStatus.Terminated:
       return false;
   }
   return assertNever(status);
+}
+
+/** Whether the instance still takes inputs: every other status is final. */
+export function instanceStatusIsRunning(status: InstanceStatus): boolean {
+  return instanceStatusEndMark(status) === null;
 }
 
 /** The status's published name. */

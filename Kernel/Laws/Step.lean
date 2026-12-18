@@ -760,14 +760,38 @@ theorem groupsRoots_of {hooks : Hooks} {ctx : Ctx} {written : State} {groups : L
       exact .inr ⟨_, _, _, queued, run⟩
     all_goals simp [signalWork] at readied
 
+/-- What a conclusion runs before it journals: the cancelled occurrences' end listeners, then, where the micro-step
+stopped the instance, its process's end listeners (`Step.processEnd`). -/
+def Notified (hooks : Hooks) (ctx : Ctx) (state folded : State) : Prop :=
+  ∃ cancelled, state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) state =
+    .ok cancelled ∧ processEnd hooks ctx cancelled = .ok folded
+
+/-- A running instance's conclusion runs no process listener. -/
+theorem processEnd_running {hooks : Hooks} {ctx : Ctx} {state : State} (running : state.status = .running) :
+    processEnd hooks ctx state = .ok state := by
+  simp only [processEnd, running, Laws.State.endMark?_running]
+
+/-- A conclusion's notices, read off: the cancelled end listeners' fold, then `Step.processEnd`. -/
+theorem Notified.parts {hooks : Hooks} {ctx : Ctx} {state folded : State} (notified : Notified hooks ctx state folded) :
+    ∃ cancelled, state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) state =
+      .ok cancelled ∧ processEnd hooks ctx cancelled = .ok folded := notified
+
+/-- `Step.processEnd` runs the process's listeners or nothing. -/
+theorem processEnd_ok {hooks : Hooks} {ctx : Ctx} {state after : State} (ran : processEnd hooks ctx state = .ok after) :
+    after = state ∨ ∃ event, hooks.processListen ctx event state = .ok after := by
+  unfold processEnd at ran
+  split at ran
+  · exact .inl (Except.ok.inj ran).symm
+  all_goals exact .inr ⟨_, ran⟩
+
 /-- A committed transition journalled the draft under its unit, emptied the draft and the write log,
-told `Hooks.cancelled` of each cancelled occurrence in order, then `Hooks.written` of the writes, queued the releases
-they may make (`Offers`), queued the batches
+told `Hooks.cancelled` of each cancelled occurrence in order and, where it stopped the instance, `Hooks.processListen`
+(`Notified`), then `Hooks.written` of the writes, queued the releases they may make (`Offers`), queued the batches
 under its unit, a body's finish and a compensation run's readiness under their group roots (`grouped`, DC30), and reset the issuer to the seed's (DC12). -/
 theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {state after : State} (ran : conclude hooks ctx unit cause element owner state = .ok after) :
     ∃ (folded written : State) (grouped : Nat → Option UnitKey),
-      state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) state = .ok folded ∧
+      Notified hooks ctx state folded ∧
       Offers hooks ctx (folded.writes.drop folded.draft.offered) folded.writes
         { folded with
           transitions := folded.transitions.insert unit
@@ -776,7 +800,8 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
       (GroupsRoots written grouped ∧ GroupsQueued written grouped) ∧
       after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude at ran
-  obtain ⟨folded, fold, ran⟩ := bind_ok ran
+  obtain ⟨cancelled, fold, ran⟩ := bind_ok ran
+  obtain ⟨folded, ended, ran⟩ := bind_ok ran
   rw [journalDraft_eq] at ran
   obtain ⟨offered, wrote, ran⟩ := bind_ok ran
   obtain ⟨groups, keyed, ran⟩ := bind_ok ran
@@ -784,7 +809,7 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
   · cases ran
   rename_i passed
   obtain ⟨unqueued, apart⟩ := groupsFresh_spec (by simpa using passed)
-  refine ⟨folded, _, _, fold, ⟨offered, wrote, rfl⟩, ⟨groupsRoots_of keyed, ⟨fun index key found => ?_,
+  refine ⟨folded, _, _, ⟨cancelled, fold, ended⟩, ⟨offered, wrote, rfl⟩, ⟨groupsRoots_of keyed, ⟨fun index key found => ?_,
     ⟨fun index key found inside => ?_, apart⟩, groupsReadied_of keyed⟩⟩, (Except.ok.inj ran).symm⟩
   · rcases groupKeys_rooted keyed index key found with ⟨_, _, _, rooted⟩ | ⟨_, _, _, rooted⟩
     · exact Laws.State.finishUnit_apart rooted
@@ -796,15 +821,16 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
 (`groupsFresh_repeat`), fails as an invariant failure instead of committing a batch with a signal overwritten. The law
 that no reachable micro-step queues such a batch is issue #196's L2. -/
 theorem conclude_collision {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
-    {owner : ScopeOccurrenceId} {state notified offered : State} {groups : List (Option UnitKey)}
-    (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) state = .ok notified)
+    {owner : ScopeOccurrenceId} {state cancelled notified offered : State} {groups : List (Option UnitKey)}
+    (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) state = .ok cancelled)
+    (ended : processEnd hooks ctx cancelled = .ok notified)
     (wrote : hooks.written ctx (notified.writes.drop notified.draft.offered) (journalDraft unit cause element owner notified)
       = .ok offered)
     (keyed : (queueReleases ctx notified.writes offered).batchSignals.mapM
       (fun signal => groupKey? ctx (queueReleases ctx notified.writes offered) (signalWork hooks ctx signal)) = .ok groups)
     (stale : groupsFresh (queueReleases ctx notified.writes offered) groups = false) :
     conclude hooks ctx unit cause element owner state = .error (.semanticFailure .invariant "group-key-collision") := by
-  simp only [conclude, bind, Except.bind, folded, wrote, keyed, stale, Bool.not_false, ite_true]
+  simp only [conclude, bind, Except.bind, folded, ended, wrote, keyed, stale, Bool.not_false, ite_true]
 
 /-- A micro-step runs forward through its body, absorb and conclusion: `microStep_ok` read backwards. -/
 theorem microStep_of {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
@@ -836,11 +862,13 @@ theorem absorb_offered {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State
   unfold absorb
   split <;> simp [firing]
 
-/-- A transition that cancelled nothing, under hooks whose notification of its writes changes nothing, is its
-journalled draft with the batches queued under its unit and the issuer reset (`conclude_ok`, forward). -/
+/-- A transition that cancelled nothing and left the instance running, under hooks whose notification of its writes
+changes nothing, is its journalled draft with the batches queued under its unit and the issuer reset (`conclude_ok`,
+forward). -/
 theorem conclude_quiet {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {state : State} (quiet : ∀ t, hooks.written ctx state.writes t = .ok t)
-    (clean : state.draft.cancelled = []) (unsignalled : state.batchSignals = []) (unwritten : state.writes = []) :
+    (clean : state.draft.cancelled = []) (unsignalled : state.batchSignals = []) (unwritten : state.writes = [])
+    (running : state.status = .running) :
     conclude hooks ctx unit cause element owner state = .ok
       { ({ state with
           transitions := state.transitions.insert unit
@@ -848,17 +876,17 @@ theorem conclude_quiet {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cau
           offerRounds := state.offerCounted unit, draft := {}, writes := [] } : State).queueBatch unit with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude
   have quiet : ∀ t, hooks.written ctx [] t = .ok t := unwritten ▸ quiet
-  simp only [journalDraft_eq, clean, List.foldlM_nil, pure, Except.pure, bind, Except.bind, unwritten, List.drop_nil, quiet,
+  simp only [journalDraft_eq, clean, List.foldlM_nil, processEnd, running, Laws.State.endMark?_running, pure, Except.pure, bind, Except.bind, unwritten, List.drop_nil, quiet,
     queueReleases_nil, unsignalled, List.mapM_nil, List.getElem?_nil, Option.join_none, groupsFresh_nil,
     Bool.not_true, Bool.false_eq_true, ite_false]
 
-/-- A transition that cancelled nothing, under hooks whose write notification changes nothing, whose batch's signals
-take no group root (`groupKey?`: no body's finish and no compensation readiness, DC30), is its journalled draft with
-the batches queued under its unit, each signal at its index, and the issuer reset (`conclude_quiet` for a batch with
-signals). -/
+/-- A transition that cancelled nothing and left the instance running, under hooks whose write notification changes
+nothing, whose batch's signals take no group root (`groupKey?`: no body's finish and no compensation readiness, DC30),
+is its journalled draft with the batches queued under its unit, each signal at its index, and the issuer reset
+(`conclude_quiet` for a batch with signals). -/
 theorem conclude_ungrouped {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {state : State} (quiet : ∀ writes t, hooks.written ctx writes t = .ok t)
-    (clean : state.draft.cancelled = [])
+    (clean : state.draft.cancelled = []) (running : state.status = .running)
     (unreleased : queueReleases ctx state.writes (journalDraft unit cause element owner state) =
       journalDraft unit cause element owner state)
     (ungrouped : ∀ signal ∈ state.batchSignals,
@@ -884,7 +912,7 @@ theorem conclude_ungrouped {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause :
     | nil => exact groupsFresh_nil t
     | cons _ _ ih => simp only [List.map_cons, groupsFresh_none, ih]
   unfold conclude
-  simp only [clean, List.foldlM_nil, pure, Except.pure, bind, Except.bind, quiet, unreleased, signals,
+  simp only [clean, List.foldlM_nil, processEnd, running, Laws.State.endMark?_running, pure, Except.pure, bind, Except.bind, quiet, unreleased, signals,
     keyed _ ungrouped, fresh, Bool.not_true, Bool.false_eq_true, ite_false]
   have grouped : (fun (index : Nat) => (state.batchSignals.map fun _ => (none : Option UnitKey))[index]?.join) =
       fun _ => none := by

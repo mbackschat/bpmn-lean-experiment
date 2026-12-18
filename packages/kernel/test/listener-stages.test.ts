@@ -16,8 +16,8 @@ import { decodeProgram, entriesOf, hostViewJson, step, stimulusFromJson, variabl
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, boundary, end, endAfter, errorTrigger, eventSubProcess, flow, juel, mapping, model, replace, scope, start, task, userWork,
-  variable, wired, withEventSubProcessStart, withFlows, withOptions,
+  activity, append, base, boundary, end, endAfter, errorTrigger, eventSubProcess, flow, gateway, juel, mapping, model, replace, scope, start, task,
+  terminateThrow, userWork, variable, wired, withEventEnvelope, withEventSubProcessStart, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { chain, compensateAll, complete, driveFrom, parts, throwing, userTask } from "./compensation-support.ts";
@@ -373,4 +373,55 @@ test("a cancelled task's end listener's write into a removed frame is read by it
   const payload = (asked.failure as unknown as { request: { payload: { holder: string; event: string; bindings: [string, Json][] } } }).request.payload;
   assert.deepEqual([payload.holder, payload.event], ["P", "cancelledEnd"]);
   assert.deepEqual(payload.bindings.filter(([name]) => name === "loc"), [["loc", kernelInt(9)]]);
+});
+
+/** The answers a run asks for, each `ran` without writes, and the input's outcome once none is missing. */
+function answering(keyed: Program, state: State | null, raw: Json): { asked: string[][]; outcome: ReturnType<typeof step> } {
+  const answers: Json[] = [];
+  const asked: string[][] = [];
+  for (let round = 0; round < 8; round += 1) {
+    const outcome = step(keyed, state, stimulus({ ...raw, answers }));
+    if (outcome.ok || outcome.failure.tag !== "request") return { asked, outcome };
+    const payload = (outcome.failure as unknown as { request: { payload: { key: string; holder: string; event: string; position: number } } })
+      .request.payload;
+    asked.push([payload.holder, payload.event]);
+    answers.push({ kind: "listener", request: { key: payload.key, holder: payload.holder, event: payload.event, position: payload.position,
+      bindings: [] }, answer: { kind: "ran", writes: [] } });
+  }
+  assert.fail("more than eight listener requests");
+}
+
+/**
+ * `S -> G`, a fork to the User Task `Other`, which has an end listener, then `OE`, and to the User Task `T`, then `finish`;
+ * the process has a start and an end listener, under CIB's reading of a scope's abnormal end.
+ */
+function forkedTo(finish: Json): Program {
+  const keyed = decodeProgram(wired(withOptions({ ...model([
+    start("S"), gateway("G", "parallel", { outgoing: ["g1", "g2"] }), activity("Other", userWork(), { listeners: [handler("end")] }),
+    end("OE"), activity("T", userWork()), finish,
+  ], [flow("f1", "S", "G"), flow("g1", "G", "Other"), flow("g2", "G", "T"), flow("o1", "Other", "OE"), flow("t1", "T", "Finish")])(base()),
+  listeners: [handler("end"), handler("start")] }, { ...cibOptions, abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })));
+  assert.ok(keyed.ok, keyed.ok ? "" : keyed.refusal);
+  return keyed.value;
+}
+const bare: Json = { commandId: "c", kind: "start", instanceId: "I", variables: [] };
+const completing: Json = { commandId: "d", kind: "command", occurrence: { processInstanceId: "I", elementId: "T", activation: 1 },
+  action: { kind: "completeUserTask", values: [] } };
+
+test("a start runs the process's start listeners before its start Event begins", () => {
+  const { asked, outcome } = answering(forkedTo(end("Finish")), null, bare);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(asked, [["Process_SimpleBooleanChoice", "start"]]);
+});
+
+test("a Terminate End that completes the instance runs the process's end listener after the other path's cancelled end", () => {
+  // Verify run 50290978472, `root-terminate-ends`: CIB answers `ocpn`, Other's end listener cancelled, then the process's
+  // end listener not cancelled (`TerminateEndEventActivityBehavior.java:37`, `end(true)`).
+  const keyed = forkedTo(end("Finish", terminateThrow));
+  const begun = answering(keyed, null, bare).outcome;
+  assert.ok(begun.ok, JSON.stringify(begun));
+  const { asked, outcome } = answering(keyed, begun.value, completing);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(asked, [["Other", "cancelledEnd"], ["Process_SimpleBooleanChoice", "end"]]);
+  assert.equal(outcome.value.status, "completed");
 });

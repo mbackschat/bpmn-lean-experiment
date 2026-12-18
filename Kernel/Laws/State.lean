@@ -64,7 +64,10 @@ open Kernel
 them is proved here or above this module. -/
 
 @[simp] theorem isRunning_iff {status : InstanceStatus} : status.isRunning = true ↔ status = .running := by
-  cases status <;> simp [InstanceStatus.isRunning]
+  cases status <;> simp [InstanceStatus.isRunning, InstanceStatus.endMark?]
+
+/-- A running instance carries no end mark. -/
+@[simp] theorem endMark?_running : InstanceStatus.running.endMark? = none := by simp [InstanceStatus.endMark?]
 
 @[simp] theorem isRunning_eq_false {status : InstanceStatus} : status.isRunning = false ↔ status ≠ .running := by
   rw [Ne, ← isRunning_iff, Bool.not_eq_true]

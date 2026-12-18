@@ -24,10 +24,15 @@ inductive InstanceStatus where
   §13.5.6), or an interrupting Event Sub-Process no Error began ended it (§13.5.4, §13.2; CIB-INT-0007). -/
   | terminated
 
+/-- How the instance ended, as its process's end listeners are marked: `none` while it runs, else whether it was
+cancelled. -/
+def InstanceStatus.endMark? : InstanceStatus → Option Bool
+  | .running => none
+  | .cancelled => some true
+  | .completed | .failed | .terminated => some false
+
 /-- Whether the instance still takes inputs: every other status is final. -/
-def InstanceStatus.isRunning : InstanceStatus → Bool
-  | .running => true
-  | .completed | .cancelled | .failed | .terminated => false
+def InstanceStatus.isRunning (status : InstanceStatus) : Bool := status.endMark?.isNone
 
 /-- The status's published name. -/
 def InstanceStatus.statusName : InstanceStatus → String

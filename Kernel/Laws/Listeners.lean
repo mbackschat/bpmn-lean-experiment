@@ -179,6 +179,23 @@ theorem cancelledEnds_keeps {inv : State → Prop} {frame : State → State → 
     exact ⟨rewritten, frames.trans moved onward⟩
   | some _ => cases ran
 
+/-- The process's listeners keep `inv` and `frame` where their writes, made outward from the instance root, do; a raise
+rolls the input back. -/
+theorem processListen_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
+    {hooks : Feature.Listeners.ListenersHooks} (frames : Frames frame)
+    (writes : ∀ writes writer state after, inv state → writer.rule = .outward →
+      hooks.write ctx State.root writes writer state = .ok after → inv after ∧ frame state after)
+    {event : ListenerEvent} {state after : State} (holds : inv state)
+    (ran : Feature.Listeners.processListen hooks ctx event state = .ok after) : inv after ∧ frame state after := by
+  unfold Feature.Listeners.processListen at ran
+  dsimp only at ran
+  obtain ⟨⟨next, raised, _⟩, went, ran⟩ := Laws.ok_bind ran
+  obtain ⟨kept, moved⟩ := runAt_keeps (here := fun _ => True) frames
+    (fun _ _ _ _ held _ outward wrote => writes _ _ _ _ held outward wrote) (fun _ _ => trivial) _ _ _ _ _ _ holds trivial went
+  cases raised with
+  | none => cases ran; exact ⟨kept, moved⟩
+  | some _ => cases ran
+
 /-- A flow that declares no take listener runs none, so its arrival is what it was: the premise K5b states its units
 under (D9), which each arrival discharges here. -/
 theorem take_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {flow : FlowId} {scope : ScopeOccurrenceId}

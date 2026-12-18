@@ -30,7 +30,7 @@ import {
 } from "./il/types.js";
 import {
   CauseTag, ContinuationTag, FailureTag, FiredTag, InputTag,
-  InstanceStatus, instanceStatusIsRunning, LeaveTag, SignalTag, Terminal, TokenTag, WriteRule, WriteSourceTag, beginOccurrence, beginRequest,
+  InstanceStatus, instanceStatusEndMark, instanceStatusIsRunning, LeaveTag, ListenerEvent, SignalTag, Terminal, TokenTag, WriteRule, WriteSourceTag, beginOccurrence, beginRequest,
   queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
   type Binding, type Cause, type Fired, type Input, type Token, type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type State,
@@ -156,6 +156,16 @@ function fireItem(hooks: Hooks, ctx: Ctx, item: OpenItem, fired: Fired, state: S
     : hooks.triggerActivity(ctx, activity[0], activity[1], item, fired, state);
 }
 
+/**
+ * Lean's `processEnd`: the process end listeners of an instance a micro-step stopped, marked cancelled for a cancelled
+ * instance (R-18), which `conclude` runs after the cancelled occurrences' end listeners; a running instance runs none.
+ */
+function processEnd(hooks: Hooks, ctx: Ctx, state: State): Outcome {
+  const cancelled = instanceStatusEndMark(state.status);
+  if (cancelled === null) return committed(state);
+  return hooks.processListen(ctx, cancelled ? ListenerEvent.CancelledEnd : ListenerEvent.End, state);
+}
+
 /** The one writer of `State.status`: everything left in the instance goes first. */
 function endInstance(ctx: Ctx, status: InstanceStatus, failure: InstanceFailure | null, state: State): State {
   return { ...clearInside(state, ctxPositionLe(ctx, state), root), status, failure };
@@ -238,6 +248,9 @@ function conclude(hooks: Hooks, ctx: Ctx, unit: UnitKey, cause: Cause, element: 
     if (!notified.ok) return notified;
     folded = notified.value;
   }
+  const ended = processEnd(hooks, ctx, folded);
+  if (!ended.ok) return ended;
+  folded = ended.value;
   const offered = hooks.written(ctx, folded.writes.slice(folded.draft.offered), journalDraft(unit, cause, element, owner, folded));
   if (!offered.ok) return offered;
   const written = queueReleases(ctx, folded.writes, offered.value);

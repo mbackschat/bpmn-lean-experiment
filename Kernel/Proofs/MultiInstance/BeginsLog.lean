@@ -351,9 +351,9 @@ theorem logged_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Cau
   obtain ⟨folded, written, grouped, rest⟩ := Laws.Step.conclude_ok ran
   obtain ⟨notifying, writing, _, made⟩ := rest
   subst made
-  have holds := Laws.Step.foldlM_keeps
-    (inv := fun program s => WellFormed program s ∧ BeginsKept program T log unit s)
-    (fun _ _ _ kept ran => (contract _ _ _).cancelled _ _ _ _ kept ran) _ _ _ holds notifying
+  have holds := Laws.Step.notified_keeps (P := fun s => WellFormed ctx.program s ∧ BeginsKept ctx.program T log unit s)
+    (fun _ _ _ kept ran => (contract _ _ _).cancelled _ _ _ _ kept ran)
+    (fun _ _ _ kept ran => (contract _ _ _).processListen _ _ _ _ kept ran) holds notifying
   obtain ⟨before, issuing, frame⟩ := holds.2 apart
   have unrun : folded.transitions.contains unit = false := by rw [before.transitions]; exact fresh
   let transition : Transition := folded.draft.transition cause element owner

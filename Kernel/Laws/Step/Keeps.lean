@@ -611,6 +611,18 @@ theorem foldlM_keeps {α : Type} {program : Program} {f : State → α → Outco
     obtain ⟨mid, stepped, ran⟩ := bind_ok ran
     exact foldlM_keeps each rest mid after (each _ _ _ holds stepped) ran
 
+/-- A property every cancelled end listener and process listener keeps, a conclusion's notices keep. -/
+theorem notified_keeps {ctx : Ctx} {P : State → Prop}
+    (cancelled : ∀ occurrence state after, P state → hooks.cancelled ctx occurrence state = .ok after → P after)
+    (listened : ∀ event state after, P state → hooks.processListen ctx event state = .ok after → P after)
+    {state folded : State} (holds : P state) (notified : Notified hooks ctx state folded) : P folded := by
+  obtain ⟨_, fold, ended⟩ := notified.parts
+  have kept := foldlM_keeps (inv := fun _ => P) (program := ctx.program) (fun _ _ _ held ran => cancelled _ _ _ held ran)
+    _ _ _ holds fold
+  rcases processEnd_ok ended with rfl | ⟨_, ran⟩
+  · exact kept
+  · exact listened _ _ _ kept ran
+
 /-- `Step.absorb` takes off only the sole completion it runs, never readiness work. -/
 theorem unqueues_take {state : State} {before : Nat} {occurrence : OccurrenceId} {leave : Leave}
     {writes : Outputs} {rule : WriteRule}
@@ -724,9 +736,11 @@ theorem conclude_carries (contract : HookContract hooks hookWrites inv) (phases 
     (holds : inv ctx.program state) (framed : Framed base b ctx.program state)
     (ran : conclude hooks ctx unit cause element owner state = .ok after) : inv ctx.program after ∧ Between after := by
   obtain ⟨folded, written, grouped, ⟨fold, writing, ⟨groups, grouping⟩, rfl⟩⟩ := conclude_ok ran
-  have foldKept := foldlM_keeps (fun _ _ _ kept ran => contract.cancelled _ _ _ _ kept ran) _ _ _ holds fold
-  obtain ⟨based, ⟨transitions, issuer⟩, -⟩ :=
-    foldlM_keeps (fun _ _ _ kept ran => (framing.contract b).cancelled _ _ _ _ kept ran) _ _ _ framed fold
+  have foldKept := notified_keeps (fun _ _ _ kept ran => contract.cancelled _ _ _ _ kept ran)
+    (fun _ _ _ kept ran => contract.processListen _ _ _ _ kept ran) holds fold
+  obtain ⟨based, ⟨transitions, issuer⟩, -⟩ := notified_keeps (P := Framed base b ctx.program)
+    (fun _ _ _ kept ran => (framing.contract b).cancelled _ _ _ _ kept ran)
+    (fun _ _ _ kept ran => (framing.contract b).processListen _ _ _ _ kept ran) framed fold
   have fresh : folded.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := folded.draft.transition cause element owner
   have journalled := phases.journal _ folded unit transition foldKept (Laws.State.getElem?_of_contains fresh)
@@ -786,7 +800,7 @@ theorem conclude_grows (framing : Framing hooks hookWrites base) {ctx : Ctx} {un
     (unseeded : unit ≠ .ofRoot .seed) (concluded : conclude hooks ctx unit cause element owner mid = .ok after) :
     after.transitions.size = state.transitions.size + 1 ∧
     ∃ (folded written : State) (grouped : Nat → Option UnitKey),
-      mid.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) mid = .ok folded ∧
+      Notified hooks ctx mid folded ∧
       Offers hooks ctx (folded.writes.drop folded.draft.offered) folded.writes
         { folded with
           transitions := folded.transitions.insert unit
@@ -798,8 +812,9 @@ theorem conclude_grows (framing : Framing hooks hookWrites base) {ctx : Ctx} {un
       after.queuedSignals.size = written.queuedSignals.size + written.batchSignals.length ∧
       after.outboxes.size = written.outboxes.size + if written.batchIntents.isEmpty then 0 else 1 := by
   obtain ⟨folded, written, grouped, ⟨fold, writing, ⟨-, ⟨apart, fresh, -⟩⟩, rfl⟩⟩ := conclude_ok concluded
-  obtain ⟨based, ⟨transitions, _⟩, queuedMid, -⟩ :=
-    foldlM_keeps (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _ framedMid fold
+  obtain ⟨based, ⟨transitions, _⟩, queuedMid, -⟩ := notified_keeps (P := Framed base _ ctx.program)
+    (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran)
+    (fun _ _ _ kept ran => (framing.contract _).processListen _ _ _ _ kept ran) framedMid fold
   have unrunMid : folded.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := folded.draft.transition cause element owner
   have journalled := framing.phases.journal _ folded unit transition based (Laws.State.getElem?_of_contains unrunMid)
@@ -909,10 +924,11 @@ theorem beginRoot_keeps (contract : HookContract hooks hookWrites inv) (phases :
   rcases beginRoot_ok ran with ⟨payload, stood⟩ | ⟨payload, opened, began⟩
   · exact standRoot_keeps contract phases holds stood
   · obtain ⟨rooted, stands, rootOpened, rest⟩ := began
-    obtain ⟨evaluated, interrupted, evaluation, finished⟩ := rest
-    have evaluatedHolds := contract.evaluateRoot _ _ _ _ _ (rootOpened_keeps contract phases holds stands rootOpened).1
-      evaluation
-    have markedHolds : inv ctx.program (markOffered .ran opened evaluated) := by
+    obtain ⟨heard, evaluated, interrupted, rest⟩ := rest
+    obtain ⟨listened, evaluation, finished⟩ := rest
+    have evaluatedHolds := contract.evaluateRoot _ _ _ _ _
+      (contract.processListen _ _ _ _ (rootOpened_keeps contract phases holds stands rootOpened).1 listened) evaluation
+    have markedHolds : inv ctx.program (markOffered .ran heard evaluated) := by
       rw [markOffered_ran]; exact phases.offered _ _ _ evaluatedHolds
     rcases finished with rfl | begun
     · exact markedHolds

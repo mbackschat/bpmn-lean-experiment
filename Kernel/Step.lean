@@ -128,6 +128,16 @@ def endInstance (le : Issue → Issue → Bool) (status : InstanceStatus) (failu
     State :=
   { state.clearInside le State.root with status, failure }
 
+/-- The process end listeners of an instance a micro-step stopped, marked cancelled for a cancelled instance (R-18),
+run by `conclude` after the cancelled occurrences' end listeners, as CIB fires the process's end last
+(`PvmAtomicOperationDeleteCascade.java:36-68`, `PvmAtomicOperationProcessEnd.java`); a running instance runs none. Only
+the micro-step that stops the instance meets it stopped: settle runs none after, and an input to a stopped instance is
+rejected. -/
+def processEnd (hooks : Hooks) (ctx : Ctx) (state : State) : Outcome :=
+  match state.status.endMark? with
+  | none => .ok state
+  | some cancelled => hooks.processListen ctx (.end cancelled) state
+
 /-- What a queued signal does, the targets it names and the element it runs for (`Kernel.Step.Stale`). A write, a removal,
 a compensation and an instance's end name none: a failure of theirs is at the micro-step that queued them (`microStep`). -/
 def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
@@ -184,6 +194,7 @@ or the absorbed completion runs writes a transition, so the journalled key is ne
 def conclude (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (element : Option ElementId)
     (owner : ScopeOccurrenceId) (state : State) : Outcome := do
   let state ← state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) state
+  let state ← processEnd hooks ctx state
   let journalled := journalDraft unit cause element owner state
   let offered ← hooks.written ctx (state.writes.drop state.draft.offered) journalled
   let written := queueReleases ctx state.writes offered

@@ -952,6 +952,10 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     hooks.handlerEnded ctx occurrence state = .ok after → inv ctx.program after
   cancelled : ∀ ctx occurrence state after, inv ctx.program state →
     hooks.cancelled ctx occurrence state = .ok after → inv ctx.program after
+  /-- The process's listeners at the instance root: before the root's first evaluation (`Step.beginRoot`) and after a
+  stopping micro-step's cancelled end listeners (`Step.processEnd`). -/
+  processListen : ∀ ctx event state after, inv ctx.program state →
+    hooks.processListen ctx event state = .ok after → inv ctx.program after
   written : ∀ ctx writes state after, inv ctx.program state → hooks.written ctx writes state = .ok after →
     inv ctx.program after
   /-- `Hooks.written` keeps a begin's frame and every issued identity, as a begin's stage 4a runs it before the begin's
