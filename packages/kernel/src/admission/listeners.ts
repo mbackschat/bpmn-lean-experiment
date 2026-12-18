@@ -16,8 +16,10 @@ import {
  * so that CIB runs its listeners in that job; whether it is a Sequence Flow whose source is a Multi-Instance element,
  * which leaves by its body; both leave a token that names no element occurrence (`leaveSource`), whose activation a take
  * listener's raise would name (R-18); whether it is a Sub-Process holding an Error Event Sub-Process, which CIB lets catch what the
- * Sub-Process's own end listener raises; and whether the element has a compensation handler, whose subscription CIB
- * creates before the end listeners run.
+ * Sub-Process's own end listener raises; whether the element has a compensation handler, whose subscription CIB
+ * creates before the end listeners run; and whether an Error path maps the element's outputs (CIB-EXT-0016), which a
+ * catch writes before the kernel runs the end listeners of the element it cancels, where CIB runs them first
+ * (CIB-LIM-0191).
  */
 export interface Site {
   readonly process: boolean;
@@ -25,10 +27,12 @@ export interface Site {
   readonly multiInstanceSource: boolean;
   readonly ownErrorHandler: boolean;
   readonly compensated: boolean;
+  readonly interruptedOutputs: boolean;
 }
 
 /** The site of a plain element or boundary Event. */
-export const plainSite: Site = { process: false, behindJob: false, multiInstanceSource: false, ownErrorHandler: false, compensated: false };
+export const plainSite: Site = { process: false, behindJob: false, multiInstanceSource: false, ownErrorHandler: false, compensated: false, interruptedOutputs: false,
+};
 
 /** Whether a `camunda:script` selects the listener's implementation. */
 export function runsScript(listener: ExecutionListener): boolean {
@@ -90,5 +94,6 @@ export function siteRefusal(
   if (site.multiInstanceSource) return "listener.execution.take.multiInstance";
   if (ends && site.ownErrorHandler) return "listener.execution.eventSubProcess.error";
   if (ends && site.compensated) return "listener.execution.compensated";
+  if (ends && site.interruptedOutputs) return "listener.execution.interruptedOutputs";
   return "listener.execution.profile";
 }

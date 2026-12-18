@@ -763,6 +763,7 @@
         "listener.execution.externalTask",
         "listener.execution.field",
         "listener.execution.handlerTooLong",
+        "listener.execution.interruptedOutputs",
         "listener.execution.process",
         "listener.execution.profile",
         "listener.execution.script",

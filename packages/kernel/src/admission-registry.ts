@@ -55,6 +55,7 @@ import {
   type Mapping,
   type MessageTrigger,
   type ProfileOptions,
+  ErrorPathOutputs,
   type Program,
   type QName,
   type RetainedExtension,
@@ -843,6 +844,7 @@ function listenerHolders(program: Program): ReadonlyArray<readonly [string, List
       ...Listeners.plainSite,
       ownErrorHandler: scope !== null && eventSubProcessStarts(children).some(([start]) => Subscriptions.catchView(start).errorCode !== null),
       compensated: envelope !== null && envelope.compensationHandlers.length > 0,
+      interruptedOutputs: program.options.errorPathOutputs === ErrorPathOutputs.Mapped && envelope !== null && envelope.outputs.length > 0,
     }, held];
   };
   return [

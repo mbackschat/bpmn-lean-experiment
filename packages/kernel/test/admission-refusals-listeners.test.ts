@@ -1,8 +1,8 @@
 /**
  * Refusal tests of `admission/listeners.ts`: the kernel runs no execution listener, so admission refuses every one, and a
  * site CIB treats apart names its own code: a script listener, a process's, a flow's behind its source's `asyncAfter` job,
- * an element's or a boundary Event's, a flow's from a Multi-Instance element, the end listener of a Sub-Process holding an Error Event Sub-Process, and the end listener of an element with a
- * compensation handler. A handler's attribute is refused first, as a Service Task's declared implementation is.
+ * an element's or a boundary Event's, a flow's from a Multi-Instance element, the end listener of a Sub-Process holding an Error Event Sub-Process, the end listener of an element with a
+ * compensation handler, and the end listener of an element whose outputs an Error path maps. A handler's attribute is refused first, as a Service Task's declared implementation is.
  */
 import {
   activity, append, base, boundary, end, endAfter, errorTrigger, eventEnvelope, eventSubProcess, flow, gateway, loop, mapping, refusalTests,
@@ -53,6 +53,10 @@ const scopeWithHandler = (trigger: Json, env: Json) => (program: Json): Json =>
 const compensatedTask = (env: Json) => (program: Json): Json =>
   append(taskWith({ compensationHandlers: ["H"], ...env })(program),
     activity("H", "manual", { incoming: [], outgoing: [], forCompensation: true }));
+
+/** `T` a User Task with the output `y = x` and `env`, under `errorPathOutputs` `path`. */
+const mappedTask = (path: string, env: Json) => (program: Json): Json =>
+  task(activity("T", userWork(), { outputs: [mapping("y", variable("x"))], ...env }))(withOptions(program, { errorPathOutputs: path }));
 
 const rows: Row[] = [
   {
@@ -135,6 +139,22 @@ const rows: Row[] = [
     code: "listener.execution.profile",
     description: "the start listener of an Activity with a compensation handler",
     mutate: compensatedTask({ listeners: [handler("start")] }),
+  },
+  {
+    code: "listener.execution.interruptedOutputs",
+    description: "the end listener of an Activity whose outputs an Error path maps, written before the kernel runs it",
+    mutate: mappedTask("mapped", { listeners: [handler("end")] }),
+    control: mappedTask("mapped", {}),
+  },
+  {
+    code: "listener.execution.profile",
+    description: "the end listener of an Activity with outputs no Error path maps",
+    mutate: mappedTask("none", { listeners: [handler("end")] }),
+  },
+  {
+    code: "listener.execution.profile",
+    description: "the start listener of an Activity whose outputs an Error path maps",
+    mutate: mappedTask("mapped", { listeners: [handler("start")] }),
   },
   {
     code: "listener.execution.blankHandler",
