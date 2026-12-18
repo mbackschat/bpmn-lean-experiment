@@ -854,8 +854,8 @@ a job on its own job counter in the scope occurrence it fires in (R-06): CIB int
 the concurrent execution at the firing and makes `ACTIVITY_START_CREATE_SCOPE` the job's operation
 (`PvmAtomicOperationInterruptScope.java:42`, `PvmAtomicOperationCreateConcurrentExecution.java:58-69`). A Compensation
 one stands in its handler context instead (`Element.standsHandler`); an Error or Escalation one, which a raise's catch
-begins (`Feature.Propagation`), stands none. A non-interrupting Timer one's firing that closes the Timer is refused
-there (`Subscriptions.standFired`, CIB-LIM-0139), as a start's and a boundary's are (R-37). -/
+begins (`Feature.Propagation`), stands none. A non-interrupting Timer one's firing that closes the Timer cancels the
+Timer's reservation, which no begin takes (`Subscriptions.standFired`), as a start's and a boundary's do (R-37). -/
 def Element.standsParent (element : Element) : Bool :=
   element.scope?.any fun (_, payload) => payload.envelope.asyncBefore && payload.kind.start?.any fun start =>
     let view := triggerView start.trigger

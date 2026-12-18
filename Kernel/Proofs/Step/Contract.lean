@@ -999,8 +999,8 @@ whose element identifiers are distinct, an open start item fires its Event Sub-P
 stands (`event-subprocess-scope-gone` unreachable) and declares it (`job-unplaced` unreachable,
 `Laws.Flow.standBefore_placed`), since the item stands where `Feature.Subscriptions.openStarts` opened it
 (`Laws.State.StartsPlaced`, read through `Laws.State.childrenOf_declaredAt`) and the clear keeps that declaration
-(`declaredAt_interruptInside`). It fails only as the job's priority evaluation does (R-43); a non-interrupting Timer's
-firing that closes the Timer is refused, not failed. -/
+(`declaredAt_interruptInside`), as does a closing Timer's cancelled reservation. It fails only as the job's priority
+evaluation does (R-43). -/
 theorem registered_firingPlaced {ctx : Ctx} {eventSubProcess : ElementId} {interrupting : Bool} {item : OpenItem}
     {values : List (String × Value)} {state : State} {cause : SemanticCause} {code : String}
     (formed : Laws.State.WellFormed ctx.program state) (headers : (ctx.program.elements.map (·.header.id)).Nodup)

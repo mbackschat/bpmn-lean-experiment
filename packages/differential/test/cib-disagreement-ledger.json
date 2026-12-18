@@ -1214,9 +1214,9 @@
   },
   {
     "evidence": "scenarios/open-rows/event-subprocess-before-jobs/non-interrupting-timer.cibseven-evidence.json",
-    "firstDifference": "trace[3].outcome",
+    "firstDifference": "trace[8].openWaits.length",
     "owners": [
-      "CIB-LIM-0139"
+      "CIB-DEV-0006"
     ]
   },
   {

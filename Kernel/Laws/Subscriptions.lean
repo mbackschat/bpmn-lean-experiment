@@ -1328,12 +1328,33 @@ theorem standBoundary_keeps {inv : State → Prop} {ctx : Ctx} (ops : Subscripti
       · exact stood _ (ops.reopenCancel _ _ _ holds member timed (by rw [site, Laws.State.role_boundary]) (.inl bounded)
           (.inl bounded)) ran
 
+/-- A closed item's state, its cycle Timer reopened first where `reopen` names the Timer's next detail. -/
+private def closedTimer (state : State) (item : OpenItem) : Option TimerDetail → State
+  | some detail => ((state.closeItem item.id).openSubscription (.timer detail) item.element item.scope item.site).1
+  | none => state.closeItem item.id
+
+/-- A closed item's reservation cancelled, its cycle Timer reopened first or not, keeps the scope map and the instance
+slots, so what a scope occurrence declares and which scope occurrences stand. -/
+private theorem closeCancel_stores (state : State) (item : OpenItem) (reopen : Option TimerDetail) :
+    ((closedTimer state item reopen).signal (.cancel item.id.occurrence)).scopeMap = state.scopeMap ∧
+      ((closedTimer state item reopen).signal (.cancel item.id.occurrence)).slots.instances = state.slots.instances := by
+  cases reopen with
+  | none => simp [closedTimer, Laws.State.signal_eq, Laws.State.closeItem_eq]
+  | some detail =>
+    simp only [closedTimer, Laws.State.signal_eq]
+    refine ⟨(Laws.State.openSubscription_stores _ _ _ _ _).1.trans (by rw [Laws.State.closeItem_eq]), ?_⟩
+    rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq,
+      Laws.State.reserve_slots (state.closeItem item.id) item.element item.scope item.site.role, Laws.State.closeItem_eq]
+
 /-- A marked Event Sub-Process's firing (R-06, `Feature.Subscriptions.standFired`) keeps `inv`: an interrupting one's
-clearing of the scope occurrence it fires in (`clear`), which the firing checks stands, or a Message item left open, the
-values' write, then the job `hooks.standBefore` stands there. -/
+clearing of the scope occurrence it fires in (`clear`), which the firing checks stands, or a Message item left open, or
+a Timer's item closed or reopened and its reservation cancelled, the values' write, then the job `hooks.standBefore`
+stands there. -/
 theorem standFired_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
     {hooks : Feature.Subscriptions.SubscriptionsHooks} {eventSubProcess : ElementId} {interrupting : Bool}
     {item : OpenItem} {values : List (String × Value)} {state after : State} (holds : inv state)
+    (member : item ∈ itemList state.openItems) (site : item.site = .start)
+    (reservable : Laws.IL.Reservable ctx.program item.element) (repeatable : Laws.State.Repeatable ctx.program item.element)
     (clear : ∀ s, inv s → item.scope ∈ Laws.State.scopeIds s →
       inv (ctx.interruptInside item.scope [] none s) ∧
         item.scope ∈ Laws.State.scopeIds (ctx.interruptInside item.scope [] none s))
@@ -1359,16 +1380,25 @@ theorem standFired_keeps {inv : State → Prop} {ctx : Ctx} (ops : Subscriptions
     split at ran
     · obtain ⟨cleared, stays⟩ := clear _ holds present
       exact stood _ cleared stays ran
-    · split at ran
+    · have kept : ∀ reopen, item.scope ∈ Laws.State.scopeIds
+          ((closedTimer state item reopen).signal (.cancel item.id.occurrence)) := fun reopen => by
+        unfold Laws.State.scopeIds at present ⊢
+        rw [Laws.State.scopes_eq, (closeCancel_stores state item reopen).1, ← Laws.State.scopes_eq]
+        exact present
+      split at ran
       · rename_i left found
         rcases afterFiring_cases state item with same | same | ⟨_, _, same⟩ <;> rw [same] at found <;> cases found
         exact stood _ holds present ran
-      · cases ran
+      · rename_i left reserved found
+        rcases afterFiring_cases state item with same | same | ⟨detail, timed, same⟩ <;> rw [same] at found <;> cases found
+        · exact stood _ (ops.closeCancel _ _ holds member) (kept none) ran
+        · exact stood _ (ops.reopenCancel _ _ _ holds member timed (by rw [site, Laws.State.role_start]) reservable
+            repeatable) (kept (some detail)) ran
 
 /-- A marked Event Sub-Process's firing (R-06, `Feature.Subscriptions.standFired`) never fails semantically where its
 item's scope occurrence stands (`event-subprocess-scope-gone`), its interrupting clear keeps what that scope occurrence
 declares (`cleared`), and `hooks.standBefore` places the job wherever it declares what it declared (`stand`): the write
-before it keeps the declaration, and a non-interrupting Timer's firing is refused, not failed. -/
+before it keeps the declaration, as does a closed Timer's reservation's cancellation (`closeCancel_stores`). -/
 theorem standFired_placed {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx} {eventSubProcess : ElementId}
     {interrupting : Bool} {item : OpenItem} {values : List (String × Value)} {state : State} {cause : SemanticCause}
     {code : String} (stands : state.stands item.scope = true)
@@ -1388,7 +1418,12 @@ theorem standFired_placed {hooks : Feature.Subscriptions.SubscriptionsHooks} {ct
     · rename_i left found
       rcases afterFiring_cases state item with same | same | ⟨_, _, same⟩ <;> rw [same] at found <;> cases found
       exact stand _ (written _ _)
-    · nofun
+    · rename_i left reserved found
+      rcases afterFiring_cases state item with same | same | ⟨detail, _, same⟩ <;> rw [same] at found <;> cases found
+      · exact stand _ ((written _ _).trans (Laws.State.declaredAt_congr (closeCancel_stores state item none).1
+          (closeCancel_stores state item none).2 _))
+      · exact stand _ ((written _ _).trans (Laws.State.declaredAt_congr (closeCancel_stores state item (some detail)).1
+          (closeCancel_stores state item (some detail)).2 _))
 
 /-- An interrupting marked Event Sub-Process's firing (R-06) that commits stands its job after the clear of the scope
 occurrence it fires in (`Ctx.interruptInside`, nothing kept) and the values' write there: the interruption happens at
@@ -1553,7 +1588,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
         cases admitFiring_state admission
         dsimp only at ran
         split at ran
-        · exact standFired_keeps ops holds (clear _) stand ran
+        · exact standFired_keeps ops holds member ‹item.site = _› reservable repeatable (clear _) stand ran
         split at ran
         · cases ran
           split

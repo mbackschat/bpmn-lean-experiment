@@ -55,6 +55,8 @@ function committed(outcome: Outcome): State {
 }
 
 const waits = (state: State): string[] => valuesOf(state.openItems).map((item) => `${item.element}:${item.kind.tag}`).sort();
+const reservations = (state: State): string[] =>
+  valuesOf(state.occurrences).filter((occurrence) => !occurrence.begun).map((occurrence) => `${occurrence.element}:${occurrence.role}`).sort();
 const received = (state: State): unknown =>
   variablesOf(state.variables).flatMap(([, entries]) => entries.filter(([key]) => key === "received").map(([, value]) => value));
 
@@ -98,11 +100,13 @@ test("an interrupting Timer Event Sub-Process marked asyncBefore stands its job,
   assert.deepEqual(waits(committed(run(marked, begin, fired, runJob("H", { logicalTimeMs: 5000 })))), ["HT:userTask"]);
 });
 
-test("a non-interrupting Timer Event Sub-Process marked asyncBefore is refused at the firing that closes its Timer", () => {
-  const outcome = run(program(handler("H", duration("PT5S"), false)), begin,
-    { kind: "timerFire", logicalTimeMs: 5000, occurrence: at("HS") });
-  assert.equal(outcome.ok, false);
-  assert.match(JSON.stringify(outcome), /job\.asynchronous\.repeatingTimerEventSubProcess/);
+test("a non-interrupting Timer Event Sub-Process marked asyncBefore stands its job and drops the closed Timer's reservation", () => {
+  const marked = program(handler("H", duration("PT5S"), false));
+  const fired: Json = { kind: "timerFire", logicalTimeMs: 5000, occurrence: at("HS") };
+  const stood = committed(run(marked, begin, fired));
+  assert.deepEqual(waits(stood), ["H:job", "T:userTask"]);
+  assert.deepEqual(reservations(stood), ["H:job"]);
+  assert.deepEqual(waits(committed(run(marked, begin, fired, runJob("H", { logicalTimeMs: 5000 })))), ["HT:userTask", "T:userTask"]);
 });
 
 test("a second interrupting Event Sub-Process withdraws the first one's waiting job", () => {

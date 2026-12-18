@@ -404,7 +404,9 @@ interrupts the scope occurrence an interrupting one fires in at the firing (`Eve
 `PvmAtomicOperationInterruptScope.java:42`), then makes the Event Sub-Process's start a job
 (`AsyncContinuationJobHandler.java:132-135`). An interrupting one's firing clears that occurrence as its begin would
 (`Ctx.interruptInside`, `Proofs.Step.registered_firingInterrupts`), the fired item and its reservation with it, as
-they lie there, so its begin clears nothing (`Scopes.enterSubProcess`); a non-interrupting one's item stays open. The
+they lie there, so its begin clears nothing (`Scopes.enterSubProcess`); a non-interrupting one's item stays open, and a
+closed Timer's reservation, which no begin takes, is cancelled (a cycle Timer reopened first), as a marked start's and
+boundary's are (R-37). The
 values are written outward from the item's scope occurrence and the job stands there on the Event Sub-Process's job counter (`SubscriptionsHooks.standBefore`), whose run begins it afresh
 (`fireJob`), unreserved. Its runtime checks never fail from a well-formed state
 (`Proofs.Step.registered_firingPlaced`). -/
@@ -418,10 +420,7 @@ def standFired (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : Eleme
   else
     match afterFiring state item with
     | (state, none) => stood state
-    -- dynamic-only(mechanism CIB-LIM-0139): a non-interrupting Timer's firing that closes the Timer would leave its
-    -- reservation behind the job's fresh begin; a marked start's and boundary's firing cancel theirs (R-37,
-    -- `standBoundary`, `fireEventStart`); this firing keeps the refusal.
-    | (_, some _) => .error (.unsupported "job.asynchronous.repeatingTimerEventSubProcess")
+    | (state, some reserved) => stood (state.signal (.cancel reserved))
 
 /-- An Event Sub-Process start fired: an interrupting start closes and at once withdraws the boundaries of the
 Sub-Process it interrupts (`State.withdrawHost`, CIB-INT-0044) and every item inside its scope occurrence, so a later

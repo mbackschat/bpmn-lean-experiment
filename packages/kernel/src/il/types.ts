@@ -1143,7 +1143,8 @@ export function elementStandsHandler(element: Element): boolean {
  * Lean's `Element.standsParent`: whether the element is an Event Sub-Process marked `asyncBefore` whose start a trigger
  * fires, which stands that mark as a job on its own job counter in the scope occurrence it fires in (R-06); a Compensation
  * one stands in its handler context instead (`elementStandsHandler`), an Error or Escalation one stands none. A
- * non-interrupting Timer one's firing that closes the Timer is refused there (`standFired`, CIB-LIM-0139).
+ * non-interrupting Timer one's firing that closes the Timer cancels the Timer's reservation, which no begin takes
+ * (`standFired`), as a start's and a boundary's do (R-37).
  */
 export function elementStandsParent(element: Element): boolean {
   const scope = elementScope(element);

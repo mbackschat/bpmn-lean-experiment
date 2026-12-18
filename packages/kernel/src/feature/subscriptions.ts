@@ -732,8 +732,9 @@ function fireCatch(
 /**
  * Lean's `standFired`: an Event Sub-Process marked `asyncBefore` fired (R-06, `programStandsParent`). An interrupting one's
  * firing clears the scope occurrence it fires in as its begin would (`ctxInterruptInside`); a non-interrupting one's item
- * stays open where it does not close. The values are written outward from the item's scope occurrence and the job stands
- * there on the Event Sub-Process's job counter, whose run begins it afresh (`fireJob`).
+ * stays open where it does not close, and a closed Timer's reservation, which no begin takes, is cancelled (a cycle Timer
+ * reopened first), as a marked start's and boundary's are (R-37). The values are written outward from the item's scope
+ * occurrence and the job stands there on the Event Sub-Process's job counter, whose run begins it afresh (`fireJob`).
  */
 function standFired(
   hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: ElementId, interrupting: boolean, item: OpenItem,
@@ -745,10 +746,7 @@ function standFired(
   if (!stands(state, item.scope)) return semanticFailure(SemanticCause.Invariant, "event-subprocess-scope-gone");
   if (interrupting) return stood(ctxInterruptInside(ctx, item.scope, [], null, state));
   const [after, reserved] = afterFiring(state, item);
-  // dynamic-only(mechanism CIB-LIM-0139): a non-interrupting Timer's firing that closes the Timer would leave its
-  // reservation behind the job's fresh begin; a marked start's and boundary's firing cancel theirs (R-37, `standBoundary`,
-  // `fireEventStart`); this firing keeps the refusal.
-  return reserved === null ? stood(after) : failed(FailureTag.Unsupported, "job.asynchronous.repeatingTimerEventSubProcess");
+  return stood(reserved === null ? after : signal(after, { tag: SignalTag.Cancel, occurrence: reserved }));
 }
 
 /**
