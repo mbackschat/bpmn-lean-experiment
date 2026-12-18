@@ -9,7 +9,7 @@
 import {
   activity, append, base, boundary, elementId, mapping, variable, withOptions, catchEvent, conditionOn, duration, end,
   endAfter, eventBased, eventSubProcess, flow, gateway, link, loop, message, receiveWork, refusalOf, refusalTests,
-  replace, scope, signal, simpleBoolean, start, task, text, throwing, userWork, withFlows, writer,
+  replace, scope, signal, simpleBoolean, start, subscription, task, text, throwing, userWork, withFlows, writer,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 import assert from "node:assert/strict";
@@ -472,6 +472,25 @@ test("flow: a branch whose write releases a held Activity that reads a name a si
   assert.equal(refusalOf(beside(["x", "y"])), "flow.concurrentWrite");
   assert.equal(refusalOf(beside(["x", "z"])), null, "the released Activity reads no name the sibling writes");
   assert.equal(refusalOf(beside(["x"])), null, "one input");
+});
+
+// R-24: a non-interrupting Event Sub-Process may be held once per trigger, so one write of its input releases every held
+// occurrence in an order no input states; each release then writes its start's values, which the next one reads when
+// they write its own input.
+test("flow: a held Event Sub-Process whose start writes its own input is refused under orderInvariant", () => {
+  const program = (outputs: Json[]): Json => {
+    const trigger = message({ messageRef: "M", name: text("M") });
+    return withOptions({
+      ...base(), variables: ["x"],
+      elements: [start("S"), activity("W", userWork()), end("E"),
+        scope("K", { eventSubProcess: { start: subscription(trigger, outputs), interrupting: false } }, {},
+          { inputs: [mapping("ix", variable("x"), "dataAssociation")] }),
+        start("KS", trigger, outputs, "K"), end("KE", "none", "K")],
+      flows: [flow("s", "S", "W"), flow("w", "W", "E"), flow("k", "KS", "KE")],
+    }, { branchSchedule: "orderInvariant" });
+  };
+  assert.equal(refusalOf(program([mapping("x", variable("payload"), "dataAssociation")])), "flow.concurrentWrite");
+  assert.equal(refusalOf(program([])), null, "a start that writes nothing");
 });
 
 // Only an Activity that may be held when the split fires is released by its branches' writes: one whose token may rest
