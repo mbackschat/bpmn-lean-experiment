@@ -27,7 +27,7 @@ import {
   definitionRefEquals,
   elementHeader,
   programCalledProcessFor,
-  programCallerDeployment,
+  programCaller,
   programCallsRoot,
   programProcessOf,
   workCall,
@@ -520,7 +520,7 @@ function dataCorrespondence(work: CallWork): string | null {
 function calledElement(program: Program, header: Header, work: CallWork): string | null {
   const called = work.calledElement;
   const resolution = program.options.calledElementResolution;
-  const deployment = programCallerDeployment(program, header);
+  const caller = programCaller(program, header);
   switch (called.tag) {
     case ValueSourceTag.Expression:
       return "work.call.calledElementExpression";
@@ -528,7 +528,7 @@ function calledElement(program: Program, header: Header, work: CallWork): string
       if (resolution === CalledElementResolution.QualifiedName && work.calledQName === null) return "work.call.calledElementUnbound";
       if (programCallsRoot(program, resolution, work)) return "work.call.rootProcess";
       return program.processes.some((process) =>
-        definitionRefEligibleFor(deployment, process.definition) && callWorkNamesDefinition(resolution, work, process.definition))
+        definitionRefEligibleFor(caller.deployment, process.definition) && callWorkNamesDefinition(resolution, work, process.definition))
         ? null : "work.call.calledProcessMissing";
     }
   }
@@ -538,7 +538,7 @@ function calledElement(program: Program, header: Header, work: CallWork): string
 /** Exactly one carried process must answer the whole selector at the Call's caller's deployment (PC-SCOPE-03). */
 function calledProcess(program: Program, header: Header, work: CallWork): string | null {
   const resolution = program.options.calledElementResolution;
-  const processes = programCalledProcessFor(program, resolution, programCallerDeployment(program, header), work);
+  const processes = programCalledProcessFor(program, resolution, programCaller(program, header), work);
   if (processes.length === 0) return "work.call.calledProcessMissing";
   return processes.length === 1 ? null : "work.call.ambiguous";
 }
@@ -565,7 +565,7 @@ function callBinding(resolution: CalledElementResolution, binding: CallBinding):
 /** The carried process a Call on `header`'s element binds, when its selector admits exactly one. */
 function boundProcess(program: Program, header: Header, work: CallWork): CalledProcess | null {
   const resolution = program.options.calledElementResolution;
-  const [process, ...others] = programCalledProcessFor(program, resolution, programCallerDeployment(program, header), work);
+  const [process, ...others] = programCalledProcessFor(program, resolution, programCaller(program, header), work);
   return process !== undefined && others.length === 0 ? process : null;
 }
 
@@ -613,7 +613,7 @@ function cycle(program: Program, header: Header, work: CallWork): string | null 
 function dataAcrossDeployments(program: Program, header: Header, work: CallWork): string | null {
   const callee = boundProcess(program, header, work);
   const data = copiedMappings([...work.inputs, ...work.outputs]).some((mapping) => mapping.dialect === MappingDialect.DataAssociation);
-  return data && callee !== null && callee.definition.deployment !== programCallerDeployment(program, header)
+  return data && callee !== null && callee.definition.deployment !== programCaller(program, header).deployment
     ? "work.call.dataAcrossDeployments" : null;
 }
 
@@ -627,7 +627,7 @@ const multiInstanceCounters: readonly string[] = multiInstanceCounterNames.filte
 /**
  * A Call names a called process literally that the program carries, not the root process, binds as its profile admits
  * (`callBinding`), carries no business key or tenant and maps its data explicitly; its mappings live in `CallWork`,
- * never in the envelope. A Call on a carried process binds at that process's deployment (`programCallerDeployment`).
+ * never in the envelope. A Call on a carried process binds at that process's deployment and tenant (`programCaller`).
  */
 function call(program: Program, header: Header, work: CallWork): string | null {
   const refused = calledElement(program, header, work) ?? callBinding(program.options.calledElementResolution, work.binding) ??

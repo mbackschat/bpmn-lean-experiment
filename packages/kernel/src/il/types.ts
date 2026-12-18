@@ -22,7 +22,7 @@ import {
 } from "./types/expression.js";
 import type { Decision, DecisionResource } from "./types/decision.js";
 import {
-  callBindingSelects, type CallWork, callWorkSelects, callWorkNamesDefinition, type DefinitionRef, definitionRefEquals,
+  callBindingSelects, type CallerRef, type CallWork, callWorkSelects, callWorkNamesDefinition, type DefinitionRef, definitionRefEquals,
   type ProgramIdentity,
 } from "./types/reference.js";
 import type { JobPriorityOverride } from "./types/jobs.js";
@@ -54,8 +54,8 @@ export {
   type ScriptSource, ScriptSourceTag, scriptSourceRefusal,
 };
 export {
-  type CallBinding, CallBindingTag, callBindingSelects, type CallWork, callWorkSelects, callWorkNamesDefinition, type DefinitionRef,
-  definitionRefEquals, definitionRefEligibleFor, type ProgramIdentity,
+  type CallBinding, CallBindingTag, callBindingSelects, type CallerRef, type CallWork, callWorkSelects, callWorkNamesDefinition,
+  type DefinitionRef, definitionRefEquals, definitionRefEligibleFor, definitionRefOfTenant, type ProgramIdentity,
 } from "./types/reference.js";
 export { assertNever };
 export type { Connector, CorrelationCriterion, DataStoreRef, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
@@ -1371,12 +1371,12 @@ function itemScopeIndex(program: Program): ReadonlyMap<string, ElementId> {
 }
 
 /**
- * The carried processes a Call's selector admits for a caller deployed at `callerDeployment` (`callWorkSelects`);
+ * The carried processes a Call's selector admits for `caller` (`callWorkSelects`);
  * admission requires exactly one. Two versions of one key coexist because `Header.id` stays unique (PC-SCOPE-03).
  */
-export function programCalledProcessFor(program: Program, resolution: CalledElementResolution, callerDeployment: number | null,
+export function programCalledProcessFor(program: Program, resolution: CalledElementResolution, caller: CallerRef,
   work: CallWork): readonly CalledProcess[] {
-  const chosen = callWorkSelects(resolution, callerDeployment, work, program.processes.map((process) => process.definition));
+  const chosen = callWorkSelects(resolution, caller, work, program.processes.map((process) => process.definition));
   return program.processes.filter((process) => chosen.some((definition) => definitionRefEquals(definition, process.definition)));
 }
 
@@ -1399,15 +1399,15 @@ export function programDecisionDefinitions(program: Program): ReadonlyArray<read
 
 /**
  * Lean's `Program.decisionSelected?`: the decision a Business Rule Task's work selects for a caller deployed at
- * `callerDeployment`, with the resource that declares it and so resolves its required decisions, the one definition its
+ * `caller`, with the resource that declares it and so resolves its required decisions, the one definition its
  * literal key and binding admit (`callBindingSelects`); `null` for an expression key, none or several.
  */
-export function programDecisionSelected(program: Program, callerDeployment: number | null, work: RuleWork):
+export function programDecisionSelected(program: Program, caller: CallerRef, work: RuleWork):
   readonly [DecisionResource, Decision] | null {
   if (work.decision.tag !== ValueSourceTag.Literal) return null;
   const key = work.decision.value;
   const carried = programDecisionDefinitions(program);
-  const chosen = callBindingSelects(work.binding, callerDeployment, (definition) => definition.key === key, carried.map(([definition]) => definition));
+  const chosen = callBindingSelects(work.binding, caller, (definition) => definition.key === key, carried.map(([definition]) => definition));
   if (chosen.length !== 1) return null;
   const found = carried.find(([definition]) => definitionRefEquals(definition, chosen[0]!));
   return found === undefined ? null : [found[1], found[2]];
@@ -1417,8 +1417,8 @@ export function programDecisionSelected(program: Program, callerDeployment: numb
  * Lean's `Program.decisionFor?`: the decision `programDecisionSelected` selects. Admission refuses a key two resources
  * declare (`decision.duplicateId`), so under the admitted `latest` binding the key alone decides.
  */
-export function programDecisionFor(program: Program, callerDeployment: number | null, work: RuleWork): Decision | null {
-  return programDecisionSelected(program, callerDeployment, work)?.[1] ?? null;
+export function programDecisionFor(program: Program, caller: CallerRef, work: RuleWork): Decision | null {
+  return programDecisionSelected(program, caller, work)?.[1] ?? null;
 }
 
 /** The process-level elements of a called process. */
@@ -1455,12 +1455,15 @@ export function programProcessOf(program: Program, header: Header): CalledProces
 }
 
 /**
- * The deploy ordinal a Call on `header`'s element binds at: its copy's, for an element of another deployment's process
- * the program carries, else the program's own, so a process binds the same callees in every program that carries it
- * (PC-SCOPE-03).
+ * Lean's `Program.caller`: the caller a Call or a Business Rule Task on `header`'s element binds for, its copy's deploy
+ * ordinal and tenant, for an element of another deployment's process the program carries, else the program's own, so a
+ * process binds the same callees in every program that carries it (PC-SCOPE-03).
  */
-export function programCallerDeployment(program: Program, header: Header): number | null {
-  return programProcessOf(program, header)?.definition.deployment ?? program.identity.deployment;
+export function programCaller(program: Program, header: Header): CallerRef {
+  const process = programProcessOf(program, header);
+  return process !== null && process.definition.deployment !== null
+    ? { deployment: process.definition.deployment, tenant: process.definition.tenant }
+    : { deployment: program.identity.deployment, tenant: program.identity.tenant };
 }
 
 /**

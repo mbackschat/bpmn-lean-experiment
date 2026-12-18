@@ -19,7 +19,7 @@ public section
 namespace Kernel.Feature.Work.Call
 
 /-- The called process the Call on `header`'s element names, the one its selector admits at its caller's deployment
-(`Program.calledProcessFor`, `Program.callerDeployment`). An expression-named called element, a call of the root process
+(`Program.calledProcessFor`, `Program.caller`). An expression-named called element, a call of the root process
 and a selector admitting no process or several are refused at admission (`work.call.calledElementExpression`,
 `work.call.rootProcess`, `work.call.calledProcessMissing`, `work.call.ambiguous`). -/
 def calledProcess (ctx : Ctx) (header : Header) (work : CallWork) : Except Failure CalledProcess :=
@@ -28,7 +28,7 @@ def calledProcess (ctx : Ctx) (header : Header) (work : CallWork) : Except Failu
   | .expression _ => .error (.unsupported "work-call-called-element-expression")
   | .literal _ =>
     if ctx.program.callsRoot resolution work then .error (.unsupported "work-call-root-process")
-    else match ctx.program.calledProcessFor resolution (ctx.program.callerDeployment header) work with
+    else match ctx.program.calledProcessFor resolution (ctx.program.caller header) work with
       | [process] => .ok process
       | _ => .error (.semanticFailure .invariant "call-without-called-process")
 

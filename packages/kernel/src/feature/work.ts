@@ -37,6 +37,7 @@ import {
   type MultiInstance,
   type Program,
   type RuleWork,
+  type CallerRef,
   workUser,
   type TimerTrigger,
   type Value,
@@ -46,7 +47,7 @@ import {
   workCall,
   workScopeInLoop,
   workResults,
-  programCallerDeployment,
+  programCaller,
 } from "../il/types.js";
 import { workService, type ExternalErrorDefinition } from "../il/types/work.js";
 import {
@@ -216,7 +217,7 @@ function enterLocal(program: Program, header: Header, payload: ActivityPayload, 
  * task makes against the variables visible from its scope occurrence, and its evaluation.
  */
 export interface WorkHooks {
-  readonly runDecision: (program: Program, callerDeployment: number | null, work: RuleWork, variables: readonly Binding[]) =>
+  readonly runDecision: (program: Program, caller: CallerRef, work: RuleWork, variables: readonly Binding[]) =>
     Result<readonly [readonly Binding[], DecisionEvaluation]>;
   readonly criteriaHold: (state: State, scope: ScopeOccurrenceId, criteria: readonly CorrelationMatch[]) => Result<boolean>;
   /** `feature/subscriptions/delivery.ts#payloadBindings`: what a Message payload writes through the outputs that read it. */
@@ -363,7 +364,7 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
 function evaluateDecision(hooks: WorkHooks, ctx: Ctx, header: Header, work: RuleWork, occurrence: Occurrence,
   begun: State): Outcome {
   const scope = ownScope(begun, occurrence.id, occurrence.scope);
-  const decided = hooks.runDecision(ctx.program, programCallerDeployment(ctx.program, header), work, evalContext(begun, ctx.program, scope).variables);
+  const decided = hooks.runDecision(ctx.program, programCaller(ctx.program, header), work, evalContext(begun, ctx.program, scope).variables);
   if (!decided.ok) return decided;
   const [writes, evaluation] = decided.value;
   const state = recordDecision(begun, { occurrence: keyOf(begun, occurrence), evaluation });

@@ -1674,11 +1674,11 @@ CIB Seven `2.2.0` evaluates a `calledElement`, `calledElementVersion` or `called
 
 **Status:** Profile limitation; not a deviation
 
-CIB Seven `2.2.0` lets a Call name the tenant whose definitions it searches (`camunda:calledElementTenantId`, `BaseCallableElement.getDefinitionTenantId`). BPMN 2.0.2 has no tenant, and a population is one tenant-less deployment registry, so the kernel refuses a Call's tenant (`work.call.tenant`) and a carried definition bound to one (`process.definition.binding`).
+CIB Seven `2.2.0` lets a Call name the tenant whose definitions it searches (`camunda:calledElementTenantId`, `BaseCallableElement.getDefinitionTenantId`). BPMN 2.0.2 has no tenant, and a population is one tenant-less deployment registry, so the kernel refuses a Call's tenant (`work.call.tenant`) and a root or carried definition bound to one (`process.definition.binding`). The IL already carries the caller's tenant into a Call's and a Business Rule Task's selection (`CallerRef`, R-N2), which binds by key within it as CIB does, so admitting tenants later widens admission without reinterpreting a selection.
 
 **Evidence:** Pinned `CallableElementUtil.java:48`, `:64`, `:84-99`, `BpmnParse.java:4030-4039`; retained `call-binding-time/call-tenant-selector`, which CIB rolls back at invocation.
 
-**Boundary:** Call Activities and carried process definitions under every profile.
+**Boundary:** Call Activities, the root and carried process definitions under every profile.
 
 ### CIB-LIM-0034 — a recursive Call is refused
 

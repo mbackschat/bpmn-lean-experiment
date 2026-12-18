@@ -174,16 +174,16 @@ theorem envelope?_scope (header : Header) (payload : ScopePayload) :
   simp only [Element.envelope?]
 
 /-- A process a Call resolves to is one the program declares. -/
-theorem calledProcessFor_mem {program : Program} {resolution : CalledElementResolution} {callerDeployment : Option Nat}
+theorem calledProcessFor_mem {program : Program} {resolution : CalledElementResolution} {caller : CallerRef}
     {work : CallWork} {process : CalledProcess}
-    (member : process ∈ program.calledProcessFor resolution callerDeployment work) : process ∈ program.processes :=
+    (member : process ∈ program.calledProcessFor resolution caller work) : process ∈ program.processes :=
   (List.mem_filter.mp member).1
 
 /-- A Call that picks one process picks every process of that definition. -/
-theorem calledProcessFor_same {program : Program} {resolution : CalledElementResolution} {callerDeployment : Option Nat}
+theorem calledProcessFor_same {program : Program} {resolution : CalledElementResolution} {caller : CallerRef}
     {work : CallWork} {process other : CalledProcess}
-    (member : process ∈ program.calledProcessFor resolution callerDeployment work) (declared : other ∈ program.processes)
-    (same : other.definition = process.definition) : other ∈ program.calledProcessFor resolution callerDeployment work := by
+    (member : process ∈ program.calledProcessFor resolution caller work) (declared : other ∈ program.processes)
+    (same : other.definition = process.definition) : other ∈ program.calledProcessFor resolution caller work := by
   unfold Program.calledProcessFor at member ⊢
   exact List.mem_filter.mpr ⟨declared, same ▸ (List.mem_filter.mp member).2⟩
 

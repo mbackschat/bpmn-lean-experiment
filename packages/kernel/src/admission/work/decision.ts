@@ -8,7 +8,7 @@
  * entries in the FEEL unary-test subset whose kinds agree with their `typeRef`s. A refusal carries a stable code.
  */
 import {
-  BusinessRuleTask, CallBindingTag, MappingDialect, ValueSourceTag, assertNever, firstOf, parseJavaInt, programCallerDeployment, programDecisionFor, utf8ByteSize,
+  BusinessRuleTask, CallBindingTag, MappingDialect, ValueSourceTag, assertNever, firstOf, parseJavaInt, programCaller, programDecisionFor, utf8ByteSize,
   withinJavaInt, type Bounds, type Envelope, type Header, type Program, type RuleWork,
 } from "../../il/types.js";
 import {
@@ -298,7 +298,7 @@ export function task(program: Program, header: Header, work: RuleWork, envelope:
     case ValueSourceTag.Literal:
       return binding(work) ?? (work.tenant !== null ? "work.rule.tenant"
         : work.resultVariable === "decisionResult" ? "work.rule.resultVariable"
-        : programDecisionFor(program, programCallerDeployment(program, header), work) === null ? "work.rule.decisionMissing"
+        : programDecisionFor(program, programCaller(program, header), work) === null ? "work.rule.decisionMissing"
         : null);
   }
   return assertNever(work.decision);

@@ -793,12 +793,12 @@ function flow(read: FlowClosure.Reading, program: Program, entry: Flow): string 
 }
 
 /**
- * A called process's deployment, version and version tag are the population's stamps, which `Population.deploy`
- * validates against its registry (PC-SCOPE-03); the population has one tenant, so a tenant stays refused
- * (CIB-LIM-0033).
+ * Lean's `definitionBinding`: a process definition's deployment, version and version tag are the population's stamps,
+ * which `Population.deploy` validates against its registry (PC-SCOPE-03); the population has one tenant, so a tenant, the
+ * root process's or a called process's, stays refused (CIB-LIM-0033, R-N2).
  */
-function calledProcessBinding(process: CalledProcess): string | null {
-  return process.definition.tenant !== null ? "process.definition.binding" : null;
+function definitionBinding(tenant: string | null): string | null {
+  return tenant !== null ? "process.definition.binding" : null;
 }
 
 /**
@@ -1068,7 +1068,10 @@ function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
       return code === null ? [] : [{ code, element: holder, related: [], property: null }];
     });
     case Check.DecisionResources: return unlocated(Decision.resources(program));
-    case Check.CalledProcesses: return located(program.processes, (entry) => entry.definition.key, calledProcessBinding);
+    case Check.CalledProcesses:
+      return located([[program.identity.processId, program.identity.tenant] as const,
+        ...program.processes.map((entry) => [entry.definition.key, entry.definition.tenant] as const)],
+      ([key]) => key, ([, tenant]) => definitionBinding(tenant));
     case Check.EventSubProcesses: return levelRefusals(program, (elements) => processEventSubProcesses(elements));
     case Check.Flows: {
       const read = reading(program);

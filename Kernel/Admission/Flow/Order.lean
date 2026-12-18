@@ -90,7 +90,7 @@ def quick (reading : Reading) (program : Program) (element : Element) : Option B
     match (element.activity?).bind fun (_, payload) => payload.work.call? with
     | some work =>
       let called := program.calledProcessFor program.options.calledElementResolution
-        (program.callerDeployment element.header) work
+        (program.caller element.header) work
       some (!called.isEmpty && called.all fun process =>
         !(declaredIn program program.elements.length (program.processChildren process)).any awaitsStimulus)
     | none => some true

@@ -2904,7 +2904,7 @@ private theorem escaping_holds {reading : Reading} {program : Program} (canonica
       subst same
       obtain ⟨header, payload, isActivity, rfl⟩ := works
       refine raisersOf_settled List.countP_le_length (inner := (program.calledProcessFor
-        program.options.calledElementResolution (program.callerDeployment element.header) call).flatMap fun process =>
+        program.options.calledElementResolution (program.caller element.header) call).flatMap fun process =>
           declaredIn program program.elements.length (program.processChildren process)) ?_
         (List.mem_flatMap.mpr ⟨process, bound, declaredIn_of canonical headed ended level declared⟩) held ?_
       · unfold Kernel.Admission.Flow.callInteriors

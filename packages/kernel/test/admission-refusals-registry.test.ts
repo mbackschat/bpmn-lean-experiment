@@ -245,6 +245,13 @@ test("registry: a called-process binding is refused before flows and elements", 
   assert.equal(refusalOf(withOptions(refusedEverywhere(), { callBindingTime: "programAssembly" })), "process.definition.binding");
 });
 
+test("registry: a root process bound to a tenant is refused as a called process's is, under its own identifier", () => {
+  const program = base();
+  const tenanted = { ...program, identity: { ...(program.identity as Json), tenant: "tenant" } };
+  assert.equal(refusalOf(tenanted), "process.definition.binding");
+  assert.equal(refusalOf({ ...program, identity: { ...(program.identity as Json), tenant: null } }), null);
+});
+
 test("registry: a flow is refused before elements", () => {
   const program = withOptions(refusedEverywhere(), { callBindingTime: "programAssembly" });
   assert.equal(refusalOf({ ...program, processes: [] }), "flow.condition.foreign");

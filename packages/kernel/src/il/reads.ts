@@ -30,7 +30,7 @@ import {
   elementStart,
   eventPayloadThrow,
   elementHeader,
-  programCallerDeployment,
+  programCaller,
   programDecisionSelected,
   throwView,
   triggerView,
@@ -44,6 +44,7 @@ import {
   type ProfileOptions,
   type Program,
   type RuleWork,
+  type CallerRef,
   type Trigger,
   type UserWork,
   type ValueSource,
@@ -182,8 +183,8 @@ export function requiredInputs(decisions: readonly Decision[], fuel: number, dec
  * `decision.logic`, `decision.literalExpression`, `decision.inputExpression`, `decision.requirements`), so `workReads`
  * counts every name for them only to stay an over-approximation (R-47).
  */
-export function decisionInputs(program: Program, callerDeployment: number | null, work: RuleWork): readonly string[] | null {
-  const selected = programDecisionSelected(program, callerDeployment, work);
+export function decisionInputs(program: Program, caller: CallerRef, work: RuleWork): readonly string[] | null {
+  const selected = programDecisionSelected(program, caller, work);
   return selected === null ? null : requiredInputs(selected[0].decisions, selected[0].decisions.length + 1, selected[1]);
 }
 
@@ -224,7 +225,7 @@ export function workReads(program: Program, element: Element): NameSet {
   const user = workUser(work);
   const call = workCall(work);
   const names = reader === null ? [] : reader.rule === null ? null
-    : decisionInputs(program, programCallerDeployment(program, elementHeader(element)), reader.rule);
+    : decisionInputs(program, programCaller(program, elementHeader(element)), reader.rule);
   return union(names === null ? { names: [], all: true } : { names, all: false },
     union(user === null ? noNames : userReads(program.options, user), call === null ? noNames : callReads(call)));
 }

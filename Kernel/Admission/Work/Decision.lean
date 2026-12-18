@@ -178,7 +178,7 @@ def task (program : Program) (header : Header) (work : RuleWork) (envelope : Env
     binding <|>
       (if work.tenant.isSome then some "work.rule.tenant"
        else if work.resultVariable == some "decisionResult" then some "work.rule.resultVariable"
-       else if (program.decisionFor? (program.callerDeployment header) work).isNone then some "work.rule.decisionMissing"
+       else if (program.decisionFor? (program.caller header) work).isNone then some "work.rule.decisionMissing"
        else none)
 
 end Kernel.Admission.Work.Decision

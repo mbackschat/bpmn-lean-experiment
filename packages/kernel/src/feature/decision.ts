@@ -24,6 +24,7 @@ import {
   withinJavaInt,
   type Program,
   type RuleWork,
+  type CallerRef,
   type Value,
   intValue,
 } from "../il/types.js";
@@ -570,10 +571,10 @@ function mapResult(mapping: DecisionResultMapping, results: readonly Entries[]):
  * and the evaluation itself, which CIB records in its history either way.
  * The mapped value lies in the value domain as every variable value does; CIB stores one of any size (CIB-LIM-0140).
  */
-export function runDecision(program: Program, callerDeployment: number | null, work: RuleWork, variables: Entries):
+export function runDecision(program: Program, caller: CallerRef, work: RuleWork, variables: Entries):
   Result<readonly [Entries, DecisionEvaluation]> {
   if (work.decision.tag !== ValueSourceTag.Literal) return failed(FailureTag.Unsupported, "work-rule-decision-expression");
-  const decision = programDecisionFor(program, callerDeployment, work);
+  const decision = programDecisionFor(program, caller, work);
   if (decision === null) return failed(FailureTag.Unsupported, "work-rule-decision-missing");
   if (decision.logic.tag !== DecisionLogicTag.Table) return failed(FailureTag.Unsupported, "decision-logic");
   const results = tableResults(decision.logic.value, variables);

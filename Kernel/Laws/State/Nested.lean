@@ -63,7 +63,7 @@ inductive LiesIn (program : Program) (holder : ScopeOccurrence) (id : ElementId)
       callElement.activity? = some (header, payload) → payload.work.call? = some work →
       program.element? id = some element → program.processOf element.header = some process →
       bound ∈ program.calledProcessFor program.options.calledElementResolution
-        (program.callerDeployment callElement.header) work →
+        (program.caller callElement.header) work →
       bound.definition = process.definition → LiesIn program holder id
 
 /-- Work of `id` lies in `holder` as `LiesIn` says, or one IL level below what lies there: DC26's Event Sub-Process

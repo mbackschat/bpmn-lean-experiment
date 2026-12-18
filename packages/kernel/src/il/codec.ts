@@ -765,7 +765,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
 const program = struct<Program>("Program", {
   identity: struct("ProgramIdentity", {
     processId: string, namespace: option(string), sourceSha256: string, profile: string, deployment: option(nat),
-    version: option(nat), versionTag: option(string),
+    version: option(nat), versionTag: option(string), tenant: option(string),
   }),
   options: profileOptions,
   elements: list(element),

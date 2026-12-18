@@ -311,7 +311,7 @@ it, each completing beside the other: the holder may run twice (`runsTwice`), or
 def heldTwice (reading : Reading) (program : Program) (holder : Element) : Bool :=
   runsTwice reading program (program.elements.length + 1) holder ||
     ((holder.activity?.bind fun (_, payload) => payload.work.call?).map fun work =>
-      (program.calledProcessFor program.options.calledElementResolution (program.callerDeployment holder.header) work).any
+      (program.calledProcessFor program.options.calledElementResolution (program.caller holder.header) work).any
         fun process => (callers program process).length ≥ 2).getD false
 
 /-- Whether the Scope or Call `id` may be open twice at once (`heldTwice`). -/

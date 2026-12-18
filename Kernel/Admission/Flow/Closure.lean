@@ -156,7 +156,7 @@ def startingSubProcesses (level : List Element) (starts : Subscription → Bool)
 def callers (program : Program) (process : CalledProcess) : List Element :=
   program.elements.filter fun element =>
     (element.activity?.bind fun (_, payload) => payload.work.call?).any fun work =>
-      (program.calledProcessFor program.options.calledElementResolution (program.callerDeployment element.header) work).any
+      (program.calledProcessFor program.options.calledElementResolution (program.caller element.header) work).any
         (·.definition == process.definition)
 
 /-- Whether `found` holds an element with `element`'s identifier. -/
@@ -392,7 +392,7 @@ def queuedBeside (reading : Reading) (program : Program) (element : Element) : L
 deployment. -/
 def calledLevel (program : Program) (element : Element) : List Element :=
   ((element.activity?.bind fun (_, payload) => payload.work.call?).map fun work =>
-    (program.calledProcessFor program.options.calledElementResolution (program.callerDeployment element.header)
+    (program.calledProcessFor program.options.calledElementResolution (program.caller element.header)
       work).flatMap program.processChildren).getD []
 
 /-- The none starts of the level a Call's entry opens. The entry begins only the first of the bound process's
@@ -517,7 +517,7 @@ def caughtWithin (reading : Reading) (program : Program) (element : Element) (co
 /-- Every Call Activity with the elements declared in the processes its selector binds. -/
 def callInteriors (program : Program) : List (Element × List Element) :=
   program.elements.filterMap fun element => (element.activity?.bind fun (_, payload) => payload.work.call?).map fun work =>
-    (element, (program.calledProcessFor program.options.calledElementResolution (program.callerDeployment element.header)
+    (element, (program.calledProcessFor program.options.calledElementResolution (program.caller element.header)
       work).flatMap fun process => declaredIn program program.elements.length (program.processChildren process))
 
 /-- `found` and, round by round, the Calls of `interiors` with a member of `found` inside that `passes` admits, until a round

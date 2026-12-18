@@ -23,7 +23,7 @@ import {
   definitionRefEquals,
   programBoundary,
   programCalledProcessFor,
-  programCallerDeployment,
+  programCaller,
   programChildren,
   programProcessChildren,
   programElement,
@@ -227,7 +227,7 @@ export function callers(program: Program, process: CalledProcess): Element[] {
     const activity = elementActivity(element);
     const work = activity === null ? null : workCall(activity[1].work);
     return work !== null && programCalledProcessFor(program, program.options.calledElementResolution,
-      programCallerDeployment(program, elementHeader(element)), work).some((called) => definitionRefEquals(called.definition, process.definition));
+      programCaller(program, elementHeader(element)), work).some((called) => definitionRefEquals(called.definition, process.definition));
   });
 }
 
@@ -513,7 +513,7 @@ export function calledLevel(program: Program, element: Element): Element[] {
   const activity = elementActivity(element);
   const work = activity === null ? null : workCall(activity[1].work);
   return work === null ? [] : programCalledProcessFor(program, program.options.calledElementResolution,
-    programCallerDeployment(program, elementHeader(element)), work).flatMap((process) => programProcessChildren(program, process));
+    programCaller(program, elementHeader(element)), work).flatMap((process) => programProcessChildren(program, process));
 }
 
 /**
@@ -688,7 +688,7 @@ const callInteriors = (program: Program): (readonly [Element, readonly Element[]
   const activity = elementActivity(element);
   const work = activity === null ? null : workCall(activity[1].work);
   return work === null ? [] : [[element, programCalledProcessFor(program, program.options.calledElementResolution,
-    programCallerDeployment(program, elementHeader(element)), work)
+    programCaller(program, elementHeader(element)), work)
     .flatMap((process) => declaredIn(program, program.elements.length, programProcessChildren(program, process)))] as const];
 });
 

@@ -365,7 +365,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const program: KernelJson = {
       identity: {
         processId: requireId(ctx.rootProcess), namespace: targetNamespace, sourceSha256: parsed.sha256, profile: source.profile,
-        deployment: null, version: null, versionTag,
+        deployment: null, version: null, versionTag, tenant: null,
       },
       options,
       elements,

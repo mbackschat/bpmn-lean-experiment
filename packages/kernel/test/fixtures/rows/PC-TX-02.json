@@ -6,7 +6,8 @@
     "profile": "bpmn-2.0.2",
     "deployment": null,
     "version": null,
-    "versionTag": null
+    "versionTag": null,
+    "tenant": null
   },
   "options": {
     "relations": [

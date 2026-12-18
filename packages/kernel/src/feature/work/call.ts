@@ -16,7 +16,7 @@ import {
   elementActivity,
   elementStart,
   programCalledProcessFor,
-  programCallerDeployment,
+  programCaller,
   programCallsRoot,
   programElement,
   programProcessChildren,
@@ -63,7 +63,7 @@ import { ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, ctxRequireMap
 
 /**
  * The called process the Call on `header`'s element names, the one its selector admits at its caller's deployment
- * (`programCalledProcessFor`, `programCallerDeployment`). An expression-named called element, a call of the root
+ * (`programCalledProcessFor`, `programCaller`). An expression-named called element, a call of the root
  * process and a selector admitting no process or several are refused at admission (`work.call.calledElementExpression`,
  * `work.call.rootProcess`, `work.call.calledProcessMissing`, `work.call.ambiguous`).
  */
@@ -75,8 +75,7 @@ function calledProcess(ctx: Ctx, header: Header, work: CallWork): Result<CalledP
       return failed(FailureTag.Unsupported, "work-call-called-element-expression");
     case ValueSourceTag.Literal: {
       if (programCallsRoot(ctx.program, resolution, work)) return failed(FailureTag.Unsupported, "work-call-root-process");
-      const deployment = programCallerDeployment(ctx.program, header);
-      const [process, ...others] = programCalledProcessFor(ctx.program, resolution, deployment, work);
+      const [process, ...others] = programCalledProcessFor(ctx.program, resolution, programCaller(ctx.program, header), work);
       return process === undefined || others.length > 0
         ? semanticFailure(SemanticCause.Invariant, "call-without-called-process")
         : committed(process);

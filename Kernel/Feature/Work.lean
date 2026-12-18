@@ -28,7 +28,7 @@ decision selected for its caller's deployment (`Program.decisionFor?`). `criteri
 `Kernel.Feature.Correlation.criteriaHold`: whether a delivery's API criteria hold for a Receive Task waiting in a scope
 occurrence (CIB-EXT-0025). -/
 structure WorkHooks where
-  runDecision : Program → Option Nat → RuleWork → List (String × Value) →
+  runDecision : Program → CallerRef → RuleWork → List (String × Value) →
       Except Failure (List (String × Value) × DecisionEvaluation) :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "work-rule") -- a registry without the hook
   criteriaHold : State → ScopeOccurrenceId → List CorrelationMatch → Except Failure Bool :=
@@ -86,7 +86,7 @@ def evaluateDecision (hooks : WorkHooks) (ctx : Ctx) (header : Header) (work : R
     (state : State) : Outcome := do
   let scope := state.ownScope occurrence.id occurrence.scope
   let (writes, evaluation) ←
-    hooks.runDecision ctx.program (ctx.program.callerDeployment header) work (state.evalContext ctx.program scope).variables
+    hooks.runDecision ctx.program (ctx.program.caller header) work (state.evalContext ctx.program scope).variables
   let state := state.recordDecision { occurrence := state.keyOf occurrence, evaluation }
   let result := if writes.isEmpty then state
     else state.signal (.write scope writes { rule := .outward, source := .occurrence (state.keyOf occurrence) })

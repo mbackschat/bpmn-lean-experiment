@@ -127,8 +127,8 @@ where a name cannot be told: a decision key that is an expression or names no de
 Admission refuses each (`work.rule.decisionExpression`, `work.rule.decisionMissing`, `decision.logic`,
 `decision.literalExpression`, `decision.inputExpression`, `decision.requirements`), so `workReads` counts every name for
 them only to stay an over-approximation (R-47: the read set holds before the requirements are admitted). -/
-def decisionInputs (program : Program) (callerDeployment : Option Nat) (work : RuleWork) : Option (List String) := do
-  let (resource, decision) ← program.decisionSelected? callerDeployment work
+def decisionInputs (program : Program) (caller : CallerRef) (work : RuleWork) : Option (List String) := do
+  let (resource, decision) ← program.decisionSelected? caller work
   requiredInputs resource.decisions (resource.decisions.length + 1) decision
 
 /-- What a User Task reads as it opens: every field it publishes (`Kernel.Feature.Work.userTaskDetail`), its
@@ -153,7 +153,7 @@ def workReads (program : Program) (element : Element) : NameSet :=
   let read : NameSet := match work.bind Work.reader? with
     | some (.inl _) => { all := true }
     | some (.inr rule) =>
-      ((decisionInputs program (program.callerDeployment element.header) rule).map fun names => { names }).getD { all := true }
+      ((decisionInputs program (program.caller element.header) rule).map fun names => { names }).getD { all := true }
     | none => {}
   read.union ((((work.bind Work.user?).map (userReads program.options)).getD {}).union
     (((work.bind Work.call?).map callReads).getD {}))

@@ -25,7 +25,7 @@ import {
   firstOf,
   programBoundary,
   programCalledProcessFor,
-  programCallerDeployment,
+  programCaller,
   programChildren,
   programElement,
   programInCalledProcess,
@@ -585,7 +585,7 @@ function heldTwice(reading: Reading, program: Program, holder: Element): boolean
   const activity = elementActivity(holder);
   const work = activity === null ? null : workCall(activity[1].work);
   return work !== null && programCalledProcessFor(program, program.options.calledElementResolution,
-    programCallerDeployment(program, elementHeader(holder)), work).some((process) => callers(program, process).length >= 2);
+    programCaller(program, elementHeader(holder)), work).some((process) => callers(program, process).length >= 2);
 }
 
 /** Whether the Scope or Call `id` may be open twice at once (`heldTwice`). */

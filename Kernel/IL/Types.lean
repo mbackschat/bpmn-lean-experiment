@@ -971,11 +971,11 @@ included. Element identifiers are unique, so at most one Scope declares it. -/
 def itemScope? (program : Program) (name : String) : Option ElementId :=
   (program.elements.find? fun element => ((element.scope?).map (·.2.items.contains name)).getD false).map (·.header.id)
 
-/-- The carried processes a Call's selector admits for a caller deployed at `callerDeployment` (`CallWork.selects`);
+/-- The carried processes a Call's selector admits for `caller` (`CallWork.selects`);
 admission requires exactly one. Two versions of one key coexist because `Header.id` stays unique (PC-SCOPE-03). -/
-def calledProcessFor (program : Program) (resolution : CalledElementResolution) (callerDeployment : Option Nat)
+def calledProcessFor (program : Program) (resolution : CalledElementResolution) (caller : CallerRef)
     (work : CallWork) : List CalledProcess :=
-  let chosen := work.selects resolution callerDeployment (program.processes.map (·.definition))
+  let chosen := work.selects resolution caller (program.processes.map (·.definition))
   program.processes.filter (chosen.contains ·.definition)
 
 /-- Whether a Call names the root process: by QName under `qualifiedName`, by key text under `cibKey`. -/
@@ -990,21 +990,21 @@ def decisionDefinitions (program : Program) : List (DefinitionRef × DecisionRes
        deployment := resource.deployment, tenant := resource.tenant, sourceSha256 := some resource.sourceSha256 },
      resource, decision)
 
-/-- The decision a Business Rule Task's work selects for a caller deployed at `callerDeployment`, with the resource that
+/-- The decision a Business Rule Task's work selects for `caller`, with the resource that
 declares it and so resolves its required decisions: the one definition its literal key and binding admit
 (`CallBinding.selects`), `none` for an expression key, none or several. -/
-def decisionSelected? (program : Program) (callerDeployment : Option Nat) (work : RuleWork) :
+def decisionSelected? (program : Program) (caller : CallerRef) (work : RuleWork) :
     Option (DecisionResource × Decision) := do
   let key ← work.decision.literal?
   let carried := program.decisionDefinitions
-  match work.binding.selects callerDeployment (·.key == key) (carried.map (·.1)) with
+  match work.binding.selects caller (·.key == key) (carried.map (·.1)) with
   | [chosen] => (carried.find? (·.1 == chosen)).map (·.2)
   | _ => none
 
 /-- The decision `decisionSelected?` selects. Admission refuses a key two resources declare (`decision.duplicateId`), so
 under the admitted `latest` binding the key alone decides. -/
-def decisionFor? (program : Program) (callerDeployment : Option Nat) (work : RuleWork) : Option Decision :=
-  (program.decisionSelected? callerDeployment work).map (·.2)
+def decisionFor? (program : Program) (caller : CallerRef) (work : RuleWork) : Option Decision :=
+  (program.decisionSelected? caller work).map (·.2)
 
 /-- The process-level elements of a called process. -/
 def processChildren (program : Program) (process : CalledProcess) : List Element :=
@@ -1030,11 +1030,13 @@ def processOf (program : Program) (header : Header) : Option CalledProcess :=
   let top := outermost program.elements.length header.id
   program.processes.find? (·.children.contains top)
 
-/-- The deploy ordinal a Call on `header`'s element binds at: its copy's, for an element of another deployment's process
-the program carries, else the program's own, so a process binds the same callees in every program that carries it
-(PC-SCOPE-03). -/
-def callerDeployment (program : Program) (header : Header) : Option Nat :=
-  ((program.processOf header).bind (·.definition.deployment)).orElse fun _ => program.identity.deployment
+/-- The caller a Call or a Business Rule Task on `header`'s element binds for: its copy's deploy ordinal and tenant, for
+an element of another deployment's process the program carries, else the program's own, so a process binds the same
+callees in every program that carries it (PC-SCOPE-03). -/
+def caller (program : Program) (header : Header) : CallerRef :=
+  match (program.processOf header).filter (·.definition.deployment.isSome) with
+  | some process => { deployment := process.definition.deployment, tenant := process.definition.tenant }
+  | none => { deployment := program.identity.deployment, tenant := program.identity.tenant }
 
 /-- The source element type of an element or boundary, which semantic publication shows. A boundary has no header; BPMN
 has one element type for it. -/

@@ -547,7 +547,7 @@ theorem requiredInputs_required {decisions : List Decision} {fuel : Nat} {decisi
 
 /-- A Business Rule Task reads each name its decision's read set holds (`decisionInputs`). -/
 theorem beginReads_rule_names (program : Program) (header : Header) (work : RuleWork) (envelope : Envelope)
-    {names : List String} (inputs : decisionInputs program (program.callerDeployment header) work = some names)
+    {names : List String} (inputs : decisionInputs program (program.caller header) work = some names)
     {name : String} (member : name ∈ names) :
     name ∈ (beginReads program (.activity header { work := .rule work, envelope })).names := by
   simp only [NameSet.union, beginReads, envelope?_activity, Option.map_some, Option.getD_some, workReads, activity?_activity,
@@ -556,7 +556,7 @@ theorem beginReads_rule_names (program : Program) (header : Header) (work : Rule
 /-- A Business Rule Task whose literal key names a decision table reads each variable input of that table. -/
 theorem beginReads_rule (program : Program) (header : Header) (work : RuleWork) (envelope : Envelope)
     {resource : DecisionResource} {decision : Decision} {table : DecisionTable}
-    (found : program.decisionSelected? (program.callerDeployment header) work = some (resource, decision))
+    (found : program.decisionSelected? (program.caller header) work = some (resource, decision))
     (logic : decision.logic = .table table) {input : DecisionInput}
     {name : String} (listed : input ∈ table.inputs) (reads : input.expression = .variable name) :
     (beginReads program (.activity header { work := .rule work, envelope })).all = true ∨
@@ -565,7 +565,7 @@ theorem beginReads_rule (program : Program) (header : Header) (work : RuleWork) 
       | .variable name => some name
       | .foreign _ => none :=
     List.mem_filterMap.mpr ⟨input, listed, by simp only [reads]⟩
-  rcases inputs : decisionInputs program (program.callerDeployment header) work with _ | names
+  rcases inputs : decisionInputs program (program.caller header) work with _ | names
   · left
     simp only [NameSet.union, beginReads, envelope?_activity, Option.map_some, Option.getD_some, workReads, activity?_activity,
       reader?_rule, Option.bind_some, header_activity, inputs, Option.map_none, Option.getD_none, Bool.or_true, Bool.true_or]
@@ -584,8 +584,8 @@ theorem beginReads_rule (program : Program) (header : Header) (work : RuleWork) 
 set covers required decisions before admission admits them (`decision.requirements`). -/
 theorem beginReads_required (program : Program) (header : Header) (work : RuleWork) (envelope : Envelope)
     {resource : DecisionResource} {decision : Decision} {names : List String}
-    (found : program.decisionSelected? (program.callerDeployment header) work = some (resource, decision))
-    (inputs : decisionInputs program (program.callerDeployment header) work = some names)
+    (found : program.decisionSelected? (program.caller header) work = some (resource, decision))
+    (inputs : decisionInputs program (program.caller header) work = some names)
     {href : String} {next : Decision} (required : href ∈ decision.requires)
     (located : resource.decisions.find? (fun each => "#" ++ each.id == href) = some next) {own : List String}
     (table : tableInputs? next = some own) {name : String} (member : name ∈ own) :

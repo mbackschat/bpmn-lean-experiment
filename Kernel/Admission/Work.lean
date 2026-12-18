@@ -367,7 +367,7 @@ def callBinding (resolution : CalledElementResolution) (binding : CallBinding) :
 
 /-- The carried process a Call on `header`'s element binds, when its selector admits exactly one. -/
 def boundProcess (program : Program) (header : Header) (work : CallWork) : Option CalledProcess :=
-  match program.calledProcessFor program.options.calledElementResolution (program.callerDeployment header) work with
+  match program.calledProcessFor program.options.calledElementResolution (program.caller header) work with
   | [process] => some process
   | _ => none
 
@@ -399,7 +399,7 @@ def cycle (program : Program) (header : Header) (work : CallWork) : Option Strin
 only within the caller's document; a callee of another deployment has no correspondence the program carries
 (CIB-LIM-0035). -/
 def dataAcrossDeployments (program : Program) (header : Header) (work : CallWork) : Option String :=
-  let deployment := program.callerDeployment header
+  let deployment := (program.caller header).deployment
   if (copiedMappings (work.inputs ++ work.outputs)).any (·.dialect == .dataAssociation) &&
       ((boundProcess program header work).map (·.definition.deployment)).any (· != deployment) then
     some "work.call.dataAcrossDeployments"
@@ -410,21 +410,21 @@ admits (`callBinding`), carries no business key or tenant and maps its data expl
 never in the envelope. Under `CalledElementResolution.qualifiedName` the literal is a QName, and one whose prefix has no
 namespace binding names nothing (`Semantic.xsd:149`). A carried process eligible for the Call's caller must answer the
 name before the binding is read, and exactly one the whole selector (`Program.calledProcessFor`); a Call on a carried
-process binds at that process's deployment (`Program.callerDeployment`, PC-SCOPE-03). -/
+process binds at that process's deployment and tenant (`Program.caller`, PC-SCOPE-03). -/
 def call (program : Program) (header : Header) (work : CallWork) : Option String :=
   let resolution := program.options.calledElementResolution
-  let deployment := program.callerDeployment header
+  let caller := program.caller header
   let element : Option String :=
     match work.calledElement with
     | .literal _ =>
       if resolution == .qualifiedName && work.calledQName.isNone then some "work.call.calledElementUnbound"
       else if program.callsRoot resolution work then some "work.call.rootProcess"
       else if program.processes.any (fun process =>
-          process.definition.eligibleFor deployment && work.namesDefinition resolution process.definition) then none
+          process.definition.eligibleFor caller.deployment && work.namesDefinition resolution process.definition) then none
       else some "work.call.calledProcessMissing"
     | .expression _ => some "work.call.calledElementExpression"
   let selected : Option String :=
-    match program.calledProcessFor resolution deployment work with
+    match program.calledProcessFor resolution caller work with
     | [_] => none
     | [] => some "work.call.calledProcessMissing"
     | _ :: _ :: _ => some "work.call.ambiguous"

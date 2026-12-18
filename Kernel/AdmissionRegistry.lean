@@ -506,11 +506,11 @@ def flow (reading : Admission.Flow.Reading) (program : Program) (entry : Flow) :
     Admission.Flow.conditionalOutflow program entry <|>
     Admission.Scopes.eventSubProcessFlow program entry <|> Admission.Flow.Concurrency.concurrentBranches reading program entry
 
-/-- A called process's deployment, version and version tag are the population's stamps, which `Population.deploy`
-validates against its registry (PC-SCOPE-03); the population has one tenant, so a tenant stays refused
-(CIB-LIM-0033). -/
-def calledProcessBinding (process : CalledProcess) : Option String :=
-  if process.definition.tenant.isSome then some "process.definition.binding" else none
+/-- A process definition's deployment, version and version tag are the population's stamps, which `Population.deploy`
+validates against its registry (PC-SCOPE-03); the population has one tenant, so a tenant, the root process's or a
+called process's, stays refused (CIB-LIM-0033, R-N2). -/
+def definitionBinding (tenant : Option String) : Option String :=
+  if tenant.isSome then some "process.definition.binding" else none
 
 /-- A process not marked executable (BPMN 2.0.2 Table 10.1 `isExecutable`) has no execution meaning; pinned
 `BpmnParse:560-574` deploys none (CIB-LIM-0008) (PC-BASIC-04). The process-level check also refuses a process's
@@ -675,7 +675,8 @@ def Check.findings (program : Program) (check : Check) : List AdmissionRefusal :
   | .listeners => (listenerHolders program).filterMap fun (holder, site, declared) =>
       (Admission.Listeners.siteRefusal program.options.bounds (Admission.Work.delegateRoot program) site declared).map ({ code := ·, element := some holder })
   | .decisionResources => unlocated (Admission.Work.Decision.resources program)
-  | .calledProcesses => located program.processes (·.definition.key) calledProcessBinding
+  | .calledProcesses => located ((program.identity.processId, program.identity.tenant) ::
+      program.processes.map fun process => (process.definition.key, process.definition.tenant)) (·.1) (definitionBinding ·.2)
   | .eventSubProcesses => levelRefusals program fun elements _ => processEventSubProcesses elements
   | .flows => located program.flows (·.id.value) (flow (reading program) program)
   | .elements => located program.elements elementId (element program (program.elements.filter (reading program).compensates))

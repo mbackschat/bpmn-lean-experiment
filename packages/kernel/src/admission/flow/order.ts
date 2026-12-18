@@ -31,7 +31,7 @@ import {
   elementIsCompensationActivity,
   elementScope,
   programCalledProcessFor,
-  programCallerDeployment,
+  programCaller,
   programElement,
   programProcessChildren,
   scopeKindStart,
@@ -144,7 +144,7 @@ function quick(reading: Reading, program: Program, element: Element): boolean | 
   const work = activity === null ? null : workCall(activity[1].work);
   if (work === null) return true;
   const called = programCalledProcessFor(program, program.options.calledElementResolution,
-    programCallerDeployment(program, elementHeader(element)), work);
+    programCaller(program, elementHeader(element)), work);
   return called.length > 0 && called.every((process) =>
     !declaredIn(program, program.elements.length, programProcessChildren(program, process)).some(awaitsStimulus));
 }

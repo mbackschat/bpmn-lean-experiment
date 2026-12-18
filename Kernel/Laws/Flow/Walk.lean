@@ -73,7 +73,7 @@ def EnteredChildren (program : Program) (scope : ElementId) (child : Element) : 
 /-- `call` is a Call Activity whose selector binds `process`. -/
 def Calls (program : Program) (call : Element) (process : CalledProcess) : Prop :=
   ∃ header payload work, call.activity? = some (header, payload) ∧ payload.work.call? = some work ∧
-    ∃ bound ∈ program.calledProcessFor program.options.calledElementResolution (program.callerDeployment call.header)
+    ∃ bound ∈ program.calledProcessFor program.options.calledElementResolution (program.caller call.header)
       work, bound.definition = process.definition
 
 /-! ## What an element is, for the walk -/
@@ -313,7 +313,7 @@ inductive RaisesError (program : Program) : Element → Option String → Prop w
   | call {element inner : Element} {work : Work} {call : CallWork} {process : CalledProcess} {code : Option String} :
       WorkOf element work → work.call? = some call →
       process ∈ program.calledProcessFor program.options.calledElementResolution
-        (program.callerDeployment element.header) call →
+        (program.caller element.header) call →
       DeclaredIn program (program.processChildren process) inner → RaisesError program inner code →
       ¬ CaughtWithin program inner code → RaisesError program element code
 
@@ -603,7 +603,7 @@ inductive Entering (program : Program) (element : Element) : Visit → Prop wher
 caller's deployment. -/
 def CalledLevel (program : Program) (element : Element) (level : List Element) : Prop :=
   ∃ work, (element.activity?.bind fun (_, payload) => payload.work.call?) = some work ∧
-    ∃ process ∈ program.calledProcessFor program.options.calledElementResolution (program.callerDeployment element.header)
+    ∃ process ∈ program.calledProcessFor program.options.calledElementResolution (program.caller element.header)
       work, level = program.processChildren process
 
 /-- The visits a Call's entry makes in the called instance it starts (BPMN 2.0.2 §10.3.6,
@@ -653,7 +653,7 @@ def VisitWithdraws (program : Program) (walk : Walk) (chain : List ElementId) : 
 def OpensLevel (program : Program) (element : Element) (level : List Element) : Prop :=
   (∃ header payload, element.scope? = some (header, payload) ∧ level = program.children (some header.id)) ∨
     ∃ header payload work process, element.activity? = some (header, payload) ∧ payload.work.call? = some work ∧
-      process ∈ program.calledProcessFor program.options.calledElementResolution (program.callerDeployment element.header)
+      process ∈ program.calledProcessFor program.options.calledElementResolution (program.caller element.header)
         work ∧ level = program.processChildren process
 
 /-- A start Event of the root process, whose start arms the root's Event Sub-Process starts. -/

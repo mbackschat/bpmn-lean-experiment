@@ -721,7 +721,7 @@ theorem calledProcess_mem {ctx : Ctx} {header : Header} {work : CallWork} {proce
   · rename_i found
     cases resolved
     have member : process ∈ ctx.program.calledProcessFor ctx.program.options.calledElementResolution
-        (ctx.program.callerDeployment header) work := by
+        (ctx.program.caller header) work := by
       rw [found]; exact List.mem_singleton_self _
     exact Laws.IL.calledProcessFor_mem member
   · cases resolved
