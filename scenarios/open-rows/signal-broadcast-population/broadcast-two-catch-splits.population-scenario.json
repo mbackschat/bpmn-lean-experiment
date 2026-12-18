@@ -1,0 +1,60 @@
+{
+  "kind": "populationScenario",
+  "id": "signal-broadcast-population-broadcast-two-catch-splits",
+  "profile": "cibseven-2.2.0",
+  "definitions": [
+    {
+      "definitionRef": "two-catch-splits",
+      "bpmn": {
+        "id": "signal-broadcast-population-two-catch-splits",
+        "relativePath": "scenarios/open-rows/signal-broadcast-population/two-catch-splits.bpmn",
+        "sha256": "b30fa1788aa9ba0d7df126930bd219f5c995c67bac2fd3f1a2e6fd4bd1db80e3",
+        "sourceOverlay": null
+      }
+    }
+  ],
+  "steps": [
+    {
+      "kind": "instance",
+      "definitionRef": "two-catch-splits",
+      "instanceId": "Trace_1",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s01-start-trace-1",
+        "instanceId": "Trace_1",
+        "variables": [
+          {
+            "name": "trace",
+            "value": {
+              "kind": "integer",
+              "value": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "broadcast",
+      "commandId": "s02-broadcast-go",
+      "address": {
+        "name": "go"
+      },
+      "variables": [],
+      "at": 10
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.5.4",
+      "BPMN 2.0.2 Clause 13.2",
+      "BPMN 2.0.2 Clause 13.5.1"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/SignalEventReceivedCmd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionDestroyScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/interceptor/CommandInvocationContext.java"
+    ]
+  }
+}
