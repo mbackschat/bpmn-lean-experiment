@@ -1128,12 +1128,13 @@ function deliveryTarget(state: State, element: string, host: OccurrenceId): read
 /**
  * Lean's `fireDelivery`: a Signal delivery job's run (R-35): its anchor completes by no flow and the Signal item it
  * delivers to fires with no variables, as `eventReceived(null, false)` delivers none (`ProcessEventJobHandler.java:42-45`,
- * `SignalEventHandler.java:61-73`).
+ * `SignalEventHandler.java:61-73`). With that item gone the run fires nothing, as CIB's job runs as a no-op once its
+ * subscription is gone (`:42-45`).
  */
 function fireDelivery(item: OpenItem, host: OccurrenceId, state: State): Outcome {
   const completed = signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), outputValues([]), WriteRule.Outward));
   const target = deliveryTarget(state, item.element, host);
-  if (target === null) return semanticFailure(SemanticCause.Invariant, "delivery-without-signal-item");
+  if (target === null) return committed(completed);
   const trigger = { tag: DeliveryTriggerTag.Signal, address: target[1].address, reach: SignalReach.Broadcast } as const;
   return committed(signal(completed, { tag: SignalTag.Fire, item: target[0].id, fired: { tag: FiredTag.Signal, firing: { trigger, payload: null, variables: [] } } }));
 }

@@ -1387,6 +1387,8 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
           obtain ⟨present, signalled⟩ := deliveryTarget_some found
           exact ops.deliver _ _ _ _ _ holds member site present (by rw [signalled]; rfl)
         · cases ran
+          exact ops.closeComplete _ _ _ _ holds member (by rw [site]; nofun)
+            (fun _ same => by cases same; exact nofun)
       · cases ran
     · cases ran
 

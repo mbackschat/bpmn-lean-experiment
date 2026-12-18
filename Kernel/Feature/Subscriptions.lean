@@ -624,12 +624,13 @@ def deliveryTarget (state : State) (element : ElementId) (host : OccurrenceId) :
     else none
 
 /-- A Signal delivery job's run (R-35): its anchor completes by no flow and the Signal item it delivers to fires with no
-variables, as `eventReceived(null, false)` delivers none (`ProcessEventJobHandler.java:42-45`, `SignalEventHandler.java:61-73`). -/
+variables, as `eventReceived(null, false)` delivers none (`ProcessEventJobHandler.java:42-45`, `SignalEventHandler.java:61-73`).
+With that item gone the run fires nothing, as CIB's job runs as a no-op once its subscription is gone (`:42-45`). -/
 def fireDelivery (item : OpenItem) (host : OccurrenceId) (state : State) : Outcome :=
   let completed := (state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)
   match deliveryTarget state item.element host with
   | some (target, detail) => .ok (completed.signal (.fire target.id (.signal { trigger := .signal detail.address .broadcast })))
-  | none => .error (.semanticFailure .invariant "delivery-without-signal-item")
+  | none => .ok completed
 
 /-- `Hooks.trigger`: an item without retries left is refused (`retriesExhausted`); otherwise the item's site says what
 fired: an asynchronous continuation's job (`fireJob`), which fires only when due (`jobDue`), a boundary on its host, an
