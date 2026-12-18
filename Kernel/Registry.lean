@@ -83,14 +83,14 @@ def hooks : Hooks :=
     triggerActivity := Feature.Work.triggerActivity workHooks
     trigger := Feature.Subscriptions.trigger subscriptionsHooks
     openBegun := Feature.Subscriptions.openBegun
-    evaluateBegun := Feature.Subscriptions.evaluateBegun
+    evaluateBegun := Feature.Subscriptions.evaluateBegun, evaluateTaken := Feature.Subscriptions.evaluateTaken
     openRoot := Feature.Subscriptions.openRoot
     raise := Feature.Propagation.raise propagationHooks
     compensate := Feature.Compensation.compensate
     compensationReady := Feature.Compensation.ready
     leave := Feature.Subscriptions.leave
     written := Feature.Subscriptions.offerWrites
-    select := Feature.Flow.select, listen := Feature.Listeners.listen listenersHooks
+    select := Feature.Flow.select, listen := Feature.Listeners.listen listenersHooks, take := Feature.Listeners.take listenersHooks
     writeOutputs := Feature.Data.writeOutputs
     removeVariables := Feature.Data.removeVariables
     completed := Feature.Compensation.completed

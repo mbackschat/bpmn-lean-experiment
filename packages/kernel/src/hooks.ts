@@ -1124,6 +1124,11 @@ export interface Hooks {
     ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, writes: readonly WriteEvent[],
     state: State) => Result<readonly [State, boolean]>;
   /**
+   * Subscriptions: the offer of a take's listener writes to the open items, and whether a firing it queued removes the
+   * scope occurrence the flow lies in, whose target then does not begin.
+   */
+  readonly evaluateTaken: (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly WriteEvent[], state: State) => Result<readonly [State, boolean]>;
+  /**
    * Subscriptions: open the root's Event Sub-Process starts, evaluating none, ahead of the job its start Event stands as
    * (`programStandingStart`), whose run evaluates them (`evaluateBegun`).
    */
@@ -1157,6 +1162,11 @@ export interface Hooks {
    * run. A site that declares none answers `Silent` and changes nothing.
    */
   readonly listen: (ctx: Ctx, occurrence: Occurrence, leave: Leave | null, state: State) => Result<readonly [State, Listened]>;
+  /**
+   * Listeners: run the take listeners of a flow whose token stands in the scope occurrence, left by the element
+   * occurrence of the activation the token carries (`Token.flow`), as `listen` runs a site's.
+   */
+  readonly take: (ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: Issue | null, state: State) => Result<readonly [State, Listened]>;
   /** Data: apply writes from a scope occurrence: a completion's, and `Signal.write`. */
   readonly writeOutputs: (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], writer: Writer, state: State) => Outcome;
   /** Data: `Signal.remove`. */
@@ -1255,6 +1265,7 @@ export const defaultHooks: Hooks = {
   openBegun: () => refuse("openBegun"),
   openTimers: () => refuse("openTimers"),
   evaluateBegun: () => semanticFailure(SemanticCause.Invariant, "evaluateBegun"),
+  evaluateTaken: () => semanticFailure(SemanticCause.Invariant, "evaluateTaken"),
   openRoot: () => refuse("openRoot"),
   raise: () => refuse("raise"),
   compensate: () => refuse("compensate"),
@@ -1262,6 +1273,7 @@ export const defaultHooks: Hooks = {
   leave: () => refuse("leave"),
   select: () => semanticFailure(SemanticCause.Invariant, "select"), // a registry without the hook
   listen: () => semanticFailure(SemanticCause.Invariant, "listen"),
+  take: () => semanticFailure(SemanticCause.Invariant, "take"),
   writeOutputs: () => refuse("writeOutputs"),
   removeVariables: () => refuse("removeVariables"),
   completed: () => refuse("completed"),

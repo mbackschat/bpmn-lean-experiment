@@ -82,8 +82,8 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
       side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
   raise s item owner code message patch holds member effect found :=
     ⟨ops.raise s item owner code message patch holds.1 member effect found, side.raise s _ _ holds.1
-      (Laws.State.isCancel_error _ _) ((holds.1.owned.itemOccurrences item member).imp fun _ ⟨inside, _, rest⟩ =>
-        ⟨inside, rest⟩) holds.2⟩
+      (Laws.State.isCancel_error _ _) (.inl ((holds.1.owned.itemOccurrences item member).imp fun _ ⟨inside, _, rest⟩ =>
+        ⟨inside, rest⟩)) holds.2⟩
   cancel s holds := ⟨ops.cancel s holds.1, side.signal holds.2 _⟩
   decide s fact holds := ⟨ops.decide s fact holds.1, by rw [Laws.State.recordDecision_eq]; exact side.frame s _ .same holds.2⟩
   rekindEffect s id detail holds keep :=
@@ -470,8 +470,8 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
   cancel s id holds := have queued := ops.cancel s id holds.1; ⟨⟨queued.1, side.signal holds.2 _⟩, queued.2⟩
   raise s scope owner code message decided holds found :=
     have queued := ops.raise s scope owner code message decided holds.1 found
-    ⟨⟨queued.1, side.raise s _ _ holds.1 (Laws.State.isCancel_error _ _) ⟨owner, (Laws.State.exitOwner?_some found).1,
-      by rw [Laws.State.exitOrigin_def], by rw [Laws.State.exitOrigin_def]⟩ holds.2⟩, queued.2⟩
+    ⟨⟨queued.1, side.raise s _ _ holds.1 (Laws.State.isCancel_error _ _) (.inl ⟨owner, (Laws.State.exitOwner?_some found).1,
+      by rw [Laws.State.exitOrigin_def], by rw [Laws.State.exitOrigin_def]⟩) holds.2⟩, queued.2⟩
   ready s scope trigger ordinal holds :=
     have queued := ops.ready s scope trigger ordinal holds.1; ⟨⟨queued.1, side.signal holds.2 _⟩, queued.2⟩
   complete s id leave writes rule holds settled resumed :=
@@ -805,7 +805,12 @@ theorem featureOps_frame {rel : Program → State → Prop} (ops : Proofs.Step.F
   listeners program := {
     raise := fun s occurrence code message holds member begun =>
       ⟨(ops.listeners program).raise s occurrence code message holds.1 member begun,
-        (side program).raise s _ _ holds.1 (Laws.State.isCancel_error _ _) ⟨occurrence, member, rfl, rfl⟩ holds.2⟩
+        (side program).raise s _ _ holds.1 (Laws.State.isCancel_error _ _) (.inl ⟨occurrence, member, rfl, rfl⟩) holds.2⟩
+    raiseTaken := fun s flow record scope activation code message holds found ⟨stands, taken⟩ =>
+      ⟨(ops.listeners program).raiseTaken s flow record scope activation code message holds.1 found
+          ⟨stands, taken.mono fun _ => And.left⟩,
+        (side program).raise s _ _ holds.1 (Laws.State.isCancel_error _ _)
+          (.inr ⟨flow, record, _, found, rfl, stands, taken⟩) holds.2⟩
     housed := fun s occurrence holds => (ops.listeners program).housed s occurrence holds.1 }
 
 /-- What the registered compensation hooks keep of `WellFormed` and a property beside it that storing runs keeps, from

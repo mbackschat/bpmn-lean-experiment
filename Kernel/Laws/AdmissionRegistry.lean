@@ -89,7 +89,8 @@ theorem membership_of_admit {program : Program} (admitted : AdmissionRegistry.ad
 
 /-- **D9's premise for admitted programs.** An admitted program declares no execution listener, on any element or
 boundary, so the theorems that state a run only where every start listener is silent (`Proofs.Step.ExclusiveArrival`,
-`Laws.Step.gatewayBegin_idle`'s `unheard`, through `Laws.Listeners.listen_silent`) hold for it with no open premise. -/
+`Laws.Step.gatewayBegin_idle`'s `unheard`, through `Laws.Listeners.listen_silent`) hold for it with no open premise;
+`takeSilent_of_admit` is the same for its flows' take listeners. -/
 theorem silent_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
     ∀ id, program.executionListeners id = [] := by
   have passed := findings_nil_of_admit admitted .listeners (by simp [Check.sequence])
@@ -116,6 +117,19 @@ theorem silent_of_admit {program : Program} (admitted : AdmissionRegistry.admit 
       refine List.mem_append_right _ (List.mem_flatMap.mpr ⟨host, member, List.mem_cons_of_mem _ ?_⟩)
       simp only [has, Option.map_some, Option.getD_some]
       exact List.mem_map_of_mem declared
+
+/-- **D9's premise for the take listeners of an admitted program.** An admitted program declares no take listener on
+any Sequence Flow, so the theorems that state an arrival only where its take is silent (`Proofs.Step.ExclusiveArrival`,
+through `Laws.Listeners.take_silent`) hold for it with no open premise. -/
+theorem takeSilent_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    ∀ flow record, program.flow? flow = some record → record.listeners = [] := by
+  have passed := findings_nil_of_admit admitted .listeners (by simp [Check.sequence])
+  simp only [Check.findings, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
+  have holds : ∀ entry ∈ listenerHolders program, entry.2.2 = [] := fun _ member =>
+    Laws.Admission.Listeners.siteRefusal_none (passed _ member)
+  unfold listenerHolders at holds
+  intro flow record found
+  exact holds _ (List.mem_append_left _ (List.mem_append_right _ (List.mem_map_of_mem (Laws.IL.flow?_mem found))))
 
 /-- **The identifier bridge.** An admitted program's elements and boundaries are the ones their identifiers look up. -/
 theorem canonical_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :

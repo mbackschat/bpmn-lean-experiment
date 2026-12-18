@@ -284,7 +284,8 @@ function leavesByJobs(ctx: Ctx, occurrence: Occurrence): boolean {
  * Lean's `leaveSource`: the activation a token `occurrence` leaves by carries, which its flow's `take` listeners name
  * (R-18): an element occurrence's own; `null` for an asynchronous continuation's anchor, whose element's occurrence
  * completed in an earlier commit, and for a Multi-Instance body, which `throwerRef` never names, so a listener on either
- * is refused at admission (`listener-take-source`) and no token names a wrong activation.
+ * is refused at admission (`listener.execution.take.asyncAfter`, `listener.execution.take.multiInstance`) and no token
+ * names a wrong activation.
  */
 export function leaveSource(occurrence: Occurrence): Issue | null {
   return activationRoleIsElement(occurrence.role) ? occurrence.activation : null;

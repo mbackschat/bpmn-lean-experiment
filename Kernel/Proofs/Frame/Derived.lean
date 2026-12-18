@@ -346,7 +346,7 @@ theorem FrameAlongside.derive {program : Program} {rel srel : State → Prop} (r
       occurrence.id = waiting.occurrence ∧ occurrence.begun = true ∧ occurrence.scope = waiting.occurrence.scope ∧
         occurrence.incoming = some waiting.flow) → rel s → rel (s.park waiting)) := by exact .derived (Clause.apart (by decide +kernel)))
     (raise : Fill reads WriteSet.signal (∀ s raised origin, WellFormed program s → raised.isCancel = false →
-      (∃ occurrence ∈ s.occurrences, occurrence.element = origin.element ∧ occurrence.scope = origin.scope) → rel s →
+      RaisePlaced (fun t => WellFormed program t ∧ rel t) program s origin → rel s →
       rel (s.signal (.raise raised origin))) := by exact .derived (Clause.apart (by decide +kernel)))
     (signalBegin : Fill reads WriteSet.signalBegin (∀ s request, WellFormed program s → BeginFits s request →
       Laws.Flow.BeginAnchored (fun t => WellFormed program t ∧ rel t) program s request → rel s →

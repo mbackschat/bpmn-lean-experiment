@@ -27,14 +27,14 @@ export function raisedIsCancel(raised: Raised): boolean {
 /**
  * Where a raised event starts its search: the throwing element, the scope occurrence it ran in, its activation and
  * `thrower`, the key of the occurrence that threw it, which the search reads to find the thrower, never its public
- * activation. `host` is the Activity occurrence that raised it, whose boundaries are searched first; `null` for a throw
+ * activation; `null` for a flow's take listener, whose source occurrence has left (R-18). `host` is the Activity occurrence that raised it, whose boundaries are searched first; `null` for a throw
  * Event.
  */
 export interface Origin {
   readonly element: ElementId;
   readonly scope: ScopeOccurrenceId;
   readonly activation: Issue;
-  readonly thrower: OccurrenceId;
+  readonly thrower: OccurrenceId | null;
   readonly host: OccurrenceId | null;
   /**
    * The result an effect's business Error carries while `host` still runs, its mapped Error-path outputs not yet

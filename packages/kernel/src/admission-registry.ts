@@ -11,6 +11,7 @@ import {
   Placement,
   assertNever,
   elementActivity,
+  elementBodyStanding,
   elementEnvelope,
   elementEvent,
   elementExecutionListeners,
@@ -25,6 +26,7 @@ import {
   programChildren,
   programElement,
   programArmedBy,
+  programBoundary,
   programInCalledProcess,
   programKeepsScope,
   programProcessOf,
@@ -847,7 +849,12 @@ function listenerHolders(program: Program): ReadonlyArray<readonly [string, List
     ...processes.map(([id, listeners]) => [id, { ...Listeners.plainSite, process: true }, listeners] as const),
     ...program.flows.map((flow) => {
       const source = programElement(program, flow.source);
-      return [flow.id, { ...Listeners.plainSite, behindJob: source !== null && elementJobAfter(source) }, flow.listeners] as const;
+      const boundary = programBoundary(program, flow.source);
+      return [flow.id, {
+        ...Listeners.plainSite,
+        behindJob: (source !== null && elementJobAfter(source)) || (boundary !== null && boundary[1].envelope.asyncAfter),
+        multiInstanceSource: source !== null && elementBodyStanding(source),
+      }, flow.listeners] as const;
     }),
     ...program.elements.flatMap((entry) => {
       const [site, listeners] = ofElement(entry);

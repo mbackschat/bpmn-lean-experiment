@@ -273,7 +273,7 @@ theorem exitOwner?_some {s : State} {scope : ScopeOccurrenceId} {owner : Occurre
   exact ⟨member, entry, (scopeOf?_some scopeFound).1, (scopeOf?_some scopeFound).2, by rw [same]; exact occupied⟩
 
 theorem exitOrigin_def (owner : Occurrence) (decided : DecidedCatch) : State.exitOrigin owner decided =
-    { element := owner.element, scope := owner.scope, activation := owner.activation, thrower := owner.id,
+    { element := owner.element, scope := owner.scope, activation := owner.activation, thrower := some owner.id,
       host := some owner.id, decided := some decided } := by
   unfold State.exitOrigin; rfl
 

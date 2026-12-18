@@ -541,7 +541,7 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
       | .error (.semanticFailure .invariant "effect-result-without-occurrence")
     let activation := owner.activation
     .ok ((raisedLocals place (state.occurrenceSource item.id.occurrence) item.scope (locals patch) state).signal (.raise (.error code message)
-      { element := item.element, scope := item.scope, activation, thrower := item.id.occurrence, host := some item.id.occurrence
+      { element := item.element, scope := item.scope, activation, thrower := some item.id.occurrence, host := some item.id.occurrence
         patch }))
   | .technicalFailure message =>
     match ctx.program.options.technicalFailure, item.kind.view.effect with

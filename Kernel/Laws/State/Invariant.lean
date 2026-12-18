@@ -1008,8 +1008,8 @@ names: `Feature.Propagation.throwerLeaves` completes the standing occurrence key
 occurrence, while it stands, has begun. The thrower's key was issued, so a reservation made later never takes it. -/
 def Raisable (program : Program) (s : State) (origin : Origin) : Prop :=
   ((program.element? origin.element).bind (·.event?)).isSome = true →
-    ScopeIssued s origin.scope ∧ OccurrenceIssued s origin.thrower ∧
-    ∀ occurrence ∈ s.occurrences, occurrence.id = origin.thrower → occurrence.begun = true
+    ScopeIssued s origin.scope ∧ (∀ thrower, origin.thrower = some thrower → OccurrenceIssued s thrower) ∧
+    ∀ occurrence ∈ s.occurrences, origin.thrower = some occurrence.id → occurrence.begun = true
 
 /-- Every queued raise is `Raisable`. -/
 def RaisesSound (program : Program) (s : State) : Prop :=

@@ -302,6 +302,14 @@ def evaluateBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : 
   let state := fireAll none firings (state.recordDropped dropped)
   pure (state, (wrote ++ firings).any (interrupts ctx state host opened))
 
+/-- `Hooks.evaluateTaken`: a take's listener writes offered to every open item (`offerBeside`), as CIB dispatches the
+variable events of a take listener before the transition goes on; the answer is whether a firing removes the scope
+occurrence `scope` the flow lies in, whose target then does not begin. -/
+def evaluateTaken (ctx : Ctx) (scope : ScopeOccurrenceId) (writes : List WriteEvent) (state : State) :
+    Except Failure (State × Bool) := do
+  let (state, wrote) ← offerBeside (fun _ => false) ctx writes state
+  pure (state, wrote.any fun item => (withdrawal ctx item).any fun withdraw => (withdraw.region state).contains scope)
+
 /-! ## Root start triggers -/
 
 /-- The address a root Signal start subscribes to: its Signal's QName under `SignalNames.identifier` (BPMN 2.0.2

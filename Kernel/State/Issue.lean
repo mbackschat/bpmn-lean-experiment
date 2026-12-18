@@ -242,10 +242,12 @@ key names the same listener run under every schedule. The host only echoes it an
 with its input, and recorded answers are coupled to the unit-key structure (IL-SPEC, inputs).
 -/
 
-/-- What a listener runs for: an element occurrence, or a process instance for its process's own listeners. -/
+/-- What a listener runs for: an element occurrence, a process instance for its process's own listeners, or a Sequence
+Flow's take, named by the occurrence that left by it and the flow, since one occurrence takes each of its flows once. -/
 inductive ListenerHolder where
   | occurrence (name : OccurrenceName)
   | process (name : InstanceName)
+  | taken (source : OccurrenceName) (flow : FlowId)
 
 namespace ListenerKey
 
@@ -308,7 +310,9 @@ end ListenerKey
 def ListenerHolder.listenerKey (holder : ListenerHolder) (event : ListenerEvent) (position : Nat) : String :=
   (match holder with
     | .occurrence name => "o" ++ ListenerKey.keyOccurrence name
-    | .process name => "p" ++ ListenerKey.keyInstance name) ++ ListenerKey.keyEvent event ++ ListenerKey.keyNumber position
+    | .process name => "p" ++ ListenerKey.keyInstance name
+    | .taken source flow => "f" ++ ListenerKey.keyOccurrence source ++ ListenerKey.keyText flow.value) ++
+    ListenerKey.keyEvent event ++ ListenerKey.keyNumber position
 
 
 end Kernel

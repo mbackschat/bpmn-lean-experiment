@@ -9,9 +9,9 @@ import all Kernel.Feature.Listeners
 
 What an invariant needs to survive an occurrence's start or end listeners, stated in `Kernel.State`'s vocabulary: their
 writes, which are Data's, each keeping it and a frame relation the caller chooses (`Writes`, `Frames`), and one queued
-raise of a begun occurrence as its own host (`ListenersOps`). A request for a host's answer is no outcome, so it keeps
-everything. A program that declares no listener runs none (`listen_silent`), which is what K5b states (listener design
-D9).
+raise of a begun occurrence as its own host, or of a flow's take where its token stood (`ListenersOps`). A request for a
+host's answer is no outcome, so it keeps everything. A program that declares no listener runs none (`listen_silent`,
+`take_silent`), which is what K5b states (listener design D9).
 -/
 
 @[expose] public section
@@ -20,13 +20,20 @@ namespace Kernel.Laws.Listeners
 
 open Kernel
 
-/-- What Listeners needs of the state operations it applies, for an invariant `inv`. -/
-structure ListenersOps (inv : State → Prop) : Prop where
+/-- What Listeners needs of the state operations it applies, for an invariant `inv`; `taken` is what the caller knows of
+a state in which a flow's token, left by the element occurrence of an activation, was taken in a scope occurrence. -/
+structure ListenersOps (program : Program) (inv : State → Prop)
+    (taken : FlowId → ScopeOccurrenceId → Option Issue → State → Prop) : Prop where
   /-- A BPMN error raised from a begun occurrence that stands, its own host. -/
   raise : ∀ state occurrence code message, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
     inv (state.signal (.raise (.error code message)
       { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
-        thrower := occurrence.id, host := some occurrence.id }))
+        thrower := some occurrence.id, host := some occurrence.id }))
+  /-- A BPMN error a flow's take listener raised where the flow's token stood: the occurrence that left by the flow is
+  gone, so the raise has no host and no thrower. -/
+  raiseTaken : ∀ state flow record scope activation code message, inv state → program.flow? flow = some record →
+    taken flow scope (some activation) state →
+    inv (state.signal (.raise (.error code message) { element := record.source, scope, activation, thrower := none }))
   /-- An occurrence's scope occurrence stands, so its listeners' writes have a frame to land in. -/
   housed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → ∃ entry ∈ state.scopes, entry.id = occurrence.scope
 
@@ -35,6 +42,34 @@ structure Frames (frame : State → State → Prop) : Prop where
   refl : ∀ state, frame state state
   trans : ∀ {a b c}, frame a b → frame b c → frame a c
   occurrences : ∀ {before after}, frame before after → ∀ occurrence ∈ before.occurrences, occurrence ∈ after.occurrences
+
+/-- A listener's write at the scope occurrence `place` names, from a state where `here` holds: it keeps `inv` and
+`frame`. -/
+def WritesAt (inv : State → Prop) (frame : State → State → Prop) (ctx : Ctx) (hooks : Feature.Listeners.ListenersHooks)
+    (place : State → Feature.Listeners.ListenerPlace) (here : State → Prop) : Prop :=
+  ∀ writes writer state after, inv state → here state → hooks.write ctx (place state).scope writes writer state = .ok after →
+    inv after ∧ frame state after
+
+theorem runAt_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
+    {hooks : Feature.Listeners.ListenersHooks} {place : State → Feature.Listeners.ListenerPlace} {here : State → Prop}
+    (frames : Frames frame) (writes : WritesAt inv frame ctx hooks place here)
+    (stays : ∀ {before after}, frame before after → here before → here after) {event : ListenerEvent} :
+    ∀ (position : Nat) (listeners : List ExecutionListener) (state after : State) raised, inv state → here state →
+      Feature.Listeners.runAt hooks ctx place event position listeners state = .ok (after, raised) →
+      inv after ∧ frame state after
+  | _, [], _, _, _, holds, _, ran => by
+    cases ran
+    exact ⟨holds, frames.refl _⟩
+  | position, _ :: rest, state, after, raised, holds, present, ran => by
+    unfold Feature.Listeners.runAt at ran
+    obtain ⟨⟨written, error⟩, _, ran⟩ := Laws.ok_bind ran
+    obtain ⟨next, wrote, ran⟩ := Laws.ok_bind ran
+    obtain ⟨kept, moved⟩ := writes _ _ _ _ holds present wrote
+    split at ran
+    · cases ran
+      exact ⟨kept, moved⟩
+    · obtain ⟨more, onward⟩ := runAt_keeps frames writes stays (position + 1) rest _ _ _ kept (stays moved present) ran
+      exact ⟨more, frames.trans moved onward⟩
 
 /-- A listener's write, which Data makes from the occurrence's own scope occurrence, else its scope occurrence: it keeps
 `inv` and `frame`. -/
@@ -46,28 +81,18 @@ def Writes (inv : State → Prop) (frame : State → State → Prop) (ctx : Ctx)
 
 theorem runListeners_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
     {hooks : Feature.Listeners.ListenersHooks} {occurrence : Occurrence} (frames : Frames frame)
-    (writes : Writes inv frame ctx hooks occurrence) {event : ListenerEvent} :
-    ∀ (position : Nat) (listeners : List ExecutionListener) (state after : State) raised, inv state →
-      occurrence ∈ state.occurrences →
-      Feature.Listeners.runListeners hooks ctx occurrence event position listeners state = .ok (after, raised) →
-      inv after ∧ frame state after
-  | _, [], _, _, _, holds, _, ran => by
-    cases ran
-    exact ⟨holds, frames.refl _⟩
-  | position, _ :: rest, state, after, raised, holds, member, ran => by
-    unfold Feature.Listeners.runListeners at ran
-    obtain ⟨⟨written, error⟩, _, ran⟩ := Laws.ok_bind ran
-    obtain ⟨next, wrote, ran⟩ := Laws.ok_bind ran
-    obtain ⟨kept, moved⟩ := writes _ _ _ _ holds member wrote
-    split at ran
-    · cases ran
-      exact ⟨kept, moved⟩
-    · obtain ⟨more, onward⟩ :=
-        runListeners_keeps frames writes (position + 1) rest _ _ _ kept (frames.occurrences moved _ member) ran
-      exact ⟨more, frames.trans moved onward⟩
+    (writes : Writes inv frame ctx hooks occurrence) {event : ListenerEvent} (position : Nat)
+    (listeners : List ExecutionListener) (state after : State) raised (holds : inv state)
+    (member : occurrence ∈ state.occurrences)
+    (ran : Feature.Listeners.runListeners hooks ctx occurrence event position listeners state = .ok (after, raised)) :
+    inv after ∧ frame state after :=
+  runAt_keeps (place := Feature.Listeners.occurrencePlace occurrence) (here := (occurrence ∈ ·.occurrences)) frames
+    (fun written writer state after holds member wrote => by exact writes written writer state after holds member wrote)
+    (fun moved present => frames.occurrences moved _ present) position listeners state after raised holds member ran
 
-theorem listen_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
-    {hooks : Feature.Listeners.ListenersHooks} {occurrence : Occurrence} (ops : ListenersOps inv) (frames : Frames frame)
+theorem listen_keeps {program : Program} {inv : State → Prop} {taken : FlowId → ScopeOccurrenceId → Option Issue → State → Prop}
+    {frame : State → State → Prop} {ctx : Ctx}
+    {hooks : Feature.Listeners.ListenersHooks} {occurrence : Occurrence} (ops : ListenersOps program inv taken) (frames : Frames frame)
     (writes : Writes inv frame ctx hooks occurrence) {leave : Option Leave} {state after : State} {outcome : Listened}
     (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (ran : Feature.Listeners.listen hooks ctx occurrence leave state = .ok (after, outcome)) :
@@ -83,6 +108,50 @@ theorem listen_keeps {inv : State → Prop} {frame : State → State → Prop} {
   | some error =>
     cases ran
     exact ⟨ops.raise _ _ _ _ kept (frames.occurrences moved _ member) begun, fun not => (not rfl).elim⟩
+
+/-- A flow's take listeners keep `inv`, and where none raised `frame`, from a state the caller's `taken` describes, which
+their writes keep: they write at the token's scope occurrence, and a raise is `ListenersOps.raiseTaken`'s. -/
+theorem take_keeps {inv : State → Prop} {taken : FlowId → ScopeOccurrenceId → Option Issue → State → Prop}
+    {frame : State → State → Prop} {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks}
+    (ops : ListenersOps ctx.program inv taken) (frames : Frames frame) {flow : FlowId} {scope : ScopeOccurrenceId}
+    {source : Option Issue}
+    (writes : ∀ writes writer state after, inv state → taken flow scope source state →
+      hooks.write ctx scope writes writer state = .ok after → inv after ∧ frame state after)
+    (stays : ∀ {before after}, frame before after → taken flow scope source before → taken flow scope source after)
+    {state after : State} {outcome : Listened} (holds : inv state) (present : taken flow scope source state)
+    (ran : Feature.Listeners.take hooks ctx flow scope source state = .ok (after, outcome)) :
+    inv after ∧ (outcome ≠ .raised → frame state after) := by
+  unfold Feature.Listeners.take at ran
+  split at ran
+  · cases ran
+    exact ⟨holds, fun _ => frames.refl _⟩
+  rename_i record found
+  split at ran
+  · cases ran
+    exact ⟨holds, fun _ => frames.refl _⟩
+  cases source with
+  | none => cases ran
+  | some activation =>
+    obtain ⟨⟨next, raised⟩, went, ran⟩ := Laws.ok_bind ran
+    obtain ⟨kept, moved⟩ := runAt_keeps (here := taken flow scope (some activation)) frames
+      (fun _ _ _ _ held at_ wrote => writes _ _ _ _ held at_ wrote) stays _ _ _ _ _ holds present went
+    cases raised with
+    | none => cases ran; exact ⟨kept, fun _ => moved⟩
+    | some error =>
+      cases ran
+      exact ⟨ops.raiseTaken _ _ _ _ _ _ _ kept found (stays moved present), fun not => (not rfl).elim⟩
+
+/-- A flow that declares no take listener runs none, so its arrival is what it was: the premise K5b states its units
+under (D9), which each arrival discharges here. -/
+theorem take_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {flow : FlowId} {scope : ScopeOccurrenceId}
+    {source : Option Issue} {state : State} (none : ∀ flow record, ctx.program.flow? flow = some record → record.listeners = []) :
+    Feature.Listeners.take hooks ctx flow scope source state = .ok (state, .silent) := by
+  unfold Feature.Listeners.take
+  split
+  · rfl
+  · rename_i record found
+    rw [none _ _ found]
+    rfl
 
 /-- Listeners is silent for a program that declares no listener: the premise K5b states its units under (D9), which
 each begin and completion discharges here. -/

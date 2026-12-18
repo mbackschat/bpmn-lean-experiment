@@ -136,7 +136,7 @@ def HostSettled (origin : Origin) (state : State) : Prop :=
 /-- The thrower a raise from an Event names has begun, if it stands (`Laws.State.Raisable`). -/
 def Thrown (program : Program) (origin : Origin) (state : State) : Prop :=
   ((program.element? origin.element).bind (·.event?)).isSome = true → ∀ occurrence ∈ state.occurrences,
-    occurrence.id = origin.thrower → occurrence.begun = true
+    origin.thrower = some occurrence.id → occurrence.begun = true
 
 theorem HostSettled.steady {origin : Origin} {before after : State} (settled : HostSettled origin before)
     (steady : Steady before after) : HostSettled origin after := fun host named =>
@@ -160,7 +160,7 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
   raise : ∀ state raised occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
     RaisesFrom inv occurrence state → inv (state.signal (.raise raised
       { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
-        thrower := occurrence.id }))
+        thrower := some occurrence.id }))
   /-- An open Signal receiver's firing (`Feature.Propagation.ownReceivers`) by a throw's broadcast, scheduled for a throw
   with `camunda:async` (`Feature.Propagation.thrownFiring`), the one firing this field queues (hub class H4). -/
   fire : ∀ state (item : OpenItem) address reach variables, inv state → item ∈ itemList state.openItems →

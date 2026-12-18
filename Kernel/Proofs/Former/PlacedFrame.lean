@@ -731,6 +731,23 @@ theorem PlacedLane.stored (refs : ReferencesPlaced program) (formed : WellFormed
   · obtain ⟨record', inside⟩ := exists_of_nonempty nonempty
     exact (record (pending record' inside)).2
 
+/-- The element a taken flow token ends at is placed where the token stood, in any state the take kept its scope
+occurrences and slots in (`Laws.Step.TakenFlow`). -/
+theorem takenFlow_placed (refs : ReferencesPlaced program) (formed : WellFormed program s) {flow : FlowId}
+    {scope : ScopeOccurrenceId} {source : Option Issue} {target : ElementId}
+    (taken : Laws.Step.TakenFlow (fun t => WellFormed program t ∧ Placing program t) program flow scope source s)
+    (ends : program.target? flow = some target) : PlacedIn program s target scope := by
+  obtain ⟨queue, popped, held, ⟨took, listed, slots⟩⟩ := taken
+  obtain ⟨_, found, same⟩ := took.found
+  have member : Token.flow flow scope source ∈ (Laws.State.allQueuedTokens queue) :=
+    Laws.State.mem_allQueuedTokens_of found
+  have placed := (held.2 refs).tokens flow scope source target member ends
+  have scopes : s.scopeMap = queue.scopeMap := by
+    refine Laws.State.scopeMap_of_scopes formed.distinct.scopesKeyed held.1.distinct.scopesKeyed ?_
+    rw [listed, same, Laws.State.takeToken_eq]
+  have instances : s.slots.instances = queue.slots.instances := by rw [slots, same, Laws.State.takeToken_eq]
+  exact placed.same scopes fun _ _ found => instances ▸ found
+
 /-- A begin `Step` runs is placed where it begins (`Laws.Step.BeginOrigin`): a token's arrival at the element its flow
 ends at, a start in the process root of a root-process start Event, or a begin a queue that kept the lane held. -/
 theorem beginOrigin_placed (refs : ReferencesPlaced program) (formed : WellFormed program s) (lane : PlacedLane program s)
@@ -741,15 +758,8 @@ theorem beginOrigin_placed (refs : ReferencesPlaced program) (formed : WellForme
   rcases origin with ⟨-, fresh, source⟩ | ⟨queue, held, dequeued, -⟩
   · have unreserved : ∀ o ∈ s.occurrences, request.reserved = some o.id → PlacedIn program s o.element request.scope :=
       fun _ _ named => by rw [fresh] at named; cases named
-    rcases source with ⟨queue, flow, held, rest⟩ | ⟨root, unnamed, found⟩
-    · obtain ⟨⟨ends, arrived⟩, left, taken⟩ := rest
-      obtain ⟨_, found, same⟩ := taken.found
-      have member : Token.flow flow request.scope left ∈ (Laws.State.allQueuedTokens queue) :=
-        Laws.State.mem_allQueuedTokens_of found
-      have placed := (held.2 refs).tokens flow request.scope left request.element member ends
-      have scopes : s.scopeMap = queue.scopeMap := by rw [same, Laws.State.takeToken_eq]
-      have instances : s.slots.instances = queue.slots.instances := by rw [same, Laws.State.takeToken_eq]
-      refine ⟨placed.same scopes fun _ _ found => instances ▸ found, unreserved, fun _ _ named ends' => ?_⟩
+    rcases source with ⟨flow, left, ⟨ends, arrived⟩, taken⟩ | ⟨root, unnamed, found⟩
+    · refine ⟨takenFlow_placed refs formed taken ends, unreserved, fun _ _ named ends' => ?_⟩
       rw [arrived] at named
       cases named
       rw [ends] at ends'
@@ -852,7 +862,12 @@ theorem placedAlongside (program : Program) : Alongside program (Placing program
     (held refs).signalled (.ofComplete (completesFrom_placed refs (held refs) source))
   park _ _ formed found held refs := (held refs).parkedAt formed found
   raise _ _ _ formed _ found held refs := (held refs).signalled (.ofRaise (by
-    obtain ⟨o, member, element, scope⟩ := found
+    rcases found with ⟨o, member, element, scope⟩ | ⟨flow, record, _, ⟨found, named, stands, taken⟩⟩
+    case inr =>
+      refine ⟨fun _ data inRoot => ?_, present_issued formed (stands_present stands)⟩
+      have ends : program.target? flow = some record.target := by rw [Laws.IL.target?_flow?, found]; rfl
+      rw [← named, ← refs.flows record (Laws.IL.flow?_mem found)]
+      exact takenFlow_placed refs formed taken ends data inRoot
     rw [← element, ← scope]
     exact ⟨fun _ => occurrence_placed (held refs) member, present_issued formed (formed.owned.occurrenceScopes o member)⟩))
   signalBegin _ _ formed _ anchored held refs :=

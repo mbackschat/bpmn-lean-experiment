@@ -37,6 +37,14 @@ theorem hooks_select : Registry.hooks.select = Feature.Flow.select := by
 theorem hooks_listen : Registry.hooks.listen = Feature.Listeners.listen Registry.listenersHooks := by
   simp only [Registry.hooks]
 
+/-- Listeners runs a flow's take listeners, writing as Data does. -/
+theorem hooks_take : Registry.hooks.take = Feature.Listeners.take Registry.listenersHooks := by
+  simp only [Registry.hooks]
+
+/-- Subscriptions offers a take's listener writes. -/
+theorem hooks_evaluateTaken : Registry.hooks.evaluateTaken = Feature.Subscriptions.evaluateTaken := by
+  simp only [Registry.hooks]
+
 /-- A listener's writes are Data's. -/
 theorem listenersHooks_write : Registry.listenersHooks.write = Feature.Data.writeOutputs := by
   simp only [Registry.listenersHooks]

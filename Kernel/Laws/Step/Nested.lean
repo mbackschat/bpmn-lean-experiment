@@ -45,12 +45,11 @@ theorem origin_placed {pick : Pick} {program : Program} {state : State} {request
   · have reserved : ∀ o ∈ state.occurrences, request.reserved = some o.id → o.element = request.element :=
       fun _ _ named => by rw [unreserved] at named; cases named
     rcases fresh with fromFlow | ⟨rooted, _, top⟩
-    · obtain ⟨queue, flow, rest⟩ := fromFlow
-      obtain ⟨held, ⟨target, _⟩, left, taken⟩ := rest
+    · obtain ⟨flow, left, ⟨target, _⟩, ⟨queue, popped, held, ⟨taken, scopes, -⟩⟩⟩ := fromFlow
       obtain ⟨unit, found, made⟩ := taken.found
       subst made
       have placed := held.2.2.flows flow request.scope left (mem_allQueuedTokens_of found) request.element target
-      exact ⟨placed.shrink (takeToken_shrinks queue unit).scopes, reserved⟩
+      exact ⟨placed.shrink fun entry inside => (takeToken_shrinks queue unit).scopes entry (scopes ▸ inside), reserved⟩
     · refine ⟨fun holder member named => .lies (.top (holds.2.2.root holder member (named.trans rooted)) top), reserved⟩
   · rcases dequeued with ⟨unit, picked, made⟩ | taken
     · subst made

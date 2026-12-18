@@ -1094,7 +1094,8 @@ theorem exitOwner_raisable {s : State} (formed : WellFormed program s) {scope : 
   obtain ⟨home, homeIn, homeId⟩ := List.mem_map.mp (formed.owned.occurrenceScopes owner member)
   refine ⟨fun _ => ?_, settled⟩
   rw [exitOrigin_def]
-  exact ⟨homeId ▸ formed.issued.scopes home homeIn, settled.1, settled.2.1⟩
+  exact ⟨homeId ▸ formed.issued.scopes home homeIn, fun _ same => Option.some.inj same ▸ settled.1,
+    fun o inside same => settled.2.1 o inside (Option.some.inj same).symm⟩
 
 /-- A queued signal other than a begin keeps what has settled. -/
 theorem Settled.signal {s : State} {id : OccurrenceId} (settled : Settled s id) {signal : Signal}

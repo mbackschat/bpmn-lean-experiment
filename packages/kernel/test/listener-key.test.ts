@@ -2,7 +2,7 @@
  * The opaque key of a listener request (`ListenerHolder.listenerKey` in `Kernel/State/Issue.lean`, `listenerKey` in
  * `packages/kernel/src/state/issue.ts`):
  * the `listenerKeys` fixture encodes fixed holders that cover every form a key writes, each unit root and step, fresh and
- * committed issues, every role, a called instance, both holders and every event, and texts whose UTF-8 and UTF-16 lengths
+ * committed issues, every role, a called instance, every holder and every event, and texts whose UTF-8 and UTF-16 lengths
  * differ or that hold the encoding's delimiters. The unit pairing holds Lean's answer to the TypeScript one, so the two
  * encoders agree on every key below.
  */
@@ -29,6 +29,8 @@ test("every listener holder, event and position encodes as its fixed key text", 
   "okn1:I4:CallfI2;t2;s0;1;1:TfI2;t2;s0;2;0;s0;",
   "pn1:Is0;",
   "pkn1:I4:CallfI2;t2;s0;1;s0;",
+  "fn1:I1:Tc3;0;1:Fs0;",
+  "fn1:I1:Tc3;0;3:F;1s0;",
   "on1:I1:TfS0;0;0;s0;",
   "on1:I1:TfI0;0;0;s0;",
   "on1:I1:TfD1;3:Sub1;0;0;0;s0;",

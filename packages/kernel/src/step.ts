@@ -31,13 +31,10 @@ import {
   CauseTag, ContinuationTag, FailureTag, FiredTag, InputTag,
   InstanceStatus, instanceStatusIsRunning, LeaveTag, SignalTag, Terminal, TokenTag, WriteRule, WriteSourceTag, beginOccurrence, beginRequest,
   queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, scopeSource, signal as enqueue, startReserved, type BeginRequest,
-  type Binding, type Cause, type Fired, type Input, type Token,
-  type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
+  type Binding, type Cause, type Fired, type Input, type Token, type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type StartTrigger, type State,
-  SemanticCause, semanticFailure, itemAt, openKindView, type OccurrenceId,
-  compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedGet, orderedHas,
-  orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag, type TransientMark,
-  type Outputs, outputValues,
+  SemanticCause, semanticFailure, itemAt, openKindView, type OccurrenceId, compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedGet, orderedHas,
+  orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag, type TransientMark, type Outputs, outputValues, type Issue,
 } from "./state.js";
 import {
   admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, interruptedIn, removeOccurrence, takeToken, type Ctx, type Hooks,
@@ -58,7 +55,7 @@ import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded }
 import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
 import { commandResumed, deliveredResumed, effectResumed, firedResumed, issuerContext, timerItem, withTakeOrder } from "./step/context.js";
 import { queueReleases, releaseHeld } from "./step/release.js";
-import { begin, beginActs, bodyLoop, listenEnd, offerBegun } from "./step/begin.js";
+import { begin, beginActs, bodyLoop, listenEnd, offerBegun, takeFlow } from "./step/begin.js";
 import { resolveOutputs } from "./step/outputs.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
@@ -308,13 +305,16 @@ function beginRoot(hooks: Hooks, ctx: Ctx, start: ElementId, trigger: StartTrigg
     : standRoot(hooks, ctx, start, payload, trigger, state);
 }
 
-/** Route a token on `flow` to its target, which opens its `asyncBefore` job where it stands one (`Hooks.standBefore`), else begins. */
-function arrive(hooks: Hooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, state: State): Outcome {
+/** Route a token on `flow`, left by the occurrence of activation `source`, to its target once the flow's take listeners let
+ * it go on (`takeFlow`); the target opens its `asyncBefore` job where it stands one (`Hooks.standBefore`), else begins. */
+function arrive(hooks: Hooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: Issue | null, state: State): Outcome {
   const element = programTarget(ctx.program, flow);
   if (element === null) return semanticFailure(SemanticCause.Invariant, "flow-without-target");
+  const took = takeFlow(hooks, ctx, flow, scope, source, state);
+  if (!took.ok || !took.value[1]) return took.ok ? committed(took.value[0]) : took;
   const found = programElement(ctx.program, element);
-  if (found === null || !elementJobBefore(found)) return begin(hooks, ctx, beginRequest({ element, scope, incoming: flow }), state);
-  return requireScope(state, scope) ?? hooks.standBefore(ctx, element, flow, scope, state);
+  if (found === null || !elementJobBefore(found)) return begin(hooks, ctx, beginRequest({ element, scope, incoming: flow }), took.value[0]);
+  return requireScope(took.value[0], scope) ?? hooks.standBefore(ctx, element, flow, scope, took.value[0]);
 }
 
 /**
@@ -325,7 +325,7 @@ function moveToken(hooks: Hooks, ctx: Ctx, unit: UnitKey, token: Token, state: S
   switch (token.tag) {
     case TokenTag.Flow:
       return microStep(hooks, ctx, unit, { tag: CauseTag.Arrive, flow: token.flow }, programTarget(ctx.program, token.flow), token.scope,
-        (current) => arrive(hooks, ctx, token.flow, token.scope, current), state);
+        (current) => arrive(hooks, ctx, token.flow, token.scope, token.source, current), state);
     case TokenTag.Begin: {
       const next: Signal = { tag: SignalTag.Begin, request: token.request };
       return microStep(hooks, ctx, unit, { tag: CauseTag.Signal, name: signalName(next) }, null, root, dispatchSignal(hooks, ctx, next), state);

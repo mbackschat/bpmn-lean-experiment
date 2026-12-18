@@ -308,16 +308,16 @@ theorem uncounted_group_rejected :
 
 /-- A queued Cancel raise from a scope occurrence not yet issued breaks `TriggersApart`. -/
 theorem unissued_raise_rejected :
-    ¬ TriggersApart (holdingState {} [.raise .cancel { element := thrower, scope := unissuedScope, activation := 1, thrower := throwerIn unissuedScope }]) :=
+    ¬ TriggersApart (holdingState {} [.raise .cancel { element := thrower, scope := unissuedScope, activation := 1, thrower := some (throwerIn unissuedScope) }]) :=
   fun apart => Laws.State.unissued_of_count (parent := rootScope) (element := thrower) (ordinal := 0)
     (by simp [holdingState]) (by simp [Laws.State.slotCount, holdingState])
-    (apart.issued { element := thrower, scope := unissuedScope, activation := 1, thrower := throwerIn unissuedScope }
+    (apart.issued { element := thrower, scope := unissuedScope, activation := 1, thrower := some (throwerIn unissuedScope) }
       (by simp [Laws.State.allSignals, holdingState, Laws.Step.triggersOf_raise, Laws.State.isCancel_cancel]))
 
 /-- An unbegun reservation of the first occurrence of `T` in the root scope occurrence, with a Cancel raise queued from
 that occurrence. -/
 def reservedRaise : State :=
-  { holdingState {} [.raise .cancel { element := thrower, scope := rootScope, activation := 1, thrower := throwerIn rootScope }] with
+  { holdingState {} [.raise .cancel { element := thrower, scope := rootScope, activation := 1, thrower := some (throwerIn rootScope) }] with
     occurrenceMap := Laws.State.ofOccurrences [{ id := throwerIn rootScope, element := thrower, scope := rootScope, activation := 1, position := 1, begun := false }] }
 
 /-- A queued trigger that names an unbegun reservation breaks `TriggersApart`: beginning the reservation would throw

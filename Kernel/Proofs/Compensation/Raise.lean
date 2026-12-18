@@ -153,7 +153,7 @@ theorem cancelCompensatesFirst_of {hooks : Hooks} {propagation : Feature.Propaga
   · rw [registered.arriveThrow, Laws.Propagation.arriveThrow_cancel] at ran
     cases ran
     refine ⟨by simp only [Laws.State.signal_eq, Laws.State.allQueuedTokens], Feature.Propagation.throwLeave payload,
-      { element := header.id, scope := occurrence.scope, activation := occurrence.activation, thrower := occurrence.id }, ?_,
+      { element := header.id, scope := occurrence.scope, activation := occurrence.activation, thrower := some occurrence.id }, ?_,
       rfl, rfl, rfl, rfl⟩
     simp only [Queues, Laws.State.signal_eq, Laws.State.allSignals_append, List.append_assoc]
   · rw [registered.raise] at ran

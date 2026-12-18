@@ -7,7 +7,7 @@
  * (`IssuerText`), and the opaque key of a listener request, which writes an in-closure name (`listenerKey`). Part of
  * `state.ts`, which re-exports it.
  */
-import { assertNever, compareStrings, type ElementId, utf8ByteSize } from "../il/types.js";
+import { assertNever, compareStrings, type ElementId, type FlowId, utf8ByteSize } from "../il/types.js";
 import {
   ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareScopeSlot, type InstanceName, type FreshIssue, freshIssue, type Issue, occurrenceIdParts, type OccurrenceId, type OccurrenceKey, pushUnit,
   type IssuerLead, issuerLead, type IssuerText, type OccurrenceName, roleRank, rootScope, sameUnitKey, scopeHead, type ScopeOccurrenceId, scopeSegments,
@@ -319,12 +319,17 @@ export function issuerOfRun(unit: UnitKey, run: number): IssuingUnit {
  * issued it, the issue table's (`issuerOf`). The host only echoes a key and nothing decodes it.
  */
 
-export enum ListenerHolderTag { Occurrence = "occurrence", Process = "process" }
+export enum ListenerHolderTag { Occurrence = "occurrence", Process = "process", Taken = "taken" }
 
-/** What a listener runs for (Lean's `ListenerHolder`): an element occurrence, or a process instance for its process's own listeners. */
+/**
+ * What a listener runs for (Lean's `ListenerHolder`): an element occurrence, a process instance for its process's own
+ * listeners, or a Sequence Flow's take, named by the occurrence that left by it and the flow, since one occurrence takes
+ * each of its flows once.
+ */
 export type ListenerHolder =
   | Readonly<{ tag: ListenerHolderTag.Occurrence; name: OccurrenceName }>
-  | Readonly<{ tag: ListenerHolderTag.Process; name: InstanceName }>;
+  | Readonly<{ tag: ListenerHolderTag.Process; name: InstanceName }>
+  | Readonly<{ tag: ListenerHolderTag.Taken; source: OccurrenceName; flow: FlowId }>;
 
 /** The unit that issued a fresh issue. */
 export type UnitOf = (issue: FreshIssue) => UnitKey;
@@ -421,6 +426,17 @@ function keyEvent(value: ListenerEvent): string {
 
 /** The key of the `position`th `value` listener `holder` runs (Lean's `ListenerHolder.key`). */
 export function listenerKey(unitOf: UnitOf, holder: ListenerHolder, value: ListenerEvent, position: number): string {
-  const head = holder.tag === ListenerHolderTag.Occurrence ? "o" + keyOccurrence(unitOf, holder.name) : "p" + keyInstance(unitOf, holder.name);
-  return head + keyEvent(value) + keyNumber(position);
+  return keyHolder(unitOf, holder) + keyEvent(value) + keyNumber(position);
+}
+
+function keyHolder(unitOf: UnitOf, holder: ListenerHolder): string {
+  switch (holder.tag) {
+    case ListenerHolderTag.Occurrence:
+      return "o" + keyOccurrence(unitOf, holder.name);
+    case ListenerHolderTag.Process:
+      return "p" + keyInstance(unitOf, holder.name);
+    case ListenerHolderTag.Taken:
+      return "f" + keyOccurrence(unitOf, holder.source) + keyText(holder.flow);
+  }
+  return assertNever(holder);
 }

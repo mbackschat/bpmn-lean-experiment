@@ -16,12 +16,12 @@
 import {
   ElementTag, EventRoleTag, assertNever, elementEnvelope, elementHeader, programElement, programSourceType, triggerTimer,
   type ActivityPayload, type Element, type Envelope, type EventPayload, type GatewayPayload, type Header, type MultiInstance, type Program,
-  type ScopePayload, type StartPayload,
+  type FlowId, type ScopePayload, type StartPayload,
 } from "../il/types.js";
 import {
   ActivationRole, SemanticCause, WriteRule, activationRoleIsBody, beginOccurrence, committed, continuationBody, failedWith,
   localScope, occurrenceSource, root, scopeOf, semanticFailure, type BeginRequest, type Binding, type Occurrence, type OccurrenceId,
-  type Leave, type Outcome, type Result, type ScopeOccurrenceId, type StartTrigger, type State,
+  type Issue, type Leave, type Outcome, type Result, type ScopeOccurrenceId, type StartTrigger, type State,
 } from "../state.js";
 import { Listened, type Ctx, type Hooks, type ScopeEntry } from "../hooks.js";
 import { deferred } from "./jobs.js";
@@ -82,6 +82,30 @@ export function listenEnd(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave:
   if (listened === Listened.Raised) return committed([heard, false] as const);
   if (listened === Listened.Silent) return committed([heard, true] as const);
   const evaluated = hooks.evaluateBegun(ctx, occurrence, false, null, heard.writes.slice(heard.draft.offered), heard);
+  if (!evaluated.ok) return evaluated;
+  const [after, interrupted] = evaluated.value;
+  return committed([markOffered(Listened.Ran, heard, after), !interrupted] as const);
+}
+
+/**
+ * A flow's take listeners (`Hooks.take`) before its token reaches its target: the state, and whether the arrival goes
+ * on. CIB runs them after the source's scope is destroyed and before the target's scope or its `asyncBefore` job
+ * (`PvmAtomicOperationTransitionDestroyScope.java:49-135`), and behind the source's `asyncAfter` job, which is where the
+ * token is made (`leaveBy`). A listener's raise ends the arrival, its search starting at `scope`. Where any ran, their
+ * writes are offered (`Hooks.evaluateTaken`), and a firing that removes `scope` ends the arrival too, so the target does
+ * not begin.
+ */
+export function takeFlow(
+  hooks: Hooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: Issue | null, state: State,
+): Result<readonly [State, boolean]> {
+  const missing = requireScope(state, scope);
+  if (missing !== null && !missing.ok) return missing;
+  const listening = hooks.take(ctx, flow, scope, source, state);
+  if (!listening.ok) return listening;
+  const [heard, listened] = listening.value;
+  if (listened === Listened.Raised) return committed([heard, false] as const);
+  if (listened === Listened.Silent) return committed([heard, true] as const);
+  const evaluated = hooks.evaluateTaken(ctx, scope, heard.writes.slice(heard.draft.offered), heard);
   if (!evaluated.ok) return evaluated;
   const [after, interrupted] = evaluated.value;
   return committed([markOffered(Listened.Ran, heard, after), !interrupted] as const);

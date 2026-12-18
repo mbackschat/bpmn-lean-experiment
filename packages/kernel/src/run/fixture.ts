@@ -375,6 +375,8 @@ export function listenerKeysAnswer(): JsonValue {
     occurrence(name("I1:T", "", 3, ActivationRole.Element)), occurrence(name("é", "𝔘", 3, ActivationRole.Element)),
     occurrence(name(called, "T", fresh(deep, 2), ActivationRole.Element)), { tag: ListenerHolderTag.Process, name: "I" },
     { tag: ListenerHolderTag.Process, name: called },
+    { tag: ListenerHolderTag.Taken, source: name("I", "T", 3, ActivationRole.Element), flow: "F" },
+    { tag: ListenerHolderTag.Taken, source: name("I", "T", 3, ActivationRole.Element), flow: "F;1" },
     ...units.map((unit) => occurrence(name("I", "T", fresh(unit, 0), ActivationRole.Element))),
   ];
   const unitOf = (issue: { readonly issuer: string }): UnitKey => {

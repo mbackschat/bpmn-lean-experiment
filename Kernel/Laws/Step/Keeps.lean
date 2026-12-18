@@ -897,6 +897,21 @@ theorem beginRoot_keeps (contract : HookContract hooks hookWrites inv) (phases :
   · exact standRoot_keeps contract phases holds stood
   · exact begin_keeps contract phases facts holds admitted_fresh origin begun
 
+/-- A flow token's arrival keeps `inv`: its take ends it, or it goes on to the target's job or begin from a state in
+which the take kept the token's taking (`TakenFlow`). -/
+theorem arrive_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (facts : StateFacts)
+    {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option Issue} {state next : State}
+    (holds : inv ctx.program state) (present : TakenFlow (inv ctx.program) ctx.program flow scope source state)
+    (ran : arrive hooks ctx flow scope source state = .ok next) : inv ctx.program next := by
+  obtain ⟨target, ends, ⟨taken, goes, took, rest⟩⟩ := arrive_ok ran
+  obtain ⟨kept, frame⟩ := tookTo_keeps contract phases.offered holds ends present took
+  rcases rest with ⟨_, rfl⟩ | ⟨going, ⟨_, stands, opened⟩ | ⟨_, begun⟩⟩
+  · exact kept
+  · exact contract.standBefore _ _ _ _ _ _ kept stands (fun _ same => by cases same; exact ends) opened
+  · have moved := frame going
+    exact begin_keeps contract phases facts kept admitted_fresh
+      (.inl ⟨rfl, rfl, .inl ⟨flow, source, ⟨ends, rfl⟩, present.step moved.scopes moved.slots⟩⟩) begun
+
 /-- A moved token's micro-step concludes from a state that keeps `inv` and a side invariant, each under the unit as the
 issuer, the token taken under `pick`. -/
 theorem moveToken_concludes {side : Program → State → Prop} (contract : HookContract hooks hookWrites inv)
@@ -912,14 +927,10 @@ theorem moveToken_concludes {side : Program → State → Prop} (contract : Hook
       conclude hooks ctx unit cause element owner mid = .ok after := by
   cases token with
   | flow flow scope left =>
-    obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline (fun next arrived => by
-      obtain ⟨_, target, ⟨_, stands, opened⟩ | ⟨_, begun⟩⟩ := arrive_ok arrived
-      · exact ⟨contract.standBefore _ _ _ _ _ _ holds stands (fun _ same => by cases same; exact target) opened,
-          sideContract.standBefore _ _ _ _ _ _ sideHolds stands (fun _ same => by cases same; exact target) opened⟩
-      exact ⟨begin_keeps contract phases facts holds admitted_fresh
-          (.inl ⟨rfl, rfl, .inl ⟨queue, flow, held, ⟨target, rfl⟩, left, taken.free⟩⟩) begun,
-        begin_keeps sideContract sidePhases facts sideHolds admitted_fresh
-          (.inl ⟨rfl, rfl, .inl ⟨queue, flow, sideHeld, ⟨target, rfl⟩, left, taken.free⟩⟩) begun⟩) (moveToken_flow ran)
+    obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline (fun next arrived =>
+      ⟨arrive_keeps contract phases facts holds ⟨queue, _, held, taken.free, rfl, rfl⟩ arrived,
+        arrive_keeps sideContract sidePhases facts sideHolds ⟨queue, _, sideHeld, taken.free, rfl, rfl⟩ arrived⟩)
+      (moveToken_flow ran)
     exact ⟨mid, _, _, _, kept, concluded⟩
   | begin request =>
     obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline

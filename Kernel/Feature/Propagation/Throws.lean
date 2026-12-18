@@ -43,7 +43,7 @@ def throwCompensation (header : Header) (payload : EventPayload) (thrown : Compe
   if !thrown.waitForCompletion then .error (.unsupported "throw-compensation-asynchronous")
   else
     let triggered := throwerRef state
-      { element := header.id, scope := occurrence.scope, activation := occurrence.activation, thrower := occurrence.id }
+      { element := header.id, scope := occurrence.scope, activation := occurrence.activation, thrower := some occurrence.id }
     .ok (state.signal (.compensate (state.ownScope occurrence.id occurrence.scope) thrown.activity triggered none
       (some (.complete occurrence.id (throwLeave payload)))))
 
@@ -160,7 +160,7 @@ def throwMessage (ctx : Ctx) (record : MessageThrow) (occurrence : Occurrence) (
 def arriveThrow (ctx : Ctx) (header : Header) (payload : EventPayload) (thrown : Throw) (occurrence : Occurrence)
     (state : State) : Outcome :=
   let origin : Origin :=
-    { element := header.id, scope := occurrence.scope, activation := occurrence.activation, thrower := occurrence.id }
+    { element := header.id, scope := occurrence.scope, activation := occurrence.activation, thrower := some occurrence.id }
   let leave (state : State) : State := state.signal (.complete occurrence.id (throwLeave payload) (.values []) .outward)
   match thrown with
   | .none => .ok (leave state)

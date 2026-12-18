@@ -182,14 +182,16 @@ theorem throwerLeaves_keeps {inv : State → Prop} {ctx : Ctx} (ops : Propagatio
     inv (Feature.Propagation.throwerLeaves ctx origin state) := by
   unfold Feature.Propagation.throwerLeaves
   dsimp only
-  cases found : state.occurrence? origin.thrower with
+  cases found : origin.thrower.bind state.occurrence? with
   | none => exact holds
   | some occurrence =>
     cases event : (ctx.program.element? origin.element).bind (·.event?) with
     | none => exact holds
     | some pair =>
+      obtain ⟨thrower, named, found⟩ := Option.bind_eq_some_iff.mp found
       obtain ⟨member, same⟩ := Laws.State.occurrence?_some found
-      exact ops.complete _ _ _ _ _ holds member (thrown (by rw [event]; rfl) occurrence member same) (throwLeave_unnamed _)
+      exact ops.complete _ _ _ _ _ holds member
+        (thrown (by rw [event]; rfl) occurrence member (by rw [named, same])) (throwLeave_unnamed _)
 
 /-- The leave a raising Activity queues keeps `inv` for a settled host and moves nothing a raise's search reads. -/
 theorem raisedLeave_keeps {program : Program} {inv : State → Prop} (ops : PropagationOps program inv) {host : OccurrenceId} {state : State}
@@ -605,7 +607,7 @@ theorem arriveThrow_cancel (ctx : Ctx) (header : Header) (payload : EventPayload
       .ok ((state.signal (.complete occurrence.id (Feature.Propagation.throwLeave payload) (.values []) .outward)).signal
         (.raise .cancel {
           element := header.id, scope := occurrence.scope, activation := occurrence.activation,
-          thrower := occurrence.id })) := by
+          thrower := some occurrence.id })) := by
   unfold Feature.Propagation.arriveThrow
   rfl
 

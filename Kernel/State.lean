@@ -528,7 +528,7 @@ def exitOwner? (state : State) (scope : ScopeOccurrenceId) : Option Occurrence :
 /-- Where an Error exit's re-raise starts (`Resume.raise`): its owner throws it, as the host, toward the catch decided
 at the throw. -/
 def exitOrigin (owner : Occurrence) (decided : DecidedCatch) : Origin :=
-  { element := owner.element, scope := owner.scope, activation := owner.activation, thrower := owner.id,
+  { element := owner.element, scope := owner.scope, activation := owner.activation, thrower := some owner.id,
     host := some owner.id, decided := some decided }
 
 /-- `occurrence`'s busy entries in place of those of the record under its key (`State.busyCount`), written beside the

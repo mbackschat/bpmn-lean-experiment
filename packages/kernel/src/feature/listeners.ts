@@ -5,13 +5,14 @@
  * declares no listener asks nothing and changes nothing (`Listened.Silent`), which is what K5b states (listener design
  * D9).
  */
-import { assertNever, programExecutionListeners, type ExecutionListener } from "../il/types.js";
+import { assertNever, type ExecutionListener, type Flow, type FlowId, programExecutionListeners, programFlow } from "../il/types.js";
 import { Listened, type Ctx } from "../hooks.js";
 import {
-  activationRoleIsBody, type Binding, committed, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
-  ListenerEvent, ListenerHolderTag, listenerAnswer, listenerAnswers, listenerKey, type ListenerRequest, localScope, type Occurrence,
+  ActivationRole, activationRoleIsBody, type Binding, committed, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
+  type Issue, ListenerEvent, type ListenerHolder, ListenerHolderTag, listenerAnswer, listenerAnswers, listenerKey, type ListenerRequest, localScope, type Occurrence,
   type OccurrenceName, type Outcome, positionUnit, RaisedTag, type Result, type ScopeOccurrenceId,
-  requested, roleMember, signal, SignalTag, type State, visible, WriteRule, WriteSourceTag, type Writer, keyOf,
+  requested, roleMember, scopeSource, SemanticCause, semanticFailure, signal, SignalTag, type State, visible, WriteRule, type WriteSource,
+  WriteSourceTag, type Writer, keyOf,
 } from "../state.js";
 
 /**
@@ -53,35 +54,72 @@ export function answer(ctx: Ctx, request: ListenerRequest): Result<Heard> {
 }
 
 /**
- * Lean's `runListeners`: the listeners of `occurrence` for `event`, from the `position`th on, each asked of the host in
- * turn and its writes made before the next is asked; none runs after one that raised, whose error it returns.
+ * Lean's `ListenerPlace`: where a site's listeners run, read off the state each is asked in: the holder their keys name,
+ * the holder's text the host finds them under, the scope occurrence their writes start from and the source they carry.
  */
-export function runListeners(
-  hooks: ListenersHooks, ctx: Ctx, occurrence: Occurrence, event: ListenerEvent, position: number,
+interface ListenerPlace {
+  readonly holder: ListenerHolder;
+  readonly text: string;
+  readonly scope: ScopeOccurrenceId;
+  readonly source: WriteSource;
+}
+
+/** Lean's `occurrencePlace`: an occurrence's listeners run in its own scope occurrence if it has one, else in its scope occurrence. */
+function occurrencePlace(occurrence: Occurrence, state: State): ListenerPlace {
+  const name: OccurrenceName = {
+    processInstanceId: instanceOf(state, occurrence.scope), element: occurrence.element, activation: occurrence.activation,
+    ...roleMember(occurrence.role),
+  };
+  return {
+    holder: { tag: ListenerHolderTag.Occurrence, name }, text: occurrence.element,
+    scope: localScope(state, occurrence.id) ?? occurrence.scope,
+    source: { tag: WriteSourceTag.Occurrence, key: keyOf(state, occurrence) },
+  };
+}
+
+/** Lean's `takenPlace`: a flow's take listeners run in the scope occurrence its token stands in, under its source's name. */
+function takenPlace(flow: Flow, scope: ScopeOccurrenceId, activation: Issue, state: State): ListenerPlace {
+  const source: OccurrenceName = {
+    processInstanceId: instanceOf(state, scope), element: flow.source, activation, ...roleMember(ActivationRole.Element),
+  };
+  return {
+    holder: { tag: ListenerHolderTag.Taken, source, flow: flow.id }, text: flow.id, scope, source: scopeSource(state, scope),
+  };
+}
+
+/**
+ * Lean's `runAt`: the listeners at `place` for `event`, from the `position`th on, each asked of the host in turn and its
+ * writes made before the next is asked; none runs after one that raised, whose error it returns.
+ */
+function runAt(
+  hooks: ListenersHooks, ctx: Ctx, place: (state: State) => ListenerPlace, event: ListenerEvent, position: number,
   listeners: readonly ExecutionListener[], state: State,
 ): Result<readonly [State, readonly [string, string | null] | null]> {
   let current = state;
   for (let at = position; at < position + listeners.length; at += 1) {
-    const scope = localScope(current, occurrence.id) ?? occurrence.scope;
-    const name: OccurrenceName = {
-      processInstanceId: instanceOf(current, occurrence.scope), element: occurrence.element, activation: occurrence.activation,
-      ...roleMember(occurrence.role),
-    };
+    const here = place(current);
     const seen = current;
     const request: ListenerRequest = {
-      key: listenerKey((issue) => positionUnit(seen.issued, issue), { tag: ListenerHolderTag.Occurrence, name }, event, at),
-      holder: occurrence.element, event, position: at, bindings: hooks.bindings(visible(current, ctx.program, scope)),
+      key: listenerKey((issue) => positionUnit(seen.issued, issue), here.holder, event, at),
+      holder: here.text, event, position: at, bindings: hooks.bindings(visible(current, ctx.program, here.scope)),
     };
     const heard = answer(ctx, request);
     if (!heard.ok) return heard;
     const [writes, raised] = heard.value;
-    const written = hooks.write(ctx, scope, writes,
-      { rule: WriteRule.Outward, source: { tag: WriteSourceTag.Occurrence, key: keyOf(current, occurrence) } }, current);
+    const written = hooks.write(ctx, here.scope, writes, { rule: WriteRule.Outward, source: here.source }, current);
     if (!written.ok) return written;
     current = written.value;
     if (raised !== null) return committed([current, raised] as const);
   }
   return committed([current, null] as const);
+}
+
+/** Lean's `runListeners`: the listeners of `occurrence` for `event` (`runAt` at `occurrencePlace`). */
+export function runListeners(
+  hooks: ListenersHooks, ctx: Ctx, occurrence: Occurrence, event: ListenerEvent, position: number,
+  listeners: readonly ExecutionListener[], state: State,
+): Result<readonly [State, readonly [string, string | null] | null]> {
+  return runAt(hooks, ctx, (current) => occurrencePlace(occurrence, current), event, position, listeners, state);
 }
 
 /**
@@ -120,5 +158,29 @@ export function listen(
       element: occurrence.element, scope: occurrence.scope, activation: occurrence.activation, thrower: occurrence.id,
       host: occurrence.id, patch: [], decided: null,
     },
+  }), Listened.Raised] as const);
+}
+
+/**
+ * Lean's `take`: `Hooks.take`, the take listeners of `flow`, whose token stands in the scope occurrence `scope`, left by
+ * the element occurrence of activation `source`. They run and write in `scope`, and an error one raises is searched
+ * from `scope` with no host and no thrower; a flow left by an anchor or a body carries no source, and admission refuses
+ * its listeners, so such a take with listeners is an invariant failure.
+ */
+export function take(
+  hooks: ListenersHooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: Issue | null, state: State,
+): Result<readonly [State, Listened]> {
+  const taken = programFlow(ctx.program, flow);
+  if (taken === null || taken.listeners.length === 0) return committed([state, Listened.Silent] as const);
+  if (source === null) return semanticFailure(SemanticCause.Invariant, "take-without-source");
+  const ran = runAt(hooks, ctx, (current) => takenPlace(taken, scope, source, current), ListenerEvent.Take, 0, taken.listeners, state);
+  if (!ran.ok) return ran;
+  const [after, raised] = ran.value;
+  if (raised === null) return committed([after, Listened.Ran] as const);
+  const [code, message] = raised;
+  return committed([signal(after, {
+    tag: SignalTag.Raise,
+    event: { tag: RaisedTag.Error, code, message },
+    origin: { element: taken.source, scope, activation: source, thrower: null, host: null, patch: [], decided: null },
   }), Listened.Raised] as const);
 }

@@ -140,7 +140,8 @@ structure FeatureOps (inv : Program → State → Prop) : Prop where
   scopes : ∀ program, Laws.Scopes.ScopesOps program (inv program)
   subscriptions : ∀ program, Laws.Subscriptions.SubscriptionsOps program (inv program)
   propagation : ∀ program, Laws.Propagation.PropagationOps program (inv program)
-  listeners : ∀ program, Laws.Listeners.ListenersOps (inv program)
+  listeners : ∀ program, Laws.Listeners.ListenersOps program (inv program)
+    fun flow scope source s => Laws.Step.ScopeStands s scope ∧ Laws.Step.TakenFlow (inv program) program flow scope source s
 
 /-- The operations records of every feature the registered hooks run, of one invariant. -/
 structure RegisteredOps (inv : Program → State → Prop) : Prop extends FeatureOps inv where
@@ -642,6 +643,10 @@ theorem listenerFrames : Laws.Listeners.Frames fun before after => Laws.Step.Beg
   ⟨fun _ => ⟨.refl _, fun item inside => ⟨item, inside, rfl, rfl⟩⟩, fun first second =>
     ⟨first.1.trans second.1, first.2.trans second.2⟩, fun moved _ member => moved.1.occurrences _ member⟩
 
+/-- The begin's frame, which a flow's take listeners keep where none raised. -/
+theorem takeFrames : Laws.Listeners.Frames Laws.Step.BeginFrame :=
+  ⟨Laws.Step.BeginFrame.refl, fun first second => first.trans second, fun moved _ member => moved.occurrences _ member⟩
+
 /-- A listener's write, which is Data's from the occurrence's own scope occurrence, else its scope occurrence: it keeps
 `inv`, the begin's frame and every item. -/
 theorem listenerWrites {inv : Program → State → Prop} (ops : FeatureOps inv) (facts : Laws.Step.StateFacts) {ctx : Ctx}
@@ -710,6 +715,10 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     have opened := Laws.Work.openTimers_frame (ops.work _) (ops.issuer _) holds member begun
       (have ⟨entry, inside, named⟩ := stands; List.mem_map.mpr ⟨entry, inside, named⟩) activity ran
     exact ⟨opened.1, opened.2.begin⟩
+  evaluateTaken _ _ _ _ _ _ holds ran := by
+    rw [Laws.Registry.hooks_evaluateTaken] at ran
+    have evaluated := Laws.Subscriptions.evaluateTaken_frame (ops.subscriptions _) holds ran
+    exact ⟨evaluated.1, evaluated.2.begin⟩
   evaluateBegun _ _ _ _ _ _ _ _ holds ran := by
     rw [Laws.Registry.hooks_evaluateBegun] at ran
     have evaluated := Laws.Subscriptions.evaluateBegun_frame (ops.subscriptions _) holds ran
@@ -787,6 +796,15 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     rw [Laws.Registry.hooks_listen] at ran
     exact Laws.Listeners.listen_keeps (ops.listeners _) listenerFrames (fun _ _ _ _ kept present wrote =>
       listenerWrites ops facts kept present (Laws.Registry.listenersHooks_write ▸ wrote)) holds member begun ran
+  take ctx _ _ _ _ _ _ _ holds stands _ present ran := by
+    rw [Laws.Registry.hooks_take] at ran
+    exact Laws.Listeners.take_keeps (ops.listeners _) takeFrames
+      (fun _ _ _ _ kept ⟨stands, _⟩ wrote => by
+        obtain ⟨more, _, _, _⟩ := Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) kept
+          (fun _ => stands) (Laws.Registry.listenersHooks_write ▸ wrote)
+        exact ⟨more, writeOutputs_frame (Laws.Registry.listenersHooks_write ▸ wrote)⟩)
+      (fun moved ⟨stands, taken⟩ => ⟨moved.scopeStands stands, taken.step moved.scopes moved.slots⟩) holds
+      ⟨stands, present⟩ ran
   writeOutputs := registered_writeOutputs ops.operations facts
   writeFrame := registered_writeFrame
   removeVariables := registered_removeVariables ops.operations facts

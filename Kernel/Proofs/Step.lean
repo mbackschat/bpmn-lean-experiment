@@ -52,18 +52,19 @@ open Kernel
 occurrence and enqueues its completion, and nothing else, on the first candidate whose condition holds, else the default.
 Each condition reads the variables visible from the token's scope occurrence and the logical time of the state the token
 arrived in, so beginning the occurrence changes nothing a condition reads. The body runs under the micro-step's unit as
-the issuer (DC12), which no condition reads. Stated for a program that declares no listener, whose start listeners are
-silent (listener design D9). -/
+the issuer (DC12), which no condition reads. Stated for a program that declares no listener, whose start and take
+listeners are silent (listener design D9). -/
 def ExclusiveArrival : Prop :=
   ∀ (ctx : Ctx) (unit : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) (gateway : ElementId) (header : Header)
     (payload : GatewayPayload) (candidates : List FlowId) (default : Option FlowId) (state after : State),
     (∀ id, ctx.program.executionListeners id = []) →
+    (∀ flow record, ctx.program.flow? flow = some record → record.listeners = []) →
     ctx.program.target? flow = some gateway →
     ctx.program.element? gateway = some (.gateway header payload) →
     payload.kind = .exclusive candidates default → payload.envelope.asyncBefore = false →
     Step.moveToken Registry.hooks ctx unit (.flow flow scope source) state = .ok after →
     ∃ next sourceType begun occurrence taken evaluated,
-      Step.arrive Registry.hooks ctx flow scope { state with issuing := unit, issueNext := 0 } = .ok next ∧
+      Step.arrive Registry.hooks ctx flow scope source { state with issuing := unit, issueNext := 0 } = .ok next ∧
       { state with issuing := unit, issueNext := 0 }.beginOccurrence { element := gateway, scope, incoming := some flow }
         (Step.roleOf ctx.program { element := gateway, scope, incoming := some flow }) sourceType = (begun, occurrence) ∧
       occurrence.element = gateway ∧ occurrence.scope = scope ∧ occurrence.incoming = some flow ∧
@@ -77,11 +78,16 @@ def ExclusiveArrival : Prop :=
 (`Laws.Registry`), Flow's Exclusive Gateway lemma (`Laws.Flow`) and what a condition reads (`Laws.Hooks`,
 `Laws.State`), composed without opening a body. -/
 theorem exclusiveArrival : ExclusiveArrival := by
-  intro ctx unit flow scope source gateway header payload candidates default state after silent target element kind immediate ran
+  intro ctx unit flow scope source gateway header payload candidates default state after silent untaken target element kind
+    immediate ran
   obtain ⟨_, _, next, ⟨_, arrived, _⟩⟩ := Laws.Step.microStep_ok (Laws.Step.moveToken_flow ran)
-  obtain ⟨reached, reachedTarget, arrival⟩ := Laws.Step.arrive_ok arrived
+  obtain ⟨reached, reachedTarget, ⟨taken, goes, took, arrival⟩⟩ := Laws.Step.arrive_ok arrived
   have same : reached = gateway := Option.some.inj (reachedTarget.symm.trans target)
   subst same
+  obtain ⟨untouched, going⟩ := Laws.Step.tookTo_silent (by rw [Laws.Registry.hooks_take]; exact Laws.Listeners.take_silent untaken) took
+  subst untouched going
+  obtain ⟨no, _⟩ | ⟨_, arrival⟩ := arrival
+  · cases no
   obtain ⟨standing, _⟩ | ⟨_, begun_⟩ := arrival
   · simp [element, Laws.IL.jobBefore_gateway, immediate] at standing
   obtain ⟨sourceType, begun, occurrence, ⟨_, made, dispatched⟩⟩ := Laws.Step.begin_ok begun_
@@ -710,6 +716,10 @@ theorem registeredOps_wellFormed : RegisteredOps Laws.State.WellFormed where
   listeners _ := {
     raise := fun _ _ _ _ formed member begun => raiseFrom_wellFormed formed member begun _
       (fun _ same => (Option.some.inj same).symm) [] fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel
+    raiseTaken := fun _ _ _ _ _ _ _ formed _ ⟨⟨entry, inside, named⟩, _⟩ =>
+      queue_wellFormed formed ⟨fun _ => ⟨named ▸ formed.issued.scopes entry inside, fun _ same => (by cases same),
+        fun _ _ same => (by cases same)⟩, fun _ same => (by cases same),
+        fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel⟩
     housed := fun _ _ formed member => housed_of formed member }
   runs _ := runsOps
 

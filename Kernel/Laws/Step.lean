@@ -471,7 +471,7 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
 /-- A committed move of a flow token is one micro-step whose body routes the token along its flow. -/
 theorem moveToken_flow {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {flow : FlowId} {scope : ScopeOccurrenceId}
     {source : Option Issue} {state after : State} (ran : moveToken hooks ctx unit (.flow flow scope source) state = .ok after) :
-    microStep hooks ctx unit (.arrive flow) (ctx.program.target? flow) scope (arrive hooks ctx flow scope) state =
+    microStep hooks ctx unit (.arrive flow) (ctx.program.target? flow) scope (arrive hooks ctx flow scope source) state =
       .ok after := by
   simpa [moveToken] using ran
 
@@ -589,29 +589,38 @@ theorem beginRoot_eq {hooks : Hooks} {ctx : Ctx} {start : ElementId} {trigger : 
       | some payload => standRoot hooks ctx start payload trigger state
       | none => begin hooks ctx { element := start, scope := State.root, trigger } state := by rfl
 
-/-- A committed arrival at the element at the end of the flow opens the element's `before` job in the token's scope
-occurrence, which stands, where the element stands its `asyncBefore` as a job (`Element.jobBefore`), and otherwise
-begins an occurrence of the element there. -/
-theorem arrive_ok {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {state next : State}
-    (ran : arrive hooks ctx flow scope state = .ok next) :
-    ∃ target, ctx.program.target? flow = some target ∧
-      (((ctx.program.element? target).any (·.jobBefore) = true ∧ ScopeStands state scope ∧
-          hooks.standBefore ctx target (some flow) scope state = .ok next) ∨
+/-- A committed arrival at the element at the end of the flow runs the flow's take (`TookTo`), which ends it or lets it
+go on from `taken`; then it opens the element's `before` job in the token's scope occurrence, which stands, where the
+element stands its `asyncBefore` as a job (`Element.jobBefore`), and otherwise begins an occurrence of the element
+there. -/
+theorem arrive_ok {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option Issue}
+    {state next : State} (ran : arrive hooks ctx flow scope source state = .ok next) :
+    ∃ target, ctx.program.target? flow = some target ∧ ∃ taken goes, TookTo hooks ctx flow scope source state taken goes ∧
+      ((goes = false ∧ next = taken) ∨ (goes = true ∧
+      (((ctx.program.element? target).any (·.jobBefore) = true ∧ ScopeStands taken scope ∧
+          hooks.standBefore ctx target (some flow) scope taken = .ok next) ∨
         ((ctx.program.element? target).any (·.jobBefore) = false ∧
-          begin hooks ctx { element := target, scope, incoming := some flow } state = .ok next)) := by
+          begin hooks ctx { element := target, scope, incoming := some flow } taken = .ok next)))) := by
   unfold arrive at ran
   split at ran
   · simp at ran
   rename_i target found
+  obtain ⟨⟨taken, goes⟩, took, ran⟩ := bind_ok ran
+  refine ⟨target, found, taken, goes, takeFlow_ok took, ?_⟩
+  cases goes with
+  | false => cases ran; exact .inl ⟨rfl, rfl⟩
+  | true =>
+  refine .inr ⟨rfl, ?_⟩
+  simp only [Bool.not_true, Bool.false_eq_true, if_false] at ran
   split at ran
   · rename_i standing
     simp only [bind, Except.bind] at ran
     split at ran
     · cases ran
     rename_i required
-    exact ⟨target, found, .inl ⟨standing, requireScope_stands required, ran⟩⟩
+    exact .inl ⟨standing, requireScope_stands required, ran⟩
   · rename_i unstanding
-    exact ⟨target, found, .inr ⟨Bool.not_eq_true _ ▸ unstanding, ran⟩⟩
+    exact .inr ⟨Bool.not_eq_true _ ▸ unstanding, ran⟩
 
 /-! ## Decomposition
 

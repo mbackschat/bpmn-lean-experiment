@@ -1,11 +1,12 @@
 /**
  * Refusal tests of `admission/listeners.ts`: the kernel runs no execution listener, so admission refuses every one, and a
  * site CIB treats apart names its own code: a script listener, a process's, a flow's behind its source's `asyncAfter` job,
- * the end listener of a Sub-Process holding an Error Event Sub-Process, and the end listener of an element with a
+ * an element's or a boundary Event's, a flow's from a Multi-Instance element, the end listener of a Sub-Process holding an Error Event Sub-Process, and the end listener of an element with a
  * compensation handler. A handler's attribute is refused first, as a Service Task's declared implementation is.
  */
 import {
-  activity, append, base, boundary, end, endAfter, errorTrigger, eventEnvelope, eventSubProcess, gateway, mapping, refusalTests, replace,
+  activity, append, base, boundary, end, endAfter, errorTrigger, eventEnvelope, eventSubProcess, flow, gateway, loop, mapping, refusalTests,
+  replace, userWork,
   scope, start, task, variable, withEventEnvelope, withEventSubProcessStart, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -21,6 +22,20 @@ const script: Json = { event: "end", implementation: { script: { payload: { form
 /** The program whose flow `f2` from the Task carries `listeners`. */
 const onFlow = (listeners: Json[]) => (program: Json): Json =>
   ({ ...program, flows: (program.flows as Json[]).map((entry) => (entry.id === "f2" ? { ...entry, listeners } : entry)) });
+
+/** The Task gains an Error boundary `B`, `asyncAfter` as `after` says, whose flow `f3` to the End carries `listeners`. */
+const onBoundaryFlow = (after: boolean, listeners: Json[]) => (program: Json): Json => {
+  const bounded = taskWith({ boundaries: [boundary("B", errorTrigger(), { outgoing: ["f3"], envelope: eventEnvelope({ asyncAfter: after }) })] })(program);
+  const elements = (bounded.elements as Json[]).map((entry) => {
+    const ended = entry.event as Json | undefined;
+    if (ended === undefined || (ended.header as Json).id !== "E") return entry;
+    return { event: { ...ended, payload: { ...(ended.payload as Json), incoming: ["f2", "f3"] } } };
+  });
+  return { ...bounded, elements, flows: [...(bounded.flows as Json[]), { ...flow("f3", "B", "E"), listeners }] };
+};
+
+/** The Task becomes a User Task that loops, one instance per item (`loop`). */
+const loopingTask = task(activity("T", userWork(), { multiInstance: loop() }));
 
 /** The Task with `env` merged into its envelope. */
 const taskWith = (env: Json) => task(activity("T", "manual", env));
@@ -87,6 +102,18 @@ const rows: Row[] = [
     description: "a take listener behind its source's asyncAfter job",
     mutate: (program) => onFlow([handler(null)])(taskWith({ asyncAfter: true })(program)),
     control: taskWith({ asyncAfter: true }),
+  },
+  {
+    code: "listener.execution.take.asyncAfter",
+    description: "a take listener behind its boundary Event source's asyncAfter job",
+    mutate: (program) => onBoundaryFlow(true, [handler(null)])(program),
+    control: onBoundaryFlow(true, []),
+  },
+  {
+    code: "listener.execution.take.multiInstance",
+    description: "a take listener on a flow a Multi-Instance element leaves by",
+    mutate: (program) => onFlow([handler(null)])(loopingTask(program)),
+    control: loopingTask,
   },
   {
     code: "listener.execution.eventSubProcess.error",

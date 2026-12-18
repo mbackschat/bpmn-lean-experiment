@@ -91,7 +91,7 @@ structure OccursAlongside (program : Program) (rel : State → Prop) : Prop wher
   raise : ∀ s raised occurrence, WellFormed program s →
     Laws.State.RaisesFrom (fun t => WellFormed program t ∧ rel t) occurrence s → rel s →
     rel (s.signal (.raise raised { element := occurrence.element, scope := occurrence.scope,
-                                   activation := occurrence.activation, thrower := occurrence.id }))
+                                   activation := occurrence.activation, thrower := some occurrence.id }))
   enterCalled : ∀ s call variables definition businessKey, WellFormed program s → call ∈ s.occurrences → call.begun = true →
     call.role = .element → ((program.element? call.element).bind (·.activity?)).isSome →
     (∀ root ∈ s.scopes, root.calledInstance.isSome → root.occurrence ≠ some call.id) → rel s →
@@ -369,6 +369,19 @@ theorem CompletesFrom.unnamed {rel : State → Prop} {program : Program} {s : St
     (unnamed : ∀ selected, leave = .flows selected → selected = []) : CompletesFrom rel program s id leave :=
   .inl fun selected same _ inside => by cases unnamed selected same; cases inside
 
+/-- Where a raise lies: at an occurrence of its element in its scope occurrence, or, for a take listener's raise
+(`Laws.Listeners.ListenersOps.raiseTaken`), at the source of a flow whose token the closure took in that scope
+occurrence from a queue that kept `inv`. -/
+def RaisePlaced (inv : State → Prop) (program : Program) (s : State) (origin : Origin) : Prop :=
+  (∃ occurrence ∈ s.occurrences, occurrence.element = origin.element ∧ occurrence.scope = origin.scope) ∨
+    ∃ flow record source, program.flow? flow = some record ∧ record.source = origin.element ∧
+      Laws.Step.ScopeStands s origin.scope ∧ Laws.Step.TakenFlow inv program flow origin.scope source s
+
+theorem RaisePlaced.mono {inv weaker : State → Prop} {program : Program} {s : State} {origin : Origin}
+    (placed : RaisePlaced inv program s origin) (implies : ∀ t, inv t → weaker t) : RaisePlaced weaker program s origin :=
+  placed.imp_right fun ⟨flow, record, source, ⟨found, named, stands, taken⟩⟩ =>
+    ⟨flow, record, source, found, named, stands, taken.mono implies⟩
+
 /-- What the state operations the hooks apply keep of a property `rel` carried beside `WellFormed`: an update of nothing
 `rel` may read (`Unmoved`), queuing a begin that `BeginFits`, issuing an identity, entering a scope occurrence (a Call's
 called root, which reads the program, is `OccursAlongside`'s), reserving an occurrence a `Signal.occur` queued in a
@@ -394,10 +407,10 @@ structure FrameAlongside (program : Program) (rel : State → Prop) (srel : Stat
   park : ∀ s waiting, WellFormed program s → (∃ occurrence ∈ s.occurrences,
     occurrence.id = waiting.occurrence ∧ occurrence.begun = true ∧ occurrence.scope = waiting.occurrence.scope ∧
       occurrence.incoming = some waiting.flow) → rel s → rel (s.park waiting)
-  /-- A raise other than a Cancel at the element and scope occurrence of an occurrence there, as an effect's business
-  Error is raised from the occurrence its item waits for (`Laws.Work.WorkOps.raise`). -/
+  /-- A raise other than a Cancel where `RaisePlaced` puts it, as an effect's business Error is raised from the
+  occurrence its item waits for (`Laws.Work.WorkOps.raise`). -/
   raise : ∀ s raised origin, WellFormed program s → raised.isCancel = false →
-    (∃ occurrence ∈ s.occurrences, occurrence.element = origin.element ∧ occurrence.scope = origin.scope) → rel s →
+    RaisePlaced (fun t => WellFormed program t ∧ rel t) program s origin → rel s →
     rel (s.signal (.raise raised origin))
   /-- A begin that fits, from where `Laws.Flow.BeginAnchored` says. -/
   signalBegin : ∀ s request, WellFormed program s → BeginFits s request →

@@ -330,7 +330,7 @@ theorem queued_resume_rejected (kind : OpenKind) :
 theorem reserved_raise_host_rejected (kind : OpenKind) :
     ¬ SlotsSettled { reservedState kind with
       batchSignals := [.raise .cancel
-        { element := ⟨"Timer"⟩, scope := processRoot, activation := 1, thrower := timerKey, host := some timerKey }] } :=
+        { element := ⟨"Timer"⟩, scope := processRoot, activation := 1, thrower := some timerKey, host := some timerKey }] } :=
   fun settled => by
     have := (settled.raised .cancel _ timerKey (List.mem_singleton.mpr rfl) rfl).2.1 reservation (by simp [reservedState]) rfl
     simp [reservation] at this
@@ -674,9 +674,10 @@ theorem envelopeless_body_rejected (kind : OpenKind) {program : Program}
 /-- Under a program that declares `Outer` an Event, a raise from its begun occurrence `outerKey` is `Raisable`. -/
 theorem thrower_raisable (kind : OpenKind) {program : Program} :
     Raisable program (sample kind)
-      { element := ⟨"Outer"⟩, scope := processRoot, activation := 1, thrower := outerKey } := fun _ => by
-  refine ⟨(sample_historic kind).issued_key (by simp [sample, rootScope]),
-    ⟨(sample_historic kind).issued_key (by simp [sample, rootScope]), .committed rfl (by simp [processRoot]) fun _ => by
+      { element := ⟨"Outer"⟩, scope := processRoot, activation := 1, thrower := some outerKey } := fun _ => by
+  refine ⟨(sample_historic kind).issued_key (by simp [sample, rootScope]), fun _ same => by
+    cases same
+    exact ⟨(sample_historic kind).issued_key (by simp [sample, rootScope]), .committed rfl (by simp [processRoot]) fun _ => by
       simp [occurrenceCount, sample, sampleCounters, Std.ExtTreeMap.getD_insert]⟩, ?_⟩
   simp only [sample, occurrences_eq, mem_sampleOccurrences]
   rintro occurrence (rfl | rfl | rfl) <;> simp [subProcess, innerTask, outerTask]
@@ -686,7 +687,7 @@ theorem thrower_raisable (kind : OpenKind) {program : Program} :
 theorem reservation_raise_rejected (kind : OpenKind) {program : Program}
     (event : ((program.element? ⟨"Timer"⟩).bind (·.event?)).isSome = true) :
     ¬ Raisable program (reservedState kind)
-      { element := ⟨"Timer"⟩, scope := processRoot, activation := 1, thrower := timerKey } :=
+      { element := ⟨"Timer"⟩, scope := processRoot, activation := 1, thrower := some timerKey } :=
   fun raisable => by
     have := (raisable event).2.2 reservation (by simp [reservedState]) rfl
     simp [reservation] at this

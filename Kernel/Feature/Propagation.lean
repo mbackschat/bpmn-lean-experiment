@@ -42,7 +42,7 @@ the scope that holds it: CIB starts the catcher's handler and only then leaves t
 does not interrupt (`ThrowEscalationEventActivityBehavior.java:44-48`). Only an Escalation's search calls this;
 `arriveThrow` leaves an Error or a Cancel throw before raising it. -/
 def throwerLeaves (ctx : Ctx) (origin : Origin) (state : State) : State :=
-  let standing := state.occurrence? origin.thrower
+  let standing := origin.thrower.bind state.occurrence?
   match standing, (ctx.program.element? origin.element).bind (·.event?) with
   | some occurrence, some (_, payload) => state.signal (.complete occurrence.id (throwLeave payload) (.values []) .outward)
   | _, _ => state
@@ -163,7 +163,7 @@ def unhandledError (hooks : PropagationHooks) (ctx : Ctx) (code : String) (messa
     let state ← hostLeaves hooks ctx origin none state
     if ctx.runsAsInstance state origin.element origin.scope then
       .error (.unsupported "unhandled-error-leaves-multi-instance-instance") -- dynamic-only(extension CIB-INT-0013): what its effect reports
-    else if !ctx.rerunsOutputs state origin.element origin.scope origin.thrower then .ok state
+    else if !origin.thrower.any (ctx.rerunsOutputs state origin.element origin.scope) then .ok state
     else .error (.rolledBack "instance-end-reruns-outputs")
 
 /-- The search found no catcher: it ended at `handler`, the scope occurrence of a compensation handler, which an Error
@@ -298,7 +298,7 @@ def passCallOutputs (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (ca
   | .atCalledRoot =>
     if !state.calledRoot occurrence.id then .ok state
     else if catches && origin.scope == occurrence.id && !throwerIsScope ctx origin &&
-        !ctx.lastPath state occurrence.id origin.thrower then .ok state
+        !origin.thrower.any (ctx.lastPath state occurrence.id) then .ok state
     else hooks.callOutputs ctx occurrence state
   | .none => .ok state
 

@@ -598,6 +598,22 @@ export function evaluateBegun(
   return committed([after, [...wrote, ...firings].some((item) => interrupts(ctx, after, host, opened, item))]);
 }
 
+/**
+ * Lean's `evaluateTaken`: `Hooks.evaluateTaken`, a take's listener writes offered to every open item, the answer whether
+ * a firing removes the scope occurrence `scope` the flow lies in, whose target then does not begin.
+ */
+export function evaluateTaken(
+  ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly WriteEvent[], state: State,
+): Result<readonly [State, boolean]> {
+  const beside = offerBeside(() => false, ctx, writes, state);
+  if (!beside.ok) return failedWith(beside.failure);
+  const [after, wrote] = beside.value;
+  return committed([after, wrote.some((item) => {
+    const withdraw = withdrawal(ctx, item);
+    return withdraw !== null && region(after, withdraw).includes(scope);
+  })]);
+}
+
 // Root start triggers
 
 /**

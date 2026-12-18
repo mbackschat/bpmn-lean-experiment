@@ -268,7 +268,8 @@ def leavesByJobs (ctx : Ctx) (occurrence : Occurrence) : Bool :=
 /-- The activation a token `occurrence` leaves by carries (`Token.flow`), which its flow's `take` listeners name (R-18):
 an element occurrence's own; `none` for an asynchronous continuation's anchor, whose element's occurrence completed in
 an earlier commit, and for a Multi-Instance body, which `Propagation.throwerRef` never names, so a listener on either
-is refused at admission (`listener-take-source`) and no token names a wrong activation. -/
+is refused at admission (`listener.execution.take.asyncAfter`, `listener.execution.take.multiInstance`) and no token
+names a wrong activation. -/
 def leaveSource (occurrence : Occurrence) : Option Issue :=
   if occurrence.role.isElement then some occurrence.activation else none
 

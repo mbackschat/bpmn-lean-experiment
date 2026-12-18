@@ -66,6 +66,40 @@ theorem listenEnd_through {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} 
   obtain ⟨listening, evaluation, rfl⟩ := rest
   simp [listening, evaluation, bind, Except.bind]; rfl
 
+/-- What a flow's take did (`Step.takeFlow`): the token's scope occurrence stood, and the take listeners raised, which
+ends the arrival, were silent, or ran and the offer of their writes (`Hooks.evaluateTaken`) decided whether it goes on. -/
+@[expose] def TookTo (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue)
+    (state taken : State) (goes : Bool) : Prop :=
+  ScopeStands state scope ∧
+    ((hooks.take ctx flow scope source state = .ok (taken, .raised) ∧ goes = false) ∨
+      (hooks.take ctx flow scope source state = .ok (taken, .silent) ∧ goes = true) ∨
+      ∃ heard evaluated interrupted, hooks.take ctx flow scope source state = .ok (heard, .ran) ∧
+        hooks.evaluateTaken ctx scope (heard.writes.drop heard.draft.offered) heard = .ok (evaluated, interrupted) ∧
+        taken = markOffered .ran heard evaluated ∧ goes = !interrupted)
+
+theorem takeFlow_ok {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option Issue}
+    {state taken : State} {goes : Bool} (ran : takeFlow hooks ctx flow scope source state = .ok (taken, goes)) :
+    TookTo hooks ctx flow scope source state taken goes := by
+  unfold takeFlow at ran
+  obtain ⟨_, required, ran⟩ := bind_ok ran
+  refine ⟨requireScope_stands required, ?_⟩
+  obtain ⟨⟨heard, listened⟩, listening, ran⟩ := bind_ok ran
+  cases listened with
+  | raised => cases ran; exact .inl ⟨listening, rfl⟩
+  | silent => cases ran; exact .inr (.inl ⟨listening, rfl⟩)
+  | ran =>
+    obtain ⟨⟨evaluated, interrupted⟩, evaluation, ran⟩ := bind_ok ran
+    cases ran
+    exact .inr (.inr ⟨heard, evaluated, interrupted, listening, evaluation, rfl, rfl⟩)
+
+/-- A silent take lets the arrival go on from the state it ran on. -/
+theorem tookTo_silent {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option Issue}
+    {state taken : State} {goes : Bool} (silent : hooks.take ctx flow scope source state = .ok (state, .silent))
+    (took : TookTo hooks ctx flow scope source state taken goes) : taken = state ∧ goes = true := by
+  obtain ⟨-, took⟩ := took
+  rcases took with ⟨heard, -⟩ | ⟨heard, going⟩ | ⟨_, _, _, ⟨heard, -⟩⟩ <;> rw [silent] at heard <;> cases heard
+  exact ⟨.refl _, going⟩
+
 /-- What a committed `offerBegun` ran: `Hooks.written` on the writes no stage offered, then the marker. -/
 theorem offerBegun_ok {hooks : Hooks} {ctx : Ctx} {state after : State} (ran : offerBegun hooks ctx state = .ok after) :
     ∃ offered, hooks.written ctx (state.writes.drop state.draft.offered) state = .ok offered ∧

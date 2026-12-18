@@ -669,6 +669,10 @@ structure Hooks where
   evaluateBegun : Ctx → Occurrence → Bool → Option ScopeOccurrenceId → List WriteEvent → State →
       Except Failure (State × Bool) :=
     fun _ _ _ _ _ _ => .error (.semanticFailure .invariant "evaluateBegun")
+  /-- Subscriptions: the offer of a take's listener writes to the open items, and whether a firing it queued removes
+  the scope occurrence the flow lies in, whose target then does not begin. -/
+  evaluateTaken : Ctx → ScopeOccurrenceId → List WriteEvent → State → Except Failure (State × Bool) :=
+    fun _ _ _ _ => .error (.semanticFailure .invariant "evaluateTaken")
   /-- Subscriptions: open the root's Event Sub-Process starts, evaluating none, ahead of the job its start Event stands
   as (`Program.standingStart?`), whose run evaluates them (`evaluateBegun`). -/
   openRoot : Ctx → State → Outcome := fun _ => refuse "openRoot"
@@ -692,6 +696,10 @@ structure Hooks where
   the run. A site that declares none answers `silent` and changes nothing. -/
   listen : Ctx → Occurrence → Option Leave → State → Except Failure (State × Listened) :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "listen")
+  /-- Listeners: run the take listeners of a flow whose token stands in the scope occurrence, left by the element
+  occurrence of the activation the token carries (`Token.flow`), as `listen` runs a site's. -/
+  take : Ctx → FlowId → ScopeOccurrenceId → Option Issue → State → Except Failure (State × Listened) :=
+    fun _ _ _ _ _ => .error (.semanticFailure .invariant "take")
   /-- Data: apply writes from a scope occurrence: a completion's, and `Signal.write`. -/
   writeOutputs : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome :=
     fun _ _ _ _ => refuse "writeOutputs"

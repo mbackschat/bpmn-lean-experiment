@@ -447,14 +447,35 @@ theorem Dequeued.queued {pick : Pick} {program : Program} {queue : State} {reque
   · exact .inl ⟨unit, picked.queued, same⟩
   · exact .inr taken.found
 
+/-- `state` is a state the closure reached from a queue that keeps `inv` by taking the flow token on `flow` in `scope`,
+left by the element occurrence of activation `source`, its scope occurrences and slots unchanged since: what the flow's
+take listeners wrote and fired moves neither (`Step.takeFlow`). -/
+def TakenFlow (inv : State → Prop) (program : Program) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue)
+    (state : State) : Prop :=
+  ∃ queue popped, inv queue ∧ TokenTaken .free program queue (.flow flow scope source) popped ∧
+    state.scopes = popped.scopes ∧ state.slots = popped.slots
+
+theorem TakenFlow.mono {inv weaker : State → Prop} {program : Program} {flow : FlowId} {scope : ScopeOccurrenceId}
+    {source : Option Issue} {state : State} (taken : TakenFlow inv program flow scope source state)
+    (implies : ∀ s, inv s → weaker s) : TakenFlow weaker program flow scope source state :=
+  have ⟨queue, popped, held, rest⟩ := taken
+  ⟨queue, popped, implies _ held, rest⟩
+
+theorem TakenFlow.step {inv : State → Prop} {program : Program} {flow : FlowId} {scope : ScopeOccurrenceId}
+    {source : Option Issue} {state after : State} (taken : TakenFlow inv program flow scope source state)
+    (scopes : after.scopes = state.scopes) (slots : after.slots = state.slots) :
+    TakenFlow inv program flow scope source after :=
+  have ⟨queue, popped, held, ⟨took, map, kept⟩⟩ := taken
+  ⟨queue, popped, held, took, scopes.trans map, slots.trans kept⟩
+
 /-- Where a fresh begin's request comes from: the arrival of a flow token the closure took off a queue that keeps `inv`,
-whichever queued token it took, which begins the element the token's flow ends at in the token's scope occurrence,
+whichever queued token it took (`TakenFlow`), which begins the element the token's flow ends at in the token's scope occurrence,
 arriving by that flow (`Step.arrive`), or a start input's begin, in the process root and by no flow, of a root-process
 start Event (`Program.children none`, `HookContract.startsFired`). An invariant that places what a token or a start
 begins, and the flow it arrived by, reads it (`Proofs.Former.foreign_incoming_rejected`). -/
 def FreshSource (inv : Program → State → Prop) (program : Program) (state : State) (request : BeginRequest) : Prop :=
-  (∃ queue flow, inv program queue ∧ (program.target? flow = some request.element ∧ request.incoming = some flow) ∧
-    ∃ source, TokenTaken .free program queue (.flow flow request.scope source) state) ∨
+  (∃ flow source, (program.target? flow = some request.element ∧ request.incoming = some flow) ∧
+    TakenFlow (inv program) program flow request.scope source state) ∨
   (request.scope = State.root ∧ request.incoming = none ∧
     ∃ element ∈ program.children none, element.header.id = request.element)
 
@@ -471,8 +492,8 @@ def BeginOrigin (pick : Pick) (inv : Program → State → Prop) (program : Prog
 theorem BeginOrigin.mono {pick : Pick} {inv weaker : Program → State → Prop} {program : Program}
     (implies : ∀ s, inv program s → weaker program s) {state : State} {request : BeginRequest}
     (origin : BeginOrigin pick inv program state request) : BeginOrigin pick weaker program state request := by
-  rcases origin with ⟨flows, fresh, (⟨queue, flow, held, target, taken⟩ | started)⟩ | ⟨queue, held, dequeued, acting⟩
-  · exact .inl ⟨flows, fresh, .inl ⟨queue, flow, implies _ held, target, taken⟩⟩
+  rcases origin with ⟨flows, fresh, (⟨flow, source, target, taken⟩ | started)⟩ | ⟨queue, held, dequeued, acting⟩
+  · exact .inl ⟨flows, fresh, .inl ⟨flow, source, target, taken.mono (implies ·)⟩⟩
   · exact .inl ⟨flows, fresh, .inr started⟩
   · exact .inr ⟨queue, implies _ held, dequeued, acting⟩
 
@@ -795,6 +816,10 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   evaluateBegun : ∀ ctx host boundaries opened writes state after interrupted, inv ctx.program state →
     hooks.evaluateBegun ctx host boundaries opened writes state = .ok (after, interrupted) →
     inv ctx.program after ∧ BeginFrame state after ∧ Hung state after
+  /-- The offer of a take's listener writes (`Step.takeFlow`): it reads the items off the state, so it keeps `inv` and
+  the begin's frame. -/
+  evaluateTaken : ∀ ctx scope writes state after interrupted, inv ctx.program state →
+    hooks.evaluateTaken ctx scope writes state = .ok (after, interrupted) → inv ctx.program after ∧ BeginFrame state after
   /-- What a start stood as a job writes is read with the clock moved at most (`Step.standRoot`). -/
   startValues : ∀ ctx payload trigger state after values,
     hooks.startValues ctx payload trigger state = .ok (after, values) → ∃ atMs, after = { state with logicalTimeMs := atMs }
@@ -888,6 +913,12 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   listen : ∀ ctx occurrence leave state after outcome, inv ctx.program state → occurrence ∈ state.occurrences →
     occurrence.begun = true → hooks.listen ctx occurrence leave state = .ok (after, outcome) →
     inv ctx.program after ∧ (outcome ≠ .raised → BeginFrame state after ∧ Hung state after)
+  /-- The take listeners of a flow whose token the closure took off a queue that kept `inv`, before it reaches its
+  target: their writes keep the begin's frame; a raise ends the arrival. -/
+  take : ∀ ctx flow scope source target state after outcome, inv ctx.program state → ScopeStands state scope →
+    ctx.program.target? flow = some target → TakenFlow (inv ctx.program) ctx.program flow scope source state →
+    hooks.take ctx flow scope source state = .ok (after, outcome) →
+    inv ctx.program after ∧ (outcome ≠ .raised → BeginFrame state after)
   writeOutputs : ∀ ctx scope writes writer state after, inv ctx.program state → ScopeStands state scope →
     hooks.writeOutputs ctx scope writes writer state = .ok after → inv ctx.program after ∧ PipelineFrame hookWrites state after
   /-- A write keeps a begin's frame: an Event Sub-Process start's values are written between its entry and its

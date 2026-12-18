@@ -75,6 +75,21 @@ def listenEnd (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Lea
   let (evaluated, interrupted) ← hooks.evaluateBegun ctx occurrence false none (heard.writes.drop heard.draft.offered) heard
   return (markOffered .ran heard evaluated, !interrupted)
 
+/-- A flow's take listeners (`Hooks.take`) before its token reaches its target: the state, and whether the arrival goes
+on. CIB runs them after the source's scope is destroyed and before the target's scope or its `asyncBefore` job
+(`PvmAtomicOperationTransitionDestroyScope.java:49-135`), and behind the source's `asyncAfter` job, which is where the
+token is made (`Feature.Flow.leaveBy`). A listener's raise ends the arrival, its search starting at `scope`. Where any
+ran, their writes are offered (`Hooks.evaluateTaken`), and a firing that removes `scope` ends the arrival too, so the
+target does not begin. -/
+def takeFlow (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue)
+    (state : State) : Except Failure (State × Bool) := do
+  requireScope state scope
+  let (heard, listened) ← hooks.take ctx flow scope source state
+  if listened == .raised then return (heard, false)
+  if listened == .silent then return (heard, true)
+  let (evaluated, interrupted) ← hooks.evaluateTaken ctx scope (heard.writes.drop heard.draft.offered) heard
+  return (markOffered .ran heard evaluated, !interrupted)
+
 /-- What an entry that proceeded leaves to its begin's later stages: whether the begin opens the occurrence's boundaries or
 arms, the scope occurrence whose Event Sub-Process starts it opens, the Timers of its own the Activity opens, and the
 behaviour. -/

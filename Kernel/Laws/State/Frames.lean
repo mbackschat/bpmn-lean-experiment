@@ -797,7 +797,7 @@ theorem RaisesSound.transport {program : Program} {before after : State} (raises
     (occurrences : ∀ occurrence ∈ after.occurrences, occurrence.begun = false → occurrence ∈ before.occurrences) :
     RaisesSound program after := fun raised origin queued event => by
   obtain ⟨below, thrower, begun⟩ := raises raised origin (signals raised origin queued) event
-  refine ⟨grows.issued below, issued _ thrower, fun occurrence member named => ?_⟩
+  refine ⟨grows.issued below, fun _ named => issued _ (thrower _ named), fun occurrence member named => ?_⟩
   cases flag : occurrence.begun
   · simpa only [Bool.false_eq_true, flag] using begun occurrence (occurrences occurrence member flag) named
   · rfl

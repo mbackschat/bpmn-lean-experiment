@@ -101,7 +101,7 @@ export { arriveThrow } from "./propagation/throws.js";
  * `arriveThrow` leaves an Error or a Cancel throw before raising it.
  */
 function throwerLeaves(ctx: Ctx, origin: Origin, state: State): State {
-  const standing = occurrenceOf(state, origin.thrower) ?? undefined;
+  const standing = origin.thrower === null ? undefined : occurrenceOf(state, origin.thrower) ?? undefined;
   const element = programElement(ctx.program, origin.element);
   const event = element === null ? null : elementEvent(element);
   return standing === undefined || event === null
@@ -274,7 +274,7 @@ function unhandledError(hooks: PropagationHooks, ctx: Ctx, code: string, message
       if (ctxRunsAsInstance(ctx, state, origin.element, origin.scope)) {
         return failed(FailureTag.Unsupported, "unhandled-error-leaves-multi-instance-instance"); // dynamic-only(extension CIB-INT-0013): what its effect reports
       }
-      return ctxRerunsOutputs(ctx, state, origin.element, origin.scope, origin.thrower)
+      return origin.thrower !== null && ctxRerunsOutputs(ctx, state, origin.element, origin.scope, origin.thrower)
         ? failed(FailureTag.RolledBack, "instance-end-reruns-outputs")
         : committed(state);
     }
@@ -480,7 +480,7 @@ function passCallOutputs(
     case RaisedCallOutputs.AtCalledRoot:
       if (!calledRoot(state, occurrence.id)) return committed(state);
       if (catches && origin.scope === occurrence.id && !throwerIsScope(ctx, origin) &&
-        !ctxLastPath(ctx, state, occurrence.id, origin.thrower)) return committed(state);
+        !(origin.thrower !== null && ctxLastPath(ctx, state, occurrence.id, origin.thrower))) return committed(state);
       return hooks.callOutputs(ctx, occurrence, state);
     case RaisedCallOutputs.None:
       return committed(state);

@@ -188,7 +188,7 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
   raise : ∀ state item (owner : Occurrence) code message patch, inv state → item ∈ itemList state.openItems →
     item.kind.view.effect.isSome = true → state.occurrence? item.id.occurrence = some owner →
     inv (state.signal (.raise (.error code message)
-      { element := item.element, scope := item.scope, thrower := item.id.occurrence, host := some item.id.occurrence,
+      { element := item.element, scope := item.scope, thrower := some item.id.occurrence, host := some item.id.occurrence,
         patch := patch, activation := owner.activation }))
   cancel : ∀ state, inv state → inv (state.signal (.endInstance .cancelled none))
   /-- Journalling a decision's evaluation (`State.recordDecision`). -/

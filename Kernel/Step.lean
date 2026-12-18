@@ -210,13 +210,17 @@ def microStep (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (elem
   let absorbed ← deferred ctx.program next (absorb hooks ctx before next)
   deferred ctx.program absorbed (conclude hooks ctx unit cause element owner absorbed)
 
-/-- Route a token on `flow` to the element at the end of it: an element that stands its `asyncBefore` as a job
+/-- Route a token on `flow`, left by the element occurrence of activation `source`, to the element at the end of it,
+once the flow's take listeners let it go on (`takeFlow`): an element that stands its `asyncBefore` as a job
 (`Element.jobBefore`) has the job opened in its place (`Hooks.standBefore`), which begins the element when it runs;
 any other begins. -/
-def arrive (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (state : State) : Outcome :=
+def arrive (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue)
+    (state : State) : Outcome :=
   match ctx.program.target? flow with
   | none => .error (.semanticFailure .invariant "flow-without-target")
-  | some element =>
+  | some element => do
+    let (state, goes) ← takeFlow hooks ctx flow scope source state
+    if !goes then return state
     if (ctx.program.element? element).any (·.jobBefore) then do
       requireScope state scope
       hooks.standBefore ctx element (some flow) scope state
@@ -244,8 +248,8 @@ def beginRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (trigger : StartTr
 begin as the `begin` signal it was, with that signal's journal cause; run a deferred action (`runDeferred`). -/
 def moveToken (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (token : Token) (state : State) : Outcome :=
   match token with
-  | .flow flow scope _ =>
-    microStep hooks ctx unit (.arrive flow) (ctx.program.target? flow) scope (arrive hooks ctx flow scope) state
+  | .flow flow scope source =>
+    microStep hooks ctx unit (.arrive flow) (ctx.program.target? flow) scope (arrive hooks ctx flow scope source) state
   | .begin request =>
     let next := Signal.begin request
     microStep hooks ctx unit (.signal (signalName next)) none State.root (dispatchSignal hooks ctx next) state

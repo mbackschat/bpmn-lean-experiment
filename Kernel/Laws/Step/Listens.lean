@@ -3,12 +3,13 @@ module
 public import Kernel.Laws.Step.Begin
 public import Kernel.Laws.State
 
-/-! # Laws of the step function: a completion's end listeners
+/-! # Laws of the step function: a completion's end listeners and a flow's take listeners
 
 What `Step.complete` does with what its end listeners did (`Hooks.listen`): where one raised the completion ends
 (`ListensOut`); otherwise it goes on from their writes, offered to the open Conditionals first (`ListensThrough`), and
-either keeps an invariant the hooks' contract keeps, with the begin's frame and every item hung where it was. Nothing
-executable imports this module.
+either keeps an invariant the hooks' contract keeps, with the begin's frame and every item hung where it was. A flow's
+take (`TookTo`) keeps it as well, and where the arrival goes on the begin's frame. Nothing executable imports this
+module.
 -/
 
 public section
@@ -63,6 +64,26 @@ theorem listensThrough_keeps {src : Program → State → Prop} (contract : Hook
   exact ⟨offers _ _ _ made, (frame.trans more).trans
       (BeginFrame.of_eqs rfl rfl rfl rfl rfl rfl rfl (Laws.State.instanceOf_congr rfl rfl) rfl rfl),
     (hung.trans moreHung).trans (c := { evaluated with draft := _ }) fun item inside => ⟨item, inside, rfl, rfl⟩⟩
+
+/-- A flow's take keeps `inv`, from a state in which the closure took the flow's token (`TakenFlow`), and where the
+arrival goes on the begin's frame. -/
+theorem tookTo_keeps {src : Program → State → Prop} (contract : HookContract hooks hookWrites inv src)
+    (offers : ∀ program state count, inv program state → inv program { state with draft := { state.draft with offered := count } })
+    {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option Issue} {target : ElementId}
+    {state taken : State} {goes : Bool} (holds : inv ctx.program state) (ends : ctx.program.target? flow = some target)
+    (present : TakenFlow (inv ctx.program) ctx.program flow scope source state)
+    (took : TookTo hooks ctx flow scope source state taken goes) :
+    inv ctx.program taken ∧ (goes = true → BeginFrame state taken) := by
+  obtain ⟨stands, took⟩ := took
+  rcases took with ⟨raised, rfl⟩ | ⟨silent, rfl⟩ | ⟨heard, evaluated, interrupted, ⟨listening, evaluation, rfl, -⟩⟩
+  · exact ⟨(contract.take _ _ _ _ _ _ _ _ holds stands ends present raised).1, nofun⟩
+  · obtain ⟨kept, frame⟩ := contract.take _ _ _ _ _ _ _ _ holds stands ends present silent
+    exact ⟨kept, fun _ => frame nofun⟩
+  obtain ⟨kept, frame⟩ := contract.take _ _ _ _ _ _ _ _ holds stands ends present listening
+  obtain ⟨made, more⟩ := contract.evaluateTaken _ _ _ _ _ _ kept evaluation
+  rw [markOffered_ran]
+  exact ⟨offers _ _ _ made, fun _ => ((frame nofun).trans more).trans
+    (BeginFrame.of_eqs rfl rfl rfl rfl rfl rfl rfl (Laws.State.instanceOf_congr rfl rfl) rfl rfl)⟩
 
 end Listens
 

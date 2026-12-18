@@ -281,15 +281,15 @@ open Kernel
 
 The statements K5b makes for a program that declares no listener (listener design D9), on an admitted program. -/
 
-/-- `Proofs.Step.exclusiveArrival` on an admitted program, whose listeners are silent. -/
+/-- `Proofs.Step.exclusiveArrival` on an admitted program, whose listeners, take listeners among them, are silent. -/
 theorem registered_exclusiveArrival {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none) (unit : UnitKey)
-    (flow : FlowId) (scope : ScopeOccurrenceId) (gateway : ElementId) (header : Header)
+    (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) (gateway : ElementId) (header : Header)
     (payload : GatewayPayload) (candidates : List FlowId) (default : Option FlowId) (state after : State)
     (target : ctx.program.target? flow = some gateway) (element : ctx.program.element? gateway = some (.gateway header payload))
     (kind : payload.kind = .exclusive candidates default) (immediate : payload.envelope.asyncBefore = false)
-    (ran : Step.moveToken Registry.hooks ctx unit (.flow flow scope) state = .ok after) :
+    (ran : Step.moveToken Registry.hooks ctx unit (.flow flow scope source) state = .ok after) :
     ∃ next sourceType begun occurrence taken evaluated,
-      Step.arrive Registry.hooks ctx flow scope { state with issuing := unit, issueNext := 0 } = .ok next ∧
+      Step.arrive Registry.hooks ctx flow scope source { state with issuing := unit, issueNext := 0 } = .ok next ∧
       { state with issuing := unit, issueNext := 0 }.beginOccurrence { element := gateway, scope, incoming := some flow }
         (Step.roleOf ctx.program { element := gateway, scope, incoming := some flow }) sourceType = (begun, occurrence) ∧
       occurrence.element = gateway ∧ occurrence.scope = scope ∧ occurrence.incoming = some flow ∧
@@ -298,8 +298,9 @@ theorem registered_exclusiveArrival {ctx : Ctx} (admitted : AdmissionRegistry.ad
         (Laws.Flow.candidateHolds ctx
           { variables := state.visible ctx.program scope, nowMs := state.logicalTimeMs, bounds := ctx.program.options.bounds })
         evaluated (some taken) :=
-  Proofs.Step.exclusiveArrival ctx unit flow scope gateway header payload candidates default state after
-    (Laws.AdmissionRegistry.silent_of_admit admitted) target element kind immediate ran
+  Proofs.Step.exclusiveArrival ctx unit flow scope source gateway header payload candidates default state after
+    (Laws.AdmissionRegistry.silent_of_admit admitted) (Laws.AdmissionRegistry.takeSilent_of_admit admitted) target element
+    kind immediate ran
 
 /-! ## `Laws.IL.ReferencesPlaced`, from `Laws.AdmissionRegistry.referencesPlaced_of_admit`
 

@@ -390,7 +390,8 @@ theorem numbering_frameAlongside {below : Issue → Issue → Prop} (program : P
     fun apart => by
       rw [Laws.State.park_eq]; exact (kept.2 apart).unmoved rfl rfl rfl rfl rfl rfl rfl fun _ pending => .inl pending⟩
   raise s raised origin formed cancel hosted kept :=
-    ⟨(runsFramed_frameAlongside program).raise s raised origin formed cancel hosted kept.1,
+    ⟨(runsFramed_frameAlongside program).raise s raised origin formed cancel (hosted.mono fun _ held => ⟨held.1, held.2.1⟩)
+      kept.1,
       fun apart => (kept.2 apart).signalOther ⟨fun _ => nofun, fun _ _ _ _ _ => nofun, fun _ _ _ _ _ => nofun⟩⟩
   signalBegin s request formed fits anchored kept := ⟨(runsFramed_frameAlongside program).signalBegin s
     request formed fits (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,

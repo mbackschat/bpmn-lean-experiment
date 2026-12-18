@@ -219,7 +219,8 @@ theorem frameAlongside_both (a : FrameAlongside program A) (b : FrameAlongside p
       b.complete s id leave writes rule (source.mono fun _ both => both.2) held.2⟩
   park s waiting formed found held := ⟨a.park s waiting formed found held.1, b.park s waiting formed found held.2⟩
   raise s raised origin formed uncancel found held :=
-    ⟨a.raise s raised origin formed uncancel found held.1, b.raise s raised origin formed uncancel found held.2⟩
+    ⟨a.raise s raised origin formed uncancel (found.mono left) held.1,
+      b.raise s raised origin formed uncancel (found.mono right) held.2⟩
   signalBegin s request formed fits anchored held :=
     ⟨a.signalBegin s request formed fits (anchored.mono left) held.1,
       b.signalBegin s request formed fits (anchored.mono right) held.2⟩

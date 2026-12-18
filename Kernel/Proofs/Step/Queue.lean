@@ -173,12 +173,12 @@ theorem raiseFrom_wellFormed {state : State} (formed : Laws.State.WellFormed pro
     (role : event.isCancel = true → occurrence.role = .element) :
     Laws.State.WellFormed program (state.signal (.raise event
       { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
-        thrower := occurrence.id, host, patch })) := by
+        thrower := some occurrence.id, host, patch })) := by
   refine queue_wellFormed formed ⟨fun _ => ?_, fun id same => ?_, fun cancel => ?_⟩
   · obtain ⟨entry, inside, entryNamed⟩ := List.mem_map.mp (formed.owned.occurrenceScopes occurrence present)
-    refine ⟨entryNamed ▸ formed.issued.scopes entry inside, formed.issued.occurrences occurrence present,
-      fun other inside named => ?_⟩
-    rw [Laws.State.nodup_map_eq formed.distinct.occurrences inside present named]
+    refine ⟨entryNamed ▸ formed.issued.scopes entry inside,
+      fun _ same => Option.some.inj same ▸ formed.issued.occurrences occurrence present, fun other inside named => ?_⟩
+    rw [Laws.State.nodup_map_eq formed.distinct.occurrences inside present (Option.some.inj named).symm]
     exact begun
   · rw [hosted id same]
     exact Laws.State.begun_settled formed present begun
@@ -192,7 +192,7 @@ theorem effectRaise_wellFormed {state : State} (formed : Laws.State.WellFormed p
     (uncancelled : event.isCancel = false)
     (patch : List (String × Value)) {owner : Occurrence} (found : state.occurrence? item.id.occurrence = some owner) :
     Laws.State.WellFormed program (state.signal (.raise event
-      { element := item.element, scope := item.scope, thrower := item.id.occurrence, host := some item.id.occurrence,
+      { element := item.element, scope := item.scope, thrower := some item.id.occurrence, host := some item.id.occurrence,
         patch := patch, activation := owner.activation })) := by
   obtain ⟨occurrence, present, named, placed⟩ := formed.owned.itemOccurrences item member
   have begun := formed.worked item member (fun waits => by rw [waits.1] at effect; cases effect) occurrence present named

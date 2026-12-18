@@ -873,7 +873,7 @@ theorem misplaced_run_rejected :
 /-- A raise from the root process inside a called instance breaks `PlacedLane.raises`. -/
 theorem misplaced_raise_rejected :
     ¬ PlacedLane { program with elements := [] } { placedState definition with
-        batchSignals := [.raise .cancel { element := ⟨"A"⟩, scope := calledKey, activation := 1, thrower := aIn calledKey }] } := fun lane =>
+        batchSignals := [.raise .cancel { element := ⟨"A"⟩, scope := calledKey, activation := 1, thrower := some (aIn calledKey) }] } := fun lane =>
   placed_misplaced (definition := definition) (lane.raises _ _ (List.mem_singleton_self _) (placed_present definition))
     (placed_calledRoot (definition := definition) rfl) (by simp [placedState])
 

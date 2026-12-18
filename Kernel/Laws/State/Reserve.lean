@@ -466,9 +466,9 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   case raises =>
     intro raised origin queued event
     obtain ⟨below, thrower, begun⟩ := formed.raises raised origin (reserves.signals ▸ queued) event
-    refine ⟨grows.issued below, occurrenceGrows _ thrower, fun found inside named => ?_⟩
+    refine ⟨grows.issued below, fun _ same => occurrenceGrows _ (thrower _ same), fun found inside named => ?_⟩
     rcases members found inside with rfl | old
-    · exact absurd (named ▸ thrower) fresh
+    · exact absurd (thrower _ named) fresh
     · exact begun found old named
 
 /-- What `State.startReserved` makes of `before` for an unbegun `occurrence`: it begins where it stands and its start

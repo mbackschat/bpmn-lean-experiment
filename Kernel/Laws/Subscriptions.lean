@@ -1083,6 +1083,17 @@ theorem evaluateBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : Subscripti
   obtain ⟨source, member, same⟩ := resolveContests_keys resolved item inside
   exact ((found source member).2.recordDropped dropped).fireable (found source member).1 same
 
+/-- `Hooks.evaluateTaken` keeps `inv` and an arming's frame from any state that keeps it: it offers writes to the items
+the state stores. -/
+theorem evaluateTaken_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
+    {scope : ScopeOccurrenceId} {writes : List WriteEvent} {state after : State} {interrupted : Bool}
+    (holds : inv state) (ran : Feature.Subscriptions.evaluateTaken ctx scope writes state = .ok (after, interrupted)) :
+    inv after ∧ ArmFrame state after := by
+  unfold Feature.Subscriptions.evaluateTaken at ran
+  obtain ⟨⟨offered, wrote⟩, offering, ran⟩ := ok_bind ran
+  cases ran
+  exact ⟨offerBeside_keeps ops holds offering, offerBeside_armFrame offering⟩
+
 /-- `Hooks.evaluateBegun` opens no item and moves none: its offer and its evaluation rekind items in place. -/
 theorem evaluateBegun_hung {ctx : Ctx} {host : Occurrence} {boundaries : Bool} {opened : Option ScopeOccurrenceId}
     {writes : List WriteEvent} {entered after : State} {interrupted : Bool}
