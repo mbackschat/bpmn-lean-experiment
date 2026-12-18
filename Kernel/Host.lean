@@ -92,15 +92,15 @@ a boundary's continuation before its definition (`BpmnParse.java:3281`): every p
 (`Element.jobBefore`, `Element.jobAfter`, the root's start, `Program.standingStart?`, a boundary's `asyncAfter`, R-36) and every Timer, whose due time is its job's.
 Whether a consumer compares CIB's parse-phase order across elements is open (R-36's D13). Which positions stand jobs is
 the profile's compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to
-its own deployed definition. An Event Sub-Process's Timer start is published under the Event Sub-Process, which holds
-its start (`ScopeKind.eventSubProcess`). -/
+its own deployed definition. An Event Sub-Process's Timer start is published once, under its start Event, which CIB's
+job definition names (`BpmnParse.java:3483`, `JobDefinitionEntity.java:75`); the copy of its subscription the Event
+Sub-Process holds (`ScopeKind.eventSubProcess`) names no job definition of its own. -/
 def jobDefinitions (program : Program) : List JobDefinitionKey :=
   (program.elements.filter fun element => (program.processOf element.header).isNone).flatMap fun element =>
     let job (id : ElementId) (kind : JobDefinitionKind) (subject : JobSubject := .element) : JobDefinitionKey :=
       { element := (program.publicId id).value, subject, kind }
     let timed (subscription : Subscription) : Bool := subscription.trigger.timer?.isSome
-    let own := (element.event?.bind fun (_, event) => event.catch?).toList ++ (element.start?.bind (·.2.subscription)).toList ++
-      (element.scope?.bind fun (_, scope) => scope.kind.start?).toList
+    let own := (element.event?.bind fun (_, event) => event.catch?).toList ++ (element.start?.bind (·.2.subscription)).toList
     -- A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
     let subject := if element.bodyStanding then JobSubject.multiInstanceBody else .element
     (if element.jobBefore then [job element.header.id .asyncBefore subject] else []) ++

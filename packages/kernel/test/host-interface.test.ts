@@ -38,6 +38,7 @@ import {
   definitionRef,
   duration,
   end,
+  eventSubProcess,
   flow,
   loop,
   message,
@@ -45,6 +46,7 @@ import {
   qName,
   receiveWork,
   replace,
+  scope,
   serviceWork,
   signal,
   signalThrow,
@@ -54,6 +56,7 @@ import {
   throwing,
   userWork,
   variable,
+  withEventSubProcessStart,
   withFlows,
   withOptions,
   wired,
@@ -260,6 +263,13 @@ test("a looping element's asyncBefore job definition is its Multi-Instance body'
   assert.deepEqual((definitionCapabilities(program) as Json).jobDefinitions, [
     { elementId: "T", subject: "multiInstanceBody", kind: "asyncBefore" },
   ]);
+});
+
+test("an Event Sub-Process's Timer start publishes one job definition, under its start Event, as CIB's names it", () => {
+  // BpmnParse.java:3483 sets the start Event as the Timer declaration's activity, which JobDefinitionEntity.java:75 keys by.
+  const program = admitted(withEventSubProcessStart(append(task(activity("T", userWork()))(base()),
+    scope("K", eventSubProcess(duration("PT1M"), false))), "K"));
+  assert.deepEqual((definitionCapabilities(program) as Json).jobDefinitions, [{ elementId: "KS", subject: "element", kind: "timer" }]);
 });
 
 test("a definition publishes a job definition per asynchronous mark the kernel stands as a job and per Timer", () => {

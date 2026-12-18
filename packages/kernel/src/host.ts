@@ -194,7 +194,9 @@ export interface Capabilities {
  * boundary, as CIB parses a boundary's continuation before its definition (`BpmnParse.java:3281`). Whether a consumer
  * compares CIB's parse-phase order across elements is open (R-36's D13). Which positions stand jobs is the profile's
  * compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to its own deployed
- * definition, and an Event Sub-Process's Timer start is published under the Event Sub-Process.
+ * definition, and an Event Sub-Process's Timer start is published once, under its start Event, which CIB's job definition
+ * names (`BpmnParse.java:3483`, `JobDefinitionEntity.java:75`); the copy of its subscription the Event Sub-Process holds
+ * names no job definition of its own.
  */
 export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
   return program.elements.filter((element) => programProcessOf(program, elementHeader(element)) === null).flatMap((element) => {
@@ -203,11 +205,9 @@ export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
     const timed = (subscription: Subscription | null): boolean => subscription !== null && triggerTimer(subscription.trigger) !== null;
     const id = elementHeader(element).id;
     const event = elementEvent(element);
-    const scope = elementScope(element);
     const own = [
       event === null ? null : eventPayloadCatch(event[1]),
       elementStart(element)?.[1].subscription ?? null,
-      scope === null ? null : scopeKindStart(scope[1].kind),
     ];
     // A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
     const subject = elementBodyStanding(element) ? JobSubject.MultiInstanceBody : JobSubject.Element;
