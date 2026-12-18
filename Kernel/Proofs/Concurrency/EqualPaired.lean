@@ -203,7 +203,7 @@ theorem active_of_ready {work : Enabled} {a : State} (ready : Ready work a) : Ac
   cases work with
   | signal => exact ⟨_, ready.1⟩
   | token => exact ⟨_, ready⟩
-  | idle => exact ⟨_, ready.1, rfl⟩
+  | idle => exact ⟨⟨_, ready.1, rfl⟩, ready.2.2⟩
 
 theorem burst_all {one : State → Act → Prop} {b m : State} {us : List Act} (burst : Confluent.Burst (reg ctx) one b us m) : ∀ u ∈ us, ∃ m, one m u := by
   induction burst with
@@ -232,7 +232,7 @@ theorem bursting_of_spots (steps : Steps Registry.hooks ctx (Covering K) rule fi
     (kinds : ∀ i, UnitKind ctx inv (K i)) (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g)
     (distinct : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Distinct a)
     {own own' : Item → Prop} {spot : Item → Item → Spot ctx.program} (spotted : Spotted ctx rule first start (Covering K) own own' d log s g spot) {work : Enabled} {x y : Item}
-    (runs : itemAt work = x) (bursts : Bursts s x own) (enabled : actEnabled Registry.hooks ctx d (.unit work) s) (comes : Comes ctx rule own' d log s g y)
+    (runs : itemAt work = x) (bursts : Bursts s x own) (enabled : actEnabled Registry.hooks ctx d (.unit work) s) (unrun : EnabledUnrun s d) (comes : Comes ctx rule own' d log s g y)
     (foreign : ∀ {vs b us m u t}, Goes (reg ctx) d s vs b →
       Confluent.Burst (reg ctx) ((sideOf ctx rule own' d log s g fun y x => (spot x y).swap).Mine K (sideOf ctx rule own d log s g spot)) s vs b →
       Confluent.Burst (reg ctx) ((sideOf ctx rule own d log s g spot).Mine K (sideOf ctx rule own' d log s g fun y x => (spot x y).swap)) b us m → inv m →
@@ -261,7 +261,7 @@ theorem bursting_of_spots (steps : Steps Registry.hooks ctx (Covering K) rule fi
     cases work with
     | signal => exact ⟨_, member⟩
     | token => exact ⟨_, member.1⟩
-    | idle => exact ⟨_, member, rfl⟩
+    | idle scope => exact ⟨⟨_, member, Eq.refl _⟩, unrun scope enabled.2⟩
   refine ⟨?_, ?_, ?_, foreign⟩
   · obtain ⟨i, work', key, same, ready, keyed, lies⟩ := laid .refl starts.1 starts.2
     obtain rfl : work' = work := ready_unique (distinct pre) ready enabled.2 same
@@ -505,12 +505,13 @@ theorem Bursts.begins {x : Item} (bursts : Bursts s x own) : own x := by
   | drain => exact .inl rfl
   | batch => exact ⟨_, rfl, rfl⟩
 
-theorem active_of_enabled {work : Enabled} (enabled : actEnabled Registry.hooks ctx d (.unit work) s) : Active s (itemAt work) := by
+theorem active_of_enabled {work : Enabled} (enabled : actEnabled Registry.hooks ctx d (.unit work) s) (unrun : EnabledUnrun s d) :
+    Active s (itemAt work) := by
   have member := mem_enabledUnits enabled.2
   cases work with
   | signal => exact ⟨_, member⟩
   | token => exact ⟨_, member.1⟩
-  | idle => exact ⟨_, member, rfl⟩
+  | idle scope => exact ⟨⟨_, member, Eq.refl _⟩, unrun scope enabled.2⟩
 
 /-- **The pairing of two units enabled together, off the ghost**: each pair of the two bursts at its spot. -/
 theorem pairing_of_spotted (steps : Steps Registry.hooks ctx (Covering K) rule first start) (started : StartHolds ctx (Covering K) rule start) (sorted : Sorted K)
@@ -518,15 +519,15 @@ theorem pairing_of_spotted (steps : Steps Registry.hooks ctx (Covering K) rule f
     (distinct : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Distinct a)
     {own own' : Item → Prop} {spot : Item → Item → Spot ctx.program} (spotted : Spotted ctx rule first start (Covering K) own own' d log s g spot) {work work' : Enabled}
     {x y : Item} (runs : itemAt work = x) (runs' : itemAt work' = y) (bursts : Bursts s x own) (bursts' : Bursts s y own')
-    (enabled : actEnabled Registry.hooks ctx d (.unit work) s) (enabled' : actEnabled Registry.hooks ctx d (.unit work') s)
+    (enabled : actEnabled Registry.hooks ctx d (.unit work) s) (enabled' : actEnabled Registry.hooks ctx d (.unit work') s) (unrun : EnabledUnrun s d)
     (strangers : Strangers (sideOf ctx rule own d log s g spot) (sideOf ctx rule own' d log s g fun y x => (spot x y).swap)) :
     Pairing ctx inv K d s (.unit work) (.unit work') := by
-  have comes : Comes ctx rule own d log s g x := ⟨bursts.begins, _, _, _, _, .refl, runs ▸ active_of_enabled enabled⟩
-  have comes' : Comes ctx rule own' d log s g y := ⟨bursts'.begins, _, _, _, _, .refl, runs' ▸ active_of_enabled enabled'⟩
+  have comes : Comes ctx rule own d log s g x := ⟨bursts.begins, _, _, _, _, .refl, runs ▸ active_of_enabled enabled unrun⟩
+  have comes' : Comes ctx rule own' d log s g y := ⟨bursts'.begins, _, _, _, _, .refl, runs' ▸ active_of_enabled enabled' unrun⟩
   exact ⟨_, _, ⟨fun _ _ one other => spotted.beside one other, strangers.keys, strangers.batches⟩,
-    bursting_of_spots steps started sorted kinds pre distinct spotted runs bursts enabled comes'
+    bursting_of_spots steps started sorted kinds pre distinct spotted runs bursts enabled unrun comes'
       fun _ _ _ at_ mine ran k theirs => foreign_of_strangers fit kinds ⟨_, comes'⟩ strangers.first at_ mine ran k theirs,
-    bursting_of_spots steps started sorted kinds pre distinct spotted.symm runs' bursts' enabled' comes
+    bursting_of_spots steps started sorted kinds pre distinct spotted.symm runs' bursts' enabled' unrun comes
       fun _ _ _ at_ mine ran k theirs => foreign_of_strangers fit kinds ⟨_, comes⟩ strangers.second at_ mine ran k theirs⟩
 
 /-- Two signals enabled together are the heads of two batches. -/
@@ -547,7 +548,7 @@ left of two tokens or idle checks is where a group's last signal parts from the 
 theorem supplied_of_ghost (fit : ∀ s, inv s → Fit ctx.program s) (kinds : ∀ i, UnitKind ctx inv (K i)) (sorted : Sorted K)
     {log : RunLog} {start : State} (holds : ∀ d s, Reached ctx log start d s → inv s)
     (steps : Steps Registry.hooks ctx (Covering K) rule log { start with reporting := [] }) (started : StartHolds ctx (Covering K) rule { start with reporting := [] })
-    (batched : Batched ctx rule log { start with reporting := [] })
+    (batched : Batched ctx rule log { start with reporting := [] }) (unrun : ∀ d s, Reached ctx log start d s → EnabledUnrun s d)
     (free : ∀ {d log' s g one other}, Derived Registry.hooks ctx rule none log { start with reporting := [] } (rule.start { start with reporting := [] }) d log' s g → one ≠ other →
       (∃ k signal batch, actEnabled Registry.hooks ctx d (.unit (.signal k signal batch)) s ∧ batchOf k = one) →
       (∃ k signal batch, actEnabled Registry.hooks ctx d (.unit (.signal k signal batch)) s ∧ batchOf k = other) →
@@ -565,7 +566,7 @@ theorem supplied_of_ghost (fit : ∀ s, inv s → Fit ctx.program s) (kinds : �
     fun derived => (fit _ (holds _ _ ⟨_, derived.reaches⟩)).settled.formed.distinct
   by_cases quiet : ∀ k : UnitKey, s.queuedSignals[k]? = none
   · obtain ⟨spot, spotted⟩ := drains pre quiet apart enabled enabled'
-    exact pairing_of_spotted steps started sorted fit kinds pre distinct spotted rfl rfl (.drain quiet) (.drain quiet) enabled enabled'
+    exact pairing_of_spotted steps started sorted fit kinds pre distinct spotted rfl rfl (.drain quiet) (.drain quiet) enabled enabled' (unrun d s ⟨log', reach⟩)
       (strangers pre apart enabled enabled' (.drain quiet) (.drain quiet))
   · have signal_ : ∀ {work}, actEnabled Registry.hooks ctx d (.unit work) s → ∃ k signal batch, work = .signal k signal batch := by
       intro work enabled
@@ -587,7 +588,7 @@ theorem supplied_of_ghost (fit : ∀ s, inv s → Fit ctx.program s) (kinds : �
     have batches := heads_apart enabled enabled' keys
     obtain ⟨spot, spotted⟩ := spotted_batches steps started batched pre (free pre batches ⟨_, _, _, enabled, rfl⟩ ⟨_, _, _, enabled', rfl⟩)
       ⟨_, _, ⟨⟨k, rfl, rfl⟩, _, queued⟩, ⟨k', rfl, rfl⟩, _, queued'⟩
-    exact pairing_of_spotted steps started sorted fit kinds pre distinct spotted rfl rfl (.batch queued) (.batch queued') enabled enabled'
+    exact pairing_of_spotted steps started sorted fit kinds pre distinct spotted rfl rfl (.batch queued) (.batch queued') enabled enabled' (unrun d s ⟨log', reach⟩)
       (strangers pre apart enabled enabled' (.batch queued) (.batch queued'))
 
 end Kernel.Proofs.Concurrency.Equal

@@ -221,12 +221,13 @@ theorem fire_lies {ctx : Ctx} (unmarked : Laws.State.Unmarked ctx.program) (unof
     {out : FlowId} (plain : PlainFire ctx item occurrence firing header payload subscription out) {type_ : String}
     (typed : ctx.program.sourceType? item.element = some type_) {s t : State} (at_ : Settled ctx.program s) (waiting : Waiting item occurrence s)
     (queued : s.queuedSignals[w]? = some (.fire item.id (.signal firing)))
-    (ran : unitRun Registry.hooks ctx (.signal w (.fire item.id (.signal firing)) batch) s = .ok t) {target : Element}
+    (ran : unitRun Registry.hooks ctx (.signal w (.fire item.id (.signal firing)) batch) s = .ok t)
+    (grows : ∀ u, s.transitions.contains u = true → t.transitions.contains u = true) {target : Element}
     (targets : Laws.Flow.Targets ctx.program out target) {unit : Laws.Flow.WorkUnit} {chain : List ElementId}
     (walked : Laws.Flow.Walked ctx.program unit (.completes (.event header payload)) chain) :
     ∀ y, Active t y → Active s y ∨ (y = .token (w.tokenUnit 0) ∧ t.queuedTokens[w.tokenUnit 0]? = some (.flow out occurrence.scope) ∧
       ∃ chain', Laws.Flow.Walked ctx.program unit (.enters target) chain') := by
-  obtain ⟨_, token, lives⟩ := fire_lives unmarked unoffered absorbs plain typed at_ waiting queued ran
+  obtain ⟨_, token, lives⟩ := fire_lives unmarked unoffered absorbs plain typed at_ waiting queued ran grows
   intro y active
   rcases lives y active with was | named
   · exact .inl was

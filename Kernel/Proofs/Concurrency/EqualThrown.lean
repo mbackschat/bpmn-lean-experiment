@@ -78,11 +78,24 @@ theorem throw_lives {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : U
   have slots_ : e.slots = s.slots := by rw [ended, leaves, notes]; split <;> simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq, leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, noted, slots]
   have items_ : e.openItems = s.openItems := by rw [ended, leaves, notes]; split <;> simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq, leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, noted, items]
   subst last
+  have trans_ : ∀ k, s.transitions.contains k = true → e.transitions.contains k = true := by
+    intro k h
+    rw [ended, leaves, notes]
+    split <;> simp [batchEnded, queueBatch_grouped_eq, journalDraft_eq, leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, noted,
+      openedTask, beginOccurrence_eq, takeToken_eq, h]
   have idles : (∀ (id : OccurrenceId) occurrence, s.occurrenceMap[id]? = some occurrence → e.occurrenceMap[id]? = some occurrence) →
       (∀ (key : UnitKey) token, key ≠ u → s.queuedTokens[key]? = some token → e.queuedTokens[key]? = some token) → σ ∈ ({ e with reporting := [] } : State).busyScopes →
       ∀ scope, Active ({ e with reporting := [] } : State) (.idle scope) → Active s (.idle scope) := by
-    rintro kept waits busy scope ⟨checked, listed, named⟩
-    refine ⟨checked, ?_, named⟩
+    rintro kept waits busy scope ⟨⟨checked, listed, named⟩, unrun⟩
+    refine ⟨⟨checked, ?_, named⟩, fun u' key => ?_⟩
+    rotate_left
+    · cases h : s.transitions.contains u' with
+      | false => rfl
+      | true =>
+        have still := unrun u' key
+        simp only at still
+        rw [trans_ u' h] at still
+        cases still
     unfold idleChecks at listed ⊢
     obtain ⟨member, idle⟩ := List.mem_filter.mp listed
     refine List.mem_filter.mpr ⟨by rw [scopes_eq] at member ⊢; exact scopes_ ▸ member, ?_⟩

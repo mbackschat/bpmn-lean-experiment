@@ -346,20 +346,21 @@ and what is left to the keys of two bursts. -/
 theorem supplied_of_turns (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit ctx.program s) (kinds : ∀ i, UnitKind ctx inv (K i)) (sorted : Sorted K)
     {log : RunLog} {start : State} (holds : ∀ d s, Reached ctx log start d s → inv s)
     (turns : Turns ctx G (Covering K) fans base log { start with reporting := [] }) (keyed : Keys ctx G (gathered fans base) log { start with reporting := [] })
-    (rivals : Rivals ctx G (gathered fans base) log { start with reporting := [] })
+    (rivals : Rivals ctx G (gathered fans base) log { start with reporting := [] }) (unrun : ∀ d s, Reached ctx log start d s → EnabledUnrun s d)
     (strangers : ∀ {d log' s g own own' spot work work'}, Derived Registry.hooks ctx (gathered fans base) none log { start with reporting := [] } ((gathered fans base).start { start with reporting := [] }) d log' s g →
       work ≠ work' → actEnabled Registry.hooks ctx d (.unit work) s → actEnabled Registry.hooks ctx d (.unit work') s → Bursts s (itemAt work) own → Bursts s (itemAt work') own' →
       Strangers (sideOf ctx (gathered fans base) own d log' s g spot) (sideOf ctx (gathered fans base) own' d log' s g fun y x => (spot x y).swap)) :
     Supplied ctx log start := by
   refine ⟨inv, ι, K, fit, kinds, holds, fun d s work work' ⟨log', reach⟩ enabled enabled' apart => ?_⟩
+  have unrunS := unrun d s ⟨log', reach⟩
   obtain ⟨g, pre⟩ := derived_of_reaches (rule := gathered fans base) reach ((gathered fans base).start _)
   have holds' : ∀ {d' log' a ga}, Derived Registry.hooks ctx (gathered fans base) none log { start with reporting := [] } ((gathered fans base).start { start with reporting := [] }) d' log' a ga → inv a :=
     fun derived => holds _ _ ⟨_, derived.reaches⟩
   have distinct : ∀ {d' log' a ga}, Derived Registry.hooks ctx (gathered fans base) none log { start with reporting := [] } ((gathered fans base).start { start with reporting := [] }) d' log' a ga → Distinct a :=
     fun derived => (fit _ (holds' derived)).settled.formed.distinct
   obtain ⟨own, own', bursts, bursts', foes⟩ := bursts_of_enabled enabled enabled' apart (distinct pre)
-  obtain ⟨spot, spotted⟩ := turns.spotted lawful fit kinds sorted keyed rivals holds' pre bursts bursts' (active_of_enabled enabled) (active_of_enabled enabled') foes
-  exact pairing_of_spotted turns.steps turns.started sorted fit kinds pre distinct spotted rfl rfl bursts bursts' enabled enabled' (strangers pre apart enabled enabled' bursts bursts')
+  obtain ⟨spot, spotted⟩ := turns.spotted lawful fit kinds sorted keyed rivals holds' pre bursts bursts' (active_of_enabled enabled unrunS) (active_of_enabled enabled' unrunS) foes
+  exact pairing_of_spotted turns.steps turns.started sorted fit kinds pre distinct spotted rfl rfl bursts bursts' enabled enabled' unrunS (strangers pre apart enabled enabled' bursts bursts')
 
 end Drain
 

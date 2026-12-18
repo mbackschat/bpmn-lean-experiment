@@ -101,7 +101,8 @@ theorem catch_lives {hooks : Hooks} (binds : Binds hooks) {ctx : Ctx} (unmarked 
     {e : ElementId} {τ : ScopeOccurrenceId} {header : Header} {payload : EventPayload} {subscription : Subscription}
     (plain : PlainCatch ctx g e header payload subscription) {type_ : String} (typed : ctx.program.sourceType? e = some type_) {s t : State}
     (at_ : Settled ctx.program s) (formed' : WellFormed ctx.program t) (queued : s.queuedTokens[v]? = some (.flow g τ))
-    (ran : tokenUnit hooks ctx v (.flow g τ) s = .ok t) : ¬ Active t (.token v) ∧ ∀ y, Active t y → Active s y := by
+    (ran : tokenUnit hooks ctx v (.flow g τ) s = .ok t) (grows : ∀ u, s.transitions.contains u = true → t.transitions.contains u = true) :
+    ¬ Active t (.token v) ∧ ∀ y, Active t y → Active s y := by
   obtain ⟨fresh, unseeded⟩ := ran_fresh ran
   have ran' : catchRun ctx v g e τ type_ subscription s = .ok (t, ()) := tokenUnit_catch binds at_.toResting unmarked unoffered unseeded fresh plain typed
     (stands_of at_.formed (queued_stands at_.formed queued)) ▸ lift_ok.mpr ran
@@ -157,8 +158,12 @@ theorem catch_lives {hooks : Hooks} (binds : Binds hooks) {ctx : Ctx} (unmarked 
       · cases held
       · exact ⟨token, held⟩
     | idle scope =>
-      obtain ⟨checked, listed, named⟩ := active
-      refine ⟨checked, ?_, named⟩
+      obtain ⟨⟨checked, listed, named⟩, unrun⟩ := active
+      refine ⟨⟨checked, ?_, named⟩, fun u key => ?_⟩
+      rotate_left
+      · cases h : s.transitions.contains u with
+        | false => rfl
+        | true => exact absurd (grows u h) (by rw [unrun u key]; decide)
       unfold idleChecks at listed ⊢
       obtain ⟨member, idle⟩ := List.mem_filter.mp listed
       refine List.mem_filter.mpr ⟨by rw [scopes_eq] at member ⊢; exact scopes_ ▸ member, ?_⟩
@@ -223,7 +228,8 @@ theorem fire_lives {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Un
     {out : FlowId} (plain : PlainFire ctx item occurrence firing header payload subscription out) {type_ : String}
     (typed : ctx.program.sourceType? item.element = some type_) {s t : State} (at_ : Settled ctx.program s) (waiting : Waiting item occurrence s)
     (queued : s.queuedSignals[w]? = some (.fire item.id (.signal firing)))
-    (ran : unitRun Registry.hooks ctx (.signal w (.fire item.id (.signal firing)) batch) s = .ok t) :
+    (ran : unitRun Registry.hooks ctx (.signal w (.fire item.id (.signal firing)) batch) s = .ok t)
+    (grows : ∀ u, s.transitions.contains u = true → t.transitions.contains u = true) :
     ¬ Active t (.signal w) ∧ t.queuedTokens[w.tokenUnit 0]? = some (.flow out occurrence.scope) ∧ ∀ y, Active t y → Active s y ∨ y = .token (w.tokenUnit 0) := by
   obtain ⟨⟨formed', _⟩, fresh, unseeded⟩ := signalRun_formed at_.formed at_.between queued ran
   have ran' : fireRun w item occurrence out s = .ok (t, ()) := unitRun_fire at_.toResting unmarked unoffered unseeded fresh absorbs plain typed waiting batch ▸ lift_ok.mpr ran
@@ -266,8 +272,12 @@ theorem fire_lives {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Un
       · exact .inl ⟨token, held⟩
     | idle other =>
       refine .inl ?_
-      obtain ⟨checked, listed, named⟩ := active
-      refine ⟨checked, ?_, named⟩
+      obtain ⟨⟨checked, listed, named⟩, unrun⟩ := active
+      refine ⟨⟨checked, ?_, named⟩, fun u key => ?_⟩
+      rotate_left
+      · cases h : s.transitions.contains u with
+        | false => rfl
+        | true => exact absurd (grows u h) (by rw [unrun u key]; decide)
       unfold idleChecks at listed ⊢
       obtain ⟨member, idle⟩ := List.mem_filter.mp listed
       refine List.mem_filter.mpr ⟨by rw [scopes_eq] at member ⊢; exact scopes_ ▸ member, ?_⟩

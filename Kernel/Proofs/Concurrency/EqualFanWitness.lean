@@ -235,7 +235,7 @@ theorem active_token (active : Active stage.state x) : ∃ key f, x = .token key
   cases x with
   | parked => exact active.elim
   | signal key => obtain ⟨_, queued⟩ := active; rw [unsignalled] at queued; cases queued
-  | idle => obtain ⟨_, listed, _⟩ := active; rw [unidle] at listed; cases listed
+  | idle => obtain ⟨⟨_, listed, _⟩, -⟩ := active; rw [unidle] at listed; cases listed
   | token key => obtain ⟨_, queued⟩ := active; obtain ⟨f, member, _⟩ := queues queued; exact ⟨key, f, rfl, member⟩
 
 theorem token_active {f : String} (member : (key, f) ∈ stage.todo) : Active stage.state (.token key) := ⟨_, queued_ member⟩
@@ -626,7 +626,10 @@ public theorem fan_witness : Supplied ctx' log0 q0 := by
   obtain ⟨closing, closes⟩ := closing_of catching ⟨"S"⟩
   have lawful : Lawful ctx'.program := lawful_of_admit (program := catching) catching_admitted (apart_of_admit catching_admitted rfl)
   refine supplied_of_turns (G := fun _ => groupless) (K := fun _ : Unit => Catching ctx') lawful fit_ (fun _ => kinds_) sorted_ (fun _ _ ⟨_, reach⟩ => reaches_stands ⟨.start, rfl⟩ reach) (turns_ closes) (keys_ closes)
-    (fun _ _ _ _ _ _ _ _ owed => owed.elim) ?_
+    (fun _ _ _ _ _ _ _ _ owed => owed.elim) (fun _ _ ⟨_, reach⟩ => by
+      obtain ⟨stage, same⟩ := reaches_stands ⟨.start, rfl⟩ reach
+      subst same
+      exact fun _ member => by have listed := mem_enabledUnits member; dsimp only at listed; rw [unidle] at listed; cases listed) ?_
   intro d log s g own own' spot work work' derived apart enabled enabled' bursts bursts'
   obtain ⟨stage, rfl⟩ := derived_stands closes derived
   have lone : ∀ {work own g x}, actEnabled Registry.hooks ctx' d (.unit work) stage.state → Bursts stage.state (itemAt work) own → Comes ctx' (rule' closes) own d log stage.state g x → x = itemAt work := by
@@ -639,7 +642,8 @@ public theorem fan_witness : Supplied ctx' log0 q0 := by
   have distinct := (fit_ _ ⟨stage, rfl⟩).settled.formed.distinct
   have items : itemAt work ≠ itemAt work' := fun same => apart (enabled_unique distinct enabled.2 enabled'.2 same)
   have tokened : ∀ {work}, actEnabled Registry.hooks ctx' d (.unit work) stage.state → ∃ key, itemAt work = .token key := fun enabled =>
-    let ⟨key, _, same, _⟩ := active_token (active_of_enabled enabled); ⟨key, same⟩
+    let ⟨key, _, same, _⟩ := active_token (active_of_enabled enabled fun _ member => by
+      have listed := mem_enabledUnits member; dsimp only at listed; rw [unidle] at listed; cases listed); ⟨key, same⟩
   have keyed : ∀ {work work0 : Enabled} {k key}, Keyed work k → itemAt work = itemAt work0 → itemAt work0 = .token key → k = key := by
     intro work work0 k key keyed same named
     cases work <;> simp_all [itemAt, Keyed]

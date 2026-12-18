@@ -29,13 +29,14 @@ abbrev Cover := Laws.Flow.Account → State → Enabled → UnitKey → Prop
 def Ready : Enabled → State → Prop
   | .signal key signal batch, s => s.queuedSignals[key]? = some signal ∧ batch = batchOf key
   | .token key token, s => s.queuedTokens[key]? = some token
-  | .idle scope, s => scope ∈ idleChecks s ∧ s.scopeMap[scope.id]? = some scope
+  | .idle scope, s => scope ∈ idleChecks s ∧ s.scopeMap[scope.id]? = some scope ∧
+      ∀ u, UnitKey.idleUnit? scope.id = some u → s.transitions.contains u = false
 
 theorem Ready.stands {work : Enabled} {s : State} (ready : Ready work s) : Stands work s := by
   cases work with
   | signal => exact ready.1
   | token => exact ready
-  | idle => exact ready.2
+  | idle => exact ready.2.1
 
 /-- What every state of two bursts holds. -/
 structure Fit (program : Program) (s : State) : Prop where

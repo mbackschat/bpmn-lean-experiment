@@ -182,17 +182,18 @@ theorem supplied_of_sown {inv : State → Prop} {ι : Type} {K : ι → Cover} {
     (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit ctx.program s) (kinds : ∀ i, UnitKind ctx inv (K i)) (sorted : Sorted K)
     {log : RunLog} {start : State} (holds : ∀ d s, Reached ctx log start d s → inv s)
     (turns : Turns ctx G (Covering K) fans base log { start with reporting := [] }) (keyed : Keys ctx G (gathered fans base) log { start with reporting := [] })
-    (rivals : Rivals ctx G (gathered fans base) log { start with reporting := [] }) (sown : Sown ctx G (gathered fans base) log { start with reporting := [] }) :
-    Supplied ctx log start := by
+    (rivals : Rivals ctx G (gathered fans base) log { start with reporting := [] }) (sown : Sown ctx G (gathered fans base) log { start with reporting := [] })
+    (unrun : ∀ d s, Reached ctx log start d s → EnabledUnrun s d) : Supplied ctx log start := by
   have held : ∀ {d' log' a ga}, Derived Registry.hooks ctx (gathered fans base) none log { start with reporting := [] } ((gathered fans base).start { start with reporting := [] }) d' log' a ga → inv a :=
     fun derived => holds _ _ ⟨_, derived.reaches⟩
-  refine supplied_of_turns lawful fit kinds sorted holds turns keyed rivals ?_
+  refine supplied_of_turns lawful fit kinds sorted holds turns keyed rivals unrun ?_
   intro d log' s g own own' spot work work' pre apart enabled enabled' bursts bursts'
+  have unrunS : EnabledUnrun s d := unrun _ _ ⟨_, pre.reaches⟩
   obtain ⟨one, other, oneBurst, otherBurst, foes⟩ := bursts_of_enabled enabled enabled' apart (fit _ (held pre)).settled.formed.distinct
   cases oneBurst.unique bursts
   cases otherBurst.unique bursts'
-  exact sown.strangers turns keyed pre bursts bursts' (active_of_enabled enabled) (active_of_enabled enabled') foes
-    (turns.clears lawful fit kinds sorted keyed rivals held pre bursts bursts' (active_of_enabled enabled) (active_of_enabled enabled') foes)
+  exact sown.strangers turns keyed pre bursts bursts' (active_of_enabled enabled unrunS) (active_of_enabled enabled' unrunS) foes
+    (turns.clears lawful fit kinds sorted keyed rivals held pre bursts bursts' (active_of_enabled enabled unrunS) (active_of_enabled enabled' unrunS) foes)
 
 /-- **Two bursts end no one group, nor one in the other's**, where a burst that ends a group starts in it: the group outlives whatever of the other
 burst stands in it. -/
