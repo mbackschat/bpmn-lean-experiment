@@ -68,13 +68,15 @@ export function listenerHandlerRefusal(
 
 /**
  * The refusal of the `listeners` of one holder at `site`: a script listener first, wherever it stands, then a handler's
- * attribute (`handlerRefusal`), then a process's, a flow's behind a job, an end listener whose error the Sub-Process
- * could catch itself or which a retained compensation follows, and every other.
+ * attribute (`handlerRefusal`), then a process's, a flow's behind a job, a start or end listener whose error the
+ * Sub-Process could catch itself, CIB searching it from the Sub-Process's own scope execution, which the kernel's search
+ * does not start at yet, then an end listener a retained compensation follows, and every other.
  */
 export function siteRefusal(
   bounds: Bounds, delegateRoot: (token: string | null) => string | null, site: Site, listeners: readonly ExecutionListener[],
 ): string | null {
   const ends = listeners.some((listener) => listener.event === "end");
+  const starts = listeners.some((listener) => listener.event === "start");
   if (listeners.length === 0) return null;
   if (listeners.some(runsScript)) return "listener.execution.script";
   for (const listener of listeners) {
@@ -83,7 +85,7 @@ export function siteRefusal(
   }
   if (site.process) return "listener.execution.process";
   if (site.behindJob) return "listener.execution.take.asyncAfter";
-  if (ends && site.ownErrorHandler) return "listener.execution.eventSubProcess.error";
+  if ((starts || ends) && site.ownErrorHandler) return "listener.execution.eventSubProcess.error";
   if (ends && site.compensated) return "listener.execution.compensated";
   return "listener.execution.profile";
 }

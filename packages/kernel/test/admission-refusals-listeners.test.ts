@@ -95,9 +95,10 @@ const rows: Row[] = [
     control: scopeWithHandler(errorTrigger({ code: "C" }), {}),
   },
   {
-    code: "listener.execution.profile",
+    code: "listener.execution.eventSubProcess.error",
     description: "the start listener of a Sub-Process holding an Error Event Sub-Process",
     mutate: scopeWithHandler(errorTrigger({ code: "C" }), { listeners: [handler("start")] }),
+    control: scopeWithHandler(errorTrigger({ code: "C" }), {}),
   },
   {
     code: "listener.execution.compensated",
