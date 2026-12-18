@@ -1920,7 +1920,35 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/listener-raises/cancel-listener-quiet.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/listener-raises/cancel-listener-raises.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/listener-raises/end-listener-raise-own-boundary.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/listener-raises/end-listener-raises-without-write.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/listener-raises/end-listener-writes-then-raises.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0178"
@@ -2687,6 +2715,97 @@
     "firstDifference": "result.deployments[1].outcome.kind",
     "owners": [
       "CIB-EXT-0044"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/process-listeners/cancel-called-by-boundary.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/process-listeners/cancel-called-order.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/process-listeners/interrupting-start-listener-satisfies.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/process-listeners/interrupting-start-nothing-satisfies.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/process-listeners/interrupting-start-values-satisfy.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/process-listeners/root-error-uncaught.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/process-listeners/root-terminate-ends.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/process-listeners/start-listener-satisfies.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/process-listeners/start-nothing-satisfies.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/process-listeners/start-values-satisfy.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/process-listeners/trigger-values-arm.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/process-listeners/trigger-values-host-local.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/process-listeners/trigger-values-listeners.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
     ]
   },
   {
