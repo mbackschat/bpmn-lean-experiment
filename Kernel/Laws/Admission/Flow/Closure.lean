@@ -76,7 +76,8 @@ open Kernel.Admission.Flow (Closure Reading Taken Withdrawal ancestors around be
 structure Faithful (reading : Reading) (program : Program) : Prop where
   raises : ∀ element, Laws.Flow.Raises element → reading.raises element = true
   catchesRaise : ∀ subscription, Laws.Flow.CatchesRaise subscription → reading.catchesRaise subscription = true
-  compensates : ∀ element, Laws.Flow.Compensates element → reading.compensates element = true
+  compensates : ∀ element, Laws.Flow.Compensates program element → reading.compensates element = true
+  exitCompensates : ∀ element, Laws.Flow.ExitCompensates program element → reading.exitCompensates element = true
   compensationStart : ∀ subscription, reading.compensationStart subscription = true ↔ subscription.trigger = .compensation
   mayRunNone : ∀ element, Laws.Flow.MayRunNone element → reading.mayRunNone element = true
   nextInstance : ∀ element, Laws.Flow.NextInstance program element → reading.nextInstance element = true
@@ -88,7 +89,7 @@ structure Faithful (reading : Reading) (program : Program) : Prop where
 /-- `Reading.begins` lists, for every Compensation throw and Cancel End, every handler the law says it may begin, as it does on
 an admitted program (`Check.lean`'s `begins_handlers`). -/
 @[expose] def BeginsHandlers (reading : Reading) (program : Program) : Prop :=
-  ∀ thrower ∈ program.elements, Laws.Flow.Compensates thrower →
+  ∀ thrower ∈ program.elements, Laws.Flow.Compensates program thrower →
     ∃ handlers, Kernel.Admission.Flow.tabled reading thrower.header.id = some handlers ∧
       ∀ handler, Laws.Flow.HandlersOf program thrower handler → handler.header.id ∈ handlers
 
@@ -946,7 +947,7 @@ theorem usesOf_sound {reading : Reading} {program : Program} (faithful : Faithfu
     (ran : ∀ element, acts element → program.element? element.header.id = some element ∧ element.header.id ∈ completed)
     (wrote : ∀ found, names found → (found.all = true → written.all = true) ∧
       ∀ name, (found.all = true ∨ name ∈ found.names) → written.all = true ∨ name ∈ written.names)
-    (handles : ∀ element found, acts element → Laws.Flow.Compensates element → Laws.Flow.HandlersOf program element found →
+    (handles : ∀ element found, acts element → Laws.Flow.Compensates program element → Laws.Flow.HandlersOf program element found →
       found ∈ Kernel.Admission.Flow.handlersOf reading program element)
     {used : Laws.Flow.Use} (uses : Laws.Flow.Uses program acts names used) :
     ∃ use ∈ Kernel.Admission.Flow.usesOf reading program completed written,
@@ -2519,7 +2520,11 @@ theorem beneath_of {program : Program} (canonical : Canonical program) {handlers
 
 theorem handlersOf_seated {program : Program} {thrower found : Element}
     (holds : Laws.Flow.HandlersOf program thrower found) : found ∈ program.elements := by
-  obtain ⟨_, _, held, ⟨atLevel, declared, _⟩⟩ := holds
+  obtain ⟨_, ⟨_, held, ⟨atLevel, declared, _⟩⟩ | ⟨_, _, ⟨_, declared, _⟩⟩⟩ := holds
+  rotate_left
+  · induction declared with
+    | here inside => exact mem_children inside
+    | inside _ _ child => exact mem_children child
   have levelHeld : ∀ element ∈ held, element ∈ program.elements := by
     rcases atLevel with ⟨_, _, _, ⟨_, _, made⟩⟩ | ⟨_, _, _, ⟨_, made⟩⟩
     · exact made ▸ fun _ child => mem_children child

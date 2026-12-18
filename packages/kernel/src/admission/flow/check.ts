@@ -121,16 +121,37 @@ function handlerLevel(program: Program, thrower: Element, chain: readonly Elemen
 }
 
 /**
+ * Lean's `exitHandlers`: the handlers a raise leaving the Scopes of `chain` may begin by compensating them (R-22): every
+ * handler declared under one of them whose records may reach it (`handedTo`), read from closed declared sets.
+ */
+function exitHandlers(reading: Reading, program: Program, chain: readonly Element[]): Element[] | null {
+  let found: Element[] | null = [];
+  for (const scope of [...chain].reverse()) {
+    if (found === null) return null;
+    const id = elementHeader(scope).id;
+    const declared = declaredChecked(program, programChildren(program, id));
+    found = declared === null ? null : [...declared.filter((element) => handler(reading, element) && handedTo(program, id, element)), ...found];
+  }
+  return found;
+}
+
+/**
  * The handlers a Compensation throw or Cancel End of `thrower` may begin: every handler declared under the nearest Scope
- * enclosing it that is no Event Sub-Process, or under its process level, whose records may reach it (`handedTo`), read from a
- * closed chain and a closed declared set.
+ * enclosing it that is no Event Sub-Process, or under its process level, whose records may reach it (`handedTo`), and,
+ * where its raise may compensate the Scopes it leaves (`Reading.exitCompensates`), those of every enclosing Scope
+ * (`exitHandlers`), read from a closed chain and closed declared sets.
  */
 function handlersChecked(reading: Reading, program: Program, thrower: Element): Element[] | null {
   const chain = chainOf(program, thrower);
   if (chain === null) return null;
   const scope = chain.find((candidate) => !startsEventSubProcess(candidate)) ?? null;
   const top = scope === null ? null : elementHeader(scope).id;
-  return declaredChecked(program, handlerLevel(program, thrower, chain))?.filter((element) => handler(reading, element) && handedTo(program, top, element)) ?? null;
+  const declared = declaredChecked(program, handlerLevel(program, thrower, chain));
+  if (declared === null) return null;
+  const own = declared.filter((element) => handler(reading, element) && handedTo(program, top, element));
+  if (!reading.exitCompensates(thrower)) return own;
+  const exit = exitHandlers(reading, program, chain);
+  return exit === null ? null : [...own, ...exit];
 }
 
 /**

@@ -27,8 +27,12 @@ structure Reading where
   raises : Element → Bool := fun _ => false
   /-- Whether a subscription catches a raised Error, Escalation or Cancel. -/
   catchesRaise : Subscription → Bool := fun _ => false
-  /-- Whether an element begins compensation handlers: a Compensation throw or a Cancel End. -/
+  /-- Whether an element begins compensation handlers: a Compensation throw or a Cancel End, or one whose raise may
+  compensate the Sub-Processes it leaves (`exitCompensates`). -/
   compensates : Element → Bool := fun _ => false
+  /-- Whether an element's raise may compensate the Sub-Processes it leaves before its catch (R-22,
+  `errorExitCompensation = compensatesContained`). -/
+  exitCompensates : Element → Bool := fun _ => false
   /-- Whether a subscription starts a Compensation Event Sub-Process. -/
   compensationStart : Subscription → Bool := fun _ => false
   /-- Whether a looping element may run no instance, which completes it in the closure that begins it. -/

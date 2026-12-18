@@ -147,23 +147,52 @@ theorem handlerLevel_eq {program : Program} (canonical : Canonical program) {thr
       rw [made, at_, missing, top_last canonical seated checked isTop]
       exact ⟨rfl, rfl⟩
 
+/-- A handler declared under a Scope of the chain whose records may reach it, `exitHandlers` lists. -/
+theorem exitHandlers_mem {reading : Reading} {program : Program} (canonical : Canonical program) {chain : List Element}
+    {exit : List Element} (made : Kernel.Admission.Flow.exitHandlers reading program chain = some exit) {scope found : Element}
+    (member : scope ∈ chain) (declared : Laws.Flow.DeclaredIn program (program.children (some scope.header.id)) found)
+    (picked : (handler reading found && Kernel.Admission.Flow.handedTo program (some scope.header.id) found) = true) :
+    found ∈ exit := by
+  induction chain generalizing exit with
+  | nil => cases member
+  | cons head rest ih =>
+    simp only [Kernel.Admission.Flow.exitHandlers, List.foldr_cons] at made
+    obtain ⟨later, rested, made⟩ := Option.bind_eq_some_iff.mp made
+    obtain ⟨own, closed, rfl⟩ := Option.map_eq_some_iff.mp made
+    rcases List.mem_cons.mp member with rfl | inside
+    · exact List.mem_append_left _
+        (List.mem_filter.mpr ⟨declaredChecked_sound canonical (fun _ child => Laws.IL.mem_children child) closed declared, picked⟩)
+    · exact List.mem_append_right _ (ih rested inside)
+
 theorem handlersChecked_sound {reading : Reading} {program : Program} (canonical : Canonical program)
     (faithful : Faithful reading program) {thrower : Element} (seated : thrower ∈ program.elements)
     {handlers : List Element} (checked : handlersChecked reading program thrower = some handlers) {found : Element}
     (holds : Laws.Flow.HandlersOf program thrower found) : found ∈ handlers := by
-  obtain ⟨isHandler, level, held, ⟨atLevel, declared, id, ⟨subject, names, located, handed⟩⟩⟩ := holds
   obtain ⟨chain, chained, rest⟩ := Option.bind_eq_some_iff.mp checked
-  obtain ⟨all, closed, made⟩ := Option.map_eq_some_iff.mp rest
-  subst made
-  obtain ⟨rfl, rfl⟩ := handlerLevel_eq canonical seated chained atLevel
-  exact List.mem_filter.mpr ⟨declaredChecked_sound canonical handlerLevel_mem closed declared,
-    by simp only [handler_of faithful isHandler, handedTo_of names located handed, Bool.and_self]⟩
+  obtain ⟨all, closed, made⟩ := Option.bind_eq_some_iff.mp rest
+  obtain ⟨isHandler, ⟨level, held, ⟨atLevel, declared, id, ⟨subject, names, located, handed⟩⟩⟩ |
+    ⟨exits, scope, ⟨encloses, declared, id, ⟨subject, names, located, handed⟩⟩⟩⟩ := holds
+  · obtain ⟨rfl, rfl⟩ := handlerLevel_eq canonical seated chained atLevel
+    have inside := declaredChecked_sound canonical handlerLevel_mem closed declared
+    dsimp only at made
+    split at made
+    · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp made
+      exact List.mem_append_left _ (List.mem_filter.mpr ⟨inside,
+        by simp only [handler_of faithful isHandler, handedTo_of names located handed, Bool.and_self]⟩)
+    · cases made
+      exact List.mem_filter.mpr ⟨inside, by simp only [handler_of faithful isHandler, handedTo_of names located handed,
+        Bool.and_self]⟩
+  · dsimp only at made
+    rw [ite_eq_left (faithful.exitCompensates _ exits)] at made
+    obtain ⟨exit, exited, rfl⟩ := Option.map_eq_some_iff.mp made
+    exact List.mem_append_right _ (exitHandlers_mem canonical exited (ancestor_chain canonical seated chained encloses) declared
+      (by simp only [handler_of faithful isHandler, handedTo_of names located handed, Bool.and_self]))
 
 /-- The table of who begins which handler reads nothing of the table itself. -/
 theorem handlersBegun_begins (reading : Reading) (program : Program) (begins : List (ElementId × List ElementId)) :
     Kernel.Admission.Flow.handlersBegun { reading with begins } program =
       Kernel.Admission.Flow.handlersBegun reading program := by
-  unfold Kernel.Admission.Flow.handlersBegun Kernel.Admission.Flow.handlersChecked
+  unfold Kernel.Admission.Flow.handlersBegun Kernel.Admission.Flow.handlersChecked Kernel.Admission.Flow.exitHandlers
   rw [handler_begins]
 
 /-- Where the table lists a throw, it lists every handler the law says the throw may begin: the entry is that of its settled
@@ -263,7 +292,7 @@ private theorem fellows_checked {reading : Reading} {program : Program} (faithfu
         if (program.elements.filter reading.compensates).all fun thrower => (tabled reading thrower.header.id).isSome then
           some (Kernel.Admission.Flow.fellows reading program element) else none
       else some []) = some continued)
-    (isHandler : Laws.Flow.Handler element) (member : thrower ∈ program.elements) (compensates : Laws.Flow.Compensates thrower) :
+    (isHandler : Laws.Flow.Handler element) (member : thrower ∈ program.elements) (compensates : Laws.Flow.Compensates program thrower) :
     ∃ handlers, tabled reading thrower.header.id = some handlers ∧ Kernel.Admission.Flow.fellows reading program element = continued := by
   rw [ite_eq_left (handler_of faithful isHandler)] at made
   split at made
@@ -657,6 +686,18 @@ theorem declaredChecked_settled {reading : Reading} {program : Program} (ground 
         exact List.all_eq_true.mpr fun child held => holdsId_of_mem
           (declaredIn_of ground.canonical ground.headed ground.ended seated (.inside (declaredIn_sound inside) has held))
 
+/-- `exitHandlers` settles every chain of an admitted program. -/
+theorem exitHandlers_settled {reading : Reading} {program : Program} (ground : Grounded reading program) (chain : List Element) :
+    (Kernel.Admission.Flow.exitHandlers reading program chain).isSome = true := by
+  induction chain with
+  | nil => rfl
+  | cons head rest ih =>
+    simp only [Kernel.Admission.Flow.exitHandlers, List.foldr_cons] at ih ⊢
+    obtain ⟨later, rested⟩ := Option.isSome_iff_exists.mp ih
+    obtain ⟨own, closed⟩ := Option.isSome_iff_exists.mp
+      (declaredChecked_settled ground (fun _ child => Laws.IL.mem_children (parent := some head.header.id) child))
+    rw [rested, Option.bind_some, closed, Option.map_some, Option.isSome_some]
+
 /-- The table lists every throw of an admitted program with the handlers the law says it may begin. -/
 theorem begins_handlers {reading : Reading} {program : Program} (ground : Grounded reading program) :
     BeginsHandlers reading program := fun thrower seated compensates => by
@@ -665,8 +706,12 @@ theorem begins_handlers {reading : Reading} {program : Program} (ground : Ground
     (declaredChecked_settled ground (handlerLevel_mem (thrower := thrower) (chain := chain)))
   obtain ⟨handlers, checked⟩ : ∃ handlers, Kernel.Admission.Flow.handlersChecked reading program thrower = some handlers := by
     unfold Kernel.Admission.Flow.handlersChecked
-    rw [chained, Option.bind_some, settled, Option.map_some]
-    exact ⟨_, rfl⟩
+    rw [chained, Option.bind_some, settled, Option.bind_some]
+    split
+    · obtain ⟨exit, exited⟩ := Option.isSome_iff_exists.mp (exitHandlers_settled ground chain)
+      rw [exited, Option.map_some]
+      exact ⟨_, rfl⟩
+    · exact ⟨_, rfl⟩
   have entry : (thrower.header.id, handlers.map (·.header.id)) ∈ reading.begins := by
     rw [ground.faithful.begins]
     exact List.mem_filterMap.mpr
@@ -676,7 +721,7 @@ theorem begins_handlers {reading : Reading} {program : Program} (ground : Ground
 
 /-- A handler the law says a throw may begin, `handlersOf` lists. -/
 theorem handlersOf_of {reading : Reading} {program : Program} (ground : Grounded reading program) {thrower found : Element}
-    (seated : thrower ∈ program.elements) (compensates : Laws.Flow.Compensates thrower)
+    (seated : thrower ∈ program.elements) (compensates : Laws.Flow.Compensates program thrower)
     (holds : Laws.Flow.HandlersOf program thrower found) : found ∈ Kernel.Admission.Flow.handlersOf reading program thrower :=
   let ⟨_, listed, lists⟩ := begins_handlers ground thrower seated compensates
   handlersOf_mem ground.canonical listed (handlersOf_seated holds) (lists _ holds)

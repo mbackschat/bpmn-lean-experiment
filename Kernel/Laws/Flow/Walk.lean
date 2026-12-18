@@ -149,9 +149,18 @@ def CatchesRaise (subscription : Subscription) : Prop :=
 def CatchesError (subscription : Subscription) (code : Option String) : Prop :=
   ∃ trigger, subscription.trigger = .error trigger ∧ (trigger.code = none ∨ code = trigger.code)
 
-/-- An element that begins compensation handlers: a Compensation throw or a Cancel End. -/
-def Compensates (element : Element) : Prop :=
-  ∃ thrown, Thrown element thrown ∧ ((∃ record, thrown = .compensation record) ∨ thrown = .cancel)
+/-- An element whose raise may begin the compensation of the Sub-Processes it leaves: under
+`errorExitCompensation = compensatesContained` an Error leaving a Sub-Process compensates the records retained in it
+before the catch (R-22, `Feature.Propagation.exitDetour`). Every raise counts, an Escalation's or a Cancel's too, which
+only adds handlers to the walk and so only makes conflicts, never excuses one. -/
+def ExitCompensates (program : Program) (element : Element) : Prop :=
+  program.options.errorExitCompensation = .compensatesContained ∧ Raises element
+
+/-- An element that begins compensation handlers: a Compensation throw or a Cancel End, or one whose raise may compensate
+the Sub-Processes it leaves (`ExitCompensates`). -/
+def Compensates (program : Program) (element : Element) : Prop :=
+  (∃ thrown, Thrown element thrown ∧ ((∃ record, thrown = .compensation record) ∨ thrown = .cancel)) ∨
+    ExitCompensates program element
 
 def EventSubProcessStart (element : Element) (subscription : Subscription) : Prop :=
   ∃ header payload, element.scope? = some (header, payload) ∧ payload.kind.start? = some subscription
@@ -408,11 +417,17 @@ inductive HandedUp (program : Program) (level : Option ElementId) : Option Eleme
       HandedUp program level (some id)
 
 /-- A handler `thrower` may begin: any handler declared under its level that runs for a subject whose record may reach
-that level; which records the run finds is the run's. -/
+that level, or, where its raise may compensate the Sub-Processes it leaves (`ExitCompensates`), under any Scope enclosing
+it whose records the subject's may reach; which records the run finds is the run's. -/
 def HandlersOf (program : Program) (thrower handler : Element) : Prop :=
-  Handler handler ∧ ∃ level held, HandlerLevel program thrower level held ∧ DeclaredIn program held handler ∧
-    ∃ id subject, SubjectOf program handler id ∧ program.element? id = some subject ∧
-      HandedUp program level subject.header.parent
+  Handler handler ∧
+    ((∃ level held, HandlerLevel program thrower level held ∧ DeclaredIn program held handler ∧
+      ∃ id subject, SubjectOf program handler id ∧ program.element? id = some subject ∧
+        HandedUp program level subject.header.parent) ∨
+    (ExitCompensates program thrower ∧ ∃ scope, Ancestor program thrower scope ∧
+      DeclaredIn program (program.children (some scope.header.id)) handler ∧
+      ∃ id subject, SubjectOf program handler id ∧ program.element? id = some subject ∧
+        HandedUp program (some scope.header.id) subject.header.parent))
 
 /-- `region` may remove the element `id`: it removes it (`Removes`), or `id` is a handler a Compensation throw or Cancel
 End the region may remove may have begun, lies in one, or lies in a called process a Call in one calls. A throw's handlers
@@ -423,7 +438,7 @@ handler that an interrupting Event Sub-Process ends beside the Signal that resum
 queued signal, runs before the catch's token moves: no race, refused as the same catch in the region itself is. -/
 inductive MayRemove (program : Program) (region : Region) : ElementId → Prop where
   | removes {id : ElementId} : Removes program region id → MayRemove program region id
-  | begun {id : ElementId} {thrower handler element : Element} : thrower ∈ program.elements → Compensates thrower →
+  | begun {id : ElementId} {thrower handler element : Element} : thrower ∈ program.elements → Compensates program thrower →
       HandlersOf program thrower handler → MayRemove program region thrower.header.id →
       program.element? id = some element → (id = handler.header.id ∨ Within program id handler.header.id) →
       MayRemove program region id
@@ -433,7 +448,7 @@ inductive MayRemove (program : Program) (region : Region) : ElementId → Prop w
 
 /-- An Activity or Scope whose record a run of `element` may compensate. -/
 def Compensated (program : Program) (element : Element) (subject : ElementId) : Prop :=
-  Compensates element ∧ ∃ handler, HandlersOf program element handler ∧ SubjectOf program handler subject
+  Compensates program element ∧ ∃ handler, HandlersOf program element handler ∧ SubjectOf program handler subject
 
 /-- An element a resumed subscription waits on: a catch and the Event-Based Gateway it is an arm of, a boundary's host,
 an Event Sub-Process's Scope or, at a called process's level, a Call whose entry opens it. -/
@@ -547,12 +562,12 @@ inductive OnwardAlong (program : Program) (walk : Walk) : List ElementId → Ele
 handler's fellow handlers and their trigger's resumption, and every Signal subscription its Signal throw may resume
 (`SignalCaught`, CIB-OP-0019). -/
 inductive Besides (program : Program) (element : Element) : Visit → Prop where
-  | compensated {handler : Element} : Compensates element → HandlersOf program element handler →
+  | compensated {handler : Element} : Compensates program element → HandlersOf program element handler →
       Besides program element (.enters handler)
-  | fellow {thrower own handler : Element} : Handler element → thrower ∈ program.elements → Compensates thrower →
+  | fellow {thrower own handler : Element} : Handler element → thrower ∈ program.elements → Compensates program thrower →
       HandlersOf program thrower own → own.header.id = element.header.id → HandlersOf program thrower handler →
       Besides program element (.enters handler)
-  | trigger {thrower own : Element} : Handler element → thrower ∈ program.elements → Compensates thrower →
+  | trigger {thrower own : Element} : Handler element → thrower ∈ program.elements → Compensates program thrower →
       HandlersOf program thrower own → own.header.id = element.header.id → Besides program element (.completes thrower)
   | signalled {visit : Visit} : SignalCaught program element visit → Besides program element visit
 

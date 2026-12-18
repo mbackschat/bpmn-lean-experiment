@@ -446,13 +446,18 @@ def reading (program : Program) : Admission.Flow.Reading :=
   let traits (element : Element) : Option Admission.Work.Traits :=
     element.activity?.map fun (_, payload) => Admission.Work.traits payload.work
   let loop (element : Element) : Option MultiInstance := element.envelope?.bind (·.multiInstance)
+  -- Any raise counts, not only an Error's: `Laws.Flow.ExitCompensates` reads the same over-approximation.
+  let exits (element : Element) : Bool :=
+    program.options.errorExitCompensation == .compensatesContained &&
+      ((traits element).any (·.raises) || (thrownOf element).any (·.raises))
   let read : Admission.Flow.Reading :=
   { writes := Kernel.writes
     locals := fun element => ((loop element).map Admission.MultiInstance.loopLocals).getD []
     fires := fun boundary => catchWrites boundary.subscription
     raises := fun element => (traits element).any (·.raises) || (thrownOf element).any (·.raises)
     catchesRaise := fun subscription => (Admission.Subscriptions.catchView subscription).raised
-    compensates := fun element => (thrownOf element).any (·.compensates)
+    compensates := fun element => (thrownOf element).any (·.compensates) || exits element
+    exitCompensates := exits
     compensationStart := Admission.Subscriptions.compensates
     mayRunNone := fun element => (loop element).any Admission.MultiInstance.mayRunNone
     nextInstance := fun element => (loop element).any (Admission.MultiInstance.beginsNext program.options)

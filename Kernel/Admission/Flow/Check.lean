@@ -42,14 +42,24 @@ def handlerLevel (program : Program) (thrower : Element) (chain : List Element) 
   | some scope => program.children (some scope.header.id)
   | none => program.siblings ((chain.getLast?).getD thrower).header
 
+/-- The handlers a raise leaving the Scopes of `chain` may begin by compensating them (R-22): every handler declared
+under one of them whose records may reach it (`handedTo`), read from closed declared sets. -/
+def exitHandlers (reading : Reading) (program : Program) (chain : List Element) : Option (List Element) :=
+  chain.foldr (fun scope found => found.bind fun found =>
+    (declaredChecked program (program.children (some scope.header.id))).map fun declared =>
+      declared.filter (fun element => handler reading element && handedTo program (some scope.header.id) element) ++ found)
+    (some [])
+
 /-- The handlers a Compensation throw or Cancel End of `thrower` may begin: every handler declared under the nearest Scope
-enclosing it that is no Event Sub-Process, or under its process level, whose records may reach it (`handedTo`), read from a
-closed chain and a closed declared set. -/
+enclosing it that is no Event Sub-Process, or under its process level, whose records may reach it (`handedTo`), and, where
+its raise may compensate the Scopes it leaves (`Reading.exitCompensates`), those of every enclosing Scope
+(`exitHandlers`), read from a closed chain and closed declared sets. -/
 def handlersChecked (reading : Reading) (program : Program) (thrower : Element) : Option (List Element) :=
   (chainOf program thrower).bind fun chain =>
     let scope := chain.find? fun scope => !((scope.scope?).bind fun (_, payload) => payload.kind.start?).isSome
-    (declaredChecked program (handlerLevel program thrower chain)).map (·.filter fun element =>
-      handler reading element && handedTo program (scope.map (·.header.id)) element)
+    (declaredChecked program (handlerLevel program thrower chain)).bind fun declared =>
+      let own := declared.filter fun element => handler reading element && handedTo program (scope.map (·.header.id)) element
+      if reading.exitCompensates thrower then (exitHandlers reading program chain).map (own ++ ·) else some own
 
 /-- The catchers of `element`'s own process level (`catchers` without its callers), from a closed chain: a catching
 boundary of it or of an enclosing Activity, which also passes its host, and a catching Event Sub-Process of an

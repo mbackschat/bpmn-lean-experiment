@@ -77,6 +77,7 @@ export type Reading = Readonly<{
   raises: (element: Element) => boolean;
   catchesRaise: (subscription: Subscription) => boolean;
   compensates: (element: Element) => boolean;
+  exitCompensates: (element: Element) => boolean;
   compensationStart: (subscription: Subscription) => boolean;
   mayRunNone: (element: Element) => boolean;
   nextInstance: (element: Element) => boolean;

@@ -106,26 +106,40 @@ theorem interrupts_read {program : Program} {element : Element} (interrupts : La
     AdmissionRegistry.eventSubProcessReading?, read, Option.map_some]
   exact (Laws.Admission.Subscriptions.startInterrupts_iff).mpr ⟨interrupting, armed⟩
 
+/-- The closure walk's reading holds every raise the law names: Work's and Propagation's. -/
+theorem raises_read {program : Program} {element : Element} (raising : Laws.Flow.Raises element) :
+    (reading program).raises element = true := by
+  rcases raising with ⟨work, ⟨header, payload, has, rfl⟩, kind⟩ | ⟨thrown, ⟨header, payload, has, throwing⟩, kind⟩
+  · simp only [reading, has, Option.map_some, Option.any_some, Laws.Admission.Work.traits_raises kind, Bool.true_or]
+  · have raises := Laws.Admission.Propagation.throwReading_raises (options := program.options) (site := {})
+      (cancelSite := .caught) ⟨Laws.IL.effect?_message, Laws.IL.effect?_none, Laws.IL.effect?_signal,
+        Laws.IL.effect?_compensation, Laws.IL.effect?_terminate, Laws.IL.effect?_unlisted⟩ kind
+    simp only [reading, has, Option.bind_some, throwing, Option.map_some, Option.any_some, raises, Bool.or_true]
+
+/-- The closure walk's reading holds every raise the law says may compensate the Sub-Processes it leaves. -/
+theorem exitCompensates_read {program : Program} {element : Element} (exits : Laws.Flow.ExitCompensates program element) :
+    (reading program).exitCompensates element = true := by
+  have read := raises_read (program := program) exits.2
+  simp only [reading] at read ⊢
+  simp only [exits.1, read, beq_self_eq_true, Bool.true_and]
+
 /-- **The reading bridges.** The closure walk's `reading` states what the law states of every guarded type it reads, each
 field by the bridge of the admission that owns it: Work's and Propagation's raises, Subscriptions' catches and
 compensation starts, Propagation's compensating throws, Multi-Instance's empty and next instances; writes are
 `Kernel.writes` and `catchWrites` themselves. It holds of every program, admitted or not. -/
 theorem faithful (program : Program) : Laws.Admission.Flow.Faithful (reading program) program where
-  raises := by
-    intro element raising
-    rcases raising with ⟨work, ⟨header, payload, has, rfl⟩, kind⟩ | ⟨thrown, ⟨header, payload, has, throwing⟩, kind⟩
-    · simp only [reading, has, Option.map_some, Option.any_some, Laws.Admission.Work.traits_raises kind, Bool.true_or]
-    · have raises := Laws.Admission.Propagation.throwReading_raises (options := program.options) (site := {})
-        (cancelSite := .caught) ⟨Laws.IL.effect?_message, Laws.IL.effect?_none, Laws.IL.effect?_signal,
-          Laws.IL.effect?_compensation, Laws.IL.effect?_terminate, Laws.IL.effect?_unlisted⟩ kind
-      simp only [reading, has, Option.bind_some, throwing, Option.map_some, Option.any_some, raises, Bool.or_true]
+  raises _ raising := raises_read raising
   catchesRaise subscription catches := by
     simp only [reading]
     exact Laws.Admission.Subscriptions.catchView_raised catches
   compensates := by
-    rintro element ⟨thrown, ⟨header, payload, has, throwing⟩, kind⟩
-    simp only [reading, has, Option.bind_some, throwing, Option.map_some, Option.any_some]
-    exact Laws.Admission.Propagation.throwReading_compensates kind
+    rintro element (⟨thrown, ⟨header, payload, has, throwing⟩, kind⟩ | exits)
+    · simp only [reading, has, Option.bind_some, throwing, Option.map_some, Option.any_some,
+        Laws.Admission.Propagation.throwReading_compensates kind, Bool.true_or]
+    · have read := exitCompensates_read exits
+      simp only [reading] at read ⊢
+      simp only [read, Bool.or_true]
+  exitCompensates _ exits := exitCompensates_read exits
   compensationStart subscription := by
     simp only [reading]
     exact Laws.Admission.Subscriptions.compensates_iff

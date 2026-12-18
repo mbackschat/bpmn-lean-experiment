@@ -463,7 +463,7 @@ def compensationOrdered (program : Program) (handlerOf : Nat → Element) : Tag 
 /-- **The Compensation throw's pairing lemma**: two handler runs one throw begins, run `n` of the handler
 `handlerOf n`, are a `Concurrent .compensating` pair unless they cannot both exist or their subjects are ordered. -/
 def compensationFan (program : Program) (thrower : Element) (handlerOf : Nat → Element)
-    (member : thrower ∈ program.elements) (compensates : Compensates thrower) : FanOut program where
+    (member : thrower ∈ program.elements) (compensates : Compensates program thrower) : FanOut program where
   mechanism := .compensating
   tags := compensationTags program thrower handlerOf
   arm := compensationArms program handlerOf

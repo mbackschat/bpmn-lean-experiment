@@ -2023,7 +2023,7 @@ private theorem handlerPairs_free {reading : Reading} {program : Program} {unit 
 (BPMN 2.0.2 §13.5.5). -/
 theorem compensating_apart {reading : Reading} {program : Program} (resolve : TargetsResolve program)
     (ground : Grounded reading program) {thrower first second : Element} (seated : thrower ∈ program.elements)
-    (free : compensationFanOut reading program thrower = none) (compensates : Laws.Flow.Compensates thrower)
+    (free : compensationFanOut reading program thrower = none) (compensates : Laws.Flow.Compensates program thrower)
     (one : Laws.Flow.HandlersOf program thrower first) (two : Laws.Flow.HandlersOf program thrower second)
     (twice : Laws.Flow.TwoRuns program first second) (unordered : ¬ Laws.Flow.Ordered program first second) :
     Freed program (Laws.Flow.handlerAccount program first) (Laws.Flow.handlerAccount program second) := by

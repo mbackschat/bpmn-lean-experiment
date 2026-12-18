@@ -977,7 +977,7 @@ inductive Concurrent (program : Program) : QueuingMechanism → Account → Acco
   /-- The handler runs one Compensation throw or Cancel End begins together, in declaration order, unless their
   subjects are ordered in every run: §13.5.5, two handlers or a handler serving two subjects (`TwoRuns`);
   `flow.concurrentWrite` and `flow.concurrentInterference` (`Kernel.Admission.Flow.Concurrency.compensationFanOut`). -/
-  | compensating {thrower first second : Element} : thrower ∈ program.elements → Compensates thrower →
+  | compensating {thrower first second : Element} : thrower ∈ program.elements → Compensates program thrower →
       HandlersOf program thrower first → HandlersOf program thrower second → TwoRuns program first second →
       ¬ Ordered program first second →
       Concurrent program .compensating (handlerAccount program first) (handlerAccount program second)
@@ -1072,7 +1072,7 @@ theorem withdrawn_contested {program : Program} {left right : Visit} (withdraws 
   ⟨.inr (.inr (.inl withdraws)), fun together => together.2 (.inr (.inr (.inl withdraws)))⟩
 
 theorem shared_handler_not_apart {program : Program} {thrower handler : Element} {first second : ElementId}
-    (member : thrower ∈ program.elements) (compensates : Compensates thrower) (handles : HandlersOf program thrower handler)
+    (member : thrower ∈ program.elements) (compensates : Compensates program thrower) (handles : HandlersOf program thrower handler)
     (ofFirst : SubjectOf program handler first) (ofSecond : SubjectOf program handler second) (distinct : first ≠ second)
     (unordered : ¬ Ordered program handler handler) (runs : ¬ AwaitsStimulus handler)
     (race : (runFootprint program handler).races (runFootprint program handler) = true) : ¬ Apart program := fun apart =>

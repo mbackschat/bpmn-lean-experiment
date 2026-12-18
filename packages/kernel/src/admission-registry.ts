@@ -35,6 +35,7 @@ import {
   workCall,
   workIsUser,
   workReceive,
+  ErrorExitCompensation,
   type ActivityPayload,
   type Boundary,
   type CalledProcess,
@@ -699,6 +700,9 @@ function reading(program: Program): FlowClosure.Reading {
     return activity === null ? null : Work.traits(activity[1].work);
   };
   const loop = (element: Element) => elementEnvelope(element)?.multiInstance ?? null;
+  // Any raise counts, not only an Error's: `Laws.Flow.ExitCompensates` reads the same over-approximation.
+  const exits = (element: Element): boolean => program.options.errorExitCompensation === ErrorExitCompensation.CompensatesContained &&
+    (traits(element)?.raises === true || thrownOf(element)?.raises === true);
   const read: FlowClosure.Reading = {
     writes,
     locals: (element) => {
@@ -708,7 +712,8 @@ function reading(program: Program): FlowClosure.Reading {
     fires: (attached) => catchWrites(attached.subscription),
     raises: (element) => traits(element)?.raises === true || thrownOf(element)?.raises === true,
     catchesRaise: (subscription) => Subscriptions.catchView(subscription).raised,
-    compensates: (element) => thrownOf(element)?.compensates === true,
+    compensates: (element) => thrownOf(element)?.compensates === true || exits(element),
+    exitCompensates: exits,
     compensationStart: Subscriptions.compensates,
     mayRunNone: (element) => {
       const found = loop(element);
