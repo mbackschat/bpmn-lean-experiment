@@ -117,9 +117,10 @@ def ownReceivers (ctx : Ctx) (state : State) (address : SignalAddress) : List Op
     let (l, r) := (state.instanceOf left.scope, state.instanceOf right.scope)
     before l r || (same l r && ctx.positionLe left.position right.position)
 
-/-- The firing a throw hands each receiver: a broadcast of `address` with the thrown variables. -/
-def thrownFiring (address : SignalAddress) (variables : List (String × Value)) : SignalFiring :=
-  { trigger := .signal address .broadcast, variables }
+/-- The firing a throw hands each receiver: a broadcast of `address` with the thrown variables, `scheduled` for a throw
+with `camunda:async` (R-35), whose own-instance catches each take a delivery job. -/
+def thrownFiring (address : SignalAddress) (variables : List (String × Value)) (asynchronous : Bool) : SignalFiring :=
+  { trigger := .signal address (if asynchronous then .scheduled else .broadcast), variables }
 
 /-- A Signal throw fires its receivers in the thrower's own State and hands the population its broadcast. Past a mark the
 input crossed (`crossed`) it is `unsupported`: CIB throws it in the input's command or in the crossed mark's job, which
@@ -136,7 +137,7 @@ def throwSignal (ctx : Ctx) (payload : EventPayload) (record : SignalThrow) (ori
   if crossed ctx.program state then .error (.unsupported "signal-after-async-boundary")
   let issuer ← ctx.recordedIssuer state record.asynchronous
   let fired := (ownReceivers ctx state address).foldl (fun state item =>
-    state.signal (.fire item.id (.signal (thrownFiring address variables)))) state
+    state.signal (.fire item.id (.signal (thrownFiring address variables record.asynchronous)))) state
   let intent : BroadcastIntent := { address, variables, businessKey, origin := throwerRef state origin, issuer }
   .ok ({ fired with batchIntents := fired.batchIntents ++ [intent] }.signal (.complete occurrence.id (throwLeave payload) (.values []) .outward))
 

@@ -447,7 +447,15 @@ theorem evaluateBusinessKey_reads (declared : Declared ctx) {code : String} {key
 theorem retryCycleOf_timeout {ctx : Ctx} {state : State} {item : OpenItem} {task : OccurrenceId} {listener : String}
     (site : item.site = .timeout task listener) : retryCycleOf ctx state item = .ok none := by
   unfold retryCycleOf
-  rw [site, Laws.State.listener_timeout]
+  rw [site, Laws.State.retryCycle_timeout]
+  rfl
+
+/-- **A Signal delivery job has no retry cycle** (R-35): CIB's `event` job handler is outside
+`DefaultJobRetryCmd.SUPPORTED_TYPES` (`DefaultJobRetryCmd.java:47-53`), whatever its catch carries. -/
+theorem retryCycleOf_delivery {ctx : Ctx} {state : State} {item : OpenItem} {host : OccurrenceId}
+    (site : item.site = .delivery host) : retryCycleOf ctx state item = .ok none := by
+  unfold retryCycleOf
+  rw [site, Laws.State.retryCycle_delivery]
   rfl
 
 /-- **A priority's evaluation is never a semantic failure** (R-43): it rolls back, is unsupported or asks its host, so a

@@ -93,6 +93,7 @@ import {
   raisedIsCancel,
   root,
   openItemAttachedTo,
+  compareOccurrenceId, compareScopeOccurrenceId, itemList, DeliveryTriggerTag, SignalReach, type SignalWaitDetail,
   signal,
   signalAddressMatches,
   type Binding,
@@ -865,6 +866,9 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
     // (`Laws.Subscriptions.fireJob_unstaged`).
     case JobPhaseTag.Staged:
       return semanticFailure(SemanticCause.Invariant, "job-instance-at-job-site");
+    // A Signal delivery job stands at the `Delivery` site, which `trigger` hands to `fireDelivery`.
+    case JobPhaseTag.Delivery:
+      return semanticFailure(SemanticCause.Invariant, "job-delivery-at-job-site");
     // A Compensation Event Sub-Process's job (R-07) stands in its handler context, whose key is the handler's child key of
     // the run's (Lean's `JobPhase.Stands`): its anchor completes by no flow and the handler begins afresh there, continuing
     // into that run. A key of another shape is unreachable (`Laws.Subscriptions.fireJob_handler`).
@@ -978,10 +982,12 @@ export function trigger(hooks: SubscriptionsHooks, ctx: Ctx, item: OpenItem, fir
     }
     case ItemSiteTag.Arm:
       if (catchEvent === null) return semanticFailure(SemanticCause.Invariant, "trigger-without-subscription");
-      return fireCatch(hooks, ctx, catchEvent, site.gateway, item, fired, state);
+      return scheduledSignal(fired) ? scheduleDelivery(item, site.gateway, state)
+        : fireCatch(hooks, ctx, catchEvent, site.gateway, item, fired, state);
     case ItemSiteTag.Wait:
       if (catchEvent === null) return semanticFailure(SemanticCause.Invariant, "trigger-without-subscription");
-      return fireCatch(hooks, ctx, catchEvent, null, item, fired, state);
+      return scheduledSignal(fired) ? scheduleDelivery(item, item.id.occurrence, state)
+        : fireCatch(hooks, ctx, catchEvent, null, item, fired, state);
     case ItemSiteTag.Start: {
       const start = element === null ? null : elementStart(element);
       const eventSubProcess = start === null ? null : start[0].parent;
@@ -991,8 +997,80 @@ export function trigger(hooks: SubscriptionsHooks, ctx: Ctx, item: OpenItem, fir
     // A timeout's Timer stands at its User Task, whose firings `fireItem` hands to `triggerActivity`.
     case ItemSiteTag.Timeout:
       return semanticFailure(SemanticCause.Invariant, "trigger-without-subscription");
+    case ItemSiteTag.Delivery: {
+      const job = view.job;
+      if (job === null) return semanticFailure(SemanticCause.Invariant, "trigger-without-subscription");
+      return jobDue(fired, job.dueMs, state) ? fireDelivery(item, site.host, state) : failed(FailureTag.Rejected, "job-not-due");
+    }
   }
   return assertNever(site);
+}
+
+/** Lean's `scheduledSignal`: whether `fired` is a Signal thrown with `camunda:async` (`SignalReach.Scheduled`). */
+function scheduledSignal(fired: Fired): boolean {
+  switch (fired.tag) {
+    case FiredTag.Signal: {
+      const trigger = fired.firing.trigger;
+      switch (trigger.tag) {
+        case DeliveryTriggerTag.Signal:
+          switch (trigger.reach) {
+            case SignalReach.Scheduled: return true;
+            case SignalReach.Targeted: case SignalReach.Broadcast: return false;
+          }
+          return assertNever(trigger.reach);
+        case DeliveryTriggerTag.Message: return false;
+      }
+      return assertNever(trigger);
+    }
+    case FiredTag.Timer: case FiredTag.Message: case FiredTag.Condition: return false;
+  }
+  return assertNever(fired);
+}
+
+/**
+ * Lean's `scheduleDelivery`: a Signal thrown with `camunda:async` at a catch Event or an Event-Based Gateway arm (R-35):
+ * a delivery job on the catch's job counter, due now, hanging on `host`, the catch's occurrence or the gateway's, so it
+ * goes with it. CIB creates one per subscription that declares a job, the intermediate catch's
+ * (`BpmnParse.java:3506-3527`), and drops the payload, which its run does not carry (CIB-EXT-0073). Where CIB keeps the
+ * job once its subscription is gone and its execution survives, running it as a no-op
+ * (`ProcessEventJobHandler.java:42-45`), the kernel withdraws it with its host (CIB-LIM-0181). The host is begun in the
+ * item's scope occurrence; no invariant states it of a catch's own wait, so the check stays.
+ */
+function scheduleDelivery(item: OpenItem, host: OccurrenceId, state: State): Outcome {
+  const held = occurrenceOf(state, host);
+  if (held === null || !held.begun || compareScopeOccurrenceId(held.scope, item.scope) !== 0) {
+    return semanticFailure(SemanticCause.Invariant, "delivery-host-unbegun");
+  }
+  const job: JobDetail = {
+    phase: { tag: JobPhaseTag.Delivery }, dueMs: state.logicalTimeMs, retries: null, failures: 0, cancellable: false, incidentHeld: false,
+  };
+  return committed(openSubscription(state, { tag: OpenKindTag.Job, detail: job }, item.element, item.scope,
+    { tag: ItemSiteTag.Delivery, host: held.id })[0]);
+}
+
+/** Lean's `deliveryTarget`: the Signal item a delivery job at `element` on `host` delivers to, a catch's wait or an arm. */
+function deliveryTarget(state: State, element: string, host: OccurrenceId): readonly [OpenItem, SignalWaitDetail] | null {
+  for (const item of itemList(state.openItems)) {
+    const attached = openItemAttachedTo(item);
+    if (item.element !== element) continue;
+    if (compareOccurrenceId(item.id.occurrence, host) !== 0 && (attached === null || compareOccurrenceId(attached, host) !== 0)) continue;
+    const detail = openKindView(item.kind).signal;
+    if (detail !== null) return [item, detail];
+  }
+  return null;
+}
+
+/**
+ * Lean's `fireDelivery`: a Signal delivery job's run (R-35): its anchor completes by no flow and the Signal item it
+ * delivers to fires with no variables, as `eventReceived(null, false)` delivers none (`ProcessEventJobHandler.java:42-45`,
+ * `SignalEventHandler.java:61-73`).
+ */
+function fireDelivery(item: OpenItem, host: OccurrenceId, state: State): Outcome {
+  const completed = signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), outputValues([]), WriteRule.Outward));
+  const target = deliveryTarget(state, item.element, host);
+  if (target === null) return semanticFailure(SemanticCause.Invariant, "delivery-without-signal-item");
+  const trigger = { tag: DeliveryTriggerTag.Signal, address: target[1].address, reach: SignalReach.Broadcast } as const;
+  return committed(signal(completed, { tag: SignalTag.Fire, item: target[0].id, fired: { tag: FiredTag.Signal, firing: { trigger, payload: null, variables: [] } } }));
 }
 
 /**

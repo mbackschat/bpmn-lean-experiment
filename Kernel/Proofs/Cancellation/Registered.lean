@@ -376,8 +376,8 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
   raise s raised occurrence holds member begun raises :=
     ⟨ops.raise s raised occurrence holds.1 member begun (raises.imp fun _ => And.left),
       occurs.raise s raised occurrence holds.1 raises holds.2⟩
-  fire s item address variables holds member signalled :=
-    ⟨ops.fire s item address variables holds.1 member signalled, side.signal holds.2 _⟩
+  fire s item address reach variables holds member signalled :=
+    ⟨ops.fire s item address reach variables holds.1 member signalled, side.signal holds.2 _⟩
   batchIntents s batchIntents holds :=
     ⟨ops.batchIntents s batchIntents holds.1, side.frame s _ .same holds.2⟩
   compensate s occurrence scope activity trigger leave holds member begun begunFrom unnamed named :=
@@ -753,6 +753,16 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
           (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
             (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by
               cases same; cases inside) (side.closeItem holds.2 item.id))⟩
+  schedule s item held detail holds member phase present begun placed :=
+    ⟨ops.schedule s item held detail holds.1 member phase present begun placed,
+      side.openJob occurs holds.1 holds.2 _ item.element item.scope _ (Laws.State.role_delivery _)
+        (List.mem_map.mp (holds.1.owned.itemScopes item member)) (item_anchored holds.1 member (fun _ => id) (.inl rfl))⟩
+  deliver s item host target address holds member site present signalled :=
+    ⟨ops.deliver s item host target address holds.1 member site present signalled,
+      side.signal (side.complete _ _ _ _ _
+        (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
+          (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by
+            cases same; cases inside) (side.closeItem holds.2 item.id)) _⟩
 
 theorem compensationOps_alongside {program : Program} (side : StoresAlongside program rel)
     (ops : Laws.Compensation.CompensationOps program (WellFormed program)) :

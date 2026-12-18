@@ -255,9 +255,13 @@ function instanceOrder(ctx: Ctx, state: State): (left: InstanceName, right: Inst
   return assertNever(ctx.program.options.branchSchedule);
 }
 
-/** The firing a throw hands each receiver: a broadcast of `address` with the thrown variables. */
-function thrownFiring(address: SignalAddress, variables: readonly Binding[]): SignalFiring {
-  return { trigger: { tag: DeliveryTriggerTag.Signal, address, reach: SignalReach.Broadcast }, payload: null, variables };
+/**
+ * The firing a throw hands each receiver: a broadcast of `address` with the thrown variables, `Scheduled` for a throw
+ * with `camunda:async` (R-35), whose own-instance catches each take a delivery job.
+ */
+function thrownFiring(address: SignalAddress, variables: readonly Binding[], asynchronous: boolean): SignalFiring {
+  const reach = asynchronous ? SignalReach.Scheduled : SignalReach.Broadcast;
+  return { trigger: { tag: DeliveryTriggerTag.Signal, address, reach }, payload: null, variables };
 }
 
 /**
@@ -283,7 +287,7 @@ function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origi
   for (const item of ownReceivers(ctx, state, address.value)) {
     fired = signal(fired, {
       tag: SignalTag.Fire, item: item.id,
-      fired: { tag: FiredTag.Signal, firing: thrownFiring(address.value, variables.value) },
+      fired: { tag: FiredTag.Signal, firing: thrownFiring(address.value, variables.value, record.asynchronous) },
     });
   }
   const intent: BroadcastIntent = {

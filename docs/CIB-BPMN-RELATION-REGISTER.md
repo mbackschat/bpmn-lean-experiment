@@ -28,9 +28,9 @@ The counts below cover only live entries recorded by this project, one lane per 
 | Permitted operational details | 19 | 0 | CIB or the oracle adapter chooses host mechanics without changing required BPMN observations |
 | Confirmed normative deviations | 1 | 14 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
 | CIB interpretations of BPMN gaps or inconsistencies | 50 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
-| CIB extension records | 61 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
+| CIB extension records | 61 | 3 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 126 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 127 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2665,6 +2665,16 @@ A compensation handler that ended, completed or not, has reached a final state (
 
 **Boundary:** A plain Task handler whose business Error no boundary or Event Sub-Process catches, under the CIB profiles. A Task handler whose subject sits in a Sub-Process is not witnessed: there CIB rolls back the completion of the subject's Sub-Process for a cause not established. This entry owns the disagreements of the three schedules named above.
 
+### CIB-LIM-0181 — CIB keeps a Signal delivery job whose subscription is gone and runs it as a no-op
+
+**Status:** Known CIB limitation within reviewed scope; selected by no profile, since the kernel withdraws a delivery job with the catch or Event-Based Gateway it hangs on; reachable only past `throw.signal.asynchronous`, which every profile refuses (CIB-EXT-0073); not a deviation
+
+A Signal thrown with `camunda:async` leaves a delivery job for each own-instance subscription that declares one (CIB-EXT-0073). Once that subscription is gone, because its catch fired on another delivery or an Event-Based Gateway's other arm was taken, CIB Seven `2.2.0` keeps the job while its execution survives, and its run finds no subscription and does nothing (`ProcessEventJobHandler.java:42-45`); only removing the execution deletes it (`ExecutionEntity.java:1084-1092`). The kernel hangs the job on the catch's occurrence or the gateway's (`ItemSite.delivery`), so the leaving that takes the subscription withdraws the job with it, and no run of it is observed.
+
+**Evidence:** The cited pinned source (**H**, 2026-12-18); `packages/kernel/test/signal-throw-asynchronous.test.ts`, where the second throw's job goes with the catch the first one fired.
+
+**Boundary:** Delivery jobs of own-instance intermediate catches and Event-Based Gateway arms. A job CIB keeps where its execution survives but its subscription moved, an observable job count, is not witnessed against CIB; no retained scenario exists while the throw is refused.
+
 ## Extension register
 
 ### CIB-LIM-0098 — CIB refuses a form field whose label or default JUEL does not parse, or whose date pattern `SimpleDateFormat` rejects
@@ -3172,7 +3182,7 @@ BPMN 2.0.2 §10.5.1 populates a thrown Signal from the throw's Data Input alone;
 
 **Evidence:** Pinned `BpmnParse.java:4071-4094`, `ThrowSignalEventActivityBehavior.java:46-75`, `CallableElementParameter.java:53-66`, `AbstractVariableScope.java:77-90,110-125`; the kernel unit test `signal-throw-payload.test.ts` for a shadowed name, which has no retained CIB counterpart; retained `signal-throw-payload/payload-delivered`, `throw-before-receiver-armed` and `signal-throw-expression/unbound-name`, which agree under the cibseven profiles.
 
-**Boundary:** Intermediate Signal throws and Signal Ends. Refused under every profile: `camunda:async` (`throw.signal.asynchronous`), `local="true"` (`throw.signal.localVariables`) and Data Input Associations, which CIB never executes (`throw.signal.dataInput`).
+**Boundary:** Intermediate Signal throws and Signal Ends. Refused under every profile: `camunda:async` (`throw.signal.asynchronous`), whose own-instance delivery the kernel carries (CIB-EXT-0073), `local="true"` (`throw.signal.localVariables`) and Data Input Associations, which CIB never executes (`throw.signal.dataInput`).
 
 ### CIB-EXT-0041 — a Signal name is evaluated as an expression
 
@@ -3431,6 +3441,16 @@ BPMN 2.0.2 gives a User Task no owner beside its actual owner, no delegation and
 **Evidence:** The cited pinned source (**H**, 2026-12-18); `packages/kernel/test/user-task-update.test.ts`; `Laws.Work.updateUserTask_keeps`.
 
 **Boundary:** The owner, the delegation and the own variables of an open User Task, set by a host's command. Not covered: the non-local task variable form and the readings CIB-LIM-0130 keeps; `SubmitTaskFormCmd`, which resolves a pending delegation instead of completing (`:86-94`); the `update` and `assignment` task listeners CIB fires on these changes, refused with every task listener (CIB-LIM-0178); the CIB runner's mapping of the update command, owed with the first retained scenario.
+
+### CIB-EXT-0073 — a Signal thrown with `camunda:async` reaches its own catches through delivery jobs without the payload
+
+**Status:** Candidate extension for the CIB profiles; the kernel carries the own-instance delivery (R-35, 2026-12-18, after the cold interpretation review of 2026-12-10), but every profile refuses the throw (`throw.signal.asynchronous`) until the population fan-out carries the scheduled reach to other instances' receivers and process-level starts
+
+BPMN 2.0.2 §10.5.1 delivers a thrown Signal to every receiver at once and has no asynchronous throw. CIB Seven `2.2.0` reads `camunda:async` on the `signalEventDefinition` (`BpmnParse.java:3556`) and asks each subscription to receive the Signal asynchronously (`ThrowSignalEventActivityBehavior.java:55-58`). A subscription that declares a job, an intermediate catch's or a process-level start's (`BpmnParse.java:1037,3506-3527`), gets a job (`EventSubscriptionEntity.java:108-121`); a boundary's and an Event Sub-Process start's, which declare none, receive at once with the payload and business key. The job's run calls `eventReceived(null, false)` (`ProcessEventJobHandler.java:36-46`), so the catch fires without the payload (`SignalEventHandler.java:61-73`), and its handler type `event` is outside `DefaultJobRetryCmd.SUPPORTED_TYPES`, so no retry cycle applies. The kernel fires its own-instance receivers with `SignalReach.scheduled`; an intermediate catch's or an Event-Based Gateway arm's item opens a delivery job instead (`JobPhase.delivery` at `ItemSite.delivery`, `Feature.Subscriptions.scheduleDelivery`), due at once on the catch's job counter, whose run completes its anchor by no flow and fires the item with no variables (`fireDelivery`) and reads no retry cycle (`SiteView.retryCycle`); boundaries and Event Sub-Process starts fire at once with the payload. CIB's job after its subscription is gone is CIB-LIM-0181.
+
+**Evidence:** The cited pinned source (**H**, 2026-12-18); `packages/kernel/test/signal-throw-asynchronous.test.ts`, run ungated and replayed through `kernelRun`; `Laws.Subscriptions.trigger_keeps` (`SubscriptionsOps.schedule`, `deliver`) and `Laws.Hooks.retryCycleOf_delivery`.
+
+**Boundary:** The thrower's own instance. Not covered: other instances' receivers, which the population fans out from `BroadcastIntent` without the scheduled reach; a process-level Signal start's delivery job, which has no instance yet (CIB-LIM-0146's class); the business key's drop, which only a start shows; the job's priority, which the kernel leaves unset; the CIB runner's mapping of the delivery job, owed with the first retained scenario.
 
 ## Permitted operational-detail register
 

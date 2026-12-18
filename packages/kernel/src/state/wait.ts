@@ -241,6 +241,7 @@ export function suspensionOf(record: { readonly suspension?: StoredSuspension })
 /** Which side of its element a job stands on (Lean's `JobPhase`). */
 export enum JobPhaseTag {
   Before = "before", After = "after", Finish = "finish", Staged = "staged", Counted = "counted", Handler = "handler",
+  Delivery = "delivery",
 }
 
 /**
@@ -259,7 +260,11 @@ export enum JobPhaseTag {
  * counter in the handler's context, whose key is the handler's child key of the run's scope occurrence
  * (`openHandlerJob`), whose run completes the anchor by no flow and begins the handler afresh there, continuing into the
  * run its context's key names. CIB stands it on the compensating execution before it creates the Event Sub-Process's
- * scope (`CompensationEventHandler.java:70-71`, `PvmAtomicOperationActivityStartCreateScope.java:30`).
+ * scope (`CompensationEventHandler.java:70-71`, `PvmAtomicOperationActivityStartCreateScope.java:30`); `Delivery` is a
+ * Signal delivery job (R-35) at the `Delivery` site of its catch or Event-Based Gateway, on an anchor reservation on the
+ * catch's job counter, whose run completes the anchor by no flow and fires the Signal item it delivers to with no
+ * variables (`fireDelivery`), as CIB's `ProcessEventJobHandler` calls `eventReceived(null, false)`
+ * (`ProcessEventJobHandler.java:36-46`).
  * Identifying data only: none carries a request or a continuation.
  */
 export type JobPhase =
@@ -268,7 +273,8 @@ export type JobPhase =
   | { readonly tag: JobPhaseTag.Finish }
   | { readonly tag: JobPhaseTag.Staged }
   | { readonly tag: JobPhaseTag.Counted }
-  | { readonly tag: JobPhaseTag.Handler };
+  | { readonly tag: JobPhaseTag.Handler }
+  | { readonly tag: JobPhaseTag.Delivery };
 
 /** Lean's `JobPhaseView`: what a job's phase says to publication, the retry cycle and the committed flow. */
 export interface JobPhaseView {
@@ -292,6 +298,7 @@ export function jobPhaseView(phase: JobPhase): JobPhaseView {
     case JobPhaseTag.Staged: return { side: "instance", flow: null, countsInstance: false };
     case JobPhaseTag.Counted: return { side: "instanceAfter", flow: null, countsInstance: true };
     case JobPhaseTag.Handler: return { side: "before", flow: null, countsInstance: false };
+    case JobPhaseTag.Delivery: return { side: "delivery", flow: null, countsInstance: false };
   }
   return assertNever(phase);
 }
@@ -308,6 +315,7 @@ export function jobPhaseMapFlows(f: (flow: FlowId) => FlowId, phase: JobPhase): 
     case JobPhaseTag.Staged: return phase;
     case JobPhaseTag.Counted: return phase;
     case JobPhaseTag.Handler: return phase;
+    case JobPhaseTag.Delivery: return phase;
   }
   return assertNever(phase);
 }

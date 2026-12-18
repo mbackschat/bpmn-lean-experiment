@@ -213,7 +213,8 @@ export function withdrawal(ctx: Ctx, item: OpenItem): Withdrawal | null {
       const interrupting = scope === null ? null : ctx.eventStart(scope[1])?.[1] ?? null;
       return interrupting === true ? { tag: WithdrawalTag.Inside, scope: item.scope } : null;
     }
-    case ItemSiteTag.Wait: case ItemSiteTag.Job: case ItemSiteTag.Staged: case ItemSiteTag.Timeout: return null;
+    case ItemSiteTag.Wait: case ItemSiteTag.Job: case ItemSiteTag.Staged: case ItemSiteTag.Timeout: case ItemSiteTag.Delivery:
+      return null;
   }
   return assertNever(site);
 }

@@ -49,7 +49,7 @@ def Declares (program : Program) : ItemSite → ElementId → Prop
   | .boundary _, element => (program.boundary? element).isSome = true
   | .arm _, element | .wait, element => (((program.element? element).bind (·.event?)).bind (·.2.catch?)).isSome = true
   | .start, element => ∃ start ∈ program.elements, start.header.id = element ∧ (start.start?.bind (·.1.parent)).isSome = true
-  | .job, _ | .staged, _ | .timeout _ _, _ => False
+  | .job, _ | .staged, _ | .timeout _ _, _ | .delivery _, _ => False
 
 /-- A kind whose firing a subscription's input names (`Step.fireItem`): a Message's or a Signal's delivery, a Timer's
 fire, a Conditional's firing. A job's fire names a job, which only a job's site holds (`SiteFits`). -/
@@ -112,6 +112,7 @@ def SiteFits (program : Program) (site : ItemSite) (kind : OpenKind) (element : 
   | .arm gateway => kind.view.job = none ∧ Declares program (.arm gateway) element
   | .start => kind.view.job = none ∧ Declares program .start element
   | .timeout _ listener => (∃ timer, kind = .timer timer) ∧ (Laws.IL.timeoutsOf program element).any (·.id == listener) = true
+  | .delivery _ => ∃ job, kind = .job job ∧ job.phase = .delivery
 
 /-- The counter a Timer's reservation numbers on: its element's own, at a subscription's element, or, for a timeout
 listener's, its User Task's job counter. -/

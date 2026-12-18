@@ -420,7 +420,8 @@ export function lowered(defaultRetries: number, retries: number | null): number 
  * profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics
  * carry none, gets no cycle at all, not even the default, as CIB sets one only on an asynchronous activity
  * (`DefaultFailedJobParseListener.java:161-179`). Nor does a User Task's timeout listener's Timer, whatever its task
- * carries: CIB looks a cycle up for the handler types it lists only, which omit `timer-task-listener`
+ * carries, nor a Signal delivery job (R-35): CIB looks a cycle up for the handler types it lists only, which omit
+ * `timer-task-listener` and `event` (`SiteView.retryCycle`)
  * (`DefaultJobRetryCmd.java:47-53,63-67,126-142`). `null` is CIB's standard strategy, also for a text outside the subset.
  *
  * An expression is evaluated as the run fails, in the scope occurrence the item stands in, as CIB evaluates it on the
@@ -431,7 +432,7 @@ export function lowered(defaultRetries: number, retries: number | null): number 
  */
 export function retryCycleOf(ctx: Ctx, state: State, item: OpenItem): Result<RetryCycle | null> {
   const program = ctx.program;
-  if (siteView(item.site).listener !== null) return committed(null);
+  if (!siteView(item.site).retryCycle) return committed(null);
   // `null`: CIB parses no cycle for the element.
   const texts = ((): readonly ValueSource[] | null => {
     const boundary = programBoundary(program, item.element);

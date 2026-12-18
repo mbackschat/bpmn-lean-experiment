@@ -106,6 +106,8 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
   bareBegin s _ _ _ same _ _ := by rw [signal_journal]; exact same
   jobBegin s _ _ same _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
   jobHandler s _ _ _ same _ _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
+  schedule s _ _ _ same _ _ _ _ _ := by rw [openSubscription_journal]; exact same
+  deliver s _ _ _ _ same _ _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
 
 /-- Subscriptions' operations keep whatever holds of the draft but for the dropped firings and the opened items. -/
 theorem subscriptionsOps_draft (program : Program) (keeps : Draft → Prop) :

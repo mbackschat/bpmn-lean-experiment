@@ -42,6 +42,8 @@ theorem stands_counted : JobPhase.counted.Stands program element place ↔
 theorem stands_handler : JobPhase.handler.Stands program element place ↔
     place.role = .job ∧ place.entered = some element := by rfl
 
+theorem stands_delivery : JobPhase.delivery.Stands program element place ↔ place.role = .job := by rfl
+
 end Stands
 
 /-- A reservation continuing by its flows is no staged instance. -/
@@ -191,6 +193,8 @@ theorem job_unworked (detail : JobDetail) : (OpenKind.job detail).view.userTask 
 /-- No job, Conditional, effect or incident is a Timer. -/
 @[simp] theorem job_untimed (detail : JobDetail) : (OpenKind.job detail).view.timer = none := by
   cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_]
+@[simp] theorem job_unsignalled (detail : JobDetail) : (OpenKind.job detail).view.signal = none := by
+  cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_]
 @[simp] theorem conditional_untimed (detail : ConditionalWaitDetail) : (OpenKind.conditional detail).view.timer = none := by
   simp [OpenKind.view]
 @[simp] theorem message_untimed (detail : MessageWaitDetail) : (OpenKind.message detail).view.timer = none := by
@@ -214,11 +218,12 @@ theorem timer_view (detail : TimerDetail) : (OpenKind.timer detail).view.timer =
 
 /-- Only a job's site and an instance's hold a job. -/
 theorem SiteFits.unjobbed {site : ItemSite} {kind : OpenKind} {element : ElementId}
-    (fits : SiteFits program site kind element) (unjob : site ≠ .job) (unstaged : site ≠ .staged) :
-    kind.view.job = none := by
+    (fits : SiteFits program site kind element) (unjob : site ≠ .job) (unstaged : site ≠ .staged)
+    (undelivered : ∀ host, site ≠ .delivery host) : kind.view.job = none := by
   cases site with
   | job => exact (unjob rfl).elim
   | staged => exact (unstaged rfl).elim
+  | delivery host => exact (undelivered host rfl).elim
   | wait | boundary _ | arm _ | start => exact fits.1
   | timeout _ _ =>
     obtain ⟨⟨timer, rfl⟩, -⟩ := fits
@@ -259,28 +264,28 @@ catch Event. -/
 theorem timer_fits {site : ItemSite} {element : ElementId} (detail : TimerDetail) (declared : Declares program site element) :
     SiteFits program site (.timer detail) element := by
   cases site with
-  | job | staged | timeout _ _ => exact declared.elim
+  | job | staged | timeout _ _ | delivery _ => exact declared.elim
   | wait => exact ⟨by cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_], fun _ => .inr declared⟩
   | boundary _ | arm _ | start => exact ⟨by cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_], declared⟩
 
 theorem message_fits {site : ItemSite} {element : ElementId} (detail : MessageWaitDetail)
     (declared : Declares program site element) : SiteFits program site (.message detail) element := by
   cases site with
-  | job | staged | timeout _ _ => exact declared.elim
+  | job | staged | timeout _ _ | delivery _ => exact declared.elim
   | wait => exact ⟨by simp [OpenKind.view], fun _ => .inr declared⟩
   | boundary _ | arm _ | start => exact ⟨by simp [OpenKind.view], declared⟩
 
 theorem signal_fits {site : ItemSite} {element : ElementId} (detail : SignalWaitDetail)
     (declared : Declares program site element) : SiteFits program site (.signal detail) element := by
   cases site with
-  | job | staged | timeout _ _ => exact declared.elim
+  | job | staged | timeout _ _ | delivery _ => exact declared.elim
   | wait => exact ⟨by simp [OpenKind.view], fun _ => .inr declared⟩
   | boundary _ | arm _ | start => exact ⟨by simp [OpenKind.view], declared⟩
 
 theorem conditional_fits {site : ItemSite} {element : ElementId} (detail : ConditionalWaitDetail)
     (declared : Declares program site element) : SiteFits program site (.conditional detail) element := by
   cases site with
-  | job | staged | timeout _ _ => exact declared.elim
+  | job | staged | timeout _ _ | delivery _ => exact declared.elim
   | wait => exact ⟨by simp [OpenKind.view], fun _ => .inr declared⟩
   | boundary _ | arm _ | start => exact ⟨by simp [OpenKind.view], declared⟩
 
@@ -361,7 +366,7 @@ theorem SiteFits.rekindJob {site : ItemSite} {old : OpenKind} {element : Element
     SiteFits program site (.job detail) element := by
   cases site with
   | job => exact ⟨detail, rfl⟩
-  | staged =>
+  | staged | delivery _ =>
     obtain ⟨job, rfl, phase⟩ := fits
     exact ⟨detail, rfl, (kept job rfl).trans phase⟩
   | wait | boundary _ | arm _ | start => simp [(show old.view.job = none from fits.1)] at was
@@ -374,7 +379,7 @@ theorem SiteFits.rekindTimer {site : ItemSite} {old : OpenKind} {element : Eleme
     (fits : SiteFits program site old element) (was : old.view.timer.isSome = true) (detail : TimerDetail) :
     SiteFits program site (.timer detail) element := by
   cases site with
-  | job | staged =>
+  | job | staged | delivery _ =>
     first | obtain ⟨job, rfl⟩ := fits | obtain ⟨job, rfl, _⟩ := fits
     simp at was
   | wait =>
@@ -387,7 +392,7 @@ theorem SiteFits.rekindConditional {site : ItemSite} {old : OpenKind} {element :
     (fits : SiteFits program site old element) (was : old.view.conditional.isSome = true) (detail : ConditionalWaitDetail) :
     SiteFits program site (.conditional detail) element := by
   cases site with
-  | job | staged =>
+  | job | staged | delivery _ =>
     first | obtain ⟨job, rfl⟩ := fits | obtain ⟨job, rfl, _⟩ := fits
     cases open_ : job.incidentOpen <;> simp [OpenKind.view, open_] at was
   | wait => exact ⟨by simp [OpenKind.view], fun _ => fits.2 (.inr (.inr (.inr was)))⟩
@@ -403,7 +408,7 @@ theorem SiteFits.rekindEffect {site : ItemSite} {old : OpenKind} {element : Elem
     (was : old.view.effect.isSome = true ∨ old.view.incident.isSome = true) (detail : EffectDetail) :
     SiteFits program site (.effect detail) element := by
   cases site with
-  | job | staged =>
+  | job | staged | delivery _ =>
     first | obtain ⟨job, rfl⟩ := fits | obtain ⟨job, rfl, _⟩ := fits
     have awaits := job_awaits job
     simp [AwaitsTrigger] at awaits
@@ -419,7 +424,7 @@ theorem SiteFits.rekindIncident {site : ItemSite} {old : OpenKind} {element : El
     (was : old.view.effect.isSome = true ∨ old.view.incident.isSome = true) (detail : IncidentDetail) :
     SiteFits program site (.incident detail) element := by
   cases site with
-  | job | staged =>
+  | job | staged | delivery _ =>
     first | obtain ⟨job, rfl⟩ := fits | obtain ⟨job, rfl, _⟩ := fits
     have awaits := job_awaits job
     simp [AwaitsTrigger] at awaits
@@ -436,7 +441,7 @@ theorem SiteFits.rekindUserTask {site : ItemSite} {old : OpenKind} {element : El
     (fits : SiteFits program site old element) (was : old.view.userTask.isSome = true) (detail : UserTaskDetail) :
     SiteFits program site (.userTask detail) element := by
   cases site with
-  | job | staged =>
+  | job | staged | delivery _ =>
     first | obtain ⟨job, rfl⟩ := fits | obtain ⟨job, rfl, _⟩ := fits
     rw [(job_unworked job).1] at was
     cases was

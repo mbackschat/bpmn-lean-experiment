@@ -131,7 +131,7 @@ export function timerItem(ctx: Ctx, state: State, occurrence: OccurrenceRef): Op
  * the delivery's origin.
  */
 export function deliveredResumed(hooks: Hooks, ctx: Ctx, data: DeliveryInput, state: State): Occurrence | null {
-  if (data.trigger.tag === DeliveryTriggerTag.Signal && data.trigger.reach === SignalReach.Broadcast) return null;
+  if (data.trigger.tag === DeliveryTriggerTag.Signal && data.trigger.reach !== SignalReach.Targeted) return null;
   const target = hooks.delivered(ctx, data, state);
   return target.ok ? firedResumed(ctx, state, target.value[0]) : null;
 }

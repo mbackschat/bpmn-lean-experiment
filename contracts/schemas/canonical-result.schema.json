@@ -1009,13 +1009,14 @@
       ]
     },
     "jobPhase": {
-      "description": "Which side of its element a job stands on: before, in place of an arrival (asyncBefore), after its completion (asyncAfter), finish, after the completion of an element with no outgoing flow (asyncAfter), whose run ends the path, instance, in place of a Multi-Instance instance's begin (its loop's asyncBefore), on the instance's own identity, or instanceAfter, after a Multi-Instance instance's completion (its loop's asyncAfter), whose run counts the instance.",
+      "description": "Which side of its element a job stands on: before, in place of an arrival (asyncBefore), after its completion (asyncAfter), finish, after the completion of an element with no outgoing flow (asyncAfter), whose run ends the path, instance, in place of a Multi-Instance instance's begin (its loop's asyncBefore), on the instance's own identity, or instanceAfter, after a Multi-Instance instance's completion (its loop's asyncAfter), whose run counts the instance, or delivery, a Signal thrown with camunda:async delivered to an intermediate catch or an Event-Based Gateway arm of its own instance, whose run fires it without the payload.",
       "enum": [
         "before",
         "after",
         "finish",
         "instance",
-        "instanceAfter"
+        "instanceAfter",
+        "delivery"
       ]
     },
     "jobFlow": {
@@ -1030,7 +1031,7 @@
       ]
     },
     "jobPhaseFlow": {
-      "description": "A before, finish, instance or instanceAfter job publishes no flow; an after job publishes the flow it leaves by.",
+      "description": "A before, finish, instance, instanceAfter or delivery job publishes no flow; an after job publishes the flow it leaves by.",
       "type": "object",
       "if": {
         "properties": {
@@ -1039,7 +1040,8 @@
               "before",
               "finish",
               "instance",
-              "instanceAfter"
+              "instanceAfter",
+              "delivery"
             ]
           }
         }

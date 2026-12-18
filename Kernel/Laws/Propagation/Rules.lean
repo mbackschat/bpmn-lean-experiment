@@ -161,11 +161,11 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
     RaisesFrom inv occurrence state → inv (state.signal (.raise raised
       { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
         thrower := occurrence.id }))
-  /-- An open Signal receiver's firing (`Feature.Propagation.ownReceivers`) by a throw's broadcast
-  (`Feature.Propagation.thrownFiring`), the one firing this field queues (hub class H4). -/
-  fire : ∀ state (item : OpenItem) address variables, inv state → item ∈ itemList state.openItems →
+  /-- An open Signal receiver's firing (`Feature.Propagation.ownReceivers`) by a throw's broadcast, scheduled for a throw
+  with `camunda:async` (`Feature.Propagation.thrownFiring`), the one firing this field queues (hub class H4). -/
+  fire : ∀ state (item : OpenItem) address reach variables, inv state → item ∈ itemList state.openItems →
     item.kind.view.signal.isSome = true →
-    inv (state.signal (.fire item.id (.signal { trigger := .signal address .broadcast, variables })))
+    inv (state.signal (.fire item.id (.signal { trigger := .signal address reach, variables })))
   /-- A Signal throw's broadcast intent. -/
   batchIntents : ∀ state batchIntents, inv state → inv { state with batchIntents }
   /-- The compensation a begun occurrence's throw queues, which completes it once it ends by no named flow; the
@@ -228,19 +228,19 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
 
 /-- Firing each of a Signal throw's receivers, open Signal items, by its broadcast keeps `inv` and the occurrences. -/
 theorem fireAll_keeps {inv : State → Prop} (ops : PropagationOps program inv) (address : SignalAddress)
-    (variables : List (String × Value)) :
+    (reach : SignalReach) (variables : List (String × Value)) :
     ∀ (receivers : List OpenItem) (state : State), inv state →
       (∀ item ∈ receivers, item ∈ itemList state.openItems ∧ item.kind.view.signal.isSome = true) →
       inv (receivers.foldl (fun state item =>
-        state.signal (.fire item.id (.signal { trigger := .signal address .broadcast, variables }))) state) ∧
+        state.signal (.fire item.id (.signal { trigger := .signal address reach, variables }))) state) ∧
       (receivers.foldl (fun state item =>
-        state.signal (.fire item.id (.signal { trigger := .signal address .broadcast, variables }))) state).occurrences =
+        state.signal (.fire item.id (.signal { trigger := .signal address reach, variables }))) state).occurrences =
         state.occurrences
   | [], _, holds, _ => ⟨holds, rfl⟩
   | item :: rest, state, holds, receiving => by
     have ⟨member, signalled⟩ := receiving item List.mem_cons_self
-    obtain ⟨kept, same⟩ := fireAll_keeps ops address variables rest _
-      (ops.fire state item address variables holds member signalled)
+    obtain ⟨kept, same⟩ := fireAll_keeps ops address reach variables rest _
+      (ops.fire state item address reach variables holds member signalled)
       fun other inside => by
         rw [ops.signalItems]
         exact receiving other (List.mem_cons_of_mem _ inside)

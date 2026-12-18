@@ -48,6 +48,11 @@ inductive SignalReach where
   | targeted
   /-- One receiver of a broadcast or of a thrown Signal's intent, taken from the population's snapshot. -/
   | broadcast
+  /-- A receiver in the thrower's own instance of a Signal thrown with `camunda:async` (R-35): an intermediate catch or an
+  Event-Based Gateway arm takes a delivery job instead (`Feature.Subscriptions.scheduleDelivery`), as CIB schedules one
+  for each subscription that declares one (`EventSubscriptionEntity.java:108-121`); a boundary and an Event Sub-Process
+  start, which declare none, fire at once with the payload. Only a throw builds it. -/
+  | scheduled
   deriving DecidableEq
 
 /-- What a delivery delivers. An addressless Receive stays a delivery on the unspecified channel (CIB-INT-0004). -/

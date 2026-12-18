@@ -214,6 +214,17 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
     item.scope.parent? = some run → (home = run ∨ state.stands home = true) →
     inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)).signal
       (.begin { element := item.element, scope := item.scope, continuation := .compensation home }))
+  /-- A Signal thrown with `camunda:async` at an open Signal item (R-35, `Feature.Subscriptions.scheduleDelivery`): a
+  delivery job on the item's element's job counter in its scope occurrence, hanging on a begun occurrence there. -/
+  schedule : ∀ state item (held : Occurrence) (detail : JobDetail), inv state → item ∈ itemList state.openItems →
+    detail.phase = .delivery → held ∈ state.occurrences → held.begun = true → held.scope = item.scope →
+    inv (state.openSubscription (.job detail) item.element item.scope (.delivery held.id)).1
+  /-- A delivery job ran (R-35, `Feature.Subscriptions.fireDelivery`): its item closed, its anchor completed by no flow,
+  and the open Signal item it delivers to fired by a broadcast with no variables. -/
+  deliver : ∀ state item host (target : OpenItem) address, inv state → item ∈ itemList state.openItems →
+    item.site = .delivery host → target ∈ itemList state.openItems → target.kind.view.signal.isSome = true →
+    inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)).signal
+      (.fire target.id (.signal { trigger := .signal address .broadcast })))
 
 /-- `Hooks.leave` keeps `inv` and is the completing occurrence's disarming. -/
 theorem leave_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {occurrence : Occurrence}
@@ -1123,6 +1134,34 @@ private theorem outgoing?_lists {program : Program} {id : ElementId} {flow : Flo
       obtain ⟨has, inside, named⟩ := held
       exact .inr ⟨host, member, envelope, has, boundary, inside, named, leaves⟩
 
+/-- The Signal item a delivery job delivers to is open and waits for a Signal. -/
+theorem deliveryTarget_some {state : State} {element : ElementId} {host : OccurrenceId} {target : OpenItem}
+    {detail : SignalWaitDetail} (found : Feature.Subscriptions.deliveryTarget state element host = some (target, detail)) :
+    target ∈ itemList state.openItems ∧ target.kind.view.signal = some detail := by
+  unfold Feature.Subscriptions.deliveryTarget at found
+  obtain ⟨item, member, picked⟩ := List.exists_of_findSome?_eq_some found
+  split at picked
+  · obtain ⟨_, viewed, same⟩ := Option.map_eq_some_iff.mp picked
+    cases same
+    exact ⟨member, viewed⟩
+  · cases picked
+
+/-- `Feature.Subscriptions.scheduleDelivery` keeps `inv`. -/
+theorem scheduleDelivery_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {item : OpenItem}
+    {host : OccurrenceId} {state after : State} (holds : inv state) (member : item ∈ itemList state.openItems)
+    (ran : Feature.Subscriptions.scheduleDelivery item host state = .ok after) : inv after := by
+  unfold Feature.Subscriptions.scheduleDelivery at ran
+  split at ran
+  · rename_i held found
+    split at ran
+    · rename_i fits
+      cases ran
+      obtain ⟨present, _⟩ := Laws.State.occurrence?_some found
+      simp only [Bool.and_eq_true, beq_iff_eq] at fits
+      exact ops.schedule _ _ _ _ holds member rfl present fits.1 fits.2
+    · cases ran
+  · cases ran
+
 /-- `Hooks.trigger` keeps `inv` for an item that is open. -/
 theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
     {hooks : Feature.Subscriptions.SubscriptionsHooks} {item : OpenItem} {fired : Fired} {state after : State}
@@ -1165,6 +1204,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
       · cases ran
         exact ops.closeComplete _ _ _ _ holds member (by simp [‹item.site = _›]) fun _ same _ inside => by
           cases same; cases inside
+      · cases ran
       · cases ran
       · split at ran
         · split at ran
@@ -1214,7 +1254,9 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
     · cases ran
   · rename_i gateway sited
     split at ran
-    · unfold Feature.Subscriptions.fireCatch at ran
+    · split at ran
+      · exact scheduleDelivery_keeps ops holds member ran
+      unfold Feature.Subscriptions.fireCatch at ran
       obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
       cases admitFiring_state admission
       cases ran
@@ -1222,7 +1264,9 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
         fun _ same => by cases same
     · cases ran
   · split at ran
-    · unfold Feature.Subscriptions.fireCatch at ran
+    · split at ran
+      · exact scheduleDelivery_keeps ops holds member ran
+      unfold Feature.Subscriptions.fireCatch at ran
       obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
       cases admitFiring_state admission
       cases ran
@@ -1260,6 +1304,18 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
           · exact ops.reopenBegin _ _ _ _ _ holds member timed ‹item.site = _› start reservable repeatable linked
     · cases ran
   · cases ran
+  · rename_i host site
+    split at ran
+    · split at ran
+      · unfold Feature.Subscriptions.fireDelivery at ran
+        split at ran
+        · rename_i target detail found
+          cases ran
+          obtain ⟨present, signalled⟩ := deliveryTarget_some found
+          exact ops.deliver _ _ _ _ _ holds member site present (by rw [signalled]; rfl)
+        · cases ran
+      · cases ran
+    · cases ran
 
 /-! ## Checks a well-formed state never reaches
 
@@ -1381,13 +1437,15 @@ theorem trigger_boundary {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx
   unfold Feature.Subscriptions.trigger
   simp only [site, bounded]
 
-/-- An Event-Based Gateway arm's site declares a catch Event, so its firing fires it and completes the gateway. -/
+/-- An Event-Based Gateway arm's site declares a catch Event, so its firing fires it and completes the gateway, or, a
+Signal thrown with `camunda:async`, opens its delivery job (R-35). -/
 theorem trigger_arm {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx} {state : State} {item : OpenItem}
     {fired : Fired} {gateway : OccurrenceId} (formed : Laws.State.WellFormed ctx.program state)
     (member : item ∈ itemList state.openItems) (site : item.site = .arm gateway) :
     ∃ subscription, ((ctx.program.element? item.element).bind (·.event?)).bind (·.2.catch?) = some subscription ∧
       Feature.Subscriptions.trigger hooks ctx item fired state =
         if Feature.Subscriptions.retriesExhausted item.kind.view then .error (.rejected "job-retries-exhausted")
+        else if Feature.Subscriptions.scheduledSignal fired then Feature.Subscriptions.scheduleDelivery item gateway state
         else Feature.Subscriptions.fireCatch hooks ctx subscription (some gateway) item fired state := by
   have fits := (formed.sited item member).2.2.2
   rw [site] at fits
@@ -1406,6 +1464,8 @@ theorem trigger_waitFits {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx
     ∃ subscription, ((ctx.program.element? item.element).bind (·.event?)).bind (·.2.catch?) = some subscription ∧
       Feature.Subscriptions.trigger hooks ctx item fired state =
         if Feature.Subscriptions.retriesExhausted item.kind.view then .error (.rejected "job-retries-exhausted")
+        else if Feature.Subscriptions.scheduledSignal fired then
+          Feature.Subscriptions.scheduleDelivery item item.id.occurrence state
         else Feature.Subscriptions.fireCatch hooks ctx subscription none item fired state := by
   rw [site] at fits
   have declared : Laws.State.Declares ctx.program .wait item.element := by
@@ -1420,7 +1480,7 @@ theorem trigger_waitFits {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx
     from caught]
 
 /-- A catch Event's own wait, fired for a subscription's kind off an Activity, declares a catch Event, so its firing
-fires it. -/
+fires it, or, a Signal thrown with `camunda:async`, opens its delivery job (R-35). -/
 theorem trigger_wait {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx} {state : State} {item : OpenItem}
     {fired : Fired} (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
     (site : item.site = .wait) (subscribed : Laws.State.Subscribed item.kind)
@@ -1428,6 +1488,8 @@ theorem trigger_wait {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : C
     ∃ subscription, ((ctx.program.element? item.element).bind (·.event?)).bind (·.2.catch?) = some subscription ∧
       Feature.Subscriptions.trigger hooks ctx item fired state =
         if Feature.Subscriptions.retriesExhausted item.kind.view then .error (.rejected "job-retries-exhausted")
+        else if Feature.Subscriptions.scheduledSignal fired then
+          Feature.Subscriptions.scheduleDelivery item item.id.occurrence state
         else Feature.Subscriptions.fireCatch hooks ctx subscription none item fired state :=
   trigger_waitFits (formed.sited item member).2.2.2 site subscribed unactive
 
@@ -1487,6 +1549,8 @@ theorem trigger_delivered_wait {hooks : Feature.Subscriptions.SubscriptionsHooks
     ∃ subscription, ((ctx.program.element? item.element).bind (·.event?)).bind (·.2.catch?) = some subscription ∧
       Feature.Subscriptions.trigger hooks ctx item fired state =
         if Feature.Subscriptions.retriesExhausted item.kind.view then .error (.rejected "job-retries-exhausted")
+        else if Feature.Subscriptions.scheduledSignal fired then
+          Feature.Subscriptions.scheduleDelivery item item.id.occurrence state
         else Feature.Subscriptions.fireCatch hooks ctx subscription none item fired state :=
   have member : item ∈ itemList state.openItems := (delivered_found ran).elim Laws.Hooks.item?_mem Laws.Hooks.item?_mem
   have subscribed : Laws.State.Subscribed item.kind := (delivered_found ran).elim
@@ -1910,10 +1974,13 @@ def StaysOpen (ctx : Ctx) (item : OpenItem) : Prop :=
         ctx.eventStart payload = some (subscription, false))
 
 /-- **A firing takes its subscription at once**, with everything attached where it is attached, a gateway's other arms or
-an interrupted host's other boundaries, unless it leaves the subscription standing (`StaysOpen`). It opens nothing. -/
+an interrupted host's other boundaries, unless it leaves the subscription standing (`StaysOpen`). It opens nothing. A
+Signal thrown with `camunda:async` (`Feature.Subscriptions.scheduledSignal`) instead leaves a catch's or an arm's item
+standing and opens its delivery job (R-35), whose run fires the item as a broadcast, which this law covers. -/
 theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx} {item : OpenItem} {fired : Fired}
     {state after : State} (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
-    (unjobbed : item.kind.view.job = none) (ran : Feature.Subscriptions.trigger hooks ctx item fired state = .ok after) :
+    (unjobbed : item.kind.view.job = none) (immediate : Feature.Subscriptions.scheduledSignal fired = false)
+    (ran : Feature.Subscriptions.trigger hooks ctx item fired state = .ok after) :
     StaysOpen ctx item ∨ ∀ left ∈ itemList after.openItems, left ∈ itemList state.openItems ∧ left.id ≠ item.id ∧
       ∀ host, item.attachedTo = some host → left.attachedTo ≠ some host := by
   have closing := fun left => (Laws.State.mem_itemList_erase formed.distinct.items (key := item.id) (item := left)).mp
@@ -1956,7 +2023,9 @@ theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
     · cases ran
   · rename_i gateway sited
     split at ran
-    · unfold Feature.Subscriptions.fireCatch at ran
+    · split at ran
+      · rename_i scheduled; simp [immediate] at scheduled
+      unfold Feature.Subscriptions.fireCatch at ran
       obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
       cases admitFiring_state admission
       cases ran
@@ -1972,7 +2041,9 @@ theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
     · cases ran
   · rename_i sited
     split at ran
-    · unfold Feature.Subscriptions.fireCatch at ran
+    · split at ran
+      · rename_i scheduled; simp [immediate] at scheduled
+      unfold Feature.Subscriptions.fireCatch at ran
       obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
       cases admitFiring_state admission
       cases ran
@@ -2009,5 +2080,6 @@ theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
             parented, located, inScope, stays ▸ started⟩)
     · cases ran
   · cases ran
+  · rw [unjobbed] at ran; cases ran
 
 end Kernel.Laws.Subscriptions

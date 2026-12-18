@@ -109,7 +109,7 @@ def withdrawal (ctx : Ctx) (item : OpenItem) : Option Withdrawal :=
     let interrupting := (ctx.program.element? item.element).bind (·.start?) |>.bind (·.1.parent)
       |>.bind ctx.program.element? |>.bind (·.scope?) |>.bind fun (_, payload) => (ctx.eventStart payload).map (·.2)
     if interrupting == some true then some (.inside item.scope) else none
-  | .wait | .job | .staged | .timeout _ _ => none
+  | .wait | .job | .staged | .timeout _ _ | .delivery _ => none
 
 /-- The open items other than `item` that firing `item` would withdraw from `state`, by identity. -/
 def withdrawnBy (ctx : Ctx) (state : State) (item : OpenItem) : List ItemKey :=

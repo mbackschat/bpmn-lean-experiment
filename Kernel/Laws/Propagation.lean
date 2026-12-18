@@ -106,7 +106,7 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
     simp only [bind, Except.bind] at ran
     repeat' split at ran
     all_goals try cases ran
-    obtain ⟨fired, same⟩ := fireAll_keeps ops _ _ (Feature.Propagation.ownReceivers ctx state _) state holds
+    obtain ⟨fired, same⟩ := fireAll_keeps ops _ _ _ (Feature.Propagation.ownReceivers ctx state _) state holds
       fun item inside => by
         unfold Feature.Propagation.ownReceivers at inside
         obtain ⟨member, signalled⟩ := List.mem_filter.mp (List.mem_mergeSort.mp inside)
@@ -136,7 +136,8 @@ theorem throwSignal_reaches {ctx : Ctx} {payload : EventPayload} {record : Signa
       after.openItems = state.openItems ∧
       ∀ item ∈ itemList state.openItems, item.kind.view.signal.any (address.matches ·.address) = true →
         state.instanceSuspended item.scope = false →
-        Signal.fire item.id (.signal (Feature.Propagation.thrownFiring address variables)) ∈ after.batchSignals := by
+        Signal.fire item.id (.signal (Feature.Propagation.thrownFiring address variables record.asynchronous)) ∈
+          after.batchSignals := by
   unfold Feature.Propagation.throwSignal at ran
   obtain ⟨businessKey, -, ran⟩ := Laws.ok_bind ran
   obtain ⟨variables, -, ran⟩ := Laws.ok_bind ran

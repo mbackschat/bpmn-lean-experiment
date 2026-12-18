@@ -212,6 +212,11 @@ inductive JobPhase where
   compensating execution before it creates the Event Sub-Process's scope (`CompensationEventHandler.java:70-71`,
   `PvmAtomicOperationActivityStartCreateScope.java:30`). -/
   | handler
+  /-- A Signal delivery job (R-35) at the `delivery` site of its catch or Event-Based Gateway: it stands on an anchor
+  reservation on the catch's job counter, and its run completes the anchor by no flow and fires the Signal item it
+  delivers to with no variables (`Feature.Subscriptions.fireDelivery`), as CIB's `ProcessEventJobHandler` calls
+  `eventReceived(null, false)` (`ProcessEventJobHandler.java:36-46`). -/
+  | delivery
 
 /-- What a job's phase says to publication, the retry cycle and the committed flow, read in one place. -/
 structure JobPhaseView where
@@ -230,6 +235,7 @@ def JobPhase.view : JobPhase → JobPhaseView
   | .staged => { side := "instance", flow := none, countsInstance := false }
   | .counted => { side := "instanceAfter", flow := none, countsInstance := true }
   | .handler => { side := "before", flow := none, countsInstance := false }
+  | .delivery => { side := "delivery", flow := none, countsInstance := false }
 
 /-- What a phase may fix of where its job stands (`JobPhase.Stands`): the counter its anchor numbers on, whether the
 anchor continues into a Multi-Instance body, and the element its scope occurrence was entered for, `none` in the process
@@ -255,6 +261,7 @@ def JobPhase.Stands (program : Program) (element : ElementId) (place : JobPlace)
       ((program.element? element).bind (·.start?)).isSome = false
   | .counted => place.role = .job ∧ place.intoBody = true
   | .handler => place.role = .job ∧ place.entered = some element
+  | .delivery => place.role = .job
 
 /-- The phase with each flow it names replaced by `f`'s, as publication names a flow as its author wrote it
 (`Host.publicJob`). -/
@@ -265,6 +272,7 @@ def JobPhase.mapFlows (f : FlowId → FlowId) : JobPhase → JobPhase
   | .staged => .staged
   | .counted => .counted
   | .handler => .handler
+  | .delivery => .delivery
 
 /-- The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8):
 an open item on its element's job counter (`ActivationRole.job`) standing at `phase`, due at `dueMs`, with `retries`

@@ -45,6 +45,7 @@ export function sameItemKey(left: ItemKey, right: ItemKey): boolean {
 /** Lean's `ItemSite` constructors. */
 export enum ItemSiteTag {
   Wait = "wait", Boundary = "boundary", Arm = "arm", Start = "start", Job = "job", Staged = "staged", Timeout = "timeout",
+  Delivery = "delivery",
 }
 
 /**
@@ -65,7 +66,12 @@ export type ItemSite =
    * (`openTimers` in `feature/work.ts`): CIB's job of the task's activity, which leaves the task waiting when it runs
    * (`TimerTaskListenerJobHandler.java:38-54`) and goes with it.
    */
-  | { readonly tag: ItemSiteTag.Timeout; readonly task: OccurrenceId; readonly listener: string };
+  | { readonly tag: ItemSiteTag.Timeout; readonly task: OccurrenceId; readonly listener: string }
+  /**
+   * A Signal delivery job (R-35) on the catch's job counter, hanging on `host`, the catch's begun occurrence or its
+   * Event-Based Gateway's, and going with it (`scheduleDelivery` in `feature/subscriptions.ts`).
+   */
+  | { readonly tag: ItemSiteTag.Delivery; readonly host: OccurrenceId };
 
 /** Lean's `SiteView`: what a site says of its item, read in one place. */
 export interface SiteView {
@@ -77,9 +83,14 @@ export interface SiteView {
   readonly role: ActivationRole;
   /** The timeout listener the item's Timer is of. */
   readonly listener: string | null;
+  /**
+   * Whether a failed run of the item's job reads its element's retry cycle (`retryCycleOf` in `hooks.ts`): a timeout's
+   * Timer and a Signal delivery job read none, CIB's job handlers of both being outside `DefaultJobRetryCmd.SUPPORTED_TYPES`.
+   */
+  readonly retryCycle: boolean;
 }
 
-const plainSite: SiteView = { host: null, passive: false, role: ActivationRole.Element, listener: null };
+const plainSite: SiteView = { host: null, passive: false, role: ActivationRole.Element, listener: null, retryCycle: true };
 const startSite: SiteView = { ...plainSite, passive: true };
 const jobSite: SiteView = { ...plainSite, role: ActivationRole.Job };
 
@@ -90,7 +101,8 @@ export function siteView(site: ItemSite): SiteView {
     case ItemSiteTag.Arm: return { ...plainSite, host: site.gateway };
     case ItemSiteTag.Start: return startSite;
     case ItemSiteTag.Job: return jobSite;
-    case ItemSiteTag.Timeout: return { ...jobSite, host: site.task, listener: site.listener };
+    case ItemSiteTag.Timeout: return { ...jobSite, host: site.task, listener: site.listener, retryCycle: false };
+    case ItemSiteTag.Delivery: return { ...jobSite, host: site.host, retryCycle: false };
     case ItemSiteTag.Wait: case ItemSiteTag.Staged: return plainSite;
   }
   return assertNever(site);
@@ -109,6 +121,7 @@ export function siteMapHost(site: ItemSite, rename: (id: OccurrenceId) => Occurr
     case ItemSiteTag.Boundary: return { tag: ItemSiteTag.Boundary, host: rename(site.host) };
     case ItemSiteTag.Arm: return { tag: ItemSiteTag.Arm, gateway: rename(site.gateway) };
     case ItemSiteTag.Timeout: return { tag: ItemSiteTag.Timeout, task: rename(site.task), listener: site.listener };
+    case ItemSiteTag.Delivery: return { tag: ItemSiteTag.Delivery, host: rename(site.host) };
     case ItemSiteTag.Wait: case ItemSiteTag.Start: case ItemSiteTag.Job: case ItemSiteTag.Staged: return site;
   }
   return assertNever(site);

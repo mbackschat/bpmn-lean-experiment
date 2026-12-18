@@ -351,8 +351,10 @@ theorem openItem_passive_def (item : OpenItem) : item.passive = item.site.passiv
     (OpenItem.mk id position kind element scope site).passive = site.passive := by
   unfold OpenItem.passive; rfl
 
-theorem listener_timeout (task : OccurrenceId) (listener : String) :
-    (ItemSite.timeout task listener).siteView.listener = some listener := by unfold ItemSite.siteView; rfl
+theorem retryCycle_timeout (task : OccurrenceId) (listener : String) :
+    (ItemSite.timeout task listener).siteView.retryCycle = false := by unfold ItemSite.siteView; rfl
+theorem retryCycle_delivery (host : OccurrenceId) : (ItemSite.delivery host).siteView.retryCycle = false := by
+  unfold ItemSite.siteView; rfl
 @[simp] theorem host?_wait : ItemSite.wait.host? = none := by unfold ItemSite.host? ItemSite.siteView; rfl
 @[simp] theorem host?_boundary (host : OccurrenceId) : (ItemSite.boundary host).host? = some host := by unfold ItemSite.host? ItemSite.siteView; rfl
 @[simp] theorem host?_arm (gateway : OccurrenceId) : (ItemSite.arm gateway).host? = some gateway := by unfold ItemSite.host? ItemSite.siteView; rfl
@@ -380,6 +382,15 @@ theorem listener_timeout (task : OccurrenceId) (listener : String) :
   unfold ItemSite.role ItemSite.siteView; rfl
 @[simp] theorem mapHost_timeout (f : OccurrenceId → OccurrenceId) (task : OccurrenceId) (listener : String) :
     (ItemSite.timeout task listener).mapHost f = .timeout (f task) listener := by unfold ItemSite.mapHost; rfl
+
+@[simp] theorem host?_delivery (host : OccurrenceId) : (ItemSite.delivery host).host? = some host := by
+  unfold ItemSite.host? ItemSite.siteView; rfl
+@[simp] theorem passive_delivery (host : OccurrenceId) : (ItemSite.delivery host).passive = false := by
+  unfold ItemSite.passive ItemSite.siteView; rfl
+@[simp] theorem role_delivery (host : OccurrenceId) : (ItemSite.delivery host).role = .job := by
+  unfold ItemSite.role ItemSite.siteView; rfl
+@[simp] theorem mapHost_delivery (f : OccurrenceId → OccurrenceId) (host : OccurrenceId) :
+    (ItemSite.delivery host).mapHost f = .delivery (f host) := by unfold ItemSite.mapHost; rfl
 
 @[simp] theorem mapHost_wait (f : OccurrenceId → OccurrenceId) : ItemSite.wait.mapHost f = .wait := by unfold ItemSite.mapHost; rfl
 @[simp] theorem mapHost_boundary (f : OccurrenceId → OccurrenceId) (host : OccurrenceId) :

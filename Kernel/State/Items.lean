@@ -81,6 +81,9 @@ inductive ItemSite where
   (`Feature.Work.openTimers`): CIB's job of the task's activity, which leaves the task waiting when it runs
   (`TimerTaskListenerJobHandler.java:38-54`) and goes with it. -/
   | timeout (task : OccurrenceId) (listener : String)
+  /-- A Signal delivery job (R-35) on the catch's job counter, hanging on `host`, the catch's begun occurrence or its
+  Event-Based Gateway's, and going with it (`Feature.Subscriptions.scheduleDelivery`). -/
+  | delivery (host : OccurrenceId)
 
 /-- What a site says of its item, read in one place. -/
 structure SiteView where
@@ -93,13 +96,17 @@ structure SiteView where
   role : ActivationRole := .element
   /-- The timeout listener the item's Timer is of. -/
   listener : Option String := none
+  /-- Whether a failed run of the item's job reads its element's retry cycle (`Hooks.retryCycleOf`): a timeout's Timer and
+  a Signal delivery job read none, CIB's job handlers of both being outside `DefaultJobRetryCmd.SUPPORTED_TYPES`. -/
+  retryCycle : Bool := true
 
 def ItemSite.siteView : ItemSite → SiteView
   | .boundary host => { host := some host }
   | .arm gateway => { host := some gateway }
   | .start => { passive := true }
   | .job => { role := .job }
-  | .timeout task listener => { host := some task, role := .job, listener := some listener }
+  | .timeout task listener => { host := some task, role := .job, listener := some listener, retryCycle := false }
+  | .delivery host => { host := some host, role := .job, retryCycle := false }
   | .wait | .staged => {}
 
 def ItemSite.host? (site : ItemSite) : Option OccurrenceId := site.siteView.host
@@ -115,6 +122,7 @@ def ItemSite.mapHost (f : OccurrenceId → OccurrenceId) : ItemSite → ItemSite
   | .job => .job
   | .staged => .staged
   | .timeout task listener => .timeout (f task) listener
+  | .delivery host => .delivery (f host)
 
 /-- One open interaction. `id.occurrence` is the occurrence it waits for, or a subscription's reservation; the public
 identity is the occurrence's activation of `element`. `site` says why it stands there (`ItemSite`). -/

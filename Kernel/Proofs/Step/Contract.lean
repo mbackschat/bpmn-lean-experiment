@@ -869,6 +869,8 @@ theorem dispatchFire_wait {ctx : Ctx} {key : ItemKey} {fired : Fired} {state : S
     ∃ subscription, ((ctx.program.element? item.element).bind (·.event?)).bind (·.2.catch?) = some subscription ∧
       Step.dispatchSignal Registry.hooks ctx (.fire key fired) state =
         (if Feature.Subscriptions.retriesExhausted item.kind.view then .error (.rejected "job-retries-exhausted")
+          else if Feature.Subscriptions.scheduledSignal fired then
+            Feature.Subscriptions.scheduleDelivery item item.id.occurrence state
           else Feature.Subscriptions.fireCatch Registry.subscriptionsHooks ctx subscription none item fired state).mapError
             (Step.locate (some item.element)) := by
   have ⟨fits, subscribed⟩ := Laws.Subscriptions.popped_fire_subscribed popped found site

@@ -215,7 +215,8 @@ job's anchor numbers on the job counter, and a looping element stands only its b
 asynchronous mark, or an instance whose loop characteristics carry none, gets no cycle at all, not even the default, as
 CIB sets one only on an asynchronous activity (`DefaultFailedJobParseListener.java:161-179`). Nor does a User Task's
 timeout listener's Timer, whatever its task carries: CIB looks a cycle up for the handler types it lists only, which omit
-`timer-task-listener` (`DefaultJobRetryCmd.java:47-53,63-67,126-142`). `none` is CIB's standard strategy, also for a text outside the subset, which admission refuses (`job.retryCycle`).
+`timer-task-listener` (`DefaultJobRetryCmd.java:47-53,63-67,126-142`), nor a Signal delivery job (R-35), whose type
+`event` that list omits too (`SiteView.retryCycle`). `none` is CIB's standard strategy, also for a text outside the subset, which admission refuses (`job.retryCycle`).
 
 An expression is evaluated as the run fails, in the scope occurrence the item stands in, as CIB evaluates it on the job's
 execution (`DefaultJobRetryCmd.java:148-186`): a String value is read as a literal's text, and any other value or an
@@ -224,7 +225,7 @@ that is itself an expression again, which the kernel reads as a text outside the
 expression (`job.retryCycleExpression`), so the evaluation is the shape a later admission widens into. -/
 def retryCycleOf (ctx : Ctx) (state : State) (item : OpenItem) : Except Failure (Option Timer.RetryCycle) :=
   let program := ctx.program
-  if item.site.siteView.listener.isSome then .ok none else
+  if !item.site.siteView.retryCycle then .ok none else
   -- `none`: CIB parses no cycle for the element.
   let texts : Option (List ValueSource) := match program.boundary? item.element with
     | some (_, boundary) => some boundary.envelope.retryCycles

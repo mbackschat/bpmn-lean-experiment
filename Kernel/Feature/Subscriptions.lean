@@ -487,6 +487,8 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
   -- An instance's job stands at the `staged` site, which `trigger` hands to `fireInstance`
   -- (`Laws.Subscriptions.fireJob_unstaged`).
   | .staged => .error (.semanticFailure .invariant "job-instance-at-job-site")
+  -- A Signal delivery job stands at the `delivery` site, which `trigger` hands to `fireDelivery`.
+  | .delivery => .error (.semanticFailure .invariant "job-delivery-at-job-site")
   -- A Compensation Event Sub-Process's job (R-07) stands in its handler context, whose key is the handler's child key of
   -- the run's (`JobPhase.Stands`): its anchor completes by no flow and the handler begins afresh there, continuing
   -- into that run. A key of another shape is unreachable (`Laws.Subscriptions.fireJob_handler`).
@@ -543,6 +545,46 @@ def jobDue (fired : Fired) (dueMs : Nat) (state : State) : Bool :=
   | .timer at_ => at_ == dueMs && dueMs ≤ state.logicalTimeMs
   | .message _ | .signal _ | .condition _ => false
 
+/-- Whether `fired` is a Signal thrown with `camunda:async` (`SignalReach.scheduled`). -/
+def scheduledSignal : Fired → Bool
+  | .signal firing =>
+    match firing.trigger with
+    | .signal _ .scheduled => true
+    | .signal _ .targeted | .signal _ .broadcast | .message _ => false
+  | .timer _ | .message _ | .condition _ => false
+
+/-- A Signal thrown with `camunda:async` at a catch Event or an Event-Based Gateway arm (R-35): a delivery job on the
+catch's job counter, due now, hanging on `host`, the catch's occurrence or the gateway's, so it goes with it. CIB creates
+one per subscription that declares a job, the intermediate catch's (`BpmnParse.java:3506-3527`), and drops the payload,
+which its run does not carry (CIB-EXT-0073). Where CIB keeps the job once its subscription is gone and its execution
+survives, running it as a no-op (`ProcessEventJobHandler.java:42-45`), the kernel withdraws it with its host
+(CIB-LIM-0181). The host is begun in the item's scope occurrence, the catch's own wait being opened for its begun
+occurrence (`State.openItem`) and an arm's gateway its attachment (`Laws.State.Owned.attachments`); no invariant states the
+former, so the check stays. -/
+def scheduleDelivery (item : OpenItem) (host : OccurrenceId) (state : State) : Outcome :=
+  match state.occurrence? host with
+  | some held =>
+    if held.begun && held.scope == item.scope then
+      .ok (state.openSubscription (.job { phase := .delivery, dueMs := state.logicalTimeMs }) item.element item.scope
+        (.delivery held.id)).1
+    else .error (.semanticFailure .invariant "delivery-host-unbegun")
+  | none => .error (.semanticFailure .invariant "delivery-host-unbegun")
+
+/-- The Signal item a delivery job at `element` on `host` delivers to: the catch's own wait or the gateway's arm there. -/
+def deliveryTarget (state : State) (element : ElementId) (host : OccurrenceId) : Option (OpenItem × SignalWaitDetail) :=
+  (itemList state.openItems).findSome? fun item =>
+    if item.element == element && (item.id.occurrence == host || item.attachedTo == some host) then
+      item.kind.view.signal.map (item, ·)
+    else none
+
+/-- A Signal delivery job's run (R-35): its anchor completes by no flow and the Signal item it delivers to fires with no
+variables, as `eventReceived(null, false)` delivers none (`ProcessEventJobHandler.java:42-45`, `SignalEventHandler.java:61-73`). -/
+def fireDelivery (item : OpenItem) (host : OccurrenceId) (state : State) : Outcome :=
+  let completed := (state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)
+  match deliveryTarget state item.element host with
+  | some (target, detail) => .ok (completed.signal (.fire target.id (.signal { trigger := .signal detail.address .broadcast })))
+  | none => .error (.semanticFailure .invariant "delivery-without-signal-item")
+
 /-- `Hooks.trigger`: an item without retries left is refused (`retriesExhausted`); otherwise the item's site says what
 fired: an asynchronous continuation's job (`fireJob`), which fires only when due (`jobDue`), a boundary on its host, an
 Event-Based Gateway arm or a catch Event's own wait, or an Event Sub-Process start. A site whose element the program
@@ -567,11 +609,15 @@ def trigger (hooks : SubscriptionsHooks) (ctx : Ctx) (item : OpenItem) (fired : 
     | none => .error (.semanticFailure .invariant "trigger-without-subscription")
   | .arm gateway =>
     match catchEvent with
-    | some subscription => fireCatch hooks ctx subscription (some gateway) item fired state
+    | some subscription =>
+      if scheduledSignal fired then scheduleDelivery item gateway state
+      else fireCatch hooks ctx subscription (some gateway) item fired state
     | none => .error (.semanticFailure .invariant "trigger-without-subscription")
   | .wait =>
     match catchEvent with
-    | some subscription => fireCatch hooks ctx subscription none item fired state
+    | some subscription =>
+      if scheduledSignal fired then scheduleDelivery item item.id.occurrence state
+      else fireCatch hooks ctx subscription none item fired state
     | none => .error (.semanticFailure .invariant "trigger-without-subscription")
   | .start =>
     match element.bind (·.start?) |>.bind fun (header, _) => header.parent with
@@ -579,6 +625,10 @@ def trigger (hooks : SubscriptionsHooks) (ctx : Ctx) (item : OpenItem) (fired : 
     | none => .error (.semanticFailure .invariant "trigger-without-subscription")
   -- A timeout's Timer stands at its User Task, whose firings `Step.fireItem` hands to `Hooks.triggerActivity`.
   | .timeout _ _ => .error (.semanticFailure .invariant "trigger-without-subscription")
+  | .delivery host =>
+    match item.kind.view.job with
+    | some job => if jobDue fired job.dueMs state then fireDelivery item host state else .error (.rejected "job-not-due")
+    | none => .error (.semanticFailure .invariant "trigger-without-subscription")
 
 /-- `Hooks.openCatch`: the catch Event's occurrence waits on its subscription, its item opened and not yet evaluated. What
 the subscription needs reads the catch's frame where the begin entered it first, which it does for a Timer alone

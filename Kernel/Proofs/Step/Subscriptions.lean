@@ -257,6 +257,30 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
         · exact (named ▸ formed.issued.scopes entry inside).of_parent? parented
         · obtain ⟨home, standsIn, rfl⟩ := Laws.State.mem_of_stands stands
           exact formed.issued.scopes home standsIn)))
+  schedule _ item held detail formed member phase present begun placed :=
+    Laws.State.openSubscription_wellFormed formed (.job detail) item.element (formed.owned.itemScopes item member)
+      (site := .delivery held.id) (fun _ hung => ⟨held, present, by simpa using hung, begun, placed⟩)
+      (Laws.State.job_awaits detail) (Laws.State.job_sited _ detail)
+      (jobStands := fun job found => by
+        rw [Laws.State.job_view] at found
+        cases found
+        rw [phase]
+        exact Laws.State.stands_delivery.mpr (by simp [Laws.State.placeFor]))
+      (fits := ⟨detail, rfl, phase⟩)
+  deliver state item host target address formed member site present signalled := by
+    obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
+    have completed := fired_complete closed fired (fun staged => by rw [site] at staged; cases staged) (.flows [])
+      (.values []) .outward
+    have apart : target.id ≠ item.id := fun same => by
+      rw [formed.distinct.items.eq_of_id present member same] at signalled
+      obtain ⟨job, kind, _⟩ := site ▸ (formed.sited item member).2.2.2
+      rw [kind, Laws.State.job_unsignalled] at signalled
+      cases signalled
+    have open_ : target ∈ itemList ((state.closeItem item.id).signal
+        (.complete item.id.occurrence (.flows []) (.values []) .outward)).openItems := by
+      rw [Laws.State.signal_eq, Laws.State.closeItem_eq]
+      exact (Laws.State.mem_itemList_erase formed.distinct.items).mpr ⟨present, apart⟩
+    exact queue_wellFormed completed ⟨fireSound_of_open completed open_ ⟨signalled, _, _, rfl⟩, fun _ => nofun⟩
 
 /-- Only a Timer's view names a deadline (`Laws.State.undated`), so an item a deadline names is a subscription's.
 `OpenKind`'s cases are told apart here, its dispatch owner. -/

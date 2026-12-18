@@ -101,7 +101,7 @@ command, inside its loop (`ThrowSignalEventActivityBehavior.java:57-60`), and th
 delivery's origin. -/
 def deliveredResumed? (hooks : Hooks) (ctx : Ctx) (data : DeliveryInput) (state : State) : Option Occurrence :=
   match data.trigger, hooks.delivered ctx data state with
-  | .signal _ .broadcast, _ => none
+  | .signal _ .broadcast, _ | .signal _ .scheduled, _ => none
   | .message _, .ok (item, _) | .signal _ .targeted, .ok (item, _) => firedResumed? ctx state item
   | .message _, .error _ | .signal _ .targeted, .error _ => none
 

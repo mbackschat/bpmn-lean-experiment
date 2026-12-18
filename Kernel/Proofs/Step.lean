@@ -511,7 +511,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
   hostLeave _ _ formed settled := settled_wellFormed formed settled .raised (.values []) .outward
   raise _ event _ formed member begun raises := raiseFrom_wellFormed formed member begun event (fun _ same => by cases same) []
     fun _ => let ⟨_, begunFrom, _⟩ := raises; begunFrom_role begunFrom
-  fire _ _ _ _ formed member signalled :=
+  fire _ _ _ _ _ formed member signalled :=
     queue_wellFormed formed ⟨fireSound_of_open formed member ⟨signalled, _, _, rfl⟩, fun _ => nofun⟩
   batchIntents _ _ formed := formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
@@ -1267,7 +1267,7 @@ theorem fireItem_timeout {ctx : Ctx} {item : OpenItem} {fired : Fired} {held sta
   have placed := (formed.sited item member).2.2.2
   rw [site] at placed
   obtain ⟨at_, timed⟩ := fits_timer (.inr isTimer) fits
-  obtain ⟨timer, found, ran⟩ := fireItem_fireTimeout (state := state) (placed.unjobbed nofun nofun) active (timed ▸ fits)
+  obtain ⟨timer, found, ran⟩ := fireItem_fireTimeout (state := state) (placed.unjobbed nofun nofun fun _ => nofun) active (timed ▸ fits)
   exact ⟨at_, timer, timed, found, timed ▸ ran⟩
 
 /-- `fireItem_fireTimeout` for the item a Timer input names (`Step.timerItem?`). -/
