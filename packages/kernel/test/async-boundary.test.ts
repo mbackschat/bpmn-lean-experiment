@@ -12,7 +12,7 @@ import { test } from "node:test";
 
 import {
   activity, base, catchEvent, duration, end, flow, gateway, loop, mapping, model, replace, scope, serviceWork, signal, signalThrow, simpleBoolean,
-  start, throwing, wired, withOptions,
+  start, text, throwing, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import { decodeProgram, hostView, runScenario, step, stimulusFromJson } from "./lean-paired.ts";
 
@@ -274,14 +274,16 @@ test("an effect result whose continuation fails with a model cause fails the eff
   // (`ExecuteJobHelper.java:56-64`).
   const service = program(["Task", "Choice"], { before: false, after: false }) as Json & { elements: Json[] };
   const absent = mapping("nowhere", simpleBoolean());
-  const reading = (continuationFailure: string): Json => ({
+  const external = { service: { payload: { ...(serviceWork() as { service: { payload: Json } }).service.payload,
+    declared: { family: "externalTask", text: "topic", topic: text("topic"), errorDefinitions: [] } } } };
+  const reading = (continuationFailure: string, work: Json = serviceWork()): Json => ({
     ...service,
     options: { ...(service["options"] as Json), branchSchedule: "declarationDepthFirst", technicalFailure: "incident", errorPathOutputs: "mapped", continuationFailure, incidentProcessCancellation: true },
     elements: service.elements.map((element) => {
       const activity = element["activity"] as Json | undefined;
       if (activity === undefined) return element;
       const payload = activity["payload"] as Json;
-      return { activity: { ...activity, payload: { ...payload, work: serviceWork(), envelope: { ...(payload["envelope"] as Json), outputs: [absent] } } } };
+      return { activity: { ...activity, payload: { ...payload, work, envelope: { ...(payload["envelope"] as Json), outputs: [absent] } } } };
     }),
   });
   const effect = { processInstanceId: instance, elementId: "Task", activation: 1 };
@@ -299,6 +301,10 @@ test("an effect result whose continuation fails with a model cause fails the eff
   assert.deepEqual(answer(reading("incident"), business), ["committed", undefined, "incident"]);
   assert.deepEqual(answer(reading("incident"), success, 2), ["committed", undefined, "effect"]);
   assert.deepEqual(answer(reading("rolledBack"), success, 1), ["semanticFailure", "undeclared-write", "effect"]);
+  // An external task's result is its worker's client command, which CIB rolls back with the task still locked and no
+  // retry spent (CIB-DEV-0018), and the scenario ends at that command.
+  assert.deepEqual(answer(reading("incident", external), success, 1), ["rolledBack", "undeclared-write", "effect"]);
+  assert.deepEqual(answer(reading("incident", external), business, 1), ["rolledBack", "undeclared-write", "effect"]);
 });
 
 test("a job fires only at its due time, as a Timer does: another time is not due, a later wake commits", () => {

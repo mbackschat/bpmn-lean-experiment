@@ -64,7 +64,9 @@ theorem effectContinuation_ok {ctx : Ctx} {data : EffectInput} {run : EffectInpu
   unfold effectContinuation at ran
   split at ran
   · split at ran
-    · exact ⟨_, ran⟩
+    · split at ran
+      · exact ⟨_, ran⟩
+      · cases ran
     · cases ran
   · exact ⟨data, by simp_all⟩
 

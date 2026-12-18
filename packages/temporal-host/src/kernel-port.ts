@@ -11,6 +11,7 @@ import {
   occurrenceFromJson,
   InputTag,
   EffectOutcomeTag,
+  FailureCauseTag,
   FailureTag,
   recorded,
   type Failure,
@@ -92,7 +93,7 @@ function effectOutcome(result: EffectResult): EffectOutcome {
     case EffectResultKind.BusinessFailure:
       return { tag: EffectOutcomeTag.BusinessFailure, code: result.code, message: result.message, outputs: bindings(result.outputs) };
     case EffectResultKind.TechnicalFailure:
-      return { tag: EffectOutcomeTag.TechnicalFailure, message: null, worker: null };
+      return { tag: EffectOutcomeTag.TechnicalFailure, message: null, worker: null, cause: { tag: FailureCauseTag.Reported } };
     case EffectResultKind.Unsupported:
       return { tag: EffectOutcomeTag.Unsupported, code: result.code };
   }

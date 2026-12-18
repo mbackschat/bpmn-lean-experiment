@@ -504,6 +504,30 @@ def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Va
   let state ← if outward.isEmpty then .ok state else write ctx (frame.getD origin.scope) outward writer state
   write ctx origin.scope written writer state
 
+/-- An effect's technical failure without a worker's report: refused unless the profile opens an incident, else one
+failed run of the effect's job (`effectResult`). -/
+def technicalFailure (ctx : Ctx) (item : OpenItem) (message : Option String) (state : State) : Outcome :=
+  match ctx.program.options.technicalFailure, item.kind.view.effect with
+  -- dynamic-only(mechanism PLAN:P2): a host failure is an input; no admission can tell whether it will arrive.
+  | .hostFailure, _ => .error (.unsupported "effect-technical-failure")
+  | .incident, none => .error (.semanticFailure .invariant "effect-result-without-effect")
+  | .incident, some detail => do
+    -- One failed run of the effect's job lowers its retries and may move its next run (`failedRun`); the effect waits
+    -- for that run until none is left, when its incident opens as the next incident generation of the occurrence, so
+    -- a command its issuer took from an earlier incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident`
+    -- publishes generation 2).
+    match failedRun ctx.program.options.defaultJobRetries (← retryCycleOf ctx state item) detail.retries
+      state.logicalTimeMs with
+    -- dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
+    | none => .error (.unsupported "job-retry-due")
+    | some (retries, dueMs) =>
+    let detail := { detail with retries := some retries, dueMs := dueMs.or detail.dueMs }
+    if retries != 0 then .ok (state.rekindItem item.id (.effect detail)) else
+    let effect := { detail with failures := detail.failures + 1 }
+    .ok (state.rekindItem item.id
+      (.incident { subject := .effect effect, generation := effect.failures
+                   cancellable := ctx.program.options.incidentProcessCancellation, cause := message.map cutCause }))
+
 /-- An effect's result patch is the work's own result, the names `Work.results` gives (a Script Task's result variable),
 which is written to the nearest scope holding each name before the Activity leaves, as `execution.setVariable` does
 (`ScriptTaskActivityBehavior.java:56-59`), and its OutputSet, the rest. A BPMN error raises from the Activity with the
@@ -549,28 +573,14 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
       { element := item.element, scope := item.scope, activation, thrower := some item.id.occurrence, host := some item.id.occurrence
         patch }))
   -- dynamic-only(mechanism CIB-LIM-0090): a worker's report is an input; its retries, writes and Error definitions land with R-N3
-  | .technicalFailure _ (some _) => .error (.unsupported "effect-worker-report")
-  | .technicalFailure message none =>
-    match ctx.program.options.technicalFailure, item.kind.view.effect with
-    -- dynamic-only(mechanism PLAN:P2): a host failure is an input; no admission can tell whether it will arrive.
-    | .hostFailure, _ => .error (.unsupported "effect-technical-failure")
-    | .incident, none => .error (.semanticFailure .invariant "effect-result-without-effect")
-    | .incident, some detail => do
-      -- One failed run of the effect's job lowers its retries and may move its next run (`failedRun`); the effect waits
-      -- for that run until none is left, when its incident opens as the next incident generation of the occurrence, so
-      -- a command its issuer took from an earlier incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident`
-      -- publishes generation 2).
-      match failedRun ctx.program.options.defaultJobRetries (← retryCycleOf ctx state item) detail.retries
-        state.logicalTimeMs with
-      -- dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
-      | none => .error (.unsupported "job-retry-due")
-      | some (retries, dueMs) =>
-      let detail := { detail with retries := some retries, dueMs := dueMs.or detail.dueMs }
-      if retries != 0 then .ok (state.rekindItem item.id (.effect detail)) else
-      let effect := { detail with failures := detail.failures + 1 }
-      .ok (state.rekindItem item.id
-        (.incident { subject := .effect effect, generation := effect.failures
-                     cancellable := ctx.program.options.incidentProcessCancellation, cause := message.map cutCause }))
+  | .technicalFailure _ (some _) _ => .error (.unsupported "effect-worker-report")
+  -- An external task's result is its worker's client command, not a job's run: CIB rolls the command back on a failed
+  -- continuation, the task stays locked and no retry is spent (`HandleExternalTaskCmd.java:21-23`, CIB-DEV-0018).
+  | .technicalFailure _ none (.continuation code) =>
+    if (activity.bind (·.work.service?)).any (·.declared.any (·.family == .externalTask)) then .error (.rolledBack code)
+    else technicalFailure ctx item none state
+  | .technicalFailure message none .reported => technicalFailure ctx item message state
+
   -- What a host could not represent is known only once the effect ran.
   | .unsupported code => .error (.unsupported code)
 

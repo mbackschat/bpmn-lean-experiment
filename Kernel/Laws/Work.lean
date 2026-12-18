@@ -478,7 +478,7 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv) {c
     (effect : item.kind.view.effect.isSome = true)
     (ran : Feature.Work.effectResult ctx item outcome state = .ok after) : inv after := by
   have unstarted := ops.workKind _ _ holds member (.inl effect)
-  unfold Feature.Work.effectResult Feature.Work.effectCompletion at ran
+  unfold Feature.Work.effectResult Feature.Work.effectCompletion Feature.Work.technicalFailure at ran
   simp only [bind, Except.bind] at ran
   repeat' split at ran
   all_goals cases ran

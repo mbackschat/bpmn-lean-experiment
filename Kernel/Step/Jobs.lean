@@ -84,17 +84,22 @@ result that is not one already. -/
 def failsEffect (ctx : Ctx) (data : EffectInput) : Bool :=
   match ctx.program.options.continuationFailure, data.outcome with
   | .incident, .success _ _ | .incident, .businessFailure _ _ _ => true
-  | .incident, .technicalFailure _ _ | .incident, .unsupported _ | .rolledBack, _ => false
+  | .incident, .technicalFailure _ _ _ | .incident, .unsupported _ | .rolledBack, _ => false
 
 /-- A continuation an effect result reaches that cannot go on rolls back, or fails with a `model` cause (`jobFailure?`);
 under a profile selecting the job-failure reading (`ContinuationFailure.incident`, CIB-EXT-0026, the boundary of
 CIB-INT-0003) it instead turns the effect into a technical failure, the path a real job's retry and incident follow, as
-`jobRun` does: CIB's job executor fails the job for any exception of its command (`ExecuteJobHelper.java:56-64`). -/
+`jobRun` does: CIB's job executor fails the job for any exception of its command (`ExecuteJobHelper.java:56-64`). The
+substitute names its cause (`FailureCause.continuation`), so the effect's work, which alone knows whether a job or a
+client command carried the result, answers it (CIB-DEV-0018). -/
 def effectContinuation (ctx : Ctx) (data : EffectInput) (run : EffectInput → Outcome) : Outcome :=
   match run data with
   | .error halt =>
-    if (jobFailure? halt).isSome && failsEffect ctx data then run { data with outcome := .technicalFailure none }
-    else .error halt
+    match jobFailure? halt with
+    | some (_, code) =>
+      if failsEffect ctx data then run { data with outcome := .technicalFailure none none (.continuation code) }
+      else .error halt
+    | none => .error halt
   | .ok after => .ok after
 
 end Kernel.Step

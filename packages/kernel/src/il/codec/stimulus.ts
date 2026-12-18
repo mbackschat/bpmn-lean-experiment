@@ -57,6 +57,7 @@ import {
   type DeliveryTrigger,
   type EffectOutcome,
   type WorkerReport,
+  FailureCauseTag,
   type HostAnswer,
   type HostRequest,
   type ListenerAnswer,
@@ -643,7 +644,7 @@ const effectOutcomes = kindTable<EffectOutcomeTag, (json: unknown) => EffectOutc
     const worker = optionalField(json, "worker");
     return {
       tag: EffectOutcomeTag.TechnicalFailure, message: optionalString(json, "message"),
-      worker: worker === undefined ? null : workerReportFromJson(worker),
+      worker: worker === undefined ? null : workerReportFromJson(worker), cause: { tag: FailureCauseTag.Reported },
     };
   },
   [EffectOutcomeTag.Unsupported]: (json) => {

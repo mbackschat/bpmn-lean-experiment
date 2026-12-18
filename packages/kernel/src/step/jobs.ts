@@ -6,7 +6,8 @@
  */
 import { ContinuationFailure, assertNever, type ElementId, type Program } from "../il/types.js";
 import {
-  EffectOutcomeTag, FailureTag, haltFailure, locatedFailure, SemanticCause, failed, failedWith, type EffectInput, type Failure, type StepFailure,
+  EffectOutcomeTag, type FailureCause, FailureCauseTag, FailureTag, haltFailure, locatedFailure, SemanticCause, failed, failedWith, type EffectInput,
+  type Failure, type StepFailure,
   type OpenItem, type Outcome, type State, type TimerInput,
 } from "../state.js";
 import { crossed, failedRun, itemDetailOf, retryCycleOf, type Ctx, type Hooks } from "../hooks.js";
@@ -86,8 +87,11 @@ function failsEffect(ctx: Ctx, data: EffectInput): boolean {
  */
 export function effectContinuation(ctx: Ctx, data: EffectInput, run: (data: EffectInput) => Outcome): Outcome {
   const result = run(data);
-  if (result.ok || jobFailureOf(result.failure) === null || !failsEffect(ctx, data)) return result;
-  return run({ ...data, outcome: { tag: EffectOutcomeTag.TechnicalFailure, message: null, worker: null } });
+  if (result.ok) return result;
+  const failure = jobFailureOf(result.failure);
+  if (failure === null || !failsEffect(ctx, data)) return result;
+  const cause: FailureCause = { tag: FailureCauseTag.Continuation, code: failure[1] };
+  return run({ ...data, outcome: { tag: EffectOutcomeTag.TechnicalFailure, message: null, worker: null, cause } });
 }
 
 /**

@@ -286,6 +286,14 @@ structure WorkerReport where
   variables : List (String × Value) := []
   locals : List (String × Value) := []
 
+/-- Who failed an effect: its host or worker (`reported`), or the kernel, which under `ContinuationFailure.incident`
+turns a failed continuation of a success or business-failure result into the effect's technical failure (`continuation`,
+with the continuation's code; `Step.effectContinuation`). Only the kernel sets `continuation`; no codec reads it, so a
+feature that owns the effect's work tells a job's failed run from a client command's (CIB-DEV-0018). -/
+inductive FailureCause where
+  | reported
+  | continuation (code : String)
+
 /-- An effect's result as its host reports it. `unsupported` reports a value or behavior the effect produced or needed that
 the portable domain cannot represent, such as a result outside the value domain; the kernel ends the input as the
 semantic outcome `unsupported` with that code and the state unchanged, for every effect kind alike. A host never
@@ -297,6 +305,7 @@ inductive EffectOutcome where
   /-- `worker` is an external task's worker's own report of the failure (`failed(..., retries, ..., variables,
   localVariables)`, R-N3); `none` for a host's failure of the effect. -/
   | technicalFailure (message : Option String := none) (worker : Option WorkerReport := none)
+      (cause : FailureCause := .reported)
   | unsupported (code : String)
 
 structure EffectInput where

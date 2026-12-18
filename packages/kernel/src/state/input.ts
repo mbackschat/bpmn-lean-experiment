@@ -355,6 +355,22 @@ export interface TimerInput {
   readonly answers: Answers;
 }
 
+export enum FailureCauseTag {
+  Reported = "reported",
+  Continuation = "continuation",
+}
+
+/**
+ * Lean's `FailureCause`: who failed an effect, its host or worker (`Reported`), or the kernel, which under
+ * `ContinuationFailure.Incident` turns a failed continuation of a success or business-failure result into the effect's
+ * technical failure (`Continuation`, with the continuation's code; `step/jobs.ts` `effectContinuation`). Only the kernel
+ * sets `Continuation`; no codec reads it, so a feature that owns the effect's work tells a job's failed run from a client
+ * command's (CIB-DEV-0018).
+ */
+export type FailureCause =
+  | { readonly tag: FailureCauseTag.Reported }
+  | { readonly tag: FailureCauseTag.Continuation; readonly code: string };
+
 export enum EffectOutcomeTag {
   Success = "success",
   BusinessFailure = "businessFailure",
@@ -389,7 +405,12 @@ export type EffectOutcome =
       readonly outputs: readonly Binding[];
     }
   /** `worker` is an external task's worker's own report of the failure (R-N3); `null` for a host's failure of the effect. */
-  | { readonly tag: EffectOutcomeTag.TechnicalFailure; readonly message: string | null; readonly worker: WorkerReport | null }
+  | {
+      readonly tag: EffectOutcomeTag.TechnicalFailure;
+      readonly message: string | null;
+      readonly worker: WorkerReport | null;
+      readonly cause: FailureCause;
+    }
   | { readonly tag: EffectOutcomeTag.Unsupported; readonly code: string };
 
 export interface EffectInput {

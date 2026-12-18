@@ -60,8 +60,10 @@ import {
   TaskOperations,
   programCallerDeployment,
 } from "../il/types.js";
+import { workService } from "../il/types/work.js";
 import {
   EffectOutcomeTag,
+  FailureCauseTag,
   FailureTag,
   FiredTag,
   InstanceStatus,
@@ -943,7 +945,19 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
     case EffectOutcomeTag.TechnicalFailure:
       // dynamic-only(mechanism CIB-LIM-0090): a worker's report is an input; its retries, writes and Error definitions land with R-N3
       if (outcome.worker !== null) return failed(FailureTag.Unsupported, "effect-worker-report");
-      return technicalFailure(ctx, item, outcome.message, state);
+      switch (outcome.cause.tag) {
+        // An external task's result is its worker's client command, not a job's run: CIB rolls the command back on a
+        // failed continuation, the task stays locked and no retry is spent (`HandleExternalTaskCmd.java:21-23`, CIB-DEV-0018).
+        case FailureCauseTag.Continuation: {
+          const activity = element === null ? null : elementActivity(element);
+          const service = activity === null ? null : workService(activity[1].work);
+          if (service?.declared?.family === ImplementationFamily.ExternalTask) return failed(FailureTag.RolledBack, outcome.cause.code);
+          return technicalFailure(ctx, item, null, state);
+        }
+        case FailureCauseTag.Reported:
+          return technicalFailure(ctx, item, outcome.message, state);
+      }
+      return assertNever(outcome.cause);
     case EffectOutcomeTag.Unsupported:
       // what a host could not represent is known only once the effect ran
       return failed(FailureTag.Unsupported, outcome.code);
