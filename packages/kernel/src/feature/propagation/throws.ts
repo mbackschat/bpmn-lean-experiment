@@ -80,7 +80,7 @@ import {
   outputValues,
 } from "../../state.js";
 import {
-  EvaluationTag, clearInside, crossed, ctxEndsInstance, ctxEvaluateBusinessKey, nameWithinBound, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
+  EvaluationTag, clearInside, crossed, ctxEndsInstance, ctxEvaluateBusinessKey, nameWithinBound, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxSpliceCopies, evalContext,
   type Ctx,
 } from "../../hooks.js";
 
@@ -135,29 +135,15 @@ function throwCompensation(header: Header, payload: EventPayload, thrown: Compen
 // item gone by its turn is skipped (`step.ts`'s `fire`), and the thrower leaves before any receiver's cancellation (#151).
 
 /**
- * The payload (CIB-EXT-0040): the copy list in document order, a `variables="all"` entry copying every variable `seen`
- * from the throw where it stands, a later target replacing an earlier (`VariableMap.put`). Every such entry copies the
- * same names (a `local="true"` one is refused, `throw.signal.localVariables`), so only the last one's place decides what
- * stays. `seen` lists the innermost frame first, and CIB collects a name from the nearest frame that holds it
- * (`AbstractVariableScope.java:110-125`), so the copy is reversed: a shadowed name's innermost binding comes last and
- * `lastWrites` keeps it.
+ * The payload (CIB-EXT-0040): the copy list in document order (`ctxSpliceCopies`), a `variables="all"` entry copying every
+ * variable `seen` from the throw where it stands (a `local="true"` one is refused, `throw.signal.localVariables`). Only a
+ * Data Association's source is unavailable, so an unavailable list is the model's failure.
  */
 function signalPayload(ctx: Ctx, context: EvalContext, seen: readonly Binding[], record: SignalThrow): Result<readonly Binding[]> {
-  const last = record.payload.reduce((found, entry, index) => {
-    switch (entry.tag) {
-      case VariableCopyTag.AllVariables:
-        return index;
-      case VariableCopyTag.Copy:
-        return found;
-    }
-    return assertNever(entry);
-  }, -1);
-  const position = last === -1 ? record.payload.length : last;
-  const before = ctxRequireMappings(ctx, context, copiedMappings(record.payload.slice(0, position)));
-  if (!before.ok) return failedWith(before.failure);
-  const after = ctxRequireMappings(ctx, context, copiedMappings(record.payload.slice(position)));
-  if (!after.ok) return failedWith(after.failure);
-  return committed(lastWrites([...before.value, ...(last === -1 ? [] : [...seen].reverse()), ...after.value]));
+  const spliced = ctxSpliceCopies(ctx, context, () => seen, record.payload);
+  if (!spliced.ok) return failedWith(spliced.failure);
+  if (spliced.value === null) return semanticFailure(SemanticCause.Model, "mapping-source-unavailable");
+  return committed(spliced.value);
 }
 
 /**

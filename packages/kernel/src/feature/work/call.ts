@@ -31,6 +31,7 @@ import {
   type CallWork,
   type CalledProcess,
   type Header,
+  allVariables,
   copiedMappings,
   mappingExpression,
 } from "../../il/types.js";
@@ -47,7 +48,7 @@ import {
   committed,
   completeSignal,
   failed,
-  instanceOf, calledBy, keyOf, ownScope, callerFrame,
+  instanceOf, calledBy, keyOf, ownScope, callerFrame, ownVariables, visible,
   instanceRoot,
   leaveOutgoing,
   signal,
@@ -64,7 +65,9 @@ import {
   activityOutputs,
 } from "../../state.js";
 import { enterCalled } from "../../state/called.js";
-import { behind, ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, ctxRecordedIssuer, ctxRequireMappings, evalContext, type Ctx } from "../../hooks.js";
+import {
+  behind, ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, ctxRecordedIssuer, ctxRequireMappings, ctxSpliceCopies, evalContext, type Ctx,
+} from "../../hooks.js";
 
 /**
  * The called process the Call on `header`'s element names, the one its selector admits at its caller's deployment
@@ -113,6 +116,18 @@ export function inputsUnavailable(ctx: Ctx, work: CallWork, occurrence: Occurren
  * evaluation, as a Multi-Instance count's does.
  */
 /**
+ * Lean's `inputCopies`: the Call's input copies (`camunda:in`) evaluated on its own frame (`ownScope`), as CIB evaluates
+ * them on the Call's execution (`CallableElementActivityBehavior.java:116`): a `variables="all"` entry copies every
+ * variable visible from the frame, the nearest holder of each name, or with `local="true"` the frame's own variables
+ * (`CallableElementParameter.java:54-60`, R-34).
+ */
+export function inputCopies(ctx: Ctx, state: State, occurrence: Occurrence, work: CallWork): Result<readonly Binding[] | null> {
+  const frame = ownScope(state, occurrence.id, occurrence.scope);
+  return ctxSpliceCopies(ctx, evalContext(state, ctx.program, frame),
+    (scopeLocal) => (scopeLocal ? ownVariables(state, frame) : visible(state, ctx.program, frame)), work.inputs);
+}
+
+/**
  * Lean's `calledInitiator`: the binding a called root begins with ahead of the Call's input copies (R-61): under
  * `Initiator.InstallsActor` the called process's initiator variable (`programInitiatorOf`) bound to the user of the
  * command that begins the Call, `null` without one, so a copy of that name replaces it, as CIB sets it when the called
@@ -141,7 +156,7 @@ export function invoke(ctx: Ctx, header: Header, work: CallWork, occurrence: Occ
   const children = programProcessChildren(ctx.program, process.value);
   // The Call's own frame, as CIB evaluates both on the Call's execution (`CallableElementActivityBehavior.java:116`, `:128`).
   const context = evalContext(state, ctx.program, ownScope(state, occurrence.id, occurrence.scope));
-  const inputs = ctxEvaluateMappings(ctx, context, copiedMappings(work.inputs));
+  const inputs = inputCopies(ctx, state, occurrence, work);
   if (!inputs.ok) return inputs;
   if (inputs.value === null) return semanticFailure(SemanticCause.Invariant, "call-inputs-unavailable");
   const businessKey = ctxEvaluateBusinessKey(ctx, context, "call-business-key-type", work.businessKeys.at(-1) ?? null);
@@ -226,6 +241,7 @@ export function submissionNames(ctx: Ctx, state: State, scope: ScopeOccurrenceId
   const work = activity === null ? null : workCall(activity[1].work);
   if (work === null) return [];
   return [
+    ...(allVariables(work.inputs).length === 0 ? [] : ownVariables(state, top).map(([name]) => name)),
     ...copiedMappings(work.inputs).map((mapping) => mapping.target),
     ...copiedMappings(work.outputs).flatMap((mapping) => {
       const source = mappingExpression(mapping.source);

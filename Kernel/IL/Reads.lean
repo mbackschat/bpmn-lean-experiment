@@ -139,10 +139,10 @@ def userReads (options : ProfileOptions) (task : UserWork) : NameSet :=
     if options.taskDescription = .published then task.description else none].filterMap id ++
       task.candidateUsers ++ task.candidateGroups ++ task.timeouts.map (·.trigger.schedule.value))
 
-/-- What a Call reads as it starts its called instance: the copies it maps in and the business key it gives
-(`Kernel.Feature.Work.Call.invoke`). -/
+/-- What a Call reads as it starts its called instance: the copies it maps in, every name for a `variables="all"`
+entry, and the business key it gives (`Kernel.Feature.Work.Call.invoke`). -/
 def callReads (work : CallWork) : NameSet :=
-  work.businessKeys.foldl (fun found key => found.union (expressionReads key)) (mappingReads (copiedMappings work.inputs))
+  work.businessKeys.foldl (fun found key => found.union (expressionReads key)) (copyReads work.inputs)
 
 /-- What `element`'s work reads beside its envelope's mappings: every name for a Script Task, whose effect opens
 with every visible variable (`Kernel.Feature.Work.scriptSnapshot`), a Business Rule Task's decision table's

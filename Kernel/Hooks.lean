@@ -476,6 +476,24 @@ def Ctx.requireMappingsWith (ctx : Ctx) (reads : List (String × Value) → Eval
   | some bindings => .ok bindings
   | none => .error (.semanticFailure .model "mapping-source-unavailable")
 
+/-- A copy list's bindings in document order (CIB-EXT-0021, CIB-EXT-0040): each value copy evaluated against `context`
+as `evaluateMappings` evaluates it, and each `variables="all"` entry copying `all scopeLocal`, innermost frame first, a
+later target replacing an earlier (`CallableElement.java:127-135`, `VariableMap.put`, `putAll`). CIB collects an
+all-entry's name from the nearest frame that holds it (`AbstractVariableScope.java:110-125`), so its bindings are
+reversed: a shadowed name's innermost binding comes last and `lastWrites` keeps it. An unavailable source leaves the
+later entries evaluated and the list unavailable (`none`). Features share it here because they never import each
+other. -/
+def Ctx.spliceCopies (ctx : Ctx) (context : EvalContext) (all : Bool → List (String × Value)) (copies : List VariableCopy) :
+    Except Failure (Option (List (String × Value))) := do
+  let (made, available) ← copies.foldlM (init := ([], true)) fun (made, available) entry =>
+    match entry with
+    | .copy mapping => do
+      match ← ctx.evaluateMappings context [mapping] with
+      | some bindings => .ok (made ++ bindings, available)
+      | none => .ok (made, false)
+    | .allVariables scopeLocal => .ok (made ++ (all scopeLocal).reverse, available)
+  return if available then some (lastWrites made) else none
+
 /-- `requireMappingsWith` where every mapping reads `context`. -/
 def Ctx.requireMappings (ctx : Ctx) (context : EvalContext) (mappings : List Mapping) :
     Except Failure (List (String × Value)) :=

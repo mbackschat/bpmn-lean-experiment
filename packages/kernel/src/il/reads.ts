@@ -207,9 +207,12 @@ const userReads = (options: ProfileOptions, task: UserWork): NameSet =>
     options.taskDescription === TaskDescription.Published ? task.description : null, ...task.candidateUsers, ...task.candidateGroups,
     ...task.timeouts.map((timeout) => timeout.trigger.schedule.value)]);
 
-/** What a Call reads as it starts its called instance: the copies it maps in and the business key it gives (`invoke`). */
+/**
+ * What a Call reads as it starts its called instance: the copies it maps in, every name for a `variables="all"` entry,
+ * and the business key it gives (`invoke`).
+ */
 const callReads = (work: CallWork): NameSet =>
-  work.businessKeys.reduce((found, key) => union(found, expressionReads(key)), mappingReads(copiedMappings(work.inputs)));
+  work.businessKeys.reduce((found, key) => union(found, expressionReads(key)), copyReads(work.inputs));
 
 /**
  * What `element`'s work reads beside its envelope's mappings: every name for a Script Task, whose effect opens with

@@ -1146,26 +1146,8 @@ theorem signalPayload_reads (declared : Declared ctx) {record : SignalThrow}
     (same : SameAt (copyReads record.payload) context.variables variables) :
     Feature.Propagation.signalPayload ctx { context with variables } variables record =
       Feature.Propagation.signalPayload ctx context context.variables record := by
-  have before (count : Nat) := Laws.Hooks.requireMappings_reads declared
-    (Laws.IL.copied_part same (part := record.payload.take count) fun _ => List.mem_of_mem_take)
-  have after (count : Nat) := Laws.Hooks.requireMappings_reads declared
-    (Laws.IL.copied_part same (part := record.payload.drop count) fun _ => List.mem_of_mem_drop)
-  have whole : (record.payload.zipIdx.filterMap fun
-      | (VariableCopy.allVariables _, index) => some index
-      | (.copy _, _) => none).getLast?.isSome → variables = context.variables := by
-    intro last
-    obtain ⟨index, at_⟩ := Option.isSome_iff_exists.mp last
-    obtain ⟨⟨copy, _⟩, held, gives⟩ := List.mem_filterMap.mp (List.mem_of_getLast? at_)
-    have inside := List.mem_zipIdx_iff_getElem?.mp held
-    cases copy with
-    | copy => cases gives
-    | allVariables isLocal => exact Laws.IL.copied_whole same (List.mem_of_getElem? inside)
   unfold Feature.Propagation.signalPayload
-  simp only [before, after]
-  split
-  · rename_i last
-    rw [whole last]
-  · rfl
+  rw [Laws.Hooks.spliceCopies_reads declared same]
 
 end Reads
 

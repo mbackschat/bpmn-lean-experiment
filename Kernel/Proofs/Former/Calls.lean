@@ -209,9 +209,9 @@ def PublicIdsApart (program : Program) : Prop :=
 
 /-- PC-SCOPE-04 (`CVM-IN-01`): a Call's invocation installs a called root whose variable set is exactly the called
 initiator's binding (`Feature.Work.Call.calledInitiator`, empty unless the process it selects names one under
-`Initiator.installsActor`, R-61) followed by the value copies of its input list (`copiedMappings`, its
-`variables="all"` entries being refused at admission) evaluated against what the Call's own frame sees once its entry
-ran (`State.ownScope`), its own input locals included, as CIB sets the initiator as the called root initializes and then
+`Initiator.installsActor`, R-61) followed by its input list's copies (`Feature.Work.Call.inputCopies`, a
+`variables="all"` entry copying what the frame sees, R-34, refused at admission) evaluated against what the Call's own
+frame sees once its entry ran (`State.ownScope`), its own input locals included, as CIB sets the initiator as the called root initializes and then
 evaluates `camunda:in` on the Call's execution (`ExecutionEntity.java:400-406`, `CallableElementActivityBehavior.java:116`;
 R-49, R-56), so a copy of the initiator's name replaces it. Stated of a Call's begin, its entry `Hooks.enterActivity` and its behaviour
 `Hooks.behaveActivity` on the state the entry left, which `Step` runs when the Call's occurrence begins; a Call with
@@ -230,8 +230,7 @@ def CallInstallsSnapshot (hooks : Hooks) : Prop :=
     root ∈ after.scopes → root.calledInstance.isSome → root.occurrence = some occurrence.id → root ∉ state.scopes →
     ∃ process initiator installed, Feature.Work.Call.calledProcess ctx header work = .ok process ∧
       Feature.Work.Call.calledInitiator ctx entered occurrence process = .ok initiator ∧
-      ctx.evaluateMappings (entered.evalContext ctx.program (entered.ownScope occurrence.id occurrence.scope))
-        (copiedMappings work.inputs) = .ok (some installed) ∧
+      Feature.Work.Call.inputCopies ctx entered occurrence work = .ok (some installed) ∧
       after.variables[root.id]? = some (Variables.ofBindings (initiator ++ installed))
 
 /-- PC-SCOPE-05 (`CALLN-RETURN-01`, `CALLN-OUTSIDE-01`): a called root that is idle continues exactly the Call
@@ -605,9 +604,8 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
   obtain ⟨initiated, evaluated, rfl⟩ := invoked
   obtain ⟨rootsKept, unissued⟩ := enterInputs_facts (framed := framed) (header := header) (inputs := inputs) formed
   refine ⟨process, initiator, installed, selected, initiated, evaluated, ?_⟩
-  obtain ⟨made, rfl⟩ := Laws.Hooks.evaluateMappings_some evaluated
   have scopes : (Feature.Work.enterInputs framed header inputs occurrence state |>.enterCalled ctx.program occurrence
-      (initiator ++ lastWrites made) process.definition key).1.scopeMap = (Feature.Work.enterInputs framed header inputs occurrence state).scopeMap.insert
+      (initiator ++ installed) process.definition key).1.scopeMap = (Feature.Work.enterInputs framed header inputs occurrence state).scopeMap.insert
       (occurrence.scope.child occurrence.element
         (.fresh (Feature.Work.enterInputs framed header inputs occurrence state).issuing
           (Feature.Work.enterInputs framed header inputs occurrence state).issueNext))
@@ -621,11 +619,11 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
          calledInstance := some (((Feature.Work.enterInputs framed header inputs occurrence state).instanceOf occurrence.scope).calledBy
            (ctx.program.publicId occurrence.element) occurrence.activation) } ∧
       (Feature.Work.enterInputs framed header inputs occurrence state |>.enterCalled ctx.program occurrence
-        (initiator ++ lastWrites made) process.definition key).1.variables = (Feature.Work.enterInputs framed header inputs occurrence state).variables.insert
+        (initiator ++ installed) process.definition key).1.variables = (Feature.Work.enterInputs framed header inputs occurrence state).variables.insert
         (occurrence.scope.child occurrence.element
           (.fresh (Feature.Work.enterInputs framed header inputs occurrence state).issuing
             (Feature.Work.enterInputs framed header inputs occurrence state).issueNext))
-        (Variables.ofBindings (initiator ++ lastWrites made)) := by
+        (Variables.ofBindings (initiator ++ installed)) := by
     rw [Laws.State.enterCalled_eq _ _ _ _ _]; simp
   simp only [Laws.State.signal_eq] at inside ⊢
   rw [Laws.State.scopes_eq, scopes.1] at inside

@@ -415,6 +415,22 @@ theorem evaluateMappings_reads (declared : Declared ctx) {mappings : List Mappin
   simp only [Ctx.evaluateMappings, Ctx.evaluateMappingsWith]
   rw [foldlM_congr fun mapping inside made => by rw [each mapping inside]]
 
+/-- **A copy list reads only `copyReads`**, the visible variables a `variables="all"` entry copies whole among them. -/
+theorem spliceCopies_reads (declared : Declared ctx) {copies : List VariableCopy}
+    (same : SameAt (copyReads copies) context.variables variables) :
+    ctx.spliceCopies { context with variables } (fun _ => variables) copies =
+      ctx.spliceCopies context (fun _ => context.variables) copies := by
+  simp only [Ctx.spliceCopies]
+  rw [foldlM_congr fun copy inside made => ?_]
+  cases copy with
+  | copy mapping =>
+    have part := Laws.IL.copied_part same (part := [.copy mapping]) fun _ held => by
+      rw [List.mem_singleton.mp held]; exact inside
+    rw [Laws.IL.copiedMappings_copy] at part
+    have read := evaluateMappings_reads declared part
+    simp only [read]
+  | allVariables scopeLocal => rw [Laws.IL.copied_whole same inside]
+
 theorem requireMappings_reads (declared : Declared ctx) {mappings : List Mapping}
     (same : SameAt (mappingReads mappings) context.variables variables) :
     ctx.requireMappings { context with variables } mappings = ctx.requireMappings context mappings := by

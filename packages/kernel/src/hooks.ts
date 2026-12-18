@@ -12,6 +12,8 @@
 // lines on 2026-12-18, has no size reason to split; the transcription's switch arms make this file the longer half.
 import {
   taskPriority,
+  type VariableCopy,
+  VariableCopyTag,
   untypedNull,
   MappingDialect,
   MappingSourceTag,
@@ -798,6 +800,41 @@ export function ctxEvaluateBusinessKey(
       return requested(evaluation.request);
   }
   return assertNever(evaluation);
+}
+
+/**
+ * Lean's `Ctx.spliceCopies`: a copy list's bindings in document order (CIB-EXT-0021, CIB-EXT-0040): each value copy
+ * evaluated against `context` as `ctxEvaluateMappings` evaluates it, and each `variables="all"` entry copying
+ * `all(scopeLocal)`, innermost frame first, a later target replacing an earlier (`CallableElement.java:127-135`). CIB
+ * collects an all-entry's name from the nearest frame that holds it (`AbstractVariableScope.java:110-125`), so its
+ * bindings are reversed: a shadowed name's innermost binding comes last and `lastWrites` keeps it. An unavailable source
+ * leaves the later entries evaluated and the list unavailable (`null`).
+ */
+export function ctxSpliceCopies(
+  ctx: Ctx, context: EvalContext, all: (scopeLocal: boolean) => readonly Binding[], copies: readonly VariableCopy[],
+): Result<readonly Binding[] | null> {
+  const made: Binding[] = [];
+  let available = true;
+  for (const entry of copies) {
+    const bindings = spliceEntry(ctx, context, all, entry);
+    if (!bindings.ok) return bindings;
+    if (bindings.value === null) available = false;
+    else made.push(...bindings.value);
+  }
+  return committed(available ? lastWrites(made) : null);
+}
+
+/** One entry of `ctxSpliceCopies`: a value copy's binding, `null` when unavailable, or an all-entry's reversed bindings. */
+function spliceEntry(
+  ctx: Ctx, context: EvalContext, all: (scopeLocal: boolean) => readonly Binding[], entry: VariableCopy,
+): Result<readonly Binding[] | null> {
+  switch (entry.tag) {
+    case VariableCopyTag.Copy:
+      return ctxEvaluateMappings(ctx, context, [entry.mapping]);
+    case VariableCopyTag.AllVariables:
+      return committed([...all(entry.scopeLocal)].reverse());
+  }
+  return assertNever(entry);
 }
 
 /** `ctxEvaluateMappingsWith` where every mapping reads `context`, which no earlier mapping changes. */

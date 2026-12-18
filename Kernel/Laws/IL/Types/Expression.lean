@@ -23,6 +23,10 @@ theorem mem_copiedMappings {copies : List VariableCopy} {mapping : Mapping} :
     | allVariables => cases gives
   · exact fun held => ⟨_, held, rfl⟩
 
+/-- A single value copy copies its mapping. -/
+theorem copiedMappings_copy {mapping : Mapping} : copiedMappings [.copy mapping] = [mapping] := by
+  simp only [copiedMappings, List.filterMap_cons, List.filterMap_nil]
+
 /-- `allVariables` holds exactly the `variables="all"` entries. -/
 theorem mem_allVariables {copies : List VariableCopy} {scopeLocal : Bool} :
     scopeLocal ∈ allVariables copies ↔ VariableCopy.allVariables scopeLocal ∈ copies := by

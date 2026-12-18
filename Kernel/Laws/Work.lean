@@ -955,15 +955,14 @@ theorem enterActivity_eq {ctx : Ctx} {header : Header} {payload : ActivityPayloa
 
 /-- A Call's behaviour invokes the called instance: it enters the called root of the process it selects with the called
 initiator's binding (`Call.calledInitiator`) ahead of the Call's inputs evaluated against what the Call's own frame sees
-in `state` (`State.ownScope`), and queues its none start's begin. -/
+in `state` (`Call.inputCopies`), and queues its none start's begin. -/
 theorem behaveActivity_call {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
     {work : CallWork} {occurrence : Occurrence} {inputs : List (String × Value)} {arrived state after : State}
     (called : payload.work.call? = some work)
     (ran : Feature.Work.behaveActivity hooks ctx header payload occurrence inputs arrived state = .ok after) :
     ∃ process initiator installed start key, Feature.Work.Call.calledProcess ctx header work = .ok process ∧
       Feature.Work.Call.calledInitiator ctx state occurrence process = .ok initiator ∧
-      ctx.evaluateMappings (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope))
-          (copiedMappings work.inputs) = .ok (some installed) ∧
+      Feature.Work.Call.inputCopies ctx state occurrence work = .ok (some installed) ∧
         after = (state.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).1.signal
           (.begin { element := start,
                     scope := (state.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).2 })
@@ -991,8 +990,7 @@ theorem beginCall_eq {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Head
       entered = Feature.Work.enterInputs framed header inputs occurrence state ∧
       Feature.Work.Call.calledProcess ctx header work = .ok process ∧
       Feature.Work.Call.calledInitiator ctx entered occurrence process = .ok initiator ∧
-        ctx.evaluateMappings (entered.evalContext ctx.program (entered.ownScope occurrence.id occurrence.scope))
-            (copiedMappings work.inputs) = .ok (some installed) ∧
+        Feature.Work.Call.inputCopies ctx entered occurrence work = .ok (some installed) ∧
           after = (entered.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).1.signal
             (.begin { element := start,
                       scope := (entered.enterCalled ctx.program occurrence (initiator ++ installed) process.definition key).2 })

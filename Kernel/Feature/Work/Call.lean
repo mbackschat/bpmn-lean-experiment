@@ -43,6 +43,16 @@ def inputsUnavailable (ctx : Ctx) (work : CallWork) (occurrence : Occurrence) (s
   | .ok none => true
   | _ => false
 
+/-- The Call's input copies (`camunda:in`) evaluated on its own frame (`State.ownScope`), as CIB evaluates them on the
+Call's execution (`CallableElementActivityBehavior.java:116`): a `variables="all"` entry copies every variable visible
+from the frame, the nearest holder of each name, or with `local="true"` the frame's own variables
+(`CallableElementParameter.java:54-60`, R-34). -/
+def inputCopies (ctx : Ctx) (state : State) (occurrence : Occurrence) (work : CallWork) :
+    Except Failure (Option (List (String × Value))) :=
+  let frame := state.ownScope occurrence.id occurrence.scope
+  ctx.spliceCopies (state.evalContext ctx.program frame)
+    (fun scopeLocal => if scopeLocal then state.ownVariables frame else state.visible ctx.program frame) work.inputs
+
 /-- The binding a called root begins with ahead of the Call's input copies (R-61): under `Initiator.installsActor` the
 called process's initiator variable (`Program.initiatorOf`) bound to the user of the command that begins the Call, `null`
 without one, so a copy of that name replaces it, as CIB sets it when the called instance's root execution initializes,
@@ -79,7 +89,7 @@ def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurre
   let children := ctx.program.processChildren process
   -- The Call's own frame, as CIB evaluates both on the Call's execution (`CallableElementActivityBehavior.java:116`, `:128`).
   let context := state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope)
-  let some inputs ← ctx.evaluateMappings context (copiedMappings work.inputs)
+  let some inputs ← inputCopies ctx state occurrence work
     | .error (.semanticFailure .invariant "call-inputs-unavailable")
   let businessKey ← ctx.evaluateBusinessKey context "call-business-key-type" work.businessKeys.getLast?
   match children.findSome? fun child => child.start?.bind fun (start, payload) =>
@@ -129,8 +139,9 @@ def raisedOutputs (ctx : Ctx) (root : ScopeOccurrence) (state : State) :
 
 /-- The root-level names a User Task submission inside the called instance of `scope` may carry under the
 scope-chain submission rule (`Kernel.Feature.Work.Submission`): its Call's input targets and the variables its
-outputs read, since the called root's variables grow by output sources the callee has not set yet (CVM-TASK-01).
-Empty outside a called instance. -/
+outputs read, since the called root's variables grow by output sources the callee has not set yet (CVM-TASK-01),
+and with a `variables="all"` input entry the names the called root holds, which it copied in (R-34). Empty outside a
+called instance. -/
 def submissionNames (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : List String :=
   let root := state.instanceRoot scope
   let work : Option CallWork :=
@@ -140,6 +151,7 @@ def submissionNames (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : Li
   match work with
   | none => []
   | some work =>
+    (if (allVariables work.inputs).isEmpty then [] else (state.ownVariables root).map (·.1)) ++
     (copiedMappings work.inputs).map (·.target) ++ (copiedMappings work.outputs).filterMap fun mapping =>
       mapping.source.expression?.bind fun
       | .variable name => some name
