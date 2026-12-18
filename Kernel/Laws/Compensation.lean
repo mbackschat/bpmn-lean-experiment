@@ -217,9 +217,9 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
           (run.onEnd = .group →
             ∃ owner, ended.slots.compensation.holder? scope = some owner ∧
               Feature.Compensation.release ctx scope owner ended less = .ok after) ∧
-          (∀ code message, run.onEnd = .resume (some (.raise code message)) →
+          (∀ code message decided, run.onEnd = .resume (some (.raise code message decided)) →
             ∃ owner, ended.exitOwner? scope = some owner ∧
-              after = ended.signal (.raise (.error code message) (State.exitOrigin owner)))) ∨
+              after = ended.signal (.raise (.error code message) (State.exitOrigin owner decided)))) ∨
         ∃ started begun,
           (StartsApart (Feature.Compensation.marked ctx run).running started →
             Advances (fun record other => Feature.Compensation.precedes ctx record other = true)
@@ -258,7 +258,7 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
       refine ⟨_, _, rfl, rfl, ?_⟩
       simp only [Feature.Compensation.marked] at ran
       rcases left : run.leave with _ | cancelled <;> simp only [left, Option.elim] at ran ⊢ <;>
-        refine ⟨fun same => ?_, fun _ _ same => ?_, fun _ _ _ same => ?_, fun same => ?_, fun _ _ same => ?_⟩ <;>
+        refine ⟨fun same => ?_, fun _ _ same => ?_, fun _ _ _ same => ?_, fun same => ?_, fun _ _ _ same => ?_⟩ <;>
         simp only [same] at ran
       all_goals first
         | exact ran
@@ -1302,7 +1302,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
           erasedHeld erasedKept (Laws.State.removeRun_retained _ _) (Laws.State.removeRun_retainedIn _ _) erasedIndexed erasedCounted erasedTriggered (·.remove _) _ (.removeRun _ _)
         split at ran
         · simp only [Feature.Compensation.marked] at ran
-          rcases resumed : run.onEnd with (_ | (⟨occurrence, leave⟩ | ⟨element, at_, leave⟩ | ⟨code, message⟩)) | _ <;>
+          rcases resumed : run.onEnd with (_ | (⟨occurrence, leave⟩ | ⟨element, at_, leave⟩ | ⟨code, message, decided⟩)) | _ <;>
             simp only [resumed] at ran <;> rcases left : run.leave with _ | cancelled <;> simp only [left] at ran
           · cases ran
             exact endedStore.done
@@ -1327,10 +1327,10 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
                   fun _ _ inside => by rw [(ops.signalled _ _).2.2] at inside; exact inside, run, member,
                   Laws.State.resume_of_onEnd resumed⟩)
           · split at ran
-            · next owner found => cases ran; exact endedStore.queue ops (ops.raise _ _ _ _ _ endedStore.1 found)
+            · next owner found => cases ran; exact endedStore.queue ops (ops.raise _ _ _ _ _ _ endedStore.1 found)
             · cases ran
           · split at ran
-            · next owner found => cases ran; exact (endedCancel _).queue ops (ops.raise _ _ _ _ _ (endedCancel _).1 found)
+            · next owner found => cases ran; exact (endedCancel _).queue ops (ops.raise _ _ _ _ _ _ (endedCancel _).1 found)
             · cases ran
           · split at ran <;> try (cases ran; done)
             split at ran
@@ -1580,8 +1580,9 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
                 · exact .inl old
                 · rw [new]
                   refine .inr ⟨⟨fun _ _ same => ?_, fun _ running => ?_⟩,
-                    ⟨List.mem_map.mpr ⟨_, (scopes _).mpr (.inr rfl), rfl⟩, fun _ held => by
-                      simp [CompensationRun.resume, RunEnd.resume?] at held,
+                    ⟨List.mem_map.mpr ⟨_, (scopes _).mpr (.inr rfl), rfl⟩, ⟨fun _ held => by
+                      simp [CompensationRun.resume, RunEnd.resume?] at held, fun _ _ _ held => by
+                      simp [CompensationRun.resume, RunEnd.resume?] at held⟩,
                       triggered ▸ (ops.stands entered owner enter.1 (slotsEq ▸ owned)).2.2⟩⟩
                   · cases same
                   · simp at running

@@ -859,7 +859,7 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
         event: { tag: RaisedTag.Error, code: outcome.code, message: outcome.message },
         origin: {
           element: item.element, scope: item.scope, activation, thrower: item.id.occurrence, host: item.id.occurrence,
-          patch: outcome.outputs,
+          patch: outcome.outputs, decided: null,
         },
       }));
     }

@@ -28,7 +28,8 @@ def Raised.isCancel : Raised → Bool
 `thrower`, the key of the occurrence that threw it, which the search reads to find the thrower, never its public
 activation. `host` is the Activity occurrence that raised it, whose boundaries are searched first; `none` for a
 throw Event. `patch` is the result an effect's business Error carries while `host` still runs, its mapped Error-path
-outputs not yet written (`Propagation.raise`). -/
+outputs not yet written (`Propagation.raise`). `decided` is the catch an Error exit's re-raise takes as recorded at the
+throw (`DecidedCatch`), searching nothing. -/
 structure Origin where
   element : ElementId
   scope : ScopeOccurrenceId
@@ -36,6 +37,7 @@ structure Origin where
   thrower : OccurrenceId
   host : Option OccurrenceId := none
   patch : List (String × Value) := []
+  decided : Option DecidedCatch := none
 
 /-- The failure of a process instance: the Error, the occurrence it surfaced at, and the named occurrences related to
 it (a compensation failure names its trigger and handler). -/

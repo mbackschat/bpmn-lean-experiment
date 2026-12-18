@@ -362,7 +362,7 @@ theorem compact_resumes_at (ran : compactSpec schedule start log u = .ok t) (cou
     exact List.map_congr_left fun e member => by rw [suspendedReach_scope member]
   · rw [suspendedReach_scope member]
     obtain ⟨run, runIn, found⟩ := List.mem_filterMap.mp held
-    exact ⟨fun same => renameScope_apart counted rooted (covered.resumesIssued run runIn waiting found) standing
+    exact ⟨fun same => renameScope_apart counted rooted ((covered.resumesIssued run runIn).1 waiting found) standing
       (same.trans fixed.symm), fun named => named ▸ fixed⟩
 
 end Compacted

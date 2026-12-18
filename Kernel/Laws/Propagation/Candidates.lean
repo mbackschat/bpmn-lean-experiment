@@ -47,6 +47,54 @@ theorem best?_mem {α : Type} {ctx : Ctx} {raised : Raised} {trigger : α → Tr
       exact inside
     · exact held pair member
 
+/-- A fold whose step yields nothing exactly when it started from nothing and the element fails `P` yields nothing
+exactly when it starts from nothing and every element fails `P`. -/
+theorem foldl_eq_none {β γ : Type} {step : Option β → γ → Option β} {P : γ → Prop}
+    (stepNone : ∀ chosen element, step chosen element = none ↔ chosen = none ∧ P element) :
+    ∀ (elements : List γ) (start : Option β), elements.foldl step start = none ↔ start = none ∧ ∀ element ∈ elements, P element
+  | [], _ => by simp
+  | head :: rest, start => by
+    rw [List.foldl_cons, foldl_eq_none stepNone rest, stepNone]
+    simp [and_assoc]
+
+/-- No candidate is chosen exactly when none catches the raise. -/
+theorem best?_eq_none {α : Type} {ctx : Ctx} {raised : Raised} {trigger : α → Trigger} {candidates : List α} :
+    Feature.Propagation.best? ctx raised trigger candidates = none ↔
+      ∀ candidate ∈ candidates, ctx.catches raised (trigger candidate) = none := by
+  unfold Feature.Propagation.best?
+  rw [Option.map_eq_none_iff, foldl_eq_none (P := fun candidate => ctx.catches raised (trigger candidate) = none)
+    (fun chosen candidate => by
+      cases ctx.catches raised (trigger candidate) <;> cases chosen <;> simp
+      split <;> simp) candidates none]
+  simp
+
+/-- The candidates `Propagation.decidedOnly` keeps are candidates. -/
+theorem decidedOnly_mem {α : Type} {origin : Origin} {element : α → ElementId} {candidates : List α} {kept : α}
+    (inside : kept ∈ Feature.Propagation.decidedOnly origin element candidates) : kept ∈ candidates := by
+  unfold Feature.Propagation.decidedOnly at inside
+  split at inside
+  · exact inside
+  · exact (List.mem_filter.mp inside).1
+
+/-- A raise without a decided catch is offered every candidate, so an ordinary thrower's search is unchanged. -/
+theorem decidedOnly_ordinary {α : Type} {origin : Origin} {element : α → ElementId} {candidates : List α}
+    (ordinary : origin.decided = none) : Feature.Propagation.decidedOnly origin element candidates = candidates := by
+  simp [Feature.Propagation.decidedOnly, ordinary]
+
+/-- A re-raise is offered only the element its throw decided. -/
+theorem decidedOnly_decided {α : Type} {origin : Origin} {element : α → ElementId} {candidates : List α} {kept : α}
+    {decided : DecidedCatch} (recorded : origin.decided = some decided)
+    (inside : kept ∈ Feature.Propagation.decidedOnly origin element candidates) : element kept = decided.element := by
+  simp only [Feature.Propagation.decidedOnly, recorded, List.mem_filter, beq_iff_eq] at inside
+  exact inside.2
+
+/-- Where nothing catches, nothing kept by `Propagation.decidedOnly` catches. -/
+theorem best?_decidedOnly {α : Type} {ctx : Ctx} {raised : Raised} {trigger : α → Trigger} {origin : Origin}
+    {element : α → ElementId} {candidates : List α}
+    (none_ : Feature.Propagation.best? ctx raised trigger candidates = none) :
+    Feature.Propagation.best? ctx raised trigger (Feature.Propagation.decidedOnly origin element candidates) = none :=
+  best?_eq_none.mpr fun _ inside => best?_eq_none.mp none_ _ (decidedOnly_mem inside)
+
 /-- A boundary `Propagation.boundariesOf` lists lies in the envelope of the element it was asked for. -/
 theorem boundariesOf_envelope {ctx : Ctx} {element : ElementId} {boundary : Boundary}
     (member : boundary ∈ Feature.Propagation.boundariesOf ctx element) :

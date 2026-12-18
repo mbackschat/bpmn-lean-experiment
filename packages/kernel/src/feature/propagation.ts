@@ -86,7 +86,7 @@ import {
   ScopeRole, boundaryFire, clearInside, disarm, ctxLastPath, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRerunsOutputs,
   ctxRunsAsInstance, insideHas, lastWrites, withdrawHeld, type Ctx,
 } from "../hooks.js";
-import { best, boundariesOf, contextCatcher, levelCandidates } from "./propagation/candidates.js";
+import { best, boundariesOf, contextCatcher, decidedOnly, levelCandidates } from "./propagation/candidates.js";
 import { throwLeave, throwerRef } from "./propagation/throws.js";
 
 export { arriveThrow } from "./propagation/throws.js";
@@ -499,11 +499,12 @@ function searchScopes(
       current = record.scope;
       continue;
     }
-    const handlers = levelCandidates(ctx, origin, state, occurrence, jumped);
+    const handlers = decidedOnly(origin, ([element]) => element, levelCandidates(ctx, origin, state, occurrence, jumped));
     const handled = best(ctx, raised, ([, subscription]) => subscription.trigger, handlers);
-    const attached = occurrence.element === null || scopeOccurrenceParent(occurrence) === null || role === ScopeRole.MultiInstanceInstance
-      ? []
-      : boundariesOf(ctx, occurrence.element);
+    const attached = decidedOnly(origin, (boundary) => boundary.id,
+      occurrence.element === null || scopeOccurrenceParent(occurrence) === null || role === ScopeRole.MultiInstanceInstance
+        ? []
+        : boundariesOf(ctx, occurrence.element));
     const caught = best(ctx, raised, (boundary) => boundary.subscription.trigger, attached);
     const passed = passCallOutputs(hooks, ctx, origin, handled !== null, occurrence, state);
     if (!passed.ok) return passed;
@@ -534,7 +535,8 @@ function searchScopes(
  * standing, and it leaves where the search decides (`hostLeaves`).
  */
 export function raise(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin: Origin, state: State): Outcome {
-  const hostBoundaries = ctxRunsAsInstance(ctx, state, origin.element, origin.scope) ? [] : boundariesOf(ctx, origin.element);
+  const hostBoundaries = decidedOnly(origin, (boundary) => boundary.id,
+    ctxRunsAsInstance(ctx, state, origin.element, origin.scope) ? [] : boundariesOf(ctx, origin.element));
   const caught = origin.host === null ? null : best(ctx, raised, (boundary) => boundary.subscription.trigger, hostBoundaries);
   if (caught !== null && origin.host !== null) {
     const written = hooks.mappedErrorOutputs(ctx, origin, lastWrites(caught[1]), state);

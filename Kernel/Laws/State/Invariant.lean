@@ -401,14 +401,17 @@ def FailureRecorded (s : State) : Prop :=
 
 /-- Where a compensation resumes was issued: the scope occurrence of the occurrence its resume holds suspended
 (`Resume.suspended?`), a Compensation throw's or a caught Cancel's boundary's, so the commit renames it apart from every
-standing key (`Laws.Step.renameScope_apart`). -/
+standing key (`Laws.Step.renameScope_apart`), and the catcher's scope occurrence a re-raise recorded (`DecidedCatch`), so
+the commit renames it with the scope occurrence it names. -/
 def ResumeIssued (s : State) (resume : Option Resume) : Prop :=
-  ∀ waiting, resume.bind Resume.suspended? = some waiting → ScopeIssued s waiting.scope
+  (∀ waiting, resume.bind Resume.suspended? = some waiting → ScopeIssued s waiting.scope) ∧
+    ∀ code message decided, resume = some (.raise code message decided) → ScopeIssued s decided.scope
 
 /-- A resume issued before a change that grows the scope histories stays issued. -/
 theorem ResumeIssued.grow {s t : State} {resume : Option Resume} (issued : ResumeIssued s resume) (grows : ScopeGrows s t) :
     ResumeIssued t resume :=
-  fun waiting held => grows.issued (issued waiting held)
+  ⟨fun waiting held => grows.issued (issued.1 waiting held),
+    fun code message decided raised => grows.issued (issued.2 code message decided raised)⟩
 
 /-- The key of the occurrence a compensation trigger names, which numbers under its element's own counter. -/
 def triggerKey (trigger : OccurrenceName) : OccurrenceKey :=
@@ -638,7 +641,8 @@ def RunCommitted (run : CompensationRun) : Prop :=
     (∀ (k : Issue), k ∈ run.joins → k.isFresh = false) ∧ (∀ (k : Issue), k ∈ run.readied → k.isFresh = false) ∧
     (∀ id, run.leave = some id → id.ordinal.isFresh = false) ∧
     (∀ id leave, run.resume = some (.complete id leave) → id.ordinal.isFresh = false) ∧
-    ∀ element scope leave, run.resume = some (.occur element scope leave) → scope.fresh = false
+    (∀ element scope leave, run.resume = some (.occur element scope leave) → scope.fresh = false) ∧
+    ∀ code message decided, run.resume = some (.raise code message decided) → decided.scope.fresh = false
 
 /-- **The compensation a closure did not write holds no fresh issue** (DC12, DC13, DC21): every run it did not mark
 (`Compensations.touchedRuns`), and every retained record it did not mark, under its key

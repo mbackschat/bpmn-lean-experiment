@@ -63,7 +63,7 @@ def renameCompensable (record : Compensable) : Compensable :=
 def renameResume : Resume → Resume
   | .complete occurrence leave => .complete (renameId r occurrence) leave
   | .occur element scope leave => .occur element (renameScope r scope) leave
-  | .raise code message => .raise code message
+  | .raise code message decided => .raise code message { decided with scope := renameScope r decided.scope }
 
 /-- A run's end renamed by `r`: the resume it holds, if any. -/
 def renameRunEnd : RunEnd → RunEnd

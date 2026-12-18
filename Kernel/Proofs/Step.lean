@@ -519,7 +519,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
   compensate _ _ _ _ _ _ formed member begun begunFrom _ named := queue_wellFormed formed ⟨fun _ same => by
     cases same
     refine ⟨fun _ _ same => by cases same; exact begun_settled formed member begun,
-      fun waiting held => ?_⟩
+      fun waiting held => ?_, fun _ _ _ wrong => absurd (Option.some.inj wrong) Laws.State.complete_ne_raise⟩
     simp only [Option.bind_some, Laws.State.suspended?_complete, Option.some.injEq] at held
     subst held
     exact (formed.issued.occurrences _ member).scope, by
@@ -547,7 +547,8 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
   rollBack le state scope _ _ _ parent _ formed stands host _ rolls _ _ := queue_wellFormed
     (Laws.State.clearAll_wellFormed formed (List.mem_map.mpr stands)) ⟨fun _ same => by
       cases same
-      refine ⟨fun _ _ wrong => absurd wrong.symm Laws.State.complete_ne_occur, fun waiting held => ?_⟩
+      refine ⟨fun _ _ wrong => absurd wrong.symm Laws.State.complete_ne_occur, fun waiting held => ?_,
+        fun _ _ _ wrong => absurd (Option.some.inj wrong) Laws.State.occur_ne_raise⟩
       simp only [Option.bind_some, Laws.State.suspended?_occur, Option.some.injEq] at held
       subst held
       obtain ⟨entry, inside, link, -⟩ := host
@@ -619,8 +620,8 @@ theorem runsOps : Laws.Compensation.RunsOps program (Laws.State.WellFormed progr
   signalled _ _ := by rw [Laws.State.signal_eq]; exact ⟨rfl, .refl _, rfl⟩
   signalGrows _ _ := by rw [Laws.State.signal_eq]; exact .refl _
   cancel _ _ formed := ⟨queue_wellFormed formed trivial, fun _ settled => settled.signal fun _ same => by simp at same⟩
-  raise _ _ _ _ _ formed found :=
-    have facts := Laws.State.exitOwner_raisable formed found
+  raise _ _ _ _ _ decided formed found :=
+    have facts := Laws.State.exitOwner_raisable formed found decided
     ⟨queue_wellFormed formed ⟨facts.1, fun _ hosted => by
         rw [Laws.State.exitOrigin_def] at hosted; cases hosted; exact facts.2,
       fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel⟩,

@@ -397,7 +397,7 @@ theorem advance_held {given : Prop} {precedes : Compensable → Compensable → 
       rcases resumed : run.onEnd with (_ | resume) | _
       · rw [resumedNone resumed]; exact kept
       · have last : Quieted ended t := .inr (Laws.Compensation.resumed_untriggered resumedComplete resumedOccur
-        (fun _ _ raised => (resumedRaise _ _ raised).elim fun _ facts => ⟨_, facts.2⟩) resumed)
+        (fun _ _ _ raised => (resumedRaise _ _ _ raised).elim fun _ facts => ⟨_, facts.2⟩) resumed)
         exact kept.same (by rw [last.slots])
       · obtain ⟨owner, found, released⟩ := resumedGroup resumed
         exact (releasing owner found).1 t released
@@ -1119,7 +1119,7 @@ theorem advance_ended {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
     · rw [resumedNone resumed, quieted.slots]
       exact ⟨rfl, Laws.Compensation.runList_erase_isRun _ _ _⟩
     · have last : Quieted ended t := .inr (Laws.Compensation.resumed_untriggered resumedComplete resumedOccur
-        (fun _ _ raised => (resumedRaise _ _ raised).elim fun _ facts => ⟨_, facts.2⟩) resumed)
+        (fun _ _ _ raised => (resumedRaise _ _ _ raised).elim fun _ facts => ⟨_, facts.2⟩) resumed)
       rw [last.slots, quieted.slots]
       exact ⟨rfl, Laws.Compensation.runList_erase_isRun _ _ _⟩
     · rw [resumed] at ungrouped

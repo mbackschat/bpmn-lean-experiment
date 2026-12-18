@@ -91,7 +91,7 @@ function renameResume(rename: Rename, resume: Resume): Resume {
     case ResumeTag.Occur:
       return { ...resume, scope: renameScope(rename, resume.scope) };
     case ResumeTag.Raise:
-      return resume;
+      return { ...resume, decided: { ...resume.decided, scope: renameScope(rename, resume.decided.scope) } };
   }
   return assertNever(resume);
 }

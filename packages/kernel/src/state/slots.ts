@@ -87,13 +87,23 @@ export function leaveFlows(selected: readonly FlowId[]): Leave { return { tag: L
 export enum ResumeTag { Complete = "complete", Occur = "occur", Raise = "raise" }
 
 /**
+ * Lean's `DecidedCatch`: the catch the search decided at an Error's throw that a left level's compensation delays
+ * (R-22), the catcher's scope occurrence and its element, a boundary or an Event Sub-Process. The re-raise takes it as
+ * recorded instead of searching again, since only the throw's state shows what the search saw.
+ */
+export interface DecidedCatch {
+  readonly scope: ScopeOccurrenceId;
+  readonly element: ElementId;
+}
+
+/**
  * `Raise` raises the Error `code` again from the occurrence owning the run's scope occurrence (`exitOwner`), an Error
- * exit's compensation (R-22), whose run leaves no occurrence.
+ * exit's compensation (R-22), whose run leaves no occurrence, toward the catch decided at the throw (`DecidedCatch`).
  */
 export type Resume =
   | { readonly tag: ResumeTag.Complete; readonly occurrence: OccurrenceId; readonly leave: Leave }
   | { readonly tag: ResumeTag.Occur; readonly element: ElementId; readonly scope: ScopeOccurrenceId; readonly leave: Leave }
-  | { readonly tag: ResumeTag.Raise; readonly code: string; readonly message: string | null };
+  | { readonly tag: ResumeTag.Raise; readonly code: string; readonly message: string | null; readonly decided: DecidedCatch };
 
 /**
  * What a compensation run does once its handlers have completed: resume its thrower, if it waited (`SignalTag.Compensate`

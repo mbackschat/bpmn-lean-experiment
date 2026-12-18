@@ -54,6 +54,15 @@ export function best<T>(ctx: Ctx, raised: Raised, trigger: (candidate: T) => Tri
   return chosen === null ? null : [chosen[2], chosen[1]];
 }
 
+/**
+ * Lean's `Propagation.decidedOnly`: every candidate, or for an Error exit's re-raise only the element its throw decided
+ * (`Origin.decided`), so the re-raise reaches that catch whatever its compensation changed on the way.
+ */
+export function decidedOnly<T>(origin: Origin, element: (candidate: T) => ElementId, candidates: readonly T[]): readonly T[] {
+  const decided = origin.decided;
+  return decided === null ? candidates : candidates.filter((candidate) => element(candidate) === decided.element);
+}
+
 export function boundariesOf(ctx: Ctx, element: ElementId): readonly Boundary[] {
   const found = programElement(ctx.program, element);
   return (found === null ? null : elementEnvelope(found))?.boundaries ?? [];

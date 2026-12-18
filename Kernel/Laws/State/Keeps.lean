@@ -1083,7 +1083,8 @@ theorem begun_settled {s : State} (formed : WellFormed program s) {occurrence : 
 /-- An Error exit's re-raise starts at a standing owner, begun since it owns a standing scope occurrence
 (`Owned.scopeOwners`): the raise is raisable and its host settled. -/
 theorem exitOwner_raisable {s : State} (formed : WellFormed program s) {scope : ScopeOccurrenceId} {owner : Occurrence}
-    (found : s.exitOwner? scope = some owner) : Raisable program s (State.exitOrigin owner) ∧ Settled s owner.id := by
+    (found : s.exitOwner? scope = some owner) (decided : DecidedCatch) :
+    Raisable program s (State.exitOrigin owner decided) ∧ Settled s owner.id := by
   obtain ⟨member, entry, standing, owns⟩ := exitOwner?_some found
   obtain ⟨other, inside, same, otherBegun⟩ := formed.owned.scopeOwners entry standing owner.id owns
   have begun : owner.begun = true := by

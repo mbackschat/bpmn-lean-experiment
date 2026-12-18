@@ -308,9 +308,9 @@ def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origi
             | some (boundary, writes) => contextFires hooks ctx origin record.scope boundary writes state
             | none => searchScopes hooks ctx raised origin state fuel (some raising) (some record.scope)
       else do
-      let handlers := levelCandidates ctx origin state occurrence jumped
+      let handlers := decidedOnly origin (·.1) (levelCandidates ctx origin state occurrence jumped)
       let handled := best? ctx raised (·.2.1.trigger) handlers
-      let attached := match occurrence.element, occurrence.parent with
+      let attached := decidedOnly origin (·.id) <| match occurrence.element, occurrence.parent with
         | some element, some _ => if role == .multiInstanceInstance then [] else boundariesOf ctx element
         | _, _ => []
       let bounded := best? ctx raised (·.subscription.trigger) attached
@@ -329,9 +329,10 @@ def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origi
 first, and a catching one installs its variables through the Activity's frame before the Activity leaves with its
 mapped Error-path outputs, as CIB sets them on the task's execution before destroying it
 (`BpmnExceptionHandler.java:146-154`, CIB-EXT-0028). Otherwise the search goes on outward with the Activity still
-standing, and it leaves where the search decides (`hostLeaves`). -/
+standing, and it leaves where the search decides (`hostLeaves`). An Error exit's re-raise searches the same way but
+offers only the catch its throw decided (`decidedOnly`). -/
 def raise (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin) (state : State) : Outcome :=
-  let hostBoundaries :=
+  let hostBoundaries := decidedOnly origin (·.id) <|
     if ctx.runsAsInstance state origin.element origin.scope then [] else boundariesOf ctx origin.element
   match origin.host, best? ctx raised (·.subscription.trigger) hostBoundaries with
   | some host, some (boundary, writes) =>

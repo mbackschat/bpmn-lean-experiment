@@ -437,7 +437,7 @@ function resumeThrower(state: State, scope: ScopeOccurrenceId, resume: Resume | 
       return committed(signal(state, {
         tag: SignalTag.Raise,
         event: { tag: RaisedTag.Error, code: resume.code, message: resume.message },
-        origin: exitOrigin(owner),
+        origin: exitOrigin(owner, resume.decided),
       }));
     }
   }

@@ -878,7 +878,7 @@ theorem advance_formed {precedes : Compensable → Compensable → Prop} {ctx : 
     · rw [resumedNone resumed]
       exact advanceFormed_filtered tameEnded movesEnded countedEnded runsEnded retainedEnded scopesEnded
     · have last : Quieted ended t := .inr (Laws.Compensation.resumed_untriggered resumedComplete resumedOccur
-        (fun _ _ raised => (resumedRaise _ _ raised).elim fun _ facts => ⟨_, facts.2⟩) resumed)
+        (fun _ _ _ raised => (resumedRaise _ _ _ raised).elim fun _ facts => ⟨_, facts.2⟩) resumed)
       exact advanceFormed_filtered (last.tame tameEnded) (movesEnded.trans last.moves)
         (fun n => by rw [last.slots]; exact countedEnded n) (by rw [last.slots]; exact runsEnded)
         (by rw [last.slots]; exact retainedEnded) ((quieted_scopes last).trans scopesEnded)

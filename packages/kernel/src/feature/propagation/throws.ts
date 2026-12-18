@@ -113,7 +113,7 @@ export function throwerRef(state: State, origin: Origin): OccurrenceName {
 function throwCompensation(header: Header, payload: EventPayload, thrown: CompensationThrow, occurrence: Occurrence, state: State): Outcome {
   if (!thrown.waitForCompletion) return failed(FailureTag.Unsupported, "throw-compensation-asynchronous");
   const triggered = throwerRef(state, {
-    element: header.id, scope: occurrence.scope, activation: occurrence.activation, thrower: occurrence.id, host: null, patch: [],
+    element: header.id, scope: occurrence.scope, activation: occurrence.activation, thrower: occurrence.id, host: null, patch: [], decided: null,
   });
   return committed(signal(state, {
     tag: SignalTag.Compensate,
@@ -313,7 +313,7 @@ function throwMessage(ctx: Ctx, record: MessageThrow, occurrence: Occurrence, le
 
 export function arriveThrow(ctx: Ctx, header: Header, payload: EventPayload, thrown: Throw, occurrence: Occurrence, state: State): Outcome {
   const origin: Origin = {
-    element: header.id, scope: occurrence.scope, activation: occurrence.activation, thrower: occurrence.id, host: null, patch: [],
+    element: header.id, scope: occurrence.scope, activation: occurrence.activation, thrower: occurrence.id, host: null, patch: [], decided: null,
   };
   const leave = (current: State): State => signal(current, completeSignal(occurrence.id, throwLeave(payload), outputValues([]), WriteRule.Outward));
   const raiseEvent = (event: Raised): Outcome => committed(signal(leave(state), { tag: SignalTag.Raise, event, origin }));

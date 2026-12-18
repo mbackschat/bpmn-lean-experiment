@@ -403,9 +403,31 @@ theorem renameCompensable_eq (r : Issue → Issue) (record : Compensable) :
     renameResume r (.occur element scope leave) = .occur element (renameScope r scope) leave := by
   simp only [renameResume]
 
-@[simp] theorem renameResume_raise (r : Issue → Issue) (code : String) (message : Option String) :
-    renameResume r (.raise code message) = .raise code message := by
+/-- A re-raise's recorded catch is renamed with the scope occurrences, so it names the catcher's renamed key. -/
+@[simp] theorem renameResume_raise (r : Issue → Issue) (code : String) (message : Option String) (decided : DecidedCatch) :
+    renameResume r (.raise code message decided) =
+      .raise code message { decided with scope := renameScope r decided.scope } := by
   simp only [renameResume]
+
+/-- A resume renamed to re-raise re-raised the same Error toward the same element, its catcher's scope occurrence
+renamed. -/
+theorem renameResume_raises {r : Issue → Issue} {resume : Resume} {code : String} {message : Option String}
+    {decided : DecidedCatch} :
+    renameResume r resume = .raise code message decided ↔
+      ∃ old, resume = .raise code message old ∧ old.element = decided.element ∧ renameScope r old.scope = decided.scope := by
+  constructor
+  · intro same
+    cases resume with
+    | complete => rw [renameResume_complete] at same; cases same
+    | occur => rw [renameResume_occur] at same; cases same
+    | raise code' message' old =>
+      rw [renameResume_raise] at same
+      obtain ⟨rfl, rfl, rfl⟩ := Resume.raise.inj same
+      exact ⟨old, rfl, rfl, rfl⟩
+  · rintro ⟨old, rfl, element, scope⟩
+    rw [renameResume_raise]
+    cases decided
+    cases element; cases scope; rfl
 
 /-- A resume renamed to complete an occurrence completed one, renamed. -/
 theorem renameResume_completes {r : Issue → Issue} {resume : Resume} {occurrence : OccurrenceId} {leave : Leave} :
@@ -440,12 +462,13 @@ theorem renameResume_occurs {r : Issue → Issue} {resume : Resume} {element : E
 /-- A renaming that fixes the occurrence or the scope occurrence a resume names fixes the resume. -/
 theorem renameResume_fixed {r : Issue → Issue} {resume : Resume}
     (completes : ∀ occurrence leave, resume = .complete occurrence leave → renameId r occurrence = occurrence)
-    (occurs : ∀ element scope leave, resume = .occur element scope leave → renameScope r scope = scope) :
+    (occurs : ∀ element scope leave, resume = .occur element scope leave → renameScope r scope = scope)
+    (raises : ∀ code message decided, resume = .raise code message decided → renameScope r decided.scope = decided.scope) :
     renameResume r resume = resume := by
   cases resume with
   | complete occurrence leave => rw [renameResume_complete, completes occurrence leave rfl]
   | occur element scope leave => rw [renameResume_occur, occurs element scope leave rfl]
-  | raise code message => rw [renameResume_raise]
+  | raise code message decided => rw [renameResume_raise, raises code message decided rfl]
 
 @[simp] theorem renameRunEnd_resume (r : Issue → Issue) (waiting : Option Resume) :
     renameRunEnd r (.resume waiting) = .resume (waiting.map (renameResume r)) := by

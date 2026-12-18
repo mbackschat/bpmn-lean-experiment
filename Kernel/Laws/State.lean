@@ -272,9 +272,9 @@ theorem exitOwner?_some {s : State} {scope : ScopeOccurrenceId} {owner : Occurre
   obtain ⟨member, same⟩ := occurrence?_some lookup
   exact ⟨member, entry, (scopeOf?_some scopeFound).1, by rw [same]; exact occupied⟩
 
-theorem exitOrigin_def (owner : Occurrence) : State.exitOrigin owner =
+theorem exitOrigin_def (owner : Occurrence) (decided : DecidedCatch) : State.exitOrigin owner decided =
     { element := owner.element, scope := owner.scope, activation := owner.activation, thrower := owner.id,
-      host := some owner.id } := by
+      host := some owner.id, decided := some decided } := by
   unfold State.exitOrigin; rfl
 
 /-- The scope occurrence lookup is the list view's search by key wherever every scope occurrence sits under its own

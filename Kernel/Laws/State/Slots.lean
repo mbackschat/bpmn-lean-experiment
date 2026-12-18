@@ -28,17 +28,25 @@ theorem suspended?_occur (element : ElementId) (scope : ScopeOccurrenceId) (leav
     (Resume.occur element scope leave).suspended? = some { element, scope, leave } := by
   unfold Resume.suspended?; rfl
 
-theorem suspended?_raise (code : String) (message : Option String) : (Resume.raise code message).suspended? = none := by
+theorem suspended?_raise (code : String) (message : Option String) (decided : DecidedCatch) :
+    (Resume.raise code message decided).suspended? = none := by
   unfold Resume.suspended?; rfl
 
 theorem complete_ne_occur {occurrence : OccurrenceId} {element : ElementId} {scope : ScopeOccurrenceId} {leave left : Leave} :
     Resume.complete occurrence leave ≠ .occur element scope left := nofun
 
+theorem complete_ne_raise {occurrence : OccurrenceId} {leave : Leave} {code : String} {message : Option String}
+    {decided : DecidedCatch} : Resume.complete occurrence leave ≠ .raise code message decided := nofun
+
+theorem occur_ne_raise {element : ElementId} {scope : ScopeOccurrenceId} {leave : Leave} {code : String}
+    {message : Option String} {decided : DecidedCatch} : Resume.occur element scope leave ≠ .raise code message decided :=
+  nofun
+
 /-- The element a resume begins a fresh occurrence of, none for one that completes an occurrence or raises. -/
 def _root_.Kernel.Resume.occurs? : Resume → Option ElementId
   | .complete _ _ => none
   | .occur element _ _ => some element
-  | .raise _ _ => none
+  | .raise _ _ _ => none
 
 theorem occurs?_eq {resume : Resume} {element : ElementId} :
     resume.occurs? = some element ↔ ∃ scope leave, resume = .occur element scope leave := by

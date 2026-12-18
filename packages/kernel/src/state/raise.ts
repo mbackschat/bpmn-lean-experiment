@@ -3,7 +3,7 @@
  * where its search starts, and how a process instance fails. Part of `state.ts`, which re-exports it.
  */
 import { assertNever, type ElementId } from "../il/types.js";
-import { type Binding, type Issue, type OccurrenceId, type OccurrenceName, type ScopeOccurrenceId } from "./slots.js";
+import { type Binding, type DecidedCatch, type Issue, type OccurrenceId, type OccurrenceName, type ScopeOccurrenceId } from "./slots.js";
 
 /**
  * Guarded type: `feature/propagation` owns matching on it; `feature/subscriptions`' `catches` is the cross-owner
@@ -41,6 +41,8 @@ export interface Origin {
    * written (`Propagation.raise`).
    */
   readonly patch: readonly Binding[];
+  /** The catch an Error exit's re-raise takes as recorded at the throw (`DecidedCatch`), searching nothing else. */
+  readonly decided: DecidedCatch | null;
 }
 
 /**

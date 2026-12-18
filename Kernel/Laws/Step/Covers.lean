@@ -231,8 +231,9 @@ theorem committed_of_empty (empty : u.issued.isEmpty = true) (keyed : Activation
     fun k inside => position (records.readied run member k inside),
     fun id leave => ordinal (records.leaves run member id leave),
     fun id leave resume => ordinal (settled.resumed run member id leave resume).1,
-    fun element at_ leave resume => scope (resumes run member { element, scope := at_, leave }
-      (by rw [resume, Option.bind_some, Laws.State.suspended?_occur]))⟩,
+    fun element at_ leave resume => scope ((resumes run member).1 { element, scope := at_, leave }
+      (by rw [resume, Option.bind_some, Laws.State.suspended?_occur])),
+    fun code message decided resume => scope ((resumes run member).2 code message decided resume)⟩,
     fun k r found => ⟨position (records.retained k r found).1, record (records.retained k r found).2⟩⟩
   · obtain ⟨entry, present, named⟩ := List.mem_map.mp (standing run member)
     exact scope (named ▸ issued.scopes entry present)
@@ -934,16 +935,22 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
     obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
     rw [scopeIds, ← standingKeys, compact_scopes ran]
     exact List.mem_map_of_mem (covered.runsStanding run runIn)
-  have resumes : ResumesIssued t := fun run' member waiting held => by
+  have resumes : ResumesIssued t := fun run' member => by
     obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
-    rw [renamedRun_resume] at held
-    cases resumed : run.resume with
-    | none => simp [resumed] at held
-    | some resume =>
-      simp only [resumed, Option.map_some, Option.bind_some, suspended_renamed] at held
-      obtain ⟨was, wasHeld, rfl⟩ := Option.map_eq_some_iff.mp held
-      exact compact_scopeIssued ran counted rooted
-        (covered.resumesIssued run runIn was (by rw [resumed, Option.bind_some]; exact wasHeld))
+    refine ⟨fun waiting held => ?_, fun code message decided raised => ?_⟩
+    · rw [renamedRun_resume] at held
+      cases resumed : run.resume with
+      | none => simp [resumed] at held
+      | some resume =>
+        simp only [resumed, Option.map_some, Option.bind_some, suspended_renamed] at held
+        obtain ⟨was, wasHeld, rfl⟩ := Option.map_eq_some_iff.mp held
+        exact compact_scopeIssued ran counted rooted
+          ((covered.resumesIssued run runIn).1 was (by rw [resumed, Option.bind_some]; exact wasHeld))
+    · rw [renamedRun_resume] at raised
+      obtain ⟨resume, resumed, renamed⟩ := Option.map_eq_some_iff.mp raised
+      obtain ⟨old, rfl, -, renamedScope⟩ := Laws.State.renameResume_raises.mp renamed
+      rw [← renamedScope]
+      exact compact_scopeIssued ran counted rooted ((covered.resumesIssued run runIn).2 code message old resumed)
   have numbered : ∀ activation slot, u.issued[activation]? = some (.activation slot) →
       (commitRenaming schedule start log u activation).isFresh = false :=
     fun activation _ held => renamed activation fun _ _ same => ⟨_, same ▸ held⟩

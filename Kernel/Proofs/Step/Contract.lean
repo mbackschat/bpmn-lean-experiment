@@ -470,11 +470,12 @@ theorem compensationKeeps_of (compensation : ∀ program, Laws.Compensation.Comp
   compensate _ _ _ trigger _ resume _ _ holds stands resumable pending popped ran := by
     obtain ⟨entry, inside, named⟩ := stands
     refine compensate_keeps (runs _) holds (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (fun next same => (resumable next same).1) (fun waiting held => ?_) ?_ ?_ pending
+      (fun next same => (resumable next same).1) ⟨fun waiting held => ?_,
+      fun code message decided raised => (resumable _ raised).2.2 code message decided rfl⟩ ?_ ?_ pending
       (fun next same => ?_) ran
     · cases resumed : resume with
       | none => simp [resumed] at held
-      | some next => rw [resumed] at held; exact (resumable next resumed).2 waiting held
+      | some next => rw [resumed] at held; exact (resumable next resumed).2.1 waiting held
     · obtain ⟨queue, _, kept, rest⟩ := popped
       obtain ⟨found, rfl⟩ := rest
       exact Laws.State.Counted.congr (before := queue) rfl (.refl _)

@@ -493,7 +493,7 @@ theorem compensation_moved (counted : CountersFrom start s) (keyed : Activations
       renamedRun (commitRenaming schedule start log s) run = run := fun run member committed => by
     obtain ⟨scopeC, triggerC, pendingC, rest⟩ := committed
     obtain ⟨runningC, joinsC, readiedC, further⟩ := rest
-    obtain ⟨leaveC, completeC, occurC⟩ := further
+    obtain ⟨leaveC, completeC, occurC, raiseC⟩ := further
     have placed := settled.runsPlaced run member
     obtain ⟨entry, present, named⟩ := List.mem_map.mp (covered.runsStanding run member)
     have scopeEq := scope (named ▸ issued.scopes entry present) scopeC
@@ -532,8 +532,10 @@ theorem compensation_moved (counted : CountersFrom start s) (keyed : Activations
         exact congrArg some (renameResume_fixed
           (fun id exit completes => (renameId_issued (schedule := schedule) (start := start) (log := log)
             (settled.resumed run member id exit (completes ▸ resumed)).1 (completeC id exit (completes ▸ resumed))).2)
-          fun element at_ exit occurs => scope (covered.resumesIssued run member ⟨element, at_, exit⟩
+          (fun element at_ exit occurs => scope ((covered.resumesIssued run member).1 ⟨element, at_, exit⟩
             (by rw [resumed, occurs, Option.bind_some, Laws.State.suspended?_occur])) (occurC element at_ exit (occurs ▸ resumed)))
+          fun code message decided raises => scope ((covered.resumesIssued run member).2 code message decided
+            (raises ▸ resumed)) (raiseC code message decided (raises ▸ resumed)))
     have endEq : renameRunEnd (commitRenaming schedule start log s) run.onEnd = run.onEnd := by
       cases ended : run.onEnd with
       | group => exact renameRunEnd_group _

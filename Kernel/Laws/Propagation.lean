@@ -432,11 +432,11 @@ theorem searchScopes_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
           have begun := ops.begin _ element occurrence.id (Feature.Propagation.handledFailure decided raised origin) decidedKept ⟨occurrence, chain.scopes ▸ present, rfl⟩
             (Laws.Flow.Anchored.held holds chain.grows (fun _ inside => chain.scopes ▸ inside)
               (fun _ _ inside => instances ▸ inside) (.inl rfl) (.inl (.inr (.inr (.inl
-                ⟨⟨occurrence, present, rfl⟩, levelCandidates_children (best?_mem handled)⟩)))))
+                ⟨⟨occurrence, present, rfl⟩, levelCandidates_children (decidedOnly_mem (best?_mem handled))⟩)))))
           split
           · exact begun
           · exact throwerLeaves_keeps ops begun (thrown.steady ((ops.signalOccurrences _ _).trans chain.occurrences))
-        · have inside := best?_mem ‹Feature.Propagation.best? _ _ _ _ = some _›
+        · have inside := decidedOnly_mem (best?_mem ‹Feature.Propagation.best? _ _ _ _ = some _›)
           refine leaveOccurrence_keeps ops search kept (settled.steady steady) (thrown.steady steady.occurrences) popped
             (walked.trans steady) standing (steady.scopes ▸ present) ?_ ran
           split at inside
@@ -460,7 +460,7 @@ theorem raise_spec {hooks : Feature.Propagation.PropagationHooks} {ctx : Ctx} {r
   dsimp only at ran
   split at ran
   · obtain ⟨left, leaves, made⟩ := ok_map ran
-    have inside := best?_mem ‹Feature.Propagation.best? _ _ _ _ = some _›
+    have inside := decidedOnly_mem (best?_mem ‹Feature.Propagation.best? _ _ _ _ = some _›)
     split at inside
     · simp at inside
     · exact .inl ⟨_, _, _, left, ⟨‹origin.host = some _›, inside⟩, leaves, made⟩
@@ -580,11 +580,11 @@ theorem searchScopes_cancel {ctx : Ctx} {hooks : Feature.Propagation.Propagation
         split at ran
         · rename_i element start interrupting writes _ chosen
           have caught := best?_catches chosen
-          obtain ⟨child, inside, rest⟩ := eventSubProcesses_mem (levelCandidates_mem (best?_mem chosen))
+          obtain ⟨child, inside, rest⟩ := eventSubProcesses_mem (levelCandidates_mem (decidedOnly_mem (best?_mem chosen)))
           obtain ⟨header, payload, isScope, started⟩ := rest
           simp [unstarted state occurrence.id child inside header payload _ _ isScope started.1] at caught
         · rename_i boundary writes parent _ bounded parentIs
-          have inside := best?_mem bounded
+          have inside := decidedOnly_mem (best?_mem bounded)
           have caught := best?_catches bounded
           obtain ⟨terminating, disarmed, made⟩ := leaveOccurrence_cancel cancelled ran
           have stands : occurrence ∈ passed.scopes := steady.scopes ▸ present
@@ -635,17 +635,17 @@ theorem searchScopes_onward {ctx : Ctx} {hooks : Feature.Propagation.Propagation
       Feature.Propagation.searchScopes hooks ctx raised origin passed fuel none occurrence.parent := by
   have goesOn : (ctx.scopeRole state occurrence.id == .compensationHandler) = false := by
     cases role : ctx.scopeRole state occurrence.id <;> simp_all
-  simp only [Feature.Propagation.searchScopes, found, goesOn, unhandled, Option.isSome_none, pass, bind,
-    Except.bind, Bool.false_eq_true, ↓reduceIte]
+  simp only [Feature.Propagation.searchScopes, found, goesOn, best?_decidedOnly unhandled, Option.isSome_none, pass,
+    bind, Except.bind, Bool.false_eq_true, ↓reduceIte]
   cases elementIs : occurrence.element with
-  | none => simp [best?_nil]
+  | none => simp [best?_decidedOnly best?_nil]
   | some element =>
     cases parentIs : occurrence.parent with
-    | none => simp [best?_nil]
+    | none => simp [best?_decidedOnly best?_nil]
     | some parent =>
       by_cases instance_ : ctx.scopeRole state occurrence.id = .multiInstanceInstance
-      · simp [instance_, best?_nil]
-      · simp [instance_, unbounded element parent elementIs parentIs instance_]
+      · simp [instance_, best?_decidedOnly best?_nil]
+      · simp [instance_, best?_decidedOnly (unbounded element parent elementIs parentIs instance_)]
 
 /-- At a compensation handler's context under `propagatesFromHandler` the search reads the record whose handler or
 group runs there (`PropagationHooks.handlerRecord`) and offers what `contextCatcher` offers of its completed subject;

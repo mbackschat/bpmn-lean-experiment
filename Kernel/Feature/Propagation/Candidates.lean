@@ -28,6 +28,14 @@ def best? {α : Type} (ctx : Ctx) (raised : Raised) (trigger : α → Trigger) (
     | some caught, some (best, _) => if caught.rank < best.rank then some (caught, candidate) else chosen) none).map
     fun (caught, candidate) => (candidate, caught.writes)
 
+/-- The candidates a raise may take: every one, or for an Error exit's re-raise only the element its throw decided
+(`Origin.decided`), so the re-raise reaches that catch whatever its compensation changed on the way: an Event
+Sub-Process's start or a boundary that the compensation's state would now offer or withhold is no longer a choice. -/
+def decidedOnly {α : Type} (origin : Origin) (element : α → ElementId) (candidates : List α) : List α :=
+  match origin.decided with
+  | none => candidates
+  | some decided => candidates.filter fun candidate => element candidate == decided.element
+
 def boundariesOf (ctx : Ctx) (element : ElementId) : List Boundary :=
   (((ctx.program.element? element).bind (·.envelope?)).map (·.boundaries)).getD []
 

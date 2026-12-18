@@ -43,7 +43,7 @@ import {
   compensationsDropRetainedIn, compensationsRetainedWithin, retainedOf, retainedReindex, type RetainedIndex,
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
-  type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, putRun, insertVariable, insertVariableIfNew, ResumeTag,
+  type DecidedCatch, type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf,
   type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, interruptedOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 } from "./state/slots.js";
@@ -78,7 +78,7 @@ export {
   compensationsDropRetainedIn, compensationsRetainedWithin, retainedOf, retainedReindex, type RetainedIndex,
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
-  type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, putRun, insertVariable, insertVariableIfNew, ResumeTag,
+  type DecidedCatch, type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf,
   type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, interruptedOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 };
@@ -759,9 +759,9 @@ export function exitOwner(state: State, scope: ScopeOccurrenceId): Occurrence | 
   return owner === null ? null : occurrenceOf(state, owner);
 }
 
-/** Lean's `State.exitOrigin`: where an Error exit's re-raise starts, its owner throwing it as the host searched first. */
-export function exitOrigin(owner: Occurrence): Origin {
-  return { element: owner.element, scope: owner.scope, activation: owner.activation, thrower: owner.id, host: owner.id, patch: [] };
+/** Lean's `State.exitOrigin`: where an Error exit's re-raise starts, its owner throwing it as the host, toward `decided`. */
+export function exitOrigin(owner: Occurrence, decided: DecidedCatch): Origin {
+  return { element: owner.element, scope: owner.scope, activation: owner.activation, thrower: owner.id, host: owner.id, patch: [], decided };
 }
 
 /** The public key of an occurrence. */

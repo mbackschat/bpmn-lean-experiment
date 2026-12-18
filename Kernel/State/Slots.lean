@@ -32,14 +32,21 @@ inductive Leave where
   | flows (selected : List FlowId)
   | raised
 
+/-- The catch the search decided at an Error's throw that a left level's compensation delays (R-22): the catcher's
+scope occurrence and its element, a boundary of that scope occurrence's element or an Event Sub-Process it declares. The
+re-raise takes it as recorded instead of searching again, since only the throw's state shows what the search saw. -/
+structure DecidedCatch where
+  scope : ScopeOccurrenceId
+  element : ElementId
+
 /-- What a triggered compensation run does for its thrower once its handlers have completed: complete an existing
 occurrence, begin and complete a fresh one (a caught Cancel's boundary, which `Step` numbers when the run ends), or raise
 the Error `code` again from the occurrence owning the run's scope occurrence (`State.exitOwner?`), an Error exit's
-compensation (R-22), whose run leaves no occurrence. -/
+compensation (R-22), whose run leaves no occurrence, toward the catch decided at the throw (`DecidedCatch`). -/
 inductive Resume where
   | complete (occurrence : OccurrenceId) (leave : Leave)
   | occur (element : ElementId) (scope : ScopeOccurrenceId) (leave : Leave)
-  | raise (code : String) (message : Option String)
+  | raise (code : String) (message : Option String) (decided : DecidedCatch)
 
 /-- What a compensation run does once its handlers have completed: resume its thrower, if it waited (`Signal.compensate`
 carries no other end), or, for a group's nested run, which `Feature.Compensation.beginHandler` alone starts, leave the
@@ -131,7 +138,7 @@ def CompensationRun.anchor? (run : CompensationRun) : Option OccurrenceId :=
   match run.onEnd with
   | .resume (some (.complete occurrence _)) => some occurrence
   | .resume (some (.occur _ _ _)) => run.leave
-  | .resume (some (.raise _ _)) => run.leave
+  | .resume (some (.raise _ _ _)) => run.leave
   | .resume none => run.leave
   | .group => none
 
@@ -209,7 +216,7 @@ run holding it, whose own resume counts. A re-raise holds none either: its owner
 def Resume.suspended? : Resume → Option Suspended
   | .complete occurrence leave => some { element := occurrence.element, scope := occurrence.scope, leave }
   | .occur element scope leave => some { element, scope, leave }
-  | .raise _ _ => none
+  | .raise _ _ _ => none
 
 /-- A suspended occurrence is a position an Inclusive join's reach starts from (CIB-INT-0016): of the element it leaves
 from by its outgoing flows, or of each flow it leaves on, in its scope occurrence; one that leaves raising continues on
