@@ -493,6 +493,33 @@ test("flow: a held Event Sub-Process whose start writes its own input is refused
   assert.equal(refusalOf(program([])), null, "a start that writes nothing");
 });
 
+// R-49: under `activityLocals` a framed occurrence that may hold would stand without its frame; the standards reading
+// frames no element, and an unframed Task's hold keeps no frame to miss.
+test("flow: a framed element whose Data Input Association may hold is refused under activityLocals alone", () => {
+  const inputs = { inputs: [mapping("ix", variable("x"), "dataAssociation")] };
+  const program = (envelope: Json, localValues: string): Json => withOptions({
+    ...base(), variables: ["x"],
+    elements: [start("S"), activity("H", userWork(), envelope), end("E")],
+    flows: [flow("s", "S", "H"), flow("h", "H", "E")],
+  }, { localValues });
+  const bounded = { ...inputs, boundaries: [boundary("TB", signal(), { interrupting: false })] };
+  assert.equal(refusalOf(program(bounded, "activityLocals")), "flow.heldFrame");
+  assert.equal(refusalOf(program(bounded, "outputSet")), null, "the standards reading");
+  assert.equal(refusalOf(program(inputs, "activityLocals")), null, "a Task CIB parses as no scope");
+  const heldEventSubProcess = (localValues: string): Json => {
+    const trigger = message({ messageRef: "M", name: text("M") });
+    return withOptions({
+      ...base(), variables: ["x"],
+      elements: [start("S"), activity("W", userWork()), end("E"),
+        scope("K", { eventSubProcess: { start: subscription(trigger, []), interrupting: false } }, {}, inputs),
+        start("KS", trigger, [], "K"), end("KE", "none", "K")],
+      flows: [flow("s", "S", "W"), flow("w", "W", "E"), flow("k", "KS", "KE")],
+    }, { localValues });
+  };
+  assert.equal(refusalOf(heldEventSubProcess("activityLocals")), "flow.heldFrame");
+  assert.equal(refusalOf(heldEventSubProcess("outputSet")), null, "the standards reading");
+});
+
 // Only an Activity that may be held when the split fires is released by its branches' writes: one whose token may rest
 // beside the split's. What one token passes before the split, after the join or behind a wait of a branch is not.
 test("flow: a held Activity that no token may rest on beside a split leaves its branches free to write its inputs", () => {

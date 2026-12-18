@@ -403,11 +403,12 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       Admission.Flow.startFlows program header payload
 
 /-- An element's own check: its origin's (`Admission.Data.origin`), which every kind shares, then its kind's
-(`kindChecks`), then its asynchronous continuations' run order (`Admission.Work.deferredContinuation`). `throws` is
-`kindChecks`'s. -/
+(`kindChecks`), then its asynchronous continuations' run order (`Admission.Work.deferredContinuation`), then whether a
+framed occurrence of it may hold (`Admission.Flow.Concurrency.heldFrame`). `throws` is `kindChecks`'s. -/
 def element (program : Program) (throws : List Element) (entry : Element) : Option String :=
   Admission.Data.origin program entry.header <|> kindChecks program throws entry <|>
-    Admission.Work.deferredContinuation program.options.branchSchedule (eventSite program entry) entry
+    Admission.Work.deferredContinuation program.options.branchSchedule (eventSite program entry) entry <|>
+    Admission.Flow.Concurrency.heldFrame program entry
 
 /-- Whether a Terminate ends a Sub-Process or a called process's level, which ends the called instance, not the caller. -/
 def terminatedScope (program : Program) : Bool :=

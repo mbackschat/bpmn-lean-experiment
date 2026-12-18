@@ -28,6 +28,7 @@ import {
   programCaller,
   programChildren,
   programElement,
+  programFramesElement,
   programInCalledProcess,
   programProcessOf,
   programSiblings,
@@ -1180,4 +1181,13 @@ export function completesTwice(reading: Reading, program: Program, subject: Elem
   return (!awaitsStimulus(subject) && !runsOnce(reading, program, subject)) ||
     (elementScope(subject) !== null && (elementEnvelope(subject)?.multiInstance ?? null) !== null &&
       instanceClosure(reading, program, subject).completes);
+}
+
+/**
+ * Lean's `heldFrame`: whether `element` frames its occurrences (`programFramesElement`, only under
+ * `LocalValues.ActivityLocals`) and may hold (`mayHold`), which admission refuses (`flow.heldFrame`, R-49), since a held
+ * occurrence would stand without its frame (CIB-LIM-0013: CIB performs no Data Association).
+ */
+export function heldFrame(program: Program, element: Element): string | null {
+  return programFramesElement(program, element) && mayHold(program, element) ? "flow.heldFrame" : null;
 }

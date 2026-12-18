@@ -718,6 +718,7 @@
         "flow.condition.foreign",
         "flow.conditionalOutflow",
         "flow.eventSubProcess",
+        "flow.heldFrame",
         "flow.notImmediate",
         "flow.soleConditionalOutflow",
         "gateway.eventBased.asyncAfter",

@@ -525,11 +525,13 @@ function signalDeclarations(program: Program): string | null {
 
 /**
  * An element's own check: its origin's (`Data.origin`), which every kind shares, then its kind's (`kindChecks`), then
- * its asynchronous continuations' run order (`Work.deferredContinuation`). `throws` is `kindChecks`'s.
+ * its asynchronous continuations' run order (`Work.deferredContinuation`), then whether a framed occurrence of it may
+ * hold (`Concurrency.heldFrame`). `throws` is `kindChecks`'s.
  */
 function element(program: Program, throws: readonly Element[], entry: Element): string | null {
   return Data.origin(program, entry.header) ?? kindChecks(program, throws, entry) ??
-    Work.deferredContinuation(program.options.branchSchedule, eventSite(program, entry), entry);
+    Work.deferredContinuation(program.options.branchSchedule, eventSite(program, entry), entry) ??
+    Concurrency.heldFrame(program, entry);
 }
 
 /**

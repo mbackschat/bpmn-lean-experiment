@@ -828,4 +828,12 @@ def fanOutConflict (reading : Reading) (program : Program) (element : Element) :
   | .orderInvariant => (QueuingMechanism.all.filter (·.queuedAt == .element)).findSome? fun mechanism =>
     mechanismConflict mechanism reading program element
 
+/-- Whether `element` frames its occurrences (`Program.framesElement`, only under `LocalValues.activityLocals`) and may
+hold (`mayHold`), which admission refuses (`flow.heldFrame`, R-49): a held occurrence is begun but frameless until its
+release enters the frame, and a withdrawn one stays so until its scope is cleared, so a frame reader would find none. CIB performs no Data Association (CIB-LIM-0013), so no CIB answer is lost; the standards reading frames no
+element, so it is untouched. A forward-compatible restriction: a reading that keeps a held occurrence's frame admits it
+again. -/
+def heldFrame (program : Program) (element : Element) : Option String :=
+  if program.framesElement element && mayHold program element then some "flow.heldFrame" else none
+
 end Kernel.Admission.Flow.Concurrency
