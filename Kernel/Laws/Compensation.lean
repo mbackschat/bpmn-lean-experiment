@@ -817,6 +817,35 @@ theorem dropWithin_spec (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) 
     Feature.Compensation.dropWithin ctx scope state = state.dropRuns (state.inside scope) := by
   unfold Feature.Compensation.dropWithin; rfl
 
+/-- The level `Feature.Compensation.exitRetained` names is one an occurrence owns, no called root, retaining records of
+its own, and the catcher only for a boundary's catch. -/
+theorem exitRetained_spec {ctx : Ctx} {origin : Origin} {catcher level : ScopeOccurrenceId} {inclusive : Bool}
+    {state : State} (named : Feature.Compensation.exitRetained ctx origin catcher inclusive state = some level) :
+    (state.exitOwner? level).isSome = true ∧ state.calledRoot level = false ∧
+      (state.slots.compensation.retainedWithin [level]).isEmpty = false ∧ (level = catcher → inclusive = true) := by
+  unfold Feature.Compensation.exitRetained at named
+  generalize state.scopeMap.size + 1 = fuel at named
+  generalize origin.scope = id at named
+  induction fuel generalizing id with
+  | zero => simp [Feature.Compensation.exitRetained.go] at named
+  | succ fuel more =>
+    simp only [Feature.Compensation.exitRetained.go] at named
+    by_cases excluded : (id == catcher && !inclusive) = true
+    · simp [excluded] at named
+    · by_cases retains : ((state.exitOwner? id).isSome && !state.calledRoot id &&
+          !(state.slots.compensation.retainedWithin [id]).isEmpty) = true
+      · simp only [excluded, retains, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at named
+        subst named
+        simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at retains
+        refine ⟨retains.1.1, retains.1.2, retains.2, fun same => ?_⟩
+        subst same
+        cases inclusive <;> simp_all
+      · simp only [excluded, retains, Bool.false_eq_true, ↓reduceIte] at named
+        split at named
+        · cases named
+        · obtain ⟨parent, -, next⟩ := Option.bind_eq_some_iff.mp named
+          exact more parent next
+
 /-- A throw in `scope` sees only `scope` itself unless `scope` stands: the walk outward starts from its entry. -/
 theorem visibleScopes_mem {ctx : Ctx} {state : State} {scope x : ScopeOccurrenceId}
     (seen : x ∈ Feature.Compensation.visibleScopes ctx state scope) :

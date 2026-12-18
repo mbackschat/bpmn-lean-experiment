@@ -98,6 +98,7 @@ import {
   semanticFailure, type OccurrenceId, ownVariableSet, insertVariableIfNew, variableList,
   ActivationRole,
   compareOccurrenceName,
+  calledRoot,
   exitOrigin,
   exitOwner,
   RaisedTag,
@@ -627,6 +628,27 @@ export function ready(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceNam
  */
 export function dropWithin(_ctx: Ctx, scope: ScopeOccurrenceId, state: State): State {
   return dropRuns(state, inside(state, scope));
+}
+
+/**
+ * Lean's `Compensation.exitRetained`: where an Error leaving levels compensates first under
+ * `ErrorExitCompensation.compensatesContained` (R-22, `PropagationHooks.exitRetained`), the innermost level the Error from
+ * `origin`, caught at `catcher`, leaves that still retains records of its own, walking outward from the thrower's scope
+ * occurrence. `catcher` is left only by a boundary's catch (`inclusive`). A level is a scope occurrence an occurrence
+ * owns (`exitOwner`) and no called root.
+ */
+export function exitRetained(_ctx: Ctx, origin: Origin, catcher: ScopeOccurrenceId, inclusive: boolean, state: State): ScopeOccurrenceId | null {
+  let current: ScopeOccurrenceId | null = origin.scope;
+  for (let fuel = orderedSize(state.scopes) + 1; fuel > 0 && current !== null; fuel -= 1) {
+    const id: ScopeOccurrenceId = current;
+    if (id === catcher && !inclusive) return null;
+    if (exitOwner(state, id) !== null && !calledRoot(state, id)
+      && compensationsRetainedWithin(state.slots.compensation, [id]).length > 0) return id;
+    if (id === catcher) return null;
+    const entry = scopeOf(state, id);
+    current = entry === null ? null : scopeOccurrenceParent(entry);
+  }
+  return null;
 }
 
 /**

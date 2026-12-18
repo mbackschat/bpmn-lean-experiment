@@ -417,6 +417,26 @@ handler before then. -/
 def dropWithin (_ : Ctx) (scope : ScopeOccurrenceId) (state : State) : State :=
   state.dropRuns (state.inside scope)
 
+/-- Where an Error leaving levels compensates first under `ErrorExitCompensation.compensatesContained` (R-22,
+`Propagation.PropagationHooks.exitRetained`): the innermost level the Error from `origin`, caught at `catcher`, leaves
+that still retains records of its own, walking outward from the thrower's scope occurrence. `catcher` is left only by a
+boundary's catch (`inclusive`), which interrupts its host; an Event Sub-Process's catch leaves only what lies inside it.
+A level is a scope occurrence an occurrence owns, which stays to raise the Error again (`State.exitOwner?`), and no
+called root, whose Error leaves the called instance whole; admission refuses the shapes beyond these. Records retained
+in a nested Sub-Process's completed record count for the level holding that record, and a run in progress has claimed
+its own, so the next call after a level's compensation names the next level out and none twice. -/
+def exitRetained (_ : Ctx) (origin : Origin) (catcher : ScopeOccurrenceId) (inclusive : Bool) (state : State) :
+    Option ScopeOccurrenceId :=
+  let rec go : Nat → ScopeOccurrenceId → Option ScopeOccurrenceId
+    | 0, _ => none
+    | fuel + 1, id =>
+      if id == catcher && !inclusive then none
+      else if (state.exitOwner? id).isSome && !state.calledRoot id &&
+          !(state.slots.compensation.retainedWithin [id]).isEmpty then some id
+      else if id == catcher then none
+      else ((state.scopeOf? id).bind (·.parent)).bind (go fuel)
+  go (state.scopeMap.size + 1) origin.scope
+
 /-- The record whose handler or group runs in the context `context`, of the first run holding it as `Step.scopeRole`
 reads it (`Propagation.PropagationHooks.handlerRecord`): its scope is where the record was retained, which a group's
 children name as the group's context. -/
