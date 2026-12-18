@@ -151,11 +151,12 @@ const unobservedValueMembers: ReadonlyMap<unknown, ReadonlyArray<string>> = new 
  * The members of a wait detail, by its `kind`, that the runner writes only at the kernel's default: an effect's arguments,
  * which the asynchronous continuation has not mapped yet (CIB-OP-0013), and its Send descriptor; a Signal's reference,
  * as CIB addresses a Signal by name; a Message's correlation criteria and a Conditional's last value, which CIB's
- * subscription does not expose; and an incident's Timer subject, which no projected wait has.
+ * subscription does not expose; an incident's Timer subject, which no projected wait has; and a User Task's owner,
+ * delegation and own variables, which the runner does not map from `updateUserTask` (R-N4, CIB-EXT-0065).
  */
 const unobservedDetailMembers: ReadonlyMap<unknown, ReadonlyArray<string>> = new Map([
   ["effect", ["arguments", "send"]], ["signal", ["signalRef"]], ["message", ["criteria", "messageName"]],
-  ["conditional", ["lastValue"]], ["incident", ["timer", "cause"]],
+  ["conditional", ["lastValue"]], ["incident", ["timer", "cause"]], ["userTask", ["owner", "delegationState", "locals"]],
 ]);
 
 /** A value tree, at every depth, without the members of each value its kind lists in `unobservedValueMembers`. */
