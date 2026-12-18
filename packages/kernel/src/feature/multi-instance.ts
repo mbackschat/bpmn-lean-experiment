@@ -85,6 +85,7 @@ import {
   openInstanceAfterJob,
   activationRoleIsJob,
   bindLocals,
+  outputValues,
 } from "../state.js";
 import {
   EvaluationTag, collectionItems, ctxPositionLe, evalContext, hold, leaveScope, type Ctx,
@@ -521,7 +522,7 @@ export function behaveBody(
   if (read.value === null) return semanticFailure(SemanticCause.Invariant, "multiInstance-read-unavailable");
   const [strings, items, count] = read.value;
   if (count === 0) {
-    return committed(signal(state, completeSignal(occurrence.id, leaveOutgoing, written(ctx, loop, strings, []), WriteRule.Outward)));
+    return committed(signal(state, completeSignal(occurrence.id, leaveOutgoing, outputValues(written(ctx, loop, strings, [])), WriteRule.Outward)));
   }
   const run: MultiInstanceRun = {
     scope, element: header.id, occurrence: occurrence.id, members: items, strings, iterations: waitingFor(count), begun: 0, completed: 0, terminated: 0, active: null,
@@ -564,7 +565,7 @@ function submitted(loop: MultiInstance, run: MultiInstanceRun, writes: readonly 
 function finish(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, state: State): State {
   const instances = iterationList(run);
   const writes = instances.every(slotFilled) ? written(ctx, loop, run.strings, completedOutputs(instances)) : [];
-  return signal(state, completeSignal(run.occurrence, leaveOutgoing, writes, WriteRule.Outward));
+  return signal(state, completeSignal(run.occurrence, leaveOutgoing, outputValues(writes), WriteRule.Outward));
 }
 
 function loopOf(ctx: Ctx, run: MultiInstanceRun): MultiInstance | null {

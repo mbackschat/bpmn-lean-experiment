@@ -315,7 +315,7 @@ def CancelCompensatesFirst (hooks : Hooks) : Prop :=
   (∀ (ctx : Ctx) (header : Header) (payload : EventPayload) (occurrence : Occurrence) (state after : State),
     hooks.arriveThrow ctx header payload .cancel occurrence state = .ok after →
     Laws.State.allQueuedTokens after = Laws.State.allQueuedTokens state ∧ ∃ leave origin,
-      Queues state after ([.complete occurrence.id leave [] .outward] ++ [.raise .cancel origin]) ∧ origin.host = none ∧
+      Queues state after ([.complete occurrence.id leave (.values []) .outward] ++ [.raise .cancel origin]) ∧ origin.host = none ∧
       origin.element = header.id ∧ origin.scope = occurrence.scope ∧ origin.activation = occurrence.activation) ∧
   ∀ (ctx : Ctx) (origin : Origin) (state after : State), StepQueries hooks ctx → CancelCatchers ctx.program →
     origin.host = none → hooks.raise ctx .cancel origin state = .ok after →

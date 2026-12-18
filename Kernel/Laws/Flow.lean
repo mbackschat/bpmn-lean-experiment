@@ -120,7 +120,7 @@ theorem arriveGateway_exclusive {ctx : Ctx} {header : Header} {payload : Gateway
     {state after : State} {candidates : List FlowId} {default : Option FlowId}
     (kind : payload.kind = .exclusive candidates default)
     (ran : Feature.Flow.arriveGateway ctx header payload occurrence state = .ok after) :
-    ∃ taken evaluated, after = state.signal (.complete occurrence.id (.flows taken) [] .outward) ∧
+    ∃ taken evaluated, after = state.signal (.complete occurrence.id (.flows taken) (.values []) .outward) ∧
       ExclusiveTakes candidates default (candidateHolds ctx (state.evalContext ctx.program occurrence.scope)) evaluated
         (some taken) := by
   simp only [Feature.Flow.arriveGateway, Feature.Flow.gatewayRun, kind, Option.getD_some] at ran
@@ -493,7 +493,7 @@ theorem leaveOffered_none {inv : State → Prop} {program : Program} {state : St
 /-- Completing occurrences by no flow queues their completions and moves nothing else. -/
 theorem completeAll_eq (ids : List OccurrenceId) (state : State) :
     ids.foldl (Feature.Flow.signalComplete · · (.flows [])) state =
-      { state with batchSignals := state.batchSignals ++ ids.map fun id => .complete id (.flows []) [] .outward } := by
+      { state with batchSignals := state.batchSignals ++ ids.map fun id => .complete id (.flows []) (.values []) .outward } := by
   induction ids generalizing state with
   | nil => simp
   | cons id rest grows =>
@@ -509,10 +509,10 @@ theorem completeAll_keeps {program : Program} {inv : State → Prop} {settled : 
   | id :: rest, state, holds, all => by
     simp only [List.foldl_cons]
     have next : inv (Feature.Flow.signalComplete state id (.flows [])) :=
-      ops.complete state id _ [] .outward holds (all id (List.mem_cons_self ..)) leaveOffered_none
+      ops.complete state id _ (.values []) .outward holds (all id (List.mem_cons_self ..)) leaveOffered_none
     obtain ⟨kept, carried⟩ := completeAll_keeps ops rest _ next fun other member =>
-      ops.completed state other id _ [] .outward (all other (List.mem_cons_of_mem _ member))
-    exact ⟨kept, fun other held => carried other (ops.completed state other id _ [] .outward held)⟩
+      ops.completed state other id _ (.values []) .outward (all other (List.mem_cons_of_mem _ member))
+    exact ⟨kept, fun other held => carried other (ops.completed state other id _ (.values []) .outward held)⟩
 
 /-- **`filled` is the scan it replaces**: under `ReachCounted`, the reach index's parked keys are the parked arrivals'. -/
 theorem filled_eq {state : State} (counted : Laws.State.ReachCounted state) (incoming : List FlowId) (scope : ScopeOccurrenceId) :

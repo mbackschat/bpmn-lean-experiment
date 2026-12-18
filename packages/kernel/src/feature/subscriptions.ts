@@ -120,6 +120,7 @@ import {
   recordDropped,
   requested,
   type ItemSite, ItemSiteTag, itemByElement, itemsIn, openItemPassive,
+  outputValues,
 } from "../state.js";
 import {
   EvaluationTag, admitValues, attachedItems, boundaryFire, deliveryTriggerChannel, evalContext,
@@ -749,11 +750,11 @@ function fireCatch(
   const closed = closeItem(current, item.id);
   const disarmed = gateway === null
     ? closed
-    : signal(disarm(closed, gateway), completeSignal(gateway, leaveFlows([]), [], WriteRule.Outward));
+    : signal(disarm(closed, gateway), completeSignal(gateway, leaveFlows([]), outputValues([]), WriteRule.Outward));
   const frame = localScope(state, item.id.occurrence);
   const held = frame === null ? [] : ownVariables(state, frame).map(([name]) => name);
   const outward = values.filter(([name]) => !held.includes(name));
-  return committed(signal(disarmed, completeSignal(item.id.occurrence, leaveOutgoing, outward, WriteRule.Outward)));
+  return committed(signal(disarmed, completeSignal(item.id.occurrence, leaveOutgoing, outputValues(outward), WriteRule.Outward)));
 }
 
 /**
@@ -819,20 +820,20 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
   switch (phase.tag) {
     case JobPhaseTag.After:
       return outgoing !== null && outgoing.includes(phase.flow)
-        ? committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([phase.flow]), [], WriteRule.Outward)))
+        ? committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([phase.flow]), outputValues([]), WriteRule.Outward)))
         : semanticFailure(SemanticCause.Invariant, "job-flow-unlisted");
     case JobPhaseTag.Before:
       return phase.incoming === null || programTarget(ctx.program, phase.incoming) === item.element
-        ? committed(signal(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward)),
+        ? committed(signal(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), outputValues([]), WriteRule.Outward)),
           { tag: SignalTag.Begin, request: beginRequest({ element: item.element, scope: item.scope, incoming: phase.incoming }) }))
         : semanticFailure(SemanticCause.Invariant, "job-arrival-elsewhere");
     case JobPhaseTag.Finish:
       return outgoing !== null && outgoing.length === 0
-        ? committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward)))
+        ? committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), outputValues([]), WriteRule.Outward)))
         : semanticFailure(SemanticCause.Invariant, "job-finish-with-outflow");
     // An instance's `asyncAfter` job (R-04) completes its anchor by no flow, whose continuation counts the instance.
     case JobPhaseTag.Counted:
-      return committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward)));
+      return committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), outputValues([]), WriteRule.Outward)));
     // An instance's job stands at the `Staged` site, which `trigger` hands to `fireInstance`
     // (`Laws.Subscriptions.fireJob_unstaged`).
     case JobPhaseTag.Staged:
@@ -844,7 +845,7 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
       const head = scopeHead(item.scope);
       if (head === null) return semanticFailure(SemanticCause.Invariant, "job-handler-without-run");
       if (head[0].element !== item.element) return semanticFailure(SemanticCause.Invariant, "job-handler-elsewhere");
-      const completed = signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward));
+      const completed = signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), outputValues([]), WriteRule.Outward));
       return committed(signal(completed, {
         tag: SignalTag.Begin,
         request: beginRequest({ element: item.element, scope: item.scope, continuation: { tag: ContinuationTag.Compensation, home: publishedIn(state, ctx.program, head[1]) } }),

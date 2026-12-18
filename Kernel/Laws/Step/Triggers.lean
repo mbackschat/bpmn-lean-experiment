@@ -71,7 +71,7 @@ def readiness? : Signal → Option (RunKey × Nat)
 @[simp] theorem readiness?_compensationReady (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (ordinal : Nat) :
     readiness? (.compensationReady scope trigger ordinal) = some ({ scope, trigger }, ordinal) := rfl
 
-@[simp] theorem readiness?_complete (occurrence : OccurrenceId) (leave : Leave) (writes : List (String × Value))
+@[simp] theorem readiness?_complete (occurrence : OccurrenceId) (leave : Leave) (writes : Outputs)
     (rule : WriteRule) : readiness? (.complete occurrence leave writes rule) = none := rfl
 
 @[simp] theorem readiness?_compensate (scope : ScopeOccurrenceId) (activity : Option ElementId) (trigger : OccurrenceName)
@@ -95,7 +95,7 @@ def completed? : Signal → Option OccurrenceId
   | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _
   | .compensationReady _ _ _ | .release _ => none
 
-@[simp] theorem completed?_complete (occurrence : OccurrenceId) (leave : Leave) (writes : List (String × Value))
+@[simp] theorem completed?_complete (occurrence : OccurrenceId) (leave : Leave) (writes : Outputs)
     (rule : WriteRule) : completed? (.complete occurrence leave writes rule) = some occurrence := rfl
 
 /-- A queued Cancel raise carries its origin, and any other raise nothing. -/
@@ -204,11 +204,11 @@ theorem untriggered_begin (request : BeginRequest) : Laws.State.Untriggered (.be
 theorem untriggered_cancel (occurrence : OccurrenceId) : Laws.State.Untriggered (.cancel occurrence) :=
   ⟨fun _ _ _ _ _ => nofun, fun _ _ => nofun⟩
 
-theorem untriggered_complete (occurrence : OccurrenceId) (leave : Leave) (writes : List (String × Value)) (rule : WriteRule) :
+theorem untriggered_complete (occurrence : OccurrenceId) (leave : Leave) (writes : Outputs) (rule : WriteRule) :
     Laws.State.Untriggered (.complete occurrence leave writes rule) := ⟨fun _ _ _ _ _ => nofun, fun _ _ => nofun⟩
 
 /-- Queuing a completion moves nothing a raise's search reads. -/
-theorem steady_complete (state : State) (occurrence : OccurrenceId) (leave : Leave) (writes : List (String × Value))
+theorem steady_complete (state : State) (occurrence : OccurrenceId) (leave : Leave) (writes : Outputs)
     (rule : WriteRule) : Laws.State.Steady state (state.signal (.complete occurrence leave writes rule)) ∧
       (state.signal (.complete occurrence leave writes rule)).slots.instances = state.slots.instances := by
   rw [Laws.State.signal_eq]

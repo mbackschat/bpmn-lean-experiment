@@ -65,7 +65,7 @@ def ExclusiveArrival : Prop :=
       { state with issuing := unit, issueNext := 0 }.beginOccurrence { element := gateway, scope, incoming := some flow }
         (Step.roleOf ctx.program { element := gateway, scope, incoming := some flow }) sourceType = (begun, occurrence) ∧
       occurrence.element = gateway ∧ occurrence.scope = scope ∧ occurrence.incoming = some flow ∧
-      next = begun.signal (.complete occurrence.id (.flows taken) [] .outward) ∧
+      next = begun.signal (.complete occurrence.id (.flows taken) (.values []) .outward) ∧
       Laws.Flow.ExclusiveTakes candidates default
         (Laws.Flow.candidateHolds ctx
           { variables := state.visible ctx.program scope, nowMs := state.logicalTimeMs, bounds := ctx.program.options.bounds })
@@ -506,7 +506,7 @@ theorem rollsBack_counted {state : State} {trigger : OccurrenceName} (formed : L
 /-- Propagation's operations record (`Laws.Propagation.PropagationOps`) of `WellFormed`. -/
 theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.WellFormed program) where
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
-  hostLeave _ _ formed settled := settled_wellFormed formed settled .raised [] .outward
+  hostLeave _ _ formed settled := settled_wellFormed formed settled .raised (.values []) .outward
   raise _ event _ formed member begun raises := raiseFrom_wellFormed formed member begun event (fun _ same => by cases same) []
     fun _ => let ⟨_, begunFrom, _⟩ := raises; begunFrom_role begunFrom
   fire _ _ _ _ formed member signalled :=
@@ -989,14 +989,18 @@ theorem registered_collectsOnCompletion : MultiInstance.CollectsOnCompletion Reg
     have one := Laws.MultiInstance.runOf?_keyed formed.keyed located member owns
     subst finished one
     obtain ⟨written, same, writes⟩ := Laws.MultiInstance.finish_spec ctx loop found state
-    refine ⟨[.complete found.occurrence .outgoing written .outward],
-      by rw [same, Laws.State.signal_eq, Laws.State.Queues, Laws.State.allSignals_append], ?_⟩
+    refine ⟨[.complete found.occurrence .outgoing (.values written) .outward],
+      by rw [same, Laws.State.signal_eq, Laws.State.Queues, Laws.State.allSignals_append], ?_, ?_⟩
+    · intro queued inside _ _ _ _ shape
+      have one := List.mem_singleton.mp inside
+      subst one
+      exact ⟨written, (Signal.complete.inj shape).2.2.1.symm⟩
     intro queued inside _ value present shape
     have one := List.mem_singleton.mp inside
     subst one
     rcases shape with ⟨_, _, _, same⟩ | ⟨_, _, same⟩
     · obtain ⟨-, -, listed, -⟩ := Signal.complete.inj same
-      subst listed
+      cases listed
       exact collectsWritten writes named collection ((formed.formed found member).shaped loop looped).2.2.1 value present
     · cases same
   · rw [Laws.Registry.hooks_instanceCompleted] at ran
@@ -1005,13 +1009,14 @@ theorem registered_collectsOnCompletion : MultiInstance.CollectsOnCompletion Reg
     · exact ⟨[], by rw [Laws.State.Queues, stood, List.append_nil], fun _ _ _ _ inside => absurd inside List.not_mem_nil⟩
     obtain ⟨how, done, _, queues⟩ := rest
     obtain ⟨new, queued, each⟩ := queues
-    refine ⟨new, queued, fun _ _ _ _ inside value present => ?_⟩
+    refine ⟨new, queued, fun _ _ _ _ inside => ?_⟩
     rcases each _ inside with ⟨_, _, _, same⟩ | ⟨_, same⟩ | ⟨_, same, writes, only⟩
     · cases same
     · cases same
     · obtain ⟨-, -, listed, -⟩ := Signal.complete.inj same
+      refine ⟨_, listed, fun value present => ?_⟩
       have one := only run member owns
-      subst listed one
+      subst one
       have looped' : other = loop := Option.some.inj ((done.looped : _ = some other).symm.trans looped)
       subst looped'
       have each := formed.formed found (Laws.MultiInstance.found_mem done.found)
@@ -1028,7 +1033,7 @@ theorem registered_collectionWritten : MultiInstance.CollectionWritten Registry.
     have one := Laws.MultiInstance.runOf?_keyed formed.keyed located member owns
     subst finished one
     obtain ⟨written, value, same, present⟩ := Laws.MultiInstance.finish_collects ctx found state aggregates named filled
-    refine ⟨[.complete found.occurrence .outgoing written .outward],
+    refine ⟨[.complete found.occurrence .outgoing (.values written) .outward],
       by rw [same, Laws.State.signal_eq, Laws.State.Queues, Laws.State.allSignals_append], written, value, ?_, present⟩
     rw [owns]
     exact List.mem_singleton_self _
@@ -1046,13 +1051,14 @@ theorem registered_stopsUncollected : MultiInstance.StopsUncollected Registry.ho
   · exact ⟨[], by rw [Laws.State.Queues, stood, List.append_nil], fun _ _ _ _ inside => absurd inside List.not_mem_nil⟩
   obtain ⟨_, _, _, queues⟩ := rest
   obtain ⟨new, queued, each⟩ := queues
-  refine ⟨new, queued, fun _ _ _ _ inside value present => ?_⟩
+  refine ⟨new, queued, fun _ _ _ _ inside => ?_⟩
   rcases each _ inside with ⟨_, _, _, same⟩ | ⟨_, same⟩ | ⟨_, same, writes, only⟩
   · cases same
   · cases same
   · obtain ⟨-, -, listed, -⟩ := Signal.complete.inj same
+    refine ⟨_, listed, fun value present => ?_⟩
     have one := only run member owns
-    subst listed one
+    subst one
     obtain ⟨slot, inside', open_⟩ := unfilled
     obtain ⟨filled, is⟩ := (writes name value present).2.1 slot inside'
     exact open_ filled is

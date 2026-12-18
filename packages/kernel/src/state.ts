@@ -15,6 +15,7 @@
 import {
   type Value, VariableEvent, assertNever, compareStrings, definitionRefEquals, elementEvent, programChildren, programElement, programItemScope, programProcessChildren,
   type Element, type ElementId, type FlowId, type Program,
+  LocalValues,
 } from "./il/types.js";
 import { type Binding, JobPhaseTag, type OpenKind, OpenKindTag } from "./state/wait.js";
 export {
@@ -191,6 +192,37 @@ export function instanceStatusName(status: InstanceStatus): string {
   return assertNever(status);
 }
 
+/** `Outputs`'s variants. */
+export enum OutputsTag {
+  Values = "values",
+  Activity = "activity",
+  Scope = "scope",
+}
+
+/**
+ * What a completing occurrence writes as it leaves, resolved by `step.ts` `resolveOutputs` when the completion runs
+ * (`Kernel.Outputs`).
+ */
+export type Outputs =
+  | { readonly tag: OutputsTag.Values; readonly writes: readonly Binding[] }
+  | {
+      readonly tag: OutputsTag.Activity;
+      readonly unconsumed: LocalValues;
+      readonly installed: readonly Binding[];
+      readonly values: readonly Binding[];
+    }
+  | { readonly tag: OutputsTag.Scope; readonly scope: ScopeOccurrenceId };
+
+/** `Outputs.values`. */
+export function outputValues(writes: readonly Binding[]): Outputs {
+  return { tag: OutputsTag.Values, writes };
+}
+
+/** `Outputs.activity`. */
+export function activityOutputs(unconsumed: LocalValues, installed: readonly Binding[], values: readonly Binding[]): Outputs {
+  return { tag: OutputsTag.Activity, unconsumed, installed, values };
+}
+
 /** Where writes land (`feature/data.ts`). */
 export enum WriteRule {
   /**
@@ -250,7 +282,7 @@ export type Signal =
       readonly tag: SignalTag.Complete;
       readonly occurrence: OccurrenceId;
       readonly leave: Leave;
-      readonly writes: readonly Binding[];
+      readonly outputs: Outputs;
       readonly rule: WriteRule;
     }
   | { readonly tag: SignalTag.Write; readonly scope: ScopeOccurrenceId; readonly writes: readonly Binding[]; readonly writer: Writer }
@@ -278,8 +310,8 @@ export type Signal =
   | { readonly tag: SignalTag.Release; readonly occurrence: OccurrenceId };
 
 /** `Signal.complete`. */
-export function completeSignal(occurrence: OccurrenceId, leave: Leave, writes: readonly Binding[], rule: WriteRule): Signal {
-  return { tag: SignalTag.Complete, occurrence, leave, writes, rule };
+export function completeSignal(occurrence: OccurrenceId, leave: Leave, outputs: Outputs, rule: WriteRule): Signal {
+  return { tag: SignalTag.Complete, occurrence, leave, outputs, rule };
 }
 
 export interface State {

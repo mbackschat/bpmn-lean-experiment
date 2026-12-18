@@ -218,16 +218,19 @@ def CollectsOnCompletion (hooks : Hooks) : Prop :=
       RunsFormed ctx.program state → OutputsNamed ctx.program loop → LoopOf ctx.program run.element loop →
       run ∈ state.slots.multiInstances → run.occurrence = occurrence.id → loop.outputCollection = some name →
       hooks.completeBody ctx header envelope loop occurrence state = .ok after →
-      ∃ new, Queues state after new ∧ ∀ queued ∈ new, ∀ writes value, (name, value) ∈ writes →
-        ((∃ id leave rule, queued = .complete id leave writes rule) ∨ ∃ scope writer, queued = .write scope writes writer) →
+      ∃ new, Queues state after new ∧
+        (∀ queued ∈ new, ∀ id leave outputs rule, queued = .complete id leave outputs rule → ∃ writes, outputs = .values writes) ∧
+        ∀ queued ∈ new, ∀ writes value, (name, value) ∈ writes →
+        ((∃ id leave rule, queued = .complete id leave (.values writes) rule) ∨ ∃ scope writer, queued = .write scope writes writer) →
         ∃ outputs, collectionItems value = some outputs ∧ Collects run (some outputs)) ∧
     ∀ (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence) (writes : List (String × Value)) (state after : State)
       (run : MultiInstanceRun) (loop : MultiInstance) (name : String),
       RunsFormed ctx.program state → OutputsNamed ctx.program loop → LoopOf ctx.program run.element loop →
       run ∈ after.slots.multiInstances → run.occurrence = body → loop.outputCollection = some name →
       hooks.instanceCompleted ctx body occurrence writes state = .ok after →
-      ∃ new, Queues state after new ∧ ∀ id leave written rule, Signal.complete id leave written rule ∈ new →
-        ∀ value, (name, value) ∈ written → ∃ outputs, collectionItems value = some outputs ∧ Collects run (some outputs)
+      ∃ new, Queues state after new ∧ ∀ id leave outputs rule, Signal.complete id leave outputs rule ∈ new →
+        ∃ written, outputs = .values written ∧
+          ∀ value, (name, value) ∈ written → ∃ outputs, collectionItems value = some outputs ∧ Collects run (some outputs)
 
 /-- A body's completion writes its output collection: under `MultiInstanceOutputs.aggregates`, once every slot of a body
 whose loop names an output collection is filled, the completion it newly queues (`Laws.State.Queues`) writes that
@@ -243,7 +246,7 @@ def CollectionWritten (hooks : Hooks) : Prop :=
       (∀ slot ∈ run.instances, ∃ output, slot = .completed output) →
       hooks.completeBody ctx header envelope loop occurrence state = .ok after →
       ∃ new, Queues state after new ∧
-        ∃ written value, Signal.complete occurrence.id .outgoing written .outward ∈ new ∧ (name, value) ∈ written) ∧
+        ∃ written value, Signal.complete occurrence.id .outgoing (.values written) .outward ∈ new ∧ (name, value) ∈ written) ∧
     ∀ (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence) (writes : List (String × Value)) (state after : State)
       (run : MultiInstanceRun) (loop : MultiInstance) (index : Nat) (name : String),
       RunsFormed ctx.program state → LoopOf ctx.program run.element loop → run ∈ state.slots.multiInstances →
@@ -252,7 +255,7 @@ def CollectionWritten (hooks : Hooks) : Prop :=
       ctx.program.options.multiInstanceOutputs = .aggregates → loop.outputCollection = some name →
       hooks.instanceCompleted ctx body occurrence writes state = .ok after →
       (∃ new, Queues state after new ∧
-        ∃ written value, Signal.complete body .outgoing written .outward ∈ new ∧ (name, value) ∈ written) ∨
+        ∃ written value, Signal.complete body .outgoing (.values written) .outward ∈ new ∧ (name, value) ∈ written) ∨
         Awaits after body index
 
 /-- An early stop writes no output collection: an instance's completion that leaves a slot of its body unfilled, as one
@@ -266,7 +269,7 @@ def StopsUncollected (hooks : Hooks) : Prop :=
     hooks.instanceCompleted ctx body occurrence writes state = .ok after → run ∈ after.slots.multiInstances →
     run.occurrence = body → (∃ slot ∈ run.instances, ∀ output, slot ≠ .completed output) →
     LoopOf ctx.program run.element loop → loop.outputCollection = some name →
-    ∃ new, Queues state after new ∧ ∀ id leave written rule, Signal.complete id leave written rule ∈ new →
-      ∀ value, (name, value) ∉ written
+    ∃ new, Queues state after new ∧ ∀ id leave outputs rule, Signal.complete id leave outputs rule ∈ new →
+      ∃ written, outputs = .values written ∧ ∀ value, (name, value) ∉ written
 
 end Kernel.Proofs.MultiInstance

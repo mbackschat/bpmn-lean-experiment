@@ -76,6 +76,7 @@ import {
   type State,
   orderedSelect,
   requested,
+  outputValues,
 } from "../../state.js";
 import {
   EvaluationTag, clearInside, crossed, ctxEndsInstance, ctxEvaluateBusinessKey, nameWithinBound, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
@@ -287,7 +288,7 @@ function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origi
     issuer: issuer.value,
   };
   return committed(signal({ ...fired, batchIntents: [...fired.batchIntents, intent] },
-    completeSignal(occurrence.id, throwLeave(payload), [], WriteRule.Outward)));
+    completeSignal(occurrence.id, throwLeave(payload), outputValues([]), WriteRule.Outward)));
 }
 
 /**
@@ -314,14 +315,14 @@ export function arriveThrow(ctx: Ctx, header: Header, payload: EventPayload, thr
   const origin: Origin = {
     element: header.id, scope: occurrence.scope, activation: occurrence.activation, thrower: occurrence.id, host: null, patch: [],
   };
-  const leave = (current: State): State => signal(current, completeSignal(occurrence.id, throwLeave(payload), [], WriteRule.Outward));
+  const leave = (current: State): State => signal(current, completeSignal(occurrence.id, throwLeave(payload), outputValues([]), WriteRule.Outward));
   const raiseEvent = (event: Raised): Outcome => committed(signal(leave(state), { tag: SignalTag.Raise, event, origin }));
   switch (thrown.tag) {
     case ThrowTag.None:
       return committed(leave(state));
     case ThrowTag.Terminate: {
       const left = signal(clearInside(state, ctxPositionLe(ctx, state), occurrence.scope, [occurrence.id]),
-        completeSignal(occurrence.id, leaveFlows([]), [], WriteRule.Outward));
+        completeSignal(occurrence.id, leaveFlows([]), outputValues([]), WriteRule.Outward));
       return committed(ctxEndsInstance(ctx, occurrence.scope)
         ? signal(left, { tag: SignalTag.EndInstance, status: InstanceStatus.Terminated, failure: null })
         : left);

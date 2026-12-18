@@ -62,6 +62,18 @@ structure Writer where
   input's marks are rejected (`TransientMark`, R-41). -/
   transients : List String := []
 
+/-- Guarded type: `Kernel.Step.Outputs` owns matching on it (`Step.resolveOutputs`). What a completing occurrence writes as it
+leaves: the `values` its feature resolved, a trigger's payload or a work's result, or the output parameters `Step`'s
+completion pipeline evaluates when the completion runs, so that what the pipeline runs before them is read by them, as
+CIB runs an element's end listeners and then destroys its scope, which runs the output parameters
+(`PvmAtomicOperationTransitionNotifyListenerEnd.java:40-58`, `ExecutionEntity.java:523-524`; R-18): an Activity's
+(`activity`), over its own frame with the values its work `installed` through it and the `values` it submits, and an
+idle Scope's (`scope`), none for a Scope an interrupting Event Sub-Process ended (BPMN 2.0.2 §13.3.2). -/
+inductive Outputs where
+  | values (writes : List (String × Value))
+  | activity (unconsumed : LocalValues) (installed values : List (String × Value))
+  | scope (scope : ScopeOccurrenceId)
+
 /-- Guarded type: `Kernel.Step` owns matching on it. The cross-feature protocol: a feature that needs another
 feature's mechanism enqueues a signal, and `Step` hands it to the owning hook before any token moves. -/
 inductive Signal where
@@ -69,7 +81,7 @@ inductive Signal where
   /-- Begin a flow-node occurrence without a token. -/
   | begin (request : BeginRequest)
   /-- The occurrence is done: `Step`'s one completion pipeline runs. -/
-  | complete (occurrence : OccurrenceId) (leave : Leave) (writes : List (String × Value)) (rule : WriteRule)
+  | complete (occurrence : OccurrenceId) (leave : Leave) (outputs : Outputs) (rule : WriteRule)
   /-- Write without ending an occurrence: outputs passed by a non-interrupting Escalation, an external variable
   command (`EscalationHandler:60`, PC-SCOPE-06). -/
   | write (scope : ScopeOccurrenceId) (writes : List (String × Value)) (writer : Writer)

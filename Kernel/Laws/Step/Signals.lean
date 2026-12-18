@@ -31,18 +31,18 @@ theorem begin_inj {request other : BeginRequest} (same : Signal.begin request = 
   Signal.begin.inj same
 
 /-- Queued completions that are one complete one occurrence, by one leave, with one set of writes under one rule. -/
-theorem complete_inj {id other : OccurrenceId} {leave leave' : Leave} {writes writes' : List (String × Value)}
+theorem complete_inj {id other : OccurrenceId} {leave leave' : Leave} {writes writes' : Outputs}
     {rule rule' : WriteRule} (same : Signal.complete id leave writes rule = .complete other leave' writes' rule') :
     id = other ∧ leave = leave' ∧ writes = writes' ∧ rule = rule' :=
   Signal.complete.inj same
 
 /-- A queued write is no completion. -/
-theorem write_ne_complete {scope : ScopeOccurrenceId} {written writes : List (String × Value)} {writer : Writer}
+theorem write_ne_complete {scope : ScopeOccurrenceId} {written : List (String × Value)} {writes : Outputs} {writer : Writer}
     {rule : WriteRule} {id : OccurrenceId} {leave : Leave} : Signal.write scope written writer ≠ .complete id leave writes rule := fun same => by
   cases same
 
 /-- A queued completion is no begin, reservation or compensation. -/
-theorem complete_apart {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)} {rule : WriteRule} :
+theorem complete_apart {id : OccurrenceId} {leave : Leave} {writes : Outputs} {rule : WriteRule} :
     (∀ request, Signal.begin request ≠ .complete id leave writes rule) ∧
       (∀ element scope leave' writes' rule', Signal.occur element scope leave' writes' rule' ≠ .complete id leave writes rule) ∧
       ∀ scope activity trigger leave' resume, Signal.compensate scope activity trigger leave' resume ≠ .complete id leave writes rule :=

@@ -111,6 +111,7 @@ import {
   activationRoleIsJob,
   cancelsInstances,
   lookupRun,
+  outputValues,
 } from "../state.js";
 import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, inside, interruptedIn, leaveScope, type Ctx } from "../hooks.js";
 import { dropRuns, eraseRun, retain, startRun, storeRun, unholdRun } from "../state/summarized.js";
@@ -420,7 +421,7 @@ function resumeThrower(state: State, scope: ScopeOccurrenceId, resume: Resume | 
   if (resume === null) return committed(state);
   switch (resume.tag) {
     case ResumeTag.Complete:
-      return committed(signal(state, completeSignal(resume.occurrence, resume.leave, [], WriteRule.Outward)));
+      return committed(signal(state, completeSignal(resume.occurrence, resume.leave, outputValues([]), WriteRule.Outward)));
     case ResumeTag.Occur:
       return committed(signal(state, {
         tag: SignalTag.Occur,

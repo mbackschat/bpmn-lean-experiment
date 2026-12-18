@@ -154,7 +154,7 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
     inv (state.signal (.complete occurrence.id leave writes rule))
   /-- The leave of a raising Activity, the raise's settled host (`Feature.Propagation.raisedLeave`). -/
   hostLeave : ∀ state host, inv state → Laws.State.Settled state host →
-    inv (state.signal (.complete host .raised [] .outward))
+    inv (state.signal (.complete host .raised (.values []) .outward))
   /-- A raise from a begun occurrence that stands, at its element, scope occurrence and activation, which a begin from a
   state that kept `inv` began. -/
   raise : ∀ state raised occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →

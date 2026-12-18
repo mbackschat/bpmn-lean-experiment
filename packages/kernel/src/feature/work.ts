@@ -27,7 +27,6 @@ import {
   WorkTag,
   assertNever,
   candidateSplit,
-  distinctCount,
   isAscii,
   parseJavaInt,
   taskPriority,
@@ -118,10 +117,12 @@ import {
   type OccurrenceId, ownVariables, insertVariableIfNew, type Variables, variableList, keyOf,
   requested,
   recordDecision, type DecisionEvaluation,
+  activityOutputs, outputValues,
 } from "../state.js";
 import {
-  EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxLastPath, ctxOutputReads, ctxRecordedIssuer, ctxRequireMappings, deliveryTriggerChannel, evalContext, hold,
+  EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxLastPath, ctxOutputReads, ctxRecordedIssuer, ctxRequireMappings, deliveryTriggerChannel, evalContext, hold,
   behind, cutCause, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, stateCrossJob, type Ctx,
+  ctxActivityScope, ctxCompletionOutputs,
 } from "../hooks.js";
 import { rekindItem } from "../state/summarized.js";
 import * as Call from "./work/call.js";
@@ -176,48 +177,7 @@ function fireTimeout(item: OpenItem, timer: TimerDetail, logicalTimeMs: number, 
   const next = timerFollowUp(timer);
   const armed = next === null ? closed
     : openSubscription(closed, { tag: OpenKindTag.Timer, detail: next }, item.element, item.scope, item.site)[0];
-  return committed(signal(armed, completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward)));
-}
-
-/**
- * The outputs a completion writes, from the values it submits. The submission must be exactly the Activity's OutputSet
- * (BPMN 2.0.2 §10.4.1): every output mapping evaluates against the submitted values alone, no name is submitted twice,
- * and no submitted value is superfluous (dropping it leaves the outputs evaluable). Anything else is rejected, so a
- * completion never commits a partial or unmediated write. Under `LocalValues.ActivityLocals` a superfluous value is an
- * Activity local that ends with the Activity, never written (CIB-EXT-0015). The mappings also read `scope` behind the
- * submitted values (`activityScope`), and `installed`, the values the completion set through the Activity's frame
- * before its outputs run, where that write left them (`ctxOutputReads`); no name is installed twice either.
- */
-function completionOutputs(
-  ctx: Ctx,
-  nowMs: number,
-  unconsumed: LocalValues,
-  mappings: readonly Mapping[],
-  scope: readonly [readonly Binding[], readonly Binding[]],
-  installed: readonly Binding[],
-  values: readonly Binding[],
-): Result<readonly Binding[]> {
-  const evaluated = (variables: readonly Binding[]): Result<readonly Binding[] | null> =>
-    ctxEvaluateMappingsWith(ctx, ctxOutputReads(ctx, nowMs, [...variables, ...scope[0]], installed, scope[1]), mappings);
-  const fills = (variables: readonly Binding[]): boolean => {
-    const result = evaluated(variables);
-    return result.ok && result.value !== null;
-  };
-  const names = values.map(([name]) => name);
-  const given = [...names, ...installed.map(([name]) => name)];
-  if (distinctCount(given) !== given.length) return failed(FailureTag.Rejected, "duplicate-output");
-  const written = evaluated(values);
-  if (!written.ok) return failedWith(written.failure);
-  if (written.value === null) return failed(FailureTag.Rejected, "output-unavailable");
-  switch (unconsumed) {
-    case LocalValues.ActivityLocals:
-      return committed(written.value);
-    case LocalValues.OutputSet:
-      return names.some((name) => fills(values.filter(([other]) => other !== name)))
-        ? failed(FailureTag.Rejected, "undeclared-output")
-        : committed(written.value);
-  }
-  return assertNever(unconsumed);
+  return committed(signal(armed, completeSignal(item.id.occurrence, leaveFlows([]), outputValues([]), WriteRule.Outward)));
 }
 
 /**
@@ -574,16 +534,14 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
   // An instance of a Multi-Instance body, the only occurrence of a looping Activity this hook sees, follows the token
   // its body began on; admission refuses a looping compensation handler (`compensation.handlerMultiInstance`).
   const begunByToken = occurrence.incoming !== null || payload.envelope.multiInstance !== null || handler;
-  const complete = (current: State): State => signal(current, completeSignal(occurrence.id, leaveOutgoing, [], WriteRule.Outward));
+  const complete = (current: State): State => signal(current, completeSignal(occurrence.id, leaveOutgoing, outputValues([]), WriteRule.Outward));
   const work = payload.work;
   switch (work.tag) {
     case WorkTag.None: {
       // A plain Task completes with the empty submission; its output parameters, which admission admits only where
       // they read the Task's own scope (`activity.outputMappings`), are written as it leaves (CIB-EXT-0031).
-      const written = completionOutputs(ctx, entered.logicalTimeMs, LocalValues.OutputSet, payload.envelope.outputs,
-        activityScope(ctx, entered, occurrence.id, occurrence.scope), [], []);
-      if (!written.ok) return failedWith(written.failure);
-      return committed(signal(entered, completeSignal(occurrence.id, leaveOutgoing, written.value, WriteRule.Outward)));
+      return committed(signal(entered, completeSignal(occurrence.id, leaveOutgoing, activityOutputs(LocalValues.OutputSet, [], []),
+        WriteRule.Outward)));
     }
     case WorkTag.Manual:
       return committed(complete(entered));
@@ -642,19 +600,18 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
  * the result where that write left it, behind an earlier output's write of its name unless a task-local holds it
  * (`ctxOutputReads`), and a result no output reads is no error.
  */
-function evaluateDecision(hooks: WorkHooks, ctx: Ctx, payload: ActivityPayload, work: RuleWork, occurrence: Occurrence,
+function evaluateDecision(hooks: WorkHooks, ctx: Ctx, _payload: ActivityPayload, work: RuleWork, occurrence: Occurrence,
   begun: State): Outcome {
   const scope = ownScope(begun, occurrence.id, occurrence.scope);
   const decided = hooks.runDecision(ctx.program, work, evalContext(begun, ctx.program, scope).variables);
   if (!decided.ok) return decided;
   const [writes, evaluation] = decided.value;
   const state = recordDecision(begun, { occurrence: keyOf(begun, occurrence), evaluation });
-  const written = completionOutputs(ctx, state.logicalTimeMs, LocalValues.ActivityLocals, payload.envelope.outputs, activityScope(ctx, state, occurrence.id, occurrence.scope), writes, []);
-  if (!written.ok) return failedWith(written.failure);
   const source: WriteSource = { tag: WriteSourceTag.Occurrence, key: keyOf(state, occurrence) };
   const result = writes.length === 0 ? state
     : signal(state, { tag: SignalTag.Write, scope, writes, writer: { rule: WriteRule.Outward, source } });
-  return committed(signal(result, completeSignal(occurrence.id, leaveOutgoing, written.value, WriteRule.Outward)));
+  return committed(signal(result, completeSignal(occurrence.id, leaveOutgoing, activityOutputs(LocalValues.ActivityLocals, writes, []),
+    WriteRule.Outward)));
 }
 
 /** One Multi-Instance instance submits exactly its output data item, written locally to the instance. */
@@ -729,25 +686,23 @@ export function completeUserTask(
         writer: { rule: WriteRule.Outward, source: occurrenceSource(state, item.id.occurrence) },
       })
       : state;
-    return committed(signal(installed, completeSignal(item.id.occurrence, leaveOutgoing, values, WriteRule.Own)));
+    return committed(signal(installed, completeSignal(item.id.occurrence, leaveOutgoing, outputValues(values), WriteRule.Own)));
   }
   const submission = ctx.program.options.submission;
   switch (submission) {
     case SubmissionRule.InstallsVariables: {
       // dynamic-only(extension CIB-LIM-0020): a submission's names are the run's data.
       if (shadowsCounter(ctx, payload.envelope, values)) return failed(FailureTag.Unsupported, "multiInstance.resultShadowsInstance");
-      const written = completionOutputs(ctx, state.logicalTimeMs, LocalValues.ActivityLocals, payload.envelope.outputs, outputScope(ctx, state, item), values, []);
-      if (!written.ok) return failedWith(written.failure);
       const installed = signal(state, {
         tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: values,
         writer: { rule: WriteRule.Outward, source: occurrenceSource(state, item.id.occurrence) },
       });
-      return committed(signal(installed, completeSignal(item.id.occurrence, leaveOutgoing, written.value, WriteRule.Outward)));
+      return committed(signal(installed, completeSignal(item.id.occurrence, leaveOutgoing, activityOutputs(LocalValues.ActivityLocals, values, []),
+        WriteRule.Outward)));
     }
     case SubmissionRule.OutputSet: {
-      const written = completionOutputs(ctx, state.logicalTimeMs, LocalValues.OutputSet, payload.envelope.outputs, outputScope(ctx, state, item), [], values);
-      if (!written.ok) return failedWith(written.failure);
-      return committed(signal(state, completeSignal(item.id.occurrence, leaveOutgoing, written.value, WriteRule.Outward)));
+      return committed(signal(state, completeSignal(item.id.occurrence, leaveOutgoing, activityOutputs(LocalValues.OutputSet, [], values),
+        WriteRule.Outward)));
     }
   }
   return assertNever(submission);
@@ -758,25 +713,9 @@ export function completeUserTask(
  * execution (`OutputParameter.java:47`).
  */
 function outputScope(ctx: Ctx, state: State, item: OpenItem): readonly [readonly Binding[], readonly Binding[]] {
-  return activityScope(ctx, state, item.id.occurrence, item.scope);
+  return ctxActivityScope(ctx, state, item.id.occurrence, item.scope);
 }
 
-/**
- * The frame the outputs of the Activity occurrence `occurrence` in `scope` read besides the submitted values: nothing
- * under the standards reading; under `OutputContext.ActivityScope` (CIB-EXT-0031) its own locals, the captured inputs,
- * and the chain from `scope`, into which the outputs are written, which `ctxOutputReads` orders.
- */
-function activityScope(ctx: Ctx, state: State, occurrence: OccurrenceId, scope: ScopeOccurrenceId): readonly [readonly Binding[], readonly Binding[]] {
-  switch (ctx.program.options.outputContext) {
-    case OutputContext.Submission:
-      return [[], []];
-    case OutputContext.ActivityScope: {
-      const local = localScope(state, occurrence);
-      return [local === null ? [] : ownVariables(state, local), visible(state, ctx.program, scope)];
-    }
-  }
-  return assertNever(ctx.program.options.outputContext);
-}
 
 /** Where the local values of an Activity's or throw Event's occurrence live (`localPlace`). */
 enum LocalPlaceTag {
@@ -859,11 +798,11 @@ function raisedLocals(place: LocalPlace, source: WriteSource, scope: ScopeOccurr
  * condition has run, so the condition reads them (CIB-EXT-0015; EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result
  * locals); every other completion writes its outputs outward.
  */
-function effectCompletion(place: LocalPlace, rule: LocalValues, occurrence: OccurrenceId, written: readonly Binding[],
+function effectCompletion(place: LocalPlace, rule: LocalValues, occurrence: OccurrenceId, own: readonly Binding[],
   patch: readonly Binding[]): Signal {
   return place.tag === LocalPlaceTag.Instance && rule === LocalValues.ActivityLocals
-    ? completeSignal(occurrence, leaveOutgoing, patch, WriteRule.Own)
-    : completeSignal(occurrence, leaveOutgoing, written, WriteRule.Outward);
+    ? completeSignal(occurrence, leaveOutgoing, outputValues(patch), WriteRule.Own)
+    : completeSignal(occurrence, leaveOutgoing, activityOutputs(rule, own, patch), WriteRule.Outward);
 }
 
 /**
@@ -892,8 +831,12 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
       const results = activity === null ? [] : workResults(activity[1].work);
       const own = outcome.outputs.filter(([name]) => results.includes(name));
       const rest = outcome.outputs.filter(([name]) => !results.includes(name));
-      const written = completionOutputs(ctx, state.logicalTimeMs, rule, mappings, outputScope(ctx, state, item), own, rest);
-      if (!written.ok) return failedWith(written.failure);
+      // An instance that is its own frame writes no outputs under `ActivityLocals` (`effectCompletion`), but a failure
+      // of theirs still fails the result, so they are evaluated here for it.
+      if (place.tag === LocalPlaceTag.Instance && rule === LocalValues.ActivityLocals) {
+        const written = ctxCompletionOutputs(ctx, state.logicalTimeMs, rule, mappings, outputScope(ctx, state, item), own, rest);
+        if (!written.ok) return failedWith(written.failure);
+      }
       const installed = own.length === 0 ? state
         : signal(state, {
           tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: own,
@@ -901,7 +844,7 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
         });
       const kept = localWrites(place, occurrenceSource(state, item.id.occurrence), item.scope, locals(rest), installed);
       if (!kept.ok) return kept;
-      return committed(signal(kept.value, effectCompletion(place, rule, item.id.occurrence, written.value, rest)));
+      return committed(signal(kept.value, effectCompletion(place, rule, item.id.occurrence, own, rest)));
     }
     case EffectOutcomeTag.BusinessFailure: {
       const admitted = admitValues(ctx.program.options.bounds, outcome.outputs.map(([, value]) => value));
@@ -945,8 +888,8 @@ function errorExitOutputs(ctx: Ctx, state: State, host: OccurrenceId, origin: Or
   installed: readonly Binding[]): Result<readonly Binding[]> {
   switch (ctx.program.options.errorPathOutputs) {
     case ErrorPathOutputs.Mapped:
-      return completionOutputs(ctx, state.logicalTimeMs, ctx.program.options.localValues, envelope?.outputs ?? [],
-        activityScope(ctx, state, host, origin.scope), installed, origin.patch);
+      return ctxCompletionOutputs(ctx, state.logicalTimeMs, ctx.program.options.localValues, envelope?.outputs ?? [],
+        ctxActivityScope(ctx, state, host, origin.scope), installed, origin.patch);
     case ErrorPathOutputs.None:
       return committed([]);
   }
@@ -1099,7 +1042,7 @@ export function triggerActivity(
       }
       const installed = admitValues(ctx.program.options.bounds, delivery.variables.map(([, value]) => value));
       if (!installed.ok) return failedWith(installed.failure);
-      return committed(signal(state, completeSignal(item.id.occurrence, leaveOutgoing, [...mapped, ...delivery.variables], WriteRule.Outward)));
+      return committed(signal(state, completeSignal(item.id.occurrence, leaveOutgoing, outputValues([...mapped, ...delivery.variables]), WriteRule.Outward)));
     }
   }
   return assertNever(fired);

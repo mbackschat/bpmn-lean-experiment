@@ -216,7 +216,7 @@ theorem fire_eq (boundary : Boundary) (host reserved : Option OccurrenceId) (sco
     (writes : List (String × Value)) (state : State) : boundary.fire host reserved scope writes state =
       (if boundary.interrupting then host.elim state (state.signal <| .cancel ·) else state).signal
         (reserved.elim (.occur boundary.id scope (.flows boundary.outgoing) writes .outward)
-          (.complete · (.flows boundary.outgoing) writes .outward)) := by
+          (.complete · (.flows boundary.outgoing) (.values writes) .outward)) := by
   unfold Boundary.fire
   cases boundary.interrupting <;> cases host <;> cases reserved <;> rfl
 

@@ -140,7 +140,7 @@ def staleKey : OccurrenceId := { scope := State.root, element := ⟨"E"⟩, ordi
 def staleComplete (f : FlowId) : State :=
   { instanceId := "I", scopeMap := (∅ : ScopeMap).insert State.root { id := State.root, element := none, position := 0 }
     occurrenceOrdinals := (∅ : TreeMap ScopeSlot Nat compare).insert { parent := State.root, element := ⟨"E"⟩ } 1
-    batchSignals := [.occur ⟨"E"⟩ State.root .outgoing [] .outward, .complete staleKey (.flows [f]) [] .outward]
+    batchSignals := [.occur ⟨"E"⟩ State.root .outgoing [] .outward, .complete staleKey (.flows [f]) (.values []) .outward]
     slots := { instances := rootInstances } }
 
 /-- The removed occurrence's number, the reservation's element and scope occurrence. -/
@@ -154,7 +154,7 @@ theorem unpaired_emit_rejected (f : FlowId) (ends : (topCalled program definitio
       (∃ writes rule, Signal.complete staleOccurrence.id (.flows [f]) writes rule ∈ (staleComplete f).batchSignals) ∧
       ¬ PlacedLane (topCalled program definition) ((staleComplete f).emit [f] staleOccurrence.scope) := by
   refine ⟨⟨.outgoing, [], .outward, List.mem_cons_self ..⟩,
-    ⟨[], .outward, List.mem_cons_of_mem _ (List.mem_singleton_self _)⟩,
+    ⟨(.values []), .outward, List.mem_cons_of_mem _ (List.mem_singleton_self _)⟩,
     fun lane => ?_⟩
   rw [Laws.State.emit_eq] at lane
   exact rootOnly_misplaced program definition

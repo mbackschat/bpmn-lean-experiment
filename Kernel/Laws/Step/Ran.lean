@@ -206,7 +206,7 @@ inductive Performed (hooks : Hooks) (ctx : Ctx) : Signal → State → State →
       hooks.raise ctx event origin state = .ok after → Performed hooks ctx (.raise event origin) state after
   | onBegin {request : BeginRequest} {state after : State} :
       begin hooks ctx request state = .ok after → Performed hooks ctx (.begin request) state after
-  | onComplete {occurrence : OccurrenceId} {leave : Leave} {writes : List (String × Value)} {rule : WriteRule} {state after : State} :
+  | onComplete {occurrence : OccurrenceId} {leave : Leave} {writes : Outputs} {rule : WriteRule} {state after : State} :
       complete hooks ctx occurrence leave writes rule state = .ok after →
       Performed hooks ctx (.complete occurrence leave writes rule) state after
   | onWrite {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer} {state after : State} :
@@ -217,7 +217,7 @@ inductive Performed (hooks : Hooks) (ctx : Ctx) : Signal → State → State →
       Performed hooks ctx (.remove scope names source) state after
   | onOccur {element : ElementId} {scope : ScopeOccurrenceId} {leave : Leave} {writes : List (String × Value)}
       {rule : WriteRule} {state after : State} : ScopeStands state scope →
-      complete hooks ctx (state.reserve element scope).2.id leave writes rule (state.reserve element scope).1 = .ok after →
+      complete hooks ctx (state.reserve element scope).2.id leave (.values writes) rule (state.reserve element scope).1 = .ok after →
       Performed hooks ctx (.occur element scope leave writes rule) state after
   | onCancel {occurrence : OccurrenceId} {state : State} :
       Performed hooks ctx (.cancel occurrence) state (state.cancelOccurrence ctx.positionLe occurrence)

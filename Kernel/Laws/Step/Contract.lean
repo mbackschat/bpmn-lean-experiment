@@ -313,7 +313,7 @@ def placing : Signal → Bool
   | .remove _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationReady _ _ _ | .release _ => false
 
 /-- A completion by no named flow places nothing. -/
-theorem placing_complete {occurrence : OccurrenceId} {leave : Leave} {writes : List (String × Value)} {rule : WriteRule}
+theorem placing_complete {occurrence : OccurrenceId} {leave : Leave} {writes : Outputs} {rule : WriteRule}
     (unnamed : ∀ selected, leave = .flows selected → selected = []) :
     placing (.complete occurrence leave writes rule) = false := by
   cases leave with
@@ -321,7 +321,7 @@ theorem placing_complete {occurrence : OccurrenceId} {leave : Leave} {writes : L
   | outgoing | raised => rfl
 
 /-- A completion by named flows places work. -/
-theorem placing_named {occurrence : OccurrenceId} {selected : List FlowId} {writes : List (String × Value)} {rule : WriteRule}
+theorem placing_named {occurrence : OccurrenceId} {selected : List FlowId} {writes : Outputs} {rule : WriteRule}
     (named : selected ≠ []) : placing (.complete occurrence (.flows selected) writes rule) = true := by
   simpa [placing] using named
 
@@ -1150,7 +1150,7 @@ which says where it comes from (`Laws.Flow.LeavesFrom`, `CompletionFrom`):
 `Laws.Step.complete_keeps` gives it from the hook contract, `Phases` and `PipelinePhases`, and the walk of
 `Laws.Step.Keeps` takes it as a premise. -/
 def PipelineKeeps (hooks : Hooks) (inv : Program → State → Prop) : Prop :=
-  ∀ (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (writes : List (String × Value)) (rule : WriteRule) (state after : State),
+  ∀ (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (writes : Outputs) (rule : WriteRule) (state after : State),
     inv ctx.program state → (∀ request, Laws.State.Queued state request → id ∉ Laws.State.names request) →
     (∀ occurrence ∈ state.occurrences, occurrence.id = id → ¬ Laws.State.StagedInstance occurrence) →
     (∀ occurrence ∈ state.occurrences, occurrence.id = id →

@@ -318,7 +318,7 @@ theorem Ended.done {inv : State → Prop} {settled : State → OccurrenceId → 
 
 theorem Ended.complete {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program} (ops : RunsOps program inv settled)
     {state ended : State} {scope : ScopeOccurrenceId} (done : Ended inv settled scope state ended) {id : OccurrenceId}
-    (completes : settled state id) (leave : Leave) (writes : List (String × Value)) (rule : WriteRule)
+    (completes : settled state id) (leave : Leave) (writes : Outputs) (rule : WriteRule)
     (resumed : ∃ held, inv held ∧ ∃ run ∈ held.slots.compensation.runs, run.resume = some (.complete id leave)) :
     Advanced inv settled scope state (ended.signal (.complete id leave writes rule)) :=
   done.queue ops (ops.complete _ _ _ _ _ done.1 (done.2.1.2.2.1 _ completes) resumed)
@@ -633,7 +633,7 @@ theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId �
 whichever way it resumes. -/
 theorem resumed_untriggered {onEnd : RunEnd} {ended after : State}
     (completes : ∀ occurrence leave, onEnd = .resume (some (.complete occurrence leave)) →
-      after = ended.signal (.complete occurrence leave [] .outward))
+      after = ended.signal (.complete occurrence leave (.values []) .outward))
     (occurs : ∀ element at_ leave, onEnd = .resume (some (.occur element at_ leave)) →
       after = ended.signal (.occur element at_ leave [] .outward))
     (raises : ∀ code message, onEnd = .resume (some (.raise code message)) →

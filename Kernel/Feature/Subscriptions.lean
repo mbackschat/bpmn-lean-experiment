@@ -403,11 +403,11 @@ def fireCatch (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscript
   let (state, values) ← admitFiring hooks ctx subscription item fired state
   let state := state.closeItem item.id
   let state := match gateway with
-    | some gateway => (state.disarm gateway).signal (.complete gateway (.flows []) [] .outward)
+    | some gateway => (state.disarm gateway).signal (.complete gateway (.flows []) (.values []) .outward)
     | none => state
   let held := ((state.localScope? item.id.occurrence).map state.ownVariables).getD []
   let outward := values.filter fun (name, _) => !held.any (·.1 == name)
-  .ok (state.signal (.complete item.id.occurrence .outgoing outward .outward))
+  .ok (state.signal (.complete item.id.occurrence .outgoing (.values outward) .outward))
 
 /-- An Event Sub-Process start fired: an interrupting start closes and at once withdraws the boundaries of the
 Sub-Process it interrupts (`State.withdrawHost`, CIB-INT-0044) and every item inside its scope occurrence, so a later
@@ -454,19 +454,19 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
   match job.phase with
   | .after flow =>
     if outgoing.any (·.contains flow) then
-      .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows [flow]) [] .outward))
+      .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows [flow]) (.values []) .outward))
     else .error (.semanticFailure .invariant "job-flow-unlisted")
   | .before incoming =>
     if incoming.all (ctx.program.target? · == some item.element) then
-      .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
+      .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)).signal
         (.begin { element := item.element, scope := item.scope, incoming }))
     else .error (.semanticFailure .invariant "job-arrival-elsewhere")
   | .finish =>
     if outgoing.any (·.isEmpty) then
-      .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward))
+      .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward))
     else .error (.semanticFailure .invariant "job-finish-with-outflow")
   -- An instance's `asyncAfter` job (R-04) completes its anchor by no flow, whose continuation counts the instance.
-  | .counted => .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward))
+  | .counted => .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward))
   -- An instance's job stands at the `staged` site, which `trigger` hands to `fireInstance`
   -- (`Laws.Subscriptions.fireJob_unstaged`).
   | .staged => .error (.semanticFailure .invariant "job-instance-at-job-site")
@@ -477,7 +477,7 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
     match item.scope.parent?, item.scope.segments.head? with
     | some run, some segment =>
       if segment.element == item.element then
-        .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
+        .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)).signal
           (.begin { element := item.element, scope := item.scope
                     continuation := .compensation (state.publishedIn ctx.program run) }))
       else .error (.semanticFailure .invariant "job-handler-elsewhere")

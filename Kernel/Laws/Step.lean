@@ -32,6 +32,9 @@ ran; `Kernel.Laws.Step.Keeps` carries an invariant through `Step.step` from thes
 composes them with the feature lemmas, never opening a body.
 -/
 
+-- guard-exception(10): the body equations read `Kernel.Step`'s bodies, which only this module may open (guard 5);
+-- 2026-12-18: the completion pipeline's outputs stage took it past the ceiling, and `complete_continues` needs that body.
+
 public section
 
 namespace Kernel.Laws.Step
@@ -946,16 +949,18 @@ theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {
     | exact .inr (.inr (.inr (.inr (.inr ran))))
 
 /-- The completion pipeline (`Step.complete`): a committed completion found its occurrence; its reservation, if it
-is one, starts, its own items close, `Hooks.leave` disarms what hangs on it, `Hooks.select` resolves how it leaves,
-`Hooks.writeOutputs` makes its writes, and it finishes (`Finishes`). -/
-theorem complete_ok {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)}
-    {rule : WriteRule} {state after : State} (ran : complete hooks ctx id leave writes rule state = .ok after) :
+is one, starts, its outputs resolve (`Step.resolveOutputs`), which changes no state, its own items close, `Hooks.leave`
+disarms what hangs on it, `Hooks.select` resolves how it leaves, `Hooks.writeOutputs` makes its writes, and it finishes
+(`Finishes`). -/
+theorem complete_ok {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {outputs : Outputs}
+    {rule : WriteRule} {state after : State} (ran : complete hooks ctx id leave outputs rule state = .ok after) :
     ∃ occurrence sourceType begun left selected written,
         state.occurrence? id = some occurrence ∧ ctx.program.sourceType? occurrence.element = some sourceType ∧
         hooks.leave ctx (state.startReserved occurrence sourceType).2
           ((state.startReserved occurrence sourceType).1.closeOwnItems id) = .ok left ∧
         begun = (state.startReserved occurrence sourceType).2 ∧
-        hooks.select ctx begun leave left = .ok selected ∧
+        hooks.select ctx begun leave left = .ok selected ∧ ∃ writes,
+        resolveOutputs ctx begun outputs (state.startReserved occurrence sourceType).1 = .ok writes ∧
         hooks.writeOutputs ctx begun.scope writes { rule, source := .occurrence (left.keyOf begun) } left = .ok written ∧
         Finishes hooks ctx id begun writes selected written after := by
   unfold complete at ran
@@ -969,11 +974,12 @@ theorem complete_ok {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Lea
       simp only [known] at ran
       rcases reserved : state.startReserved occurrence sourceType with ⟨started, begun⟩
       simp only [reserved] at ran
+      obtain ⟨writes, resolving, ran⟩ := bind_ok ran
       obtain ⟨left, leaving, ran⟩ := bind_ok ran
       obtain ⟨selected, selecting, ran⟩ := bind_ok ran
       obtain ⟨written, writing, ran⟩ := bind_ok ran
       refine ⟨occurrence, sourceType, begun, left, selected, written, rfl, known, by simpa [reserved] using leaving,
-        by simp [reserved], selecting, writing, ?_⟩
+        by simp [reserved], selecting, writes, by simpa [reserved] using resolving, writing, ?_⟩
       split at ran
       · exact .raised ran
       · obtain ⟨retained, retaining, ran⟩ := bind_ok ran
@@ -998,11 +1004,13 @@ facts of `SignalWork.perform` itself are `Kernel.Laws.Step.Stale`'s. -/
 of source type `sourceType`: it started the reservation and closed its items, the pipeline's hooks left (`left`),
 selected `selected`, which is no raise, wrote (`written`) and retained (`retained`), and `mid` is the state once the
 occurrence's record is removed, on which `Step.continueAfter` runs. -/
-structure Continues (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (writes : List (String × Value))
-    (rule : WriteRule) (state : State) (occurrence : Occurrence) (sourceType : String) (left written retained : State)
-    (selected : Leave) (mid : State) : Prop where
+structure Continues (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (outputs : Outputs)
+    (writes : List (String × Value)) (rule : WriteRule) (state : State) (occurrence : Occurrence) (sourceType : String)
+    (left written retained : State) (selected : Leave) (mid : State) : Prop where
   found : state.occurrence? id = some occurrence
   known : ctx.program.sourceType? occurrence.element = some sourceType
+  resolves : resolveOutputs ctx (state.startReserved occurrence sourceType).2 outputs
+    (state.startReserved occurrence sourceType).1 = .ok writes
   departs : hooks.leave ctx (state.startReserved occurrence sourceType).2
     ((state.startReserved occurrence sourceType).1.closeOwnItems id) = .ok left
   selects : hooks.select ctx (state.startReserved occurrence sourceType).2 leave left = .ok selected
@@ -1014,17 +1022,19 @@ structure Continues (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (leave : Lea
 
 /-- A completion that reached its continuation (`Continues`) is that continuation's outcome, run on `mid` with the
 occurrence begun, then journalled: the only call `Step.complete` makes of a continuation's hook. -/
-theorem complete_continues {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave}
+theorem complete_continues {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {outputs : Outputs}
     {writes : List (String × Value)} {rule : WriteRule} {state : State} {occurrence : Occurrence} {sourceType : String}
     {left written retained : State} {selected : Leave} {mid : State}
-    (reaches : Continues hooks ctx id leave writes rule state occurrence sourceType left written retained selected mid) :
-    complete hooks ctx id leave writes rule state =
+    (reaches : Continues hooks ctx id leave outputs writes rule state occurrence sourceType left written retained selected
+      mid) :
+    complete hooks ctx id leave outputs rule state =
       (deferred ctx.program (mid.recordEnd (written.keyOf { occurrence with begun := true })
           (if written.interruptedIn id then .cancelled else .completed))
         (continueAfter hooks ctx { occurrence with begun := true } selected writes mid)).bind
         fun after => .ok (after.recordEnd (written.keyOf { occurrence with begun := true })
           (if written.interruptedIn id then .cancelled else .completed)) := by
   have begun := Laws.State.startReserved_snd state occurrence sourceType
+  have resolves := reaches.resolves
   have departs := reaches.departs
   have selects := reaches.selects
   have wrote := reaches.wrote
@@ -1033,19 +1043,19 @@ theorem complete_continues {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leav
   unfold Step.complete
   simp only [reaches.found, reaches.known]
   rcases reserved : state.startReserved occurrence sourceType with ⟨started, starting⟩
-  rw [reserved] at departs selects wrote retains begun
+  rw [reserved] at resolves departs selects wrote retains begun
   subst begun
-  simp only [departs, selects, wrote, bind, Except.bind]
+  simp only [resolves, departs, selects, wrote, bind, Except.bind]
   cases selected with
   | raised => exact (reaches.unraised (Eq.refl _)).elim
   | outgoing | flows _ => simp only [retains]
 
-theorem complete_absent {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)}
+theorem complete_absent {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : Outputs}
     {rule : WriteRule} {state : State} (absent : state.occurrence? id = none) :
     complete hooks ctx id leave writes rule state = .error (.semanticFailure .invariant "queued-work-occurrence-gone") := by
   simp [complete, absent]
 
-theorem complete_occurrence_gone {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)}
+theorem complete_occurrence_gone {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : Outputs}
     {rule : WriteRule} {state : State} (absent : state.occurrence? id = none) : dispatchSignal hooks ctx
       (.complete id leave writes rule) state = .error (.semanticFailure .invariant "queued-work-occurrence-gone") := by
   rw [dispatchSignal_eq]

@@ -711,7 +711,7 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
           fun o inside id => .inl (released.2 o inside id), fun _ none => by cases none⟩
         (side.closeItem holds.2 item.id)⟩
   jobBegin s item incoming holds member site ends :=
-    have completed := ops.closeComplete s item (.flows []) [] holds.1 member (Laws.State.job_unstaged site)
+    have completed := ops.closeComplete s item (.flows []) (.values []) holds.1 member (Laws.State.job_unstaged site)
       fun _ same _ inside => by cases same; cases inside
     ⟨ops.jobBegin s item incoming holds.1 member site ends,
       side.signalBegin _ _ completed (.fresh rfl rfl)
@@ -723,7 +723,7 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
             (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by
               cases same; cases inside) (side.closeItem holds.2 item.id))⟩
   jobHandler s item run home holds member site parented published :=
-    have completed := ops.closeComplete s item (.flows []) [] holds.1 member (Laws.State.job_unstaged site)
+    have completed := ops.closeComplete s item (.flows []) (.values []) holds.1 member (Laws.State.job_unstaged site)
       fun _ same _ inside => by cases same; cases inside
     ⟨ops.jobHandler s item run home holds.1 member site parented published,
       side.signalBegin _ _ completed (.handler rfl rfl)
@@ -1085,7 +1085,7 @@ theorem registered_terminateClears {ctx : Ctx} {header : Header} {payload : Even
   cases ran
   have left := Laws.Scopes.clearsInside_signal
     (Laws.Scopes.clearInside_clears (le := ctx.positionLe) formed (formed.owned.occurrenceScopes occurrence member) [occurrence.id])
-    (.complete occurrence.id (.flows []) [] .outward)
+    (.complete occurrence.id (.flows []) (.values []) .outward)
   split
   · exact Laws.Scopes.clearsInside_signal left _
   · exact left

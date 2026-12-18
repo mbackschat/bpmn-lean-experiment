@@ -246,14 +246,14 @@ theorem admitted_token {state : State} (formed : WellFormed program state) {requ
 
 /-- A queued completion completes nothing a queued begin names. -/
 theorem complete_unnamed {state : State} (formed : WellFormed program state) {id : OccurrenceId} {leave : Leave}
-    {writes : List (String × Value)} {rule : WriteRule}
+    {writes : Outputs} {rule : WriteRule}
     (completed : Signal.complete id leave writes rule ∈ allSignals state) :
     ∀ request, Queued state request → id ∉ names request :=
   fun request queued named => formed.claimed.uncompleted request id leave writes rule queued named completed
 
 /-- A queued completion completes nothing a queued begin names, and no staged instance (R-01). -/
 theorem complete_completable {state : State} (formed : WellFormed program state) {id : OccurrenceId} {leave : Leave}
-    {writes : List (String × Value)} {rule : WriteRule}
+    {writes : Outputs} {rule : WriteRule}
     (completed : Signal.complete id leave writes rule ∈ allSignals state) :
     (∀ request, Queued state request → id ∉ names request) ∧
       ∀ occurrence ∈ state.occurrences, occurrence.id = id → ¬ StagedInstance occurrence :=

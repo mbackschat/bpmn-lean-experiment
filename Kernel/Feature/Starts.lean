@@ -70,6 +70,6 @@ none trigger's start was consumed by the input that names it. -/
 def arriveStart (hooks : StartsHooks) (ctx : Ctx) (_ : Header) (payload : StartPayload) (trigger : StartTrigger) (occurrence : Occurrence)
     (state : State) : Outcome := do
   let (state, values) ← startValues hooks ctx payload trigger state
-  .ok (state.signal (.complete occurrence.id .outgoing values .outward))
+  .ok (state.signal (.complete occurrence.id .outgoing (.values values) .outward))
 
 end Kernel.Feature.Starts

@@ -14,6 +14,7 @@ public import Kernel.Step.Context
 public import Kernel.Step.Release
 public import Kernel.Step.Deferred
 public import Kernel.Step.Begin
+public import Kernel.Step.Outputs
 
 /-! # Step
 
@@ -75,7 +76,8 @@ def continueAfter (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave :
   | .compensation _ =>
     if raised then hooks.handlerEnded ctx occurrence state else hooks.handlerCompleted ctx occurrence state
 
-/-- The one completion pipeline: disarm, write, retain, continue, remove and journal, in that order. The occurrence's
+/-- The one completion pipeline: resolve the outputs, disarm, write, retain, continue, remove and journal, in that
+order. The occurrence's
 record and owned scope go before its continuation runs, so that a continuation leaving its instance or handler scope
 does not cancel the occurrence that just completed. An occurrence raised away gets no retention, outflow or
 continuation, only a body's or a compensation run's notice (`continueAfter`). A Sub-Process an interrupting Event
@@ -86,11 +88,12 @@ task inside it did not): signals run first in, first out, and an interrupting fi
 so a thrower's completion runs before any cancellation its receivers queue. The kernel thus completes a thrower its receiver then
 removes, where CIB leaves it only after its receivers ran (`ThrowSignalEventActivityBehavior#execute`); the order
 matters only once a per-activity end state is observed. -/
-def complete (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (writes : List (String × Value)) (rule : WriteRule)
+def complete (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (outputs : Outputs) (rule : WriteRule)
     (state : State) : Outcome := do
   let some occurrence := state.occurrence? id | .error (.semanticFailure .invariant "queued-work-occurrence-gone")
   let some sourceType := ctx.program.sourceType? occurrence.element | .error (.semanticFailure .invariant "complete-without-element")
   let (state, occurrence) := state.startReserved occurrence sourceType
+  let writes ← resolveOutputs ctx occurrence outputs state
   let state ← hooks.leave ctx occurrence (state.closeOwnItems id)
   let leave ← hooks.select ctx occurrence leave state
   let state ← hooks.writeOutputs ctx occurrence.scope writes { rule, source := .occurrence (state.keyOf occurrence) } state
@@ -125,15 +128,15 @@ def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
   | .raise event origin => { subject := fun _ => some origin.element, run := hooks.raise ctx event origin }
   | .begin request =>
     { scopes := [request.scope], acts := beginActs request, subject := fun _ => some request.element, run := begin hooks ctx request }
-  | .complete occurrence leave writes rule =>
+  | .complete occurrence leave outputs rule =>
     { completion := true, acts := [occurrence], subject := fun state => (state.occurrence? occurrence).map (·.element)
-      run := complete hooks ctx occurrence leave writes rule }
+      run := complete hooks ctx occurrence leave outputs rule }
   | .write scope writes writer => { requires := [scope], run := hooks.writeOutputs ctx scope writes writer }
   | .remove scope names source => { requires := [scope], run := hooks.removeVariables ctx scope names source }
   | .occur element scope leave writes rule => { scopes := [scope], subject := fun _ => some element, run := fun state => do
     requireScope state scope
     let (state, occurrence) := state.reserve element scope
-    complete hooks ctx occurrence.id leave writes rule state }
+    complete hooks ctx occurrence.id leave (.values writes) rule state }
   | .cancel occurrence => { acts := [occurrence], run := fun state => .ok (state.cancelOccurrence ctx.positionLe occurrence) }
   | .fire item fired =>
     { subject := fun state => state.openItems[item]?.map (·.element)

@@ -844,7 +844,7 @@ theorem formed_occursAlongside (program : Program) (precedes : Compensable → C
       · exact thrower_fresh begun well rfl rfl rfl rfl rfl
       · rw [Laws.State.signal_eq] at well ⊢
         exact thrower_fresh begun well rfl rfl rfl rfl (by
-          rw [Laws.State.allSignals_append, Laws.Step.triggersOf_append, show Laws.Step.triggersOf [Signal.complete occurrence.id leave [] .outward] = []
+          rw [Laws.State.allSignals_append, Laws.Step.triggersOf_append, show Laws.Step.triggersOf [Signal.complete occurrence.id leave (.values []) .outward] = []
             from rfl, List.append_nil])
     cases cancels : raised.isCancel
     · exact kept.signal _ (by rw [Laws.Step.triggersOf_raise, cancels]; rfl)

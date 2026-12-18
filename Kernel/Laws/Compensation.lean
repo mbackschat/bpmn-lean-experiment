@@ -211,7 +211,7 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
           ended = run.leave.elim dropped (fun occurrence => dropped.signal (.cancel occurrence)) ∧
           (run.onEnd = .resume none → after = ended) ∧
           (∀ occurrence leave, run.onEnd = .resume (some (.complete occurrence leave)) →
-            after = ended.signal (.complete occurrence leave [] .outward)) ∧
+            after = ended.signal (.complete occurrence leave (.values []) .outward)) ∧
           (∀ element at_ leave, run.onEnd = .resume (some (.occur element at_ leave)) →
             after = ended.signal (.occur element at_ leave [] .outward)) ∧
           (run.onEnd = .group →

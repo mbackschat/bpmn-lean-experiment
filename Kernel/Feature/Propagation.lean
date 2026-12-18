@@ -44,7 +44,7 @@ does not interrupt (`ThrowEscalationEventActivityBehavior.java:44-48`). Only an 
 def throwerLeaves (ctx : Ctx) (origin : Origin) (state : State) : State :=
   let standing := state.occurrence? origin.thrower
   match standing, (ctx.program.element? origin.element).bind (·.event?) with
-  | some occurrence, some (_, payload) => state.signal (.complete occurrence.id (throwLeave payload) [] .outward)
+  | some occurrence, some (_, payload) => state.signal (.complete occurrence.id (throwLeave payload) (.values []) .outward)
   | _, _ => state
 
 /-- What Propagation asks of the features it may not import (ARCHITECTURE-SPEC "Modules and build shape"), which
@@ -73,7 +73,7 @@ structure PropagationHooks where
     fun _ _ _ _ => .ok []
 
 /-- The leave of the Activity `host`, which raised: its completion as raised, with nothing left to write. -/
-def raisedLeave (host : OccurrenceId) (state : State) : State := state.signal (.complete host .raised [] .outward)
+def raisedLeave (host : OccurrenceId) (state : State) : State := state.signal (.complete host .raised (.values []) .outward)
 
 /-- The Activity `origin.host` that raised a business Error leaves, with its Error-path outputs, once the search has
 decided: after every Call output pass and the catcher's variables, before the interrupted host's outputs, the

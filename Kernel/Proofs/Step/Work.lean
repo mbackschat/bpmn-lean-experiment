@@ -132,7 +132,7 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
         exact (Laws.State.reserve_reserves state occurrence.element occurrence.scope _).mem_of member⟩
   closeTimeout _ _ formed member timed :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
-    fired_complete closed fired (Laws.State.timer_unstaged formed member timed) (.flows []) [] .outward
+    fired_complete closed fired (Laws.State.timer_unstaged formed member timed) (.flows []) (.values []) .outward
   followTimeout _ item next formed member timed := by
     obtain ⟨timer, found, recurs⟩ := timed
     have isTimer : item.kind.view.timer.isSome = true := by rw [found]; rfl
@@ -143,7 +143,7 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
       (fired_hangs formed member) (Laws.State.triggers_await.1 next) sited.1 sited.2
       (fun _ => (formed.sited item member).2.2.1 isTimer)
       (Laws.State.SiteFits.rekindTimer (formed.sited item member).2.2.2 isTimer next)
-    exact fired_complete opened kept (Laws.State.timer_unstaged formed member isTimer) (.flows []) [] .outward
+    exact fired_complete opened kept (Laws.State.timer_unstaged formed member isTimer) (.flows []) (.values []) .outward
   openMessage _ detail _ formed member begun unstarted role activity :=
     have sited := Laws.State.message_sited detail (.inl activity)
     ⟨Laws.State.openItem_wellFormed formed _ member begun unstarted role sited.1 sited.2 fun _ => .inl activity,

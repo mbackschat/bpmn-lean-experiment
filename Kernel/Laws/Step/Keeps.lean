@@ -79,7 +79,8 @@ theorem complete_keeps (contract : HookContract hooks hookWrites inv) (phases : 
   obtain ⟨occurrence, sourceType, begun, pipeline⟩ := complete_ok ran
   obtain ⟨left, selected, written, pipeline⟩ := pipeline
   obtain ⟨found, _, leaving, pipeline⟩ := pipeline
-  obtain ⟨made, choosing, writing, finishes⟩ := pipeline
+  obtain ⟨made, choosing, pipeline⟩ := pipeline
+  obtain ⟨_, _, writing, finishes⟩ := pipeline
   obtain ⟨member, named⟩ := facts.found _ _ _ found
   obtain ⟨begunMember, begunFlag, begunId, reservation⟩ := facts.startReserved state occurrence sourceType member
   obtain ⟨begunScope, reservedScopes, begunElement, reservedInstances⟩ := reservation
@@ -592,7 +593,7 @@ theorem foldlM_keeps {α : Type} {program : Program} {f : State → α → Outco
 
 /-- `Step.absorb` takes off only the sole completion it runs, never readiness work. -/
 theorem unqueues_take {state : State} {before : Nat} {occurrence : OccurrenceId} {leave : Leave}
-    {writes : List (String × Value)} {rule : WriteRule}
+    {writes : Outputs} {rule : WriteRule}
     (sole : state.batchSignals.drop before = [.complete occurrence leave writes rule]) :
     Unqueues state (state.batchSignals.take before) :=
   ⟨List.take_sublist _ _, fun _ _ _ member => by

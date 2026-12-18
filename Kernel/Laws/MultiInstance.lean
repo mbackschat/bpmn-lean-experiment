@@ -1203,7 +1203,7 @@ occurrence `scope` and the instances of a run there of at least one instance, ev
 theorem behaveBody_spec {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
     {occurrence : Occurrence} {scope : ScopeOccurrenceId} {state after : State}
     (ran : Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after) :
-    (∃ writes, after = state.signal (.complete occurrence.id .outgoing writes .outward)) ∨
+    (∃ writes, after = state.signal (.complete occurrence.id .outgoing (.values writes) .outward)) ∨
       ∃ locals strings count items, 0 < count ∧ ∃ facts,
         after = Feature.MultiInstance.generate ctx loop items
           { scope, element := header.id, occurrence := occurrence.id, members := items, strings,
@@ -1553,7 +1553,7 @@ theorem outputCollection_lists {strings : Bool} {outputs : List Value}
 /-- A body's completion completes its occurrence, writing what `WritesCollection` allows. -/
 theorem finish_spec (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (state : State) :
     ∃ writes, Feature.MultiInstance.finish ctx loop run state =
-      state.signal (.complete run.occurrence .outgoing writes .outward) ∧ WritesCollection ctx.program loop run writes := by
+      state.signal (.complete run.occurrence .outgoing (.values writes) .outward) ∧ WritesCollection ctx.program loop run writes := by
   refine ⟨_, rfl, fun name value member => ?_⟩
   split at member
   · rename_i filled
@@ -1582,7 +1582,7 @@ theorem finish_collects (ctx : Ctx) {loop : MultiInstance} (run : MultiInstanceR
     (aggregates : ctx.program.options.multiInstanceOutputs = .aggregates) (named : loop.outputCollection = some name)
     (filled : ∀ slot ∈ run.instances, ∃ output, slot = .completed output) :
     ∃ writes value, Feature.MultiInstance.finish ctx loop run state =
-      state.signal (.complete run.occurrence .outgoing writes .outward) ∧ (name, value) ∈ writes := by
+      state.signal (.complete run.occurrence .outgoing (.values writes) .outward) ∧ (name, value) ∈ writes := by
   refine ⟨_, Feature.MultiInstance.outputCollection run.strings (run.instances.filterMap Feature.MultiInstance.output?),
     rfl, ?_⟩
   rw [ite_eq_left_of_eq_true _ _ (eq_true (filled_all filled))]

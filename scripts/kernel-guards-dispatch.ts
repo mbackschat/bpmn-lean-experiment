@@ -71,6 +71,7 @@ export const tsSiteBudget: Readonly<Record<string, number>> = {
   JobPhaseTag: 4, // owner decision 2026-12-11: the sites measured when it became guarded
   TokenTag: 3, // owner decision 2026-12-11: the sites measured when it became guarded
   DeferredActionTag: 1, // root decision 2026-12-17: the sites measured when it became guarded
+  OutputsTag: 1, // R-18 (2026-12-18): `step/outputs.ts` `resolveOutputs`, the one site when it became guarded
   ItemSiteTag: 6, // owner decision 2026-12-11: the sites measured when it became guarded
   InstanceStatus: 2, // root decision 2026-12-17: the sites measured when it became guarded
   IterationTag: 6, // root decision 2026-12-17: the sites measured when it became guarded

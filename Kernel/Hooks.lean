@@ -426,6 +426,48 @@ def Ctx.requireMappings (ctx : Ctx) (context : EvalContext) (mappings : List Map
     Except Failure (List (String × Value)) :=
   ctx.requireMappingsWith (fun _ => context) mappings
 
+/-- The frame the outputs of the Activity occurrence `occurrence` in `scope` read besides the submitted values: nothing
+under the standards reading; under `OutputContext.activityScope` (CIB-EXT-0031) its own locals, the captured inputs,
+and the chain from `scope`, into which the outputs are written, which `Ctx.outputReads` orders. -/
+def Ctx.activityScope (ctx : Ctx) (state : State) (occurrence : OccurrenceId) (scope : ScopeOccurrenceId) :
+    List (String × Value) × List (String × Value) :=
+  match ctx.program.options.outputContext with
+  | .submission => ([], [])
+  | .activityScope => (((state.localScope? occurrence).map state.ownVariables).getD [], state.visible ctx.program scope)
+
+/-- The outputs a completion writes, from the values it submits. The submission must be exactly the Activity's
+OutputSet ([BPMN 2.0.2 §10.4.1](../../docs/reference/bpmn-2.0.2/README.md)): every output mapping evaluates against
+the submitted values alone, no name is submitted twice, and no submitted value is superfluous (dropping it leaves
+the outputs evaluable). Anything else is rejected, so a completion never commits a partial or unmediated write. Under
+`LocalValues.activityLocals` a superfluous value is an Activity local that ends with the Activity, never written
+(CIB-EXT-0015). The mappings also read `scope` behind the submitted values (`Ctx.activityScope`), and `installed`, the
+values the completion set through the Activity's frame before its outputs run, where that write left them
+(`Ctx.outputReads`); no name is installed twice either. -/
+def Ctx.completionOutputs (ctx : Ctx) (nowMs : Nat) (unconsumed : LocalValues) (mappings : List Mapping)
+    (scope : List (String × Value) × List (String × Value)) (installed values : List (String × Value)) :
+    Except Failure (List (String × Value)) :=
+  let evaluated (variables : List (String × Value)) :=
+    ctx.evaluateMappingsWith (ctx.outputReads nowMs (variables ++ scope.1) installed scope.2) mappings
+  let fills (variables : List (String × Value)) : Bool :=
+    match evaluated variables with
+    | .ok (some _) => true
+    | .ok none => false
+    | .error _ => false
+  let names := values.map (·.1)
+  let given := names ++ installed.map (·.1)
+  if given.eraseDups.length != given.length then .error (.rejected "duplicate-output")
+  else
+    match evaluated values with
+    | .error failure => .error failure
+    | .ok none => .error (.rejected "output-unavailable")
+    | .ok (some written) =>
+      match unconsumed with
+      | .activityLocals => .ok written
+      | .outputSet =>
+        if names.any (fun name => fills (values.filter (·.1 != name))) then .error (.rejected "undeclared-output")
+        else .ok written
+
+
 /-- The occurrences the reference `ref` may name, in key order: under the reference's public key, the one the
 reference index holds (`State.refs`) for each element its public identifier names (`Program.publicNamed`), one lookup
 each (DC21), never a pass over the occurrences. -/
@@ -476,7 +518,7 @@ def Boundary.fire (boundary : Boundary) (host reserved : Option OccurrenceId) (s
     | false, _ => state
   let leave : Leave := .flows boundary.outgoing
   interrupted.signal <| match reserved with
-    | some id => .complete id leave writes .outward
+    | some id => .complete id leave (.values writes) .outward
     | none => .occur boundary.id scope leave writes .outward
 
 /-- What a Scope begins with besides its evaluated inputs. `inner` is the reservation of an Event Sub-Process's start

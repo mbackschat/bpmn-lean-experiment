@@ -118,7 +118,7 @@ theorem settled_unstarted {state : State} (formed : Laws.State.WellFormed progra
 
 /-- A settled occurrence's completion, queued, keeps `WellFormed`. -/
 theorem settled_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {id : OccurrenceId}
-    (settled : Laws.State.Settled state id) (leave : Leave) (writes : List (String × Value)) (rule : WriteRule) :
+    (settled : Laws.State.Settled state id) (leave : Leave) (writes : Outputs) (rule : WriteRule) :
     Laws.State.WellFormed program (state.signal (.complete id leave writes rule)) :=
   queue_wellFormed formed ⟨settled.2.2, ⟨settled.1, fun o present named staged => by
     have begun := settled.2.1 o present named
@@ -127,7 +127,7 @@ theorem settled_wellFormed {state : State} (formed : Laws.State.WellFormed progr
 /-- A begun occurrence's completion, queued, keeps `WellFormed`. -/
 theorem complete_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (leave : Leave)
-    (writes : List (String × Value)) (rule : WriteRule) :
+    (writes : Outputs) (rule : WriteRule) :
     Laws.State.WellFormed program (state.signal (.complete occurrence.id leave writes rule)) :=
   settled_wellFormed formed (Laws.State.begun_settled formed member begun) leave writes rule
 
@@ -135,7 +135,7 @@ theorem complete_wellFormed {state : State} (formed : Laws.State.WellFormed prog
 alone. -/
 theorem waited_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
     (member : item ∈ itemList state.openItems) (unstarted : (program.element? item.element).bind (·.start?) = none)
-    (unstaged : item.site ≠ .staged) (leave : Leave) (writes : List (String × Value)) (rule : WriteRule) :
+    (unstaged : item.site ≠ .staged) (leave : Leave) (writes : Outputs) (rule : WriteRule) :
     Laws.State.WellFormed program (state.signal (.complete item.id.occurrence leave writes rule)) :=
   have ⟨occurrence, present, named, _⟩ := formed.owned.itemOccurrences item member
   queue_wellFormed formed ⟨Laws.State.waited_unnamed formed member, ⟨named ▸ formed.issued.occurrences occurrence present,
@@ -245,7 +245,7 @@ theorem fired_hangs {state : State} (formed : Laws.State.WellFormed program stat
 /-- What a fired item waited on, completed, keeps `WellFormed` (`Laws.State.Fired`). -/
 theorem fired_complete {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
     (fired : Laws.State.Fired program state item) (unstaged : item.site ≠ .staged) (leave : Leave)
-    (writes : List (String × Value)) (rule : WriteRule) :
+    (writes : Outputs) (rule : WriteRule) :
     Laws.State.WellFormed program (state.signal (.complete item.id.occurrence leave writes rule)) :=
   queue_wellFormed formed ⟨fired.2.2.1, ⟨fired.2.1, fired.2.2.2.2.2 unstaged⟩, fired.2.2.2.1⟩
 

@@ -1176,7 +1176,7 @@ def bodyRecord : MultiInstanceRecord :=
   { scope := rootScope, element := thrower, members := #[], strings := false, iterations := ∅ }
 
 /-- The completion of that body. -/
-def bodyFinish : Signal := .complete freshThrow .outgoing [] .outward
+def bodyFinish : Signal := .complete freshThrow .outgoing (.values []) .outward
 
 /-- A batch holding the body's completion twice. -/
 def finishingState : State :=

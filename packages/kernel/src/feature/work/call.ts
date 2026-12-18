@@ -56,6 +56,7 @@ import {
   SemanticCause,
   semanticFailure,
   scopeOf,
+  outputValues,
 } from "../../state.js";
 import { enterCalled } from "../../state/called.js";
 import { ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, ctxRequireMappings, evalContext, type Ctx } from "../../hooks.js";
@@ -147,7 +148,7 @@ export function returnFromCall(
   const passed = outputs.value.length === 0 ? state : signal(state, {
     tag: SignalTag.Write, scope: ownScope(state, owner.id, owner.scope), writes: outputs.value,
     writer: { rule: WriteRule.Outward, source: { tag: WriteSourceTag.Occurrence, key: keyOf(state, owner) } } });
-  return committed(signal(passed, completeSignal(owner.id, leaveOutgoing, [], WriteRule.Outward)));
+  return committed(signal(passed, completeSignal(owner.id, leaveOutgoing, outputValues([]), WriteRule.Outward)));
 }
 
 /**

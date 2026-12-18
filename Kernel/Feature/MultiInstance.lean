@@ -280,7 +280,7 @@ def behaveBody (ctx : Ctx) (header : Header) (_ : Envelope) (loop : MultiInstanc
   match ← entryRead ctx loop state occurrence.scope with
   | none => .error (.semanticFailure .invariant "multiInstance-read-unavailable")
   | some (strings, _, 0) =>
-    .ok (state.signal (.complete occurrence.id .outgoing (written ctx loop strings []) .outward))
+    .ok (state.signal (.complete occurrence.id .outgoing (.values (written ctx loop strings [])) .outward))
   | some (strings, items, count) =>
     let run : MultiInstanceRun :=
       { scope, element := header.id, occurrence := occurrence.id, members := items, strings,
@@ -310,7 +310,7 @@ def submitted (loop : MultiInstance) (run : MultiInstanceRun) (writes : List (St
 def finish (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (state : State) : State :=
   let writes := if run.instances.all slotFilled then written ctx loop run.strings (run.instances.filterMap output?)
     else []
-  state.signal (.complete run.occurrence .outgoing writes .outward)
+  state.signal (.complete run.occurrence .outgoing (.values writes) .outward)
 
 def loopOf? (ctx : Ctx) (run : MultiInstanceRun) : Option MultiInstance :=
   ((ctx.program.element? run.element).bind (·.envelope?)).bind (·.multiInstance)

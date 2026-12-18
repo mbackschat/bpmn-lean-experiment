@@ -26,7 +26,6 @@ import {
   type Subscription,
 } from "../il/types.js";
 import {
-  scopeOccurrenceParent,
   FailureTag,
   SignalTag,
   WriteRule,
@@ -55,10 +54,11 @@ import {
   type ScopeOccurrenceId,
   type State,
   SemanticCause,
-  semanticFailure, ownVariables,
+  semanticFailure,
+  OutputsTag,
 } from "../state.js";
 import {
-  clearInside, ctxEvaluateMappings, ctxInterruptedEnds, ctxInterruptionEndsInstance, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, evalContext, hold, withdrawHost, type Ctx,
+  clearInside, ctxEvaluateMappings, ctxInterruptedEnds, ctxInterruptionEndsInstance, ctxOutputReads, ctxPositionLe, evalContext, hold, withdrawHost, type Ctx,
   type ScopeEntry,
 } from "../hooks.js";
 
@@ -188,11 +188,9 @@ function leaveOf(owner: Occurrence, interrupted: boolean): Leave {
 }
 
 /**
- * An idle Scope's outputs read its own variables, then the parent's chain they are written into (`ctxOutputReads`). A
- * Scope an interrupting Event Sub-Process ended (`State.interrupted`) runs none, since BPMN selects an OutputSet upon
- * completion and this Activity never completes (BPMN 2.0.2 §13.3.2). An interrupting Event Sub-Process of the root whose
- * end ends the instance (`ctxInterruptionEndsInstance`) then ends it: failed with the Error it handled
- * (`State.handledError`), else terminated (BPMN 2.0.2 §13.5.4, §13.2).
+ * An idle Scope completes through its owner, whose outputs `step/outputs.ts` resolves (`OutputsTag.Scope`). An
+ * interrupting Event Sub-Process of the root whose end ends the instance (`ctxInterruptionEndsInstance`) then ends it:
+ * failed with the Error it handled (`State.handledError`), else terminated (BPMN 2.0.2 §13.5.4, §13.2).
  */
 export function completeScope(
   ctx: Ctx,
@@ -202,13 +200,9 @@ export function completeScope(
   owner: Occurrence,
   state: State,
 ): Outcome {
-  const parent = scopeOccurrenceParent(scope);
-  const outer = parent === null ? [] : visible(state, ctx.program, parent);
-  const reads = ctxOutputReads(ctx, state.logicalTimeMs, ownVariables(state, scope.id), [], outer);
   const interrupted = orderedHas(state.interrupted, scope.id, compareScopeOccurrenceId);
-  const outputs = ctxRequireMappingsWith(ctx, reads, interrupted ? [] : payload.envelope.outputs);
-  if (!outputs.ok) return outputs;
-  const left = signal(state, completeSignal(owner.id, leaveOf(owner, interrupted), outputs.value, WriteRule.Outward));
+  const left = signal(state, completeSignal(owner.id, leaveOf(owner, interrupted), { tag: OutputsTag.Scope, scope: scope.id },
+    WriteRule.Outward));
   if (ctx.eventStart(payload)?.[1] !== true || !ctxInterruptionEndsInstance(ctx, owner.scope)) return committed(left);
   const failure = state.handledError;
   const status = failure === null ? InstanceStatus.Terminated : InstanceStatus.Failed;

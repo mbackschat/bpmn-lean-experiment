@@ -137,7 +137,7 @@ theorem behaveBody_framed {ctx : Ctx} {header : Header} {envelope : Envelope} {l
     RunsFramed ctx.program after := by
   have ops := Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program
   rcases Laws.MultiInstance.behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
-  · have same := Laws.State.signal_eq state (.complete occurrence.id .outgoing writes .outward)
+  · have same := Laws.State.signal_eq state (.complete occurrence.id .outgoing (.values writes) .outward)
     exact framed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]))
   obtain ⟨count, items, _, ⟨facts, rfl⟩⟩ := rest
   have entered := behaveBody_entering ops entry formed present begun frame.scopes
@@ -162,7 +162,7 @@ theorem completeBody_framed {ctx : Ctx} {header : Header} {envelope : Envelope} 
     RunsFramed ctx.program after := by
   obtain ⟨run, _, rfl⟩ := Laws.MultiInstance.completeBody_spec ran
   obtain ⟨writes, same, _⟩ := Laws.MultiInstance.finish_spec ctx loop run state
-  have frame := Laws.State.signal_eq state (.complete run.occurrence .outgoing writes .outward)
+  have frame := Laws.State.signal_eq state (.complete run.occurrence .outgoing (.values writes) .outward)
   rw [same]
   exact framed.carry (.equal (by rw [frame]) (by rw [frame]) (by rw [frame]))
 
@@ -1245,12 +1245,12 @@ theorem registeredWrites_multiInstance : Laws.State.Part.multiInstanceMap ∉ Pr
 whose outcome `Laws.Step.complete_continues` says the completion's is) finds the anchor's instance awaiting, so
 `Hooks.instanceCompleted` counts it with the writes its slot kept (`Laws.MultiInstance.instanceCompleted_awaited`) and
 never takes the failing branch. Every registered step keeps both (`registered_anchorsAwait`). -/
-theorem registered_anchor_counts {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)}
-    {rule : WriteRule} {state : State} {o : Occurrence} {sourceType : String} {left written retained : State}
+theorem registered_anchor_counts {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {outputs : Outputs}
+    {writes : List (String × Value)} {rule : WriteRule} {state : State} {o : Occurrence} {sourceType : String} {left written retained : State}
     {selected : Leave} {mid : State} {body : OccurrenceId} (formed : WellFormed ctx.program state)
     (awaits : AnchorsAwait state)
-    (reaches : Laws.Step.Continues Registry.hooks ctx id leave writes rule state o sourceType left written retained
-      selected mid)
+    (reaches : Laws.Step.Continues Registry.hooks ctx id leave outputs writes rule state o sourceType left written
+      retained selected mid)
     (job : o.role = .job) (into : o.continuation = .multiInstance body) :
     ∃ run index kept, Feature.MultiInstance.runOf? mid body = some run ∧ run.activeIndex o.scope = some index ∧
       run.awaiting[index]? = some kept ∧ ∀ loop, Feature.MultiInstance.loopOf? ctx run = some loop →

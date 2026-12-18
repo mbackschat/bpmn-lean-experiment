@@ -454,7 +454,8 @@ theorem complete_parkedSound {hooks : Hooks} {hookWrites : Laws.Step.PipelineWri
   obtain ⟨occurrence, sourceType, begun, steps⟩ := complete_ok ran
   obtain ⟨left, selected, written, steps⟩ := steps
   obtain ⟨found, _, leaving, steps⟩ := steps
-  obtain ⟨made, choosing, writing, finishes⟩ := steps
+  obtain ⟨made, choosing, steps⟩ := steps
+  obtain ⟨_, _, writing, finishes⟩ := steps
   obtain ⟨member, named⟩ := facts.found _ _ _ found
   obtain ⟨begunMember, begunFlag, begunId, reservation⟩ := facts.startReserved state occurrence sourceType member
   obtain ⟨begunScope, reservedScopes, begunElement, reservedInstances⟩ := reservation

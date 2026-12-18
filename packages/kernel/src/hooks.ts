@@ -51,6 +51,7 @@ import {
   type Throw,
   type Trigger,
   type Value,
+  LocalValues, distinctCount,
 } from "./il/types.js";
 import { retryCycle, retryDue, type RetryCycle } from "./il/timer.js";
 // The Timer lexemes reach the features through this hub, as Lean's `Kernel.Hooks` imports `Kernel.IL.Timer` publicly,
@@ -114,6 +115,8 @@ import {
   scopeOf, type ActivationSlot, orderedSize, compareOccurrenceId, compareOccurrenceKey, inOpenOrder, ActivationRole, requested,
   spelledRole,
   activationRoleIsElement, activationRoleSharesCounter, siteRole, siteView,
+  localScope, ownVariables, failedWith,
+  outputValues,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
@@ -764,6 +767,64 @@ export function ctxRequireMappings(ctx: Ctx, context: EvalContext, mappings: rea
 }
 
 /**
+ * The frame the outputs of the Activity occurrence `occurrence` in `scope` read besides the submitted values: nothing
+ * under the standards reading; under `OutputContext.ActivityScope` (CIB-EXT-0031) its own locals, the captured inputs,
+ * and the chain from `scope`, into which the outputs are written, which `ctxOutputReads` orders.
+ */
+export function ctxActivityScope(ctx: Ctx, state: State, occurrence: OccurrenceId, scope: ScopeOccurrenceId): readonly [readonly Binding[], readonly Binding[]] {
+  switch (ctx.program.options.outputContext) {
+    case OutputContext.Submission:
+      return [[], []];
+    case OutputContext.ActivityScope: {
+      const local = localScope(state, occurrence);
+      return [local === null ? [] : ownVariables(state, local), visible(state, ctx.program, scope)];
+    }
+  }
+  return assertNever(ctx.program.options.outputContext);
+}
+
+/**
+ * The outputs a completion writes, from the values it submits. The submission must be exactly the Activity's OutputSet
+ * (BPMN 2.0.2 §10.4.1): every output mapping evaluates against the submitted values alone, no name is submitted twice,
+ * and no submitted value is superfluous (dropping it leaves the outputs evaluable). Anything else is rejected, so a
+ * completion never commits a partial or unmediated write. Under `LocalValues.ActivityLocals` a superfluous value is an
+ * Activity local that ends with the Activity, never written (CIB-EXT-0015). The mappings also read `scope` behind the
+ * submitted values (`ctxActivityScope`), and `installed`, the values the completion set through the Activity's frame
+ * before its outputs run, where that write left them (`ctxOutputReads`); no name is installed twice either.
+ */
+export function ctxCompletionOutputs(
+  ctx: Ctx,
+  nowMs: number,
+  unconsumed: LocalValues,
+  mappings: readonly Mapping[],
+  scope: readonly [readonly Binding[], readonly Binding[]],
+  installed: readonly Binding[],
+  values: readonly Binding[],
+): Result<readonly Binding[]> {
+  const evaluated = (variables: readonly Binding[]): Result<readonly Binding[] | null> =>
+    ctxEvaluateMappingsWith(ctx, ctxOutputReads(ctx, nowMs, [...variables, ...scope[0]], installed, scope[1]), mappings);
+  const fills = (variables: readonly Binding[]): boolean => {
+    const result = evaluated(variables);
+    return result.ok && result.value !== null;
+  };
+  const names = values.map(([name]) => name);
+  const given = [...names, ...installed.map(([name]) => name)];
+  if (distinctCount(given) !== given.length) return failed(FailureTag.Rejected, "duplicate-output");
+  const written = evaluated(values);
+  if (!written.ok) return failedWith(written.failure);
+  if (written.value === null) return failed(FailureTag.Rejected, "output-unavailable");
+  switch (unconsumed) {
+    case LocalValues.ActivityLocals:
+      return committed(written.value);
+    case LocalValues.OutputSet:
+      return names.some((name) => fills(values.filter(([other]) => other !== name)))
+        ? failed(FailureTag.Rejected, "undeclared-output")
+        : committed(written.value);
+  }
+  return assertNever(unconsumed);
+}
+
+/**
  * Lean's `Ctx.refOccurrences`: the occurrences the reference `ref` may name, in key order, one lookup in the reference
  * index (`State.refs`) for each element its public identifier names (`programPublicNamed`, DC21).
  */
@@ -839,7 +900,7 @@ export function boundaryFire(
     : state;
   const leave = leaveFlows(boundary.outgoing);
   return signal(interrupted, reserved !== null
-    ? { tag: SignalTag.Complete, occurrence: reserved, leave, writes, rule: WriteRule.Outward }
+    ? { tag: SignalTag.Complete, occurrence: reserved, leave, outputs: outputValues(writes), rule: WriteRule.Outward }
     : { tag: SignalTag.Occur, element: boundary.id, scope, leave, writes, rule: WriteRule.Outward });
 }
 

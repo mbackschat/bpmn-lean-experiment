@@ -34,7 +34,7 @@ public section
 namespace Kernel.Feature.Flow
 
 def signalComplete (state : State) (id : OccurrenceId) (leave : Leave) : State :=
-  state.signal (.complete id leave [] .outward)
+  state.signal (.complete id leave (.values []) .outward)
 
 /-- A candidate's condition, read from its Sequence Flow; an unconditioned candidate holds. A failing or non-Boolean
 condition rolls the command back, as CIB's `UelExpressionCondition` does (CIB-OP-0004); Simple Boolean never fails. -/

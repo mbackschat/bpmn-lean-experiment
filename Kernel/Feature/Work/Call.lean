@@ -78,7 +78,7 @@ def returnFromCall (ctx : Ctx) (_ : Header) (_ : ActivityPayload) (work : CallWo
   let outputs ← ctx.requireMappings (state.evalContext ctx.program root.id) (copiedMappings work.outputs)
   let passed := if outputs.isEmpty then state else state.signal
     (.write (state.ownScope owner.id owner.scope) outputs { rule := .outward, source := .occurrence (state.keyOf owner) })
-  .ok (passed.signal (.complete owner.id .outgoing [] .outward))
+  .ok (passed.signal (.complete owner.id .outgoing (.values []) .outward))
 
 /-- What `PropagationHooks.callOutputs` writes when a raised Error or Escalation reaches the called root `root`: its
 Call's output mappings evaluated against the called instance, to be written outward from the Call's scope occurrence, as

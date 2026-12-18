@@ -135,7 +135,7 @@ def throwSignal (ctx : Ctx) (payload : EventPayload) (record : SignalThrow) (ori
   let fired := (ownReceivers ctx state address).foldl (fun state item =>
     state.signal (.fire item.id (.signal (thrownFiring address variables)))) state
   let intent : BroadcastIntent := { address, variables, businessKey, origin := throwerRef state origin, issuer }
-  .ok ({ fired with batchIntents := fired.batchIntents ++ [intent] }.signal (.complete occurrence.id (throwLeave payload) [] .outward))
+  .ok ({ fired with batchIntents := fired.batchIntents ++ [intent] }.signal (.complete occurrence.id (throwLeave payload) (.values []) .outward))
 
 /-- A Message throw under `MessageThrowForms.cibForms` (PC-MESSAGE-09): unbound, it passes its token on, as CIB's
 `IntermediateThrowNoneEventActivityBehavior` does (CIB-INT-0027); bound, it opens one effect item, as CIB runs its
@@ -157,12 +157,12 @@ def arriveThrow (ctx : Ctx) (header : Header) (payload : EventPayload) (thrown :
     (state : State) : Outcome :=
   let origin : Origin :=
     { element := header.id, scope := occurrence.scope, activation := occurrence.activation, thrower := occurrence.id }
-  let leave (state : State) : State := state.signal (.complete occurrence.id (throwLeave payload) [] .outward)
+  let leave (state : State) : State := state.signal (.complete occurrence.id (throwLeave payload) (.values []) .outward)
   match thrown with
   | .none => .ok (leave state)
   | .terminate =>
     let left := (state.clearInside ctx.positionLe occurrence.scope [occurrence.id]).signal
-      (.complete occurrence.id (.flows []) [] .outward)
+      (.complete occurrence.id (.flows []) (.values []) .outward)
     .ok (if ctx.endsInstance occurrence.scope then left.signal (.endInstance .terminated none) else left)
   | .error record =>
     match record.code with

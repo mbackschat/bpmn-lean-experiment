@@ -294,7 +294,7 @@ def advance (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (
         | some occurrence => state.signal (.cancel occurrence)
         | none => state
       match run.onEnd with
-        | .resume (some (.complete occurrence leave)) => .ok (state.signal (.complete occurrence leave [] .outward))
+        | .resume (some (.complete occurrence leave)) => .ok (state.signal (.complete occurrence leave (.values []) .outward))
         | .resume (some (.occur element at_ leave)) => .ok (state.signal (.occur element at_ leave [] .outward))
         | .resume (some (.raise code message)) =>
           match state.exitOwner? scope with

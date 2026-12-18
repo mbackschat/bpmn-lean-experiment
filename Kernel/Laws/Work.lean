@@ -253,12 +253,12 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
       occurrence ∈ (state.openSubscription (.timer detail) occurrence.element occurrence.scope (.timeout occurrence.id listener)).1.occurrences
   /-- A fired Timer at an Activity closed and its anchor completed by no flow (`Feature.Work.fireTimeout`). -/
   closeTimeout : ∀ state item, inv state → item ∈ itemList state.openItems → item.kind.view.timer.isSome = true →
-    inv ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward))
+    inv ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward))
   /-- As `closeTimeout`, its next occurrence opened first at its site, repeating only where it does. -/
   followTimeout : ∀ state item (next : TimerDetail), inv state → item ∈ itemList state.openItems →
     (∃ timer, item.kind.view.timer = some timer ∧ timer.recurrence.isSome = true) →
     inv (((state.closeItem item.id).openSubscription (.timer next) item.element item.scope item.site).1.signal
-      (.complete item.id.occurrence (.flows []) [] .outward))
+      (.complete item.id.occurrence (.flows []) (.values []) .outward))
   /-- An Activity's Message item, a Receive Task's, as `openUserTask`. -/
   openMessage : ∀ state (detail : MessageWaitDetail) occurrence, inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true → (program.element? occurrence.element).bind (·.start?) = none →
@@ -301,8 +301,8 @@ theorem rekindItem_only {inv : State → Prop} (ops : WorkOps program inv) {stat
 theorem installed_keeps {inv : State → Prop} (ops : WorkOps program inv) {state : State} {item : OpenItem}
     (holds : inv state) (member : item ∈ itemList state.openItems)
     (kind : item.kind.view.userTask.isSome = true ∨ item.kind.view.channel.isSome = true ∨ item.kind.view.effect.isSome = true)
-    (unstarted : (program.element? item.element).bind (·.start?) = none) (scope : ScopeOccurrenceId) (values writes : List (String × Value)) (writer : Writer) (leave : Leave)
-    (completion : WriteRule) (unnamed : ∀ selected, leave = .flows selected → selected = []) :
+    (unstarted : (program.element? item.element).bind (·.start?) = none) (scope : ScopeOccurrenceId)
+    (values : List (String × Value)) (writes : Outputs) (writer : Writer) (leave : Leave) (completion : WriteRule) (unnamed : ∀ selected, leave = .flows selected → selected = []) :
     inv ((state.signal (.write scope values writer)).signal (.complete item.id.occurrence leave writes completion)) :=
   ops.complete _ _ _ _ _ (ops.write _ _ _ _ holds) (Laws.State.items_same member (ops.queued _ _).symm) kind unstarted unnamed
 
@@ -790,7 +790,7 @@ theorem triggerActivity_message {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {he
             | false, some _ => .error (.rejected "message-payload-not-accepted")
             | false, none => .ok []
           admitValues ctx.program.options.bounds (delivery.variables.map (·.2))
-          .ok (state.signal (.complete item.id.occurrence .outgoing (mapped ++ delivery.variables) .outward))) := by
+          .ok (state.signal (.complete item.id.occurrence .outgoing (.values (mapped ++ delivery.variables)) .outward))) := by
   unfold Feature.Work.triggerActivity
   simp only [waits]
   rfl
@@ -906,7 +906,7 @@ theorem completeCall_queues {ctx : Ctx} {header : Header} {payload : ActivityPay
     {owner : Occurrence} {state after : State}
     (ran : Feature.Work.completeCall ctx header payload root owner state = .ok after) :
     ∃ passed, (passed = state ∨ ∃ scope outputs writer, passed = state.signal (.write scope outputs writer)) ∧
-      after = passed.signal (.complete owner.id .outgoing [] .outward) := by
+      after = passed.signal (.complete owner.id .outgoing (.values []) .outward) := by
   unfold Feature.Work.completeCall at ran
   split at ran
   · unfold Feature.Work.Call.returnFromCall at ran

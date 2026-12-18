@@ -648,9 +648,9 @@ theorem misplaced_complete_rejected (flow : FlowId) (target : ElementId)
     (ends : ({ program with elements := [] } : Program).target? flow = some target) :
     ¬ PlacedLane { program with elements := [] } { placedState definition with
         occurrenceMap := Laws.State.ofOccurrences [{ id := aIn calledKey, element := ⟨"A"⟩, scope := calledKey, activation := 1, position := 1 }]
-        batchSignals := [.complete (aIn calledKey) (.flows [flow]) [] .outward] } := fun lane =>
+        batchSignals := [.complete (aIn calledKey) (.flows [flow]) (.values []) .outward] } := fun lane =>
   placed_misplaced (definition := definition)
-    (lane.completes (aIn calledKey) [flow] [] .outward (List.mem_singleton_self _) _ (Laws.State.mem_ofOccurrences_singleton.mpr rfl) rfl flow
+    (lane.completes (aIn calledKey) [flow] (.values []) .outward (List.mem_singleton_self _) _ (Laws.State.mem_ofOccurrences_singleton.mpr rfl) rfl flow
       (List.mem_singleton_self _) target ends)
     (placed_calledRoot (definition := definition) rfl) (by simp [placedState])
 

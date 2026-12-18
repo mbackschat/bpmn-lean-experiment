@@ -124,12 +124,12 @@ theorem Awaits.removed {program : Program} {le : Issue → Issue → Bool} {s : 
 every part outside the reservation's start, its items' closing and the hooks' writes (`PipelineWrites`). -/
 theorem continues_retained {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites}
     (contract : Laws.Step.HookContract hooks hookWrites WellFormed) (pipeline : Laws.Step.PipelinePhases WellFormed)
-    (facts : Laws.Step.StateFacts) {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)}
-    {rule : WriteRule} {state : State} {occurrence : Occurrence} {sourceType : String} {left written retained : State}
+    (facts : Laws.Step.StateFacts) {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {outputs : Outputs}
+    {writes : List (String × Value)} {rule : WriteRule} {state : State} {occurrence : Occurrence} {sourceType : String} {left written retained : State}
     {selected : Leave} {mid : State} (formed : WellFormed ctx.program state)
     (completable : Laws.State.Completable state occurrence)
-    (reaches : Laws.Step.Continues hooks ctx id leave writes rule state occurrence sourceType left written retained
-      selected mid) :
+    (reaches : Laws.Step.Continues hooks ctx id leave outputs writes rule state occurrence sourceType left written
+      retained selected mid) :
     WellFormed ctx.program retained ∧
       KeptOutside (Laws.State.Writes.startReserved ++ Laws.State.Writes.closeOwnItems ++ hookWrites.parts) state
         retained := by
@@ -175,10 +175,11 @@ the scope occurrences as they were (`continues_retained`), and removing the anch
 theorem continues_awaited {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites}
     (contract : Laws.Step.HookContract hooks hookWrites WellFormed) (pipeline : Laws.Step.PipelinePhases WellFormed)
     (facts : Laws.Step.StateFacts) (unwritten : Part.multiInstanceMap ∉ hookWrites.parts) {ctx : Ctx}
-    {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)} {rule : WriteRule} {state : State}
-    {o : Occurrence} {sourceType : String} {left written retained : State} {selected : Leave} {mid : State}
+    {id : OccurrenceId} {leave : Leave} {outputs : Outputs} {writes : List (String × Value)} {rule : WriteRule}
+    {state : State} {o : Occurrence} {sourceType : String} {left written retained : State} {selected : Leave} {mid : State}
     {body : OccurrenceId} (formed : WellFormed ctx.program state) (awaits : AnchorsAwait state)
-    (reaches : Laws.Step.Continues hooks ctx id leave writes rule state o sourceType left written retained selected mid)
+    (reaches : Laws.Step.Continues hooks ctx id leave outputs writes rule state o sourceType left written retained selected
+      mid)
     (job : o.role = .job) (into : o.continuation = .multiInstance body) : Awaits mid o body := by
   obtain ⟨member, named⟩ := Laws.State.occurrence?_some reaches.found
   obtain ⟨retainedHolds, kept⟩ := continues_retained contract pipeline facts formed (anchor_completable formed member job)

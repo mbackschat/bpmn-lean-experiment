@@ -85,6 +85,7 @@ import {
   type JobPhase,
   activationRoleIsBody,
   activationRoleIsElement,
+  outputValues,
 } from "../state.js";
 import { EvaluationTag, TakeOrder, ctxPositionLe, ctxRerunsOutputs, evalContext, type Ctx } from "../hooks.js";
 import { park, unpark } from "../state/summarized.js";
@@ -92,7 +93,7 @@ import { committedParked, freshParked, leastParked } from "../state/tree.js";
 import { linkCatches, positions, reaches } from "./flow/reach.js";
 
 function signalComplete(state: State, id: OccurrenceId, leave: Leave): State {
-  return signal(state, completeSignal(id, leave, [], WriteRule.Outward));
+  return signal(state, completeSignal(id, leave, outputValues([]), WriteRule.Outward));
 }
 
 /**

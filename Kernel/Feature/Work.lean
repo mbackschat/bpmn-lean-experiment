@@ -48,38 +48,6 @@ which names a script reads, so it commits them all when the effect opens. -/
 def scriptSnapshot (program : Program) (state : State) (scope : ScopeOccurrenceId) : List (String × Value) :=
   ((state.visible program scope).foldl (fun (kept : Variables) entry => kept.insertIfNew entry.1 entry.2) ∅).toList
 
-/-- The outputs a completion writes, from the values it submits. The submission must be exactly the Activity's
-OutputSet ([BPMN 2.0.2 §10.4.1](../../docs/reference/bpmn-2.0.2/README.md)): every output mapping evaluates against
-the submitted values alone, no name is submitted twice, and no submitted value is superfluous (dropping it leaves
-the outputs evaluable). Anything else is rejected, so a completion never commits a partial or unmediated write. Under
-`LocalValues.activityLocals` a superfluous value is an Activity local that ends with the Activity, never written
-(CIB-EXT-0015). The mappings also read `scope` behind the submitted values (`activityScope`), and `installed`, the
-values the completion set through the Activity's frame before its outputs run, where that write left them
-(`Ctx.outputReads`); no name is installed twice either. -/
-def completionOutputs (ctx : Ctx) (nowMs : Nat) (unconsumed : LocalValues) (mappings : List Mapping)
-    (scope : List (String × Value) × List (String × Value)) (installed values : List (String × Value)) :
-    Except Failure (List (String × Value)) :=
-  let evaluated (variables : List (String × Value)) :=
-    ctx.evaluateMappingsWith (ctx.outputReads nowMs (variables ++ scope.1) installed scope.2) mappings
-  let fills (variables : List (String × Value)) : Bool :=
-    match evaluated variables with
-    | .ok (some _) => true
-    | .ok none => false
-    | .error _ => false
-  let names := values.map (·.1)
-  let given := names ++ installed.map (·.1)
-  if given.eraseDups.length != given.length then .error (.rejected "duplicate-output")
-  else
-    match evaluated values with
-    | .error failure => .error failure
-    | .ok none => .error (.rejected "output-unavailable")
-    | .ok (some written) =>
-      match unconsumed with
-      | .activityLocals => .ok written
-      | .outputSet =>
-        if names.any (fun name => fills (values.filter (·.1 != name))) then .error (.rejected "undeclared-output")
-        else .ok written
-
 /-- A User Task field's value when the task opens: a literal's text, or an expression's value read from the task's own
 scope after its input mappings (`UserTaskActivityBehavior.java:54-63`, `TaskDecorator#decorate`). A failing evaluation
 throws in CIB, which rolls back the input that opened the task. -/
@@ -221,31 +189,20 @@ def enterLocal (program : Program) (header : Header) (payload : ActivityPayload)
       occurrence.scope inputs
   else enterInputs (program.framesElement (.activity header payload)) header inputs occurrence state
 
-/-- The frame the outputs of the Activity occurrence `occurrence` in `scope` read besides the submitted values: nothing
-under the standards reading; under `OutputContext.activityScope` (CIB-EXT-0031) its own locals, the captured inputs,
-and the chain from `scope`, into which the outputs are written, which `Ctx.outputReads` orders. -/
-def activityScope (ctx : Ctx) (state : State) (occurrence : OccurrenceId) (scope : ScopeOccurrenceId) :
-    List (String × Value) × List (String × Value) :=
-  match ctx.program.options.outputContext with
-  | .submission => ([], [])
-  | .activityScope => (((state.localScope? occurrence).map state.ownVariables).getD [], state.visible ctx.program scope)
-
 /-- A decision task (PC-AUTO-07, PC-AUTO-08) reads its inputs, which CIB holds as locals of the task's scope
 (`BpmnParse.java:2357-2360`), and writes the mapped result outward from that scope, as `setVariable` on the task's
 execution does (`DecisionEvaluationUtil.java:86`), so a task-local of the result's name holds it. The write is its
 own signal ahead of the completion, so the outgoing conditions read it whatever the condition order; the outputs read
 the result where that write left it, behind an earlier output's write of its name unless a task-local holds it
 (`Ctx.outputReads`), and a result no output reads is no error. -/
-def evaluateDecision (hooks : WorkHooks) (ctx : Ctx) (payload : ActivityPayload) (work : RuleWork) (occurrence : Occurrence)
+def evaluateDecision (hooks : WorkHooks) (ctx : Ctx) (_ : ActivityPayload) (work : RuleWork) (occurrence : Occurrence)
     (state : State) : Outcome := do
   let scope := state.ownScope occurrence.id occurrence.scope
   let (writes, evaluation) ← hooks.runDecision ctx.program work (state.evalContext ctx.program scope).variables
   let state := state.recordDecision { occurrence := state.keyOf occurrence, evaluation }
-  let written ← completionOutputs ctx state.logicalTimeMs .activityLocals payload.envelope.outputs
-    (activityScope ctx state occurrence.id occurrence.scope) writes []
   let result := if writes.isEmpty then state
     else state.signal (.write scope writes { rule := .outward, source := .occurrence (state.keyOf occurrence) })
-  .ok (result.signal (.complete occurrence.id .outgoing written .outward))
+  .ok (result.signal (.complete occurrence.id .outgoing (.activity .activityLocals writes []) .outward))
 
 /-- Whether the Activity occurrence `occurrence` begins past an `asyncBefore` boundary of its own, its loop's for an
 instance (`behind`), where CIB runs its delegate in a job, so its effect records no issuer (`Ctx.recordedIssuer`). -/
@@ -295,7 +252,7 @@ def fireTimeout (item : OpenItem) (timer : TimerDetail) (at_ : Nat) (state : Sta
     let state := match timer.followUp with
       | none => closed
       | some next => (closed.openSubscription (.timer next) item.element item.scope item.site).1
-    .ok (state.signal (.complete item.id.occurrence (.flows []) [] .outward))
+    .ok (state.signal (.complete item.id.occurrence (.flows []) (.values []) .outward))
   else .error (.rejected "timer-not-due")
 
 /-- `Hooks.behaveActivity`: what an Activity whose entry `enterActivity` made does, run on the state `state` its begin's
@@ -307,14 +264,12 @@ def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
   -- An instance of a Multi-Instance body, the only occurrence of a looping Activity this hook sees, follows the token
   -- its body began on; admission refuses a looping compensation handler (`compensation.handlerMultiInstance`).
   let begunByToken := occurrence.incoming.isSome || payload.envelope.multiInstance.isSome || handler
-  let complete (state : State) : State := state.signal (.complete occurrence.id .outgoing [] .outward)
+  let complete (state : State) : State := state.signal (.complete occurrence.id .outgoing (.values []) .outward)
   match payload.work with
   | .none => do
     -- A plain Task completes with the empty submission; its output parameters, which admission admits only where they
     -- read the Task's own scope (`activity.outputMappings`), are written as it leaves (CIB-EXT-0031).
-    let written ← completionOutputs ctx state.logicalTimeMs .outputSet payload.envelope.outputs
-      (activityScope ctx state occurrence.id occurrence.scope) [] []
-    .ok (state.signal (.complete occurrence.id .outgoing written .outward))
+    .ok (state.signal (.complete occurrence.id .outgoing (.activity .outputSet [] []) .outward))
   | .manual => .ok (complete state)
   | .user task => do
     let detail ← userTaskDetail ctx (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope)) task inputs
@@ -355,10 +310,10 @@ submission through its task execution as for any task. -/
 def submittedItem (submission : SubmissionRule) (envelope : Envelope) : Option MultiInstance :=
   envelope.multiInstance.filter fun loop => loop.outputDataItem.isSome || submission == .outputSet
 
-/-- The frame an open item's outputs read (`activityScope`): CIB evaluates an output parameter in the Activity's
+/-- The frame an open item's outputs read (`Ctx.activityScope`): CIB evaluates an output parameter in the Activity's
 execution (`OutputParameter.java:47`). -/
 def outputScope (ctx : Ctx) (state : State) (item : OpenItem) : List (String × Value) × List (String × Value) :=
-  activityScope ctx state item.id.occurrence item.scope
+  ctx.activityScope state item.id.occurrence item.scope
 
 /-- Under CIB's counters (`MultiInstanceCounters.cibLocals`, CIB-INT-0018) an instance's installed submission naming a
 counter would rewrite CIB's loop state, which the kernel computes rather than holds: the body execution's `loopCounter`
@@ -375,7 +330,7 @@ value from the task's own local scope occurrence, as `TaskService.complete` sets
 (`AbstractVariableScope#setVariable`): a name the task holds as a local stays there and ends with the task, any other
 reaches its nearest owner or the root. The write is its own signal ahead of the completion, so the outgoing conditions
 read it even when they precede the outputs (CIB-INT-0011). The outputs then read the submitted values where that write
-left them (`Ctx.outputReads`), a value no mapping reads being no error. Otherwise the submission is the task's OutputSet (`completionOutputs`), which for a task without
+left them (`Ctx.outputReads`), a value no mapping reads being no error. Otherwise the submission is the task's OutputSet (`Ctx.completionOutputs`), which for a task without
 outputs admits only the empty submission. A Multi-Instance instance submits its output data item instead
 (`submittedItem`); a name its loop's counters own is `unsupported` (`shadowsCounter`). The scope-chain rule, when the profile selects it, applies first, from the task's own frame, so
 the task's own locals are names it may submit (UTL-TASK-01; `Submission`). -/
@@ -391,19 +346,17 @@ def completeUserTask (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item 
     -- (CIB-EXT-0005), so it also reaches its nearest owner or the root; the slot keeps BPMN 2.0.2 §13.3.7.
     let installed := if ctx.program.options.submission == .installsVariables then
         state.signal (.write item.scope values { rule := .outward, source := state.occurrenceSource item.id.occurrence }) else state
-    .ok (installed.signal (.complete item.id.occurrence .outgoing values .own))
+    .ok (installed.signal (.complete item.id.occurrence .outgoing (.values values) .own))
   | none =>
     match ctx.program.options.submission with
     | .installsVariables =>
       -- dynamic-only(extension CIB-LIM-0020): a submission's names are the run's data.
       if shadowsCounter ctx payload.envelope values then .error (.unsupported "multiInstance.resultShadowsInstance")
-      let written ← completionOutputs ctx state.logicalTimeMs .activityLocals payload.envelope.outputs (outputScope ctx state item) values []
       let installed := state.signal (.write (state.ownScope item.id.occurrence item.scope) values
         { rule := .outward, source := state.occurrenceSource item.id.occurrence })
-      .ok (installed.signal (.complete item.id.occurrence .outgoing written .outward))
+      .ok (installed.signal (.complete item.id.occurrence .outgoing (.activity .activityLocals values []) .outward))
     | .outputSet =>
-      let written ← completionOutputs ctx state.logicalTimeMs .outputSet payload.envelope.outputs (outputScope ctx state item) [] values
-      .ok (state.signal (.complete item.id.occurrence .outgoing written .outward))
+      .ok (state.signal (.complete item.id.occurrence .outgoing (.activity .outputSet [] values) .outward))
 
 /-- Where the local values of an Activity's or throw Event's occurrence live (`localPlace`). -/
 inductive LocalPlace where
@@ -462,10 +415,10 @@ def raisedLocals (place : LocalPlace) (source : WriteSource) (scope : ScopeOccur
 condition has run, so the condition reads them (CIB-EXT-0015; EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result
 locals); every other completion writes its outputs outward. -/
 def effectCompletion (place : LocalPlace) (rule : LocalValues) (occurrence : OccurrenceId)
-    (written patch : List (String × Value)) : Signal :=
-  let outward : Signal := .complete occurrence .outgoing written .outward
+    (own patch : List (String × Value)) : Signal :=
+  let outward : Signal := .complete occurrence .outgoing (.activity rule own patch) .outward
   match place, rule with
-  | .instance, .activityLocals => .complete occurrence .outgoing patch .own
+  | .instance, .activityLocals => .complete occurrence .outgoing (.values patch) .own
   | .instance, .outputSet => outward
   | .frame _, _ => outward
   | .enclosing, _ => outward
@@ -479,7 +432,7 @@ runs its output parameters (`BpmnExceptionHandler.java:146-154`, `PvmAtomicOpera
 `PvmExecutionImpl.java:613-626`, `ExecutionEntity.java:521-525`). An installed value of a name the frame holds, an input
 local or a result value the delegate set with `setVariableLocal`, is that local and ends with the Activity; any other
 is written outward from the frame first, so an output of its name is written after it. The outputs read the result
-`origin.patch` as a completion's do (`completionOutputs`). Both writes apply at once through `write` (`Data.writeOutputs`),
+`origin.patch` as a completion's do (`Ctx.completionOutputs`). Both writes apply at once through `write` (`Data.writeOutputs`),
 so that the interrupted host's outputs the search evaluates next read them; the Activity's removal is Propagation's to
 queue (`hostLeaves`). -/
 def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome)
@@ -490,9 +443,9 @@ def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Va
   let held := (origin.patch ++ (frame.map state.ownVariables).getD []).map (·.1)
   let outward := installed.filter fun (name, _) => !held.contains name
   let mappings := (envelope.map (·.outputs)).getD []
-  let frameReads := activityScope ctx state host origin.scope
+  let frameReads := ctx.activityScope state host origin.scope
   let written ← match ctx.program.options.errorPathOutputs with
-    | .mapped => completionOutputs ctx state.logicalTimeMs ctx.program.options.localValues mappings frameReads installed origin.patch
+    | .mapped => ctx.completionOutputs state.logicalTimeMs ctx.program.options.localValues mappings frameReads installed origin.patch
     | .none => .ok []
   let writer : Writer := { rule := .outward, source := state.occurrenceSource host }
   let state ← if outward.isEmpty then .ok state else write ctx (frame.getD origin.scope) outward writer state
@@ -520,13 +473,15 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
     admitValues ctx.program.options.bounds (patch.map (·.2))
     let results := (activity.map (·.work.results)).getD []
     let (own, rest) := patch.partition fun (name, _) => results.contains name
-    let written ←
-      completionOutputs ctx state.logicalTimeMs rule mappings (outputScope ctx state item) own rest
+    -- An instance that is its own frame writes no outputs under `activityLocals` (`effectCompletion`), but a failure
+    -- of theirs still fails the result, so they are evaluated here for it.
+    if (place matches .instance) && rule == .activityLocals then
+      discard <| ctx.completionOutputs state.logicalTimeMs rule mappings (outputScope ctx state item) own rest
     let installed := if own.isEmpty then state
       else state.signal (.write (state.ownScope item.id.occurrence item.scope) own
         { rule := .outward, source := state.occurrenceSource item.id.occurrence })
     let installed ← localWrites place (state.occurrenceSource item.id.occurrence) item.scope (locals rest) installed
-    .ok (installed.signal (effectCompletion place rule item.id.occurrence written rest))
+    .ok (installed.signal (effectCompletion place rule item.id.occurrence own rest))
   | .businessFailure code message patch => do
     admitValues ctx.program.options.bounds (patch.map (·.2))
     match ctx.program.options.errorPathOutputs with
@@ -619,7 +574,7 @@ def triggerActivity (hooks : WorkHooks) (ctx : Ctx) (_ : Header) (payload : Acti
             | false, some _ => .error (.rejected "message-payload-not-accepted")
             | false, none => .ok []
           admitValues ctx.program.options.bounds (delivery.variables.map (·.2))
-          .ok (state.signal (.complete item.id.occurrence .outgoing (mapped ++ delivery.variables) .outward))
+          .ok (state.signal (.complete item.id.occurrence .outgoing (.values (mapped ++ delivery.variables)) .outward))
 
 /-- `Hooks.completeCall`: only a Call Activity starts a called instance. -/
 def completeCall (ctx : Ctx) (header : Header) (payload : ActivityPayload) (root : ScopeOccurrence)

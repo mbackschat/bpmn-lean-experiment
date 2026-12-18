@@ -568,7 +568,7 @@ theorem instanceLeft_queues {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccu
     (∃ run loop index how, EndsInstance ctx body scope state after run loop index how ∧
       ∃ results new, Laws.State.allSignals after = Laws.State.allSignals state ++ new ∧ ∀ signal ∈ new,
         (∃ target counts rule, signal = .write target counts rule) ∨ (∃ request, signal = .begin request) ∨
-        ∃ written, signal = .complete body .outgoing written .outward ∧
+        ∃ written, signal = .complete body .outgoing (.values written) .outward ∧
           Laws.MultiInstance.WritesCollection ctx.program loop (recorded run index how results) written ∧
           ∀ other ∈ after.slots.multiInstances, other.occurrence = body → other = recorded run index how results) ∨
       Laws.State.allSignals after = Laws.State.allSignals state := by
@@ -584,7 +584,7 @@ theorem instanceLeft_queues {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccu
   refine ⟨results, ?_⟩
   rcases ended with rfl | ⟨items, rfl⟩
   · obtain ⟨written, same, collects⟩ := finish_spec ctx loop (recorded run index how results) counted
-    refine ⟨counts ++ [.complete run.occurrence .outgoing written .outward], ?_, fun signal inside => ?_⟩
+    refine ⟨counts ++ [.complete run.occurrence .outgoing (.values written) .outward], ?_, fun signal inside => ?_⟩
     · rw [same, Laws.State.signal_eq, Laws.State.allSignals_append, queued, List.append_assoc]
       rfl
     · rcases List.mem_append.mp inside with old | new
@@ -620,7 +620,7 @@ theorem instanceCompleted_collects {ctx : Ctx} {body : OccurrenceId} {occurrence
     (others : ∀ other filled, run.instances[other]? = some filled → other ≠ index → ∃ output, filled = .completed output)
     (aggregates : ctx.program.options.multiInstanceOutputs = .aggregates) (named : loop.outputCollection = some name) :
     (∃ new, Laws.State.Queues state after new ∧
-      ∃ written value, Signal.complete body .outgoing written .outward ∈ new ∧ (name, value) ∈ written) ∨
+      ∃ written value, Signal.complete body .outgoing (.values written) .outward ∈ new ∧ (name, value) ∈ written) ∨
       Awaits after body index := by
   subst owns
   rcases instanceCompleted_spec ran with ⟨found, other, at_, rest⟩ | ⟨found, other, at_, stood⟩
@@ -650,7 +650,7 @@ theorem instanceCompleted_collects {ctx : Ctx} {body : OccurrenceId} {occurrence
     Laws.MultiInstance.finish_collects ctx (recorded found at_ (.completed output) results) counted aggregates named
       (by rw [done.recorded_instances coherent results]; exact filled)
   subst finished
-  refine ⟨counts ++ [.complete found.occurrence .outgoing written .outward], ?_, written, value,
+  refine ⟨counts ++ [.complete found.occurrence .outgoing (.values written) .outward], ?_, written, value,
     List.mem_append_right _ (List.mem_singleton_self _), present⟩
   rw [Laws.State.Queues, same, Laws.State.signal_eq, Laws.State.allSignals_append, queued, List.append_assoc]
   rfl

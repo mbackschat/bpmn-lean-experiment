@@ -70,9 +70,9 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
     (named : header.id = occurrence.element) (event : ((ctx.program.element? occurrence.element).bind (·.event?)).isSome = true)
     (begunFrom : BegunFrom inv state occurrence)
     (ran : Feature.Propagation.arriveThrow ctx header payload thrown occurrence state = .ok after) : inv after := by
-  have complete := ops.complete state occurrence (Feature.Propagation.throwLeave payload) [] .outward holds member begun
+  have complete := ops.complete state occurrence (Feature.Propagation.throwLeave payload) (.values []) .outward holds member begun
     (throwLeave_unnamed payload)
-  have left : occurrence ∈ (state.signal (.complete occurrence.id (Feature.Propagation.throwLeave payload) [] .outward)).occurrences := by
+  have left : occurrence ∈ (state.signal (.complete occurrence.id (Feature.Propagation.throwLeave payload) (.values []) .outward)).occurrences := by
     rw [ops.signalOccurrences]; exact member
   unfold Feature.Propagation.arriveThrow at ran
   cases thrown with
@@ -80,7 +80,7 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
   | terminate =>
     cases ran
     obtain ⟨cleared, stays⟩ := ops.terminate ctx.positionLe state occurrence holds member begun
-    have left := ops.complete _ _ (.flows []) [] .outward cleared stays begun fun _ same => by cases same; rfl
+    have left := ops.complete _ _ (.flows []) (.values []) .outward cleared stays begun fun _ same => by cases same; rfl
     split
     · exact ops.endInstance _ _ _ left (by simp [Laws.State.terminated_ne_failed])
     · exact left
@@ -476,7 +476,7 @@ where that ends the instance, ends it terminated. -/
 theorem arriveThrow_terminate (ctx : Ctx) (header : Header) (payload : EventPayload) (occurrence : Occurrence)
     (state : State) : Feature.Propagation.arriveThrow ctx header payload .terminate occurrence state =
       let left := (state.clearInside ctx.positionLe occurrence.scope [occurrence.id]).signal
-        (.complete occurrence.id (.flows []) [] .outward)
+        (.complete occurrence.id (.flows []) (.values []) .outward)
       .ok (if ctx.endsInstance occurrence.scope then left.signal (.endInstance .terminated none) else left) := by
   unfold Feature.Propagation.arriveThrow
   rfl
@@ -509,7 +509,7 @@ theorem passCallOutputs_motive {ctx : Ctx} {hooks : Feature.Propagation.Propagat
 changes nothing else. -/
 theorem arriveThrow_cancel (ctx : Ctx) (header : Header) (payload : EventPayload) (occurrence : Occurrence)
     (state : State) : Feature.Propagation.arriveThrow ctx header payload .cancel occurrence state =
-      .ok ((state.signal (.complete occurrence.id (Feature.Propagation.throwLeave payload) [] .outward)).signal
+      .ok ((state.signal (.complete occurrence.id (Feature.Propagation.throwLeave payload) (.values []) .outward)).signal
         (.raise .cancel {
           element := header.id, scope := occurrence.scope, activation := occurrence.activation,
           thrower := occurrence.id })) := by

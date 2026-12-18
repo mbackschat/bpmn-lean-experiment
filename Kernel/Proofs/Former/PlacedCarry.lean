@@ -882,7 +882,7 @@ theorem SignalPlaced.ofCompensate {scope : ScopeOccurrenceId} {activity : Option
     fun _ _ _ _ same => Signal.noConfusion same, fun _ _ same => Signal.noConfusion same⟩
 
 /-- A queued completion whose named flows end where every occurrence of its number lies. -/
-theorem SignalPlaced.ofComplete {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)} {rule : WriteRule}
+theorem SignalPlaced.ofComplete {id : OccurrenceId} {leave : Leave} {writes : Outputs} {rule : WriteRule}
     (placed : ∀ selected, leave = .flows selected → ∀ occurrence ∈ s.occurrences, occurrence.id = id →
       ∀ flow ∈ selected, ∀ target, program.target? flow = some target → PlacedIn program s target occurrence.scope) :
     SignalPlaced program s (.complete id leave writes rule) :=

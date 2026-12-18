@@ -162,7 +162,7 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
     item.attachedTo = some gateway →
     (∀ selected, leave = .flows selected → ∀ flow ∈ selected, Laws.Flow.Lists program item.element flow) →
     inv ((((state.closeItem item.id).disarm gateway).signal
-      (.complete gateway (.flows []) [] .outward)).signal (.complete item.id.occurrence leave writes .outward))
+      (.complete gateway (.flows []) (.values []) .outward)).signal (.complete item.id.occurrence leave writes .outward))
   interruptComplete : ∀ state item host leave writes, inv state → item ∈ itemList state.openItems → item.site ≠ .staged →
     (∀ selected, leave = .flows selected → ∀ flow ∈ selected, Laws.Flow.Lists program item.element flow) →
     inv (((((state.closeItem item.id).withdrawOccurrence host).withdrawHeldOf host).signal (.cancel host)).signal
@@ -205,14 +205,14 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
   if any, which ends there. -/
   jobBegin : ∀ state item incoming, inv state → item ∈ itemList state.openItems → item.site = .job →
     (∀ flow, incoming = some flow → program.target? flow = some item.element) →
-    inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
+    inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)).signal
       (.begin { element := item.element, scope := item.scope, incoming }))
   /-- A Compensation Event Sub-Process's job (R-07) ran at its site (`Feature.Subscriptions.fireJob`): its item closed, its
   anchor completed by no flow, and the handler begun afresh in the item's context, published in the run's scope
   occurrence, whose child key that context has, or in one that stands (`Laws.State.publishedIn_from`). -/
   jobHandler : ∀ state item run home, inv state → item ∈ itemList state.openItems → item.site = .job →
     item.scope.parent? = some run → (home = run ∨ state.stands home = true) →
-    inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
+    inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)).signal
       (.begin { element := item.element, scope := item.scope, continuation := .compensation home }))
 
 /-- `Hooks.leave` keeps `inv` and is the completing occurrence's disarming. -/
@@ -1170,7 +1170,7 @@ theorem fireJob_before {ctx : Ctx} {state : State} {item : OpenItem} {job : JobD
     (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
     (found : item.kind.view.job = some job) (phase : job.phase = .before incoming) :
     Feature.Subscriptions.fireJob ctx item job state =
-      .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
+      .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)).signal
         (.begin { element := item.element, scope := item.scope, incoming })) := by
   obtain ⟨_, stands⟩ := Laws.State.job_stands formed member found
   unfold Feature.Subscriptions.fireJob
@@ -1186,7 +1186,7 @@ theorem fireJob_finish {ctx : Ctx} {state : State} {item : OpenItem} {job : JobD
     (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
     (found : item.kind.view.job = some job) (phase : job.phase = .finish) :
     Feature.Subscriptions.fireJob ctx item job state =
-      .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)) := by
+      .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)) := by
   obtain ⟨_, stands⟩ := Laws.State.job_stands formed member found
   unfold Feature.Subscriptions.fireJob
   rw [phase] at stands ⊢
@@ -1199,7 +1199,7 @@ theorem fireJob_handler {ctx : Ctx} {state : State} {item : OpenItem} {job : Job
     (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
     (found : item.kind.view.job = some job) (phase : job.phase = .handler) :
     ∃ run, item.scope.parent? = some run ∧ Feature.Subscriptions.fireJob ctx item job state =
-      .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
+      .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)).signal
         (.begin { element := item.element, scope := item.scope
                   continuation := .compensation (state.publishedIn ctx.program run) })) := by
   obtain ⟨_, stands⟩ := Laws.State.job_stands formed member found

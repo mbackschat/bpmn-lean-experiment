@@ -382,6 +382,7 @@ public import Kernel.Step.Jobs
 public import Kernel.Step.Offer
 public import Kernel.Step.OfferQueue
 public import Kernel.Step.Order
+public import Kernel.Step.Outputs
 public import Kernel.Step.Release
 public import Kernel.Step.Stale
 

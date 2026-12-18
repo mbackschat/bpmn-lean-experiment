@@ -103,17 +103,12 @@ Sub-Process ended as a terminated one, which its body counts and passes over (BP
 def leaveOf (owner : Occurrence) (interrupted : Bool) : Leave :=
   if interrupted && owner.continuation.body?.isSome then .raised else .outgoing
 
-/-- An idle Scope's outputs read its own variables, then the parent's chain they are written into
-(`Ctx.outputReads`). A Scope an interrupting Event Sub-Process ended (`State.interrupted`) runs none, since BPMN selects
-an OutputSet upon completion and this Activity never completes (BPMN 2.0.2 §13.3.2). An interrupting Event Sub-Process
-of the root whose end ends the instance (`Ctx.interruptionEndsInstance`) then ends it: failed with the Error it handled
-(`State.handledError`), else terminated (BPMN 2.0.2 §13.5.4, §13.2). -/
+/-- An idle Scope completes through its owner, whose outputs `Step` resolves (`Outputs.scope`). An interrupting Event
+Sub-Process of the root whose end ends the instance (`Ctx.interruptionEndsInstance`) then ends it: failed with the Error
+it handled (`State.handledError`), else terminated (BPMN 2.0.2 §13.5.4, §13.2). -/
 def completeScope (ctx : Ctx) (_ : Header) (payload : ScopePayload) (scope : ScopeOccurrence) (owner : Occurrence)
     (state : State) : Outcome := do
-  let outer := (scope.parent.map (state.visible ctx.program)).getD []
-  let reads := ctx.outputReads state.logicalTimeMs (state.ownVariables scope.id) [] outer
-  let outputs ← ctx.requireMappingsWith reads (if state.interrupted.contains scope.id then [] else payload.envelope.outputs)
-  let left := state.signal (.complete owner.id (leaveOf owner (state.interrupted.contains scope.id)) outputs .outward)
+  let left := state.signal (.complete owner.id (leaveOf owner (state.interrupted.contains scope.id)) (.scope scope.id) .outward)
   if (ctx.eventStart payload).any (·.2) && ctx.interruptionEndsInstance owner.scope then
     .ok (left.signal (match state.handledError with
       | some failure => .endInstance .failed (some failure)

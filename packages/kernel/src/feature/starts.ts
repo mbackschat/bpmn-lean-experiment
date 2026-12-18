@@ -36,6 +36,7 @@ import {
   type StartInput,
   type StartTrigger,
   type State,
+  outputValues,
 } from "../state.js";
 import { admitValues, type Ctx } from "../hooks.js";
 
@@ -103,7 +104,7 @@ export function arriveStart(hooks: StartsHooks, ctx: Ctx, _header: Header, paylo
   const started = startValues(hooks, ctx, payload, trigger, state);
   if (!started.ok) return failedWith(started.failure);
   const [current, values] = started.value;
-  return committed(signal(current, completeSignal(occurrence.id, leaveOutgoing, values, WriteRule.Outward)));
+  return committed(signal(current, completeSignal(occurrence.id, leaveOutgoing, outputValues(values), WriteRule.Outward)));
 }
 
 /**

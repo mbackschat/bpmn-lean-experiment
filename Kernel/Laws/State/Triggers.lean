@@ -112,7 +112,7 @@ theorem BegunFrom.stages {inv : State → Prop} {state after : State} {occurrenc
 /-- `state` is where a throw raises from: the state a begin of `occurrence` from a state that kept `inv` left, or that
 state with the occurrence's completion queued. -/
 def RaisesFrom (inv : State → Prop) (occurrence : Occurrence) (state : State) : Prop :=
-  ∃ base, BegunFrom inv base occurrence ∧ (state = base ∨ ∃ leave, state = base.signal (.complete occurrence.id leave [] .outward))
+  ∃ base, BegunFrom inv base occurrence ∧ (state = base ∨ ∃ leave, state = base.signal (.complete occurrence.id leave (.values []) .outward))
 
 /-- `state` is what taking `signal`, queued under `unit`, off a queue that kept `inv` left. -/
 def Popped (inv : State → Prop) (signal : Signal) (state : State) : Prop :=

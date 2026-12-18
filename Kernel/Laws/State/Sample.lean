@@ -112,8 +112,8 @@ theorem misplaced_owner_rejected (kind : OpenKind) :
 /-- A completion of an identity never issued breaks `QueueSound`, and so `WellFormed`: queued work may name an identity
 that is gone, never one that was never issued, or a reservation made later would be completed. -/
 theorem unissued_completion (kind : OpenKind) :
-    ¬ WellFormed program { sample kind with batchSignals := [.complete ghostKey .outgoing [] .outward] } := fun formed => by
-  have := (formed.queue.completes ghostKey .outgoing [] .outward (by simp)).1.2.2.1 _ rfl (by simp [sample] <;> simp [rootScope])
+    ¬ WellFormed program { sample kind with batchSignals := [.complete ghostKey .outgoing (.values []) .outward] } := fun formed => by
+  have := (formed.queue.completes ghostKey .outgoing (.values []) .outward (by simp)).1.2.2.1 _ rfl (by simp [sample] <;> simp [rootScope])
   simp [occurrenceCount, sample, sampleCounters, Std.ExtTreeMap.getD_insert] at this
 
 /-- A queued failing instance end without a failure breaks `QueueSound`: it would leave `FailureRecorded` broken. -/
@@ -206,8 +206,8 @@ theorem queued_and_deferred_rejected (kind : OpenKind) :
 /-- A completion of the reservation `timerKey` queued beside its begin breaks `ReservationsClaimed`: it would complete the
 occurrence before it begins. -/
 theorem completed_reservation_rejected (kind : OpenKind) :
-    ¬ ReservationsClaimed { reservedState kind with batchSignals := [.begin reservedBegin, .complete timerKey .outgoing [] .outward] } :=
-  fun claimed => claimed.uncompleted reservedBegin timerKey .outgoing [] .outward
+    ¬ ReservationsClaimed { reservedState kind with batchSignals := [.begin reservedBegin, .complete timerKey .outgoing (.values []) .outward] } :=
+  fun claimed => claimed.uncompleted reservedBegin timerKey .outgoing (.values []) .outward
     (.inl (List.mem_append_right _ List.mem_cons_self)) (by simp [names, reservedBegin])
     (List.mem_append_right _ (List.mem_cons_of_mem _ List.mem_cons_self))
 
@@ -632,8 +632,8 @@ of `Outer` waiting for an effect result, which would complete it. -/
 theorem completed_start_rejected (kind : OpenKind) {program : Program}
     (outer : ((program.element? ⟨"Outer"⟩).bind (·.start?)).isSome = true) :
     ¬ Typed program
-      { reservedState kind with openItems := ofItems [startItem kind], batchSignals := [.complete timerKey .outgoing [] .outward] } :=
-  fun typed => (typed (startItem kind) (by simp [startItem]) (by simpa [startItem] using outer)).2.2.1 .outgoing [] .outward
+      { reservedState kind with openItems := ofItems [startItem kind], batchSignals := [.complete timerKey .outgoing (.values []) .outward] } :=
+  fun typed => (typed (startItem kind) (by simp [startItem]) (by simpa [startItem] using outer)).2.2.1 .outgoing (.values []) .outward
     (by simp [startItem])
 
 theorem working_start_rejected (kind : OpenKind) {program : Program}

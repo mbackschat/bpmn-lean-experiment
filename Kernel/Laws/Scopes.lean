@@ -195,18 +195,15 @@ theorem completeScope_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps 
     (member : scope ∈ state.scopes) (owned : owner ∈ state.occurrences) (link : scope.occurrence = some owner.id)
     (ran : Feature.Scopes.completeScope ctx header payload scope owner state = .ok after) : inv after := by
   unfold Feature.Scopes.completeScope at ran
-  simp only [bind, Except.bind] at ran
+  have left := ops.complete _ _ (Feature.Scopes.leaveOf owner (state.interrupted.contains scope.id)) (.scope scope.id)
+    .outward holds owned (ops.owner _ _ _ holds member owned link) fun _ same => by
+      unfold Feature.Scopes.leaveOf at same; split at same <;> cases same
   split at ran
   · cases ran
-  · have left := fun outputs => ops.complete _ _ (Feature.Scopes.leaveOf owner (state.interrupted.contains scope.id)) outputs .outward
-      holds owned (ops.owner _ _ _ holds member owned link) fun _ same => by
-        unfold Feature.Scopes.leaveOf at same; split at same <;> cases same
-    split at ran
-    · cases ran
-      split
-      · exact ops.endInstance _ _ _ (left _) (by simp)
-      · exact ops.endInstance _ _ _ (left _) (by simp [Laws.State.terminated_ne_failed])
-    · cases ran; exact left _
+    split
+    · exact ops.endInstance _ _ _ left (by simp)
+    · exact ops.endInstance _ _ _ left (by simp [Laws.State.terminated_ne_failed])
+  · cases ran; exact left
 
 /-- A begin of a child of the element a scope occurrence calling no instance was entered for, in it, naming only a
 reservation that lies where that scope occurrence was entered, and no incoming flow, comes from that entry. -/

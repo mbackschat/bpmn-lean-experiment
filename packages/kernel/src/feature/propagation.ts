@@ -80,6 +80,7 @@ import {
   occurrenceOf,
   scopeOf,
   orderedSize,
+  outputValues,
 } from "../state.js";
 import {
   ScopeRole, boundaryFire, clearInside, disarm, ctxLastPath, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRerunsOutputs,
@@ -102,7 +103,7 @@ function throwerLeaves(ctx: Ctx, origin: Origin, state: State): State {
   const event = element === null ? null : elementEvent(element);
   return standing === undefined || event === null
     ? state
-    : signal(state, completeSignal(standing.id, throwLeave(event[1]), [], WriteRule.Outward));
+    : signal(state, completeSignal(standing.id, throwLeave(event[1]), outputValues([]), WriteRule.Outward));
 }
 
 /**
@@ -166,7 +167,7 @@ function hostLeaves(hooks: PropagationHooks, ctx: Ctx, origin: Origin, removed: 
 
 /** The leave of the Activity `host`, which raised: its completion as raised, with nothing left to write. */
 function raisedLeave(host: OccurrenceId, state: State): State {
-  return signal(state, completeSignal(host, leaveRaised, [], WriteRule.Outward));
+  return signal(state, completeSignal(host, leaveRaised, outputValues([]), WriteRule.Outward));
 }
 
 /** The failure an instance ends with that a handler of `raised` ends: an Error's, naming its thrower; any other event's none. */
