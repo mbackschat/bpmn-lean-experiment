@@ -411,8 +411,12 @@ theorem registered_collectsOnBodyCompletion {ctx : Ctx} (admitted : AdmissionReg
     (looped : Laws.MultiInstance.LoopOf ctx.program run.element loop) (member : run ∈ state.slots.multiInstances)
     (owns : run.occurrence = occurrence.id) (collection : loop.outputCollection = some name)
     (ran : Registry.hooks.completeBody ctx header envelope loop occurrence state = .ok after) :
-    ∃ new, Laws.State.Queues state after new ∧ ∀ queued ∈ new, ∀ writes value, (name, value) ∈ writes →
-      ((∃ id leave rule, queued = .complete id leave writes rule) ∨ ∃ scope rule, queued = .write scope writes rule) →
+    ∃ new, Laws.State.Queues state after new ∧
+      (∀ queued ∈ new, ∀ id leave outputs rule, queued = .complete id leave outputs rule →
+        ∃ writes, outputs = .values writes) ∧
+      ∀ queued ∈ new, ∀ writes value, (name, value) ∈ writes →
+      ((∃ id leave rule, queued = .complete id leave (.values writes) rule) ∨
+        ∃ scope rule, queued = .write scope writes rule) →
       ∃ outputs, collectionItems value = some outputs ∧ Laws.MultiInstance.Collects run (some outputs) :=
   Proofs.Step.registered_collectsOnCompletion.1 ctx header envelope loop occurrence state after run name formed
     (Laws.AdmissionRegistry.outputsNamed_of_admit admitted Laws.Step.envelope?_some run.element loop looped) looped
@@ -426,8 +430,8 @@ theorem registered_collectsOnInstanceCompletion {ctx : Ctx} (admitted : Admissio
     (looped : Laws.MultiInstance.LoopOf ctx.program run.element loop) (member : run ∈ after.slots.multiInstances)
     (owns : run.occurrence = body) (collection : loop.outputCollection = some name)
     (ran : Registry.hooks.instanceCompleted ctx body occurrence writes state = .ok after) :
-    ∃ new, Laws.State.Queues state after new ∧ ∀ id leave written rule, Signal.complete id leave written rule ∈ new →
-      ∀ value, (name, value) ∈ written →
+    ∃ new, Laws.State.Queues state after new ∧ ∀ id leave outputs rule, Signal.complete id leave outputs rule ∈ new →
+      ∃ written, outputs = .values written ∧ ∀ value, (name, value) ∈ written →
         ∃ outputs, collectionItems value = some outputs ∧ Laws.MultiInstance.Collects run (some outputs) :=
   Proofs.Step.registered_collectsOnCompletion.2 ctx body occurrence writes state after run loop name formed
     (Laws.AdmissionRegistry.outputsNamed_of_admit admitted Laws.Step.envelope?_some run.element loop looped) looped

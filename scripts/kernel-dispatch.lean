@@ -131,14 +131,23 @@ def generatedFromSeen (env : Environment) (laws declaration : Name) : Bool :=
       sources.any fun source => (declFromEqLikeName env (.str source suffix)).isSome
   | _ => false
 
+/-- The guarded type a `DecidableEq` or `BEq` instance compares, read from the type the instance declares: its name
+says only which type it was derived for after a prefix, and a guarded type's name can end another type's
+(`Kernel.Outputs` ends `Kernel.MultiInstanceOutputs`, an option enumeration). -/
+def comparedType (env : Environment) (candidate : Name) : Option Name := do
+  let target := (← env.find? candidate).type.getForallBody
+  let class_ ← target.getAppFn.constName?
+  guard (class_ == ``DecidableEq || class_ == ``BEq)
+  let type ← (← target.getAppArgs.back?).getAppFn.constName?
+  guard (guarded type)
+  return type
+
 /-- The guarded type a constant inspects directly, other than through a matcher. -/
 def directUse (env : Environment) (constant : Name) : Option Name :=
   match constant with
   | .str type suffix =>
     if guarded type && ["casesOn", "rec", "recOn", "brecOn", "ctorIdx", "toCtorIdx"].contains suffix then some type
-    else if suffix.startsWith "instDecidableEq" || suffix.startsWith "instBEq" then
-      (owners.find? fun (guardedType, _) => suffix.endsWith guardedType.getString!).map (·.1)
-        |>.filter fun _ => (env.find? constant).isSome
+    else if suffix.startsWith "instDecidableEq" || suffix.startsWith "instBEq" then comparedType env constant
     else none
   | _ => none
 
