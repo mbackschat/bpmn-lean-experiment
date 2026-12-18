@@ -559,28 +559,37 @@ function localPlace(ctx: Ctx, element: ElementId, occurrence: OccurrenceId, scop
 }
 
 /**
- * The local writes an occurrence in `scope` makes as it completes, an instance's being its completion's own
- * (`effectCompletion`). A join drops a concurrent execution's locals and the last path left merges them
- * (`PvmExecutionImpl.java:1042-1051`, `:577-609`), so beside another path the value would be lost or misplaced, and the
- * command is refused.
+ * The scope occurrence the local values of an occurrence in `scope` at `place` land in, the one owner of that choice for
+ * a completion's locals (`localWrites`) and a raised Call's (`raisedLocalTarget`): its frame, if it stands, or the
+ * enclosing `scope`; none for an instance, whose locals are its completion's own (`effectCompletion`). A join drops a
+ * concurrent execution's locals and the last path left merges them (`PvmExecutionImpl.java:1042-1051`, `:577-609`), so
+ * beside another path the value would be lost or misplaced, and the command is refused.
  */
-function localWrites(
-  place: LocalPlace, source: WriteSource, scope: ScopeOccurrenceId, locals: readonly Binding[], state: State, offered = true,
-): Outcome {
-  if (locals.length === 0) return committed(state);
-  const writer = offered ? { rule: WriteRule.Own, source } : { rule: WriteRule.Own, source, offered };
+function localTarget(place: LocalPlace, scope: ScopeOccurrenceId): Result<ScopeOccurrenceId | null> {
   switch (place.tag) {
     case LocalPlaceTag.Instance:
-      return committed(state);
+      return committed(null);
     case LocalPlaceTag.Frame:
-      return committed(place.scope === null ? state : signal(state, { tag: SignalTag.Write, scope: place.scope, writes: locals, writer }));
+      return committed(place.scope);
     case LocalPlaceTag.Enclosing:
-      return committed(signal(state, { tag: SignalTag.Write, scope, writes: locals, writer }));
+      return committed(scope);
     case LocalPlaceTag.BesidePath:
       // dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
       return failed(FailureTag.Unsupported, "local-variable-beside-path");
   }
   return assertNever(place);
+}
+
+/** The local writes an occurrence in `scope` makes as it completes, queued where `localTarget` places them. */
+function localWrites(
+  place: LocalPlace, source: WriteSource, scope: ScopeOccurrenceId, locals: readonly Binding[], state: State, offered = true,
+): Outcome {
+  if (locals.length === 0) return committed(state);
+  const target = localTarget(place, scope);
+  if (!target.ok) return target;
+  if (target.value === null) return committed(state);
+  const writer = offered ? { rule: WriteRule.Own, source } : { rule: WriteRule.Own, source, offered };
+  return committed(signal(state, { tag: SignalTag.Write, scope: target.value, writes: locals, writer }));
 }
 
 /**
@@ -603,25 +612,13 @@ function raisedLocals(place: LocalPlace, source: WriteSource, scope: ScopeOccurr
 
 /**
  * Where a raised Call's pass writes the local map `own` that reached the called root `root`: where the Call's return
- * writes it (`localPlace`, R-50), a frame's staying with the Call, which a non-interrupting catch keeps; `null` for nothing
- * to write.
+ * writes it (`localPlace`, `localTarget`, R-50), a frame's staying with the Call, which a non-interrupting catch keeps;
+ * `null` for nothing to write.
  */
 function raisedLocalTarget(ctx: Ctx, root: ScopeOccurrence, own: readonly Binding[], state: State): Result<ScopeOccurrenceId | null> {
   const caller = scopeOccurrenceParent(root);
   if (root.element === null || root.occurrence === null || caller === null || own.length === 0) return committed(null);
-  const place = localPlace(ctx, root.element, root.occurrence, caller, state);
-  switch (place.tag) {
-    case LocalPlaceTag.Frame:
-      return committed(place.scope);
-    case LocalPlaceTag.Instance:
-      return committed(null);
-    case LocalPlaceTag.Enclosing:
-      return committed(caller);
-    case LocalPlaceTag.BesidePath:
-      // dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
-      return failed(FailureTag.Unsupported, "local-variable-beside-path");
-  }
-  return assertNever(place);
+  return localTarget(localPlace(ctx, root.element, root.occurrence, caller, state), caller);
 }
 
 /**

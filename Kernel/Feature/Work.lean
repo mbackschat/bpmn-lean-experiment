@@ -309,35 +309,36 @@ def localPlace (ctx : Ctx) (element : ElementId) (occurrence : OccurrenceId) (sc
   else if ctx.lastPath state scope occurrence then .enclosing
   else .besidePath
 
-/-- The local writes an occurrence in `scope` makes as it completes, an instance's being its completion's own
-(`effectCompletion`). A join drops a concurrent execution's locals and the last path left merges them
-(`PvmExecutionImpl.java:1042-1051`, `:577-609`), so beside another path the value would be lost or misplaced, and the
-command is refused. -/
+/-- The scope occurrence the local values of an occurrence in `scope` at `place` land in, the one owner of that choice
+for a completion's locals (`localWrites`) and a raised Call's (`raisedLocalTarget`): its frame, if it stands, or the
+enclosing `scope`; none for an instance, whose locals are its completion's own (`effectCompletion`). A join drops a
+concurrent execution's locals and the last path left merges them (`PvmExecutionImpl.java:1042-1051`, `:577-609`), so
+beside another path the value would be lost or misplaced, and the command is refused. -/
+def localTarget (place : LocalPlace) (scope : ScopeOccurrenceId) : Except Failure (Option ScopeOccurrenceId) :=
+  match place with
+  | .instance => .ok none
+  | .frame frame => .ok frame
+  | .enclosing => .ok (some scope)
+  -- dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
+  | .besidePath => .error (.unsupported "local-variable-beside-path")
+
+/-- The local writes an occurrence in `scope` makes as it completes, queued where `localTarget` places them. -/
 def localWrites (place : LocalPlace) (source : WriteSource) (scope : ScopeOccurrenceId) (locals : List (String × Value))
     (state : State) (offered : Bool := true) : Outcome :=
   if locals.isEmpty then .ok state
-  else match place with
-    | .instance => .ok state
-    | .frame none => .ok state
-    | .frame (some frame) => .ok (state.signal (.write frame locals { rule := .own, source, offered }))
-    | .enclosing => .ok (state.signal (.write scope locals { rule := .own, source, offered }))
-    -- dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
-    | .besidePath => .error (.unsupported "local-variable-beside-path")
+  else do
+    match ← localTarget place scope with
+    | none => .ok state
+    | some target => .ok (state.signal (.write target locals { rule := .own, source, offered }))
 
 /-- Where a raised Call's pass writes the local map `own` that reached the called root `root`: where the Call's return
-writes it (`localPlace`, R-50), a frame's staying with the Call, which a non-interrupting catch keeps; `none` for nothing
-to write. -/
+writes it (`localPlace`, `localTarget`, R-50), a frame's staying with the Call, which a non-interrupting catch keeps;
+`none` for nothing to write. -/
 def raisedLocalTarget (ctx : Ctx) (root : ScopeOccurrence) (own : List (String × Value)) (state : State) :
     Except Failure (Option ScopeOccurrenceId) :=
   match root.element, root.occurrence, root.parent with
   | some element, some call, some caller =>
-    if own.isEmpty then .ok none
-    else match localPlace ctx element call caller state with
-      | .frame frame => .ok frame
-      | .instance => .ok none
-      | .enclosing => .ok (some caller)
-      -- dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
-      | .besidePath => .error (.unsupported "local-variable-beside-path")
+    if own.isEmpty then .ok none else localTarget (localPlace ctx element call caller state) caller
   | _, _, _ => .ok none
 
 /-- What `PropagationHooks.callOutputs` writes when a raised Error or Escalation reaches the called root `root`

@@ -361,7 +361,8 @@ theorem localWrites_framed {ctx : Ctx} {element : ElementId} {occurrence : Occur
   unfold Feature.Work.localWrites at ran
   split at ran
   · cases ran; exact .inl rfl
-  · cases found : read.localScope? occurrence with
+  · simp only [Feature.Work.localTarget, bind, Except.bind] at ran
+    cases found : read.localScope? occurrence with
     | none => rw [found] at ran; cases ran; exact .inl rfl
     | some id =>
       rw [found] at ran
@@ -381,9 +382,9 @@ theorem localWrites_unframed {ctx : Ctx} {element : ElementId} {occurrence : Occ
   · cases ran; exact .inl rfl
   · rcases localPlace_unframed (occurrence := occurrence) (scope := scope) (state := read) unframed with
       place | ⟨place, last⟩ | place
-    · rw [place] at ran; cases ran; exact .inl rfl
-    · rw [place] at ran; cases ran; exact .inr ⟨rfl, last⟩
-    · rw [place] at ran; cases ran
+    · rw [place] at ran; simp only [Feature.Work.localTarget, bind, Except.bind] at ran; cases ran; exact .inl rfl
+    · rw [place] at ran; simp only [Feature.Work.localTarget, bind, Except.bind] at ran; cases ran; exact .inr ⟨rfl, last⟩
+    · rw [place] at ran; simp only [Feature.Work.localTarget, bind, Except.bind] at ran; cases ran
 
 /-- A business Error's local writes: none of a framed occurrence's, and an unframed one's only as clause 6 says. -/
 theorem raisedLocals_lands {ctx : Ctx} {element : ElementId} {occurrence : OccurrenceId} {scope : ScopeOccurrenceId}
@@ -411,7 +412,8 @@ theorem localWrites_keeps {inv : State → Prop} (ops : WorkOps program inv) {pl
     {source : WriteSource} {scope : ScopeOccurrenceId} {locals : List (String × Value)} {state after : State} (holds : inv state)
     {offered : Bool} (ran : Feature.Work.localWrites place source scope locals state offered = .ok after) :
     inv after ∧ ∀ item ∈ itemList state.openItems, item ∈ itemList after.openItems := by
-  unfold Feature.Work.localWrites at ran
+  unfold Feature.Work.localWrites Feature.Work.localTarget at ran
+  simp only [bind, Except.bind] at ran
   repeat' split at ran
   all_goals cases ran
   all_goals first
@@ -607,7 +609,8 @@ theorem localWrites_queues {place : Feature.Work.LocalPlace} {source : WriteSour
     {locals : List (String × Value)} {state after : State} {offered : Bool}
     (ran : Feature.Work.localWrites place source scope locals state offered = .ok after) :
     after = state ∨ ∃ target writes writer, after = state.signal (.write target writes writer) := by
-  unfold Feature.Work.localWrites at ran
+  unfold Feature.Work.localWrites Feature.Work.localTarget at ran
+  simp only [bind, Except.bind] at ran
   repeat' split at ran
   all_goals cases ran
   all_goals first | exact .inl rfl | exact .inr ⟨_, _, _, rfl⟩
