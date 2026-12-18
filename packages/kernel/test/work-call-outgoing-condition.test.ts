@@ -29,7 +29,7 @@ function taken({ inputs = [], outputs = [], reads, order }: Case): unknown {
     flow("s", "S", "T"), { ...flow("a", "T", "A"), condition }, flow("d", "T", "D"), flow("ae", "A", "E"), flow("de", "D", "E"), flow("c", "CS", "CE"),
   ])(base());
   const decoded = decodeProgram(wired(withOptions({ ...program, processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"],
-    variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] }, { conditionOrder: order, undeclaredWrite: "atInstanceRoot" })));
+    variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] }, { conditionOrder: order, undeclaredWrite: "atInstanceRoot" })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   const stimulus = stimulusFromJson({ commandId: "c", kind: "start", instanceId: "I", variables: [{ name: "go", value: { kind: "string", value: "yes" } }] });
   assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);

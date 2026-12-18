@@ -1254,7 +1254,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1324,7 +1325,8 @@
                   "priorities": {
                     "job": null,
                     "task": null
-                  }
+                  },
+                  "listeners": []
                 }
               }
             ],
@@ -1368,7 +1370,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1405,7 +1408,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1479,7 +1483,8 @@
                   "priorities": {
                     "job": null,
                     "task": null
-                  }
+                  },
+                  "listeners": []
                 }
               }
             ],
@@ -1507,7 +1512,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1571,7 +1577,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1613,7 +1620,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1652,7 +1660,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1691,7 +1700,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1755,7 +1765,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1794,7 +1805,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1858,7 +1870,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1897,7 +1910,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1973,7 +1987,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1985,28 +2000,32 @@
       "source": "StartEvent_Start",
       "target": "Transaction_Lot",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Lot_Process",
       "source": "StartEvent_Lot",
       "target": "UserTask_Process",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Process_Check",
       "source": "UserTask_Process",
       "target": "UserTask_Check",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Check_Gateway",
       "source": "UserTask_Check",
       "target": "Gateway_Check",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Check_Cancel",
@@ -2037,42 +2056,48 @@
           ]
         }
       },
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Check_Keep",
       "source": "Gateway_Check",
       "target": "EndEvent_Keep",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Transaction_Done",
       "source": "Transaction_Lot",
       "target": "UserTask_BatchDone",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Done_End",
       "source": "UserTask_BatchDone",
       "target": "EndEvent_Done",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Cancel_Cancelled",
       "source": "Boundary_Cancel",
       "target": "UserTask_BatchCancelled",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Cancelled_End",
       "source": "UserTask_BatchCancelled",
       "target": "EndEvent_Cancelled",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     }
   ],
   "variables": [],
@@ -2087,5 +2112,6 @@
     "job": null,
     "task": null
   },
+  "listeners": [],
   "jobPriorityOverrides": []
 }

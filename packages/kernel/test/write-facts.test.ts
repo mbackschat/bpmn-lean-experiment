@@ -103,6 +103,6 @@ test("a called instance's inputs are written by the called instance, in its own 
   const called = withFlows(append(task(activity("T", callWork({ inputs: [mapping("i", variable("v"), "dataAssociation")] })))(base()),
     start("CS"), activity("CT", userWork(), { incoming: [], outgoing: [] }), end("CE")), flow("CS_out", "CS", "CT"), flow("CE_in", "CT", "CE"));
   const program = wired({ ...called, processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true,
-    declarations: [], priorities: { job: null, task: null } }] });
+    declarations: [], priorities: { job: null, task: null }, listeners: [] }] });
   assert.deepEqual(writes(program, [{ name: "v", value: str("x") }]), [["I create v=x by I", "call:1:I:1:T:1 create i=x by call:1:I:1:T:1"]]);
 });

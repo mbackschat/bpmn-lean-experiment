@@ -18,13 +18,13 @@ const slice = JSON.parse(readFileSync(new URL("./fixtures/simple-boolean.program
 const header = (id: string, sourceType: string): Json => ({ id, origin: { definition: null, sourceId: id }, sourceType, parent: null });
 const envelope = (incoming: string, outgoing: string): Json => ({
   incoming: [incoming], outgoing: [outgoing], inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
-  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null },
+  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, listeners: [],
 });
 
 const decoded = decodeProgram({
   ...slice,
   elements: [
-    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Task"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Task"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
     {
       activity: {
         header: header("Task", "userTask"),
@@ -47,16 +47,16 @@ const decoded = decodeProgram({
         payload: {
           role: { catch: { subscription: { trigger: { timer: { payload: { schedule: { duration: { value: { literal: { value: "PT2S" } } } }, exclusive: null } } }, outputs: [], alternatives: [], parallelMultiple: false, definitionRefs: [], dataOutputs: [] } } },
           placement: "intermediate", incoming: ["To_Timer"], outgoing: ["To_End"], alternativeThrows: [], definitionRefs: [],
-          envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } },
+          envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] },
         },
       },
     },
-    { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+    { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
   ],
   flows: [
-    { id: "To_Task", source: "Start", target: "Task", condition: null, immediate: true },
-    { id: "To_Timer", source: "Task", target: "Timer", condition: null, immediate: true },
-    { id: "To_End", source: "Timer", target: "End", condition: null, immediate: true },
+    { id: "To_Task", source: "Start", target: "Task", condition: null, immediate: true, listeners: [] },
+    { id: "To_Timer", source: "Task", target: "Timer", condition: null, immediate: true, listeners: [] },
+    { id: "To_End", source: "Timer", target: "End", condition: null, immediate: true, listeners: [] },
   ],
 });
 assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);

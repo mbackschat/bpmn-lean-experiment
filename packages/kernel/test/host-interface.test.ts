@@ -101,7 +101,7 @@ test("each waiting kind asks the host for exactly the service that serves it and
   // The called process `Called` carries a start, one Manual Task and an End, so the call is the program's only wait.
   const called = { ...withFlows(append(base(), start("CS"), activity("CT", "manual", { incoming: [], outgoing: [] }), end("CE")),
     flow("cs", "CS", "CT"), flow("ce", "CT", "CE")),
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] };
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] };
   assert.deepEqual(waitingOn(catchEvent("T", duration("PT1M"))), serves({ timers: true }, null));
   assert.deepEqual(waitingOn(catchEvent("T", message(channel()))), serves({ messages: true }, null));
   assert.deepEqual(waitingOn(activity("T", receiveWork(channel()))), serves({ messages: true }, null));
@@ -112,7 +112,7 @@ test("each waiting kind asks the host for exactly the service that serves it and
 
 test("a bound Message throw needs the host to serve effects, as a Service Task does, and an unbound one does not", () => {
   const throwing = (binding: Json | null): Program => admitted(withOptions(
-    replace(base(), "E", end("E", { message: { payload: { binding, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, listeners: [], properties: [] } } })),
+    replace(base(), "E", end("E", { message: { payload: { binding, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, properties: [] } } })),
     { messageThrowForms: "cibForms" }));
   assert.deepEqual(hostRequirements(throwing({ protocol: "urn:p", operation: "urn:send" })), serves({ effects: true }, null));
   assert.deepEqual(hostRequirements(throwing(null)), serves({}, 0));

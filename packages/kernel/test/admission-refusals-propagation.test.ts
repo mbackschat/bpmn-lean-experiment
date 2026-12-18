@@ -49,7 +49,7 @@ const signalThrow = (over: Json): Json => ({
 
 /** A Message throw bound to `binding`, or unbound, with `payload` as its Data Input Associations. */
 const messageThrow = (binding: Json | null, payload: Json[] = [], over: Json = {}): Json =>
-  ({ message: { payload: { binding, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload, implementation: null, resultVariable: null, listeners: [], properties: [], ...over } } });
+  ({ message: { payload: { binding, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload, implementation: null, resultVariable: null, properties: [], ...over } } });
 const binding: Json = { protocol: "urn:p", operation: "urn:send" };
 /** The profile selection that runs CIB's Message throw forms (CIB-EXT-0039, CIB-INT-0027). */
 const cibForms: Json = { messageThrowForms: "cibForms" };
@@ -153,7 +153,6 @@ export const rows: readonly Row[] = [
     }],
     ["throw.message.asynchronous", "a Message throw with an asynchronous continuation before it", {}, { asyncBefore: true }],
     ["throw.message.asynchronous", "a Message throw with an asynchronous continuation after it", {}, { asyncAfter: true }],
-    ["throw.message.listener", "a Message throw with an execution listener", { listeners: [{ event: "start", implementation: "delegateExpression" }] }, {}],
     ["throw.message.field", "a Message throw injecting a field into its delegate", { fields: [{ name: "to", stringValue: "ops", expression: null }] }, {}],
   ] as const).map(([code, description, fact, event]): Row => ({
     code,

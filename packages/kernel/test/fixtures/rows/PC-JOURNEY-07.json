@@ -1254,7 +1254,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1326,7 +1327,8 @@
                   "priorities": {
                     "job": null,
                     "task": null
-                  }
+                  },
+                  "listeners": []
                 }
               },
               {
@@ -1362,7 +1364,8 @@
                   "priorities": {
                     "job": null,
                     "task": null
-                  }
+                  },
+                  "listeners": []
                 }
               }
             ],
@@ -1379,7 +1382,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1416,7 +1420,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1490,7 +1495,8 @@
                   "priorities": {
                     "job": null,
                     "task": null
-                  }
+                  },
+                  "listeners": []
                 }
               }
             ],
@@ -1518,7 +1524,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1592,7 +1599,8 @@
                   "priorities": {
                     "job": null,
                     "task": null
-                  }
+                  },
+                  "listeners": []
                 }
               }
             ],
@@ -1620,7 +1628,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1664,7 +1673,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1703,7 +1713,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1749,7 +1760,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1788,7 +1800,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1852,7 +1865,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1900,7 +1914,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1964,7 +1979,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2003,7 +2019,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2067,7 +2084,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2106,7 +2124,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2170,7 +2189,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2209,7 +2229,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2285,7 +2306,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2345,7 +2367,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2357,28 +2380,32 @@
       "source": "StartEvent_Start",
       "target": "Transaction_Booking",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Booking_Flight",
       "source": "StartEvent_Booking",
       "target": "UserTask_Flight",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Flight_Hotel",
       "source": "UserTask_Flight",
       "target": "UserTask_Hotel",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Hotel_Outcome",
       "source": "UserTask_Hotel",
       "target": "Gateway_Outcome",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Outcome_Cancel",
@@ -2409,7 +2436,8 @@
           ]
         }
       },
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Outcome_Error",
@@ -2440,70 +2468,80 @@
           ]
         }
       },
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Outcome_Ok",
       "source": "Gateway_Outcome",
       "target": "EndEvent_Ok",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Transaction_Confirm",
       "source": "Transaction_Booking",
       "target": "UserTask_Confirm",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Confirm_Throw",
       "source": "UserTask_Confirm",
       "target": "IntermediateThrow_Outer",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Throw_After",
       "source": "IntermediateThrow_Outer",
       "target": "UserTask_After",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_After_End",
       "source": "UserTask_After",
       "target": "EndEvent_Done",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Cancel_Cancelled",
       "source": "Boundary_Cancel",
       "target": "UserTask_Cancelled",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Cancelled_End",
       "source": "UserTask_Cancelled",
       "target": "EndEvent_Cancelled",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Error_Handled",
       "source": "Boundary_Error",
       "target": "UserTask_ErrorHandled",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_ErrorHandled_End",
       "source": "UserTask_ErrorHandled",
       "target": "EndEvent_ErrorHandled",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     }
   ],
   "variables": [],
@@ -2518,5 +2556,6 @@
     "job": null,
     "task": null
   },
+  "listeners": [],
   "jobPriorityOverrides": []
 }

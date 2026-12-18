@@ -42,7 +42,7 @@ const timerOn = (name: string): Json =>
   ({ timer: { payload: { schedule: { duration: { value: computed(variable(name)) } }, exclusive: null } } });
 const messageThrow = (implementation: string | null): Json => ({ message: { payload: {
   binding: { protocol: "urn:p", operation: "urn:send" }, messageRef: null, operationRef: null, keyed: false, delegateRoot: null,
-  fields: [], payload: [], implementation, resultVariable: null, listeners: [], properties: [],
+  fields: [], payload: [], implementation, resultVariable: null, properties: [],
 } } });
 
 const run = (program: Json, variables: Json[], ...stimuli: Json[]): Outcome =>

@@ -69,7 +69,7 @@ const called = (waits: Json) => (): Json => ({
     elements: [activity("HA", callWork({ calledElement: text("Q") }), { incoming: [], outgoing: [], forCompensation: true }), start("QS"), waits, activity("QT", userWork()), end("QE")],
     flows: [flow("q0", "QS", "QK"), flow("q1", "QK", "QT"), flow("q2", "QT", "QE")],
   })(),
-  processes: [{ definition: definitionRef("Q"), children: ["QS", "QK", "QT", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+  processes: [{ definition: definitionRef("Q"), children: ["QS", "QK", "QT", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
 });
 
 /**

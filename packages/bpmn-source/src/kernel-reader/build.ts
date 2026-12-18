@@ -1,5 +1,6 @@
 import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
+import { executionListeners } from "./binding.js";
 import { valueSource, type ParameterMappings } from "./data.js";
 import type { Built, ModelNode, ReadContext } from "./model.js";
 import { optionalId, requireId } from "./model.js";
@@ -70,6 +71,7 @@ export function eventEnvelope(ctx: ReadContext, element: ElementRecord, paramete
     inputs: parameters?.inputs ?? [],
     outputs: parameters?.outputs ?? [],
     priorities: priorities(ctx, element, false),
+    listeners: executionListeners(ctx, element),
   };
 }
 
@@ -99,6 +101,7 @@ export function envelopeFor(
     ...jobSettings(ctx, element),
     standardLoop: null,
     priorities: priorities(ctx, element, typeof element.$type === "string" && taskPriorityElements.includes(element.$type)),
+    listeners: executionListeners(ctx, element),
     ...extra,
     boundaries,
   };

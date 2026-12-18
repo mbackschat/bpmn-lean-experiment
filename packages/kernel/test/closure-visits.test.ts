@@ -31,7 +31,7 @@ function nested(levels: number, thrown: Json | "none"): Json {
     flows.push(...ids.slice(1).map((id, index) => flow(`to${id}`, ids[index] ?? "", id)));
     if (level > 0) {
       processes.push({ definition: definitionRef(`P${String(level)}`), children: ids, variables: [], executable: true,
-        declarations: [], priorities: { job: null, task: null } });
+        declarations: [], priorities: { job: null, task: null }, listeners: [] });
     }
   }
   return wired({ ...base(), elements, flows, processes });

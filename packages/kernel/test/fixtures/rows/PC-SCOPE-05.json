@@ -1102,7 +1102,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1206,7 +1207,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1306,7 +1308,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1345,7 +1348,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1382,7 +1386,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1482,7 +1487,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1521,7 +1527,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1533,35 +1540,40 @@
       "source": "Start_Onboarding",
       "target": "Call_DueDiligence",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Call_FinalReview",
       "source": "Call_DueDiligence",
       "target": "Task_FinalReview",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_FinalReview_Complete",
       "source": "Task_FinalReview",
       "target": "End_Onboarding",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_DueDiligence_Assess",
       "source": "Start_DueDiligence",
       "target": "Task_AssessSupplier",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Assess_Return",
       "source": "Task_AssessSupplier",
       "target": "End_DueDiligence",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     }
   ],
   "variables": [
@@ -1632,7 +1644,8 @@
       "priorities": {
         "job": null,
         "task": null
-      }
+      },
+      "listeners": []
     }
   ],
   "executable": true,
@@ -1718,5 +1731,6 @@
     "job": null,
     "task": null
   },
+  "listeners": [],
   "jobPriorityOverrides": []
 }

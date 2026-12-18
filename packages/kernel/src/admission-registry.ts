@@ -15,6 +15,7 @@ import {
   elementEvent,
   elementGateway,
   elementHeader,
+  elementJobAfter,
   elementScope,
   elementStart,
   eventPayloadCatch,
@@ -41,6 +42,7 @@ import {
   type ElementId,
   type Envelope,
   type EventEnvelope,
+  type ExecutionListener,
   type ScopePayload,
   type EventPayload,
   type Flow,
@@ -67,6 +69,7 @@ import * as FlowClosure from "./admission/flow/closure.js";
 import * as Concurrency from "./admission/flow/concurrency.js";
 import * as Order from "./admission/flow/order.js";
 import * as Decision from "./admission/work/decision.js";
+import * as Listeners from "./admission/listeners.js";
 import * as Profile from "./admission/profile.js";
 import * as Work from "./admission/work.js";
 import * as MultiInstance from "./admission/multi-instance.js";
@@ -672,7 +675,7 @@ const neutralSite: Propagation.ThrowSite = {
   delegateRoot: () => null,
   reference: () => ({ level: Propagation.ReferenceLevel.Elsewhere, activity: false }),
   envelope: {
-    asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: noPriorities,
+    asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: noPriorities, listeners: [],
   },
 };
 
@@ -812,6 +815,46 @@ function retainedExtension(options: ProfileOptions, extension: RetainedExtension
 }
 
 /**
+ * Lean's `listenerHolders`: the execution listeners of every holder, with the source's name for it and its site: each
+ * process level, then each Sequence Flow, then each element and its boundary Events, in program order.
+ */
+function listenerHolders(program: Program): ReadonlyArray<readonly [string, Listeners.Site, readonly ExecutionListener[]]> {
+  const processes: ReadonlyArray<readonly [string, readonly ExecutionListener[]]> = [
+    [program.identity.processId, program.listeners],
+    ...program.processes.map((process) => [process.definition.key, process.listeners] as const),
+  ];
+  const ofElement = (entry: Element): readonly [Listeners.Site, readonly ExecutionListener[]] => {
+    const scope = elementScope(entry);
+    const children = scope === null ? [] : scope[1].children.flatMap((id) => {
+      const found = programElement(program, id);
+      return found === null ? [] : [found];
+    });
+    const envelope = elementEnvelope(entry);
+    const held = envelope?.listeners ?? elementEvent(entry)?.[1].envelope.listeners ?? elementGateway(entry)?.[1].envelope.listeners ??
+      elementStart(entry)?.[1].envelope.listeners ?? [];
+    return [{
+      ...Listeners.plainSite,
+      ownErrorHandler: scope !== null && eventSubProcessStarts(children).some(([start]) => Subscriptions.catchView(start).errorCode !== null),
+      compensated: envelope !== null && envelope.compensationHandlers.length > 0,
+    }, held];
+  };
+  return [
+    ...processes.map(([id, listeners]) => [id, { ...Listeners.plainSite, process: true }, listeners] as const),
+    ...program.flows.map((flow) => {
+      const source = programElement(program, flow.source);
+      return [flow.id, { ...Listeners.plainSite, behindJob: source !== null && elementJobAfter(source) }, flow.listeners] as const;
+    }),
+    ...program.elements.flatMap((entry) => {
+      const [site, listeners] = ofElement(entry);
+      return [
+        [elementHeader(entry).id, site, listeners] as const,
+        ...(elementEnvelope(entry)?.boundaries ?? []).map((boundary) => [boundary.id, Listeners.plainSite, boundary.envelope.listeners] as const),
+      ];
+    }),
+  ];
+}
+
+/**
  * The code of a deployment fact under `DeploymentErrors.cibDeployment`, which refuses each such form as CIB's deployment
  * does (CIB-LIM-0075); the standards reading refuses none, as BPMN 2.0.2 or the Camunda schema allows each.
  */
@@ -887,7 +930,8 @@ function levelRefusals(program: Program, check: (elements: readonly Element[], m
 /**
  * The checks of admission, in the order they run and report: references, membership, profile options, a process not
  * marked executable, a process's ItemAwareElement whose `isCollection` differs from its ItemDefinition's
- * (`Data.declaration`), a retained extension attribute outside the profile's inert table, the carried DMN resources,
+ * (`Data.declaration`), a retained extension attribute outside the profile's inert table, the execution listeners
+ * (`admission/listeners.ts`), the carried DMN resources,
  * then called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order, the process
  * levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own refusal), the
  * instances of each loop, the units each element's run fans out to (`admission/flow/concurrency.ts` `fanOutConflict`),
@@ -903,6 +947,7 @@ export enum Check {
   Executable = "executable",
   Declarations = "declarations",
   RetainedExtensions = "retainedExtensions",
+  Listeners = "listeners",
   DecisionResources = "decisionResources",
   CalledProcesses = "calledProcesses",
   EventSubProcesses = "eventSubProcesses",
@@ -921,21 +966,23 @@ export enum Check {
 /** Every check, in the order admission runs them. */
 export const checkSequence: readonly Check[] = [
   Check.References, Check.Membership, Check.Options, Check.Executable, Check.Declarations, Check.RetainedExtensions,
-  Check.DecisionResources, Check.CalledProcesses, Check.EventSubProcesses, Check.Flows, Check.Elements,
+  Check.Listeners, Check.DecisionResources, Check.CalledProcesses, Check.EventSubProcesses, Check.Flows, Check.Elements,
   Check.ProcessStarts, Check.LoopInstances, Check.FanOut, Check.CompensationOrder, Check.StartConditions,
   Check.MessageNames, Check.SignalDeclarations, Check.DeploymentFacts,
 ];
 
-/** The checks before `check` in `checkSequence` that later checks read: every one but the three nothing reads. */
+/** The checks before `check` in `checkSequence` that later checks read: every one but the four nothing reads. */
 const before = (check: Check): readonly Check[] => checkSequence.slice(0, checkSequence.indexOf(check))
-  .filter((entry) => entry !== Check.Executable && entry !== Check.RetainedExtensions && entry !== Check.DecisionResources);
+  .filter((entry) => entry !== Check.Executable && entry !== Check.RetainedExtensions && entry !== Check.Listeners &&
+    entry !== Check.DecisionResources);
 
 /**
  * The checks whose refusal skips `check`, since it reads the guarantee they give (AD2). References gate every check
  * that looks an element, a flow or a scope up, since each lookup assumes they resolve; membership and the profile options
  * gate every check after them, which read admitted scopes and options. A process level's executable mark, the
- * declarations, the retained extensions and the DMN resources read only their own data, so they need no earlier check.
- * No later check reads the mark, a retained extension or a resource's admitted shape (an element reads only whether
+ * declarations, the retained extensions and the DMN resources read only their own data, and the listeners only marks
+ * and lists their holders carry, so they need no earlier check. No later check reads the mark, a retained extension, a
+ * listener or a resource's admitted shape (an element reads only whether
  * its decision exists), so their refusals are reported beside the elements'; a later check may read a declaration's
  * ItemDefinition, so it keeps that prerequisite. The Message and Signal name checks and the deployment facts read only
  * names and facts the reader recorded, never an element's admitted shape, so they need only the model-wide checks
@@ -947,6 +994,7 @@ function prerequisites(check: Check): readonly Check[] {
     case Check.Executable:
     case Check.Declarations:
     case Check.RetainedExtensions:
+    case Check.Listeners:
     case Check.DecisionResources:
       return [];
     case Check.Membership:
@@ -1002,6 +1050,10 @@ function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
     case Check.RetainedExtensions: return program.retainedExtensions.flatMap((entry) => {
       const code = retainedExtension(program.options, entry);
       return code === null ? [] : [{ code, element: entry.element, related: [], property: entry.name }];
+    });
+    case Check.Listeners: return listenerHolders(program).flatMap(([holder, site, declared]) => {
+      const code = Listeners.siteRefusal(site, declared);
+      return code === null ? [] : [{ code, element: holder, related: [], property: null }];
     });
     case Check.DecisionResources: return unlocated(Decision.resources(program));
     case Check.CalledProcesses: return located(program.processes, (entry) => entry.definition.key, calledProcessBinding);

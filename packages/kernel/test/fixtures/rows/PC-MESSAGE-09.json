@@ -1254,7 +1254,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1288,7 +1289,6 @@
                     "payload": [],
                     "implementation": null,
                     "resultVariable": null,
-                    "listeners": [],
                     "properties": []
                   }
                 }
@@ -1314,7 +1314,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1348,7 +1349,6 @@
                     "payload": [],
                     "implementation": null,
                     "resultVariable": null,
-                    "listeners": [],
                     "properties": []
                   }
                 }
@@ -1372,7 +1372,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1384,14 +1385,16 @@
       "source": "StartEvent_OrderShipped",
       "target": "Throw_ShippedNotice",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Shipped_Closed",
       "source": "Throw_ShippedNotice",
       "target": "MessageEnd_Closed",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     }
   ],
   "variables": [],
@@ -1406,5 +1409,6 @@
     "job": null,
     "task": null
   },
+  "listeners": [],
   "jobPriorityOverrides": []
 }

@@ -205,7 +205,7 @@ function generator(seed: number): () => Shape {
             ...(interrupted ? [flow(`${id}f3`, `${id}b`, `${id}z`)] : [])],
           entry: id, exit: id, nodes: interrupted ? 2 : 1,
           tag: `Call${looping === 2 ? "" : looping === 0 ? "seq" : "par"}{${["U", "SigCatch", "-"][waits]!}}->W(${m})${interrupted ? `(int ${condTag})` : ""}`,
-          processes: [{ definition: definitionRef(key), children: [`${id}s`, ...(waits === 2 ? [] : [`${id}u`]), `${id}e`], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+          processes: [{ definition: definitionRef(key), children: [`${id}s`, ...(waits === 2 ? [] : [`${id}u`]), `${id}e`], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
         };
       }
       case 14: {

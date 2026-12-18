@@ -4,6 +4,7 @@ public import Kernel.Admission.Data
 public import Kernel.Admission.Flow
 public import Kernel.Admission.Flow.Concurrency
 public import Kernel.Admission.Flow.Order
+public import Kernel.Admission.Listeners
 public import Kernel.Admission.Profile
 public import Kernel.Admission.Work
 public import Kernel.Admission.MultiInstance
@@ -520,6 +521,26 @@ def retainedExtension (options : ProfileOptions) (extension : RetainedExtension)
       inert.name == extension.name && inert.form == extension.form && !inert.readOn.contains extension.elementType
   then none else some "extension.retained"
 
+/-- The execution listeners of every holder, with the source's name for it and its site: each process level, then each
+Sequence Flow, then each element and its boundary Events, in program order. -/
+def listenerHolders (program : Program) : List (String × Admission.Listeners.Site × List ExecutionListener) :=
+  let processes := (program.identity.processId, program.listeners) :: program.processes.map fun process =>
+    (process.definition.key, process.listeners)
+  let ofElement (entry : Element) : Admission.Listeners.Site × List ExecutionListener :=
+    ({ ownErrorHandler := entry.scope?.any fun (_, payload) =>
+           (eventSubProcessStarts (payload.children.filterMap program.element?)).any
+             fun (start, _) => (Admission.Subscriptions.catchView start).errorCode.isSome
+       compensated := entry.envelope?.any (!·.compensationHandlers.isEmpty) },
+     ((entry.envelope?.map (·.listeners)) <|> (entry.event?.map (·.2.envelope.listeners)) <|>
+       (entry.gateway?.map (·.2.envelope.listeners)) <|> (entry.start?.map (·.2.envelope.listeners))).getD [])
+  processes.map (fun (id, listeners) => (id, { process := true }, listeners)) ++
+    program.flows.map (fun flow =>
+      (flow.id.value, { behindJob := (program.element? flow.source).any Element.jobAfter }, flow.listeners)) ++
+    program.elements.flatMap fun entry =>
+      let (site, listeners) := ofElement entry
+      (entry.header.id.value, site, listeners) :: ((entry.envelope?.map (·.boundaries)).getD []).map fun boundary =>
+        (boundary.id.value, {}, boundary.envelope.listeners)
+
 /-- The code of a deployment fact under `DeploymentErrors.cibDeployment`, which refuses each such form as CIB's deployment
 does (CIB-LIM-0075); the standards reading refuses none, as BPMN 2.0.2 or the Camunda schema allows each. -/
 def deploymentFact (errors : DeploymentErrors) (kind : DeploymentFactKind) : Option String :=
@@ -576,8 +597,9 @@ def levelRefusals (program : Program) (check : List Element → Bool → Option 
 
 /-- The checks of admission, in the order they run and report: references, membership, profile options, a process not
 marked executable, a process's ItemAwareElement whose `isCollection` differs from its ItemDefinition's
-(`Admission.Data.declaration`), a retained extension attribute outside the profile's inert table, the carried DMN
-resources, then called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order,
+(`Admission.Data.declaration`), a retained extension attribute outside the profile's inert table, the execution
+listeners (`Admission.Listeners`), the carried DMN resources, then called-process bindings, the process levels' Event
+Sub-Processes, flows and elements in program order,
 the process levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own
 refusal), the instances of each loop, the units each element's run fans out to
 (`Admission.Flow.Concurrency.fanOutConflict`), the order of one closure's compensation records
@@ -585,7 +607,7 @@ refusal), the instances of each loop, the units each element's run fans out to
 names of the whole program, and last the deployment facts, so a form another rule refuses reports that rule's code
 first. `sequence` is the one enumeration of the checks; `prerequisites` and `findings` are their only dispatch. -/
 inductive Check where
-  | references | membership | options | executable | declarations | retainedExtensions | decisionResources
+  | references | membership | options | executable | declarations | retainedExtensions | listeners | decisionResources
   | calledProcesses | eventSubProcesses | flows | elements | processStarts | loopInstances | fanOut
   | compensationOrder | startConditions | messageNames | signalDeclarations | deploymentFacts
   deriving DecidableEq, Repr
@@ -594,27 +616,28 @@ namespace Check
 
 /-- Every check, in the order admission runs them. -/
 def sequence : List Check :=
-  [.references, .membership, .options, .executable, .declarations, .retainedExtensions, .decisionResources,
+  [.references, .membership, .options, .executable, .declarations, .retainedExtensions, .listeners, .decisionResources,
     .calledProcesses, .eventSubProcesses, .flows, .elements, .processStarts, .loopInstances, .fanOut,
     .compensationOrder, .startConditions, .messageNames, .signalDeclarations, .deploymentFacts]
 
-/-- The checks before `check` in `sequence` that later checks read: every one but the three nothing reads. -/
+/-- The checks before `check` in `sequence` that later checks read: every one but the four nothing reads. -/
 def before (check : Check) : List Check :=
   (sequence.takeWhile (· != check)).filter fun entry =>
-    entry != .executable && entry != .retainedExtensions && entry != .decisionResources
+    entry != .executable && entry != .retainedExtensions && entry != .listeners && entry != .decisionResources
 
 /-- The checks whose refusal skips `check`, since it reads the guarantee they give (AD2). References gate every check
 that looks an element, a flow or a scope up, since each lookup assumes they resolve; membership and the profile options
 gate every check after them, which read admitted scopes and options. A process level's executable mark, the
-declarations, the retained extensions and the DMN resources read only their own data, so they need no earlier check. No
-later check reads the mark, a retained extension or a resource's admitted shape (an element reads only whether its
+declarations, the retained extensions and the DMN resources read only their own data, and the listeners only marks and
+lists their holders carry, so they need no earlier check. No later check reads the mark, a retained extension, a
+listener or a resource's admitted shape (an element reads only whether its
 decision exists), so their refusals are reported beside the elements'; a later check may read a declaration's
 ItemDefinition, so it keeps that prerequisite. The Message and Signal name checks and the deployment facts read only
 names and facts the reader recorded, never an element's admitted shape, so they need only the model-wide checks before
 `flows`, and report beside an element's refusal. -/
 def prerequisites (check : Check) : List Check :=
   match check with
-  | .references | .executable | .declarations | .retainedExtensions | .decisionResources => []
+  | .references | .executable | .declarations | .retainedExtensions | .listeners | .decisionResources => []
   | .membership | .options | .calledProcesses | .eventSubProcesses | .flows | .elements | .processStarts
   | .loopInstances | .fanOut | .compensationOrder | .startConditions => before check
   | .messageNames | .signalDeclarations | .deploymentFacts => before .flows
@@ -643,6 +666,8 @@ def Check.findings (program : Program) (check : Check) : List AdmissionRefusal :
   | .retainedExtensions => program.retainedExtensions.filterMap fun extension =>
       (retainedExtension program.options extension).map
         ({ code := ·, element := some extension.element, property := some extension.name })
+  | .listeners => (listenerHolders program).filterMap fun (holder, site, declared) =>
+      (Admission.Listeners.siteRefusal site declared).map ({ code := ·, element := some holder })
   | .decisionResources => unlocated (Admission.Work.Decision.resources program)
   | .calledProcesses => located program.processes (·.definition.key) calledProcessBinding
   | .eventSubProcesses => levelRefusals program fun elements _ => processEventSubProcesses elements

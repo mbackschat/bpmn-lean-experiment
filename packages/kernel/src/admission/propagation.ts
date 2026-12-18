@@ -77,9 +77,9 @@ function signalThrow(options: ProfileOptions, site: ThrowSite, record: SignalThr
  * refused under every profile: CIB never executes them. CIB resolves a bound throw's delegate token as a Service Task's,
  * so a declared name equal to it is refused as one (CIB-LIM-0017), and a token no binding matched, which the reader
  * carries as an empty operation, as an unbound Service Task is (CIB-LIM-0051). What else CIB would run for it, a
- * declared implementation other than a delegate expression, a result variable, parameters, an asynchronous continuation,
- * a listener or a field injection (`BpmnParse.java:1643-1653`, `3174-3184`, `4432-4523`), is refused first under every profile, as CIB's
- * runs are not modeled.
+ * declared implementation other than a delegate expression, a result variable, parameters, an asynchronous continuation
+ * or a field injection (`BpmnParse.java:1643-1653`, `3174-3184`), is refused first under every profile, as CIB's runs are
+ * not modeled; its listeners are its Event's (`admission/listeners.ts`).
  */
 function messageThrow(options: ProfileOptions, site: ThrowSite, record: MessageThrow): string | null {
   if (record.implementation !== null) return "throw.message.implementation";
@@ -87,7 +87,6 @@ function messageThrow(options: ProfileOptions, site: ThrowSite, record: MessageT
   const envelope = site.envelope;
   if (envelope.inputs.length + envelope.outputs.length > 0) return "throw.message.ioMapping";
   if (envelope.asyncBefore || envelope.asyncAfter) return "throw.message.asynchronous";
-  if (record.listeners.length > 0) return "throw.message.listener";
   if (record.fields.length > 0) return "throw.message.field";
   if (record.payload.length > 0) return "throw.message.payload";
   switch (options.messageThrowForms) {

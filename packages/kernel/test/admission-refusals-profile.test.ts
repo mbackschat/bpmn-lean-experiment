@@ -42,7 +42,7 @@ const interruptedLoop = (program: Json, options: Json): Json =>
 /** The called process `Called` reaches, at its process level, an End Event `CX` that terminates its instance. */
 const terminatingCalledProcess = (program: Json): Json =>
   withFlows({ ...append(program, start("CS"), end("CX", terminateThrow)),
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CX"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CX"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] },
   flow("fc", "CS", "CX"));
 
 /** `T` becomes a Sub-Process `XS -> U -> XE` whose User Task `U` is compensable by the unconnected handler `H` inside it. */

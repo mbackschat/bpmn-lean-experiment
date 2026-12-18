@@ -184,7 +184,7 @@ const level = (program: Json, first: string, child: Json, last: string): Json =>
   return withFlows(append(program, start(first), child, end(last)), flow(`${first}_out`, first, childId), flow(`${last}_in`, childId, last));
 };
 const withCalled = (child: Json = calledChild) => (program: Json): Json =>
-  ({ ...level(program, "CS", child, "CE"), processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] });
+  ({ ...level(program, "CS", child, "CE"), processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] });
 
 /** `T` becomes a Call Activity of the called process `Called`. */
 const calling = (over: Json = {}, child?: Json) => (program: Json): Json =>
@@ -197,7 +197,7 @@ const cibKey = { calledElementResolution: "cibKey" };
 
 /** A second process declaring the same definition as `Called`, with its own process-level start `CUS`, Task `CU` and End `CUE`. */
 const secondCalledChild = activity("CU", "manual", { incoming: [], outgoing: [] });
-const secondCalled: Json = { definition: definitionRef("Called"), children: ["CUS", "CU", "CUE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } };
+const secondCalled: Json = { definition: definitionRef("Called"), children: ["CUS", "CU", "CUE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] };
 
 const dataAssociation = (target: string) => mapping(target, variable("source"), "dataAssociation");
 const callVariable = (target: string) => mapping(target, variable("source"), "callVariable");
@@ -213,8 +213,8 @@ const keyed = (over: Json = {}) => (program: Json): Json => calling(over)(withOp
 const versions = (first: string, second: string) => (program: Json): Json => ({
   ...level(program, "CUS", secondCalledChild, "CUE"),
   processes: [
-    { definition: definitionRef("Called", { version: 1, versionTag: first }), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } },
-    { definition: definitionRef("Called", { version: 2, versionTag: second }), children: ["CUS", "CU", "CUE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } },
+    { definition: definitionRef("Called", { version: 1, versionTag: first }), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] },
+    { definition: definitionRef("Called", { version: 2, versionTag: second }), children: ["CUS", "CU", "CUE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] },
   ],
 });
 const tagged = (tag: Json) => (program: Json): Json => versions("gold", "silver")(keyed({ binding: { versionTag: { value: tag } } })(program));
@@ -228,7 +228,7 @@ const chain = (next: string, back = false) => (program: Json): Json => {
   if (next === "Called") return called;
   return {
     ...level(called, "CNS", activity("CN", back ? callWork() : "manual", { incoming: [], outgoing: [] }), "CNE"),
-    processes: [...(called.processes as Json[]), { definition: definitionRef(next), children: ["CNS", "CN", "CNE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+    processes: [...(called.processes as Json[]), { definition: definitionRef(next), children: ["CNS", "CN", "CNE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
   };
 };
 /** `T` calls `Called` with `mapped`; `Called` is a copy of deployment 2 under the unstamped root, its element `CT@2`. */
@@ -238,7 +238,7 @@ const copiedCallee = (program: Json): Json => {
     ...withFlows(append(called, withOrigin(start("CS@2"), { definition: null, sourceId: "CS" }),
       withOrigin(activity("CT@2", "manual", { incoming: [], outgoing: [] }), { definition: null, sourceId: "CT" }),
       withOrigin(end("CE@2"), { definition: null, sourceId: "CE" })), flow("CS_out@2", "CS@2", "CT@2"), flow("CE_in@2", "CT@2", "CE@2")),
-    processes: [{ definition: definitionRef("Called", { deployment: 2 }), children: ["CS@2", "CT@2", "CE@2"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+    processes: [{ definition: definitionRef("Called", { deployment: 2 }), children: ["CS@2", "CT@2", "CE@2"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
   };
 };
 

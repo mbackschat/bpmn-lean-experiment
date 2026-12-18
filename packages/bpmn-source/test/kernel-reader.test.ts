@@ -93,7 +93,7 @@ test("every element header names its source identifier, and a called process its
     variables: [],
     executable: true,
     declarations: [],
-    priorities: { job: null, task: null },
+    priorities: { job: null, task: null }, listeners: [],
   }]);
 });
 
@@ -207,7 +207,7 @@ test("an Event or Gateway carries its continuations and job settings, and its pa
     <bpmn:endEvent id="E" camunda:asyncBefore="true">${io}</bpmn:endEvent>`));
   assert.equal(result.kind, "read", JSON.stringify(result));
   const p = (result as Extract<KernelRead, { kind: "read" }>).program as Json;
-  const none = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } };
+  const none = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] };
   const text = (value: string): Json => ({ expression: { body: { literal: { value: { kind: "string", value } } } } });
   const input = { target: "a", source: text("x"), dialect: "ioParameter", sources: [], scopeLocal: false };
   const output = { target: "b", source: text("y"), dialect: "ioParameter", sources: [], scopeLocal: false };
@@ -377,7 +377,7 @@ test("throws carry their message, binding and Signal propagation", async () => {
   const record = (id: string): Json => element(p, id).event.payload.role.throw.record;
   assert.deepEqual(record("Err"), { error: { payload: { code: "c1", message: { literal: { value: "failed" } } } } });
   assert.deepEqual(record("ErrX").error.payload.message, { expression: { body: { variable: { name: "why" } } } });
-  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, messageRef: "M", operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, listeners: [], properties: [] } } });
+  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, messageRef: "M", operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, properties: [] } } });
   assert.deepEqual(record("MsgD").message.payload.binding, { protocol: "urn:bpmn-lean:effect-protocol:camunda-delegate-expression-v1", operation: "\${sender}" });
   assert.equal(record("MsgD").message.payload.delegateRoot, "sender");
   assert.deepEqual(record("Sig"), { signal: { payload: {
@@ -1148,6 +1148,42 @@ test("a correlation criterion carries its key's Correlation Properties and the o
   [{ keyProperties: ["CorrelationProperty_SettlementReference", "CorrelationProperty_Second"], property: "CorrelationProperty_SettlementReference" }]);
   assert.deepEqual(pick(await criteriaOf(withSecond(original).replace(bound, `correlationPropertyRef="CorrelationProperty_Second"`))),
     [{ keyProperties: ["CorrelationProperty_SettlementReference"], property: "CorrelationProperty_Second" }]);
+});
+
+test("camunda:executionListener is read in document order on a process, a flow node, a boundary and a Sequence Flow", async () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="${camunda}" id="D" targetNamespace="urn:t">
+<bpmn:error id="Err" errorCode="E"/>
+<bpmn:process id="P" isExecutable="true">
+<bpmn:extensionElements><camunda:executionListener event="start" class="org.example.Audit"/></bpmn:extensionElements>
+<bpmn:startEvent id="S"/>
+<bpmn:userTask id="W"><bpmn:extensionElements>
+<camunda:executionListener event="end" delegateExpression="\${audit.notify(execution)}"><camunda:field name="to" stringValue="ops"/></camunda:executionListener>
+<camunda:executionListener event="start" expression="\${execution.setVariable('a', 1)}"/>
+<camunda:executionListener event="end"><camunda:script scriptFormat="javascript">x = 1;</camunda:script></camunda:executionListener>
+</bpmn:extensionElements></bpmn:userTask>
+<bpmn:boundaryEvent id="B" attachedToRef="W"><bpmn:extensionElements><camunda:executionListener event="start"/></bpmn:extensionElements>
+<bpmn:errorEventDefinition errorRef="Err"/></bpmn:boundaryEvent>
+<bpmn:endEvent id="E"/>
+<bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="W"/>
+<bpmn:sequenceFlow id="F2" sourceRef="W" targetRef="E"><bpmn:extensionElements><camunda:executionListener event="ignored" class="org.example.Take"/></bpmn:extensionElements></bpmn:sequenceFlow>
+</bpmn:process></bpmn:definitions>`;
+  const p = await program(xml);
+  const handler = (family: string, text: string, delegateRoot: string | null, fields: Json[] = []): Json =>
+    ({ handler: { payload: { family, text, delegateRoot, fields } } });
+  assert.deepEqual(p["listeners"], [{ event: "start", implementation: handler("javaClass", "org.example.Audit", null) }]);
+  const envelope = (element(p, "W").activity.payload as Json).envelope as Json;
+  assert.deepEqual(envelope["listeners"], [
+    { event: "end", implementation: handler("delegateExpression", "${audit.notify(execution)}", "audit", [{ name: "to", stringValue: "ops", expression: null }]) },
+    { event: "start", implementation: handler("expression", "${execution.setVariable('a', 1)}", "execution") },
+    { event: "end", implementation: { script: { payload: { format: "javascript", source: "x = 1;", resource: null } } } },
+  ]);
+  const boundaries = envelope["boundaries"] as Json[];
+  assert.deepEqual((boundaries[0]?.["envelope"] as Json)["listeners"], [{ event: "start", implementation: null }]);
+  const flows = p["flows"] as Json[];
+  assert.deepEqual(flows.find((entry) => entry["id"] === "F2")?.["listeners"], [{ event: "ignored", implementation: handler("javaClass", "org.example.Take", null) }]);
+  assert.deepEqual(flows.find((entry) => entry["id"] === "F1")?.["listeners"], []);
+  assert.deepEqual(p["retainedExtensions"], []);
 });
 
 test("camunda:jobPriority is read on a flow node and a process, camunda:taskPriority on a Service Task and a process", async () => {

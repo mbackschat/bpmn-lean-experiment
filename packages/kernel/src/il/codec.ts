@@ -131,6 +131,9 @@ import {
   type Envelope,
   type EventRole,
   type ExecutionListener,
+  type ListenerHandler,
+  type ListenerImplementation,
+  ListenerImplementationTag,
   type Expression,
   type Flow,
   type GatewayKind,
@@ -271,15 +274,15 @@ const valueSource = inductive<ValueSource>("ValueSource", {
   [ValueSourceTag.Expression]: { body: expression },
 });
 
+const parameterScript = struct<ParameterScript>("ParameterScript", { format: string, source: option(string), resource: option(string) });
+
 const parameterNode = inductive<ParameterNode>("ParameterNode", {
   [ParameterNodeTag.Value]: { body: expression },
   [ParameterNodeTag.List]: { items: list(nat) },
   [ParameterNodeTag.Map]: {
     entries: list(struct<ParameterEntry>("ParameterEntry", { key: string, keyValue: expression, value: nat })),
   },
-  [ParameterNodeTag.Script]: {
-    payload: struct<ParameterScript>("ParameterScript", { format: string, source: option(string), resource: option(string) }),
-  },
+  [ParameterNodeTag.Script]: { payload: parameterScript },
   [ParameterNodeTag.Several]: { values: list(nat) },
 });
 
@@ -364,6 +367,23 @@ const jobDefinitionKey = struct<JobDefinitionKey>("JobDefinitionKey", {
   element: string, subject: members("JobSubject", JobSubject), kind: members("JobDefinitionKind", JobDefinitionKind),
 });
 
+const fieldInjection = struct<FieldInjection>("FieldInjection", { name: string, stringValue: option(string), expression: option(string) });
+
+const executionListener = struct<ExecutionListener>("ExecutionListener", {
+  event: option(string),
+  implementation: option(inductive<ListenerImplementation>("ListenerImplementation", {
+    [ListenerImplementationTag.Handler]: {
+      payload: struct<ListenerHandler>("ListenerHandler", {
+        family: members("ImplementationFamily", ImplementationFamily),
+        text: string,
+        delegateRoot: option(string),
+        fields: list(fieldInjection),
+      }),
+    },
+    [ListenerImplementationTag.Script]: { payload: parameterScript },
+  })),
+});
+
 const eventEnvelope = struct<EventEnvelope>("EventEnvelope", {
   asyncBefore: bool,
   asyncAfter: bool,
@@ -372,6 +392,7 @@ const eventEnvelope = struct<EventEnvelope>("EventEnvelope", {
   inputs: list(mapping),
   outputs: list(mapping),
   priorities,
+  listeners: list(executionListener),
 });
 
 const boundary = struct<Boundary>("Boundary", {
@@ -384,7 +405,6 @@ const boundary = struct<Boundary>("Boundary", {
 });
 
 const effectBinding = struct<EffectBinding>("EffectBinding", { protocol: string, operation: string });
-const fieldInjection = struct<FieldInjection>("FieldInjection", { name: string, stringValue: option(string), expression: option(string) });
 const extensionProperty = struct<ExtensionProperty>("ExtensionProperty", { name: option(string), value: option(string) });
 
 const throwRecord = inductive<Throw>("Throw", {
@@ -400,7 +420,6 @@ const throwRecord = inductive<Throw>("Throw", {
       payload: list(mapping),
       implementation: option(string),
       resultVariable: option(string),
-      listeners: list(struct<ExecutionListener>("ExecutionListener", { event: option(string), implementation: option(string) })),
       properties: list(extensionProperty),
     }),
   },
@@ -567,6 +586,7 @@ const envelope = struct<Envelope>("Envelope", {
   retryCycles: list(string),
   standardLoop: option(standardLoop),
   priorities,
+  listeners: list(executionListener),
 });
 
 const transactionMethod = inductive<TransactionMethod>("TransactionMethod", {
@@ -649,7 +669,9 @@ const element = inductive<Element>("Element", {
   },
 });
 
-const flow = struct<Flow>("Flow", { id: string, source: string, target: string, condition: option(expression), immediate: bool });
+const flow = struct<Flow>("Flow", {
+  id: string, source: string, target: string, condition: option(expression), immediate: bool, listeners: list(executionListener),
+});
 
 const compensationHandlerFailure = inductive<CompensationHandlerFailure>("CompensationHandlerFailure", {
   [CompensationHandlerFailureTag.FailsInstance]: {},
@@ -749,6 +771,7 @@ const program = struct<Program>("Program", {
     executable: bool,
     declarations: list(itemDecl),
     priorities,
+    listeners: list(executionListener),
   })),
   executable: bool,
   decisionResources: list(decisionResource),
@@ -759,6 +782,7 @@ const program = struct<Program>("Program", {
   declarations: list(itemDecl),
   deploymentFacts: list(struct("DeploymentFact", { kind: members("DeploymentFactKind", DeploymentFactKind), element: option(string) })),
   priorities,
+  listeners: list(executionListener),
   jobPriorityOverrides: list(struct<JobPriorityOverride>("JobPriorityOverride", { definition: jobDefinitionKey, priority: string })),
 });
 

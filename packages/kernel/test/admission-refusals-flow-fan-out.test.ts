@@ -246,7 +246,7 @@ const calledRaising = (caughtInside: boolean): [Json[], Json[]] => [[
 const carried = (program: Json): Json =>
   ({ ...program, processes: [{ definition: definitionRef("Q"), children: ["QS", "QA", "QE", "QBE"].filter((id) =>
     (program.elements as Json[]).some((element) => ((Object.values(element)[0] as Json).header as Json).id === id)), variables: [],
-    executable: true, declarations: [], priorities: { job: null, task: null } }] });
+    executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] });
 
 /** A root Parallel fork into the Call `C` of `Q` and the User Task `B` (review change 5). */
 const callBeside = (caughtInside: boolean) => (program: Json): Json => {
@@ -308,7 +308,7 @@ const loopBesideInterruption = (loops: boolean, fromAbove: boolean) => {
       [flow("ks", "KS", "KE")]]
     : [[end("NE")], [flow("n", "N", "NE")]];
   const called = { definition: definitionRef("Called"), children: ["PS", "PE"], variables: [], executable: true, declarations: [],
-    priorities: { job: null, task: null } };
+    priorities: { job: null, task: null }, listeners: [] };
   return (program: Json): Json => withOptions({ ...model([start("S"), activity("A", call, env), end("E"), ...above, start("PS"), end("PE")],
     [flow("f1", "S", "A"), flow("a", "A", "E"), ...aboveFlows, flow("ps", "PS", "PE")])(program), processes: [called] },
   { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" });

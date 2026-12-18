@@ -7,6 +7,7 @@ public import Kernel.Admission.Flow.Closure
 public import Kernel.Admission.Flow.Concurrency
 public import Kernel.Admission.Flow.Level
 public import Kernel.Admission.Flow.Order
+public import Kernel.Admission.Listeners
 public import Kernel.Admission.MultiInstance
 public import Kernel.Admission.Profile
 public import Kernel.Admission.Propagation

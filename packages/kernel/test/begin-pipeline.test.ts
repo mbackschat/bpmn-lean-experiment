@@ -188,7 +188,7 @@ const heldCall = (interrupting: boolean): Json => {
       activity("W", userWork()), end("EW"), start("CS"), activity("CU", userWork()), end("CE")],
     flows: [flow("s", "S", "P"), flow("p1", "P", "C"), flow("p2", "P", "W"), flow("c", "C", "E"), flow("hit", "Hit", "Early"),
       flow("ee", "Early", "EE"), flow("w", "W", "EW"), flow("cs", "CS", "CU"), flow("cu", "CU", "CE")],
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
   }, conditional));
   return withVariables({ ...shaped, identity: { ...(shaped.identity as Json), processId: "Held", sourceSha256: "Held-sha" } }, ["hit", "missing"]);
 };
@@ -218,7 +218,7 @@ const callingHandler = (interrupting: boolean | null): Json => {
       scope("H", eventSubProcess(holds("hit"), true)), start("HS", holds("hit"), [], "H"), activity("HU", userWork(), {}, "H"), end("HE", "none", "H")],
     flows: [flow("s", "S", "C"), flow("c", "C", "E"), flow("hit", "Hit", "Early"), flow("ee", "Early", "EE"), flow("cs", "CS", "CU"),
       flow("cu", "CU", "CE"), flow("h1", "HS", "HU"), flow("h2", "HU", "HE")],
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE", "H"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE", "H"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
   }, conditional));
   return withVariables({ ...shaped, identity: { ...(shaped.identity as Json), processId: "Calling", sourceSha256: "Calling-sha" } }, ["hit"]);
 };

@@ -101,7 +101,7 @@ const linkEntered = (program: Json): Json => withFlows(append(program, link("C",
 
 /** The program with its flow `f2` marked not immediate (`isImmediate="false"`). */
 const notImmediate = (program: Json): Json =>
-  ({ ...program, flows: (program.flows as Json[]).map((entry) => (entry.id === "f2" ? { ...entry, immediate: false } : entry)) });
+  ({ ...program, flows: (program.flows as Json[]).map((entry) => (entry.id === "f2" ? { ...entry, immediate: false, listeners: [] } : entry)) });
 
 /** Every profile selection that admits a form BPMN 2.0.2 forbids. */
 const everyCibReading = {

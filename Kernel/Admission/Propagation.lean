@@ -65,15 +65,14 @@ standards profile refuses it bound, by a CIB handler attribute, or unbound, wher
 refused under every profile: CIB never executes them. CIB resolves a bound throw's delegate token as a Service
 Task's, so a declared name equal to it is refused as one (CIB-LIM-0017), and a token no binding matched, which the reader
 carries as an empty operation, as an unbound Service Task is (CIB-LIM-0051). What else CIB would run for it, a declared
-implementation other than a delegate expression, a result variable, parameters, an asynchronous continuation, a
-listener or a field injection (`BpmnParse.java:1643-1653`, `3174-3184`, `4432-4523`), is refused first under every profile, as CIB's runs are
-not modeled. -/
+implementation other than a delegate expression, a result variable, parameters, an asynchronous continuation or a field
+injection (`BpmnParse.java:1643-1653`, `3174-3184`), is refused first under every profile, as CIB's runs are not modeled;
+its listeners are its Event's (`Kernel.Admission.Listeners`). -/
 def messageThrow (options : ProfileOptions) (site : ThrowSite) (record : MessageThrow) : Option String :=
   if record.implementation.isSome then some "throw.message.implementation"
   else if record.resultVariable.isSome then some "throw.message.resultVariable"
   else if !(site.envelope.inputs.isEmpty && site.envelope.outputs.isEmpty) then some "throw.message.ioMapping"
   else if site.envelope.asyncBefore || site.envelope.asyncAfter then some "throw.message.asynchronous"
-  else if !record.listeners.isEmpty then some "throw.message.listener"
   else if !record.fields.isEmpty then some "throw.message.field"
   else if !record.payload.isEmpty then some "throw.message.payload"
   else match options.messageThrowForms, record.binding with

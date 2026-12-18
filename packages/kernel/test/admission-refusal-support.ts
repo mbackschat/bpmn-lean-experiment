@@ -91,12 +91,12 @@ const header = (id: string, sourceType: string, parent: string | null): Json =>
 export const envelope = (over: Json = {}): Json => ({
   incoming: ["f1"], outgoing: ["f2"], inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
   defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null,
-  priorities: { job: null, task: null }, ...over,
+  priorities: { job: null, task: null }, listeners: [], ...over,
 });
 
 /** An Event's or Gateway's `EventEnvelope` with `over` merged into the empty one. */
 export const eventEnvelope = (over: Json = {}): Json => ({
-  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, ...over,
+  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [], ...over,
 });
 
 export const boundary = (id: string, trigger: Json | string, over: Json = {}, outputs: Json[] = []): Json =>
@@ -218,7 +218,7 @@ function withStartOf(program: Json, id: string): Json {
 }
 
 export const flow = (id: string, source: string, target: string, conditionExpression: Json | null = null): Json =>
-  ({ id, source, target, condition: conditionExpression, immediate: true });
+  ({ id, source, target, condition: conditionExpression, immediate: true, listeners: [] });
 
 /** The throw record of a Signal `signal()` names, sent to every receiver. */
 export const signalThrow: Json = { signal: { payload: { ...(signal() as { signal: { payload: Json } }).signal.payload,

@@ -23,7 +23,7 @@ const bounds = (instanceIdentityBytes: number): Json => ({
 function started(instanceIdentityBytes: number, work = callWork()) {
   const caller = append(task(activity("T", work))(base()), start("CS"), end("CE"));
   const program = withFlows({ ...caller, processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [],
-    executable: true, declarations: [], priorities: { job: null, task: null } }] }, flow("cf", "CS", "CE"));
+    executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] }, flow("cf", "CS", "CE"));
   const decoded = decodeProgram(wired(withOptions(program, { ...bounds(instanceIdentityBytes), branchSchedule: "declarationDepthFirst" })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   const stimulus = stimulusFromJson({ commandId: "c", kind: "start", instanceId: "I", variables: [] });
@@ -64,7 +64,7 @@ function forked(instanceIdentityBytes: number, waits = true, others = 9) {
     flow("s", "S", "P"), flow("px", "P", "X"), flow("x", "X", "C"), ...tasks.flatMap((id) => [flow(`p${id}`, "P", id), flow(`c${id}`, id, "C")]),
     flow("c", "C", "E"), flow("h", "HS", "HE"), flow("cs", "CS", "CU"), flow("cu", "CU", "CE"),
   ])(base());
-  const program = { ...json, processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] };
+  const program = { ...json, processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] };
   const decoded = decodeProgram(wired(withOptions(program, { ...bounds(instanceIdentityBytes), branchSchedule: "orderInvariant" })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   const stimulus = stimulusFromJson({ commandId: "c", kind: "start", instanceId: "I", variables: [] });

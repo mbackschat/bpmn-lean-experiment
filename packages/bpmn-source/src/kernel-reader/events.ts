@@ -280,26 +280,11 @@ function conditionPayload(ctx: ReadContext, definition: ElementRecord): KernelJs
   };
 }
 
-/** What selects a CIB execution listener's implementation, in `BpmnParse#parseExecutionListener`'s order. */
-const listenerImplementations = ["class", "expression", "delegateExpression"] as const;
-
-/**
- * A `camunda:executionListener` as `ExecutionListener`: its `event` and the name of what selects its implementation
- * (`BpmnParse.java:4488-4523`), never that implementation's text, which names product code.
- */
-function executionListener(listener: ElementRecord): KernelJson {
-  const attribute = listenerImplementations.find((name) => typeof listener[name] === "string");
-  const script = (asElementArray(listener.$children) ?? []).some((child) => String(child.$type).endsWith(":script"));
-  return {
-    event: typeof listener.event === "string" ? listener.event : null,
-    implementation: attribute ?? (script ? "script" : null),
-  };
-}
-
 /**
  * CIB executes a Message throw with a declared implementation as a Service Task (`BpmnParse.java:1643-1653`,
  * `3174-3184`); without one it is an unbound pass-through. Beside a `camunda:delegateExpression` binding the throw
- * carries what else CIB would run, another implementation, a result variable and listeners, for admission to refuse;
+ * carries what else CIB would run, another implementation and a result variable, for admission to refuse; its listeners
+ * are its Event's;
  * its Event's parameters and asynchronous continuations are the Event's envelope's. It carries the Message and Operation
  * it names, which CIB never reads.
  */
@@ -319,7 +304,6 @@ function messageThrow(ctx: ReadContext, event: ElementRecord, definition: Elemen
     payload: eventInputs(ctx, event),
     implementation: declared === null || declared.name === "delegateExpression" ? null : declared.name,
     resultVariable: ctx.attribute(definition, "resultVariable"),
-    listeners: ctx.extensions(event, "executionListener").map(executionListener),
     properties: extensionProperties(ctx, event),
   };
 }

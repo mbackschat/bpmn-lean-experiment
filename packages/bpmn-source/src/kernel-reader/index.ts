@@ -8,6 +8,7 @@
  */
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
+import { executionListeners } from "./binding.js";
 import { priorities } from "./build.js";
 import { indexCompensation } from "./compensation.js";
 import { flowCondition, processDeclarations } from "./data.js";
@@ -293,6 +294,7 @@ function readFlow(ctx: ReadContext, flow: ElementRecord): KernelJson {
     condition: condition === undefined ? null : flowCondition(ctx, condition),
     // BPMN 2.0.2 §10.9 (`BPMN-2.0.2.md:9254`): an executable Process reads an absent `isImmediate` as true.
     immediate: flow.isImmediate !== false,
+    listeners: executionListeners(ctx, flow),
   };
 }
 
@@ -348,11 +350,13 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const flows = ctx.flows.map((flow) => readFlow(ctx, flow));
     const versionTag = ctx.attribute(ctx.rootProcess, "versionTag");
     const rootPriorities = priorities(ctx, ctx.rootProcess, true);
+    const rootListeners = executionListeners(ctx, ctx.rootProcess);
     const calledProcesses = processes.filter((process) => process !== ctx.rootProcess)
       .sort((left, right) => compareIds(requireId(left), requireId(right)))
       .map((process) => ({ definition: processDefinition(requireId(process), targetNamespace, ctx.attribute(process, "versionTag")),
         children: childIds(ctx, process), variables: declaredItems(process), executable: process.isExecutable === true,
-        declarations: processDeclarations(process), priorities: priorities(ctx, process, true) }));
+        declarations: processDeclarations(process), priorities: priorities(ctx, process, true),
+        listeners: executionListeners(ctx, process) }));
     const retainedExtensions = requireClassified({
       definitions: ctx.definitions, consumedBy: ctx.consumedBy, standardReadBy: ctx.standardReadBy, inertAttributes: ctx.inertAttributes,
       extensionNamespaces,
@@ -376,6 +380,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       declarations: processDeclarations(ctx.rootProcess),
       deploymentFacts: deploymentFacts.map((fact) => ({ ...fact })),
       priorities: rootPriorities,
+      listeners: rootListeners,
       // No deployment carries an override: CIB sets one only through its job-definition API (CIB-LIM-0173).
       jobPriorityOverrides: [],
     };

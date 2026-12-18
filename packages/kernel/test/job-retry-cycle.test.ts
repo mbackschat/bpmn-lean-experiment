@@ -27,7 +27,7 @@ const header = (id: string, sourceType: string): Json => ({ id, origin: { defini
 const end = (id: string, incoming: string): Json => ({
   event: { header: header(id, "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [incoming], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: eventEnvelope() } },
 });
-const flow = (id: string, source: string, target: string, condition: Json | null = null): Json => ({ id, source, target, condition, immediate: true });
+const flow = (id: string, source: string, target: string, condition: Json | null = null): Json => ({ id, source, target, condition, immediate: true, listeners: [] });
 
 /** `Start → Timer → Check`: a Timer due after two seconds, with `retryCycles`, before a Task that cannot go on. */
 function timerProgram(retryCycles: string[], defaultRetryCycle: string | null = null): Json {

@@ -29,7 +29,7 @@ import type { JobPriorityOverride } from "./types/jobs.js";
 import type { MultiInstance } from "./types/multi-instance.js";
 import { assertNever } from "./types/expression.js";
 import type { EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger, TimerTrigger } from "./types/message.js";
-import { type FormMetadata, type Work, workIsService, workIsUser, workCall, workScopeInLoop, workStandsAsJob, workReader, workReceive } from "./types/work.js";
+import { type FormMetadata, type ImplementationFamily, type Work, workIsService, workIsUser, workCall, workScopeInLoop, workStandsAsJob, workReader, workReceive } from "./types/work.js";
 export { candidateSplit, integerLexeme, isAscii, parseJavaInt, parseJavaLong, signedDigits, taskPriority, utcInstant, withinJavaInt } from "./types/lexical.js";
 export {
   type ComplexBehavior, type InstanceCount, InstanceCountTag, type MultiInstance, MultiInstanceBehavior, MultiInstanceMode,
@@ -256,6 +256,43 @@ export interface Priorities {
 /** The empty priorities, every element's and process's without either attribute. */
 export const noPriorities: Priorities = { job: null, task: null };
 
+/** Lean's `ListenerImplementation` tags. */
+export enum ListenerImplementationTag { Handler = "handler", Script = "script" }
+
+/**
+ * Lean's `ListenerHandler`: a CIB execution listener's handler attribute: its `family`, never `externalTask`, which no
+ * listener declares; the attribute's exact `text`, the key of the handler that answers for it, as
+ * `DeclaredImplementation.text` is a Service Task's; the `delegateRoot` of an expression, as `ServiceWork.delegateRoot`;
+ * and the `camunda:field` injections CIB reads beside a class or a delegate expression.
+ */
+export interface ListenerHandler {
+  readonly family: ImplementationFamily;
+  readonly text: string;
+  readonly delegateRoot: string | null;
+  readonly fields: readonly FieldInjection[];
+}
+
+/**
+ * Lean's `ListenerImplementation`: what a CIB execution listener runs, the first its element declares of `camunda:class`,
+ * `camunda:expression`, `camunda:delegateExpression` and a `camunda:script` child (`BpmnParse#parseExecutionListener`,
+ * `BpmnParse.java:4488-4523`).
+ */
+export type ListenerImplementation =
+  | { readonly tag: ListenerImplementationTag.Handler; readonly payload: ListenerHandler }
+  | { readonly tag: ListenerImplementationTag.Script; readonly payload: ParameterScript };
+
+/**
+ * Lean's `ExecutionListener`: a CIB execution listener (`camunda:executionListener`), each holder's in document order,
+ * which is the order CIB runs them in. `event` is as written: CIB requires `start` or `end` on a flow node and a process
+ * and refuses any other at deployment (`BpmnParse.java:4454-4464`), and ignores it on a Sequence Flow, whose listeners
+ * all run on `take` (`:4466-4479`). `implementation` is `null` where the listener declares none, which CIB refuses at
+ * deployment. Admission refuses every listener (`admission/listeners.ts`).
+ */
+export interface ExecutionListener {
+  readonly event: string | null;
+  readonly implementation: ListenerImplementation | null;
+}
+
 /**
  * What CIB parses on an Event or Gateway besides its definition: its asynchronous continuations
  * (`BpmnParse#parseAsynchronousContinuation`, `:2435-2444`; a start's `:953`, an intermediate catch's `:1523`, an
@@ -265,8 +302,9 @@ export const noPriorities: Priorities = { job: null, task: null };
  * `camunda:inputOutput` parameters, which CIB parses only on an intermediate catch or throw and an End
  * (`BpmnParse.java:782`, `:1426`, `:2135`, `:3217`), refusing an End's outputs at deployment (`:4851-4853`), and with
  * which the Event becomes a variable scope (`:4800-4815`), each list in document order with a structured parameter as a
- * mapping whose source is structured (`MappingSource`). The reader fills the parameters only where CIB parses them. An
- * Event's begin evaluates its inputs into its frame (`enterEvent` in `feature/work.ts`); its outputs nothing evaluates.
+ * mapping whose source is structured (`MappingSource`). The reader fills the parameters only where CIB parses them. Its
+ * execution `listeners` CIB parses on each of them (`:964`, `:1558`, `:1679`, `:2071`, `:2088`, `:2107`, `:2157`, `:3222`,
+ * `:3355`). An Event's begin evaluates its inputs into its frame (`enterEvent` in `feature/work.ts`); its outputs nothing evaluates.
  * Admission refuses each (`admission/work.ts` `eventEnvelope`); a Message throw refuses its own parameters and
  * continuations first (`throw.message.ioMapping`, `throw.message.asynchronous`).
  */
@@ -279,6 +317,7 @@ export interface EventEnvelope {
   readonly outputs: readonly Mapping[];
   /** The Event's or Gateway's `camunda:jobPriority`; admission refuses it (`job.priority`). */
   readonly priorities: Priorities;
+  readonly listeners: readonly ExecutionListener[];
 }
 
 /** `sourceId` as `ElementOrigin.sourceId`: the identifier the author wrote; `id` is unique in the program. */
@@ -294,24 +333,14 @@ export interface Boundary {
 // Throws
 
 /**
- * A CIB execution listener (`camunda:executionListener`, `BpmnParse.java:4432-4523`): its `event`, which CIB requires to
- * be `start` or `end`, and the name of what selects its implementation, `class`, `expression`, `delegateExpression` or
- * `script`, `null` with none; that implementation's text names product code, which stays out of the program.
- */
-export interface ExecutionListener {
-  readonly event: string | null;
-  readonly implementation: string | null;
-}
-
-/**
  * `binding = null` is an unbound pass-through (PC-MESSAGE-09); `delegateRoot` as `ServiceWork.delegateRoot`. CIB runs a
  * bound throw as a Service Task (`BpmnParse.java:1643-1653`), so the throw also carries what a Service Task's runs:
  * `implementation` names a declared CIB implementation attribute other than `camunda:delegateExpression` (`class`,
  * `expression`, `type` or `topic`), whose text names product code, as an unbound Service Task's does; `resultVariable`
- * as `ScriptWork.resultVariable`; and its execution listeners, and the `camunda:field` injections beside a delegate
- * expression. Its Event's `camunda:inputOutput` parameters and asynchronous continuations are the Event's
+ * as `ScriptWork.resultVariable`; and the `camunda:field` injections beside a delegate expression. Its Event's
+ * `camunda:inputOutput` parameters, asynchronous continuations and execution listeners are the Event's
  * (`EventEnvelope`). Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
- * `.asynchronous`, `.listener`, `.field`). `properties` are its Event's `camunda:properties`, which CIB reads only for an
+ * `.asynchronous`, `.field`). `properties` are its Event's `camunda:properties`, which CIB reads only for an
  * external task, a declared `camunda:type` admission refuses whole (`throw.message.implementation`), so they run nothing.
  * `messageRef` and `operationRef` are the Message the throw sends and the Operation it invokes (BPMN 2.0.2 Table 10.99):
  * the standards profile refuses every Message throw (`throw.message.bound`, `.unbound`), and CIB's forms read neither
@@ -328,7 +357,6 @@ export interface MessageThrow {
   readonly payload: readonly Mapping[];
   readonly implementation: string | null;
   readonly resultVariable: string | null;
-  readonly listeners: readonly ExecutionListener[];
   // guard-exception(19): read by CIB only for an external task, which `throw.message.implementation` refuses whole.
   readonly properties: readonly ExtensionProperty[];
 }
@@ -453,6 +481,11 @@ export interface Envelope {
    * both (`job.priority`, `work.taskPriority`).
    */
   readonly priorities: Priorities;
+  /**
+   * The element's execution listeners. CIB runs a looping element's once for each instance, never for its
+   * Multi-Instance body.
+   */
+  readonly listeners: readonly ExecutionListener[];
 }
 
 // Elements
@@ -592,6 +625,8 @@ export interface Flow {
    * value" (§10.9, `BPMN-2.0.2.md:9254`), so admission refuses false (`flow.notImmediate`).
    */
   readonly immediate: boolean;
+  /** The flow's `take` listeners. */
+  readonly listeners: readonly ExecutionListener[];
 }
 
 /**
@@ -621,6 +656,8 @@ export interface CalledProcess {
    * refuses both (`job.priority`, `work.taskPriority`).
    */
   readonly priorities: Priorities;
+  /** The process's execution listeners, which CIB runs as an instance of it starts and ends. */
+  readonly listeners: readonly ExecutionListener[];
 }
 
 /**
@@ -741,8 +778,9 @@ export interface Program {
   readonly declarations: readonly ItemDecl[];
   /** The source forms CIB refuses deploying that the IL carries nothing else of, in source order. */
   readonly deploymentFacts: readonly DeploymentFact[];
-  /** The root process's priorities, as `CalledProcess.priorities`. */
+  /** The root process's priorities and execution listeners, as `CalledProcess`'s. */
   readonly priorities: Priorities;
+  readonly listeners: readonly ExecutionListener[];
   /**
    * The overriding priorities the population's job-definition command set on the program's job definitions, read before
    * an element's or a process's when a job is created; admission refuses one (`job.priorityOverride`).

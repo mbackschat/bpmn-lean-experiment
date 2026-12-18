@@ -163,7 +163,7 @@ function calling(outputs: Json[]): Json {
   const called = append(task(activity("T", callWork()))(base()),
     start("CS", null), activity("CT", serviceWork(), { outputs, boundaries: [boundary("CB", errorTrigger({ code: "CAUGHT" }))] }),
     end("CE"));
-  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
+  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] },
     flow("cf1", "CS", "CT"), flow("cf2", "CT", "CE"), flow("cfb", "CB", "CE"));
   return withOptions(program, cib);
 }

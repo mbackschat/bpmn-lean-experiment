@@ -124,6 +124,31 @@ structure Priorities where
   job : Option ValueSource := none
   task : Option ValueSource := none
 
+/-- A CIB execution listener's handler attribute: its `family`, never `externalTask`, which no listener declares; the
+attribute's exact `text`, the key of the handler that answers for it, as `DeclaredImplementation.text` is a Service Task's;
+the `delegateRoot` of an expression, as `ServiceWork.delegateRoot`; and the `camunda:field` injections CIB reads beside a
+class or a delegate expression. -/
+structure ListenerHandler where
+  family : ImplementationFamily
+  text : String
+  delegateRoot : Option String
+  fields : List FieldInjection
+
+/-- What a CIB execution listener runs, the first its element declares of `camunda:class`, `camunda:expression`,
+`camunda:delegateExpression` and a `camunda:script` child (`BpmnParse#parseExecutionListener`, `BpmnParse.java:4488-4523`). -/
+inductive ListenerImplementation where
+  | handler (payload : ListenerHandler)
+  | script (payload : ParameterScript)
+
+/-- A CIB execution listener (`camunda:executionListener`), each holder's in document order, which is the order CIB runs
+them in. `event` is as written: CIB requires `start` or `end` on a flow node and a process and refuses any other at
+deployment (`BpmnParse.java:4454-4464`), and ignores it on a Sequence Flow, whose listeners all run on `take`
+(`:4466-4479`). `implementation` is `none` where the listener declares none, which CIB refuses at deployment. Admission
+refuses every listener (`Kernel.Admission.Listeners`). -/
+structure ExecutionListener where
+  event : Option String := none
+  implementation : Option ListenerImplementation := none
+
 /-- What CIB parses on an Event or Gateway besides its definition: its asynchronous continuations
 (`BpmnParse#parseAsynchronousContinuation`, `:2435-2444`; a start's `:953`, an intermediate catch's `:1523`, an
 intermediate throw's `:1628`, an End's `:3220`, a boundary's `:3281`, a Gateway's `:2069`, `:2086`, `:2101`, `:2155`),
@@ -132,8 +157,9 @@ the `camunda:exclusive` of their jobs (`:4750-4752`) and the texts of its `camun
 `camunda:inputOutput` parameters, which CIB parses only on an intermediate catch or throw and an End
 (`BpmnParse.java:782`, `:1426`, `:2135`, `:3217`), refusing an End's outputs at deployment (`:4851-4853`), and with which
 the Event becomes a variable scope (`:4800-4815`), each list in document order with a structured parameter as a mapping
-whose source is structured (`MappingSource`). The reader fills the parameters only where CIB parses them. An Event's begin
-evaluates its inputs into its frame (`Kernel.Feature.Work.enterEvent`); its outputs nothing evaluates.
+whose source is structured (`MappingSource`). The reader fills the parameters only where CIB parses them. Its execution
+`listeners` CIB parses on each of them (`:964`, `:1558`, `:1679`, `:2071`, `:2088`, `:2107`, `:2157`, `:3222`, `:3355`).
+An Event's begin evaluates its inputs into its frame (`Kernel.Feature.Work.enterEvent`); its outputs nothing evaluates.
 Admission refuses each (`Kernel.Admission.Work.eventEnvelope`) but an intermediate or End Event's continuations, which
 stand jobs (`Element.jobBefore`, `Element.jobAfter`) at the positions `Kernel.Admission.Work.deferredPosition` admits; a
 Message throw refuses its own parameters and continuations first (`throw.message.ioMapping`,
@@ -147,6 +173,7 @@ structure EventEnvelope where
   outputs : List Mapping := []
   /-- The Event's or Gateway's `camunda:jobPriority`; admission refuses it (`job.priority`). -/
   priorities : Priorities := {}
+  listeners : List ExecutionListener := []
 
 /-- `sourceId` is the identifier the model's author wrote, which publication shows; `id` is unique in the program, as
 `Header.id` is. -/
@@ -160,22 +187,14 @@ structure Boundary where
 
 /-! ## Throws -/
 
-/-- A CIB execution listener (`camunda:executionListener`, `BpmnParse.java:4432-4523`): its `event`, which CIB requires
-to be `start` or `end`, and the name of what selects its implementation, `class`, `expression`, `delegateExpression` or
-`script`, `none` with none; that implementation's text names product code, which stays out of the program. -/
--- guard-exception(19): refused whole with its holder (`throw.message.listener`), so no field is read.
-structure ExecutionListener where
-  event : Option String := none
-  implementation : Option String := none
-
 /-- `binding = none` is an unbound pass-through (PC-MESSAGE-09); `delegateRoot` as `ServiceWork.delegateRoot`. CIB runs a
 bound throw as a Service Task (`BpmnParse.java:1643-1653`), so the throw also carries what a Service Task's runs:
 `implementation` names a declared CIB implementation attribute other than `camunda:delegateExpression` (`class`,
 `expression`, `type` or `topic`), whose text names product code, as an unbound Service Task's does; `resultVariable` as
-`ScriptWork.resultVariable`; and its execution listeners, and the `camunda:field` injections beside a delegate
-expression. Its Event's `camunda:inputOutput` parameters and asynchronous continuations are the Event's
-(`EventEnvelope`). Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
-`.asynchronous`, `.listener`, `.field`). `properties` are its Event's `camunda:properties`, which CIB reads only for an
+`ScriptWork.resultVariable`; and the `camunda:field` injections beside a delegate
+expression. Its Event's `camunda:inputOutput` parameters, asynchronous continuations and execution listeners are the
+Event's (`EventEnvelope`). Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
+`.asynchronous`, `.field`). `properties` are its Event's `camunda:properties`, which CIB reads only for an
 external task, a declared `camunda:type` admission refuses whole (`throw.message.implementation`), so they run nothing.
 `messageRef` and `operationRef` are the Message the throw sends and the Operation it invokes (BPMN 2.0.2 Table 10.99):
 the standards profile refuses every Message throw (`throw.message.bound`, `.unbound`), and CIB's forms read neither
@@ -193,7 +212,6 @@ structure MessageThrow where
   payload : List Mapping := []
   implementation : Option String := none
   resultVariable : Option String := none
-  listeners : List ExecutionListener := []
   -- guard-exception(19): read by CIB only for an external task, which `throw.message.implementation` refuses whole.
   properties : List ExtensionProperty := []
 
@@ -297,6 +315,9 @@ structure Envelope where
   /-- The element's `camunda:jobPriority` and, on an external task's element, its `camunda:taskPriority`; admission
   refuses both (`job.priority`, `work.taskPriority`). -/
   priorities : Priorities := {}
+  /-- The element's execution listeners. CIB runs a looping element's once for each instance, never for its
+  Multi-Instance body. -/
+  listeners : List ExecutionListener := []
 
 /-! ## Elements -/
 
@@ -412,6 +433,8 @@ structure Flow where
   /-- BPMN 2.0.2 `isImmediate` (Table 8.51): an executable process reads an absent value as true and "cannot have a
   false value" (§10.9, `BPMN-2.0.2.md:9254`), so admission refuses false (`flow.notImmediate`). -/
   immediate : Bool := true
+  /-- The flow's `take` listeners. -/
+  listeners : List ExecutionListener := []
 
 /-- A process the program carries besides its root process, for a Call Activity to call: its bound definition and
 its process-level elements, which have no parent. -/
@@ -432,6 +455,8 @@ structure CalledProcess where
   /-- The process's `camunda:jobPriority` and `camunda:taskPriority`, its jobs' and external tasks' fallback; admission
   refuses both (`job.priority`, `work.taskPriority`). -/
   priorities : Priorities := {}
+  /-- The process's execution listeners, which CIB runs as an instance of it starts and ends. -/
+  listeners : List ExecutionListener := []
 
 /-- An extension the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
 `elementType` it sits on, the source identifier of that `element` (a process's own included) and its `form`. Only an
@@ -531,8 +556,9 @@ structure Program where
   declarations : List ItemDecl := []
   /-- The source forms CIB refuses deploying that the IL carries nothing else of, in source order. -/
   deploymentFacts : List DeploymentFact := []
-  /-- The root process's priorities, as `CalledProcess.priorities`. -/
+  /-- The root process's priorities and execution listeners, as `CalledProcess`'s. -/
   priorities : Priorities := {}
+  listeners : List ExecutionListener := []
   /-- The overriding priorities the population's job-definition command set on the program's job definitions, read
   before an element's or a process's when a job is created; admission refuses one (`job.priorityOverride`). -/
   jobPriorityOverrides : List JobPriorityOverride := []

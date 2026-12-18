@@ -1,0 +1,47 @@
+module
+
+public import Kernel.IL.Types
+
+/-! # Admission of CIB execution listeners. A refusal carries a stable code.
+
+The kernel runs no listener, so every one is refused under every profile. A site CIB treats apart from a plain element's
+start and end names its own code, so each can be admitted on its own. The standards profile refuses every listener
+permanently, since BPMN 2.0.2 has none.
+-/
+
+public section
+
+namespace Kernel.Admission.Listeners
+
+/-- What decides the refusal of a holder's listeners besides the listeners themselves: whether the holder is a process;
+whether it is a Sequence Flow whose source leaves by an `asyncAfter` job, so that CIB runs its listeners in that job;
+whether it is a Sub-Process holding an Error Event Sub-Process, which CIB lets catch what the Sub-Process's own end
+listener raises; and whether the element has a compensation handler, whose subscription CIB creates before the end
+listeners run. -/
+structure Site where
+  process : Bool := false
+  behindJob : Bool := false
+  ownErrorHandler : Bool := false
+  compensated : Bool := false
+
+/-- Whether a `camunda:script` selects the listener's implementation. -/
+def runsScript (listener : ExecutionListener) : Bool :=
+  match listener.implementation with
+  | some (.script _) => true
+  | some (.handler _) => false
+  | none => false
+
+/-- The refusal of the `listeners` of one holder at `site`: a script listener first, wherever it stands, then a process's,
+a flow's behind a job, an end listener whose error the Sub-Process could catch itself or which a retained compensation
+follows, and every other. -/
+def siteRefusal (site : Site) (listeners : List ExecutionListener) : Option String :=
+  let ends := listeners.any (·.event == some "end")
+  if listeners.isEmpty then none
+  else if listeners.any runsScript then some "listener.execution.script"
+  else if site.process then some "listener.execution.process"
+  else if site.behindJob then some "listener.execution.take.asyncAfter"
+  else if ends && site.ownErrorHandler then some "listener.execution.eventSubProcess.error"
+  else if ends && site.compensated then some "listener.execution.compensated"
+  else some "listener.execution.profile"
+
+end Kernel.Admission.Listeners
