@@ -254,6 +254,7 @@ public import Kernel.Laws.Step.RenamedIndexes
 public import Kernel.Laws.Step.Rested
 public import Kernel.Laws.Step.ScopeEntry
 public import Kernel.Laws.Step.Settled
+public import Kernel.Laws.Step.SignalScope
 public import Kernel.Laws.Step.Signals
 public import Kernel.Laws.Step.Stale
 public import Kernel.Laws.Step.Triggers
@@ -312,6 +313,7 @@ public import Kernel.Proofs.Concurrency.EqualEffect
 public import Kernel.Proofs.Concurrency.EqualEntered
 public import Kernel.Proofs.Concurrency.EqualFanWitness
 public import Kernel.Proofs.Concurrency.EqualFanned
+public import Kernel.Proofs.Concurrency.EqualFinal
 public import Kernel.Proofs.Concurrency.EqualFire
 public import Kernel.Proofs.Concurrency.EqualFires
 public import Kernel.Proofs.Concurrency.EqualGroups
@@ -340,6 +342,7 @@ public import Kernel.Proofs.Concurrency.EqualSeat
 public import Kernel.Proofs.Concurrency.EqualSeatWitness
 public import Kernel.Proofs.Concurrency.EqualSettled
 public import Kernel.Proofs.Concurrency.EqualSignalled
+public import Kernel.Proofs.Concurrency.EqualSites
 public import Kernel.Proofs.Concurrency.EqualSound
 public import Kernel.Proofs.Concurrency.EqualSources
 public import Kernel.Proofs.Concurrency.EqualStanding
@@ -408,6 +411,7 @@ public import Kernel.Proofs.Step
 public import Kernel.Proofs.Step.Contract
 public import Kernel.Proofs.Step.Queue
 public import Kernel.Proofs.Step.Subscriptions
+public import Kernel.Proofs.Step.With
 public import Kernel.Proofs.Step.Work
 public import Kernel.Publish
 public import Kernel.Registry
