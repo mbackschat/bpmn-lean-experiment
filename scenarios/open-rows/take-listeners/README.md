@@ -11,6 +11,9 @@ Answer-free witnesses for [PC-ERROR-01](../../../docs/PRACTICAL-CIB7-COVERAGE-TA
 | [take-raise-async-after](take-raise-async-after.bpmn) | The first model without `Caught_Work`, and with `camunda:asyncAfter` on `Work`. |
 | [take-write-conditional](take-write-conditional.bpmn) | `Region` with `Work` and `Next`; the flow between them has a take listener that sets `flag` to the start variable `go`, `Next` a start listener that sets `entered` to `yes`, and `Region` the interrupting Conditional boundary `Ready` (`${flag == true}`) to `Handler_Ready`. |
 | [take-fork-async-before](take-fork-async-before.bpmn) | The Human Task `Work` leaves by two flows, first to the Human Task `Plain` and then to the Human Task `Queued`, which is `camunda:asyncBefore`. The flows' take listeners append `1` and `2` to `trace`, the tasks' start listeners `p` and `q`. |
+| [take-fork-three](take-fork-three.bpmn) | The Human Task `Work` leaves by three flows to the Human Tasks `Task_A`, `Task_B` and `Task_C`, declared and listed in its `outgoing` elements in that order. The flows' take listeners append `1`, `2` and `3` to `trace`, the tasks' start listeners `a`, `b` and `c`. |
+| [take-fork-three-pass-through](take-fork-three-pass-through.bpmn) | The same fork from the None Task `Pass`, which `Work` leads to, so the fork runs inside the command that completes `Work`. |
+| [take-fork-three-reordered](take-fork-three-reordered.bpmn) | The first fork with `Work`'s `outgoing` elements listing the flows in reverse, `Task_C` first, while the Sequence Flows stay declared `Task_A` first. |
 
 ## Schedules
 
@@ -22,5 +25,8 @@ Answer-free witnesses for [PC-ERROR-01](../../../docs/PRACTICAL-CIB7-COVERAGE-TA
 | [take-write-conditional-true](take-write-conditional-true.scenario.json) | take-write-conditional | `go` is true; `Work`, `Handler_Ready` and `Next` are completed: whether the boundary fires before `Next` begins. |
 | [take-write-conditional-false](take-write-conditional-false.scenario.json) | take-write-conditional | The same stimuli with `go` false, the comparison for the one above. |
 | [take-fork-async-before](take-fork-async-before.scenario.json) | take-fork-async-before | `Work` is completed, the job of `Queued` is run and both tasks are completed: the order of the two take listeners and the two starts. |
+| [take-fork-three](take-fork-three.scenario.json) | take-fork-three | `Work` and the three tasks are completed: whether each take runs its branch to its wait before the next take, and in which order, when a completed Human Task forks. |
+| [take-fork-three-pass-through](take-fork-three-pass-through.scenario.json) | take-fork-three-pass-through | The same stimuli: the same question when the fork's takes run inside the operation loop the completion opened. |
+| [take-fork-three-reordered](take-fork-three-reordered.scenario.json) | take-fork-three-reordered | The same stimuli: whether CIB orders the takes by the Sequence Flows' declaration or by the source's `outgoing` elements. |
 
 The schedules carry no expected waits or variables; the retained CIB evidence is the answer. A completion addressed to a Human Task that is not open is a rejected command, which is itself an answer. No schedule here carries a kernel answer: the kernel refuses listeners.
