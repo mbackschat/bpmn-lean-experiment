@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, rootScope, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
+import { decodeProgram, hostView, rootScope, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -147,3 +147,39 @@ test("a looping Call's all entries write its loopCounter back through the counte
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.equal(outcome.value.status, "completed");
 });
+
+/**
+ * CIB-LIM-0020's check fires for a looping Call's out copies: the called User Task `CW` sets `loopCounter`, which the
+ * in-all copied into the called root, and the out-all writes the changed value back to the instance that holds it, so the
+ * instance's count finds its counter replaced and the run is `unsupported`, in both loop modes.
+ */
+function counterWriteBack(mode: string): Outcome {
+  const looping = activity("T", callWork({ inputs: [allVariables()], outputs: [allVariables()] }),
+    { multiInstance: loop({ mode, inputDataItem: null, outputDataItem: null }) });
+  const called = withFlows(append(task(looping)(base()), start("CS"), activity("CW", userWork(), { incoming: [], outgoing: [] }), end("CE", "none")),
+    flow("CS_out", "CS", "CW"), flow("CW_out", "CW", "CE"));
+  const result = decodeProgram(wired(withOptions({
+    ...called,
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CW", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
+  }, { submission: "installsVariables", undeclaredWrite: "atInstanceRoot", multiInstanceCounters: "cibLocals" })));
+  assert.ok(result.ok, result.ok ? "" : result.refusal);
+  const apply = (state: State | null, raw: Json): Outcome => {
+    const stimulus = stimulusFromJson({ commandId: "c", ...raw });
+    assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
+    return step(result.value, state, stimulus.value[1]);
+  };
+  const started = apply(null, { kind: "start", instanceId: "I", variables: [{ name: "items", value: { kind: "stringList", value: ["a"] } }] });
+  assert.ok(started.ok, JSON.stringify(started));
+  const wait = hostView(result.value, started.value).openWaits.find((open) => open.id.element === "CW");
+  assert.ok(wait !== undefined);
+  return apply(started.value, {
+    kind: "command", occurrence: { processInstanceId: wait.id.processInstanceId, elementId: wait.id.element, activation: wait.id.activation }, action: { kind: "completeUserTask", values: [{ name: "loopCounter", value: { kind: "integer", value: 7 } }] },
+  });
+}
+
+for (const mode of ["parallel", "sequential"]) {
+  test(`a ${mode} Call's out all entry writing back a changed loopCounter is unsupported, CIB-LIM-0020's check`, () => {
+    assert.deepEqual(counterWriteBack(mode),
+      { ok: false, failure: { tag: "unsupported", code: "multiInstance.resultShadowsInstance" } });
+  });
+}
