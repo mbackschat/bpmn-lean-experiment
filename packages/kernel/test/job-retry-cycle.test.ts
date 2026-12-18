@@ -109,8 +109,11 @@ test("an element without a retry cycle reads the profile's default, and without 
 /** `timerProgram` whose Timer's one retry cycle is `source`. */
 function sourcedTimer(source: Json): Json {
   const program = timerProgram([]);
-  const elements = (program["elements"] as Json[]).map((element) => element["event"] === undefined ? element
-    : { event: { ...element["event"], payload: { ...element["event"]["payload"], envelope: eventEnvelope({ retryCycles: [source] }) } } });
+  const elements = (program["elements"] as Json[]).map((element) => {
+    const event = element["event"] as Json | undefined;
+    return event === undefined ? element
+      : { event: { ...event, payload: { ...(event["payload"] as Json), envelope: eventEnvelope({ retryCycles: [source] }) } } };
+  });
   return { ...program, elements };
 }
 

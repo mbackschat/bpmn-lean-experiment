@@ -29,7 +29,8 @@ export const text = (value: string): Json => ({ literal: { value } });
 /** A `ValueSource` given by an expression. */
 export const computed = (body: Json): Json => ({ expression: { body } });
 export const variable = (name: string): Json => ({ variable: { name } });
-export const literalValue = (value: Json): Json => ({ literal: { value } });
+/** A literal value source: a wire value, or the text of a `ValueSource String` such as a retry cycle's. */
+export const literalValue = (value: Json | string): Json => ({ literal: { value } });
 export const simpleBoolean = (value = true): Json => ({ simpleBoolean: { body: { literal: { value } } } });
 export const foreign = (): Json => ({ foreign: { language: "juel", source: "${x}" } });
 /** A JUEL node table (`Kernel.IL.Types.Juel`), in its wire form. */
