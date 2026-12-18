@@ -21,12 +21,18 @@ def standRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (payload : StartPa
 
 /-- What a start input runs: the root's start Event `start`, begun or stood as its job (`standRoot`) once the root is
 open (`openRootStart`). The start is one `Hooks.startsFired` named, and a name no root start carries is rejected as
-`chooseStart` rejects an unfired one. -/
+`chooseStart` rejects an unfired one. Before a start that begins, the root's Conditional starts are evaluated first
+(`Hooks.evaluateRoot`, R-69), and a firing that interrupts the root leaves the start Event unbegun, as CIB dispatches
+the delayed variable events before it starts the start activity (`PvmAtomicOperationProcessStart.java:67`, `:75`). -/
 def beginRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (trigger : StartTrigger) (state : State) : Outcome :=
   match ctx.program.rootStart? start with
   | none => .error (.rejected "no-start-event")
   | some payload =>
     if payload.envelope.asyncBefore then standRoot hooks ctx start payload trigger state
-    else do begin hooks ctx { element := start, scope := State.root } (← openRootStart hooks ctx payload trigger state)
+    else do
+      let opened ← openRootStart hooks ctx payload trigger state
+      let (evaluated, interrupted) ← hooks.evaluateRoot ctx (opened.writes.drop opened.draft.offered) opened
+      let marked := markOffered .ran opened evaluated
+      if interrupted then .ok marked else begin hooks ctx { element := start, scope := State.root } marked
 
 end Kernel.Step

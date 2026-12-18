@@ -901,16 +901,23 @@ theorem rootStart?_declared {program : Program} {id : ElementId} {payload : Star
   cases child <;> simp_all [Laws.IL.start?_start, Laws.IL.header_start, Laws.IL.start?_activity, Laws.IL.start?_event, Laws.IL.start?_scope,
     Laws.IL.start?_gateway]
 
-/-- A start input's work keeps `inv`: the start's job, or the start's begin once the root is open, a fresh begin of a
-start the root declares. -/
+/-- A start input's work keeps `inv`: the start's job, or the root's first evaluation once the root is open and then,
+unless it interrupted the root, the start's begin, a fresh begin of a start the root declares. -/
 theorem beginRoot_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (facts : StateFacts)
     {ctx : Ctx} {start : ElementId} {trigger : StartTrigger} {state after : State} (holds : inv ctx.program state)
     (ran : beginRoot hooks ctx start trigger state = .ok after) : inv ctx.program after := by
   rcases beginRoot_ok ran with ⟨payload, stood⟩ | ⟨payload, opened, began⟩
   · exact standRoot_keeps contract phases holds stood
-  · obtain ⟨rooted, stands, rootOpened, begun⟩ := began
-    exact begin_keeps contract phases facts (rootOpened_keeps contract phases holds stands rootOpened).1 admitted_fresh
-      (.inl ⟨rfl, rfl, .inr ⟨rfl, rfl, rootStart?_declared rooted⟩⟩) begun
+  · obtain ⟨rooted, stands, rootOpened, rest⟩ := began
+    obtain ⟨evaluated, interrupted, evaluation, finished⟩ := rest
+    have evaluatedHolds := contract.evaluateRoot _ _ _ _ _ (rootOpened_keeps contract phases holds stands rootOpened).1
+      evaluation
+    have markedHolds : inv ctx.program (markOffered .ran opened evaluated) := by
+      rw [markOffered_ran]; exact phases.offered _ _ _ evaluatedHolds
+    rcases finished with rfl | begun
+    · exact markedHolds
+    · exact begin_keeps contract phases facts markedHolds admitted_fresh
+        (.inl ⟨rfl, rfl, .inr ⟨rfl, rfl, rootStart?_declared rooted⟩⟩) begun
 
 /-- A flow token's arrival keeps `inv`: its take ends it, or it goes on to the target's job or begin from a state in
 which the take kept the token's taking (`TakenFlow`). -/

@@ -41,6 +41,10 @@ theorem hooks_listen : Registry.hooks.listen = Feature.Listeners.listen Registry
 theorem hooks_take : Registry.hooks.take = Feature.Listeners.take Registry.listenersHooks := by
   simp only [Registry.hooks]
 
+/-- Subscriptions evaluates the root's Conditional starts at a root start that begins. -/
+theorem hooks_evaluateRoot : Registry.hooks.evaluateRoot = Feature.Subscriptions.evaluateRoot := by
+  simp only [Registry.hooks]
+
 /-- Subscriptions offers a take's listener writes. -/
 theorem hooks_evaluateTaken : Registry.hooks.evaluateTaken = Feature.Subscriptions.evaluateTaken := by
   simp only [Registry.hooks]
