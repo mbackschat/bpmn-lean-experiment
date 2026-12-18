@@ -67,9 +67,9 @@ theorem flatMap_toList_filterMap {α β γ : Type} (l : List α) (g : α → Opt
 
 /-! ## Preservation by each owner primitive -/
 
-theorem emit_reach {s : State} (counted : ReachCounted s) (flows : List FlowId) (scope : ScopeOccurrenceId) :
-    ReachCounted (s.emit flows scope) := by
-  refine counted.shift ((flows.map (Token.flow · scope)).flatMap Token.flowReach) [] (by rw [emit_eq]; simp only [Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
+theorem emit_reach {s : State} (counted : ReachCounted s) (flows : List FlowId) (scope : ScopeOccurrenceId)
+    (source : Option Issue) : ReachCounted (s.emit flows scope source) := by
+  refine counted.shift ((flows.map (Token.flow · scope source)).flatMap Token.flowReach) [] (by rw [emit_eq]; simp only [Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
   rw [reachEntries_count, reachEntries_count, emit_eq]
   simp only [allQueuedTokens, List.flatMap_append, List.count_append, List.count_nil]
   omega

@@ -549,8 +549,8 @@ export function reachReported(
   return list;
 }
 
-export function emit(state: State, flows: readonly FlowId[], scope: ScopeOccurrenceId): State {
-  const tokens = flows.map((flow): Token => ({ tag: TokenTag.Flow, flow, scope }));
+export function emit(state: State, flows: readonly FlowId[], scope: ScopeOccurrenceId, source: Issue | null): State {
+  const tokens = flows.map((flow): Token => ({ tag: TokenTag.Flow, flow, scope, source }));
   const entries = tokens.flatMap(tokenReach);
   return { ...state, batchTokens: [...state.batchTokens, ...tokens], busyCount: busyMark(state.busyCount, tokens.map((token) => token.scope)),
     reachIn: reachMark(state.reachIn, entries), reporting: reachReported(state, () => entries.map(([at]) => at)) };

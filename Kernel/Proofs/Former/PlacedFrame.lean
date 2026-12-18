@@ -304,7 +304,7 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
     obtain ⟨old, was, renamed⟩ := resume_renamed resumed
     obtain ⟨i, rfl, -⟩ := renameResume_completes.mp renamed
     exact held.resumes run runIn i leave was
-  case tokens => intro _ _ _ queued; rw [quiet.2] at queued; cases queued
+  case tokens => intro _ _ _ _ queued; rw [quiet.2] at queued; cases queued
   case begins => intro request queued; exact absurd queued (quiet_queued quiet)
   case occurs =>
     rintro element scope leave (⟨_, _, signal⟩ | resumed | ⟨run, member, resumed⟩)
@@ -464,17 +464,18 @@ theorem PlacedLane.sameBut {t : State} (lane : PlacedLane program s) (same : Law
 
 /-- Flow tokens queued where a continuation says keep the lane (`Laws.Flow.LeavesFrom`). -/
 theorem PlacedLane.emitted (refs : ReferencesPlaced program) (formed : WellFormed program s) (lane : PlacedLane program s)
-    {occurrence : Occurrence} {flows : List FlowId} (stands : ∃ entry ∈ s.scopes, entry.id = occurrence.scope)
+    {occurrence : Occurrence} {flows : List FlowId} {source : Option Issue}
+    (stands : ∃ entry ∈ s.scopes, entry.id = occurrence.scope)
     (leaves : Laws.Flow.LeavesFrom (fun held => WellFormed program held ∧ Placing program held) program s occurrence
-      (.flows flows)) : PlacedLane program (s.emit flows occurrence.scope) := by
-  have tokens := Laws.State.allQueuedTokens_emit s flows occurrence.scope
+      (.flows flows)) : PlacedLane program (s.emit flows occurrence.scope source) := by
+  have tokens := Laws.State.allQueuedTokens_emit s flows occurrence.scope source
   rw [Laws.State.emit_eq] at tokens ⊢
   refine lane.within formed rfl rfl rfl (.refl _) (fun _ member => .inl member) listKept
     (fun x inside => listExtended (list := Laws.State.allQueuedTokens s)
-      (fun token member => ⟨fun flow scope same target ends => ?_, fun _ same => ?_⟩) x
+      (fun token member => ⟨fun flow scope _ same target ends => ?_, fun _ same => ?_⟩) x
       (by rwa [tokens] at inside)) listKept listKept listKept listKept
   · obtain ⟨named, inside, rfl⟩ := List.mem_map.mp member
-    obtain ⟨rfl, rfl⟩ := Token.flow.inj same
+    obtain ⟨rfl, rfl, rfl⟩ := Token.flow.inj same
     exact (leavesFrom_placed refs formed stands leaves _ inside target ends).same rfl (.refl _)
   · obtain ⟨_, _, rfl⟩ := List.mem_map.mp member
     exact Token.noConfusion same
@@ -679,7 +680,7 @@ theorem PlacedLane.deferred (refs : ReferencesPlaced program) (formed : WellForm
   rw [Laws.State.deferBegins_eq] at tokens ⊢
   refine lane.within formed rfl rfl rfl (.refl _) (fun _ member => .inl member) listKept
     (fun x inside => listExtended (list := Laws.State.allQueuedTokens s)
-      (fun token member => ⟨fun _ _ same => ?_, fun request same stands => ?_⟩) x
+      (fun token member => ⟨fun _ _ _ same => ?_, fun request same stands => ?_⟩) x
       (by rwa [tokens] at inside)) listKept listKept listKept listKept
   · obtain ⟨_, _, rfl⟩ := List.mem_map.mp (List.mem_reverse.mp member)
     exact Token.noConfusion same
@@ -741,11 +742,11 @@ theorem beginOrigin_placed (refs : ReferencesPlaced program) (formed : WellForme
   · have unreserved : ∀ o ∈ s.occurrences, request.reserved = some o.id → PlacedIn program s o.element request.scope :=
       fun _ _ named => by rw [fresh] at named; cases named
     rcases source with ⟨queue, flow, held, rest⟩ | ⟨root, unnamed, found⟩
-    · obtain ⟨⟨ends, arrived⟩, taken⟩ := rest
+    · obtain ⟨⟨ends, arrived⟩, left, taken⟩ := rest
       obtain ⟨_, found, same⟩ := taken.found
-      have member : Token.flow flow request.scope ∈ (Laws.State.allQueuedTokens queue) :=
+      have member : Token.flow flow request.scope left ∈ (Laws.State.allQueuedTokens queue) :=
         Laws.State.mem_allQueuedTokens_of found
-      have placed := (held.2 refs).tokens flow request.scope request.element member ends
+      have placed := (held.2 refs).tokens flow request.scope left request.element member ends
       have scopes : s.scopeMap = queue.scopeMap := by rw [same, Laws.State.takeToken_eq]
       have instances : s.slots.instances = queue.slots.instances := by rw [same, Laws.State.takeToken_eq]
       refine ⟨placed.same scopes fun _ _ found => instances ▸ found, unreserved, fun _ _ named ends' => ?_⟩
@@ -846,7 +847,7 @@ end Operations
 /-- The state operations the hooks apply keep the placement lane under its premise. -/
 theorem placedAlongside (program : Program) : Alongside program (Placing program) where
   frame _ _ moved held refs := (held refs).frame moved
-  emit _ _ _ formed stands leaves held refs := (held refs).emitted refs formed stands leaves
+  emit _ _ _ _ formed stands leaves held refs := (held refs).emitted refs formed stands leaves
   complete _ _ _ _ _ source held refs :=
     (held refs).signalled (.ofComplete (completesFrom_placed refs (held refs) source))
   park _ _ formed found held refs := (held refs).parkedAt formed found

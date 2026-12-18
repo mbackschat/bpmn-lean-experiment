@@ -60,8 +60,8 @@ theorem retain_keptOutside (s : State) (taken : List Issue) (added : List Compen
     KeptOutside Writes.retain s (s.retain taken added) := by
   rw [retain_eq]; outside
 
-theorem emit_keptOutside (s : State) (flows : List FlowId) (scope : ScopeOccurrenceId) :
-    KeptOutside Writes.emit s (s.emit flows scope) := by
+theorem emit_keptOutside (s : State) (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) :
+    KeptOutside Writes.emit s (s.emit flows scope source) := by
   rw [emit_eq]; outside
 
 theorem park_keptOutside (s : State) (waiting : Parked) : KeptOutside Writes.park s (s.park waiting) := by

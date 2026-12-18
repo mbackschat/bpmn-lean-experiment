@@ -78,7 +78,8 @@ in `parent`, every other token kept (`SCPH-EXIT-01`, `NSC-QUIESCE-01`). -/
 def ContinuesOnce (scope parent : ScopeOccurrenceId) (outgoing : List FlowId) (before after : State) : Prop :=
   Idle before scope →
     (∀ left ∈ after.scopes, left.id ≠ scope) ∧
-    ∃ kept, Laws.State.allQueuedTokens after = kept ++ outgoing.map (Token.flow · parent) ∧ ∀ token ∈ kept, token ∈ Laws.State.allQueuedTokens before
+    ∃ kept source, Laws.State.allQueuedTokens after = kept ++ outgoing.map (Token.flow · parent source) ∧
+      ∀ token ∈ kept, token ∈ Laws.State.allQueuedTokens before
 
 /-- A command addressed to an occurrence that is no longer live (`live = false`), a completed Scope's or an earlier
 iteration's, is rejected (`SUBPROC-REFUSE-01`, `SRE-STALE-01`). -/
@@ -743,10 +744,10 @@ theorem idle_completes (kind : OpenKind) : CompletesWhenIdle (cleared kind) subS
 def outFlow : FlowId := ⟨"AfterSub"⟩
 
 def continued (kind : OpenKind) : State :=
-  { cleared kind with scopeMap := rootScopes, batchTokens := [Token.flow outFlow processRoot] }
+  { cleared kind with scopeMap := rootScopes, batchTokens := [Token.flow outFlow processRoot none] }
 
 theorem continues_once (kind : OpenKind) : ContinuesOnce subScope processRoot [outFlow] (cleared kind) (continued kind) :=
-  fun _ => ⟨by simp [continued, rootScope, processRoot, subScope], [], rfl, by simp⟩
+  fun _ => ⟨by simp [continued, rootScope, processRoot, subScope], [], none, rfl, by simp⟩
 
 /-- Keeping the completed scope occurrence is rejected. -/
 theorem keeps_completed_rejected (kind : OpenKind) :
@@ -757,8 +758,8 @@ theorem keeps_completed_rejected (kind : OpenKind) :
 theorem continues_twice_rejected (kind : OpenKind) :
     ¬ ContinuesOnce subScope processRoot [outFlow] (cleared kind)
       -- guard-exception(3): two tokens on one flow, the doubled continuation this law rejects, not a constructor allowlist.
-      { continued kind with batchTokens := [Token.flow outFlow processRoot, Token.flow outFlow processRoot] } := fun law => by
-  obtain ⟨kept, split, keptOld⟩ := (law (cleared_idle kind)).2
+      { continued kind with batchTokens := [Token.flow outFlow processRoot none, Token.flow outFlow processRoot none] } := fun law => by
+  obtain ⟨kept, _, split, keptOld⟩ := (law (cleared_idle kind)).2
   cases kept
   · simp [Laws.State.allQueuedTokens, continued, cleared, sample] at split
   · rename_i token _

@@ -369,7 +369,7 @@ structure SignalPlaced (program : Program) (s : State) (signal : Signal) : Prop 
 
 /-- A work-stack entry as the lane reads one. -/
 structure TokenPlaced (program : Program) (s : State) (token : Token) : Prop where
-  flow : ∀ flow scope, token = .flow flow scope → ∀ target, program.target? flow = some target →
+  flow : ∀ flow scope source, token = .flow flow scope source → ∀ target, program.target? flow = some target →
     PlacedIn program s target scope
   begin : ∀ request, token = .begin request → request.scope ∈ scopeIds s → BeginPlaced program s request
 
@@ -441,8 +441,9 @@ theorem instanceRoot_issued {program : Program} {s : State} (formed : WellFormed
 
 /-- The scope occurrence a flow token of a well-formed state lies in stands. -/
 theorem flow_present {program : Program} {s : State} (formed : WellFormed program s) {flow : FlowId}
-    {scope : ScopeOccurrenceId} (member : Token.flow flow scope ∈ (Laws.State.allQueuedTokens s)) : scope ∈ scopeIds s :=
-  Laws.State.busyScope_flow flow scope ▸ formed.owned.tokenScopes _ member
+    {scope : ScopeOccurrenceId} {source : Option Issue} (member : Token.flow flow scope source ∈ (Laws.State.allQueuedTokens s)) :
+    scope ∈ scopeIds s :=
+  Laws.State.busyScope_flow flow scope source ▸ formed.owned.tokenScopes _ member
 
 /-- A scope occurrence of a well-formed state was issued. -/
 theorem present_issued {program : Program} {s : State} (formed : WellFormed program s) {x : ScopeOccurrenceId}
@@ -487,7 +488,8 @@ theorem PlacedLane.carry (formed : WellFormed program s) (lane : PlacedLane prog
       s.slots.instances[root]? = some data ∨ ¬ Laws.State.ScopeIssued s root)
     (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences ∨ OccurrenceFits program s t o)
     (lying : ∀ o ∈ t.occurrences, o.scope ∈ scopeIds t)
-    (flowScopes : ∀ flow scope, Token.flow flow scope ∈ (Laws.State.allQueuedTokens t) → Token.flow flow scope ∈ (Laws.State.allQueuedTokens s) →
+    (flowScopes : ∀ flow scope source, Token.flow flow scope source ∈ (Laws.State.allQueuedTokens t) →
+      Token.flow flow scope source ∈ (Laws.State.allQueuedTokens s) →
       scope ∈ scopeIds t)
     (signals : ∀ signal ∈ (Laws.State.allSignals t), signal ∈ (Laws.State.allSignals s) ∨ SignalPlaced program t signal)
     (tokens : ∀ token ∈ (Laws.State.allQueuedTokens t), token ∈ (Laws.State.allQueuedTokens s) ∨ TokenPlaced program t token)
@@ -535,7 +537,7 @@ theorem PlacedLane.carry (formed : WellFormed program s) (lane : PlacedLane prog
       · exact absurd below fresh
   refine ⟨⟨⟨standing.rooted, standing.entered, fun o member => ?_⟩, standing.rootsIssued,
     standing.rootDefinition, standing.scopes, fun o member => ?_, fun waiting member => ?_, fun run member => ?_⟩,
-    fun flow scope target member ends => ?_, fun request queued stands => ?_, fun element scope leave pending => ?_,
+    fun flow scope source target member ends => ?_, fun request queued stands => ?_, fun element scope leave pending => ?_,
     fun id selected writes rule queued => ?_, fun _ _ resumed => compensates_carry lane signals resumed,
     fun record member stands => ?_, fun run member stands record inside => ?_, standing.calledApart, standing.rootBare,
     fun run member stands => ?_, fun raised origin queued stands => ?_, fun x work => ?_,
@@ -556,8 +558,8 @@ theorem PlacedLane.carry (formed : WellFormed program s) (lane : PlacedLane prog
     · exact lane.resumes run old
     · exact placed.2.1.2
   · rcases tokens _ member with old | placed
-    · exact move (flowScopes flow scope member old) (flow_present formed old) (lane.tokens flow scope target old ends)
-    · exact placed.flow flow scope rfl target ends
+    · exact move (flowScopes flow scope source member old) (flow_present formed old) (lane.tokens flow scope source target old ends)
+    · exact placed.flow flow scope source rfl target ends
   · rcases queued with signalled | deferred
     · rcases signals _ signalled with old | placed
       · exact begins request (.inl old) stands
@@ -659,7 +661,7 @@ theorem PlacedLane.within (formed : WellFormed program s) (lane : PlacedLane pro
     fun root member => ids ▸ lane.rootsStanding root (instances ▸ member)⟩ grows
     (fun _ member => .inl (ids ▸ member)) (fun x _ _ => instanceRoot_congr scopeMap x)
     (fun _ _ found => .inl (instances ▸ found)) occurrences (fun o member => ?_)
-    (fun _ _ _ old => ids ▸ flow_present formed old) signals tokens runs retained bodies parked
+    (fun _ _ _ _ old => ids ▸ flow_present formed old) signals tokens runs retained bodies parked
   · rw [instances]; exact lane.placed.rooted
   · rw [scopes, instances]; exact lane.placed.entered
   · rw [instances]; exact lane.rootDefinition
@@ -713,8 +715,8 @@ theorem PlacedLane.shrink (formed : WellFormed program s) (lane : PlacedLane pro
     (fun _ member => .inl (present member).1) roots (fun _ _ found => .inl (instances _ _ found))
     (fun o member => .inl (occurrences o member).1)
     (fun o member => stays (formed.owned.occurrenceScopes o (occurrences o member).1) (occurrences o member).2)
-    (fun flow x member _ => stays (flow_present formed (tokens _ member).1)
-      (Laws.State.busyScope_flow flow x ▸ (tokens _ member).2))
+    (fun flow x source member _ => stays (flow_present formed (tokens _ member).1)
+      (Laws.State.busyScope_flow flow x source ▸ (tokens _ member).2))
     (fun _ member => .inl (signals _ member)) (fun _ member => .inl (tokens _ member).1)
     (fun _ member => .inl (runs _ member)) (fun _ member => .inl (retained _ member))
     (fun _ member => .inl (bodies _ member)) (fun _ member => .inl (parked _ member))
@@ -804,7 +806,7 @@ theorem PlacedLane.grown (formed : WellFormed program s) (lane : PlacedLane prog
       rw [new.1]; exact fresh.1)
     (fun o member => .inl (occurrences ▸ member))
     (fun o member => held (formed.owned.occurrenceScopes o (occurrences ▸ member)))
-    (fun _ _ _ old => held (flow_present formed old))
+    (fun _ _ _ _ old => held (flow_present formed old))
     (fun _ member => .inl (signals ▸ member)) (fun _ member => .inl (tokens ▸ member))
     (fun _ member => .inl (compensation ▸ member)) (fun _ member => .inl (compensation ▸ member))
     (fun _ member => .inl (bodies ▸ member)) (fun _ member => .inl (parked ▸ member))
@@ -916,7 +918,7 @@ theorem PlacedLane.queue (lane : PlacedLane program s) (scopeMap : t.scopeMap = 
       link (ids ▸ stands)), fun o member => lane.incoming o (occurrences o member),
     fun waiting member o inside named target ends => place (lane.parked waiting (slots ▸ member) o (occurrences o inside)
       named target ends), fun run member => lane.resumes run (slots ▸ member)⟩,
-    fun flow scope target member ends => place (lane.tokens flow scope target (tokens ▸ member) ends),
+    fun flow scope source target member ends => place (lane.tokens flow scope source target (tokens ▸ member) ends),
     fun request queued stands => ?_, fun element scope leave pending => ?_,
     fun id selected writes rule queued => ?_,
     fun _ _ resumed => compensates_carry lane signals resumed,

@@ -852,13 +852,13 @@ theorem beginsKept_alongside (program : Program) (T : TreeMap UnitKey Transition
   frame _ _ moved held := held.frame (fun _ inside => moved.occurrences ▸ inside) moved.pending moved.transitions
     moved.issuing moved.started (fun _ => Nat.le_of_eq (by unfold queuedInstances; rw [(unmoved_begins moved).1,
       (unmoved_begins moved).2])) (fun _ => Nat.le_of_eq (by rw [(unmoved_begins moved).2]))
-  emit s occurrence flows _ _ _ held := by
-    have tokens : Laws.Step.deferredOf (Laws.State.allQueuedTokens (s.emit flows occurrence.scope)) =
+  emit s occurrence flows source _ _ _ held := by
+    have tokens : Laws.Step.deferredOf (Laws.State.allQueuedTokens (s.emit flows occurrence.scope source)) =
         Laws.Step.deferredOf (Laws.State.allQueuedTokens s) := by
       rw [Laws.State.emit_eq, ← List.append_nil (Laws.Step.deferredOf (Laws.State.allQueuedTokens s)),
-        ← Laws.Step.deferredOf_flows flows occurrence.scope, ← Laws.Step.deferredOf_append, ← Laws.State.allQueuedTokens_append]
+        ← Laws.Step.deferredOf_flows flows occurrence.scope source, ← Laws.Step.deferredOf_append, ← Laws.State.allQueuedTokens_append]
       rfl
-    have signals : Laws.State.allSignals (s.emit flows occurrence.scope) = Laws.State.allSignals s := by
+    have signals : Laws.State.allSignals (s.emit flows occurrence.scope source) = Laws.State.allSignals s := by
       rw [Laws.State.emit_eq]
       rfl
     exact held.frame (fun _ inside => by rw [Laws.State.emit_eq] at inside; exact inside)

@@ -275,7 +275,7 @@ def RootsStanding (s : State) : Prop := ∀ root ∈ s.slots.instances, root ∈
 
 /-- The placement lane: `PlacedCore` and the queued and held work placed where it will run. -/
 structure PlacedLane (program : Program) (s : State) : Prop extends PlacedCore program s where
-  tokens : ∀ flow scope target, Token.flow flow scope ∈ (Laws.State.allQueuedTokens s) → program.target? flow = some target →
+  tokens : ∀ flow scope source target, Token.flow flow scope source ∈ (Laws.State.allQueuedTokens s) → program.target? flow = some target →
     PlacedIn program s target scope
   begins : ∀ request, Queued s request → request.scope ∈ scopeIds s → BeginPlaced program s request
   occurs : ∀ element scope leave, OccurAt s element scope leave → (scope ∈ scopeIds s → PlacedIn program s element scope) ∧
@@ -343,8 +343,8 @@ theorem PlacedLane.frame {program : Program} {s t : State} (moved : Proofs.Frame
     exact place (held.parked waiting (moved.parked waiting member) occurrence (moved.occurrences ▸ inside) named target ends)
   · intro run member
     exact held.resumes run (moved.compensation ▸ member)
-  · intro flow scope target member ends
-    exact place (held.tokens flow scope target (moved.unbegun _ member (Laws.State.flow_ne_begin _ _)) ends)
+  · intro flow scope source target member ends
+    exact place (held.tokens flow scope source target (moved.unbegun _ member (Laws.State.flow_ne_begin _ _ _)) ends)
   · intro request queued stands
     have old : Queued s request := by
       rcases queued with signalled | deferred
@@ -593,8 +593,8 @@ theorem misplaced_scope_rejected :
 /-- A flow token of the root process inside a called instance breaks `PlacedLane.tokens`. -/
 theorem misplaced_token_rejected (flow : FlowId) (target : ElementId)
     (ends : ({ program with elements := [] } : Program).target? flow = some target) :
-    ¬ PlacedLane { program with elements := [] } { placedState definition with batchTokens := [.flow flow calledKey] } :=
-  fun lane => placed_misplaced (definition := definition) (lane.tokens _ _ _ (List.mem_singleton_self _) ends)
+    ¬ PlacedLane { program with elements := [] } { placedState definition with batchTokens := [.flow flow calledKey none] } :=
+  fun lane => placed_misplaced (definition := definition) (lane.tokens _ _ _ _ (List.mem_singleton_self _) ends)
     (placed_calledRoot (definition := definition) rfl) (by simp [placedState])
 
 /-- A queued begin of the root process inside a called instance breaks `PlacedLane.begins`. -/

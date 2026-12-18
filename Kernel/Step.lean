@@ -244,7 +244,7 @@ def beginRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (trigger : StartTr
 begin as the `begin` signal it was, with that signal's journal cause; run a deferred action (`runDeferred`). -/
 def moveToken (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (token : Token) (state : State) : Outcome :=
   match token with
-  | .flow flow scope =>
+  | .flow flow scope _ =>
     microStep hooks ctx unit (.arrive flow) (ctx.program.target? flow) scope (arrive hooks ctx flow scope) state
   | .begin request =>
     let next := Signal.begin request

@@ -376,8 +376,8 @@ theorem numbering_frameAlongside {below : Issue → Issue → Prop} (program : P
   frame s t moved kept := ⟨(runsFramed_frameAlongside program).frame s t moved kept.1, fun apart =>
     (kept.2 apart).unmoved moved.scopes moved.occurrences moved.multiInstances moved.begins moved.deferred
       moved.queuedSignals moved.queuedTokens fun element pending => .inl (moved.pending element pending)⟩
-  emit s occurrence flows formed stands continues kept :=
-    ⟨(runsFramed_frameAlongside program).emit s occurrence flows formed stands
+  emit s occurrence flows source formed stands continues kept :=
+    ⟨(runsFramed_frameAlongside program).emit s occurrence flows source formed stands
       (continues.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1, fun apart => by
       rw [Laws.State.emit_eq]
       exact (kept.2 apart).unmoved rfl rfl rfl rfl

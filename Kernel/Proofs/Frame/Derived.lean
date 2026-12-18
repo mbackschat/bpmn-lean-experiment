@@ -248,9 +248,9 @@ theorem signal_keptBut (s : State) (signal : Signal) {kept : List Clause}
           cases placed
     all_goals keeps_rfl
 
-theorem emit_keptBut (s : State) (flows : List FlowId) (scope : ScopeOccurrenceId) :
-    KeptBut WriteSet.emit s (s.emit flows scope) :=
-  KeptBut.ofOutside (Laws.State.emit_keptOutside s flows scope) <| by
+theorem emit_keptBut (s : State) (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) :
+    KeptBut WriteSet.emit s (s.emit flows scope source) :=
+  KeptBut.ofOutside (Laws.State.emit_keptOutside s flows scope source) <| by
     kept_cases
     all_goals rw [Laws.State.emit_eq]
     case deferred => exact (by rw [Laws.Step.deferredOf_append, Laws.Step.deferredOf_flows, List.append_nil])
@@ -336,10 +336,10 @@ inductive Fill (reads writes : List Clause) (field : Prop) : Prop where
 instance) unless given. -/
 theorem FrameAlongside.derive {program : Program} {rel srel : State → Prop} (reads : List Clause)
     (transfer : Transfers reads rel)
-    (emit : Fill reads WriteSet.emit (∀ s occurrence flows, WellFormed program s →
+    (emit : Fill reads WriteSet.emit (∀ s occurrence flows source, WellFormed program s →
       (∃ entry ∈ s.scopes, entry.id = occurrence.scope) →
       Laws.Flow.LeavesFrom (fun held => WellFormed program held ∧ srel held) program s occurrence (.flows flows) → rel s →
-      rel (s.emit flows occurrence.scope)) := by exact .derived (Clause.apart (by decide +kernel)))
+      rel (s.emit flows occurrence.scope source)) := by exact .derived (Clause.apart (by decide +kernel)))
     (complete : Fill reads WriteSet.signal (∀ s id leave writes rule, CompletesFrom rel program s id leave → rel s →
       rel (s.signal (.complete id leave writes rule))) := by exact .derived (Clause.apart (by decide +kernel)))
     (park : Fill reads WriteSet.park (∀ s waiting, WellFormed program s → (∃ occurrence ∈ s.occurrences,
@@ -374,7 +374,9 @@ theorem FrameAlongside.derive {program : Program} {rel srel : State → Prop} (r
   emit := by
     cases emit with
     | given proof => exact proof
-    | derived apart => exact fun s occurrence flows _ _ _ kept => transfer.across (emit_keptBut s flows occurrence.scope) apart kept
+    | derived apart =>
+      exact fun s occurrence flows source _ _ _ kept =>
+        transfer.across (emit_keptBut s flows occurrence.scope source) apart kept
   complete := by
     cases complete with
     | given proof => exact proof

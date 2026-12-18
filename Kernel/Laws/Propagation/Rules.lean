@@ -92,7 +92,7 @@ def InterruptingCatch (interrupting : Bool) (inside : ScopeOccurrenceId → Prop
     (flows : List FlowId) (before after : State) : Prop :=
   interrupting = true →
     (∀ scope ∈ after.scopes, ¬ inside scope.id) ∧
-    (∃ kept, Laws.State.allQueuedTokens after = kept ++ flows.map (Token.flow · parent) ∧
+    (∃ kept source, Laws.State.allQueuedTokens after = kept ++ flows.map (Token.flow · parent source) ∧
       ∀ token ∈ kept, token ∈ Laws.State.allQueuedTokens before ∧ ¬ inside token.busyScope) ∧
     ∀ counter ∈ before.counts, ∃ later ∈ after.counts, later.processInstance = counter.processInstance ∧
       later.element = counter.element ∧ later.role = counter.role ∧ counter.count ≤ later.count

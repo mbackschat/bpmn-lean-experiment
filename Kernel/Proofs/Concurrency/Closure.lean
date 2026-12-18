@@ -63,7 +63,7 @@ theorem tokenStep_ok {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t, hooks.wr
 def signalStep (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (target : ScopeOccurrenceId) (name : String) (value : Value)
     (x y : Signal) (flow : FlowId) (scope : ScopeOccurrenceId) (state : State) : Outcome :=
   microStep hooks ctx unit (.signal "write") none State.root
-    (fun t => .ok ((((t.setVariable target name value).signal x).signal y).emit [flow] scope)) state
+    (fun t => .ok ((((t.setVariable target name value).signal x).signal y).emit [flow] scope none)) state
 
 /-- The state `signalStep` leaves: the write, the transition journalled, the two signals and the token queued under
 `unit` (`State.queueBatch`), the issuer reset. -/
@@ -71,7 +71,7 @@ def signalRan (unit : UnitKey) (target : ScopeOccurrenceId) (name : String) (val
     (scope : ScopeOccurrenceId) (s : State) : State :=
   { (journalDraft unit (.signal "write") none State.root
       (((((({ s with issuing := unit, issueNext := 0 } : State).setVariable target name value).signal x).signal y).emit
-        [flow] scope))).queueBatch unit with issuing := .ofRoot .seed, issueNext := 0 }
+        [flow] scope none))).queueBatch unit with issuing := .ofRoot .seed, issueNext := 0 }
 
 /-- A signal unit that has not run, whose signals take no group root, from a state with no running batch and nothing
 cancelled, under hooks whose write notification changes nothing, commits `signalRan`: two signals leave nothing to

@@ -322,11 +322,11 @@ of the closure of a committed input reaches, extends to a complete run, so the f
 theorem endBesideEntry {hooks : Hooks} (agree : SchedulesAgree hooks) (bridge : SettleRuns hooks)
     (program : Program) (input : Input) (start state left right : State) (log : Step.RunLog)
     (committed : State × Step.RunLog) (outcome : Except Failure (State × Step.RunLog)) (fuel work : Nat)
-    (toEnd toEntry : FlowId) (scope : ScopeOccurrenceId) (split : UnitKey)
+    (toEnd toEntry : FlowId) (scope : ScopeOccurrenceId) (endSource entrySource : Option Issue) (split : UnitKey)
     (_pair : ∃ draining, Reaches hooks (Laws.Step.inputCtx hooks program none input) none (Step.RunLog.record {} (.ofRoot .input))
         { start with reporting := [] } draining log state ∧
-      state.queuedTokens[split.tokenUnit 0]? = some (.flow toEnd scope) ∧
-      state.queuedTokens[split.tokenUnit 1]? = some (.flow toEntry scope))
+      state.queuedTokens[split.tokenUnit 0]? = some (.flow toEnd scope endSource) ∧
+      state.queuedTokens[split.tokenUnit 1]? = some (.flow toEntry scope entrySource))
     (invariant : program.options.branchSchedule = .orderInvariant) (separate : Laws.Flow.Apart program)
     (opens : Opens hooks program input start)
     (settled : Step.settle hooks (Laws.Step.inputCtx hooks program none input) fuel work

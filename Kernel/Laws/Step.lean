@@ -470,7 +470,7 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
 
 /-- A committed move of a flow token is one micro-step whose body routes the token along its flow. -/
 theorem moveToken_flow {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {flow : FlowId} {scope : ScopeOccurrenceId}
-    {state after : State} (ran : moveToken hooks ctx unit (.flow flow scope) state = .ok after) :
+    {source : Option Issue} {state after : State} (ran : moveToken hooks ctx unit (.flow flow scope source) state = .ok after) :
     microStep hooks ctx unit (.arrive flow) (ctx.program.target? flow) scope (arrive hooks ctx flow scope) state =
       .ok after := by
   simpa [moveToken] using ran

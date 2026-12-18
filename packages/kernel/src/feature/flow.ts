@@ -66,6 +66,7 @@ import {
   leaveOutgoing,
   signal,
   type EvalContext,
+  type Issue,
   type Leave,
   type Occurrence,
   type Outcome,
@@ -280,6 +281,16 @@ function leavesByJobs(ctx: Ctx, occurrence: Occurrence): boolean {
 }
 
 /**
+ * Lean's `leaveSource`: the activation a token `occurrence` leaves by carries, which its flow's `take` listeners name
+ * (R-18): an element occurrence's own; `null` for an asynchronous continuation's anchor, whose element's occurrence
+ * completed in an earlier commit, and for a Multi-Instance body, which `throwerRef` never names, so a listener on either
+ * is refused at admission (`listener-take-source`) and no token names a wrong activation.
+ */
+export function leaveSource(occurrence: Occurrence): Issue | null {
+  return activationRoleIsElement(occurrence.role) ? occurrence.activation : null;
+}
+
+/**
  * Lean's `leaveBy`: the flows `occurrence` leaves by, released in its scope occurrence: an occurrence that leaves by its
  * `asyncAfter` jobs (`leavesByJobs`) leaves a job per flow instead (`JobPhaseTag.After`), or, where its element or boundary
  * has no outgoing flow, one `JobPhaseTag.Finish` job, CIB's deferred `ACTIVITY_END`; otherwise a token per flow, one into
@@ -298,7 +309,7 @@ function leaveBy(ctx: Ctx, occurrence: Occurrence, flows: readonly FlowId[], sta
       : taking(last, flows.map((flow): JobPhase => ({ tag: JobPhaseTag.After, flow })));
     return openJobs(ctx, occurrence.scope, state, phases.map((phase) => [occurrence.element, phase] as const));
   }
-  return committed(emit(state, queued(ctx, last, flows), occurrence.scope));
+  return committed(emit(state, queued(ctx, last, flows), occurrence.scope, leaveSource(occurrence)));
 }
 
 /**

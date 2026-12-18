@@ -17,8 +17,8 @@ namespace Kernel.Laws.State
 
 open Kernel
 
-theorem flowReach_flow (sequenceFlow : FlowId) (scope : ScopeOccurrenceId) :
-    (Token.flow sequenceFlow scope).flowReach = [(scope, .flow sequenceFlow)] := by
+theorem flowReach_flow (sequenceFlow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) :
+    (Token.flow sequenceFlow scope source).flowReach = [(scope, .flow sequenceFlow)] := by
   unfold Token.flowReach; rfl
 
 theorem flowReach_begin (request : BeginRequest) : (Token.begin request).flowReach = [] := by
@@ -29,7 +29,8 @@ theorem flowReach_deferred (scope : ScopeOccurrenceId) (action : DeferredAction)
   unfold Token.flowReach; rfl
 
 /-- A flow token keeps its own scope occurrence busy. -/
-theorem busyScope_flow (sequenceFlow : FlowId) (scope : ScopeOccurrenceId) : (Token.flow sequenceFlow scope).busyScope = scope := by
+theorem busyScope_flow (sequenceFlow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) :
+    (Token.flow sequenceFlow scope source).busyScope = scope := by
   unfold Token.busyScope; rfl
 
 /-- A deferred begin keeps the scope occurrence it begins in busy. -/
@@ -41,8 +42,8 @@ theorem busyScope_deferred (scope : ScopeOccurrenceId) (action : DeferredAction)
     (Token.deferred scope action).busyScope = scope := by
   unfold Token.busyScope; rfl
 
-theorem arrivalFlow?_flow (sequenceFlow : FlowId) (scope : ScopeOccurrenceId) :
-    (Token.flow sequenceFlow scope).arrivalFlow? = some sequenceFlow := by
+theorem arrivalFlow?_flow (sequenceFlow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) :
+    (Token.flow sequenceFlow scope source).arrivalFlow? = some sequenceFlow := by
   unfold Token.arrivalFlow?; rfl
 
 theorem arrivalFlow?_begin (request : BeginRequest) : (Token.begin request).arrivalFlow? = none := by
@@ -56,22 +57,22 @@ theorem arrivalFlow?_deferred (scope : ScopeOccurrenceId) (action : DeferredActi
 theorem mem_flowReach {token : Token} {scope : ScopeOccurrenceId} {key : ReachKey} :
     (scope, key) ∈ token.flowReach ↔ ∃ flow, key = .flow flow ∧ token.arrivalFlow? = some flow ∧ token.busyScope = scope := by
   cases token with
-  | flow sequenceFlow tokenScope =>
+  | flow sequenceFlow tokenScope _ =>
     simp only [flowReach_flow, arrivalFlow?_flow, busyScope_flow, List.mem_singleton, Prod.mk.injEq, Option.some.injEq]
     exact ⟨fun ⟨here, keyed⟩ => ⟨sequenceFlow, keyed, rfl, here.symm⟩, fun ⟨_, keyed, same, here⟩ => ⟨here.symm, same ▸ keyed⟩⟩
   | begin request => simp [flowReach_begin, arrivalFlow?_begin]
   | deferred owner action => simp [flowReach_deferred, arrivalFlow?_deferred]
 
 /-- Flow tokens hold no deferred begin. -/
-theorem begin_not_mem_flows (request : BeginRequest) (flows : List FlowId) (scope : ScopeOccurrenceId) :
-    Token.begin request ∉ flows.map (Token.flow · scope) := by
+theorem begin_not_mem_flows (request : BeginRequest) (flows : List FlowId) (scope : ScopeOccurrenceId)
+    (source : Option Issue) : Token.begin request ∉ flows.map (Token.flow · scope source) := by
   simp
 
-theorem flow_ne_begin (sequenceFlow : FlowId) (scope : ScopeOccurrenceId) (request : BeginRequest) :
-    Token.flow sequenceFlow scope ≠ .begin request := nofun
+theorem flow_ne_begin (sequenceFlow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue)
+    (request : BeginRequest) : Token.flow sequenceFlow scope source ≠ .begin request := nofun
 
 theorem deferred_not_mem_flows {scope : ScopeOccurrenceId} (action : DeferredAction) (flows : List FlowId)
-    (owner : ScopeOccurrenceId) : Token.deferred scope action ∉ flows.map (Token.flow · owner) := by
+    (owner : ScopeOccurrenceId) (source : Option Issue) : Token.deferred scope action ∉ flows.map (Token.flow · owner source) := by
   simp
 
 theorem deferred_not_mem_begins {scope : ScopeOccurrenceId} (action : DeferredAction) (requests : List BeginRequest) :

@@ -265,6 +265,13 @@ def leavesByJobs (ctx : Ctx) (occurrence : Occurrence) : Bool :=
       if found.bodyStanding then occurrence.role.isBody else occurrence.role.isElement
   | none => (ctx.program.boundary? occurrence.element).any (·.2.envelope.asyncAfter) && occurrence.role.isElement
 
+/-- The activation a token `occurrence` leaves by carries (`Token.flow`), which its flow's `take` listeners name (R-18):
+an element occurrence's own; `none` for an asynchronous continuation's anchor, whose element's occurrence completed in
+an earlier commit, and for a Multi-Instance body, which `Propagation.throwerRef` never names, so a listener on either
+is refused at admission (`listener-take-source`) and no token names a wrong activation. -/
+def leaveSource (occurrence : Occurrence) : Option Issue :=
+  if occurrence.role.isElement then some occurrence.activation else none
+
 /-- The flows `occurrence` leaves by, released in its scope occurrence: an occurrence that leaves by its `asyncAfter`
 jobs (`leavesByJobs`) leaves a job per flow instead (`JobPhase.after`), or, where its element or boundary has no
 outgoing flow, one `JobPhase.finish` job, CIB's deferred `ACTIVITY_END`; otherwise a token per flow, one into an element
@@ -278,7 +285,7 @@ def leaveBy (ctx : Ctx) (occurrence : Occurrence) (flows : List FlowId) (state :
     let phases := if flows.isEmpty && (ctx.program.outgoing? occurrence.element).any (·.isEmpty) then [JobPhase.finish]
       else taking last (flows.map .after)
     (phases.map (occurrence.element, ·)).foldlM (openJob ctx occurrence.scope) state
-  else .ok (state.emit (queued ctx last flows) occurrence.scope)
+  else .ok (state.emit (queued ctx last flows) occurrence.scope (leaveSource occurrence))
 
 /-- `Hooks.standBefore`: `element` stands its `asyncBefore` as a job (`JobPhase.before`) in place of its begin, where a
 token taken on `incoming` reached it (`Step.arrive`) or, by no flow, at an instance's start (`Step.standRoot`). CIB creates

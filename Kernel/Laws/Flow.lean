@@ -158,8 +158,8 @@ an outflow queues read off states that kept `src`, which the completion the outf
 default; `Laws.Step.complete_ends` reads them under a weaker one). -/
 structure FlowOps (program : Program) (inv : State → Prop) (src : State → Prop := inv) : Prop where
   /-- Flow tokens queued in the scope occurrence, which stands, of an occurrence they continue from (`LeavesFrom`). -/
-  emit : ∀ state occurrence flows, inv state → (∃ entry ∈ state.scopes, entry.id = occurrence.scope) →
-    LeavesFrom src program state occurrence (.flows flows) → inv (state.emit flows occurrence.scope)
+  emit : ∀ state occurrence flows source, inv state → (∃ entry ∈ state.scopes, entry.id = occurrence.scope) →
+    LeavesFrom src program state occurrence (.flows flows) → inv (state.emit flows occurrence.scope source)
   /-- The completion of a begun occurrence that stands, by flows offered where it lies. -/
   complete : ∀ state occurrence leave writes rule, inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true → LeaveOffered inv program state occurrence.id leave →
@@ -323,7 +323,31 @@ theorem leaveBy_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.
       exact fun state dueMs priority holds stands declared =>
         ops.openAfter state _ _ flow dueMs priority holds stands declared
   · cases ran
-    exact ops.emit _ _ _ holds stands (continues.flows fun _ member => mem_queued.mp member)
+    exact ops.emit _ _ _ _ holds stands (continues.flows fun _ member => mem_queued.mp member)
+
+/-- **A token names the activation of the occurrence that left by it** (R-18): `Feature.Flow.leaveBy` queues its tokens,
+where it leaves by none of its jobs, under `leaveSource`, which is an element occurrence's own activation and nothing
+else (`leaveSource_some`). -/
+theorem leaveBy_source {ctx : Ctx} {occurrence : Occurrence} {flows : List FlowId} {state after : State}
+    (byFlows : Feature.Flow.leavesByJobs ctx occurrence = false)
+    (ran : Feature.Flow.leaveBy ctx occurrence flows state = .ok after) :
+    ∃ queued, after = state.emit queued occurrence.scope (Feature.Flow.leaveSource occurrence) := by
+  unfold Feature.Flow.leaveBy at ran
+  simp only [bind, Except.bind] at ran
+  split at ran
+  · cases ran
+  split at ran
+  · rename_i jobs; rw [byFlows] at jobs; cases jobs
+  · cases ran; exact ⟨_, rfl⟩
+
+/-- `Feature.Flow.leaveSource` names an element occurrence's own activation, and no anchor's or body's. -/
+theorem leaveSource_some {occurrence : Occurrence} {activation : Issue}
+    (named : Feature.Flow.leaveSource occurrence = some activation) :
+    occurrence.role.isElement = true ∧ activation = occurrence.activation := by
+  unfold Feature.Flow.leaveSource at named
+  split at named
+  · rename_i element; cases named; exact ⟨element, rfl⟩
+  · cases named
 
 /-- `Feature.Flow.standBefore` keeps `inv`: the `before` job a token's arrival opens in a scope occurrence that stands,
 by a flow that ends at the element (`FlowOps.openBefore`). -/

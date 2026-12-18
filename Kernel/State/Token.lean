@@ -47,30 +47,32 @@ inductive DeferredAction where
   | place (site : PlacementSite) (ancestor : Option OccurrenceName) (variables locals : List (String × Value))
 
 /-- One entry of a closure's queued work (`State.queuedTokens`, `State.batchTokens`), which `Kernel.Step` owns matching on: a
-token on a sequence flow inside a scope occurrence, a deferred begin, the request of a `begin` signal queued as a
+token on a sequence flow inside a scope occurrence, with the activation of the element occurrence that left by it
+(`source`, `Feature.Flow.leaveSource`), which its `take` listeners name (R-18), `none` where an asynchronous
+continuation's anchor or a Multi-Instance body left by it, a deferred begin, the request of a `begin` signal queued as a
 token, which `Kernel.Step` dispatches as that signal, with its journal cause, when the closure reaches it, or a deferred
 action, which no flow brings. -/
 inductive Token where
-  | flow (flow : FlowId) (scope : ScopeOccurrenceId)
+  | flow (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue)
   | begin (request : BeginRequest)
   | deferred (scope : ScopeOccurrenceId) (action : DeferredAction)
 
 /-- A flow token is a position of its flow in its scope occurrence; a deferred begin or action is none. -/
 def Token.flowReach : Token → List (ScopeOccurrenceId × ReachKey)
-  | .flow sequenceFlow scope => [(scope, .flow sequenceFlow)]
+  | .flow sequenceFlow scope _ => [(scope, .flow sequenceFlow)]
   | .begin _ => []
   | .deferred _ _ => []
 
 /-- The scope occurrence an entry keeps busy: a flow token's or a deferred action's own, a deferred begin's the one its
 request begins in. -/
 def Token.busyScope : Token → ScopeOccurrenceId
-  | .flow _ scope => scope
+  | .flow _ scope _ => scope
   | .begin request => request.scope
   | .deferred scope _ => scope
 
 /-- The flow a token arrives on; a deferred begin or action arrives on none. -/
 def Token.arrivalFlow? : Token → Option FlowId
-  | .flow sequenceFlow _ => some sequenceFlow
+  | .flow sequenceFlow _ _ => some sequenceFlow
   | .begin _ => none
   | .deferred _ _ => none
 

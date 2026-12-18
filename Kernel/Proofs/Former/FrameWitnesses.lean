@@ -152,13 +152,13 @@ theorem unpaired_emit_rejected (f : FlowId) (ends : (topCalled program definitio
     (∃ named writes rule, Signal.occur staleOccurrence.element staleOccurrence.scope named writes rule ∈
         (staleComplete f).batchSignals) ∧
       (∃ writes rule, Signal.complete staleOccurrence.id (.flows [f]) writes rule ∈ (staleComplete f).batchSignals) ∧
-      ¬ PlacedLane (topCalled program definition) ((staleComplete f).emit [f] staleOccurrence.scope) := by
+      ¬ PlacedLane (topCalled program definition) ((staleComplete f).emit [f] staleOccurrence.scope none) := by
   refine ⟨⟨.outgoing, [], .outward, List.mem_cons_self ..⟩,
     ⟨(.values []), .outward, List.mem_cons_of_mem _ (List.mem_singleton_self _)⟩,
     fun lane => ?_⟩
   rw [Laws.State.emit_eq] at lane
   exact rootOnly_misplaced program definition
-    (lane.tokens f State.root ⟨"T"⟩ (by simp [Laws.State.allQueuedTokens, staleComplete, staleOccurrence]) ends)
+    (lane.tokens f State.root none ⟨"T"⟩ (by simp [Laws.State.allQueuedTokens, staleComplete, staleOccurrence]) ends)
     (rootOnly_root rfl) (by simp [staleComplete, rootInstances]) (topCalled_placed program definition)
 
 /-- The key a first scope occurrence of `Y` takes below the process root. -/

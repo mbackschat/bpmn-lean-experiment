@@ -115,15 +115,15 @@ def counterSlot : ActivationSlot := { processInstance := counter.processInstance
 def running : State :=
   { instanceId := "p", scopeMap := Laws.State.ofScopes [{ id := triggerScope, element := none, position := 0 },
       { id := raising, element := some ⟨"Sub"⟩, position := 0 }],
-    batchTokens := [.flow ⟨"Inner"⟩ raising], activations := (∅ : TreeMap ActivationSlot Nat compare).insert counterSlot 2 }
+    batchTokens := [.flow ⟨"Inner"⟩ raising none], activations := (∅ : TreeMap ActivationSlot Nat compare).insert counterSlot 2 }
 
 def recovered : State :=
   { running with
     scopeMap := Laws.State.ofScopes [{ id := triggerScope, element := none, position := 0 }]
-    batchTokens := [.flow boundaryFlow triggerScope] }
+    batchTokens := [.flow boundaryFlow triggerScope none] }
 
 theorem catch_interrupts : InterruptingCatch true (· = raising) triggerScope [boundaryFlow] running recovered := fun _ =>
-  ⟨by simp [recovered, triggerScope, raising], ⟨[], rfl, by simp⟩, fun counter' mem => ⟨counter', mem, rfl, rfl, rfl, Nat.le_refl _⟩⟩
+  ⟨by simp [recovered, triggerScope, raising], ⟨[], none, rfl, by simp⟩, fun counter' mem => ⟨counter', mem, rfl, rfl, rfl, Nat.le_refl _⟩⟩
 
 /-- Keeping the interrupted scope occurrence is rejected. -/
 theorem keeps_inner_scope_rejected :
@@ -134,7 +134,7 @@ theorem keeps_inner_scope_rejected :
 /-- Adding no token on the catcher's flow is rejected. -/
 theorem no_boundary_token_rejected :
     ¬ InterruptingCatch true (· = raising) triggerScope [boundaryFlow] running { recovered with batchTokens := [] } := fun law => by
-  obtain ⟨_, ⟨kept, split, _⟩, _⟩ := law rfl
+  obtain ⟨_, ⟨kept, _, split, _⟩, _⟩ := law rfl
   have := congrArg List.length split
   simp [Laws.State.allQueuedTokens, recovered, running] at this
 

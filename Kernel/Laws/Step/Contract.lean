@@ -72,7 +72,7 @@ def beginsOf (signals : List Signal) : List BeginRequest :=
 def deferredOf (tokens : List Token) : List BeginRequest :=
   tokens.filterMap fun
     | .begin request => some request
-    | .flow _ _ | .deferred _ _ => none
+    | .flow _ _ _ | .deferred _ _ => none
 
 /-- A request's `begin` signal is queued exactly when the request is among the queued begins. -/
 theorem mem_beginsOf {signals : List Signal} {request : BeginRequest} :
@@ -166,8 +166,8 @@ theorem deferredOf_append (tokens more : List Token) :
   List.filterMap_append
 
 /-- Flow tokens defer no begin. -/
-theorem deferredOf_flows (flows : List FlowId) (scope : ScopeOccurrenceId) :
-    deferredOf (flows.map (Token.flow · scope)) = [] := by
+theorem deferredOf_flows (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) :
+    deferredOf (flows.map (Token.flow · scope source)) = [] := by
   simp [deferredOf, List.filterMap_map]
 
 /-- A begin ahead of other signals queues its request ahead of theirs. -/
@@ -454,7 +454,7 @@ start Event (`Program.children none`, `HookContract.startsFired`). An invariant 
 begins, and the flow it arrived by, reads it (`Proofs.Former.foreign_incoming_rejected`). -/
 def FreshSource (inv : Program → State → Prop) (program : Program) (state : State) (request : BeginRequest) : Prop :=
   (∃ queue flow, inv program queue ∧ (program.target? flow = some request.element ∧ request.incoming = some flow) ∧
-    TokenTaken .free program queue (.flow flow request.scope) state) ∨
+    ∃ source, TokenTaken .free program queue (.flow flow request.scope source) state) ∨
   (request.scope = State.root ∧ request.incoming = none ∧
     ∃ element ∈ program.children none, element.header.id = request.element)
 

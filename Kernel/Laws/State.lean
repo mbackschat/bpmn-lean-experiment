@@ -971,9 +971,10 @@ theorem deferBegins_eq (state : State) (requests : List BeginRequest) : state.de
       busyCount := busyMark state.busyCount (((requests.map Token.begin).reverse).map (·.busyScope)) } := by
   simp only [State.deferBegins]
 
-theorem emit_eq (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) : state.emit flows scope = { state with
-      batchTokens := state.batchTokens ++ flows.map (Token.flow · scope)
-      busyCount := busyMark state.busyCount ((flows.map (Token.flow · scope)).map (·.busyScope)), reachIn := reachMark state.reachIn ((flows.map (Token.flow · scope)).flatMap Token.flowReach), reporting := state.reachReported (((flows.map (Token.flow · scope)).flatMap Token.flowReach).map (·.1)) } := by
+theorem emit_eq (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) :
+    state.emit flows scope source = { state with
+      batchTokens := state.batchTokens ++ flows.map (Token.flow · scope source)
+      busyCount := busyMark state.busyCount ((flows.map (Token.flow · scope source)).map (·.busyScope)), reachIn := reachMark state.reachIn ((flows.map (Token.flow · scope source)).flatMap Token.flowReach), reporting := state.reachReported (((flows.map (Token.flow · scope source)).flatMap Token.flowReach).map (·.1)) } := by
   simp only [State.emit]
 
 theorem putItem_eq (state : State) (item : OpenItem) (occurrence : Occurrence) : state.putItem item occurrence = { state with

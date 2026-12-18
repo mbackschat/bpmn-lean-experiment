@@ -46,10 +46,10 @@ theorem origin_placed {pick : Pick} {program : Program} {state : State} {request
       fun _ _ named => by rw [unreserved] at named; cases named
     rcases fresh with fromFlow | ⟨rooted, _, top⟩
     · obtain ⟨queue, flow, rest⟩ := fromFlow
-      obtain ⟨held, ⟨target, _⟩, taken⟩ := rest
+      obtain ⟨held, ⟨target, _⟩, left, taken⟩ := rest
       obtain ⟨unit, found, made⟩ := taken.found
       subst made
-      have placed := held.2.2.flows flow request.scope (mem_allQueuedTokens_of found) request.element target
+      have placed := held.2.2.flows flow request.scope left (mem_allQueuedTokens_of found) request.element target
       exact ⟨placed.shrink (takeToken_shrinks queue unit).scopes, reserved⟩
     · refine ⟨fun holder member named => .lies (.top (holds.2.2.root holder member (named.trans rooted)) top), reserved⟩
   · rcases dequeued with ⟨unit, picked, made⟩ | taken
@@ -227,7 +227,7 @@ theorem compact_nests {program : Program} {schedule : BranchSchedule} {start : S
     obtain ⟨old, inside, mapped⟩ := compact_occurrence_of ran member
     rw [mapped.scope, mapped.element]
     exact holders (owned.occurrenceScopes old inside) (placed.occurrences old inside)
-  · intro _ _ member
+  · intro _ _ _ member
     rw [quiet'.2] at member
     cases member
   · intro _ queued

@@ -911,15 +911,15 @@ theorem moveToken_concludes {side : Program → State → Prop} (contract : Hook
     ∃ mid cause element owner, (inv ctx.program mid ∧ side ctx.program mid) ∧
       conclude hooks ctx unit cause element owner mid = .ok after := by
   cases token with
-  | flow flow scope =>
+  | flow flow scope left =>
     obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline (fun next arrived => by
       obtain ⟨_, target, ⟨_, stands, opened⟩ | ⟨_, begun⟩⟩ := arrive_ok arrived
       · exact ⟨contract.standBefore _ _ _ _ _ _ holds stands (fun _ same => by cases same; exact target) opened,
           sideContract.standBefore _ _ _ _ _ _ sideHolds stands (fun _ same => by cases same; exact target) opened⟩
       exact ⟨begin_keeps contract phases facts holds admitted_fresh
-          (.inl ⟨rfl, rfl, .inl ⟨queue, flow, held, ⟨target, rfl⟩, taken.free⟩⟩) begun,
+          (.inl ⟨rfl, rfl, .inl ⟨queue, flow, held, ⟨target, rfl⟩, left, taken.free⟩⟩) begun,
         begin_keeps sideContract sidePhases facts sideHolds admitted_fresh
-          (.inl ⟨rfl, rfl, .inl ⟨queue, flow, sideHeld, ⟨target, rfl⟩, taken.free⟩⟩) begun⟩) (moveToken_flow ran)
+          (.inl ⟨rfl, rfl, .inl ⟨queue, flow, sideHeld, ⟨target, rfl⟩, left, taken.free⟩⟩) begun⟩) (moveToken_flow ran)
     exact ⟨mid, _, _, _, kept, concluded⟩
   | begin request =>
     obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline

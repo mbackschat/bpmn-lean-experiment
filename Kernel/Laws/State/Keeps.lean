@@ -1181,24 +1181,24 @@ theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) {occurren
     formed.triggers formed.owned.parkedScopes formed.parkedTargets formed.parkedArrived formed.parkedIndexed slots
 
 /-- `State.emit` queues its flow tokens after the queued ones. -/
-theorem allQueuedTokens_emit (s : State) (flows : List FlowId) (scope : ScopeOccurrenceId) :
-    allQueuedTokens (s.emit flows scope) = allQueuedTokens s ++ flows.map (Token.flow · scope) := by
+theorem allQueuedTokens_emit (s : State) (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) :
+    allQueuedTokens (s.emit flows scope source) = allQueuedTokens s ++ flows.map (Token.flow · scope source) := by
   rw [emit_eq]; exact allQueuedTokens_append s _
 
 /-- `State.emit` queues flow tokens in a scope occurrence that stands: no begin, so the claims stay as they were. -/
 theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : List FlowId) {scope : ScopeOccurrenceId}
-    (stands : scope ∈ scopeIds s) : WellFormed program (s.emit flows scope) := by
-  have flowsOnly : ∀ request, Token.begin request ∉ flows.map (Token.flow · scope) := by simp
-  have tokens := allQueuedTokens_emit s flows scope
-  have old : ∀ request, Token.begin request ∈ allQueuedTokens (s.emit flows scope) →
+    {source : Option Issue} (stands : scope ∈ scopeIds s) : WellFormed program (s.emit flows scope source) := by
+  have flowsOnly : ∀ request, Token.begin request ∉ flows.map (Token.flow · scope source) := by simp
+  have tokens := allQueuedTokens_emit s flows scope source
+  have old : ∀ request, Token.begin request ∈ allQueuedTokens (s.emit flows scope source) →
       Token.begin request ∈ allQueuedTokens s := fun request queued =>
     (List.mem_append.mp (tokens ▸ queued)).resolve_right (flowsOnly request)
-  have queuedOld : ∀ request, Queued (s.emit flows scope) request → Queued s request := fun request queued =>
+  have queuedOld : ∀ request, Queued (s.emit flows scope source) request → Queued s request := fun request queued =>
     queued.elim (fun signal => .inl (by rw [emit_eq] at signal; exact signal)) fun queued => .inr (old request queued)
-  have keys : key (s.emit flows scope) = key s :=
-    funext fun _ => key_congr (instanceOf_congr (s := s) (t := s.emit flows scope) (by rw [emit_eq]) (by rw [emit_eq]) _)
-  have busy := emit_busy formed.busy flows scope
-  have reach := emit_reach formed.reach flows scope
+  have keys : key (s.emit flows scope source) = key s :=
+    funext fun _ => key_congr (instanceOf_congr (s := s) (t := s.emit flows scope source) (by rw [emit_eq]) (by rw [emit_eq]) _)
+  have busy := emit_busy formed.busy flows scope source
+  have reach := emit_reach formed.reach flows scope source
   rw [emit_eq] at tokens old queuedOld keys busy reach ⊢
   refine ⟨⟨formed.issued.occurrences, (fun item member => formed.issued.items item (items_same member rfl)), formed.issued.scopes,
     formed.issued.positions, formed.issued.occurrencePositions,

@@ -384,9 +384,9 @@ no flow token takes any. The record is stated at the one `program` a run execute
 structure FrameAlongside (program : Program) (rel : State → Prop) (srel : State → Prop := rel) : Prop where
   frame : ∀ s t, Unmoved s t → rel s → rel t
   /-- Flow tokens queued in the scope occurrence of an occurrence they continue from (`Laws.Flow.LeavesFrom`). -/
-  emit : ∀ s occurrence flows, WellFormed program s → (∃ entry ∈ s.scopes, entry.id = occurrence.scope) →
+  emit : ∀ s occurrence flows source, WellFormed program s → (∃ entry ∈ s.scopes, entry.id = occurrence.scope) →
     Laws.Flow.LeavesFrom (fun held => WellFormed program held ∧ srel held) program s occurrence (.flows flows) → rel s →
-    rel (s.emit flows occurrence.scope)
+    rel (s.emit flows occurrence.scope source)
   /-- A completion by flows offered where its occurrence lies, or by a held compensation run's resume (`CompletesFrom`). -/
   complete : ∀ s id leave writes rule, CompletesFrom rel program s id leave → rel s →
     rel (s.signal (.complete id leave writes rule))
