@@ -426,20 +426,6 @@ theorem deferred_of_element {program : Program} {throws : List Element} {element
   simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
   exact passed.2.2.1
 
-/-- **No framed element of an admitted program may hold** (R-49): an element that passed its own check passed
-`Admission.Flow.Concurrency.heldFrame`, which comes last, so an occurrence of an element `Program.framesElement` holds
-of is never held, the program fact the frame-stands clause takes for its release and withdrawal windows. -/
-theorem heldFrame_of_element {program : Program} {throws : List Element} {element : Element}
-    (passed : AdmissionRegistry.element program throws element = none) :
-    Admission.Flow.Concurrency.heldFrame program element = none := by
-  simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
-  exact passed.2.2.2
-
-/-- `heldFrame_of_element` for every element of an admitted program. -/
-theorem heldFrame_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {element : Element}
-    (member : element ∈ program.elements) : Admission.Flow.Concurrency.heldFrame program element = none :=
-  heldFrame_of_element (element_of_admit admitted member)
-
 /-- How an Event's IL view reads its marks: no envelope, each mark a job, and begun without a flow exactly where none
 arrives. `Laws.Step.marks_of_event` proves it; it splits an `Element`, which only `Kernel.Step`'s laws may, and guard 15
 keeps this module from importing `Laws.Step.Elements`, so the admission laws below take it as a premise. -/
