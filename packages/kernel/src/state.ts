@@ -17,7 +17,7 @@ import {
   type Element, type ElementId, type FlowId, type Program,
   LocalValues,
 } from "./il/types.js";
-import { type Binding, JobPhaseTag, type OpenKind, OpenKindTag } from "./state/wait.js";
+import { type Binding, JobPhaseTag, type OpenKind, OpenKindTag, SuspensionState, suspensionOf } from "./state/wait.js";
 export {
   type Binding, type ConditionalWaitDetail, type EffectDetail, type IncidentDetail, InputTag, type Issuer, type MessageChannel,
   messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, optionalChannelEquals,
@@ -696,6 +696,15 @@ export function idle(state: State, scope: ScopeOccurrenceId): boolean {
 export function entryCount(state: State): number {
   return state.batchTokens.length + orderedSize(state.queuedTokens) + orderedSize(state.occurrences) + orderedSize(state.openItems) +
     orderedSize(state.scopes) + state.batchSignals.length + orderedSize(state.queuedSignals);
+}
+
+/**
+ * Lean's `State.instanceSuspended`: whether the process instance of `scope` is suspended, which every execution of it is,
+ * as CIB suspends an instance's executions with it.
+ */
+export function instanceSuspended(state: State, scope: ScopeOccurrenceId): boolean {
+  const data = orderedGet(state.slots.instances, instanceRoot(state, scope), compareScopeOccurrenceId);
+  return data !== undefined && suspensionOf(data) === SuspensionState.Suspended;
 }
 
 /** The name of the process instance of `scope`. */

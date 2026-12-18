@@ -49,6 +49,7 @@ import {
   failed,
   failedWith,
   instanceOf,
+  instanceSuspended,
   leaveFlows,
   leaveOutgoing,
   openItem,
@@ -222,7 +223,9 @@ function thrownAddress(ctx: Ctx, context: EvalContext, record: SignalThrow): Res
 }
 
 /**
- * Lean's `ownReceivers`: the open items of `address` in the thrower's own State, by process instance, then in arming
+ * Lean's `ownReceivers`: the open items of `address` in the thrower's own State of an instance not suspended, as CIB's
+ * query of a Signal's subscriptions skips a suspended execution's (`EventSubscription.xml:138-147`, R-31), by process
+ * instance, then in arming
  * order, the order the linearization of the population fixes for CIB's unordered `HashSet`
  * (`EventSubscriptionManager.java:111-126`): under `declarationDepthFirst` by the instance's prospective identifier,
  * exact there, under `orderInvariant` by its name (KD1's structural key, P09), which no schedule changes.
@@ -231,7 +234,7 @@ function ownReceivers(ctx: Ctx, state: State, address: SignalAddress): readonly 
   // Linear in the open items, once per throw: priced debt in docs/PLAN.md#k0-landing-ledger.
   const reached = orderedSelect(state.openItems, (item) => {
     const detail = openKindView(item.kind).signal;
-    return detail !== null && signalAddressMatches(address, detail.address);
+    return detail !== null && signalAddressMatches(address, detail.address) && !instanceSuspended(state, item.scope);
   });
   const positionLe = ctxPositionLe(ctx, state);
   const compareInstances = instanceOrder(ctx, state);

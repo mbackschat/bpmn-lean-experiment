@@ -97,14 +97,17 @@ def thrownAddress (ctx : Ctx) (context : EvalContext) (record : SignalThrow) : E
   | .identifier, none, _ => .error (.unsupported "signal-unspecified")
   | .addresses, _, none => .error (.unsupported "signal-unnamed")
 
-/-- The open items of `address` in the thrower's own State, by process instance, then in arming order, the order the
+/-- The open items of `address` in the thrower's own State of an instance not suspended, as CIB's query of a Signal's
+subscriptions skips a suspended execution's (`EventSubscription.xml:138-147`, R-31), by process instance, then in arming
+order, the order the
 linearization of the population fixes for CIB's unordered `HashSet` (`EventSubscriptionManager.java:111-126`). Under
 `declarationDepthFirst` an instance is ordered by its identifier, the prospective one (`Ctx.nameText`) for an instance a
 Call of the closure entered, which is exact there; under `orderInvariant` by its name (KD1's structural key, P09), which
 no schedule changes, where a prospective identifier is only a lower bound a unit yet to run may raise. -/
 def ownReceivers (ctx : Ctx) (state : State) (address : SignalAddress) : List OpenItem :=
   -- Linear in the open items, once per throw: priced debt in docs/PLAN.md#k0-landing-ledger.
-  let reached := (itemList state.openItems).filter fun item => item.kind.view.signal.any (address.matches ·.address)
+  let reached := (itemList state.openItems).filter fun item =>
+    item.kind.view.signal.any (address.matches ·.address) && !state.instanceSuspended item.scope
   let (before, same) : (InstanceName → InstanceName → Bool) × (InstanceName → InstanceName → Bool) :=
     match ctx.program.options.branchSchedule with
     | .declarationDepthFirst =>

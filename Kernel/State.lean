@@ -465,6 +465,11 @@ def entryCount (state : State) : Nat :=
   state.batchTokens.length + state.queuedTokens.size + state.occurrenceMap.size + state.openItems.size + state.scopeMap.size +
     state.batchSignals.length + state.queuedSignals.size
 
+/-- Whether the process instance of `scope` is suspended (`InstanceData.suspension`): CIB suspends every execution of an
+instance with it (`AbstractSetProcessInstanceStateCmd`), so a fact of one execution's suspension reads its instance's. -/
+def instanceSuspended (state : State) (scope : ScopeOccurrenceId) : Bool :=
+  (state.slots.instances[state.instanceRoot scope]?).any fun data => data.suspension matches .suspended
+
 /-- The name of the process instance of `scope`. -/
 def instanceOf (state : State) (scope : ScopeOccurrenceId) : InstanceName :=
   ((state.scopeOf? (state.instanceRoot scope)).bind (·.calledInstance)).getD (.named state.instanceId)

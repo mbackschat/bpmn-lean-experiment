@@ -110,7 +110,7 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
       fun item inside => by
         unfold Feature.Propagation.ownReceivers at inside
         obtain ⟨member, signalled⟩ := List.mem_filter.mp (List.mem_mergeSort.mp inside)
-        exact ⟨member, Option.isSome_of_any signalled⟩
+        exact ⟨member, Option.isSome_of_any (Bool.and_eq_true_iff.mp signalled).1⟩
     exact ops.complete _ _ _ _ _ (ops.batchIntents _ _ fired) (same ▸ member) begun (throwLeave_unnamed payload)
   | compensation record =>
     dsimp only at ran
@@ -122,9 +122,10 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
   | cancel => cases ran; rw [named]; exact ops.raise _ _ _ complete left begun ⟨state, begunFrom, .inr ⟨_, rfl⟩⟩
   | unlisted _ => cases ran
 
-/-- **A Signal throw reaches every open subscription to its Signal in its State**: one address, under
-`SignalNames.identifier` the thrown `signalRef`, and a queued firing of each open item that waits for it, in whichever
-called instance it stands; the throw itself closes and opens none. What a firing then takes is
+/-- **A Signal throw reaches every open subscription to its Signal in its State of an instance not suspended**: one
+address, under `SignalNames.identifier` the thrown `signalRef`, and a queued firing of each open item that waits for it, in
+whichever called instance it stands; the throw itself closes and opens none, and fires no receiver of a suspended
+instance (`ownReceivers_active`). What a firing then takes is
 `Laws.Subscriptions.trigger_takes`'s, and no token moves before the queued firings ran (CIB-LIM-0061). Admission counts
 on it where it takes a broadcast to leave no such subscription standing (`Laws.Flow.Taken`). -/
 theorem throwSignal_reaches {ctx : Ctx} {payload : EventPayload} {record : SignalThrow} {origin : Origin}
@@ -134,6 +135,7 @@ theorem throwSignal_reaches {ctx : Ctx} {payload : EventPayload} {record : Signa
       (ctx.program.options.signalNames = .identifier → ∃ ref, record.signalRef = some ref ∧ address = .qualified ref) ∧
       after.openItems = state.openItems ∧
       ∀ item ∈ itemList state.openItems, item.kind.view.signal.any (address.matches ·.address) = true →
+        state.instanceSuspended item.scope = false →
         Signal.fire item.id (.signal (Feature.Propagation.thrownFiring address variables)) ∈ after.batchSignals := by
   unfold Feature.Propagation.throwSignal at ran
   obtain ⟨businessKey, -, ran⟩ := Laws.ok_bind ran
@@ -152,7 +154,7 @@ theorem throwSignal_reaches {ctx : Ctx} {payload : EventPayload} {record : Signa
   · cases ran
   · obtain ⟨issuer, -, ran⟩ := Laws.ok_bind ran
     cases ran
-    refine ⟨address, variables, fun identified => ?_, by rw [queued, Laws.State.signal_eq], fun item member waits => ?_⟩
+    refine ⟨address, variables, fun identified => ?_, by rw [queued, Laws.State.signal_eq], fun item member waits active => ?_⟩
     · unfold Feature.Propagation.thrownAddress at named
       rw [identified] at named
       split at named <;> first | (cases named; done) | skip
@@ -160,7 +162,16 @@ theorem throwSignal_reaches {ctx : Ctx} {payload : EventPayload} {record : Signa
     · rw [queued, Laws.State.signal_eq]
       refine List.mem_append_left _ (List.mem_append_right _ (List.mem_map.mpr ⟨item, ?_, rfl⟩))
       unfold Feature.Propagation.ownReceivers
-      exact List.mem_mergeSort.mpr (List.mem_filter.mpr ⟨member, waits⟩)
+      exact List.mem_mergeSort.mpr (List.mem_filter.mpr ⟨member, by simp [waits, active]⟩)
+
+/-- **A Signal throw fires no receiver of a suspended instance** (R-31): every item `ownReceivers` returns stands in an
+instance not suspended, as CIB's query of a Signal's subscriptions joins an active execution
+(`EventSubscription.xml:138-147`). -/
+theorem ownReceivers_active {ctx : Ctx} {state : State} {address : SignalAddress} {item : OpenItem}
+    (inside : item ∈ Feature.Propagation.ownReceivers ctx state address) : state.instanceSuspended item.scope = false := by
+  unfold Feature.Propagation.ownReceivers at inside
+  obtain ⟨-, selected⟩ := List.mem_filter.mp (List.mem_mergeSort.mp inside)
+  simpa using (Bool.and_eq_true_iff.mp selected).2
 
 /-! ### The search -/
 
