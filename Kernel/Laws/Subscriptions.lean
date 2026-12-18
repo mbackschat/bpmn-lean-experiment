@@ -127,8 +127,9 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
     (∀ id, site.host? = some id → ∃ occurrence ∈ state.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
       occurrence.scope = scope) → Laws.IL.Reservable program element → Laws.State.Declares program site element →
     Laws.Flow.Anchored inv program state element scope → inv (state.openSubscription (.message detail) element scope site).1
-  /-- A Signal subscription, as `subscribeTimer`. -/
-  subscribeSignal : ∀ state (detail : SignalWaitDetail) element scope site, inv state → site.role = .element →
+  /-- A Signal subscription, as `subscribeTimer`, never at a catch Event's own wait, which `openSignal` opens for its begun
+  occurrence (`Laws.State.Worked`). -/
+  subscribeSignal : ∀ state (detail : SignalWaitDetail) element scope site, inv state → site.role = .element → site ≠ .wait →
     (∃ entry ∈ state.scopes, entry.id = scope) →
     (∀ id, site.host? = some id → ∃ occurrence ∈ state.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
       occurrence.scope = scope) → Laws.IL.Reservable program element → Laws.State.Declares program site element →
@@ -593,7 +594,8 @@ theorem waitKind_subscribe {inv : State → Prop} (ops : SubscriptionsOps progra
       occurrence.scope = scope) (reservable : Laws.IL.Reservable program element)
     (declared : Laws.State.Declares program site element)
     (repeating : arming.repeats = true → Laws.State.Repeatable program element)
-    (anchored : Laws.Flow.Anchored inv program state element scope) (subscribed : site.role = .element) :
+    (anchored : Laws.Flow.Anchored inv program state element scope) (subscribed : site.role = .element)
+    (unwaited : site ≠ .wait) :
     inv (state.openSubscription kind element scope site).1 := by
   unfold Feature.Subscriptions.waitKind at ran
   split at ran
@@ -610,7 +612,7 @@ theorem waitKind_subscribe {inv : State → Prop} (ops : SubscriptionsOps progra
       exact ops.subscribeMessage _ _ _ _ _ holds subscribed stands hangs reservable declared anchored
   · obtain ⟨_, _, ran⟩ := ok_bind ran
     cases ran
-    exact ops.subscribeSignal _ _ _ _ _ holds subscribed stands hangs reservable declared anchored
+    exact ops.subscribeSignal _ _ _ _ _ holds subscribed unwaited stands hangs reservable declared anchored
   · cases ran
     exact ops.subscribeConditional _ _ _ _ _ holds subscribed stands hangs reservable declared anchored
   all_goals cases ran
@@ -711,7 +713,7 @@ theorem subscribe_opening {inv : State → Prop} (ops : SubscriptionsOps program
     {arming : Feature.Subscriptions.Arming} {start state after : State} {subscription : Subscription}
     {element : ElementId} {scope : ScopeOccurrenceId} {site : ItemSite} {host : Option OccurrenceId}
     (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (hostOf : site.host? = host) (subscribed : site.role = .element)
-    (kept : Opening inv scope host start state) (reservable : Laws.IL.Reservable program element)
+    (unwaited : site ≠ .wait) (kept : Opening inv scope host start state) (reservable : Laws.IL.Reservable program element)
     (declared : Laws.State.Declares program site element)
     (repeating : arming.repeats = true → Laws.State.Repeatable program element)
     (anchored : Laws.Flow.Anchored inv program state element scope)
@@ -730,7 +732,7 @@ theorem subscribe_opening {inv : State → Prop} (ops : SubscriptionsOps program
         have ⟨occurrence, standing, named, begun⟩ := kept.hosted.2 id (hostOf ▸ hung)
         ⟨occurrence, standing, named, begun.1⟩
     exact ⟨waitKind_subscribe ops waits kept.holds kept.hosted.1 (fun id hung => kept.hosted.2 id (hostOf ▸ hung)) reservable
-      declared repeating anchored subscribed, kept.hosted.congr (Laws.State.scopes_congr opened.scopeMap) opened.kept,
+      declared repeating anchored subscribed unwaited, kept.hosted.congr (Laws.State.scopes_congr opened.scopeMap) opened.kept,
       kept.frame.trans opened⟩
 
 /-- The Event Sub-Process starts of a scope occurrence that stands, opened, keep `inv` and an arming's frame: the scope
@@ -757,7 +759,7 @@ theorem openStarts_frame {inv : State → Prop} {ctx : Ctx} (ops : Subscriptions
   obtain ⟨kind?, _, opened⟩ := ok_bind opened
   split at opened
   · rename_i start _ found _
-    exact subscribe_opening ops issuer (by simp) (by simp) kept (startEvent_reservable found) (startEvent_declared found)
+    exact subscribe_opening ops issuer (by simp) (by simp) (by simp) kept (startEvent_reservable found) (startEvent_declared found)
       (fun _ => startEvent_repeatable found)
       (kept.anchored fun grows scopes instances => Laws.Flow.Anchored.held holds grows scopes
         (fun _ _ held => instances ▸ held) (startEvent_child found)
@@ -797,7 +799,7 @@ theorem openHost_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOp
       dsimp only at opened
       split at opened
       · rename_i element subscription arm
-        exact subscribe_opening ops issuer (by simp) (by simp) kept (gatewayArm_reservable arm) (gatewayArm_declared arm)
+        exact subscribe_opening ops issuer (by simp) (by simp) (by simp) kept (gatewayArm_reservable arm) (gatewayArm_declared arm)
           (fun repeated => by simp at repeated)
           (kept.anchored fun grows scopes instances => Laws.Flow.Anchored.held holds grows scopes
             (fun _ _ held => instances ▸ held)
@@ -811,7 +813,7 @@ theorem openHost_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOp
     have opening := foldlM_holds (holds := Opening inv host.scope (some host.id) state) _ ?_ _ _ start ran
     · exact ⟨opening.holds, opening.frame⟩
     intro current boundary next inside kept opened
-    exact subscribe_opening ops issuer (by simp) (by simp) kept (.inl (Laws.IL.boundaryOf_envelope found inside))
+    exact subscribe_opening ops issuer (by simp) (by simp) (by simp) kept (.inl (Laws.IL.boundaryOf_envelope found inside))
       (show Laws.State.Declares ctx.program (.boundary host.id) boundary.id from
         Laws.IL.boundary?_isSome (Laws.IL.element?_mem locatedIs) has inside)
       (fun _ => .inl (Laws.IL.boundaryOf_envelope found inside))
@@ -1467,6 +1469,22 @@ theorem fireJob_undelivered {program : Program} {state : State} {item : OpenItem
   rw [kind, Laws.State.job_view] at found
   cases found
   exact phase
+
+/-- The occurrence a Signal delivery job hangs on is begun in its item's scope occurrence: an arm's gateway is its host
+(`Laws.State.Owned.attachments`), and a catch Event's own wait for a Signal waits on its begun anchor
+(`Laws.State.Worked`, `Laws.State.Owned.itemOccurrences`). So both `delivery-host-unbegun` checks of
+`Feature.Subscriptions.scheduleDelivery` are unreachable from a well-formed state (R-35). -/
+theorem scheduleDelivery_hosted {program : Program} {state : State} {item : OpenItem} {host : OccurrenceId}
+    (formed : Laws.State.WellFormed program state) (member : item ∈ itemList state.openItems)
+    (site : item.site = .arm host ∨ item.site = .wait ∧ item.kind.view.signal.isSome = true ∧ host = item.id.occurrence) :
+    ∃ held, state.occurrence? host = some held ∧ held.begun = true ∧ held.scope = item.scope := by
+  rcases site with armed | ⟨waited, signalled, rfl⟩
+  · obtain ⟨held, present, rfl, hung⟩ :=
+      formed.owned.attachments item member host (by rw [Laws.State.openItem_attachedTo_def, armed, Laws.State.host?_arm])
+    exact ⟨held, Laws.State.occurrence?_of_mem formed.distinct.occurrencesKeyed present, hung⟩
+  · obtain ⟨held, present, named, same⟩ := formed.owned.itemOccurrences item member
+    refine ⟨held, named ▸ Laws.State.occurrence?_of_mem formed.distinct.occurrencesKeyed present, ?_, same.2⟩
+    exact formed.worked item member (.inr ⟨waited, signalled⟩) held present named
 
 /-- An open item's anchor stands (`Laws.State.Owned.itemOccurrences`), so an instance's job finds its held
 reservation: `job-instance-without-anchor` is unreachable from a well-formed state (R-01). -/

@@ -647,7 +647,7 @@ theorem working_start_rejected (kind : OpenKind) {program : Program}
 and a raise from its occurrence would leave an unbegun host. -/
 theorem working_reservation_rejected (kind : OpenKind) (work : kind.view.effect.isSome = true) :
     ¬ Worked { reservedState kind with openItems := ofItems [{ outerItem kind with id := ⟨timerKey, .wait, 0⟩ }] } := fun worked => by
-  have := worked { outerItem kind with id := ⟨timerKey, .wait, 0⟩ } (by simp [outerItem]) (fun waits => by
+  have := worked { outerItem kind with id := ⟨timerKey, .wait, 0⟩ } (by simp [outerItem]) (.inl fun waits => by
     simp only [outerItem] at waits
     rw [waits.1] at work
     cases work) reservation (by simp [reservedState]) (by simp [reservation])

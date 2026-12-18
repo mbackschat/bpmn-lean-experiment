@@ -195,7 +195,7 @@ theorem effectRaise_wellFormed {state : State} (formed : Laws.State.WellFormed p
       { element := item.element, scope := item.scope, thrower := some item.id.occurrence, host := some item.id.occurrence,
         patch := patch, activation := owner.activation })) := by
   obtain ⟨occurrence, present, named, placed⟩ := formed.owned.itemOccurrences item member
-  have begun := formed.worked item member (fun waits => by rw [waits.1] at effect; cases effect) occurrence present named
+  have begun := formed.worked item member (.inl fun waits => by rw [waits.1] at effect; cases effect) occurrence present named
   have activation : owner.activation = occurrence.activation := by
     obtain ⟨inside, same⟩ := Laws.State.occurrence?_some found
     rw [Laws.State.nodup_map_eq formed.distinct.occurrences inside present (same.trans named.symm)]

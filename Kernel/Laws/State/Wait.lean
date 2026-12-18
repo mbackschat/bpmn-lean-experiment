@@ -208,6 +208,20 @@ theorem job_unworked (detail : JobDetail) : (OpenKind.job detail).view.userTask 
 @[simp] theorem incident_untimed (detail : IncidentDetail) : (OpenKind.incident detail).view.timer = none := by
   simp [OpenKind.view]
 
+/-- Only a Signal's view holds a Signal: each other kind's, read through its own view (`OpenKind.view`). -/
+@[simp] theorem timer_unsignalled (detail : TimerDetail) : (OpenKind.timer detail).view.signal = none := by
+  cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_]
+@[simp] theorem message_unsignalled (detail : MessageWaitDetail) : (OpenKind.message detail).view.signal = none := by
+  simp [OpenKind.view]
+@[simp] theorem conditional_unsignalled (detail : ConditionalWaitDetail) : (OpenKind.conditional detail).view.signal = none := by
+  simp [OpenKind.view]
+@[simp] theorem effect_unsignalled (detail : EffectDetail) : (OpenKind.effect detail).view.signal = none := by
+  simp [OpenKind.view]
+@[simp] theorem incident_unsignalled (detail : IncidentDetail) : (OpenKind.incident detail).view.signal = none := by
+  simp [OpenKind.view]
+@[simp] theorem userTask_unsignalled (detail : UserTaskDetail) : (OpenKind.userTask detail).view.signal = none := by
+  simp [OpenKind.view]
+
 /-- What a Conditional's view reads is the Conditional. -/
 theorem conditional_view (detail : ConditionalWaitDetail) : (OpenKind.conditional detail).view.conditional = some detail := by
   simp [OpenKind.view]
@@ -607,5 +621,26 @@ theorem created_delivery (suspended : JobDefinitionRef → Bool) (element : Elem
   unfold OpenKind.createdJob
   rw [delivery]
   rfl
+
+/-- A kind without a Signal stays without one once created: `OpenKind.createdJob` makes only a job and
+`OpenKind.createdTimer` only a Timer. -/
+theorem created_unsignalled {kind : OpenKind} (suspended : JobDefinitionRef → Bool) (element : ElementId)
+    (unsignalled : kind.view.signal = none) : (kind.created suspended element).view.signal = none := by
+  unfold OpenKind.created
+  cases kind.view.job with
+  | some detail =>
+    dsimp only
+    unfold OpenKind.createdJob
+    repeat' split
+    all_goals first | exact unsignalled | exact job_unsignalled _
+  | none =>
+    cases kind.view.timer with
+    | some armed =>
+      dsimp only
+      unfold OpenKind.createdTimer
+      split
+      · exact timer_unsignalled _
+      · exact unsignalled
+    | none => exact unsignalled
 
 end Kernel.Laws.State

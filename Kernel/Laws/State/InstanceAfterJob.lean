@@ -64,7 +64,7 @@ theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program
     (fun _ hung => by simp at hung)
     (fun other inside same => absurd same (above other (items_same inside rfl))) unnamed (fun attached => by simp at attached)
     (fun _ => ⟨unbegun, fun leave writes rule queued =>
-      absurd (formed.queue.completes reservation.id leave writes rule (reserves.signals ▸ queued)).1 fresh, waits⟩) (fun working => absurd waits working)
+      absurd (formed.queue.completes reservation.id leave writes rule (reserves.signals ▸ queued)).1 fresh, waits⟩) (fun working => working.elim (absurd waits) fun waited => by simp at waited)
     (fun found present same => ?_)
     ⟨job_sited _ _, fun job found occurrence present named => ?_, fun timed => by simp [job_view] at timed, _, rfl,
       by rw [phase]; nofun⟩

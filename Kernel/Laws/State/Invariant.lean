@@ -987,12 +987,16 @@ def Typed (program : Program) (s : State) : Prop :=
     Unbegun s item.id.occurrence ∧ (∀ other ∈ itemList s.openItems, other.id.occurrence = item.id.occurrence → other = item) ∧
       (∀ leave writes rule, Signal.complete item.id.occurrence leave writes rule ∉ allSignals s) ∧ AwaitsTrigger item.kind
 
+/-- Whether an item waits on a begun occurrence by how it opens (`Worked`). -/
+def WaitsBegun (item : OpenItem) : Prop := ¬ AwaitsTrigger item.kind ∨ item.site = .wait ∧ item.kind.view.signal.isSome = true
+
 /-- An item that waits for work, an effect or an incident, waits on a begun occurrence: `State.openItem` opens it for
 one and `Feature.Work` turns only such an item into another of them, while a subscription's item, the one that holds a
 reservation (`State.openSubscription`), waits for a trigger. So the Activity whose effect failed, which its raise leaves
-once the search has decided, has begun (`SlotsSettled.raised`). -/
+once the search has decided, has begun (`SlotsSettled.raised`). So does a Signal at a catch Event's own wait, which no
+subscription opens, and an asynchronous throw hangs its delivery job there (`Feature.Subscriptions.scheduleDelivery`). -/
 def Worked (s : State) : Prop :=
-  ∀ item ∈ itemList s.openItems, ¬ AwaitsTrigger item.kind → ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence →
+  ∀ item ∈ itemList s.openItems, WaitsBegun item → ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence →
     occurrence.begun = true
 
 /-- An occurrence of an element the program declares an Event numbers under the element's own counter, or, as the anchor

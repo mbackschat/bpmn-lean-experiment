@@ -287,6 +287,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
     (waits : ∀ item ∈ itemList s.openItems, ((program.element? item.element).bind (·.start?)).isSome = true →
       AwaitsTrigger (change item).kind)
     (working : ∀ item ∈ itemList s.openItems, AwaitsTrigger item.kind → AwaitsTrigger (change item).kind)
+    (signalled : ∀ item ∈ itemList s.openItems, (change item).kind.view.signal.isSome = true → item.kind.view.signal.isSome = true)
     (sited : ∀ item ∈ itemList s.openItems, Sited program (change item).kind item.element ∧
       ∀ job, (change item).kind.view.job = some job → ∃ was, item.kind.view.job = some was ∧ was.phase = job.phase)
     (timed : ∀ item ∈ itemList s.openItems, (change item).kind.view.timer.isSome = true → item.kind.view.timer.isSome = true)
@@ -354,7 +355,8 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
     intro item member working' occurrence present named
     obtain ⟨old, inside, rfl⟩ := back item member
     rw [(keeps old).1] at named
-    exact formed.worked old inside (fun waiting => working' (working old inside waiting)) occurrence present named
+    exact formed.worked old inside (working'.imp (fun unwaiting waiting => unwaiting (working old inside waiting))
+      fun ⟨waited, signal⟩ => ⟨by rw [kept old] at waited; exact waited, signalled old inside signal⟩) occurrence present named
   case attachedReserved =>
     intro item member attached
     obtain ⟨old, inside, rfl⟩ := back item member
@@ -427,7 +429,8 @@ theorem rekindItem_wellFormed {s : State} (formed : WellFormed program s) (id : 
       ∀ job, kind.view.job = some job → ∃ was, item.kind.view.job = some was ∧ was.phase = job.phase)
     (timed : kind.view.timer.isSome = true → ∀ item ∈ itemList s.openItems, item.id = id → item.kind.view.timer.isSome = true)
     (fits : ∀ item ∈ itemList s.openItems, item.id = id → SiteFits program item.site kind item.element)
-    (fitted : ∀ item ∈ itemList s.openItems, item.id = id → ∀ fired, FiredFits fired item.kind → FiredFits fired kind) :
+    (fitted : ∀ item ∈ itemList s.openItems, item.id = id → ∀ fired, FiredFits fired item.kind → FiredFits fired kind)
+    (unsignalled : kind.view.signal = none := by simp) :
     WellFormed program (s.rekindItem id kind) := by
   have busy := rekindItem_busy formed.busy formed.distinct.items id kind
   have reach := rekindItem_reach formed.reach formed.distinct.items id kind
@@ -438,7 +441,8 @@ theorem rekindItem_wellFormed {s : State} (formed : WellFormed program s) (id : 
     · exact waits item member (beq_iff_eq.mp ‹_›) awaits
     · exact awaits
   refine rekind_wellFormed formed (fun _ => by split <;> rfl)
-    (fun item member start => still item member (formed.typed item member start).2.2.2) still (fun item member => ?_)
+    (fun item member start => still item member (formed.typed item member start).2.2.2) still
+    (fun item _ => by split <;> simp [unsignalled]) (fun item member => ?_)
     (fun item member => by split; exact fun timer => timed timer item member (beq_iff_eq.mp ‹_›); exact fun timer => timer)
     (fun item member => by
       split
@@ -657,7 +661,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     (reserved : item.attachedTo.isSome = true → Unbegun s item.id.occurrence)
     (typed : ((program.element? item.element).bind (·.start?)).isSome = true → Unbegun s item.id.occurrence ∧
       (∀ leave writes rule, Signal.complete item.id.occurrence leave writes rule ∉ allSignals s) ∧ AwaitsTrigger item.kind)
-    (working : ¬ AwaitsTrigger item.kind → ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence →
+    (working : WaitsBegun item → ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence →
       occurrence.begun = true)
     (roled : ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → occurrence.role = item.site.role)
     (sited : Sited program item.kind item.element ∧ (∀ job, item.kind.view.job = some job → ∀ occurrence ∈ s.occurrences,
@@ -913,12 +917,14 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
     (waits : AwaitsTrigger kind) (sited : Sited program kind element)
     (jobStands : ∀ job, kind.view.job = some job → job.phase.Stands program element (placeFor site.role .flow scope))
     (timedRole : kind.view.timer.isSome = true → TimerStands program site element := by simp)
-    (fits : SiteFits program site kind element) :
+    (fits : SiteFits program site kind element)
+    (unwaited : site = .wait → kind.view.signal = none := by intro; simp) :
     WellFormed program (s.openSubscription kind element scope site).1 := by
   rw [openSubscription_eq s kind element scope site]
   -- The item's kind is the one a job created under its definition's suspension takes, which keeps these premises.
   obtain ⟨waits, sited, timedRole, ⟨jobStands, fits⟩⟩ := created_premises (s.definitionSuspended scope) waits sited timedRole jobStands fits
-  generalize kind.created (s.definitionSuspended scope) element = kind at waits sited timedRole jobStands fits
+  have unwaited := fun waited => created_unsignalled (s.definitionSuspended scope) element (unwaited waited)
+  generalize kind.created (s.definitionSuspended scope) element = kind at waits sited timedRole jobStands fits unwaited
   have reserves := reserve_reserves s element scope site.role
   have unbodied : site.role ≠ .multiInstanceBody := role_ne_body site
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed .flow stands (reserves.busy formed.busy formed.distinct.occurrencesKeyed)
@@ -951,7 +957,8 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
       (fun other inside same => fresh (same ▸ formed.issued.occurrences other inside)), rfl, reserves.kind, reserves.placed⟩ (fun id hung => ?_)
     (fun other inside same => absurd same (above other (items_same inside rfl))) unnamed (fun _ => unbegun)
     (fun _ => ⟨unbegun, fun leave writes rule queued =>
-      absurd (formed.queue.completes reservation.id leave writes rule (reserves.signals ▸ queued)).1 fresh, waits⟩) (fun working => absurd waits working) (fun found present same => ?_)
+      absurd (formed.queue.completes reservation.id leave writes rule (reserves.signals ▸ queued)).1 fresh, waits⟩)
+    (fun working => working.elim (absurd waits) fun ⟨waited, signalled⟩ => by simp [unwaited waited] at signalled) (fun found present same => ?_)
     ⟨sited, fun job found occurrence present named => ?_, timedRole, fits⟩ (fun found present named holds => ?_)
   · obtain ⟨occurrence, present, rest⟩ := hangs id (by simpa using hung)
     exact ⟨occurrence, reserves.mem_of present, rest⟩
@@ -1026,7 +1033,7 @@ theorem openInstanceJob_wellFormed {s : State} (formed : WellFormed program s) (
       (fun other inside same => fresh (same ▸ formed.issued.occurrences other inside)), rfl, reserves.kind, reserves.placed⟩
     (fun _ hung => by simp at hung)
     (fun other inside same => absurd same (above other (items_same inside rfl))) unnamed (fun attached => by simp at attached)
-    (fun started => by simp [unstarted] at started) (fun working => absurd waits working) (fun found present same => ?_)
+    (fun started => by simp [unstarted] at started) (fun working => working.elim (absurd waits) fun waited => by simp at waited) (fun found present same => ?_)
     ⟨job_sited _ _, fun job found occurrence present named => ?_, fun timed => by simp [job_view] at timed, _, rfl, phase⟩
     (fun _ _ _ _ => rfl)
   -- The staged reservation is fresh and numbered on its element's counter.

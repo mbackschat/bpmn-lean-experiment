@@ -752,8 +752,11 @@ theorem compact_worked (ran : compactSpec schedule start log s = .ok t) (counted
   intro item member waits occurrence present same
   obtain ⟨old, inside, rfl⟩ := compact_item ran member
   rw [renamedItem_occurrence] at same
-  exact renamed_begun ran counted issued owned rooted keys (item_issued issued owned inside) (worked old inside waits)
+  refine renamed_begun ran counted issued owned rooted keys (item_issued issued owned inside) (worked old inside ?_)
     occurrence present same
+  rcases waits with unwaiting | ⟨waited, signal⟩
+  · exact .inl unwaiting
+  · exact .inr ⟨by simpa [renamedItem] using waited, by simpa [renamedItem] using signal⟩
 
 /-- A commit keeps where a job stands (`Laws.State.jobPlace`): the anchor's counter, whether it continues into a body and
 the element its scope occurrence was entered for. -/

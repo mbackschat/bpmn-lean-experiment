@@ -616,8 +616,8 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     ⟨ops.subscribeMessage s detail element scope site holds.1 role stands hangs reservable declared
       (anchored.mono fun _ => And.left),
       side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
-  subscribeSignal s detail element scope site holds role stands hangs reservable declared anchored :=
-    ⟨ops.subscribeSignal s detail element scope site holds.1 role stands hangs reservable declared
+  subscribeSignal s detail element scope site holds role unwaited stands hangs reservable declared anchored :=
+    ⟨ops.subscribeSignal s detail element scope site holds.1 role unwaited stands hangs reservable declared
       (anchored.mono fun _ => And.left),
       side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
   subscribeConditional s detail element scope site holds role stands hangs reservable declared anchored :=

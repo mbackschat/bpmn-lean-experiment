@@ -270,11 +270,12 @@ theorem openSubscription_fired {s : State} (formed : WellFormed program s) {item
     (hangs : ∀ id, site.host? = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
       occurrence.scope = scope)
     (waits : AwaitsTrigger kind) (sited : Sited program kind element) (unjobbed : kind.view.job = none)
-    (timedRole : kind.view.timer.isSome = true → TimerStands program site element) (fits : SiteFits program site kind element) :
+    (timedRole : kind.view.timer.isSome = true → TimerStands program site element) (fits : SiteFits program site kind element)
+    (unwaited : site = .wait → kind.view.signal = none := by intro; simp) :
     WellFormed program (s.openSubscription kind element scope site).1 ∧
       Fired program (s.openSubscription kind element scope site).1 item := by
   refine ⟨openSubscription_wellFormed formed kind element stands hangs waits sited
-    (jobStands := fun _ found => by simp only [unjobbed, reduceCtorEq] at found) timedRole fits, ?_⟩
+    (jobStands := fun _ found => by simp only [unjobbed, reduceCtorEq] at found) timedRole fits unwaited, ?_⟩
   have reserves := reserve_reserves s element scope site.role
   rw [openSubscription_eq, putItem_eq]
   generalize s.reserve element scope site.role = pair at reserves

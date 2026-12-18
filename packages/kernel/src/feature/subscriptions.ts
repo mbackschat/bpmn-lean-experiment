@@ -1099,7 +1099,8 @@ function scheduledSignal(fired: Fired): boolean {
  * (`BpmnParse.java:3506-3527`), and drops the payload, which its run does not carry (CIB-EXT-0073). Where CIB keeps the
  * job once its subscription is gone and its execution survives, running it as a no-op
  * (`ProcessEventJobHandler.java:42-45`), the kernel withdraws it with its host (CIB-LIM-0181). The host is begun in the
- * item's scope occurrence; no invariant states it of a catch's own wait, so the check stays.
+ * item's scope occurrence, so the check is unreachable from a well-formed state
+ * (`Laws.Subscriptions.scheduleDelivery_hosted`).
  */
 function scheduleDelivery(item: OpenItem, host: OccurrenceId, state: State): Outcome {
   const held = occurrenceOf(state, host);

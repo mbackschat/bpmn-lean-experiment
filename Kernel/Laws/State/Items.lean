@@ -415,6 +415,10 @@ theorem role_ne_body (site : ItemSite) : site.role ≠ .multiInstanceBody := by
     (site.mapHost f).host? = site.host?.map f := by
   cases site <;> unfold ItemSite.mapHost ItemSite.host? ItemSite.siteView <;> rfl
 
+/-- Renaming hosts keeps a catch Event's own wait, which names none. -/
+@[simp] theorem mapHost_eq_wait (f : OccurrenceId → OccurrenceId) (site : ItemSite) : site.mapHost f = .wait ↔ site = .wait := by
+  cases site <;> simp
+
 @[simp] theorem mapHost_passive (f : OccurrenceId → OccurrenceId) (site : ItemSite) : (site.mapHost f).passive = site.passive := by
   cases site <;> unfold ItemSite.mapHost ItemSite.passive ItemSite.siteView <;> rfl
 

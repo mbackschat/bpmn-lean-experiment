@@ -605,8 +605,8 @@ one per subscription that declares a job, the intermediate catch's (`BpmnParse.j
 which its run does not carry (CIB-EXT-0073). Where CIB keeps the job once its subscription is gone and its execution
 survives, running it as a no-op (`ProcessEventJobHandler.java:42-45`), the kernel withdraws it with its host
 (CIB-LIM-0181). The host is begun in the item's scope occurrence, the catch's own wait being opened for its begun
-occurrence (`State.openItem`) and an arm's gateway its attachment (`Laws.State.Owned.attachments`); no invariant states the
-former, so the check stays. -/
+occurrence (`State.openItem`) and an arm's gateway its attachment, so the check is unreachable from a well-formed state
+(`Laws.Subscriptions.scheduleDelivery_hosted`). -/
 def scheduleDelivery (item : OpenItem) (host : OccurrenceId) (state : State) : Outcome :=
   match state.occurrence? host with
   | some held =>

@@ -135,12 +135,12 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs
       (Laws.State.triggers_await.2.1 detail) sited.1 (jobStands := fun _ found => by rw [sited.2] at found; cases found)
       (timedRole := by simp) (fits := Laws.State.message_fits detail declared)
-  subscribeSignal _ detail element _ _ formed role stands hangs reservable declared _ := by
+  subscribeSignal _ detail element _ _ formed role unwaited stands hangs reservable declared _ := by
     obtain ⟨entry, inside, named⟩ := stands
     have sited := Laws.State.signal_sited detail reservable
     exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs
       (Laws.State.triggers_await.2.2.1 detail) sited.1 (jobStands := fun _ found => by rw [sited.2] at found; cases found)
-      (timedRole := by simp) (fits := Laws.State.signal_fits detail declared)
+      (timedRole := by simp) (fits := Laws.State.signal_fits detail declared) (unwaited := fun waited => absurd waited unwaited)
   subscribeConditional _ detail element _ _ formed role stands hangs _ declared _ := by
     obtain ⟨entry, inside, named⟩ := stands
     have sited := Laws.State.conditional_sited (program := program) element detail
