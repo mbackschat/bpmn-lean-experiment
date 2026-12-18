@@ -29,7 +29,9 @@ import {
   elementGateway,
   elementStart,
   eventPayloadThrow,
-  programDecision,
+  elementHeader,
+  programCallerDeployment,
+  programDecisionFor,
   throwView,
   triggerView,
   workCall,
@@ -146,9 +148,8 @@ export const copyReads = (copies: readonly VariableCopy[]): NameSet =>
  * Admission refuses each (`work.rule.decisionExpression`, `work.rule.decisionMissing`, `decision.logic`,
  * `decision.literalExpression`, `decision.inputExpression`), so `workReads` counts every name for them only to stay an over-approximation.
  */
-export function decisionInputs(program: Program, work: RuleWork): readonly string[] | null {
-  const key = valueSourceLiteral(work.decision);
-  const decision = key === null ? null : programDecision(program, key);
+export function decisionInputs(program: Program, callerDeployment: number | null, work: RuleWork): readonly string[] | null {
+  const decision = programDecisionFor(program, callerDeployment, work);
   if (decision === null) return null;
   switch (decision.logic.tag) {
     case DecisionLogicTag.Table: {
@@ -197,7 +198,8 @@ export function workReads(program: Program, element: Element): NameSet {
   const reader = workReader(work);
   const user = workUser(work);
   const call = workCall(work);
-  const names = reader === null ? [] : reader.rule === null ? null : decisionInputs(program, reader.rule);
+  const names = reader === null ? [] : reader.rule === null ? null
+    : decisionInputs(program, programCallerDeployment(program, elementHeader(element)), reader.rule);
   return union(names === null ? { names: [], all: true } : { names, all: false },
     union(user === null ? noNames : userReads(program.options, user), call === null ? noNames : callReads(call)));
 }

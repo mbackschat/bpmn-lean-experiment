@@ -654,7 +654,7 @@ def activity (program : Program) (header : Header) (payload : ActivityPayload) (
     | .service work => service program.options work <|> externalOutflows program.options payload.envelope work
     | .send _ => some "work.send"
     | .script work => script program.options work
-    | .rule work => ruleAcrossDeployments program header <|> Decision.task program work payload.envelope
+    | .rule work => ruleAcrossDeployments program header <|> Decision.task program header work payload.envelope
     | .call work => loopedCallInputs payload.envelope work <|> call program header work
   let read := traits payload.work
   work <|> delegateRoot program read.delegateRoot <|> workEnvelope program.options read payload.envelope

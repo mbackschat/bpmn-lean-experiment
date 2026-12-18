@@ -23,12 +23,14 @@ namespace Kernel.Feature.Work
 
 /-- The sub-features Work joins through its own hooks record, since features never import each other
 (ARCHITECTURE-SPEC "Modules and build shape"); `Kernel.Registry` fills it. `runDecision` is `Kernel.Feature.Decision.runDecision`:
-the writes a decision task makes against the variables visible from its scope occurrence, and its evaluation. `criteriaHold` is
+the writes a decision task makes against the variables visible from its scope occurrence, and its evaluation, the
+decision selected for its caller's deployment (`Program.decisionFor?`). `criteriaHold` is
 `Kernel.Feature.Correlation.criteriaHold`: whether a delivery's API criteria hold for a Receive Task waiting in a scope
 occurrence (CIB-EXT-0025). -/
 structure WorkHooks where
-  runDecision : Program → RuleWork → List (String × Value) → Except Failure (List (String × Value) × DecisionEvaluation) :=
-    fun _ _ _ => .error (.semanticFailure .invariant "work-rule") -- a registry without the hook
+  runDecision : Program → Option Nat → RuleWork → List (String × Value) →
+      Except Failure (List (String × Value) × DecisionEvaluation) :=
+    fun _ _ _ _ => .error (.semanticFailure .invariant "work-rule") -- a registry without the hook
   criteriaHold : State → ScopeOccurrenceId → List CorrelationMatch → Except Failure Bool :=
     fun _ _ _ => .error (.semanticFailure .invariant "work-criteria") -- a registry without the hook
   /-- `Kernel.Feature.Subscriptions.payloadBindings`: what a Message payload writes through the outputs that read it. -/
@@ -195,10 +197,11 @@ execution does (`DecisionEvaluationUtil.java:86`), so a task-local of the result
 own signal ahead of the completion, so the outgoing conditions read it whatever the condition order; the outputs read
 the result where that write left it, behind an earlier output's write of its name unless a task-local holds it
 (`Ctx.outputReads`), and a result no output reads is no error. -/
-def evaluateDecision (hooks : WorkHooks) (ctx : Ctx) (_ : ActivityPayload) (work : RuleWork) (occurrence : Occurrence)
+def evaluateDecision (hooks : WorkHooks) (ctx : Ctx) (header : Header) (work : RuleWork) (occurrence : Occurrence)
     (state : State) : Outcome := do
   let scope := state.ownScope occurrence.id occurrence.scope
-  let (writes, evaluation) ← hooks.runDecision ctx.program work (state.evalContext ctx.program scope).variables
+  let (writes, evaluation) ←
+    hooks.runDecision ctx.program (ctx.program.callerDeployment header) work (state.evalContext ctx.program scope).variables
   let state := state.recordDecision { occurrence := state.keyOf occurrence, evaluation }
   let result := if writes.isEmpty then state
     else state.signal (.write scope writes { rule := .outward, source := .occurrence (state.keyOf occurrence) })
@@ -299,7 +302,7 @@ def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
       { protocol := scriptProtocol, operation := "javascript", arguments := scriptSnapshot ctx.program state occurrence.scope
         issuer }
     .ok (openWork (.effect detail) occurrence (state.crossJob ctx.program occurrence))
-  | .rule work => evaluateDecision hooks ctx payload work occurrence state
+  | .rule work => evaluateDecision hooks ctx header work occurrence state
   | .call work =>
     if !begunByToken then .error (.unsupported "scope-implicit-start")
     else Call.invoke ctx header work occurrence state

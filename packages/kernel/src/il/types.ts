@@ -22,14 +22,14 @@ import {
 } from "./types/expression.js";
 import type { Decision, DecisionResource } from "./types/decision.js";
 import {
-  type CallWork, callWorkSelects, callWorkNamesDefinition, type DefinitionRef, definitionRefEquals,
+  callBindingSelects, type CallWork, callWorkSelects, callWorkNamesDefinition, type DefinitionRef, definitionRefEquals,
   type ProgramIdentity,
 } from "./types/reference.js";
 import type { JobPriorityOverride } from "./types/jobs.js";
 import type { MultiInstance } from "./types/multi-instance.js";
 import { assertNever } from "./types/expression.js";
 import type { Connector, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger, TimerTrigger } from "./types/message.js";
-import { type FormMetadata, type ImplementationFamily, type Work, workIsService, workIsUser, workCall, workScopeInLoop, workStandsAsJob, workReader, workReceive } from "./types/work.js";
+import { type FormMetadata, type ImplementationFamily, type RuleWork, type Work, workIsService, workIsUser, workCall, workScopeInLoop, workStandsAsJob, workReader, workReceive } from "./types/work.js";
 export { candidateSplit, integerLexeme, isAscii, parseJavaInt, parseJavaLong, signedDigits, taskPriority, utcInstant, withinJavaInt } from "./types/lexical.js";
 export {
   type ComplexBehavior, type InstanceCount, InstanceCountTag, type MultiInstance, MultiInstanceBehavior, MultiInstanceMode,
@@ -54,8 +54,8 @@ export {
   type ScriptSource, ScriptSourceTag, scriptSourceRefusal,
 };
 export {
-  type CallBinding, CallBindingTag, type CallWork, callWorkSelects, callWorkNamesDefinition, type DefinitionRef, definitionRefEquals,
-  definitionRefEligibleFor, type ProgramIdentity,
+  type CallBinding, CallBindingTag, callBindingSelects, type CallWork, callWorkSelects, callWorkNamesDefinition, type DefinitionRef,
+  definitionRefEquals, definitionRefEligibleFor, type ProgramIdentity,
 } from "./types/reference.js";
 export { assertNever };
 export type { Connector, CorrelationCriterion, DataStoreRef, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
@@ -1387,11 +1387,29 @@ export function programCallsRoot(program: Program, resolution: CalledElementReso
 }
 
 /**
- * The decision a DMN resource the program carries declares under `key`; admission refuses a key two resources declare
- * (`decision.duplicateId`).
+ * Lean's `Program.decisionDefinitions`: every decision the program carries with its definition identity, its id as the key,
+ * its version and tag, and its resource's deployment, tenant and digest.
  */
-export function programDecision(program: Program, key: string): Decision | null {
-  return program.decisionResources.flatMap((resource) => resource.decisions).find((decision) => decision.id === key) ?? null;
+export function programDecisionDefinitions(program: Program): ReadonlyArray<readonly [DefinitionRef, Decision]> {
+  return program.decisionResources.flatMap((resource) => resource.decisions.map((decision) => [{
+    key: decision.id, namespace: null, version: decision.version, versionTag: decision.versionTag, deployment: resource.deployment,
+    tenant: resource.tenant, sourceSha256: resource.sourceSha256,
+  }, decision] as const));
+}
+
+/**
+ * Lean's `Program.decisionFor?`: the decision a Business Rule Task's work selects for a caller deployed at
+ * `callerDeployment`, the one definition its literal key and binding admit (`callBindingSelects`), `null` for an expression
+ * key, none or several. Admission refuses a key two resources declare (`decision.duplicateId`), so under the admitted
+ * `latest` binding the key alone decides.
+ */
+export function programDecisionFor(program: Program, callerDeployment: number | null, work: RuleWork): Decision | null {
+  if (work.decision.tag !== ValueSourceTag.Literal) return null;
+  const key = work.decision.value;
+  const carried = programDecisionDefinitions(program);
+  const chosen = callBindingSelects(work.binding, callerDeployment, (definition) => definition.key === key, carried.map(([definition]) => definition));
+  if (chosen.length !== 1) return null;
+  return carried.find(([definition]) => definitionRefEquals(definition, chosen[0]!))?.[1] ?? null;
 }
 
 /** The process-level elements of a called process. */

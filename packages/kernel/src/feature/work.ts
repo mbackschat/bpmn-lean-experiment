@@ -58,6 +58,7 @@ import {
   workResults,
   valueSourceLiteral,
   TaskOperations,
+  programCallerDeployment,
 } from "../il/types.js";
 import {
   EffectOutcomeTag,
@@ -475,7 +476,8 @@ function enterLocal(program: Program, header: Header, payload: ActivityPayload, 
  * task makes against the variables visible from its scope occurrence, and its evaluation.
  */
 export interface WorkHooks {
-  readonly runDecision: (program: Program, work: RuleWork, variables: readonly Binding[]) => Result<readonly [readonly Binding[], DecisionEvaluation]>;
+  readonly runDecision: (program: Program, callerDeployment: number | null, work: RuleWork, variables: readonly Binding[]) =>
+    Result<readonly [readonly Binding[], DecisionEvaluation]>;
   readonly criteriaHold: (state: State, scope: ScopeOccurrenceId, criteria: readonly CorrelationMatch[]) => Result<boolean>;
   /** `feature/subscriptions/delivery.ts#payloadBindings`: what a Message payload writes through the outputs that read it. */
   readonly payloadBindings: (ctx: Ctx, nowMs: number, outputs: readonly Mapping[], payload: Value) => Result<readonly Binding[]>;
@@ -602,7 +604,7 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
       }, occurrence, stateCrossJob(ctx.program, entered, occurrence)));
     }
     case WorkTag.Rule:
-      return evaluateDecision(hooks, ctx, payload, work.payload, occurrence, entered);
+      return evaluateDecision(hooks, ctx, header, work.payload, occurrence, entered);
     case WorkTag.Call:
       if (!begunByToken) return failed(FailureTag.Unsupported, "scope-implicit-start");
       return Call.invoke(ctx, header, work.payload, occurrence, entered);
@@ -618,10 +620,10 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
  * the result where that write left it, behind an earlier output's write of its name unless a task-local holds it
  * (`ctxOutputReads`), and a result no output reads is no error.
  */
-function evaluateDecision(hooks: WorkHooks, ctx: Ctx, _payload: ActivityPayload, work: RuleWork, occurrence: Occurrence,
+function evaluateDecision(hooks: WorkHooks, ctx: Ctx, header: Header, work: RuleWork, occurrence: Occurrence,
   begun: State): Outcome {
   const scope = ownScope(begun, occurrence.id, occurrence.scope);
-  const decided = hooks.runDecision(ctx.program, work, evalContext(begun, ctx.program, scope).variables);
+  const decided = hooks.runDecision(ctx.program, programCallerDeployment(ctx.program, header), work, evalContext(begun, ctx.program, scope).variables);
   if (!decided.ok) return decided;
   const [writes, evaluation] = decided.value;
   const state = recordDecision(begun, { occurrence: keyOf(begun, occurrence), evaluation });

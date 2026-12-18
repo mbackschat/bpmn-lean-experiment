@@ -1881,9 +1881,13 @@
               }
             }
           },
-          "requires": []
+          "requires": [],
+          "version": null,
+          "versionTag": null
         }
-      ]
+      ],
+      "deployment": null,
+      "tenant": null
     }
   ],
   "scriptResources": [],

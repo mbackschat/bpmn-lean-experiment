@@ -982,10 +982,22 @@ def calledProcessFor (program : Program) (resolution : CalledElementResolution) 
 def callsRoot (program : Program) (resolution : CalledElementResolution) (work : CallWork) : Bool :=
   work.namesDefinition resolution { key := program.identity.processId, «namespace» := program.identity.«namespace» }
 
-/-- The decision a DMN resource the program carries declares under `key`; admission refuses a key two resources
-declare (`decision.duplicateId`). -/
-def decision? (program : Program) (key : String) : Option Decision :=
-  (program.decisionResources.flatMap (·.decisions)).find? (·.id == key)
+/-- Every decision the program carries with its definition identity: its id as the key, its version and tag, and its
+resource's deployment, tenant and digest. -/
+def decisionDefinitions (program : Program) : List (DefinitionRef × Decision) :=
+  program.decisionResources.flatMap fun resource => resource.decisions.map fun decision =>
+    ({ key := decision.id, version := decision.version, versionTag := decision.versionTag
+       deployment := resource.deployment, tenant := resource.tenant, sourceSha256 := some resource.sourceSha256 }, decision)
+
+/-- The decision a Business Rule Task's work selects for a caller deployed at `callerDeployment`: the one definition its
+literal key and binding admit (`CallBinding.selects`), `none` for an expression key, none or several. Admission refuses
+a key two resources declare (`decision.duplicateId`), so under the admitted `latest` binding the key alone decides. -/
+def decisionFor? (program : Program) (callerDeployment : Option Nat) (work : RuleWork) : Option Decision := do
+  let key ← work.decision.literal?
+  let carried := program.decisionDefinitions
+  match work.binding.selects callerDeployment (·.key == key) (carried.map (·.1)) with
+  | [chosen] => (carried.find? (·.1 == chosen)).map (·.2)
+  | _ => none
 
 /-- The process-level elements of a called process. -/
 def processChildren (program : Program) (process : CalledProcess) : List Element :=

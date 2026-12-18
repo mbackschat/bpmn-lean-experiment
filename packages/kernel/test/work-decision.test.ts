@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import {
   any, b, between, cmp, decision, eq, grades, input, lit, n, nil, not, output, resource, rootValue, rule, ruleProgram, s,
-  started, table, tests,
+  started, startedUngated, table, tests,
 } from "./decision-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -188,4 +188,19 @@ test("a mapped result outside the value domain is unsupported, one more matching
 test("a dash and an empty entry both match", () => {
   const logic = oneOutput([input("score"), input("channel", "string")], [rule("r1", [any, any], [lit.str("both")])]);
   assert.deepEqual(rootValue(run(logic, { channel: s("web"), score: s("1") }), "grade"), str("both"));
+});
+
+test("a Business Rule Task's binding selects among the carried definitions of its key, as a Call's does (R-38)", () => {
+  // Admission refuses a pin (`work.rule.binding`) and a key two resources declare (`decision.duplicateId`); the shape
+  // selects through `CallBinding.selects` already, so admitting the pins later reinterprets no accepted model.
+  const labelled = (label: string, version: number, versionTag: string): Json =>
+    ({ ...decision("d", oneOutput([], [rule("r1", [], [lit.str(label)])])), version, versionTag });
+  const resources = [resource([labelled("one", 1, "first")]), resource([labelled("two", 2, "second")])];
+  const graded = (binding: Json) =>
+    rootValue(startedUngated(ruleProgram({ resultVariable: "grade", resultMapping: "singleEntry", binding }, resources), {}), "grade");
+  assert.deepEqual(graded("latest"), str("two"));
+  assert.deepEqual(graded({ version: { value: { literal: { value: "1" } } } }), str("one"));
+  assert.deepEqual(graded({ versionTag: { value: { literal: { value: "second" } } } }), str("two"));
+  assert.deepEqual(startedUngated(ruleProgram({ binding: { version: { value: { literal: { value: "3" } } } } }, resources), {}),
+    unsupported("work-rule-decision-missing"));
 });

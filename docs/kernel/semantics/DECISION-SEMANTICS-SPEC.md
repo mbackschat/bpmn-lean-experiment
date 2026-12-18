@@ -282,11 +282,18 @@ structure Decision where
   id : String
   logic : DecisionLogic
   requires : List String := []                   -- refused `decision.requirements`
+  version : Option Nat := none                   -- the definition's version for its key; a population's to stamp
+  versionTag : Option String := none             -- `camunda:versionTag`; the reader refuses the attribute
 structure DecisionResource where
   sourceSha256 : String
   namespace : String                             -- other than DMN 1.3 refused `decision.namespace`
   expressionLanguage : Option String := none     -- other than FEEL 1.3 refused `decision.expressionLanguage`
   decisions : List Decision
+  deployment : Option Nat := none                -- the carrying deployment; a population's to stamp
+  tenant : Option String := none                 -- its tenant; a population's to stamp
+-- A decision's definition identity is its id as the key with these fields (`Program.decisionDefinitions`); a Business
+-- Rule Task selects among them by its binding through the rule a Call's callee is selected by (`CallBinding.selects`,
+-- `Program.decisionFor?`), the latest binding alone admitted (`work.rule.binding`, R-38).
 -- Program gains `decisionResources : List DecisionResource := []`.
 -- RuleWork gains `tenant : Option ValueSource := none` (refused `work.rule.tenant`).
 ```

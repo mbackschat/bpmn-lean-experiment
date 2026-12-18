@@ -511,8 +511,8 @@ theorem beginReads_script (program : Program) (header : Header) (work : ScriptWo
 
 /-- A Business Rule Task whose literal key names a decision table reads each variable input of that table. -/
 theorem beginReads_rule (program : Program) (header : Header) (work : RuleWork) (envelope : Envelope)
-    {key : String} {decision : Decision} {table : DecisionTable} (keyed : work.decision.literal? = some key)
-    (found : program.decision? key = some decision) (logic : decision.logic = .table table) {input : DecisionInput}
+    {decision : Decision} {table : DecisionTable}
+    (found : program.decisionFor? (program.callerDeployment header) work = some decision) (logic : decision.logic = .table table) {input : DecisionInput}
     {name : String} (listed : input ∈ table.inputs) (reads : input.expression = .variable name) :
     (beginReads program (.activity header { work := .rule work, envelope })).all = true ∨
       name ∈ (beginReads program (.activity header { work := .rule work, envelope })).names := by
@@ -520,18 +520,18 @@ theorem beginReads_rule (program : Program) (header : Header) (work : RuleWork) 
       | .variable name => some name
       | .foreign _ => none :=
     List.mem_filterMap.mpr ⟨input, listed, by simp only [reads]⟩
-  rcases inputs : decisionInputs program work with _ | names
+  rcases inputs : decisionInputs program (program.callerDeployment header) work with _ | names
   · left
     simp only [NameSet.union, beginReads, envelope?_activity, Option.map_some, Option.getD_some, workReads, activity?_activity,
-      reader?_rule, Option.bind_some, inputs, Option.map_none, Option.getD_none, Bool.or_true, Bool.true_or]
+      reader?_rule, Option.bind_some, header_activity, inputs, Option.map_none, Option.getD_none, Bool.or_true, Bool.true_or]
   · right
     have mem : name ∈ names := by
-      simp only [decisionInputs, keyed, found, logic, Option.bind_eq_bind, Option.bind_some] at inputs
+      simp only [decisionInputs, found, logic, Option.bind_eq_bind, Option.bind_some] at inputs
       split at inputs
       · cases inputs; exact named
       · cases inputs
     simp only [NameSet.union, beginReads, envelope?_activity, Option.map_some, Option.getD_some, workReads, activity?_activity,
-      reader?_rule, Option.bind_some, inputs, List.mem_append, mem, true_or, or_true]
+      reader?_rule, Option.bind_some, header_activity, inputs, List.mem_append, mem, true_or, or_true]
 
 /-! ## The account holds each site's names -/
 

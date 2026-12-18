@@ -95,19 +95,18 @@ export function callWorkNamesDefinition(resolution: CalledElementResolution, wor
 }
 
 /**
- * The definitions among `carried` a Call's selector admits for a caller deployed at `callerDeployment`: the eligible ones
- * it targets, narrowed by its binding. `latest` keeps the highest version; `deployment` the caller's own deployment; a
- * literal `version` or `versionTag` the definitions carrying it; an expression admits none. A definition no population
- * stamped is version 1, as every process of a single-instance program is its one deployment's first
+ * Lean's `CallBinding.selects`: the definitions among `carried` a selector admits under `binding` for a caller deployed at
+ * `callerDeployment`, the eligible ones it `names`, narrowed by the binding, one rule for a Call's callee and a Business
+ * Rule Task's decision (R-38). `latest` keeps the highest version; `deployment` the caller's own deployment; a literal
+ * `version` or `versionTag` the definitions carrying it; an expression admits none. A definition no population stamped is
+ * version 1, as every process of a single-instance program is its one deployment's first
  * (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#deployments). More than one result is an ambiguous selector, none a missing one.
  */
-export function callWorkSelects(resolution: CalledElementResolution, callerDeployment: number | null, work: CallWork,
+export function callBindingSelects(binding: CallBinding, callerDeployment: number | null, names: (definition: DefinitionRef) => boolean,
   carried: readonly DefinitionRef[]): readonly DefinitionRef[] {
-  const targets = carried.filter((definition) =>
-    definitionRefEligibleFor(callerDeployment, definition) && callWorkNamesDefinition(resolution, work, definition));
+  const targets = carried.filter((definition) => definitionRefEligibleFor(callerDeployment, definition) && names(definition));
   const literal = (value: ValueSource, keep: (text: string, definition: DefinitionRef) => boolean): readonly DefinitionRef[] =>
     value.tag === ValueSourceTag.Literal ? targets.filter((definition) => keep(value.value, definition)) : [];
-  const binding = work.binding;
   if (binding.tag === CallBindingTag.Latest) {
     const highest = targets.reduce((top, definition) => Math.max(top, definition.version ?? 1), 1);
     return targets.filter((definition) => (definition.version ?? 1) === highest);
@@ -121,4 +120,10 @@ export function callWorkSelects(resolution: CalledElementResolution, callerDeplo
     });
   }
   return literal(binding.value, (text, definition) => definition.versionTag === text);
+}
+
+/** Lean's `CallWork.selects`: `callBindingSelects` over the carried definitions a Call's target names. */
+export function callWorkSelects(resolution: CalledElementResolution, callerDeployment: number | null, work: CallWork,
+  carried: readonly DefinitionRef[]): readonly DefinitionRef[] {
+  return callBindingSelects(work.binding, callerDeployment, (definition) => callWorkNamesDefinition(resolution, work, definition), carried);
 }

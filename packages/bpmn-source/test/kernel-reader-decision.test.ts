@@ -69,6 +69,8 @@ test("a resource is read with its namespace, digest and one decision table", asy
   assert.deepEqual(read_.decisions[0], {
     id: "d",
     requires: [],
+    version: null,
+    versionTag: null,
     logic: { table: { value: {
       hitPolicy: "unique",
       aggregation: null,
@@ -131,7 +133,8 @@ test("hit policies, aggregators, a literal-expression decision and information r
     <literalExpression id="L" expressionLanguage="juel"><text>1</text></literalExpression></decision>
 </definitions>`);
   assert.deepEqual(literalDecision.decisions[0], { id: "d", logic: { literalExpression: { value: {
-    variable: { name: "grade", typeRef: "long" }, language: "juel", text: "1" } } }, requires: ["#e"] });
+    variable: { name: "grade", typeRef: "long" }, language: "juel", text: "1" } } }, requires: ["#e"], version: null,
+    versionTag: null });
 });
 
 test("the six typeRef names CIB registers a transformer for are read; another spelling is foreign", async () => {
@@ -157,7 +160,7 @@ test("a decision table's variable, which CIB reads only beside a literal express
 test("another DMN namespace is kept with its namespace alone, for admission to refuse whole", async () => {
   const older = await resource(dmn(scoreTable(["-"]), "", "http://www.omg.org/spec/DMN/20180521/MODEL/"));
   assert.deepEqual(older, { sourceSha256: older.sourceSha256, namespace: "http://www.omg.org/spec/DMN/20180521/MODEL/",
-    expressionLanguage: null, decisions: [] });
+    expressionLanguage: null, decisions: [], deployment: null, tenant: null });
 });
 
 test("a decision task names its decision literally and carries its tenant; a delegate beside it is not carried", async () => {
@@ -179,6 +182,9 @@ test("what the reader cannot read faithfully is refused with its stable code", a
   assert.equal(await refusal(ok.replace(`<decision id="d" name="D">`, `<decision id="d" name="D" extra="1">`)), ReadRefusalCode.ParserWarning);
   assert.equal(await refusal(ok.replace(`<decision id="d" name="D">`,
     `<decision id="d" name="D" xmlns:camunda="http://camunda.org/schema/1.0/dmn" camunda:historyTimeToLive="1">`)), ReadRefusalCode.UnknownAttribute);
+  // A decision's version tag, which the IL carries (`Decision.versionTag`, R-38), is not read yet.
+  assert.equal(await refusal(ok.replace(`<decision id="d" name="D">`,
+    `<decision id="d" name="D" xmlns:camunda="http://camunda.org/schema/1.0/dmn" camunda:versionTag="v1">`)), ReadRefusalCode.UnknownAttribute);
   assert.equal(await refusal(ok.replace(` name="D"`, "")), ReadRefusalCode.DecisionSchema);
   assert.equal(await refusal(ok.replace(`<decisionTable id="T">`, `<decisionTable id="T" hitPolicy="LAST">`)), ReadRefusalCode.DecisionSchema);
   assert.equal(await refusal(ok.replace(`<decisionTable id="T">`, `<decisionTable id="T" hitPolicy="COLLECT" aggregation="AVG">`)),

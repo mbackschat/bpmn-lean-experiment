@@ -96,14 +96,14 @@ theorem script_il_reads_all (program : Program) (header : Header) (work : Script
 table reads, in the IL's one account, each variable input of that table, as its decision does
 (`Kernel.Feature.Decision.readInput`); P14's `rule_il_reads_nothing` showed the account reading none. -/
 theorem rule_il_reads_inputs (program : Program) (header : Header) (work : RuleWork) (envelope : Envelope)
-    {key : String} {decision : Decision} {table : DecisionTable} (keyed : work.decision.literal? = some key)
-    (found : program.decision? key = some decision) (logic : decision.logic = .table table) {input : DecisionInput}
+    {decision : Decision} {table : DecisionTable}
+    (found : program.decisionFor? (program.callerDeployment header) work = some decision) (logic : decision.logic = .table table) {input : DecisionInput}
     {name : String} (listed : input ∈ table.inputs) (reads : input.expression = .variable name) :
     (footprint program (.activity header { work := .rule work, envelope })).reads.all = true ∨
       name ∈ (footprint program (.activity header { work := .rule work, envelope })).reads.names := by
   unfold footprint
   exact NameSet.union_holds (.inl (NameSet.union_holds (.inl (NameSet.union_holds
-    (.inl (beginReads_rule program header work envelope keyed found logic listed reads))))))
+    (.inl (beginReads_rule program header work envelope found logic listed reads))))))
 
 /-- A subject the program does not declare reads and writes nothing. -/
 theorem subjectData_missing {program : Program} {subject : ElementId} (missing : program.element? subject = none) :

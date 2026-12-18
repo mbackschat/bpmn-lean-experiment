@@ -37,9 +37,10 @@ export const rule = (id: string, inputs: Array<Json | string>, outputs: Array<Js
   ({ id, inputs, outputs: outputs.map((entry) => (entry === "blank" || (typeof entry === "object" && "foreign" in entry) ? entry : out(entry))) });
 export const table = (hitPolicy: string, inputs: Json[], outputs: Json[], rules: Json[], aggregation: string | null = null): Json =>
   ({ table: { value: { hitPolicy, aggregation, inputs, outputs, rules } } });
-export const decision = (id: string, logic: Json, requires: string[] = []): Json => ({ id, logic, requires });
+export const decision = (id: string, logic: Json, requires: string[] = []): Json =>
+  ({ id, logic, requires, version: null, versionTag: null });
 export const resource = (decisions: Json[], over: Json = {}): Json =>
-  ({ sourceSha256: "0".repeat(64), namespace: dmn13, expressionLanguage: null, decisions, ...over });
+  ({ sourceSha256: "0".repeat(64), namespace: dmn13, expressionLanguage: null, decisions, deployment: null, tenant: null, ...over });
 
 /** `< 50`, `[40..70]` and `> 60` on the Integer `score`, the three overlapping rules of the hit-policy witnesses. */
 export function grades(id: string, hitPolicy: string, labels: [string, string, string] = ["low", "mid", "high"]): Json {
@@ -67,9 +68,17 @@ export const nil: Json = { kind: "null" };
 
 /** The outcome of starting `program` with `variables`; the program must be admitted. */
 export function started(program: Json, variables: Record<string, Json>): Outcome {
+  return startedUngated(program, variables, true);
+}
+
+/**
+ * The outcome of starting `program` with `variables` whether or not admission admits it, for a shape a later stage admits
+ * (R-38's decision pins); `admitted` asserts admission first.
+ */
+export function startedUngated(program: Json, variables: Record<string, Json>, admitted = false): Outcome {
   const decoded = decodeProgram(wired(program));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-  assert.equal(admit(decoded.value), null, "the program is admitted");
+  if (admitted) assert.equal(admit(decoded.value), null, "the program is admitted");
   const stimulus = stimulusFromJson({
     commandId: "start", kind: "start", instanceId: "I",
     variables: Object.entries(variables).map(([name, value]) => ({ name, value })),

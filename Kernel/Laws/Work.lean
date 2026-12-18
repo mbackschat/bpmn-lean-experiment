@@ -642,9 +642,9 @@ theorem crossedEffect_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ct
 
 /-- A decision task's result write and completion keep `inv`. -/
 theorem evaluateDecision_keeps {inv : State → Prop} (ops : WorkOps program inv) {hooks : Feature.Work.WorkHooks} {ctx : Ctx}
-    {payload : ActivityPayload} {work : RuleWork} {occurrence : Occurrence} {state after : State} (holds : inv state)
+    {header : Header} {work : RuleWork} {occurrence : Occurrence} {state after : State} (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (ran : Feature.Work.evaluateDecision hooks ctx payload work occurrence state = .ok after) : inv after := by
+    (ran : Feature.Work.evaluateDecision hooks ctx header work occurrence state = .ok after) : inv after := by
   unfold Feature.Work.evaluateDecision at ran
   simp only [bind, Except.bind] at ran
   repeat' split at ran

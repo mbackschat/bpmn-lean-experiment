@@ -231,10 +231,10 @@ def mapResult (mapping : DecisionResultMapping) (results : List (List (String ×
 variable, since CIB applies no mapper then and its `decisionResult` is transient (`DecisionEvaluationUtil.java:79-87`);
 and the evaluation itself, which CIB records in its history either way.
 The mapped value lies in the value domain as every variable value does; CIB stores one of any size (CIB-LIM-0140). -/
-def runDecision (program : Program) (work : RuleWork) (variables : List (String × Value)) :
+def runDecision (program : Program) (callerDeployment : Option Nat) (work : RuleWork) (variables : List (String × Value)) :
     Except Failure (List (String × Value) × DecisionEvaluation) := do
-  let some key := work.decision.literal? | .error (.unsupported "work-rule-decision-expression")
-  let some decision := program.decision? key | .error (.unsupported "work-rule-decision-missing")
+  let some _ := work.decision.literal? | .error (.unsupported "work-rule-decision-expression")
+  let some decision := program.decisionFor? callerDeployment work | .error (.unsupported "work-rule-decision-missing")
   let .table table := decision.logic | .error (.unsupported "decision-logic")
   let (inputs, selected) ← tableResults table variables
   let evaluation := { decision := decision.id, inputs

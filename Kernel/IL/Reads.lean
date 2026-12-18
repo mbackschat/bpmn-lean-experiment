@@ -100,9 +100,8 @@ def copyReads (copies : List VariableCopy) : NameSet :=
 a decision key that is an expression or names no decision, a decision without a table, an input that is no variable.
 Admission refuses each (`work.rule.decisionExpression`, `work.rule.decisionMissing`, `decision.logic`,
 `decision.literalExpression`, `decision.inputExpression`), so `workReads` counts every name for them only to stay an over-approximation. -/
-def decisionInputs (program : Program) (work : RuleWork) : Option (List String) := do
-  let key ← work.decision.literal?
-  let decision ← program.decision? key
+def decisionInputs (program : Program) (callerDeployment : Option Nat) (work : RuleWork) : Option (List String) := do
+  let decision ← program.decisionFor? callerDeployment work
   match decision.logic with
   | .table table =>
     let names := table.inputs.filterMap fun input => match input.expression with
@@ -133,7 +132,8 @@ def workReads (program : Program) (element : Element) : NameSet :=
   let work := element.activity?.map (·.2.work)
   let read : NameSet := match work.bind Work.reader? with
     | some (.inl _) => { all := true }
-    | some (.inr rule) => ((decisionInputs program rule).map fun names => { names }).getD { all := true }
+    | some (.inr rule) =>
+      ((decisionInputs program (program.callerDeployment element.header) rule).map fun names => { names }).getD { all := true }
     | none => {}
   read.union ((((work.bind Work.user?).map (userReads program.options)).getD {}).union
     (((work.bind Work.call?).map callReads).getD {}))

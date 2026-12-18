@@ -78,20 +78,20 @@ def CallWork.namesDefinition (resolution : CalledElementResolution) (work : Call
     | .literal key => key == definition.key
     | .expression _ => false
 
-/-- The definitions among `carried` a Call's selector admits for a caller deployed at `callerDeployment`: the eligible
-ones it targets, narrowed by its binding. `latest` keeps the highest version; `deployment` the caller's own deployment;
-a literal `version` or `versionTag` the definitions carrying it; an expression admits none. A definition no population
-stamped is version 1, as every process of a single-instance program is its one deployment's first
+/-- The definitions among `carried` a selector admits under `binding` for a caller deployed at `callerDeployment`: the
+eligible ones it `names`, narrowed by the binding, one rule for a Call's callee and a Business Rule Task's decision
+(R-38). `latest` keeps the highest version; `deployment` the caller's own deployment; a literal `version` or
+`versionTag` the definitions carrying it; an expression admits none. A definition no population stamped is version 1,
+as every process of a single-instance program is its one deployment's first
 (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#deployments). More than one result is an ambiguous selector, none a missing one. -/
-def CallWork.selects (resolution : CalledElementResolution) (callerDeployment : Option Nat) (work : CallWork)
+def CallBinding.selects (binding : CallBinding) (callerDeployment : Option Nat) (names : DefinitionRef → Bool)
     (carried : List DefinitionRef) : List DefinitionRef :=
-  let targets := carried.filter fun definition =>
-    definition.eligibleFor callerDeployment && work.namesDefinition resolution definition
+  let targets := carried.filter fun definition => definition.eligibleFor callerDeployment && names definition
   let literal (value : ValueSource) (keep : String → DefinitionRef → Bool) : List DefinitionRef :=
     match value with
     | .literal text => targets.filter (keep text)
     | .expression _ => []
-  match work.binding with
+  match binding with
   | .latest =>
     let highest := targets.foldl (fun top definition => max top (definition.version.getD 1)) 1
     targets.filter (·.version.getD 1 == highest)
@@ -102,5 +102,11 @@ def CallWork.selects (resolution : CalledElementResolution) (callerDeployment : 
     | some number => decide (0 ≤ number) && definition.version.getD 1 == number.toNat
     | none => false
   | .versionTag value => literal value fun text definition => definition.versionTag == some text
+
+/-- The carried definitions a Call's selector admits for a caller deployed at `callerDeployment` (`CallBinding.selects`
+over the definitions its target names). -/
+def CallWork.selects (resolution : CalledElementResolution) (callerDeployment : Option Nat) (work : CallWork)
+    (carried : List DefinitionRef) : List DefinitionRef :=
+  work.binding.selects callerDeployment (work.namesDefinition resolution) carried
 
 end Kernel

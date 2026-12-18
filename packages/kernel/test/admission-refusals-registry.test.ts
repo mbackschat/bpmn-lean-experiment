@@ -292,7 +292,8 @@ test("registry: a refused check skips every check that reads its guarantee, and 
 test("registry: a retained extension, a process not marked executable and a refused DMN resource skip no element check", () => {
   // Nothing after those checks reads their guarantee, so each refusal is reported beside the elements' refusals.
   const planted = { ...twoSends(base()), executable: false, retainedExtensions: [ttlRetained],
-    decisionResources: [{ sourceSha256: "0".repeat(64), namespace: "urn:other", expressionLanguage: null, decisions: [] }] };
+    decisionResources: [{ sourceSha256: "0".repeat(64), namespace: "urn:other", expressionLanguage: null, decisions: [], deployment: null,
+      tenant: null }] };
   const report = admitAll(decoded(planted));
   assert.deepEqual(report.refusals.map((refusal) => [refusal.code, refusal.element]), [
     ["process.notExecutable", (base().identity as Json).processId as string],

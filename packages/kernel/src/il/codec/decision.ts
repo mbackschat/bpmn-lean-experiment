@@ -106,5 +106,9 @@ export const decisionResource = struct<DecisionResource>("DecisionResource", {
   sourceSha256: string,
   namespace: string,
   expressionLanguage: option(string),
-  decisions: list(struct("Decision", { id: string, logic: decisionLogic, requires: list(string) })),
+  decisions: list(struct("Decision", {
+    id: string, logic: decisionLogic, requires: list(string), version: option(nat), versionTag: option(string),
+  })),
+  deployment: option(nat),
+  tenant: option(string),
 });

@@ -930,7 +930,7 @@ function work(program: Program, header: Header, payload: ActivityPayload, readin
     case WorkTag.Script:
       return script(program.options, assigned.payload);
     case WorkTag.Rule:
-      return ruleAcrossDeployments(program, header) ?? Decision.task(program, assigned.payload, payload.envelope);
+      return ruleAcrossDeployments(program, header) ?? Decision.task(program, header, assigned.payload, payload.envelope);
     case WorkTag.Call:
       return loopedCallInputs(payload.envelope, assigned.payload) ?? call(program, header, assigned.payload);
   }
