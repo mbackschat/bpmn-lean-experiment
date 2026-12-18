@@ -286,7 +286,7 @@ function fanIn(root: string): ReadonlyArray<{ producer: string; fields: Readonly
 }
 
 test("a field applying a Signal constructor or a State primitive is a producing field and a comment, a longer name or a projection is not", () => {
-  withTree({ "Kernel/State.lean": signalType + stateFile, "Kernel/Laws/Ends.lean": producerLaws }, (root) => {
+  withTree({ "Kernel/State/Signal.lean": signalType, "Kernel/State.lean": stateFile, "Kernel/Laws/Ends.lean": producerLaws }, (root) => {
     assert.deepEqual(fanIn(root), [
       { producer: "cancel", fields: ["Ends.viaDot"], records: 1, files: 1 },
       { producer: "complete", fields: ["Ends.viaCtor", "Ends.viaDot"], records: 1, files: 1 },
@@ -297,13 +297,13 @@ test("a field applying a Signal constructor or a State primitive is a producing 
 
 test("a structure outside Laws and Proofs does not count as a producing record", () => {
   const outside = producerLaws.replace("Ends", "Outside");
-  withTree({ "Kernel/State.lean": signalType + stateFile, "Kernel/Run/Outside.lean": outside }, (root) => {
+  withTree({ "Kernel/State/Signal.lean": signalType, "Kernel/State.lean": stateFile, "Kernel/Run/Outside.lean": outside }, (root) => {
     assert.deepEqual(fanIn(root), []);
   });
 });
 
 test("the fan-in section lists producers with their field, record and file counts", () => {
-  withTree({ "Kernel/State.lean": signalType + stateFile, "Kernel/Laws/Ends.lean": producerLaws }, (root) => {
+  withTree({ "Kernel/State/Signal.lean": signalType, "Kernel/State.lean": stateFile, "Kernel/Laws/Ends.lean": producerLaws }, (root) => {
     const lines = formatCensus(censusOf(root)).split("\n");
     const at = lines.indexOf("# fan-in");
     assert.deepEqual(lines.slice(at, at + 5), ["# fan-in", "producer\tfields\trecords\tfiles", "cancel\t1\t1\t1", "complete\t2\t1\t1", "openItem\t1\t1\t1"]);
@@ -314,7 +314,7 @@ test("delta mode reports a new and a gone producing field of a changed producer 
   const before = "namespace Kernel\nstructure Ends where\n  oldField : ∀ n, Signal.complete n = Signal.complete n\n  stays : ∀ n, [Signal.cancel n] = []\nend Kernel\n";
   const after = "namespace Kernel\nstructure Ends where\n  newField : ∀ n, .complete n = Signal.complete n\n  stays : ∀ n, [Signal.cancel n] = []\nend Kernel\n";
   const grown = after.replace("end Kernel", "  extra : ∀ n, [.complete n] = []\nend Kernel");
-  withTree({ "Kernel/State.lean": signalType, "Kernel/Laws/Ends.lean": before }, (repository) => {
+  withTree({ "Kernel/State/Signal.lean": signalType, "Kernel/Laws/Ends.lean": before }, (repository) => {
     git(repository, "init", "--quiet");
     git(repository, "add", "-A");
     git(repository, "commit", "--quiet", "-m", "base");

@@ -8,6 +8,8 @@ import {
   ActivationRole, compareIssue, compareOccurrenceId, type Issue, issueText, type OccurrenceId, orientKeyOrder, type ScopeOccurrenceId,
 } from "./slots.js";
 import { jobPhaseView, type OpenKind, openKindView } from "./wait.js";
+/** Re-exported for `token.ts`, as Lean's `Kernel.State.Token` sees `Kernel.State.Slots` only through this module. */
+export type { Leave, Resume } from "./slots.js";
 import { type OrderedMap, orderedGet, orderedInsert, orderedOfSortedChecked, orderedValues } from "./map.js";
 
 /** The role an open item plays for its occurrence (KD1's item role). */

@@ -622,7 +622,7 @@ function vocabularies(m: Model): Map<string, Set<string>> {
   }
   return new Map([
     ["hook", only("Hooks", "Kernel/Hooks.lean", (t) => t.fields)],
-    ["signal", only("Signal", "Kernel/State.lean", (t) => t.ctors)],
+    ["signal", only("Signal", "Kernel/State/Signal.lean", (t) => t.ctors)],
     ["mutator", mutators],
     ["phase", phases],
   ]);

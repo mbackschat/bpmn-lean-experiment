@@ -14,6 +14,7 @@ import all Kernel.State
 import all Kernel.State.Variables
 import all Kernel.State.Raise
 import all Kernel.State.Failure
+import all Kernel.State.Signal
 
 /-! # Laws of the kernel state: the operations
 

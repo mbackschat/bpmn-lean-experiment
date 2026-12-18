@@ -366,6 +366,7 @@ public import Kernel.State.Removal
 public import Kernel.State.Rename
 public import Kernel.State.Request
 public import Kernel.State.Root
+public import Kernel.State.Signal
 public import Kernel.State.Slots
 public import Kernel.State.Summarized
 public import Kernel.State.Token

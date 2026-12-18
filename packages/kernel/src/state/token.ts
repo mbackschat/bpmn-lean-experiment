@@ -10,6 +10,10 @@ import type { ItemKey } from "./items.js";
 import { type Continuation, flowContinuation, type OccurrenceId, type ScopeOccurrenceId } from "./occurrence.js";
 import type { InstanceFailure } from "./raise.js";
 import { type Issue, type OccurrenceName, reachKey, ReachKeyTag, type ReachEntry } from "./reach.js";
+/** Re-exported for `signal.ts`, as Lean's `Kernel.State.Signal` sees these modules only through this one. */
+export type { Binding, Fired, InstanceFailure, ItemKey, OccurrenceId, OccurrenceName, ScopeOccurrenceId };
+export type { Leave, Resume } from "./items.js";
+export type { Origin, Raised } from "./raise.js";
 
 /**
  * What `Step.begin` starts: `reserved` names a subscription's reservation to begin instead of a fresh occurrence; for an

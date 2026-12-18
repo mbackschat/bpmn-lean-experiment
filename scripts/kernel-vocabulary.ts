@@ -32,7 +32,7 @@ export const enumerations: ReadonlyArray<readonly [string, string, string]> = [
   ["placementSite", "Kernel/State/Input.lean", "PlacementSite"],
   ["effectOutcome", "Kernel/State/Input.lean", "EffectOutcome"],
   ["waitKind", "Kernel/State/Wait.lean", "OpenKind"],
-  ["instanceStatus", "Kernel/State.lean", "InstanceStatus"],
+  ["instanceStatus", "Kernel/State/Signal.lean", "InstanceStatus"],
   ["failure", "Kernel/State/Failure.lean", "FailureOf"],
   ["scopeRole", "Kernel/Publish.lean", "ScopeRole"],
 ];
