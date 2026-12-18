@@ -1199,6 +1199,27 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/event-subprocess-before-jobs/both-marked.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/event-subprocess-before-jobs/error-marked.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/event-subprocess-before-jobs/non-interrupting-timer.cibseven-evidence.json",
+    "firstDifference": "trace[3].outcome",
+    "owners": [
+      "CIB-LIM-0139"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/event-subprocess-boundary/deployment-and-ordinary-work.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -2718,6 +2739,20 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/process-listeners/called-end-listener-raises.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/process-listeners/called-start-listener-raises.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/process-listeners/cancel-called-by-boundary.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -2869,6 +2904,104 @@
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0024"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-execution-api/cancelled-end-event-subprocess.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-execution-api/cancelled-end-scope-task.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-execution-api/cancelled-end-subprocess.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-execution-api/conditional-after-script-baseline.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-execution-api/conditional-after-script-with-result.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-execution-api/conditional-after-script-without-result.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-execution-api/local-in-boundary-host.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits.length",
+    "owners": [
+      "CIB-LIM-0052"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-execution-api/local-in-parallel-instances.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits.length",
+    "owners": [
+      "CIB-LIM-0052"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-execution-api/local-in-sequential-instances.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits[0].detail.assignee",
+    "owners": [
+      "CIB-LIM-0052"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-execution-api/local-in-subprocess.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits[0].detail.assignee",
+    "owners": [
+      "CIB-LIM-0052"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-execution-api/set-variables-plain.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits[0].detail.assignee",
+    "owners": [
+      "CIB-LIM-0052"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-execution-api/set-variables-recorded.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits[0].detail.assignee",
+    "owners": [
+      "CIB-LIM-0052"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-execution-api/transition-id-async-loop.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-execution-api/transition-id-sites.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
     ]
   },
   {
