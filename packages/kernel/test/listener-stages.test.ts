@@ -225,6 +225,19 @@ test("a cancelled task's end listener reads its removed frame; a write that fram
   assert.deepEqual(names.filter(([name]) => name === "loc" || name === "z"), [["z", kernelInt(7)]]);
 });
 
+test("an end listener whose raise an enclosing Sub-Process's Error boundary catches is not asked again as that removal cancels its task", () => {
+  // CIB runs only built-in listeners on an execution whose end listener failed (`PvmExecutionImpl.java:362-368`), which
+  // `State.endRaised` carries to the removal of the Sub-Process that takes the raising task.
+  const keyed = decodedCib(model([
+    start("S"), scope("P", "embedded", {}, { boundaries: [boundary("B", errorTrigger({ code: "E1" }), { outgoing: ["b1"] })] }), end("E"), end("BE"),
+    start("PS", null, [], "P"), activity("T", userWork(), { listeners: [handler("end")] }, "P"), end("PE", "none", "P"),
+  ], [flow("f1", "S", "P"), flow("f2", "P", "E"), flow("b1", "B", "BE"), flow("p1", "PS", "T"), flow("p2", "T", "PE")])(base()));
+  const outcome = step(keyed, started(keyed), completeT([answerAt(0, raising("E1"))]));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual([began(outcome.value, "BE"), began(outcome.value, "PE")], [true, false]);
+  assert.deepEqual(entriesOf(outcome.value.endRaised), []);
+});
+
 test("a cancellation's end listener that raises rolls the input back as listener-cancel-raised", () => {
   const keyed = enclosedTask();
   assert.deepEqual(step(keyed, started(keyed), completeT([answerAt(0, ranHit), cancelAnswer(0, raising("E1"))])),
