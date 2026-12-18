@@ -522,7 +522,9 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
   let place := localPlace ctx item.element item.id.occurrence item.scope state
   let locals (values : List (String × Value)) := if rule == .outputSet then [] else values
   match outcome with
-  | .success patch => do
+  | .success patch workerLocals => do
+    -- dynamic-only(mechanism CIB-LIM-0090): a worker's locals are an input; their placement through `localPlace` lands with R-N3
+    if !workerLocals.isEmpty then .error (.unsupported "effect-worker-locals")
     admitValues ctx.program.options.bounds (patch.map (·.2))
     let results := (activity.map (·.work.results)).getD []
     let (own, rest) := patch.partition fun (name, _) => results.contains name
@@ -546,7 +548,9 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
     .ok ((raisedLocals place (state.occurrenceSource item.id.occurrence) item.scope (locals patch) state).signal (.raise (.error code message)
       { element := item.element, scope := item.scope, activation, thrower := some item.id.occurrence, host := some item.id.occurrence
         patch }))
-  | .technicalFailure message =>
+  -- dynamic-only(mechanism CIB-LIM-0090): a worker's report is an input; its retries, writes and Error definitions land with R-N3
+  | .technicalFailure _ (some _) => .error (.unsupported "effect-worker-report")
+  | .technicalFailure message none =>
     match ctx.program.options.technicalFailure, item.kind.view.effect with
     -- dynamic-only(mechanism PLAN:P2): a host failure is an input; no admission can tell whether it will arrive.
     | .hostFailure, _ => .error (.unsupported "effect-technical-failure")

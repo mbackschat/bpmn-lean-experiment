@@ -900,6 +900,8 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
   const locals = (values: readonly Binding[]): readonly Binding[] => rule === LocalValues.OutputSet ? [] : values;
   switch (outcome.tag) {
     case EffectOutcomeTag.Success: {
+      // dynamic-only(mechanism CIB-LIM-0090): a worker's locals are an input; their placement through `localPlace` lands with R-N3
+      if (outcome.locals.length > 0) return failed(FailureTag.Unsupported, "effect-worker-locals");
       const admitted = admitValues(ctx.program.options.bounds, outcome.outputs.map(([, value]) => value));
       if (!admitted.ok) return failedWith(admitted.failure);
       const activity = element === null ? null : elementActivity(element);
@@ -939,6 +941,8 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
       }));
     }
     case EffectOutcomeTag.TechnicalFailure:
+      // dynamic-only(mechanism CIB-LIM-0090): a worker's report is an input; its retries, writes and Error definitions land with R-N3
+      if (outcome.worker !== null) return failed(FailureTag.Unsupported, "effect-worker-report");
       return technicalFailure(ctx, item, outcome.message, state);
     case EffectOutcomeTag.Unsupported:
       // what a host could not represent is known only once the effect ran

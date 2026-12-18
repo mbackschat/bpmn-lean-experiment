@@ -278,14 +278,25 @@ structure TimerInput where
   /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
   answers : Answers := []
 
+/-- An external task's worker's failure report beside its message (CIB's `ExternalTaskEntity.failed`, R-N3): `retries` is
+the absolute retry count the worker sets, never a decrement, and `variables` and `locals` the variables it writes, as a
+completion's outputs and locals. -/
+structure WorkerReport where
+  retries : Nat
+  variables : List (String × Value) := []
+  locals : List (String × Value) := []
+
 /-- An effect's result as its host reports it. `unsupported` reports a value or behavior the effect produced or needed that
 the portable domain cannot represent, such as a result outside the value domain; the kernel ends the input as the
 semantic outcome `unsupported` with that code and the state unchanged, for every effect kind alike. A host never
 reports a transport or infrastructure failure through it: those are host outcomes, kept apart from semantic ones. -/
 inductive EffectOutcome where
-  | success (outputs : List (String × Value))
+  /-- `locals` are an external task's worker's local variables (`complete(variables, localVariables)`, R-N3). -/
+  | success (outputs : List (String × Value)) (locals : List (String × Value) := [])
   | businessFailure (code : String) (message : Option String) (outputs : List (String × Value))
-  | technicalFailure (message : Option String := none)
+  /-- `worker` is an external task's worker's own report of the failure (`failed(..., retries, ..., variables,
+  localVariables)`, R-N3); `none` for a host's failure of the effect. -/
+  | technicalFailure (message : Option String := none) (worker : Option WorkerReport := none)
   | unsupported (code : String)
 
 structure EffectInput where

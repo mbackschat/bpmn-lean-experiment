@@ -56,6 +56,7 @@ import {
   type Answers,
   type DeliveryTrigger,
   type EffectOutcome,
+  type WorkerReport,
   type HostAnswer,
   type HostRequest,
   type ListenerAnswer,
@@ -620,10 +621,16 @@ export const decodeOptionalIssuer = (json: unknown): Decoded<Issuer | null> => d
 export const decodeOptionalTransients = (json: unknown): Decoded<{ readonly transients?: readonly TransientMark[] }> =>
   decoding(() => optionalTransients(json));
 
+/** Lean's `workerReportFromJson`: a worker's absolute `retries`, and the `variables` and `locals` it writes. */
+function workerReportFromJson(json: unknown): WorkerReport {
+  fields(json, ["retries", "variables", "locals"]);
+  return { retries: get(nat.decode(objValD(json, "retries"))), variables: bindingsAt(json, "variables"), locals: bindingsAt(json, "locals") };
+}
+
 const effectOutcomes = kindTable<EffectOutcomeTag, (json: unknown) => EffectOutcome>({
   [EffectOutcomeTag.Success]: (json) => {
-    fields(json, ["kind", "outputs"]);
-    return { tag: EffectOutcomeTag.Success, outputs: bindingsAt(json, "outputs") };
+    fields(json, ["kind", "outputs"], ["locals"]);
+    return { tag: EffectOutcomeTag.Success, outputs: bindingsAt(json, "outputs"), locals: optionalBindings(json, "locals") };
   },
   [EffectOutcomeTag.BusinessFailure]: (json) => {
     fields(json, ["kind", "code", "outputs"], ["message"]);
@@ -632,8 +639,12 @@ const effectOutcomes = kindTable<EffectOutcomeTag, (json: unknown) => EffectOutc
     return { tag: EffectOutcomeTag.BusinessFailure, code, message, outputs: bindingsAt(json, "outputs") };
   },
   [EffectOutcomeTag.TechnicalFailure]: (json) => {
-    fields(json, ["kind"], ["message"]);
-    return { tag: EffectOutcomeTag.TechnicalFailure, message: optionalString(json, "message") };
+    fields(json, ["kind"], ["message", "worker"]);
+    const worker = optionalField(json, "worker");
+    return {
+      tag: EffectOutcomeTag.TechnicalFailure, message: optionalString(json, "message"),
+      worker: worker === undefined ? null : workerReportFromJson(worker),
+    };
   },
   [EffectOutcomeTag.Unsupported]: (json) => {
     fields(json, ["kind", "code"]);

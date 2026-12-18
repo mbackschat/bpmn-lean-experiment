@@ -219,6 +219,7 @@ The deleted implementation admitted each work kind only in exact first-profile t
 | `compensation.handlerCount` | more than one compensation handler of one Activity or Scope | [compensation](COMPENSATION-SEMANTICS-SPEC.md) |
 | `scope.implicitStart` | a Receive Task or Call begun by a Scope's implicit start | no flow to wait on |
 | dynamic: `effect-technical-failure` | technical failure while `technicalFailure = hostFailure` | no BPMN meaning (§13.3.3) |
+| dynamic: `effect-worker-locals`, `effect-worker-report` | an external task worker's local variables on a success, or its own failure report (absolute retries, variables, locals), ahead of every other check of the result | the worker protocol's reading (R-N3 in the [conformance risk register](../CONFORMANCE-RISK-REGISTER.md)) lands with its behaviour |
 | dynamic: the host's code | an `unsupported` effect result | a value or behavior the portable domain cannot represent |
 | dynamic: `async-boundary-failure` | a rollback, or a semantic failure of cause `SemanticCause.model`, after an input crossed `asyncBefore`/`asyncAfter` | PC-AUTO-03 |
 | dynamic: `job-retry-due` | a failed run whose retry cycle moves the job's due time past the deadline bound (`Timer.maxDeadlineMs`) from the input's logical time | outside the Timer subset's bound, as a Timer's deadline is |

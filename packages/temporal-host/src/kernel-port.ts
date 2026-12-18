@@ -88,11 +88,11 @@ function route(input: Input): Route {
 function effectOutcome(result: EffectResult): EffectOutcome {
   switch (result.kind) {
     case EffectResultKind.Success:
-      return { tag: EffectOutcomeTag.Success, outputs: bindings(result.outputs) };
+      return { tag: EffectOutcomeTag.Success, outputs: bindings(result.outputs), locals: [] };
     case EffectResultKind.BusinessFailure:
       return { tag: EffectOutcomeTag.BusinessFailure, code: result.code, message: result.message, outputs: bindings(result.outputs) };
     case EffectResultKind.TechnicalFailure:
-      return { tag: EffectOutcomeTag.TechnicalFailure, message: null };
+      return { tag: EffectOutcomeTag.TechnicalFailure, message: null, worker: null };
     case EffectResultKind.Unsupported:
       return { tag: EffectOutcomeTag.Unsupported, code: result.code };
   }

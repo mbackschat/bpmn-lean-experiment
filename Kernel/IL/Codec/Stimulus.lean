@@ -262,14 +262,24 @@ def correlationFromJson (json : Json) : Except String CorrelationMatch := do
   pure { target := ← criterionTargetFromJson (← json.getObjVal? "target")
          expected := ← valueAt (← json.getObjVal? "expected") }
 
+/-- A worker's failure report: its absolute `retries`, and the `variables` and `locals` it writes. -/
+def workerReportFromJson (json : Json) : Except String WorkerReport := do
+  fields json ["retries", "variables", "locals"]
+  pure { retries := ← json.getObjValAs? Nat "retries", variables := ← bindingsAt json "variables"
+         locals := ← bindingsAt json "locals" }
+
 def effectOutcomeFromJson (json : Json) : Except String EffectOutcome := do
   match ← kindOf json with
-  | "success" => fields json ["kind", "outputs"]; pure (.success (← bindingsAt json "outputs"))
+  | "success" =>
+    fields json ["kind", "outputs"] ["locals"]
+    pure (.success (← bindingsAt json "outputs") (← if (optionalField json "locals").isSome then bindingsAt json "locals" else pure []))
   | "businessFailure" =>
     fields json ["kind", "code", "outputs"] ["message"]
     pure (.businessFailure (← json.getObjValAs? String "code") (← optionalString json "message")
       (← bindingsAt json "outputs"))
-  | "technicalFailure" => fields json ["kind"] ["message"]; pure (.technicalFailure (← optionalString json "message"))
+  | "technicalFailure" =>
+    fields json ["kind"] ["message", "worker"]
+    pure (.technicalFailure (← optionalString json "message") (← (optionalField json "worker").mapM workerReportFromJson))
   | "unsupported" => fields json ["kind", "code"]; pure (.unsupported (← json.getObjValAs? String "code"))
   | other => throw s!"unknown effect outcome kind {other}"
 

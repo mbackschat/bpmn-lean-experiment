@@ -368,15 +368,28 @@ export enum EffectOutcomeTag {
  * semantic outcome `unsupported` with that code and the state unchanged, for every effect kind alike. A host never
  * reports a transport or infrastructure failure through it: those are host outcomes, kept apart from semantic ones.
  */
+/**
+ * Lean's `WorkerReport`: an external task's worker's failure report beside its message (CIB's `ExternalTaskEntity.failed`,
+ * R-N3); `retries` is the absolute retry count the worker sets, never a decrement, and `variables` and `locals` the
+ * variables it writes, as a completion's outputs and locals.
+ */
+export interface WorkerReport {
+  readonly retries: number;
+  readonly variables: readonly Binding[];
+  readonly locals: readonly Binding[];
+}
+
 export type EffectOutcome =
-  | { readonly tag: EffectOutcomeTag.Success; readonly outputs: readonly Binding[] }
+  /** `locals` are an external task's worker's local variables (`complete(variables, localVariables)`, R-N3). */
+  | { readonly tag: EffectOutcomeTag.Success; readonly outputs: readonly Binding[]; readonly locals: readonly Binding[] }
   | {
       readonly tag: EffectOutcomeTag.BusinessFailure;
       readonly code: string;
       readonly message: string | null;
       readonly outputs: readonly Binding[];
     }
-  | { readonly tag: EffectOutcomeTag.TechnicalFailure; readonly message: string | null }
+  /** `worker` is an external task's worker's own report of the failure (R-N3); `null` for a host's failure of the effect. */
+  | { readonly tag: EffectOutcomeTag.TechnicalFailure; readonly message: string | null; readonly worker: WorkerReport | null }
   | { readonly tag: EffectOutcomeTag.Unsupported; readonly code: string };
 
 export interface EffectInput {

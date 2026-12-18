@@ -87,7 +87,7 @@ function failsEffect(ctx: Ctx, data: EffectInput): boolean {
 export function effectContinuation(ctx: Ctx, data: EffectInput, run: (data: EffectInput) => Outcome): Outcome {
   const result = run(data);
   if (result.ok || jobFailureOf(result.failure) === null || !failsEffect(ctx, data)) return result;
-  return run({ ...data, outcome: { tag: EffectOutcomeTag.TechnicalFailure, message: null } });
+  return run({ ...data, outcome: { tag: EffectOutcomeTag.TechnicalFailure, message: null, worker: null } });
 }
 
 /**

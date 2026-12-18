@@ -83,8 +83,8 @@ def jobFailure (hooks : Hooks) (ctx : Ctx) (data : TimerInput) (element : Option
 result that is not one already. -/
 def failsEffect (ctx : Ctx) (data : EffectInput) : Bool :=
   match ctx.program.options.continuationFailure, data.outcome with
-  | .incident, .success _ | .incident, .businessFailure _ _ _ => true
-  | .incident, .technicalFailure _ | .incident, .unsupported _ | .rolledBack, _ => false
+  | .incident, .success _ _ | .incident, .businessFailure _ _ _ => true
+  | .incident, .technicalFailure _ _ | .incident, .unsupported _ | .rolledBack, _ => false
 
 /-- A continuation an effect result reaches that cannot go on rolls back, or fails with a `model` cause (`jobFailure?`);
 under a profile selecting the job-failure reading (`ContinuationFailure.incident`, CIB-EXT-0026, the boundary of

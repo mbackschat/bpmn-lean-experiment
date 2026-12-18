@@ -29,7 +29,7 @@ import { type BroadcastIntent, type DeliveryInput, noStartTrigger, type SignalFi
 export {
   type BroadcastIntent, type CommandAction, CommandActionTag, type CommandInput, type CommandSubject, CommandSubjectTag, type ConditionChoice, type CorrelationMatch, type CriterionTarget,
   CriterionTargetTag, type DeliveryInput, type DeliveryTrigger, DeliveryTriggerTag, type EffectInput,
-  type EffectOutcome, EffectOutcomeTag, type EvalContext, type Input, noStartTrigger, type OccurrenceRef, nameRef,
+  type EffectOutcome, EffectOutcomeTag, type EvalContext, type Input, noStartTrigger, type OccurrenceRef, nameRef, type WorkerReport,
   type MigrationInstruction, type MigrationPlan, type ModifyInstruction, ModifyInstructionTag, type UserTaskUpdate, UserTaskUpdateTag, type PlacementSite, PlacementSiteTag, type SignalFiring, SignalReach, type StartInput, type StartTrigger, StartTriggerTag, type TimerInput, type CancelInstanceInput, type TransientMark, VariableTarget,
 } from "./state/input.js";
 import {
