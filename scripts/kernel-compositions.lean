@@ -277,6 +277,30 @@ end Check
 
 open Kernel
 
+/-! ## D9's premise, from `Laws.AdmissionRegistry.silent_of_admit`
+
+The statements K5b makes for a program that declares no listener (listener design D9), on an admitted program. -/
+
+/-- `Proofs.Step.exclusiveArrival` on an admitted program, whose listeners are silent. -/
+theorem registered_exclusiveArrival {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none) (unit : UnitKey)
+    (flow : FlowId) (scope : ScopeOccurrenceId) (gateway : ElementId) (header : Header)
+    (payload : GatewayPayload) (candidates : List FlowId) (default : Option FlowId) (state after : State)
+    (target : ctx.program.target? flow = some gateway) (element : ctx.program.element? gateway = some (.gateway header payload))
+    (kind : payload.kind = .exclusive candidates default) (immediate : payload.envelope.asyncBefore = false)
+    (ran : Step.moveToken Registry.hooks ctx unit (.flow flow scope) state = .ok after) :
+    ∃ next sourceType begun occurrence taken evaluated,
+      Step.arrive Registry.hooks ctx flow scope { state with issuing := unit, issueNext := 0 } = .ok next ∧
+      { state with issuing := unit, issueNext := 0 }.beginOccurrence { element := gateway, scope, incoming := some flow }
+        (Step.roleOf ctx.program { element := gateway, scope, incoming := some flow }) sourceType = (begun, occurrence) ∧
+      occurrence.element = gateway ∧ occurrence.scope = scope ∧ occurrence.incoming = some flow ∧
+      next = begun.signal (.complete occurrence.id (.flows taken) (.values []) .outward) ∧
+      Laws.Flow.ExclusiveTakes candidates default
+        (Laws.Flow.candidateHolds ctx
+          { variables := state.visible ctx.program scope, nowMs := state.logicalTimeMs, bounds := ctx.program.options.bounds })
+        evaluated (some taken) :=
+  Proofs.Step.exclusiveArrival ctx unit flow scope gateway header payload candidates default state after
+    (Laws.AdmissionRegistry.silent_of_admit admitted) target element kind immediate ran
+
 /-! ## `Laws.IL.ReferencesPlaced`, from `Laws.AdmissionRegistry.referencesPlaced_of_admit`
 
 The placement lane's model premise, which the registered statements of `Proofs.Step` take. -/
@@ -722,7 +746,7 @@ error: KernelMirrorSeed.Kind.waiting: no alternative of KernelMirrorSeed.unmatch
   registered_beginOrder
   registered_countersEnteredOnArrival registered_countersEnteredOnEnd
   registered_collectsOnBodyCompletion registered_collectsOnInstanceCompletion
-  registered_cancelRaised
+  registered_cancelRaised registered_exclusiveArrival
   removes_of_run
   declaredIn_admitted apart_of_admit
   refOccurrences_complete candidates_complete itemDetail?_none_scan itemDetail?_isSome_scan itemDetail?_eq_scan
