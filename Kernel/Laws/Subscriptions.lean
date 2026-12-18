@@ -2110,8 +2110,7 @@ an interrupted host's other boundaries, unless it leaves the subscription standi
 Signal thrown with `camunda:async` (`Feature.Subscriptions.scheduledSignal`) instead leaves a catch's or an arm's item
 standing and opens its delivery job (R-35), whose run fires the item as a broadcast, which this law covers. -/
 theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx} {item : OpenItem} {fired : Fired}
-    {state after : State} (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
-    (unjobbed : item.kind.view.job = none) (immediate : Feature.Subscriptions.scheduledSignal fired = false)
+    {state after : State} (formed : Laws.State.WellFormed ctx.program state) (unjobbed : item.kind.view.job = none) (immediate : Feature.Subscriptions.scheduledSignal fired = false)
     (unmarked : ∀ host boundary, ctx.program.boundary? item.element = some (host, boundary) →
       boundary.envelope.asyncBefore = false)
     (ran : Feature.Subscriptions.trigger hooks ctx item fired state = .ok after) :
