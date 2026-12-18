@@ -134,13 +134,18 @@ function wrapsOwnScope(state: State, occurrence: ScopeOccurrence, held: ScopeOcc
  * goes on to the host's boundaries, which the project reads as no new Event Handler of the interrupted parent but the
  * propagation of §10.5.1, the raising handler having ended. CIB catches with the running handler again from deeper
  * inside it (CIB-DEV-0015) and starts the sibling; no profile selects either. A scope occurrence that only wraps one of
- * its own element offers none (`wrapsOwnScope`).
+ * its own element offers none (`wrapsOwnScope`). Where nothing inside `occurrence` is held on the raise's chain, the
+ * raise's origin element counts as held there: a raise from an occurrence standing directly in `occurrence` comes from
+ * inside that element, so an Event Sub-Process re-raising the Error its emptied interior threw (R-22, `exitOrigin`)
+ * passes itself as the throw from inside it did. No other origin names an Event Sub-Process, so no other raise's
+ * candidates change.
  */
 function handlerCandidates(ctx: Ctx, origin: Origin, state: State, occurrence: ScopeOccurrence): readonly Handler[] {
   const held = heldOnChain(state, occurrence.id, origin.scope);
   if (wrapsOwnScope(state, occurrence, held)) return [];
   const handlers = eventSubProcesses(ctx, state, occurrence);
-  const running = held === null ? undefined : handlers.find(([element]) => element === held.element);
+  const runningElement = held === null ? origin.element : held.element;
+  const running = runningElement === null ? undefined : handlers.find(([element]) => element === runningElement);
   if (running === undefined) return handlers;
   const [element, , interrupting] = running;
   return interrupting ? [] : handlers.filter(([candidate]) => candidate !== element);

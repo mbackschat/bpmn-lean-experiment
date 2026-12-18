@@ -85,13 +85,20 @@ MUST NOT be started" (§13.5.4), so a sibling that would catch is passed too (CI
 the host's boundaries, which the project reads as no new Event Handler of the interrupted parent but the propagation of
 §10.5.1, the raising handler having ended. CIB catches with the running handler again from deeper inside it
 (CIB-DEV-0015) and starts the sibling; no profile selects either. A scope occurrence that only wraps one of its own
-element offers none (`wrapsOwnScope`). -/
+element offers none (`wrapsOwnScope`). Where nothing inside `occurrence` is held on the raise's chain, the raise's
+origin element counts as held there: a raise from an occurrence standing directly in `occurrence` comes from inside that
+element, so an Event Sub-Process re-raising the Error its emptied interior threw (R-22, `State.exitOrigin`) passes
+itself as the throw from inside it did. No other origin names an Event Sub-Process, so no other raise's candidates
+change (`Laws.Propagation.handlerCandidates_ordinary`). -/
 def handlerCandidates (ctx : Ctx) (origin : Origin) (state : State) (occurrence : ScopeOccurrence) :
     List (ElementId × Subscription × Bool) :=
   let held := heldOnChain state occurrence.id (state.scopeMap.size + 1) origin.scope
   if wrapsOwnScope state occurrence held then [] else
   let handlers := eventSubProcesses ctx state occurrence
-  match held.bind fun held => handlers.find? (some ·.1 == held.element) with
+  let running := match held with
+    | some held => held.element
+    | none => some origin.element
+  match running.bind fun running => handlers.find? (·.1 == running) with
   | none => handlers
   | some (element, _, interrupting) => if interrupting then [] else handlers.filter (·.1 != element)
 

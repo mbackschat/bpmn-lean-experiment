@@ -174,6 +174,30 @@ theorem handlerCandidates_mem {ctx : Ctx} {origin : Origin} {state : State} {occ
       · cases member
       · exact (List.mem_filter.mp member).1
 
+/-- A raise whose chain holds nothing inside `occurrence` and whose origin element is none of the Event Sub-Processes
+`occurrence` declares is offered every one of them: every raise but an Error exit's re-raise from an Event Sub-Process
+(R-22), whose origin alone names one, keeps the candidates it had before its origin element counted as held. -/
+theorem handlerCandidates_ordinary {ctx : Ctx} {origin : Origin} {state : State} {occurrence : ScopeOccurrence}
+    (unheld : Feature.Propagation.heldOnChain state occurrence.id (state.scopeMap.size + 1) origin.scope = none)
+    (ordinary : ∀ handler ∈ Feature.Propagation.eventSubProcesses ctx state occurrence, handler.1 ≠ origin.element) :
+    Feature.Propagation.handlerCandidates ctx origin state occurrence =
+      Feature.Propagation.eventSubProcesses ctx state occurrence := by
+  have absent : (Feature.Propagation.eventSubProcesses ctx state occurrence).find? (·.1 == origin.element) = none :=
+    List.find?_eq_none.mpr fun handler inside same => ordinary handler inside (beq_iff_eq.mp same)
+  simp [Feature.Propagation.handlerCandidates, unheld, Feature.Propagation.wrapsOwnScope, absent]
+
+/-- An Event Sub-Process re-raising from directly inside `occurrence`, with nothing inside `occurrence` held on the
+chain, is not offered to itself, and an interrupting one, still standing, leaves `occurrence` offering none. -/
+theorem handlerCandidates_origin {ctx : Ctx} {origin : Origin} {state : State} {occurrence : ScopeOccurrence}
+    {start : Subscription} {interrupting : Bool}
+    (unheld : Feature.Propagation.heldOnChain state occurrence.id (state.scopeMap.size + 1) origin.scope = none)
+    (running : (Feature.Propagation.eventSubProcesses ctx state occurrence).find? (·.1 == origin.element) =
+      some (origin.element, start, interrupting)) :
+    Feature.Propagation.handlerCandidates ctx origin state occurrence =
+      if interrupting then [] else
+        (Feature.Propagation.eventSubProcesses ctx state occurrence).filter (·.1 != origin.element) := by
+  simp [Feature.Propagation.handlerCandidates, unheld, Feature.Propagation.wrapsOwnScope, running]
+
 /-- Right after a compensation handler's context the search offers Event Sub-Processes the scope occurrence declares,
 every one unless an interrupting one runs there (`Propagation.jumpCandidates`). -/
 theorem jumpCandidates_mem {ctx : Ctx} {state : State} {occurrence : ScopeOccurrence}
