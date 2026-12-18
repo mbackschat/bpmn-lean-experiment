@@ -105,7 +105,7 @@ theorem scope_entries_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hooks.
     fun same => keys (Std.LawfulEqCmp.eq_of_compare same).symm
   obtain ⟨signals, tokens, intents⟩ := unbatched
   congr 1
-  simp only [entered, journalDraft_eq, enterScope_eq, queueBatch_grouped_eq, Option.getD_none, clean, signals, tokens, intents,
+  simp only [entered, journalDraft_eq, enterScope_eq, queueBatch_grouped_eq, clean, signals, tokens, intents,
     List.zipIdx_nil, List.foldl_nil, List.isEmpty_nil, ite_true]
   congr 1
   case e_scopeMap | e_variables => exact Keyed.insert_comm_ne _ _ _ keys

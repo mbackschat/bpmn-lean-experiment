@@ -739,7 +739,7 @@ theorem queuedTriggers_stages {s t : State} (kept : Laws.State.StagesKept s t)
     split at carried
     · rename_i here
       have before := (kept.scopes _ here).resolve_right fun fresh => fresh (issued event origin queued cancel)
-      rw [if_pos before, ← kept.instances _ before]
+      rw [ite_eq_left before, ← kept.instances _ before]
       exact carried
     · cases carried
 

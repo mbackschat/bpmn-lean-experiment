@@ -23,7 +23,7 @@ open Kernel.Step
 
 /-- The end listeners ended the completion at `after`: one raised, or a firing of their writes' offer interrupts the
 completing occurrence. -/
-@[expose] def ListensOut (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (left after : State) : Prop :=
+def ListensOut (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (left after : State) : Prop :=
   hooks.listen ctx occurrence (some leave) left = .ok (after, .raised) ∨
     ∃ heard evaluated, hooks.listen ctx occurrence (some leave) left = .ok (heard, .ran) ∧
       hooks.evaluateBegun ctx occurrence false none (heard.writes.drop heard.draft.offered) heard = .ok (evaluated, true) ∧
@@ -31,7 +31,7 @@ completing occurrence. -/
 
 /-- The end listeners let the completion go on from `offered`: none ran, or they ran and the offer of their writes
 fired nothing that interrupts the completing occurrence. -/
-@[expose] def ListensThrough (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (left offered : State) :
+def ListensThrough (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (left offered : State) :
     Prop :=
   hooks.listen ctx occurrence (some leave) left = .ok (offered, .silent) ∨
     ∃ heard evaluated, hooks.listen ctx occurrence (some leave) left = .ok (heard, .ran) ∧
@@ -68,7 +68,7 @@ theorem listenEnd_through {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} 
 
 /-- What a flow's take did (`Step.takeFlow`): the token's scope occurrence stood, and the take listeners raised, which
 ends the arrival, were silent, or ran and the offer of their writes (`Hooks.evaluateTaken`) decided whether it goes on. -/
-@[expose] def TookTo (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue)
+def TookTo (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue)
     (state taken : State) (goes : Bool) : Prop :=
   ScopeStands state scope ∧
     ((hooks.take ctx flow scope source state = .ok (taken, .raised) ∧ goes = false) ∨
