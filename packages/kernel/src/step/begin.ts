@@ -15,7 +15,7 @@
  */
 import {
   ElementTag, EventRoleTag, assertNever, elementEnvelope, elementHeader, programElement, programSourceType,
-  programStandingEventStart, programStandingStart, triggerTimer,
+  programStandingScopeStart, programStandingStart, triggerTimer,
   type ActivityPayload, type Element, type Envelope, type EventPayload, type GatewayPayload, type Header, type MultiInstance, type Program,
   type FlowId, type ScopePayload, type StartPayload,
 } from "../il/types.js";
@@ -264,12 +264,12 @@ export function scopeEntry(
 
 /**
  * Lean's `scopeBehave`: what an entered Scope's occurrence runs, its start's begin, or, where its start stands its
- * `asyncBefore` as a job (`programStandingEventStart`, R-37), that job in the begin's place.
+ * `asyncBefore` as a job (`programStandingScopeStart`, R-37), that job in the begin's place.
  */
 function scopeBehave(
   hooks: Hooks, ctx: Ctx, header: Header, payload: ScopePayload, entry: ScopeEntry, scope: ScopeOccurrenceId,
 ): (state: State) => Outcome {
-  const start = programStandingEventStart(ctx.program, header.id);
+  const start = programStandingScopeStart(ctx.program, header.id);
   return start === null
     ? (current) => hooks.behaveSubProcess(ctx, header, payload, entry, scope, current)
     : (current) => hooks.standBefore(ctx, start, null, scope, current);

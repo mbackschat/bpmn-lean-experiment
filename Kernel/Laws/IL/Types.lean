@@ -583,12 +583,12 @@ theorem children_mem {program : Program} {parent : ElementId} {element : Element
   exact List.mem_filter.mpr ⟨member, by simp only [named, BEq.rfl, Option.isNone_some, Bool.false_and, Bool.not_false,
       Bool.and_self]⟩
 
-/-- An Event Sub-Process's start that stands its `asyncBefore` as a job is one of its children, read under its identifier
+/-- A Scope's start that stands its `asyncBefore` as a job is one of its children, read under its identifier
 as `Feature.Flow.openJob` reads a child. -/
-theorem standingEventStart?_declared {program : Program} {scope start : ElementId}
-    (stands : program.standingEventStart? scope = some start) :
+theorem standingScopeStart?_declared {program : Program} {scope start : ElementId}
+    (stands : program.standingScopeStart? scope = some start) :
     ((program.children (some scope)).any fun child => (program.element? child.header.id).any (·.declares start)) = true := by
-  unfold Program.standingEventStart? at stands
+  unfold Program.standingScopeStart? at stands
   obtain ⟨child, member, marked⟩ := List.exists_of_findSome?_eq_some stands
   obtain ⟨⟨header, carried⟩, typed, marked⟩ := Option.bind_eq_some_iff.mp marked
   dsimp only at marked

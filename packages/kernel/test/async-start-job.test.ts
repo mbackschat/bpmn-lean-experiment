@@ -199,3 +199,44 @@ test("a start's asyncAfter is a job definition", () => {
   const definitions = (program: Program): unknown => (definitionCapabilities(program) as unknown as Json)["jobDefinitions"];
   assert.deepEqual(definitions(started(null, [], [], after)), [{ elementId: "S", subject: "element", kind: "asyncAfter" }]);
 });
+
+/**
+ * `S -> T -> E`, `T` an embedded Sub-Process `PS -> PT -> PE` whose start `PS` is marked as `marks` says, `PT` a User
+ * Task, beside `inside` and its flows `h1`, `h2`.
+ */
+function nested(marks: Json, inside: Json[] = []): Program {
+  const json = withFlows(append(replace(base(), "T", scope("T", "embedded")), withEventEnvelope(start("PS", null, [], "T"), marks),
+    activity("PT", userWork(), {}, "T"), end("PE", "none", "T"), ...inside), flow("p1", "PS", "PT"), flow("p2", "PT", "PE"),
+    ...(inside.length === 0 ? [] : [flow("h1", "HS", "HT"), flow("h2", "HT", "HE")]));
+  const decoded = decodeProgram(wired({ ...withOptions(json, options), variables: ["hit"] }));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return decoded.value;
+}
+
+const scopes = (state: State): string[] => valuesOf(state.scopes).map((entry) => String(entry.element)).sort();
+const inner = (over: Json = {}): Json => ({ kind: "timerFire", logicalTimeMs: 0, occurrence: at("PS", { role: "job" }), ...over });
+
+test("a Sub-Process's start marked asyncBefore stands its job inside the entered Sub-Process, and the job's run begins it", () => {
+  const program = nested({ asyncBefore: true });
+  const stood = committed(run(program, begin()));
+  assert.deepEqual(waits(stood), ["PS:job"]);
+  assert.ok(scopes(stood).includes("T"), JSON.stringify(scopes(stood)));
+  assert.deepEqual(waits(committed(run(program, begin(), inner()))), ["PT:userTask"]);
+  assert.equal(committed(run(program, begin(), inner(), complete("PT"))).status, "completed");
+});
+
+test("a Sub-Process's start marked asyncAfter begins at the entry and stands its job on its flow", () => {
+  const program = nested({ asyncAfter: true });
+  const stood = committed(run(program, begin()));
+  assert.deepEqual(valuesOf(stood.openItems).flatMap((item) => item.kind.tag === "job" ? [item.kind.detail.phase] : []),
+    [{ tag: "after", flow: "p1" }]);
+  assert.deepEqual(waits(committed(run(program, begin(), inner()))), ["PT:userTask"]);
+});
+
+test("a Sub-Process's Conditional Event Sub-Process is evaluated at the Sub-Process's begin, before its start's job stands", () => {
+  const inside = [scope("H", eventSubProcess(hit, false), {}, {}, "T"), start("HS", hit, [], "H"), activity("HT", userWork(), {}, "H"),
+    end("HE", "none", "H")];
+  const program = nested({ asyncBefore: true }, inside);
+  assert.deepEqual(waits(committed(run(program, begin(undefined, yes)))), ["HS:conditional", "HT:userTask", "PS:job"]);
+  assert.deepEqual(waits(committed(run(program, begin()))), ["HS:conditional", "PS:job"]);
+});

@@ -182,11 +182,11 @@ def activityEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : Activ
       behave := hooks.behaveActivity ctx header payload occurrence inputs state })
 
 /-- What an entered Scope's occurrence runs: its start's begin (`Hooks.behaveSubProcess`), or, where its start stands its
-`asyncBefore` as a job (`Program.standingEventStart?`, R-37), that job in the begin's place (`Hooks.standBefore`), whose run
+`asyncBefore` as a job (`Program.standingScopeStart?`, R-37), that job in the begin's place (`Hooks.standBefore`), whose run
 begins the start afresh in the entered scope occurrence. -/
 def scopeBehave (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePayload) (entry : ScopeEntry)
     (scope : ScopeOccurrenceId) : State → Outcome :=
-  match ctx.program.standingEventStart? header.id with
+  match ctx.program.standingScopeStart? header.id with
   | some start => hooks.standBefore ctx start none scope
   | none => hooks.behaveSubProcess ctx header payload entry scope
 

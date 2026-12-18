@@ -17,7 +17,7 @@
  * is queued: several Conditional items can be true in one step, and a firing queued after this one must find them
  * closed (BPMN 2.0.2 §10.5.6: a gateway takes only its first event).
  */
-import { programJobPrioritySource, programStandingEventStart, programStandsParent,
+import { programJobPrioritySource, programStandingScopeStart, programStandsParent,
   untypedNull,
   MalformedTimer,
   MessageNames,
@@ -755,7 +755,7 @@ function standFired(
  * receiver of the same stimulus finds them gone; a non-interrupting one continues as `afterFiring` says. The scopes
  * feature starts the occurrence, which begins the start Event with the reservation, if any; the values the firing
  * admitted are written outward from the new occurrence once it is entered (`step.ts#writeStart`), never installed as
- * its locals. A start that stands its `asyncBefore` as a job (`programStandingEventStart`, R-37) hands the Event
+ * its locals. A start that stands its `asyncBefore` as a job (`programStandingScopeStart`, R-37) hands the Event
  * Sub-Process no reservation: an interrupting one's goes with the scope occurrence it clears; a closed Timer's is cancelled.
  * One that stands its own `asyncBefore` (`programStandsParent`, R-06) fires through `standFired`.
  */
@@ -768,7 +768,7 @@ function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: El
   const admitted = admitFiring(hooks, ctx, subscription, item, fired, state);
   if (!admitted.ok) return failedWith(admitted.failure);
   const [current, values] = admitted.value;
-  const standing = programStandingEventStart(ctx.program, eventSubProcess) === item.element;
+  const standing = programStandingScopeStart(ctx.program, eventSubProcess) === item.element;
   if (programStandsParent(ctx.program, eventSubProcess)) return standFired(hooks, ctx, eventSubProcess, interrupting, item, values, current);
   if (interrupting) {
     const cleared = withdrawHeld(withdrawInside(withdrawHost(closeItem(current, item.id), item.scope), item.scope), item.scope);

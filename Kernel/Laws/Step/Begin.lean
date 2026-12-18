@@ -244,7 +244,7 @@ theorem activityEntry_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload 
 /-- An entered Scope's behaviour: its start's job where the start stands one (R-37), else its start's begin. -/
 theorem scopeBehave_eq {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : ScopePayload} {entry : ScopeEntry}
     {scope : ScopeOccurrenceId} : scopeBehave hooks ctx header payload entry scope =
-      match ctx.program.standingEventStart? header.id with
+      match ctx.program.standingScopeStart? header.id with
       | some start => hooks.standBefore ctx start none scope
       | none => hooks.behaveSubProcess ctx header payload entry scope := by
   unfold scopeBehave; rfl

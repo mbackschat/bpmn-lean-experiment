@@ -1345,13 +1345,14 @@ export function programChildren(program: Program, parent: ElementId | null): rea
 }
 
 /**
- * Lean's `Program.standingEventStart?`: the triggered start Event of the Event Sub-Process `scope` where its `asyncBefore`
- * stands as a job (R-37), inside the scope occurrence the firing entered, in place of the start's begin.
+ * Lean's `Program.standingScopeStart?`: the start Event of the Scope `scope` where its `asyncBefore` stands as a job
+ * (R-37), an Event Sub-Process's triggered start or a Sub-Process's none start, inside the scope occurrence the Scope's
+ * begin entered, in place of the start's begin.
  */
-export function programStandingEventStart(program: Program, scope: ElementId): ElementId | null {
+export function programStandingScopeStart(program: Program, scope: ElementId): ElementId | null {
   for (const child of programChildren(program, scope)) {
     const start = elementStart(child);
-    if (start !== null && start[1].subscription !== null && start[1].envelope.asyncBefore) return start[0].id;
+    if (start !== null && start[1].envelope.asyncBefore) return start[0].id;
   }
   return null;
 }

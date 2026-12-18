@@ -825,7 +825,7 @@ own job counter; and any Gateway's, whose `asyncBefore` job CIB creates per arri
 job, and its `asyncAfter` jobs one per transition it takes (`PvmAtomicOperationTransitionDestroyScope.java:96-135`).
 A start Event's `asyncAfter` leaves by its jobs as an Activity's, as CIB parses a start's marks as any activity's
 (`BpmnParse.java:953`, R-37); its `asyncBefore` stands no arrival's job, as no flow arrives at it, but its firing's
-(`Program.standingStart?`, `Program.standingEventStart?`). A boundary is no element (`Feature.Flow.leavesByJobs`). -/
+(`Program.standingStart?`, `Program.standingScopeStart?`). A boundary is no element (`Feature.Flow.leavesByJobs`). -/
 def Element.jobBefore (element : Element) : Bool :=
   (element.jobStanding || element.bodyStanding) && element.envelope?.any (·.asyncBefore) ||
     (element.event?.any fun (_, payload) => payload.envelope.asyncBefore) ||
@@ -979,19 +979,22 @@ def rootStart? (program : Program) (id : ElementId) : Option StartPayload :=
 
 /-- The start Event `id` of the root process where its `asyncBefore` stands as a job (R-37): the instance starts with that
 job in place of the start's begin, as CIB makes the process start the job's operation
-(`PvmAtomicOperationProcessStart.java:31-38`). A called process's start and a Sub-Process's are none, since the scope
-that begins them opens no job. -/
+(`PvmAtomicOperationProcessStart.java:31-38`). A Sub-Process's start stands at its scope's begin
+(`standingScopeStart?`); a called process's is none. -/
 def standingStart? (program : Program) (id : ElementId) : Option StartPayload :=
   (program.rootStart? id).filter (·.envelope.asyncBefore)
 
-/-- The triggered start Event of the Event Sub-Process `scope` where its `asyncBefore` stands as a job (R-37): its job
-stands inside the scope occurrence the firing entered, in place of the start's begin, and its run begins the start
-afresh there, as CIB creates the start's job once the Event Sub-Process's scope execution exists
-(`PvmExecutionImpl.java:632-648`). Read off the Event Sub-Process's children, so the job's element is one the entered scope
-occurrence declares. A start no subscription triggers, an embedded Sub-Process's, is none. -/
-def standingEventStart? (program : Program) (scope : ElementId) : Option ElementId :=
+/-- The start Event of the Scope `scope` where its `asyncBefore` stands as a job (R-37): its job stands inside the scope
+occurrence the Scope's begin entered, in place of the start's begin, and its run begins the start afresh there, as CIB
+creates the start's job once the Scope's execution exists: an Event Sub-Process's triggered start
+(`PvmExecutionImpl.java:632-648`), and an embedded Sub-Process's or Transaction's none start, whose Conditional Event
+Sub-Processes CIB evaluates at the Scope's execute, before it (`PvmAtomicOperationActivityExecute.java:44-47`,
+`AsyncStartEventTest.java:130-156`). Read off the Scope's children, so the job's element is one the entered scope
+occurrence declares; admission gives a Scope one start Event (`start.subProcessTrigger`), the one
+`Feature.Scopes.innerStart?` begins. -/
+def standingScopeStart? (program : Program) (scope : ElementId) : Option ElementId :=
   (program.children (some scope)).findSome? fun child => child.start?.bind fun (header, payload) =>
-    if payload.subscription.isSome && payload.envelope.asyncBefore then some header.id else none
+    if payload.envelope.asyncBefore then some header.id else none
 
 /-- Whether the process an instance runs declares the item `name`: the root process for `none`, else the called
 process of the definition its Call bound. -/
