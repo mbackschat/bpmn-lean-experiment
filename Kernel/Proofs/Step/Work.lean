@@ -36,6 +36,22 @@ theorem work_unsubscribed {kind : OpenKind} (work : kind.view.effect.isSome = tr
   | incident detail => exact Laws.State.incident_unsubscribed detail
   | job detail => exact (awaits (Laws.State.job_awaits detail) work).elim
 
+/-- An item that waits for a User Task waits for no firing (`Laws.State.FiredFits`): every other kind's view holds no
+User Task. `OpenKind`'s cases are told apart here, its dispatch owner. -/
+theorem task_unfired {kind : OpenKind} (task : kind.view.userTask.isSome = true) (fired : Fired) :
+    ¬ Laws.State.FiredFits fired kind := by
+  have untasked {kind : OpenKind} (none_ : kind.view.userTask = none) (task : kind.view.userTask.isSome = true) : False := by
+    rw [none_] at task; cases task
+  cases kind with
+  | userTask detail => exact Laws.State.userTask_unfired detail fired
+  | message detail => exact (untasked (Laws.State.others_untasked.1 detail) task).elim
+  | signal detail => exact (untasked (Laws.State.others_untasked.2.1 detail) task).elim
+  | conditional detail => exact (untasked (Laws.State.others_untasked.2.2.1 detail) task).elim
+  | timer detail => exact (untasked (Laws.State.others_untasked.2.2.2.1 detail) task).elim
+  | effect detail => exact (untasked (Laws.State.others_untasked.2.2.2.2.1 detail) task).elim
+  | incident detail => exact (untasked (Laws.State.others_untasked.2.2.2.2.2 detail) task).elim
+  | job detail => exact (untasked (Laws.State.job_unworked detail).1 task).elim
+
 /-- No firing fits an item that waits on an effect or an incident (`Laws.State.FiredFits`): a subscription's kind and
 a job await a trigger. `OpenKind`'s cases are told apart here, its dispatch owner. -/
 theorem work_unfired {kind : OpenKind} (work : kind.view.effect.isSome = true ∨ kind.view.incident.isSome = true)
@@ -85,7 +101,7 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
       have sited := Laws.State.userTask_sited detail ((formed.sited item member).1.userTask (only item member same))
       ⟨sited.1, fun _ found => by rw [sited.2] at found; cases found⟩) (fun timer => by simp at timer)
     (fun item member same => Laws.State.SiteFits.rekindUserTask (formed.sited item member).2.2.2 (only item member same) detail)
-    fun item member same fired fits => absurd fits (Laws.State.task_unfired (only item member same) fired)
+    fun item member same fired fits => absurd fits (task_unfired (only item member same) fired)
   workKind _ item formed member waits := by
     cases start : (program.element? item.element).bind (·.start?) with
     | none => rfl

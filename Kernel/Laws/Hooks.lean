@@ -7,6 +7,7 @@ public import Kernel.Laws.State.Values
 public import Kernel.Laws.State.Items
 public import Kernel.Laws.State.Summarized
 import Kernel.Laws.State.Tree
+import Kernel.Laws.State
 import all Kernel.Hooks
 
 /-! # Laws of the hooks module
@@ -464,10 +465,16 @@ theorem jobPriority_unfailing {ctx : Ctx} {context : EvalContext} {source : Opti
     (evaluated : jobPriority ctx context source = priority) {cause : SemanticCause} {code : String} :
     priority ≠ .error (.semanticFailure cause code) := by
   subst evaluated
-  unfold jobPriority
-  split
-  · simp
-  · split <;> simp
-  · split <;> simp
+  -- Each stop is read through its `Halt.failure?` view, as no reader outside `Step` matches the guarded `Halt`.
+  have viewed : ∀ stop : Failure, jobPriority ctx context source = .error stop →
+      stop.failure? ≠ some (none, .semanticFailure cause code) := by
+    intro stop ran
+    unfold jobPriority at ran
+    split at ran
+    · cases ran
+    · split at ran <;> cases ran
+      simp [Laws.State.failure?_failure]
+    · split at ran <;> cases ran <;> simp [Laws.State.failure?_failure, Laws.State.failure?_request]
+  exact fun failed => viewed _ failed (Laws.State.failure?_failure _)
 
 end Kernel.Laws.Hooks

@@ -455,12 +455,13 @@ theorem SiteFits.rekindUserTask {site : ItemSite} {old : OpenKind} {element : El
 theorem userTask_awaits (detail : UserTaskDetail) : AwaitsTrigger (.userTask detail) := by
   simp [AwaitsTrigger, OpenKind.view]
 
-/-- An item that waits for a User Task waits for no firing. -/
-theorem task_unfired {kind : OpenKind} (task : kind.view.userTask.isSome = true) (fired : Fired) : ¬ FiredFits fired kind := by
-  cases kind with
-  | userTask detail => exact userTask_unfired detail fired
-  | message _ | signal _ | conditional _ | effect _ | incident _ => simp [OpenKind.view] at task
-  | timer detail => cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_] at task
-  | job detail => rw [(job_unworked detail).1] at task; cases task
+/-- Only a User Task's item waits for a User Task, read off each other kind's view (a job's is `job_unworked`). -/
+theorem others_untasked : (∀ detail, (OpenKind.message detail).view.userTask = none) ∧
+    (∀ detail, (OpenKind.signal detail).view.userTask = none) ∧
+    (∀ detail, (OpenKind.conditional detail).view.userTask = none) ∧
+    (∀ detail, (OpenKind.timer detail).view.userTask = none) ∧ (∀ detail, (OpenKind.effect detail).view.userTask = none) ∧
+    ∀ detail, (OpenKind.incident detail).view.userTask = none :=
+  ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl,
+    fun detail => by cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_], fun _ => rfl, fun _ => rfl⟩
 
 end Kernel.Laws.State
