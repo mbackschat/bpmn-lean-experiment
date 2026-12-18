@@ -40,12 +40,12 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,190 | 346 | 988 | 681 |
 
-Of the 681 `gap`, 988 `excluded` and 161 refused `mapped` rows, 670 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 381 admission codes, 153 resolve to Verdicts rows, 69 to Out rows and 159 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 681 `gap`, 988 `excluded` and 161 refused `mapped` rows, 670 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 385 admission codes, 155 resolve to Verdicts rows, 70 to Out rows and 160 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
 | Out R-O1 | 0 | 0 | 0 | 7 | 0 |
-| Out R-O2 | 0 | 6 | 0 | 4 | 0 |
+| Out R-O2 | 0 | 6 | 0 | 5 | 0 |
 | Out R-O3 | 0 | 289 | 0 | 0 | 0 |
 | Out R-O4 | 0 | 15 | 82 | 55 | 0 |
 | Out R-O5 | 0 | 0 | 0 | 3 | 0 |
@@ -53,7 +53,7 @@ Of the 681 `gap`, 988 `excluded` and 161 refused `mapped` rows, 670 resolve to V
 | Permanent R-P1 | 0 | 0 | 0 | 106 | 0 |
 | Permanent R-P2 | 0 | 0 | 0 | 1 | 0 |
 | Permanent R-P3 | 0 | 0 | 0 | 41 | 0 |
-| Permanent R-P4 | 0 | 0 | 0 | 3 | 0 |
+| Permanent R-P4 | 0 | 0 | 0 | 4 | 0 |
 | Permanent R-P5 | 0 | 0 | 0 | 8 | 0 |
 | Verdicts R-01 | 5 | 0 | 0 | 2 | 0 |
 | Verdicts R-02 | 0 | 0 | 0 | 0 | 0 |
@@ -72,8 +72,8 @@ Of the 681 `gap`, 988 `excluded` and 161 refused `mapped` rows, 670 resolve to V
 | Verdicts R-15 | 0 | 0 | 0 | 0 | 0 |
 | Verdicts R-16 | 0 | 0 | 0 | 2 | 0 |
 | Verdicts R-17 | 0 | 0 | 4 | 2 | 0 |
-| Verdicts R-18 | 27 | 0 | 10 | 6 | 0 |
-| Verdicts R-19 | 0 | 0 | 4 | 6 | 0 |
+| Verdicts R-18 | 27 | 0 | 10 | 8 | 0 |
+| Verdicts R-19 | 0 | 0 | 4 | 8 | 0 |
 | Verdicts R-N1 | 63 | 0 | 0 | 0 | 0 |
 | Verdicts R-N5 | 18 | 0 | 0 | 0 | 0 |
 | Verdicts R-N4 | 46 | 0 | 0 | 1 | 0 |
@@ -261,7 +261,8 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `job.retryCycle`, `profile.defaultRetryCycle` | R-44 |
 | `job.retryCycleRepeated` | R-P1: a second `failedJobRetryTimeCycle` of one element fails CIB's parse (`Element.java:109-111`) |
 | `link.catch`, `link.duplicateCatch`, `link.throwWithOutgoing` | R-P1: `link.catch` `BpmnParse.java:4310,1576`; `link.duplicateCatch` `BpmnParse.java:1576`, CIB-AGR-0018; `link.throwWithOutgoing` `BpmnParse.java:1620,4341` |
-| `listener.execution.compensated`, `listener.execution.eventSubProcess.error`, `listener.execution.process` | R-18, R-19 |
+| `listener.execution.blankHandler`, `listener.execution.compensated`, `listener.execution.eventSubProcess.error`, `listener.execution.externalTask`, `listener.execution.process` | R-18, R-19 |
+| `listener.execution.handlerTooLong` | R-P4: `Bounds.textBytes` (`Kernel/IL/Types/Options.lean:585`), refused at `Kernel/Admission/Listeners.lean:42` |
 | `listener.execution.profile` | R-17, R-18, R-19, R-65 |
 | `listener.execution.script` | R-67 |
 | `listener.execution.take.asyncAfter` | R-65, R-19 |
@@ -302,7 +303,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `throw.compensation.activityLevel`, `throw.compensation.notActivity` | R-29 |
 | `throw.compensation.asynchronous`, `throw.condition`, `throw.intermediate.cancel`, `throw.intermediate.error`, `throw.intermediate.terminate`, `throw.link`, `throw.timer` | R-O4: CIB warns and compensates synchronously for `waitForCompletion="false"` (CIB-LIM-0041) and runs a throw with an unlisted definition as a None throw (`BpmnParse.java:1670-1673`, `:3211-3213`, CIB-LIM-0063, CIB-LIM-0065) |
 | `throw.message.asynchronous` | R-N3, R-23 |
-| `throw.message.field`, `work.field`, `work.handlerKeyName`, `work.script.language` | R-O2: field injection into Java delegates, bean resolution and Java-hosted script engines |
+| `listener.execution.field`, `throw.message.field`, `work.field`, `work.handlerKeyName`, `work.script.language` | R-O2: field injection into Java delegates, bean resolution and Java-hosted script engines |
 | `throw.message.implementation`, `throw.message.resultVariable`, `work.send`, `work.service.externalErrorDefinition`, `work.service.externalProperties`, `work.service.topicExpression` | R-N3 |
 | `throw.message.ioMapping` | R-16 |
 | `throw.message.payload`, `throw.signal.dataInput`, `work.call.dataCorrespondence`, `work.receive.correlation`, `work.receive.dataOutputItem`, `work.receive.instantiate`, `work.rule.dataAssociation` | R-O4: CIB executes no Data Association and reads neither a Receive Task's correlation nor `instantiate` (CIB-LIM-0013, CIB-LIM-0008, `BpmnParse.java:2745-2765`) |
