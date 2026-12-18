@@ -56,6 +56,15 @@ def offerBegun (hooks : Hooks) (ctx : Ctx) (state : State) : Outcome := do
   let offered ← hooks.written ctx (state.writes.drop state.draft.offered) state
   .ok { offered with draft := { offered.draft with offered := state.writes.length } }
 
+/-- A completion's end listeners (`Hooks.listen`), whose writes are offered as a begin's are (`offerBegun`) where any
+ran: the state, and whether the completion goes on, which a listener's raise ends, its search taking the occurrence. -/
+def listenEnd (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (state : State) :
+    Except Failure (State × Bool) := do
+  let (state, listened) ← hooks.listen ctx occurrence (some leave) state
+  if listened == .raised then return (state, false)
+  if listened == .ran then return (← offerBegun hooks ctx state, true)
+  return (state, true)
+
 /-- What an entry that proceeded leaves to its begin's later stages: whether the begin opens the occurrence's boundaries or
 arms, the scope occurrence whose Event Sub-Process starts it opens, the Timers of its own the Activity opens, and the
 behaviour. -/

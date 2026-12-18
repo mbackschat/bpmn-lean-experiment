@@ -77,10 +77,9 @@ theorem complete_keeps (contract : HookContract hooks hookWrites inv) (phases : 
     (facts : StateFacts) : PipelineKeeps hooks inv := by
   intro ctx id leave writes rule state after holds free unstaged source _ ran
   obtain ⟨occurrence, sourceType, begun, pipeline⟩ := complete_ok ran
-  obtain ⟨left, selected, written, pipeline⟩ := pipeline
+  obtain ⟨left, selected, pipeline⟩ := pipeline
   obtain ⟨found, _, leaving, pipeline⟩ := pipeline
-  obtain ⟨made, choosing, pipeline⟩ := pipeline
-  obtain ⟨_, _, writing, finishes⟩ := pipeline
+  obtain ⟨made, choosing, heard⟩ := pipeline
   obtain ⟨member, named⟩ := facts.found _ _ _ found
   obtain ⟨begunMember, begunFlag, begunId, reservation⟩ := facts.startReserved state occurrence sourceType member
   obtain ⟨begunScope, reservedScopes, begunElement, reservedInstances⟩ := reservation
@@ -91,20 +90,27 @@ theorem complete_keeps (contract : HookContract hooks hookWrites inv) (phases : 
   subst made
   have inClosed := closedFrame.begun _ begunMember begunFlag
   obtain ⟨leftHolds, leftFrame, detached⟩ := contract.leave _ _ _ _ closedHolds inClosed leaving
-  have stands : ScopeStands left (state.startReserved occurrence sourceType).2.scope := by
+  have begunLeft := leftFrame.begun _ inClosed begunFlag
+  rcases heard with out | ⟨offered, heard⟩
+  · exact listensOut_keeps contract leftHolds begunLeft begunFlag out
+  obtain ⟨_, written, through, heard⟩ := heard
+  obtain ⟨_, writing, finishes⟩ := heard
+  obtain ⟨offeredHolds, offeredFrame, hung⟩ := listensThrough_keeps contract phases.offered leftHolds begunLeft begunFlag through
+  have stands : ScopeStands offered (state.startReserved occurrence sourceType).2.scope := by
     obtain ⟨entry, inside, same⟩ := phases.housed _ state occurrence holds member
     refine ⟨entry, ?_, same.trans begunScope.symm⟩
-    rw [leftFrame.scopes, closedFrame.scopes, reservedScopes]
+    rw [offeredFrame.scopes, leftFrame.scopes, closedFrame.scopes, reservedScopes]
     exact inside
-  obtain ⟨writtenHolds, writtenFrame⟩ := contract.writeOutputs _ _ _ _ _ _ leftHolds stands writing
+  obtain ⟨writtenHolds, writtenFrame⟩ := contract.writeOutputs _ _ _ _ _ _ offeredHolds stands writing
   have identity : (state.startReserved occurrence sourceType).2.id = id := begunId.trans named
-  have free : ∀ (frame : State), (∀ item ∈ itemList frame.openItems, item ∈ itemList left.openItems) →
+  have free : ∀ (frame : State), (∀ item ∈ itemList frame.openItems, item ∈ itemList offered.openItems) →
       ∀ item ∈ itemList frame.openItems, item.id.occurrence ≠ (state.startReserved occurrence sourceType).2.id ∧
         item.attachedTo ≠ some (state.startReserved occurrence sourceType).2.id := fun frame within item member => by
     rw [identity]
-    have inLeft := within item member
-    exact ⟨closedFree item (leftFrame.items item inLeft), identity ▸ detached item inLeft⟩
-  have inWritten := writtenFrame.begun _ (leftFrame.begun _ inClosed begunFlag) begunFlag
+    obtain ⟨old, inLeft, same, on⟩ := hung item (within item member)
+    rw [← same, ← on]
+    exact ⟨closedFree old (leftFrame.items old inLeft), identity ▸ detached old inLeft⟩
+  have inWritten := writtenFrame.begun _ (offeredFrame.occurrences _ begunLeft) begunFlag
   -- The source, carried from the state the completion ran on to every later state of the pipeline.
   have toWritten : ∀ (later : State), (Laws.State.Keyed.Sub later.slots.instances written.slots.instances) →
       (∀ entry ∈ later.scopes, entry ∈ written.scopes) →
@@ -112,11 +118,11 @@ theorem complete_keeps (contract : HookContract hooks hookWrites inv) (phases : 
     fun later instances scopes => ((source occurrence member named).chosen
       (by rw [← begunElement]; exact contract.select _ _ _ _ _ choosing)).shrink
       (by
-        have := closedFrame.instances.trans (leftFrame.instances.trans (writtenFrame.instances.trans instances))
+        have := closedFrame.instances.trans (leftFrame.instances.trans ((offeredFrame.slots ▸ writtenFrame.instances).trans instances))
         rwa [reservedInstances] at this)
       (fun entry inside => by
         have := scopes entry inside
-        rwa [writtenFrame.scopes, leftFrame.scopes, closedFrame.scopes, reservedScopes] at this)
+        rwa [writtenFrame.scopes, offeredFrame.scopes, leftFrame.scopes, closedFrame.scopes, reservedScopes] at this)
       begunId begunElement begunScope
   cases finishes with
   | raised continuing =>
@@ -150,15 +156,6 @@ theorem fireItem_keeps (contract : HookContract hooks hookWrites inv) {ctx : Ctx
   · exact contract.triggerActivity _ _ _ _ _ _ _ holds open_ activity ran
   · exact contract.trigger _ _ _ _ _ holds open_ first ran
 
-/-- A begin's offer of its writes keeps `inv` and the begin's frame. -/
-theorem offerBegun_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) {ctx : Ctx}
-    {state after : State} (holds : inv ctx.program state) (ran : offerBegun hooks ctx state = .ok after) :
-    inv ctx.program after ∧ BeginFrame state after := by
-  obtain ⟨written, wrote, rfl⟩ := offerBegun_ok ran
-  exact ⟨phases.offered _ _ state.writes.length (contract.written _ _ _ _ holds wrote),
-    (contract.writtenFrame _ _ _ _ wrote).trans
-      (BeginFrame.of_eqs rfl rfl rfl rfl rfl rfl rfl (Laws.State.instanceOf_congr rfl rfl) rfl rfl)⟩
-
 /-- An entry that leaves no Timers of its own keeps a begin's frame where its Timers would open. -/
 theorem untimed_keeps {program : Program} (state : State) : ∀ opened timed, inv program opened → BeginFrame state opened →
     (.ok opened : Outcome) = .ok timed → inv program timed ∧ BeginFrame opened timed :=
@@ -181,7 +178,7 @@ theorem afterEntry_keeps (contract : HookContract hooks hookWrites inv) (phases 
     ⟨offered, opened, timed, ⟨evaluated, interrupted, offering, ⟨opening, timing, evaluation, rest⟩⟩⟩
   · obtain ⟨timedHolds, timedFrame⟩ := times _ _ holds (.refl _) timing
     exact behaves _ _ timedHolds timedFrame behaved
-  obtain ⟨markedHolds, marked⟩ := offerBegun_keeps contract phases holds offering
+  obtain ⟨markedHolds, marked⟩ := offerBegun_keeps contract phases.offered holds offering
   obtain ⟨openedHolds, openedFrame⟩ := contract.openBegun _ _ _ _ _ _ markedHolds (marked.occurrences _ member) begun
     (marked.scopeStands standing) (fun scope same => marked.scopeStands (entered scope same)) opening
   obtain ⟨timedHolds, timedFrame⟩ := times _ _ openedHolds (marked.trans openedFrame) timing

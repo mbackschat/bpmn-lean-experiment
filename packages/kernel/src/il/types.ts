@@ -1092,6 +1092,12 @@ export function elementJobBefore(element: Element): boolean {
   return (elementJobStanding(element) || elementBodyStanding(element)) && (elementEnvelope(element)?.asyncBefore ?? false);
 }
 
+/** Lean's `Element.executionListeners`: an element's execution listeners, from whichever payload carries them. */
+export function elementExecutionListeners(element: Element): readonly ExecutionListener[] {
+  return elementEnvelope(element)?.listeners ?? elementEvent(element)?.[1].envelope.listeners ??
+    elementGateway(element)?.[1].envelope.listeners ?? elementStart(element)?.[1].envelope.listeners ?? [];
+}
+
 /**
  * Lean's `Element.jobAfter`: whether its completion leaves by its `asyncAfter` jobs, one per flow it leaves by or, with
  * no outgoing flow, one `finish` job: any Activity's or Sub-Process's other than an Event Sub-Process's, an effect's
@@ -1446,6 +1452,16 @@ export function programBoundary(program: Program, id: ElementId): readonly [Elem
     if (boundary !== undefined) return [element, boundary];
   }
   return null;
+}
+
+/**
+ * Lean's `Program.executionListeners`: the execution listeners the element or boundary `id` declares, its own and never
+ * its host's; none for an identifier the program declares neither.
+ */
+export function programExecutionListeners(program: Program, id: ElementId): readonly ExecutionListener[] {
+  const element = programElement(program, id);
+  if (element !== null) return elementExecutionListeners(element);
+  return programBoundary(program, id)?.[1].envelope.listeners ?? [];
 }
 
 /**

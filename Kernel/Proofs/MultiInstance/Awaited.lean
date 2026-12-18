@@ -1,5 +1,6 @@
 module
 
+public import Kernel.Laws.Step.Listens
 public import Kernel.Proofs.Frame.Derived
 public import Kernel.Laws.State.InstanceAfterJob
 public import Kernel.Laws.Step.Covers
@@ -123,16 +124,16 @@ theorem Awaits.removed {program : Program} {le : Issue → Issue → Bool} {s : 
 (`Laws.State.Completable`), runs its pipeline's hooks to a well-formed state that agrees with the one it started from on
 every part outside the reservation's start, its items' closing and the hooks' writes (`PipelineWrites`). -/
 theorem continues_retained {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites}
-    (contract : Laws.Step.HookContract hooks hookWrites WellFormed) (pipeline : Laws.Step.PipelinePhases WellFormed)
-    (facts : Laws.Step.StateFacts) {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {outputs : Outputs}
-    {writes : List (String × Value)} {rule : WriteRule} {state : State} {occurrence : Occurrence} {sourceType : String} {left written retained : State}
+    (contract : Laws.Step.HookContract hooks hookWrites WellFormed) (phases : Laws.Step.BodyPhases WellFormed)
+    (pipeline : Laws.Step.PipelinePhases WellFormed)
+    (facts : Laws.Step.StateFacts) {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {outputs : Outputs} {writes : List (String × Value)}
+    {rule : WriteRule} {state : State} {occurrence : Occurrence} {sourceType : String} {left offered written retained : State}
     {selected : Leave} {mid : State} (formed : WellFormed ctx.program state)
     (completable : Laws.State.Completable state occurrence)
-    (reaches : Laws.Step.Continues hooks ctx id leave outputs writes rule state occurrence sourceType left written
-      retained selected mid) :
-    WellFormed ctx.program retained ∧
-      KeptOutside (Laws.State.Writes.startReserved ++ Laws.State.Writes.closeOwnItems ++ hookWrites.parts) state
-        retained := by
+    (reaches : Laws.Step.Continues hooks ctx id leave outputs writes rule state occurrence sourceType left offered written retained
+      selected mid) :
+    WellFormed ctx.program retained ∧ retained.scopes = state.scopes ∧
+      (Part.multiInstanceMap ∉ hookWrites.parts → retained.slots.multiInstanceMap = state.slots.multiInstanceMap) := by
   obtain ⟨member, named⟩ := facts.found _ _ _ reaches.found
   obtain ⟨begunMember, begunFlag, _, reservation⟩ := facts.startReserved state occurrence sourceType member
   obtain ⟨begunScope, reservedScopes, _⟩ := reservation
@@ -142,21 +143,25 @@ theorem continues_retained {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrite
     (Laws.State.startReserved_openItems state occurrence sourceType ▸ formed.distinct.items)
   have inClosed := closedFrame.begun _ begunMember begunFlag
   obtain ⟨leftHolds, leftFrame, _⟩ := contract.leave _ _ _ _ closedHolds inClosed reaches.departs
-  have stands : Laws.Step.ScopeStands left (state.startReserved occurrence sourceType).2.scope := by
+  have inLeft := leftFrame.begun _ inClosed begunFlag
+  obtain ⟨offeredHolds, offeredFrame, _⟩ :=
+    Laws.Step.listensThrough_keeps contract phases.offered leftHolds inLeft begunFlag reaches.listens
+  have stands : Laws.Step.ScopeStands offered (state.startReserved occurrence sourceType).2.scope := by
     obtain ⟨entry, inside, same⟩ := List.mem_map.mp (formed.owned.occurrenceScopes _ member)
     refine ⟨entry, ?_, same.trans begunScope.symm⟩
-    rw [leftFrame.scopes, closedFrame.scopes, reservedScopes]
+    rw [offeredFrame.scopes, leftFrame.scopes, closedFrame.scopes, reservedScopes]
     exact inside
-  obtain ⟨writtenHolds, writtenFrame⟩ := contract.writeOutputs _ _ _ _ _ _ leftHolds stands reaches.wrote
-  have inWritten := writtenFrame.begun _ (leftFrame.begun _ inClosed begunFlag) begunFlag
+  obtain ⟨writtenHolds, writtenFrame⟩ := contract.writeOutputs _ _ _ _ _ _ offeredHolds stands reaches.wrote
+  have inWritten := writtenFrame.begun _ (offeredFrame.occurrences _ inLeft) begunFlag
   obtain ⟨retainedHolds, retainedFrame⟩ := contract.completed _ _ _ _ writtenHolds inWritten reaches.retains
-  exact ⟨retainedHolds, ((((Laws.State.startReserved_keptOutside state occurrence sourceType).trans closedFrame.within).trans
-    leftFrame.within).trans writtenFrame.within).trans retainedFrame.within |>.mono fun p inside => by
-      simp only [List.mem_append] at inside ⊢
-      rcases inside with (((inside | inside) | inside) | inside) | inside
-      · exact .inl (.inl inside)
-      · exact .inl (.inr inside)
-      all_goals exact .inr inside⟩
+  have before := (Laws.State.startReserved_keptOutside state occurrence sourceType).trans closedFrame.within
+  refine ⟨retainedHolds, ?_, fun unwritten => ?_⟩
+  · rw [retainedFrame.scopes, writtenFrame.scopes, offeredFrame.scopes, leftFrame.scopes, closedFrame.scopes, reservedScopes]
+  · have first : _ = state.slots.multiInstanceMap := before .multiInstanceMap (by decide +kernel)
+    have left_ : left.slots.multiInstanceMap = _ := leftFrame.within .multiInstanceMap unwritten
+    have written_ : written.slots.multiInstanceMap = offered.slots.multiInstanceMap := writtenFrame.within .multiInstanceMap unwritten
+    have retained_ : retained.slots.multiInstanceMap = written.slots.multiInstanceMap := retainedFrame.within .multiInstanceMap unwritten
+    rw [retained_, written_, offeredFrame.slots, left_, first]
 
 /-- An anchor may complete: no queued begin names a job's anchor (`Laws.State.Startable`), and it is no staged
 instance, whose role is the element's (`Laws.State.StagedInstance`). -/
@@ -173,32 +178,18 @@ completion of an `asyncAfter` anchor (R-04) that reached its continuation, from 
 the scope occurrences as they were (`continues_retained`), and removing the anchor keeps the instance awaiting
 (`Awaits.removed`). -/
 theorem continues_awaited {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites}
-    (contract : Laws.Step.HookContract hooks hookWrites WellFormed) (pipeline : Laws.Step.PipelinePhases WellFormed)
+    (contract : Laws.Step.HookContract hooks hookWrites WellFormed) (phases : Laws.Step.BodyPhases WellFormed)
+    (pipeline : Laws.Step.PipelinePhases WellFormed)
     (facts : Laws.Step.StateFacts) (unwritten : Part.multiInstanceMap ∉ hookWrites.parts) {ctx : Ctx}
-    {id : OccurrenceId} {leave : Leave} {outputs : Outputs} {writes : List (String × Value)} {rule : WriteRule}
-    {state : State} {o : Occurrence} {sourceType : String} {left written retained : State} {selected : Leave} {mid : State}
+    {id : OccurrenceId} {leave : Leave} {outputs : Outputs} {writes : List (String × Value)} {rule : WriteRule} {state : State}
+    {o : Occurrence} {sourceType : String} {left offered written retained : State} {selected : Leave} {mid : State}
     {body : OccurrenceId} (formed : WellFormed ctx.program state) (awaits : AnchorsAwait state)
-    (reaches : Laws.Step.Continues hooks ctx id leave outputs writes rule state o sourceType left written retained selected
-      mid)
+    (reaches : Laws.Step.Continues hooks ctx id leave outputs writes rule state o sourceType left offered written retained selected mid)
     (job : o.role = .job) (into : o.continuation = .multiInstance body) : Awaits mid o body := by
   obtain ⟨member, named⟩ := Laws.State.occurrence?_some reaches.found
-  obtain ⟨retainedHolds, kept⟩ := continues_retained contract pipeline facts formed (anchor_completable formed member job)
+  obtain ⟨retainedHolds, scopes, slots⟩ := continues_retained contract phases pipeline facts formed (anchor_completable formed member job)
     reaches
-  have unchanged : ∀ p, p = Part.multiInstanceMap ∨ p = Part.scopeMap →
-      p ∉ Laws.State.Writes.startReserved ++ Laws.State.Writes.closeOwnItems ++ hookWrites.parts := by
-    rintro p (rfl | rfl) inside <;> simp only [List.mem_append] at inside
-    · rcases inside with (inside | inside) | inside
-      · exact absurd inside (by decide +kernel)
-      · exact absurd inside (by decide +kernel)
-      · exact unwritten inside
-    · rcases inside with (inside | inside) | inside
-      · exact absurd inside (by decide +kernel)
-      · exact absurd inside (by decide +kernel)
-      · exact hookWrites.scopes inside
-  have slot : retained.slots.multiInstanceMap = state.slots.multiInstanceMap := kept .multiInstanceMap
-    (unchanged _ (.inl (Eq.refl _)))
-  have scopes : retained.scopes = state.scopes := Laws.State.scopes_congr (kept .scopeMap
-    (unchanged _ (.inr (Eq.refl _))))
+  have slot := slots unwritten
   have standing : o.scope ∈ scopeIds retained := by
     rw [scopeIds, scopes]; exact formed.owned.occurrenceScopes o member
   rw [reaches.removed, ← named]

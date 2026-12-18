@@ -156,8 +156,11 @@ def Answers.scripts (answers : Answers) : List (ScriptRequest × HostAnswer) := 
 def Answers.answerTo (answers : Answers) (request : ScriptRequest) : Option HostAnswer :=
   (answers.scripts.find? fun (asked, _) => asked.sameKey request).map (·.2)
 
+/-- The answers to listener requests, in order. -/
+def Answers.listeners (answers : Answers) : List (ListenerRequest × ListenerAnswer) := answers.filterMap Answer.listener?
+
 /-- The answer `answers` holds for the listener request whose key is `key`, if any. -/
 def Answers.listenerAnswer (answers : Answers) (key : String) : Option ListenerAnswer :=
-  ((answers.filterMap Answer.listener?).find? fun (asked, _) => asked.key == key).map (·.2)
+  (answers.listeners.find? fun (asked, _) => asked.key == key).map (·.2)
 
 end Kernel

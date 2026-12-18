@@ -152,8 +152,12 @@ export function answerTo(answers: Answers, request: ScriptRequest): HostAnswer |
   return scriptAnswers(answers).find(([asked]) => sameKey(asked, request))?.[1] ?? null;
 }
 
+/** The answers to listener requests, in order (Lean's `Answers.listeners`). */
+export function listenerAnswers(answers: Answers): readonly (readonly [ListenerRequest, ListenerAnswer])[] {
+  return answers.flatMap((entry) => entry.tag === AnswerTag.Listener ? [[entry.request, entry.answer] as const] : []);
+}
+
 /** The answer `answers` holds for the listener request whose key is `key`, if any (Lean's `Answers.listenerAnswer`). */
 export function listenerAnswer(answers: Answers, key: string): ListenerAnswer | null {
-  for (const entry of answers) if (entry.tag === AnswerTag.Listener && entry.request.key === key) return entry.answer;
-  return null;
+  return listenerAnswers(answers).find(([asked]) => asked.key === key)?.[1] ?? null;
 }

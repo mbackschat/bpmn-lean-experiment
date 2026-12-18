@@ -58,7 +58,7 @@ import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded }
 import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
 import { commandResumed, deliveredResumed, effectResumed, firedResumed, issuerContext, timerItem, withTakeOrder } from "./step/context.js";
 import { queueReleases, releaseHeld } from "./step/release.js";
-import { begin, beginActs, bodyLoop, offerBegun } from "./step/begin.js";
+import { begin, beginActs, bodyLoop, listenEnd, offerBegun } from "./step/begin.js";
 import { resolveOutputs } from "./step/outputs.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
@@ -87,18 +87,18 @@ function continueAfter(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Le
 }
 
 /**
- * The one completion pipeline: resolve the outputs, disarm, write, retain, continue, remove and journal, in that order. The occurrence's
- * record and owned scope go before its continuation runs, so that a continuation leaving its instance or handler scope
- * does not cancel the occurrence that just completed. An occurrence raised away gets no retention, outflow or
- * continuation, only a body's or a compensation run's notice (`continueAfter`). A Sub-Process an interrupting Event
- * Sub-Process ended (`interruptedIn`) is journalled cancelled although its flow goes on, since it never completed
- * (CIB-INT-0007). A completion naming an occurrence that
- * is gone is an invariant failure (`queued-work-occurrence-gone`, as `gone` refuses it first), never dropped, and no
- * admitted schedule reaches it (a 2026-11-11 probe catching one throw at interrupting Signal boundaries on a Sub-Process and on a task
- * inside it did not): signals run first in, first out, and an interrupting firing withdraws the items inside at once, so a
- * thrower's completion runs before any cancellation its receivers queue. The kernel thus completes a thrower its
- * receiver then removes, where CIB leaves it only after its receivers ran (`ThrowSignalEventActivityBehavior#execute`);
- * the order matters only once a per-activity end state is observed.
+ * The one completion pipeline: disarm, select, run the end listeners (`listenEnd`), resolve the outputs, write, retain,
+ * continue, remove and journal, in that order. The occurrence's record and owned scope go before its continuation runs,
+ * so that a continuation leaving its instance or handler scope does not cancel the occurrence that just completed. An
+ * occurrence raised away gets no retention, outflow or continuation, only a body's or a compensation run's notice
+ * (`continueAfter`). A Sub-Process an interrupting Event Sub-Process ended (`interruptedIn`) is journalled cancelled
+ * although its flow goes on, since it never completed (CIB-INT-0007). A completion naming an occurrence that is gone is
+ * an invariant failure (`queued-work-occurrence-gone`, as `gone` refuses it first), never dropped, and no admitted
+ * schedule reaches it (a 2026-11-11 probe catching one throw at interrupting Signal boundaries on a Sub-Process and on
+ * a task inside it did not): signals run first in, first out, and an interrupting firing withdraws the items inside at
+ * once, so a thrower's completion runs before any cancellation its receivers queue. The kernel thus completes a thrower
+ * its receiver then removes, where CIB leaves it only after its receivers ran
+ * (`ThrowSignalEventActivityBehavior#execute`); the order matters only once a per-activity end state is observed.
  */
 function complete(
   hooks: Hooks, ctx: Ctx, id: OccurrenceId, requested: Leave, outputs: Outputs, rule: WriteRule, before: State,
@@ -108,15 +108,19 @@ function complete(
   const sourceType = programSourceType(ctx.program, found.element);
   if (sourceType === null) return semanticFailure(SemanticCause.Invariant, "complete-without-element");
   const [started, occurrence] = startReserved(before, found, sourceType);
-  const resolved = resolveOutputs(ctx, occurrence, outputs, started);
-  if (!resolved.ok) return failedWith(resolved.failure);
-  const writes = resolved.value;
   const left = hooks.leave(ctx, occurrence, closeOwnItems(started, id));
   if (!left.ok) return left;
   const selected = hooks.select(ctx, occurrence, requested, left.value);
   if (!selected.ok) return selected;
+  const heard = listenEnd(hooks, ctx, occurrence, selected.value, left.value);
+  if (!heard.ok) return heard;
+  const [offered, through] = heard.value;
+  if (!through) return committed(offered);
+  const resolved = resolveOutputs(ctx, occurrence, outputs, offered);
+  if (!resolved.ok) return failedWith(resolved.failure);
+  const writes = resolved.value;
   const written = hooks.writeOutputs(ctx, occurrence.scope, writes,
-    { rule, source: { tag: WriteSourceTag.Occurrence, key: keyOf(left.value, occurrence) } }, left.value);
+    { rule, source: { tag: WriteSourceTag.Occurrence, key: keyOf(offered, occurrence) } }, offered);
   if (!written.ok) return written;
   const state = written.value;
   const key = keyOf(state, occurrence);

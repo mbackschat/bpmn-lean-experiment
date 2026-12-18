@@ -696,6 +696,13 @@ export interface Bounds {
    */
   readonly scriptAnswers: number;
   /**
+   * Answers to listener requests one input carries at most: a run that needs one more ends `unsupported`
+   * (`listener-answer-bound`), for the script bound's reason, so the host's reruns of one input stay bounded and one
+   * kernel run of the recorded input reproduces the outcome. Its own figure, so listener answers never take a script's
+   * share.
+   */
+  readonly listenerAnswers: number;
+  /**
    * Micro-steps one input's closure runs at most (`closureBound` in `step.ts`): a closure that does not settle within
    * them is `unsupported "closure-bound"`, committing nothing (CIB-LIM-0016). The closure budget is a host capacity
    * (O-T65) a program carries, so an instance keeps the budget it started with.
@@ -713,7 +720,7 @@ export interface Bounds {
 /** Lean's `Bounds` defaults, the one place TypeScript writes their figures. */
 export const defaultBounds: Bounds = {
   containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
-  scriptAnswers: 64, closureSteps: 100000, closureWork: 10000000,
+  scriptAnswers: 64, listenerAnswers: 64, closureSteps: 100000, closureWork: 10000000,
 };
 
 /**

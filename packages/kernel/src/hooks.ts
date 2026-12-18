@@ -115,7 +115,7 @@ import {
   scopeOf, type ActivationSlot, orderedSize, compareOccurrenceId, compareOccurrenceKey, inOpenOrder, ActivationRole, requested,
   spelledRole,
   activationRoleIsElement, activationRoleSharesCounter, siteRole, siteView,
-  localScope, ownVariables, failedWith,
+  localScope, ownVariables, failedWith, type Answers,
   outputValues,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
@@ -237,6 +237,13 @@ export function hold(state: State, occurrence: Occurrence): State {
   return { ...putHeld(state, occurrence), draft: { ...state.draft, ready: [...state.draft.ready, keyOf(state, occurrence)] } };
 }
 
+/** Lean's `Listened`: what the listeners of one site did (`Hooks.listen`): none ran, they ran through, or one raised, which is queued. */
+export enum Listened {
+  Silent = "silent",
+  Ran = "ran",
+  Raised = "raised",
+}
+
 /** What an expression evaluated from `scope` reads. */
 export function evalContext(state: State, program: Program, scope: ScopeOccurrenceId): EvalContext {
   return { variables: visible(state, program, scope), nowMs: state.logicalTimeMs, bounds: program.options.bounds };
@@ -283,6 +290,11 @@ export interface Ctx {
    * effect and a thrown Signal record it (`ctxRecordedIssuer`).
    */
   readonly issuer: Issuer | null;
+  /**
+   * `step.ts`: the running input's answers to host requests (`Input.answers`), which `feature/listeners.ts` reads for a
+   * listener's (`issuerContext`); the evaluator reads a script's through `EvalContext.answers`.
+   */
+  readonly answers: Answers;
   /**
    * `step.ts`: the closure's order of units, which orders the pending positions its units issued (DC13,
    * `issueNotAfter`): breadth-first by default, the run log's under `declarationDepthFirst` (`unitCtx`). Read only
@@ -1044,6 +1056,12 @@ export interface Hooks {
    * (`ConditionOrder.beforeOutputs`); otherwise the leave is unchanged and `outflow` resolves it.
    */
   readonly select: (ctx: Ctx, occurrence: Occurrence, leave: Leave, state: State) => Result<Leave>;
+  /**
+   * Listeners: run a begun occurrence's start listeners (`leave` null) or a completing one's end listeners in order, each
+   * asked of the host and its writes landing at once; a listener that throws a BPMN error queues its raise and ends the
+   * run. A site that declares none answers `Silent` and changes nothing.
+   */
+  readonly listen: (ctx: Ctx, occurrence: Occurrence, leave: Leave | null, state: State) => Result<readonly [State, Listened]>;
   /** Data: apply writes from a scope occurrence: a completion's, and `Signal.write`. */
   readonly writeOutputs: (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], writer: Writer, state: State) => Outcome;
   /** Data: `Signal.remove`. */
@@ -1147,6 +1165,7 @@ export const defaultHooks: Hooks = {
   compensationReady: () => refuse("compensationReady"),
   leave: () => refuse("leave"),
   select: () => semanticFailure(SemanticCause.Invariant, "select"), // a registry without the hook
+  listen: () => semanticFailure(SemanticCause.Invariant, "listen"),
   writeOutputs: () => refuse("writeOutputs"),
   removeVariables: () => refuse("removeVariables"),
   completed: () => refuse("completed"),

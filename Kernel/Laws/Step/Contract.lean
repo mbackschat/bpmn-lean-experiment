@@ -547,6 +547,15 @@ structure BeginFrame (before after : State) : Prop where
     Laws.State.Beginnable after scope id ∧ Laws.State.Unclaimed after id
   kept : Laws.State.StagesKept before after
 
+/-- Every open item of `after` is one of `before` under the same key, hung on the same occurrence. -/
+def Hung (before after : State) : Prop :=
+  ∀ item ∈ itemList after.openItems, ∃ old ∈ itemList before.openItems, old.id = item.id ∧ old.attachedTo = item.attachedTo
+
+theorem Hung.trans {a b c : State} (first : Hung a b) (second : Hung b c) : Hung a c := fun item inside =>
+  have ⟨mid, held, same, hung⟩ := second item inside
+  have ⟨old, was, named, on⟩ := first mid held
+  ⟨old, was, named.trans same, on.trans hung⟩
+
 theorem BeginFrame.refl (state : State) : BeginFrame state state :=
   ⟨rfl, fun _ inside => inside, fun _ inside _ => inside, rfl, fun _ history => ⟨_, history, fun _ x => x⟩, .refl _,
     fun _ settled => settled, fun _ _ ready free => ⟨ready, free⟩, .refl _⟩
@@ -871,6 +880,10 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     hooks.leave ctx occurrence state = .ok after →
     inv ctx.program after ∧ PipelineFrame hookWrites state after ∧
       ∀ item ∈ itemList after.openItems, item.attachedTo ≠ some occurrence.id
+  /-- The end listeners of a begun occurrence: their writes keep the begin's frame and every item; a raise ends the run. -/
+  listen : ∀ ctx occurrence leave state after outcome, inv ctx.program state → occurrence ∈ state.occurrences →
+    occurrence.begun = true → hooks.listen ctx occurrence leave state = .ok (after, outcome) →
+    inv ctx.program after ∧ (outcome ≠ .raised → BeginFrame state after ∧ Hung state after)
   writeOutputs : ∀ ctx scope writes writer state after, inv ctx.program state → ScopeStands state scope →
     hooks.writeOutputs ctx scope writes writer state = .ok after → inv ctx.program after ∧ PipelineFrame hookWrites state after
   /-- A write keeps a begin's frame: an Event Sub-Process start's values are written between its entry and its
@@ -907,6 +920,8 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   opening (`Step.offerBegun`). -/
   writtenFrame : ∀ ctx writes state after, hooks.written ctx writes state = .ok after →
     BeginFrame state after
+  /-- `Hooks.written` opens no item and moves none. -/
+  writtenHung : ∀ ctx writes state after, hooks.written ctx writes state = .ok after → Hung state after
   delivered : ∀ ctx data state item fired, hooks.delivered ctx data state = .ok (item, fired) → item ∈ itemList state.openItems
   /-- `Hooks.select`, a query, keeps a completion's leave or picks flows the occurrence's element lists. -/
   select : ∀ ctx occurrence leave state chosen, hooks.select ctx occurrence leave state = .ok chosen →

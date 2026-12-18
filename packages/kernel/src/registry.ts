@@ -13,6 +13,7 @@ import * as Subscriptions from "./feature/subscriptions.js";
 import * as Starts from "./feature/starts.js";
 import * as Correlation from "./feature/correlation.js";
 import * as Delivery from "./feature/subscriptions/delivery.js";
+import * as Listeners from "./feature/listeners.js";
 import { FailureTag, WriteRule, failed, scopeSource, type Outcome } from "./state.js";
 
 /** What Work reaches of its sub-features: Decision's tables, Correlation's API criteria and a Message payload's bindings. */
@@ -26,6 +27,8 @@ const startsHooks: Starts.StartsHooks = { ...Starts.defaultStartsHooks, fires: S
 const subscriptionsHooks: Subscriptions.SubscriptionsHooks = {
   ...Subscriptions.defaultSubscriptionsHooks, correlationAccepts: Correlation.correlationAccepts,
 };
+/** What Listeners reaches of Data: its outward write and a script's bindings. */
+const listenersHooks: Listeners.ListenersHooks = { write: Data.writeOutputs, bindings: Data.scriptBindings };
 const propagationHooks: Propagation.PropagationHooks = {
   ...Propagation.defaultPropagationHooks,
   mappedErrorOutputs: (ctx, origin, installed, state) => Work.mappedErrorOutputs(Data.writeOutputs, ctx, origin, installed, state),
@@ -87,6 +90,7 @@ export const hooks: Hooks = {
   leave: Subscriptions.leave,
   written: Subscriptions.offerWrites,
   select: Flow.select,
+  listen: (ctx, occurrence, leave, state) => Listeners.listen(listenersHooks, ctx, occurrence, leave, state),
   writeOutputs: Data.writeOutputs,
   removeVariables: Data.removeVariables,
   completed: Compensation.completed,

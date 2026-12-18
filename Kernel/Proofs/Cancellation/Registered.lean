@@ -790,6 +790,11 @@ theorem featureOps_frame {rel : Program → State → Prop} (ops : Proofs.Step.F
   scopes _ := scopesOps_alongside (side _) (ops.scopes _)
   subscriptions _ := subscriptionsOps_alongside (side _) (occurs _) (ops.subscriptions _)
   propagation _ := propagationOps_alongside (side _) (occurs _) (ops.propagation _)
+  listeners program := {
+    raise := fun s occurrence code message holds member begun =>
+      ⟨(ops.listeners program).raise s occurrence code message holds.1 member begun,
+        (side program).raise s _ _ holds.1 (Laws.State.isCancel_error _ _) ⟨occurrence, member, rfl, rfl⟩ holds.2⟩
+    housed := fun s occurrence holds => (ops.listeners program).housed s occurrence holds.1 }
 
 /-- What the registered compensation hooks keep of `WellFormed` and a property beside it that storing runs keeps, from
 the compensation records of `WellFormed`. -/

@@ -26,6 +26,7 @@ public import Kernel.Feature.Data.Juel.Coercion
 public import Kernel.Feature.Decision
 public import Kernel.Feature.Flow
 public import Kernel.Feature.Flow.Reach
+public import Kernel.Feature.Listeners
 public import Kernel.Feature.MultiInstance
 public import Kernel.Feature.MultiInstance.Opening
 public import Kernel.Feature.Propagation
@@ -105,6 +106,7 @@ public import Kernel.Laws.IL.Types
 public import Kernel.Laws.IL.Types.Expression
 public import Kernel.Laws.IL.Types.Options
 public import Kernel.Laws.IL.Types.Work
+public import Kernel.Laws.Listeners
 public import Kernel.Laws.MultiInstance
 public import Kernel.Laws.MultiInstance.Entering
 public import Kernel.Laws.MultiInstance.Opening
@@ -233,6 +235,7 @@ public import Kernel.Laws.Step.Inputs
 public import Kernel.Laws.Step.Jobs
 public import Kernel.Laws.Step.Keeps
 public import Kernel.Laws.Step.Kinds
+public import Kernel.Laws.Step.Listens
 public import Kernel.Laws.Step.Multiplicity
 public import Kernel.Laws.Step.Nested
 public import Kernel.Laws.Step.Offer

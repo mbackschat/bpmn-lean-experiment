@@ -591,6 +591,10 @@ structure Bounds where
   (`script-answer-bound`), so the host's reruns of one input stay bounded and one kernel run of the recorded input
   reproduces the outcome (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 7). -/
   scriptAnswers : Nat := 64
+  /-- Answers to listener requests one input carries at most: a run that needs one more ends `unsupported`
+  (`listener-answer-bound`), for the script bound's reason, so the host's reruns of one input stay bounded and one kernel
+  run of the recorded input reproduces the outcome. Its own figure, so listener answers never take a script's share. -/
+  listenerAnswers : Nat := 64
   /-- Micro-steps one input's closure runs at most (`Step.closureBound`): a closure that does not settle within them is
   `unsupported "closure-bound"`, committing nothing, never truncated (CIB-LIM-0016). The closure budget is a host
   capacity (O-T65) a program carries, so an instance keeps the budget it started with. -/

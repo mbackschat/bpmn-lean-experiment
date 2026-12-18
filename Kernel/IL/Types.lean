@@ -819,6 +819,11 @@ def Element.jobBefore (element : Element) : Bool :=
   (element.jobStanding || element.bodyStanding) && element.envelope?.any (·.asyncBefore) ||
     (element.event?.any fun (_, payload) => payload.envelope.asyncBefore) ||
     element.gateway?.any fun (_, payload) => payload.envelope.asyncBefore
+/-- An element's execution listeners, from whichever payload carries them. -/
+def Element.executionListeners (element : Element) : List ExecutionListener :=
+  ((element.envelope?.map (·.listeners)) <|> (element.event?.map (·.2.envelope.listeners)) <|>
+    (element.gateway?.map (·.2.envelope.listeners)) <|> (element.start?.map (·.2.envelope.listeners))).getD []
+
 def Element.jobAfter (element : Element) : Bool :=
   (element.activity?.any fun (_, payload) => payload.envelope.asyncAfter) ||
     (element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.asyncAfter) ||
@@ -1015,6 +1020,13 @@ def sourceType? (program : Program) (id : ElementId) : Option String :=
 def boundary? (program : Program) (id : ElementId) : Option (Element × Boundary) :=
   program.elements.findSome? fun element =>
     (element.envelope?.bind fun envelope => envelope.boundaries.find? (·.id == id)).map (element, ·)
+
+/-- The execution listeners the element or boundary `id` declares, its own and never its host's; none for an identifier
+the program declares neither. -/
+def executionListeners (program : Program) (id : ElementId) : List ExecutionListener :=
+  match program.element? id with
+  | some element => element.executionListeners
+  | none => ((program.boundary? id).map (·.2.envelope.listeners)).getD []
 
 /-- The outgoing flows of an element or a boundary, a boundary's own and never its host's: what an asynchronous
 continuation's job of either leaves by (`Feature.Subscriptions.fireJob`). `none` for an identifier the program declares

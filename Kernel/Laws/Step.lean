@@ -11,6 +11,7 @@ public import Kernel.Laws.Step.Stale
 public import Kernel.Laws.Step.Offer
 public import Kernel.Laws.Step.Finish
 public import Kernel.Laws.Step.Begin
+public import Kernel.Laws.Step.Listens
 import all Kernel.Step
 
 /-! # Laws of the step function
@@ -24,7 +25,7 @@ made of, phase by phase; and which hook or state operation each committed body r
 ([module table](../../docs/kernel/ARCHITECTURE-SPEC.md#modules-and-build-shape)), and it holds only these body
 equations; it names no feature, no registry and no law of a feature, so a feature edit never rebuilds it. The bodies of
 `Kernel.Step.Commit`, `Kernel.Step.Jobs`, `Kernel.Step.Stale`, `Kernel.Step.Offer` and `Kernel.Step.Context` are their own `Laws` modules'
-(`Kernel.Laws.Step.Commit`, `Kernel.Laws.Step.Jobs`, `Kernel.Laws.Step.Stale`, `Kernel.Laws.Step.Offer`, `Kernel.Laws.Step.Finish`, `Kernel.Laws.Step.Context`, and the begin pipeline's `Kernel.Laws.Step.Begin`), whose facts this module composes and re-exports; the bodies of `Kernel.Step.Inputs` (the clock, the issuer, the occurrence lookup, a command and an effect result) are `Kernel.Laws.Step.Inputs`'. Nothing executable imports this module.
+(`Kernel.Laws.Step.Commit`, `Kernel.Laws.Step.Jobs`, `Kernel.Laws.Step.Stale`, `Kernel.Laws.Step.Offer`, `Kernel.Laws.Step.Finish`, `Kernel.Laws.Step.Context`, the begin pipeline's `Kernel.Laws.Step.Begin`, and the end listeners' `Kernel.Laws.Step.Listens`), whose facts this module composes and re-exports; the bodies of `Kernel.Step.Inputs` (the clock, the issuer, the occurrence lookup, a command and an effect result) are `Kernel.Laws.Step.Inputs`'. Nothing executable imports this module.
 
 What the registered hooks do is `Kernel.Laws.Registry`'s and each feature's `Laws` module's; an input body is restated
 whole here (`step_eq` and its siblings) and `Kernel.Laws.Step.Inputs` derives from it what a committed or rejected input
@@ -949,20 +950,23 @@ theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {
     | exact .inr (.inr (.inr (.inr (.inr ran))))
 
 /-- The completion pipeline (`Step.complete`): a committed completion found its occurrence; its reservation, if it
-is one, starts, its outputs resolve (`Step.resolveOutputs`), which changes no state, its own items close, `Hooks.leave`
-disarms what hangs on it, `Hooks.select` resolves how it leaves, `Hooks.writeOutputs` makes its writes, and it finishes
+is one, starts, its own items close, `Hooks.leave` disarms what hangs on it, `Hooks.select` resolves how it leaves, its
+end listeners run (`Hooks.listen`) and either end it (`ListensOut`) or let it go on (`ListensThrough`), its outputs
+resolve (`Step.resolveOutputs`), which changes no state, `Hooks.writeOutputs` makes its writes, and it finishes
 (`Finishes`). -/
 theorem complete_ok {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {outputs : Outputs}
     {rule : WriteRule} {state after : State} (ran : complete hooks ctx id leave outputs rule state = .ok after) :
-    ∃ occurrence sourceType begun left selected written,
+    ∃ occurrence sourceType begun left selected,
         state.occurrence? id = some occurrence ∧ ctx.program.sourceType? occurrence.element = some sourceType ∧
         hooks.leave ctx (state.startReserved occurrence sourceType).2
           ((state.startReserved occurrence sourceType).1.closeOwnItems id) = .ok left ∧
         begun = (state.startReserved occurrence sourceType).2 ∧
-        hooks.select ctx begun leave left = .ok selected ∧ ∃ writes,
-        resolveOutputs ctx begun outputs (state.startReserved occurrence sourceType).1 = .ok writes ∧
-        hooks.writeOutputs ctx begun.scope writes { rule, source := .occurrence (left.keyOf begun) } left = .ok written ∧
-        Finishes hooks ctx id begun writes selected written after := by
+        hooks.select ctx begun leave left = .ok selected ∧
+        (ListensOut hooks ctx begun selected left after ∨ ∃ offered writes written,
+          ListensThrough hooks ctx begun selected left offered ∧
+          resolveOutputs ctx begun outputs offered = .ok writes ∧
+          hooks.writeOutputs ctx begun.scope writes { rule, source := .occurrence (offered.keyOf begun) } offered = .ok written ∧
+          Finishes hooks ctx id begun writes selected written after) := by
   unfold complete at ran
   cases found : state.occurrence? id with
   | none => simp [found] at ran
@@ -974,12 +978,18 @@ theorem complete_ok {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Lea
       simp only [known] at ran
       rcases reserved : state.startReserved occurrence sourceType with ⟨started, begun⟩
       simp only [reserved] at ran
-      obtain ⟨writes, resolving, ran⟩ := bind_ok ran
       obtain ⟨left, leaving, ran⟩ := bind_ok ran
       obtain ⟨selected, selecting, ran⟩ := bind_ok ran
+      obtain ⟨⟨offered, through⟩, listening, ran⟩ := bind_ok ran
+      refine ⟨occurrence, sourceType, begun, left, selected, rfl, known, by simpa [reserved] using leaving,
+        by simp [reserved], selecting, ?_⟩
+      rcases listenEnd_ok listening with ⟨rfl, out⟩ | ⟨rfl, through⟩
+      · cases ran; exact .inl out
+      refine .inr ?_
+      simp only [Bool.not_true] at ran
+      obtain ⟨writes, resolving, ran⟩ := bind_ok ran
       obtain ⟨written, writing, ran⟩ := bind_ok ran
-      refine ⟨occurrence, sourceType, begun, left, selected, written, rfl, known, by simpa [reserved] using leaving,
-        by simp [reserved], selecting, writes, by simpa [reserved] using resolving, writing, ?_⟩
+      refine ⟨offered, writes, written, through, resolving, writing, ?_⟩
       split at ran
       · exact .raised ran
       · obtain ⟨retained, retaining, ran⟩ := bind_ok ran
@@ -1006,16 +1016,16 @@ selected `selected`, which is no raise, wrote (`written`) and retained (`retaine
 occurrence's record is removed, on which `Step.continueAfter` runs. -/
 structure Continues (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (outputs : Outputs)
     (writes : List (String × Value)) (rule : WriteRule) (state : State) (occurrence : Occurrence) (sourceType : String)
-    (left written retained : State) (selected : Leave) (mid : State) : Prop where
+    (left offered written retained : State) (selected : Leave) (mid : State) : Prop where
   found : state.occurrence? id = some occurrence
   known : ctx.program.sourceType? occurrence.element = some sourceType
-  resolves : resolveOutputs ctx (state.startReserved occurrence sourceType).2 outputs
-    (state.startReserved occurrence sourceType).1 = .ok writes
   departs : hooks.leave ctx (state.startReserved occurrence sourceType).2
     ((state.startReserved occurrence sourceType).1.closeOwnItems id) = .ok left
   selects : hooks.select ctx (state.startReserved occurrence sourceType).2 leave left = .ok selected
+  listens : ListensThrough hooks ctx (state.startReserved occurrence sourceType).2 selected left offered
+  resolves : resolveOutputs ctx (state.startReserved occurrence sourceType).2 outputs offered = .ok writes
   wrote : hooks.writeOutputs ctx (state.startReserved occurrence sourceType).2.scope writes
-    { rule, source := .occurrence (left.keyOf (state.startReserved occurrence sourceType).2) } left = .ok written
+    { rule, source := .occurrence (offered.keyOf (state.startReserved occurrence sourceType).2) } offered = .ok written
   unraised : selected ≠ .raised
   retains : hooks.completed ctx (state.startReserved occurrence sourceType).2 written = .ok retained
   removed : mid = retained.removeOccurrence ctx.positionLe id
@@ -1024,9 +1034,9 @@ structure Continues (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (leave : Lea
 occurrence begun, then journalled: the only call `Step.complete` makes of a continuation's hook. -/
 theorem complete_continues {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {outputs : Outputs}
     {writes : List (String × Value)} {rule : WriteRule} {state : State} {occurrence : Occurrence} {sourceType : String}
-    {left written retained : State} {selected : Leave} {mid : State}
-    (reaches : Continues hooks ctx id leave outputs writes rule state occurrence sourceType left written retained selected
-      mid) :
+    {left offered written retained : State} {selected : Leave} {mid : State}
+    (reaches : Continues hooks ctx id leave outputs writes rule state occurrence sourceType left offered written retained
+      selected mid) :
     complete hooks ctx id leave outputs rule state =
       (deferred ctx.program (mid.recordEnd (written.keyOf { occurrence with begun := true })
           (if written.interruptedIn id then .cancelled else .completed))
@@ -1037,18 +1047,19 @@ theorem complete_continues {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leav
   have resolves := reaches.resolves
   have departs := reaches.departs
   have selects := reaches.selects
+  have listens := reaches.listens
   have wrote := reaches.wrote
   have retains := reaches.retains
   rw [reaches.removed]
   unfold Step.complete
   simp only [reaches.found, reaches.known]
   rcases reserved : state.startReserved occurrence sourceType with ⟨started, starting⟩
-  rw [reserved] at resolves departs selects wrote retains begun
+  rw [reserved] at resolves departs selects listens wrote retains begun
   subst begun
-  simp only [resolves, departs, selects, wrote, bind, Except.bind]
+  simp only [departs, selects, listenEnd_through listens, resolves, wrote, bind, Except.bind]
   cases selected with
   | raised => exact (reaches.unraised (Eq.refl _)).elim
-  | outgoing | flows _ => simp only [retains]
+  | outgoing | flows _ => simp [retains]
 
 theorem complete_absent {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : Outputs}
     {rule : WriteRule} {state : State} (absent : state.occurrence? id = none) :

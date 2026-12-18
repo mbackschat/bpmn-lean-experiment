@@ -168,6 +168,7 @@ export type KernelBounds = Readonly<{
   textBytes: number;
   instanceIdentityBytes: number;
   scriptAnswers: number;
+  listenerAnswers: number;
   closureSteps: number;
   closureWork: number;
 }>;
@@ -179,7 +180,7 @@ export type KernelBounds = Readonly<{
  */
 const valueBounds: KernelBounds = {
   containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
-  scriptAnswers: 64, closureSteps: 100000, closureWork: 10000000,
+  scriptAnswers: 64, listenerAnswers: 64, closureSteps: 100000, closureWork: 10000000,
 };
 
 /** The BPMN 2.0.2 model namespace (`Semantic.xsd`'s target namespace). */

@@ -282,10 +282,9 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
     PipelineKeeps hooks (EndsInv b none) := by
   intro ctx id leave writes rule state after holds free unstaged source _ ran
   obtain ⟨occurrence, sourceType, begun, pipeline⟩ := complete_ok ran
-  obtain ⟨left, selected, written, pipeline⟩ := pipeline
+  obtain ⟨left, selected, pipeline⟩ := pipeline
   obtain ⟨found, _, leaving, pipeline⟩ := pipeline
-  obtain ⟨made, choosing, pipeline⟩ := pipeline
-  obtain ⟨_, _, writing, finishes⟩ := pipeline
+  obtain ⟨made, choosing, heard⟩ := pipeline
   obtain ⟨member, named⟩ := facts.found _ _ _ found
   obtain ⟨begunMember, begunFlag, begunId, reservation⟩ := facts.startReserved state occurrence sourceType member
   obtain ⟨begunScope, reservedScopes, begunElement, reservedInstances⟩ := reservation
@@ -301,20 +300,30 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
   subst made
   have inClosed := closedFrame.begun _ begunMember begunFlag
   obtain ⟨leftHolds, leftFrame, detached⟩ := (contract none).leave _ _ _ _ ⟨closedFormed, closedKept⟩ inClosed leaving
-  have stands : ScopeStands left (state.startReserved occurrence sourceType).2.scope := by
+  have begunLeft := leftFrame.begun _ inClosed begunFlag
+  have offers : ∀ program s count, EndsInv b none program s →
+      EndsInv b none program { s with draft := { s.draft with offered := count } } := fun _ _ count held =>
+    ⟨phases.offered _ _ count held.1, held.2.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)⟩
+  rcases heard with out | ⟨offered, heard⟩
+  · exact listensOut_keeps (contract none) leftHolds begunLeft begunFlag out
+  obtain ⟨_, written, through, heard⟩ := heard
+  obtain ⟨_, writing, finishes⟩ := heard
+  obtain ⟨offeredHolds, offeredFrame, hung⟩ := listensThrough_keeps (contract none) offers leftHolds begunLeft begunFlag through
+  have stands : ScopeStands offered (state.startReserved occurrence sourceType).2.scope := by
     obtain ⟨entry, inside, same⟩ := phases.housed _ state occurrence holds.1 member
     refine ⟨entry, ?_, same.trans begunScope.symm⟩
-    rw [leftFrame.scopes, closedFrame.scopes, reservedScopes]
+    rw [offeredFrame.scopes, leftFrame.scopes, closedFrame.scopes, reservedScopes]
     exact inside
-  obtain ⟨writtenHolds, writtenFrame⟩ := (contract none).writeOutputs _ _ _ _ _ _ leftHolds stands writing
+  obtain ⟨writtenHolds, writtenFrame⟩ := (contract none).writeOutputs _ _ _ _ _ _ offeredHolds stands writing
   have identity : (state.startReserved occurrence sourceType).2.id = id := begunId.trans named
-  have free : ∀ (frame : State), (∀ item ∈ itemList frame.openItems, item ∈ itemList left.openItems) →
+  have free : ∀ (frame : State), (∀ item ∈ itemList frame.openItems, item ∈ itemList offered.openItems) →
       ∀ item ∈ itemList frame.openItems, item.id.occurrence ≠ (state.startReserved occurrence sourceType).2.id ∧
         item.attachedTo ≠ some (state.startReserved occurrence sourceType).2.id := fun frame within item member => by
     rw [identity]
-    have inLeft := within item member
-    exact ⟨closedFree item (leftFrame.items item inLeft), identity ▸ detached item inLeft⟩
-  have inWritten := writtenFrame.begun _ (leftFrame.begun _ inClosed begunFlag) begunFlag
+    obtain ⟨old, inLeft, same, on⟩ := hung item (within item member)
+    rw [← same, ← on]
+    exact ⟨closedFree old (leftFrame.items old inLeft), identity ▸ detached old inLeft⟩
+  have inWritten := writtenFrame.begun _ (offeredFrame.occurrences _ begunLeft) begunFlag
   -- The source, carried from the state the completion ran on to every later state of the pipeline.
   have toWritten : ∀ (later : State), (Laws.State.Keyed.Sub later.slots.instances written.slots.instances) →
       (∀ entry ∈ later.scopes, entry ∈ written.scopes) →
@@ -322,11 +331,11 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
     fun later instances scopes => (((source occurrence member named).chosen
       (by rw [← begunElement]; exact (contract none).select _ _ _ _ _ choosing)).shrink
       (by
-        have := closedFrame.instances.trans (leftFrame.instances.trans (writtenFrame.instances.trans instances))
+        have := closedFrame.instances.trans (leftFrame.instances.trans ((offeredFrame.slots ▸ writtenFrame.instances).trans instances))
         rwa [reservedInstances] at this)
       (fun entry inside => by
         have := scopes entry inside
-        rwa [writtenFrame.scopes, leftFrame.scopes, closedFrame.scopes, reservedScopes] at this)
+        rwa [writtenFrame.scopes, offeredFrame.scopes, leftFrame.scopes, closedFrame.scopes, reservedScopes] at this)
       begunId begunElement begunScope).mono (sourced ctx.program)
   cases finishes with
   | raised continuing =>

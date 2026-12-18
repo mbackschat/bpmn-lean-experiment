@@ -80,6 +80,13 @@ def State.hold (state : State) (occurrence : Occurrence) : State :=
 def State.evalContext (state : State) (program : Program) (scope : ScopeOccurrenceId) : EvalContext :=
   { variables := state.visible program scope, nowMs := state.logicalTimeMs, bounds := program.options.bounds }
 
+/-- What the listeners of one site did (`Hooks.listen`): none ran, they ran through, or one raised, which is queued. -/
+inductive Listened where
+  | silent
+  | ran
+  | raised
+  deriving DecidableEq
+
 /-- How a catch trigger catches a raised event: its precedence, lower first, and the variables it writes. -/
 structure Catch where
   rank : Nat
@@ -123,6 +130,9 @@ structure Ctx where
   /-- `Step`: the running input's issuing user (`Input.issuer`), whose evaluator `evaluate` is
   (`Step.issuerContext`); an effect and a thrown Signal record it (`Ctx.recordedIssuer`). -/
   issuer : Option Issuer := none
+  /-- `Step`: the running input's answers to host requests (`Input.answers`), which `Feature.Listeners` reads for a
+  listener's (`Step.issuerContext`); the evaluator reads a script's through `EvalContext.answers`. -/
+  answers : Answers := []
   /-- `Step`: the closure's order of units, which orders the pending positions its units issued (DC13, `Issue.notAfter`):
   breadth-first by default, the run log's under `declarationDepthFirst` (`unitCtx`). Read only through
   `positionLe`. -/
@@ -633,6 +643,11 @@ structure Hooks where
   (`ConditionOrder.beforeOutputs`); otherwise the leave is unchanged and `outflow` resolves it. -/
   select : Ctx → Occurrence → Leave → State → Except Failure Leave :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "select") -- a registry without the hook
+  /-- Listeners: run a begun occurrence's start listeners (`leave` none) or a completing one's end listeners in order,
+  each asked of the host and its writes landing at once; a listener that throws a BPMN error queues its raise and ends
+  the run. A site that declares none answers `silent` and changes nothing. -/
+  listen : Ctx → Occurrence → Option Leave → State → Except Failure (State × Listened) :=
+    fun _ _ _ _ => .error (.semanticFailure .invariant "listen")
   /-- Data: apply writes from a scope occurrence: a completion's, and `Signal.write`. -/
   writeOutputs : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome :=
     fun _ _ _ _ => refuse "writeOutputs"

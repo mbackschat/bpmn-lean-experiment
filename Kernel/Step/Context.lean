@@ -33,6 +33,7 @@ evaluation: it sets them on every context a hook evaluates in, so no hook passes
 def issuerContext (hooks : Hooks) (program : Program) (issuer : Option Issuer) (answers : Answers) : Ctx :=
   { context hooks program with
     issuer
+    answers
     evaluate := fun reads => hooks.evaluate issuer { reads with answers }
     construct := fun reads => hooks.construct issuer { reads with answers } }
 

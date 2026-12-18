@@ -24,6 +24,7 @@
       "textBytes": 1024,
       "instanceIdentityBytes": 1024,
       "scriptAnswers": 64,
+      "listenerAnswers": 64,
       "closureSteps": 100000,
       "closureWork": 10000000
     },

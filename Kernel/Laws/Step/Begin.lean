@@ -21,6 +21,33 @@ namespace Kernel.Laws.Step
 open Kernel
 open Kernel.Step
 
+/-- What a committed `listenEnd` ran: a raising listener, which ends the completion, or silent listeners, or ones that
+ran and whose writes it offered. -/
+theorem listenEnd_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {leave : Leave} {state after : State}
+    {through : Bool} (ran : listenEnd hooks ctx occurrence leave state = .ok (after, through)) :
+    (through = false ∧ hooks.listen ctx occurrence (some leave) state = .ok (after, .raised)) ∨
+      (through = true ∧ (hooks.listen ctx occurrence (some leave) state = .ok (after, .silent) ∨
+        ∃ heard, hooks.listen ctx occurrence (some leave) state = .ok (heard, .ran) ∧ offerBegun hooks ctx heard = .ok after)) := by
+  unfold listenEnd at ran
+  obtain ⟨⟨heard, listened⟩, listening, ran⟩ := bind_ok ran
+  cases listened with
+  | raised => cases ran; exact .inl ⟨rfl, listening⟩
+  | silent => cases ran; exact .inr ⟨rfl, .inl listening⟩
+  | ran =>
+    obtain ⟨offered, offering, ran⟩ := bind_ok ran
+    cases ran
+    exact .inr ⟨rfl, .inr ⟨heard, listening, offering⟩⟩
+
+/-- Listeners that did not raise let `listenEnd` go on from what they left, offered where they ran. -/
+theorem listenEnd_through {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {leave : Leave} {state after : State}
+    (through : hooks.listen ctx occurrence (some leave) state = .ok (after, .silent) ∨
+      ∃ heard, hooks.listen ctx occurrence (some leave) state = .ok (heard, .ran) ∧ offerBegun hooks ctx heard = .ok after) :
+    listenEnd hooks ctx occurrence leave state = .ok (after, true) := by
+  unfold listenEnd
+  rcases through with silent | ⟨heard, listening, offering⟩
+  · simp [silent, bind, Except.bind]; rfl
+  · simp [listening, offering, bind, Except.bind]; rfl
+
 /-- What a committed `offerBegun` ran: `Hooks.written` on the writes no stage offered, then the marker. -/
 theorem offerBegun_ok {hooks : Hooks} {ctx : Ctx} {state after : State} (ran : offerBegun hooks ctx state = .ok after) :
     ∃ offered, hooks.written ctx (state.writes.drop state.draft.offered) state = .ok offered ∧

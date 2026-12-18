@@ -139,7 +139,7 @@ export {
 } from "./state/occurrence.js";
 export {
   type Answer, AnswerTag, type Answers, answerTo, type HostAnswer, HostAnswerTag, type HostRequest, HostRequestTag, type ListenerAnswer, ListenerAnswerTag,
-  listenerAnswer, ListenerEvent, type ListenerRequest, sameKey, scriptAnswers, type ScriptRequest, valueIdentical,
+  listenerAnswer, listenerAnswers, ListenerEvent, type ListenerRequest, sameKey, scriptAnswers, type ScriptRequest, valueIdentical,
 } from "./state/request.js";
 import {
   committed, type Failure, failed, failedWith, FailureTag, haltCode, haltFailure, HaltTag, locatedFailure, type StepFailure, rollBack, type RecordedFailure, recorded, requested, type Result, SemanticCause,

@@ -934,6 +934,48 @@ theorem offerWrites_armFrame {ctx : Ctx} {writes : List WriteEvent} {state after
     cases stepped
     exact kept.trans (evaluateItem_armFrame evaluation)
 
+/-- `Hooks.written` opens no item and moves none: an evaluation rekinds an item in place. -/
+theorem offerWrites_hung {ctx : Ctx} {writes : List WriteEvent} {state after : State}
+    (ran : Feature.Subscriptions.offerWrites ctx writes state = .ok after) : Laws.Step.Hung state after := by
+  have same : ∀ {a b : State}, b.openItems = a.openItems → Laws.Step.Hung a b :=
+    fun items item inside => ⟨item, by rwa [items] at inside, rfl, rfl⟩
+  have rekind : ∀ (s : State) id kind, Laws.Step.Hung s (s.rekindItem id kind) := fun s id kind item inside => by
+    rw [Laws.State.rekindItem_eq] at inside
+    obtain ⟨k, found⟩ := Laws.State.mem_itemList.mp inside
+    dsimp only at found
+    rw [Std.ExtTreeMap.getElem?_modify] at found
+    split at found
+    · obtain ⟨old, present, rfl⟩ := Option.map_eq_some_iff.mp found
+      exact ⟨old, Laws.State.mem_itemList.mpr ⟨_, present⟩, rfl, by simp [Laws.State.openItem_attachedTo_def]⟩
+    · exact ⟨item, Laws.State.mem_itemList.mpr ⟨k, found⟩, rfl, rfl⟩
+  unfold Feature.Subscriptions.offerWrites at ran
+  obtain ⟨⟨offered, _⟩, folded, ran⟩ := ok_bind ran
+  cases ran
+  refine foldlM_holds (holds := fun pair => Laws.Step.Hung state pair.1) _ ?_ _ _ (same rfl) folded
+  intro ⟨current, earlier⟩ write next _ kept stepped
+  obtain ⟨⟨evaluated, fired⟩, inner, stepped⟩ := ok_bind stepped
+  obtain ⟨⟨firings, dropped⟩, resolved, stepped⟩ := ok_bind stepped
+  cases stepped
+  have evaluatedHung := foldlM_holds (holds := fun pair => Laws.Step.Hung state pair.1) _ ?step _ _ kept inner
+  · refine evaluatedHung.trans (same ?_)
+    have queued : ∀ (items : List OpenItem) (s : State),
+        (Feature.Subscriptions.fireAll (some write) items s).openItems = s.openItems := fun items => by
+      unfold Feature.Subscriptions.fireAll
+      induction items with
+      | nil => exact fun _ => rfl
+      | cons item rest next => exact fun s => (next _).trans (by show (s.signal _).openItems = _; rw [Laws.State.signal_eq])
+    rw [queued, Laws.State.recordDropped_eq]
+  case step =>
+    intro ⟨current, fired⟩ ⟨item, trigger⟩ next _ kept stepped
+    obtain ⟨⟨evaluated, fires⟩, evaluation, stepped⟩ := ok_bind stepped
+    cases stepped
+    refine kept.trans ?_
+    unfold Feature.Subscriptions.evaluateItem at evaluation
+    simp only [bind, Except.bind] at evaluation
+    repeat' split at evaluation
+    all_goals cases evaluation
+    all_goals first | exact same rfl | exact rekind _ _ _
+
 /-- `Hooks.written` told of no writes changes nothing: what the T57 join and scope-entry diamonds ask of their hooks
 (`Proofs.Step.registered_unwritten`). -/
 theorem offerWrites_nil (ctx : Ctx) (state : State) : Feature.Subscriptions.offerWrites ctx [] state = .ok state := by

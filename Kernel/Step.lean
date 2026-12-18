@@ -76,8 +76,11 @@ def continueAfter (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave :
   | .compensation _ =>
     if raised then hooks.handlerEnded ctx occurrence state else hooks.handlerCompleted ctx occurrence state
 
-/-- The one completion pipeline: resolve the outputs, disarm, write, retain, continue, remove and journal, in that
-order. The occurrence's
+/-- The one completion pipeline: disarm, select, run the end listeners (`Hooks.listen`), resolve the outputs, write,
+retain, continue, remove and journal, in that order. CIB runs end listeners before the output mappings
+(`PvmAtomicOperationTransitionNotifyListenerEnd.java:40-58`, then `ExecutionEntity.java:518-525`), so the outputs read
+what the listeners wrote, which are offered to the open Conditionals first (`offerBegun`); a listener's raise ends the
+completion, the raise's search taking the occurrence. The occurrence's
 record and owned scope go before its continuation runs, so that a continuation leaving its instance or handler scope
 does not cancel the occurrence that just completed. An occurrence raised away gets no retention, outflow or
 continuation, only a body's or a compensation run's notice (`continueAfter`). A Sub-Process an interrupting Event
@@ -93,9 +96,11 @@ def complete (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (ou
   let some occurrence := state.occurrence? id | .error (.semanticFailure .invariant "queued-work-occurrence-gone")
   let some sourceType := ctx.program.sourceType? occurrence.element | .error (.semanticFailure .invariant "complete-without-element")
   let (state, occurrence) := state.startReserved occurrence sourceType
-  let writes ← resolveOutputs ctx occurrence outputs state
   let state ← hooks.leave ctx occurrence (state.closeOwnItems id)
   let leave ← hooks.select ctx occurrence leave state
+  let (state, through) ← listenEnd hooks ctx occurrence leave state
+  if !through then return state
+  let writes ← resolveOutputs ctx occurrence outputs state
   let state ← hooks.writeOutputs ctx occurrence.scope writes { rule, source := .occurrence (state.keyOf occurrence) } state
   let key := state.keyOf occurrence
   let terminal := if state.interruptedIn id then .cancelled else .completed

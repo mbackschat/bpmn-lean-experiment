@@ -1,5 +1,6 @@
 module
 
+public import Kernel.Feature.Listeners
 public import Kernel.Feature.Data
 public import Kernel.Feature.Decision
 public import Kernel.Feature.Flow
@@ -49,6 +50,10 @@ def propagationHooks : Feature.Propagation.PropagationHooks :=
     exitRetained := Feature.Compensation.exitRetained
     handlerFailed := Feature.Compensation.handlerFailed }
 
+/-- What Listeners reaches of Data: its outward write. -/
+def listenersHooks : Feature.Listeners.ListenersHooks :=
+  { write := Feature.Data.writeOutputs, bindings := Feature.Data.scriptBindings }
+
 /-- `Hooks.eventStart`: Scopes reads an Event Sub-Process's start and declared flag; Subscriptions decides whether that
 start interrupts. -/
 def startReading : ScopePayload → Option (Subscription × Bool) := fun payload =>
@@ -85,7 +90,7 @@ def hooks : Hooks :=
     compensationReady := Feature.Compensation.ready
     leave := Feature.Subscriptions.leave
     written := Feature.Subscriptions.offerWrites
-    select := Feature.Flow.select
+    select := Feature.Flow.select, listen := Feature.Listeners.listen listenersHooks
     writeOutputs := Feature.Data.writeOutputs
     removeVariables := Feature.Data.removeVariables
     completed := Feature.Compensation.completed

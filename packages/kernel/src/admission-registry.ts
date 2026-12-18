@@ -13,6 +13,7 @@ import {
   elementActivity,
   elementEnvelope,
   elementEvent,
+  elementExecutionListeners,
   elementGateway,
   elementHeader,
   elementJobAfter,
@@ -835,8 +836,7 @@ function listenerHolders(program: Program): ReadonlyArray<readonly [string, List
       return found === null ? [] : [found];
     });
     const envelope = elementEnvelope(entry);
-    const held = envelope?.listeners ?? elementEvent(entry)?.[1].envelope.listeners ?? elementGateway(entry)?.[1].envelope.listeners ??
-      elementStart(entry)?.[1].envelope.listeners ?? [];
+    const held = elementExecutionListeners(entry);
     return [{
       ...Listeners.plainSite,
       ownErrorHandler: scope !== null && eventSubProcessStarts(children).some(([start]) => Subscriptions.catchView(start).errorCode !== null),

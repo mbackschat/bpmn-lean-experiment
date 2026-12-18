@@ -21,9 +21,9 @@ import {
 import {
   ActivationRole, SemanticCause, WriteRule, activationRoleIsBody, beginOccurrence, committed, continuationBody, failedWith,
   localScope, occurrenceSource, root, scopeOf, semanticFailure, type BeginRequest, type Binding, type Occurrence, type OccurrenceId,
-  type Outcome, type Result, type ScopeOccurrenceId, type StartTrigger, type State,
+  type Leave, type Outcome, type Result, type ScopeOccurrenceId, type StartTrigger, type State,
 } from "../state.js";
-import type { Ctx, Hooks, ScopeEntry } from "../hooks.js";
+import { Listened, type Ctx, type Hooks, type ScopeEntry } from "../hooks.js";
 import { deferred } from "./jobs.js";
 import { requireScope } from "./stale.js";
 
@@ -64,6 +64,20 @@ export function offerBegun(hooks: Hooks, ctx: Ctx, state: State): Outcome {
   const offered = hooks.written(ctx, state.writes.slice(state.draft.offered), state);
   if (!offered.ok) return offered;
   return committed({ ...offered.value, draft: { ...offered.value.draft, offered: state.writes.length } });
+}
+
+/**
+ * A completion's end listeners (`Hooks.listen`), whose writes are offered as a begin's are (`offerBegun`) where any ran:
+ * the state, and whether the completion goes on, which a listener's raise ends, its search taking the occurrence.
+ */
+export function listenEnd(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Leave, state: State): Result<readonly [State, boolean]> {
+  const heard = hooks.listen(ctx, occurrence, leave, state);
+  if (!heard.ok) return heard;
+  const [listenedState, listened] = heard.value;
+  if (listened === Listened.Raised) return committed([listenedState, false] as const);
+  if (listened === Listened.Silent) return committed([listenedState, true] as const);
+  const offered = offerBegun(hooks, ctx, listenedState);
+  return offered.ok ? committed([offered.value, true] as const) : offered;
 }
 
 /**

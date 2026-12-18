@@ -18,11 +18,11 @@ import { emptyInputFinding, TokenKind, type KernelTree } from "./kernel-guard-sc
 
 export type BoundName =
   "containerLevels" | "containerMembers" | "valueNodes" | "canonicalBytes" | "textBytes" | "instanceIdentityBytes" | "scriptAnswers" |
-  "closureSteps" | "closureWork";
+  "listenerAnswers" | "closureSteps" | "closureWork";
 
 const boundNames: readonly BoundName[] = [
   "containerLevels", "containerMembers", "valueNodes", "canonicalBytes", "textBytes", "instanceIdentityBytes", "scriptAnswers",
-  "closureSteps", "closureWork",
+  "listenerAnswers", "closureSteps", "closureWork",
 ];
 const leanOwner = "Kernel/IL/Types/Options.lean";
 const typeScriptPair = "packages/kernel/src/il/types/options.ts";

@@ -536,8 +536,7 @@ def listenerHolders (program : Program) : List (String × Admission.Listeners.Si
            (eventSubProcessStarts (payload.children.filterMap program.element?)).any
              fun (start, _) => (Admission.Subscriptions.catchView start).errorCode.isSome
        compensated := entry.envelope?.any (!·.compensationHandlers.isEmpty) },
-     ((entry.envelope?.map (·.listeners)) <|> (entry.event?.map (·.2.envelope.listeners)) <|>
-       (entry.gateway?.map (·.2.envelope.listeners)) <|> (entry.start?.map (·.2.envelope.listeners))).getD [])
+     entry.executionListeners)
   processes.map (fun (id, listeners) => (id, { process := true }, listeners)) ++
     program.flows.map (fun flow =>
       (flow.id.value, { behindJob := (program.element? flow.source).any Element.jobAfter }, flow.listeners)) ++

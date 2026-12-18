@@ -705,6 +705,10 @@ theorem registeredOps_wellFormed : RegisteredOps Laws.State.WellFormed where
   subscriptions _ := subscriptionsOps
   compensation _ := compensationOps
   propagation _ := propagationOps
+  listeners _ := {
+    raise := fun _ _ _ _ formed member begun => raiseFrom_wellFormed formed member begun _
+      (fun _ same => (Option.some.inj same).symm) [] fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel
+    housed := fun _ _ formed member => housed_of formed member }
   runs _ := runsOps
 
 /-- The registered hooks and `Step`'s phases keep the issuer resets of every micro-step beside `WellFormed` (DC12). -/

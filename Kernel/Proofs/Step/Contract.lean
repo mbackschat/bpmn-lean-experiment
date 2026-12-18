@@ -11,6 +11,7 @@ public import Kernel.Laws.Work
 public import Kernel.Laws.Compensation
 public import Kernel.Proofs.Compensation.Readiness
 public import Kernel.Laws.Propagation
+public import Kernel.Laws.Listeners
 public import Kernel.Proofs.MultiInstance.Hooks
 
 /-! # Proofs: the registered hooks' contract
@@ -139,6 +140,7 @@ structure FeatureOps (inv : Program → State → Prop) : Prop where
   scopes : ∀ program, Laws.Scopes.ScopesOps program (inv program)
   subscriptions : ∀ program, Laws.Subscriptions.SubscriptionsOps program (inv program)
   propagation : ∀ program, Laws.Propagation.PropagationOps program (inv program)
+  listeners : ∀ program, Laws.Listeners.ListenersOps (inv program)
 
 /-- The operations records of every feature the registered hooks run, of one invariant. -/
 structure RegisteredOps (inv : Program → State → Prop) : Prop extends FeatureOps inv where
@@ -634,6 +636,27 @@ theorem registered_writeFrame :
   rw [Laws.Registry.hooks_writeOutputs] at ran
   exact writeOutputs_frame ran
 
+/-- The begin's frame with every item kept hung, which a site's listeners keep where none raised. -/
+theorem listenerFrames : Laws.Listeners.Frames fun before after => Laws.Step.BeginFrame before after ∧ Laws.Step.Hung before after :=
+  ⟨fun _ => ⟨.refl _, fun item inside => ⟨item, inside, rfl, rfl⟩⟩, fun first second =>
+    ⟨first.1.trans second.1, first.2.trans second.2⟩, fun moved _ member => moved.1.occurrences _ member⟩
+
+/-- A listener's write, which is Data's from the occurrence's own scope occurrence, else its scope occurrence: it keeps
+`inv`, the begin's frame and every item. -/
+theorem listenerWrites {inv : Program → State → Prop} (ops : FeatureOps inv) (facts : Laws.Step.StateFacts) {ctx : Ctx}
+    {occurrence : Occurrence} {writes : List (String × Value)} {writer : Writer} {state after : State}
+    (kept : inv ctx.program state) (present : occurrence ∈ state.occurrences)
+    (wrote : Feature.Data.writeOutputs ctx ((state.localScope? occurrence.id).getD occurrence.scope) writes writer state =
+      .ok after) :
+    inv ctx.program after ∧ Laws.Step.BeginFrame state after ∧ Laws.Step.Hung state after := by
+  have stands : ∃ entry ∈ state.scopes, entry.id = (state.localScope? occurrence.id).getD occurrence.scope := by
+    cases own : state.localScope? occurrence.id with
+    | none => exact (ops.listeners _).housed _ _ kept present
+    | some scope => exact Laws.State.localScope?_stands own
+  obtain ⟨more, _, _, items⟩ := Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) kept
+    (fun _ => stands) wrote
+  exact ⟨more, writeOutputs_frame wrote, fun item inside => ⟨item, Laws.State.items_same inside items, rfl, rfl⟩⟩
+
 /-- The registered hooks keep any invariant every feature's record but Multi-Instance's and Compensation's is filled
 for and the Multi-Instance and compensation hooks keep. -/
 theorem registered_contract_of {inv : Program → State → Prop} (ops : FeatureOps inv)
@@ -756,6 +779,10 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     subst disarmed
     exact ⟨kept, disarm_frame (ops.indexed _ _ holds).1 (ops.indexed _ _ holds).2 occurrence.id
       ((Laws.Subscriptions.leave_keptOutside ran).mono registeredWrites_leave)⟩
+  listen ctx occurrence _ _ _ _ holds member begun ran := by
+    rw [Laws.Registry.hooks_listen] at ran
+    exact Laws.Listeners.listen_keeps (ops.listeners _) listenerFrames (fun _ _ _ _ kept present wrote =>
+      listenerWrites ops facts kept present (Laws.Registry.listenersHooks_write ▸ wrote)) holds member begun ran
   writeOutputs := registered_writeOutputs ops.operations facts
   writeFrame := registered_writeFrame
   removeVariables := registered_removeVariables ops.operations facts
@@ -794,6 +821,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   writtenFrame _ _ _ _ ran := by
     rw [Laws.Registry.hooks_written] at ran
     exact (Laws.Subscriptions.offerWrites_armFrame ran).begin
+  writtenHung _ _ _ _ ran := by
+    rw [Laws.Registry.hooks_written] at ran
+    exact Laws.Subscriptions.offerWrites_hung ran
   delivered := registered_delivered
   select _ _ _ _ _ picked := by
     rw [Laws.Registry.hooks_select] at picked

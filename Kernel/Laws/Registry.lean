@@ -33,6 +33,14 @@ theorem hooks_standBefore : Registry.hooks.standBefore = Feature.Flow.standBefor
 theorem hooks_select : Registry.hooks.select = Feature.Flow.select := by
   simp only [Registry.hooks]
 
+/-- Listeners runs a site's listeners, writing as Data does. -/
+theorem hooks_listen : Registry.hooks.listen = Feature.Listeners.listen Registry.listenersHooks := by
+  simp only [Registry.hooks]
+
+/-- A listener's writes are Data's. -/
+theorem listenersHooks_write : Registry.listenersHooks.write = Feature.Data.writeOutputs := by
+  simp only [Registry.listenersHooks]
+
 /-- Flow arrives at every Link. -/
 theorem hooks_arriveLink : Registry.hooks.arriveLink = Feature.Flow.arriveLink := by
   simp only [Registry.hooks]

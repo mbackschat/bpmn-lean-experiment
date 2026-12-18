@@ -109,7 +109,7 @@ export function simpleBoolean(variables: readonly Binding[], body: SimpleBoolean
  * The bindings a script sees: each name of the site's context once, its nearest owner's, in name order, so a request's
  * key never depends on how the scope chain listed them.
  */
-function scriptBindings(variables: readonly Binding[]): readonly Binding[] {
+export function scriptBindings(variables: readonly Binding[]): readonly Binding[] {
   const kept: Binding[] = [];
   for (const binding of variables) if (!kept.some(([name]) => name === binding[0])) kept.push(binding);
   return mergeSort(kept, (left, right) => compareStrings(left[0], right[0]) <= 0);
