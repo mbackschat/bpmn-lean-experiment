@@ -476,6 +476,17 @@ closure of a run is held to by the closure law (`packages/differential/test/clos
 def closureReach (program : Program) (begun : List Admission.Flow.Visit) : Admission.Flow.Closure :=
   Admission.Flow.closureWalk (reading program) program { stop := Admission.Flow.awaitsStimulus, ascends := true } begun
 
+/-- Where `closureReach`'s walk of a job's run on the element or boundary `id` begins: a run that begins its element
+afresh (`JobPhaseView.beginsAfresh`) enters it, so a Scope's run, an Event Sub-Process's that stood its `asyncBefore`
+(R-06) or a Sub-Process's, enters its interior as any entry does (`Program.enteredChildren`); any other completes its
+element, whose anchor left already; a boundary's job fires the boundary afresh, leaving by its flows. Admission's own
+walks cross a job's mark inline, holding every run within the closure that stood its job, so only the closure law walks
+from here. -/
+def jobLanding (program : Program) (id : ElementId) (beginsAfresh : Bool) : List Admission.Flow.Visit :=
+  match program.element? id with
+  | some element => [if beginsAfresh then .enters element else .completes element]
+  | none => ((program.boundary? id).map fun (_, boundary) => [Admission.Flow.Visit.fires boundary]).getD []
+
 /-- Whether `found`, an answer of `closureReach`'s walk from `begun`, passes the walk checker
 (`Admission.Flow.walkChecked`), with which KD4's corpus guard
 (`packages/differential/test/walk-checker-corpus.integration-test.ts`) holds the search to the law. -/

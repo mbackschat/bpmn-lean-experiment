@@ -752,6 +752,21 @@ export function closureReach(program: Program, begun: readonly FlowClosure.Visit
 }
 
 /**
+ * Lean's `jobLanding`: where `closureReach`'s walk of a job's run on the element or boundary `id` begins: a run that
+ * begins its element afresh (`JobPhaseView.beginsAfresh`) enters it, so a Scope's run, an Event Sub-Process's that
+ * stood its `asyncBefore` (R-06) or a Sub-Process's, enters its interior as any entry does; any other completes its
+ * element, whose anchor left already; a boundary's job fires the boundary afresh, leaving by its flows. Admission's own
+ * walks cross a job's mark inline, holding every run within the closure that stood its job, so only the closure law
+ * walks from here.
+ */
+export function jobLanding(program: Program, id: ElementId, beginsAfresh: boolean): FlowClosure.Visit[] {
+  const element = programElement(program, id);
+  if (element !== null) return [beginsAfresh ? FlowClosure.toEnter(element) : FlowClosure.toComplete(element)];
+  const boundary = programBoundary(program, id);
+  return boundary === null ? [] : [{ tag: FlowClosure.VisitTag.Fires, boundary: boundary[1] }];
+}
+
+/**
  * Whether `found`, an answer of `closureReach`'s walk from `begun`, passes the walk checker (`admission/flow/check.ts`
  * `walkChecked`), with which KD4's corpus guard (`packages/differential/test/walk-checker-corpus.integration-test.ts`)
  * holds the search to the law.

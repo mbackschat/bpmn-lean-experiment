@@ -235,15 +235,25 @@ structure JobPhaseView where
   mapping `Host.jobDefinitions` publishes (R-31). `none` for a Signal delivery job, whose `event` job definition the
   kernel does not publish. -/
   definition : Option (JobDefinitionKind × Bool)
+  /-- Whether the job's run begins its element afresh where the job stood (`Feature.Subscriptions.fireJob`,
+  `fireInstance`), not completing an anchor that left already: where an admission walk of the run's closure lands
+  (`AdmissionRegistry.jobLanding`). -/
+  beginsAfresh : Bool
 
 def JobPhase.view : JobPhase → JobPhaseView
-  | .before _ => { side := "before", flow := none, countsInstance := false, definition := some (.asyncBefore, false) }
-  | .after flow => { side := "after", flow := some flow, countsInstance := false, definition := some (.asyncAfter, false) }
-  | .finish => { side := "finish", flow := none, countsInstance := false, definition := some (.asyncAfter, false) }
-  | .staged => { side := "instance", flow := none, countsInstance := false, definition := some (.asyncBefore, true) }
-  | .counted => { side := "instanceAfter", flow := none, countsInstance := true, definition := some (.asyncAfter, true) }
-  | .handler => { side := "before", flow := none, countsInstance := false, definition := some (.asyncBefore, false) }
-  | .delivery => { side := "delivery", flow := none, countsInstance := false, definition := none }
+  | .before _ =>
+    { side := "before", flow := none, countsInstance := false, definition := some (.asyncBefore, false), beginsAfresh := true }
+  | .after flow =>
+    { side := "after", flow := some flow, countsInstance := false, definition := some (.asyncAfter, false), beginsAfresh := false }
+  | .finish =>
+    { side := "finish", flow := none, countsInstance := false, definition := some (.asyncAfter, false), beginsAfresh := false }
+  | .staged =>
+    { side := "instance", flow := none, countsInstance := false, definition := some (.asyncBefore, true), beginsAfresh := true }
+  | .counted =>
+    { side := "instanceAfter", flow := none, countsInstance := true, definition := some (.asyncAfter, true), beginsAfresh := false }
+  | .handler =>
+    { side := "before", flow := none, countsInstance := false, definition := some (.asyncBefore, false), beginsAfresh := true }
+  | .delivery => { side := "delivery", flow := none, countsInstance := false, definition := none, beginsAfresh := false }
 
 /-- What a phase may fix of where its job stands (`JobPhase.Stands`): the counter its anchor numbers on, whether the
 anchor continues into a Multi-Instance body, and the element its scope occurrence was entered for, `none` in the process

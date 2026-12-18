@@ -299,18 +299,31 @@ export interface JobPhaseView {
    * kernel does not publish.
    */
   readonly definition: readonly [JobDefinitionKind, boolean] | null;
+  /**
+   * Whether the job's run begins its element afresh where the job stood (`fireJob`, `fireInstance` in
+   * `feature/subscriptions.ts`), not completing an anchor that left already: where an admission walk of the run's closure
+   * lands (`jobLanding` in `admission-registry.ts`).
+   */
+  readonly beginsAfresh: boolean;
 }
 
 /** Lean's `JobPhase.view`. */
 export function jobPhaseView(phase: JobPhase): JobPhaseView {
   switch (phase.tag) {
-    case JobPhaseTag.Before: return { side: "before", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncBefore, false] };
-    case JobPhaseTag.After: return { side: "after", flow: phase.flow, countsInstance: false, definition: [JobDefinitionKind.AsyncAfter, false] };
-    case JobPhaseTag.Finish: return { side: "finish", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncAfter, false] };
-    case JobPhaseTag.Staged: return { side: "instance", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncBefore, true] };
-    case JobPhaseTag.Counted: return { side: "instanceAfter", flow: null, countsInstance: true, definition: [JobDefinitionKind.AsyncAfter, true] };
-    case JobPhaseTag.Handler: return { side: "before", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncBefore, false] };
-    case JobPhaseTag.Delivery: return { side: "delivery", flow: null, countsInstance: false, definition: null };
+    case JobPhaseTag.Before:
+      return { side: "before", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncBefore, false], beginsAfresh: true };
+    case JobPhaseTag.After:
+      return { side: "after", flow: phase.flow, countsInstance: false, definition: [JobDefinitionKind.AsyncAfter, false], beginsAfresh: false };
+    case JobPhaseTag.Finish:
+      return { side: "finish", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncAfter, false], beginsAfresh: false };
+    case JobPhaseTag.Staged:
+      return { side: "instance", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncBefore, true], beginsAfresh: true };
+    case JobPhaseTag.Counted:
+      return { side: "instanceAfter", flow: null, countsInstance: true, definition: [JobDefinitionKind.AsyncAfter, true], beginsAfresh: false };
+    case JobPhaseTag.Handler:
+      return { side: "before", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncBefore, false], beginsAfresh: true };
+    case JobPhaseTag.Delivery:
+      return { side: "delivery", flow: null, countsInstance: false, definition: null, beginsAfresh: false };
   }
   return assertNever(phase);
 }

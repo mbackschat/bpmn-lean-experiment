@@ -7,8 +7,10 @@
  *
  * The run is the oracle: each committed input of each scenario is stepped with the kernel's hooks, `written` observed,
  * and the walk begun where the input lands: the elements the first transition begins, the occurrence the input
- * completes (none for `setVariables`, `removeVariables` or `cancelIncidentProcess`), the Event Sub-Process whose start
- * it fires, every join parked before it, and every Conditional catch when it writes itself. Writes before the first
+ * completes (none for `setVariables`, `removeVariables` or `cancelIncidentProcess`), or, for a job's run, where the
+ * kernel says that run lands (`jobLanding`: an element its run begins afresh is entered, so a standing Event
+ * Sub-Process's or Sub-Process's interior is walked), the Event Sub-Process whose start it fires, every join parked
+ * before it, and every Conditional catch when it writes itself. Writes before the first
  * transition that begins or ends an occurrence are the input's own installation, which no branch makes.
  *
  * The walk also guards what no law of the frame rule proves (R-49): that the frame of a framed Activity stands while the
@@ -32,6 +34,8 @@ import {
   firingStimulusFromJson,
   hooks,
   itemList,
+  jobLanding,
+  jobPhaseView,
   openItemAttachedTo,
   parkedList,
   programBoundary,
@@ -62,6 +66,16 @@ function begun(program: Program, id: string, completes: boolean): Visit | null {
   if (element !== null) return completes ? { tag: VisitTag.Completes, element } : { tag: VisitTag.Enters, element };
   const boundary = programBoundary(program, id);
   return boundary === null ? null : { tag: VisitTag.Fires, boundary: boundary[1] };
+}
+
+/**
+ * Where the run of a job at `id` that `before` holds lands (`jobLanding`), read off the phase of each job item there, or
+ * `null` where `before` holds none: the input fires another item.
+ */
+function jobRun(program: Program, before: State | null, id: string): Visit[] | null {
+  const jobs = before === null ? [] : itemList(before.openItems).flatMap((item) =>
+    item.element === id && item.kind.tag === OpenKindTag.Job ? [item.kind.detail.phase] : []);
+  return jobs.length === 0 ? null : jobs.flatMap((phase) => jobLanding(program, id, jobPhaseView(phase).beginsAfresh));
 }
 
 /** The Event Sub-Process whose start `id` is, as begun. */
@@ -145,7 +159,10 @@ test("admission's closure walk reaches every occurrence and counts every write o
         if (visit !== null && visit.tag === VisitTag.Completes) origins.push(visit);
       }
       if (log.length > 0 || action === "setVariables" || action === "removeVariables") origins.push(...conditionalCatches(program));
-      if (landing !== null && action !== "setVariables" && action !== "removeVariables" && action !== "cancelIncidentProcess") {
+      const job = landing !== null && firing.tag === "timerFire" && firing.payload.occurrence.role === "job"
+        ? jobRun(program, before, landing) : null;
+      if (job !== null) origins.push(...job);
+      else if (landing !== null && action !== "setVariables" && action !== "removeVariables" && action !== "cancelIncidentProcess") {
         const visit = begun(program, landing, true);
         if (visit !== null) origins.push(visit);
       }
