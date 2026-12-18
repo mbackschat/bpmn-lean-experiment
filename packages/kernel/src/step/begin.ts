@@ -22,7 +22,7 @@ import {
 import {
   ActivationRole, SemanticCause, WriteRule, activationRoleIsBody, beginOccurrence, committed, continuationBody, failedWith,
   localScope, occurrenceSource, root, scopeOf, semanticFailure, type BeginRequest, type Binding, type Occurrence, type OccurrenceId,
-  type Issue, type Leave, type Outcome, type Result, type ScopeOccurrenceId, type State,
+  scopeSource, type Issue, type Leave, type Outcome, type Result, type ScopeOccurrenceId, type StartTrigger, type State,
 } from "../state.js";
 import { Listened, type Ctx, type Hooks, type ScopeEntry } from "../hooks.js";
 import { deferred } from "./jobs.js";
@@ -200,6 +200,20 @@ export function opensBoundaries(envelope: Envelope): boolean {
 export function startsInstance(state: State, scope: ScopeOccurrenceId): boolean {
   const entry = scopeOf(state, scope);
   return entry !== null && (entry.id === root || entry.calledInstance !== null);
+}
+
+/** Lean's `Step.openRootStart`: the trigger's values written at the root (R1), then the root's Event Sub-Process starts opened. */
+export function openRootStart(hooks: Hooks, ctx: Ctx, payload: StartPayload, trigger: StartTrigger, state: State): Outcome {
+  const gone = requireScope(state, root);
+  if (gone !== null) return gone;
+  const valued = hooks.startValues(ctx, payload, trigger, state);
+  if (!valued.ok) return failedWith(valued.failure);
+  const [started, values] = valued.value;
+  const written = hooks.writeOutputs(ctx, root, values, { rule: WriteRule.Outward, source: scopeSource(started, root) }, started);
+  if (!written.ok) return written;
+  const offered = offerBegun(hooks, ctx, written.value);
+  if (!offered.ok) return offered;
+  return hooks.openRoot(ctx, offered.value);
 }
 
 /**

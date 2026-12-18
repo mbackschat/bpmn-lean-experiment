@@ -15,6 +15,7 @@ public import Kernel.Step.Release
 public import Kernel.Step.Deferred
 public import Kernel.Step.Begin
 public import Kernel.Step.Outputs
+public import Kernel.Step.Root
 
 /-! # Step
 
@@ -38,7 +39,7 @@ input's outcome where CIB runs the work in a job is `Kernel.Step.Jobs`; what bec
 interruption removed is `Kernel.Step.Stale`; what an input states besides its payload, and the transitions of a command
 and an effect result, are `Kernel.Step.Inputs`; which parked joins a quiescent closure fires is `Kernel.Step.Offer`; the
 context a hook reads is `Kernel.Step.Context`; what a deferred action does is `Kernel.Step.Deferred`; the counter a begun occurrence numbers on and the feature it is handed
-to are `Kernel.Step.Begin`.
+to are `Kernel.Step.Begin`; what a start input runs in the fresh instance is `Kernel.Step.Root`.
 -/
 
 public section
@@ -225,34 +226,6 @@ def arrive (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceI
       requireScope state scope
       hooks.standBefore ctx element (some flow) scope state
     else begin hooks ctx { element, scope, incoming := some flow } state
-
-/-- What a root start does before its start Event begins or stands as a job, in CIB's order
-(`PvmExecutionImpl.java:278-295`): what the trigger carried is written at the root (R1: a trigger's values land at the
-trigger, before the start Event's listeners and behaviour), then the root's Event Sub-Process starts open. The write is
-offered to no Conditional among them, which the start's first evaluation reads instead: CIB delays the variable events
-of a starting instance (`PvmAtomicOperationProcessStart.java:62-77`). -/
-def openRootStart (hooks : Hooks) (ctx : Ctx) (payload : StartPayload) (trigger : StartTrigger) (state : State) :
-    Outcome := do
-  requireScope state State.root
-  let (state, values) ← hooks.startValues ctx payload trigger state
-  let state ← hooks.writeOutputs ctx State.root values { rule := .outward, source := state.scopeSource State.root } state
-  hooks.openRoot ctx (← offerBegun hooks ctx state)
-
-/-- Stand the root's start Event `start` as its `asyncBefore` job (R-37) once the root is open (`openRootStart`); the
-job's run evaluates the root's Conditional starts first, as a job reloads the instance without its delayed events. -/
-def standRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (payload : StartPayload) (trigger : StartTrigger)
-    (state : State) : Outcome := do
-  hooks.standBefore ctx start none State.root (← openRootStart hooks ctx payload trigger state)
-
-/-- What a start input runs: the root's start Event `start`, begun or stood as its job (`standRoot`) once the root is
-open (`openRootStart`). The start is one `Hooks.startsFired` named, and a name no root start carries is rejected as
-`chooseStart` rejects an unfired one. -/
-def beginRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (trigger : StartTrigger) (state : State) : Outcome :=
-  match ctx.program.rootStart? start with
-  | none => .error (.rejected "no-start-event")
-  | some payload =>
-    if payload.envelope.asyncBefore then standRoot hooks ctx start payload trigger state
-    else do begin hooks ctx { element := start, scope := State.root } (← openRootStart hooks ctx payload trigger state)
 
 /-- Move one token in its own micro-step: route a flow token to the element at the end of its flow; dispatch a deferred
 begin as the `begin` signal it was, with that signal's journal cause; run a deferred action (`runDeferred`). -/

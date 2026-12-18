@@ -8,6 +8,7 @@ public import Kernel.Laws.Step.Release
 public import Kernel.Laws.Step.Commit.Derived
 public import Kernel.Laws.Step.Jobs
 public import Kernel.Laws.Step.Stale
+public import Kernel.Laws.Step.Root
 public import Kernel.Laws.Step.Offer
 public import Kernel.Laws.Step.Finish
 public import Kernel.Laws.Step.Begin
@@ -25,7 +26,7 @@ made of, phase by phase; and which hook or state operation each committed body r
 ([module table](../../docs/kernel/ARCHITECTURE-SPEC.md#modules-and-build-shape)), and it holds only these body
 equations; it names no feature, no registry and no law of a feature, so a feature edit never rebuilds it. The bodies of
 `Kernel.Step.Commit`, `Kernel.Step.Jobs`, `Kernel.Step.Stale`, `Kernel.Step.Offer` and `Kernel.Step.Context` are their own `Laws` modules'
-(`Kernel.Laws.Step.Commit`, `Kernel.Laws.Step.Jobs`, `Kernel.Laws.Step.Stale`, `Kernel.Laws.Step.Offer`, `Kernel.Laws.Step.Finish`, `Kernel.Laws.Step.Context`, the begin pipeline's `Kernel.Laws.Step.Begin`, and the end listeners' `Kernel.Laws.Step.Listens`), whose facts this module composes and re-exports; the bodies of `Kernel.Step.Inputs` (the clock, the issuer, the occurrence lookup, a command and an effect result) are `Kernel.Laws.Step.Inputs`'. Nothing executable imports this module.
+(`Kernel.Laws.Step.Commit`, `Kernel.Laws.Step.Jobs`, `Kernel.Laws.Step.Stale`, the root start's `Kernel.Laws.Step.Root`, `Kernel.Laws.Step.Offer`, `Kernel.Laws.Step.Finish`, `Kernel.Laws.Step.Context`, the begin pipeline's `Kernel.Laws.Step.Begin`, and the end listeners' `Kernel.Laws.Step.Listens`), whose facts this module composes and re-exports; the bodies of `Kernel.Step.Inputs` (the clock, the issuer, the occurrence lookup, a command and an effect result) are `Kernel.Laws.Step.Inputs`'. Nothing executable imports this module.
 
 What the registered hooks do is `Kernel.Laws.Registry`'s and each feature's `Laws` module's; an input body is restated
 whole here (`step_eq` and its siblings) and `Kernel.Laws.Step.Inputs` derives from it what a committed or rejected input
@@ -575,27 +576,6 @@ theorem runEnabled_microStep {hooks : Hooks} {ctx : Ctx} {enabled : Enabled} {st
 theorem beginWork_run {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} :
     (signalWork hooks ctx (.begin request)).run = begin hooks ctx request := by
   simp [signalWork]
-
-/-- `Step.openRootStart` restated. -/
-theorem openRootStart_eq {hooks : Hooks} {ctx : Ctx} {payload : StartPayload} {trigger : StartTrigger}
-    {state : State} : openRootStart hooks ctx payload trigger state = (requireScope state State.root >>= fun _ =>
-      hooks.startValues ctx payload trigger state >>= fun (state, values) =>
-      hooks.writeOutputs ctx State.root values { rule := .outward, source := state.scopeSource State.root } state >>= fun state => offerBegun hooks ctx state >>= fun state =>
-      hooks.openRoot ctx state) := by rfl
-
-/-- `Step.standRoot` restated. -/
-theorem standRoot_eq {hooks : Hooks} {ctx : Ctx} {start : ElementId} {payload : StartPayload} {trigger : StartTrigger}
-    {state : State} : standRoot hooks ctx start payload trigger state =
-      (openRootStart hooks ctx payload trigger state >>= hooks.standBefore ctx start none State.root) := by rfl
-
-/-- `Step.beginRoot` restated. -/
-theorem beginRoot_eq {hooks : Hooks} {ctx : Ctx} {start : ElementId} {trigger : StartTrigger} {state : State} :
-    beginRoot hooks ctx start trigger state = match ctx.program.rootStart? start with
-      | none => .error (.rejected "no-start-event")
-      | some payload =>
-        if payload.envelope.asyncBefore then standRoot hooks ctx start payload trigger state
-        else openRootStart hooks ctx payload trigger state >>= begin hooks ctx { element := start, scope := State.root } := by
-  rfl
 
 /-- A committed arrival at the element at the end of the flow runs the flow's take (`TookTo`), which ends it or lets it
 go on from `taken`; then it opens the element's `before` job in the token's scope occurrence, which stands, where the

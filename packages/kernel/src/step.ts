@@ -21,18 +21,19 @@
  * interruption removed is `step/stale.ts`; the clock an input advances, its ranking of competing Conditional items and the
  * transitions of a command and an effect result are `step/inputs.ts`; which parked join a quiescent closure fires is
  * `step/offer.ts`; which unit a Multi-Instance body's finish runs as is `step/finish.ts`; the context a hook reads is
- * `step/context.ts`; the counter a begun occurrence numbers on and the feature it is handed to are `step/begin.ts`.
+ * `step/context.ts`; the counter a begun occurrence numbers on and the feature it is handed to are `step/begin.ts`; what a start input runs in
+ * the fresh instance is `step/root.ts`.
  */
 import {
   BranchSchedule, ElementTag, assertNever, elementActivity, elementHeader, elementJobBefore, programElement,
-  programRootStart, programSourceType, programTarget, type ElementId, type FlowId, type MultiInstance, type Program, type StartPayload,
+  programSourceType, programTarget, type ElementId, type FlowId, type MultiInstance, type Program,
 } from "./il/types.js";
 import {
   CauseTag, ContinuationTag, FailureTag, FiredTag, InputTag,
   InstanceStatus, instanceStatusIsRunning, LeaveTag, SignalTag, Terminal, TokenTag, WriteRule, WriteSourceTag, beginOccurrence, beginRequest,
-  queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, scopeSource, signal as enqueue, startReserved, type BeginRequest,
+  queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
   type Binding, type Cause, type Fired, type Input, type Token, type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
-  type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type StartTrigger, type State,
+  type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type State,
   SemanticCause, semanticFailure, itemAt, openKindView, type OccurrenceId, compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedGet, orderedHas,
   orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag, type TransientMark, type Outputs, outputValues, type Issue,
 } from "./state.js";
@@ -55,8 +56,9 @@ import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded }
 import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
 import { commandResumed, deliveredResumed, effectResumed, firedResumed, issuerContext, timerItem, withTakeOrder } from "./step/context.js";
 import { queueReleases, releaseHeld } from "./step/release.js";
-import { begin, beginActs, bodyLoop, listenEnd, offerBegun, takeFlow } from "./step/begin.js";
+import { begin, beginActs, bodyLoop, listenEnd, takeFlow } from "./step/begin.js";
 import { resolveOutputs } from "./step/outputs.js";
+import { beginRoot } from "./step/root.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
 export function signalName(next: Signal): string {
@@ -273,35 +275,6 @@ function microStep(
   if (!next.ok) return at(next);
   const absorbed = deferred(ctx.program, next.value, absorb(hooks, ctx, before, next.value));
   return at(absorbed.ok ? deferred(ctx.program, absorbed.value, conclude(hooks, ctx, unit, cause, element, owner, absorbed.value)) : absorbed);
-}
-
-/** Lean's `Step.openRootStart`: the trigger's values written at the root (R1), then the root's Event Sub-Process starts opened. */
-function openRootStart(hooks: Hooks, ctx: Ctx, payload: StartPayload, trigger: StartTrigger, state: State): Outcome {
-  const gone = requireScope(state, root);
-  if (gone !== null) return gone;
-  const valued = hooks.startValues(ctx, payload, trigger, state);
-  if (!valued.ok) return failedWith(valued.failure);
-  const [started, values] = valued.value;
-  const written = hooks.writeOutputs(ctx, root, values, { rule: WriteRule.Outward, source: scopeSource(started, root) }, started);
-  if (!written.ok) return written;
-  const offered = offerBegun(hooks, ctx, written.value);
-  if (!offered.ok) return offered;
-  return hooks.openRoot(ctx, offered.value);
-}
-
-/** Lean's `Step.standRoot`: the root's start Event `start` stood as its `asyncBefore` job (R-37) once the root is open. */
-function standRoot(hooks: Hooks, ctx: Ctx, start: ElementId, payload: StartPayload, trigger: StartTrigger, state: State): Outcome {
-  const opened = openRootStart(hooks, ctx, payload, trigger, state);
-  return opened.ok ? hooks.standBefore(ctx, start, null, root, opened.value) : opened;
-}
-
-/** Lean's `Step.beginRoot`: the root's start Event `start`, begun or stood as its job once the root is open. */
-function beginRoot(hooks: Hooks, ctx: Ctx, start: ElementId, trigger: StartTrigger, state: State): Outcome {
-  const payload = programRootStart(ctx.program, start);
-  if (payload === null) return failed(FailureTag.Rejected, "no-start-event");
-  if (payload.envelope.asyncBefore) return standRoot(hooks, ctx, start, payload, trigger, state);
-  const opened = openRootStart(hooks, ctx, payload, trigger, state);
-  return opened.ok ? begin(hooks, ctx, beginRequest({ element: start, scope: root }), opened.value) : opened;
 }
 
 /** Route a token on `flow`, left by the occurrence of activation `source`, to its target once the flow's take listeners let

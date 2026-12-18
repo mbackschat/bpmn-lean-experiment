@@ -145,6 +145,18 @@ scope occurrence its begin entered. -/
 def startsInstance (state : State) (scope : ScopeOccurrenceId) : Bool :=
   (state.scopeOf? scope).any fun entry => entry.id == State.root || entry.calledInstance.isSome
 
+/-- What a root start does before its start Event begins or stands as a job, in CIB's order
+(`PvmExecutionImpl.java:278-295`): what the trigger carried is written at the root (R1: a trigger's values land at the
+trigger, before the start Event's listeners and behaviour), then the root's Event Sub-Process starts open. The write is
+offered to no Conditional among them, which the start's first evaluation reads instead: CIB delays the variable events
+of a starting instance (`PvmAtomicOperationProcessStart.java:62-77`). -/
+def openRootStart (hooks : Hooks) (ctx : Ctx) (payload : StartPayload) (trigger : StartTrigger) (state : State) :
+    Outcome := do
+  requireScope state State.root
+  let (state, values) ← hooks.startValues ctx payload trigger state
+  let state ← hooks.writeOutputs ctx State.root values { rule := .outward, source := state.scopeSource State.root } state
+  hooks.openRoot ctx (← offerBegun hooks ctx state)
+
 /-- The entry of a start Event's occurrence: an instance's start opens its root's Event Sub-Process starts, which a
 root start's finds open (`Step.openRootStart`), and evaluates them first. -/
 def startEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPayload) (occurrence : Occurrence)
