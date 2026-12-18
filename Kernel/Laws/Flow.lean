@@ -443,13 +443,16 @@ theorem childrenOf_entered {s : State} {program : Program} {entry : ScopeOccurre
 
 /-- The job a Scope's start stands in the scope occurrence the Scope's begin entered (`Step.scopeBehave`,
 `Program.standingScopeStart?`) is placed there: that scope occurrence, entered for the Scope and calling no
-instance, declares the start, so `job-unplaced` is unreachable for it (`Proofs.Step.registered_scopeStartPlaced`). -/
+instance, declares the start (`Laws.Step.standingScopeStart?_declared`), so `job-unplaced` is unreachable for it
+(`Proofs.Step.registered_scopeStartPlaced`). -/
 theorem standBefore_entered {ctx : Ctx} {start parent : ElementId} {state : State} {entry : ScopeOccurrence}
     (keyed : Laws.State.ScopesKeyed state.scopeMap) (inside : entry ∈ state.scopes) (element : entry.element = some parent)
-    (called : entry.calledInstance = none) (stands : ctx.program.standingScopeStart? parent = some start)
+    (called : entry.calledInstance = none)
+    (declared : ((ctx.program.children (some parent)).any fun child =>
+      (ctx.program.element? child.header.id).any (·.declares start)) = true)
     {cause : SemanticCause} {code : String} :
     Feature.Flow.standBefore ctx start none entry.id state ≠ .error (.semanticFailure cause code) :=
-  standBefore_placed (childrenOf_entered keyed inside element called ▸ Laws.IL.standingScopeStart?_declared stands)
+  standBefore_placed (childrenOf_entered keyed inside element called ▸ declared)
 
 /-- `Hooks.outflow` keeps `inv` from a scope occurrence that stands, continuing from where its occurrence came from. -/
 theorem outflow_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv src)

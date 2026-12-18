@@ -22,6 +22,17 @@ theorem start?_header {element : Element} {header : Header} {payload : StartPayl
   cases element <;> simp_all [Laws.IL.start?_start, Laws.IL.header_start, Laws.IL.start?_activity,
     Laws.IL.start?_event, Laws.IL.start?_scope, Laws.IL.start?_gateway]
 
+/-- A Scope's start that stands its `asyncBefore` as a job is one of its children, read under its identifier
+as `Feature.Flow.openJob` reads a child. -/
+theorem standingScopeStart?_declared {program : Program} {scope start : ElementId}
+    (stands : program.standingScopeStart? scope = some start) :
+    ((program.children (some scope)).any fun child => (program.element? child.header.id).any (·.declares start)) = true := by
+  obtain ⟨child, member, _, started⟩ := Laws.IL.standingScopeStart?_child stands
+  obtain ⟨_, typed, named⟩ := started
+  refine List.any_eq_true.mpr ⟨child, member, ?_⟩
+  rw [← named, ← start?_header typed]
+  exact Laws.IL.element?_declares (Laws.IL.mem_children member)
+
 /-- An element whose Event view is `(header, payload)` carries no envelope, stands each of its marks as a job, and is
 begun without a flow exactly where none arrives (`Laws.IL.marks_event`). -/
 theorem marks_of_event {element : Element} {header : Header} {payload : EventPayload}

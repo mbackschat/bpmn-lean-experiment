@@ -583,22 +583,19 @@ theorem children_mem {program : Program} {parent : ElementId} {element : Element
   exact List.mem_filter.mpr ⟨member, by simp only [named, BEq.rfl, Option.isNone_some, Bool.false_and, Bool.not_false,
       Bool.and_self]⟩
 
-/-- A Scope's start that stands its `asyncBefore` as a job is one of its children, read under its identifier
-as `Feature.Flow.openJob` reads a child. -/
-theorem standingScopeStart?_declared {program : Program} {scope start : ElementId}
+/-- A Scope's start that stands its `asyncBefore` as a job is a start Event among its children, named by its start
+view's header, as `standingStart?_child` gives a root start; `Laws.Step.standingScopeStart?_declared` reads it as the
+child's own. -/
+theorem standingScopeStart?_child {program : Program} {scope start : ElementId}
     (stands : program.standingScopeStart? scope = some start) :
-    ((program.children (some scope)).any fun child => (program.element? child.header.id).any (·.declares start)) = true := by
+    ∃ child ∈ program.children (some scope), ∃ header payload, child.start? = some (header, payload) ∧ header.id = start := by
   unfold Program.standingScopeStart? at stands
   obtain ⟨child, member, marked⟩ := List.exists_of_findSome?_eq_some stands
   obtain ⟨⟨header, carried⟩, typed, marked⟩ := Option.bind_eq_some_iff.mp marked
   dsimp only at marked
   split at marked
   · cases marked
-    refine List.any_eq_true.mpr ⟨child, member, ?_⟩
-    have named : child.header = header := by
-      cases child <;> simp_all [header_start, Element.start?]
-    rw [← named]
-    exact element?_declares (mem_children member)
+    exact ⟨child, member, header, carried, typed, rfl⟩
   · cases marked
 
 /-- A child `Program.children` lists names the parent it was listed under. -/

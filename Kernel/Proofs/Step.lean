@@ -744,7 +744,7 @@ theorem registered_scopeStartPlaced {ctx : Ctx} {header : Header} {occurrence : 
   obtain ⟨entry, inside, same, recorded⟩ := entered
   rw [Laws.Registry.hooks_standBefore, ← same]
   exact Laws.Flow.standBefore_entered formed.distinct.scopesKeyed inside (by rw [named]; exact recorded.2.1) recorded.2.2.2
-    stands
+    (Laws.Step.standingScopeStart?_declared stands)
 
 /-- A committed input keeps the registered hooks' state well-formed. -/
 theorem registered_stepKeeps : Proofs.State.StepKeepsWellFormed Registry.hooks :=
