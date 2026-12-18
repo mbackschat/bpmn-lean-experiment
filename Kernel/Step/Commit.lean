@@ -109,9 +109,8 @@ def claimKey (claim : Issue × ActivationSlot) : OccurrenceKey :=
 index of the active slot it stands in, `none` for every other activation. The occurrence carrying the activation is
 found under its public key in the reference index (`State.refs`), one lookup. -/
 def instanceItem? (state : State) (claim : Issue × ActivationSlot) : Option (OccurrenceId × Nat) :=
-  match claim.2.role with
-  | .multiInstanceBody | .job => none
-  | .element => ((state.refs[claimKey claim]?).bind state.occurrence?).bind fun occurrence =>
+  if !claim.2.role.isElement then none else
+  ((state.refs[claimKey claim]?).bind state.occurrence?).bind fun occurrence =>
     occurrence.continuation.body?.bind fun body => (state.slots.multiInstanceMap[body]?).bind fun record =>
       (record.instances.findIdx? (·.runningIn? == some occurrence.scope)).map (body, ·)
 

@@ -39,7 +39,9 @@ export const tsSiteBudget: Readonly<Record<string, number>> = {
   ElementTag: 12,
   EventRoleTag: 6,
   InputTag: 1,
-  // owner decision 2026-12-09 (O-J-3): the role owner functions in `state/key.ts` and the role codecs.
+  // owner decision 2026-12-09 (O-J-3): the role owner functions in `state/key.ts` and the role codecs. Owner decision
+  // 2026-12-17 allows 7 for the Error exit's counter (R-22) only; the change that added it stayed at 6, since
+  // `activationRoleIsFlowNode` replaced the switch in `step/commit.ts` `instanceItem`.
   ActivationRole: 6,
   SignalTag: 1,
   ContinuationTag: 3,

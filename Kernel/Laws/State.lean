@@ -262,6 +262,21 @@ theorem scopeOf?_some {state : State} {id : ScopeOccurrenceId} {scope : ScopeOcc
   unfold State.scopeOf? at found
   rw [scopes_eq, scopeList_eq]; exact Keyed.checked_some found
 
+/-- The occurrence an Error exit's run raises from (`State.exitOwner?`) stands and owns a standing scope occurrence. -/
+theorem exitOwner?_some {s : State} {scope : ScopeOccurrenceId} {owner : Occurrence}
+    (found : s.exitOwner? scope = some owner) :
+    owner ∈ s.occurrences ∧ ∃ entry ∈ s.scopes, entry.occurrence = some owner.id := by
+  unfold State.exitOwner? at found
+  obtain ⟨id, owned, lookup⟩ := Option.bind_eq_some_iff.mp found
+  obtain ⟨entry, scopeFound, occupied⟩ := Option.bind_eq_some_iff.mp owned
+  obtain ⟨member, same⟩ := occurrence?_some lookup
+  exact ⟨member, entry, (scopeOf?_some scopeFound).1, by rw [same]; exact occupied⟩
+
+theorem exitOrigin_def (owner : Occurrence) : State.exitOrigin owner =
+    { element := owner.element, scope := owner.scope, activation := owner.activation, thrower := owner.id,
+      host := some owner.id } := by
+  unfold State.exitOrigin; rfl
+
 /-- The scope occurrence lookup is the list view's search by key wherever every scope occurrence sits under its own
 key. -/
 theorem scopeOf?_find {state : State} (keyed : ScopesKeyed state.scopeMap) (id : ScopeOccurrenceId) :

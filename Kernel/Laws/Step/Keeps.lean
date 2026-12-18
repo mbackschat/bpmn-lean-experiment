@@ -289,7 +289,7 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
     (unrun : ∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id)
     (unowned : ∀ scope ∈ state.scopes, scope.occurrence ≠ some occurrence.id)
     (begunFrom : occurrence.role = .element → Laws.State.BegunFrom (inv ctx.program) state occurrence)
-    (unjob : occurrence.role ≠ .job) {writes : List (String × Value)}
+    (flowNode : occurrence.role.isFlowNode = true) {writes : List (String × Value)}
     (ran : dispatch hooks ctx occurrence entry trigger writes state = .ok after) : inv ctx.program after := by
   rcases dispatch_unstarted ran with ⟨_, _, ran⟩ | ⟨_, _, _, body⟩ | ⟨unstarted, single, arrives⟩
   · obtain ⟨_, _, entering, stages⟩ := runStages_ok ran
@@ -312,7 +312,8 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
     cases body : occurrence.role
     · rfl
     · simpa [single body] using bodied body
-    · exact absurd body unjob
+    · simp [body] at flowNode
+    · simp [body] at flowNode
   cases arrives with
   | atActivity named activity ran =>
     exact beginActivity_keeps contract phases facts holds member begun unstarted role unowned named activity ran
@@ -383,10 +384,10 @@ theorem begin_keeps (contract : HookContract hooks hookWrites inv) (phases : Bod
     inv ctx.program after := by
   obtain ⟨sourceType, begun, occurrence, ⟨_, made, dispatched⟩⟩ := begin_ok ran
   -- No begin names a job's anchor (`Laws.State.Beginnable`), and a fresh one numbers under `roleOf`, never a job's.
-  have unjob : occurrence.role ≠ .job := by
+  have flowNode : occurrence.role.isFlowNode = true := by
     have named : (state.beginOccurrence request (roleOf ctx.program request) sourceType).2 = occurrence := by rw [made]
     cases found : request.reserved.bind state.occurrence? with
-    | none => rw [← named, Laws.State.beginOccurrence_role_fresh _ _ found]; exact roleOf_notJob
+    | none => rw [← named, Laws.State.beginOccurrence_role_fresh _ _ found]; exact roleOf_isFlowNode
     | some reserved =>
       obtain ⟨id, reservedId, lookup⟩ := Option.bind_eq_some_iff.mp found
       obtain ⟨member, sameId⟩ := Laws.State.occurrence?_some lookup
@@ -408,7 +409,7 @@ theorem begin_keeps (contract : HookContract hooks hookWrites inv) (phases : Bod
       fun id reserved => (admitted.2.1 id (by simp [Laws.State.names, reserved])).1, role⟩
   exact dispatch_keeps contract phases facts begunHolds.1 begunMember.1 begunMember.2.1 begunStands begunHolds.2
     (phases.bodied _ _ _ begunHolds.1 begunMember.1) newest unrun unowned
-    (fun role => ⟨_, ⟨state, request, _, sourceType, holds, throws role, made⟩, .refl _, begunMember.1⟩) unjob dispatched
+    (fun role => ⟨_, ⟨state, request, _, sourceType, holds, throws role, made⟩, .refl _, begunMember.1⟩) flowNode dispatched
 
 /-- A release keeps `inv`: it changes nothing, or takes its occurrence's held entry off, runs its Activity's or Scope's
 arrival again for the occurrence, which stands begun, of the element role and owning no scope occurrence, and records

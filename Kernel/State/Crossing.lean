@@ -44,34 +44,37 @@ def boundaryMarks (program : Program) (key : OccurrenceKey) : BoundaryMarks :=
   match program.element? key.element with
   | none => .none
   | some element =>
-    match key.role, element.envelope? with
-    | .element, none =>
-      match element.event? with
-      | some (_, payload) =>
-        { before := payload.envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
-          after := payload.envelope.asyncAfter && !element.jobAfter }
-      | none => .none
-    | .element, some envelope =>
-      if element.isCompensationActivity then .none else
-      match envelope.multiInstance with
-      -- An instance's `asyncAfter` stands its job (R-04, `Feature.MultiInstance.instanceCompleted`).
-      | some loop => { before := loop.asyncBefore && !element.instanceStanding, after := false }
-      -- A Compensation Event Sub-Process's `asyncBefore` stands its job in its handler context, and the handler begins
-      -- only in that job's run (R-07, `Element.standsHandler`).
+    -- A job's anchor and an Error exit's trigger carry no asynchronous mark of their element.
+    if key.role.isElement then
+      match element.envelope? with
       | none =>
-        { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty) && !element.standsHandler,
-          after := envelope.asyncAfter && !element.jobAfter }
-    -- An Event has no body, and only a looping element has one: a body key naming another names no mark.
-    | .multiInstanceBody, none => .none
-    | .multiInstanceBody, some envelope =>
-      if element.isCompensationActivity then .none else
-      match envelope.multiInstance with
-      | some _ =>
-        { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
-          after := envelope.asyncAfter && !element.jobAfter }
+        match element.event? with
+        | some (_, payload) =>
+          { before := payload.envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
+            after := payload.envelope.asyncAfter && !element.jobAfter }
+        | none => .none
+      | some envelope =>
+        if element.isCompensationActivity then .none else
+        match envelope.multiInstance with
+        -- An instance's `asyncAfter` stands its job (R-04, `Feature.MultiInstance.instanceCompleted`).
+        | some loop => { before := loop.asyncBefore && !element.instanceStanding, after := false }
+        -- A Compensation Event Sub-Process's `asyncBefore` stands its job in its handler context, and the handler
+        -- begins only in that job's run (R-07, `Element.standsHandler`).
+        | none =>
+          { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty) && !element.standsHandler,
+            after := envelope.asyncAfter && !element.jobAfter }
+    else if key.role.isBody then
+      match element.envelope? with
+      -- An Event has no body, and only a looping element has one: a body key naming another names no mark.
       | none => .none
-    -- A job's anchor carries no asynchronous mark of its element.
-    | .job, _ => .none
+      | some envelope =>
+        if element.isCompensationActivity then .none else
+        match envelope.multiInstance with
+        | some _ =>
+          { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
+            after := envelope.asyncAfter && !element.jobAfter }
+        | none => .none
+    else .none
 
 /-- The `asyncBefore` and `asyncAfter` marks of the occurrence `key` that its closure crosses (`boundaryMarks`). -/
 def marks (program : Program) (key : OccurrenceKey) : Bool × Bool :=

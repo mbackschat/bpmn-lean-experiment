@@ -788,13 +788,14 @@ structure RenameCovered (s : State) : Prop where
 
 /-- The reservation `id` may begin in the scope occurrence `scope`: it was issued, and while it stands it is unbegun, no
 item waits for it or hangs on it, it lies in `scope`'s process instance, so its key is the one its begin journals
-(`State.beginOccurrence` places a reservation in the request's scope occurrence), and it is no job's anchor, which only
-its job's run completes (`Feature.Subscriptions.fireJob`; PROPOSAL AD8: the clause `Step.begin` relies on). It is what
-any begin may name, a staged instance's release (R-01) included (`NamedFits`). -/
+(`State.beginOccurrence` places a reservation in the request's scope occurrence), and it numbers a flow node: no job's
+anchor, which only its job's run completes (`Feature.Subscriptions.fireJob`; PROPOSAL AD8: the clause `Step.begin` relies
+on), nor an Error exit's trigger, which no occurrence takes. It is what any begin may name, a staged instance's release
+(R-01) included (`NamedFits`). -/
 def Startable (s : State) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Prop :=
   OccurrenceIssued s id ∧ ∀ occurrence ∈ s.occurrences, occurrence.id = id → occurrence.begun = false ∧
     (∀ item ∈ itemList s.openItems, item.id.occurrence ≠ id ∧ item.attachedTo ≠ some id) ∧
-    (scope ∈ scopeIds s → s.instanceOf scope = s.instanceOf occurrence.scope) ∧ occurrence.role ≠ .job
+    (scope ∈ scopeIds s → s.instanceOf scope = s.instanceOf occurrence.scope) ∧ occurrence.role.isFlowNode = true
 
 /-- A reservation a begin continuing by its flows may name (`Startable`): no staged instance (R-01), which its job
 claims until its release, the one begin that names it (`NamedFits`). -/

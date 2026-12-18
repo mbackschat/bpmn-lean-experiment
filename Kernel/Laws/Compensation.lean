@@ -216,7 +216,10 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
             after = ended.signal (.occur element at_ leave [] .outward)) ∧
           (run.onEnd = .group →
             ∃ owner, ended.slots.compensation.holder? scope = some owner ∧
-              Feature.Compensation.release ctx scope owner ended less = .ok after)) ∨
+              Feature.Compensation.release ctx scope owner ended less = .ok after) ∧
+          (∀ code message, run.onEnd = .resume (some (.raise code message)) →
+            ∃ owner, ended.exitOwner? scope = some owner ∧
+              after = ended.signal (.raise (.error code message) (State.exitOrigin owner)))) ∨
         ∃ started begun,
           (StartsApart (Feature.Compensation.marked ctx run).running started →
             Advances (fun record other => Feature.Compensation.precedes ctx record other = true)
@@ -255,7 +258,7 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
       refine ⟨_, _, rfl, rfl, ?_⟩
       simp only [Feature.Compensation.marked] at ran
       rcases left : run.leave with _ | cancelled <;> simp only [left, Option.elim] at ran ⊢ <;>
-        refine ⟨fun same => ?_, fun _ _ same => ?_, fun _ _ _ same => ?_, fun same => ?_⟩ <;>
+        refine ⟨fun same => ?_, fun _ _ same => ?_, fun _ _ _ same => ?_, fun same => ?_, fun _ _ same => ?_⟩ <;>
         simp only [same] at ran
       all_goals first
         | exact ran
@@ -264,6 +267,9 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
            split at ran
            · cases ran
            · next owner found => exact ⟨owner, found, ran⟩)
+        | (split at ran
+           · next owner found => cases ran; exact ⟨owner, found, rfl⟩
+           · cases ran)
     · rename_i nonempty
       split at ran
       · cases ran
@@ -409,6 +415,7 @@ theorem advance_missing {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occur
       split at ran
       · cases ran
       · cases ran
+      · split at ran <;> simp at ran
       · cases ran
       · rename_i grouped
         refine .inl ⟨empty.1, empty.2, grouped, _, _, rfl, rfl, ?_⟩
@@ -1295,7 +1302,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
           erasedHeld erasedKept (Laws.State.removeRun_retained _ _) (Laws.State.removeRun_retainedIn _ _) erasedIndexed erasedCounted erasedTriggered (·.remove _) _ (.removeRun _ _)
         split at ran
         · simp only [Feature.Compensation.marked] at ran
-          rcases resumed : run.onEnd with (_ | (⟨occurrence, leave⟩ | ⟨element, at_, leave⟩)) | _ <;>
+          rcases resumed : run.onEnd with (_ | (⟨occurrence, leave⟩ | ⟨element, at_, leave⟩ | ⟨code, message⟩)) | _ <;>
             simp only [resumed] at ran <;> rcases left : run.leave with _ | cancelled <;> simp only [left] at ran
           · cases ran
             exact endedStore.done
@@ -1319,6 +1326,12 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
                   fun _ inside => by rw [(ops.signalled _ _).1] at inside; exact inside,
                   fun _ _ inside => by rw [(ops.signalled _ _).2.2] at inside; exact inside, run, member,
                   Laws.State.resume_of_onEnd resumed⟩)
+          · split at ran
+            · next owner found => cases ran; exact endedStore.queue ops (ops.raise _ _ _ _ _ endedStore.1 found)
+            · cases ran
+          · split at ran
+            · next owner found => cases ran; exact (endedCancel _).queue ops (ops.raise _ _ _ _ _ (endedCancel _).1 found)
+            · cases ran
           · split at ran <;> try (cases ran; done)
             split at ran
             · cases ran

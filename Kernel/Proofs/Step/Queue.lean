@@ -331,7 +331,7 @@ theorem released_wellFormed {state : State} (formed : Laws.State.WellFormed prog
         formed.owned.attachments other (closed other kept).1 found.id hung
       rw [atHeld host hostIn hostNamed, unbegun] at hostBegun
       cases hostBegun
-    · rw [role]; nofun
+    · simp [role]
   · exact (closedFormed.queue.completes held.id leave writes rule queued).2 held (occurrences ▸ present) rfl stagedHeld
   · intro completes
     have settled : Laws.State.Settled (state.closeItem item.id) held.id := by

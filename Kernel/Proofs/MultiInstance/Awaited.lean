@@ -164,7 +164,7 @@ theorem anchor_completable {program : Program} {s : State} (formed : WellFormed 
     (member : o ∈ s.occurrences) (job : o.role = .job) : Laws.State.Completable s o := by
   refine ⟨fun request queued named => ?_, fun staged => ?_⟩
   · have startable := ((formed.claimed.named request queued).2 o.id named).1
-    exact (startable.2 o member (Eq.refl _)).2.2.2 job
+    exact Laws.State.ActivationRole.ne_job_of_isFlowNode (startable.2 o member (Eq.refl _)).2.2.2 job
   · exact Laws.State.element_ne_job (staged.2.1.symm.trans job)
 
 /-- **Where the hooks write no Multi-Instance slot, an anchor's continuation finds its instance awaiting**: a
@@ -373,10 +373,10 @@ theorem anchorsAwait_closureAlongside (program : Program) : ClosureAlongside pro
           simp only [Laws.State.names, same, Option.toList_some, List.cons_append, List.nil_append, List.mem_cons,
             true_or]
       rcases begins.source with ⟨reserved, reservation⟩ | ⟨reserved, rekeyed⟩ | fresh
-      · exact absurd (reservation.role.symm.trans job) ((((admitted.2.1 reserved.id
-          (named _ reservation.named)).1).2 reserved reservation.member (Eq.refl _)).2.2.2)
-      · exact absurd (rekeyed.role.symm.trans job) ((((admitted.2.1 reserved.id
-          (named _ rekeyed.named)).1).2 reserved rekeyed.member (Eq.refl _)).2.2.2)
+      · exact absurd (reservation.role.symm.trans job) (Laws.State.ActivationRole.ne_job_of_isFlowNode
+          ((((admitted.2.1 reserved.id (named _ reservation.named)).1).2 reserved reservation.member (Eq.refl _)).2.2.2))
+      · exact absurd (rekeyed.role.symm.trans job) (Laws.State.ActivationRole.ne_job_of_isFlowNode
+          ((((admitted.2.1 reserved.id (named _ rekeyed.named)).1).2 reserved rekeyed.member (Eq.refl _)).2.2.2))
       · exact absurd (assigned.symm.trans (fresh.roled.symm.trans job)) Laws.Step.roleOf_notJob
   cancel le _ _ formed held := (anchorsAwait_frame program).cancelOccurrence le
     (fun _ id _ _ kept => kept.withoutRecord id) (fun _ _ _ kept => kept.same (Eq.refl _) (Eq.refl _)) formed held

@@ -439,6 +439,7 @@ theorem slot_instance {program : Program} {s : State} (formed : WellFormed progr
 theorem roleOf_instance {program : Program} {request : BeginRequest} {body : OccurrenceId}
     (on : request.continuation = .multiInstance body) : Step.roleOf program request = .element :=
   Laws.State.ActivationRole.element_of_ne _ (fun roled => absurd on ((Laws.Step.roleOf_body.mp roled).2 body)) Laws.Step.roleOf_notJob
+    fun exits => by simpa [exits] using Laws.Step.roleOf_isFlowNode (program := program) (request := request)
 
 /-- A begin that begins no instance, of an element with a Multi-Instance envelope, numbers apart as a body. -/
 theorem roleOf_other {program : Program} {request : BeginRequest}

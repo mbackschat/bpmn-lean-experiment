@@ -90,6 +90,8 @@ function renameResume(rename: Rename, resume: Resume): Resume {
       return { ...resume, occurrence: renameId(rename, resume.occurrence) };
     case ResumeTag.Occur:
       return { ...resume, scope: renameScope(rename, resume.scope) };
+    case ResumeTag.Raise:
+      return resume;
   }
   return assertNever(resume);
 }

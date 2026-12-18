@@ -124,7 +124,8 @@ export {
   type Issue, issueNumber, issuerText, occurrenceId, occurrenceIdParts, occurrenceIdScope, sameIssuerFields, sameUnitKey, scopeEncloses, scopeHead, scopeParent, scopeSegments,
   type UnitKey, unitRoot, UnitRootTag, calledBy, type InstanceName, instanceText, instanceTextWith, renameInstanceName, type OccurrenceName,
   compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey, roleRank, sameInstanceName, type NamedRole, roleMember, spelledRole,
-  activationRoleIsBody, activationRoleIsElement, activationRoleIsJob, activationRolePublished, activationRoleSharesCounter,
+  activationRoleIsBody, activationRoleIsElement, activationRoleIsFlowNode, activationRoleIsJob, activationRolePublished,
+  activationRoleSharesCounter,
   activationRoleSpelled,
 } from "./state/key.js";
 export {
@@ -714,6 +715,20 @@ export function reserve(
 /** Lean's `State.occurrence?`: the occurrence keyed `id`, by one lookup in the map (DC21). */
 export function occurrenceOf(state: State, id: OccurrenceId): Occurrence | null {
   return orderedGet(state.occurrences, id, compareOccurrenceId) ?? null;
+}
+
+/**
+ * Lean's `State.exitOwner?`: the occurrence an Error exit's compensation run in `scope` raises its Error again from, the
+ * occurrence owning the scope occurrence, which stands with a cleared interior while the run compensates it.
+ */
+export function exitOwner(state: State, scope: ScopeOccurrenceId): Occurrence | null {
+  const owner = scopeOf(state, scope)?.occurrence ?? null;
+  return owner === null ? null : occurrenceOf(state, owner);
+}
+
+/** Lean's `State.exitOrigin`: where an Error exit's re-raise starts, its owner throwing it as the host searched first. */
+export function exitOrigin(owner: Occurrence): Origin {
+  return { element: owner.element, scope: owner.scope, activation: owner.activation, thrower: owner.id, host: owner.id, patch: [] };
 }
 
 /** The public key of an occurrence. */

@@ -459,7 +459,8 @@ theorem instanceItem?_of {state : State} {issue : Issue} {slot : ActivationSlot}
     (own : ∀ j, record.instances[j]? = some (.active o.scope) → j = k) :
     instanceItem? state (issue, slot) = some (body, k) := by
   unfold instanceItem?
-  simp only [role, found, Option.bind_some, on, Continuation.body?_multiInstance, run]
+  simp only [role, Laws.State.ActivationRole.isElement_element, Bool.not_true, Bool.false_eq_true, ↓reduceIte, found,
+    Option.bind_some, on, Continuation.body?_multiInstance, run]
   rw [findIdx?_of at_ (by simp only [Laws.State.runningIn?_active, BEq.rfl]) fun j y held hit => ?_]
   · rfl
   · obtain rfl := Laws.State.runningIn?_eq.mp (beq_iff_eq.mp hit)

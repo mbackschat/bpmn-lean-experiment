@@ -147,10 +147,11 @@ test("the role check fails for a publishable role the schema omits, and asks not
     publishedRoles(source).filter((role) => !text.includes(`"${role}"`));
   assert.deepEqual(omitted(kernelKey), []);
   assert.ok(!publishedRoles(kernelKey).includes("job"));
-  // A seeded role that the job owner answers false for is published, so the schema must list it.
+  assert.ok(!publishedRoles(kernelKey).includes("errorExit"));
+  // A seeded role that the flow-node owner answers true for is published, so the schema must list it.
   const seeded = kernelKey
-    .replace('Job = "job" }', 'Job = "job", Loop = "loop" }')
-    .replace(/(export function activationRoleIsJob[\s\S]*?switch \(role\) \{\n)/u, "$1    case ActivationRole.Loop:\n");
+    .replace('ErrorExit = "errorExit" }', 'ErrorExit = "errorExit", Loop = "loop" }')
+    .replace(/(export function activationRoleIsFlowNode[\s\S]*?switch \(role\) \{\n)/u, "$1    case ActivationRole.Loop:\n");
   assert.deepEqual(omitted(seeded), ["loop"]);
 });
 

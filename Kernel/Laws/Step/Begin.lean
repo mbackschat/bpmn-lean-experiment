@@ -226,6 +226,14 @@ theorem roleOf_notJob {program : Program} {request : BeginRequest} : roleOf prog
   · simp
   · split <;> simp
 
+/-- A begin numbers a flow node: on the element's own counter or a body's. -/
+theorem roleOf_isFlowNode {program : Program} {request : BeginRequest} : (roleOf program request).isFlowNode = true := by
+  unfold roleOf
+  dsimp only
+  split
+  · simp
+  · split <;> simp
+
 /-- A body numbers apart exactly for an element with a Multi-Instance envelope begun as no instance. -/
 theorem roleOf_body {program : Program} {request : BeginRequest} : roleOf program request = .multiInstanceBody ↔
     (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true ∧

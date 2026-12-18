@@ -33,10 +33,13 @@ inductive Leave where
   | raised
 
 /-- What a triggered compensation run does for its thrower once its handlers have completed: complete an existing
-occurrence, or begin and complete a fresh one (a caught Cancel's boundary, which `Step` numbers when the run ends). -/
+occurrence, begin and complete a fresh one (a caught Cancel's boundary, which `Step` numbers when the run ends), or raise
+the Error `code` again from the occurrence owning the run's scope occurrence (`State.exitOwner?`), an Error exit's
+compensation (R-22), whose run leaves no occurrence. -/
 inductive Resume where
   | complete (occurrence : OccurrenceId) (leave : Leave)
   | occur (element : ElementId) (scope : ScopeOccurrenceId) (leave : Leave)
+  | raise (code : String) (message : Option String)
 
 /-- What a compensation run does once its handlers have completed: resume its thrower, if it waited (`Signal.compensate`
 carries no other end), or, for a group's nested run, which `Feature.Compensation.beginHandler` alone starts, leave the
@@ -122,12 +125,13 @@ structure CompensationRun where
 
 /-- The occurrence a run's readiness key names beside its scope occurrence (DC30): its trigger's, the Compensation
 throw the run resumes, or for a caught Cancel the Transaction occurrence it leaves, the one occurrence whose rollback the
-Cancel triggered, since the Cancel End's own occurrence is gone; none for a group's nested run, whose context scope
+Cancel triggered, since the Cancel End's own occurrence is gone, and an Error exit's run leaves none; none for a group's nested run, whose context scope
 occurrence its trigger's run holds once. -/
 def CompensationRun.anchor? (run : CompensationRun) : Option OccurrenceId :=
   match run.onEnd with
   | .resume (some (.complete occurrence _)) => some occurrence
   | .resume (some (.occur _ _ _)) => run.leave
+  | .resume (some (.raise _ _)) => run.leave
   | .resume none => run.leave
   | .group => none
 
@@ -201,10 +205,11 @@ structure Suspended where
 
 /-- The occurrence a compensation run's resume holds suspended, a waiting Compensation throw's or a caught Cancel's
 boundary, which continues once the run's handlers have completed. A group's nested run holds no resume: it goes on in the
-run holding it, whose own resume counts. -/
+run holding it, whose own resume counts. A re-raise holds none either: its owner leaves raising, which reaches nothing. -/
 def Resume.suspended? : Resume → Option Suspended
   | .complete occurrence leave => some { element := occurrence.element, scope := occurrence.scope, leave }
   | .occur element scope leave => some { element, scope, leave }
+  | .raise _ _ => none
 
 /-- A suspended occurrence is a position an Inclusive join's reach starts from (CIB-INT-0016): of the element it leaves
 from by its outgoing flows, or of each flow it leaves on, in its scope occurrence; one that leaves raising continues on

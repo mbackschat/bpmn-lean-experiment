@@ -16,7 +16,7 @@ import {
   type InstanceName, type ActivationSlot, type ScopeOccurrenceId, type State, type Transition, type UnitKey, compareIssue, compareOccurrenceId,
   compareScopeSlot, type FreshIssue, freshIssue, type Issue, type ClaimSlot, ClaimSlotTag, compareClaimSlot,
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
-  ActivationRole, iterationList, runningIn, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
+  ActivationRole, activationRoleIsElement, iterationList, runningIn, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
   stands, reachUnmark, tokenReach, idleReportedScopes, idleSeedOf, orderedGet,
   occurrenceOf, compareOccurrenceKey,
   compareActivationSlot, compareInstanceName, sameInstanceName, type ReportList, unitRoot, UnitRootTag, root, parkedList,
@@ -220,24 +220,17 @@ function counterEntry(next: [ClaimSlot, number][], slot: ClaimSlot, base: () => 
  * occurrence carrying the activation is found under its public key in the reference index (`refs`), one lookup.
  */
 function instanceItem(state: State, issue: Issue, slot: ActivationSlot): readonly [OccurrenceId, number] | null {
-  switch (slot.role) {
-    case ActivationRole.MultiInstanceBody:
-    case ActivationRole.Job:
-      return null;
-    case ActivationRole.Element: {
-      const id = orderedGet(state.refs, { processInstanceId: slot.processInstance, element: slot.element, activation: issue, role: ActivationRole.Element },
-        compareOccurrenceKey);
-      const occurrence = id === undefined ? null : occurrenceOf(state, id);
-      if (occurrence === null) return null;
-      const body = continuationBody(occurrence.continuation);
-      if (body === null) return null;
-      const run = lookupRun(state.slots.multiInstances, body);
-      if (run === null) return null;
-      const item = iterationList(run).findIndex((iteration) => runningIn(iteration) === occurrence.scope);
-      return item < 0 ? null : [body, item] as const;
-    }
-  }
-  return assertNever(slot.role);
+  if (!activationRoleIsElement(slot.role)) return null;
+  const id = orderedGet(state.refs, { processInstanceId: slot.processInstance, element: slot.element, activation: issue, role: ActivationRole.Element },
+    compareOccurrenceKey);
+  const occurrence = id === undefined ? null : occurrenceOf(state, id);
+  if (occurrence === null) return null;
+  const body = continuationBody(occurrence.continuation);
+  if (body === null) return null;
+  const run = lookupRun(state.slots.multiInstances, body);
+  if (run === null) return null;
+  const item = iterationList(run).findIndex((iteration) => runningIn(iteration) === occurrence.scope);
+  return item < 0 ? null : [body, item] as const;
 }
 
 /**

@@ -70,32 +70,39 @@ an effect host, so the input that crosses it runs the effect's wait past it and 
 theorem boundaryMarks_effectHostMarked {program : Program} (marked : EffectHostMarked program) (key : OccurrenceKey) :
     (boundaryMarks program key).after = false ∧
       ((boundaryMarks program key).before = true →
-        key.role = .element ∧ ∃ element, program.element? key.element = some element ∧ element.effectHost = true) := by
+        key.role.isElement = true ∧ ∃ element, program.element? key.element = some element ∧ element.effectHost = true) := by
   unfold boundaryMarks
   split
   next => simp [BoundaryMarks.none]
   next element found =>
     split
-    next _ _ =>
+    next isElement =>
+      have role := isElement
       split
-      next _ payload evented =>
-        obtain ⟨before, after⟩ := marked.2 found evented
-        simp_all
-      next => simp [BoundaryMarks.none]
-    next envelope _ enveloped =>
+      next =>
+        split
+        next _ payload evented =>
+          obtain ⟨before, after⟩ := marked.2 found evented
+          simp_all
+        next => simp [BoundaryMarks.none]
+      next envelope enveloped =>
+        split
+        next => simp [BoundaryMarks.none]
+        next handler =>
+          obtain ⟨body, instances, before, after⟩ := marked.1 found enveloped (by simpa using handler)
+          split <;> simp_all
+    next =>
       split
+      next =>
+        split
+        next => simp [BoundaryMarks.none]
+        next envelope enveloped =>
+          split
+          next => simp [BoundaryMarks.none]
+          next handler =>
+            obtain ⟨body, instances, before, after⟩ := marked.1 found enveloped (by simpa using handler)
+            split <;> simp_all [BoundaryMarks.none]
       next => simp [BoundaryMarks.none]
-      next handler =>
-        obtain ⟨body, instances, before, after⟩ := marked.1 found enveloped (by simpa using handler)
-        split <;> simp_all
-    next => simp [BoundaryMarks.none]
-    next envelope _ enveloped =>
-      split
-      next => simp [BoundaryMarks.none]
-      next handler =>
-        obtain ⟨body, instances, before, after⟩ := marked.1 found enveloped (by simpa using handler)
-        split <;> simp_all [BoundaryMarks.none]
-    next => simp [BoundaryMarks.none]
 
 /-- In a program with no mark no job stands for, no occurrence's key carries one. -/
 theorem boundaryMarks_unmarked {program : Program} (unmarked : Unmarked program) (key : OccurrenceKey) :
@@ -105,24 +112,30 @@ theorem boundaryMarks_unmarked {program : Program} (unmarked : Unmarked program)
   next => rfl
   next element found =>
     split
-    next _ _ =>
+    next =>
       split
-      next _ payload evented =>
-        obtain ⟨before, after⟩ := unmarked.2 found evented
-        simp_all [BoundaryMarks.none]
-      next => rfl
-    next envelope _ enveloped =>
-      obtain ⟨instances, body, before, after⟩ := unmarked.1 found enveloped
+      next =>
+        split
+        next _ payload evented =>
+          obtain ⟨before, after⟩ := unmarked.2 found evented
+          simp_all [BoundaryMarks.none]
+        next => rfl
+      next envelope enveloped =>
+        obtain ⟨instances, body, before, after⟩ := unmarked.1 found enveloped
+        split
+        next => rfl
+        next => split <;> simp_all [BoundaryMarks.none]
+    next =>
       split
+      next =>
+        split
+        next => rfl
+        next envelope enveloped =>
+          obtain ⟨instances, body, before, after⟩ := unmarked.1 found enveloped
+          split
+          next => rfl
+          next => split <;> simp_all [BoundaryMarks.none]
       next => rfl
-      next => split <;> simp_all [BoundaryMarks.none]
-    next => rfl
-    next envelope _ enveloped =>
-      obtain ⟨instances, body, before, after⟩ := unmarked.1 found enveloped
-      split
-      next => rfl
-      next => split <;> simp_all [BoundaryMarks.none]
-    next => rfl
 
 /-- In a program with no mark no job stands for, no occurrence's key carries one. -/
 theorem marks_unmarked {program : Program} (unmarked : Unmarked program) (key : OccurrenceKey) :

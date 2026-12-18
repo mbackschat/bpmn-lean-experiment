@@ -1080,6 +1080,20 @@ theorem begun_settled {s : State} (formed : WellFormed program s) {occurrence : 
     rw [nodup_map_eq formed.distinct.occurrences inside member same]
     exact begun, begun_unnamed formed member begun⟩
 
+/-- An Error exit's re-raise starts at a standing owner, begun since it owns a standing scope occurrence
+(`Owned.scopeOwners`): the raise is raisable and its host settled. -/
+theorem exitOwner_raisable {s : State} (formed : WellFormed program s) {scope : ScopeOccurrenceId} {owner : Occurrence}
+    (found : s.exitOwner? scope = some owner) : Raisable program s (State.exitOrigin owner) ∧ Settled s owner.id := by
+  obtain ⟨member, entry, standing, owns⟩ := exitOwner?_some found
+  obtain ⟨other, inside, same, otherBegun⟩ := formed.owned.scopeOwners entry standing owner.id owns
+  have begun : owner.begun = true := by
+    rw [nodup_map_eq formed.distinct.occurrences member inside same.symm]; exact otherBegun
+  have settled := begun_settled formed member begun
+  obtain ⟨home, homeIn, homeId⟩ := List.mem_map.mp (formed.owned.occurrenceScopes owner member)
+  refine ⟨fun _ => ?_, settled⟩
+  rw [exitOrigin_def]
+  exact ⟨homeId ▸ formed.issued.scopes home homeIn, settled.1, settled.2.1⟩
+
 /-- A queued signal other than a begin keeps what has settled. -/
 theorem Settled.signal {s : State} {id : OccurrenceId} (settled : Settled s id) {signal : Signal}
     (notBegin : ∀ request, signal ≠ .begin request) : Settled (s.signal signal) id := by

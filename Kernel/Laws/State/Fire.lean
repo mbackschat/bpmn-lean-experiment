@@ -89,9 +89,10 @@ theorem closeItem_fired {s : State} (formed : WellFormed program s) {item : Open
   obtain ⟨unbegun, alone, uncompleted, _⟩ := formed.typed item member started
   have unbegunWaited := unbegun waited present named
   -- A start Event's reservation stands on its element's own counter, as its site says (`ItemRoles`).
-  have unjob : ∀ found ∈ s.occurrences, found.id = item.id.occurrence → found.role ≠ .job := fun found inside same => by
-    rw [formed.itemRoles item member found inside same]
-    exact role_element_ne_job (by rw [site, role_start])
+  have unjob : ∀ found ∈ s.occurrences, found.id = item.id.occurrence → found.role.isFlowNode = true :=
+    fun found inside same => by
+      rw [formed.itemRoles item member found inside same, site, role_start]
+      exact ActivationRole.isFlowNode_element
   -- A staged instance's one item is its job (`StagedItems`), sited at an element with an envelope, never a start Event.
   have unstaged : ∀ found ∈ s.occurrences, found.id = item.id.occurrence → ¬ StagedInstance found :=
     fun found inside same staged => by

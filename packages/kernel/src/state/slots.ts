@@ -84,11 +84,16 @@ export function leaveFlows(selected: readonly FlowId[]): Leave { return { tag: L
  * What a triggered compensation run does for its thrower once its handlers have completed: complete an existing
  * occurrence, or begin and complete a fresh one (a caught Cancel's boundary, which `Step` numbers when the run ends).
  */
-export enum ResumeTag { Complete = "complete", Occur = "occur" }
+export enum ResumeTag { Complete = "complete", Occur = "occur", Raise = "raise" }
 
+/**
+ * `Raise` raises the Error `code` again from the occurrence owning the run's scope occurrence (`exitOwner`), an Error
+ * exit's compensation (R-22), whose run leaves no occurrence.
+ */
 export type Resume =
   | { readonly tag: ResumeTag.Complete; readonly occurrence: OccurrenceId; readonly leave: Leave }
-  | { readonly tag: ResumeTag.Occur; readonly element: ElementId; readonly scope: ScopeOccurrenceId; readonly leave: Leave };
+  | { readonly tag: ResumeTag.Occur; readonly element: ElementId; readonly scope: ScopeOccurrenceId; readonly leave: Leave }
+  | { readonly tag: ResumeTag.Raise; readonly code: string; readonly message: string | null };
 
 /**
  * What a compensation run does once its handlers have completed: resume its thrower, if it waited (`SignalTag.Compensate`
@@ -237,6 +242,7 @@ export function runAnchor(run: CompensationRun): OccurrenceId | null {
     case ResumeTag.Complete:
       return resume.occurrence;
     case ResumeTag.Occur:
+    case ResumeTag.Raise:
       return run.leave;
   }
   return assertNever(resume);
@@ -704,9 +710,10 @@ export interface Suspended { readonly element: ElementId; readonly scope: ScopeO
 /**
  * Lean's `Resume.suspended?`: the occurrence a compensation run's resume holds suspended, a waiting Compensation throw's
  * or a caught Cancel's boundary, which continues once the run's handlers have completed. A group's nested run holds no
- * resume: it goes on in the run holding it, whose own resume counts.
+ * resume: it goes on in the run holding it, whose own resume counts. A re-raise holds none either: its owner leaves
+ * raising, which reaches nothing.
  */
-export function resumeSuspended(resume: Resume): Suspended {
+export function resumeSuspended(resume: Resume): Suspended | null {
   switch (resume.tag) {
     case ResumeTag.Complete: {
       const { element, scope } = occurrenceIdParts(resume.occurrence);
@@ -714,6 +721,8 @@ export function resumeSuspended(resume: Resume): Suspended {
     }
     case ResumeTag.Occur:
       return { element: resume.element, scope: resume.scope, leave: resume.leave };
+    case ResumeTag.Raise:
+      return null;
   }
   return assertNever(resume);
 }
@@ -737,7 +746,8 @@ export function suspendedReach(waiting: Suspended): ReachEntry[] {
 /** Lean's `RunRecord.reach`: a compensation run is the positions of the occurrence its resume holds suspended. */
 export function runReach(run: CompensationRun | undefined): ReachEntry[] {
   const resume = run === undefined ? null : runResume(run);
-  return resume === null ? [] : suspendedReach(resumeSuspended(resume));
+  const waiting = resume === null ? null : resumeSuspended(resume);
+  return waiting === null ? [] : suspendedReach(waiting);
 }
 
 /** Lean's `Parked.reach`: a parked arrival is a position of its flow, parked, in its scope occurrence. */

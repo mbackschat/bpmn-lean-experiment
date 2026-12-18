@@ -655,12 +655,28 @@ theorem ActivationRole.isElement_iff {r : ActivationRole} : r.isElement = true �
 @[simp] theorem ActivationRole.isJob_element : ActivationRole.element.isJob = false := by rfl
 @[simp] theorem ActivationRole.isJob_body : ActivationRole.multiInstanceBody.isJob = false := by rfl
 @[simp] theorem ActivationRole.isJob_job : ActivationRole.job.isJob = true := by rfl
+@[simp] theorem ActivationRole.isElement_errorExit : ActivationRole.errorExit.isElement = false := by rfl
+@[simp] theorem ActivationRole.isBody_errorExit : ActivationRole.errorExit.isBody = false := by rfl
+@[simp] theorem ActivationRole.isJob_errorExit : ActivationRole.errorExit.isJob = false := by rfl
+@[simp] theorem ActivationRole.isFlowNode_element : ActivationRole.element.isFlowNode = true := by rfl
+@[simp] theorem ActivationRole.isFlowNode_body : ActivationRole.multiInstanceBody.isFlowNode = true := by rfl
+@[simp] theorem ActivationRole.isFlowNode_job : ActivationRole.job.isFlowNode = false := by rfl
+@[simp] theorem ActivationRole.isFlowNode_errorExit : ActivationRole.errorExit.isFlowNode = false := by rfl
 
-/-- A role that is neither the body's nor a job's is the element's own. -/
-theorem ActivationRole.element_of_ne : ∀ role : ActivationRole, role ≠ .multiInstanceBody → role ≠ .job → role = .element
-  | .element, _, _ => rfl
-  | .multiInstanceBody, other, _ => absurd rfl other
-  | .job, _, other => absurd rfl other
+/-- A role that is neither the body's, a job's nor an Error exit's is the element's own. -/
+theorem ActivationRole.element_of_ne : ∀ role : ActivationRole, role ≠ .multiInstanceBody → role ≠ .job →
+    role ≠ .errorExit → role = .element
+  | .element, _, _, _ => rfl
+  | .multiInstanceBody, other, _, _ => absurd rfl other
+  | .job, _, other, _ => absurd rfl other
+  | .errorExit, _, _, other => absurd rfl other
+
+theorem ActivationRole.ne_job_of_isFlowNode {r : ActivationRole} (flowNode : r.isFlowNode = true) : r ≠ .job := by
+  rintro rfl; cases flowNode
+
+theorem ActivationRole.ne_errorExit_of_isFlowNode {r : ActivationRole} (flowNode : r.isFlowNode = true) :
+    r ≠ .errorExit := by
+  rintro rfl; cases flowNode
 
 theorem ActivationRole.isJob_iff {r : ActivationRole} : r.isJob = true ↔ r = .job := by
   cases r <;> simp [ActivationRole.isJob]

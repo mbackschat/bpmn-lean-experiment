@@ -503,6 +503,17 @@ def reserve (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (r
 def occurrence? (state : State) (id : OccurrenceId) : Option Occurrence :=
   (state.occurrenceMap[id]?).filter (·.id == id)
 
+/-- The occurrence an Error exit's compensation run in `scope` raises its Error again from (`Resume.raise`): the
+occurrence owning the scope occurrence, which stands with a cleared interior while the run compensates it. -/
+def exitOwner? (state : State) (scope : ScopeOccurrenceId) : Option Occurrence :=
+  ((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?
+
+/-- Where an Error exit's re-raise starts (`Resume.raise`): its owner throws it, as the host whose boundaries are
+searched first. -/
+def exitOrigin (owner : Occurrence) : Origin :=
+  { element := owner.element, scope := owner.scope, activation := owner.activation, thrower := owner.id,
+    host := some owner.id }
+
 /-- `occurrence`'s busy entries in place of those of the record under its key (`State.busyCount`), written beside the
 insert of every occurrence that begins. -/
 def busyPut (state : State) (occurrence : Occurrence) : TreeMap ScopeOccurrenceId Nat compare :=

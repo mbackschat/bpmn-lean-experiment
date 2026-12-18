@@ -392,11 +392,12 @@ theorem advance_held {given : Prop} {precedes : Compensable → Compensable → 
   · obtain ⟨less', run, same, ⟨first, shape⟩⟩ := Laws.Compensation.advance_spec ran
     obtain rfl : less' = less := (Nat.succ.inj same).symm
     rcases shape with ⟨empty, idle, dropped, ⟨ended, rfl, endedEq, rest⟩⟩ | progressed
-    · obtain ⟨resumedNone, resumedComplete, resumedOccur, resumedGroup⟩ := rest
+    · obtain ⟨resumedNone, resumedComplete, resumedOccur, ⟨resumedGroup, resumedRaise⟩⟩ := rest
       obtain ⟨rfl, kept, -, releasing⟩ := group run first empty idle ended endedEq
       rcases resumed : run.onEnd with (_ | resume) | _
       · rw [resumedNone resumed]; exact kept
-      · have last : Quieted ended t := .inr (Laws.Compensation.resumed_untriggered resumedComplete resumedOccur resumed)
+      · have last : Quieted ended t := .inr (Laws.Compensation.resumed_untriggered resumedComplete resumedOccur
+        (fun _ _ raised => (resumedRaise _ _ raised).elim fun _ facts => ⟨_, facts.2⟩) resumed)
         exact kept.same (by rw [last.slots])
       · obtain ⟨owner, found, released⟩ := resumedGroup resumed
         exact (releasing owner found).1 t released
@@ -1105,7 +1106,7 @@ theorem advance_ended {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
   obtain ⟨first, ended | progressed⟩ := rest
   · obtain ⟨_, _, dropped, rest⟩ := ended
     obtain ⟨ended, droppedEq, endedEq, rest⟩ := rest
-    obtain ⟨resumedNone, resumedComplete, resumedOccur, _⟩ := rest
+    obtain ⟨resumedNone, resumedComplete, resumedOccur, ⟨_, resumedRaise⟩⟩ := rest
     rw [eraseRun_stored, Laws.State.removeRun_def] at droppedEq
     have quieted : Quieted dropped ended := by
       rw [endedEq]
@@ -1117,7 +1118,8 @@ theorem advance_ended {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
     rcases resumed : run.onEnd with (_ | resume) | _
     · rw [resumedNone resumed, quieted.slots]
       exact ⟨rfl, Laws.Compensation.runList_erase_isRun _ _ _⟩
-    · have last : Quieted ended t := .inr (Laws.Compensation.resumed_untriggered resumedComplete resumedOccur resumed)
+    · have last : Quieted ended t := .inr (Laws.Compensation.resumed_untriggered resumedComplete resumedOccur
+        (fun _ _ raised => (resumedRaise _ _ raised).elim fun _ facts => ⟨_, facts.2⟩) resumed)
       rw [last.slots, quieted.slots]
       exact ⟨rfl, Laws.Compensation.runList_erase_isRun _ _ _⟩
     · rw [resumed] at ungrouped

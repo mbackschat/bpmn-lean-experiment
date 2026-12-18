@@ -779,12 +779,16 @@ an activity id of its own (`BpmnParse:185`). An asynchronous continuation's job 
 element (`job`): its anchor is a reservation that holds the job's item and owns no scope; its job's run completes it,
 which journals facts the published journal drops (`Host.publicJournal`), so a job never shares an identity with an
 occurrence of its element (CIB's job stands without an activity instance,
-`PvmAtomicOperationTransitionNotifyListenerEnd.java:53`). A guarded type: its owners match it, and every other module
-reads it through `isBody`, `isElement`, `isJob`, `sharesCounter` and `spelled?`. -/
+`PvmAtomicOperationTransitionNotifyListenerEnd.java:53`). The trigger of a compensation run an Error exit starts is
+issued on a fourth counter (`errorExit`, R-22): the trigger is a name no occurrence takes, so `Laws.Step.TriggersApart`
+needs no Error raise counted (counting them is the hub the relation register rejected). A guarded type: its owners match
+it, and every other module reads it through `isBody`, `isElement`, `isJob`, `isFlowNode`, `sharesCounter` and
+`spelled?`. -/
 inductive ActivationRole where
   | element
   | multiInstanceBody
   | job
+  | errorExit
   deriving DecidableEq
 
 /-- The roles' order, which an activation slot and an occurrence's name compare them in: the element's own counter
@@ -793,6 +797,7 @@ def ActivationRole.roleRank : ActivationRole → Nat
   | .element => 0
   | .multiInstanceBody => 1
   | .job => 2
+  | .errorExit => 3
 
 /-- Whether the role is a Multi-Instance body's counter. A guarded type's owner function: no module outside the role's
 owners compares or matches a role. -/
@@ -800,22 +805,32 @@ def ActivationRole.isBody : ActivationRole → Bool
   | .element => false
   | .multiInstanceBody => true
   | .job => false
+  | .errorExit => false
 
 /-- Whether the role is the element's own counter. -/
 def ActivationRole.isElement : ActivationRole → Bool
   | .element => true
   | .multiInstanceBody => false
   | .job => false
+  | .errorExit => false
 
 /-- Whether the role is a job's counter, whose occurrence is a job's anchor. -/
 def ActivationRole.isJob : ActivationRole → Bool
   | .element => false
   | .multiInstanceBody => false
   | .job => true
+  | .errorExit => false
 
-/-- Whether publication carries the facts of an occurrence numbered on the role: every role's but a job's, whose anchor
-is the kernel's record of its job and never a flow-node occurrence (`Host.publicFact`). -/
-def ActivationRole.published (role : ActivationRole) : Bool := !role.isJob
+/-- Whether the role numbers flow-node occurrences: the element's own counter and a body's, not a job's, whose anchor is
+the kernel's record of its job, nor an Error exit's, which numbers only a compensation run's trigger. -/
+def ActivationRole.isFlowNode : ActivationRole → Bool
+  | .element => true
+  | .multiInstanceBody => true
+  | .job => false
+  | .errorExit => false
+
+/-- Whether publication carries the facts of an occurrence numbered on the role: a flow node's (`Host.publicFact`). -/
+def ActivationRole.published (role : ActivationRole) : Bool := role.isFlowNode
 
 /-- Whether two roles are one counter. -/
 def ActivationRole.sharesCounter (a b : ActivationRole) : Bool := a.roleRank == b.roleRank
@@ -825,6 +840,7 @@ def ActivationRole.spelled? : ActivationRole → Option String
   | .element => none
   | .multiInstanceBody => some "multiInstanceBody"
   | .job => some "job"
+  | .errorExit => some "errorExit"
 
 /-- By `ActivationRole.roleRank`; its lawfulness is proved here, where the rank's body is visible, so an importer
 compares roles without unfolding it. -/

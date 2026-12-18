@@ -403,6 +403,10 @@ theorem renameCompensable_eq (r : Issue → Issue) (record : Compensable) :
     renameResume r (.occur element scope leave) = .occur element (renameScope r scope) leave := by
   simp only [renameResume]
 
+@[simp] theorem renameResume_raise (r : Issue → Issue) (code : String) (message : Option String) :
+    renameResume r (.raise code message) = .raise code message := by
+  simp only [renameResume]
+
 /-- A resume renamed to complete an occurrence completed one, renamed. -/
 theorem renameResume_completes {r : Issue → Issue} {resume : Resume} {occurrence : OccurrenceId} {leave : Leave} :
     renameResume r resume = .complete occurrence leave ↔ ∃ old, resume = .complete old leave ∧ renameId r old = occurrence := by
@@ -414,6 +418,7 @@ theorem renameResume_completes {r : Issue → Issue} {resume : Resume} {occurren
       obtain ⟨rfl, rfl⟩ := Resume.complete.inj same
       exact ⟨old, rfl, rfl⟩
     | occur => rw [renameResume_occur] at same; cases same
+    | raise => rw [renameResume_raise] at same; cases same
   · rintro ⟨old, rfl, rfl⟩
     exact renameResume_complete r old leave
 
@@ -428,6 +433,7 @@ theorem renameResume_occurs {r : Issue → Issue} {resume : Resume} {element : E
       rw [renameResume_occur] at same
       obtain ⟨rfl, rfl, rfl⟩ := Resume.occur.inj same
       exact ⟨old, rfl, rfl⟩
+    | raise => rw [renameResume_raise] at same; cases same
   · rintro ⟨old, rfl, rfl⟩
     exact renameResume_occur r element old leave
 
@@ -439,6 +445,7 @@ theorem renameResume_fixed {r : Issue → Issue} {resume : Resume}
   cases resume with
   | complete occurrence leave => rw [renameResume_complete, completes occurrence leave rfl]
   | occur element scope leave => rw [renameResume_occur, occurs element scope leave rfl]
+  | raise code message => rw [renameResume_raise]
 
 @[simp] theorem renameRunEnd_resume (r : Issue → Issue) (waiting : Option Resume) :
     renameRunEnd r (.resume waiting) = .resume (waiting.map (renameResume r)) := by
@@ -631,7 +638,7 @@ theorem renamedRun_id {r : Issue → Issue} (same : ∀ issue, r issue = issue) 
   have ids : renameId r = id := funext (renameId_id same)
   have names : renameName r = id := funext fun name => by rw [renameName_eq, rename_id same, same]; rfl
   have resumes : renameResume r = id := funext fun resume => by
-    cases resume <;> simp only [renameResume_complete, renameResume_occur, renameId_id same,
+    cases resume <;> simp only [renameResume_complete, renameResume_occur, renameResume_raise, renameId_id same,
       renameScope_id same, id_eq]
   have ends : renameRunEnd r = id := funext fun onEnd => by
     cases onEnd <;> simp only [renameRunEnd_resume, renameRunEnd_group, resumes, Option.map_id_fun, id_eq]
@@ -932,7 +939,8 @@ theorem renameParkedIndex_covers {r : Issue → Issue} {m : ParkedMap} {index : 
 /-- A renamed resume holds the occurrence its old one holds suspended, in its scope occurrence renamed. -/
 theorem suspended_renamed (r : Issue → Issue) (resume : Resume) :
     (renameResume r resume).suspended? = resume.suspended?.map fun waiting => { waiting with scope := renameScope r waiting.scope } := by
-  cases resume <;> simp [renameResume, Laws.State.suspended?_complete, Laws.State.suspended?_occur, renameId_eq]
+  cases resume <;> simp [renameResume, Laws.State.suspended?_complete, Laws.State.suspended?_occur,
+    Laws.State.suspended?_raise, renameId_eq]
 
 /-! ## The commit's renaming at its touched entries -/
 

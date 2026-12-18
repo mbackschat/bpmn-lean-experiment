@@ -191,7 +191,8 @@ function occurrenceRoleOf(json: unknown): Decoded<ActivationRole> {
   return role === undefined ? refuseDecoding(`unknown occurrence role ${name.value}`) : accept(role);
 }
 
-const occurrenceRoles = kindTable<Exclude<ActivationRole, ActivationRole.Element>, ActivationRole>({
+// An Error exit's counter numbers a compensation run's trigger, which no stimulus addresses.
+const occurrenceRoles = kindTable<Exclude<ActivationRole, ActivationRole.Element | ActivationRole.ErrorExit>, ActivationRole>({
   [ActivationRole.MultiInstanceBody]: ActivationRole.MultiInstanceBody,
   [ActivationRole.Job]: ActivationRole.Job,
 });

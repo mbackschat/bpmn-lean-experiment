@@ -848,7 +848,7 @@ theorem advance_formed {precedes : Compensable → Compensable → Prop} {ctx : 
   obtain ⟨first, ended | progressed⟩ := rest
   · obtain ⟨_, _, dropped, rest⟩ := ended
     obtain ⟨ended, droppedEq, endedEq, rest⟩ := rest
-    obtain ⟨resumedNone, resumedComplete, resumedOccur, resumedGroup⟩ := rest
+    obtain ⟨resumedNone, resumedComplete, resumedOccur, ⟨resumedGroup, resumedRaise⟩⟩ := rest
     rw [eraseRun_stored, Laws.State.removeRun_def] at droppedEq
     have fewer : (runList (s.slots.compensation.runMap.erase { scope, trigger })).Sublist s.slots.compensation.runs := by
       rw [Laws.Compensation.runList_erase_isRun]; exact List.filter_sublist
@@ -877,7 +877,8 @@ theorem advance_formed {precedes : Compensable → Compensable → Prop} {ctx : 
     rcases resumed : run.onEnd with (_ | resume) | _
     · rw [resumedNone resumed]
       exact advanceFormed_filtered tameEnded movesEnded countedEnded runsEnded retainedEnded scopesEnded
-    · have last : Quieted ended t := .inr (Laws.Compensation.resumed_untriggered resumedComplete resumedOccur resumed)
+    · have last : Quieted ended t := .inr (Laws.Compensation.resumed_untriggered resumedComplete resumedOccur
+        (fun _ _ raised => (resumedRaise _ _ raised).elim fun _ facts => ⟨_, facts.2⟩) resumed)
       exact advanceFormed_filtered (last.tame tameEnded) (movesEnded.trans last.moves)
         (fun n => by rw [last.slots]; exact countedEnded n) (by rw [last.slots]; exact runsEnded)
         (by rw [last.slots]; exact retainedEnded) ((quieted_scopes last).trans scopesEnded)

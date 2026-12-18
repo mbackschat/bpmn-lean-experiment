@@ -449,6 +449,10 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
   signalled := ops.signalled
   signalGrows := ops.signalGrows
   cancel s id holds := have queued := ops.cancel s id holds.1; ⟨⟨queued.1, side.signal holds.2 _⟩, queued.2⟩
+  raise s scope owner code message holds found :=
+    have queued := ops.raise s scope owner code message holds.1 found
+    ⟨⟨queued.1, side.raise s _ _ holds.1 (Laws.State.isCancel_error _ _) ⟨owner, (Laws.State.exitOwner?_some found).1,
+      by rw [Laws.State.exitOrigin_def], by rw [Laws.State.exitOrigin_def]⟩ holds.2⟩, queued.2⟩
   ready s scope trigger ordinal holds :=
     have queued := ops.ready s scope trigger ordinal holds.1; ⟨⟨queued.1, side.signal holds.2 _⟩, queued.2⟩
   complete s id leave writes rule holds settled resumed :=

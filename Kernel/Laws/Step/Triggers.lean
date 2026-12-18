@@ -221,6 +221,10 @@ theorem untriggered_occur (element : ElementId) (scope : ScopeOccurrenceId) (lea
     (writes : List (String × Value)) (rule : WriteRule) : Laws.State.Untriggered (.occur element scope leave writes rule) :=
   ⟨fun _ _ _ _ _ => nofun, fun _ _ => nofun⟩
 
+theorem untriggered_raiseError (code : String) (message : Option String) (origin : Origin) :
+    Laws.State.Untriggered (.raise (.error code message) origin) :=
+  ⟨fun _ _ _ _ _ => nofun, fun _ _ same => by cases same; exact Laws.State.isCancel_error _ _⟩
+
 theorem untriggered_endInstance (status : InstanceStatus) (failure : Option InstanceFailure) :
     Laws.State.Untriggered (.endInstance status failure) := ⟨fun _ _ _ _ _ => nofun, fun _ _ => nofun⟩
 

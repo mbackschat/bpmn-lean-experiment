@@ -64,6 +64,7 @@ def occurrenceFromJson (json : Json) : Except String OccurrenceRef := do
     | none => pure ActivationRole.element
     | some "multiInstanceBody" => pure .multiInstanceBody
     | some "job" => pure .job
+    -- An Error exit's counter (`errorExit`) numbers a compensation run's trigger, which no stimulus addresses.
     | some other => throw s!"unknown occurrence role {other}"
   pure { processInstanceId := ← json.getObjValAs? String "processInstanceId"
          element := ⟨← json.getObjValAs? String "elementId"⟩, activation := ← json.getObjValAs? Nat "activation", role }

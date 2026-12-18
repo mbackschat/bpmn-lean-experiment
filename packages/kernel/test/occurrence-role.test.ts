@@ -136,6 +136,12 @@ test("the role is decoded when it names the body or a job, and the element's own
   assert.equal(stimulusCode({ ...instance, role: 1 }), "codec.malformed");
 });
 
+test("an Error exit's counter is refused by name, since it numbers a compensation run's trigger and no occurrence", () => {
+  const decoded = stimulusFromJson(succeed("c", { ...instance, role: "errorExit" } as Json));
+  assert.equal(decoded.ok, false);
+  assert.match(decoded.ok ? "" : decoded.refusal, /unknown occurrence role errorExit/u);
+});
+
 // The Temporal host stores committed state in its in-memory form, so an always-present element role would cost state
 // bytes under the ratified bound (PC-QUALIFY-10); the guard is the decoded input's own members.
 test("a decoded identity holds the element's own counter by absence and the body's by its name", () => {

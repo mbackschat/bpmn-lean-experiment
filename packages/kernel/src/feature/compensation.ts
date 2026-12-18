@@ -98,6 +98,9 @@ import {
   semanticFailure, type OccurrenceId, ownVariableSet, insertVariableIfNew, variableList,
   ActivationRole,
   compareOccurrenceName,
+  exitOrigin,
+  exitOwner,
+  RaisedTag,
   scopeSegments,
   scopeOf,
   compensationsGet, orderedFind,
@@ -412,8 +415,8 @@ function beginHandler(
   return committed([recordSnapshot(begun, record.occurrence, record.snapshot), context]);
 }
 
-/** What an ended run does for its thrower: nothing where none waits. */
-function resumeThrower(state: State, resume: Resume | null): Outcome {
+/** What an ended run in `scope` does for its thrower: nothing where none waits. */
+function resumeThrower(state: State, scope: ScopeOccurrenceId, resume: Resume | null): Outcome {
   if (resume === null) return committed(state);
   switch (resume.tag) {
     case ResumeTag.Complete:
@@ -427,6 +430,15 @@ function resumeThrower(state: State, resume: Resume | null): Outcome {
         writes: [],
         rule: WriteRule.Outward,
       }));
+    case ResumeTag.Raise: {
+      const owner = exitOwner(state, scope);
+      if (owner === null) return semanticFailure(SemanticCause.Invariant, "compensation-exit-owner-missing");
+      return committed(signal(state, {
+        tag: SignalTag.Raise,
+        event: { tag: RaisedTag.Error, code: resume.code, message: resume.message },
+        origin: exitOrigin(owner),
+      }));
+    }
   }
   return assertNever(resume);
 }
@@ -435,7 +447,7 @@ function resumeThrower(state: State, resume: Resume | null): Outcome {
 function endRun(ctx: Ctx, state: State, run: CompensationRun, fuel: number): Outcome {
   switch (run.onEnd.tag) {
     case RunEndTag.Resume:
-      return resumeThrower(state, run.onEnd.waiting);
+      return resumeThrower(state, run.scope, run.onEnd.waiting);
     case RunEndTag.Group: {
       if (!idle(state, run.scope)) return semanticFailure(SemanticCause.Invariant, "compensation-context-left-busy");
       // Some run holds the context where the queued readiness work fits its run (Lean's `hooks_find_runs`, under

@@ -12,7 +12,7 @@ import {
   elementJobBefore, elementStandsHandler, programElement, type Program,
 } from "../il/types.js";
 import {
-  ActivationRole, activate, activationRoleIsElement, activationRoleIsJob, instanceOf, keyOf, type Occurrence, type OccurrenceKey,
+  ActivationRole, activate, activationRoleIsElement, activationRoleIsFlowNode, instanceOf, keyOf, type Occurrence, type OccurrenceKey,
   orderedAny, type StartedFact, type State, Terminal,
 } from "../state.js";
 
@@ -54,8 +54,8 @@ export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMar
     };
   }
   if (found === null || envelope === null || elementIsCompensationActivity(found)) return untouched;
-  // A job's anchor carries no asynchronous mark of its element.
-  if (activationRoleIsJob(key.role)) return untouched;
+  // A job's anchor and an Error exit's trigger carry no asynchronous mark of their element.
+  if (!activationRoleIsFlowNode(key.role)) return untouched;
   const loop = envelope.multiInstance;
   if (!activationRoleIsElement(key.role)) {
     // Only a looping element has a body; a body key naming another names no mark.

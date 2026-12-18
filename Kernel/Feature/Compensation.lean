@@ -296,6 +296,10 @@ def advance (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (
       match run.onEnd with
         | .resume (some (.complete occurrence leave)) => .ok (state.signal (.complete occurrence leave [] .outward))
         | .resume (some (.occur element at_ leave)) => .ok (state.signal (.occur element at_ leave [] .outward))
+        | .resume (some (.raise code message)) =>
+          match state.exitOwner? scope with
+          | some owner => .ok (state.signal (.raise (.error code message) (State.exitOrigin owner)))
+          | none => .error (.semanticFailure .invariant "compensation-exit-owner-missing")
         | .resume none => .ok state
         | .group =>
           if !state.idle scope then .error (.semanticFailure .invariant "compensation-context-left-busy") else
