@@ -40,7 +40,7 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,191 | 346 | 988 | 680 |
 
-Of the 680 `gap`, 988 `excluded` and 161 refused `mapped` rows, 669 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 392 admission codes, 162 resolve to Verdicts rows, 70 to Out rows and 160 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 680 `gap`, 988 `excluded` and 161 refused `mapped` rows, 669 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 393 admission codes, 163 resolve to Verdicts rows, 70 to Out rows and 160 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
@@ -109,7 +109,7 @@ Of the 680 `gap`, 988 `excluded` and 161 refused `mapped` rows, 669 resolve to V
 | Verdicts R-46 | 0 | 0 | 0 | 0 | 0 |
 | Verdicts R-47 | 0 | 0 | 0 | 16 | 0 |
 | Verdicts R-48 | 0 | 0 | 0 | 0 | 0 |
-| Verdicts R-49 | 0 | 2 | 0 | 1 | 0 |
+| Verdicts R-49 | 0 | 2 | 0 | 2 | 0 |
 | Verdicts R-50 | 0 | 0 | 0 | 1 | 0 |
 | Verdicts R-51 | 0 | 0 | 11 | 1 | 0 |
 | Verdicts R-52 | 0 | 0 | 0 | 1 | 0 |
@@ -209,6 +209,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `boundary.cancel.duplicate`, `boundary.cancel.host`, `boundary.escalation.duplicate`, `boundary.escalation.host`, `boundary.link`, `boundary.terminate`, `boundary.withoutDefinition` | R-P1: `boundary.cancel.duplicate` `BpmnParse.java:1776-1779`; `boundary.cancel.host` `BpmnParse.java:1772`; `boundary.escalation.duplicate` `BpmnParse.java:3723-3730`, CIB-LIM-0021; `boundary.escalation.host` `BpmnParse.java:3338-3342`, CIB-LIM-0080; `boundary.link` `BpmnParse.java:3347`; `boundary.terminate` `BpmnParse.java:3347`; `boundary.withoutDefinition` `BpmnParse.java:3347` |
 | `boundary.cancel.nonInterrupting`, `boundary.error.nonInterrupting` | R-P1: BPMN 2.0.2 Table 10.90 admits only interrupting Cancel and Error boundaries; CIB deploys them (`boundary.cancel.nonInterrupting` `BpmnParse.java:3305-3312`, CIB-LIM-0043; `boundary.error.nonInterrupting` `BpmnParse.java:3312`, CIB-LIM-0018) |
 | `boundary.error.duplicateCode` | R-57 |
+| `boundary.payloadHostLocal` | R-49: CIB writes a boundary's payload on its host's execution, into a local the host holds, where the kernel writes it outward from the boundary's scope occurrence (CIB-LIM-0192) |
 | `compensation.associationScope`, `compensation.handlerPlacement` | R-P1: BPMN 2.0.2 §10.7.1 gives a Compensation Activity meaning only within its subject's compensation visibility scope; CIB links such an Association nowhere or at another level (CIB-LIM-0060, `BpmnParse.java:848-901`) |
 | `compensation.dependency.boundary`, `compensation.handlerMultiInstance`, `compensation.implicit` | R-29 |
 | `compensation.handlerBoundary`, `compensation.handlerCount`, `compensation.handlerFlow`, `compensation.handlerNotForCompensation`, `compensation.processEventSubProcess` | R-P1: `compensation.handlerBoundary` `BpmnParse.java:3283-3286,729-743`, CIB-LIM-0096; `compensation.handlerCount` `BpmnParse.java:913-920,1199-1201,1754`, CIB-LIM-0044; `compensation.handlerFlow` `BpmnParse.java:4327-4337`; `compensation.handlerNotForCompensation` `BpmnParse.java:906-910`; `compensation.processEventSubProcess` `BpmnParse.java:1187-1190`, CIB-LIM-0044 |

@@ -600,6 +600,7 @@
         "boundary.escalation.duplicate",
         "boundary.escalation.host",
         "boundary.link",
+        "boundary.payloadHostLocal",
         "boundary.terminate",
         "boundary.withoutDefinition",
         "codec.duplicateField",
