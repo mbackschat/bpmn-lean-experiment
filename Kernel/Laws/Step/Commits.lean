@@ -804,8 +804,7 @@ theorem start_body (facts : StateFacts) {program : Program} {payload : StartInpu
         (payload.variables.map (·.2)) <;>
       simp_all [SeqRight.seqRight, Except.bind]
   refine ⟨start, moved, settled, clocked, some element, _, fun _ keeps keepPhases kept _ begun => ?_, stepped, settling, made⟩
-  exact beginRoot_keeps keeps keepPhases facts kept
-    (.inl ⟨rfl, rfl, .inr ⟨rfl, rfl, keeps.startsFired _ _ _ firedRoot _ (Laws.Hooks.chooseStart_mem picked)⟩⟩) begun
+  exact beginRoot_keeps keeps keepPhases facts kept begun
 
 /-- A start settles with no running batch in a state that keeps `inv` and `aux start` of the state `start` its closure
 began from, which the commit orders against, when every state that keeps `inv` keeps `aux` relative to itself, from the

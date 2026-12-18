@@ -5,7 +5,7 @@
  */
 import { assertNever, type ElementId, type FlowId } from "../il/types.js";
 import type { Fired } from "./fired.js";
-import { type Binding, noStartTrigger, type PlacementSite, type StartTrigger } from "./input.js";
+import { type Binding, type PlacementSite } from "./input.js";
 import type { ItemKey } from "./items.js";
 import { type Continuation, flowContinuation, type OccurrenceId, type ScopeOccurrenceId } from "./occurrence.js";
 import type { InstanceFailure } from "./raise.js";
@@ -15,7 +15,7 @@ import { type Issue, type OccurrenceName, reachKey, ReachKeyTag, type ReachEntry
  * What `Step.begin` starts: `reserved` names a subscription's reservation to begin instead of a fresh occurrence; for an
  * Event Sub-Process, `writes` are the values the start writes outward from the new occurrence (mapped Data Outputs, then
  * delivered variables; `step.ts#writeStart`), `inner` the reservation of its start Event and `handled` the Error that
- * began it; `trigger` is what fired a start Event.
+ * began it. A root start's trigger carries no begin: its values land before the start Event begins (`step.ts#beginRoot`).
  */
 export interface BeginRequest {
   readonly element: ElementId;
@@ -26,7 +26,6 @@ export interface BeginRequest {
   readonly writes: readonly Binding[];
   readonly inner: OccurrenceId | null;
   readonly handled: InstanceFailure | null;
-  readonly trigger: StartTrigger;
 }
 
 export enum CancelTargetTag { Occurrence = "occurrence", Element = "element" }
@@ -101,7 +100,6 @@ export function beginRequest(fields: Pick<BeginRequest, "element" | "scope"> & P
     writes: [],
     inner: null,
     handled: null,
-    trigger: noStartTrigger,
     ...fields,
   };
 }

@@ -145,11 +145,12 @@ scope occurrence its begin entered. -/
 def startsInstance (state : State) (scope : ScopeOccurrenceId) : Bool :=
   (state.scopeOf? scope).any fun entry => entry.id == State.root || entry.calledInstance.isSome
 
-/-- The entry of a start Event's occurrence: an instance's start opens the root's Event Sub-Process starts. -/
-def startEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPayload) (trigger : StartTrigger)
-    (occurrence : Occurrence) (state : State) : Except Failure (State × Option Proceeds) :=
+/-- The entry of a start Event's occurrence: an instance's start opens its root's Event Sub-Process starts, which a
+root start's finds open (`Step.openRootStart`), and evaluates them first. -/
+def startEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPayload) (occurrence : Occurrence)
+    (state : State) : Except Failure (State × Option Proceeds) :=
   .ok (state, some { opened := if startsInstance state occurrence.scope then some occurrence.scope else none
-                     behave := hooks.arriveStart ctx header payload trigger occurrence })
+                     behave := hooks.arriveStart ctx header payload occurrence })
 
 /-- The entry of a Gateway occurrence: an Event-Based Gateway's begin opens its arms. A join's arrival parks, or fires where
 the profile fires in place, as its behaviour. -/
@@ -211,7 +212,7 @@ def eventEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : EventPay
 /-- The entry a begun occurrence's element gives its begin (`runStages`). A begin of any family but a Scope carries no start
 values: only an Event Sub-Process's begin does (`Feature.Subscriptions.fireEventStart`), so one elsewhere is the
 invariant failure `writeStart` would raise. -/
-def entryOf (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : ScopeEntry) (trigger : StartTrigger)
+def entryOf (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : ScopeEntry)
     (writes : List (String × Value)) (state : State) : Except Failure (State × Option Proceeds) :=
   let written (entered : Except Failure (State × Option Proceeds)) : Except Failure (State × Option Proceeds) :=
     if writes.isEmpty then entered else .error (.semanticFailure .invariant "start-writes-without-scope")
@@ -222,7 +223,7 @@ def entryOf (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : Scope
     | .gateway header payload => written (gatewayEntry hooks ctx header payload occurrence state)
     | .start header payload =>
       if occurrence.incoming.isSome then .error (.semanticFailure .invariant "flow-into-start-event")
-      else written (startEntry hooks ctx header payload trigger occurrence state)
+      else written (startEntry hooks ctx header payload occurrence state)
     | .event header payload => written (eventEntry hooks ctx header payload occurrence state)
   match ctx.program.element? occurrence.element with
   | none => .error (.semanticFailure .invariant "begin-without-element")
@@ -232,9 +233,9 @@ def entryOf (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : Scope
     | none => toElement element
 
 /-- Dispatch a begun occurrence: the one begin unit over its element's entry. -/
-def dispatch (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : ScopeEntry) (trigger : StartTrigger)
+def dispatch (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : ScopeEntry)
     (writes : List (String × Value)) (state : State) : Outcome :=
-  runStages hooks ctx occurrence (entryOf hooks ctx occurrence entry trigger writes) state
+  runStages hooks ctx occurrence (entryOf hooks ctx occurrence entry writes) state
 
 /-- The counter an occurrence numbers under: a Multi-Instance Activity's body apart from its instances. -/
 def roleOf (program : Program) (request : BeginRequest) : ActivationRole :=
@@ -252,6 +253,6 @@ def begin (hooks : Hooks) (ctx : Ctx) (request : BeginRequest) (state : State) :
   let some sourceType := ctx.program.sourceType? request.element | .error (.semanticFailure .invariant "begin-without-element")
   requireScope state request.scope
   let (state, occurrence) := state.beginOccurrence request (roleOf ctx.program request) sourceType
-  deferred ctx.program state (dispatch hooks ctx occurrence { inner := request.inner, handled := request.handled } request.trigger request.writes state)
+  deferred ctx.program state (dispatch hooks ctx occurrence { inner := request.inner, handled := request.handled } request.writes state)
 
 end Kernel.Step

@@ -205,12 +205,23 @@ theorem advanceClock_ok {at? : Option Nat} {state after : State} (ran : advanceC
     · simp at ran
     · exact .inr ⟨_, (Except.ok.inj ran).symm⟩
 
-/-- The state a start stood as a job opens that job in, from `state`: the trigger's values, their write, the offer of the
-writes made so far and the opening of the root's Event Sub-Process starts, in order. -/
+/-- The state a root start begins or stands its job in, from `state` (`Step.openRootStart`): the trigger's values, their
+write, the offer of the writes made so far and the opening of the root's Event Sub-Process starts, in order. -/
 @[expose] def RootOpened (hooks : Hooks) (ctx : Ctx) (payload : StartPayload) (trigger : StartTrigger) (state opened : State) : Prop :=
   ∃ started values written offered, hooks.startValues ctx payload trigger state = .ok (started, values) ∧
     hooks.writeOutputs ctx State.root values { rule := .outward, source := started.scopeSource State.root } started = .ok written ∧
     offerBegun hooks ctx written = .ok offered ∧ hooks.openRoot ctx offered = .ok opened
+
+/-- What a root start does before its start Event begins or stands ran in the root, which stood. -/
+theorem openRootStart_ok {hooks : Hooks} {ctx : Ctx} {payload : StartPayload} {trigger : StartTrigger}
+    {state opened : State} (ran : openRootStart hooks ctx payload trigger state = .ok opened) :
+    ScopeStands state State.root ∧ RootOpened hooks ctx payload trigger state opened := by
+  rw [openRootStart_eq] at ran
+  obtain ⟨_, required, ran⟩ := bind_ok ran
+  obtain ⟨⟨started, values⟩, valued, ran⟩ := bind_ok ran
+  obtain ⟨written, wrote, ran⟩ := bind_ok ran
+  obtain ⟨offered, offering, opens⟩ := bind_ok ran
+  exact ⟨requireScope_stands required, started, values, written, offered, valued, wrote, offering, opens⟩
 
 /-- A start stood as a job ran in the root, which stood. -/
 theorem standRoot_ok {hooks : Hooks} {ctx : Ctx} {start : ElementId} {payload : StartPayload} {trigger : StartTrigger}
@@ -218,24 +229,27 @@ theorem standRoot_ok {hooks : Hooks} {ctx : Ctx} {start : ElementId} {payload : 
     ScopeStands state State.root ∧ ∃ opened, RootOpened hooks ctx payload trigger state opened ∧
       hooks.standBefore ctx start none State.root opened = .ok next := by
   rw [standRoot_eq] at ran
-  obtain ⟨_, required, ran⟩ := bind_ok ran
-  obtain ⟨⟨started, values⟩, valued, ran⟩ := bind_ok ran
-  obtain ⟨written, wrote, ran⟩ := bind_ok ran
-  obtain ⟨offered, offering, ran⟩ := bind_ok ran
-  obtain ⟨opened, opens, ran⟩ := bind_ok ran
-  exact ⟨requireScope_stands required, opened, ⟨started, values, written, offered, valued, wrote, offering, opens⟩, ran⟩
+  obtain ⟨opened, opening, ran⟩ := bind_ok ran
+  obtain ⟨stands, rooted⟩ := openRootStart_ok opening
+  exact ⟨stands, opened, rooted, ran⟩
 
-/-- A start input's work stands the start as a job, of a start the root declares (`Program.standingStart?`), or begins
-it in the root. -/
+/-- A start input's work stands the start as a job, or begins it in the root once the root is open; either way the
+start is one the root declares (`Program.rootStart?`). -/
 theorem beginRoot_ok {hooks : Hooks} {ctx : Ctx} {start : ElementId} {trigger : StartTrigger} {state next : State}
     (ran : beginRoot hooks ctx start trigger state = .ok next) :
-    (∃ payload, ctx.program.standingStart? start = some payload ∧
-      standRoot hooks ctx start payload trigger state = .ok next) ∨
-      begin hooks ctx { element := start, scope := State.root, trigger } state = .ok next := by
+    (∃ payload, standRoot hooks ctx start payload trigger state = .ok next) ∨
+      ∃ payload opened, ctx.program.rootStart? start = some payload ∧ ScopeStands state State.root ∧
+        RootOpened hooks ctx payload trigger state opened ∧
+        begin hooks ctx { element := start, scope := State.root } opened = .ok next := by
   rw [beginRoot_eq] at ran
   split at ran
-  · exact .inl ⟨_, ‹_›, ran⟩
-  · exact .inr ran
+  · cases ran
+  · rename_i payload rooted
+    split at ran
+    · exact .inl ⟨_, ran⟩
+    · obtain ⟨opened, opening, ran⟩ := bind_ok ran
+      obtain ⟨stands, opened'⟩ := openRootStart_ok opening
+      exact .inr ⟨payload, opened, rooted, stands, opened', ran⟩
 
 /-- A committed input on a running instance ran its transition as one micro-step, from the instance's state with an
 empty journal and intents and the clock advanced to the input's time; then the closure settled, and the journal was put

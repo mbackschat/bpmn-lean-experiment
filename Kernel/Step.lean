@@ -226,23 +226,33 @@ def arrive (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceI
       hooks.standBefore ctx element (some flow) scope state
     else begin hooks ctx { element, scope, incoming := some flow } state
 
-/-- Stand the root's start Event `start` as its `asyncBefore` job (R-37), in CIB's order (`PvmExecutionImpl.java:278-295`):
-what the trigger carried is written, the root's Event Sub-Process starts open, then the job stands. The write is
-offered to no Conditional among them, which the job's run evaluates first: CIB delays the variable events of a starting
-instance, and a job reloads it without them (`PvmAtomicOperationProcessStart.java:62-77`). -/
-def standRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (payload : StartPayload) (trigger : StartTrigger)
-    (state : State) : Outcome := do
+/-- What a root start does before its start Event begins or stands as a job, in CIB's order
+(`PvmExecutionImpl.java:278-295`): what the trigger carried is written at the root (R1: a trigger's values land at the
+trigger, before the start Event's listeners and behaviour), then the root's Event Sub-Process starts open. The write is
+offered to no Conditional among them, which the start's first evaluation reads instead: CIB delays the variable events
+of a starting instance (`PvmAtomicOperationProcessStart.java:62-77`). -/
+def openRootStart (hooks : Hooks) (ctx : Ctx) (payload : StartPayload) (trigger : StartTrigger) (state : State) :
+    Outcome := do
   requireScope state State.root
   let (state, values) ← hooks.startValues ctx payload trigger state
   let state ← hooks.writeOutputs ctx State.root values { rule := .outward, source := state.scopeSource State.root } state
-  hooks.standBefore ctx start none State.root (← hooks.openRoot ctx (← offerBegun hooks ctx state))
+  hooks.openRoot ctx (← offerBegun hooks ctx state)
 
-/-- What a start input runs: the start Event's begin in the root, or its job in the begin's place (`standRoot`), whose
-run begins it. -/
+/-- Stand the root's start Event `start` as its `asyncBefore` job (R-37) once the root is open (`openRootStart`); the
+job's run evaluates the root's Conditional starts first, as a job reloads the instance without its delayed events. -/
+def standRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (payload : StartPayload) (trigger : StartTrigger)
+    (state : State) : Outcome := do
+  hooks.standBefore ctx start none State.root (← openRootStart hooks ctx payload trigger state)
+
+/-- What a start input runs: the root's start Event `start`, begun or stood as its job (`standRoot`) once the root is
+open (`openRootStart`). The start is one `Hooks.startsFired` named, and a name no root start carries is rejected as
+`chooseStart` rejects an unfired one. -/
 def beginRoot (hooks : Hooks) (ctx : Ctx) (start : ElementId) (trigger : StartTrigger) (state : State) : Outcome :=
-  match ctx.program.standingStart? start with
-  | some payload => standRoot hooks ctx start payload trigger state
-  | none => begin hooks ctx { element := start, scope := State.root, trigger } state
+  match ctx.program.rootStart? start with
+  | none => .error (.rejected "no-start-event")
+  | some payload =>
+    if payload.envelope.asyncBefore then standRoot hooks ctx start payload trigger state
+    else do begin hooks ctx { element := start, scope := State.root } (← openRootStart hooks ctx payload trigger state)
 
 /-- Move one token in its own micro-step: route a flow token to the element at the end of its flow; dispatch a deferred
 begin as the `begin` signal it was, with that signal's journal cause; run a deferred action (`runDeferred`). -/
@@ -584,7 +594,7 @@ def admittedStartsFired (hooks : Hooks) (ctx : Ctx) (input : StartInput) : Excep
   admitValues ctx.program.options.bounds (input.variables.map (·.2)) *> hooks.startsFired ctx input
 
 /-- One input. `none` is the state before the instance starts; only a start applies to it. The start Event's begin
-opens the root's Event Sub-Process starts first (`Step.startEntry`). Every hook of the input's closure reads its
+runs once the root's Event Sub-Process starts are open (`Step.openRootStart`). Every hook of the input's closure reads its
 ranking of competing Conditional items and evaluates as its issuer. -/
 def step (hooks : Hooks) (program : Program) (before : Option State) (input : Input) : Outcome :=
   let ctx := { issuerContext hooks program (inputHead input).2.2.2.1 (inputAnswers input) with

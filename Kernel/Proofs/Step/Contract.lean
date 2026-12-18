@@ -677,7 +677,7 @@ for and the Multi-Instance and compensation hooks keep. -/
 theorem registered_contract_of {inv : Program → State → Prop} (ops : FeatureOps inv)
     (multiInstance : MultiInstanceKeeps inv) (compensation : CompensationKeeps inv) (facts : Laws.Step.StateFacts) :
     Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites inv where
-  arriveStart _ _ _ _ _ _ _ holds member begun ran := by
+  arriveStart _ _ _ _ _ _ holds member begun ran := by
     rw [Laws.Registry.hooks_arriveStart] at ran
     exact Laws.Starts.arriveStart_keeps (ops.starts _) holds member begun ran
   enterActivity ctx _ _ _ _ _ _ holds member begun named ran := by

@@ -25,7 +25,7 @@
  */
 import {
   BranchSchedule, ElementTag, assertNever, elementActivity, elementHeader, elementJobBefore, programElement,
-  programSourceType, programStandingStart, programTarget, type ElementId, type FlowId, type MultiInstance, type Program, type StartPayload,
+  programRootStart, programSourceType, programTarget, type ElementId, type FlowId, type MultiInstance, type Program, type StartPayload,
 } from "./il/types.js";
 import {
   CauseTag, ContinuationTag, FailureTag, FiredTag, InputTag,
@@ -275,13 +275,8 @@ function microStep(
   return at(absorbed.ok ? deferred(ctx.program, absorbed.value, conclude(hooks, ctx, unit, cause, element, owner, absorbed.value)) : absorbed);
 }
 
-/**
- * Stand the root's start Event `start` as its `asyncBefore` job (R-37), in CIB's order (`PvmExecutionImpl.java:278-295`):
- * what the trigger carried is written, the root's Event Sub-Process starts open, then the job stands. The write is offered
- * to no Conditional among them, which the job's run evaluates first: CIB delays the variable events of a starting
- * instance, and a job reloads it without them (`PvmAtomicOperationProcessStart.java:62-77`).
- */
-function standRoot(hooks: Hooks, ctx: Ctx, start: ElementId, payload: StartPayload, trigger: StartTrigger, state: State): Outcome {
+/** Lean's `Step.openRootStart`: the trigger's values written at the root (R1), then the root's Event Sub-Process starts opened. */
+function openRootStart(hooks: Hooks, ctx: Ctx, payload: StartPayload, trigger: StartTrigger, state: State): Outcome {
   const gone = requireScope(state, root);
   if (gone !== null) return gone;
   const valued = hooks.startValues(ctx, payload, trigger, state);
@@ -291,18 +286,22 @@ function standRoot(hooks: Hooks, ctx: Ctx, start: ElementId, payload: StartPaylo
   if (!written.ok) return written;
   const offered = offerBegun(hooks, ctx, written.value);
   if (!offered.ok) return offered;
-  const opened = hooks.openRoot(ctx, offered.value);
+  return hooks.openRoot(ctx, offered.value);
+}
+
+/** Lean's `Step.standRoot`: the root's start Event `start` stood as its `asyncBefore` job (R-37) once the root is open. */
+function standRoot(hooks: Hooks, ctx: Ctx, start: ElementId, payload: StartPayload, trigger: StartTrigger, state: State): Outcome {
+  const opened = openRootStart(hooks, ctx, payload, trigger, state);
   return opened.ok ? hooks.standBefore(ctx, start, null, root, opened.value) : opened;
 }
 
-/**
- * What a start input runs: the start Event's begin in the root, or its job in the begin's place (`standRoot`), whose run
- * begins it.
- */
+/** Lean's `Step.beginRoot`: the root's start Event `start`, begun or stood as its job once the root is open. */
 function beginRoot(hooks: Hooks, ctx: Ctx, start: ElementId, trigger: StartTrigger, state: State): Outcome {
-  const payload = programStandingStart(ctx.program, start);
-  return payload === null ? begin(hooks, ctx, beginRequest({ element: start, scope: root, trigger }), state)
-    : standRoot(hooks, ctx, start, payload, trigger, state);
+  const payload = programRootStart(ctx.program, start);
+  if (payload === null) return failed(FailureTag.Rejected, "no-start-event");
+  if (payload.envelope.asyncBefore) return standRoot(hooks, ctx, start, payload, trigger, state);
+  const opened = openRootStart(hooks, ctx, payload, trigger, state);
+  return opened.ok ? begin(hooks, ctx, beginRequest({ element: start, scope: root }), opened.value) : opened;
 }
 
 /** Route a token on `flow`, left by the occurrence of activation `source`, to its target once the flow's take listeners let
@@ -563,7 +562,7 @@ export function admittedStartsFired(hooks: Hooks, ctx: Ctx, input: StartInput): 
 
 /**
  * One input, run on `before` in the kernel's own closure order. `null` is the state before the instance starts; only a
- * start applies to it. The start Event's begin opens the root's Event Sub-Process starts first (`step/begin.ts#startEntry`). Every hook of
+ * start applies to it. The start Event's begin runs once the root's Event Sub-Process starts are open (`openRootStart`). Every hook of
  * the input's closure reads its ranking of competing Conditional items and evaluates as its issuer.
  */
 export function step(hooks: Hooks, program: Program, before: State | null, input: Input): Outcome {

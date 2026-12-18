@@ -57,7 +57,7 @@ theorem hooks_arriveLink : Registry.hooks.arriveLink = Feature.Flow.arriveLink :
 theorem hooks_startValues : Registry.hooks.startValues = Feature.Starts.startValues Registry.startsHooks := by
   simp only [Registry.hooks]
 
-theorem hooks_arriveStart : Registry.hooks.arriveStart = Feature.Starts.arriveStart Registry.startsHooks := by
+theorem hooks_arriveStart : Registry.hooks.arriveStart = Feature.Starts.arriveStart := by
   simp only [Registry.hooks]
 
 /-- Propagation arrives at every throw Event. -/

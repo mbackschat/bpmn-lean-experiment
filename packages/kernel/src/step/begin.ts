@@ -22,7 +22,7 @@ import {
 import {
   ActivationRole, SemanticCause, WriteRule, activationRoleIsBody, beginOccurrence, committed, continuationBody, failedWith,
   localScope, occurrenceSource, root, scopeOf, semanticFailure, type BeginRequest, type Binding, type Occurrence, type OccurrenceId,
-  type Issue, type Leave, type Outcome, type Result, type ScopeOccurrenceId, type StartTrigger, type State,
+  type Issue, type Leave, type Outcome, type Result, type ScopeOccurrenceId, type State,
 } from "../state.js";
 import { Listened, type Ctx, type Hooks, type ScopeEntry } from "../hooks.js";
 import { deferred } from "./jobs.js";
@@ -202,11 +202,12 @@ export function startsInstance(state: State, scope: ScopeOccurrenceId): boolean 
   return entry !== null && (entry.id === root || entry.calledInstance !== null);
 }
 
-/** The entry of a start Event's occurrence: an instance's start opens the root's Event Sub-Process starts. */
-function startEntry(
-  hooks: Hooks, ctx: Ctx, header: Header, payload: StartPayload, trigger: StartTrigger, occurrence: Occurrence, state: State,
-): Entered {
-  return committed([state, proceeds((current) => hooks.arriveStart(ctx, header, payload, trigger, occurrence, current),
+/**
+ * The entry of a start Event's occurrence: an instance's start opens its root's Event Sub-Process starts, which a root
+ * start's finds open (`step.ts#openRootStart`), and evaluates them first.
+ */
+function startEntry(hooks: Hooks, ctx: Ctx, header: Header, payload: StartPayload, occurrence: Occurrence, state: State): Entered {
+  return committed([state, proceeds((current) => hooks.arriveStart(ctx, header, payload, occurrence, current),
     { opened: startsInstance(state, occurrence.scope) ? occurrence.scope : null })]);
 }
 
@@ -306,7 +307,7 @@ function eventEntry(hooks: Hooks, ctx: Ctx, header: Header, payload: EventPayloa
  * invariant failure `writeStart` would raise.
  */
 function entryOf(
-  hooks: Hooks, ctx: Ctx, occurrence: Occurrence, entry: ScopeEntry, trigger: StartTrigger, writes: readonly Binding[], state: State,
+  hooks: Hooks, ctx: Ctx, occurrence: Occurrence, entry: ScopeEntry, writes: readonly Binding[], state: State,
 ): Entered {
   const written = (entered: () => Entered): Entered =>
     writes.length === 0 ? entered() : semanticFailure(SemanticCause.Invariant, "start-writes-without-scope");
@@ -323,7 +324,7 @@ function entryOf(
       return written(() => gatewayEntry(hooks, ctx, element.header, element.payload, occurrence, state));
     case ElementTag.Start:
       if (occurrence.incoming !== null) return semanticFailure(SemanticCause.Invariant, "flow-into-start-event");
-      return written(() => startEntry(hooks, ctx, element.header, element.payload, trigger, occurrence, state));
+      return written(() => startEntry(hooks, ctx, element.header, element.payload, occurrence, state));
     case ElementTag.Event:
       return written(() => eventEntry(hooks, ctx, element.header, element.payload, occurrence, state));
   }
@@ -332,9 +333,9 @@ function entryOf(
 
 /** Dispatch a begun occurrence: the one begin unit over its element's entry. */
 export function dispatch(
-  hooks: Hooks, ctx: Ctx, occurrence: Occurrence, entry: ScopeEntry, trigger: StartTrigger, writes: readonly Binding[], state: State,
+  hooks: Hooks, ctx: Ctx, occurrence: Occurrence, entry: ScopeEntry, writes: readonly Binding[], state: State,
 ): Outcome {
-  return runStages(hooks, ctx, occurrence, entryOf(hooks, ctx, occurrence, entry, trigger, writes, state));
+  return runStages(hooks, ctx, occurrence, entryOf(hooks, ctx, occurrence, entry, writes, state));
 }
 
 /** The counter an occurrence numbers under: a Multi-Instance Activity's body apart from its instances. */
@@ -361,5 +362,5 @@ export function begin(hooks: Hooks, ctx: Ctx, request: BeginRequest, state: Stat
   const missing = requireScope(state, request.scope);
   if (missing !== null) return missing;
   const [begun, occurrence] = beginOccurrence(state, request, roleOf(ctx.program, request), sourceType);
-  return deferred(ctx.program, begun, dispatch(hooks, ctx, occurrence, { inner: request.inner, handled: request.handled }, request.trigger, request.writes, begun));
+  return deferred(ctx.program, begun, dispatch(hooks, ctx, occurrence, { inner: request.inner, handled: request.handled }, request.writes, begun));
 }

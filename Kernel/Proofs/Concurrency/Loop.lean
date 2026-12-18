@@ -411,9 +411,7 @@ theorem opensAttempt_settles (contract : HookContract hooks hookWrites WellForme
         ∀ next, Step.beginRoot hooks (inputCtx hooks program none (.start payload))
           element payload.trigger { first with issuing := .ofRoot .input, issueNext := 0 } =
             .ok next → keep (inputCtx hooks program none (.start payload)).program next :=
-      fun _ keeps keepPhases kept _ begun => beginRoot_keeps keeps keepPhases facts kept
-        (.inl ⟨by simp, by simp, .inr ⟨by simp, by simp,
-          keeps.startsFired _ _ _ starting _ (Laws.Hooks.chooseStart_mem chosen)⟩⟩) begun
+      fun _ keeps keepPhases kept _ begun => beginRoot_keeps keeps keepPhases facts kept begun
     have moved := microStep_carries contract phases pipeline framing (fun _ _ held => held) started between byBody stepped
     rw [same] at moved
     exact ⟨moved, none, first, ⟨_, _, _, stepped⟩, fun _ _ => settleFrom_settle contract phases facts

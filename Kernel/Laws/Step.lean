@@ -576,18 +576,26 @@ theorem beginWork_run {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} :
     (signalWork hooks ctx (.begin request)).run = begin hooks ctx request := by
   simp [signalWork]
 
-/-- `Step.standRoot` restated. -/
-theorem standRoot_eq {hooks : Hooks} {ctx : Ctx} {start : ElementId} {payload : StartPayload} {trigger : StartTrigger}
-    {state : State} : standRoot hooks ctx start payload trigger state = (requireScope state State.root >>= fun _ =>
+/-- `Step.openRootStart` restated. -/
+theorem openRootStart_eq {hooks : Hooks} {ctx : Ctx} {payload : StartPayload} {trigger : StartTrigger}
+    {state : State} : openRootStart hooks ctx payload trigger state = (requireScope state State.root >>= fun _ =>
       hooks.startValues ctx payload trigger state >>= fun (state, values) =>
       hooks.writeOutputs ctx State.root values { rule := .outward, source := state.scopeSource State.root } state >>= fun state => offerBegun hooks ctx state >>= fun state =>
-      hooks.openRoot ctx state >>= hooks.standBefore ctx start none State.root) := by rfl
+      hooks.openRoot ctx state) := by rfl
+
+/-- `Step.standRoot` restated. -/
+theorem standRoot_eq {hooks : Hooks} {ctx : Ctx} {start : ElementId} {payload : StartPayload} {trigger : StartTrigger}
+    {state : State} : standRoot hooks ctx start payload trigger state =
+      (openRootStart hooks ctx payload trigger state >>= hooks.standBefore ctx start none State.root) := by rfl
 
 /-- `Step.beginRoot` restated. -/
 theorem beginRoot_eq {hooks : Hooks} {ctx : Ctx} {start : ElementId} {trigger : StartTrigger} {state : State} :
-    beginRoot hooks ctx start trigger state = match ctx.program.standingStart? start with
-      | some payload => standRoot hooks ctx start payload trigger state
-      | none => begin hooks ctx { element := start, scope := State.root, trigger } state := by rfl
+    beginRoot hooks ctx start trigger state = match ctx.program.rootStart? start with
+      | none => .error (.rejected "no-start-event")
+      | some payload =>
+        if payload.envelope.asyncBefore then standRoot hooks ctx start payload trigger state
+        else openRootStart hooks ctx payload trigger state >>= begin hooks ctx { element := start, scope := State.root } := by
+  rfl
 
 /-- A committed arrival at the element at the end of the flow runs the flow's take (`TookTo`), which ends it or lets it
 go on from `taken`; then it opens the element's `before` job in the token's scope occurrence, which stands, where the

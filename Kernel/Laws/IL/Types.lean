@@ -549,17 +549,32 @@ theorem mem_children {program : Program} {parent : Option ElementId} {element : 
   unfold Program.children at member
   exact (List.mem_filter.mp member).1
 
+/-- A root start is a start Event the root declares. -/
+theorem rootStart?_child {program : Program} {id : ElementId} {payload : StartPayload}
+    (rooted : program.rootStart? id = some payload) :
+    ∃ child ∈ program.children none, ∃ header carried, child.start? = some (header, carried) ∧ header.id = id := by
+  unfold Program.rootStart? at rooted
+  obtain ⟨child, member, marked⟩ := List.exists_of_findSome?_eq_some rooted
+  obtain ⟨⟨header, carried⟩, typed, marked⟩ := Option.bind_eq_some_iff.mp marked
+  dsimp only at marked
+  split at marked
+  · exact ⟨child, member, header, carried, typed, eq_of_beq ‹_›⟩
+  · cases marked
+
+/-- A root start is an element of the root's children by its own name. -/
+theorem rootStart?_declared {program : Program} {id : ElementId} {payload : StartPayload}
+    (rooted : program.rootStart? id = some payload) : ∃ child ∈ program.children none, child.header.id = id := by
+  obtain ⟨child, member, started⟩ := rootStart?_child rooted
+  obtain ⟨header, carried, typed, named⟩ := started
+  refine ⟨child, member, ?_⟩
+  cases child <;> simp_all [start?_start, header_start, start?_activity, start?_event, start?_scope, start?_gateway]
+
 /-- A start that stands its `asyncBefore` as a job is a start Event the root declares. -/
 theorem standingStart?_child {program : Program} {id : ElementId} {payload : StartPayload}
     (stands : program.standingStart? id = some payload) :
     ∃ child ∈ program.children none, ∃ header carried, child.start? = some (header, carried) ∧ header.id = id := by
   unfold Program.standingStart? at stands
-  obtain ⟨child, member, marked⟩ := List.exists_of_findSome?_eq_some stands
-  obtain ⟨⟨header, carried⟩, typed, marked⟩ := Option.bind_eq_some_iff.mp marked
-  dsimp only at marked
-  split at marked
-  · exact ⟨child, member, header, carried, typed, eq_of_beq (Bool.and_eq_true_iff.mp ‹_›).1⟩
-  · cases marked
+  exact rootStart?_child (Option.filter_eq_some_iff.mp stands).1
 
 /-- What an element of the program declares, read under its identifier as `Feature.Flow.openJob` reads a child, holds
 that identifier. -/

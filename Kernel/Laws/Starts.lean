@@ -315,13 +315,11 @@ theorem startsFired_root {hooks : Feature.Starts.StartsHooks} {ctx : Ctx} {input
 /-! ## The state invariant under Starts' hooks
 
 Starts' share of the proof wave's state-invariant lane (P2), stated over `StartsOps`, generic in `inv`;
-`Kernel.Proofs.Step` fills `StartsOps` for `Laws.State.WellFormed`. A start Event completes its own begun occurrence,
-after a timer start has moved the logical time. -/
+`Kernel.Proofs.Step` fills `StartsOps` for `Laws.State.WellFormed`. A start Event completes its own begun occurrence;
+a Timer start moved the logical time before it began (`Step.openRootStart`). -/
 
 /-- What Starts' hooks need of the state operations they apply, for an invariant `inv`. -/
 structure StartsOps (inv : State → Prop) : Prop where
-  /-- The logical time moves. -/
-  clock : ∀ state atMs, inv state → inv { state with logicalTimeMs := atMs }
   /-- The completion of a begun occurrence that stands. -/
   complete : ∀ state occurrence leave writes rule, inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true → (∀ selected, leave = .flows selected → selected = []) →
@@ -339,18 +337,12 @@ theorem startValues_clock {hooks : Feature.Starts.StartsHooks} {ctx : Ctx} {payl
   all_goals exact ⟨_, rfl⟩
 
 /-- `Hooks.arriveStart` keeps `inv`: a start Event completes its own begun occurrence. -/
-theorem arriveStart_keeps {inv : State → Prop} (ops : StartsOps inv) {hooks : Feature.Starts.StartsHooks} {ctx : Ctx}
-    {header : Header} {payload : StartPayload} {trigger : StartTrigger} {occurrence : Occurrence} {state after : State}
+theorem arriveStart_keeps {inv : State → Prop} (ops : StartsOps inv) {ctx : Ctx} {header : Header}
+    {payload : StartPayload} {occurrence : Occurrence} {state after : State}
     (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (ran : Feature.Starts.arriveStart hooks ctx header payload trigger occurrence state = .ok after) : inv after := by
+    (ran : Feature.Starts.arriveStart ctx header payload occurrence state = .ok after) : inv after := by
   unfold Feature.Starts.arriveStart at ran
-  simp only [bind, Except.bind] at ran
-  split at ran
-  · cases ran
-  rename_i valued
   cases ran
-  obtain ⟨atMs, clocked⟩ := startValues_clock valued
-  rw [clocked]
-  exact ops.complete _ _ _ _ _ (ops.clock _ _ holds) member begun fun _ same => by cases same
+  exact ops.complete _ _ _ _ _ holds member begun fun _ same => by cases same
 
 end Kernel.Laws.Starts

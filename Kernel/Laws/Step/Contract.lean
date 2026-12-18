@@ -735,9 +735,9 @@ completion it continues ran on: `inv` but in `Laws.Step.complete_ends`, whose co
 state does not have. Each feature's `Laws` module proves the fields of the hooks it fills. -/
 structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Program → State → Prop)
     (src : Program → State → Prop := inv) : Prop where
-  arriveStart : ∀ ctx header payload trigger occurrence state after, inv ctx.program state →
+  arriveStart : ∀ ctx header payload occurrence state after, inv ctx.program state →
     occurrence ∈ state.occurrences →
-    occurrence.begun = true → hooks.arriveStart ctx header payload trigger occurrence state = .ok after →
+    occurrence.begun = true → hooks.arriveStart ctx header payload occurrence state = .ok after →
     inv ctx.program after
   /-- An Activity's entry, the first stage of `Step.activityEntry`, gets an occurrence `Step.begin` has just begun; one
   that proceeds keeps the occurrence where it stands and adds no called root. -/

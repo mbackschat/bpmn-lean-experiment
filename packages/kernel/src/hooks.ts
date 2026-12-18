@@ -1067,8 +1067,8 @@ function refuse(code: string): Outcome {
 }
 
 export interface Hooks {
-  /** Subscriptions: a start Event's occurrence began, fired by the trigger. */
-  readonly arriveStart: (ctx: Ctx, header: Header, payload: StartPayload, trigger: StartTrigger, occurrence: Occurrence, state: State) => Outcome;
+  /** Starts: a start Event's occurrence began; what its trigger carried is written already (`step.ts#beginRoot`). */
+  readonly arriveStart: (ctx: Ctx, header: Header, payload: StartPayload, occurrence: Occurrence, state: State) => Outcome;
   /** Starts: what a start Event's trigger writes, with the state at its logical time (`startValues` in `feature/starts.ts`). */
   readonly startValues: (ctx: Ctx, payload: StartPayload, trigger: StartTrigger, state: State) => Result<readonly [State, readonly Binding[]]>;
   /**

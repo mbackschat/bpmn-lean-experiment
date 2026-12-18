@@ -323,8 +323,6 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
 theorem startsOps_alongside {program : Program} (side : FrameAlongside program rel)
     (ops : Laws.Starts.StartsOps (WellFormed program)) :
     Laws.Starts.StartsOps fun s => WellFormed program s ∧ rel s where
-  clock s atMs holds :=
-    ⟨ops.clock s atMs holds.1, side.frame s _ .same holds.2⟩
   complete s occurrence leave writes rule holds member begun unnamed :=
     ⟨ops.complete s occurrence leave writes rule holds.1 member begun unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
 

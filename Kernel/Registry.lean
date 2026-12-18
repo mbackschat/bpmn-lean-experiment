@@ -62,7 +62,7 @@ def startReading : ScopePayload → Option (Subscription × Bool) := fun payload
     (start, Feature.Subscriptions.startInterrupts start declared)
 
 def hooks : Hooks :=
-  { arriveStart := Feature.Starts.arriveStart startsHooks
+  { arriveStart := Feature.Starts.arriveStart
     startValues := Feature.Starts.startValues startsHooks
     enterActivity := Feature.Work.enterActivity Feature.Data.writeOutputs
     openTimers := Feature.Work.openTimers workHooks

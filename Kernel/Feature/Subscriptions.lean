@@ -252,14 +252,14 @@ def openRoot (ctx : Ctx) (state : State) : Outcome :=
 
 /-- `Hooks.openBegun`: open, inside the begin of `host`, what its element attaches to it when `boundaries` asks
 (`openHost`), then the Event Sub-Process starts of the scope occurrence `opened` its entry entered (`openStarts`). The
-root's starts stand already where the root's start stood as a job (`openRoot`, `Program.standingStart?`). -/
+root's starts stand already when a root start begins, begun or stood as a job (`openRoot`, `Step.openRootStart`). -/
 def openBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : Option ScopeOccurrenceId) (state : State) :
     Outcome := do
   let state ← openHost ctx host boundaries state
   match opened with
   | none => pure state
   | some scope =>
-    if scope == State.root && (ctx.program.standingStart? host.element).isSome then pure state
+    if scope == State.root && (ctx.program.rootStart? host.element).isSome then pure state
     else openStarts ctx scope state
 
 /-- The items standing on the Event Sub-Process starts of the scope occurrence `scope`, in the starts' order. An

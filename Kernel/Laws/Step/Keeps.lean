@@ -299,7 +299,7 @@ theorem beginBody_keeps (contract : HookContract hooks hookWrites inv) (phases :
 Multi-Instance envelope, so any hook but `Hooks.enterBody` gets one of the element role, a throw's hook
 gets one begun from a state that kept `inv`, and an Activity's one that owns no scope occurrence yet. -/
 theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (facts : StateFacts) {ctx : Ctx} {occurrence : Occurrence} {entry : ScopeEntry}
-    {trigger : StartTrigger} {state after : State} (holds : inv ctx.program state) (member : occurrence ∈ state.occurrences)
+    {state after : State} (holds : inv ctx.program state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true) (standing : ScopeStands state occurrence.scope) (inner : ∀ id ∈ entry.inner.toList,
       Laws.State.Beginnable state occurrence.scope id ∧ Laws.State.Unclaimed state id ∧
         ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope)
@@ -310,7 +310,7 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
     (unowned : ∀ scope ∈ state.scopes, scope.occurrence ≠ some occurrence.id)
     (begunFrom : occurrence.role = .element → Laws.State.BegunFrom (inv ctx.program) state occurrence)
     (flowNode : occurrence.role.isFlowNode = true) {writes : List (String × Value)}
-    (ran : dispatch hooks ctx occurrence entry trigger writes state = .ok after) : inv ctx.program after := by
+    (ran : dispatch hooks ctx occurrence entry writes state = .ok after) : inv ctx.program after := by
   rcases dispatch_unstarted ran with ⟨_, _, ran⟩ | ⟨_, _, _, body⟩ | ⟨unstarted, single, arrives⟩
   · obtain ⟨_, _, entering, stages⟩ := runStages_ok ran
     rw [startEntry_eq] at entering
@@ -325,7 +325,7 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
         · cases same; exact standing
         · cases same) (untimed_keeps _)
       (fun _ _ armedHolds frame arrived =>
-        contract.arriveStart _ _ _ _ _ _ _ armedHolds (frame.occurrences _ member) begun arrived) staged
+        contract.arriveStart _ _ _ _ _ _ armedHolds (frame.occurrences _ member) begun arrived) staged
   · obtain ⟨body, named, looped, ran⟩ := body
     exact beginBody_keeps contract phases facts holds member begun body named looped newest unrun ran
   have role : occurrence.role = .element := by
@@ -455,8 +455,8 @@ theorem releaseHeld_keeps (contract : HookContract hooks hookWrites inv) (phases
   · exact beginScope_keeps contract phases facts taken stands begun (scope_named inScope) (fun _ inner => by cases inner) ran
 
 /-- A request an arrival or a start makes names no reservation. -/
-theorem admitted_fresh {state : State} {element : ElementId} {scope : ScopeOccurrenceId} {incoming : Option FlowId}
-    {trigger : StartTrigger} : Admitted state { element, scope, incoming, trigger } :=
+theorem admitted_fresh {state : State} {element : ElementId} {scope : ScopeOccurrenceId} {incoming : Option FlowId} :
+    Admitted state { element, scope, incoming } :=
   ⟨by simp [Laws.State.names], by simp [Laws.State.names], by simp [Laws.State.InnerPlaced],
     ⟨.flow, fun _ => .flow⟩, by simp [Laws.State.names]⟩
 
@@ -850,7 +850,7 @@ theorem microStep_carries (contract : HookContract hooks hookWrites inv) (phases
 
 end Walk
 
-/-- What a start stood as a job runs before that job opens keeps `inv` and every scope occurrence. -/
+/-- What a root start runs before its start Event begins or stands as a job keeps `inv` and every scope occurrence. -/
 theorem rootOpened_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick)
     {ctx : Ctx} {payload : StartPayload} {trigger : StartTrigger} {state opened : State}
     (holds : inv ctx.program state) (stands : ScopeStands state State.root)
@@ -892,14 +892,16 @@ theorem standRoot_keeps (contract : HookContract hooks hookWrites inv) (phases :
   have ⟨entry, inside, named⟩ := stands
   exact contract.standBefore _ _ _ _ _ _ openedHolds ⟨entry, scopes ▸ inside, named⟩ (fun _ same => by cases same) stood
 
-/-- A start input's work keeps `inv`: the start's job, or the start's begin. -/
+/-- A start input's work keeps `inv`: the start's job, or the start's begin once the root is open, a fresh begin of a
+start the root declares. -/
 theorem beginRoot_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (facts : StateFacts)
     {ctx : Ctx} {start : ElementId} {trigger : StartTrigger} {state after : State} (holds : inv ctx.program state)
-    (origin : BeginOrigin pick inv ctx.program state { element := start, scope := State.root, trigger })
     (ran : beginRoot hooks ctx start trigger state = .ok after) : inv ctx.program after := by
-  rcases beginRoot_ok ran with ⟨payload, -, stood⟩ | begun
+  rcases beginRoot_ok ran with ⟨payload, stood⟩ | ⟨payload, opened, began⟩
   · exact standRoot_keeps contract phases holds stood
-  · exact begin_keeps contract phases facts holds admitted_fresh origin begun
+  · obtain ⟨rooted, stands, rootOpened, begun⟩ := began
+    exact begin_keeps contract phases facts (rootOpened_keeps contract phases holds stands rootOpened).1 admitted_fresh
+      (.inl ⟨rfl, rfl, .inr ⟨rfl, rfl, Laws.IL.rootStart?_declared rooted⟩⟩) begun
 
 /-- A flow token's arrival keeps `inv`: its take ends it, or it goes on to the target's job or begin from a state in
 which the take kept the token's taking (`TakenFlow`). -/

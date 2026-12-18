@@ -951,13 +951,18 @@ def children (program : Program) (parent : Option ElementId) : List Element :=
   program.elements.filter fun element =>
     element.header.parent == parent && !(parent.isNone && program.inCalledProcess element.header.id)
 
+/-- The start Event `id` of the root process, read off the root's children: a called process's start and a
+Sub-Process's are none. -/
+def rootStart? (program : Program) (id : ElementId) : Option StartPayload :=
+  (program.children none).findSome? fun child => child.start?.bind fun (header, payload) =>
+    if header.id == id then some payload else none
+
 /-- The start Event `id` of the root process where its `asyncBefore` stands as a job (R-37): the instance starts with that
 job in place of the start's begin, as CIB makes the process start the job's operation
-(`PvmAtomicOperationProcessStart.java:31-38`). Read off the root's children, so the job's element is one the root
-declares. A called process's start and a Sub-Process's are none, since the scope that begins them opens no job. -/
+(`PvmAtomicOperationProcessStart.java:31-38`). A called process's start and a Sub-Process's are none, since the scope
+that begins them opens no job. -/
 def standingStart? (program : Program) (id : ElementId) : Option StartPayload :=
-  (program.children none).findSome? fun child => child.start?.bind fun (header, payload) =>
-    if header.id == id && payload.envelope.asyncBefore then some payload else none
+  (program.rootStart? id).filter (·.envelope.asyncBefore)
 
 /-- The triggered start Event of the Event Sub-Process `scope` where its `asyncBefore` stands as a job (R-37): its job
 stands inside the scope occurrence the firing entered, in place of the start's begin, and its run begins the start

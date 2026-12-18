@@ -65,11 +65,10 @@ def startValues (hooks : StartsHooks) (ctx : Ctx) (payload : StartPayload) (trig
     .ok (state, variables)
   | .none, _ | .condition, _ | .message _ _, none => .ok (state, [])
 
-/-- `Hooks.arriveStart`: a start Event leaves on its outgoing flows, writing what its trigger carried (`startValues`); a
-none trigger's start was consumed by the input that names it. -/
-def arriveStart (hooks : StartsHooks) (ctx : Ctx) (_ : Header) (payload : StartPayload) (trigger : StartTrigger) (occurrence : Occurrence)
-    (state : State) : Outcome := do
-  let (state, values) ← startValues hooks ctx payload trigger state
-  .ok (state.signal (.complete occurrence.id .outgoing (.values values) .outward))
+/-- `Hooks.arriveStart`: a start Event leaves on its outgoing flows. What its trigger carried was written before it began,
+at the root (`Step.beginRoot`, `startValues`), as CIB sets a starting instance's variables before it runs the process
+start (`PvmExecutionImpl.java:285`, `:294`); a called or Event Sub-Process start's values are its begin's. -/
+def arriveStart (_ : Ctx) (_ : Header) (_ : StartPayload) (occurrence : Occurrence) (state : State) : Outcome :=
+  .ok (state.signal (.complete occurrence.id .outgoing (.values []) .outward))
 
 end Kernel.Feature.Starts

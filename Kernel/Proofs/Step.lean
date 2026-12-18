@@ -453,7 +453,6 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
 
 /-- Starts' operations record (`Laws.Starts.StartsOps`) of `WellFormed`. -/
 theorem startsOps : Laws.Starts.StartsOps (Laws.State.WellFormed program) where
-  clock _ atMs formed := Laws.State.clock_wellFormed formed atMs
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
 
 /-- Scopes' operations record (`Laws.Scopes.ScopesOps`) of `WellFormed`. -/

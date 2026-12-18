@@ -604,9 +604,9 @@ structure ScopeEntry where
 def refuse {α : Type} (code : String) : α → Outcome := fun _ => .error (.semanticFailure .invariant code)
 
 structure Hooks where
-  /-- Starts: a start Event's occurrence began, fired by the trigger. -/
-  arriveStart : Ctx → Header → StartPayload → StartTrigger → Occurrence → State → Outcome :=
-    fun _ _ _ _ _ => refuse "start"
+  /-- Starts: a start Event's occurrence began; what its trigger carried is written already (`Step.beginRoot`). -/
+  arriveStart : Ctx → Header → StartPayload → Occurrence → State → Outcome :=
+    fun _ _ _ _ => refuse "start"
   /-- Starts: what a start Event's trigger writes, with the state at its logical time (`Feature.Starts.startValues`). -/
   startValues : Ctx → StartPayload → StartTrigger → State → Except Failure (State × List (String × Value)) :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "startValues")
@@ -697,8 +697,8 @@ structure Hooks where
   the scope occurrence the flow lies in, whose target then does not begin. -/
   evaluateTaken : Ctx → ScopeOccurrenceId → List WriteEvent → State → Except Failure (State × Bool) :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "evaluateTaken")
-  /-- Subscriptions: open the root's Event Sub-Process starts, evaluating none, ahead of the job its start Event stands
-  as (`Program.standingStart?`), whose run evaluates them (`evaluateBegun`). -/
+  /-- Subscriptions: open the root's Event Sub-Process starts, evaluating none, before a root start begins or stands as
+  its job (`Step.openRootStart`); the start's begin evaluates them first (`evaluateBegun`). -/
   openRoot : Ctx → State → Outcome := fun _ => refuse "openRoot"
   /-- Propagation: `Signal.raise`. -/
   raise : Ctx → Raised → Origin → State → Outcome := fun _ _ _ => refuse "raise"

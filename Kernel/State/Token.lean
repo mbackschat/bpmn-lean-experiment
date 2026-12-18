@@ -20,7 +20,7 @@ namespace Kernel
 /-- What `Step.begin` starts: `reserved` names a subscription's reservation to begin instead of a fresh occurrence;
 for an Event Sub-Process, `writes` are the values the start writes outward from the new occurrence (mapped Data Outputs,
 then delivered variables; `Step.writeStart`), `inner` the reservation of its start Event and `handled` the Error that
-began it; `trigger` is what fired a start Event. -/
+began it. A root start's trigger carries no begin: its values land before the start Event begins (`Step.beginRoot`). -/
 structure BeginRequest where
   element : ElementId
   scope : ScopeOccurrenceId
@@ -30,7 +30,6 @@ structure BeginRequest where
   writes : List (String × Value) := []
   inner : Option OccurrenceId := none
   handled : Option InstanceFailure := none
-  trigger : StartTrigger := .none
 
 /-- What a deferred cancel removes: one occurrence, or every one of an element, named when the cancel runs. -/
 inductive CancelTarget where

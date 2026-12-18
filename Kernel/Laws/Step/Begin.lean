@@ -198,10 +198,10 @@ theorem startsInstance_found {state : State} {scope : ScopeOccurrenceId} (starts
   | none => rw [found] at starts; cases starts
   | some entry => exact ⟨entry, rfl⟩
 
-theorem startEntry_eq (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPayload) (trigger : StartTrigger)
-    (occurrence : Occurrence) (state : State) : startEntry hooks ctx header payload trigger occurrence state =
+theorem startEntry_eq (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPayload)
+    (occurrence : Occurrence) (state : State) : startEntry hooks ctx header payload occurrence state =
       .ok (state, some { opened := if startsInstance state occurrence.scope then some occurrence.scope else none
-                         behave := hooks.arriveStart ctx header payload trigger occurrence }) := by
+                         behave := hooks.arriveStart ctx header payload occurrence }) := by
   unfold startEntry; rfl
 
 theorem gatewayEntry_eq (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : GatewayPayload) (occurrence : Occurrence)
@@ -314,7 +314,7 @@ theorem begin_ok {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state nex
     (ran : begin hooks ctx request state = .ok next) :
     ∃ sourceType begun occurrence, ctx.program.sourceType? request.element = some sourceType ∧
       state.beginOccurrence request (roleOf ctx.program request) sourceType = (begun, occurrence) ∧
-      dispatch hooks ctx occurrence { inner := request.inner, handled := request.handled } request.trigger request.writes begun = .ok next := by
+      dispatch hooks ctx occurrence { inner := request.inner, handled := request.handled } request.writes begun = .ok next := by
   unfold begin at ran
   split at ran
   · rename_i sourceType known
@@ -372,9 +372,9 @@ theorem roleOf_body {program : Program} {request : BeginRequest} : roleOf progra
 /-- An occurrence of a Gateway goes to its begin: a Gateway has no envelope, so no loop wraps it, and its begin carries no
 start values. -/
 theorem dispatch_gateway {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {entry : ScopeEntry}
-    {trigger : StartTrigger} {state : State} {header : Header} {payload : GatewayPayload}
+    {state : State} {header : Header} {payload : GatewayPayload}
     (element : ctx.program.element? occurrence.element = some (.gateway header payload)) :
-    dispatch hooks ctx occurrence entry trigger [] state =
+    dispatch hooks ctx occurrence entry [] state =
       runStages hooks ctx occurrence (gatewayEntry hooks ctx header payload occurrence) state := by
   unfold dispatch
   exact runStages_congr (by simp [entryOf, element, bodyLoop?, Laws.IL.envelope?_gateway])
@@ -392,9 +392,9 @@ theorem begin_scope {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state 
 or begin of its element (`Arrives`), which is no start Event and declares no Multi-Instance envelope if the occurrence is
 numbered as a body. -/
 theorem dispatch_unstarted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {entry : ScopeEntry}
-    {trigger : StartTrigger} {writes : List (String × Value)} {state after : State}
-    (ran : dispatch hooks ctx occurrence entry trigger writes state = .ok after) :
-    (∃ header payload, runStages hooks ctx occurrence (startEntry hooks ctx header payload trigger occurrence) state = .ok after) ∨
+    {writes : List (String × Value)} {state after : State}
+    (ran : dispatch hooks ctx occurrence entry writes state = .ok after) :
+    (∃ header payload, runStages hooks ctx occurrence (startEntry hooks ctx header payload occurrence) state = .ok after) ∨
       BodyArrives hooks ctx occurrence state after ∨
       ((ctx.program.element? occurrence.element).bind (·.start?) = none ∧ (occurrence.role = .multiInstanceBody →
         ((ctx.program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance) = none) ∧
@@ -402,7 +402,7 @@ theorem dispatch_unstarted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence}
   unfold dispatch at ran
   -- a begin whose entry is `enter` at the begun state is the begin of `enter`
   have staged : ∀ {enter : State → Except Failure (State × Option Proceeds)},
-      entryOf hooks ctx occurrence entry trigger writes state = enter state →
+      entryOf hooks ctx occurrence entry writes state = enter state →
       runStages hooks ctx occurrence enter state = .ok after := fun same => runStages_congr same ▸ ran
   obtain ⟨_, _, entering, -⟩ := runStages_ok ran
   unfold entryOf at entering staged
