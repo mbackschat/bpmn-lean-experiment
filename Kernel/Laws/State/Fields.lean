@@ -236,6 +236,9 @@ def slotRows : List Field := [
   content ``Kernel.FeatureSlots.touchedBodies,
   content ``Kernel.FeatureSlots.compensation,
   content ``Kernel.FeatureSlots.instances,
+  -- `HeldEntry`
+  content ``Kernel.HeldEntry.scope,
+  ordered ``Kernel.HeldEntry.writes "a held start's values in the order its release writes them, the start's own write order (R-24)",
   -- `Parked`
   content ``Kernel.Parked.occurrence,
   content ``Kernel.Parked.flow,
