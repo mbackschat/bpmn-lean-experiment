@@ -50,7 +50,7 @@ theorem link_bound {Holds : Program → State → Prop} {bounded : State → Reg
     (header : Header) (payload : EventPayload) (occurrence : Occurrence) (s : State) :
     HookBound ctx.program (Holds ctx.program) bounded (EntersAt ctx.program header.id) NoExtra
       (asStep (Feature.Flow.arriveLink ctx header payload occurrence)) s := by
-  refine ⟨linkEffect occurrence.scope header.id, ⟨Owns s.issuing, Owns s.issuing⟩, ?_,
+  refine ⟨linkEffect occurrence.scope header.id, ⟨Owns s.issuing, Owns s.issuing⟩, ?_, ?_,
     ⟨fun c owned => .own owned, fun c owned => .own owned⟩, trivial, ?_, fun unit reaching => ⟨?_, ?_⟩⟩
   · intro s' _ agree t a ran
     simp only [asStep, arriveLink_signal] at ran ⊢
@@ -69,6 +69,11 @@ theorem link_bound {Holds : Program → State → Prop} {bounded : State → Reg
         · exact (signal_agree c s signal running).symm.trans ((agree c owned).trans (signal_agree c s' signal running))
       · have other : c ≠ .running := fun same => unowned (same ▸ .running)
         exact ⟨signal_agree c s signal other, signal_agree c s' signal other⟩
+  · intro s' _ _ e ran
+    simp only [asStep, arriveLink_signal] at ran ⊢
+    cases linked : linkSignal ctx header payload occurrence with
+    | error e' => exact ⟨e', by simp [linked, Except.map]⟩
+    | ok signal => simp [linked, Except.map] at ran
   · intro after a ran
     simp only [asStep, arriveLink_signal] at ran
     cases linked : linkSignal ctx header payload occurrence with
@@ -78,7 +83,7 @@ theorem link_bound {Holds : Program → State → Prop} {bounded : State → Reg
       obtain ⟨same, -⟩ := ran
       subst same
       refine ⟨fun scope idle busy => ?_, fun scope member => .inl ⟨scope, by simpa [State.signal] using member, rfl, rfl⟩,
-        fun key token queued => .inl ⟨token, by simpa [State.signal] using queued⟩⟩
+        fun key token queued => .inl (by simpa [State.signal] using queued)⟩
       simp [State.signal, State.idle] at idle busy
       rw [idle] at busy
       exact absurd busy (by decide)

@@ -72,15 +72,22 @@ structure Tells (s after : State) (effect : Effect) : Prop where
   busy : ∀ scope, s.idle scope = true → after.idle scope = false → ∃ element, effect.places ⟨scope, element⟩
   stays : ∀ scope ∈ s.scopes, (∃ scope' ∈ after.scopes, scope'.id = scope.id ∧ scope'.frame = scope.frame) ∨
     ∃ removed, effect.removes removed ∧ ∀ element, removed ⟨scope.id, element⟩
-  tokens : ∀ (key : UnitKey) token, s.queuedTokens[key]? = some token → (∃ token', after.queuedTokens[key]? = some token') ∨
+  tokens : ∀ (key : UnitKey) token, s.queuedTokens[key]? = some token → after.queuedTokens[key]? = some token ∨
     ∃ removed, effect.removes removed ∧ ∀ element, removed ⟨Token.busyScope token, element⟩
 
+/-- A run that fails from `s` fails from every state agreeing with `s` on what it reads (`Local`'s failure half, which
+`LocalAt` drops): a failing unit stays failing while units apart from it run, so a schedule that meets it cannot be
+completed by one that runs it later. The failure's class and code may differ (P13 F4). -/
+def FailsAt {α : Type} (Holds : State → Prop) (step : State → Except Failure (State × α)) (F : Footprint) (s : State) : Prop :=
+  ∀ s', Holds s' → (∀ c, F.reads c → c.Agree s s') → ∀ e, step s = .error e → ∃ e', step s' = .error e'
+
 /-- **One hook run's bound**: from `s`, the step is local to a footprint an effect tells of, for the unit `s` issues
-under; the effect meets `extra` and tells what the run does beyond its cells; and for every unit of work `reaching`
-admits, the effect lies within the unit's account and places work where its walk goes. -/
+under, in its successes and its failures; the effect meets `extra` and tells what the run does beyond its cells; and for
+every unit of work `reaching` admits, the effect lies within the unit's account and places work where its walk goes. -/
 def HookBound {α : Type} (program : Program) (Holds : State → Prop) (bounded : State → Region → (Place → Prop) → Prop)
     (reaching : WorkUnit → Prop) (extra : Effect → Prop) (step : State → Except Failure (State × α)) (s : State) : Prop :=
-  ∃ (effect : Effect) (F : Footprint), LocalAt Holds step F s ∧ Told program s.issuing s effect F ∧ extra effect ∧
+  ∃ (effect : Effect) (F : Footprint), LocalAt Holds step F s ∧ FailsAt Holds step F s ∧ Told program s.issuing s effect F ∧
+    extra effect ∧
     (∀ after a, step s = .ok (after, a) → Tells s after effect) ∧
     ∀ unit, reaching unit → Bridge.Sound program (bounded s) (unit.account program) effect ∧ HookPlaces program unit effect
 
@@ -237,6 +244,26 @@ def joinEffect (one two : Effect) : Effect where
   writes cell := one.writes cell ∨ two.writes cell
   removes removed := one.removes removed ∨ two.removes removed
   places place := one.places place ∨ two.places place
+
+/-- **What runs tell composes**: the hooks of one unit, run one after the other, tell together what each tells. -/
+theorem tells_join {s mid after : State} {one two : Effect} (first : Tells s mid one) (second : Tells mid after two) :
+    Tells s after (joinEffect one two) where
+  busy scope idle busy := by
+    cases between : mid.idle scope with
+    | true => obtain ⟨element, placed⟩ := second.busy scope between busy; exact ⟨element, .inr placed⟩
+    | false => obtain ⟨element, placed⟩ := first.busy scope idle between; exact ⟨element, .inl placed⟩
+  stays scope member := by
+    rcases first.stays scope member with ⟨scope', member', same, frame⟩ | ⟨removed, removes, all⟩
+    · rcases second.stays scope' member' with ⟨scope'', member'', same', frame'⟩ | ⟨removed, removes, all⟩
+      · exact .inl ⟨scope'', member'', same'.trans same, frame'.trans frame⟩
+      · exact .inr ⟨removed, .inr removes, fun element => same ▸ all element⟩
+    · exact .inr ⟨removed, .inl removes, all⟩
+  tokens key token queued := by
+    rcases first.tokens key token queued with kept | ⟨removed, removes, all⟩
+    · rcases second.tokens key token kept with kept' | ⟨removed, removes, all⟩
+      · exact .inl kept'
+      · exact .inr ⟨removed, .inr removes, all⟩
+    · exact .inr ⟨removed, .inl removes, all⟩
 
 /-- **Soundness composes**: the hooks one unit runs, each within the unit's account, are within it together. -/
 theorem sound_join {program : Program} {bounded : Region → (Place → Prop) → Prop} {account : Account} {one two : Effect}
