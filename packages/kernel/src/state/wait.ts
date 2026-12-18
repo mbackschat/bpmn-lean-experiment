@@ -147,7 +147,8 @@ export function timerIncidentOpen(timer: TimerDetail): boolean {
  * the deadline it fired at, never after the firing's own time), `null` once its count is spent or for a Timer that
  * failed before, whose first failure armed it already, as CIB arms the next cycle's job when a cycle's job first fails
  * (`RepeatingFailedJobListener.java:57-70`) and marks the failed one so its later run arms none
- * (`TimerEntity.java:85-86`).
+ * (`TimerEntity.java:85-86`). The next occurrence keeps the Timer's priority and suspension, as CIB copies the job it
+ * follows (`TimerEntity.java:64-80`) and evaluates no priority again.
  */
 export function timerFollowUp(timer: TimerDetail): TimerDetail | null {
   const recurrence = timer.recurrence;
@@ -155,6 +156,8 @@ export function timerFollowUp(timer: TimerDetail): TimerDetail | null {
   const followed = successor(timer.deadlineMs, recurrence);
   return followed === null ? null : {
     deadlineMs: followed[0], recurrence: { ...recurrence, remaining: followed[1].remaining }, retries: null, failures: 0,
+    ...(timer.suspension === undefined ? {} : { suspension: timer.suspension }),
+    ...(timer.priority === undefined ? {} : { priority: timer.priority }),
     cancellable: false,
   };
 }

@@ -89,6 +89,17 @@ theorem followUp_recurs {timer next : TimerDetail} (follows : timer.followUp = s
   unfold TimerDetail.followUp at follows
   split at follows <;> simp_all
 
+/-- A cycle Timer's next occurrence keeps its priority and suspension, as CIB copies the job it follows
+(`TimerEntity.java:64-80`): the one job creation that evaluates no priority and reads no job definition's suspension
+(R-43, R-31). -/
+theorem followUp_keeps {timer next : TimerDetail} (follows : timer.followUp = some next) :
+    next.priority = timer.priority ∧ next.suspension = timer.suspension := by
+  unfold TimerDetail.followUp at follows
+  split at follows
+  · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp follows
+    exact ⟨rfl, rfl⟩
+  all_goals cases follows
+
 /-- An asynchronous continuation's job awaits its job input. -/
 theorem job_awaits (detail : JobDetail) : AwaitsTrigger (.job detail) := by
   cases open_ : detail.incidentOpen <;> simp [AwaitsTrigger, OpenKind.view, open_]

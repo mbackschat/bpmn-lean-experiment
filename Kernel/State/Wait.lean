@@ -125,12 +125,15 @@ def TimerDetail.incidentOpen (timer : TimerDetail) : Bool := timer.retries == so
 /-- A cycle Timer's next occurrence (`Timer.successor`: one period, or the next Cron match, after the deadline it fired
 at, never after the firing's own time), `none` once its count is spent or for a Timer that failed before, whose first
 failure armed it already, as CIB arms the next cycle's job when a cycle's job first fails
-(`RepeatingFailedJobListener.java:57-70`) and marks the failed one so its later run arms none (`TimerEntity.java:85-86`). -/
+(`RepeatingFailedJobListener.java:57-70`) and marks the failed one so its later run arms none (`TimerEntity.java:85-86`).
+The next occurrence keeps the Timer's priority and suspension, as CIB copies the job it follows
+(`TimerEntity.java:64-80`) and evaluates no priority again. -/
 def TimerDetail.followUp (timer : TimerDetail) : Option TimerDetail :=
   match timer.retries, timer.recurrence with
   | none, some recurrence =>
     (Timer.successor timer.deadlineMs recurrence).map fun (next, followed) =>
-      { deadlineMs := next, recurrence := some { recurrence with remaining := followed.remaining } }
+      { deadlineMs := next, recurrence := some { recurrence with remaining := followed.remaining },
+        priority := timer.priority, suspension := timer.suspension }
   | some _, _ | none, none => none
 
 /-- What a Send Task's or throwing Message's effect addresses (PC-AUTO-04, PC-MESSAGE-09). -/
