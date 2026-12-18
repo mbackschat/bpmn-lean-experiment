@@ -46,6 +46,7 @@ def propagationHooks : Feature.Propagation.PropagationHooks :=
       Feature.Data.writeOutputs ctx scope writes { rule := .outward, source } state
     dropRuns := Feature.Compensation.dropWithin
     handlerRecord := Feature.Compensation.runningRecord
+    exitRetained := Feature.Compensation.exitRetained
     handlerFailed := Feature.Compensation.handlerFailed }
 
 /-- `Hooks.eventStart`: Scopes reads an Event Sub-Process's start and declared flag; Subscriptions decides whether that

@@ -49,8 +49,8 @@ theorem hooks_arriveThrow : Registry.hooks.arriveThrow = Feature.Propagation.arr
   simp only [Registry.hooks]
 
 /-- Propagation searches for a catcher with Work's Error-path writes, Data's outward writes of the catch variables and of
-a Call's raised outputs, Compensation's drop of the runs an interrupting catcher removes and its record of the handler
-running in a context. -/
+a Call's raised outputs, Compensation's drop of the runs an interrupting catcher removes, its record of the handler
+running in a context and the innermost level an Error exit compensates first. -/
 theorem hooks_raise : Registry.hooks.raise = Feature.Propagation.raise
     { mappedErrorOutputs := Feature.Work.mappedErrorOutputs Feature.Data.writeOutputs
       writeCaught := fun ctx scope writes state =>
@@ -60,7 +60,8 @@ theorem hooks_raise : Registry.hooks.raise = Feature.Propagation.raise
         Feature.Data.writeOutputs ctx scope writes { rule := .outward, source } state
       dropRuns := Feature.Compensation.dropWithin
       handlerRecord := Feature.Compensation.runningRecord
-      handlerFailed := Feature.Compensation.handlerFailed } := by
+      handlerFailed := Feature.Compensation.handlerFailed
+      exitRetained := Feature.Compensation.exitRetained } := by
   simp only [Registry.hooks, Registry.propagationHooks]
 
 /-- Scopes enters every Scope. -/

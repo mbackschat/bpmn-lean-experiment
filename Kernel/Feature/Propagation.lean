@@ -71,6 +71,28 @@ structure PropagationHooks where
   handlerRecord : Ctx → ScopeOccurrenceId → State → Option Compensable := fun _ _ _ => none
   handlerFailed : Ctx → ScopeOccurrenceId → Origin → State → Except Failure (List (String × OccurrenceName)) :=
     fun _ _ _ _ => .ok []
+  /-- The innermost level an Error from the origin, caught at the scope occurrence, leaves that still retains records,
+  the scope occurrence included when the flag says a boundary's catch interrupts it (`Compensation.exitRetained`). -/
+  exitRetained : Ctx → Origin → ScopeOccurrenceId → Bool → State → Option ScopeOccurrenceId := fun _ _ _ _ _ => none
+
+/-- R-22's detour at an interrupting catch of an Error under `compensatesContained`, the catch decided at `catcher` by
+`element`, a boundary of its element (`inclusive`, leaving `catcher` too) or an Event Sub-Process it declares: the
+innermost level the Error leaves that still retains records (`exitRetained`) fails first (`State.failExit`), and the
+catch waits for its re-raise, which records this catch (`Laws.Propagation.exitDetour_records`). A re-raise is offered
+only the catch it carries (`decidedOnly`), so every detour of one throw records the same one. -/
+def exitDetour (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin) (catcher : ScopeOccurrenceId)
+    (element : ElementId) (inclusive : Bool) (state : State) : Option State :=
+  match ctx.program.options.errorExitCompensation with
+  | .drops => none
+  | .compensatesContained =>
+    match raised with
+    | .error code message =>
+      (hooks.exitRetained ctx origin catcher inclusive state).bind fun level =>
+        let held := (hooks.dropRuns ctx level state).withdrawHeld level
+        (held.exitOwner? level).map fun owner =>
+          held.failExit ctx.positionLe level owner code message { scope := catcher, element }
+    | .escalation _ => none
+    | .cancel => none
 
 /-- The leave of the Activity `host`, which raised: its completion as raised, with nothing left to write. -/
 def raisedLeave (host : OccurrenceId) (state : State) : State := state.signal (.complete host .raised (.values []) .outward)
@@ -221,6 +243,9 @@ def leaveOccurrence (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (or
     .ok ((terminating.clearInside ctx.positionLe rolledBack).signal (.compensate rolledBack none thrown occurrence.occurrence
       (some (.occur boundary.id parent (.flows boundary.outgoing)))))
   else if boundary.interrupting then
+    match exitDetour hooks ctx raised origin occurrence.id boundary.id true state with
+    | some detoured => .ok detoured
+    | none =>
     let host := if state.calledRoot occurrence.id then parent else occurrence.id
     let state ← catchDecided hooks ctx origin host writes (some occurrence.id)
       ((hooks.dropRuns ctx occurrence.id state).withdrawHeld occurrence.id)
@@ -308,15 +333,18 @@ def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origi
             | some (boundary, writes) => contextFires hooks ctx origin record.scope boundary writes state
             | none => searchScopes hooks ctx raised origin state fuel (some raising) (some record.scope)
       else do
-      let handlers := decidedOnly origin (·.1) (levelCandidates ctx origin state occurrence jumped)
+      let handlers := decidedOnly origin (some occurrence.id) (·.1) (levelCandidates ctx origin state occurrence jumped)
       let handled := best? ctx raised (·.2.1.trigger) handlers
-      let attached := decidedOnly origin (·.id) <| match occurrence.element, occurrence.parent with
+      let attached := decidedOnly origin (some occurrence.id) (·.id) <| match occurrence.element, occurrence.parent with
         | some element, some _ => if role == .multiInstanceInstance then [] else boundariesOf ctx element
         | _, _ => []
       let bounded := best? ctx raised (·.subscription.trigger) attached
       let state ← passCallOutputs hooks ctx origin handled.isSome occurrence state
       match handled, bounded, occurrence.parent with
       | some ((element, _, interrupting), writes), _, _ =>
+        match (if interrupting then exitDetour hooks ctx raised origin occurrence.id element false state else none) with
+        | some detoured => .ok detoured
+        | none =>
         let state := if interrupting then (hooks.dropRuns ctx occurrence.id state).withdrawHeld occurrence.id else state
         let decided ← catchDecided hooks ctx origin occurrence.id writes (if interrupting then some occurrence.id else none) state
         let begun := decided.signal (.begin { element, scope := occurrence.id, handled := handledFailure decided raised origin })
@@ -332,7 +360,7 @@ mapped Error-path outputs, as CIB sets them on the task's execution before destr
 standing, and it leaves where the search decides (`hostLeaves`). An Error exit's re-raise searches the same way but
 offers only the catch its throw decided (`decidedOnly`). -/
 def raise (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin) (state : State) : Outcome :=
-  let hostBoundaries := decidedOnly origin (·.id) <|
+  let hostBoundaries := decidedOnly origin none (·.id) <|
     if ctx.runsAsInstance state origin.element origin.scope then [] else boundariesOf ctx origin.element
   match origin.host, best? ctx raised (·.subscription.trigger) hostBoundaries with
   | some host, some (boundary, writes) =>

@@ -382,6 +382,23 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
     ⟨ops.compensate s occurrence scope activity trigger leave holds.1 member begun (begunFrom.imp fun _ => And.left)
       unnamed named, occurs.throwCompensate s occurrence scope activity trigger leave holds.1 begunFrom named unnamed
         holds.2⟩
+  failScope le s level owner code message decided holds found standing :=
+    ⟨ops.failScope le s level owner code message decided holds.1 found standing, by
+      obtain ⟨entry, inside, named, -⟩ := (Laws.State.exitOwner?_some found).2
+      have disarmed := Laws.State.disarm_wellFormed holds.1 owner.id
+      have stands : level ∈ Laws.State.scopeIds (s.disarm owner.id) := by
+        have kept : (s.disarm owner.id).scopes = s.scopes := by rw [Laws.State.disarm_def]
+        unfold Laws.State.scopeIds; rw [kept]; exact List.mem_map.mpr ⟨entry, inside, named⟩
+      have clearedWell := Laws.State.clearAll_wellFormed (le := le) disarmed stands
+      have clearedRel := side.clearInside le (s.disarm owner.id) level [] disarmed stands
+        (fun _ _ none => by simp at none) (side.disarm s owner.id holds.1 holds.2)
+      rw [Laws.State.failExit_eq]
+      dsimp only
+      refine occurs.errorCompensate _ level _ code message decided ?_ ⟨rfl, _, ⟨clearedWell, clearedRel⟩, rfl⟩
+        (side.activate clearedRel clearedWell.issuer _ _ _)
+      rw [Laws.State.activate_eq, Laws.State.issue_eq]
+      exact Laws.State.issue_wellFormed clearedWell _ fun _ same => by
+        cases same; exact Laws.State.instanceOf_tabled clearedWell.issued _⟩
   terminate le s occurrence holds member begun :=
     have cleared := ops.terminate le s occurrence holds.1 member begun
     ⟨⟨cleared.1, side.clearInside le s _ _ holds.1 (holds.1.owned.occurrenceScopes occurrence member)

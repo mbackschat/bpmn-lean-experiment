@@ -525,6 +525,33 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
     exact (formed.issued.occurrences _ member).scope, by
       subst named
       exact ⟨thrower_counted formed member (begunFrom_role begunFrom), fun _ none => by cases none⟩⟩
+  failScope le state level owner code message decided formed found catcher := by
+    obtain ⟨entry, standing, named, -⟩ := (Laws.State.exitOwner?_some found).2
+    have disarmed := Laws.State.disarm_wellFormed formed owner.id
+    have kept : (state.disarm owner.id).scopes = state.scopes := by rw [Laws.State.disarm_def]
+    have stands : level ∈ Laws.State.scopeIds (state.disarm owner.id) := by
+      unfold Laws.State.scopeIds; rw [kept]; exact List.mem_map.mpr ⟨entry, standing, named⟩
+    have cleared := Laws.State.clearAll_wellFormed (le := le) disarmed stands
+    have recorded : Laws.State.ScopeIssued state decided.scope := by
+      obtain ⟨entry, inside, named⟩ := List.mem_map.mp catcher
+      exact named ▸ formed.issued.scopes entry inside
+    have grows : Laws.State.ScopeGrows state ((state.disarm owner.id).clearInside le level) :=
+      (Laws.State.ScopeGrows.of_same (by simp only [Laws.State.standingKeys, kept]) (by rw [Laws.State.disarm_def])
+        (.of_eq (by rw [Laws.State.disarm_def]))).trans
+        (Laws.State.clearInside_grows disarmed.distinct.scopesKeyed level [])
+    rw [Laws.State.failExit_eq]
+    dsimp only
+    rw [Laws.State.activate_eq, Laws.State.issue_eq]
+    refine queue_wellFormed (Laws.State.issue_wellFormed cleared _ fun _ same => by
+      cases same; exact Laws.State.instanceOf_tabled cleared.issued _) ⟨fun next same => ?_, ?_, ?_⟩
+    · cases same
+      exact ⟨fun _ _ wrong => absurd wrong.symm Laws.State.complete_ne_raise,
+        fun _ held => (by simp [Laws.State.suspended?_raise] at held), fun _ _ _ raised => by
+          obtain ⟨-, -, rfl⟩ := Resume.raise.inj (Option.some.inj raised)
+          refine (grows.trans ?_).issued recorded
+          exact .of_same rfl rfl (Laws.State.TableGrows.insert cleared.issuer.next rfl)⟩
+    · simp [Laws.State.Counted, Laws.State.triggerKey]
+    · simp [Laws.State.LeaveIssued]
   terminate le _ _ formed member begun :=
     have cleared := Laws.State.clearInside_inner formed member begun (inner := none) (by simp)
     ⟨cleared.1, cleared.2.1⟩

@@ -175,6 +175,10 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
     trigger = { processInstanceId := state.instanceOf occurrence.scope, element := occurrence.element,
                 activation := occurrence.activation, role := .element } →
     inv (state.signal (.compensate scope activity trigger none (some (.complete occurrence.id leave))))
+  /-- An Error exit (R-22, `State.failExit`): a left level's compensation queued, at a level a standing occurrence owns
+  (`State.exitOwner?`), toward the decided catch. -/
+  failScope : ∀ le state level owner code message decided, inv state → state.exitOwner? level = some owner →
+    decided.scope ∈ Laws.State.scopeIds state → inv (state.failExit le level owner code message decided)
   /-- A Terminate End's clearing of its scope occurrence, keeping its own begun occurrence. -/
   terminate : ∀ le state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
     inv (state.clearInside le occurrence.scope [occurrence.id]) ∧

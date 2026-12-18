@@ -29,6 +29,7 @@
  */
 import {
   CompensationHandlerFailureTag,
+  ErrorExitCompensation,
   ErrorPathOutputs,
   RaisedCallOutputs,
   UnhandledError,
@@ -81,9 +82,10 @@ import {
   scopeOf,
   orderedSize,
   outputValues,
+  exitOwner,
 } from "../state.js";
 import {
-  ScopeRole, boundaryFire, clearInside, disarm, ctxLastPath, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRerunsOutputs,
+  ScopeRole, boundaryFire, clearInside, disarm, failExit, ctxLastPath, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRerunsOutputs,
   ctxRunsAsInstance, insideHas, lastWrites, withdrawHeld, type Ctx,
 } from "../hooks.js";
 import { best, boundariesOf, contextCatcher, decidedOnly, levelCandidates } from "./propagation/candidates.js";
@@ -120,7 +122,9 @@ function throwerLeaves(ctx: Ctx, origin: Origin, state: State): State {
  * `handlerRecord` (`Compensation.runningRecord`): the record whose handler or group runs in a compensation handler's
  * context, which the search reads there under `propagatesFromHandler`. `handlerFailed` (`Compensation.handlerFailed`):
  * the trigger and the handler an Error that stopped at a handler's context names in the instance's failure, read from
- * the state whose scope role stopped the search.
+ * the state whose scope role stopped the search. `exitRetained` (`Compensation.exitRetained`): the innermost level an
+ * Error from the origin, caught at the scope occurrence, leaves that still retains records, the scope occurrence
+ * included when the flag says a boundary's catch interrupts it.
  */
 export interface PropagationHooks {
   readonly mappedErrorOutputs: (ctx: Ctx, origin: Origin, installed: readonly Binding[], state: State) => Outcome;
@@ -129,6 +133,7 @@ export interface PropagationHooks {
   readonly dropRuns: (ctx: Ctx, scope: ScopeOccurrenceId, state: State) => State;
   readonly handlerRecord: (ctx: Ctx, context: ScopeOccurrenceId, state: State) => Compensable | null;
   readonly handlerFailed: (ctx: Ctx, context: ScopeOccurrenceId, origin: Origin, state: State) => Result<InstanceFailure["related"]>;
+  readonly exitRetained: (ctx: Ctx, origin: Origin, catcher: ScopeOccurrenceId, inclusive: boolean, state: State) => ScopeOccurrenceId | null;
 }
 
 export const defaultPropagationHooks: PropagationHooks = {
@@ -138,7 +143,34 @@ export const defaultPropagationHooks: PropagationHooks = {
   dropRuns: (_ctx, _scope, state) => state,
   handlerRecord: () => null,
   handlerFailed: () => committed([]),
+  exitRetained: () => null,
 };
+
+/**
+ * Lean's `Propagation.exitDetour`: R-22's detour at an interrupting catch of an Error under `compensatesContained`, the
+ * catch decided at `catcher` by `element`, a boundary of its element (`inclusive`, leaving `catcher` too) or an Event
+ * Sub-Process it declares. The innermost level the Error leaves that still retains records fails first (`failExit`),
+ * and the catch waits for its re-raise, which records this catch; a re-raise is offered only the catch it carries
+ * (`decidedOnly`), so every detour of one throw records the same one.
+ */
+function exitDetour(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin: Origin, catcher: ScopeOccurrenceId,
+  element: ElementId, inclusive: boolean, state: State): State | null {
+  switch (ctx.program.options.errorExitCompensation) {
+    case ErrorExitCompensation.Drops:
+      return null;
+    case ErrorExitCompensation.CompensatesContained: {
+      const error = errorOf(raised);
+      if (error === null) return null;
+      const level = hooks.exitRetained(ctx, origin, catcher, inclusive, state);
+      if (level === null) return null;
+      const held = withdrawHeld(hooks.dropRuns(ctx, level, state), level);
+      const owner = exitOwner(held, level);
+      return owner === null ? null
+        : failExit(held, ctxPositionLe(ctx, held), level, owner, error.code, error.message, { scope: catcher, element });
+    }
+  }
+  return assertNever(ctx.program.options.errorExitCompensation);
+}
 
 /**
  * The Activity `origin.host` that raised a business Error leaves, with its Error-path outputs, once the search has
@@ -170,16 +202,25 @@ function raisedLeave(host: OccurrenceId, state: State): State {
   return signal(state, completeSignal(host, leaveRaised, outputValues([]), WriteRule.Outward));
 }
 
-/** The failure an instance ends with that a handler of `raised` ends: an Error's, naming its thrower; any other event's none. */
-function handledFailure(state: State, raised: Raised, origin: Origin): InstanceFailure | null {
+/**
+ * An Error's code and message, any other event's none: Lean's `.error code message` arm, which `handledFailure` and
+ * `exitDetour` each match there, shared here so that the module keeps one switch site for it (guard 18).
+ */
+function errorOf(raised: Raised): { readonly code: string; readonly message: string | null } | null {
   switch (raised.tag) {
     case RaisedTag.Error:
-      return { code: raised.code, message: raised.message, occurrence: throwerRef(state, origin), related: [] };
+      return raised;
     case RaisedTag.Escalation:
     case RaisedTag.Cancel:
       return null;
   }
   return assertNever(raised);
+}
+
+/** The failure an instance ends with that a handler of `raised` ends: an Error's, naming its thrower; any other event's none. */
+function handledFailure(state: State, raised: Raised, origin: Origin): InstanceFailure | null {
+  const error = errorOf(raised);
+  return error === null ? null : { code: error.code, message: error.message, occurrence: throwerRef(state, origin), related: [] };
 }
 
 /**
@@ -366,6 +407,8 @@ function leaveOccurrence(
     }));
   }
   if (boundary.interrupting) {
+    const detoured = exitDetour(hooks, ctx, raised, origin, occurrence.id, boundary.id, true, state);
+    if (detoured !== null) return committed(detoured);
     const host = calledRoot(state, occurrence.id) ? parent : occurrence.id;
     const decided = catchDecided(hooks, ctx, origin, host, writes, occurrence.id,
       withdrawHeld(hooks.dropRuns(ctx, occurrence.id, state), occurrence.id));
@@ -499,9 +542,9 @@ function searchScopes(
       current = record.scope;
       continue;
     }
-    const handlers = decidedOnly(origin, ([element]) => element, levelCandidates(ctx, origin, state, occurrence, jumped));
+    const handlers = decidedOnly(origin, occurrence.id, ([element]) => element, levelCandidates(ctx, origin, state, occurrence, jumped));
     const handled = best(ctx, raised, ([, subscription]) => subscription.trigger, handlers);
-    const attached = decidedOnly(origin, (boundary) => boundary.id,
+    const attached = decidedOnly(origin, occurrence.id, (boundary) => boundary.id,
       occurrence.element === null || scopeOccurrenceParent(occurrence) === null || role === ScopeRole.MultiInstanceInstance
         ? []
         : boundariesOf(ctx, occurrence.element));
@@ -511,6 +554,8 @@ function searchScopes(
     state = passed.value;
     if (handled !== null) {
       const [[element, , interrupting], writes] = handled;
+      const detoured = interrupting ? exitDetour(hooks, ctx, raised, origin, occurrence.id, element, false, state) : null;
+      if (detoured !== null) return committed(detoured);
       const dropped = interrupting ? withdrawHeld(hooks.dropRuns(ctx, occurrence.id, state), occurrence.id) : state;
       const decided = catchDecided(hooks, ctx, origin, occurrence.id, writes, interrupting ? occurrence.id : null, dropped);
       if (!decided.ok) return decided;
@@ -535,7 +580,7 @@ function searchScopes(
  * standing, and it leaves where the search decides (`hostLeaves`).
  */
 export function raise(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin: Origin, state: State): Outcome {
-  const hostBoundaries = decidedOnly(origin, (boundary) => boundary.id,
+  const hostBoundaries = decidedOnly(origin, null, (boundary) => boundary.id,
     ctxRunsAsInstance(ctx, state, origin.element, origin.scope) ? [] : boundariesOf(ctx, origin.element));
   const caught = origin.host === null ? null : best(ctx, raised, (boundary) => boundary.subscription.trigger, hostBoundaries);
   if (caught !== null && origin.host !== null) {

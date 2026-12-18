@@ -265,12 +265,12 @@ theorem scopeOf?_some {state : State} {id : ScopeOccurrenceId} {scope : ScopeOcc
 /-- The occurrence an Error exit's run raises from (`State.exitOwner?`) stands and owns a standing scope occurrence. -/
 theorem exitOwner?_some {s : State} {scope : ScopeOccurrenceId} {owner : Occurrence}
     (found : s.exitOwner? scope = some owner) :
-    owner ∈ s.occurrences ∧ ∃ entry ∈ s.scopes, entry.occurrence = some owner.id := by
+    owner ∈ s.occurrences ∧ ∃ entry ∈ s.scopes, entry.id = scope ∧ entry.occurrence = some owner.id := by
   unfold State.exitOwner? at found
   obtain ⟨id, owned, lookup⟩ := Option.bind_eq_some_iff.mp found
   obtain ⟨entry, scopeFound, occupied⟩ := Option.bind_eq_some_iff.mp owned
   obtain ⟨member, same⟩ := occurrence?_some lookup
-  exact ⟨member, entry, (scopeOf?_some scopeFound).1, by rw [same]; exact occupied⟩
+  exact ⟨member, entry, (scopeOf?_some scopeFound).1, (scopeOf?_some scopeFound).2, by rw [same]; exact occupied⟩
 
 theorem exitOrigin_def (owner : Occurrence) (decided : DecidedCatch) : State.exitOrigin owner decided =
     { element := owner.element, scope := owner.scope, activation := owner.activation, thrower := owner.id,

@@ -39,6 +39,7 @@ const propagationHooks: Propagation.PropagationHooks = {
   },
   dropRuns: Compensation.dropWithin,
   handlerRecord: Compensation.runningRecord,
+  exitRetained: Compensation.exitRetained,
   handlerFailed: Compensation.handlerFailed,
 };
 

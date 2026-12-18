@@ -69,30 +69,55 @@ theorem best?_eq_none {α : Type} {ctx : Ctx} {raised : Raised} {trigger : α �
   simp
 
 /-- The candidates `Propagation.decidedOnly` keeps are candidates. -/
-theorem decidedOnly_mem {α : Type} {origin : Origin} {element : α → ElementId} {candidates : List α} {kept : α}
-    (inside : kept ∈ Feature.Propagation.decidedOnly origin element candidates) : kept ∈ candidates := by
+theorem decidedOnly_mem {α : Type} {origin : Origin} {scope : Option ScopeOccurrenceId} {element : α → ElementId}
+    {candidates : List α} {kept : α} (inside : kept ∈ Feature.Propagation.decidedOnly origin scope element candidates) :
+    kept ∈ candidates := by
   unfold Feature.Propagation.decidedOnly at inside
   split at inside
   · exact inside
-  · exact (List.mem_filter.mp inside).1
+  · split at inside
+    · exact (List.mem_filter.mp inside).1
+    · cases inside
 
 /-- A raise without a decided catch is offered every candidate, so an ordinary thrower's search is unchanged. -/
-theorem decidedOnly_ordinary {α : Type} {origin : Origin} {element : α → ElementId} {candidates : List α}
-    (ordinary : origin.decided = none) : Feature.Propagation.decidedOnly origin element candidates = candidates := by
+theorem decidedOnly_ordinary {α : Type} {origin : Origin} {scope : Option ScopeOccurrenceId} {element : α → ElementId}
+    {candidates : List α} (ordinary : origin.decided = none) :
+    Feature.Propagation.decidedOnly origin scope element candidates = candidates := by
   simp [Feature.Propagation.decidedOnly, ordinary]
 
-/-- A re-raise is offered only the element its throw decided. -/
-theorem decidedOnly_decided {α : Type} {origin : Origin} {element : α → ElementId} {candidates : List α} {kept : α}
-    {decided : DecidedCatch} (recorded : origin.decided = some decided)
-    (inside : kept ∈ Feature.Propagation.decidedOnly origin element candidates) : element kept = decided.element := by
-  simp only [Feature.Propagation.decidedOnly, recorded, List.mem_filter, beq_iff_eq] at inside
-  exact inside.2
+/-- A re-raise is offered only the element its throw decided, and at a scope occurrence only at the one it decided it
+in. -/
+theorem decidedOnly_decided {α : Type} {origin : Origin} {scope : Option ScopeOccurrenceId} {element : α → ElementId}
+    {candidates : List α} {kept : α} {decided : DecidedCatch} (recorded : origin.decided = some decided)
+    (inside : kept ∈ Feature.Propagation.decidedOnly origin scope element candidates) :
+    element kept = decided.element ∧ ∀ at_, scope = some at_ → at_ = decided.scope := by
+  simp only [Feature.Propagation.decidedOnly, recorded] at inside
+  split at inside
+  · rename_i here
+    refine ⟨beq_iff_eq.mp (List.mem_filter.mp inside).2, fun at_ named => ?_⟩
+    subst named
+    simpa using here
+  · cases inside
+
+/-- What a re-raise catches at a scope occurrence is the catch its throw decided: the scope occurrence and the element
+that the detour taken there records again (`exitDetour_records`), so every detour of one throw records the first
+search's decision. -/
+theorem best?_decidedOnly_records {α : Type} {ctx : Ctx} {raised : Raised} {trigger : α → Trigger} {origin : Origin}
+    {scope : ScopeOccurrenceId} {element : α → ElementId} {candidates : List α} {chosen : α}
+    {writes : List (String × Value)} {decided : DecidedCatch} (recorded : origin.decided = some decided)
+    (found : Feature.Propagation.best? ctx raised trigger
+      (Feature.Propagation.decidedOnly origin (some scope) element candidates) = some (chosen, writes)) :
+    ({ scope, element := element chosen } : DecidedCatch) = decided := by
+  obtain ⟨named, here⟩ := decidedOnly_decided recorded (best?_mem found)
+  cases decided
+  simp only at named here
+  rw [named, here scope rfl]
 
 /-- Where nothing catches, nothing kept by `Propagation.decidedOnly` catches. -/
 theorem best?_decidedOnly {α : Type} {ctx : Ctx} {raised : Raised} {trigger : α → Trigger} {origin : Origin}
-    {element : α → ElementId} {candidates : List α}
+    {scope : Option ScopeOccurrenceId} {element : α → ElementId} {candidates : List α}
     (none_ : Feature.Propagation.best? ctx raised trigger candidates = none) :
-    Feature.Propagation.best? ctx raised trigger (Feature.Propagation.decidedOnly origin element candidates) = none :=
+    Feature.Propagation.best? ctx raised trigger (Feature.Propagation.decidedOnly origin scope element candidates) = none :=
   best?_eq_none.mpr fun _ inside => best?_eq_none.mp none_ _ (decidedOnly_mem inside)
 
 /-- A boundary `Propagation.boundariesOf` lists lies in the envelope of the element it was asked for. -/

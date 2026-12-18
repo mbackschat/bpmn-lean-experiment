@@ -308,6 +308,39 @@ theorem interruptedOutputs_keeps {inv : State → Prop} {ctx : Ctx} (ops : Propa
   subst made
   exact ⟨ops.write _ _ _ _ holds, (ops.signalFrame _ _).1⟩
 
+/-- An Error exit's detour records the catch it was taken at (R-22): the compensation it queues resumes by re-raising
+toward `catcher` and `element`, the scope occurrence and the catcher the search decided at, which a re-raise is offered
+alone (`decidedOnly_decided`), so every detour of one throw records the catch its first search decided. -/
+theorem exitDetour_records {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks} {raised : Raised}
+    {origin : Origin} {catcher : ScopeOccurrenceId} {element : ElementId} {inclusive : Bool} {state after : State}
+    (ran : Feature.Propagation.exitDetour hooks ctx raised origin catcher element inclusive state = some after) :
+    ∃ code message, raised = .error code message ∧ ∃ level owner,
+      ((hooks.dropRuns ctx level state).withdrawHeld level).exitOwner? level = some owner ∧
+      after = ((hooks.dropRuns ctx level state).withdrawHeld level).failExit ctx.positionLe level owner code message
+        { scope := catcher, element } := by
+  unfold Feature.Propagation.exitDetour at ran
+  split at ran
+  · simp at ran
+  · split at ran
+    · obtain ⟨level, -, ran⟩ := Option.bind_eq_some_iff.mp ran
+      obtain ⟨owner, found, made⟩ := Option.map_eq_some_iff.mp ran
+      exact ⟨_, _, rfl, level, owner, found, made.symm⟩
+    all_goals simp at ran
+
+/-- An Error exit's detour keeps what Propagation's operations keep, its catcher standing. -/
+theorem exitDetour_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks}
+    (ops : PropagationOps ctx.program inv) (search : SearchHooks ctx inv hooks) {raised : Raised} {origin : Origin}
+    {catcher : ScopeOccurrenceId} {element : ElementId} {inclusive : Bool} {state after : State} (holds : inv state)
+    (standing : catcher ∈ Laws.State.scopeIds state)
+    (ran : Feature.Propagation.exitDetour hooks ctx raised origin catcher element inclusive state = some after) :
+    inv after := by
+  obtain ⟨code, message, -, records⟩ := exitDetour_records ran
+  obtain ⟨level, owner, found, rfl⟩ := records
+  obtain ⟨dropped, steady, -⟩ := search.dropRuns level state holds
+  have steady := steady.trans (Laws.State.withdrawHeld_steady _ level)
+  exact ops.failScope _ _ _ _ _ _ _ (ops.withdrawHeld _ level dropped) found
+    (by simp only [Laws.State.scopeIds, steady.scopes] at standing ⊢; exact standing)
+
 theorem leaveOccurrence_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks}
     (ops : PropagationOps ctx.program inv) (search : SearchHooks ctx inv hooks) {raised : Raised} {origin : Origin}
     {occurrence : ScopeOccurrence} {parent : ScopeOccurrenceId} {boundary : Boundary} {writes : List (String × Value)}
@@ -339,7 +372,11 @@ theorem leaveOccurrence_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Featur
           bounded ⟨base, raised, origin, state, popped, standing, cancels, steady, .inr ⟨_, rfl⟩, rfl⟩
           (entered _ ((ops.disarm _ _ holds).2 ▸ present)) flows
   · split at ran
-    · obtain ⟨dropped, steady, -⟩ := search.dropRuns occurrence.id state holds
+    · split at ran
+      · rename_i detoured detour
+        cases ran
+        exact exitDetour_keeps ops search holds (List.mem_map.mpr ⟨occurrence, present, rfl⟩) detour
+      obtain ⟨dropped, steady, -⟩ := search.dropRuns occurrence.id state holds
       have steady := steady.trans (Laws.State.withdrawHeld_steady _ occurrence.id)
       have dropped := ops.withdrawHeld _ occurrence.id dropped
       obtain ⟨decided, decision, ran⟩ := ok_bind ran
@@ -414,6 +451,17 @@ theorem searchScopes_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
         obtain ⟨kept, steady, passedInstances⟩ := passCallOutputs_keeps search holds pass
         split at ran
         · rename_i element start interrupting writes handled
+          cases detourCase : (if interrupting then Feature.Propagation.exitDetour hooks ctx raised origin occurrence.id element
+              false passed else none) with
+          | some detoured =>
+            simp only [detourCase] at ran
+            cases ran
+            split at detourCase
+            · exact exitDetour_keeps ops search kept (List.mem_map.mpr ⟨occurrence, steady.scopes ▸ present, rfl⟩)
+                detourCase
+            · cases detourCase
+          | none =>
+          simp only [detourCase] at ran
           have dropped : inv (if interrupting then (hooks.dropRuns ctx occurrence.id passed).withdrawHeld occurrence.id else passed) ∧
               Steady passed (if interrupting then (hooks.dropRuns ctx occurrence.id passed).withdrawHeld occurrence.id else passed) ∧
               (if interrupting then (hooks.dropRuns ctx occurrence.id passed).withdrawHeld occurrence.id else passed).slots.instances =
@@ -778,6 +826,26 @@ theorem interruptedOutputs_quiet {occurrence : ScopeOccurrence} {parent : ScopeO
   exact (Appends.refl _).signal facts (steps.write _ _ _)
 
 include facts steps calm in
+/-- An Error exit's detour appends no observable fact but its compensation's signal. -/
+theorem exitDetour_quiet {raised : Raised} {origin : Origin} {catcher : ScopeOccurrenceId} {element : ElementId}
+    {inclusive : Bool} {state after : State}
+    (ran : Feature.Propagation.exitDetour hooks ctx raised origin catcher element inclusive state = some after) :
+    Appends quiet state after := by
+  unfold Feature.Propagation.exitDetour at ran
+  split at ran
+  · simp at ran
+  · split at ran
+    · obtain ⟨level, -, ran⟩ := Option.bind_eq_some_iff.mp ran
+      obtain ⟨owner, -, made⟩ := Option.map_eq_some_iff.mp ran
+      subst made
+      rw [Laws.State.failExit_eq]
+      refine (Appends.same ?_).signal facts (steps.compensate _ _ _ _ _)
+      rw [Laws.State.activate_eq, Laws.State.issue_eq]
+      exact (facts.cleared _ _ _).trans ((facts.disarmed _ _).trans
+        ((Laws.State.withdrawHeld_allSignals _ _).trans (calm.dropRuns _ _)))
+    all_goals simp at ran
+
+include facts steps calm in
 theorem leaveOccurrence_quiet {raised : Raised} {origin : Origin} {occurrence : ScopeOccurrence}
     {parent : ScopeOccurrenceId} {boundary : Boundary} {writes : List (String × Value)} {state after : State}
     (ran : Feature.Propagation.leaveOccurrence hooks ctx raised origin occurrence parent boundary writes state = .ok after) :
@@ -793,7 +861,11 @@ theorem leaveOccurrence_quiet {raised : Raised} {origin : Origin} {occurrence : 
       · rfl
     · rfl
   · split at ran
-    · obtain ⟨decided, decision, ran⟩ := ok_bind ran
+    · split at ran
+      · rename_i detoured detour
+        cases ran
+        exact exitDetour_quiet facts steps calm detour
+      obtain ⟨decided, decision, ran⟩ := ok_bind ran
       obtain ⟨outputs, out, made⟩ := ok_map ran
       subst made
       exact (((Appends.same ((Laws.State.withdrawHeld_allSignals _ _).trans (calm.dropRuns occurrence.id state))).trans (catchDecided_quiet facts steps calm decision)).trans
@@ -891,6 +963,16 @@ theorem searchScopes_queues {motive : State → Prop} {raised : Raised} {origin 
         have keeps := (passCallOutputs_motive passes pass).2
         split at ran
         · rename_i element start interrupting writes _
+          cases detourCase : (if interrupting then Feature.Propagation.exitDetour hooks ctx raised origin occurrence.id element
+              false passed else none) with
+          | some detoured =>
+            simp only [detourCase] at ran
+            cases ran
+            split at detourCase
+            · exact lift.trans ((exitDetour_quiet facts steps calm detourCase).mono fun _ => Or.inl)
+            · cases detourCase
+          | none =>
+          simp only [detourCase] at ran
           obtain ⟨decided, decision, ran⟩ := ok_bind ran
           cases ran
           have dropped : Appends quiet passed

@@ -1085,7 +1085,8 @@ theorem begun_settled {s : State} (formed : WellFormed program s) {occurrence : 
 theorem exitOwner_raisable {s : State} (formed : WellFormed program s) {scope : ScopeOccurrenceId} {owner : Occurrence}
     (found : s.exitOwner? scope = some owner) (decided : DecidedCatch) :
     Raisable program s (State.exitOrigin owner decided) ∧ Settled s owner.id := by
-  obtain ⟨member, entry, standing, owns⟩ := exitOwner?_some found
+  obtain ⟨member, rest⟩ := exitOwner?_some found
+  obtain ⟨entry, standing, -, owns⟩ := rest
   obtain ⟨other, inside, same, otherBegun⟩ := formed.owned.scopeOwners entry standing owner.id owns
   have begun : owner.begun = true := by
     rw [nodup_map_eq formed.distinct.occurrences member inside same.symm]; exact otherBegun
