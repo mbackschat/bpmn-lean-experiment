@@ -41,6 +41,10 @@ theorem setVariable_keptOutside (s : State) (target : ScopeOccurrenceId) (name :
     KeptOutside Writes.setVariable s (s.setVariable target name value) := by
   rw [setVariable_eq]; outside
 
+theorem setUnoffered_keptOutside (s : State) (target : ScopeOccurrenceId) (name : String) (value : Value) :
+    KeptOutside Writes.setUnoffered s (s.setUnoffered target name value) := by
+  rw [setUnoffered_eq]; outside
+
 theorem startReserved_keptOutside (s : State) (occurrence : Occurrence) (sourceType : String) :
     KeptOutside Writes.startReserved s (s.startReserved occurrence sourceType).1 := by
   cases begun : occurrence.begun

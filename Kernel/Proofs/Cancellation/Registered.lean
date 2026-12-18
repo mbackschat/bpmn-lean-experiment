@@ -45,6 +45,8 @@ theorem operations_alongside {rel : Program → State → Prop} (side : ∀ prog
   rootStands program s holds := ops.rootStands program s holds.1
   setVariable program s target name value holds stands := ⟨ops.setVariable program s target name value holds.1 stands,
     (side program).setVariable s target name value holds.1 holds.2⟩
+  setUnoffered program s target name value holds stands := ⟨ops.setUnoffered program s target name value holds.1 stands,
+    by rw [Laws.State.setUnoffered_eq]; exact (side program).frame s _ .same holds.2⟩
   removeVariable program s target name holds :=
     ⟨ops.removeVariable program s target name holds.1, (side program).removeVariable s target name holds.1 holds.2⟩
   recordWrites program s facts holds := ⟨ops.recordWrites program s facts holds.1, (side program).recordWrites facts holds.2⟩

@@ -42,6 +42,7 @@ theorem dataOps (ops : Operations inv) (facts : StateFacts) (program : Program) 
   housed := ops.variablesHoused program
   rooted := ops.rootStands program
   set := ops.setVariable program
+  unoffered := ops.setUnoffered program
   remove := ops.removeVariable program
   record := ops.recordWrites program
   hold := ops.holdTransient program
@@ -546,12 +547,12 @@ theorem registeredSearch (ops : FeatureOps inv) (compensation : CompensationKeep
     fun _ _ _ state _ holds ran =>
     ⟨(Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) holds (fun same => by cases same) ran).1,
       Laws.Data.writeOutputs_induction (Laws.State.Steady state)
-        (fun _ _ _ _ steady => steady.trans (steady_of_same (Laws.State.setVariable_same _ _ _ _)))
+        (fun _ _ _ _ _ steady => steady.trans (steady_of_same (Laws.State.setVariableAs_same _ _ _ _ _)))
         (fun s facts steady => steady.trans (recordWrites_steady s facts))
         (fun s target name steady => steady.trans (holdTransient_steady s target name)) (.refl _) ran,
       Laws.Data.writeOutputs_induction (fun t => t.slots.instances = state.slots.instances)
-        (fun s target name value same =>
-          (congrArg (·.instances) (Laws.State.setVariable_same s target name value).slots).trans same)
+        (fun s offered target name value same =>
+          (congrArg (·.instances) (Laws.State.setVariableAs_same s offered target name value).slots).trans same)
         (fun s facts same => by rw [Laws.State.recordWrites_eq]; exact same)
         (fun s target name same => by rw [Laws.State.holdTransient_eq]; exact same) rfl ran⟩
   { mappedErrorOutputs := fun origin _ state _ holds ran => by
@@ -610,8 +611,8 @@ theorem writeOutputs_frame {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : Lis
       Laws.State.allQueuedTokens s = Laws.State.allQueuedTokens state ∧
       s.occurrenceOrdinals = state.occurrenceOrdinals ∧ Laws.State.allSignals s = Laws.State.allSignals state ∧
       (∀ x, s.instanceOf x = state.instanceOf x) ∧ s.slots = state.slots ∧ s.issued = state.issued)
-      (fun s target name value kept => by
-        have same := Laws.State.setVariable_same s target name value
+      (fun s offered target name value kept => by
+        have same := Laws.State.setVariableAs_same s offered target name value
         exact ⟨same.scopeMap.trans kept.1, same.scopeOrdinals.trans kept.2.1, same.occurrenceMap.trans kept.2.2.1,
           same.items.trans kept.2.2.2.1, same.tokens.trans kept.2.2.2.2.1, same.occurrenceOrdinals.trans kept.2.2.2.2.2.1,
           same.signals.trans kept.2.2.2.2.2.2.1, fun x => (same.instances x).trans (kept.2.2.2.2.2.2.2.1 x),

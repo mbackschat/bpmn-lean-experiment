@@ -61,6 +61,10 @@ structure Writer where
   /-- The names among the writes that the transaction alone holds (`State.transients`). No site hands any on yet: an
   input's marks are rejected (`TransientMark`, R-41). -/
   transients : List String := []
+  /-- Whether the writes are offered to Conditional items (`Hooks.written`). A worker's variables on a failure that keeps
+  its task are journalled but never offered: CIB delays their variable events until an atomic operation that the
+  failure's command never runs, and drops them with it (`PvmExecutionImpl.java:1981,1999-2012`, CIB-EXT-0066). -/
+  offered : Bool := true
 
 /-- Guarded type: `Kernel.Step.Outputs` owns matching on it (`Step.resolveOutputs`). What a completing occurrence writes as it
 leaves: the `values` its feature resolved, a trigger's payload or a work's result, or the output parameters `Step`'s

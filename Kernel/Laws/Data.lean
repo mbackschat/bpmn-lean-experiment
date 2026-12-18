@@ -125,6 +125,9 @@ structure StateOps (inv : State → Prop) : Prop where
   rooted : ∀ state, inv state → ∃ entry ∈ state.scopes, entry.id = State.root
   set : ∀ state target name value, inv state → (∃ entry ∈ state.scopes, entry.id = target) →
     inv (state.setVariable target name value)
+  /-- A write no Conditional item is offered (`Writer.offered`). -/
+  unoffered : ∀ state target name value, inv state → (∃ entry ∈ state.scopes, entry.id = target) →
+    inv (state.setUnoffered target name value)
   remove : ∀ state target name, inv state → inv (state.removeVariable target name)
   record : ∀ state facts, inv state → inv (state.recordWrites facts)
   hold : ∀ state target name, inv state → inv (state.holdTransient target name)
@@ -163,7 +166,8 @@ private theorem write_ok {ctx : Ctx} {writer : Writer} {scope : ScopeOccurrenceI
     {binding : String × Value} (ran : Feature.Data.write ctx writer scope state binding = .ok after) :
     ∃ target, Feature.Data.landing ctx writer.rule scope state binding.1 = .ok target ∧
       after = (if writer.transients.contains binding.1 then state.holdTransient target binding.1
-        else state.recordWrite target binding.1 (some binding.2) writer.source).setVariable target binding.1 binding.2 := by
+        else state.recordWrite target binding.1 (some binding.2) writer.source).setVariableAs writer.offered target binding.1
+          binding.2 := by
   obtain ⟨name, value⟩ := binding
   unfold Feature.Data.write at ran
   dsimp only at ran
@@ -178,7 +182,7 @@ private theorem write_ok {ctx : Ctx} {writer : Writer} {scope : ScopeOccurrenceI
 private theorem write_noted {ctx : Ctx} {writer : Writer} {scope : ScopeOccurrenceId} {state after : State}
     {binding : String × Value} (ran : Feature.Data.write ctx writer scope state binding = .ok after) :
     ∃ target noted, (Feature.Data.landing ctx writer.rule scope state binding.1 = .ok target ∧ Noted state noted) ∧
-      after = noted.setVariable target binding.1 binding.2 := by
+      after = noted.setVariableAs writer.offered target binding.1 binding.2 := by
   obtain ⟨target, lands, rfl⟩ := write_ok ran
   refine ⟨target, _, ⟨lands, ?_⟩, rfl⟩
   split
@@ -217,6 +221,22 @@ private theorem landing_stands {inv : State → Prop} (ops : StateOps inv) {ctx 
         repeat' split at lands
         all_goals first | (cases lands; exact root) | (simp at lands; done) | (simp_all; done)
 
+private theorem assign_frame {inv : State → Prop} (ops : StateOps inv) (offered : Bool) (state : State)
+    (target : ScopeOccurrenceId) (name : String) (value : Value) :
+    (state.setVariableAs offered target name value).scopes = state.scopes ∧
+      (state.setVariableAs offered target name value).occurrences = state.occurrences ∧
+      (state.setVariableAs offered target name value).openItems = state.openItems := by
+  rcases Laws.State.setVariableAs_cases state offered target name value with same | same <;> rw [same]
+  · exact ops.setFrame state target name value
+  · rw [Laws.State.setUnoffered_eq]; exact ⟨rfl, rfl, rfl⟩
+
+private theorem assign_keeps {inv : State → Prop} (ops : StateOps inv) (offered : Bool) {state : State}
+    {target : ScopeOccurrenceId} {name : String} {value : Value} (holds : inv state)
+    (present : ∃ entry ∈ state.scopes, entry.id = target) : inv (state.setVariableAs offered target name value) := by
+  rcases Laws.State.setVariableAs_cases state offered target name value with same | same <;> rw [same]
+  · exact ops.set _ _ _ _ holds present
+  · exact ops.unoffered _ _ _ _ holds present
+
 /-- `Hooks.writeOutputs` of Data keeps `inv` from a scope occurrence that stands, or outward from any, and changes no
 scope occurrence, occurrence or open item. -/
 theorem writeOutputs_keeps {inv : State → Prop} (ops : StateOps inv) {ctx : Ctx} {scope : ScopeOccurrenceId}
@@ -237,12 +257,11 @@ theorem writeOutputs_keeps {inv : State → Prop} (ops : StateOps inv) {ctx : Ct
       have present := landing_stands ops holds stands lands
       have same := noted_keeps ops note holds
       subst made
+      have frame := assign_frame ops writer.offered noted target binding.1 binding.2
       obtain ⟨scopes, occurrences, items⟩ : _ ∧ _ ∧ _ :=
-        ⟨(ops.setFrame _ target binding.1 binding.2).1.trans same.2.1,
-          (ops.setFrame _ target binding.1 binding.2).2.1.trans same.2.2.1,
-          (ops.setFrame _ target binding.1 binding.2).2.2.trans same.2.2.2⟩
+        ⟨frame.1.trans same.2.1, frame.2.1.trans same.2.2.1, frame.2.2.trans same.2.2.2⟩
       obtain ⟨kept, scopes', occurrences', items'⟩ :=
-        ih (ops.set _ _ _ _ same.1 (by rw [same.2.1]; exact present))
+        ih (assign_keeps ops writer.offered same.1 (by rw [same.2.1]; exact present))
           (fun own => scopes ▸ stands own) ran
       exact ⟨kept, scopes'.trans scopes, occurrences'.trans occurrences, items'.trans items⟩
 
@@ -250,7 +269,7 @@ theorem writeOutputs_keeps {inv : State → Prop} (ops : StateOps inv) {ctx : Ct
 `State.recordWrites`, `State.holdTransient` and `State.setVariable`. -/
 theorem writeOutputs_induction {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
     {writer : Writer} {state after : State} (motive : State → Prop)
-    (set : ∀ s target name value, motive s → motive (s.setVariable target name value))
+    (set : ∀ s offered target name value, motive s → motive (s.setVariableAs offered target name value))
     (record : ∀ s facts, motive s → motive (s.recordWrites facts))
     (hold : ∀ s target name, motive s → motive (s.holdTransient target name)) (holds : motive state)
     (ran : Feature.Data.writeOutputs ctx scope writes writer state = .ok after) : motive after := by
@@ -264,7 +283,7 @@ theorem writeOutputs_induction {ctx : Ctx} {scope : ScopeOccurrenceId} {writes :
     | ok next =>
       simp only [wrote, bind, Except.bind] at ran
       obtain ⟨_, _, ⟨_, note⟩, rfl⟩ := write_noted wrote
-      refine ih (set _ _ _ _ ?_) ran
+      refine ih (set _ writer.offered _ _ _ ?_) ran
       cases note with
       | recorded facts => exact record _ _ holds
       | held target name => exact hold _ _ _ holds
@@ -277,7 +296,12 @@ theorem writeOutputs_keptOutside {ctx : Ctx} {scope : ScopeOccurrenceId} {writes
     {writer : Writer} {state after : State} (ran : Feature.Data.writeOutputs ctx scope writes writer state = .ok after) :
     Laws.State.KeptOutside writeOutputsWrites state after :=
   writeOutputs_induction (Laws.State.KeptOutside writeOutputsWrites state)
-    (fun s _ _ _ kept => kept.then ((Laws.State.setVariable_keptOutside s _ _ _).mono fun _ => List.mem_append_right _))
+    (fun s offered _ _ _ kept => kept.then (by
+      rcases Laws.State.setVariableAs_cases s offered _ _ _ with same | same <;> rw [same]
+      · exact (Laws.State.setVariable_keptOutside s _ _ _).mono fun _ => List.mem_append_right _
+      · exact (Laws.State.setUnoffered_keptOutside s _ _ _).mono fun _ inside => List.mem_append_right _ (by
+          simp only [Laws.State.Writes.setUnoffered, List.mem_singleton] at inside
+          simp [Laws.State.Writes.setVariable, inside])))
     (fun s _ kept => kept.then ((Laws.State.recordWrites_keptOutside s _).mono fun _ inside =>
       List.mem_append_left _ (List.mem_append_left _ inside)))
     (fun s _ _ kept => kept.then ((Laws.State.holdTransient_keptOutside s _ _).mono fun _ inside =>
@@ -318,7 +342,8 @@ theorem write_outward {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (St
         | .outward => ((ctx.program.itemScope? binding.1).bind (s.declaring? scope) <|> s.owner? scope binding.1).getD
             (s.instanceRoot scope)
       (if writer.transients.contains binding.1 then s.holdTransient target binding.1
-        else s.recordWrite target binding.1 (some binding.2) writer.source).setVariable target binding.1 binding.2) state := by
+        else s.recordWrite target binding.1 (some binding.2) writer.source).setVariableAs writer.offered target binding.1
+          binding.2) state := by
   intro ran
   unfold Feature.Data.writeOutputs at ran
   induction writes generalizing state with

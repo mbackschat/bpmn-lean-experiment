@@ -125,6 +125,9 @@ theorem operations : Laws.Step.Operations WellFormed where
   setVariable _ _ _ _ _ formed stands := by
     obtain ⟨entry, inside, same⟩ := stands
     exact Laws.State.setVariable_wellFormed formed (List.mem_map.mpr ⟨entry, inside, same⟩)
+  setUnoffered _ _ _ _ _ formed stands := by
+    obtain ⟨entry, inside, same⟩ := stands
+    exact Laws.State.setUnoffered_wellFormed formed (List.mem_map.mpr ⟨entry, inside, same⟩)
   removeVariable _ _ _ _ formed := Laws.State.removeVariable_wellFormed formed
   recordWrites _ _ facts formed := Laws.State.recordWrites_wellFormed formed facts
   holdTransient _ _ target name formed := Laws.State.holdTransient_wellFormed formed target name

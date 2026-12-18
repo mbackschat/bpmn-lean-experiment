@@ -50,7 +50,7 @@ import {
   recordWrite,
 } from "../state.js";
 import { EvaluationTag, inValueDomain, type Ctx, type Evaluation } from "../hooks.js";
-import { bindsOwn, declaring, holdTransient, holdsTransient, owner, removeVariable, setVariable } from "../state/variables.js";
+import { bindsOwn, declaring, holdTransient, holdsTransient, owner, removeVariable, setVariableAs } from "../state/variables.js";
 
 export function lookup(variables: readonly Binding[], name: string): Value | null {
   return variables.find(([key]) => key === name)?.[1] ?? null;
@@ -372,7 +372,7 @@ function write(ctx: Ctx, writer: Writer, scope: ScopeOccurrenceId, state: State,
     return semanticFailure(SemanticCause.Model, "variable-transience-changed");
   }
   const noted = transient ? holdTransient(state, target, name) : recordWrite(state, target, name, value, writer.source);
-  return committed(setVariable(noted, target, name, value));
+  return committed(setVariableAs(noted, writer.offered ?? true, target, name, value));
 }
 
 /** `Hooks.writeOutputs`: apply writes from a scope occurrence, under the writing feature's rule. */

@@ -35,7 +35,11 @@ const prospective = "a pending activation's number is read only by the Call's id
 const callRules: readonly CallRule[] = [
   { name: "emit", callers: ["feature/flow"], label: "flow tokens are emitted only by Flow" },
   { name: "deferBegins", callers: ["feature/multi-instance"], label: "deferred begins are stacked only by MultiInstance" },
-  { name: "setVariable", callers: ["feature/data"], label: "variables are written only by Data" },
+  // Data writes through `setVariableAs`, which State's own `setVariable` and `setUnoffered` serve, so a State call is what
+  // keeps their rules from reading nothing, as `activate`'s below.
+  { name: "setVariableAs", callers: ["feature/data"], label: "variables are written only by Data" },
+  { name: "setVariable", callers: ["feature/data", "state"], label: "variables are written only by Data" },
+  { name: "setUnoffered", callers: ["feature/data", "state"], label: "variables are written only by Data" },
   { name: "beginOccurrence", callers: ["step"], label: "occurrences are created only by Step and State" },
   { name: "startReserved", callers: ["step"], label: "occurrences are created only by Step and State" },
   { name: "reserve", callers: ["step"], label: "occurrences are created only by Step and State" },

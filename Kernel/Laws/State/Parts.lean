@@ -186,6 +186,7 @@ def issue : List Part := [.issueNext, .issued]
 def recordWrites : List Part := [.draft]
 def holdTransient : List Part := [.transients]
 def setVariable : List Part := [.writes, .variables]
+def setUnoffered : List Part := [.variables]
 /-- Read off `Laws.State.SameButVariables`, which states the signal queues only together (`allSignals`) and leaves the
 intents, the handled Error, the completion base, the clock, the offer seed, the left instances and the transient variables
 unstated, so they count as written. -/

@@ -1519,17 +1519,17 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
     rw [call] at ran
     obtain ⟨⟨_, _, _⟩, _, ran⟩ := Laws.Step.bind_ok ran
     refine Laws.Data.writeOutputs_induction (motive := fun t => Laws.State.Steady state t ∧
-      Laws.State.allQueuedTokens t = Laws.State.allQueuedTokens state ∧ Laws.State.allSignals t = Laws.State.allSignals state ∧ t.slots = state.slots) (fun s target name value held => ?_)
+      Laws.State.allQueuedTokens t = Laws.State.allQueuedTokens state ∧ Laws.State.allSignals t = Laws.State.allSignals state ∧ t.slots = state.slots) (fun s offered target name value held => ?_)
       (fun s facts held => ⟨held.1.trans (Proofs.Step.recordWrites_steady s facts), by
         rw [Laws.State.recordWrites_eq]; exact held.2⟩)
       (fun s target name held => ⟨held.1.trans (Proofs.Step.holdTransient_steady s target name), by
         rw [Laws.State.holdTransient_eq]; exact held.2⟩) ⟨.refl _, rfl, rfl, rfl⟩ ran
-    have same := Laws.State.setVariable_same s target name value
+    have same := Laws.State.setVariableAs_same s offered target name value
     exact ⟨held.1.trans (Proofs.Step.steady_of_same same), same.tokens.trans held.2.1,
       same.signals.trans held.2.2.1, same.slots.trans held.2.2.2⟩
   writeCaught ctx scope writes state _ ran :=
     Laws.Data.writeOutputs_induction (motive := fun t => Laws.State.allSignals t = Laws.State.allSignals state)
-      (fun s target name value held => (Laws.State.setVariable_same s target name value).signals.trans held)
+      (fun s offered target name value held => (Laws.State.setVariableAs_same s offered target name value).signals.trans held)
       (fun _ _ held => by rw [Laws.State.recordWrites_eq]; exact held)
       (fun _ _ _ held => by rw [Laws.State.holdTransient_eq]; exact held) rfl
       (caught ctx scope writes state ▸ ran)
@@ -1537,8 +1537,8 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
     rw [mapped] at ran
     exact Laws.Work.mappedErrorOutputs_keeps (motive := fun t => Laws.State.allSignals t = Laws.State.allSignals state)
       (fun _ _ _ _ _ held wrote => Laws.Data.writeOutputs_induction
-        (motive := fun t => Laws.State.allSignals t = Laws.State.allSignals state) (fun s target name value same =>
-          (Laws.State.setVariable_same s target name value).signals.trans same)
+        (motive := fun t => Laws.State.allSignals t = Laws.State.allSignals state) (fun s offered target name value same =>
+          (Laws.State.setVariableAs_same s offered target name value).signals.trans same)
         (fun _ _ same => by rw [Laws.State.recordWrites_eq]; exact same)
         (fun _ _ _ same => by rw [Laws.State.holdTransient_eq]; exact same) held wrote) rfl ran
   dropRuns ctx scope state := by

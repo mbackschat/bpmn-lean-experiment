@@ -1278,6 +1278,9 @@ structure Operations (inv : Program → State → Prop) : Prop where
   /-- A write to a scope occurrence that stands. -/
   setVariable : ∀ program state target name value, inv program state → ScopeStands state target →
     inv program (state.setVariable target name value)
+  /-- A write to a scope occurrence that stands, logged for no Conditional item (`Writer.offered`). -/
+  setUnoffered : ∀ program state target name value, inv program state → ScopeStands state target →
+    inv program (state.setUnoffered target name value)
   removeVariable : ∀ program state target name, inv program state → inv program (state.removeVariable target name)
   /-- The journal facts of writes. -/
   recordWrites : ∀ program state facts, inv program state → inv program (state.recordWrites facts)

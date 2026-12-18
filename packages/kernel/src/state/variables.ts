@@ -49,6 +49,16 @@ export function setVariable(state: State, target: ScopeOccurrenceId, name: strin
   };
 }
 
+/** Set `name` in `target`'s own variables without logging the write, so that no Conditional item is offered it (`Writer.offered`). */
+export function setUnoffered(state: State, target: ScopeOccurrenceId, name: string, value: Value): State {
+  return { ...setVariable(state, target, name, value), writes: state.writes };
+}
+
+/** Set `name` in `target`'s own variables, logging the write when the writer's writes are `offered` (`Writer.offered`). */
+export function setVariableAs(state: State, offered: boolean, target: ScopeOccurrenceId, name: string, value: Value): State {
+  return offered ? setVariable(state, target, name, value) : setUnoffered(state, target, name, value);
+}
+
 /** Delete `name` from `target`'s own variables and log the deletion. */
 export function removeVariable(state: State, target: ScopeOccurrenceId, name: string): State {
   return {

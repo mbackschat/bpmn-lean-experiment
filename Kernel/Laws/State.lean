@@ -641,6 +641,48 @@ theorem setVariable_eq (state : State) (target : ScopeOccurrenceId) (name : Stri
       variables := state.variables.insert target ((state.variables.getD target ∅).insert name value) } := by
   simp only [State.setVariable]
 
+/-- `setUnoffered`, whole: the target's set binds the name to the value and no write is logged. -/
+theorem setUnoffered_eq (state : State) (target : ScopeOccurrenceId) (name : String) (value : Value) :
+    state.setUnoffered target name value = { state with
+      variables := state.variables.insert target ((state.variables.getD target ∅).insert name value) } := by
+  unfold State.setUnoffered State.setVariable
+  rfl
+
+/-- `setVariableAs` is `setVariable` for offered writes and `setUnoffered` for the rest. -/
+theorem setVariableAs_cases (state : State) (offered : Bool) (target : ScopeOccurrenceId) (name : String) (value : Value) :
+    state.setVariableAs offered target name value = state.setVariable target name value ∨
+      state.setVariableAs offered target name value = state.setUnoffered target name value := by
+  cases offered <;> simp [State.setVariableAs]
+
+/-- `setUnoffered` changes only the variable sets. -/
+theorem setUnoffered_same (state : State) (target : ScopeOccurrenceId) (name : String) (value : Value) :
+    SameButVariables state (state.setUnoffered target name value) := by
+  rw [setUnoffered_eq]
+  exact {
+      scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, items := rfl, ordinals := rfl, tokens := rfl, activations := rfl,
+      occurrenceOrdinals := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl, signals := rfl,
+      queues := .of_eq rfl rfl rfl rfl, instances := fun _ => by apply instanceOf_congr <;> rfl, instanceId := rfl,
+      slots := rfl, issued := rfl, issuing := rfl, issueNext := rfl, busyCount := rfl }
+
+/-- `setVariableAs` changes only the variable sets and the write log. -/
+theorem setVariableAs_same (state : State) (offered : Bool) (target : ScopeOccurrenceId) (name : String) (value : Value) :
+    SameButVariables state (state.setVariableAs offered target name value) := by
+  rcases setVariableAs_cases state offered target name value with same | same <;> rw [same]
+  · exact setVariable_same state target name value
+  · exact setUnoffered_same state target name value
+
+/-- The variable sets after `setUnoffered` are those after `setVariable`. -/
+theorem setUnoffered_variables (state : State) (target : ScopeOccurrenceId) (name : String) (value : Value) :
+    (state.setUnoffered target name value).variables = (state.setVariable target name value).variables := by
+  unfold State.setUnoffered
+  rfl
+
+/-- The variable sets after `setVariableAs` are those after `setVariable`. -/
+theorem setVariableAs_variables (state : State) (offered : Bool) (target : ScopeOccurrenceId) (name : String)
+    (value : Value) : (state.setVariableAs offered target name value).variables = (state.setVariable target name value).variables := by
+  rcases setVariableAs_cases state offered target name value with same | same <;> rw [same]
+  exact setUnoffered_variables state target name value
+
 /-- A scope occurrence's own variables are its set's list view, in name order. -/
 theorem ownVariables_eq (state : State) (scope : ScopeOccurrenceId) :
     state.ownVariables scope = (state.variables.getD scope ∅).toList := by

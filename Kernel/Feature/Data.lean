@@ -217,7 +217,7 @@ def write (ctx : Ctx) (writer : Writer) (scope : ScopeOccurrenceId) (state : Sta
   else
     let noted := if transient then state.holdTransient target name
       else state.recordWrite target name (some value) writer.source
-    .ok (noted.setVariable target name value)
+    .ok (noted.setVariableAs writer.offered target name value)
 
 /-- `Hooks.writeOutputs`: apply writes from a scope occurrence, under the writing feature's rule. -/
 def writeOutputs (ctx : Ctx) (scope : ScopeOccurrenceId) (writes : List (String × Value)) (writer : Writer) (state : State) :

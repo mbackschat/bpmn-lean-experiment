@@ -244,6 +244,13 @@ export interface Writer {
    * yet: an input's marks are rejected (`TransientMark`, R-41).
    */
   readonly transients?: readonly string[];
+  /**
+   * Whether the writes are offered to Conditional items (`Hooks.written`), absent for offered. A worker's variables on a
+   * failure that keeps its task are journalled but never offered: CIB delays their variable events until an atomic
+   * operation that the failure's command never runs, and drops them with it (`PvmExecutionImpl.java:1981,1999-2012`,
+   * CIB-EXT-0066).
+   */
+  readonly offered?: boolean;
 }
 
 /**

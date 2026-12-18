@@ -70,7 +70,10 @@ def callRules : List CallRule :=
   let prospective := "a pending activation's number is read only by the Call's identity bound and the receiver order"
   [ ⟨`Kernel.State.emit, flow, tokens⟩,
     ⟨`Kernel.State.deferBegins, [`Kernel.Feature.MultiInstance], "deferred begins are stacked only by MultiInstance"⟩,
-    ⟨`Kernel.State.setVariable, data, variables⟩,
+    -- Data writes through `setVariableAs`, which State's own `setVariable` and `setUnoffered` serve.
+    ⟨`Kernel.State.setVariableAs, data, variables⟩,
+    ⟨`Kernel.State.setVariable, data ++ [`Kernel.State], variables⟩,
+    ⟨`Kernel.State.setUnoffered, data ++ [`Kernel.State], variables⟩,
     ⟨`Kernel.State.beginOccurrence, lifecycle, occurrences⟩,
     ⟨`Kernel.State.startReserved, lifecycle, occurrences⟩,
     ⟨`Kernel.State.reserve, lifecycle, occurrences⟩,
@@ -777,6 +780,8 @@ namespace State
 def emit (state : State) : State := { state with batchTokens := 1 :: state.batchTokens }
 def deferBegins (state : State) : State := { state with batchTokens := 2 :: state.batchTokens }
 def setVariable (state : State) : State := { state with variables := 1 :: state.variables, writes := [1] }
+def setUnoffered (state : State) : State := { state.setVariable with writes := state.writes }
+def setVariableAs (state : State) : State := state.setUnoffered
 def beginOccurrence (state : State) : State := { state with occurrenceMap := 1 :: state.occurrenceMap }
 def startReserved (state : State) : State := beginOccurrence state
 def reserve (state : State) : State := beginOccurrence state
@@ -820,7 +825,7 @@ def good (state : State) : State := state.emit
 def seededPark (state : State) : State := { state with slots := { state.slots with parkedMap := [] } }
 end Feature.Flow
 namespace Feature.Data
-def good (state : State) : State := state.setVariable
+def good (state : State) : State := state.setVariableAs
 end Feature.Data
 namespace Feature.MultiInstance
 def good (state : State) : State := state.deferBegins
