@@ -1,7 +1,10 @@
 /**
  * PC-SCOPE-06 (CIB-EXT-0034): when a raised Error or Escalation reaches a called root, the Call's output mappings run
- * against the called instance and are written outward from the Call's scope occurrence, exactly as its normal return
- * writes them; the function yields that scope occurrence, the evaluated outputs and the Call as their writer (`tree/OutputVariablesPropagator.java:34-43`, `CallableElementActivityBehavior.java:133-139`). The test
+ * against the called instance and are written outward from the Call's own frame, exactly as its normal return writes
+ * them: CIB sets them on the Call's execution (`CallableElementActivityBehavior.java:138`), whose `setVariable` keeps a
+ * name there only if the execution holds it and otherwise passes it to its parent (`AbstractVariableScope.java:331-341`).
+ * The function yields that frame, the evaluated outward outputs and the Call as their writer, and apart the local
+ * outputs, none here (`tree/OutputVariablesPropagator.java:34-43`, `CallableElementActivityBehavior.java:133-139`). The test
  * reaches `Work.Call.raisedOutputs` in the built kernel directly, because the search's hook that calls it
  * (`PropagationHooks.callOutputs`) is registered by `Kernel.Registry`, not by this module. The witness is the dispatch
  * model of `scenarios/open-rows/call-exceptional-return`: after `Plan`, the `Route` instance holds `carrier` and has no
@@ -12,7 +15,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 
-import { decodeProgram, hooks, scopeList, scopeParent, step, stimulusFromJson } from "@bpmn-lean/kernel";
+import { decodeProgram, hooks, scopeList, step, stimulusFromJson } from "@bpmn-lean/kernel";
 import type { State } from "@bpmn-lean/kernel";
 
 import { projectRoot } from "./pipeline-target-support.ts";
@@ -25,7 +28,7 @@ type Module = Readonly<Record<string, (...args: any[]) => any>>;
 const kernelModule = async (relative: string): Promise<Module> =>
   await import(path.join(projectRoot, "packages/kernel/dist", relative)) as Module;
 
-test("a raised event that reaches a called root writes its Call's outputs outward from the Call's scope", async () => {
+test("a raised event that reaches a called root writes its Call's outputs outward from the Call's frame", async () => {
   const base = "scenarios/open-rows/call-exceptional-return/normal-return-baseline";
   const scenario = JSON.parse(await readFile(path.join(projectRoot, `${base}.scenario.json`), "utf8")) as ScenarioDocument;
   const read = await readSourceFor(`${base}.scenario.json`, scenario.bpmn, scenario.profile);
@@ -43,6 +46,9 @@ test("a raised event that reaches a called root writes its Call's outputs outwar
   const after = state!;
   const route = scopeList(after.scopes).find((scope) => scope.calledInstance !== null && scope.element === "CallActivity_Route");
   assert.ok(route !== undefined, JSON.stringify(scopeList(after.scopes)));
+  // The Call has boundaries, so it stands in a frame of its own, which holds nothing: it declares no camunda:inputOutput.
+  const frame = scopeList(after.scopes).find((scope) => scope.frame && scope.element === "CallActivity_Route");
+  assert.ok(frame !== undefined, JSON.stringify(scopeList(after.scopes)));
 
   const { raisedOutputs } = await kernelModule("feature/work/call.js");
   const { context } = await kernelModule("step/context.js");
@@ -50,8 +56,8 @@ test("a raised event that reaches a called root writes its Call's outputs outwar
   const outcome = raisedOutputs!(context!(hooks, decoded.value), route, after) as Json;
   assert.deepEqual(JSON.parse(JSON.stringify(outcome)), {
     ok: true,
-    value: [scopeParent(route.id), [["carrier", { tag: "string", value: "DHL" }], ["routeSlot", { tag: "null" }]],
-      { tag: "occurrence", key: { processInstanceId: "Instance_1", element: "CallActivity_Route", activation: 1, role: "element" } }],
+    value: [[frame.id, [["carrier", { tag: "string", value: "DHL" }], ["routeSlot", { tag: "null" }]],
+      { tag: "occurrence", key: { processInstanceId: "Instance_1", element: "CallActivity_Route", activation: 1, role: "element" } }], []],
   });
 });
 
