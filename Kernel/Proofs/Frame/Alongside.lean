@@ -716,9 +716,9 @@ theorem OccursAlongside.instances {program : Program} (occurs : OccursAlongside 
 /-- A staged instance (R-01) is a reservation of its looping element, continuing into its body, an issue and an
 added item: past the reservation, the frame. -/
 theorem FrameAlongside.openInstanceJob {program : Program} {srel : State → Prop} (side : FrameAlongside program rel srel)
-    {s : State} (formed : WellFormed program s) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+    {s : State} (formed : WellFormed program s) (dueMs : Nat) (priority : Option Int) (element : ElementId) (scope : ScopeOccurrenceId)
     (body : OccurrenceId) (reserved : rel (s.reserve element scope .element (.multiInstance body)).1) :
-    rel (s.openInstanceJob dueMs element scope body).1 := by
+    rel (s.openInstanceJob dueMs priority element scope body).1 := by
   refine side.frame (s.reserve element scope .element (.multiInstance body)).1 _ ?_ reserved
   rw [Laws.State.openInstanceJob_eq, Laws.State.putItem_eq]
   have fresh := Laws.State.reserve_reserves s element scope .element (.multiInstance body) |>.issuer formed.issuer
@@ -728,10 +728,10 @@ theorem FrameAlongside.openInstanceJob {program : Program} {srel : State → Pro
 /-- An instance's `asyncAfter` job (R-04) is a reservation on its element's job counter, continuing into its body, an
 issue and an added item: past the reservation, the frame. -/
 theorem FrameAlongside.openInstanceAfterJob {program : Program} {srel : State → Prop}
-    (side : FrameAlongside program rel srel) {s : State} (formed : WellFormed program s) (dueMs : Nat)
+    (side : FrameAlongside program rel srel) {s : State} (formed : WellFormed program s) (dueMs : Nat) (priority : Option Int)
     (element : ElementId) (scope : ScopeOccurrenceId) (body : OccurrenceId)
     (reserved : rel (s.reserve element scope .job (.multiInstance body)).1) :
-    rel (s.openInstanceAfterJob dueMs element scope body).1 := by
+    rel (s.openInstanceAfterJob dueMs priority element scope body).1 := by
   refine side.frame (s.reserve element scope .job (.multiInstance body)).1 _ ?_ reserved
   rw [Laws.State.openInstanceAfterJob_eq, Laws.State.putItem_eq]
   have fresh := Laws.State.reserve_reserves s element scope .job (.multiInstance body) |>.issuer formed.issuer

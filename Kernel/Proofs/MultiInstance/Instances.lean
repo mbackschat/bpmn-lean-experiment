@@ -657,42 +657,47 @@ structure StagedFrom (state after : State) (body : OccurrenceId) (o : Occurrence
 
 /-- Staging requests whose scope occurrences stand, are distinct and lie at looping, unstarted elements numbers each
 staged instance from the issuer, in request order (R-01). -/
-theorem stageRequests_staged {program : Program} (body : OccurrenceId) : ∀ (requests : List BeginRequest) (state : State),
+theorem stageRequests_staged {program : Program} (body : OccurrenceId) :
+    ∀ (requests : List BeginRequest) (priorities : List (Option Int)) (state : State),
     WellFormed program state → Laws.State.OccurrenceIssued state body → (requests.map (·.scope)).Nodup →
     (∀ request ∈ requests, request.scope ∈ scopeIds state ∧
       program.stagesInstances request.element = true ∧
       ((program.element? request.element).bind (·.start?)).isSome = false) →
-    (Feature.MultiInstance.stageRequests body requests state).issuing = state.issuing ∧
-      state.issueNext ≤ (Feature.MultiInstance.stageRequests body requests state).issueNext ∧
-      (∀ o ∈ (Feature.MultiInstance.stageRequests body requests state).occurrences, o ∈ state.occurrences ∨
-        ∃ request ∈ requests, StagedFrom state (Feature.MultiInstance.stageRequests body requests state) body o request) ∧
-      ∀ one ∈ (Feature.MultiInstance.stageRequests body requests state).occurrences,
-        ∀ two ∈ (Feature.MultiInstance.stageRequests body requests state).occurrences,
+    (Feature.MultiInstance.stageRequests body requests priorities state).issuing = state.issuing ∧
+      state.issueNext ≤ (Feature.MultiInstance.stageRequests body requests priorities state).issueNext ∧
+      (∀ o ∈ (Feature.MultiInstance.stageRequests body requests priorities state).occurrences, o ∈ state.occurrences ∨
+        ∃ request ∈ requests, StagedFrom state (Feature.MultiInstance.stageRequests body requests priorities state) body o request) ∧
+      ∀ one ∈ (Feature.MultiInstance.stageRequests body requests priorities state).occurrences,
+        ∀ two ∈ (Feature.MultiInstance.stageRequests body requests priorities state).occurrences,
         one ∉ state.occurrences → two ∉ state.occurrences → ∀ first second, Precedes requests first second →
         one.scope = first.scope → two.scope = second.scope → ∀ k k', one.activation = .fresh state.issuing k →
         two.activation = .fresh state.issuing k' → k < k' := by
   intro requests
   induction requests with
   | nil =>
-    intro state _ _ _ _
+    intro _ state _ _ _ _
     rw [Laws.MultiInstance.stageRequests_nil]
     exact ⟨rfl, Nat.le_refl _, fun o present => .inl present, fun one present _ _ absent => absurd present absent⟩
   | cons request rest ih =>
-    intro state formed issuedBody nodup standing
+    intro priorities state formed issuedBody nodup standing
     rw [Laws.MultiInstance.stageRequests_cons]
     have facts := standing request (List.mem_cons_self ..)
-    have staged := Laws.State.openInstanceJob_staged formed.issuer formed.activations state.logicalTimeMs request.element
-      request.scope body
-    have formed' := Laws.State.openInstanceJob_wellFormed formed state.logicalTimeMs request.element facts.1 issuedBody
+    have staged := Laws.State.openInstanceJob_staged formed.issuer formed.activations state.logicalTimeMs
+      priorities.head?.join request.element request.scope body
+    have formed' := Laws.State.openInstanceJob_wellFormed formed state.logicalTimeMs priorities.head?.join request.element facts.1
+      issuedBody
       facts.2.1 facts.2.2
-    have scopes := (Laws.State.openInstanceJob_frame state state.logicalTimeMs request.element request.scope body).1
+    have scopes := (Laws.State.openInstanceJob_frame state state.logicalTimeMs priorities.head?.join request.element
+      request.scope body).1
     have apart : request.scope ∉ rest.map (·.scope) := (List.nodup_cons.mp nodup).1
-    have folded := ih _ formed' (staged.2.2.1 body issuedBody) (List.nodup_cons.mp nodup).2
+    have folded := ih priorities.tail _ formed' (staged.2.2.1 body issuedBody) (List.nodup_cons.mp nodup).2
       fun other member => ⟨by unfold scopeIds; rw [scopes]; exact (standing other (List.mem_cons_of_mem _ member)).1,
         (standing other (List.mem_cons_of_mem _ member)).2⟩
     generalize Feature.MultiInstance.stageRequests body rest
-      (state.openInstanceJob state.logicalTimeMs request.element request.scope body).1 = after at folded
-    generalize (state.openInstanceJob state.logicalTimeMs request.element request.scope body).1 = middle
+      priorities.tail (state.openInstanceJob state.logicalTimeMs priorities.head?.join request.element request.scope body).1 =
+      after at folded
+    generalize (state.openInstanceJob state.logicalTimeMs priorities.head?.join request.element request.scope body).1 =
+      middle
       at staged formed' scopes folded
     have issuing : middle.issuing = state.issuing := staged.1
     -- An occurrence `middle` adds is the head's reservation, numbered below `middle`'s next index.
@@ -775,11 +780,11 @@ its slots active, it opens a slot only while none of its slots is active, its el
 issuer's fresh activations by index: it queues nothing, and each staged instance lies in a scope occurrence issued
 since `state`, numbered from the issuer in slot order. -/
 theorem NumberedBy.stageInstances {below : Issue → Issue → Prop} {ctx : Ctx} {loop : MultiInstance}
-    {state current : State} {requests : List BeginRequest} {base : MultiInstanceRun} {instances : List Iteration}
-    {count : Nat} {running : ActiveIndex}
+    {state current : State} {requests : List BeginRequest} {priorities : List (Option Int)} {base : MultiInstanceRun}
+    {instances : List Iteration} {count : Nat} {running : ActiveIndex}
     (formed : WellFormed ctx.program state) (owns : SlotsOwned state) (held : NumberedBy below ctx.program state)
     (staging : Laws.MultiInstance.Staged (WellFormed ctx.program) Laws.State.Settled ctx loop state current base requests
-      instances count running)
+      priorities instances count running)
     (based : base ∈ state.slots.multiInstances ∨ (∀ run ∈ state.slots.multiInstances, run.occurrence ≠ base.occurrence) ∧
       ∀ scope, Iteration.active scope ∉ base.instances)
     (quiet : Feature.MultiInstance.opening loop.mode base ≠ [] →
@@ -787,7 +792,7 @@ theorem NumberedBy.stageInstances {below : Issue → Issue → Prop} {ctx : Ctx}
     (looped : LoopOf ctx.program base.element loop)
     (fresh : ∀ unit i j, i < j → below (.fresh unit i) (.fresh unit j)) :
     NumberedBy below ctx.program (Feature.MultiInstance.setRun
-      (Feature.MultiInstance.stageRequests base.occurrence requests current)
+      (Feature.MultiInstance.stageRequests base.occurrence requests priorities current)
       (Laws.MultiInstance.begunRun base instances count running)) := by
   obtain ⟨eachRun, qs⟩ := held
   have shaped := staging.shaped
@@ -801,11 +806,11 @@ theorem NumberedBy.stageInstances {below : Issue → Issue → Prop} {ctx : Ctx}
   have nodup := staging.nodup
   have each := staging.each
   clear staging
-  have staged := stageRequests_staged (program := ctx.program) base.occurrence requests current entering.1 entering.2.1.1
+  have staged := stageRequests_staged (program := ctx.program) base.occurrence requests priorities current entering.1 entering.2.1.1
     nodup fun request member => ⟨(entering.2.2.2.2.1 request member).2.1, (each request member).2.2⟩
-  have frame := Laws.MultiInstance.stageRequests_frame base.occurrence requests current
-  have qTokens := Laws.MultiInstance.stageRequests_batchTokens base.occurrence requests current
-  generalize Feature.MultiInstance.stageRequests base.occurrence requests current = queued at staged frame qTokens shaped
+  have frame := Laws.MultiInstance.stageRequests_frame base.occurrence requests priorities current
+  have qTokens := Laws.MultiInstance.stageRequests_batchTokens base.occurrence requests priorities current
+  generalize Feature.MultiInstance.stageRequests base.occurrence requests priorities current = queued at staged frame qTokens shaped
   have reruns := reruns_of_shaped formed shaped based
   have opens := shaped.opens
   have aSame := Laws.MultiInstance.setRun_eq queued (Laws.MultiInstance.begunRun base instances count running)
@@ -1057,7 +1062,7 @@ theorem numbered_behaveBody {below : Issue → Issue → Prop} {ctx : Ctx} {head
     NumberedBy below ctx.program after := by
   rcases Laws.MultiInstance.behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
   · exact held.signalOther Laws.Step.complete_apart
-  obtain ⟨count, items, _, ⟨facts, rfl⟩⟩ := rest
+  obtain ⟨count, items, _, ⟨facts, priorities, rfl⟩⟩ := rest
   have entered := Proofs.MultiInstance.behaveBody_entering ops entry formed member begun frame.scopes
     (congrArg (·.multiInstances) frame.slots) locals strings count items facts
   have entering := entered.entering
@@ -1069,7 +1074,7 @@ theorem numbered_behaveBody {below : Issue → Issue → Prop} {ctx : Ctx} {head
   have idle : ∀ scope, Iteration.active scope ∉ List.replicate count Iteration.waiting := fun _ active => by
     cases List.eq_of_mem_replicate active
   cases staged : ctx.program.stagesInstances header.id
-  · rw [Laws.MultiInstance.generate_begins _ _ _ _ _ staged]
+  · rw [Laws.MultiInstance.generate_begins _ _ _ _ _ _ staged]
     obtain ⟨queued, instances, begunWith⟩ := Laws.MultiInstance.beginInstances_spec ops coherent entering staged
     obtain ⟨begunCount, running, made, begunAt⟩ := begunWith
     rw [made]
@@ -1101,17 +1106,17 @@ theorem numbered_instanceLeft {below : Issue → Issue → Prop} {ctx : Ctx} {bo
   rcases ended with ⟨run, loop, index, found⟩ | ⟨run, loop, index, stood⟩
   rotate_left
   -- The record keeps its slots; the job's anchor numbers on the job counter (R-04).
-  · obtain ⟨kept, rfl⟩ := stood.stood
+  · obtain ⟨kept, priority, rfl⟩ := stood.stood
     have member := Laws.MultiInstance.found_mem stood.found
     have slot := (formed.settled.coherent run member).slot_of stood.named
     have view := awaiting_instances run index kept
     have set := held.narrow (next := { run with awaiting := run.awaiting.insert index kept })
       (Laws.MultiInstance.runsKeyed state) member rfl rfl (fun _ _ found => by rwa [view] at found)
       fun _ _ found _ => by rwa [view]
-    have setFormed := (ops.standAfter state run index scope kept formed member stood.named stands
+    have setFormed := (ops.standAfter state run index scope kept priority formed member stood.named stands
       (stand_anchored (formed.settled.placed run member) slot stands)).1
     rw [Laws.MultiInstance.stand_eq]
-    exact set.openInstanceAfterJob setFormed (by rw [Laws.MultiInstance.setRun_eq]; exact stands) _ _ _
+    exact set.openInstanceAfterJob setFormed (by rw [Laws.MultiInstance.setRun_eq]; exact stands) _ _ _ _
   obtain ⟨how, done⟩ := found
   obtain ⟨results, counted, left, ended⟩ := done.ends
   have member := Laws.MultiInstance.found_mem done.found
@@ -1154,7 +1159,7 @@ theorem numbered_instanceLeft {below : Issue → Issue → Prop} {ctx : Ctx} {bo
       have owned := leftOwned
       exact ⟨owned.keyed, fun run inside => have each := owned.owned run inside
         ⟨each.body, each.bodyScope, each.instanceScopes, each.ownScopes⟩, owned.bodyOwns, owned.unowned⟩
-  rcases ended with rfl | ⟨items, rfl⟩
+  rcases ended with rfl | ⟨items, priorities, rfl⟩
   · obtain ⟨written, same, _⟩ := Laws.MultiInstance.finish_spec ctx loop
       (Laws.MultiInstance.recorded run index how results) counted
     rw [same]
@@ -1171,7 +1176,7 @@ theorem numbered_instanceLeft {below : Issue → Issue → Prop} {ctx : Ctx} {bo
         · rw [List.getElem?_set_ne (Ne.symm same)] at at_
           exact parallel run member loop done.looped mode slot (List.mem_of_getElem? at_)
     cases staged : ctx.program.stagesInstances (Laws.MultiInstance.recorded run index how results).element
-    · rw [Laws.MultiInstance.generate_begins _ _ _ _ _ staged]
+    · rw [Laws.MultiInstance.generate_begins _ _ _ _ _ _ staged]
       obtain ⟨queued, instances, begunWith⟩ := Laws.MultiInstance.beginInstances_spec ops
         recordedCoherent entering staged
       obtain ⟨begunCount, running, made, begunAt⟩ := begunWith

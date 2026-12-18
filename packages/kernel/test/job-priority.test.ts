@@ -11,7 +11,7 @@ import { test } from "node:test";
 
 import {
   activity, base, boundary, catchEvent, computed, cycle, duration, end, eventEnvelope, flow, loop, serviceWork, task, text, userWork,
-  variable, withEventEnvelope, withFlows,
+  variable, withEventEnvelope, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
@@ -100,17 +100,16 @@ test("an external task takes its task priority as it is created; any other effec
   assert.deepEqual(stored(startedOn(program(serviceWork()), [integer("p", 40)]), "T"), [null]);
 });
 
-test("a loop whose instances stand jobs with a priority source is unsupported until staging evaluates one", () => {
-  const looped = (marks: Json, own: Json | null): Program => decoded(task(activity("T", "manual", {
+test("each instance's job takes the priority evaluated in its own scope occurrence, staged or stood", () => {
+  const looped = (marks: Json, own: Json | null): Program => decoded(withOptions(task(activity("T", "manual", {
     multiInstance: loop({ count: { cardinality: { count: { literal: { value: { kind: "integer", value: 2 } } } } }, inputDataItem: null, outputDataItem: null, ...marks }),
     priorities: priorities(own),
-  }))(base()));
-  const outcome = (program: Program): unknown => {
-    const result = run(program, null, start());
-    return result.ok ? "committed" : result.failure;
-  };
-  assert.deepEqual(outcome(looped({ asyncBefore: true }, text("1"))), { tag: "unsupported", code: "job-priority-instance" });
-  assert.deepEqual(outcome(looped({ asyncAfter: true }, text("1"))), { tag: "unsupported", code: "job-priority-instance" });
-  assert.equal(outcome(looped({ asyncBefore: true }, null)), "committed");
+  }))(base()), { multiInstanceCounters: "cibLocals" }));
+  const counter = computed(variable("loopCounter"));
+  assert.deepEqual(stored(startedOn(looped({ asyncBefore: true }, counter)), "T"), ["0", "1"]);
+  assert.deepEqual(stored(startedOn(looped({ asyncAfter: true }, counter)), "T"), ["0", "1"]);
+  assert.deepEqual(stored(startedOn(looped({ asyncBefore: true, mode: "sequential" }, counter)), "T"), ["0"]);
+  assert.deepEqual(stored(startedOn(looped({ asyncBefore: true }, null)), "T"), [null, null]);
+  const rolled = run(looped({ asyncBefore: true }, computed(variable("missing"))), null, start());
+  assert.equal(rolled.ok, false);
 });
-

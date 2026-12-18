@@ -779,9 +779,9 @@ def openSubscription (state : State) (kind : OpenKind) (element : ElementId) (sc
 `element` on its own counter in the instance's scope occurrence, continuing into the body `body`, and its job at the
 `instance` site, the one opener that pairs that phase, site, counter and continuation (hub class H5), so each holds of
 the others by construction. Its run begins the reservation (`Feature.Subscriptions.fireInstance`). -/
-def openInstanceJob (state : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+def openInstanceJob (state : State) (dueMs : Nat) (priority : Option Int) (element : ElementId) (scope : ScopeOccurrenceId)
     (body : OccurrenceId) : State × OpenItem :=
-  let kind := OpenKind.created (state.definitionSuspended scope) element (.job { phase := .staged, dueMs })
+  let kind := OpenKind.created (state.definitionSuspended scope) element (.job { phase := .staged, dueMs, priority })
   let (state, held) := state.reserve element scope .element (.multiInstance body)
   let (state, position) := state.issuePosition
   let (state, id) := state.issueItem held.id .subscription
@@ -792,9 +792,9 @@ def openInstanceJob (state : State) (dueMs : Nat) (element : ElementId) (scope :
 `element` on its job counter in the instance's scope occurrence `scope`, continuing into the body `body`, and its job at
 the `job` site in the `counted` phase, the one opener that pairs that phase, site, counter and continuation (hub class
 H5). Its run completes the anchor by no flow (`Feature.Subscriptions.fireJob`), whose continuation counts the instance. -/
-def openInstanceAfterJob (state : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+def openInstanceAfterJob (state : State) (dueMs : Nat) (priority : Option Int) (element : ElementId) (scope : ScopeOccurrenceId)
     (body : OccurrenceId) : State × OpenItem :=
-  let kind := OpenKind.created (state.definitionSuspended scope) element (.job { phase := .counted, dueMs })
+  let kind := OpenKind.created (state.definitionSuspended scope) element (.job { phase := .counted, dueMs, priority })
   let (state, anchor) := state.reserve element scope .job (.multiInstance body)
   let (state, position) := state.issuePosition
   let (state, id) := state.issueItem anchor.id .subscription

@@ -142,20 +142,38 @@ def beginInstances (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run
   setRun (queueInstances ctx loop.mode requests.reverse state) begun
 
 /-- Stage each request's instance behind its `asyncBefore` job (R-01, C2), in the order given: a reservation of the
-element in the request's scope occurrence, continuing into the request's body, with its job (`State.openInstanceJob`). -/
-def stageRequests (body : OccurrenceId) (requests : List BeginRequest) (state : State) : State :=
-  requests.foldl (fun state request => (state.openInstanceJob state.logicalTimeMs request.element request.scope body).1) state
+element in the request's scope occurrence, continuing into the request's body, with its job (`State.openInstanceJob`)
+and the priority its creator evaluated for it, `priorities` in the same order (`instancePriorities`). Every request is
+staged whatever `priorities` holds; `generate` passes one per request. -/
+def stageRequests (body : OccurrenceId) : List BeginRequest → List (Option Int) → State → State
+  | [], _, state => state
+  | request :: rest, priorities, state =>
+    stageRequests body rest priorities.tail
+      (state.openInstanceJob state.logicalTimeMs priorities.head?.join request.element request.scope body).1
 
 /-- The instances' begins or, where the element stages them (`Program.stagesInstances`: its loop's `asyncBefore`, each
 instance standing it as a job of its own), their stagings (R-01): the instances `opening` names are entered as
 `beginInstances` enters them, and each is then staged in item order instead of begun, so nothing begins until a job
 runs. An effect host's instances begin, as its effect's wait stands for each instance's job (CIB-EXT-0001). The
 element is the run's, read from the program here, so no caller decides it apart from its loop. -/
-def generate (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run : MultiInstanceRun) (state : State) : State :=
+def generate (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run : MultiInstanceRun) (priorities : List (Option Int))
+    (state : State) : State :=
   if ctx.program.stagesInstances run.element then
     let (state, begun, requests) := enterInstances ctx loop items run state
-    setRun (stageRequests run.occurrence requests.reverse state) begun
+    setRun (stageRequests run.occurrence requests.reverse priorities state) begun
   else beginInstances ctx loop items run state
+
+/-- The priority of each staged instance's job, in the order `generate` stages the instances, evaluated as CIB creates
+the job, in the instance's execution once its locals are set (`Hooks.jobPriority`, `DefaultJobPriorityProvider.java:38-46`,
+`MultiInstanceActivityBehavior.java:76-78`): from the scope occurrence `enterInstances` enters the instance at, on the
+state `generate` enters it from, which this reads without keeping. Empty where the element stages none (R-43). -/
+def instancePriorities (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run : MultiInstanceRun) (state : State) :
+    Except Failure (List (Option Int)) :=
+  if ctx.program.stagesInstances run.element then
+    let (entered, _, requests) := enterInstances ctx loop items run state
+    requests.reverse.mapM fun request =>
+      jobPriority ctx (entered.evalContext ctx.program request.scope) (ctx.program.jobPrioritySource run.element true)
+  else .ok []
 
 /-- Whether an input collection is a String List (`MultiInstanceRun.strings`). -/
 def stringsOf : Value → Bool
@@ -274,9 +292,8 @@ def enterBody (ctx : Ctx) (header : Header) (_ : Envelope) (loop : MultiInstance
 /-- `Hooks.behaveBody`: read the count or collection, then complete an empty body at once, which withdraws what its
 begin opened, or set the body's counters in the scope occurrence `scope` its entry entered and begin, or stage, its
 instances. A read that finds the input unavailable here is an invariant failure: the entry found it available, and
-nothing between them writes. An instance's job would evaluate its priority as it stands (`Hooks.jobPriority`), which
-staging and standing, pure State operations, do not yet: a loop whose instances stand jobs with a priority source is
-refused as the body begins (`job-priority-instance`, R-43). -/
+nothing between them writes. A staged instance's job takes the priority evaluated here, before `generate` stages it
+(`instancePriorities`, R-43). -/
 def behaveBody (ctx : Ctx) (header : Header) (_ : Envelope) (loop : MultiInstance) (occurrence : Occurrence)
     (scope : ScopeOccurrenceId) (state : State) : Outcome := do
   match ← entryRead ctx loop state occurrence.scope with
@@ -284,15 +301,14 @@ def behaveBody (ctx : Ctx) (header : Header) (_ : Envelope) (loop : MultiInstanc
   | some (strings, _, 0) =>
     .ok (state.signal (.complete occurrence.id .outgoing (.values (written ctx loop strings [])) .outward))
   | some (strings, items, count) =>
-    if (loop.asyncBefore || loop.asyncAfter) && (ctx.program.jobPrioritySource header.id true).isSome then
-      -- dynamic-only(mechanism PLAN:C): R-43's evaluation in an instance's staging and standing; admission refuses every priority (`job.priority`)
-      .error (.unsupported "job-priority-instance") else
     let run : MultiInstanceRun :=
       { scope, element := header.id, occurrence := occurrence.id, members := items, strings,
         iterations := Iteration.waitingFor count }
     let counters := counterLocals ctx (bodyCounts loop count 0)
     let facts := state.bindingFacts scope counters (state.occurrenceSource occurrence.id) ++ openingFacts ctx loop items run state
-    .ok (generate ctx loop items run ((state.bindLocals scope counters).recordWrites facts))
+    let bound := (state.bindLocals scope counters).recordWrites facts
+    let priorities ← instancePriorities ctx loop items run bound
+    .ok (generate ctx loop items run priorities bound)
 
 /-- An instance's output, kept as a String when the input collection is a String List, whose output collection holds
 Strings only. A loop without an output data item takes the empty OutputSet; what its completion writes are the
@@ -453,15 +469,18 @@ def countInstance (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (i
   if stop || exhausted then .ok (finish ctx loop run counted)
   else
     let items ← nextItems ctx loop run (index + 1) scope results state
-    .ok (generate ctx loop items run (counted.recordWrites (openingFacts ctx loop items run counted)))
+    let recorded := counted.recordWrites (openingFacts ctx loop items run counted)
+    let priorities ← instancePriorities ctx loop items run recorded
+    .ok (generate ctx loop items run priorities recorded)
 
 /-- Stand the `asyncAfter` job of the instance at `index` (R-04), which completed as `activation` in the scope
 occurrence `scope` with `writes`: its slot keeps both (`MultiInstanceRun.awaiting`) and the job's anchor opens in
-`scope`, continuing into the body (`State.openInstanceAfterJob`). CIB counts the instance only when the job runs
-(`PvmAtomicOperationActivityEnd` after `asyncAfter`), so nothing of the body changes before it. -/
+`scope`, continuing into the body (`State.openInstanceAfterJob`), with the priority its creator evaluated in the
+instance's scope occurrence (R-43). CIB counts the instance only when the job runs (`PvmAtomicOperationActivityEnd`
+after `asyncAfter`), so nothing of the body changes before it. -/
 def stand (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId) (kept : List (String × Value))
-    (state : State) : State :=
-  ((setRun state { run with awaiting := run.awaiting.insert index kept }).openInstanceAfterJob state.logicalTimeMs
+    (priority : Option Int) (state : State) : State :=
+  ((setRun state { run with awaiting := run.awaiting.insert index kept }).openInstanceAfterJob state.logicalTimeMs priority
     run.element scope run.occurrence).1
 
 /-- `Hooks.instanceCompleted`: an instance of a loop marked `asyncAfter` stands its job (`stand`, R-04); the job's
@@ -476,7 +495,9 @@ def instanceCompleted (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence
   if occurrence.role.isJob then
     let some kept := run.awaiting[index]? | .error (.semanticFailure .invariant "instance-anchor-not-awaiting")
     countInstance ctx loop run index occurrence.scope kept state
-  else if loop.asyncAfter then .ok (stand run index occurrence.scope writes state)
+  else if loop.asyncAfter then
+    let priority ← jobPriority ctx (state.evalContext ctx.program occurrence.scope) (ctx.program.jobPrioritySource run.element true)
+    .ok (stand run index occurrence.scope writes priority state)
   else countInstance ctx loop run index occurrence.scope writes state
 
 /-- `Hooks.instanceEnded`: an instance left without completing, raised away from a body that stays. It has reached a
@@ -493,6 +514,8 @@ def instanceEnded (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence) (s
   if run.allEnded then .ok (finish ctx loop run left)
   else
     let items ← nextItems ctx loop run (index + 1) occurrence.scope [] state
-    .ok (generate ctx loop items run (left.recordWrites (openingFacts ctx loop items run left)))
+    let recorded := left.recordWrites (openingFacts ctx loop items run left)
+    let priorities ← instancePriorities ctx loop items run recorded
+    .ok (generate ctx loop items run priorities recorded)
 
 end Kernel.Feature.MultiInstance

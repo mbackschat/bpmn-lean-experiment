@@ -304,23 +304,23 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
   complete : ∀ state id leave writes rule, inv state → settled state id →
     (∀ selected, leave = .flows selected → selected = []) → inv (state.signal (.complete id leave writes rule))
   /-- An instance staged behind its `asyncBefore` job in its slot's scope occurrence before the slot opens (R-01, C2). -/
-  stage : ∀ state element scope body dueMs, inv state → scope ∈ Laws.State.scopeIds state →
+  stage : ∀ state element scope body dueMs priority, inv state → scope ∈ Laws.State.scopeIds state →
     (∀ run ∈ state.slots.multiInstances, Iteration.active scope ∉ run.instances) → settled state body →
     program.stagesInstances element = true →
     Laws.Flow.Anchored inv program state element scope →
-    inv (state.openInstanceJob dueMs element scope body).1 ∧
-      (∀ id, settled state id → settled (state.openInstanceJob dueMs element scope body).1 id) ∧
-      Laws.State.ScopeGrows state (state.openInstanceJob dueMs element scope body).1
+    inv (state.openInstanceJob dueMs priority element scope body).1 ∧
+      (∀ id, settled state id → settled (state.openInstanceJob dueMs priority element scope body).1 id) ∧
+      Laws.State.ScopeGrows state (state.openInstanceJob dueMs priority element scope body).1
   /-- An instance's `asyncAfter` job (R-04) stood once the instance completed in the scope occurrence whose active slot
   the running-scope index reads (`MultiInstanceRun.activeIndex`), which stands (`Feature.MultiInstance.stand`): the slot keeping its writes, then its anchor opened on the
   element's job counter, anchored where the instance was entered for it, as `stage` is. -/
-  standAfter : ∀ state run index scope writes, inv state → run ∈ state.slots.multiInstances →
+  standAfter : ∀ state run index scope writes priority, inv state → run ∈ state.slots.multiInstances →
     run.activeIndex scope = some index → scope ∈ Laws.State.scopeIds state →
     Laws.Flow.Anchored inv program
       (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) run.element scope →
     inv (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) ∧
-      inv (Feature.MultiInstance.stand run index scope writes state) ∧
-      ∀ id, settled state id → settled (Feature.MultiInstance.stand run index scope writes state) id
+      inv (Feature.MultiInstance.stand run index scope writes priority state) ∧
+      ∀ id, settled state id → settled (Feature.MultiInstance.stand run index scope writes priority state) id
   begun : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
     settled state occurrence.id
   housed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences →
@@ -501,31 +501,52 @@ structure Opening (inv : State → Prop) (settled : State → OccurrenceId → P
     acc.2.1[second]? = some (.active scope) → first = second
   requested : Requested run done acc.2.1 acc.2.2
 
+/-- Staging no request leaves the state. -/
+theorem stageRequests_nil (body : OccurrenceId) (priorities : List (Option Int)) (state : State) :
+    Feature.MultiInstance.stageRequests body [] priorities state = state := by
+  simp only [Feature.MultiInstance.stageRequests]
+
+/-- Staging requests stages the first with the first priority, then the rest with the rest from the state it leaves. -/
+theorem stageRequests_cons (body : OccurrenceId) (request : BeginRequest) (rest : List BeginRequest)
+    (priorities : List (Option Int)) (state : State) :
+    Feature.MultiInstance.stageRequests body (request :: rest) priorities state = Feature.MultiInstance.stageRequests body rest
+      priorities.tail (state.openInstanceJob state.logicalTimeMs priorities.head?.join request.element request.scope body).1 := by
+  rw [Feature.MultiInstance.stageRequests]
+
 /-- Staging the instances' requests behind their jobs (R-01), for an element that stages them
 (`Program.stagesInstances`), before their slots open, keeps what a body keeps while it enters. -/
 theorem stageRequests_keeps (ops : MultiInstanceOps program inv settled)
     {run : MultiInstanceRun} {state : State} {instances : List Iteration} {requests : List BeginRequest}
+    {priorities : List (Option Int)}
     (staged : ∀ request ∈ requests,
       program.stagesInstances request.element = true)
     (unslotted : ∀ request ∈ requests, ∀ other ∈ state.slots.multiInstances, Iteration.active request.scope ∉ other.instances)
     (entering : Entering inv settled run state instances requests) :
-    Entering inv settled run (Feature.MultiInstance.stageRequests run.occurrence requests state) instances [] := by
-  have held : Entering inv settled run (Feature.MultiInstance.stageRequests run.occurrence requests state) instances
-      requests ∧ (Feature.MultiInstance.stageRequests run.occurrence requests state).slots.multiInstances =
-        state.slots.multiInstances := by
-    unfold Feature.MultiInstance.stageRequests
-    refine Laws.State.foldl_keeps (fun current => Entering inv settled run current instances requests ∧
-      current.slots.multiInstances = state.slots.multiInstances) _ requests state
-      (fun current request member held => ?_) ⟨entering, rfl⟩
+    Entering inv settled run (Feature.MultiInstance.stageRequests run.occurrence requests priorities state) instances [] := by
+  have held : ∀ (rest : List BeginRequest) (priorities : List (Option Int)) (current : State),
+      (∀ request ∈ rest, request ∈ requests) →
+      Entering inv settled run current instances requests ∧ current.slots.multiInstances = state.slots.multiInstances →
+      Entering inv settled run (Feature.MultiInstance.stageRequests run.occurrence rest priorities current) instances
+        requests ∧ (Feature.MultiInstance.stageRequests run.occurrence rest priorities current).slots.multiInstances =
+          state.slots.multiInstances := by
+    intro rest
+    induction rest with
+    | nil => intro _ current _ held; rw [stageRequests_nil]; exact held
+    | cons request rest ih =>
+    intro priorities current within held
+    rw [stageRequests_cons]
+    have member := within request (List.mem_cons.mpr (.inl rfl))
+    refine ih _ _ (fun other inside => within other (List.mem_cons.mpr (.inr inside))) ?_
     obtain ⟨held, runs⟩ := held
     have facts := held.2.2.2.2.1 request member
     obtain ⟨kept, carry, grows⟩ := ops.stage current request.element request.scope run.occurrence current.logicalTimeMs
-      held.1 facts.2.1 (fun other inside => unslotted request member other (runs ▸ inside)) held.2.1
+      priorities.head?.join held.1 facts.2.1 (fun other inside => unslotted request member other (runs ▸ inside)) held.2.1
       (staged request member) (held.begins member).1
-    have frame := Laws.State.openInstanceJob_frame current current.logicalTimeMs request.element request.scope run.occurrence
+    have frame := Laws.State.openInstanceJob_frame current current.logicalTimeMs priorities.head?.join request.element
+      request.scope run.occurrence
     have same := congrArg (·.multiInstances) frame.2.1
     exact ⟨held.frame kept (carry _ held.2.1) frame.1 grows same, same.trans runs⟩
-  obtain ⟨held, -⟩ := held
+  obtain ⟨held, -⟩ := held requests priorities state (fun _ inside => inside) ⟨entering, rfl⟩
   exact ⟨held.1, held.2.1, held.2.2.1, held.2.2.2.1, by simp only [List.not_mem_nil, false_implies, implies_true],
     held.2.2.2.2.2⟩
 
@@ -925,82 +946,73 @@ theorem beginInstances_spec (ops : MultiInstanceOps program inv settled) {ctx : 
 
 /-- Staging requests keeps the scope occurrences, the feature slots, the variables, the keyed queues and the running
 batch's signals. -/
-theorem stageRequests_frame (body : OccurrenceId) (requests : List BeginRequest) (state : State) :
-    (Feature.MultiInstance.stageRequests body requests state).scopes = state.scopes ∧
-      (Feature.MultiInstance.stageRequests body requests state).slots = state.slots ∧
-      (Feature.MultiInstance.stageRequests body requests state).variables = state.variables ∧
-      (Feature.MultiInstance.stageRequests body requests state).queuedSignals = state.queuedSignals ∧
-      (Feature.MultiInstance.stageRequests body requests state).queuedTokens = state.queuedTokens ∧
-      (Feature.MultiInstance.stageRequests body requests state).batchSignals = state.batchSignals := by
-  unfold Feature.MultiInstance.stageRequests
-  induction requests generalizing state with
-  | nil => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+theorem stageRequests_frame (body : OccurrenceId) (requests : List BeginRequest) (priorities : List (Option Int))
+    (state : State) :
+    (Feature.MultiInstance.stageRequests body requests priorities state).scopes = state.scopes ∧
+      (Feature.MultiInstance.stageRequests body requests priorities state).slots = state.slots ∧
+      (Feature.MultiInstance.stageRequests body requests priorities state).variables = state.variables ∧
+      (Feature.MultiInstance.stageRequests body requests priorities state).queuedSignals = state.queuedSignals ∧
+      (Feature.MultiInstance.stageRequests body requests priorities state).queuedTokens = state.queuedTokens ∧
+      (Feature.MultiInstance.stageRequests body requests priorities state).batchSignals = state.batchSignals := by
+  induction requests generalizing priorities state with
+  | nil => rw [stageRequests_nil]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
   | cons request rest ih =>
-    simp only [List.foldl_cons]
-    obtain ⟨scopes, slots, variables, tail⟩ := ih (state.openInstanceJob state.logicalTimeMs request.element request.scope body).1
+    rw [stageRequests_cons]
+    obtain ⟨scopes, slots, variables, tail⟩ := ih priorities.tail (state.openInstanceJob state.logicalTimeMs priorities.head?.join request.element request.scope body).1
     obtain ⟨signals, tokens, batch⟩ := tail
-    have frame := Laws.State.openInstanceJob_frame state state.logicalTimeMs request.element request.scope body
-    have kept := Laws.State.openInstanceJob_kept state state.logicalTimeMs request.element request.scope body
+    have frame := Laws.State.openInstanceJob_frame state state.logicalTimeMs priorities.head?.join request.element
+      request.scope body
+    have kept := Laws.State.openInstanceJob_kept state state.logicalTimeMs priorities.head?.join request.element
+      request.scope body
     exact ⟨scopes.trans frame.1, slots.trans frame.2.1, variables.trans kept.1, signals.trans kept.2.1, tokens.trans kept.2.2.1,
       batch.trans kept.2.2.2⟩
 
 /-- Staging requests keeps every occurrence. -/
-theorem stageRequests_mem_of (body : OccurrenceId) (requests : List BeginRequest) (state : State) {o : Occurrence}
-    (member : o ∈ state.occurrences) : o ∈ (Feature.MultiInstance.stageRequests body requests state).occurrences := by
-  unfold Feature.MultiInstance.stageRequests
-  induction requests generalizing state with
-  | nil => exact member
+theorem stageRequests_mem_of (body : OccurrenceId) (requests : List BeginRequest) (priorities : List (Option Int))
+    (state : State) {o : Occurrence}
+    (member : o ∈ state.occurrences) : o ∈ (Feature.MultiInstance.stageRequests body requests priorities state).occurrences := by
+  induction requests generalizing priorities state with
+  | nil => rw [stageRequests_nil]; exact member
   | cons request rest ih =>
-    simp only [List.foldl_cons]
-    exact ih _ (Laws.State.openInstanceJob_mem_of state state.logicalTimeMs request.element request.scope body member)
+    rw [stageRequests_cons]
+    exact ih _ _ (Laws.State.openInstanceJob_mem_of state state.logicalTimeMs priorities.head?.join request.element
+      request.scope body member)
 
 /-- Staging requests keeps the running batch's tokens. -/
-theorem stageRequests_batchTokens (body : OccurrenceId) (requests : List BeginRequest) (state : State) :
-    (Feature.MultiInstance.stageRequests body requests state).batchTokens = state.batchTokens := by
-  unfold Feature.MultiInstance.stageRequests
-  induction requests generalizing state with
-  | nil => rfl
+theorem stageRequests_batchTokens (body : OccurrenceId) (requests : List BeginRequest) (priorities : List (Option Int))
+    (state : State) :
+    (Feature.MultiInstance.stageRequests body requests priorities state).batchTokens = state.batchTokens := by
+  induction requests generalizing priorities state with
+  | nil => rw [stageRequests_nil]
   | cons request rest ih =>
-    simp only [List.foldl_cons]
-    exact (ih _).trans (Laws.State.openInstanceJob_batchTokens state state.logicalTimeMs request.element request.scope body)
-
-/-- Staging no request leaves the state. -/
-theorem stageRequests_nil (body : OccurrenceId) (state : State) :
-    Feature.MultiInstance.stageRequests body [] state = state := by
-  unfold Feature.MultiInstance.stageRequests
-  rfl
-
-/-- Staging requests stages the first, then the rest from the state it leaves. -/
-theorem stageRequests_cons (body : OccurrenceId) (request : BeginRequest) (rest : List BeginRequest) (state : State) :
-    Feature.MultiInstance.stageRequests body (request :: rest) state = Feature.MultiInstance.stageRequests body rest
-      (state.openInstanceJob state.logicalTimeMs request.element request.scope body).1 := by
-  unfold Feature.MultiInstance.stageRequests
-  rfl
+    rw [stageRequests_cons]
+    exact (ih _ _).trans (Laws.State.openInstanceJob_batchTokens state state.logicalTimeMs priorities.head?.join
+      request.element request.scope body)
 
 /-- Staging requests into `body` adds only reservations continuing into it, and queues nothing. -/
-theorem stageRequests_moves (body : OccurrenceId) (requests : List BeginRequest) (state : State) :
-    (∀ o ∈ (Feature.MultiInstance.stageRequests body requests state).occurrences,
+theorem stageRequests_moves (body : OccurrenceId) (requests : List BeginRequest) (priorities : List (Option Int))
+    (state : State) :
+    (∀ o ∈ (Feature.MultiInstance.stageRequests body requests priorities state).occurrences,
       o ∈ state.occurrences ∨ o.continuation = .multiInstance body) ∧
-      ∀ request, Laws.State.Queued (Feature.MultiInstance.stageRequests body requests state) request →
+      ∀ request, Laws.State.Queued (Feature.MultiInstance.stageRequests body requests priorities state) request →
         Laws.State.Queued state request := by
-  unfold Feature.MultiInstance.stageRequests
-  induction requests generalizing state with
-  | nil => exact ⟨fun _ present => .inl present, fun _ queued => queued⟩
+  induction requests generalizing priorities state with
+  | nil => rw [stageRequests_nil]; exact ⟨fun _ present => .inl present, fun _ queued => queued⟩
   | cons request rest ih =>
-    simp only [List.foldl_cons]
-    obtain ⟨occurrences, queued⟩ := ih (state.openInstanceJob state.logicalTimeMs request.element request.scope body).1
+    rw [stageRequests_cons]
+    obtain ⟨occurrences, queued⟩ := ih priorities.tail (state.openInstanceJob state.logicalTimeMs priorities.head?.join request.element request.scope body).1
     obtain ⟨added, signals, tokens⟩ :=
-      Laws.State.openInstanceJob_moves state state.logicalTimeMs request.element request.scope body
+      Laws.State.openInstanceJob_moves state state.logicalTimeMs priorities.head?.join request.element request.scope body
     exact ⟨fun o present => (occurrences o present).elim (added o) .inr, fun request inside =>
       (queued request inside).imp (signals ▸ ·) (tokens ▸ ·)⟩
 
 /-- Where the body's element stages its instances (`Program.stagesInstances`), generating them stages the requests
 `keyedFold` leaves, oldest first, in its state, and sets its run. -/
 theorem generate_staged_eq (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run : MultiInstanceRun)
-    (state : State) (staged : ctx.program.stagesInstances run.element = true) :
-    Feature.MultiInstance.generate ctx loop items run state =
+    (priorities : List (Option Int)) (state : State) (staged : ctx.program.stagesInstances run.element = true) :
+    Feature.MultiInstance.generate ctx loop items run priorities state =
       Feature.MultiInstance.setRun (Feature.MultiInstance.stageRequests run.occurrence
-        (keyedFold ctx loop items run state).2.2.reverse (keyedFold ctx loop items run state).1)
+        (keyedFold ctx loop items run state).2.2.reverse priorities (keyedFold ctx loop items run state).1)
         (keyedFold ctx loop items run state).2.1 := by
   unfold Feature.MultiInstance.generate Feature.MultiInstance.enterInstances
   simp only [staged, ↓reduceIte]
@@ -1009,11 +1021,12 @@ theorem generate_staged_eq (ctx : Ctx) (loop : MultiInstance) (items : Array Val
 /-- Where the body's element stages its instances, generating a run's instances, whose instances are keyed from their
 list view, sets a run whose instances are keyed from the list fold's list and stages the list fold's requests. -/
 theorem stageInstances_list (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run : MultiInstanceRun)
-    (state : State) (staged : ctx.program.stagesInstances run.element = true) (slots : run.iterations = Iteration.slotsOf run.instances)
+    (priorities : List (Option Int)) (state : State) (staged : ctx.program.stagesInstances run.element = true)
+    (slots : run.iterations = Iteration.slotsOf run.instances)
     (bounded : ∀ index ∈ Feature.MultiInstance.opening loop.mode run, index < run.instances.length) :
-    Feature.MultiInstance.generate ctx loop items run state =
+    Feature.MultiInstance.generate ctx loop items run priorities state =
       Feature.MultiInstance.setRun
-        (Feature.MultiInstance.stageRequests run.occurrence (listFold ctx loop items run state).2.2
+        (Feature.MultiInstance.stageRequests run.occurrence (listFold ctx loop items run state).2.2 priorities
           (listFold ctx loop items run state).1)
         { run with iterations := Iteration.slotsOf (listFold ctx loop items run state).2.1,
                    begun := (keyedFold ctx loop items run state).2.1.begun,
@@ -1021,30 +1034,30 @@ theorem stageInstances_list (ctx : Ctx) (loop : MultiInstance) (items : Array Va
   obtain ⟨first, second, third⟩ := enterFold_sim (enterAt ctx loop items run) (requestOf run)
     (Feature.MultiInstance.opening loop.mode run) state run.instances run [] slots bounded
   rw [List.reverse_nil] at first second third
-  rw [generate_staged_eq ctx loop items run state staged]
+  rw [generate_staged_eq ctx loop items run priorities state staged]
   unfold keyedFold listFold
   rw [first, second, third, List.reverse_reverse]
 
 /-- Where the body's element does not stage its instances, generating them begins them. -/
 theorem generate_begins (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run : MultiInstanceRun)
-    (state : State) (unstaged : ctx.program.stagesInstances run.element = false) :
-    Feature.MultiInstance.generate ctx loop items run state = Feature.MultiInstance.beginInstances ctx loop items run state := by
+    (priorities : List (Option Int)) (state : State) (unstaged : ctx.program.stagesInstances run.element = false) :
+    Feature.MultiInstance.generate ctx loop items run priorities state = Feature.MultiInstance.beginInstances ctx loop items run state := by
   unfold Feature.MultiInstance.generate
   simp only [unstaged, Bool.false_eq_true, ↓reduceIte]
 
 /-- Where the body's element stages its instances, generating a coherent body's instances, from a state where it keeps
 what it keeps while it enters, leaves the shape `Shaped` says, whatever the loop of the body's element (R-01). -/
 theorem stageInstances_shape (ops : MultiInstanceOps program inv settled) {ctx : Ctx} {loop : MultiInstance}
-    {items : Array Value} {run : MultiInstanceRun} {state : State} (coherent : Laws.State.Coherent run)
+    {items : Array Value} {run : MultiInstanceRun} {priorities : List (Option Int)} {state : State} (coherent : Laws.State.Coherent run)
     (entering : Entering inv settled run state run.instances []) (staged : ctx.program.stagesInstances run.element = true) :
-    ∃ queued instances count active, Feature.MultiInstance.generate ctx loop items run state =
+    ∃ queued instances count active, Feature.MultiInstance.generate ctx loop items run priorities state =
         Feature.MultiInstance.setRun queued (begunRun run instances count active) ∧
       Shaped ctx loop state run queued instances count active := by
   have dense := Laws.State.iterations_slotsOf coherent.dense
   have indexed := Coherent.indexed coherent
   have bounded : ∀ index ∈ Feature.MultiInstance.opening loop.mode run, index < run.instances.length :=
     fun index inside => (List.getElem?_eq_some_iff.mp (opening_waiting indexed inside)).1
-  have eq := stageInstances_list ctx loop items run state staged dense bounded
+  have eq := stageInstances_list ctx loop items run priorities state staged dense bounded
   have keyed := keyedFold_coherent ctx loop items state coherent
   rw [keyedFold_run ctx loop items run state dense bounded] at keyed
   generalize (keyedFold ctx loop items run state).2.1.active = running at eq keyed
@@ -1053,7 +1066,7 @@ theorem stageInstances_shape (ops : MultiInstanceOps program inv settled) {ctx :
   rw [eq]
   generalize listFold ctx loop items run state = result at opened keyed
   obtain ⟨current, instances, requests⟩ := result
-  obtain ⟨scopes, slots, variables, tail⟩ := stageRequests_frame run.occurrence requests current
+  obtain ⟨scopes, slots, variables, tail⟩ := stageRequests_frame run.occurrence requests priorities current
   obtain ⟨signals, tokens, -⟩ := tail
   exact ⟨_, instances, count, running, rfl, opening_shaped ops coherent entering opened keyed scopes slots variables
     signals tokens⟩
@@ -1062,17 +1075,17 @@ theorem stageInstances_shape (ops : MultiInstanceOps program inv settled) {ctx :
 what it keeps while it enters, stages them in a state it then sets the body's slot record in, as `Opened` says (R-01).
 -/
 theorem stageInstances_spec {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {loop : MultiInstance}
-    {items : Array Value} {run : MultiInstanceRun} {state : State} (coherent : Laws.State.Coherent run)
+    {items : Array Value} {run : MultiInstanceRun} {priorities : List (Option Int)} {state : State} (coherent : Laws.State.Coherent run)
     (entering : Entering inv settled run state run.instances [])
     (staged : ctx.program.stagesInstances run.element = true) :
-    ∃ queued instances count active, Feature.MultiInstance.generate ctx loop items run state =
+    ∃ queued instances count active, Feature.MultiInstance.generate ctx loop items run priorities state =
         Feature.MultiInstance.setRun queued (begunRun run instances count active) ∧
       Opened inv settled ctx loop state run queued instances count active := by
   have dense := Laws.State.iterations_slotsOf coherent.dense
   have indexed := Coherent.indexed coherent
   have bounded : ∀ index ∈ Feature.MultiInstance.opening loop.mode run, index < run.instances.length :=
     fun index inside => (List.getElem?_eq_some_iff.mp (opening_waiting indexed inside)).1
-  have eq := stageInstances_list ctx loop items run state staged dense bounded
+  have eq := stageInstances_list ctx loop items run priorities state staged dense bounded
   have keyed := keyedFold_coherent ctx loop items state coherent
   rw [keyedFold_run ctx loop items run state dense bounded] at keyed
   generalize (keyedFold ctx loop items run state).2.1.active = running at eq keyed
@@ -1101,7 +1114,7 @@ theorem stageInstances_spec {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv 
     obtain rfl := Iteration.active.inj (Option.some.inj at_)
     have runs : current.slots = state.slots := opened.slots
     exact unissued ((ops.placed state other entering.1 (runs ▸ inside)) _ slot).1
-  obtain ⟨scopes, slots, variables, tail⟩ := stageRequests_frame run.occurrence requests current
+  obtain ⟨scopes, slots, variables, tail⟩ := stageRequests_frame run.occurrence requests priorities current
   obtain ⟨signals, tokens, -⟩ := tail
   exact ⟨_, instances, count, running, rfl,
     { toShaped := opening_shaped ops coherent entering opened keyed scopes slots variables signals tokens
@@ -1113,9 +1126,9 @@ occurrences, the feature slots and the queues of `state`, where the body keeps w
 request in a scope occurrence of its own issued since `state`, of the body's looping, unstarted element, which stages
 its instances. -/
 structure Staged (inv : State → Prop) (settled : State → OccurrenceId → Prop) (ctx : Ctx) (loop : MultiInstance)
-    (state current : State) (run : MultiInstanceRun) (requests : List BeginRequest) (instances : List Iteration)
-    (count : Nat) (active : ActiveIndex) : Prop where
-  shaped : Shaped ctx loop state run (Feature.MultiInstance.stageRequests run.occurrence requests current) instances
+    (state current : State) (run : MultiInstanceRun) (requests : List BeginRequest) (priorities : List (Option Int))
+    (instances : List Iteration) (count : Nat) (active : ActiveIndex) : Prop where
+  shaped : Shaped ctx loop state run (Feature.MultiInstance.stageRequests run.occurrence requests priorities current) instances
     count active
   requested : Requested run (Feature.MultiInstance.opening loop.mode run) instances requests
   occurrences : current.occurrences = state.occurrences
@@ -1133,18 +1146,18 @@ structure Staged (inv : State → Prop) (settled : State → OccurrenceId → Pr
 /-- Where the body's element stages its instances, generating a coherent body's instances, from a state where it keeps
 what it keeps while it enters, stages them as `Staged` says and sets the body's slot record (R-01). -/
 theorem stageInstances_staged {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {loop : MultiInstance}
-    {items : Array Value} {run : MultiInstanceRun} {state : State} (coherent : Laws.State.Coherent run)
+    {items : Array Value} {run : MultiInstanceRun} {priorities : List (Option Int)} {state : State} (coherent : Laws.State.Coherent run)
     (entering : Entering inv settled run state run.instances [])
     (staged : ctx.program.stagesInstances run.element = true) :
-    ∃ current requests instances count active, Feature.MultiInstance.generate ctx loop items run state =
-        Feature.MultiInstance.setRun (Feature.MultiInstance.stageRequests run.occurrence requests current)
+    ∃ current requests instances count active, Feature.MultiInstance.generate ctx loop items run priorities state =
+        Feature.MultiInstance.setRun (Feature.MultiInstance.stageRequests run.occurrence requests priorities current)
           (begunRun run instances count active) ∧
-      Staged inv settled ctx loop state current run requests instances count active := by
+      Staged inv settled ctx loop state current run requests priorities instances count active := by
   have dense := Laws.State.iterations_slotsOf coherent.dense
   have indexed := Coherent.indexed coherent
   have bounded : ∀ index ∈ Feature.MultiInstance.opening loop.mode run, index < run.instances.length :=
     fun index inside => (List.getElem?_eq_some_iff.mp (opening_waiting indexed inside)).1
-  have eq := stageInstances_list ctx loop items run state staged dense bounded
+  have eq := stageInstances_list ctx loop items run priorities state staged dense bounded
   have keyed := keyedFold_coherent ctx loop items state coherent
   rw [keyedFold_run ctx loop items run state dense bounded] at keyed
   generalize (keyedFold ctx loop items run state).2.1.active = running at eq keyed
@@ -1153,7 +1166,7 @@ theorem stageInstances_staged {ctx : Ctx} (ops : MultiInstanceOps ctx.program in
   rw [eq]
   generalize listFold ctx loop items run state = result at opened keyed
   obtain ⟨current, instances, requests⟩ := result
-  obtain ⟨scopes, slots, variables, tail⟩ := stageRequests_frame run.occurrence requests current
+  obtain ⟨scopes, slots, variables, tail⟩ := stageRequests_frame run.occurrence requests priorities current
   obtain ⟨signals, tokens, -⟩ := tail
   obtain ⟨picked, indices, named, active⟩ := opened.requested
   have nodupSlots : picked.Nodup := List.Pairwise.of_map (·.1) (fun _ _ differs same => differs (congrArg _ same))
@@ -1204,10 +1217,11 @@ theorem behaveBody_spec {ctx : Ctx} {header : Header} {envelope : Envelope} {loo
     {occurrence : Occurrence} {scope : ScopeOccurrenceId} {state after : State}
     (ran : Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after) :
     (∃ writes, after = state.signal (.complete occurrence.id .outgoing (.values writes) .outward)) ∨
-      ∃ locals strings count items, 0 < count ∧ ∃ facts,
+      ∃ locals strings count items, 0 < count ∧ ∃ facts priorities,
         after = Feature.MultiInstance.generate ctx loop items
           { scope, element := header.id, occurrence := occurrence.id, members := items, strings,
-            iterations := Iteration.slotsOf (List.replicate count .waiting) } ((state.bindLocals scope locals).recordWrites facts) := by
+            iterations := Iteration.slotsOf (List.replicate count .waiting) } priorities
+          ((state.bindLocals scope locals).recordWrites facts) := by
   unfold Feature.MultiInstance.behaveBody at ran
   simp only [bind, Except.bind] at ran
   split at ran
@@ -1220,7 +1234,7 @@ theorem behaveBody_spec {ctx : Ctx} {header : Header} {envelope : Envelope} {loo
       split at ran
       · cases ran
       cases ran
-      refine .inr ⟨_, _, _, _, Nat.pos_of_ne_zero fun empty => ?_, _, by rw [← Laws.State.waitingFor_eq]⟩
+      refine .inr ⟨_, _, _, _, Nat.pos_of_ne_zero fun empty => ?_, _, _, by rw [← Laws.State.waitingFor_eq]⟩
       subst empty
       exact nonempty rfl
 
@@ -1268,7 +1282,8 @@ structure EndsInstance (ctx : Ctx) (body : OccurrenceId) (scope : ScopeOccurrenc
     Feature.MultiInstance.holdsCounts ctx (state.ownVariables scope) (Feature.MultiInstance.instanceCounts index) = true
   ends : ∃ results counted, Counted ctx.positionLe state scope (recorded run index how results) counted ∧
     (after = Feature.MultiInstance.finish ctx loop (recorded run index how results) counted ∨
-      ∃ items, after = Feature.MultiInstance.generate ctx loop items (recorded run index how results) counted)
+      ∃ items priorities, after = Feature.MultiInstance.generate ctx loop items (recorded run index how results) priorities
+        counted)
   /-- Read off the counts (`EndsInstance.exhausted`). -/
   exhausts : (Laws.State.endedBy run index how).allEnded = true →
     ∃ results counted, Counted ctx.positionLe state scope (recorded run index how results) counted ∧
@@ -1337,9 +1352,9 @@ theorem count_completes {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurren
       | (have _ : Feature.MultiInstance.counterLocals ctx (Feature.MultiInstance.bodyCounts loop
             (run.fill index output).iterations.size (run.fill index output).completed) = [] := by assumption
          cases ran
-         first | exact ⟨_, _, .left _ _ _ _, .inl rfl⟩ | exact ⟨_, _, ⟨_, .inl rfl⟩, .inr ⟨_, rfl⟩⟩)
+         first | exact ⟨_, _, .left _ _ _ _, .inl rfl⟩ | exact ⟨_, _, ⟨_, .inl rfl⟩, .inr ⟨_, _, rfl⟩⟩)
       | (cases ran
-         first | exact ⟨_, _, .wrote _ _ _ _ _ _ _, .inl rfl⟩ | exact ⟨_, _, ⟨_, .inr ⟨_, _, _, rfl⟩⟩, .inr ⟨_, rfl⟩⟩)
+         first | exact ⟨_, _, .wrote _ _ _ _ _ _ _, .inl rfl⟩ | exact ⟨_, _, ⟨_, .inr ⟨_, _, _, rfl⟩⟩, .inr ⟨_, _, rfl⟩⟩)
   case exhausts =>
     simp only [recorded_eq, Laws.State.endedBy]
     repeat' split at ran
@@ -1357,13 +1372,13 @@ structure Stands (ctx : Ctx) (body : OccurrenceId) (scope : ScopeOccurrenceId) (
   found : Feature.MultiInstance.runOf? state body = some run
   looped : LoopOf ctx.program run.element loop
   named : run.activeIndex scope = some index
-  stood : ∃ writes, after = Feature.MultiInstance.stand run index scope writes state
+  stood : ∃ writes priority, after = Feature.MultiInstance.stand run index scope writes priority state
 
 /-- `MultiInstance.stand` sets the record whose slot keeps the writes, then opens the job's anchor. -/
 theorem stand_eq (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId) (writes : List (String × Value))
-    (state : State) : Feature.MultiInstance.stand run index scope writes state =
+    (priority : Option Int) (state : State) : Feature.MultiInstance.stand run index scope writes priority state =
       ((Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }).openInstanceAfterJob
-        state.logicalTimeMs run.element scope run.occurrence).1 := by
+        state.logicalTimeMs priority run.element scope run.occurrence).1 := by
   unfold Feature.MultiInstance.stand
   rfl
 
@@ -1392,9 +1407,11 @@ theorem instanceCompleted_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : O
   · cases after_ : loop.asyncAfter
     · simp only [job, after_, Bool.false_eq_true, ↓reduceIte] at ran
       exact .inl ⟨run, loop, index, count_completes found looped indexed ran⟩
-    · simp only [job, after_, Bool.false_eq_true, ↓reduceIte] at ran
+    · simp only [job, after_, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at ran
+      split at ran
+      · cases ran
       cases ran
-      exact .inr ⟨run, loop, index, found, looped, indexed, _, rfl⟩
+      exact .inr ⟨run, loop, index, found, looped, indexed, _, _, rfl⟩
   · simp only [job, ↓reduceIte] at ran
     cases kept : run.awaiting[index]? with
     | none => simp only [kept] at ran; cases ran
@@ -1443,8 +1460,10 @@ theorem instanceEnded_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : Occur
     · simp only [bind, Except.bind] at ran
       split at ran
       · cases ran
-      · cases ran
-        exact ⟨run.results, _, ⟨_, .inl rfl⟩, .inr ⟨_, rfl⟩⟩
+      · split at ran
+        · cases ran
+        cases ran
+        exact ⟨run.results, _, ⟨_, .inl rfl⟩, .inr ⟨_, _, rfl⟩⟩
   · refine ⟨run.results, _, .left _ _ _ _, ?_⟩
     rw [ite_eq_left (show (recorded run index .terminated run.results).allEnded = true from recordedRun ▸ all)] at ran
     cases ran
@@ -1650,18 +1669,18 @@ theorem beginInstances_signals (ctx : Ctx) (loop : MultiInstance) (items : Array
 /-- Generating a body's instances queues the begins of the instances it begins, in the running batch, and none when it
 stages them (R-01). -/
 theorem generate_signals (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run : MultiInstanceRun)
-    (state : State) : ∃ begins : List BeginRequest,
-      (Feature.MultiInstance.generate ctx loop items run state).batchSignals = state.batchSignals ++ begins.map .begin ∧
-        (Feature.MultiInstance.generate ctx loop items run state).queuedSignals = state.queuedSignals ∧
+    (priorities : List (Option Int)) (state : State) : ∃ begins : List BeginRequest,
+      (Feature.MultiInstance.generate ctx loop items run priorities state).batchSignals = state.batchSignals ++ begins.map .begin ∧
+        (Feature.MultiInstance.generate ctx loop items run priorities state).queuedSignals = state.queuedSignals ∧
         ∀ request ∈ begins, ∃ scope, request = instanceRequest run scope := by
   cases staged : ctx.program.stagesInstances run.element
-  · rw [generate_begins ctx loop items run state staged]
+  · rw [generate_begins ctx loop items run priorities state staged]
     exact beginInstances_signals ctx loop items run state
-  · rw [generate_staged_eq ctx loop items run state staged]
+  · rw [generate_staged_eq ctx loop items run priorities state staged]
     have folded := keyedFold_signals ctx loop items run state
     generalize keyedFold ctx loop items run state = result at folded
     obtain ⟨current, begun, requests⟩ := result
-    obtain ⟨-, -, -, tail⟩ := stageRequests_frame run.occurrence requests.reverse current
+    obtain ⟨-, -, -, tail⟩ := stageRequests_frame run.occurrence requests.reverse priorities current
     obtain ⟨signals, -, batch⟩ := tail
     refine ⟨[], ?_, ?_, fun _ none => by cases none⟩
     · rw [setRun_eq]

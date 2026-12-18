@@ -985,13 +985,13 @@ theorem openJob_wellFormed {s : State} (formed : WellFormed program s) (detail :
 
 /-- A Multi-Instance instance staged behind its job (R-01) in a scope occurrence that stands keeps a state
 well-formed: its reservation is fresh, continues into the issued body `body`, and carries only its job. -/
-theorem openInstanceJob_wellFormed {s : State} (formed : WellFormed program s) (dueMs : Nat) (element : ElementId)
+theorem openInstanceJob_wellFormed {s : State} (formed : WellFormed program s) (dueMs : Nat) (priority : Option Int) (element : ElementId)
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {body : OccurrenceId} (issuedBody : OccurrenceIssued s body)
     (looping : program.stagesInstances element = true)
     (unstarted : ((program.element? element).bind (·.start?)).isSome = false) :
-    WellFormed program (s.openInstanceJob dueMs element scope body).1 := by
-  rw [openInstanceJob_eq s dueMs element scope body]
-  obtain ⟨made, created, phase⟩ := created_job_kind (s.definitionSuspended scope) element { phase := .staged, dueMs }
+    WellFormed program (s.openInstanceJob dueMs priority element scope body).1 := by
+  rw [openInstanceJob_eq s dueMs priority element scope body]
+  obtain ⟨made, created, phase⟩ := created_job_kind (s.definitionSuspended scope) element { phase := .staged, dueMs, priority }
   rw [created]
   have reserves := reserve_reserves s element scope .element (.multiInstance body)
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed ⟨fun _ same => by cases same; exact issuedBody, nofun⟩ stands
@@ -1046,10 +1046,10 @@ theorem openInstanceJob_wellFormed {s : State} (formed : WellFormed program s) (
       exact ⟨reserves.unbegun, reserves.role.trans role_staged.symm, stands_staged.mpr ⟨rfl, by simp [placeFor], looping, unstarted⟩⟩
 
 /-- A staged instance (R-01) keeps what has settled: its reservation is fresh and unbegun, and it queues nothing. -/
-theorem openInstanceJob_settled {s : State} (formed : WellFormed program s) (dueMs : Nat) (element : ElementId)
+theorem openInstanceJob_settled {s : State} (formed : WellFormed program s) (dueMs : Nat) (priority : Option Int) (element : ElementId)
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (body : OccurrenceId) {id : OccurrenceId}
-    (settled : Settled s id) : Settled (s.openInstanceJob dueMs element scope body).1 id := by
-  rw [openInstanceJob_eq s dueMs element scope body, putItem_eq]
+    (settled : Settled s id) : Settled (s.openInstanceJob dueMs priority element scope body).1 id := by
+  rw [openInstanceJob_eq s dueMs priority element scope body, putItem_eq]
   have reserves := reserve_reserves s element scope .element (.multiInstance body)
   have fresh : ¬ OccurrenceIssued s (s.reserve element scope .element (.multiInstance body)).2.id :=
     reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands)

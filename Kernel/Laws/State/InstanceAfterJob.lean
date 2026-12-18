@@ -24,11 +24,11 @@ theorem element_ne_job : ActivationRole.element ≠ .job := nofun
 /-- An instance's `asyncAfter` job (R-04) opened in a scope occurrence that stands keeps a state well-formed: its
 anchor is fresh, so no item and nothing queued names it, continues into the issued body `body` on the job counter of
 an element that is no start Event, and carries only its job, at the `job` site. -/
-theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program s) (dueMs : Nat) {element : ElementId}
+theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program s) (dueMs : Nat) (priority : Option Int) {element : ElementId}
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {body : OccurrenceId} (issuedBody : OccurrenceIssued s body) :
-    WellFormed program (s.openInstanceAfterJob dueMs element scope body).1 := by
-  rw [openInstanceAfterJob_eq s dueMs element scope body]
-  obtain ⟨made, created, phase⟩ := created_job_kind (s.definitionSuspended scope) element { phase := .counted, dueMs }
+    WellFormed program (s.openInstanceAfterJob dueMs priority element scope body).1 := by
+  rw [openInstanceAfterJob_eq s dueMs priority element scope body]
+  obtain ⟨made, created, phase⟩ := created_job_kind (s.definitionSuspended scope) element { phase := .counted, dueMs, priority }
   rw [created]
   have reserves := reserve_reserves s element scope .job (.multiInstance body)
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed ⟨fun _ same => by cases same; exact issuedBody, nofun⟩ stands
@@ -91,10 +91,10 @@ theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program
 
 /-- An instance's `asyncAfter` job (R-04) keeps what has settled: its anchor is fresh and unbegun, and it queues
 nothing. -/
-theorem openInstanceAfterJob_settled {s : State} (formed : WellFormed program s) (dueMs : Nat) (element : ElementId)
+theorem openInstanceAfterJob_settled {s : State} (formed : WellFormed program s) (dueMs : Nat) (priority : Option Int) (element : ElementId)
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (body : OccurrenceId) {id : OccurrenceId}
-    (settled : Settled s id) : Settled (s.openInstanceAfterJob dueMs element scope body).1 id := by
-  rw [openInstanceAfterJob_eq s dueMs element scope body, putItem_eq]
+    (settled : Settled s id) : Settled (s.openInstanceAfterJob dueMs priority element scope body).1 id := by
+  rw [openInstanceAfterJob_eq s dueMs priority element scope body, putItem_eq]
   have reserves := reserve_reserves s element scope .job (.multiInstance body)
   have fresh : ¬ OccurrenceIssued s (s.reserve element scope .job (.multiInstance body)).2.id :=
     reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands)

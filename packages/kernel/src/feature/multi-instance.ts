@@ -88,7 +88,7 @@ import {
   outputValues,
 } from "../state.js";
 import {
-  EvaluationTag, collectionItems, ctxPositionLe, evalContext, hold, leaveScope, type Ctx,
+  EvaluationTag, collectionItems, ctxPositionLe, evalContext, hold, jobPriority, leaveScope, type Ctx,
 } from "../hooks.js";
 import { opening, sequential } from "./multi-instance/opening.js";
 
@@ -288,10 +288,15 @@ function beginInstances(ctx: Ctx, loop: MultiInstance, items: readonly Value[], 
 /**
  * Lean's `stageRequests`: stage each request's instance behind its `asyncBefore` job (R-01, C2), in the order given: a
  * reservation of the element in the request's scope occurrence, continuing into the body `body`, with its job
- * (`openInstanceJob`).
+ * (`openInstanceJob`) and the priority its creator evaluated for it, `priorities` in the same order
+ * (`instancePriorities`). Every request is staged whatever `priorities` holds; `generate` passes one per request.
  */
-function stageRequests(body: OccurrenceId, requests: readonly BeginRequest[], state: State): State {
-  return requests.reduce((current, request) => openInstanceJob(current, current.logicalTimeMs, request.element, request.scope, body)[0], state);
+function stageRequests(body: OccurrenceId, requests: readonly BeginRequest[], priorities: readonly (string | null)[], state: State): State {
+  return requests.reduce(
+    (current, request, index) =>
+      openInstanceJob(current, current.logicalTimeMs, priorities[index] ?? null, request.element, request.scope, body)[0],
+    state,
+  );
 }
 
 /**
@@ -300,10 +305,34 @@ function stageRequests(body: OccurrenceId, requests: readonly BeginRequest[], st
  * entered as `beginInstances` enters them, and each is then staged in item order instead of begun, so nothing begins
  * until a job runs. An effect host's instances begin, as its effect's wait stands for each instance's job (CIB-EXT-0001).
  */
-function generate(ctx: Ctx, loop: MultiInstance, items: readonly Value[], run: MultiInstanceRun, state: State): State {
+function generate(
+  ctx: Ctx, loop: MultiInstance, items: readonly Value[], run: MultiInstanceRun, priorities: readonly (string | null)[], state: State,
+): State {
   if (!programStagesInstances(ctx.program, run.element)) return beginInstances(ctx, loop, items, run, state);
   const [entered, begun, requests] = enterInstances(ctx, loop, items, run, state);
-  return setRun(stageRequests(run.occurrence, requests, entered), begun);
+  return setRun(stageRequests(run.occurrence, requests, priorities, entered), begun);
+}
+
+/**
+ * Lean's `instancePriorities`: the priority of each staged instance's job, in the order `generate` stages the instances,
+ * evaluated as CIB creates the job, in the instance's execution once its locals are set (`jobPriority` in `hooks.ts`,
+ * `DefaultJobPriorityProvider.java:38-46`, `MultiInstanceActivityBehavior.java:76-78`): from the scope occurrence
+ * `enterInstances` enters the instance at, on the state `generate` enters it from, which this reads without keeping.
+ * Empty where the element stages none (R-43).
+ */
+function instancePriorities(
+  ctx: Ctx, loop: MultiInstance, items: readonly Value[], run: MultiInstanceRun, state: State,
+): Result<readonly (string | null)[]> {
+  if (!programStagesInstances(ctx.program, run.element)) return committed([]);
+  const [entered, , requests] = enterInstances(ctx, loop, items, run, state);
+  const source = programJobPrioritySource(ctx.program, run.element, true);
+  const priorities: (string | null)[] = [];
+  for (const request of requests) {
+    const priority = jobPriority(ctx, evalContext(entered, ctx.program, request.scope), source);
+    if (!priority.ok) return priority;
+    priorities.push(priority.value);
+  }
+  return committed(priorities);
 }
 
 /** Lean's `stringsOf`: whether an input collection is a String List (`MultiInstanceRun.strings`). */
@@ -511,8 +540,8 @@ export function enterBody(
  * `Hooks.behaveBody`: read the count or collection, then complete an empty body at once, which withdraws what its
  * begin opened, or set the body's counters in the scope occurrence `scope` its entry entered and begin, or stage, its
  * instances. A read that finds the input unavailable here is an invariant failure: the entry found it available, and
- * nothing between them writes. A loop whose instances stand jobs with a priority source is refused as the body begins
- * (`job-priority-instance`, R-43): staging and standing, pure State operations, do not evaluate a priority yet.
+ * nothing between them writes. A staged instance's job takes the priority evaluated here, before `generate` stages it
+ * (`instancePriorities`, R-43).
  */
 export function behaveBody(
   ctx: Ctx, header: Header, _envelope: Envelope, loop: MultiInstance, occurrence: Occurrence, scope: ScopeOccurrenceId,
@@ -525,16 +554,15 @@ export function behaveBody(
   if (count === 0) {
     return committed(signal(state, completeSignal(occurrence.id, leaveOutgoing, outputValues(written(ctx, loop, strings, [])), WriteRule.Outward)));
   }
-  if ((loop.asyncBefore || loop.asyncAfter) && programJobPrioritySource(ctx.program, header.id, true) !== null) {
-    // dynamic-only(mechanism PLAN:C): R-43's evaluation in an instance's staging and standing; admission refuses every priority (`job.priority`)
-    return failed(FailureTag.Unsupported, "job-priority-instance");
-  }
   const run: MultiInstanceRun = {
     scope, element: header.id, occurrence: occurrence.id, members: items, strings, iterations: waitingFor(count), begun: 0, completed: 0, terminated: 0, active: null,
   };
   const counters = counterLocals(ctx, bodyCounts(loop, count, 0));
   const facts = [...bindingFacts(state, scope, counters, occurrenceSource(state, occurrence.id)), ...openingFacts(ctx, loop, items, run, state)];
-  return committed(generate(ctx, loop, items, run, recordWrites(bindLocals(state, scope, counters), facts)));
+  const bound = recordWrites(bindLocals(state, scope, counters), facts);
+  const priorities = instancePriorities(ctx, loop, items, run, bound);
+  if (!priorities.ok) return failedWith(priorities.failure);
+  return committed(generate(ctx, loop, items, run, priorities.value, bound));
 }
 
 /**
@@ -770,17 +798,23 @@ function countInstance(ctx: Ctx, loop: MultiInstance, found: MultiInstanceRun, i
   if (stop.value || exhausted) return committed(finish(ctx, loop, run, counted));
   const items = nextItems(ctx, loop, run, index + 1, scope, results, state);
   if (!items.ok) return items;
-  return committed(generate(ctx, loop, items.value, run, recordWrites(counted, openingFacts(ctx, loop, items.value, run, counted))));
+  const recorded = recordWrites(counted, openingFacts(ctx, loop, items.value, run, counted));
+  const priorities = instancePriorities(ctx, loop, items.value, run, recorded);
+  if (!priorities.ok) return failedWith(priorities.failure);
+  return committed(generate(ctx, loop, items.value, run, priorities.value, recorded));
 }
 
 /**
  * Lean's `stand`: stand the `asyncAfter` job of the instance at `index` (R-04), which completed in the scope occurrence
  * `scope` with `writes`: its slot keeps the writes (`runAwait`) and the job's anchor opens in `scope`, continuing into the
- * body (`openInstanceAfterJob`). CIB counts the instance only when the job runs (`PvmAtomicOperationActivityEnd` after
- * `asyncAfter`), so nothing of the body changes before it.
+ * body (`openInstanceAfterJob`), with the priority its creator evaluated in the instance's scope occurrence (R-43). CIB
+ * counts the instance only when the job runs (`PvmAtomicOperationActivityEnd` after `asyncAfter`), so nothing of the body
+ * changes before it.
  */
-function stand(run: MultiInstanceRun, index: number, scope: ScopeOccurrenceId, writes: readonly Binding[], state: State): State {
-  return openInstanceAfterJob(setRun(state, runAwait(run, index, writes)), state.logicalTimeMs, run.element, scope, run.occurrence)[0];
+function stand(
+  run: MultiInstanceRun, index: number, scope: ScopeOccurrenceId, writes: readonly Binding[], priority: string | null, state: State,
+): State {
+  return openInstanceAfterJob(setRun(state, runAwait(run, index, writes)), state.logicalTimeMs, priority, run.element, scope, run.occurrence)[0];
 }
 
 /**
@@ -800,7 +834,11 @@ export function instanceCompleted(ctx: Ctx, body: OccurrenceId, occurrence: Occu
     if (kept === null) return semanticFailure(SemanticCause.Invariant, "instance-anchor-not-awaiting");
     return countInstance(ctx, loop, found, index, occurrence.scope, kept, state);
   }
-  if (loop.asyncAfter) return committed(stand(found, index, occurrence.scope, writes, state));
+  if (loop.asyncAfter) {
+    const priority = jobPriority(ctx, evalContext(state, ctx.program, occurrence.scope), programJobPrioritySource(ctx.program, found.element, true));
+    if (!priority.ok) return failedWith(priority.failure);
+    return committed(stand(found, index, occurrence.scope, writes, priority.value, state));
+  }
   return countInstance(ctx, loop, found, index, occurrence.scope, writes, state);
 }
 
@@ -822,5 +860,8 @@ export function instanceEnded(ctx: Ctx, body: OccurrenceId, occurrence: Occurren
   if (runAllEnded(run)) return committed(finish(ctx, loop, run, left));
   const items = nextItems(ctx, loop, run, index + 1, occurrence.scope, [], state);
   if (!items.ok) return items;
-  return committed(generate(ctx, loop, items.value, run, recordWrites(left, openingFacts(ctx, loop, items.value, run, left))));
+  const recorded = recordWrites(left, openingFacts(ctx, loop, items.value, run, left));
+  const priorities = instancePriorities(ctx, loop, items.value, run, recorded);
+  if (!priorities.ok) return failedWith(priorities.failure);
+  return committed(generate(ctx, loop, items.value, run, priorities.value, recorded));
 }

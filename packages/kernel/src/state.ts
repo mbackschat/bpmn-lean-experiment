@@ -1112,15 +1112,19 @@ export function openSubscription(
  * Lean's `State.openInstanceJob`: a Multi-Instance instance staged at its generation behind its `asyncBefore` job (R-01):
  * a fresh reservation of `element` on its own counter in the instance's scope occurrence, continuing into the body
  * `body`, and its job at the `Staged` site, the one opener that pairs that phase, site, counter and continuation (hub
- * class H5). Its run begins the reservation (`fireInstance` in `feature/subscriptions.ts`).
+ * class H5). Its run begins the reservation (`fireInstance` in `feature/subscriptions.ts`). `priority` is the one its
+ * creator evaluated (`instancePriorities` in `feature/multi-instance.ts`).
  */
 export function openInstanceJob(
-  state: State, dueMs: number, element: ElementId, scope: ScopeOccurrenceId, body: OccurrenceId,
+  state: State, dueMs: number, priority: string | null, element: ElementId, scope: ScopeOccurrenceId, body: OccurrenceId,
 ): readonly [State, OpenItem] {
   const [reserved, held] = reserve(state, element, scope, ActivationRole.Element, { tag: ContinuationTag.MultiInstance, body });
   const [positioned, position] = issuePosition(reserved);
   const [issued, id] = issueItem(positioned, held.id, ItemRole.Subscription);
-  const detail = { phase: { tag: JobPhaseTag.Staged } as const, dueMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
+  const detail = {
+    phase: { tag: JobPhaseTag.Staged } as const, dueMs, retries: null, failures: 0, ...(priority === null ? {} : { priority }),
+    cancellable: false, incidentHeld: false,
+  };
   const kind = openKindCreated((definition) => definitionSuspended(state, scope, definition), element, { tag: OpenKindTag.Job, detail });
   const item: OpenItem = { id, position, kind, element, scope, site: { tag: ItemSiteTag.Staged } };
   return [putItem(issued, item, held), item];
@@ -1131,15 +1135,19 @@ export function openInstanceJob(
  * completed: a fresh reservation of `element` on its job counter in the instance's scope occurrence `scope`, continuing
  * into the body `body`, and its job at the job site in the `Counted` phase, the one opener that pairs that phase, site,
  * counter and continuation (hub class H5). Its run completes the anchor by no flow (`fireJob` in
- * `feature/subscriptions.ts`), whose continuation counts the instance.
+ * `feature/subscriptions.ts`), whose continuation counts the instance. `priority` is the one its creator evaluated
+ * (`instanceCompleted` in `feature/multi-instance.ts`).
  */
 export function openInstanceAfterJob(
-  state: State, dueMs: number, element: ElementId, scope: ScopeOccurrenceId, body: OccurrenceId,
+  state: State, dueMs: number, priority: string | null, element: ElementId, scope: ScopeOccurrenceId, body: OccurrenceId,
 ): readonly [State, OpenItem] {
   const [reserved, anchor] = reserve(state, element, scope, ActivationRole.Job, { tag: ContinuationTag.MultiInstance, body });
   const [positioned, position] = issuePosition(reserved);
   const [issued, id] = issueItem(positioned, anchor.id, ItemRole.Subscription);
-  const detail = { phase: { tag: JobPhaseTag.Counted } as const, dueMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
+  const detail = {
+    phase: { tag: JobPhaseTag.Counted } as const, dueMs, retries: null, failures: 0, ...(priority === null ? {} : { priority }),
+    cancellable: false, incidentHeld: false,
+  };
   const kind = openKindCreated((definition) => definitionSuspended(state, scope, definition), element, { tag: OpenKindTag.Job, detail });
   const item: OpenItem = { id, position, kind, element, scope, site: { tag: ItemSiteTag.Job } };
   return [putItem(issued, item, anchor), item];

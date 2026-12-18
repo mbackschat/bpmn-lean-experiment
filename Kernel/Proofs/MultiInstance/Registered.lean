@@ -42,30 +42,30 @@ open Kernel.Proofs.Frame (phases_alongside closurePhases_alongside bodyPhases_al
 /-- A body's instances, entered and queued, or staged where the element stages them (R-01), from a state that keeps the
 invariant and places the body, its loop the one its element carries and its slots of a sequential body's shape, keep
 the invariant once their slot record is set. -/
-theorem generate_framed {ctx : Ctx} {loop : MultiInstance} {items : Array Value} {state : State}
+theorem generate_framed {ctx : Ctx} {loop : MultiInstance} {items : Array Value} {priorities : List (Option Int)} {state : State}
     {base : MultiInstanceRun} (coherent : Laws.State.Coherent base)
     (entering : Laws.MultiInstance.Entering (WellFormed ctx.program) Laws.State.Settled base state base.instances [])
     (framed : RunsFramed ctx.program state) (placed : RunPlaced state base)
     (sequential : loop.mode = .sequential → SequentialSlots base) (fits : OutputsFit base loop)
     (looped : LoopOf ctx.program base.element loop) :
-    RunsFramed ctx.program (Feature.MultiInstance.generate ctx loop items base state) := by
+    RunsFramed ctx.program (Feature.MultiInstance.generate ctx loop items base priorities state) := by
   have ops := Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program
   obtain ⟨queued, instances, rest⟩ : ∃ queued instances, ∃ count running,
-      Feature.MultiInstance.generate ctx loop items base state =
+      Feature.MultiInstance.generate ctx loop items base priorities state =
         Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running) ∧
       Laws.MultiInstance.Shaped ctx loop state base queued instances count running ∧
       ∀ o ∈ state.occurrences, o ∈ queued.occurrences := by
     cases staged : ctx.program.stagesInstances base.element
-    · rw [Laws.MultiInstance.generate_begins _ _ _ _ _ staged]
+    · rw [Laws.MultiInstance.generate_begins _ _ _ _ _ _ staged]
       obtain ⟨queued, instances, rest⟩ :=
         Laws.MultiInstance.beginInstances_spec (items := items) ops coherent entering staged
       obtain ⟨count, running, ran, begun⟩ := rest
       exact ⟨queued, instances, count, running, ran, begun.toShaped, fun _ present => begun.occurrences ▸ present⟩
     · obtain ⟨current, requests, rest⟩ :=
-        Laws.MultiInstance.stageInstances_staged (items := items) ops coherent entering staged
+        Laws.MultiInstance.stageInstances_staged (items := items) (priorities := priorities) ops coherent entering staged
       obtain ⟨instances, count, running, rest⟩ := rest
       exact ⟨_, instances, count, running, rest.1, rest.2.shaped, fun _ present =>
-        Laws.MultiInstance.stageRequests_mem_of _ _ _ (rest.2.occurrences ▸ present)⟩
+        Laws.MultiInstance.stageRequests_mem_of _ _ _ _ (rest.2.occurrences ▸ present)⟩
   obtain ⟨count, running, ran, rest⟩ := rest
   obtain ⟨begun, grown⟩ := rest
   rw [ran]
@@ -139,7 +139,7 @@ theorem behaveBody_framed {ctx : Ctx} {header : Header} {envelope : Envelope} {l
   rcases Laws.MultiInstance.behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
   · have same := Laws.State.signal_eq state (.complete occurrence.id .outgoing (.values writes) .outward)
     exact framed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]))
-  obtain ⟨count, items, _, ⟨facts, rfl⟩⟩ := rest
+  obtain ⟨count, items, _, ⟨facts, priorities, rfl⟩⟩ := rest
   have entered := behaveBody_entering ops entry formed present begun frame.scopes
     (congrArg (·.multiInstances) frame.slots) locals strings count items facts
   have same := Laws.State.bindLocals_same state scope locals
@@ -177,11 +177,11 @@ theorem instanceLeft_framed {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccu
   have ops := Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program
   rcases ended with ⟨run, loop, index, found⟩ | ⟨run, loop, index, stood⟩
   rotate_left
-  · obtain ⟨writes', rfl⟩ := stood.stood
+  · obtain ⟨writes', priority, rfl⟩ := stood.stood
     have member := Laws.MultiInstance.found_mem stood.found
     have set := setRun_framed framed.keyed (fun other inside _ => framed.framed other inside)
       ((framed.framed run member).awaiting index writes')
-    obtain ⟨-, grown, -, frame⟩ := stand_moves run index scope writes' state
+    obtain ⟨-, grown, -, frame⟩ := stand_moves run index scope writes' priority state
     refine set.carry (.grow (fun entry inside => .inl ?_) (fun entry inside => ?_) (by rw [frame.2])
       fun o present => grown o ?_)
     · rw [frame.1] at inside; rwa [Laws.MultiInstance.setRun_eq]
@@ -203,7 +203,7 @@ theorem instanceLeft_framed {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccu
         (Laws.MultiInstance.recorded run index how results)) (.write target counts rule)
       exact leftFramed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]))
   have recordedFramed := countedFramed.framed _ present
-  rcases ended with rfl | ⟨items, rfl⟩
+  rcases ended with rfl | ⟨items, priorities, rfl⟩
   · obtain ⟨written, same, _⟩ := Laws.MultiInstance.finish_spec ctx loop
       (Laws.MultiInstance.recorded run index how results) counted
     rw [same]

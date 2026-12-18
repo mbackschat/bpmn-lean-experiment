@@ -354,11 +354,12 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
   recordWrites _ facts formed := ⟨Laws.State.recordWrites_wellFormed formed facts, fun _ settled => by
     rw [Laws.State.recordWrites_eq]; exact settled⟩
   hold _ _ formed member := hold_wellFormed formed member
-  stage _ element _ body dueMs formed stands _ settled looping _ :=
-    ⟨Laws.State.openInstanceJob_wellFormed formed dueMs element stands settled.1 looping (Laws.Step.looping_unstarted looping),
-      fun _ held => Laws.State.openInstanceJob_settled formed dueMs element stands body held,
-      (Laws.State.openInstanceJob_frame _ dueMs element _ body).2.2 formed.issuer⟩
-  standAfter state run index scope writes formed member slot stands _ := by
+  stage _ element _ body dueMs priority formed stands _ settled looping _ :=
+    ⟨Laws.State.openInstanceJob_wellFormed formed dueMs priority element stands settled.1 looping
+        (Laws.Step.looping_unstarted looping),
+      fun _ held => Laws.State.openInstanceJob_settled formed dueMs priority element stands body held,
+      (Laws.State.openInstanceJob_frame _ dueMs priority element _ body).2.2 formed.issuer⟩
+  standAfter state run index scope writes _ formed member slot stands _ := by
     have body := formed.settled.bodies run member
     have kept := Proofs.MultiInstance.settled_setRun (next := { run with awaiting := run.awaiting.insert index writes })
       formed.settled body
@@ -384,8 +385,8 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
         (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) run.occurrence := by
       rw [Laws.MultiInstance.setRun_eq]; exact body.1
     rw [Laws.MultiInstance.stand_eq]
-    refine ⟨set, Laws.State.openInstanceAfterJob_wellFormed set _ standsSet issuedSet, fun _ settled => ?_⟩
-    exact Laws.State.openInstanceAfterJob_settled set _ _ standsSet _ (by rw [Laws.MultiInstance.setRun_eq]; exact settled)
+    refine ⟨set, Laws.State.openInstanceAfterJob_wellFormed set _ _ standsSet issuedSet, fun _ settled => ?_⟩
+    exact Laws.State.openInstanceAfterJob_settled set _ _ _ standsSet _ (by rw [Laws.MultiInstance.setRun_eq]; exact settled)
   enter _ element parent locals owner formed stands owned _ :=
     ⟨Laws.State.enterScope_wellFormed formed element stands locals owned,
       fun _ settled => settled.enter formed.historic formed.issuer element stands locals owner, Laws.State.enterScope_fresh formed.historic formed.issuer element stands

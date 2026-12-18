@@ -845,9 +845,9 @@ theorem openSubscription_eq (state : State) (kind : OpenKind) (element : Element
   simp only [State.openSubscription, State.issuePosition, State.issueItem, State.issue]
 
 /-- `State.openInstanceJob`'s full record: a reservation continuing into `body`, and its staged instance's job. -/
-theorem openInstanceJob_eq (state : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+theorem openInstanceJob_eq (state : State) (dueMs : Nat) (priority : Option Int) (element : ElementId) (scope : ScopeOccurrenceId)
     (body : OccurrenceId) :
-    (state.openInstanceJob dueMs element scope body).1 =
+    (state.openInstanceJob dueMs priority element scope body).1 =
       State.putItem { (state.reserve element scope .element (.multiInstance body)).1 with
           issueNext := (state.reserve element scope .element (.multiInstance body)).1.issueNext + 2
           issued := ((state.reserve element scope .element (.multiInstance body)).1.issued.insert
@@ -861,16 +861,16 @@ theorem openInstanceJob_eq (state : State) (dueMs : Nat) (element : ElementId) (
               ((state.reserve element scope .element (.multiInstance body)).1.issueNext + 1)⟩,
           position := .fresh (state.reserve element scope .element (.multiInstance body)).1.issuing
             (state.reserve element scope .element (.multiInstance body)).1.issueNext,
-          kind := OpenKind.created (state.definitionSuspended scope) element (.job { phase := .staged, dueMs }),
+          kind := OpenKind.created (state.definitionSuspended scope) element (.job { phase := .staged, dueMs, priority }),
           element, scope, site := .staged }
         (state.reserve element scope .element (.multiInstance body)).2 := by
   simp only [State.openInstanceJob, State.issuePosition, State.issueItem, State.issue]
 
 /-- `State.openInstanceAfterJob`'s full record: a job-counter reservation continuing into `body`, and the instance's
 `asyncAfter` job on it (R-04). -/
-theorem openInstanceAfterJob_eq (state : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+theorem openInstanceAfterJob_eq (state : State) (dueMs : Nat) (priority : Option Int) (element : ElementId) (scope : ScopeOccurrenceId)
     (body : OccurrenceId) :
-    (state.openInstanceAfterJob dueMs element scope body).1 =
+    (state.openInstanceAfterJob dueMs priority element scope body).1 =
       State.putItem { (state.reserve element scope .job (.multiInstance body)).1 with
           issueNext := (state.reserve element scope .job (.multiInstance body)).1.issueNext + 2
           issued := ((state.reserve element scope .job (.multiInstance body)).1.issued.insert
@@ -884,7 +884,7 @@ theorem openInstanceAfterJob_eq (state : State) (dueMs : Nat) (element : Element
               ((state.reserve element scope .job (.multiInstance body)).1.issueNext + 1)⟩,
           position := .fresh (state.reserve element scope .job (.multiInstance body)).1.issuing
             (state.reserve element scope .job (.multiInstance body)).1.issueNext,
-          kind := OpenKind.created (state.definitionSuspended scope) element (.job { phase := .counted, dueMs }),
+          kind := OpenKind.created (state.definitionSuspended scope) element (.job { phase := .counted, dueMs, priority }),
           element, scope, site := .job }
         (state.reserve element scope .job (.multiInstance body)).2 := by
   simp only [State.openInstanceAfterJob, State.issuePosition, State.issueItem, State.issue]

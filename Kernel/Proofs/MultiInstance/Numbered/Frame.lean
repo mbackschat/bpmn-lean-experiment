@@ -155,8 +155,8 @@ theorem NumberedBy.unmoved {below : Issue → Issue → Prop} {program : Program
 numbers no instance, and its item and issues move nothing `Numbered` reads. -/
 theorem NumberedBy.openInstanceAfterJob {below : Issue → Issue → Prop} {program other : Program} {s : State}
     (formed : WellFormed other s) {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s)
-    (held : NumberedBy below program s) (dueMs : Nat) (element : ElementId) (body : OccurrenceId) :
-    NumberedBy below program (s.openInstanceAfterJob dueMs element scope body).1 := by
+    (held : NumberedBy below program s) (dueMs : Nat) (priority : Option Int) (element : ElementId) (body : OccurrenceId) :
+    NumberedBy below program (s.openInstanceAfterJob dueMs priority element scope body).1 := by
   have reserved := held.reserve (element := element) (role := .job) (continuation := .multiInstance body) formed
     (.inr ⟨⟨body, rfl⟩, nofun⟩) stands
   rw [Laws.State.openInstanceAfterJob_eq, Laws.State.putItem_eq]
