@@ -363,6 +363,21 @@ theorem standBefore_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps 
   exact fun state dueMs priority holds stands declared =>
     ops.openBefore state _ _ incoming dueMs priority holds stands declared ends
 
+/-- `Feature.Flow.standBefore` queues no signal: its job opens on the item table alone. -/
+theorem standBefore_allSignals {ctx : Ctx} {element : ElementId} {incoming : Option FlowId} {scope : ScopeOccurrenceId}
+    {state after : State} (ran : Feature.Flow.standBefore ctx element incoming scope state = .ok after) :
+    Laws.State.allSignals after = Laws.State.allSignals state := by
+  unfold Feature.Flow.standBefore Feature.Flow.openJob at ran
+  split at ran
+  · simp only [bind, Except.bind] at ran
+    split at ran
+    · cases ran
+    · cases ran
+      have same := Laws.State.reserve_signals state element scope ItemSite.job.role
+      rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
+      simp only [Laws.State.allSignals, same.1, same.2]
+  · cases ran
+
 /-- A root that holds no element and calls no instance declares the root process's own elements. -/
 theorem childrenOf_root {s : State} {program : Program}
     (bare : ∀ entry ∈ s.scopes, entry.id = State.root → entry.element = none ∧ entry.calledInstance = none) :

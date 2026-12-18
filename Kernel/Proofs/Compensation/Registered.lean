@@ -1505,7 +1505,8 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
     (call : ∀ ctx root state, propagation.callOutputs ctx root state = do
       let (scope, writes, source) ← Feature.Work.Call.raisedOutputs ctx root state
       Feature.Data.writeOutputs ctx scope writes { rule := .outward, source } state)
-    (drop : propagation.dropRuns = Feature.Compensation.dropWithin) : RaiseRegistered hooks propagation where
+    (drop : propagation.dropRuns = Feature.Compensation.dropWithin)
+    (stand : propagation.standBefore = Feature.Flow.standBefore) : RaiseRegistered hooks propagation where
   arriveThrow := arriveThrow
   raise := raise
   handlerFailed := failed
@@ -1544,12 +1545,13 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
   dropRuns ctx scope state := by
     rw [drop, Laws.Compensation.dropWithin_spec, Laws.State.dropRuns_eq]
     rfl
+  standBefore _ _ _ _ _ ran := Laws.Flow.standBefore_allSignals (stand ▸ ran)
 
 /-- The registered hooks register a raise. -/
 theorem raiseRegistered : ∃ propagation, RaiseRegistered Registry.hooks propagation :=
   ⟨_, raiseRegistered_of Laws.Registry.hooks_arriveThrow Laws.Registry.hooks_raise (by simp only)
     Laws.Registry.hooks_eventStart Laws.Registry.hooks_catches (by simp only) (fun _ _ _ _ => by simp only)
-    (fun _ _ _ => by simp only) (by simp only)⟩
+    (fun _ _ _ => by simp only) (by simp only) (by simp only)⟩
 
 /-- Cancel propagation holds of the registered hooks. -/
 theorem registered_cancelCompensatesFirst : CancelCompensatesFirst Registry.hooks :=

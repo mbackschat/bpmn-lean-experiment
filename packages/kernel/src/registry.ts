@@ -47,6 +47,7 @@ const propagationHooks: Propagation.PropagationHooks = {
   handlerRecord: Compensation.runningRecord,
   exitRetained: Compensation.exitRetained,
   handlerFailed: Compensation.handlerFailed,
+  standBefore: Flow.standBefore,
 };
 
 /** `Hooks.eventStart`: Scopes reads an Event Sub-Process's start and declared flag; Subscriptions decides whether that start interrupts. */

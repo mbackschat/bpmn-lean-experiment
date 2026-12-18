@@ -77,7 +77,8 @@ theorem hooks_raise : Registry.hooks.raise = Feature.Propagation.raise
       dropRuns := Feature.Compensation.dropWithin
       handlerRecord := Feature.Compensation.runningRecord
       handlerFailed := Feature.Compensation.handlerFailed
-      exitRetained := Feature.Compensation.exitRetained } := by
+      exitRetained := Feature.Compensation.exitRetained
+      standBefore := Feature.Flow.standBefore } := by
   simp only [Registry.hooks, Registry.propagationHooks]
 
 /-- Flow stands the job a marked boundary's firing stands (R-37). -/

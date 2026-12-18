@@ -539,7 +539,8 @@ theorem registeredSearch (ops : FeatureOps inv) (compensation : CompensationKeep
     (call : ∀ ctx root state, propagation.callOutputs ctx root state = do
       let (scope, writes, source) ← Feature.Work.Call.raisedOutputs ctx root state
       Feature.Data.writeOutputs ctx scope writes { rule := .outward, source } state)
-    (drop : propagation.dropRuns = Feature.Compensation.dropWithin) :
+    (drop : propagation.dropRuns = Feature.Compensation.dropWithin)
+    (stand : propagation.standBefore = Feature.Flow.standBefore) :
     Laws.Propagation.SearchHooks ctx (inv ctx.program) propagation :=
   have outward : ∀ scope writes source state after, inv ctx.program state →
       Feature.Data.writeOutputs ctx scope writes { rule := .outward, source } state = .ok after →
@@ -570,7 +571,9 @@ theorem registeredSearch (ops : FeatureOps inv) (compensation : CompensationKeep
     dropRuns := fun scope _ holds => by
       rw [drop]
       exact ⟨(compensation.dropWithin ctx scope _ holds).1, (compensation.dropWithin ctx scope _ holds).2,
-        by rw [Laws.Compensation.dropWithin_spec, Laws.State.dropRuns_eq]⟩ }
+        by rw [Laws.Compensation.dropWithin_spec, Laws.State.dropRuns_eq]⟩
+    standBefore := fun _ _ _ _ holds stands ran =>
+      Laws.Flow.standBefore_keeps (ops.flow _) holds stands (fun _ same => by cases same) (stand ▸ ran) }
 
 /-- `Hooks.raise` keeps `inv` for a raise whose host is settled and whose origin, an Event's, names begun occurrences,
 taken off a queue that kept `inv`. -/
@@ -581,10 +584,12 @@ theorem raise_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagat
     (popped : Laws.State.Popped inv (.raise raised origin) state)
     (ran : Feature.Propagation.raise hooks ctx raised origin state = .ok after) : inv after := by
   rcases Laws.Propagation.raise_spec ran with ⟨boundary, writes, host, rest⟩ | searched
-  · obtain ⟨written, ⟨hosted, inside⟩, wrote, rfl⟩ := rest
+  · obtain ⟨written, ⟨hosted, inside⟩, wrote, made⟩ := rest
     obtain ⟨kept, steady, instances⟩ := search.mappedErrorOutputs _ _ _ _ holds wrote
     obtain ⟨kept, leaving, leavingInstances⟩ :=
       Laws.Propagation.raisedLeave_keeps ops kept ((settled.steady steady) host hosted)
+    rcases made with rfl | stood
+    case inr => exact Laws.Propagation.standCaught_keeps search kept stood
     have steady := steady.trans leaving
     have instances := leavingInstances.trans instances
     obtain ⟨queue, _, queued, rest₁⟩ := popped
@@ -781,7 +786,8 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   raise ctx _ _ _ _ holds raisable settled popped ran := by
     rw [Laws.Registry.hooks_raise] at ran
     exact raise_keeps (ops.propagation _) (registeredSearch ops compensation facts ctx (by simp only)
-      (fun _ _ _ _ => by simp only) (fun _ _ _ => by simp only) (by simp only)) holds settled (fun event => (raisable event).2.2)
+      (fun _ _ _ _ => by simp only) (fun _ _ _ => by simp only) (by simp only) (by simp only)) holds settled
+      (fun event => (raisable event).2.2)
       popped ran
   compensate _ _ _ _ _ _ _ _ holds stands resumable pending popped ran := by
     rw [Laws.Registry.hooks_compensate] at ran

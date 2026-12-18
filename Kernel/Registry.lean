@@ -38,7 +38,8 @@ def subscriptionsHooks : Feature.Subscriptions.SubscriptionsHooks :=
 
 /-- What Propagation's catcher search reaches of the others: Work's Error-path writes, Data's outward writes of the catch
 variables and of a Call's raised outputs, Compensation's drop of the runs an interrupting catcher removes its record
-of the handler running in a context and what that handler's failure names. -/
+of the handler running in a context and what that handler's failure names, and Flow's job a marked caught boundary
+stands (R-37). -/
 def propagationHooks : Feature.Propagation.PropagationHooks :=
   { mappedErrorOutputs := Feature.Work.mappedErrorOutputs Feature.Data.writeOutputs
     writeCaught := fun ctx scope writes state =>
@@ -49,7 +50,8 @@ def propagationHooks : Feature.Propagation.PropagationHooks :=
     dropRuns := Feature.Compensation.dropWithin
     handlerRecord := Feature.Compensation.runningRecord
     exitRetained := Feature.Compensation.exitRetained
-    handlerFailed := Feature.Compensation.handlerFailed }
+    handlerFailed := Feature.Compensation.handlerFailed
+    standBefore := Feature.Flow.standBefore }
 
 /-- What Listeners reaches of Data: its outward write. -/
 def listenersHooks : Feature.Listeners.ListenersHooks :=

@@ -55,6 +55,9 @@ structure SearchHooks (ctx : Ctx) (inv : State → Prop) (hooks : Feature.Propag
   dropRuns : ∀ scope state, inv state →
     inv (hooks.dropRuns ctx scope state) ∧ Steady state (hooks.dropRuns ctx scope state) ∧
       (hooks.dropRuns ctx scope state).slots.instances = state.slots.instances
+  /-- The job a caught boundary marked `asyncBefore` stands in a scope occurrence that stands (R-37). -/
+  standBefore : ∀ element scope state after, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
+    hooks.standBefore ctx element none scope state = .ok after → inv after
 
 /-- A throw leaves by its element's own outgoing flows or by none. -/
 theorem throwLeave_unnamed (payload : EventPayload) :
@@ -358,6 +361,26 @@ theorem exitDetour_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Pro
   exact ops.failScope _ _ _ _ _ _ _ (ops.withdrawHeld _ level dropped) found
     (by simp only [Laws.State.scopeIds, steady.scopes] at standing ⊢; exact standing)
 
+/-- `Feature.Propagation.standCaught` keeps `inv`: the job stands only in a scope occurrence that stands. -/
+theorem standCaught_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks}
+    (search : SearchHooks ctx inv hooks) {boundary : Boundary} {scope : ScopeOccurrenceId} {state after : State}
+    (holds : inv state) (ran : Feature.Propagation.standCaught hooks ctx boundary scope state = .ok after) : inv after := by
+  unfold Feature.Propagation.standCaught at ran
+  split at ran
+  · rename_i standing
+    obtain ⟨entry, found⟩ := Option.isSome_iff_exists.mp (by rwa [Laws.State.stands_eq] at standing)
+    exact search.standBefore _ _ _ _ holds
+      ⟨entry, (Laws.State.scopeOf?_some found).1, (Laws.State.scopeOf?_some found).2⟩ ran
+  · cases ran
+
+/-- `Feature.Propagation.cancelHost` keeps `inv`. -/
+theorem cancelHost_keeps {inv : State → Prop} {program : Program} (ops : PropagationOps program inv)
+    {host : Option OccurrenceId} {state : State} (holds : inv state) : inv (Feature.Propagation.cancelHost host state) := by
+  unfold Feature.Propagation.cancelHost
+  split
+  · exact ops.cancel _ _ holds
+  · exact holds
+
 theorem leaveOccurrence_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks}
     (ops : PropagationOps ctx.program inv) (search : SearchHooks ctx inv hooks) {raised : Raised} {origin : Origin}
     {occurrence : ScopeOccurrence} {parent : ScopeOccurrenceId} {boundary : Boundary} {writes : List (String × Value)}
@@ -378,6 +401,8 @@ theorem leaveOccurrence_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Featur
   unfold Feature.Propagation.leaveOccurrence at ran
   split at ran
   · rename_i cancels
+    split at ran
+    · cases ran
     cases ran
     obtain ⟨entry, inside, same⟩ := cancelledScope_stands (origin := origin) present
     repeat' split
@@ -398,6 +423,9 @@ theorem leaveOccurrence_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Featur
       have dropped := ops.withdrawHeld _ occurrence.id dropped
       obtain ⟨decided, decision, ran⟩ := ok_bind ran
       obtain ⟨kept, decidedSteady, -⟩ := catchDecided_keeps ops search dropped (settled.steady steady) decision
+      split at ran
+      · obtain ⟨outputs, out, ran⟩ := ok_bind ran
+        exact standCaught_keeps search (cancelHost_keeps ops (interruptedOutputs_keeps ops kept out).1) ran
       obtain ⟨outputs, out, made⟩ := ok_map ran
       subst made
       obtain ⟨written, scopes⟩ := interruptedOutputs_keeps ops kept out
@@ -405,6 +433,8 @@ theorem leaveOccurrence_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Featur
         (entered _ (by rw [scopes, decidedSteady.scopes, steady.scopes]; exact present)) listed).1
     · obtain ⟨decided, decision, ran⟩ := ok_bind ran
       obtain ⟨kept, steady, -⟩ := catchDecided_keeps ops search holds settled decision
+      split at ran
+      · exact standCaught_keeps search (throwerLeaves_keeps ops kept (thrown.steady steady.occurrences)) ran
       cases ran
       obtain ⟨fired, same⟩ := boundaryFire_keeps ops boundary occurrence.occurrence parent [] kept bounded
         (entered _ (steady.scopes ▸ present)) listed
@@ -420,8 +450,10 @@ theorem contextFires_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
     (ran : Feature.Propagation.contextFires hooks ctx origin scope boundary writes state = .ok after) : inv after := by
   unfold Feature.Propagation.contextFires at ran
   obtain ⟨decided, decision, ran⟩ := ok_bind ran
-  cases ran
   obtain ⟨kept, steady, instances⟩ := catchDecided_keeps ops search holds settled decision
+  split at ran
+  · exact standCaught_keeps search (throwerLeaves_keeps ops kept (thrown.steady steady.occurrences)) ran
+  cases ran
   obtain ⟨linked, listed⟩ := boundariesOf_sourced member
   have anchored : Laws.Flow.Anchored inv ctx.program decided boundary.id scope :=
     Laws.Flow.Anchored.held holds steady.grows (fun _ inside => steady.scopes ▸ inside)
@@ -542,23 +574,29 @@ theorem ownStart?_decided {ctx : Ctx} {origin : Origin} {state : State} (decided
     rw [none_] at decided
     cases decided
 
-/-- `Hooks.raise`: a raise from a host one of whose boundaries catches it fires that boundary after the host's
-Error-path writes and its leave; any other raise searches outward from its scope occurrence. -/
+/-- `Hooks.raise`: a raise from a host one of whose boundaries catches it fires that boundary, or stands its job where
+the boundary is marked `asyncBefore` (R-37), after the host's Error-path writes and its leave; any other raise searches
+outward from its scope occurrence. -/
 theorem raise_spec {hooks : Feature.Propagation.PropagationHooks} {ctx : Ctx} {raised : Raised} {origin : Origin}
     {state after : State} (ran : Feature.Propagation.raise hooks ctx raised origin state = .ok after) :
     (∃ boundary writes host left, (origin.host = some host ∧ boundary ∈ Feature.Propagation.boundariesOf ctx origin.element) ∧
       hooks.mappedErrorOutputs ctx origin (lastWrites writes) state = .ok left ∧
-      after = boundary.fire none none origin.scope [] (Feature.Propagation.raisedLeave host left)) ∨
+      (after = boundary.fire none none origin.scope [] (Feature.Propagation.raisedLeave host left) ∨
+        Feature.Propagation.standCaught hooks ctx boundary origin.scope (Feature.Propagation.raisedLeave host left) =
+          .ok after)) ∨
     Feature.Propagation.searchScopes hooks ctx raised origin state (state.scopeMap.size + 1) none
       (some ((Feature.Propagation.ownStart? ctx origin state).getD origin.scope)) = .ok after := by
   unfold Feature.Propagation.raise at ran
   dsimp only at ran
   split at ran
-  · obtain ⟨left, leaves, made⟩ := ok_map ran
-    have inside := decidedOnly_mem (best?_mem ‹Feature.Propagation.best? _ _ _ _ = some _›)
+  · have inside := decidedOnly_mem (best?_mem ‹Feature.Propagation.best? _ _ _ _ = some _›)
     split at inside
     · simp at inside
-    · exact .inl ⟨_, _, _, left, ⟨‹origin.host = some _›, inside⟩, leaves, made⟩
+    · split at ran
+      · obtain ⟨left, leaves, ran⟩ := ok_bind ran
+        exact .inl ⟨_, _, _, left, ⟨‹origin.host = some _›, inside⟩, leaves, .inr ran⟩
+      · obtain ⟨left, leaves, made⟩ := ok_map ran
+        exact .inl ⟨_, _, _, left, ⟨‹origin.host = some _›, inside⟩, leaves, .inl made⟩
   · exact .inr ran
 
 /-! ## Cancellation
@@ -626,6 +664,8 @@ theorem leaveOccurrence_cancel {ctx : Ctx} {hooks : Feature.Propagation.Propagat
           occurrence.occurrence (some (.occur boundary.id parent (.flows boundary.outgoing)))) := by
   unfold Feature.Propagation.leaveOccurrence at ran
   simp only [cancelled, ↓reduceIte] at ran
+  split at ran
+  · cases ran
   cases ran
   refine ⟨_, ?_, rfl⟩
   split
@@ -784,6 +824,8 @@ structure QuietHooks (ctx : Ctx) (quiet : Signal → Prop) (hooks : Feature.Prop
     hooks.writeCaught ctx scope writes state = .ok after → Appends quiet state after
   callOutputs : ∀ root state after, hooks.callOutputs ctx root state = .ok after → Appends quiet state after
   dropRuns : ∀ scope state, Laws.State.allSignals (hooks.dropRuns ctx scope state) = Laws.State.allSignals state
+  standBefore : ∀ element scope state after, hooks.standBefore ctx element none scope state = .ok after →
+    Appends quiet state after
 
 /-- `signal` is the failed end of the instance that a search stopping at a compensation handler's context queues, naming
 what `hooks.handlerFailed` reads there: only when the profile does not select `propagatesFromHandler`, and only at a
@@ -821,6 +863,22 @@ theorem fire_quiet (boundary : Boundary) (host : Option OccurrenceId) (scope : S
       | some owner => exact (Appends.refl _).signal facts (steps.cancel _)
     · exact .refl _
   exact interrupted.signal facts (steps.occur _ _ _ _ _)
+
+include calm in
+theorem standCaught_quiet {boundary : Boundary} {scope : ScopeOccurrenceId} {state after : State}
+    (ran : Feature.Propagation.standCaught hooks ctx boundary scope state = .ok after) : Appends quiet state after := by
+  unfold Feature.Propagation.standCaught at ran
+  split at ran
+  · exact calm.standBefore _ _ _ _ ran
+  · cases ran
+
+include facts steps in
+theorem cancelHost_quiet (host : Option OccurrenceId) (state : State) :
+    Appends quiet state (Feature.Propagation.cancelHost host state) := by
+  unfold Feature.Propagation.cancelHost
+  split
+  · exact (Appends.refl _).signal facts (steps.cancel _)
+  · exact .refl _
 
 include facts steps in
 theorem raisedLeave_quiet (host : OccurrenceId) (state : State) :
@@ -902,7 +960,9 @@ theorem leaveOccurrence_quiet {raised : Raised} {origin : Origin} {occurrence : 
     Appends quiet state after := by
   unfold Feature.Propagation.leaveOccurrence at ran
   split at ran
-  · cases ran
+  · split at ran
+    · cases ran
+    cases ran
     refine (Appends.same ?_).signal facts (steps.compensate _ _ _ _ _)
     rw [facts.cleared]
     split
@@ -916,11 +976,19 @@ theorem leaveOccurrence_quiet {raised : Raised} {origin : Origin} {occurrence : 
         cases ran
         exact exitDetour_quiet facts steps calm detour
       obtain ⟨decided, decision, ran⟩ := ok_bind ran
+      have dropped := (Appends.same ((Laws.State.withdrawHeld_allSignals _ _).trans
+        (calm.dropRuns occurrence.id state))).trans (catchDecided_quiet facts steps calm decision)
+      split at ran
+      · obtain ⟨outputs, out, ran⟩ := ok_bind ran
+        exact ((dropped.trans (interruptedOutputs_quiet facts steps out)).trans (cancelHost_quiet facts steps _ _)).trans
+          (standCaught_quiet calm ran)
       obtain ⟨outputs, out, made⟩ := ok_map ran
       subst made
-      exact (((Appends.same ((Laws.State.withdrawHeld_allSignals _ _).trans (calm.dropRuns occurrence.id state))).trans (catchDecided_quiet facts steps calm decision)).trans
-        (interruptedOutputs_quiet facts steps out)).trans (fire_quiet facts steps _ _ _ _ _)
+      exact (dropped.trans (interruptedOutputs_quiet facts steps out)).trans (fire_quiet facts steps _ _ _ _ _)
     · obtain ⟨decided, decision, ran⟩ := ok_bind ran
+      split at ran
+      · exact ((catchDecided_quiet facts steps calm decision).trans (throwerLeaves_quiet facts steps _ _)).trans
+          (standCaught_quiet calm ran)
       cases ran
       exact ((catchDecided_quiet facts steps calm decision).trans (fire_quiet facts steps _ _ _ _ _)).trans
         (throwerLeaves_quiet facts steps _ _)
@@ -932,6 +1000,9 @@ theorem contextFires_quiet {origin : Origin} {scope : ScopeOccurrenceId} {bounda
     Appends quiet state after := by
   unfold Feature.Propagation.contextFires at ran
   obtain ⟨decided, decision, ran⟩ := ok_bind ran
+  split at ran
+  · exact ((catchDecided_quiet facts steps calm decision).trans (throwerLeaves_quiet facts steps _ _)).trans
+      (standCaught_quiet calm ran)
   cases ran
   exact ((catchDecided_quiet facts steps calm decision).trans (fire_quiet facts steps _ _ _ _ _)).trans
     (throwerLeaves_quiet facts steps _ _)

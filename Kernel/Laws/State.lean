@@ -1317,6 +1317,13 @@ theorem reserve_slots (state : State) (element : ElementId) (scope : ScopeOccurr
     (state.reserve element scope role continuation).1.slots = state.slots := by
   simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
 
+/-- A reservation queues no signal. -/
+theorem reserve_signals (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element)
+    (continuation : Continuation := .flow) :
+    (state.reserve element scope role continuation).1.queuedSignals = state.queuedSignals ∧
+      (state.reserve element scope role continuation).1.batchSignals = state.batchSignals := by
+  simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
+
 /-- A reservation puts its record and its key unless a record already stands under its identity. -/
 theorem reserve_refs_eq (s : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element)
     (continuation : Continuation := .flow) :

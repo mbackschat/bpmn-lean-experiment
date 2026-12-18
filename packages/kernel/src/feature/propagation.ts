@@ -41,7 +41,7 @@ import {
   elementScope,
   programElement,
   type Boundary,
-  type ElementId,
+  type ElementId, type FlowId,
 } from "../il/types.js";
 import {
   scopeOccurrenceParent,
@@ -84,6 +84,7 @@ import {
   orderedSize,
   outputValues,
   exitOwner,
+  stands,
 } from "../state.js";
 import {
   ScopeRole, boundaryFire, clearInside, disarm, failExit, ctxLastPath, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRerunsOutputs,
@@ -125,7 +126,8 @@ function throwerLeaves(ctx: Ctx, origin: Origin, state: State): State {
  * the trigger and the handler an Error that stopped at a handler's context names in the instance's failure, read from
  * the state whose scope role stopped the search. `exitRetained` (`Compensation.exitRetained`): the innermost level an
  * Error from the origin, caught at the scope occurrence, leaves that still retains records, the scope occurrence
- * included when the flag says a boundary's catch interrupts it.
+ * included when the flag says a boundary's catch interrupts it. `standBefore` (`Flow.standBefore`): the job a caught
+ * boundary marked `asyncBefore` stands in the scope occurrence it fires in (R-37).
  */
 export interface PropagationHooks {
   readonly mappedErrorOutputs: (ctx: Ctx, origin: Origin, installed: readonly Binding[], state: State) => Outcome;
@@ -135,6 +137,7 @@ export interface PropagationHooks {
   readonly handlerRecord: (ctx: Ctx, context: ScopeOccurrenceId, state: State) => Compensable | null;
   readonly handlerFailed: (ctx: Ctx, context: ScopeOccurrenceId, origin: Origin, state: State) => Result<InstanceFailure["related"]>;
   readonly exitRetained: (ctx: Ctx, origin: Origin, catcher: ScopeOccurrenceId, inclusive: boolean, state: State) => ScopeOccurrenceId | null;
+  readonly standBefore: (ctx: Ctx, element: ElementId, incoming: FlowId | null, scope: ScopeOccurrenceId, state: State) => Outcome;
 }
 
 export const defaultPropagationHooks: PropagationHooks = {
@@ -145,7 +148,25 @@ export const defaultPropagationHooks: PropagationHooks = {
   handlerRecord: () => null,
   handlerFailed: () => committed([]),
   exitRetained: () => null,
+  standBefore: () => semanticFailure(SemanticCause.Invariant, "propagation-standBefore"), // a registry without the hook
 };
+
+/**
+ * Lean's `standCaught`: a caught boundary marked `asyncBefore` stands its job in `scope`, the scope occurrence it fires
+ * in, after the firing's writes and its host's cancellation, as CIB makes the boundary's start a job once the catch is
+ * decided (`PvmExecutionImpl.java:632-648`) and as a boundary a subscription fires does (`Subscriptions.standBoundary`);
+ * the job's run fires the boundary afresh (`Subscriptions.fireJob`). The job opens on no signal, so it commutes with the
+ * thrower's leave a caller queues first.
+ */
+function standCaught(hooks: PropagationHooks, ctx: Ctx, boundary: Boundary, scope: ScopeOccurrenceId, state: State): Outcome {
+  return stands(state, scope) ? hooks.standBefore(ctx, boundary.id, null, scope, state)
+    : semanticFailure(SemanticCause.Invariant, "boundary-scope-gone");
+}
+
+/** Lean's `cancelHost`: the cancellation of a caught interrupting boundary's host, as `boundaryFire` cancels it. */
+function cancelHost(host: OccurrenceId | null, state: State): State {
+  return host === null ? state : signal(state, { tag: SignalTag.Cancel, occurrence: host });
+}
 
 /**
  * Lean's `Propagation.exitDetour`: R-22's detour at an interrupting catch of an Error under `compensatesContained`, the
@@ -414,6 +435,9 @@ function leaveOccurrence(
   state: State,
 ): Outcome {
   if (raisedIsCancel(raised)) {
+    // dynamic-only(mechanism CIB-LIM-0139): admission refuses every boundary's `asyncBefore` (`job.asynchronous.boundary`);
+    // a Cancel boundary takes its flows only as its compensation's resume, which names no job.
+    if (boundary.envelope.asyncBefore) return failed(FailureTag.Unsupported, "job.asynchronous.cancelBoundary");
     const rolledBack = cancelledScope(origin, occurrence, state);
     const terminating = occurrence.occurrence !== null && rolledBack === occurrence.id ? disarm(state, occurrence.occurrence) : state;
     return committed(signal(clearInside(terminating, ctxPositionLe(ctx, terminating), rolledBack), {
@@ -434,11 +458,13 @@ function leaveOccurrence(
     if (!decided.ok) return decided;
     const written = interruptedOutputs(ctx, occurrence, parent, decided.value);
     if (!written.ok) return written;
-    return committed(boundaryFire(boundary, occurrence.occurrence, null, parent, [], written.value));
+    return boundary.envelope.asyncBefore ? standCaught(hooks, ctx, boundary, parent, cancelHost(occurrence.occurrence, written.value))
+      : committed(boundaryFire(boundary, occurrence.occurrence, null, parent, [], written.value));
   }
   const decided = catchDecided(hooks, ctx, origin, parent, writes, null, state);
   if (!decided.ok) return decided;
-  return committed(throwerLeaves(ctx, origin, boundaryFire(boundary, occurrence.occurrence, null, parent, [], decided.value)));
+  return boundary.envelope.asyncBefore ? standCaught(hooks, ctx, boundary, parent, throwerLeaves(ctx, origin, decided.value))
+    : committed(throwerLeaves(ctx, origin, boundaryFire(boundary, occurrence.occurrence, null, parent, [], decided.value)));
 }
 
 /**
@@ -510,7 +536,9 @@ function propagatesFromHandler(ctx: Ctx): boolean {
 function contextFires(hooks: PropagationHooks, ctx: Ctx, origin: Origin, scope: ScopeOccurrenceId, boundary: Boundary,
   writes: readonly Binding[], state: State): Outcome {
   const decided = catchDecided(hooks, ctx, origin, scope, writes, null, state);
-  return decided.ok ? committed(throwerLeaves(ctx, origin, boundaryFire(boundary, null, null, scope, [], decided.value))) : decided;
+  if (!decided.ok) return decided;
+  return boundary.envelope.asyncBefore ? standCaught(hooks, ctx, boundary, scope, throwerLeaves(ctx, origin, decided.value))
+    : committed(throwerLeaves(ctx, origin, boundaryFire(boundary, null, null, scope, [], decided.value)));
 }
 
 /**
@@ -606,9 +634,9 @@ export function raise(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin:
   const caught = origin.host === null ? null : best(ctx, raised, (boundary) => boundary.subscription.trigger, hostBoundaries);
   if (caught !== null && origin.host !== null) {
     const written = hooks.mappedErrorOutputs(ctx, origin, lastWrites(caught[1]), state);
-    return written.ok
-      ? committed(boundaryFire(caught[0], null, null, origin.scope, [], raisedLeave(origin.host, written.value)))
-      : written;
+    if (!written.ok) return written;
+    return caught[0].envelope.asyncBefore ? standCaught(hooks, ctx, caught[0], origin.scope, raisedLeave(origin.host, written.value))
+      : committed(boundaryFire(caught[0], null, null, origin.scope, [], raisedLeave(origin.host, written.value)));
   }
   return searchScopes(hooks, ctx, raised, origin, state, orderedSize(state.scopes) + 1, own ?? origin.scope);
 }

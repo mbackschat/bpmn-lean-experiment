@@ -49,10 +49,12 @@ theorem raise_queues {quiet : Signal → Prop} {ctx : Ctx} {hooks : Feature.Prop
     (ran : Feature.Propagation.raise hooks ctx raised origin state = .ok after) :
     Laws.Propagation.Appends (fun signal => quiet signal ∨ Laws.Propagation.HandlerFailed ctx hooks motive origin signal)
       state after := by
-  rcases Laws.Propagation.raise_spec ran with ⟨_, _, _, rest⟩ | searched
-  · obtain ⟨_, -, leaves, rfl⟩ := rest
-    exact (((calm.mappedErrorOutputs _ _ _ _ leaves).trans (Laws.Propagation.raisedLeave_quiet facts steps _ _)).trans
-      (Laws.Propagation.fire_quiet facts steps _ _ _ _ _)).mono fun _ => Or.inl
+  rcases Laws.Propagation.raise_spec ran with ⟨_, _, host, rest⟩ | searched
+  · obtain ⟨_, -, leaves, made⟩ := rest
+    have left := (calm.mappedErrorOutputs _ _ _ _ leaves).trans (Laws.Propagation.raisedLeave_quiet facts steps host _)
+    rcases made with rfl | stood
+    · exact (left.trans (Laws.Propagation.fire_quiet facts steps _ _ _ _ _)).mono fun _ => Or.inl
+    · exact (left.trans (Laws.Propagation.standCaught_quiet calm stood)).mono fun _ => Or.inl
   · exact Laws.Propagation.searchScopes_queues facts steps calm passes _ _ _ _ _ holds searched
 
 /-- What `hooks` registers for a raise: Propagation's arrival at a throw and search over `propagation`, Compensation's
@@ -76,6 +78,9 @@ structure RaiseRegistered (hooks : Hooks) (propagation : Feature.Propagation.Pro
     propagation.mappedErrorOutputs ctx origin installed state = .ok after →
       Laws.State.allSignals after = Laws.State.allSignals state
   dropRuns : ∀ ctx scope state, Laws.State.allSignals (propagation.dropRuns ctx scope state) = Laws.State.allSignals state
+  /-- The job a marked caught boundary stands queues no signal (R-37). -/
+  standBefore : ∀ ctx element scope state after, propagation.standBefore ctx element none scope state = .ok after →
+    Laws.State.allSignals after = Laws.State.allSignals state
 
 /-- The state operations' facts a raise's search reads. -/
 theorem raiseFacts : Laws.Propagation.RaiseFacts where
@@ -107,6 +112,7 @@ theorem notHandlerFailure_hooks {hooks : Hooks} {propagation : Feature.Propagati
   writeCaught scope writes state after ran := .same (registered.writeCaught ctx scope writes state after ran)
   callOutputs root state after ran := .same (registered.callOutputs ctx root state after ran).2.2.1
   dropRuns := registered.dropRuns ctx
+  standBefore element scope state after ran := .same (registered.standBefore ctx element scope state after ran)
 
 /-- Under `CancelCatchers` and the Step context, no Event Sub-Process a scope occurrence declares starts on a trigger
 that catches a Cancel. -/

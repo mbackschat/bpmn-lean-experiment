@@ -74,6 +74,26 @@ structure PropagationHooks where
   /-- The innermost level an Error from the origin, caught at the scope occurrence, leaves that still retains records,
   the scope occurrence included when the flag says a boundary's catch interrupts it (`Compensation.exitRetained`). -/
   exitRetained : Ctx → Origin → ScopeOccurrenceId → Bool → State → Option ScopeOccurrenceId := fun _ _ _ _ _ => none
+  /-- The job a caught boundary marked `asyncBefore` stands in the scope occurrence it fires in (`Flow.standBefore`,
+  R-37). -/
+  standBefore : Ctx → ElementId → Option FlowId → ScopeOccurrenceId → State → Outcome :=
+    fun _ _ _ _ _ => .error (.semanticFailure .invariant "propagation-standBefore")
+
+/-- R-37: a caught boundary marked `asyncBefore` stands its job in `scope`, the scope occurrence it fires in, after the
+firing's writes and its host's cancellation, as CIB makes the boundary's start a job once the catch is decided
+(`PvmExecutionImpl.java:632-648`) and as a boundary a subscription fires does (`Subscriptions.standBoundary`); the job's
+run fires the boundary afresh (`Subscriptions.fireJob`). The job opens on no signal, so it commutes with the thrower's
+leave a caller queues first. -/
+def standCaught (hooks : PropagationHooks) (ctx : Ctx) (boundary : Boundary) (scope : ScopeOccurrenceId) (state : State) :
+    Outcome :=
+  if state.stands scope then hooks.standBefore ctx boundary.id none scope state
+  else .error (.semanticFailure .invariant "boundary-scope-gone")
+
+/-- The cancellation of a caught interrupting boundary's host, as `Boundary.fire` cancels it. -/
+def cancelHost (host : Option OccurrenceId) (state : State) : State :=
+  match host with
+  | some owner => state.signal (.cancel owner)
+  | none => state
 
 /-- R-22's detour at an interrupting catch of an Error under `compensatesContained`, the catch decided at `catcher` by
 `element`, a boundary of its element (`inclusive`, leaving `catcher` too) or an Event Sub-Process it declares: the
@@ -254,6 +274,9 @@ def leaveOccurrence (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (or
     (occurrence : ScopeOccurrence) (parent : ScopeOccurrenceId) (boundary : Boundary) (writes : List (String × Value))
     (state : State) : Outcome := do
   if raised.isCancel then
+    -- dynamic-only(mechanism CIB-LIM-0139): admission refuses every boundary's `asyncBefore` (`job.asynchronous.boundary`);
+    -- a Cancel boundary takes its flows only as its compensation's resume, which names no job.
+    if boundary.envelope.asyncBefore then .error (.unsupported "job.asynchronous.cancelBoundary") else
     let thrown := throwerRef state origin
     let rolledBack := cancelledScope origin occurrence state
     let terminating := match occurrence.occurrence with
@@ -268,10 +291,14 @@ def leaveOccurrence (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (or
     let host := if state.calledRoot occurrence.id then parent else occurrence.id
     let state ← catchDecided hooks ctx origin host writes (some occurrence.id)
       ((hooks.dropRuns ctx occurrence.id state).withdrawHeld occurrence.id)
-    (interruptedOutputs ctx occurrence parent state).map (boundary.fire occurrence.occurrence none parent [])
+    if boundary.envelope.asyncBefore then
+      interruptedOutputs ctx occurrence parent state >>= fun written =>
+        standCaught hooks ctx boundary parent (cancelHost occurrence.occurrence written)
+    else (interruptedOutputs ctx occurrence parent state).map (boundary.fire occurrence.occurrence none parent [])
   else
     let state ← catchDecided hooks ctx origin parent writes none state
-    .ok (throwerLeaves ctx origin (boundary.fire occurrence.occurrence none parent [] state))
+    if boundary.envelope.asyncBefore then standCaught hooks ctx boundary parent (throwerLeaves ctx origin state)
+    else .ok (throwerLeaves ctx origin (boundary.fire occurrence.occurrence none parent [] state))
 
 /-- Whether the thrower of `origin` is one CIB makes a scope, read off its own IL facts (CIB-EXT-0034): it carries
 `camunda:inputOutput` parameters of any kind (`Element.parameters`, `BpmnParse.java:4799-4814`) or a boundary other than
@@ -316,7 +343,8 @@ and leave into its host's parent. -/
 def contextFires (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (scope : ScopeOccurrenceId)
     (boundary : Boundary) (writes : List (String × Value)) (state : State) : Outcome := do
   let state ← catchDecided hooks ctx origin scope writes none state
-  .ok (throwerLeaves ctx origin (boundary.fire none none scope [] state))
+  if boundary.envelope.asyncBefore then standCaught hooks ctx boundary scope (throwerLeaves ctx origin state)
+  else .ok (throwerLeaves ctx origin (boundary.fire none none scope [] state))
 
 /-- Search outward from `current`; `fuel` bounds the walk by the number of scope occurrences, and `jumped` is
 `some raising` when the search reached `current` from a compensation handler's context, with the handler the raise runs
@@ -385,8 +413,12 @@ def raise (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Ori
     else boundariesOf ctx origin.element
   match origin.host, best? ctx raised (·.subscription.trigger) hostBoundaries with
   | some host, some (boundary, writes) =>
-    (hooks.mappedErrorOutputs ctx origin (lastWrites writes) state).map fun written =>
-      boundary.fire none none origin.scope [] (raisedLeave host written)
+    if boundary.envelope.asyncBefore then
+      hooks.mappedErrorOutputs ctx origin (lastWrites writes) state >>= fun written =>
+        standCaught hooks ctx boundary origin.scope (raisedLeave host written)
+    else
+      (hooks.mappedErrorOutputs ctx origin (lastWrites writes) state).map fun written =>
+        boundary.fire none none origin.scope [] (raisedLeave host written)
   | _, _ => searchScopes hooks ctx raised origin state (state.scopeMap.size + 1) none
       (some ((ownStart? ctx origin state).getD origin.scope))
 
