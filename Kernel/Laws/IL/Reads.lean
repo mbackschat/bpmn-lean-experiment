@@ -509,10 +509,55 @@ theorem beginReads_script (program : Program) (header : Header) (work : ScriptWo
   simp only [NameSet.union, beginReads, envelope?_activity, Option.map_some, Option.getD_some, workReads, activity?_activity,
     reader?_script, Option.bind_some, Bool.or_true, Bool.true_or]
 
+/-- Each element an `Option` traversal visits has its image among the results. -/
+theorem mapM_option_mem {α β : Type} {f : α → Option β} :
+    ∀ {items : List α} {results : List β}, items.mapM f = some results → ∀ {item}, item ∈ items →
+      ∃ result, f item = some result ∧ result ∈ results
+  | [], _, _, _, member => nomatch member
+  | head :: rest, results, ran, item, member => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff, Option.some.injEq] at ran
+    obtain ⟨first, firstRan, rest⟩ := ran
+    obtain ⟨others, othersRan, rfl⟩ := rest
+    rcases List.mem_cons.mp member with same | inRest
+    · exact ⟨first, same ▸ firstRan, List.mem_cons_self⟩
+    · obtain ⟨result, ran, mem⟩ := mapM_option_mem othersRan inRest
+      exact ⟨result, ran, List.mem_cons_of_mem _ mem⟩
+
+/-- A decision's read set holds its own table's inputs. -/
+theorem requiredInputs_own {decisions : List Decision} {fuel : Nat} {decision : Decision} {names own : List String}
+    (ran : requiredInputs decisions (fuel + 1) decision = some names) (table : tableInputs? decision = some own) :
+    ∀ name ∈ own, name ∈ names := by
+  intro name named
+  simp only [requiredInputs, Option.bind_eq_bind, table, Option.bind_some, Option.pure_def, Option.bind_eq_some_iff,
+    Option.some.injEq] at ran
+  obtain ⟨_, _, rfl⟩ := ran
+  exact List.mem_append_left _ named
+
+/-- A decision's read set holds the read set of each decision it requires (R-47). -/
+theorem requiredInputs_required {decisions : List Decision} {fuel : Nat} {decision next : Decision} {names : List String}
+    {href : String} (ran : requiredInputs decisions (fuel + 1) decision = some names) (required : href ∈ decision.requires)
+    (found : decisions.find? (fun each => "#" ++ each.id == href) = some next) :
+    ∃ inner, requiredInputs decisions fuel next = some inner ∧ ∀ name ∈ inner, name ∈ names := by
+  simp only [requiredInputs, Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff, Option.some.injEq] at ran
+  obtain ⟨_, _, rest⟩ := ran
+  obtain ⟨results, mapped, rfl⟩ := rest
+  obtain ⟨inner, innerRan, member⟩ := mapM_option_mem mapped required
+  simp only [found, Option.bind_some] at innerRan
+  exact ⟨inner, innerRan, fun name named => List.mem_append_right _ (List.mem_flatten.mpr ⟨inner, member, named⟩)⟩
+
+/-- A Business Rule Task reads each name its decision's read set holds (`decisionInputs`). -/
+theorem beginReads_rule_names (program : Program) (header : Header) (work : RuleWork) (envelope : Envelope)
+    {names : List String} (inputs : decisionInputs program (program.callerDeployment header) work = some names)
+    {name : String} (member : name ∈ names) :
+    name ∈ (beginReads program (.activity header { work := .rule work, envelope })).names := by
+  simp only [NameSet.union, beginReads, envelope?_activity, Option.map_some, Option.getD_some, workReads, activity?_activity,
+    reader?_rule, Option.bind_some, header_activity, inputs, List.mem_append, member, true_or, or_true]
+
 /-- A Business Rule Task whose literal key names a decision table reads each variable input of that table. -/
 theorem beginReads_rule (program : Program) (header : Header) (work : RuleWork) (envelope : Envelope)
-    {decision : Decision} {table : DecisionTable}
-    (found : program.decisionFor? (program.callerDeployment header) work = some decision) (logic : decision.logic = .table table) {input : DecisionInput}
+    {resource : DecisionResource} {decision : Decision} {table : DecisionTable}
+    (found : program.decisionSelected? (program.callerDeployment header) work = some (resource, decision))
+    (logic : decision.logic = .table table) {input : DecisionInput}
     {name : String} (listed : input ∈ table.inputs) (reads : input.expression = .variable name) :
     (beginReads program (.activity header { work := .rule work, envelope })).all = true ∨
       name ∈ (beginReads program (.activity header { work := .rule work, envelope })).names := by
@@ -525,13 +570,35 @@ theorem beginReads_rule (program : Program) (header : Header) (work : RuleWork) 
     simp only [NameSet.union, beginReads, envelope?_activity, Option.map_some, Option.getD_some, workReads, activity?_activity,
       reader?_rule, Option.bind_some, header_activity, inputs, Option.map_none, Option.getD_none, Bool.or_true, Bool.true_or]
   · right
-    have mem : name ∈ names := by
-      simp only [decisionInputs, found, logic, Option.bind_eq_bind, Option.bind_some] at inputs
-      split at inputs
-      · cases inputs; exact named
-      · cases inputs
-    simp only [NameSet.union, beginReads, envelope?_activity, Option.map_some, Option.getD_some, workReads, activity?_activity,
-      reader?_rule, Option.bind_some, header_activity, inputs, List.mem_append, mem, true_or, or_true]
+    refine beginReads_rule_names program header work envelope inputs ?_
+    simp only [decisionInputs, found, Option.bind_eq_bind, Option.bind_some] at inputs
+    rcases own : tableInputs? decision with _ | listedNames
+    · simp only [requiredInputs, Option.bind_eq_bind, own, Option.bind_none, reduceCtorEq] at inputs
+    · refine requiredInputs_own inputs own name ?_
+      simp only [tableInputs?, logic] at own
+      split at own
+      · cases own; exact named
+      · cases own
+
+/-- A Business Rule Task reads each variable input of every decision its decision requires, transitively (R-47): the read
+set covers required decisions before admission admits them (`decision.requirements`). -/
+theorem beginReads_required (program : Program) (header : Header) (work : RuleWork) (envelope : Envelope)
+    {resource : DecisionResource} {decision : Decision} {names : List String}
+    (found : program.decisionSelected? (program.callerDeployment header) work = some (resource, decision))
+    (inputs : decisionInputs program (program.callerDeployment header) work = some names)
+    {href : String} {next : Decision} (required : href ∈ decision.requires)
+    (located : resource.decisions.find? (fun each => "#" ++ each.id == href) = some next) {own : List String}
+    (table : tableInputs? next = some own) {name : String} (member : name ∈ own) :
+    name ∈ (beginReads program (.activity header { work := .rule work, envelope })).names := by
+  refine beginReads_rule_names program header work envelope inputs ?_
+  have ran := inputs
+  simp only [decisionInputs, found, Option.bind_eq_bind, Option.bind_some] at ran
+  obtain ⟨inner, innerRan, within⟩ := requiredInputs_required ran required located
+  apply within
+  have positive : 0 < resource.decisions.length := List.length_pos_of_mem (List.mem_of_find?_eq_some located)
+  obtain ⟨fuel, same⟩ : ∃ fuel, resource.decisions.length = fuel + 1 := ⟨_, (Nat.succ_pred_eq_of_pos positive).symm⟩
+  rw [same] at innerRan
+  exact requiredInputs_own innerRan table name member
 
 /-! ## The account holds each site's names -/
 

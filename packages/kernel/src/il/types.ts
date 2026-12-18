@@ -1387,29 +1387,38 @@ export function programCallsRoot(program: Program, resolution: CalledElementReso
 }
 
 /**
- * Lean's `Program.decisionDefinitions`: every decision the program carries with its definition identity, its id as the key,
- * its version and tag, and its resource's deployment, tenant and digest.
+ * Lean's `Program.decisionDefinitions`: every decision the program carries with its definition identity and the resource
+ * that declares it, its id as the key, its version and tag, and its resource's deployment, tenant and digest.
  */
-export function programDecisionDefinitions(program: Program): ReadonlyArray<readonly [DefinitionRef, Decision]> {
+export function programDecisionDefinitions(program: Program): ReadonlyArray<readonly [DefinitionRef, DecisionResource, Decision]> {
   return program.decisionResources.flatMap((resource) => resource.decisions.map((decision) => [{
     key: decision.id, namespace: null, version: decision.version, versionTag: decision.versionTag, deployment: resource.deployment,
     tenant: resource.tenant, sourceSha256: resource.sourceSha256,
-  }, decision] as const));
+  }, resource, decision] as const));
 }
 
 /**
- * Lean's `Program.decisionFor?`: the decision a Business Rule Task's work selects for a caller deployed at
- * `callerDeployment`, the one definition its literal key and binding admit (`callBindingSelects`), `null` for an expression
- * key, none or several. Admission refuses a key two resources declare (`decision.duplicateId`), so under the admitted
- * `latest` binding the key alone decides.
+ * Lean's `Program.decisionSelected?`: the decision a Business Rule Task's work selects for a caller deployed at
+ * `callerDeployment`, with the resource that declares it and so resolves its required decisions, the one definition its
+ * literal key and binding admit (`callBindingSelects`); `null` for an expression key, none or several.
  */
-export function programDecisionFor(program: Program, callerDeployment: number | null, work: RuleWork): Decision | null {
+export function programDecisionSelected(program: Program, callerDeployment: number | null, work: RuleWork):
+  readonly [DecisionResource, Decision] | null {
   if (work.decision.tag !== ValueSourceTag.Literal) return null;
   const key = work.decision.value;
   const carried = programDecisionDefinitions(program);
   const chosen = callBindingSelects(work.binding, callerDeployment, (definition) => definition.key === key, carried.map(([definition]) => definition));
   if (chosen.length !== 1) return null;
-  return carried.find(([definition]) => definitionRefEquals(definition, chosen[0]!))?.[1] ?? null;
+  const found = carried.find(([definition]) => definitionRefEquals(definition, chosen[0]!));
+  return found === undefined ? null : [found[1], found[2]];
+}
+
+/**
+ * Lean's `Program.decisionFor?`: the decision `programDecisionSelected` selects. Admission refuses a key two resources
+ * declare (`decision.duplicateId`), so under the admitted `latest` binding the key alone decides.
+ */
+export function programDecisionFor(program: Program, callerDeployment: number | null, work: RuleWork): Decision | null {
+  return programDecisionSelected(program, callerDeployment, work)?.[1] ?? null;
 }
 
 /** The process-level elements of a called process. */

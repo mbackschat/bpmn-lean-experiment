@@ -96,12 +96,9 @@ def retryReads (element : Element) : NameSet :=
 def copyReads (copies : List VariableCopy) : NameSet :=
   (mappingReads (copiedMappings copies)).union { all := !(allVariables copies).isEmpty }
 
-/-- The variable inputs of the decision table a Business Rule Task's work names, or `none` where a name cannot be told:
-a decision key that is an expression or names no decision, a decision without a table, an input that is no variable.
-Admission refuses each (`work.rule.decisionExpression`, `work.rule.decisionMissing`, `decision.logic`,
-`decision.literalExpression`, `decision.inputExpression`), so `workReads` counts every name for them only to stay an over-approximation. -/
-def decisionInputs (program : Program) (callerDeployment : Option Nat) (work : RuleWork) : Option (List String) := do
-  let decision ← program.decisionFor? callerDeployment work
+/-- The variable inputs of `decision`'s own table, or `none` for a decision without a table or an input that is no
+variable. -/
+def tableInputs? (decision : Decision) : Option (List String) :=
   match decision.logic with
   | .table table =>
     let names := table.inputs.filterMap fun input => match input.expression with
@@ -110,6 +107,29 @@ def decisionInputs (program : Program) (callerDeployment : Option Nat) (work : R
     if names.length == table.inputs.length then some names else none
   | .literalExpression _ => none
   | .foreign _ => none
+
+/-- The variable inputs of `decision` and, transitively, of each decision it requires, which CIB evaluates first over
+the same variables (`DefaultDmnDecisionContext.java:70-90` in the pinned engine-dmn, required decisions first); a requirement
+is the `#id` reference of another decision of the same resource (`decisions`). `none` where a name cannot be told: an
+input as `tableInputs?` refuses, a reference to no decision of the resource (a required input included) or a chain longer
+than `fuel`, which a cycle reaches. -/
+def requiredInputs (decisions : List Decision) : Nat → Decision → Option (List String)
+  | 0, _ => none
+  | fuel + 1, decision => do
+    let own ← tableInputs? decision
+    let required ← decision.requires.mapM fun href => do
+      let next ← decisions.find? fun each => "#" ++ each.id == href
+      requiredInputs decisions fuel next
+    pure (own ++ required.flatten)
+
+/-- The variables a Business Rule Task's decision reads, its required decisions' included (`requiredInputs`), or `none`
+where a name cannot be told: a decision key that is an expression or names no decision, or as `requiredInputs` says.
+Admission refuses each (`work.rule.decisionExpression`, `work.rule.decisionMissing`, `decision.logic`,
+`decision.literalExpression`, `decision.inputExpression`, `decision.requirements`), so `workReads` counts every name for
+them only to stay an over-approximation (R-47: the read set holds before the requirements are admitted). -/
+def decisionInputs (program : Program) (callerDeployment : Option Nat) (work : RuleWork) : Option (List String) := do
+  let (resource, decision) ← program.decisionSelected? callerDeployment work
+  requiredInputs resource.decisions (resource.decisions.length + 1) decision
 
 /-- What a User Task reads as it opens: every field it publishes (`Kernel.Feature.Work.userTaskDetail`), its
 description only where the profile publishes one (`TaskDescription.published`), and the schedule of each timeout it opens

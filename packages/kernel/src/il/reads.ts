@@ -31,7 +31,7 @@ import {
   eventPayloadThrow,
   elementHeader,
   programCallerDeployment,
-  programDecisionFor,
+  programDecisionSelected,
   throwView,
   triggerView,
   workCall,
@@ -49,7 +49,7 @@ import {
   type ValueSource,
   type VariableCopy,
 } from "./types.js";
-import { DecisionLogicTag, InputExpressionTag, type InputExpression } from "./types/decision.js";
+import { type Decision, DecisionLogicTag, InputExpressionTag, type InputExpression } from "./types/decision.js";
 import { workReader } from "./types/work.js";
 
 /** A set of variable names, or every name. */
@@ -142,15 +142,8 @@ export function retryReads(element: Element): NameSet {
 export const copyReads = (copies: readonly VariableCopy[]): NameSet =>
   union(mappingReads(copiedMappings(copies)), { names: [], all: allVariables(copies).length > 0 });
 
-/**
- * The variable inputs of the decision table a Business Rule Task's work names, or `null` where a name cannot be told: a
- * decision key that is an expression or names no decision, a decision without a table, an input that is no variable.
- * Admission refuses each (`work.rule.decisionExpression`, `work.rule.decisionMissing`, `decision.logic`,
- * `decision.literalExpression`, `decision.inputExpression`), so `workReads` counts every name for them only to stay an over-approximation.
- */
-export function decisionInputs(program: Program, callerDeployment: number | null, work: RuleWork): readonly string[] | null {
-  const decision = programDecisionFor(program, callerDeployment, work);
-  if (decision === null) return null;
+/** Lean's `tableInputs?`: the variable inputs of `decision`'s own table, or `null` for no table or an input that is no variable. */
+export function tableInputs(decision: Decision): readonly string[] | null {
   switch (decision.logic.tag) {
     case DecisionLogicTag.Table: {
       const names = decision.logic.value.inputs.map((input) => inputVariable(input.expression));
@@ -160,6 +153,38 @@ export function decisionInputs(program: Program, callerDeployment: number | null
     case DecisionLogicTag.Foreign: return null;
   }
   return assertNever(decision.logic);
+}
+
+/**
+ * Lean's `requiredInputs`: the variable inputs of `decision` and, transitively, of each decision it requires, which CIB
+ * evaluates first over the same variables (`DefaultDmnDecisionContext.java:70-90` in the pinned engine-dmn); a requirement
+ * is the `#id` reference of another decision of the same resource. `null` as `tableInputs` says, for a reference to no
+ * decision of the resource (a required input included), or for a chain longer than `fuel`, which a cycle reaches.
+ */
+export function requiredInputs(decisions: readonly Decision[], fuel: number, decision: Decision): readonly string[] | null {
+  if (fuel === 0) return null;
+  const own = tableInputs(decision);
+  if (own === null) return null;
+  const required: string[] = [];
+  for (const href of decision.requires) {
+    const next = decisions.find((each) => `#${each.id}` === href);
+    const inner = next === undefined ? null : requiredInputs(decisions, fuel - 1, next);
+    if (inner === null) return null;
+    required.push(...inner);
+  }
+  return [...own, ...required];
+}
+
+/**
+ * Lean's `decisionInputs`: the variables a Business Rule Task's decision reads, its required decisions' included
+ * (`requiredInputs`), or `null` where a name cannot be told: a decision key that is an expression or names no decision, or
+ * as `requiredInputs` says. Admission refuses each (`work.rule.decisionExpression`, `work.rule.decisionMissing`,
+ * `decision.logic`, `decision.literalExpression`, `decision.inputExpression`, `decision.requirements`), so `workReads`
+ * counts every name for them only to stay an over-approximation (R-47).
+ */
+export function decisionInputs(program: Program, callerDeployment: number | null, work: RuleWork): readonly string[] | null {
+  const selected = programDecisionSelected(program, callerDeployment, work);
+  return selected === null ? null : requiredInputs(selected[0].decisions, selected[0].decisions.length + 1, selected[1]);
 }
 
 /** The variable a decision input reads, `null` for an expression. */

@@ -12,6 +12,7 @@ import {
   started, startedUngated, table, tests,
 } from "./decision-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
+import { elementReads } from "./lean-paired.ts";
 
 const str = (value: string) => ({ tag: "string", value });
 /** A decision output under `integer`: `IntegerDataTypeTransformer` always gives `Variables.integerValue` (`:32-39`). */
@@ -203,4 +204,21 @@ test("a Business Rule Task's binding selects among the carried definitions of it
   assert.deepEqual(graded({ versionTag: { value: { literal: { value: "second" } } } }), str("two"));
   assert.deepEqual(startedUngated(ruleProgram({ binding: { version: { value: { literal: { value: "3" } } } } }, resources), {}),
     unsupported("work-rule-decision-missing"));
+});
+
+test("a Business Rule Task reads the inputs of every decision its decision requires, transitively (R-47)", () => {
+  // Admission refuses a requirement (`decision.requirements`); the read account covers it already, and a reference to no
+  // decision of the resource, or a cycle, reads every name.
+  const scored = (id: string, name: string, requires: string[]): Json =>
+    decision(id, oneOutput([input(name)], [rule("r1", [any], [lit.str("x")])]), requires);
+  const readsOf = (decisions: Json[]) => {
+    const program = ruleProgram({ resultVariable: "grade", resultMapping: "singleEntry" }, [resource(decisions)]);
+    const index = (program.elements as Json[]).findIndex((element) => JSON.stringify(element).includes(`"id":"T"`));
+    return elementReads(program)[index]!.run;
+  };
+  const chained = readsOf([scored("d", "score", ["#e"]), scored("e", "budget", ["#f"]), scored("f", "region", [])]);
+  assert.equal(chained.all, false);
+  assert.deepEqual(["score", "budget", "region"].filter((name) => !chained.names.includes(name)), []);
+  assert.equal(readsOf([scored("d", "score", ["#input"])]).all, true);
+  assert.equal(readsOf([scored("d", "score", ["#e"]), scored("e", "budget", ["#d"])]).all, true);
 });
