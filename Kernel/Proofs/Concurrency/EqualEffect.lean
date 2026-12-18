@@ -97,10 +97,11 @@ inductive Wrote (program : Program) (unit : UnitKey) (s : State) (effect : Effec
 
 /-- The cells a unit reads, as its effect tells: its own, what no unit of a closure writes, the place its work lies at with
 what names it, a name, a scan of the items whose openings its uses cover, what an occurrence whose item it takes holds, and
-what it removes. -/
+what it removes, and the Error a handler that stands handles, which only a removal of the whole instance writes. -/
 inductive Read (program : Program) (unit : UnitKey) (s : State) (effect : Effect) : Cell → Prop where
   | own {c} : Owns unit c → Read program unit s effect c
   | clock : Read program unit s effect .clock
+  | handledError {place : Place} : effect.places place → place.scope ∈ s.scopeMap → Read program unit s effect .handledError
   | placed {place : Place} {c} : effect.places place → place.scope ∈ s.scopeMap → Placed s place.scope c → Read program unit s effect c
   | binding {base scope name} : base ∈ s.scopeMap → Above base scope → effect.reads (scope, name) → Read program unit s effect (.binding scope name)
   | scanned {p} : (∀ item, p item = true → Addressed program item → ∀ id, HangsOn program item id →
@@ -460,6 +461,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     cases read with
     | own owned' => exact shared (owns_apart unrelated owned owned')
     | clock => cases owned
+    | handledError => cases owned
     | placed _ stands placed => exact placed_unowned formed newU stands placed owned
     | binding stands above _ => exact above_unowned formed newU stands above (.inr (.inl ⟨_, rfl⟩)) owned
     | scanned => cases owned
@@ -494,6 +496,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     cases read with
     | own owned' => exact held_unowned formed takes newV held owned'
     | clock => cases held
+    | handledError => cases held
     | placed _ _ placed => exact held_unplaced takes held placed
     | binding => cases held
     | scanned => exact keyed trivial
@@ -522,6 +525,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       obtain ⟨place, places, same⟩ := beside.seat token queued
       exact same ▸ beside_clear beside withdraws reaches places
     | clock => cases clears
+    | handledError => cases clears
     | placed places _ placed => exact beside_clear beside withdraws reaches places (clears_unplaced formed clears placed)
     | binding _ _ names =>
       obtain ⟨place, places, above⟩ := beside.named _ (.inl names)

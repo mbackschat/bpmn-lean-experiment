@@ -9,12 +9,12 @@ K5b's per-unit footprint soundness (`Bridge.Sound`, KD2′) stated once per `Hoo
 the style of `Laws.Step.HookContract`: a hook run is local to a footprint (`LocalAt`), an effect tells of that footprint
 (`Told`) and of what the run does to busy scope occurrences, scope occurrences and queued tokens (`Tells`, the per-unit
 content of `Idle.IdleCovers`), and for every unit of work whose walk reaches the visit the hook's arguments name, the
-effect lies within that unit's account (`Bridge.Sound`) and places work only where that walk goes or at the hosts of what
-it uses (`HookPlaces`, the per-unit content of `Ghost.Birth.Valid.descends`). A hook's visit is read off its own
-arguments through the IL (`EntersAt`, `CompletesAt`, `FiresAt`, `ResumesAt`); four hooks name no element of their own
-and are bound by the visit of the unit that queued their work (`WritesAt`, `WithdrawsAt`). K5b reads the record through
-`Registry.hooks` alone; a new hook fills one clause in its own feature's module. Nothing executable imports this
-module. -/
+effect lies within that unit's account (`Bridge.Sound`) and places work only where that walk goes or at the hosts of
+what it uses (`HookPlaces`, the per-unit content of `Ghost.Birth.Valid.descends`). A hook's visit is read off its own
+arguments through the IL (`EntersAt`, `CompletesAt`, `FiresAt`, `ResumesAt`), or is the element they make up
+(`Completes`); four hooks name no element of their own and are bound by the visit of the unit that queued their work
+(`WritesAt`, `WithdrawsAt`). K5b reads the record through `Registry.hooks` alone; a new hook fills one clause in its own
+feature's module. Nothing executable imports this module. -/
 
 @[expose] public section
 
@@ -31,6 +31,11 @@ def EntersAt (program : Program) (id : ElementId) (unit : WorkUnit) : Prop :=
 /-- `unit`'s walk completes an element of id `id`. -/
 def CompletesAt (program : Program) (id : ElementId) (unit : WorkUnit) : Prop :=
   ∃ element tag, element.header.id = id ∧ Walked program unit (.completes element) tag
+
+/-- `unit`'s walk completes `element` itself: the visit of a hook whose arguments are the element's header and payload,
+whose reads the element's own footprint bounds. -/
+def Completes (program : Program) (element : Element) (unit : WorkUnit) : Prop :=
+  ∃ tag, Walked program unit (.completes element) tag
 
 /-- `unit`'s walk fires the boundary `id`. -/
 def FiresAt (program : Program) (id : ElementId) (unit : WorkUnit) : Prop :=
@@ -162,8 +167,9 @@ structure HookSound (hooks : Hooks) (Holds : Program → State → Prop)
   /-- An idle check's completion of a Sub-Process, an Event Sub-Process or the like. It only queues the owner's
   completion: the removal of the scope occurrence and the place `Idle.IdleCovers`' `idleAt` and `idleRemoves` name belong
   to the idle check's unit, whose absorbed completion `Step` runs, so they are no clause here. -/
-  completeScope : ∀ ctx header payload scope occurrence s, Holds ctx.program s →
-    HookBound ctx.program (Holds ctx.program) bounded (CompletesAt ctx.program header.id) NoExtra
+  completeScope : ∀ ctx header payload scope occurrence s, Kernel.Laws.Hooks.Declared ctx → Holds ctx.program s →
+    scope.id ∈ s.scopeMap → (∀ parent, scope.parent = some parent → parent ∈ s.scopeMap) →
+    HookBound ctx.program (Holds ctx.program) bounded (Completes ctx.program (.scope header payload)) NoExtra
       (asStep (hooks.completeScope ctx header payload scope occurrence)) s
   completeCall : ∀ ctx header payload scope occurrence s, Holds ctx.program s →
     HookBound ctx.program (Holds ctx.program) bounded (CompletesAt ctx.program header.id) NoExtra

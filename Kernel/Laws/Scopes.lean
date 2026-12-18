@@ -833,4 +833,29 @@ theorem eventSubProcess_of_start? {kind : ScopeKind} {start : Subscription} (sta
   | embedded => simp [Laws.IL.start?_embedded] at started
   | transaction record => simp [Laws.IL.start?_transaction] at started
 
+/-- The outputs an idle Scope's completion reads (`completeScope`): its own variables, then its parent's chain. -/
+def scopeOutputs (ctx : Ctx) (payload : ScopePayload) (scope : ScopeOccurrence) (s : State) :
+    Except Failure (List (String × Value)) :=
+  ctx.requireMappingsWith
+    (ctx.outputReads s.logicalTimeMs (s.ownVariables scope.id) [] ((scope.parent.map (s.visible ctx.program)).getD []))
+    payload.envelope.outputs
+
+/-- What the completion signals after its outputs. -/
+def scopeEnded (ctx : Ctx) (payload : ScopePayload) (owner : Occurrence) (s : State) (outputs : List (String × Value)) :
+    State :=
+  let left := s.signal (.complete owner.id .outgoing outputs .outward)
+  if (ctx.eventStart payload).any (·.2) && ctx.endsInstance owner.scope then
+    left.signal (match s.handledError with
+      | some failure => .endInstance .failed (some failure)
+      | none => .endInstance .terminated none)
+  else left
+
+theorem completeScope_eq (ctx : Ctx) (header : Header) (payload : ScopePayload) (scope : ScopeOccurrence) (owner : Occurrence)
+    (s : State) :
+    Feature.Scopes.completeScope ctx header payload scope owner s = (scopeOutputs ctx payload scope s).map (scopeEnded ctx payload owner s) := by
+  unfold Feature.Scopes.completeScope scopeOutputs scopeEnded
+  cases found : ctx.requireMappingsWith
+      (ctx.outputReads s.logicalTimeMs (s.ownVariables scope.id) [] ((scope.parent.map (s.visible ctx.program)).getD []))
+      payload.envelope.outputs <;> simp only [found, bind, Except.bind, Except.map] <;> split <;> rfl
+
 end Kernel.Laws.Scopes
