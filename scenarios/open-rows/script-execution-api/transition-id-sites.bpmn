@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_TransitionIdSites"
+  targetNamespace="urn:bpmn-lean:scenarios:script-execution-api:transition-id-sites">
+  <bpmn:message id="Message_M" name="m" />
+  <bpmn:process id="Process_TransitionIdSites" name="Script listeners on a take, a start reached by a flow, a start after asyncBefore, an end and a cancelled end report the transition they read" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:exclusiveGateway id="G" name="Route" default="f0" />
+    <bpmn:task id="T1" name="T1">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start">
+          <camunda:script scriptFormat="javascript">execution.setVariable('t1StartTr', execution.getCurrentTransitionId()); execution.setVariable('t1StartEv', execution.getEventName()); execution.setVariable('t1StartCa', execution.isCanceled());</camunda:script>
+        </camunda:executionListener>
+        <camunda:executionListener event="end">
+          <camunda:script scriptFormat="javascript">execution.setVariable('t1EndTr', execution.getCurrentTransitionId()); execution.setVariable('t1EndEv', execution.getEventName()); execution.setVariable('t1EndCa', execution.isCanceled());</camunda:script>
+        </camunda:executionListener>
+      </bpmn:extensionElements>
+    </bpmn:task>
+    <bpmn:task id="T2" name="T2" camunda:asyncBefore="true">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start">
+          <camunda:script scriptFormat="javascript">execution.setVariable('t2StartTr', execution.getCurrentTransitionId()); execution.setVariable('t2StartEv', execution.getEventName()); execution.setVariable('t2StartCa', execution.isCanceled());</camunda:script>
+        </camunda:executionListener>
+      </bpmn:extensionElements>
+    </bpmn:task>
+    <bpmn:userTask id="U" name="Inspect">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="end">
+          <camunda:script scriptFormat="javascript">execution.setVariable('uEndTr', execution.getCurrentTransitionId()); execution.setVariable('uEndEv', execution.getEventName()); execution.setVariable('uEndCa', execution.isCanceled());</camunda:script>
+        </camunda:executionListener>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:boundaryEvent id="M" name="Message received" attachedToRef="U">
+      <bpmn:messageEventDefinition id="MED_M" messageRef="Message_M" />
+    </bpmn:boundaryEvent>
+    <bpmn:endEvent id="End_Order" />
+    <bpmn:endEvent id="End_Other" />
+    <bpmn:endEvent id="End_Interrupted" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_G" sourceRef="Start_Order" targetRef="G" />
+    <bpmn:sequenceFlow id="f1" sourceRef="G" targetRef="T1">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="take">
+          <camunda:script scriptFormat="javascript">execution.setVariable('take1Tr', execution.getCurrentTransitionId()); execution.setVariable('take1Ev', execution.getEventName()); execution.setVariable('take1Ca', execution.isCanceled());</camunda:script>
+        </camunda:executionListener>
+      </bpmn:extensionElements>
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${route == 'a'}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f0" sourceRef="G" targetRef="End_Other" />
+    <bpmn:sequenceFlow id="f2" sourceRef="T1" targetRef="T2" />
+    <bpmn:sequenceFlow id="f3" sourceRef="T2" targetRef="U" />
+    <bpmn:sequenceFlow id="Flow_U_End_Order" sourceRef="U" targetRef="End_Order" />
+    <bpmn:sequenceFlow id="Flow_M_End_Interrupted" sourceRef="M" targetRef="End_Interrupted" />
+  </bpmn:process>
+</bpmn:definitions>

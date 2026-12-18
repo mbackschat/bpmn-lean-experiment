@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_TransitionIdAsyncLoop"
+  targetNamespace="urn:bpmn-lean:scenarios:script-execution-api:transition-id-async-loop">
+  <bpmn:process id="Process_TransitionIdAsyncLoop" name="A Task with asyncBefore and asyncAfter on a self-loop guarded by a counter reports the transition its start listener reads each round" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:task id="A" name="A" camunda:asyncBefore="true" camunda:asyncAfter="true" default="exit">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start">
+          <camunda:script scriptFormat="javascript">execution.setVariable('n', n + 1); execution.setVariable('tr' + execution.getVariable('n'), execution.getCurrentTransitionId()); execution.setVariable('ev' + execution.getVariable('n'), execution.getEventName()); execution.setVariable('ca' + execution.getVariable('n'), execution.isCanceled());</camunda:script>
+        </camunda:executionListener>
+      </bpmn:extensionElements>
+    </bpmn:task>
+    <bpmn:endEvent id="End_Order" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_A" sourceRef="Start_Order" targetRef="A" />
+    <bpmn:sequenceFlow id="loop" sourceRef="A" targetRef="A">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${n lt 2}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="exit" sourceRef="A" targetRef="End_Order" />
+  </bpmn:process>
+</bpmn:definitions>

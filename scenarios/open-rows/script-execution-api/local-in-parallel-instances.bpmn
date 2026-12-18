@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_LocalInParallelInstances"
+  targetNamespace="urn:bpmn-lean:scenarios:script-execution-api:local-in-parallel-instances">
+  <bpmn:process id="Process_LocalInParallelInstances" name="A parallel Multi-Instance Script Task writes variables locally" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:scriptTask id="S" name="Write each instance" scriptFormat="javascript">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false">
+        <bpmn:loopCardinality xsi:type="bpmn:tFormalExpression">3</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+      <bpmn:script>execution.setVariable('seen' + loopCounter, execution.getVariableLocal('last')); execution.setVariableLocal('last', loopCounter); execution.setVariableLocal('n' + loopCounter, loopCounter);</bpmn:script>
+    </bpmn:scriptTask>
+    <bpmn:userTask id="U" name="Inspect" />
+    <bpmn:endEvent id="End_Order" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_S" sourceRef="Start_Order" targetRef="S" />
+    <bpmn:sequenceFlow id="Flow_S_U" sourceRef="S" targetRef="U" />
+    <bpmn:sequenceFlow id="Flow_U_End_Order" sourceRef="U" targetRef="End_Order" />
+  </bpmn:process>
+</bpmn:definitions>

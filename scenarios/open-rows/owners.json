@@ -582,6 +582,9 @@
     "PC-SCOPE-01",
     "PC-TX-01"
   ],
+  "script-execution-api": [
+    "PC-AUTO-06"
+  ],
   "script-task-javascript": [
     "PC-AUTO-05",
     "PC-AUTO-06"
