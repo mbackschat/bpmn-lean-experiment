@@ -604,7 +604,8 @@ private theorem returnFromCall_passed {ctx : Ctx} {header : Header} {payload : A
       after = passed.signal (.complete owner.id .outgoing (.activity .outputSet [] []) .outward) := by
   unfold Feature.Work.Call.returnFromCall at ran
   obtain ⟨_, _, ran⟩ := ok_bind ran
-  obtain ⟨_, _, ran⟩ := ok_bind ran
+  split at ran
+  case h_2 => cases ran
   obtain ⟨passed, wrote, ran⟩ := ok_bind ran
   cases ran
   refine ⟨_, passed, ?_, localWrites_queues wrote, rfl⟩

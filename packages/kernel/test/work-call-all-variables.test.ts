@@ -9,12 +9,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
+import { decodeProgram, rootScope, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, allVariables, append, base, callWork, definitionRef, flow, literalValue, mapping, start, task, userWork, wired,
-  withFlows, withOptions,
+  activity, allVariables, append, base, boundary, callWork, definitionRef, end, escalationTrigger, flow, literalValue, mapping,
+  start, task, userWork, wired, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -76,4 +76,51 @@ test("an all entry and a value copy of one name: the later in document order win
 test("an all entry replaces the called initiator, as CIB sets the copies after it", () => {
   assert.deepEqual(calledRoot(program([allVariables(true)], true)), [["k", held("own")], ["starter", held("alice")]]);
   assert.deepEqual(calledRoot(program([allVariables()], true)), [["a", held("root")], ["k", held("own")], ["starter", held("caller")]]);
+});
+
+/**
+ * R-34, the out direction: a `camunda:out variables="all"` entry copies every variable of the called root, which has no
+ * parent variable scope, CIB dropping the body's three counters from the outward map
+ * (`CallableElementActivityBehavior.java:48`, `:160-167`), at the return and, under `raisedCallOutputs`, when a raise
+ * leaves the called instance (`OutputVariablesPropagator.java:36-42`). `T` copies `x` and two counters into `Called`,
+ * which ends at once, by the Escalation `X` its boundary `B` catches when `raising`.
+ */
+function returning(outputs: Json[], raising = false): State {
+  const inputs = [mapping("x", literalValue(str("called"))), mapping("nrOfInstances", literalValue(str("5"))),
+    mapping("loopCounter", literalValue(str("1")))];
+  const env = { boundaries: raising ? [boundary("B", escalationTrigger({ code: "X" }))] : [] };
+  const called = withFlows(
+    append(task(activity("T", callWork({ inputs, outputs }), env))(base()), start("CS"),
+      end("CE", raising ? { escalation: { payload: { code: "X" } } } : "none"), activity("W", userWork())),
+    flow("CS_out", "CS", "CE"), ...(raising ? [flow("fb", "B", "W")] : []));
+  const result = decodeProgram(wired(withOptions({
+    ...called,
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
+  }, { undeclaredWrite: "atInstanceRoot", raisedCallOutputs: "atCalledRoot", errorPathOutputs: "mapped" })));
+  assert.ok(result.ok, result.ok ? "" : result.refusal);
+  const stimulus = stimulusFromJson({ commandId: "c", kind: "start", instanceId: "I", variables: [] });
+  assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
+  const outcome = step(result.value, null, stimulus.value[1]);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  return outcome.value;
+}
+
+const rootHeld = (state: State): unknown => new Map(variablesOf(state.variables)).get(rootScope);
+
+for (const raising of [false, true]) {
+  test(`an out all entry copies the called root's variables but the body's counters ${raising ? "when a raise leaves the called instance" : "at the return"}`, () => {
+    assert.deepEqual(rootHeld(returning([allVariables()], raising)), [["loopCounter", held("1")], ["x", held("called")]]);
+  });
+}
+
+test("an out all entry and a value copy of one name: the later in document order wins", () => {
+  assert.deepEqual(rootHeld(returning([mapping("x", literalValue(str("copied"))), allVariables()])),
+    [["loopCounter", held("1")], ["x", held("called")]]);
+  assert.deepEqual(rootHeld(returning([allVariables(), mapping("x", literalValue(str("copied")))])),
+    [["loopCounter", held("1")], ["x", held("copied")]]);
+});
+
+test("a local out all entry keeps the counters, as CIB filters only the outward map, landing where the Call's locals live", () => {
+  // Without `localValues: activityLocals` the Call has no frame, so its locals live in the enclosing root (R-50).
+  assert.deepEqual(rootHeld(returning([allVariables(true)])), [["loopCounter", held("1")], ["nrOfInstances", held("5")], ["x", held("called")]]);
 });

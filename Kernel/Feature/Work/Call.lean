@@ -53,6 +53,26 @@ def inputCopies (ctx : Ctx) (state : State) (occurrence : Occurrence) (work : Ca
   ctx.spliceCopies (state.evalContext ctx.program frame)
     (fun scopeLocal => if scopeLocal then state.ownVariables frame else state.visible ctx.program frame) work.inputs
 
+/-- Whether a copy entry is marked `local="true"`. -/
+def copyLocal : VariableCopy → Bool
+  | .copy mapping => mapping.scopeLocal
+  | .allVariables scopeLocal => scopeLocal
+
+/-- The Call's output copies (`camunda:out`) read from the called root `root`, as CIB passes them
+(`CallableElementActivityBehavior.java:132-139`): the outward map, then the local one. A `variables="all"` entry copies
+the called root's own variables, as the called process instance has no parent variable scope (R-34). CIB drops the
+body's three counters from the outward map (`:48`, `:160-167`): for an all-entry that is part of what it copies, while a
+value copy targeting one is refused (CIB-LIM-0004). `none` when a source is unavailable. -/
+def outputCopies (ctx : Ctx) (state : State) (root : ScopeOccurrenceId) (copies : List VariableCopy) :
+    Except Failure (Option (List (String × Value) × List (String × Value))) := do
+  let reads := state.evalContext ctx.program root
+  let held := state.ownVariables root
+  let outward ← ctx.spliceCopies reads (fun _ => held) (copies.filter (!copyLocal ·))
+  let own ← ctx.spliceCopies reads (fun _ => held) (copies.filter copyLocal)
+  match outward, own with
+  | some outward, some own => pure (some (outward.filter fun (name, _) => !multiInstanceCounterNames.tail.contains name, own))
+  | _, _ => pure none
+
 /-- The binding a called root begins with ahead of the Call's input copies (R-61): under `Initiator.installsActor` the
 called process's initiator variable (`Program.initiatorOf`) bound to the user of the command that begins the Call, `null`
 without one, so a copy of that name replaces it, as CIB sets it when the called instance's root execution initializes,
@@ -109,9 +129,8 @@ then completes with the empty submission, so its output parameters run as any Ac
 CIB-EXT-0031, `ExecutionEntity.java:518-525`). -/
 def returnFromCall (ctx : Ctx) (_ : Header) (_ : ActivityPayload) (work : CallWork) (root : ScopeOccurrence)
     (owner : Occurrence) (locals : List (String × Value) → State → Outcome) (state : State) : Outcome := do
-  let copies := copiedMappings work.outputs
-  let outputs ← ctx.requireMappings (state.evalContext ctx.program root.id) (copies.filter (!·.scopeLocal))
-  let own ← ctx.requireMappings (state.evalContext ctx.program root.id) (copies.filter (·.scopeLocal))
+  let some (outputs, own) ← outputCopies ctx state root.id work.outputs
+    | .error (.semanticFailure .model "mapping-source-unavailable")
   let passed := if outputs.isEmpty then state else state.signal
     (.write (state.ownScope owner.id owner.scope) outputs { rule := .outward, source := .occurrence (state.keyOf owner) })
   let passed ← locals own passed
@@ -120,9 +139,10 @@ def returnFromCall (ctx : Ctx) (_ : Header) (_ : ActivityPayload) (work : CallWo
 /-- What `PropagationHooks.callOutputs` writes when a raised Error or Escalation reaches the called root `root`: its
 Call's output mappings evaluated against the called instance, to be written outward from the Call's own frame
 (`State.callerFrame`), as its normal return writes them, with the Call as the writer (CIB-EXT-0034; `tree/OutputVariablesPropagator.java:34-43`,
-`CallableElementActivityBehavior.java:133-139`). Only its `camunda:out` mappings pass: CIB reads no Call Data
-Association (CIB-LIM-0013), and BPMN maps no output of a Call that ends abnormally. Only a Data Association's source
-makes a set unavailable (`Ctx.evaluateMappingsWith`), so an unavailable one here is an invariant failure. The writes
+`CallableElementActivityBehavior.java:133-139`, `outputCopies`). Only its `camunda:out` entries pass: CIB reads no Call
+Data Association (CIB-LIM-0013), and BPMN maps no output of a Call that ends abnormally. Only a Data Association's source
+makes a set unavailable (`Ctx.evaluateMappingsWith`), so an unavailable one here is an invariant failure. The local map
+is written outward with the rest, the local one last, where CIB sets it on the Call's own execution (R-50). The writes
 take effect before the search goes on, since an outer Call's outputs read what an inner pass wrote, so `Kernel.Registry`
 hands them to `Feature.Data.writeOutputs` instead of queueing a `Signal.write`. Whether the profile selects the pass is
 the search's to decide. -/
@@ -131,10 +151,13 @@ def raisedOutputs (ctx : Ctx) (root : ScopeOccurrence) (state : State) :
   let some work := ((root.element.bind ctx.program.element?).bind (·.activity?)).bind (·.2.work.call?)
     | .error (.semanticFailure .invariant "called-root-without-call")
   let some caller := root.parent | .error (.semanticFailure .invariant "called-root-without-caller")
-  let passed := (copiedMappings work.outputs).filter (·.dialect != .dataAssociation)
-  match ← ctx.evaluateMappings (state.evalContext ctx.program root.id) passed with
-  | some outputs =>
-    .ok (state.callerFrame root caller, outputs, (root.occurrence.map state.occurrenceSource).getD (state.scopeSource caller))
+  let passed := work.outputs.filter fun
+    | .copy mapping => mapping.dialect != .dataAssociation
+    | .allVariables _ => true
+  match ← outputCopies ctx state root.id passed with
+  | some (outward, own) =>
+    .ok (state.callerFrame root caller, lastWrites (outward ++ own),
+      (root.occurrence.map state.occurrenceSource).getD (state.scopeSource caller))
   | none => .error (.semanticFailure .invariant "raised-call-outputs-unavailable")
 
 /-- The root-level names a User Task submission inside the called instance of `scope` may carry under the

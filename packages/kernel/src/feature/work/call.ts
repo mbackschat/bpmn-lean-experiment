@@ -27,6 +27,9 @@ import {
   ValueTag,
   workCall,
   LocalValues,
+  multiInstanceCounterNames,
+  type VariableCopy,
+  VariableCopyTag,
   type ActivityPayload,
   type CallWork,
   type CalledProcess,
@@ -66,7 +69,7 @@ import {
 } from "../../state.js";
 import { enterCalled } from "../../state/called.js";
 import {
-  behind, ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, ctxRecordedIssuer, ctxRequireMappings, ctxSpliceCopies, evalContext, type Ctx,
+  behind, ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, ctxRecordedIssuer, ctxSpliceCopies, evalContext, lastWrites, type Ctx,
 } from "../../hooks.js";
 
 /**
@@ -125,6 +128,49 @@ export function inputCopies(ctx: Ctx, state: State, occurrence: Occurrence, work
   const frame = ownScope(state, occurrence.id, occurrence.scope);
   return ctxSpliceCopies(ctx, evalContext(state, ctx.program, frame),
     (scopeLocal) => (scopeLocal ? ownVariables(state, frame) : visible(state, ctx.program, frame)), work.inputs);
+}
+
+/** Lean's `copyLocal`: whether a copy entry is marked `local="true"`. */
+export function copyLocal(entry: VariableCopy): boolean {
+  switch (entry.tag) {
+    case VariableCopyTag.Copy:
+      return entry.mapping.scopeLocal;
+    case VariableCopyTag.AllVariables:
+      return entry.scopeLocal;
+  }
+  return assertNever(entry);
+}
+
+/**
+ * Lean's `outputCopies`: the Call's output copies (`camunda:out`) read from the called root `root`, as CIB passes them
+ * (`CallableElementActivityBehavior.java:132-139`): the outward map, then the local one. A `variables="all"` entry copies
+ * the called root's own variables, as the called process instance has no parent variable scope (R-34). CIB drops the
+ * body's three counters from the outward map (`:48`, `:160-167`): for an all-entry that is part of what it copies, while
+ * a value copy targeting one is refused (CIB-LIM-0004). `null` when a source is unavailable.
+ */
+export function outputCopies(
+  ctx: Ctx, state: State, root: ScopeOccurrenceId, copies: readonly VariableCopy[],
+): Result<readonly [readonly Binding[], readonly Binding[]] | null> {
+  const reads = evalContext(state, ctx.program, root);
+  const held = ownVariables(state, root);
+  const outward = ctxSpliceCopies(ctx, reads, () => held, copies.filter((entry) => !copyLocal(entry)));
+  if (!outward.ok) return outward;
+  const own = ctxSpliceCopies(ctx, reads, () => held, copies.filter(copyLocal));
+  if (!own.ok) return own;
+  if (outward.value === null || own.value === null) return committed(null);
+  const dropped = multiInstanceCounterNames.slice(1);
+  return committed([outward.value.filter(([name]) => !dropped.includes(name)), own.value] as const);
+}
+
+/** Whether a copy entry passes on the raised path (`raisedOutputs`): every one but a Data Association's (CIB-LIM-0013). */
+function raisedPasses(entry: VariableCopy): boolean {
+  switch (entry.tag) {
+    case VariableCopyTag.Copy:
+      return entry.mapping.dialect !== MappingDialect.DataAssociation;
+    case VariableCopyTag.AllVariables:
+      return true;
+  }
+  return assertNever(entry);
 }
 
 /**
@@ -188,15 +234,14 @@ export function returnFromCall(
   locals: (own: readonly Binding[], state: State) => Outcome,
   state: State,
 ): Outcome {
-  const copies = copiedMappings(work.outputs);
-  const outputs = ctxRequireMappings(ctx, evalContext(state, ctx.program, root.id), copies.filter((copy) => !copy.scopeLocal));
-  if (!outputs.ok) return outputs;
-  const own = ctxRequireMappings(ctx, evalContext(state, ctx.program, root.id), copies.filter((copy) => copy.scopeLocal));
-  if (!own.ok) return own;
-  const outward = outputs.value.length === 0 ? state : signal(state, {
-    tag: SignalTag.Write, scope: ownScope(state, owner.id, owner.scope), writes: outputs.value,
+  const copied = outputCopies(ctx, state, root.id, work.outputs);
+  if (!copied.ok) return copied;
+  if (copied.value === null) return semanticFailure(SemanticCause.Model, "mapping-source-unavailable");
+  const [outputs, own] = copied.value;
+  const outward = outputs.length === 0 ? state : signal(state, {
+    tag: SignalTag.Write, scope: ownScope(state, owner.id, owner.scope), writes: outputs,
     writer: { rule: WriteRule.Outward, source: { tag: WriteSourceTag.Occurrence, key: keyOf(state, owner) } } });
-  const passed = locals(own.value, outward);
+  const passed = locals(own, outward);
   if (!passed.ok) return passed;
   return committed(signal(passed.value, completeSignal(owner.id, leaveOutgoing, activityOutputs(LocalValues.OutputSet, [], []), WriteRule.Outward)));
 }
@@ -207,7 +252,8 @@ export function returnFromCall(
  * as its normal return writes them, with the Call as the writer (CIB-EXT-0034; `tree/OutputVariablesPropagator.java:34-43`,
  * `CallableElementActivityBehavior.java:133-139`). Only its `camunda:out` mappings pass: CIB reads no Call Data
  * Association (CIB-LIM-0013), and BPMN maps no output of a Call that ends abnormally. Only a Data Association's source
- * makes a set unavailable (`ctxEvaluateMappingsWith`), so an unavailable one here is an invariant failure. The writes
+ * makes a set unavailable (`ctxEvaluateMappingsWith`), so an unavailable one here is an invariant failure. The local map
+ * is written outward with the rest, the local one last, where CIB sets it on the Call's own execution (R-50). The writes
  * take effect before the search goes on, since an outer Call's outputs read what an inner pass wrote, so `registry.ts`
  * hands them to `Data.writeOutputs` instead of queueing a write signal. Whether the profile selects the pass is the
  * search's to decide.
@@ -219,12 +265,12 @@ export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Re
   if (work === null) return semanticFailure(SemanticCause.Invariant, "called-root-without-call");
   const caller = scopeOccurrenceParent(root);
   if (caller === null) return semanticFailure(SemanticCause.Invariant, "called-root-without-caller");
-  const passed = copiedMappings(work.outputs).filter((mapping) => mapping.dialect !== MappingDialect.DataAssociation);
-  const outputs = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, root.id), passed);
+  const passed = work.outputs.filter(raisedPasses);
+  const outputs = outputCopies(ctx, state, root.id, passed);
   if (!outputs.ok) return outputs;
   if (outputs.value === null) return semanticFailure(SemanticCause.Invariant, "raised-call-outputs-unavailable");
   const source = root.occurrence === null ? scopeSource(state, caller) : occurrenceSource(state, root.occurrence);
-  return committed([callerFrame(state, root, caller), outputs.value, source] as const);
+  return committed([callerFrame(state, root, caller), lastWrites([...outputs.value[0], ...outputs.value[1]]), source] as const);
 }
 
 /**
