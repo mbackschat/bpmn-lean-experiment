@@ -732,6 +732,20 @@ theorem registered_startPlaced {ctx : Ctx} {start : ElementId} {payload : StartP
   rw [Laws.Registry.hooks_standBefore]
   exact Laws.Flow.standBefore_root (Laws.Step.standingStart?_declared stands) fun entry inside _ => Laws.Step.fresh_bare clocked entry (kept ▸ inside)
 
+/-- **An Event Sub-Process start's job is always placed**: the begin of a Scope hands its behaviour (`Step.scopeBehave`) a
+state where the scope occurrence it entered stands for its element, calling no instance (`Laws.Step.ScopeEntered`, kept
+by the begin's frame, `Laws.Step.beginScope_keeps`), and that scope occurrence declares the start whose job stands there,
+so `job-unplaced` is unreachable for it, which fails only as its priority's evaluation does (R-43). -/
+theorem registered_eventStartPlaced {ctx : Ctx} {header : Header} {occurrence : Occurrence} {scope : ScopeOccurrenceId}
+    {start : ElementId} {state : State} (formed : Laws.State.WellFormed ctx.program state)
+    (entered : Laws.Step.ScopeEntered state occurrence scope) (named : header.id = occurrence.element)
+    (stands : ctx.program.standingEventStart? header.id = some start) {cause : SemanticCause} {code : String} :
+    Registry.hooks.standBefore ctx start none scope state ≠ .error (.semanticFailure cause code) := by
+  obtain ⟨entry, inside, same, recorded⟩ := entered
+  rw [Laws.Registry.hooks_standBefore, ← same]
+  exact Laws.Flow.standBefore_entered formed.distinct.scopesKeyed inside (by rw [named]; exact recorded.2.1) recorded.2.2.2
+    stands
+
 /-- A committed input keeps the registered hooks' state well-formed. -/
 theorem registered_stepKeeps : Proofs.State.StepKeepsWellFormed Registry.hooks :=
   Proofs.State.stepKeepsWellFormed (registered_contract registeredOps_wellFormed Proofs.State.stateFacts) phases

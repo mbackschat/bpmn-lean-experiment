@@ -421,6 +421,23 @@ theorem standBefore_root {ctx : Ctx} {element : ElementId} {state : State}
     Feature.Flow.standBefore ctx element none State.root state ≠ .error (.semanticFailure cause code) :=
   standBefore_placed (by rw [childrenOf_root bare]; exact declared)
 
+/-- A scope occurrence entered for `parent`, calling no instance, declares `parent`'s children. -/
+theorem childrenOf_entered {s : State} {program : Program} {entry : ScopeOccurrence} {parent : ElementId}
+    (keyed : Laws.State.ScopesKeyed s.scopeMap) (inside : entry ∈ s.scopes) (element : entry.element = some parent)
+    (called : entry.calledInstance = none) : s.childrenOf program entry.id = program.children (some parent) := by
+  rw [Laws.State.childrenOf_eq, Laws.State.scopeOf?_of_mem keyed inside]
+  simp only [Option.bind_some, element, called]
+
+/-- The job an Event Sub-Process's start stands in the scope occurrence its firing entered (`Step.scopeBehave`,
+`Program.standingEventStart?`) is placed there: that scope occurrence, entered for the Event Sub-Process and calling no
+instance, declares the start, so `job-unplaced` is unreachable for it (`Proofs.Step.registered_eventStartPlaced`). -/
+theorem standBefore_entered {ctx : Ctx} {start parent : ElementId} {state : State} {entry : ScopeOccurrence}
+    (keyed : Laws.State.ScopesKeyed state.scopeMap) (inside : entry ∈ state.scopes) (element : entry.element = some parent)
+    (called : entry.calledInstance = none) (stands : ctx.program.standingEventStart? parent = some start)
+    {cause : SemanticCause} {code : String} :
+    Feature.Flow.standBefore ctx start none entry.id state ≠ .error (.semanticFailure cause code) :=
+  standBefore_placed (childrenOf_entered keyed inside element called ▸ Laws.IL.standingEventStart?_declared stands)
+
 /-- `Hooks.outflow` keeps `inv` from a scope occurrence that stands, continuing from where its occurrence came from. -/
 theorem outflow_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv src)
     {occurrence : Occurrence} {leave : Leave} {state after : State} (holds : inv state)
