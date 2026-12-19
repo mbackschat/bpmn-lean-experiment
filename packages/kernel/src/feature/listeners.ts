@@ -12,7 +12,7 @@ import {
 } from "../il/types.js";
 import { Listened, type Ctx, rewriteFrames } from "../hooks.js";
 import {
-  ActivationRole, activationRoleIsBody, type Binding, committed, continuationHome, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
+  ActivationRole, activationRoleIsBody, activationRoleIsElement, type Binding, committed, continuationHome, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
   type Issue, ListenerEvent, type ListenerHolder, ListenerHolderTag, listenerAnswer, listenerAnswers, listenerKey, type ListenerRequest, localScope, type Occurrence,
   type OccurrenceName, type Outcome, positionUnit, RaisedTag, type Result, type ScopeOccurrenceId,
   requested, roleMember, root, scopeSource, signal, SignalTag, type State, visible, type WriteSource,
@@ -192,13 +192,13 @@ export function runListeners(
 
 /**
  * Lean's `listenersAt`: the listeners a stage runs: the start listeners at a begin (`leave` null), the end listeners at a
- * completion; none of an occurrence raised away, whose listeners the raise's search runs, and none of a Multi-Instance
- * body, whose listeners are its instances'.
+ * completion; none of an occurrence raised away, whose listeners the raise's search runs, and none of any occurrence but
+ * an element's own: a Multi-Instance body's listeners are its instances', and a job's anchor is no activity instance.
  */
 export function listenersAt(ctx: Ctx, occurrence: Occurrence, leave: Leave | null): readonly [ListenerEvent, readonly ExecutionListener[]] {
   const declared = (event: string): readonly ExecutionListener[] =>
     programExecutionListeners(ctx.program, occurrence.element).filter((listener) => listener.event === event);
-  if (activationRoleIsBody(occurrence.role)) return [ListenerEvent.Start, []];
+  if (!activationRoleIsElement(occurrence.role)) return [ListenerEvent.Start, []];
   if (leave === null) return [ListenerEvent.Start, declared("start")];
   switch (leave.tag) {
     case LeaveTag.Raised: return [ListenerEvent.End, []];

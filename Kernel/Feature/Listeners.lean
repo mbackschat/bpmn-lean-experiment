@@ -128,11 +128,13 @@ def runListeners (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrence) 
   runAt hooks ctx (occurrencePlace hooks ctx occurrence) event []
 
 /-- The listeners a stage runs: the start listeners at a begin (`leave` none), the end listeners at a completion; none of
-an occurrence raised away, whose listeners the raise's search runs, and none of a Multi-Instance body, whose listeners
-are its instances'. -/
+an occurrence raised away, whose listeners the raise's search runs, and none of any occurrence but an element's own: a
+Multi-Instance body's listeners are its instances', and a job's anchor is no activity instance, so its run asks for none
+(CIB runs an `asyncAfter` element's end listeners before the job, `PvmAtomicOperationTransitionNotifyListenerEnd.java:54`
+and `PvmAtomicOperationActivityNotifyListenerEnd.java:47`, and an `asyncBefore` job its start listeners after it). -/
 def listenersAt (ctx : Ctx) (occurrence : Occurrence) (leave : Option Leave) : ListenerEvent × List ExecutionListener :=
   let declared (event : String) := (ctx.program.executionListeners occurrence.element).filter (·.event == some event)
-  if occurrence.role.isBody then (.start, []) else
+  if !occurrence.role.isElement then (.start, []) else
   match leave with
   | none => (.start, declared "start")
   | some .raised => (.end false, [])

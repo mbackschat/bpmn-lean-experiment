@@ -192,6 +192,29 @@ test("an end listener's writes land before the outputs resolve, so an output rea
   assert.deepEqual(openOf(keyed, outcome.value).map((wait) => wait.userTask.inputs), [[{ name: "seen", value: integer(5) }]]);
 });
 
+/** Running `T`'s asynchronous continuation's job, its anchor's first activation on its job counter. */
+const runTJob = () => stimulus({
+  commandId: "j", kind: "timerFire", logicalTimeMs: 0, occurrence: { processInstanceId: "I", elementId: "T", activation: 1, role: "job" },
+});
+
+test("an asyncAfter task's end listener runs once, at its completion, and its job's run asks for none", () => {
+  // CIB runs it before the job (`PvmAtomicOperationTransitionNotifyListenerEnd`, then the non-async
+  // `TRANSITION_DESTROY_SCOPE`); the job's anchor is no activity instance of T's.
+  const keyed = program([handler("end")], { asyncAfter: true, outputs: [mapping("y", variable("a"))] });
+  const completed = step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", operations: [] })]));
+  assert.ok(completed.ok, JSON.stringify(completed));
+  const ran = step(keyed, completed.value, runTJob());
+  assert.ok(ran.ok, JSON.stringify(ran));
+  assert.equal(openOf(keyed, ran.value).length, 1);
+});
+
+test("an asyncBefore task's job runs none of its end listeners before the task begins", () => {
+  const keyed = program([handler("end")], { asyncBefore: true });
+  const ran = step(keyed, started(keyed), runTJob());
+  assert.ok(ran.ok, JSON.stringify(ran));
+  assert.equal(openOf(keyed, ran.value).length, 1);
+});
+
 test("listeners run in declaration order, each asked once the one before it was answered", () => {
   const keyed = program([handler("end"), handler("end", "${other}")]);
   const outcome = step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", operations: [setOp("x", integer(5))] })]));
