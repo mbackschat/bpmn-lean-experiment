@@ -21,9 +21,10 @@ of `Kernel.Admission` included, or carries the guardrails' exception mark (`exce
   (`contractName`), and that a declaration takes as a premise, has each field projected by a declaration other than its
   own generated ones, or is matched as a whole. A contract-named record no declaration takes as a premise is a
   statement, its fields claims (`Laws.Population.RecordPlaced`). A fill builds the record and consumes nothing, nor does
-  a fill that copies another's fields (`{ contract with … }`), so a field whose last consumer moved away costs every
-  fill a proof no statement uses, and the compositions' unapplied-theorem scan, which reads only the admission cone,
-  sees the law the fill applies as used (2026-12-19: `HookContract.writtenHung`, whose one reader went to
+  a fill that copies another's fields (`{ contract with … }`) or applies another's field to its own arguments in the
+  same field (`ListenersOps.housed` and `JoinOps.placed`, carried that way until 2026-12-19), so a field whose last
+  consumer moved away costs every fill a proof no statement uses, and the compositions' unapplied-theorem scan, which
+  reads only the admission cone, sees the law the fill applies as used (2026-12-19: `HookContract.writtenHung`, whose one reader went to
   `evaluateBegun`, and `HookContract.startsFired`, whose two went when a root start stopped needing a begin's origin).
 
 Usage, after `./scripts/lake.sh build Kernel kernelRun`: `./scripts/lake.sh run scripts/kernel-liveness.lean`. Prints
@@ -209,15 +210,24 @@ where
 
 /-- What `root` consumes of the records among `candidates`: the fields it projects and the records it matches whole. A
 field its record's constructor receives as the same field of another instance, as `{ contract with … }` copies every
-field it does not set, is a copy from fill to fill, not a consumption, so only the copied instance is read on. -/
+field it does not set, or as a lambda applying that field to its own arguments (`housed := fun s o h =>
+(ops.listeners p).housed s o h.1`, which carried `ListenersOps.housed` along a strengthened invariant on 2026-12-19), is a
+copy from fill to fill, not a consumption, so only the copied instance and the arguments are read on. -/
 def consumedOf (env : Environment) (candidates : NameSet) (root : Expr) : Reads := Id.run do
-  let copied (record field : Name) (argument : Expr) : Option Expr :=
-    match argument.consumeMData with
-    | .proj owner index body =>
-      if owner == record && (getStructureInfo? env record).bind (·.fieldNames[index]?) == some field then some body
+  let rec bodyOf : Expr → Expr
+    | .lam _ _ body _ => bodyOf body
+    | .mdata _ body => bodyOf body
+    | other => other
+  let copied (record field : Name) (argument : Expr) : Option (List Expr) :=
+    let body := bodyOf argument
+    match body.getAppFn.consumeMData with
+    | .proj owner index held =>
+      if owner == record && (getStructureInfo? env record).bind (·.fieldNames[index]?) == some field then
+        some (held :: body.getAppArgs.toList)
       else none
-    | other =>
-      if other.getAppFn.constName? == some (record ++ field) && other.getAppNumArgs > 0 then some other.appArg! else none
+    | .const name _ =>
+      if name == record ++ field && body.getAppNumArgs > 0 then some body.getAppArgs.toList else none
+    | _ => none
   let mut reads : Reads := {}
   let mut visited : Std.HashSet Expr := {}
   let mut stack := [root]
@@ -240,7 +250,7 @@ def consumedOf (env : Environment) (candidates : NameSet) (root : Expr) : Reads 
           let argument := arguments[position]
           let copy := if position < parameters then none
             else (fields[position - parameters]?).bind fun field => copied record field argument
-          stack := copy.getD argument :: stack
+          stack := copy.getD [argument] ++ stack
       | none => stack := arguments.toList ++ stack
     | .const name _ =>
       if let some projection := env.getProjectionFnInfo? name then
@@ -397,6 +407,13 @@ theorem refill (hooks : DemoHooks) : DemoHooks := { hooks with consumed := trivi
 structure ClaimPlaced : Prop where
   claimed : True
 theorem claim : ClaimPlaced := ⟨trivial⟩
+structure CarriedOps : Prop where
+  carried : ∀ n : Nat, True ∧ True → n = n
+  used : True
+theorem carriedFill : CarriedOps := ⟨fun _ _ => rfl, trivial⟩
+theorem carryOn (ops : CarriedOps) : CarriedOps := { used := ops.used, carried := fun n held => ops.carried n ⟨held.1, trivial⟩ }
+theorem carryOnDirect (ops : CarriedOps) : CarriedOps := { used := ops.used, carried := ops.carried }
+theorem carriedUse (ops : CarriedOps) : True := ops.used
 end Laws.Step
 end Kernel
 "
@@ -415,15 +432,16 @@ def expected : List String := [
   "Kernel.Used.unread", "Kernel.ShownOnly.shown", "Kernel.ComparedOnly.compared", "Kernel.HashedOnly.hashed",
   "Kernel.DefaultedOnly.defaulted", "Kernel.EncodedOnly.encoded", "Kernel.OrderedOnly.ordered", "Kernel.Refused.bare"]
 
-/-- The seeded unconsumed obligation: a contract record's field only its fill proves, and another fill copies. -/
-def expectedObligations : List String := ["Kernel.Laws.Step.DemoHooks.unconsumed"]
+/-- The seeded unconsumed obligations: a contract record's field only its fill proves, and another fill copies, whole
+or through a lambda applying the copied field to its own arguments. -/
+def expectedObligations : List String := ["Kernel.Laws.Step.DemoHooks.unconsumed", "Kernel.Laws.Step.CarriedOps.carried"]
 
 /-- The consumed or unscanned obligations: one a theorem projects, also from the record's namespace, the fields of a
 record a proof matches as a whole, a field of a record whose name marks no contract, and one of a contract-named record
 no declaration takes as a premise. -/
 def consumed : List String := [
   "Kernel.Laws.Step.DemoHooks.consumed", "Kernel.Laws.Step.SplitOps.first", "Kernel.Laws.Step.SplitOps.second",
-  "Kernel.Laws.Step.Statement.idle", "Kernel.Laws.Step.ClaimPlaced.claimed"]
+  "Kernel.Laws.Step.Statement.idle", "Kernel.Laws.Step.ClaimPlaced.claimed", "Kernel.Laws.Step.CarriedOps.used"]
 
 /-- The live or marked fields: read by admission, by a written instance inline or through its `where` helper, through
 a derived instance a written reader reaches directly (`==` on `ComparedUsed`) or through another (`InnerCompared`), in
