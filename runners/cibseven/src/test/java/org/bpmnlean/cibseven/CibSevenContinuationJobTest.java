@@ -106,33 +106,50 @@ public class CibSevenContinuationJobTest {
   }
 
   /**
-   * An Event Sub-Process's start Event, which the kernel begins without a job, is a mark it crosses: its job runs inside
-   * the delivering command, so the stimulus that names it finds no wait (`event-subprocess-async-payload`).
+   * An Event Sub-Process's start Event marked `asyncBefore` leaves its job inside the Event Sub-Process the delivery
+   * entered, a job wait on the start's own job counter with no flow, as the kernel stands it
+   * (`programStandingScopeStart`, R-37); the job's run begins the start (`event-subprocess-async-payload`).
    */
   @Test
-  public void releasesAnEventSubProcessStartsJobInsideTheCommandThatLeftIt() throws Exception {
+  public void publishesAnEventSubProcessStartsAsyncBeforeJobAsItsElementsJobWait() throws Exception {
     var result = run(
         "scenarios/open-rows/event-subprocess-async-payload/start-marked.scenario.json",
         CibEffectExecutionSchedule.PLAIN_SUCCESS);
-    for (var wait : waits(result, "StartEvent_Alert")) {
-      assertEquals("message", wait.get("detail").get("kind").asText());
-    }
-    assertEquals(List.of("Inspect:1", "StartEvent_Alert:1", "Wait:1"), names(states(result).get(1)));
-    var outcomes = new ArrayList<String>();
-    for (var observation : result.get("trace")) {
-      if ("s03-run-StartEvent_Alert-job".equals(observation.path("commandId").asText())) {
-        outcomes.add(observation.get("outcome").asText());
-      }
-    }
-    assertEquals(List.of("rejected"), outcomes);
+    var job = waits(result, "StartEvent_Alert").stream()
+        .filter(wait -> "job".equals(wait.get("id").path("role").asText()))
+        .findFirst()
+        .orElseThrow();
+    assertEquals(1L, job.get("id").get("activation").asLong());
+    assertEquals("before", job.get("detail").get("phase").asText());
+    assertEquals(true, job.get("detail").get("flow").isNull());
+    assertEquals(List.of("StartEvent_Alert:1", "StartEvent_Alert:1", "Wait:1"), names(states(result).get(1)));
+    assertEquals(List.of("Inspect:1", "StartEvent_Alert:1", "Wait:1"), names(states(result).get(2)));
   }
 
-  /** A called process's start Event is begun by the Call without a job in the kernel, so its mark is crossed too. */
+  /** A called process's start Event marked `asyncBefore` leaves its job in the called instance, as a root start's does. */
   @Test
-  public void releasesACalledStartsJobInsideTheCommandThatLeftIt() throws Exception {
+  public void publishesACalledStartsAsyncBeforeJobAsItsElementsJobWait() throws Exception {
     var result = run(RESOURCES + "CibSevenContinuationJobTest.called-start.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
-    assertEquals(List.of("Assess:1"), names(states(result).getFirst()));
-    assertEquals(List.of(), waits(result, "CalleeStarted"));
+    assertEquals(List.of("CalleeStarted:1"), names(states(result).getFirst()));
+    var job = waits(result, "CalleeStarted").getFirst();
+    assertEquals("job", job.get("id").get("role").asText());
+    assertEquals("before", job.get("detail").get("phase").asText());
+  }
+
+  /**
+   * A start Event's `asyncAfter` leaves its job on the flow it leaves by, as an Activity's (`elementJobAfter`, R-37), so the
+   * start answers as the kernel stands it although admission still refuses the mark (`job.asynchronous.start`).
+   */
+  @Test
+  public void publishesAStartsAsyncAfterJobOnItsFlow() throws Exception {
+    var result = run(
+        "scenarios/open-rows/start-before-job/after-marked.scenario.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    assertEquals(List.of("Start_Received:1"), names(states(result).getFirst()));
+    var job = waits(result, "Start_Received").getFirst();
+    assertEquals("job", job.get("id").get("role").asText());
+    assertEquals("after", job.get("detail").get("phase").asText());
+    assertEquals("Flow_Received_Register", job.get("detail").get("flow").asText());
+    assertEquals(List.of("Register:1"), names(states(result).get(1)));
   }
 
   /** The start releases each instance's job in creation order, so both instances' User Tasks open in it. */

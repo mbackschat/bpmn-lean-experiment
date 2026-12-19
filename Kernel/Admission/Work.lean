@@ -245,7 +245,7 @@ def deferredPosition (inPlace : Bool) (site : EventSite) (element : Element) : O
     else if after && element.outgoing.length > 1 && site.keepsScope then
       some "job.asynchronous.scopeOutflows"
     else none
-  -- A Gateway's marks, or none: a start Event's are refused before (`job.asynchronous.start`).
+  -- A Gateway's marks, or none: a start Event's are read before (`startPosition`).
   | none, none => if element.jobBefore && element.beginsImplicitly then some "job.asynchronous.implicitStart" else none
 
 /-- An asynchronous continuation no job stands for, which the kernel would run inside the input that reaches it
@@ -263,6 +263,17 @@ def deferredContinuation (schedule : BranchSchedule) (site : EventSite) (element
   match schedule with
   | .declarationDepthFirst => deferredPosition true site element
   | .orderInvariant => deferredPosition false site element
+
+/-- A start Event's marks (R-37), each its position's code or none: its `asyncBefore` stands its job where the scope
+occurrence its instance or Scope entered declares it, the root's (`Program.standingStart?`), an Event Sub-Process's or a
+Sub-Process's (`Program.standingScopeStart?`), where `job-unplaced` is proved unreachable
+(`Proofs.Step.registered_startPlaced`, `registered_scopeStartPlaced`); a called process's start (`calledLevel`) stands its
+job in the called root (`Program.startStands`), whose placement no proof covers yet (`job.asynchronous.calledStart`); and
+its `asyncAfter` leaves by jobs whose placement is the debt of every element's (`job.asynchronous.start`). -/
+def startPosition (calledLevel : Bool) (envelope : EventEnvelope) : Option String :=
+  if envelope.asyncAfter then some "job.asynchronous.start"
+  else if calledLevel then some "job.asynchronous.calledStart"
+  else none
 
 /-- What an Event's or Gateway's envelope carries (`EventEnvelope`), each refused while carried (AD3), since the kernel
 reads none of it but an Event's inputs (`Kernel.Feature.Work.enterEvent`), whose admission is a stage of its own (R-16): an End's output parameters, which CIB refuses at deployment (`BpmnParse.java:4851-4853`), first

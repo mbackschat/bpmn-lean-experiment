@@ -734,6 +734,7 @@
         "gateway.neitherMergeNorSplit",
         "il.reference",
         "job.asynchronous.boundary",
+        "job.asynchronous.calledStart",
         "job.asynchronous.compensationBoundary",
         "job.asynchronous.compensationHandler",
         "job.asynchronous.effectHost",

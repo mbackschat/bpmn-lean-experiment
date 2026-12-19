@@ -30,6 +30,8 @@ import {
   programProcessOf,
   programSiblings,
   programSource,
+  programStandingStart,
+  scopeKindStart,
   throwView,
   triggerMessage,
   triggerView,
@@ -624,11 +626,12 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
           ? null
           : Starts.start(program.options, subscriptionReading(program, header.id), header.parent !== null, subscription) ??
             subscriptionData(program, header, header.id, subscription)),
-        // A process-level start's job is no job the kernel fails (`timerStart` in `population/timers.ts`), so no cycle of
-        // it is read.
+        // A process-level start's Timer job is no job the kernel fails (`timerStart` in `population/timers.ts`), so only an
+        // empty cycle is admitted, which leaves its `asyncBefore` job the profile's default (`retryCycleOf`, R-37).
         () => Work.eventEnvelope(
           header.parent !== null ? Subscriptions.retryCycleAdmitted : (text: string) => text.length === 0,
-          "job.asynchronous.start", false, entry.payload.envelope),
+          Work.startPosition(header.parent === null && programInCalledProcess(program, header.id), entry.payload.envelope), false,
+          entry.payload.envelope),
         () => FlowAdmission.startFlows(program, header, entry.payload),
       );
     }
@@ -752,16 +755,33 @@ export function closureReach(program: Program, begun: readonly FlowClosure.Visit
 }
 
 /**
+ * Lean's `rootConditionalStarts`: the root level's Event Sub-Processes a Conditional starts, as entered: the run of a
+ * root start's `asyncBefore` job evaluates them before the start begins (`startEntry` in `step/begin.ts`, R-37,
+ * `PvmAtomicOperationProcessStart.java:62-77`).
+ */
+export function rootConditionalStarts(program: Program): FlowClosure.Visit[] {
+  return programChildren(program, null).flatMap((element) => {
+    const scope = elementScope(element);
+    const start = scope === null ? null : scopeKindStart(scope[1].kind);
+    return start !== null && FlowClosure.conditional(start) ? [FlowClosure.toEnter(element)] : [];
+  });
+}
+
+/**
  * Lean's `jobLanding`: where `closureReach`'s walk of a job's run on the element or boundary `id` begins: a run that
  * begins its element afresh (`JobPhaseView.beginsAfresh`) enters it, so a Scope's run, an Event Sub-Process's that
- * stood its `asyncBefore` (R-06) or a Sub-Process's, enters its interior as any entry does; any other completes its
- * element, whose anchor left already; a boundary's job fires the boundary afresh, leaving by its flows. Admission's own
- * walks cross a job's mark inline, holding every run within the closure that stood its job, so only the closure law
- * walks from here.
+ * stood its `asyncBefore` (R-06) or a Sub-Process's, enters its interior as any entry does, and a root start's also
+ * enters the Event Sub-Processes its Conditionals start (`rootConditionalStarts`); any other completes its element,
+ * whose anchor left already; a boundary's job fires the boundary afresh, leaving by its flows. Admission's own walks
+ * cross a job's mark inline, holding every run within the closure that stood its job, so only the closure law walks
+ * from here.
  */
 export function jobLanding(program: Program, id: ElementId, beginsAfresh: boolean): FlowClosure.Visit[] {
   const element = programElement(program, id);
-  if (element !== null) return [beginsAfresh ? FlowClosure.toEnter(element) : FlowClosure.toComplete(element)];
+  if (element !== null) {
+    if (!beginsAfresh) return [FlowClosure.toComplete(element)];
+    return [FlowClosure.toEnter(element), ...(programStandingStart(program, id) !== null ? rootConditionalStarts(program) : [])];
+  }
   const boundary = programBoundary(program, id);
   return boundary === null ? [] : [{ tag: FlowClosure.VisitTag.Fires, boundary: boundary[1] }];
 }

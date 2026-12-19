@@ -1,8 +1,8 @@
 /**
  * R-37: an Event Sub-Process start's `asyncBefore` stands a job inside the scope occurrence its firing entered
  * (`programStandingScopeStart`), in place of the start's begin; the firing's writes and interruption happen at the
- * firing, and the job's run begins the start afresh. Admission refuses the mark (`job.asynchronous.start`), so every run
- * here is past it; each goes through lean-paired.ts, so the Lean kernel answers it too.
+ * firing, and the job's run begins the start afresh. Admission admits the mark; each run goes through lean-paired.ts, so
+ * the Lean kernel answers it too.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";

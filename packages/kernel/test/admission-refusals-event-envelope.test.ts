@@ -11,15 +11,27 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, boundary, catchEvent, compensationTrigger, duration, end, endAfter, eventBased, eventEnvelope, flow, gateway,
-  link, literalValue, mapping, refusalOf, refusalTests, replace, scope, start, structuredMapping, task, terminateThrow, throwing,
-  userWork, variable, withEventEnvelope, withFlows, withOptions, base,
+  activity, append, boundary, callWork, catchEvent, compensationTrigger, definitionRef, duration, end, endAfter, eventBased,
+  eventEnvelope, flow, gateway, link, literalValue, mapping, refusalOf, refusalTests, replace, scope, start, structuredMapping,
+  task, terminateThrow, text, throwing, userWork, variable, withEventEnvelope, withFlows, withOptions, base,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 import { chain, compensateAll, handlerTask, parts, throwing as compensationThrow } from "./compensation-support.ts";
 
 /** The process start `S` with `over` in its envelope. */
 const startWith = (over: Json) => (program: Json): Json => replace(program, "S", withEventEnvelope(start("S"), over));
+
+/** `T` becomes a Sub-Process whose start Event `TS` holds `over` in its envelope. */
+const subProcessStartWith = (over: Json) => (program: Json): Json =>
+  withFlows(append(task(scope("T", "embedded"))(program), withEventEnvelope(start("TS", null, [], "T"), over), end("TE", "none", "T")),
+    flow("t1", "TS", "TE"));
+
+/** `T` calls the carried process `Q`, whose start Event `QS` holds `over` in its envelope. */
+const calledStartWith = (over: Json) => (program: Json): Json => {
+  const called = task(activity("T", callWork({ calledElement: text("Q") })))(program);
+  return { ...withFlows(append(called, withEventEnvelope(start("QS"), over), end("QE")), flow("q1", "QS", "QE")),
+    processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] };
+};
 
 /** `T` becomes a catch Timer with `over` in its envelope. */
 const catchWith = (over: Json) => task(withEventEnvelope(catchEvent("T", duration("PT1S")), over));
@@ -53,8 +65,17 @@ const structured = (dialect?: string): Json[] =>
   [structuredMapping("totals", [{ value: { body: variable("a") } }, { list: { items: [0] } }], dialect)];
 
 const rows: Row[] = [
-  { code: "job.asynchronous.start", description: "a start Event marked asyncBefore", mutate: startWith({ asyncBefore: true }), control: startWith({}) },
-  { code: "job.asynchronous.start", description: "a start Event marked asyncAfter", mutate: startWith({ asyncAfter: true }), control: startWith({}) },
+  // A start's asyncBefore stands its job where its scope occurrence declares it (R-37); its asyncAfter jobs' placement is
+  // unproved (`job-unplaced`), as is a called process's start's.
+  { code: "job.asynchronous.start", description: "a start Event marked asyncAfter", mutate: startWith({ asyncAfter: true }), control: startWith({ asyncBefore: true }) },
+  {
+    code: "job.asynchronous.start", description: "a Sub-Process's start Event marked asyncAfter",
+    mutate: subProcessStartWith({ asyncAfter: true }), control: subProcessStartWith({ asyncBefore: true }),
+  },
+  {
+    code: "job.asynchronous.calledStart", description: "a called process's start Event marked asyncBefore",
+    mutate: calledStartWith({ asyncBefore: true }), control: calledStartWith({}),
+  },
   // A boundary's asyncBefore job stands at the firing, where no flow arrival places it (R-37).
   { code: "job.asynchronous.boundary", description: "a boundary Event marked asyncBefore", mutate: boundaryWith({ asyncBefore: true }), control: boundaryWith({ asyncAfter: true }) },
   {

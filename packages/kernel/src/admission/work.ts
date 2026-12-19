@@ -317,7 +317,7 @@ function deferredPosition(inPlace: boolean, site: EventSite, element: Element): 
   if (envelope === null) {
     const event = elementEvent(element);
     if (event !== null) return eventPosition(site, element, event[1]);
-    // A Gateway's marks, or none: a start Event's are refused before (`job.asynchronous.start`).
+    // A Gateway's marks, or none: a start Event's are read before (`startPosition`).
     return elementJobBefore(element) && elementBeginsImplicitly(element) ? "job.asynchronous.implicitStart" : null;
   }
   for (const boundary of envelope.boundaries) {
@@ -405,6 +405,19 @@ function eventPosition(site: EventSite, element: Element, payload: EventPayload)
   if (after && elementOutgoing(element).length > 1 && site.keepsScope) {
     return "job.asynchronous.scopeOutflows";
   }
+  return null;
+}
+
+/**
+ * Lean's `startPosition`: a start Event's marks (R-37), each its position's code or null. Its `asyncBefore` stands its
+ * job where the scope occurrence its instance or Scope entered declares it, the root's or a Scope's, where `job-unplaced`
+ * is proved unreachable; a called process's start (`calledLevel`) stands its job in the called root, whose placement no
+ * proof covers yet (`job.asynchronous.calledStart`); and its `asyncAfter` leaves by jobs whose placement is the debt of
+ * every element's (`job.asynchronous.start`).
+ */
+export function startPosition(calledLevel: boolean, envelope: EventEnvelope): string | null {
+  if (envelope.asyncAfter) return "job.asynchronous.start";
+  if (calledLevel) return "job.asynchronous.calledStart";
   return null;
 }
 

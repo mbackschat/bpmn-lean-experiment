@@ -2,9 +2,10 @@
  * R-37: a process start's `asyncBefore` stands a job in place of the start's begin (`programStandingStart`), after what
  * CIB runs before it makes `PROCESS_START` a job (`PvmExecutionImpl.java:278-295`): the instance's variables, the values
  * its trigger carried, and the subscriptions and Timers of the process-level Event Sub-Processes. The job's run evaluates
- * their Conditionals (`PvmAtomicOperationProcessStart.java:62-77`) and begins the start. Admission refuses the mark
- * (`job.asynchronous.start`), so every run here is past it; each goes through lean-paired.ts, so the Lean kernel answers
- * it too.
+ * their Conditionals (`PvmAtomicOperationProcessStart.java:62-77`) and begins the start. Admission admits the
+ * `asyncBefore` mark but on a called process's start (`job.asynchronous.calledStart`) and refuses every `asyncAfter`
+ * (`job.asynchronous.start`), whose runs here are past it; each run goes through lean-paired.ts, so the Lean kernel
+ * answers it too.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";

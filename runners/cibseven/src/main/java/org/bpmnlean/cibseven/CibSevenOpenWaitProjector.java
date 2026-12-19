@@ -73,7 +73,6 @@ import org.cibseven.bpm.model.bpmn.instance.Message;
 import org.cibseven.bpm.model.bpmn.instance.MessageEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.MultiInstanceLoopCharacteristics;
 import org.cibseven.bpm.model.bpmn.instance.Operation;
-import org.cibseven.bpm.model.bpmn.instance.Process;
 import org.cibseven.bpm.model.bpmn.instance.ReceiveTask;
 import org.cibseven.bpm.model.bpmn.instance.ScriptTask;
 import org.cibseven.bpm.model.bpmn.instance.SendTask;
@@ -413,7 +412,7 @@ final class CibSevenOpenWaitProjector {
       } else if (effect != null) {
         projectEffect(instance, occurrences, projection, job, effect, executable, handle);
       } else {
-        switch (continuation(instance.model(), instance.root(), elementId, definition.getJobConfiguration())) {
+        switch (continuation(instance.model(), elementId, definition.getJobConfiguration())) {
           case JOB -> projectContinuation(
               instance, occurrences, projection, job, definition.getJobConfiguration(), elementId, executable, handle);
           case INSTANCE -> projectJob(
@@ -462,7 +461,7 @@ final class CibSevenOpenWaitProjector {
         if (!(job instanceof TimerEntity)
             && job.getExceptionMessage() == null
             && effectTask(instance, elementId, configuration) == null
-            && continuation(instance.model(), instance.root(), elementId, configuration) == Continuation.CROSSED) {
+            && continuation(instance.model(), elementId, configuration) == Continuation.CROSSED) {
           crossed.add(job.getId());
         }
       }
@@ -582,22 +581,22 @@ final class CibSevenOpenWaitProjector {
    * start fires in (`PvmAtomicOperationInterruptScope.java:42`, `PvmAtomicOperationCreateConcurrentExecution.java:58-69`)
    * and the kernel stands there (`elementStandsParent`, R-06); and the `asyncBefore` of the start Event of the instance a scenario starts, which the
    * kernel stands in place of the start's begin (`programStandingStart`, R-37) and whose job CIB makes of the process
-   * start (`PvmAtomicOperationProcessStart.java:33-35`). Every other mark is one the kernel crosses: an effect host's
-   * instance mark, an Event Sub-Process's other marks, an element begun without a flow (an implicit start, a compensation handler, or
-   * the start of a called process or of a Sub-Process, which the scope that begins it opens without a job), a start's
-   * `asyncAfter`, and the positions those name. Under the CIB profiles admission refuses each of them but an effect
+   * start (`PvmAtomicOperationProcessStart.java:33-35`), a called instance's alike (`programStartStands`, which admission
+   * still refuses, `job.asynchronous.calledStart`); and the `asyncBefore` of a Sub-Process's or Event Sub-Process's start
+   * Event, which the kernel stands inside the scope occurrence the Scope's begin entered (`programStandingScopeStart`,
+   * R-37) and CIB once the Scope's execution exists (`PvmExecutionImpl.java:632-648`); and a start Event's `asyncAfter`,
+   * its jobs on the flows it leaves by as an Activity's (`elementJobAfter`, which admission still refuses,
+   * `job.asynchronous.start`). Every other mark is one the kernel crosses: an effect host's instance mark, an Event
+   * Sub-Process's other marks, an element begun without a flow (an implicit start or a compensation handler), and the
+   * positions those name. Under the CIB profiles admission refuses each of them but an effect
    * host's instance mark, whose job stands as the effect (`Laws.AdmissionRegistry.effectHostMarked_of_admit`,
-   * CIB-LIM-0139). A called instance's start Event has a Process as its parent as well, so `root` tells the instance a
-   * scenario starts from it.
+   * CIB-LIM-0139).
    */
   private static Continuation continuation(
-      BpmnModelInstance model, boolean root, String elementId, String configuration) {
+      BpmnModelInstance model, String elementId, String configuration) {
     var element = model.getModelElementById(elementId);
-    if (element instanceof StartEvent start) {
-      return root && MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)
-              && start.getParentElement() instanceof Process
-          ? Continuation.JOB
-          : Continuation.CROSSED;
+    if (element instanceof StartEvent) {
+      return Continuation.JOB;
     }
     if (element instanceof IntermediateCatchEvent || element instanceof IntermediateThrowEvent
         || element instanceof EndEvent) {
