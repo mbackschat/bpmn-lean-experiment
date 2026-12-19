@@ -1024,6 +1024,103 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/delivery-targets/catch-read-local-and-triggered.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0025",
+      "CIB-LIM-0177"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/delivery-targets/catch-read-target-clash.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0025",
+      "CIB-LIM-0177"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/delivery-targets/event-subprocess-interrupted-listener.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0025",
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/delivery-targets/event-subprocess-start-listener.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0025",
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/delivery-targets/event-subprocess-target-clash.cibseven-evidence.json",
+    "firstDifference": "trace[3].outcome",
+    "owners": [
+      "CIB-EXT-0025"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/delivery-targets/fork-interrupting-read-triggered.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0099"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/delivery-targets/fork-interrupting-triggered.cibseven-evidence.json",
+    "firstDifference": "trace[3].outcome",
+    "owners": [
+      "CIB-LIM-0099"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/delivery-targets/host-interrupting-listeners.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0025",
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/delivery-targets/host-non-interrupting-read-triggered.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0099"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/delivery-targets/host-non-interrupting-triggered.cibseven-evidence.json",
+    "firstDifference": "trace[3].outcome",
+    "owners": [
+      "CIB-LIM-0099"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/delivery-targets/receive-multi-instance-local.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0025",
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/delivery-targets/receive-read-triggered.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0197"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/delivery-targets/receive-triggered.cibseven-evidence.json",
+    "firstDifference": "trace[3].outcome",
+    "owners": [
+      "CIB-LIM-0197"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/end-listener-order/cancel-call-order.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
