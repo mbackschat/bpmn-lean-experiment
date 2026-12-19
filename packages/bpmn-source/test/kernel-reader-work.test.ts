@@ -344,18 +344,19 @@ test("a User Task's task listeners are read in document order, each as written, 
 
 test("a timeout listener's Timer is read as CIB's parseTimer reads it: date, then cycle, then duration, trimmed", async () => {
   // `BpmnParse.java:3580-3622`; `camunda:exclusive` as a Timer Event Definition's (`:3602`).
-  const [dated, cycled, none, empty] = await taskListenersOf(`
+  const listeners = await taskListenersOf(`
     <camunda:taskListener event="timeout" id="A" expression="\${a}"><bpmn:timerEventDefinition camunda:exclusive="true">
       <bpmn:timeDuration>PT1H</bpmn:timeDuration><bpmn:timeDate> 2026-12-31T00:00:00Z </bpmn:timeDate></bpmn:timerEventDefinition></camunda:taskListener>
     <camunda:taskListener event="timeout" id="B" expression="\${b}"><bpmn:timerEventDefinition>
       <bpmn:timeDuration>PT1H</bpmn:timeDuration><bpmn:timeCycle>R2/PT5M</bpmn:timeCycle></bpmn:timerEventDefinition></camunda:taskListener>
     <camunda:taskListener event="timeout" id="C" expression="\${c}"/>
     <camunda:taskListener event="timeout" expression="\${d}"><bpmn:timerEventDefinition/></camunda:taskListener>`);
-  assert.deepEqual([dated.id, dated.timer], ["A", { schedule: { date: { value: { literal: { value: "2026-12-31T00:00:00Z" } } } }, exclusive: true }]);
-  assert.deepEqual([cycled.id, cycled.timer],
-    ["B", { schedule: { cycle: { value: { literal: { value: "R2/PT5M" } }, dialect: "iso8601" } }, exclusive: null }]);
-  assert.deepEqual([none.id, none.timer], ["C", null]);
-  assert.deepEqual([empty.id, empty.timer], [null, null]);
+  assert.deepEqual(listeners.map((listener) => [listener.id, listener.timer]), [
+    ["A", { schedule: { date: { value: { literal: { value: "2026-12-31T00:00:00Z" } } } }, exclusive: true }],
+    ["B", { schedule: { cycle: { value: { literal: { value: "R2/PT5M" } }, dialect: "iso8601" } }, exclusive: null }],
+    ["C", null],
+    [null, null],
+  ]);
 });
 
 test("a timeout listener with two Timer definitions, which CIB refuses deploying, is refused as a repeated singleton", async () => {
